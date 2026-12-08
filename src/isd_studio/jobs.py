@@ -1,0 +1,273 @@
+"""Local scientific jobs with durable results and cancellable worker processes."""
+
+import json
+import logging
+import os
+import sqlite3
+import subprocess
+import sys
+import threading
+from collections.abc import Callable, Iterator, Mapping
+from concurrent.futures import CancelledError, ThreadPoolExecutor
+from contextlib import closing, contextmanager
+from pathlib import Path
+
+from isd_studio.core.provider import JsonValue
+from isd_studio.external import external_dll_search, external_env
+
+
+class JobContext:
+    def __init__(
+        self, device: str, project_id: int | None, report: Callable[[float, str], None]
+    ) -> None:
+        self.device = device
+        self.project_id = project_id
+        self._report = report
+        self._lock = threading.Lock()
+        self._cancelled = threading.Event()
+        self._process: subprocess.Popen[str] | None = None
+
+    def checkpoint(self) -> None:
+        if self._cancelled.is_set():
+            raise CancelledError()
+
+    def progress(self, fraction: float, message: str = "") -> None:
+        self.checkpoint()
+        if not 0 <= fraction <= 1:
+            raise ValueError("Job progress must be between 0 and 1")
+        self._report(fraction, message)
+
+    def cancel(self) -> None:
+        with self._lock:
+            self._cancelled.set()
+            if self._process is not None and self._process.poll() is None:
+                self._process.kill()
+
+    def run_process(
+        self,
+        argv: list[str],
+        *,
+        input_text: str = "",
+        env: dict[str, str] | None = None,
+        timeout: float | None = None,
+    ) -> str:
+        with self._lock, external_dll_search():
+            self.checkpoint()
+            process = subprocess.Popen(
+                argv,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                env=external_env() if env is None else env,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            self._process = process
+        try:
+            try:
+                stdout, stderr = process.communicate(input_text, timeout=timeout)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.communicate()
+                raise
+            self.checkpoint()
+            if process.returncode:
+                raise RuntimeError(
+                    stderr.strip()[-2000:]
+                    or f"Worker exited with code {process.returncode}"
+                )
+            return stdout
+        finally:
+            with self._lock:
+                self._process = None
+
+
+JobHandler = Callable[[dict[str, JsonValue], JobContext], JsonValue]
+
+
+def _owner_alive(pid: int) -> bool:
+    if sys.platform == "win32":
+        import ctypes
+        from ctypes import wintypes
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel.OpenProcess.restype = wintypes.HANDLE
+        kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+        handle = kernel.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+        if not handle:
+            return (
+                ctypes.get_last_error() == 5
+            )  # Access denied to another live process.
+        try:
+            kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+            return bool(kernel.WaitForSingleObject(handle, 0) == 0x102)
+        finally:
+            kernel.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
+
+
+class Jobs:
+    def __init__(self, path: Path, handlers: Mapping[str, JobHandler]) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.path = path
+        self.handlers = handlers
+        self._lock = threading.RLock()
+        self._contexts: dict[int, JobContext] = {}
+        self._closed = False
+        self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="isd-job")
+        with self._db() as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS jobs (
+                id INTEGER PRIMARY KEY, project_id INTEGER, operation TEXT NOT NULL,
+                device TEXT NOT NULL, parameters TEXT NOT NULL, owner INTEGER NOT NULL,
+                status TEXT NOT NULL, progress REAL NOT NULL DEFAULT 0,
+                message TEXT NOT NULL DEFAULT '', result TEXT, error TEXT)""")
+            owners = db.execute(
+                "SELECT DISTINCT owner FROM jobs WHERE status IN ('running','queued')"
+            )
+            for (pid,) in owners.fetchall():
+                if not _owner_alive(pid):
+                    db.execute(
+                        """UPDATE jobs SET status='failed',error='Runtime stopped before completion'
+                        WHERE owner=? AND status IN ('running','queued')""",
+                        (pid,),
+                    )
+
+    @contextmanager
+    def _db(self) -> Iterator[sqlite3.Connection]:
+        with closing(sqlite3.connect(self.path, timeout=15)) as db, db:
+            db.row_factory = sqlite3.Row
+            yield db
+
+    @staticmethod
+    def _record(row: sqlite3.Row) -> dict[str, JsonValue]:
+        record: dict[str, JsonValue] = dict(row)
+        record.pop("owner")
+        record["parameters"] = json.loads(row["parameters"])
+        record["result"] = (
+            json.loads(row["result"]) if row["result"] is not None else None
+        )
+        return record
+
+    def get(self, job_id: int) -> dict[str, JsonValue]:
+        with self._db() as db:
+            row = db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
+        if row is None:
+            raise KeyError(job_id)
+        return self._record(row)
+
+    def list(self, project_id: int | None = None) -> list[dict[str, JsonValue]]:
+        query = "SELECT * FROM jobs"
+        args = () if project_id is None else (project_id,)
+        if project_id is not None:
+            query += " WHERE project_id=?"
+        with self._db() as db:
+            return [
+                self._record(row)
+                for row in db.execute(query + " ORDER BY id DESC", args)
+            ]
+
+    def submit(
+        self,
+        operation: str,
+        parameters: dict[str, JsonValue],
+        device: str,
+        project_id: int | None = None,
+    ) -> dict[str, JsonValue]:
+        if operation not in self.handlers:
+            raise ValueError(f"Unknown job operation: {operation}")
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("The runtime is shutting down")
+            with self._db() as db:
+                cursor = db.execute(
+                    """INSERT INTO jobs
+                    (project_id,operation,device,parameters,owner,status) VALUES (?,?,?,?,?,'queued')""",
+                    (
+                        project_id,
+                        operation,
+                        device,
+                        json.dumps(parameters, allow_nan=False),
+                        os.getpid(),
+                    ),
+                )
+                assert cursor.lastrowid is not None
+                job_id = cursor.lastrowid
+
+            def report(fraction: float, message: str) -> None:
+                with self._db() as db:
+                    db.execute(
+                        "UPDATE jobs SET progress=?,message=? WHERE id=? AND status='running'",
+                        (fraction, message, job_id),
+                    )
+
+            context = JobContext(device, project_id, report)
+            self._contexts[job_id] = context
+            self._pool.submit(
+                self._run, job_id, self.handlers[operation], parameters, context
+            )
+        return self.get(job_id)
+
+    def _run(
+        self,
+        job_id: int,
+        handler: JobHandler,
+        parameters: dict[str, JsonValue],
+        ctx: JobContext,
+    ) -> None:
+        result = error = None
+        status = "succeeded"
+        try:
+            with self._lock, self._db() as db:
+                ctx.checkpoint()
+                db.execute("UPDATE jobs SET status='running' WHERE id=?", (job_id,))
+            result = json.dumps(handler(parameters, ctx), allow_nan=False)
+        except CancelledError:
+            status = "cancelled"
+        except Exception as exc:
+            logging.getLogger(__name__).exception("Job %d failed", job_id)
+            status, error = "failed", str(exc) or type(exc).__name__
+        finally:
+            with self._lock, self._db() as db:
+                try:
+                    ctx.checkpoint()
+                except CancelledError:
+                    status, result, error = "cancelled", None, None
+                db.execute(
+                    """UPDATE jobs SET status=?,result=?,error=?,
+                    progress=CASE WHEN ?='succeeded' THEN 1 ELSE progress END WHERE id=?""",
+                    (status, result, error, status, job_id),
+                )
+                self._contexts.pop(job_id, None)
+
+    def cancel(self, job_id: int) -> dict[str, JsonValue]:
+        with self._lock:
+            record = self.get(job_id)
+            if record["status"] in ("queued", "running"):
+                ctx = self._contexts.get(job_id)
+                if ctx is None:
+                    raise RuntimeError(
+                        "Cancel this job in the Studio runtime that submitted it"
+                    )
+                ctx.cancel()
+                with self._db() as db:
+                    db.execute(
+                        """UPDATE jobs SET message='Cancellation requested',
+                        status=CASE WHEN status='queued' THEN 'cancelled' ELSE status END WHERE id=?""",
+                        (job_id,),
+                    )
+        return self.get(job_id)
+
+    def close(self) -> None:
+        with self._lock:
+            self._closed = True
+            for ctx in self._contexts.values():
+                ctx.cancel()
+        self._pool.shutdown(wait=True)
