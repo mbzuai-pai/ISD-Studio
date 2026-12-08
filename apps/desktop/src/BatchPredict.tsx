@@ -238,7 +238,8 @@ export function BatchPredict({
 	useEffect(() => {
 		let current = true;
 		setWorkflows([]);
-		if (!modelId) return;
+		if (!selectedModel) return;
+		const modelId = selectedModel.id;
 		api<{ workflows: Workflow[] }>("workflows", {
 			query: seed ? { model: modelId, seed: Number(seed) } : { model: modelId },
 		})
@@ -251,7 +252,7 @@ export function BatchPredict({
 		return () => {
 			current = false;
 		};
-	}, [modelId, seed]);
+	}, [selectedModel, seed]);
 	const artifact = choice.startsWith("probe:")
 		? saved.find((a) => a.id === Number(choice.slice(6)))
 		: undefined;

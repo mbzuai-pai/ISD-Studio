@@ -509,3 +509,6 @@
 .map-key {
 	background: var(--ramp);
 }
+.science-main .identifier {
+	overflow-wrap: anywhere;
+}
