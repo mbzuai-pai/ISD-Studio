@@ -62,7 +62,7 @@ jobs:
       - run: npm ci
         working-directory: apps/desktop
       - run: uv run --locked --extra runtime --group desktop-build python packaging/build_sidecar.py
-      - run: npm exec -- tauri build --ci --bundles ${{ matrix.bundle }}
+      - run: npm exec -- tauri build --ci --bundles ${{ matrix.bundle }} -- --locked
         working-directory: apps/desktop
       - uses: actions/upload-artifact@v7
         with:
@@ -94,11 +94,14 @@ jobs:
           WEBKIT_DISABLE_DMABUF_RENDERER: '1'
         run: |
           sudo apt-get update
+          lscpu | grep -E '^(Architecture|Model name):'
           sudo apt-get install -y ./installer/*.deb xvfb xauth dbus-x11
           xvfb-run -a dbus-run-session -- python3 packaging/smoke_desktop.py /usr/bin/isd-studio
       - name: Install app from DMG and run its native executable
         if: runner.os == 'macOS'
         run: |
+          sw_vers
+          sysctl -n machdep.cpu.brand_string
           mount="$RUNNER_TEMP/isd-dmg"
           mkdir -p "$mount" "$RUNNER_TEMP/Installed Apps"
           hdiutil attach installer/*.dmg -readonly -nobrowse -mountpoint "$mount"
@@ -109,6 +112,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
+          (Get-CimInstance Win32_Processor).Name
           $installer = (Get-ChildItem installer/*.exe -ErrorAction Stop).FullName
           $destination = Join-Path $env:LOCALAPPDATA "ISD Studio Smoke"
           $install = Start-Process $installer -ArgumentList "/S", "/D=$destination" -Wait -PassThru

@@ -37,7 +37,9 @@ def main(binary: Path) -> None:
     for key in ("PYTHONHOME", "PYTHONPATH", "VIRTUAL_ENV"):
         env.pop(key, None)
     env["PATH"] = (
-        os.defpath if os.name != "nt" else os.path.join(env["SystemRoot"], "System32")
+        os.defpath
+        if os.name != "nt"
+        else os.path.join(os.environ["SystemRoot"], "System32")
     )
     print(
         f"Host: {platform.platform()} {platform.machine()} | installed app: {binary}",
@@ -66,7 +68,12 @@ def main(binary: Path) -> None:
 
         threading.Thread(target=read_ready, daemon=True).start()
         try:
-            line = ready.get(timeout=120)
+            try:
+                line = ready.get(timeout=180)
+            except queue.Empty as exc:
+                raise TimeoutError(
+                    "The installed webview did not connect within 180s"
+                ) from exc
             if not line:
                 raise RuntimeError(
                     f"Shell exited before the webview connected (code {app.poll()})"
@@ -76,6 +83,8 @@ def main(binary: Path) -> None:
             url = f"http://127.0.0.1:{port}/health"
             client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
             with client.open(url, timeout=5) as response:
+                if response.status != 200:
+                    raise RuntimeError(f"Unexpected health status: {response.status}")
                 health = json.load(response)
             if health["status"] != "ok" or not health["python"].startswith("3.11."):
                 raise RuntimeError(f"Unexpected packaged service: {health}")

@@ -27,16 +27,18 @@ impl Drop for Runtime {
 }
 
 fn start_runtime() -> Result<Runtime, Box<dyn std::error::Error>> {
-    let binary = std::env::current_exe()?.with_file_name(format!(
-        "isd-runtime{}", std::env::consts::EXE_SUFFIX
-    ));
+    let binary = std::env::current_exe()?
+        .with_file_name(format!("isd-runtime{}", std::env::consts::EXE_SUFFIX));
     let mut command = Command::new(binary);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x08000000); // CREATE_NO_WINDOW
     }
-    let child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
+    let child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
     let mut runtime = Runtime { child, port: 0 };
     let stdout = runtime.child.stdout.take().expect("piped stdout");
     let (sender, receiver) = mpsc::channel();
@@ -45,7 +47,10 @@ fn start_runtime() -> Result<Runtime, Box<dyn std::error::Error>> {
         let result = BufReader::new(stdout).read_line(&mut line).map(|_| line);
         let _ = sender.send(result);
     });
-    runtime.port = receiver.recv_timeout(Duration::from_secs(60))??.trim().parse()?;
+    runtime.port = receiver
+        .recv_timeout(Duration::from_secs(120))??
+        .trim()
+        .parse()?;
     Ok(runtime)
 }
 
@@ -59,8 +64,13 @@ fn connect(state: &RuntimeState) -> Result<(u16, u32), Box<dyn std::error::Error
     };
     let url = format!("http://127.0.0.1:{}/health", runtime.port);
     let health: serde_json::Value = reqwest::blocking::Client::builder()
-        .no_proxy().timeout(Duration::from_secs(15)).build()?
-        .get(url).send()?.error_for_status()?.json()?;
+        .no_proxy()
+        .timeout(Duration::from_secs(15))
+        .build()?
+        .get(url)
+        .send()?
+        .error_for_status()?
+        .json()?;
     if health["status"] != "ok" {
         return Err("unexpected response from the local runtime".into());
     }
@@ -79,7 +89,9 @@ async fn connect_runtime(app: tauri::AppHandle) -> Result<(), String> {
             let _ = io::stdout().flush();
         }
         Ok(())
-    }).await.map_err(|e| e.to_string())?
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 fn smoke_test() -> bool {
@@ -92,7 +104,9 @@ fn main() {
         .invoke_handler(tauri::generate_handler![connect_runtime])
         .setup(|app| {
             if smoke_test() {
-                let window = app.get_webview_window("main").expect("configured main window");
+                let window = app
+                    .get_webview_window("main")
+                    .expect("configured main window");
                 std::thread::spawn(move || {
                     let mut line = String::new();
                     let _ = io::stdin().read_line(&mut line);

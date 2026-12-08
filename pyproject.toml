@@ -18,7 +18,7 @@ desktop-build = ["pyinstaller>=6.16,<7; python_version == '3.11'"]
 
 [tool.mypy]
 strict = true
-files = ["src", "tests"]
+files = ["src", "tests", "packaging"]
 
 [tool.ruff.lint]
 extend-select = ["I"]

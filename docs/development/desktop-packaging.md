@@ -10,7 +10,7 @@ Install the [Tauri platform prerequisites](https://v2.tauri.app/start/prerequisi
 uv run --locked --python 3.11 --extra runtime --group desktop-build python packaging/build_sidecar.py
 cd apps/desktop
 npm ci
-npm exec -- tauri build --bundles deb
+npm exec -- tauri build --bundles deb -- --locked
 ```
 
 Use `dmg` on macOS or `nsis` on Windows. PyInstaller freezes the runtime for the native Rust target. Tauri embeds that executable and the built frontend. Packages are written to `apps/desktop/src-tauri/target/release/bundle/`.
