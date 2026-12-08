@@ -34,22 +34,52 @@ Generate the three request bodies. The yeast tRNA-Phe example has 76 nucleotides
 import json, os
 from pathlib import Path
 
-sequence = "GCGGAUUUAGCUCAGUUGGGAGAGCGCCAGACUGAAGAUCUGGAGGUCCUGUGUUCGAUCCACAGAAUUCGCACCA"
+sequence = (
+    "GCGGAUUUAGCUCAGUUGGGAGAGCGCCAGACUGAAGAUCUGGAGGUCCUGUGUUCGAUCCACAGAAUUCGCACCA"
+)
 project = int(os.environ["PROJECT"])
 inputs = {
-    "predict": ("models.predict", {"model": "10M-Alpha", "workflow": "rna_classification",
-                                   "seed": 44, "records": [{"id": "yeast-trna", "sequence": sequence}]}),
-    "interpret": ("atlas.inspect", {"sae": "RiboLoop-SAE-10M16X-Final", "feature": 296,
-                                    "sequence": sequence, "stages": [1, 6, 12]}),
-    "train": ("models.train_probe", {"dataset_id": int(os.environ["DATASET"]),
-                                     "task": "classification", "architecture": "linear",
-                                     "split": {"strategy": "predefined", "seed": 42}, "epochs": 5}),
+    "predict": (
+        "models.predict",
+        {
+            "model": "10M-Alpha",
+            "workflow": "rna_classification",
+            "seed": 44,
+            "records": [{"id": "yeast-trna", "sequence": sequence}],
+        },
+    ),
+    "interpret": (
+        "atlas.inspect",
+        {
+            "sae": "RiboLoop-SAE-10M16X-Final",
+            "feature": 296,
+            "sequence": sequence,
+            "stages": [1, 6, 12],
+        },
+    ),
+    "train": (
+        "models.train_probe",
+        {
+            "dataset_id": int(os.environ["DATASET"]),
+            "task": "classification",
+            "architecture": "linear",
+            "split": {"strategy": "predefined", "seed": 42},
+            "epochs": 5,
+        },
+    ),
 }
 for action, (operation, parameters) in inputs.items():
     Path(f"{action}.json").write_text(json.dumps(parameters))
-    Path(f"{action}-job.json").write_text(json.dumps({
-        "operation": operation, "project_id": project, "parameters": parameters, "device": "cpu",
-    }))
+    Path(f"{action}-job.json").write_text(
+        json.dumps(
+            {
+                "operation": operation,
+                "project_id": project,
+                "parameters": parameters,
+                "device": "cpu",
+            }
+        )
+    )
 ```
 
 ## REST
@@ -72,7 +102,11 @@ from isd_studio.client import StudioClient
 
 studio = StudioClient("http://127.0.0.1:8765")
 project = int(os.environ["PROJECT"])
-for action, submit in [("predict", studio.predict), ("interpret", studio.interpret), ("train", studio.train)]:
+for action, submit in [
+    ("predict", studio.predict),
+    ("interpret", studio.interpret),
+    ("train", studio.train),
+]:
     params = json.loads(Path(f"{action}.json").read_text())
     job = submit(params, project_id=project, device="cpu")
     print(job["id"], studio.wait(job["id"])["status"])
