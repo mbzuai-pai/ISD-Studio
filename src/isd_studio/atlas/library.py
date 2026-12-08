@@ -108,6 +108,9 @@ def inventory() -> dict[str, object]:
                 "source": f"https://huggingface.co/mbzuai-pai-lab/{name}/tree/{spec.revision}",
                 "license": "CC-BY-NC-4.0",
                 "ready": ready(name),
+                "evidence_reports": sum(
+                    1 for _ in (root() / "concepts" / name).glob("*.json")
+                ),
                 "setup_command": setup_command("install", name),
             }
         )

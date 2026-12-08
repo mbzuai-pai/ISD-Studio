@@ -1,16 +1,46 @@
 """Opt-in acquisition of the published dictionaries and feature evidence."""
 
 import argparse
+import gzip
 import json
 import os
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from urllib.request import urlopen
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
 from isd_studio.atlas import library
 from isd_studio.atlas.release import DICTIONARIES
 from isd_studio.providers import resources, riboloop
+
+
+def _download(relative: str) -> bytes:
+    url = f"{library.SOURCE}/{relative}"
+    request = Request(url, headers={"Accept-Encoding": "gzip"})
+    for attempt in range(3):
+        try:
+            with urlopen(request, timeout=120) as response:
+                data = response.read()
+                return (
+                    gzip.decompress(data)
+                    if response.headers.get("Content-Encoding") == "gzip"
+                    else data
+                )
+        except OSError as exc:
+            if (
+                isinstance(exc, HTTPError)
+                and exc.code not in {408, 429}
+                and exc.code < 500
+            ):
+                raise
+            if attempt == 2:
+                raise OSError(
+                    f"Could not download {url}. Rerun setup to resume, or use --source-directory with an acquired Atlas v2.1 site/data folder."
+                ) from exc
+            time.sleep(2**attempt)
+    raise AssertionError("Unreachable")
 
 
 def _cache_report(relative: str, source_dir: Path | None) -> None:
@@ -18,8 +48,7 @@ def _cache_report(relative: str, source_dir: Path | None) -> None:
     if target.is_file():
         return
     if source_dir is None:
-        with urlopen(f"{library.SOURCE}/{relative}", timeout=120) as response:
-            data = response.read()
+        data = _download(relative)
     else:
         data = (source_dir / relative).read_bytes()
     document = json.loads(data)
