@@ -72,15 +72,22 @@ def _require_project(db: sqlite3.Connection, project_id: int) -> sqlite3.Row:
     return row
 
 
-def _require_dataset(db: sqlite3.Connection, project_id: int, dataset_id: int) -> None:
-    if (
-        db.execute(
-            "SELECT 1 FROM datasets WHERE project_id=? AND id=?",
-            (project_id, dataset_id),
-        ).fetchone()
-        is None
-    ):
+def _require_dataset(
+    db: sqlite3.Connection, project_id: int, dataset_id: int
+) -> sqlite3.Row:
+    row: sqlite3.Row | None = db.execute(
+        "SELECT id,name,source FROM datasets WHERE project_id=? AND id=?",
+        (project_id, dataset_id),
+    ).fetchone()
+    if row is None:
         raise NotFound(f"Dataset {dataset_id} does not exist in project {project_id}")
+    return row
+
+
+def dataset_source(project_id: int, dataset_id: int) -> dict[str, object]:
+    """Identify the local input that produced the stored snapshot."""
+    with _database() as db:
+        return dict(_require_dataset(db, project_id, dataset_id))
 
 
 def list_projects() -> list[dict[str, object]]:
