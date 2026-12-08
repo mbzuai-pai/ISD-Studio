@@ -4,7 +4,9 @@ ISD Studio is a local-first workspace for interpretable AI and scientific discov
 
 The repository currently contains an installable Python package in `src/isd_studio` and the Tauri desktop shell with its React/TypeScript frontend in `apps/desktop`. The shell starts a bundled local Python service. See [desktop packaging](docs/development/desktop-packaging.md) for native builds. Scientific workflows are tracked in the [development plan](docs/development/v1.0-plan.md).
 
-For setup and local checks, see [Contributing](CONTRIBUTING.md). Follow development on the [project board](https://github.com/orgs/mbzuai-pai/projects/2).
+The first desktop workflow classifies one RNA sequence with the optional RiboLoop Alpha 10M model and exports its ranked probabilities. [Run your first prediction](docs/development/first-prediction.md).
+
+For contributor setup and local checks, see [Contributing](CONTRIBUTING.md). Follow development on the [project board](https://github.com/orgs/mbzuai-pai/projects/2).
 
 ## License
 
