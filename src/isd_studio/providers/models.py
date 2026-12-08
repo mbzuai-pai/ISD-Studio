@@ -1,0 +1,173 @@
+"""Run released model operations in RiboLoop's separately installed environment."""
+
+import json
+import subprocess
+from pathlib import Path
+from typing import Any, Protocol
+
+from isd_studio.core.provider import JsonValue
+from isd_studio.providers import resources
+from isd_studio.providers import riboloop as rl
+
+resource_cli = resources.resource_cli
+
+
+class ExecutionContext(Protocol):
+    @property
+    def device(self) -> str: ...
+
+    def progress(self, fraction: float, message: str = "") -> None: ...
+
+    def run_process(
+        self,
+        argv: list[str],
+        *,
+        input_text: str = "",
+        env: dict[str, str] | None = None,
+        timeout: float | None = None,
+    ) -> str: ...
+
+
+def model_depth(
+    model: str, depth: int | None, *, pretrained_head: bool = False
+) -> int | None:
+    resources.model_id(model)
+    maximum = resources.MODELS[model][2]
+    if maximum is None:
+        if depth not in (None, 5):
+            raise ValueError("Beta checkpoints have fixed depth T=5.")
+        return None
+    result = 12 if depth is None else depth
+    if type(result) is not int or not 4 <= result <= maximum:
+        raise ValueError(f"{model} supports Alpha depths 4–{maximum}.")
+    if pretrained_head and result != 12:
+        raise ValueError("Released Alpha heads require depth K=12.")
+    return result
+
+
+def mapped_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    if not records:
+        raise ValueError("Supply at least one RNA sequence.")
+    result = []
+    seen = set()
+    for record in records:
+        identifier = record.get("id")
+        if (
+            not isinstance(identifier, str)
+            or not identifier.strip()
+            or identifier in seen
+        ):
+            raise ValueError("Each record needs a unique, nonempty ID.")
+        seen.add(identifier)
+        result.append(
+            {
+                **record,
+                "id": identifier,
+                "sequence": rl.normalize_sequence(record.get("sequence")),
+            }
+        )
+    return result
+
+
+def run_model(
+    operation: str,
+    model: str,
+    records: list[dict[str, Any]],
+    device: str,
+    depth: int | None,
+    options: dict[str, Any],
+    context: ExecutionContext | None,
+) -> dict[str, Any]:
+    root = rl.data_root()
+    rev = resources.active_revision(root, model)
+    checkpoint = resources.checkpoint_path(root, model, rev)
+    if not rl.runtime_ready(root) or not resources.has_files(
+        checkpoint, rl.MODEL_FILES
+    ):
+        raise FileNotFoundError(
+            f"{model} ({rev[:8]}) is unavailable offline. Run the download command in Models."
+        )
+    if device not in {"cpu", "mps", "cuda"}:
+        raise ValueError("Select cpu, mps or cuda for local inference.")
+    argv = [
+        str(rl.python_path(root)),
+        "-I",
+        str(Path(__file__).with_name("models_worker.py")),
+        operation,
+        model,
+        str(checkpoint),
+        str(root / rl.HEAD_REVISION),
+    ]
+    env = rl.external_env()
+    env.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
+    payload = json.dumps(
+        {"records": records, "depth": depth, "device": device, **options}
+    )
+    if context is not None:
+        stdout = context.run_process(argv, input_text=payload, env=env)
+    else:
+        with rl.external_dll_search():
+            process = subprocess.Popen(
+                argv,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                env=env,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        stdout, error = process.communicate(payload)
+        if process.returncode:
+            raise RuntimeError(
+                f"RiboLoop failed: {error.splitlines()[-1] if error else process.returncode}"
+            )
+    return {
+        "model": model,
+        "model_id": resources.model_id(model),
+        "model_revision": rev,
+        "runtime_revision": rl.RUNTIME_REVISION,
+        "device": device,
+        "depth": depth,
+        "fixed_depth": None if model.endswith("Alpha") else 5,
+        "records": json.loads(stdout),
+    }
+
+
+def embed_batch(
+    model: str,
+    records: list[dict[str, Any]],
+    *,
+    device: str = "cpu",
+    depth: int | None = None,
+    level: str = "both",
+    context: ExecutionContext | None = None,
+) -> dict[str, Any]:
+    if level not in {"sequence", "nucleotide", "both"}:
+        raise ValueError("Embedding level must be sequence, nucleotide or both.")
+    checked = mapped_records(records)
+    selected = model_depth(model, depth)
+    return {
+        **run_model(
+            "embed", model, checked, device, selected, {"level": level}, context
+        ),
+        "level": level,
+        "width": resources.MODELS[model][1],
+    }
+
+
+def embed_job(params: dict[str, JsonValue], context: ExecutionContext) -> JsonValue:
+    from isd_studio.providers.models_api import EmbeddingRequest
+
+    req = EmbeddingRequest.model_validate(params)
+    context.progress(0.05, "Loading local checkpoint")
+    result = embed_batch(
+        req.model,
+        [r.model_dump() for r in req.records],
+        device=context.device,
+        depth=req.depth,
+        level=req.level,
+        context=context,
+    )
+    context.progress(1.0, "Embeddings ready")
+    return result
