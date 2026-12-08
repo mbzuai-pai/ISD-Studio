@@ -1,69 +1,96 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { ProviderPanel } from "./ProviderPanel";
 import {
 	exampleSequence,
 	type Prediction,
 	type ProviderStatus,
 	sequenceError,
 } from "./prediction";
+import { ResultPanel } from "./ResultPanel";
+import "./workspace.css";
 
 function Workspace() {
 	const [provider, setProvider] = useState<ProviderStatus | null>(null);
 	const [checking, setChecking] = useState(true);
 	const [statusError, setStatusError] = useState("");
 	const [setupOpen, setSetupOpen] = useState(false);
-	const [copyStatus, setCopyStatus] = useState("");
 	const [input, setInput] = useState("");
 	const [running, setRunning] = useState(false);
 	const [result, setResult] = useState<Prediction | null>(null);
-	const [predictionError, setPredictionError] = useState("");
+	const [runError, setRunError] = useState("");
 	const [exporting, setExporting] = useState(false);
-	const [exportStatus, setExportStatus] = useState("");
+	const [savedPath, setSavedPath] = useState("");
+	const [saveError, setSaveError] = useState("");
+	const form = useRef<HTMLFormElement>(null);
+	const exportRef = useRef<HTMLButtonElement>(null);
 	const sequence = input.replace(/\s/g, "").toUpperCase();
 	const invalidInput = sequenceError(sequence);
 	const native = isTauri();
 
-	const refreshProvider = useCallback(async () => {
+	const refresh = useCallback(async () => {
 		setChecking(true);
 		setStatusError("");
-		setCopyStatus("");
 		try {
 			await invoke("connect_runtime");
-			const status = await invoke<ProviderStatus>("riboloop_status");
-			setProvider(status);
-			setSetupOpen(!status.ready);
+			const current = await invoke<ProviderStatus>("riboloop_status");
+			setProvider(current);
+			setSetupOpen(!current.ready);
 		} catch (error) {
 			setProvider(null);
+			setSetupOpen(true);
 			setStatusError(String(error));
 		} finally {
 			setChecking(false);
 		}
 	}, []);
-
 	useEffect(() => {
-		if (native) void refreshProvider();
+		if (native) void refresh();
 		else setChecking(false);
-	}, [native, refreshProvider]);
+	}, [native, refresh]);
+	useEffect(() => {
+		function shortcut(e: KeyboardEvent) {
+			if (!e.ctrlKey && !e.metaKey) return;
+			if (e.key === "Enter") {
+				e.preventDefault();
+				form.current?.requestSubmit();
+			} else if (e.key.toLowerCase() === "s" && native) {
+				e.preventDefault();
+				exportRef.current?.click();
+			}
+		}
+		window.addEventListener("keydown", shortcut);
+		return () => window.removeEventListener("keydown", shortcut);
+	}, [native]);
 
 	function changeInput(value: string) {
 		setInput(value);
 		setResult(null);
-		setPredictionError("");
-		setExportStatus("");
+		setRunError("");
+		setSavedPath("");
+		setSaveError("");
 	}
 
+	const canRun =
+		!!sequence &&
+		!invalidInput &&
+		!!provider?.ready &&
+		!checking &&
+		!running &&
+		!exporting;
 	async function predict(event: React.FormEvent<HTMLFormElement>) {
 		event.preventDefault();
-		if (!sequence || invalidInput || !provider?.ready || running) return;
+		if (!canRun) return;
 		setRunning(true);
 		setResult(null);
-		setPredictionError("");
-		setExportStatus("");
+		setRunError("");
+		setSavedPath("");
+		setSaveError("");
 		try {
 			setResult(await invoke<Prediction>("predict_sequence", { sequence }));
 		} catch (error) {
-			setPredictionError(String(error));
+			setRunError(String(error));
 		} finally {
 			setRunning(false);
 		}
@@ -71,191 +98,144 @@ function Workspace() {
 
 	async function save() {
 		if (!result || exporting) return;
-		setExportStatus("");
+		setSaveError("");
+		setSavedPath("");
 		setExporting(true);
 		try {
-			const path = await invoke<string>("export_prediction", {
-				prediction: result,
-			});
-			setExportStatus(`Saved to ${path}`);
+			setSavedPath(
+				await invoke<string>("export_prediction", { prediction: result }),
+			);
 		} catch (error) {
-			setExportStatus(`Could not save the result: ${String(error)}`);
+			setSaveError(String(error));
 		} finally {
 			setExporting(false);
 		}
 	}
 
-	async function copyCommand() {
-		if (!provider?.setup_command) return;
-		try {
-			await navigator.clipboard.writeText(provider.setup_command);
-			setCopyStatus("Command copied.");
-		} catch {
-			setCopyStatus("Select and copy the command below.");
-		}
-	}
-
-	const runtimeLabel = !native
+	const state = !native
 		? "Desktop app required"
 		: checking
-			? "Connecting"
+			? "Checking…"
 			: statusError
-				? "Disconnected"
-				: "Connected";
+				? "Unavailable"
+				: provider?.ready
+					? "Ready"
+					: "Not set up";
+	const hint = !native
+		? "Open the desktop app to run locally."
+		: checking
+			? "Checking the local runtime."
+			: !provider?.ready
+				? "Set up RiboLoop to run."
+				: !sequence
+					? "Paste a sequence to run."
+					: "Runs on this computer.";
 	return (
 		<>
 			<header className="app-header">
-				<h1>ISD Studio</h1>
-				<span role="status">Local runtime · {runtimeLabel}</span>
+				<div className="header-inner">
+					<h1>
+						<b>ISD</b> Studio
+					</h1>
+					<span
+						className={`provider-chip${provider?.ready ? " ready" : ""}`}
+						role="status"
+					>
+						RiboLoop · {state}
+					</span>
+				</div>
 			</header>
 			<main>
-				<h2>RNA class prediction</h2>
-				<section aria-label="Provider" className="provider">
-					<strong>RiboLoop Alpha 10M</strong>
-					<span>
-						{provider
-							? provider.ready
-								? "Ready · Offline"
-								: "Setup required"
-							: checking
-								? "Checking provider…"
-								: "Unavailable"}
-					</span>
-					{provider && (
-						<button
-							type="button"
-							aria-expanded={setupOpen}
-							onClick={() => setSetupOpen(!setupOpen)}
-						>
-							{setupOpen ? "Hide setup" : "Provider setup"}
-						</button>
-					)}
-					{statusError && <p role="alert">{statusError}</p>}
-					{!native && (
-						<p>Open ISD Studio on your desktop to run this prediction.</p>
-					)}
-					{setupOpen && provider && (
-						<div className="setup">
-							<p>
-								Install the optional provider from the official sources using uv
-								and an internet connection. Once installed, prediction runs
-								locally.
-							</p>
-							<p>
-								RiboLoop code uses PolyForm Noncommercial 1.0.0. Model and head
-								weights use CC BY-NC 4.0.
-							</p>
-							<input
-								aria-label="Setup command"
-								readOnly
-								value={provider.setup_command}
-							/>
-							<button type="button" onClick={copyCommand}>
-								Copy setup command
-							</button>
-							<span role="status">{copyStatus}</span>
-						</div>
-					)}
-					{native && !checking && (setupOpen || statusError) && (
-						<button type="button" disabled={running} onClick={refreshProvider}>
-							Check setup
-						</button>
-					)}
-				</section>
-				<div className="workspace-columns">
-					<form onSubmit={predict} aria-label="Prediction input">
-						<label htmlFor="sequence">RNA sequence</label>
-						<button
-							type="button"
-							disabled={running}
-							onClick={() => changeInput(exampleSequence)}
-						>
-							Load example
-						</button>
-						<textarea
-							id="sequence"
-							spellCheck={false}
-							autoCapitalize="characters"
-							value={input}
-							onChange={(e) => changeInput(e.target.value)}
-							disabled={running}
-							aria-invalid={!!invalidInput}
-							aria-describedby="sequence-hint sequence-error"
-						/>
-						<p id="sequence-hint">
-							A, C, G, U · {sequence.length.toLocaleString("en-US")} / 1,022 nt
-						</p>
-						<p id="sequence-error" role="alert">
-							{invalidInput}
-						</p>
-						<button
-							type="submit"
-							disabled={
-								!provider?.ready ||
-								!sequence ||
-								!!invalidInput ||
-								running ||
-								checking
-							}
-						>
-							{running ? "Predicting…" : "Run prediction"}
-						</button>
-						{predictionError && <p role="alert">{predictionError}</p>}
-					</form>
-					<section aria-label="Prediction result" aria-busy={running}>
-						<h3>Class scores</h3>
-						{result ? (
-							<>
-								<p>
-									Predicted class <strong>{result.scores[0]?.label}</strong>
-								</p>
-								<ol aria-label="Ranked class probabilities">
-									{result.scores.map(({ label, probability }) => (
-										<li key={label}>
-											<span>{label}</span>
-											<meter
-												min={0}
-												max={1}
-												value={probability}
-												aria-label={label}
-											/>
-											<span>{(100 * probability).toFixed(2)}%</span>
-										</li>
-									))}
-								</ol>
-								<details>
-									<summary>Prediction details</summary>
-									<dl>
-										<dt>Model</dt>
-										<dd>
-											{result.model} · {result.model_revision}
-										</dd>
-										<dt>Head</dt>
-										<dd>
-											{result.head} · {result.head_revision}
-										</dd>
-										<dt>Runtime revision</dt>
-										<dd>{result.runtime_revision}</dd>
-										<dt>Depth</dt>
-										<dd>{result.depth}</dd>
-										<dt>Seed</dt>
-										<dd>{result.seed}</dd>
-									</dl>
-								</details>
-								<button type="button" disabled={exporting} onClick={save}>
-									Export JSON
-								</button>
-								<output>{exportStatus}</output>
-							</>
-						) : (
-							<p role="status">
-								{running
-									? "Running the local model…"
-									: "Run a prediction to see the ranked class scores."}
-							</p>
-						)}
-					</section>
+				<div className="page-title">
+					<h2>ncRNA class prediction</h2>
 				</div>
+				<div className="workspace-grid">
+					<div className="input-column">
+						<ProviderPanel
+							provider={provider}
+							open={setupOpen}
+							checking={checking}
+							running={running}
+							native={native}
+							error={statusError}
+							onToggle={setSetupOpen}
+							onRefresh={refresh}
+						/>
+						<form
+							ref={form}
+							className="panel sequence"
+							onSubmit={predict}
+							aria-label="Prediction input"
+						>
+							<div className="sequence-heading">
+								<label htmlFor="sequence">RNA sequence</label>
+								{input === exampleSequence && (
+									<span className="example-tag">Example</span>
+								)}
+							</div>
+							<textarea
+								id="sequence"
+								rows={6}
+								placeholder="Paste one RNA sequence"
+								spellCheck={false}
+								autoCapitalize="characters"
+								value={input}
+								onChange={(e) => changeInput(e.target.value)}
+								readOnly={running || exporting}
+								aria-invalid={!!invalidInput}
+								aria-describedby={
+									invalidInput
+										? "sequence-hint sequence-error"
+										: "sequence-hint"
+								}
+							/>
+							<div className="input-meta">
+								<span id="sequence-hint">
+									{sequence.length.toLocaleString("en-US")} / 1,022 nt
+								</span>
+								<button
+									className="text-button"
+									type="button"
+									disabled={running || exporting}
+									onClick={() => changeInput(exampleSequence)}
+								>
+									Load example
+								</button>
+							</div>
+							{invalidInput && (
+								<p id="sequence-error" role="alert" className="error">
+									<strong>Error:</strong> {invalidInput}
+								</p>
+							)}
+							<button
+								className="primary"
+								type="submit"
+								title="Run locally (⌘/Ctrl+Enter)"
+								disabled={!canRun}
+							>
+								{running ? "Running…" : runError ? "Run again" : "Run locally"}
+							</button>
+							<p className="run-note">{hint}</p>
+						</form>
+					</div>
+					<ResultPanel
+						result={result}
+						running={running}
+						error={runError}
+						exporting={exporting}
+						savedPath={savedPath}
+						saveError={saveError}
+						exportRef={exportRef}
+						onSave={save}
+					/>
+				</div>
+				<output className="sr-only">
+					{running
+						? "Running."
+						: result
+							? `Done. Top class ${result.scores[0].label}, ${result.scores[0].probability.toFixed(3)}.`
+							: ""}
+				</output>
 			</main>
 		</>
 	);

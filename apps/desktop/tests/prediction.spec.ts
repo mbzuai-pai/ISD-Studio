@@ -75,12 +75,10 @@ test("a missing provider shows the separately licensed setup and can be rechecke
 	await expect(page.getByText(/PolyForm Noncommercial 1.0.0/)).toBeVisible();
 	await page.getByRole("button", { name: "Load example" }).click();
 	await expect(
-		page.getByRole("button", { name: "Run prediction" }),
+		page.getByRole("button", { name: "Run locally" }),
 	).toBeDisabled();
-	await page.getByRole("button", { name: "Check setup" }).click();
-	await expect(
-		page.getByRole("button", { name: "Run prediction" }),
-	).toBeEnabled();
+	await page.getByRole("button", { name: "Check again" }).click();
+	await expect(page.getByRole("button", { name: "Run locally" })).toBeEnabled();
 });
 
 test("input validation, ranked scores, exact export and editing after prediction", async ({
@@ -88,7 +86,7 @@ test("input validation, ranked scores, exact export and editing after prediction
 }) => {
 	await openWorkspace(page);
 	const input = page.getByRole("textbox", { name: "RNA sequence" });
-	const run = page.getByRole("button", { name: "Run prediction" });
+	const run = page.getByRole("button", { name: "Run locally" });
 	await expect(run).toBeDisabled();
 	await input.fill("ACXT");
 	await expect(page.getByText(/Use A, C, G, or U only/)).toBeVisible();
@@ -98,13 +96,10 @@ test("input validation, ranked scores, exact export and editing after prediction
 	await expect(run).toBeDisabled();
 	await input.fill("ac\ngu");
 	await run.click();
-	await expect(
-		page
-			.getByRole("list", { name: "Ranked class probabilities" })
-			.getByRole("listitem")
-			.first(),
-	).toContainText("Class A");
-	await expect(page.getByText("87.50%")).toBeVisible();
+	await expect(page.getByRole("table").getByRole("row").nth(1)).toContainText(
+		"Class A",
+	);
+	await expect(page.getByRole("cell", { name: "0.875" })).toBeVisible();
 	await page.getByRole("button", { name: "Export JSON" }).click();
 	await expect(
 		page.getByText(/Saved to .*isd-studio-prediction.json/),

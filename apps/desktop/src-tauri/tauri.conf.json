@@ -14,7 +14,9 @@
       {
         "title": "ISD Studio",
         "width": 900,
-        "height": 640
+        "height": 640,
+        "minWidth": 560,
+        "minHeight": 480
       }
     ],
     "security": {
