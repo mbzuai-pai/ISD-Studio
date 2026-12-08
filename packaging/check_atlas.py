@@ -24,8 +24,15 @@ def check(result: dict[str, Any], sae: Path, backbone: Path) -> None:
     if config.get("architecture") != "alpha":
         raise ValueError("This reference checks an Alpha dictionary")
     model = rl.RiboLoopForMaskedLM.from_pretrained(
-        backbone, local_files_only=True
+        backbone, local_files_only=True, dtype=torch.bfloat16
     ).riboloop.eval()
+    if (
+        config["backbone"]["dtype"] != "bfloat16"
+        or result.get("backbone_dtype") != "bfloat16"
+    ):
+        raise ValueError(
+            "This release reference requires a BF16 backbone and a BF16 export"
+        )
     tokenizer = rl.RiboLoopTokenizer.from_pretrained(backbone, local_files_only=True)
     states: list[Any] = []
     queries: list[Any] = []
@@ -61,7 +68,9 @@ def check(result: dict[str, Any], sae: Path, backbone: Path) -> None:
             call = result["attention_layer"]
             section = slice(head * width, (head + 1) * width)
             q, k = queries[call][0, :, section], keys[call][0, :, section]
-            scores = (q @ k.T / math.sqrt(width)).softmax(-1)[mask][:, mask]
+            scores = (q.float() @ k.float().T / math.sqrt(width)).softmax(-1)[mask][
+                :, mask
+            ]
             expected = [
                 ("activations", encoded[:, result["feature"]], result["activations"]),
                 ("attention", scores, result["attention"]),
