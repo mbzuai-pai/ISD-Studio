@@ -14,8 +14,10 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from isd_studio.core.provider import JsonValue, dispatch
 from isd_studio.providers import riboloop
+from isd_studio.workspace_api import router as workspace_router
 
 app = FastAPI()
+app.include_router(workspace_router)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 
 
