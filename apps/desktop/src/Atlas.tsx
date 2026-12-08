@@ -72,6 +72,8 @@ type Inspection = {
 	base_pair_source: string | null;
 	stages: { stage: number; values: (number | null)[] }[];
 	stage_metric: string;
+	backbone_dtype?: string;
+	attention_normalization?: string;
 	evidence: Evidence[];
 	evidence_reports?: number;
 	evidence_expected?: number;
@@ -84,6 +86,12 @@ type Catalog = {
 	methods: string[];
 };
 const ramp = ["#fed0d3", "#f79097", "#e26976", "#ca4a5d", "#ad3448", "#8c2b3b"];
+function stageLabel(model: string, stage: number) {
+	if (!model.includes("Beta")) return `Stage ${stage}`;
+	if (stage === 0) return "0 · Prelude";
+	if (stage === 6) return "6 · Coda";
+	return `${stage} · Core pass ${stage}`;
+}
 function maximum(values: (number | null)[]) {
 	return values.reduce<number>((m, v) => (v == null ? m : Math.max(v, m)), 0);
 }
@@ -249,7 +257,7 @@ function Tracks({
 					{data.stages.map((stage, si) => (
 						<g key={stage.stage}>
 							<text x="4" y={183 + 24 * si}>
-								Stage {stage.stage}
+								{stageLabel(data.model, stage.stage)}
 							</text>
 							{data.positions.map((p, i) => (
 								<rect
@@ -384,7 +392,7 @@ function Inspector({
 				{data.stages.map((s) => (
 					<div key={s.stage}>
 						<dt>
-							Stage {s.stage} · {data.stage_metric}
+							{stageLabel(data.model, s.stage)} · {data.stage_metric}
 						</dt>
 						<dd title={String(s.values[i] ?? "")}>{numberText(s.values[i])}</dd>
 					</div>
@@ -398,6 +406,10 @@ function Inspector({
 			<p className="identifier quiet">
 				{data.model} · {data.model_revision} · {data.sae_revision} · attention
 				call {data.attention_layer}, head {data.attention_head}
+				{data.backbone_dtype ? ` · backbone ${data.backbone_dtype}` : ""}
+				{data.attention_normalization
+					? ` · ${data.attention_normalization}`
+					: ""}
 			</p>
 			<h3>Concept evidence</h3>
 			{!evidenceComplete && (
@@ -786,7 +798,9 @@ export function Atlas({
 														)
 													}
 												/>
-												{stage}
+												{sae.model.includes("Beta")
+													? stageLabel(sae.model, stage)
+													: stage}
 											</label>
 										))}
 									</div>

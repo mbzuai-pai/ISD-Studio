@@ -140,6 +140,8 @@ async function desktop(page: Page) {
 					base_pairs: [[1, 4]],
 					base_pair_source: "user-supplied dot-bracket",
 					stage_metric: "hidden RMS",
+					backbone_dtype: "bfloat16",
+					attention_normalization: "per-query row normalization",
 					stages: stages.map((stage) => ({
 						stage,
 						values: [0, stage + 0.125, stage + 0.25, stage + 0.5],
@@ -491,6 +493,9 @@ test("links feature evidence to the correct 1-based activation, attention, pair 
 	await page.getByLabel("Atlas RNA sequence").fill("ACGU");
 	await page.getByLabel("Known structure").fill("(..)");
 	await page.getByRole("button", { name: "Inspect feature" }).click();
+	await expect(page.getByText(/backbone bfloat16/)).toContainText(
+		"per-query row normalization",
+	);
 	await expect(page.getByText("reference-42", { exact: true })).toBeVisible();
 	await expect(page.getByTitle("0.8125")).toBeVisible();
 	const grid = page.getByRole("button", {
