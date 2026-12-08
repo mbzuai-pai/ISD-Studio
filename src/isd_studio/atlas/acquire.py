@@ -85,6 +85,12 @@ def resource_cli(args: list[str]) -> None:
     print("Concept definitions and their source terms:", library.CATALOG_SOURCE)
     if name:
         print(
+            f"Optional RiboLoop code: PolyForm Noncommercial 1.0.0 — https://github.com/mbzuai-pai/RiboLoop/blob/{riboloop.RUNTIME_REVISION}/LICENSE"
+        )
+        print(
+            "If needed, uv will install the separate local RiboLoop/PyTorch environment."
+        )
+        print(
             f"Dictionary and compatible backbone: CC BY-NC 4.0. Source: https://huggingface.co/mbzuai-pai-lab/{name}"
         )
         print(
@@ -102,10 +108,8 @@ def resource_cli(args: list[str]) -> None:
         return
     spec = library.dictionary(name)
     provider = riboloop.data_root()
-    if not riboloop.python_path(provider).is_file():
-        raise ValueError(
-            "Install the optional RiboLoop runtime first using --install-riboloop"
-        )
+    if not riboloop.runtime_ready(provider):
+        riboloop.ensure_runtime(provider)
     riboloop.download_files(
         provider,
         resources.model_id(spec.model),

@@ -23,9 +23,19 @@ def inspect(sae: Path, backbone: Path, params: dict[str, Any]) -> dict[str, Any]
     config, weights = published.load_sae(str(sae), device=device)
     alpha = config.get("architecture", "beta") == "alpha"
     cls = rl.RiboLoopForMaskedLM if alpha else rl.FixedSandwichForMaskedLM
+    dtype_name = config["backbone"]["dtype"]
+    if dtype_name not in {"bfloat16", "float16", "float32"}:
+        raise ValueError(f"Unrecognized released backbone precision: {dtype_name}")
+    dtype = getattr(torch, dtype_name)
     model = (
-        cls.from_pretrained(backbone, local_files_only=True).riboloop.to(device).eval()
+        cls.from_pretrained(backbone, local_files_only=True, dtype=dtype)
+        .riboloop.to(device)
+        .eval()
     )
+    if next(model.parameters()).dtype != dtype:
+        raise RuntimeError(
+            f"The backbone did not load at its released {dtype_name} precision"
+        )
     tokenizer = rl.RiboLoopTokenizer.from_pretrained(backbone, local_files_only=True)
     wanted_stages = set(params["stages"])
     states = {}
@@ -114,6 +124,7 @@ def inspect(sae: Path, backbone: Path, params: dict[str, Any]) -> dict[str, Any]
                 for i in sorted(states)
             ],
             "attention_calls_observed": calls,
+            "backbone_dtype": dtype_name,
         }
 
 
