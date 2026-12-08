@@ -32,6 +32,8 @@ def main() -> None:
             f"{ROOT / 'src/isd_studio/providers/riboloop_worker.py'}:isd_studio/providers",
             "--add-data",
             f"{ROOT / 'src/isd_studio/probe_worker.py'}:isd_studio",
+            "--add-data",
+            f"{ROOT / 'src/isd_studio/atlas/worker.py'}:isd_studio/atlas",
             "--collect-submodules",
             "uvicorn",
             "--workpath",
