@@ -5,7 +5,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
-from isd_studio.providers import models, resources, riboloop
+from isd_studio.providers import models, predictions, resources, riboloop
 
 router = APIRouter(prefix="/models")
 
@@ -47,4 +47,40 @@ def catalog(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-JOB_HANDLERS = {"models.embed": models.embed_job}
+class Substitution(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    position: int = Field(ge=1, strict=True)
+    ref: str = Field(min_length=1, max_length=1)
+    alt: str = Field(min_length=1, max_length=1)
+
+
+class PredictionRecord(SequenceRecord):
+    variants: list[Substitution] | None = None
+
+
+class PredictionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    model: str
+    workflow: str
+    records: list[PredictionRecord] = Field(min_length=1)
+    seed: int | None = None
+    depth: int | None = None
+
+
+@router.get("/workflows", response_model=None)
+def workflows(model: str = "10M-Alpha", seed: int | None = None) -> dict[str, Any]:
+    try:
+        return {
+            "workflows": [
+                predictions.workflow_info(riboloop.data_root(), model, name, seed)
+                for name in predictions.WORKFLOWS
+            ]
+        }
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+JOB_HANDLERS = {
+    "models.embed": models.embed_job,
+    "models.predict": predictions.predict_job,
+}

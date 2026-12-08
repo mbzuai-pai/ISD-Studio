@@ -194,6 +194,7 @@ def list_heads(
                 "task": task_name,
                 "seed": row["seed"],
                 "depth": 12 if name.endswith("Alpha") else None,
+                "fixed_depth": None if name.endswith("Alpha") else 5,
                 "title": row["title"],
                 "output": row["output"],
                 "revision": rl.HEAD_REVISION,
