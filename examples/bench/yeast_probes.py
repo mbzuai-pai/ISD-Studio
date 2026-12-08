@@ -198,6 +198,7 @@ def run(base: str, files: list[Path]) -> list[dict[str, Any]]:
                     "artifact_id": result["artifact_id"],
                     "counts": result["split"]["counts"],
                     "metrics": result["metrics"],
+                    "baseline": result["baseline"],
                     "selection_metric": result["selection_metric"],
                     "best_epoch": result["best_epoch"],
                     "dataset_fingerprint": result["split"]["dataset_fingerprint"],

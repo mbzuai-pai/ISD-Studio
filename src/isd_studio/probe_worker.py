@@ -184,12 +184,24 @@ def fit(data: dict[str, Any]) -> dict[str, Any]:
     }
     predictions = apply(config, [data["vectors"][i] for i in test], device)
     truth = [str(targets[i]) if classes else float(targets[i]) for i in test]
+    if classes:
+        frequencies = Counter(targets[i] for i in train)
+        baseline_value: str | float = max(classes, key=lambda label: frequencies[label])
+        baseline_name = "training majority label"
+    else:
+        baseline_value = ymean
+        baseline_name = "training mean target"
     return {
         "head": config,
         "best_epoch": best_epoch,
         "selection_metric": criterion_name,
         "history": history,
         "metrics": metrics(task, truth, predictions),
+        "baseline": {
+            "predictor": baseline_name,
+            "value": baseline_value,
+            "metrics": metrics(task, truth, [baseline_value] * len(truth)),
+        },
         "predictions": [
             {"id": data["ids"][i], "target": t, "prediction": p}
             for i, t, p in zip(test, truth, predictions, strict=True)

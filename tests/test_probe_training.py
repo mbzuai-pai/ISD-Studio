@@ -44,6 +44,7 @@ def test_head_fits_only_train_statistics_and_reloads(
         assert restored == pytest.approx(expected, abs=1e-6)
     else:
         assert restored == expected
+    assert result["baseline"]["value"] == ("0" if task == "classification" else 0.0)
     assert 1 <= result["best_epoch"] <= 5
     # Changing only held-out targets cannot affect the optimizer or epoch selection.
     data["targets"][-2:] = list(reversed(data["targets"][-2:]))
