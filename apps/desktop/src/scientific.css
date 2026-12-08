@@ -97,9 +97,7 @@
 .science-main .pad {
 	padding: 16px;
 }
-.science-stack .panel > p,
-.science-stack form > p,
-.science-stack form > details {
+.science-stack :where(.panel, form) > :where(p, details) {
 	margin: 7px 0;
 }
 .science-main label,
@@ -113,12 +111,12 @@
 .command-dialog button {
 	padding: 4px 10px;
 }
-.science-main button:not(.primary, .text-button),
+.science-main button:where(:not(.primary, .text-button)),
 .command-dialog button {
 	border: 1px solid var(--quiet);
 	background: transparent;
 }
-.science-main button:disabled {
+.science-main button:where(:disabled) {
 	border-color: var(--line);
 }
 .science-main :is(input, textarea, select),
@@ -226,13 +224,6 @@
 	padding: 3px 6px;
 	max-width: 36ch;
 }
-.record-table thead :where(th:first-child, th:nth-child(2), th:last-child) {
-	width: auto;
-	text-align: left;
-}
-.record-table tbody tr:first-child th {
-	color: var(--chalk);
-}
 .record-table tr[aria-selected="true"] {
 	background: var(--ink-3);
 }
@@ -286,7 +277,7 @@
 	max-width: none;
 	cursor: crosshair;
 }
-.track-scroll svg text {
+.track-scroll :where(svg) text {
 	fill: var(--quiet);
 	font: 10px var(--mono);
 }
@@ -377,7 +368,7 @@
 	font-size: 14px;
 	font-weight: 550;
 }
-.controls[open] > summary {
+.controls:where([open]) > summary {
 	margin-bottom: 10px;
 }
 .outcomes-column:empty {

@@ -146,24 +146,26 @@ async function desktop(page: Page) {
 					})),
 					attention_layer: j.parameters.attention_layer,
 					attention_head: j.parameters.attention_head,
-					evidence: [
-						{
-							concept_id: "hairpin",
-							concept: "Hairpin",
-							metric: "test_auprc",
-							value: 0.8125,
-							source: "fixture-release",
-							examples: [
+					evidence: sessionStorage.getItem("test-partial")
+						? []
+						: [
 								{
-									id: "reference-42",
-									title: "Fixture example",
-									position: 3,
-									split: "held-out",
-									peak: 1.75,
+									concept_id: "hairpin",
+									concept: "Hairpin",
+									metric: "test_auprc",
+									value: 0.8125,
+									source: "fixture-release",
+									examples: [
+										{
+											id: "reference-42",
+											title: "Fixture example",
+											position: 3,
+											split: "held-out",
+											peak: 1.75,
+										},
+									],
 								},
 							],
-						},
-					],
 				};
 			}
 			throw Error("Unexpected fixture job");
@@ -347,7 +349,18 @@ async function desktop(page: Page) {
 						}
 						case "atlas":
 							return {
-								saes: [sae],
+								saes: [
+									{
+										...sae,
+										setup_command:
+											"isd-runtime --atlas-resources install fixture-sae",
+										evidence_complete: !sessionStorage.getItem("test-partial"),
+										evidence_reports: sessionStorage.getItem("test-partial")
+											? 0
+											: 1,
+										evidence_expected: 1,
+									},
+								],
 								concepts: [
 									{
 										id: "hairpin",
@@ -532,4 +545,22 @@ test("cancel a queued prediction and rerun the same dataset", async ({
 	await expect(
 		page.getByRole("button", { name: "f2", exact: true }),
 	).toBeVisible();
+});
+
+test("partial SAE evidence remains resumable after the inference weights are ready", async ({
+	page,
+}) => {
+	await desktop(page);
+	await page.evaluate(() => sessionStorage.setItem("test-partial", "1"));
+	await page.getByRole("button", { name: "Atlas", exact: true }).click();
+	await expect(
+		page.getByText(/Resume setup to fetch remaining reports/),
+	).toBeVisible();
+	await page.getByLabel("Atlas RNA sequence").fill("ACGU");
+	await page.getByRole("button", { name: "Inspect feature" }).click();
+	await expect(
+		page.getByRole("heading", { name: "Concept evidence" }),
+	).toBeVisible();
+	await expect(page.getByText(/Evidence is not fully cached/)).toBeVisible();
+	await expect(page.getByText(/No published association/)).toHaveCount(0);
 });

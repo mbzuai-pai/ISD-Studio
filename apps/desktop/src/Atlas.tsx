@@ -25,6 +25,8 @@ type Sae = {
 	setup_command: string;
 	feature_count: number;
 	evidence_reports?: number;
+	evidence_expected?: number;
+	evidence_complete?: boolean;
 	stages: number[];
 	attention_calls: number;
 	attention_heads: number;
@@ -71,6 +73,9 @@ type Inspection = {
 	stages: { stage: number; values: (number | null)[] }[];
 	stage_metric: string;
 	evidence: Evidence[];
+	evidence_reports?: number;
+	evidence_expected?: number;
+	evidence_complete?: boolean;
 };
 type Catalog = {
 	saes: Sae[];
@@ -284,14 +289,22 @@ function Tracks({
 function Inspector({
 	data,
 	concepts,
+	resource,
 }: {
 	data: Inspection;
 	concepts: Concept[];
+	resource?: Sae;
 }) {
 	const [cursor, setCursor] = useState(data.positions[0] ?? 1);
 	const [target, setTarget] = useState(data.positions[0] ?? 1);
 	const i = data.positions.indexOf(cursor);
 	const j = data.positions.indexOf(target);
+	const evidenceComplete =
+		data.evidence_complete ??
+		resource?.evidence_complete ??
+		(resource?.evidence_reports != null &&
+			concepts.length > 0 &&
+			resource.evidence_reports >= concepts.length);
 	const partners = data.base_pairs
 		.filter(([a, b]) => a === cursor || b === cursor)
 		.map(([a, b]) => (a === cursor ? b : a));
@@ -387,7 +400,24 @@ function Inspector({
 				call {data.attention_layer}, head {data.attention_head}
 			</p>
 			<h3>Concept evidence</h3>
-			{!data.evidence.length && <p>Not reported in this release.</p>}
+			{!evidenceComplete && (
+				<div className="evidence">
+					<p>
+						Evidence is not fully cached. Run setup to resume the per-concept
+						reports, then inspect this feature again.
+					</p>
+					{resource?.setup_command && (
+						<pre className="file-preview">{resource.setup_command}</pre>
+					)}
+				</div>
+			)}
+			{!data.evidence.length && evidenceComplete && (
+				<p>
+					{data.evidence_complete === true
+						? "No published association for this feature in the cached release."
+						: "This saved result contains no concept association. Inspect it again after confirming the report cache."}
+				</p>
+			)}
 			{data.evidence.map((e) => {
 				const c = concepts.find((c) => c.id === e.concept_id);
 				return (
@@ -434,7 +464,11 @@ function Inspector({
 								</tbody>
 							</table>
 						) : (
-							<p className="quiet">No supporting example reported.</p>
+							<p className="quiet">
+								{evidenceComplete
+									? "No supporting example reported."
+									: "No supporting example is cached for this association."}
+							</p>
 						)}
 					</article>
 				);
@@ -479,6 +513,14 @@ export function Atlas({
 		catalog?.saes.find((s) => s.id === chosen) ??
 		catalog?.saes.find((s) => s.ready) ??
 		catalog?.saes[0];
+	const incomplete =
+		sae &&
+		!(
+			sae.evidence_complete ??
+			(sae.evidence_reports != null &&
+				!!catalog?.concepts.length &&
+				sae.evidence_reports >= catalog.concepts.length)
+		);
 	const loadCatalog = useCallback(async () => {
 		setError("");
 		try {
@@ -603,12 +645,21 @@ export function Atlas({
 								· Licence: {sae.license}
 							</p>
 						)}
-						{sae && !sae.ready && (
+						{sae && (!sae.ready || incomplete) && (
 							<>
 								<p>
 									Install the optional SAE and its compatible backbone to
 									inspect activations.
 								</p>
+								{incomplete && (
+									<p>
+										Evidence reports cached: {sae.evidence_reports ?? 0} /{" "}
+										{sae.evidence_expected ??
+											catalog?.concepts.length ??
+											"unknown"}
+										. Resume setup to fetch remaining reports.
+									</p>
+								)}
 								<pre className="file-preview">{sae.setup_command}</pre>
 							</>
 						)}
@@ -644,7 +695,7 @@ export function Atlas({
 										<option value={f.index} key={f.index}>
 											#{f.index}
 											{f.concepts.length
-												? " · " + f.concepts.map((c) => c.name).join(", ")
+												? ` · ${f.concepts.map((c) => c.name).join(", ")}`
 												: ""}
 										</option>
 									))}
@@ -799,6 +850,7 @@ export function Atlas({
 						key={job.id}
 						data={job.result as unknown as Inspection}
 						concepts={catalog?.concepts ?? []}
+						resource={catalog?.saes.find((s) => s.id === job.result?.sae)}
 					/>
 				)}
 			</div>

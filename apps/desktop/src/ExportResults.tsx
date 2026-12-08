@@ -10,7 +10,7 @@ function delim(value: unknown, sep: string) {
 				? JSON.stringify(value)
 				: String(value);
 	if (s.includes(sep) || /[\r\n"]/.test(s))
-		return '"' + s.replaceAll('"', '""') + '"';
+		return `"${s.replaceAll('"', '""')}"`;
 	return s;
 }
 export function ExportResults({

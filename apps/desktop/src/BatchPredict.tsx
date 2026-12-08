@@ -233,7 +233,7 @@ export function BatchPredict({
 		.flatMap((e) => e.artifacts)
 		.filter((a) => a.kind === "probe");
 	useEffect(() => {
-		if (presetHead !== null) setChoice("probe:" + presetHead);
+		if (presetHead !== null) setChoice(`probe:${presetHead}`);
 	}, [presetHead]);
 	useEffect(() => {
 		let current = true;
@@ -431,7 +431,7 @@ export function BatchPredict({
 										</option>
 									))}
 									{saved.map((a) => (
-										<option key={a.id} value={"probe:" + a.id}>
+										<option key={a.id} value={`probe:${a.id}`}>
 											Trained in this project · {a.name}
 										</option>
 									))}
