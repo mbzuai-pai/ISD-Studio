@@ -121,6 +121,7 @@ def inspect_job(params: dict[str, JsonValue], context: JobContext) -> JsonValue:
             "base_pair_source": "Input dot-bracket annotation"
             if request.structure
             else None,
+            **library.evidence_status(request.sae),
             "evidence": library.associations(request.sae).get(request.feature, []),
         },
     )

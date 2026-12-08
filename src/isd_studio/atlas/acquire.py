@@ -102,7 +102,7 @@ def resource_cli(args: list[str]) -> None:
         return
     spec = library.dictionary(name)
     provider = riboloop.data_root()
-    if not riboloop.python_path(provider).is_file():
+    if not riboloop.runtime_ready(provider):
         raise ValueError(
             "Install the optional RiboLoop runtime first using --install-riboloop"
         )

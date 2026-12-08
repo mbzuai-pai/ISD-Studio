@@ -62,7 +62,7 @@ def ready(sae: str) -> bool:
     from isd_studio.providers import riboloop
 
     return (
-        riboloop.python_path(riboloop.data_root()).is_file()
+        riboloop.runtime_ready(riboloop.data_root())
         and all(
             (weights(sae) / f).is_file()
             for f in ("config.json", "model.safetensors", "infer_sae.py")
@@ -89,6 +89,16 @@ def concepts() -> list[dict[str, Any]]:
     ]
 
 
+def evidence_status(sae: str) -> dict[str, int | bool]:
+    ids = {c["id"] for c in concepts()}
+    cached = {p.stem for p in (root() / "concepts" / sae).glob("*.json")}
+    return {
+        "evidence_expected": len(ids) if ids else 72,
+        "evidence_reports": len(ids & cached),
+        "evidence_complete": bool(ids) and ids <= cached,
+    }
+
+
 def inventory() -> dict[str, object]:
     saes = []
     for name, spec in DICTIONARIES.items():
@@ -108,9 +118,7 @@ def inventory() -> dict[str, object]:
                 "source": f"https://huggingface.co/mbzuai-pai-lab/{name}/tree/{spec.revision}",
                 "license": "CC-BY-NC-4.0",
                 "ready": ready(name),
-                "evidence_reports": sum(
-                    1 for _ in (root() / "concepts" / name).glob("*.json")
-                ),
+                **evidence_status(name),
                 "setup_command": setup_command("install", name),
             }
         )
@@ -191,6 +199,7 @@ def search(sae: str, q: str, offset: int, limit: int) -> dict[str, object]:
             i for i in range(spec.features) if i not in annotated
         ]
     return {
+        **evidence_status(sae),
         "total": len(indices),
         "features": [
             {
