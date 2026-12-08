@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from isd_studio import workspace
 from isd_studio.bench import Split, Strategy, split_records
 from isd_studio.core.provider import JsonValue
+from isd_studio.external import external_env
 from isd_studio.jobs import JobContext, JobHandler
 from isd_studio.paths import data_directory
 from isd_studio.probe_worker import metrics
@@ -136,7 +137,7 @@ def _run_worker(op: str, payload: dict[str, Any], context: JobContext) -> Any:
         context.run_process(
             argv,
             input_text=json.dumps(payload, allow_nan=False),
-            env=riboloop.external_env(),
+            env=external_env(),
         )
     )
 

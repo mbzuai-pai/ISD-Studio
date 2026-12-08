@@ -164,14 +164,21 @@ def run(base: str, files: list[Path]) -> list[dict[str, Any]]:
                     "epochs": 30,
                     "learning_rate": 0.005,
                     "hidden_size": 16,
-                    "split": {"strategy": "predefined", "seed": 42},
+                    "split": {
+                        "strategy": "similarity",
+                        "seed": 47,
+                        "train_fraction": 0.58,
+                        "validation_fraction": 0.21,
+                        "kmer_size": 3,
+                        "similarity_threshold": 0.8,
+                    },
                     "name": task + " " + architecture,
                 },
             )
             heldout = [
                 {"id": r["id"], "sequence": r["sequence"]}
                 for r in rows
-                if r["split"] == "test"
+                if result["split"]["assignments"][r["id"]] == "test"
             ]
             reopened = job(
                 base,
@@ -197,6 +204,7 @@ def run(base: str, files: list[Path]) -> list[dict[str, Any]]:
                     "project_id": project,
                     "artifact_id": result["artifact_id"],
                     "counts": result["split"]["counts"],
+                    "assignments": result["split"]["assignments"],
                     "metrics": result["metrics"],
                     "baseline": result["baseline"],
                     "selection_metric": result["selection_metric"],
