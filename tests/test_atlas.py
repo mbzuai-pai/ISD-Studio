@@ -108,3 +108,31 @@ def test_empty_environment_is_not_compute_ready(
         for file in files:
             (folder / file).touch()
     assert not library.ready(sae)
+
+
+def test_install_can_initialize_missing_provider_on_explicit_opt_in(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from isd_studio.atlas import acquire
+    from isd_studio.providers import riboloop
+
+    monkeypatch.setenv("ISD_STUDIO_DATA_DIR", str(tmp_path))
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "index.json").write_text(
+        json.dumps({"version": "v2.1", "fits": {"test": {}}, "concepts": []})
+    )
+    calls: list[str] = []
+    monkeypatch.setattr(
+        riboloop, "ensure_runtime", lambda root: calls.append("runtime")
+    )
+    monkeypatch.setattr(
+        riboloop, "download_files", lambda *args: calls.append("resource")
+    )
+    args = ["install", "RiboLoop-SAE-10M16X-Final", "--source-directory", str(source)]
+    monkeypatch.setattr("builtins.input", lambda prompt: "n")
+    acquire.resource_cli(args)
+    assert calls == [] and not library.root().exists()
+    monkeypatch.setattr("builtins.input", lambda prompt: "y")
+    acquire.resource_cli(args)
+    assert calls == ["runtime", "resource", "resource"]
