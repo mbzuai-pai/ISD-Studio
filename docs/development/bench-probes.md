@@ -56,9 +56,11 @@ Poll `GET /jobs/{id}` for the completed result. It contains held-out predictions
 
 The [example](../../examples/bench/yeast_probes.py) reads the GenBank records for *Saccharomyces cerevisiae* S288C [chromosome III (NC_001135.5)](https://www.ncbi.nlm.nih.gov/nuccore/NC_001135.5) and [chromosome VI (NC_001138.5)](https://www.ncbi.nlm.nih.gov/nuccore/NC_001138.5). It extracts strand-oriented tRNA and other ncRNA features, converts T to U, retains valid sequences up to 1,022 nucleotides and removes exact duplicates. It uses the annotated feature type for classification and sequence GC fraction for a regression readout.
 
-Download the two accessions as GenBank files. With the local Studio runtime running and the approved 10M-Alpha provider available, use its loopback URL:
+Download the two accessions as GenBank files. With the local Studio runtime running and the 10M-Alpha provider available, use its loopback URL:
 
 ```sh
+curl -fsSL 'https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=nuccore&id=NC_001135.5&rettype=gbwithparts&retmode=text' -o chromosome-III.gb
+curl -fsSL 'https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=nuccore&id=NC_001138.5&rettype=gbwithparts&retmode=text' -o chromosome-VI.gb
 uv run --no-project --with biopython python examples/bench/yeast_probes.py http://127.0.0.1:PORT chromosome-III.gb chromosome-VI.gb
 ```
 

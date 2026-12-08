@@ -52,3 +52,13 @@ def test_preview_and_metrics_are_available_without_provider(
         )
     )
     assert report["accuracy"] == 0.5
+
+
+def test_runtime_exposes_split_export_and_asynchronous_probe_jobs() -> None:
+    from isd_studio.runtime import JOB_HANDLERS, app
+
+    paths = app.openapi()["paths"]
+    assert "post" in paths["/bench/splits"]
+    assert "get" in paths["/bench/projects/{project_id}/probes/{artifact_id}"]
+    assert JOB_HANDLERS["models.train_probe"] is bench_api.train_job
+    assert JOB_HANDLERS["models.apply_probe"] is bench_api.apply_job
