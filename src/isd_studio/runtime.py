@@ -56,8 +56,20 @@ def predict_rna(body: PredictionInput) -> dict[str, JsonValue]:
         )
     except (TypeError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except BlockingIOError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except FileNotFoundError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except subprocess.TimeoutExpired as exc:
+        raise HTTPException(
+            status_code=504,
+            detail="The local RiboLoop prediction exceeded 180 seconds.",
+        ) from exc
+    except subprocess.CalledProcessError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"The RiboLoop worker exited with code {exc.returncode}. Re-run provider setup to repair missing dependencies or files.",
+        ) from exc
     except (subprocess.SubprocessError, OSError) as exc:
         raise HTTPException(
             status_code=502,
@@ -86,6 +98,7 @@ def main() -> None:
     def stop_when_owner_exits() -> None:
         sys.stdin.buffer.read()
         server.should_exit = True
+        riboloop.stop_predictions()
 
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))

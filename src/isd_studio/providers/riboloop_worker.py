@@ -11,7 +11,11 @@ def main() -> None:
     if operation == "download":
         repo, revision, destination, *files = args
         import_module("huggingface_hub").snapshot_download(
-            repo_id=repo, revision=revision, local_dir=destination, allow_patterns=files
+            endpoint="https://huggingface.co",
+            repo_id=repo,
+            revision=revision,
+            local_dir=destination,
+            allow_patterns=files,
         )
         return
     if operation != "predict":

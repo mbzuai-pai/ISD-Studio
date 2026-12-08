@@ -43,3 +43,18 @@ def test_declining_download_changes_nothing(
     monkeypatch.setattr("builtins.input", lambda _: "n")
     riboloop.install()
     assert not target.exists()
+
+
+def test_empty_venv_with_cached_weights_is_not_ready(tmp_path: Path) -> None:
+    python = riboloop.python_path(tmp_path)
+    python.parent.mkdir(parents=True)
+    python.touch()
+    for revision, files in (
+        (riboloop.MODEL_REVISION, riboloop.MODEL_FILES),
+        (riboloop.HEAD_REVISION, riboloop.HEAD_FILES),
+    ):
+        for name in files:
+            path = tmp_path / revision / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+    assert not riboloop.ready(tmp_path)
