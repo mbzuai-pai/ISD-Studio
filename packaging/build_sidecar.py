@@ -28,6 +28,8 @@ def main() -> None:
             "isd-runtime",
             "--add-data",
             f"{ROOT / 'src/isd_studio/providers/riboloop_worker.py'}:isd_studio/providers",
+            "--add-data",
+            f"{ROOT / 'src/isd_studio/probe_worker.py'}:isd_studio",
             "--collect-submodules",
             "uvicorn",
             "--workpath",
