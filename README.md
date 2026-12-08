@@ -6,6 +6,8 @@ The repository currently contains an installable Python package in `src/isd_stud
 
 The first desktop workflow classifies one RNA sequence with the optional RiboLoop Alpha 10M model and exports its ranked probabilities. [Run your first prediction](docs/development/first-prediction.md).
 
+The M1 runtime supports [local projects and dataset import](docs/development/workspace.md), [model resources, heads and embeddings](docs/development/model-resources.md), and [persistent CPU or accelerator jobs](docs/development/jobs.md).
+
 For contributor setup and local checks, see [Contributing](CONTRIBUTING.md). Follow development on the [project board](https://github.com/orgs/mbzuai-pai/projects/2).
 
 ## License

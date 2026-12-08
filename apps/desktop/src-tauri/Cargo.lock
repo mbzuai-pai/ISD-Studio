@@ -1478,7 +1478,7 @@ checksum = "007d6e6b91097094791302ccc6cd0588e0700ddac5c6829035bcd71eff4dc433"
 
 [[package]]
 name = "isd-studio"
-version = "0.1.0-dev.0"
+version = "0.2.0-dev.0"
 dependencies = [
  "reqwest 0.12.28",
  "serde_json",
