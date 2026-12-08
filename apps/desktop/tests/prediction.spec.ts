@@ -28,7 +28,7 @@ const prediction: Prediction = {
 
 // The browser fixture exercises React and IPC arguments. Native installation
 // and numerical comparisons are exercised separately with the real provider.
-async function openWorkspace(page: Page, ready = true) {
+async function openWorkspace(page: Page, ready = true, output = prediction) {
 	await page.addInitScript(
 		({ status, prediction }) => {
 			let checks = 0;
@@ -60,7 +60,7 @@ async function openWorkspace(page: Page, ready = true) {
 				},
 			});
 		},
-		{ status: { ...status, ready }, prediction },
+		{ status: { ...status, ready }, prediction: output },
 	);
 	await page.goto("/");
 }
@@ -108,4 +108,25 @@ test("input validation, ranked scores, exact export and editing after prediction
 	await expect(page.getByRole("button", { name: "Export JSON" })).toHaveCount(
 		0,
 	);
+});
+
+test("extreme probabilities retain a nonzero signal without presenting certainty", async ({
+	page,
+}) => {
+	await openWorkspace(page, true, {
+		...prediction,
+		scores: [
+			{ label: "Class A", probability: 0.99999535 },
+			{ label: "Class B", probability: 0.00000465 },
+		],
+	});
+	await page.getByRole("textbox", { name: "RNA sequence" }).fill("ACGU");
+	await page.getByRole("button", { name: "Run locally" }).click();
+	const table = page.getByRole("table", { name: "Ranked probabilities" });
+	await expect(
+		table.getByRole("cell", { name: ">0.999", exact: true }),
+	).toHaveAttribute("title", "0.99999535");
+	await expect(
+		table.getByRole("cell", { name: "4.65e-6", exact: true }),
+	).toHaveAttribute("title", "0.00000465");
 });

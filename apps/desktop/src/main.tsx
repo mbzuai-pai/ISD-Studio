@@ -6,6 +6,7 @@ import {
 	exampleSequence,
 	type Prediction,
 	type ProviderStatus,
+	probabilityText,
 	sequenceError,
 } from "./prediction";
 import { ResultPanel } from "./ResultPanel";
@@ -233,7 +234,7 @@ function Workspace() {
 					{running
 						? "Running."
 						: result
-							? `Done. Top class ${result.scores[0].label}, ${result.scores[0].probability.toFixed(3)}.`
+							? `Done. Top class ${result.scores[0].label}, ${probabilityText(result.scores[0].probability)}.`
 							: ""}
 				</output>
 			</main>

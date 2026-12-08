@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import type { Prediction } from "./prediction";
+import { type Prediction, probabilityText } from "./prediction";
 
 type Props = {
 	result: Prediction | null;
@@ -66,7 +66,9 @@ export function ResultPanel({
 						</div>
 						<div className="top-score">
 							<p className="field-caption">Model probability</p>
-							<strong>{top.probability.toFixed(3)}</strong>
+							<strong title={String(top.probability)}>
+								{probabilityText(top.probability)}
+							</strong>
 						</div>
 					</div>
 					<div className="score-heading">
@@ -100,7 +102,7 @@ export function ResultPanel({
 											</span>
 										</td>
 										<td className="number" title={String(probability)}>
-											{probability.toFixed(3)}
+											{probabilityText(probability)}
 										</td>
 									</tr>
 								))}

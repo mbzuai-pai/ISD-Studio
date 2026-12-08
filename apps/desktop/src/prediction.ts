@@ -31,3 +31,10 @@ export function sequenceError(sequence: string): string {
 		return "Use A, C, G, or U only. Remove FASTA headers.";
 	return "";
 }
+
+// Keep low-probability alternatives visible without implying certainty for the top class.
+export function probabilityText(value: number): string {
+	if (value > 0 && value < 0.001) return value.toExponential(2);
+	if (value >= 0.9995 && value < 1) return ">0.999";
+	return value.toFixed(3);
+}
