@@ -19,6 +19,7 @@ from isd_studio.core.provider import JsonValue, dispatch
 from isd_studio.jobs import JobHandler, Jobs
 from isd_studio.paths import data_directory
 from isd_studio.providers import riboloop
+from isd_studio.workspace_api import router as workspace_router
 
 JOB_HANDLERS: dict[str, JobHandler] = {"runtime.check_device": jobs_api.check_device}
 
@@ -35,6 +36,7 @@ async def lifespan(service: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(lifespan=lifespan)
 app.include_router(jobs_api.router)
+app.include_router(workspace_router)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 
 
