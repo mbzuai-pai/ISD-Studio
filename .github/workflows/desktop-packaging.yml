@@ -1,0 +1,120 @@
+name: Desktop packaging
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'apps/desktop/**'
+      - 'src/**'
+      - 'packaging/**'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - '.github/workflows/desktop-packaging.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/desktop/**'
+      - 'src/**'
+      - 'packaging/**'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - '.github/workflows/desktop-packaging.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rustfmt:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo fmt --manifest-path apps/desktop/src-tauri/Cargo.toml --check
+
+  build:
+    name: Build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, bundle: deb, extension: deb }
+          - { os: macos-15, bundle: dmg, extension: dmg }
+          - { os: windows-2025, bundle: nsis, extension: exe }
+    steps:
+      - uses: actions/checkout@v7
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev patchelf
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: '0.11.2'
+          python-version: '3.11'
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri -> target
+      - run: npm ci
+        working-directory: apps/desktop
+      - run: uv run --locked --extra runtime --group desktop-build python packaging/build_sidecar.py
+      - run: npm exec -- tauri build --ci --bundles ${{ matrix.bundle }} -- --locked
+        working-directory: apps/desktop
+      - uses: actions/upload-artifact@v7
+        with:
+          name: installer-${{ matrix.os }}
+          path: apps/desktop/src-tauri/target/release/bundle/${{ matrix.bundle }}/*.${{ matrix.extension }}
+          if-no-files-found: error
+
+  smoke:
+    name: Installed app (${{ matrix.os }})
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: packaging/smoke_desktop.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: installer-${{ matrix.os }}
+          path: installer
+      - name: Install DEB and run the native shell under Xvfb
+        if: runner.os == 'Linux'
+        env:
+          WEBKIT_DISABLE_DMABUF_RENDERER: '1'
+        run: |
+          sudo apt-get update
+          lscpu | grep -E '^(Architecture|Model name):'
+          sudo apt-get install -y ./installer/*.deb xvfb xauth dbus-x11
+          xvfb-run -a dbus-run-session -- python3 packaging/smoke_desktop.py /usr/bin/isd-studio
+      - name: Install app from DMG and run its native executable
+        if: runner.os == 'macOS'
+        run: |
+          sw_vers
+          sysctl -n machdep.cpu.brand_string
+          mount="$RUNNER_TEMP/isd-dmg"
+          mkdir -p "$mount" "$RUNNER_TEMP/Installed Apps"
+          hdiutil attach installer/*.dmg -readonly -nobrowse -mountpoint "$mount"
+          ditto "$mount/ISD Studio.app" "$RUNNER_TEMP/Installed Apps/ISD Studio.app"
+          hdiutil detach "$mount"
+          python3 packaging/smoke_desktop.py "$RUNNER_TEMP/Installed Apps/ISD Studio.app/Contents/MacOS/isd-studio"
+      - name: Run the per-user NSIS installer and launch the installed executable
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          (Get-CimInstance Win32_Processor).Name
+          $installer = (Get-ChildItem installer/*.exe -ErrorAction Stop).FullName
+          $destination = Join-Path $env:LOCALAPPDATA "ISD Studio Smoke"
+          $install = Start-Process $installer -ArgumentList "/S", "/D=$destination" -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "NSIS exited with $($install.ExitCode)" }
+          python packaging/smoke_desktop.py "$destination/isd-studio.exe"
