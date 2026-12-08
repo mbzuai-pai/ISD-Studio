@@ -7,7 +7,11 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tauri::{AppHandle, Manager};
 
-fn request(app: &AppHandle, method: Method, route: &str) -> Result<RequestBuilder, String> {
+pub(super) fn request(
+    app: &AppHandle,
+    method: Method,
+    route: &str,
+) -> Result<RequestBuilder, String> {
     let state = app.state::<RuntimeState>();
     let state = state.lock().map_err(|_| "Runtime lock unavailable")?;
     let port = state.as_ref().ok_or("Local runtime is disconnected")?.port;
@@ -19,7 +23,7 @@ fn request(app: &AppHandle, method: Method, route: &str) -> Result<RequestBuilde
     Ok(client.request(method, format!("http://127.0.0.1:{port}{route}")))
 }
 
-async fn response(request: RequestBuilder) -> Result<Value, String> {
+pub(super) async fn response(request: RequestBuilder) -> Result<Value, String> {
     let response = request.send().await.map_err(|error| error.to_string())?;
     let status = response.status();
     let body: Value = response.json().await.map_err(|error| error.to_string())?;
@@ -45,14 +49,18 @@ pub async fn predict_sequence(app: AppHandle, sequence: String) -> Result<Value,
     response(request).await
 }
 
-fn write_export(directory: &Path, prediction: &Value) -> io::Result<PathBuf> {
-    let json = serde_json::to_string_pretty(prediction)?;
+pub(super) fn write_export(
+    directory: &Path,
+    stem: &str,
+    extension: &str,
+    content: &str,
+) -> io::Result<PathBuf> {
     let mut number = 1;
     loop {
         let name = if number == 1 {
-            "isd-studio-prediction.json".to_owned()
+            format!("{stem}.{extension}")
         } else {
-            format!("isd-studio-prediction-{number}.json")
+            format!("{stem}-{number}.{extension}")
         };
         let path = directory.join(name);
         let mut file = match OpenOptions::new().write(true).create_new(true).open(&path) {
@@ -63,7 +71,7 @@ fn write_export(directory: &Path, prediction: &Value) -> io::Result<PathBuf> {
             }
             Err(error) => return Err(error),
         };
-        if let Err(error) = writeln!(file, "{json}") {
+        if let Err(error) = writeln!(file, "{content}") {
             drop(file);
             let _ = fs::remove_file(&path);
             return Err(error);
@@ -72,15 +80,28 @@ fn write_export(directory: &Path, prediction: &Value) -> io::Result<PathBuf> {
     }
 }
 
-#[tauri::command]
-pub fn export_prediction(app: AppHandle, prediction: Value) -> Result<PathBuf, String> {
+pub(super) fn downloads_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let downloads = app
         .path()
         .download_dir()
         .or_else(|_| app.path().home_dir().map(|home| home.join("Downloads")))
         .map_err(|error| error.to_string())?;
     fs::create_dir_all(&downloads).map_err(|error| error.to_string())?;
-    write_export(&downloads, &prediction).map_err(|error| error.to_string())
+    Ok(downloads)
+}
+
+fn write_prediction(directory: &Path, prediction: &Value) -> io::Result<PathBuf> {
+    write_export(
+        directory,
+        "isd-studio-prediction",
+        "json",
+        &serde_json::to_string_pretty(prediction)?,
+    )
+}
+
+#[tauri::command]
+pub fn export_prediction(app: AppHandle, prediction: Value) -> Result<PathBuf, String> {
+    write_prediction(&downloads_dir(&app)?, &prediction).map_err(|error| error.to_string())
 }
 
 #[cfg(test)]
@@ -97,8 +118,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("isd-export-{test_id}"));
         fs::create_dir(&dir).unwrap();
         let first = json!({"sequence":"ACGU", "scores":[{"label":"RNA", "probability":0.625}]});
-        let path = write_export(&dir, &first).unwrap();
-        let other = write_export(&dir, &json!({"sequence":"UUUU"})).unwrap();
+        let path = write_prediction(&dir, &first).unwrap();
+        let other = write_prediction(&dir, &json!({"sequence":"UUUU"})).unwrap();
         assert_ne!(path, other);
         assert_eq!(
             serde_json::from_slice::<Value>(&fs::read(path).unwrap()).unwrap(),

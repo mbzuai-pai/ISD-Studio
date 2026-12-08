@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod prediction;
+mod science;
 
 use std::io::{self, BufRead, BufReader, Write};
 use std::process::{Child, Command, Stdio};
@@ -107,7 +108,9 @@ fn main() {
             connect_runtime,
             prediction::riboloop_status,
             prediction::predict_sequence,
-            prediction::export_prediction
+            prediction::export_prediction,
+            science::scientific_request,
+            science::export_scientific_result
         ])
         .setup(|app| {
             if smoke_test() {
