@@ -1,0 +1,38 @@
+# Contributing to ISD Studio
+
+Choose an issue on the [delivery board](https://github.com/orgs/mbzuai-pai/projects/2/views/1). Open a branch from `main` and reference the issue in your pull request.
+
+## Python package
+
+From the repository root, install [uv](https://docs.astral.sh/uv/getting-started/installation/) and run the commands below. CI uses uv 0.11.2 and tests Python 3.11 and 3.14.
+
+```sh
+uv sync --locked --python 3.11
+uv run --no-sync ruff check
+uv run --no-sync ruff format --check
+uv run --no-sync mypy
+uv run --no-sync pytest
+uv build --no-sources
+```
+
+The build creates a source archive and a wheel in `dist/`. When changing dependencies, run `uv lock` and commit the updated lockfile.
+
+## Desktop frontend
+
+Use Node.js 24 and npm. From the repository root, run the following commands.
+
+```sh
+cd apps/desktop
+npm ci
+npm run check
+npx --no-install playwright install chromium
+npm test
+```
+
+`npm run check` checks formatting and lint rules. `npm test` type-checks the frontend, builds it and runs the Chromium startup test against the production bundle. On a fresh Linux machine, use `playwright install --with-deps chromium` through npx to install the browser's system dependencies. Use `npm run dev` for local development.
+
+## Review and delivery
+
+Every PR to `main` and every push to `main` runs the Python, desktop and distribution checks. Download the built frontend, wheel and source distribution from a successful Actions run.
+
+Include test results in the PR. Changes to scientific behavior also need reference inputs, model settings, expected results and an appropriate comparison. Merge after the checks pass and a maintainer reviews the change. While GitHub restricts branch protection on this private repository, maintainers apply those requirements manually. The [release checklist](https://github.com/mbzuai-pai/ISD-Studio/issues/27) tracks enforcement before release.
