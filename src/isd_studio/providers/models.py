@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from isd_studio.core.provider import JsonValue
+from isd_studio.external import external_dll_search, external_env
 from isd_studio.providers import resources
 from isd_studio.providers import riboloop as rl
 
@@ -98,7 +99,7 @@ def run_model(
         str(checkpoint),
         str(root / rl.HEAD_REVISION),
     ]
-    env = rl.external_env()
+    env = external_env()
     env.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
     payload = json.dumps(
         {"records": records, "depth": depth, "device": device, **options}
@@ -106,7 +107,7 @@ def run_model(
     if context is not None:
         stdout = context.run_process(argv, input_text=payload, env=env)
     else:
-        with rl.external_dll_search():
+        with external_dll_search():
             process = subprocess.Popen(
                 argv,
                 stdin=subprocess.PIPE,
