@@ -3,18 +3,85 @@
 import os
 import platform
 import socket
+import subprocess
 import sys
 import threading
 
 import uvicorn
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel, ConfigDict, Field
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from isd_studio.core.provider import JsonValue, dispatch
+from isd_studio.providers import riboloop
 
 app = FastAPI()
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 
 
 @app.get("/health")
 def health() -> dict[str, str | int]:
     return {"status": "ok", "pid": os.getpid(), "python": platform.python_version()}
+
+
+class PredictionInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    sequence: str = Field(max_length=16384)
+
+
+@app.get("/providers/riboloop")
+def riboloop_status() -> dict[str, str | int | bool]:
+    return {
+        "ready": riboloop.ready(riboloop.data_root()),
+        "setup_command": riboloop.setup_command(),
+        "model": riboloop.MODEL,
+        "head": riboloop.HEAD,
+        "depth": 12,
+        "seed": 44,
+    }
+
+
+@app.post("/predictions", response_model=None)
+def predict_rna(body: PredictionInput) -> dict[str, JsonValue]:
+    try:
+        result = dispatch(
+            riboloop.provider,
+            "predict",
+            {
+                "inputs": {"sequence": body.sequence},
+                "data_source": "user input",
+                "parameters": {},
+            },
+        )
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except BlockingIOError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except subprocess.TimeoutExpired as exc:
+        raise HTTPException(
+            status_code=504,
+            detail="The local RiboLoop prediction exceeded 180 seconds.",
+        ) from exc
+    except subprocess.CalledProcessError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"The RiboLoop worker exited with code {exc.returncode}. Re-run provider setup to repair missing dependencies or files.",
+        ) from exc
+    except (subprocess.SubprocessError, OSError) as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="The local RiboLoop provider failed. Check setup and try again.",
+        ) from exc
+    return {
+        **result["outputs"],
+        "model": result["model_id"],
+        "model_revision": result["model_revision"],
+        "data_source": result["data_source"],
+        **result["parameters"],
+    }
 
 
 def main() -> None:
@@ -31,6 +98,7 @@ def main() -> None:
     def stop_when_owner_exits() -> None:
         sys.stdin.buffer.read()
         server.should_exit = True
+        riboloop.stop_predictions()
 
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
@@ -41,4 +109,7 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["--install-riboloop"]:
+        riboloop.install()
+    else:
+        main()

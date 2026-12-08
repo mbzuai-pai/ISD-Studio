@@ -1,0 +1,109 @@
+use crate::RuntimeState;
+use reqwest::{Method, RequestBuilder};
+use serde_json::{json, Value};
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+use tauri::{AppHandle, Manager};
+
+fn request(app: &AppHandle, method: Method, route: &str) -> Result<RequestBuilder, String> {
+    let state = app.state::<RuntimeState>();
+    let state = state.lock().map_err(|_| "Runtime lock unavailable")?;
+    let port = state.as_ref().ok_or("Local runtime is disconnected")?.port;
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(180))
+        .build()
+        .map_err(|error| error.to_string())?;
+    Ok(client.request(method, format!("http://127.0.0.1:{port}{route}")))
+}
+
+async fn response(request: RequestBuilder) -> Result<Value, String> {
+    let response = request.send().await.map_err(|error| error.to_string())?;
+    let status = response.status();
+    let body: Value = response.json().await.map_err(|error| error.to_string())?;
+    if status.is_success() {
+        Ok(body)
+    } else {
+        Err(body["detail"]
+            .as_str()
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("Local runtime returned {status}")))
+    }
+}
+
+#[tauri::command]
+pub async fn riboloop_status(app: AppHandle) -> Result<Value, String> {
+    response(request(&app, Method::GET, "/providers/riboloop")?).await
+}
+
+#[tauri::command]
+pub async fn predict_sequence(app: AppHandle, sequence: String) -> Result<Value, String> {
+    let request =
+        request(&app, Method::POST, "/predictions")?.json(&json!({ "sequence": sequence }));
+    response(request).await
+}
+
+fn write_export(directory: &Path, prediction: &Value) -> io::Result<PathBuf> {
+    let json = serde_json::to_string_pretty(prediction)?;
+    let mut number = 1;
+    loop {
+        let name = if number == 1 {
+            "isd-studio-prediction.json".to_owned()
+        } else {
+            format!("isd-studio-prediction-{number}.json")
+        };
+        let path = directory.join(name);
+        let mut file = match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                number += 1;
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
+        if let Err(error) = writeln!(file, "{json}") {
+            drop(file);
+            let _ = fs::remove_file(&path);
+            return Err(error);
+        }
+        return Ok(path);
+    }
+}
+
+#[tauri::command]
+pub fn export_prediction(app: AppHandle, prediction: Value) -> Result<PathBuf, String> {
+    let downloads = app
+        .path()
+        .download_dir()
+        .or_else(|_| app.path().home_dir().map(|home| home.join("Downloads")))
+        .map_err(|error| error.to_string())?;
+    fs::create_dir_all(&downloads).map_err(|error| error.to_string())?;
+    write_export(&downloads, &prediction).map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn export_preserves_scores_and_an_existing_result() {
+        let test_id = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("isd-export-{test_id}"));
+        fs::create_dir(&dir).unwrap();
+        let first = json!({"sequence":"ACGU", "scores":[{"label":"RNA", "probability":0.625}]});
+        let path = write_export(&dir, &first).unwrap();
+        let other = write_export(&dir, &json!({"sequence":"UUUU"})).unwrap();
+        assert_ne!(path, other);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&fs::read(path).unwrap()).unwrap(),
+            first
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

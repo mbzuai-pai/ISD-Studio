@@ -26,6 +26,8 @@ def main() -> None:
             "--onefile",
             "--name",
             "isd-runtime",
+            "--add-data",
+            f"{ROOT / 'src/isd_studio/providers/riboloop_worker.py'}:isd_studio/providers",
             "--collect-submodules",
             "uvicorn",
             "--workpath",
