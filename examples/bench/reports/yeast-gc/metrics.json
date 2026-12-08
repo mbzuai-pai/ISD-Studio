@@ -1,0 +1,228 @@
+{
+  "name": "Held-out probe comparison",
+  "date": "2026-12-08",
+  "task": "regression",
+  "test_count": 5,
+  "eligible_count": 5,
+  "project_id": 1,
+  "dataset_fingerprint": "sha256:a01d19ab43ca5893474d5cb18aed47ae98916133c53c4805e6d64c23bfb7b9e9",
+  "primary_metric": "RMSE",
+  "bootstrap": {
+    "unit": "record",
+    "units": 5,
+    "seed": 42,
+    "replicates": 1000
+  },
+  "candidates": [
+    {
+      "job_id": 5,
+      "name": "regression linear",
+      "task": "regression",
+      "dataset": {
+        "id": 2,
+        "name": "regression.csv",
+        "source": "regression.csv"
+      },
+      "model": "10M-Alpha",
+      "model_id": "mbzuai-pai-lab/RiboLoop-FM-10M-Alpha-Base",
+      "model_revision": "f45fbee7d60a139f7f0a608054e63feb89fb1727",
+      "runtime_revision": "bd1ad93d4de5a097b64aa46cebdc2d6a2283153c",
+      "depth": 12,
+      "fixed_depth": null,
+      "architecture": "linear",
+      "device": "cpu",
+      "artifact_id": 3,
+      "parameters": {
+        "dataset_id": 2,
+        "model": "10M-Alpha",
+        "depth": 12,
+        "architecture": "linear",
+        "task": "regression",
+        "epochs": 30,
+        "learning_rate": 0.005,
+        "hidden_size": 16,
+        "split": {
+          "strategy": "similarity",
+          "seed": 47,
+          "train_fraction": 0.58,
+          "validation_fraction": 0.21,
+          "kmer_size": 3,
+          "similarity_threshold": 0.8
+        },
+        "name": "regression linear"
+      },
+      "split": {
+        "assignments": {
+          "NC_001135.5/YNCC0003C": "train",
+          "NC_001135.5/YNCC0006C": "train",
+          "NC_001135.5/YNCC0012C": "train",
+          "NC_001138.5/YNCF0001C": "train",
+          "NC_001138.5/YNCF0003C": "train",
+          "NC_001138.5/YNCF0010C": "train",
+          "NC_001138.5/YNCF0013W": "train",
+          "NC_001135.5/YNCC0002W": "train",
+          "NC_001138.5/YNCF0009C": "train",
+          "NC_001138.5/YNCF0007W": "train",
+          "NC_001138.5/YNCF0011C": "validation",
+          "NC_001135.5/YNCC0004C": "test",
+          "NC_001135.5/YNCC0001C": "train",
+          "NC_001135.5/YNCC0013W": "validation",
+          "NC_001135.5/YNCC0015W": "test",
+          "NC_001135.5/YNCC0008W": "train",
+          "NC_001138.5/YNCF0005C": "validation",
+          "NC_001135.5/YNCC0005W": "test",
+          "NC_001135.5/YNCC0007C": "train",
+          "NC_001135.5/YNCC0011W": "validation",
+          "NC_001135.5/YNCC0009C": "test",
+          "NC_001135.5/YNCC0010C": "train",
+          "NC_001138.5/YNCF0002W": "validation",
+          "NC_001135.5/YNCC0014W": "test"
+        },
+        "counts": {
+          "train": 14,
+          "validation": 5,
+          "test": 5
+        },
+        "strategy": "similarity",
+        "seed": 47,
+        "dataset_fingerprint": "sha256:a01d19ab43ca5893474d5cb18aed47ae98916133c53c4805e6d64c23bfb7b9e9",
+        "protocol": "Connected components of upper-case 3-mer set Jaccard >= 0.8; target fractions train=0.58, validation=0.21, remainder test."
+      },
+      "best_epoch": 10,
+      "selection_metric": "spearman",
+      "metrics": {
+        "mae": 0.04673414882880004,
+        "rmse": 0.06363339534435992,
+        "r2": 0.7675948376758475,
+        "spearman": 0.9
+      },
+      "baseline": {
+        "predictor": "training mean target",
+        "value": 0.46344518661499023,
+        "metrics": {
+          "mae": 0.11574643689447345,
+          "rmse": 0.13697218438347664,
+          "r2": -0.07681312501838944,
+          "spearman": null
+        }
+      },
+      "primary": {
+        "estimate": 0.06363339534435992,
+        "interval": [
+          0.014203745649976217,
+          0.09452726478292224
+        ],
+        "difference": 0.0,
+        "difference_interval": [
+          0.0,
+          0.0
+        ]
+      }
+    },
+    {
+      "job_id": 7,
+      "name": "regression mlp",
+      "task": "regression",
+      "dataset": {
+        "id": 2,
+        "name": "regression.csv",
+        "source": "regression.csv"
+      },
+      "model": "10M-Alpha",
+      "model_id": "mbzuai-pai-lab/RiboLoop-FM-10M-Alpha-Base",
+      "model_revision": "f45fbee7d60a139f7f0a608054e63feb89fb1727",
+      "runtime_revision": "bd1ad93d4de5a097b64aa46cebdc2d6a2283153c",
+      "depth": 12,
+      "fixed_depth": null,
+      "architecture": "mlp",
+      "device": "cpu",
+      "artifact_id": 4,
+      "parameters": {
+        "dataset_id": 2,
+        "model": "10M-Alpha",
+        "depth": 12,
+        "architecture": "mlp",
+        "task": "regression",
+        "epochs": 30,
+        "learning_rate": 0.005,
+        "hidden_size": 16,
+        "split": {
+          "strategy": "similarity",
+          "seed": 47,
+          "train_fraction": 0.58,
+          "validation_fraction": 0.21,
+          "kmer_size": 3,
+          "similarity_threshold": 0.8
+        },
+        "name": "regression mlp"
+      },
+      "split": {
+        "assignments": {
+          "NC_001135.5/YNCC0003C": "train",
+          "NC_001135.5/YNCC0006C": "train",
+          "NC_001135.5/YNCC0012C": "train",
+          "NC_001138.5/YNCF0001C": "train",
+          "NC_001138.5/YNCF0003C": "train",
+          "NC_001138.5/YNCF0010C": "train",
+          "NC_001138.5/YNCF0013W": "train",
+          "NC_001135.5/YNCC0002W": "train",
+          "NC_001138.5/YNCF0009C": "train",
+          "NC_001138.5/YNCF0007W": "train",
+          "NC_001138.5/YNCF0011C": "validation",
+          "NC_001135.5/YNCC0004C": "test",
+          "NC_001135.5/YNCC0001C": "train",
+          "NC_001135.5/YNCC0013W": "validation",
+          "NC_001135.5/YNCC0015W": "test",
+          "NC_001135.5/YNCC0008W": "train",
+          "NC_001138.5/YNCF0005C": "validation",
+          "NC_001135.5/YNCC0005W": "test",
+          "NC_001135.5/YNCC0007C": "train",
+          "NC_001135.5/YNCC0011W": "validation",
+          "NC_001135.5/YNCC0009C": "test",
+          "NC_001135.5/YNCC0010C": "train",
+          "NC_001138.5/YNCF0002W": "validation",
+          "NC_001135.5/YNCC0014W": "test"
+        },
+        "counts": {
+          "train": 14,
+          "validation": 5,
+          "test": 5
+        },
+        "strategy": "similarity",
+        "seed": 47,
+        "dataset_fingerprint": "sha256:a01d19ab43ca5893474d5cb18aed47ae98916133c53c4805e6d64c23bfb7b9e9",
+        "protocol": "Connected components of upper-case 3-mer set Jaccard >= 0.8; target fractions train=0.58, validation=0.21, remainder test."
+      },
+      "best_epoch": 8,
+      "selection_metric": "spearman",
+      "metrics": {
+        "mae": 0.05769535730118082,
+        "rmse": 0.07519352218489998,
+        "r2": 0.6754837613790883,
+        "spearman": 1.0
+      },
+      "baseline": {
+        "predictor": "training mean target",
+        "value": 0.46344518661499023,
+        "metrics": {
+          "mae": 0.11574643689447345,
+          "rmse": 0.13697218438347664,
+          "r2": -0.07681312501838944,
+          "spearman": null
+        }
+      },
+      "primary": {
+        "estimate": 0.07519352218489998,
+        "interval": [
+          0.022150634402527073,
+          0.11599688770124787
+        ],
+        "difference": 0.011560126840540058,
+        "difference_interval": [
+          -0.062141031328317414,
+          0.0924888177934665
+        ]
+      }
+    }
+  ]
+}

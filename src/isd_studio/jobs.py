@@ -156,12 +156,20 @@ class Jobs:
         )
         return record
 
-    def get(self, job_id: int) -> dict[str, JsonValue]:
-        with self._db() as db:
+    @classmethod
+    def read(cls, path: Path, job_id: int) -> dict[str, JsonValue]:
+        """Read a durable job without creating another queue or recovering live jobs."""
+        with closing(
+            sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=15)
+        ) as db:
+            db.row_factory = sqlite3.Row
             row = db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
         if row is None:
             raise KeyError(job_id)
-        return self._record(row)
+        return cls._record(row)
+
+    def get(self, job_id: int) -> dict[str, JsonValue]:
+        return self.read(self.path, job_id)
 
     def list(self, project_id: int | None = None) -> list[dict[str, JsonValue]]:
         query = "SELECT * FROM jobs"
