@@ -6,17 +6,36 @@ import socket
 import subprocess
 import sys
 import threading
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 import uvicorn
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from isd_studio import jobs_api
 from isd_studio.core.provider import JsonValue, dispatch
+from isd_studio.jobs import JobHandler, Jobs
+from isd_studio.paths import data_directory
 from isd_studio.providers import riboloop
 from isd_studio.workspace_api import router as workspace_router
 
-app = FastAPI()
+JOB_HANDLERS: dict[str, JobHandler] = {"runtime.check_device": jobs_api.check_device}
+
+
+@asynccontextmanager
+async def lifespan(service: FastAPI) -> AsyncIterator[None]:
+    jobs = Jobs(data_directory() / "jobs.sqlite3", JOB_HANDLERS)
+    service.state.jobs = jobs
+    try:
+        yield
+    finally:
+        jobs.close()
+
+
+app = FastAPI(lifespan=lifespan)
+app.include_router(jobs_api.router)
 app.include_router(workspace_router)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 
@@ -101,6 +120,9 @@ def main() -> None:
         sys.stdin.buffer.read()
         server.should_exit = True
         riboloop.stop_predictions()
+        jobs = getattr(app.state, "jobs", None)
+        if jobs is not None:
+            jobs.close()
 
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
