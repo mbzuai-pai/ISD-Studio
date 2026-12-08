@@ -13,4 +13,7 @@ def data_directory() -> Path:
         return Path.home() / "Library/Application Support/ISD Studio"
     if sys.platform == "win32":
         return Path(os.environ["LOCALAPPDATA"]) / "ISD Studio"
-    return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "isd-studio"
+    return (
+        Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+        / "isd-studio"
+    )
