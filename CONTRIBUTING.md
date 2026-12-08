@@ -7,7 +7,7 @@ Choose an issue on the [delivery board](https://github.com/orgs/mbzuai-pai/proje
 From the repository root, install [uv](https://docs.astral.sh/uv/getting-started/installation/) and run the commands below. CI uses uv 0.11.2 and tests Python 3.11 and 3.14.
 
 ```sh
-uv sync --locked --python 3.11
+uv sync --locked --extra runtime --python 3.11
 uv run --no-sync ruff check
 uv run --no-sync ruff format --check
 uv run --no-sync mypy
