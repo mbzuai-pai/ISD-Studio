@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod prediction;
+
 use std::io::{self, BufRead, BufReader, Write};
 use std::process::{Child, Command, Stdio};
 use std::sync::{mpsc, Mutex};
@@ -101,7 +103,12 @@ fn smoke_test() -> bool {
 fn main() {
     tauri::Builder::default()
         .manage(RuntimeState::default())
-        .invoke_handler(tauri::generate_handler![connect_runtime])
+        .invoke_handler(tauri::generate_handler![
+            connect_runtime,
+            prediction::riboloop_status,
+            prediction::predict_sequence,
+            prediction::export_prediction
+        ])
         .setup(|app| {
             if smoke_test() {
                 let window = app
