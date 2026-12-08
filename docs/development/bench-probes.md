@@ -1,0 +1,65 @@
+# Held-out evaluation and frozen probes
+
+Import a labeled CSV or TSV into a [local project](workspace.md). IDs map embeddings and predictions back to the imported records. Use classification for discrete target strings or regression for finite numeric targets. The Models view must have the selected RiboLoop checkpoint and its separately installed runtime before training.
+
+## Splits and metrics
+
+`POST /bench/splits` previews the exact assignments used by a training job:
+
+```json
+{"project_id":1,"dataset_id":1,"strategy":"group","seed":42,"train_fraction":0.7,"validation_fraction":0.15}
+```
+
+| Strategy | Assignment rule |
+| --- | --- |
+| `random` | Shuffle records from a stable ID order using the seed. |
+| `group` | Put all records sharing an imported group label in the same partition. |
+| `similarity` | Connect sequences whose sets of upper-case k-mers meet the Jaccard threshold. Keep each entire connected component together, including transitive matches. Defaults are k = 3 and threshold = 0.8; pass `kmer_size` and `similarity_threshold` to change them. This metric measures shared k-mers rather than aligned nucleotide identity. |
+| `predefined` | Honor each record's imported `train`, `validation` or `test` assignment. `val` and `valid` are accepted aliases for validation. For official datasets, select the intended named task and split before import. |
+
+Generated splits assign larger groups first and use the seed to break size ties, filling towards the target counts. Actual group-based counts can differ from the requested fractions. At least three independent units are needed for three nonempty partitions. The response gives the assignments keyed by record ID, actual counts, seed, protocol and dataset fingerprint. The fingerprint is SHA-256 over one UTF-8 JSON array per line, sorted by ID, with fields `[id,sequence,target,group,split]`, no extra spaces and a trailing newline per row.
+
+`POST /bench/metrics` accepts `{"task":"classification","targets":["A","B"],"predictions":["A","A"]}`. Classification reports accuracy and unweighted macro-F1 over labels observed in either list. Regression reports MAE, RMSE, R² and Spearman rank correlation with averaged ties. Undefined R² or correlation is returned as JSON null.
+
+## Training, export and reuse
+
+Submit `POST /jobs` with the chosen project and device:
+
+```json
+{
+  "project_id": 1,
+  "device": "cpu",
+  "operation": "models.train_probe",
+  "parameters": {
+    "dataset_id": 1, "model": "10M-Alpha", "depth": 12,
+    "architecture": "mlp", "task": "classification",
+    "split": {"strategy": "predefined", "seed": 42},
+    "epochs": 30, "learning_rate": 0.005, "hidden_size": 16
+  }
+}
+```
+
+The job extracts sequence embeddings in inference mode. A separate Torch process receives vectors and labels and optimizes only the probe. A linear head has one affine layer; the MLP adds a hidden ReLU layer. Input standardization and regression target scaling use training records. During fitting, only training records enter the optimizer. The validation objective selects the checkpoint, using accuracy for classification and Spearman for regression, with lower validation loss breaking ties. If validation regression targets are constant, use lower validation MSE. The selected head is scored once on test records. This follows the predefined-split and validation-selection conventions of the [RiboLoop-Bench RNA-Scope protocol](https://github.com/mbzuai-pai/RiboLoop-Bench/blob/753077fff793d4a62ec5cb96f78da0ff43aaf31a/docs/user/benchmarks/rnascope.md) for its ncRNA classification and Spearman regression tasks.
+
+Poll `GET /jobs/{id}` for the completed result. It contains held-out predictions and metrics, the training history, the selected epoch and the split. The saved probe JSON contains the learned weights, scaling, label order, training configuration and backbone identity. Reopen the project to find its experiment and `kind: "probe"` artifact. Use `GET /bench/projects/{project_id}/probes/{artifact_id}` to export the same file. Applying a saved probe requires its original model and runtime revision.
+
+```json
+{
+  "project_id": 1,
+  "device": "cpu",
+  "operation": "models.apply_probe",
+  "parameters": {"artifact_id": 1, "records": [{"id": "s1", "sequence": "ACGU"}]}
+}
+```
+
+## Reproduce the yeast RNA smoke experiment
+
+The [example](../../examples/bench/yeast_probes.py) reads the GenBank records for *Saccharomyces cerevisiae* S288C [chromosome III (NC_001135.5)](https://www.ncbi.nlm.nih.gov/nuccore/NC_001135.5) and [chromosome VI (NC_001138.5)](https://www.ncbi.nlm.nih.gov/nuccore/NC_001138.5). It extracts strand-oriented tRNA and other ncRNA features, converts T to U, retains valid sequences up to 1,022 nucleotides and removes exact duplicates. It uses the annotated feature type for classification and sequence GC fraction for a regression readout.
+
+Download the two accessions as GenBank files. With the local Studio runtime running and the approved 10M-Alpha provider available, use its loopback URL:
+
+```sh
+uv run --no-project --with biopython python examples/bench/yeast_probes.py http://127.0.0.1:PORT chromosome-III.gb chromosome-VI.gb
+```
+
+The example imports tRNA product or ncRNA-class group labels. It previews all four split strategies twice, checks group separation, checks every cross-partition pair against an independent k-mer Jaccard calculation, and confirms the supplied assignments. It fits linear and MLP heads, reuses the saved heads and compares their predictions to the recorded test predictions (exact class agreement, absolute regression tolerance 1e-5). The reference run used 24 unique records, partitioned by a fixed assignment within each annotation class into 14 train, 5 validation and 5 test records. These small readouts measure pipeline correctness; closely related sequences can occur in different partitions with this predefined split.

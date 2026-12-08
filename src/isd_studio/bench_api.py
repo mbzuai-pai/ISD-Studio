@@ -1,6 +1,7 @@
 """Held-out splits, metrics and disposable training processes for frozen probes."""
 
 import json
+import math
 import tempfile
 from pathlib import Path
 from typing import Any, Literal, cast
@@ -148,6 +149,16 @@ def train_job(params: dict[str, JsonValue], context: JobContext) -> JsonValue:
     for r in rows:
         if r["target"] is None:
             raise ValueError(f"Missing target in record {r['id']!r}")
+        if req.task == "regression":
+            try:
+                value = float(r["target"])
+            except ValueError as exc:
+                raise ValueError(
+                    f"Record {r['id']!r} needs a numeric regression target"
+                ) from exc
+            if not math.isfinite(value):
+                raise ValueError(f"Record {r['id']!r} needs a finite regression target")
+    dataset = workspace.dataset_source(project_id, req.dataset_id)
     context.progress(0.05, "Computing fixed sequence embeddings")
     vectors, meta = _embed(
         req.model,
@@ -188,6 +199,7 @@ def train_job(params: dict[str, JsonValue], context: JobContext) -> JsonValue:
         dataset_fingerprint=split["dataset_fingerprint"],
         seed=split["seed"],
         training={
+            "dataset": dataset,
             "split": split,
             "epochs": req.epochs,
             "learning_rate": req.learning_rate,
@@ -214,6 +226,7 @@ def train_job(params: dict[str, JsonValue], context: JobContext) -> JsonValue:
             path.unlink(missing_ok=True)
             raise
     try:
+        context.checkpoint()
         experiment, ids = workspace.save_experiment(
             project_id, req.dataset_id, req.name, [(req.name, "probe", path)]
         )
@@ -225,6 +238,8 @@ def train_job(params: dict[str, JsonValue], context: JobContext) -> JsonValue:
         {
             **result,
             **meta,
+            "project_id": project_id,
+            "dataset": dataset,
             "experiment_id": experiment,
             "artifact_id": ids[0],
             "artifact_path": str(path),

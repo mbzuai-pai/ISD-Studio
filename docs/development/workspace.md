@@ -23,3 +23,5 @@ An unsuccessful import rolls back the entire dataset and identifies the source a
 ## Experiments
 
 Use `POST /workspace/projects/{project_id}/experiments` with `{"name":"Evaluation","dataset_id":1,"artifacts":[{"name":"Scores","path":"/path/to/scores.json"}]}` to register local outputs against their input dataset. The response includes the experiment and artifact IDs. Reopen the project to find the linked outputs.
+
+For frozen-probe training, see [held-out splits and probes](bench-probes.md).
