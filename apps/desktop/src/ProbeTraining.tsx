@@ -1,8 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { RunProps } from "./BatchPredict";
 import { ExportResults } from "./ExportResults";
 import { JobView } from "./JobView";
+import { ScientificControls } from "./ScientificControls";
 import { api, errorText, numberText, type Params, running } from "./science";
 
 type Split = {
@@ -206,7 +207,10 @@ export function ProbeTraining({
 	const id = dataset?.id;
 	const labelled =
 		rows.length > 0 && rows.every((r) => r.target != null && r.target !== "");
+	const initializedDataset = useRef<number | undefined>(undefined);
 	useEffect(() => {
+		if (!rows.length || initializedDataset.current === id) return;
+		initializedDataset.current = id;
 		setPreview(null);
 		if (rows.length) {
 			const numeric = rows.every(
@@ -218,7 +222,7 @@ export function ProbeTraining({
 			setTask(numeric ? "regression" : "classification");
 			setStrategy(rows.every((r) => !!r.split) ? "predefined" : "random");
 		}
-	}, [rows]);
+	}, [rows, id]);
 	const compatible = models.filter((m) => m.capabilities.includes("embed"));
 	const selected =
 		compatible.find((m) => m.id === model) ??
@@ -284,6 +288,13 @@ export function ProbeTraining({
 		}
 	}
 	const result = job?.result;
+	const baseline = result?.baseline as
+		| {
+				predictor: string;
+				value: unknown;
+				metrics: Record<string, number | null>;
+		  }
+		| undefined;
 	const metrics = (result?.metrics ?? {}) as Record<string, unknown>;
 	const testRows = ((result?.predictions ?? []) as PredRow[]).filter(
 		(r) => r.split == null || r.split === "test",
@@ -313,310 +324,332 @@ export function ProbeTraining({
 		}
 	}
 	return (
-		<div className="science-stack">
+		<div className="science-stack science-workbench">
 			<h2>Train</h2>
-			<form className="panel pad" onSubmit={train}>
-				<h3>Train a frozen-backbone probe</h3>
-				<label>
-					Predictor name
-					<input
-						required
-						value={probeName}
-						onChange={(e) => setProbeName(e.target.value)}
-					/>
-				</label>
-				<p>
-					{dataset
-						? `${dataset.name} · ${rows.length} records`
-						: "Choose a project and a labeled dataset in Projects."}
-				</p>
-				<div className="field-grid">
-					<label>
-						Frozen backbone
-						<select
-							value={selected?.id ?? ""}
-							onChange={(e) => setModel(e.target.value)}
-						>
-							{compatible.map((m) => (
-								<option key={m.id} value={m.id}>
-									{m.id}
-									{m.ready ? "" : " · not cached"}
-								</option>
-							))}
-						</select>
-					</label>
-					<label>
-						Device
-						<select value={device} onChange={(e) => setDevice(e.target.value)}>
-							<option value="auto">Automatic</option>
-							{devices.map((d) => (
-								<option key={d.id} value={d.id}>
-									{d.name}
-								</option>
-							))}
-						</select>
-					</label>
-					<label>
-						Task
-						<select value={task} onChange={(e) => setTask(e.target.value)}>
-							<option value="classification">Classification</option>
-							<option value="regression">Regression</option>
-						</select>
-					</label>
-					<label>
-						Head type
-						<select
-							value={architecture}
-							onChange={(e) => setArchitecture(e.target.value)}
-						>
-							<option value="linear">Linear</option>
-							<option value="mlp">MLP</option>
-						</select>
-					</label>
-				</div>
-				<p className="quiet">
-					Only the head is trained.
-					{selected ? ` Backbone licence: ${selected.license}.` : ""}
-				</p>
-				{!selected?.ready && selected?.download_command && (
-					<pre className="file-preview">{selected.download_command}</pre>
-				)}
-				<fieldset onChange={() => setPreview(null)}>
-					<legend>Held-out split</legend>
-					<div className="field-grid">
+			<div className="controls-column">
+				<ScientificControls title="Train a frozen-backbone probe" job={job}>
+					<form onSubmit={train}>
 						<label>
-							Split strategy
-							<select
-								value={strategy}
-								onChange={(e) => setStrategy(e.target.value)}
-							>
-								<option value="random">Random</option>
-								<option value="group" disabled={rows.some((r) => !r.group)}>
-									Group-based
-								</option>
-								<option value="similarity">Similarity-aware</option>
-								<option
-									value="predefined"
-									disabled={rows.some((r) => !r.split)}
+							Predictor name
+							<input
+								required
+								value={probeName}
+								onChange={(e) => setProbeName(e.target.value)}
+							/>
+						</label>
+						<p>
+							{dataset
+								? `${dataset.name} · ${rows.length} records`
+								: "Choose a project and a labeled dataset in Projects."}
+						</p>
+						<div className="field-grid">
+							<label>
+								Frozen backbone
+								<select
+									value={selected?.id ?? ""}
+									onChange={(e) => setModel(e.target.value)}
 								>
-									Predefined column
-								</option>
-							</select>
-						</label>
-						<label>
-							Split seed
-							<input
-								type="number"
-								required
-								value={seed}
-								onChange={(e) => setSeed(e.target.value)}
-							/>
-						</label>
-						{strategy !== "predefined" && (
-							<>
-								<label>
-									Train fraction
-									<input
-										type="number"
-										min={0.01}
-										max={0.98}
-										step={0.01}
-										required
-										value={trainFraction}
-										onChange={(e) => setTrainFraction(e.target.value)}
-									/>
-								</label>
-								<label>
-									Validation fraction
-									<input
-										type="number"
-										min={0.01}
-										max={0.98}
-										step={0.01}
-										required
-										value={valFraction}
-										onChange={(e) => setValFraction(e.target.value)}
-									/>
-								</label>
-							</>
-						)}
-						{strategy === "similarity" && (
-							<label>
-								Similarity threshold
-								<input
-									type="number"
-									min={0}
-									max={1}
-									step={0.01}
-									required
-									value={threshold}
-									onChange={(e) => setThreshold(e.target.value)}
-								/>
+									{compatible.map((m) => (
+										<option key={m.id} value={m.id}>
+											{m.id}
+											{m.ready ? "" : " · not cached"}
+										</option>
+									))}
+								</select>
 							</label>
-						)}
-					</div>
-					<button
-						type="button"
-						className="secondary"
-						disabled={splitDisabled}
-						onClick={checkSplit}
-					>
-						Preview split
-					</button>
-					{preview && (
-						<output>
-							{Object.entries(preview.counts)
-								.map(([k, v]) => `${k}: ${v}`)
-								.join(" · ")}
-						</output>
-					)}
-				</fieldset>
-				<details>
-					<summary>Training parameters</summary>
-					<div className="field-grid">
-						<label>
-							Epochs
-							<input
-								required
-								type="number"
-								min={1}
-								value={epochs}
-								onChange={(e) => setEpochs(e.target.value)}
-							/>
-						</label>
-						<label>
-							Learning rate
-							<input
-								required
-								type="number"
-								min={0.000001}
-								step="any"
-								value={rate}
-								onChange={(e) => setRate(e.target.value)}
-							/>
-						</label>
-						{architecture === "mlp" && (
 							<label>
-								Hidden width
-								<input
-									required
-									type="number"
-									min={1}
-									value={hidden}
-									onChange={(e) => setHidden(e.target.value)}
-								/>
+								Device
+								<select
+									value={device}
+									onChange={(e) => setDevice(e.target.value)}
+								>
+									<option value="auto">Automatic</option>
+									{devices.map((d) => (
+										<option key={d.id} value={d.id}>
+											{d.name}
+										</option>
+									))}
+								</select>
 							</label>
-						)}
-					</div>
-				</details>
-				{dataset && !labelled && (
-					<p className="error">
-						Import a target column for every training record.
-					</p>
-				)}
-				{tooLong && (
-					<p className="error">
-						A sequence exceeds the selected backbone's length limit.
-					</p>
-				)}
-				<button
-					type="submit"
-					data-shortcut="run"
-					title="Run job (⌘/Ctrl+Enter)"
-					className="primary"
-					disabled={runDisabled}
-				>
-					Train head
-				</button>
-				{error && (
-					<p className="error" role="alert">
-						{error}
-					</p>
-				)}
-			</form>
-			{job && (
-				<div className="panel pad">
-					<JobView job={job} onUpdate={onUpdate} />
-				</div>
-			)}
-			{result && (
-				<section className="panel pad">
-					<h3>
-						Held-out test metrics (n ={" "}
-						{splitResult?.counts?.test ?? testRows.length})
-					</h3>
-					<dl className="metric-list">
-						{Object.entries(metrics)
-							.filter(([, v]) => typeof v === "number")
-							.map(([k, v]) => (
-								<div key={k}>
-									<dt>{k.replaceAll("_", " ")}</dt>
-									<dd title={String(v)}>{numberText(v as number)}</dd>
-								</div>
-							))}
-					</dl>
-					{Array.isArray(result.history) && (
-						<LossHistory
-							trace={result.history as Epoch[]}
-							best={result.best_epoch}
-						/>
-					)}
-					{result.task === "regression" ? (
-						<Scatter rows={testRows} />
-					) : (
-						<Confusion rows={testRows} />
-					)}
-					<p className="quiet identifier">
-						{String(result.model ?? "")} · {String(result.architecture ?? "")} ·{" "}
-						{splitResult?.strategy} · seed {splitResult?.seed} ·{" "}
-						{splitResult?.dataset_fingerprint}
-					</p>
-					{result.artifact_id != null && (
-						<button
-							type="button"
-							className="secondary"
-							onClick={() => onReuse(Number(result.artifact_id))}
-						>
-							Reload predictor with this head
-						</button>
-					)}
-					{testRows.length > 0 && (
-						<ExportResults
-							key={job?.id}
-							records={testRows as unknown as Params[]}
-							selected={null}
-							provenance={{
-								job_id: job?.id,
-								task: result.task,
-								artifact_id: result.artifact_id,
-								model: result.model,
-								device: job?.device,
-								split: result.split,
-							}}
-						/>
-					)}
-				</section>
-			)}
-			{artifacts.length > 0 && (
-				<section className="panel pad">
-					<h3>Saved project heads</h3>
-					{savedPath && <output>Saved to {savedPath}</output>}
-					{artifacts.map((a) => (
-						<div className="artifact-row" key={a.id}>
-							<strong>
-								{a.name} · #{a.id}
-							</strong>
-							<code>{a.path}</code>
-							<button type="button" onClick={() => exportProbe(a.id)}>
-								Export saved head
-							</button>
-							<button type="button" onClick={() => onReuse(a.id)}>
-								Use in Predict
-							</button>
+							<label>
+								Task
+								<select value={task} onChange={(e) => setTask(e.target.value)}>
+									<option value="classification">Classification</option>
+									<option value="regression">Regression</option>
+								</select>
+							</label>
+							<label>
+								Head type
+								<select
+									value={architecture}
+									onChange={(e) => setArchitecture(e.target.value)}
+								>
+									<option value="linear">Linear</option>
+									<option value="mlp">MLP</option>
+								</select>
+							</label>
 						</div>
-					))}
-				</section>
-			)}
+						<p className="quiet">
+							Only the head is trained.
+							{selected ? ` Backbone licence: ${selected.license}.` : ""}
+						</p>
+						{!selected?.ready && selected?.download_command && (
+							<pre className="file-preview">{selected.download_command}</pre>
+						)}
+						<fieldset onChange={() => setPreview(null)}>
+							<legend>Held-out split</legend>
+							<div className="field-grid">
+								<label>
+									Split strategy
+									<select
+										value={strategy}
+										onChange={(e) => setStrategy(e.target.value)}
+									>
+										<option value="random">Random</option>
+										<option value="group" disabled={rows.some((r) => !r.group)}>
+											Group-based
+										</option>
+										<option value="similarity">Similarity-aware</option>
+										<option
+											value="predefined"
+											disabled={rows.some((r) => !r.split)}
+										>
+											Predefined column
+										</option>
+									</select>
+								</label>
+								<label>
+									Split seed
+									<input
+										type="number"
+										required
+										value={seed}
+										onChange={(e) => setSeed(e.target.value)}
+									/>
+								</label>
+								{strategy !== "predefined" && (
+									<>
+										<label>
+											Train fraction
+											<input
+												type="number"
+												min={0.01}
+												max={0.98}
+												step={0.01}
+												required
+												value={trainFraction}
+												onChange={(e) => setTrainFraction(e.target.value)}
+											/>
+										</label>
+										<label>
+											Validation fraction
+											<input
+												type="number"
+												min={0.01}
+												max={0.98}
+												step={0.01}
+												required
+												value={valFraction}
+												onChange={(e) => setValFraction(e.target.value)}
+											/>
+										</label>
+									</>
+								)}
+								{strategy === "similarity" && (
+									<label>
+										Similarity threshold
+										<input
+											type="number"
+											min={0}
+											max={1}
+											step={0.01}
+											required
+											value={threshold}
+											onChange={(e) => setThreshold(e.target.value)}
+										/>
+									</label>
+								)}
+							</div>
+							<button
+								type="button"
+								className="secondary"
+								disabled={splitDisabled}
+								onClick={checkSplit}
+							>
+								Preview split
+							</button>
+							{preview && (
+								<output>
+									{Object.entries(preview.counts)
+										.map(([k, v]) => `${k}: ${v}`)
+										.join(" · ")}
+								</output>
+							)}
+						</fieldset>
+						<details>
+							<summary>Training parameters</summary>
+							<div className="field-grid">
+								<label>
+									Epochs
+									<input
+										required
+										type="number"
+										min={1}
+										value={epochs}
+										onChange={(e) => setEpochs(e.target.value)}
+									/>
+								</label>
+								<label>
+									Learning rate
+									<input
+										required
+										type="number"
+										min={0.000001}
+										step="any"
+										value={rate}
+										onChange={(e) => setRate(e.target.value)}
+									/>
+								</label>
+								{architecture === "mlp" && (
+									<label>
+										Hidden width
+										<input
+											required
+											type="number"
+											min={1}
+											value={hidden}
+											onChange={(e) => setHidden(e.target.value)}
+										/>
+									</label>
+								)}
+							</div>
+						</details>
+						{dataset && !labelled && (
+							<p className="error">
+								Import a target column for every training record.
+							</p>
+						)}
+						{tooLong && (
+							<p className="error">
+								A sequence exceeds the selected backbone's length limit.
+							</p>
+						)}
+						<button
+							type="submit"
+							data-shortcut="run"
+							title="Run job (⌘/Ctrl+Enter)"
+							className="primary"
+							disabled={runDisabled}
+						>
+							Train head
+						</button>
+						{error && (
+							<p className="error" role="alert">
+								{error}
+							</p>
+						)}
+					</form>
+				</ScientificControls>
+			</div>
+			<div className="outcomes-column">
+				{job && (
+					<div className="panel pad">
+						<JobView job={job} onUpdate={onUpdate} />
+					</div>
+				)}
+				{result && (
+					<section className="panel pad">
+						<h3>
+							Held-out test metrics (n ={" "}
+							{splitResult?.counts?.test ?? testRows.length})
+						</h3>
+						<dl className="metric-list">
+							{Object.entries(metrics)
+								.filter(([, v]) => typeof v === "number")
+								.map(([k, v]) => (
+									<div key={k}>
+										<dt>{k.replaceAll("_", " ")}</dt>
+										<dd title={String(v)}>{numberText(v as number)}</dd>
+									</div>
+								))}
+						</dl>
+						{baseline && (
+							<details>
+								<summary>Training-only baseline · {baseline.predictor}</summary>
+								<p>Fixed prediction: {String(baseline.value)}</p>
+								<dl>
+									{Object.entries(baseline.metrics).map(([key, value]) => (
+										<div key={key}>
+											<dt>{key.replaceAll("_", " ")}</dt>
+											<dd>{numberText(value)}</dd>
+										</div>
+									))}
+								</dl>
+							</details>
+						)}
+						{Array.isArray(result.history) && (
+							<LossHistory
+								trace={result.history as Epoch[]}
+								best={result.best_epoch}
+							/>
+						)}
+						{result.task === "regression" ? (
+							<Scatter rows={testRows} />
+						) : (
+							<Confusion rows={testRows} />
+						)}
+						<p className="quiet identifier">
+							{String(result.model ?? "")} · {String(result.architecture ?? "")}{" "}
+							· {splitResult?.strategy} · seed {splitResult?.seed} ·{" "}
+							{splitResult?.dataset_fingerprint}
+						</p>
+						{result.artifact_id != null && (
+							<button
+								type="button"
+								className="secondary"
+								onClick={() => onReuse(Number(result.artifact_id))}
+							>
+								Reload predictor with this head
+							</button>
+						)}
+						{testRows.length > 0 && (
+							<ExportResults
+								key={job?.id}
+								records={testRows as unknown as Params[]}
+								selected={null}
+								provenance={{
+									job_id: job?.id,
+									task: result.task,
+									artifact_id: result.artifact_id,
+									model: result.model,
+									device: job?.device,
+									split: result.split,
+								}}
+							/>
+						)}
+					</section>
+				)}
+				{artifacts.length > 0 && (
+					<section className="panel pad">
+						<h3>Saved project heads</h3>
+						{savedPath && <output>Saved to {savedPath}</output>}
+						{artifacts.map((a) => (
+							<div className="artifact-row" key={a.id}>
+								<strong>
+									{a.name} · #{a.id}
+								</strong>
+								<code>{a.path}</code>
+								<button type="button" onClick={() => exportProbe(a.id)}>
+									Export saved head
+								</button>
+								<button type="button" onClick={() => onReuse(a.id)}>
+									Use in Predict
+								</button>
+							</div>
+						))}
+					</section>
+				)}
+			</div>
 		</div>
 	);
 }

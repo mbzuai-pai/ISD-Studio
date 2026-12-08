@@ -219,7 +219,7 @@ export function ScientificApp() {
 		let active = true;
 		setRows([]);
 		if (!detail || !dataset) return;
-		readRecords(detail, dataset)
+		readRecords(detail, dataset, () => active)
 			.then((records) => {
 				if (active) setRows(records);
 			})
@@ -259,9 +259,13 @@ export function ScientificApp() {
 			currentProject.current !== job.project_id
 		)
 			return;
-		setJobs((old) =>
-			[job, ...old.filter((j) => j.id !== job.id)].sort((a, b) => b.id - a.id),
-		);
+		setJobs((old) => {
+			const previous = old.find((j) => j.id === job.id);
+			if (previous && !running(previous) && running(job)) return old;
+			return [job, ...old.filter((j) => j.id !== job.id)].sort(
+				(a, b) => b.id - a.id,
+			);
+		});
 		if (job.operation === "models.train_probe" && job.status === "succeeded")
 			setScope((previous) => ({ ...previous }));
 	}, []);

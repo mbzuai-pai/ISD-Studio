@@ -36,7 +36,27 @@ export function ExportResults({
 			content = JSON.stringify({ ...provenance, records: chosen }, null, 2);
 		else {
 			const sep = format === "csv" ? "," : "\t";
-			const lines = chosen.map((r) => ({ ...r, ...provenance }));
+			const { split, ...common } = provenance;
+			const splitInfo = split as
+				| {
+						assignments?: Record<string, string>;
+						strategy?: string;
+						seed?: number;
+						dataset_fingerprint?: string;
+				  }
+				| undefined;
+			const lines: Params[] = chosen.map((r) => ({
+				...r,
+				...common,
+				...(splitInfo
+					? {
+							partition: splitInfo.assignments?.[String(r.id)] ?? "",
+							split_strategy: splitInfo.strategy,
+							seed: splitInfo.seed,
+							dataset_fingerprint: splitInfo.dataset_fingerprint,
+						}
+					: {}),
+			}));
 			const keys = [...new Set(lines.flatMap((r) => Object.keys(r)))];
 			content = [
 				keys.join(sep),

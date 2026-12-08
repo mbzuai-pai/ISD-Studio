@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { AttentionMap } from "./AttentionMap";
 import { JobView } from "./JobView";
 import { sequenceError } from "./prediction";
+import { ScientificControls } from "./ScientificControls";
 import {
 	api,
 	type Device,
@@ -22,6 +24,7 @@ type Sae = {
 	ready: boolean;
 	setup_command: string;
 	feature_count: number;
+	evidence_reports?: number;
 	stages: number[];
 	attention_calls: number;
 	attention_heads: number;
@@ -99,9 +102,17 @@ function Tracks({
 }) {
 	const pattern = useId().replaceAll(":", "");
 	const n = data.positions.length;
-	const cell = n < 80 ? 12 : 6;
-	const left = 112;
-	const width = left + n * cell + 12;
+	const frame = useRef<HTMLElement>(null);
+	const [width, setWidth] = useState(560);
+	useEffect(() => {
+		if (!frame.current) return;
+		const node = frame.current;
+		const observer = new ResizeObserver(() => setWidth(node.clientWidth));
+		observer.observe(node);
+		return () => observer.disconnect();
+	}, []);
+	const left = 96;
+	const cell = Math.max(1, width - left - 12) / Math.max(n, 1);
 	const x = (i: number) => left + (i + 0.5) * cell;
 	const selected = Math.max(0, data.positions.indexOf(cursor));
 	const attention = data.attention[selected] ?? [];
@@ -113,7 +124,7 @@ function Tracks({
 	const lookup = new Map(data.positions.map((p, i) => [p, i]));
 	const height = 184 + 24 * data.stages.length;
 	return (
-		<figure className="track-figure">
+		<figure className="track-figure" ref={frame}>
 			<figcaption>Nucleotide tracks · 1-based positions</figcaption>
 			<div className="track-scroll">
 				<svg
@@ -148,7 +159,7 @@ function Tracks({
 					</defs>
 					{data.positions.map((p, i) => (
 						<g key={p}>
-							{(i === 0 || p % 10 === 0) && (
+							{(i === 0 || p % (cell < 1 ? 100 : cell < 3 ? 50 : 10) === 0) && (
 								<text x={x(i)} y={13} textAnchor="middle">
 									{p}
 								</text>
@@ -194,7 +205,7 @@ function Tracks({
 								key={p}
 								x={left + i * cell}
 								y={108 - h}
-								width={cell - 1}
+								width={Math.max(0.4, cell - 0.5)}
 								height={h}
 								fill={v == null ? `url(#${pattern})` : "var(--accent-2)"}
 							>
@@ -290,6 +301,18 @@ function Inspector({
 				Feature {data.feature} · {data.sae}
 			</h3>
 			<Tracks data={data} cursor={cursor} onCursor={setCursor} />
+			<AttentionMap
+				matrix={data.attention}
+				positions={data.positions}
+				pairs={data.base_pairs}
+				pairSource={data.base_pair_source}
+				from={cursor}
+				to={target}
+				onSelect={(a, b) => {
+					setCursor(a);
+					setTarget(b);
+				}}
+			/>
 			<div className="field-grid">
 				<label>
 					Nucleotide cursor
@@ -533,238 +556,252 @@ export function Atlas({
 		}
 	}
 	return (
-		<div className="science-stack">
+		<div className="science-stack science-workbench">
 			<h2>Atlas</h2>
-			<form onSubmit={run} className="panel pad">
-				<h3>Feature explorer</h3>
-				<div className="field-grid">
-					<label>
-						SAE release
-						<select
-							value={sae?.id ?? ""}
-							onChange={(e) => {
-								setChosen(e.target.value);
-								setOffset(0);
-							}}
-						>
-							{catalog?.saes.map((s) => (
-								<option key={s.id} value={s.id}>
-									{s.model} · {s.stage}
-									{s.ready ? "" : " · setup required"}
-								</option>
-							))}
-						</select>
-					</label>
-					<label>
-						Device
-						<select value={device} onChange={(e) => setDevice(e.target.value)}>
-							<option value="auto">Automatic</option>
-							{devices.map((d) => (
-								<option key={d.id} value={d.id}>
-									{d.name}
-								</option>
-							))}
-						</select>
-					</label>
-				</div>
-				{sae && (
-					<p className="quiet identifier">
-						{sae.id} · {sae.feature_count} features · Licence: {sae.license}
-					</p>
-				)}
-				{sae && !sae.ready && (
-					<>
-						<p>
-							Install the optional SAE and its compatible backbone to inspect
-							activations.
-						</p>
-						<pre className="file-preview">{sae.setup_command}</pre>
-					</>
-				)}
-				{catalog &&
-					!catalog.concepts.length &&
-					catalog.catalog_setup_command && (
-						<pre className="file-preview">{catalog.catalog_setup_command}</pre>
-					)}
-				<button className="text-button" type="button" onClick={loadCatalog}>
-					Refresh Atlas resources
-				</button>
-				<div className="field-grid">
-					<label>
-						Search features
-						<input
-							placeholder="Feature index or concept"
-							value={query}
-							onChange={(e) => {
-								setQuery(e.target.value);
-								setOffset(0);
-							}}
-						/>
-					</label>
-					<label>
-						Feature
-						<select
-							value={feature ?? ""}
-							onChange={(e) => setFeature(Number(e.target.value))}
-						>
-							{features.map((f) => (
-								<option value={f.index} key={f.index}>
-									#{f.index}
-									{f.concepts.length
-										? " · " + f.concepts.map((c) => c.name).join(", ")
-										: ""}
-								</option>
-							))}
-						</select>
-					</label>
-				</div>
-				<div className="row">
-					<span>{total} matching features</span>
-					<button
-						type="button"
-						disabled={!offset}
-						onClick={() => setOffset(Math.max(0, offset - 12))}
-					>
-						Previous
-					</button>
-					<button
-						type="button"
-						disabled={offset + 12 >= total}
-						onClick={() => setOffset(offset + 12)}
-					>
-						Next
-					</button>
-				</div>
-				<label>
-					Atlas RNA sequence
-					<textarea
-						value={sequence}
-						onChange={(e) => setSequence(e.target.value)}
-						rows={2}
-						spellCheck={false}
-					/>
-				</label>
-				<div className="row wrap">
-					{initialSequence && (
-						<button
-							type="button"
-							className="text-button"
-							onClick={() => setSequence(initialSequence)}
-						>
-							Use current sequence
-						</button>
-					)}
-					{rows.length > 0 && (
-						<label>
-							Use dataset record
-							<select
-								value=""
-								onChange={(e) => {
-									const row = rows.find((r) => r.id === e.target.value);
-									if (row) setSequence(row.sequence);
-								}}
-							>
-								<option value="">Choose record…</option>
-								{rows.map((r) => (
-									<option key={r.id}>{r.id}</option>
-								))}
-							</select>
-						</label>
-					)}
-				</div>
-				{invalid && (
-					<p role="alert" className="error">
-						{invalid}
-					</p>
-				)}
-				<label>
-					Known structure (optional dot-bracket)
-					<input
-						value={structure}
-						onChange={(e) => setStructure(e.target.value)}
-					/>
-				</label>
-				{sae && (
-					<>
-						<fieldset>
-							<legend>Compare computational stages</legend>
-							<div className="row wrap">
-								{sae.stages.map((stage) => (
-									<label className="check" key={stage}>
-										<input
-											type="checkbox"
-											checked={stages.includes(stage)}
-											onChange={(e) =>
-												setStages(
-													e.target.checked
-														? [...stages, stage].sort((a, b) => a - b)
-														: stages.filter((v) => v !== stage),
-												)
-											}
-										/>
-										{stage}
-									</label>
-								))}
-							</div>
-						</fieldset>
+			<div className="controls-column">
+				<ScientificControls title="Feature explorer" job={job}>
+					<form onSubmit={run}>
 						<div className="field-grid">
 							<label>
-								Attention call (0-based)
+								SAE release
+								<select
+									value={sae?.id ?? ""}
+									onChange={(e) => {
+										setChosen(e.target.value);
+										setOffset(0);
+									}}
+								>
+									{catalog?.saes.map((s) => (
+										<option key={s.id} value={s.id}>
+											{s.model} · {s.stage}
+											{s.ready ? "" : " · setup required"}
+										</option>
+									))}
+								</select>
+							</label>
+							<label>
+								Device
+								<select
+									value={device}
+									onChange={(e) => setDevice(e.target.value)}
+								>
+									<option value="auto">Automatic</option>
+									{devices.map((d) => (
+										<option key={d.id} value={d.id}>
+											{d.name}
+										</option>
+									))}
+								</select>
+							</label>
+						</div>
+						{sae && (
+							<p className="quiet identifier">
+								{sae.id} · {sae.feature_count} features
+								{sae.evidence_reports != null
+									? ` · ${sae.evidence_reports} evidence reports cached`
+									: ""}{" "}
+								· Licence: {sae.license}
+							</p>
+						)}
+						{sae && !sae.ready && (
+							<>
+								<p>
+									Install the optional SAE and its compatible backbone to
+									inspect activations.
+								</p>
+								<pre className="file-preview">{sae.setup_command}</pre>
+							</>
+						)}
+						{catalog &&
+							!catalog.concepts.length &&
+							catalog.catalog_setup_command && (
+								<pre className="file-preview">
+									{catalog.catalog_setup_command}
+								</pre>
+							)}
+						<button className="text-button" type="button" onClick={loadCatalog}>
+							Refresh Atlas resources
+						</button>
+						<div className="field-grid">
+							<label>
+								Search features
 								<input
-									type="number"
-									min={0}
-									max={sae.attention_calls - 1}
-									value={layer}
-									onChange={(e) => setLayer(Number(e.target.value))}
+									placeholder="Feature index or concept"
+									value={query}
+									onChange={(e) => {
+										setQuery(e.target.value);
+										setOffset(0);
+									}}
 								/>
 							</label>
 							<label>
-								Attention head (0-based)
-								<input
-									type="number"
-									min={0}
-									max={sae.attention_heads - 1}
-									value={head}
-									onChange={(e) => setHead(Number(e.target.value))}
-								/>
+								Feature
+								<select
+									value={feature ?? ""}
+									onChange={(e) => setFeature(Number(e.target.value))}
+								>
+									{features.map((f) => (
+										<option value={f.index} key={f.index}>
+											#{f.index}
+											{f.concepts.length
+												? " · " + f.concepts.map((c) => c.name).join(", ")
+												: ""}
+										</option>
+									))}
+								</select>
 							</label>
 						</div>
-					</>
+						<div className="row">
+							<span>{total} matching features</span>
+							<button
+								type="button"
+								disabled={!offset}
+								onClick={() => setOffset(Math.max(0, offset - 12))}
+							>
+								Previous
+							</button>
+							<button
+								type="button"
+								disabled={offset + 12 >= total}
+								onClick={() => setOffset(offset + 12)}
+							>
+								Next
+							</button>
+						</div>
+						<label>
+							Atlas RNA sequence
+							<textarea
+								value={sequence}
+								onChange={(e) => setSequence(e.target.value)}
+								rows={2}
+								spellCheck={false}
+							/>
+						</label>
+						<div className="row wrap">
+							{initialSequence && (
+								<button
+									type="button"
+									className="text-button"
+									onClick={() => setSequence(initialSequence)}
+								>
+									Use current sequence
+								</button>
+							)}
+							{rows.length > 0 && (
+								<label>
+									Use dataset record
+									<select
+										value=""
+										onChange={(e) => {
+											const row = rows.find((r) => r.id === e.target.value);
+											if (row) setSequence(row.sequence);
+										}}
+									>
+										<option value="">Choose record…</option>
+										{rows.map((r) => (
+											<option key={r.id}>{r.id}</option>
+										))}
+									</select>
+								</label>
+							)}
+						</div>
+						{invalid && (
+							<p role="alert" className="error">
+								{invalid}
+							</p>
+						)}
+						<label>
+							Known structure (optional dot-bracket)
+							<input
+								value={structure}
+								onChange={(e) => setStructure(e.target.value)}
+							/>
+						</label>
+						{sae && (
+							<>
+								<fieldset>
+									<legend>Compare computational stages</legend>
+									<div className="row wrap">
+										{sae.stages.map((stage) => (
+											<label className="check" key={stage}>
+												<input
+													type="checkbox"
+													checked={stages.includes(stage)}
+													onChange={(e) =>
+														setStages(
+															e.target.checked
+																? [...stages, stage].sort((a, b) => a - b)
+																: stages.filter((v) => v !== stage),
+														)
+													}
+												/>
+												{stage}
+											</label>
+										))}
+									</div>
+								</fieldset>
+								<div className="field-grid">
+									<label>
+										Attention call (0-based)
+										<input
+											type="number"
+											min={0}
+											max={sae.attention_calls - 1}
+											value={layer}
+											onChange={(e) => setLayer(Number(e.target.value))}
+										/>
+									</label>
+									<label>
+										Attention head (0-based)
+										<input
+											type="number"
+											min={0}
+											max={sae.attention_heads - 1}
+											value={head}
+											onChange={(e) => setHead(Number(e.target.value))}
+										/>
+									</label>
+								</div>
+							</>
+						)}
+						<button
+							type="submit"
+							data-shortcut="run"
+							title="Run job (⌘/Ctrl+Enter)"
+							className="primary"
+							disabled={
+								!sae?.ready ||
+								feature === null ||
+								!seq ||
+								!!invalid ||
+								submitting ||
+								!!(job && running(job))
+							}
+						>
+							Inspect feature
+						</button>
+					</form>
+				</ScientificControls>
+			</div>
+			<div className="outcomes-column">
+				{error && (
+					<p role="alert" className="error">
+						{error}
+					</p>
 				)}
-				<button
-					type="submit"
-					data-shortcut="run"
-					title="Run job (⌘/Ctrl+Enter)"
-					className="primary"
-					disabled={
-						!sae?.ready ||
-						feature === null ||
-						!seq ||
-						!!invalid ||
-						submitting ||
-						!!(job && running(job))
-					}
-				>
-					Inspect feature
-				</button>
-			</form>
-			{error && (
-				<p role="alert" className="error">
-					{error}
-				</p>
-			)}
-			{job && (
-				<div className="panel pad">
-					<JobView job={job} onUpdate={onUpdate} />
-				</div>
-			)}
-			{job?.result && (
-				<Inspector
-					key={job.id}
-					data={job.result as unknown as Inspection}
-					concepts={catalog?.concepts ?? []}
-				/>
-			)}
+				{job && (
+					<div className="panel pad">
+						<JobView job={job} onUpdate={onUpdate} />
+					</div>
+				)}
+				{job?.result && (
+					<Inspector
+						key={job.id}
+						data={job.result as unknown as Inspection}
+						concepts={catalog?.concepts ?? []}
+					/>
+				)}
+			</div>
 		</div>
 	);
 }

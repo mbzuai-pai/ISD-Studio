@@ -132,9 +132,13 @@ export function numberText(n: number | null | undefined) {
 		return n.toExponential(2);
 	return Number(n.toPrecision(3)).toString();
 }
-export async function readRecords(project: Project, dataset: Dataset) {
+export async function readRecords(
+	project: Project,
+	dataset: Dataset,
+	active = () => true,
+) {
 	const rows: Row[] = [];
-	while (rows.length < dataset.record_count) {
+	while (active() && rows.length < dataset.record_count) {
 		const batch = await api<Row[]>("records", {
 			projectId: project.id,
 			datasetId: dataset.id,

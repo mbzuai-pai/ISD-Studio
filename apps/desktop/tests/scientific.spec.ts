@@ -480,8 +480,24 @@ test("links feature evidence to the correct 1-based activation, attention, pair 
 	await page.getByRole("button", { name: "Inspect feature" }).click();
 	await expect(page.getByText("reference-42", { exact: true })).toBeVisible();
 	await expect(page.getByTitle("0.8125")).toBeVisible();
-	await page.getByLabel("Nucleotide cursor").fill("3");
-	await page.getByLabel("Attention target").fill("2");
+	const grid = page.getByRole("button", {
+		name: "Attention matrix cell selection",
+	});
+	const bounds = await grid.boundingBox();
+	if (!bounds) throw Error("Missing rendered attention map");
+	await grid.click({
+		position: { x: bounds.width * 0.375, y: bounds.height * 0.625 },
+	});
+	await expect(page.getByLabel("Nucleotide cursor")).toHaveValue("3");
+	await expect(page.getByLabel("Attention target")).toHaveValue("2");
+	const colors = await grid.locator("canvas").evaluate((c) => {
+		const ctx = (c as HTMLCanvasElement).getContext("2d");
+		return [
+			[1, 2],
+			[2, 1],
+		].map(([x, y]) => Array.from(ctx?.getImageData(x, y, 1, 1).data ?? []));
+	});
+	expect(colors[0]).not.toEqual(colors[1]);
 	await expect(page.getByText("Attention 3 → 2").locator("..")).toContainText(
 		"0.45",
 	);
@@ -493,4 +509,27 @@ test("links feature evidence to the correct 1-based activation, attention, pair 
 	).toContainText("3.25");
 	await page.getByLabel("Nucleotide cursor").fill("1");
 	await expect(page.getByText(/Position 1: 4/)).toBeVisible();
+});
+
+test("cancel a queued prediction and rerun the same dataset", async ({
+	page,
+}) => {
+	await desktop(page);
+	await createDataset(page, "id,sequence\nf1,ACGU\nf2,CCGU");
+	await page.getByRole("button", { name: "Predict", exact: true }).click();
+	await page.getByRole("button", { name: "Run prediction" }).click();
+	await page.getByRole("button", { name: "Cancel job" }).click();
+	await page.getByRole("button", { name: "Stop job" }).click();
+	await expect(page.getByText(/Job #1 · cancelled/)).toBeVisible();
+	const controls = page.locator("details.controls");
+	if (
+		!(await controls
+			.getByRole("button", { name: "Run prediction" })
+			.isVisible())
+	)
+		await controls.locator("summary").first().click();
+	await page.getByRole("button", { name: "Run prediction" }).click();
+	await expect(
+		page.getByRole("button", { name: "f2", exact: true }),
+	).toBeVisible();
 });

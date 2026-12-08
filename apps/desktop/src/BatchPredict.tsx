@@ -3,6 +3,7 @@ import { ExportResults } from "./ExportResults";
 import { JobView } from "./JobView";
 import { type HeadCatalog, ModelCatalog } from "./ModelCatalog";
 import { probabilityText } from "./prediction";
+import { ScientificControls } from "./ScientificControls";
 import {
 	type Artifact,
 	api,
@@ -382,211 +383,221 @@ export function BatchPredict({
 			)
 		: {};
 	return (
-		<div className="science-stack">
+		<div className="science-stack science-workbench">
 			<h2>Predict</h2>
-			<form className="panel pad" onSubmit={run}>
-				<h3>Prediction setup</h3>
-				<p>
-					{dataset
-						? `${dataset.name} · ${rows.length} records`
-						: "Choose a project and import a dataset in Projects."}
-				</p>
-				<div className="field-grid">
-					<label>
-						Foundation model
-						<select
-							disabled={!!artifact}
-							value={modelId ?? ""}
-							onChange={(e) => {
-								setModel(e.target.value);
-								setChoice("");
-								setSeed("");
-							}}
-						>
-							{models
-								.filter((m) => m.capabilities.includes("predict"))
-								.map((m) => (
-									<option key={m.id} value={m.id}>
-										{m.id}
-										{m.ready ? "" : " · not cached"}
-									</option>
-								))}
-						</select>
-					</label>
-					<label>
-						Workflow / head
-						<select
-							value={artifact ? choice : (workflow?.id ?? "")}
-							onChange={(e) => {
-								setChoice(e.target.value);
-								setSeed("");
-							}}
-						>
-							{workflows.map((w) => (
-								<option key={w.id} value={w.id}>
-									{workflowNames[w.id] ?? w.id}
-									{w.ready ? "" : " · setup required"}
-								</option>
-							))}
-							{saved.map((a) => (
-								<option key={a.id} value={"probe:" + a.id}>
-									Trained in this project · {a.name}
-								</option>
-							))}
-						</select>
-					</label>
-					{(workflow?.available_seeds?.length ?? 0) > 0 && (
-						<label>
-							Head seed
-							<select
-								value={seed || String(workflow?.seed ?? "")}
-								onChange={(e) => setSeed(e.target.value)}
-							>
-								{workflow?.available_seeds.map((v) => (
-									<option key={v}>{v}</option>
-								))}
-							</select>
-						</label>
-					)}
-					<label>
-						Device
-						<select value={device} onChange={(e) => setDevice(e.target.value)}>
-							<option value="auto">Automatic</option>
-							{devices.map((d) => (
-								<option key={d.id} value={d.id}>
-									{d.name}
-								</option>
-							))}
-						</select>
-					</label>
-				</div>
-				{selectedModel && (
-					<p className="quiet">
-						Allowed length:{" "}
-						{low === high
-							? high.toLocaleString()
-							: `${low}–${high.toLocaleString()}`}{" "}
-						nt · Licence: {selectedModel.license}
-					</p>
-				)}
-				{workflow?.head_path && (
-					<p className="identifier">
-						Head: {workflow.head_path}
-						{workflow.depth != null ? ` · depth ${workflow.depth}` : ""}
-					</p>
-				)}
-				{!selectedModel?.ready && selectedModel?.download_command && (
-					<pre className="file-preview">{selectedModel.download_command}</pre>
-				)}
-				{workflow && !workflow.ready && workflow.setup_command && (
-					<pre className="file-preview">{workflow.setup_command}</pre>
-				)}
-				{workflow?.id === "mutation_effect" && (
-					<label>
-						Observed variants (record ID, position, ref, alt)
-						<textarea
-							rows={2}
-							value={variantText}
-							onChange={(e) => setVariantText(e.target.value)}
-						/>
-					</label>
-				)}
-				{incompatible > 0 && (
-					<p className="error">
-						{incompatible} record(s) fall outside this workflow’s nucleotide
-						length range.
-					</p>
-				)}
-				<button
-					type="submit"
-					data-shortcut="run"
-					title="Run job (⌘/Ctrl+Enter)"
-					className="primary"
-					disabled={disabled || !!(job && running(job))}
-				>
-					Run prediction
-				</button>
-				{error && (
-					<p role="alert" className="error">
-						{error}
-					</p>
-				)}
-			</form>
-			{selectedModel && (
-				<ModelCatalog
-					key={selectedModel.id}
-					model={selectedModel}
-					catalog={catalog}
-					onRefresh={onRefresh}
-				/>
-			)}
-			{job && (
-				<div className="panel pad">
-					<JobView job={job} onUpdate={onUpdate} />
-				</div>
-			)}
-			{output.length > 0 && job && (
-				<section className="panel pad">
-					<h3>Prediction results</h3>
-					<div className="results-grid">
-						<div className="table-scroll">
-							<table className="record-table">
-								<thead>
-									<tr>
-										<th>Record ID</th>
-										<th>Length</th>
-										<th>Prediction</th>
-									</tr>
-								</thead>
-								<tbody>
-									{output.map((row) => (
-										<tr key={String(row.id)} aria-selected={row === selected}>
-											<th>
-												<button
-													type="button"
-													className="text-button"
-													onClick={() => setSelectedId(String(row.id))}
-												>
-													{String(row.id)}
-												</button>
-											</th>
-											<td>
-												{typeof row.sequence === "string"
-													? row.sequence.length
-													: "—"}{" "}
-												nt
-											</td>
-											<td>{summary(row)}</td>
-										</tr>
+			<div className="controls-column">
+				<ScientificControls title="Prediction setup" job={job}>
+					<form onSubmit={run}>
+						<p>
+							{dataset
+								? `${dataset.name} · ${rows.length} records`
+								: "Choose a project and import a dataset in Projects."}
+						</p>
+						<div className="field-grid">
+							<label>
+								Foundation model
+								<select
+									disabled={!!artifact}
+									value={modelId ?? ""}
+									onChange={(e) => {
+										setModel(e.target.value);
+										setChoice("");
+										setSeed("");
+									}}
+								>
+									{models
+										.filter((m) => m.capabilities.includes("predict"))
+										.map((m) => (
+											<option key={m.id} value={m.id}>
+												{m.id}
+												{m.ready ? "" : " · not cached"}
+											</option>
+										))}
+								</select>
+							</label>
+							<label>
+								Workflow / head
+								<select
+									value={artifact ? choice : (workflow?.id ?? "")}
+									onChange={(e) => {
+										setChoice(e.target.value);
+										setSeed("");
+									}}
+								>
+									{workflows.map((w) => (
+										<option key={w.id} value={w.id}>
+											{workflowNames[w.id] ?? w.id}
+											{w.ready ? "" : " · setup required"}
+										</option>
 									))}
-								</tbody>
-							</table>
+									{saved.map((a) => (
+										<option key={a.id} value={"probe:" + a.id}>
+											Trained in this project · {a.name}
+										</option>
+									))}
+								</select>
+							</label>
+							{(workflow?.available_seeds?.length ?? 0) > 0 && (
+								<label>
+									Head seed
+									<select
+										value={seed || String(workflow?.seed ?? "")}
+										onChange={(e) => setSeed(e.target.value)}
+									>
+										{workflow?.available_seeds.map((v) => (
+											<option key={v}>{v}</option>
+										))}
+									</select>
+								</label>
+							)}
+							<label>
+								Device
+								<select
+									value={device}
+									onChange={(e) => setDevice(e.target.value)}
+								>
+									<option value="auto">Automatic</option>
+									{devices.map((d) => (
+										<option key={d.id} value={d.id}>
+											{d.name}
+										</option>
+									))}
+								</select>
+							</label>
 						</div>
-						{selected && (
-							<OutputInspector
-								key={String(selected.id)}
-								record={selected}
-								onAtlas={onAtlas}
-							/>
+						{selectedModel && (
+							<p className="quiet">
+								Allowed length:{" "}
+								{low === high
+									? high.toLocaleString()
+									: `${low}–${high.toLocaleString()}`}{" "}
+								nt · Licence: {selectedModel.license}
+							</p>
 						)}
-					</div>
-					<ExportResults
-						key={job.id}
-						records={output}
-						selected={selected ? String(selected.id) : null}
-						provenance={{
-							...provenance,
-							job_id: job.id,
-							device: job.device,
-							project_id: job.project_id,
-							backbone_license:
-								models.find(
-									(m) => m.id === result?.model || m.source === result?.model,
-								)?.license ?? "See provider terms",
-						}}
+						{workflow?.head_path && (
+							<p className="identifier">
+								Head: {workflow.head_path}
+								{workflow.depth != null ? ` · depth ${workflow.depth}` : ""}
+							</p>
+						)}
+						{!selectedModel?.ready && selectedModel?.download_command && (
+							<pre className="file-preview">
+								{selectedModel.download_command}
+							</pre>
+						)}
+						{workflow && !workflow.ready && workflow.setup_command && (
+							<pre className="file-preview">{workflow.setup_command}</pre>
+						)}
+						{workflow?.id === "mutation_effect" && (
+							<label>
+								Observed variants (record ID, position, ref, alt)
+								<textarea
+									rows={2}
+									value={variantText}
+									onChange={(e) => setVariantText(e.target.value)}
+								/>
+							</label>
+						)}
+						{incompatible > 0 && (
+							<p className="error">
+								{incompatible} record(s) fall outside this workflow’s nucleotide
+								length range.
+							</p>
+						)}
+						<button
+							type="submit"
+							data-shortcut="run"
+							title="Run job (⌘/Ctrl+Enter)"
+							className="primary"
+							disabled={disabled || !!(job && running(job))}
+						>
+							Run prediction
+						</button>
+						{error && (
+							<p role="alert" className="error">
+								{error}
+							</p>
+						)}
+					</form>
+				</ScientificControls>
+				{selectedModel && (
+					<ModelCatalog
+						key={selectedModel.id}
+						model={selectedModel}
+						catalog={catalog}
+						onRefresh={onRefresh}
 					/>
-				</section>
-			)}
+				)}
+			</div>
+			<div className="outcomes-column">
+				{job && (
+					<div className="panel pad">
+						<JobView job={job} onUpdate={onUpdate} />
+					</div>
+				)}
+				{output.length > 0 && job && (
+					<section className="panel pad">
+						<h3>Prediction results</h3>
+						<div className="results-grid">
+							<div className="table-scroll">
+								<table className="record-table">
+									<thead>
+										<tr>
+											<th>Record ID</th>
+											<th>Length</th>
+											<th>Prediction</th>
+										</tr>
+									</thead>
+									<tbody>
+										{output.map((row) => (
+											<tr key={String(row.id)} aria-selected={row === selected}>
+												<th>
+													<button
+														type="button"
+														className="text-button"
+														onClick={() => setSelectedId(String(row.id))}
+													>
+														{String(row.id)}
+													</button>
+												</th>
+												<td>
+													{typeof row.sequence === "string"
+														? row.sequence.length
+														: "—"}{" "}
+													nt
+												</td>
+												<td>{summary(row)}</td>
+											</tr>
+										))}
+									</tbody>
+								</table>
+							</div>
+							{selected && (
+								<OutputInspector
+									key={String(selected.id)}
+									record={selected}
+									onAtlas={onAtlas}
+								/>
+							)}
+						</div>
+						<ExportResults
+							key={job.id}
+							records={output}
+							selected={selected ? String(selected.id) : null}
+							provenance={{
+								...provenance,
+								job_id: job.id,
+								device: job.device,
+								project_id: job.project_id,
+								backbone_license:
+									models.find(
+										(m) => m.id === result?.model || m.source === result?.model,
+									)?.license ?? "See provider terms",
+							}}
+						/>
+					</section>
+				)}
+			</div>
 		</div>
 	);
 }

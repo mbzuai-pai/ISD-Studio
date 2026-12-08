@@ -363,14 +363,14 @@ button:disabled {
 	scrollbar-width: thin;
 	margin: 5px 0;
 }
-table {
+.result table {
 	width: 100%;
 	border-spacing: 0;
 	border-collapse: separate;
 	table-layout: fixed;
 	font-size: 12px;
 }
-thead th {
+.result thead th {
 	position: sticky;
 	top: 0;
 	background: var(--ink-2);
@@ -381,29 +381,29 @@ thead th {
 	border-bottom: 1px solid var(--line-2);
 	height: 26px;
 }
-tbody td,
-tbody th {
+.result tbody td,
+.result tbody th {
 	height: 28px;
 	border-bottom: 1px solid var(--line);
 	padding-right: 4px;
 }
-tbody th {
+.result tbody th {
 	font-weight: 400;
 	text-align: left;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
-thead th:first-child {
+.result thead th:first-child {
 	width: 36px;
 }
-thead th:nth-child(2) {
+.result thead th:nth-child(2) {
 	width: 32%;
 }
-thead th:last-child {
+.result thead th:last-child {
 	text-align: right;
 }
-tbody td:first-child {
+.result tbody td:first-child {
 	color: var(--quiet);
 }
 .track,
@@ -421,15 +421,15 @@ tbody td:first-child {
 .bar {
 	background: var(--crimson);
 }
-tbody tr:first-child .bar {
+.result tbody tr:first-child .bar {
 	background: var(--pink);
 }
 .number {
 	text-align: right;
 	font-family: var(--mono);
 }
-tbody tr:first-child th,
-tbody tr:first-child .number {
+.result tbody tr:first-child th,
+.result tbody tr:first-child .number {
 	color: var(--pale);
 }
 .scientific-note {
