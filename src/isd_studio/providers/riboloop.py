@@ -65,27 +65,30 @@ def python_path(root: Path) -> Path:
     )
 
 
-def ready(root: Path) -> bool:
+def runtime_ready(root: Path) -> bool:
     venv = root / RUNTIME_REVISION
     site = venv / (
         "Lib/site-packages" if os.name == "nt" else "lib/python3.11/site-packages"
     )
+    return python_path(root).is_file() and all(
+        (site / module / "__init__.py").is_file()
+        for module in ("riboloop", "torch", "transformers", "safetensors")
+    )
+
+
+def ready(root: Path) -> bool:
     return (
-        python_path(root).is_file()
-        and all(
-            (site / module / "__init__.py").is_file()
-            for module in ("riboloop", "torch", "transformers", "safetensors")
-        )
+        runtime_ready(root)
         and all((root / MODEL_REVISION / item).is_file() for item in MODEL_FILES)
         and all((root / HEAD_REVISION / item).is_file() for item in HEAD_FILES)
     )
 
 
-def setup_command() -> str:
+def setup_command(*arguments: str) -> str:
     args = [sys.executable]
     if not getattr(sys, "frozen", False):
         args.extend(["-m", "isd_studio.runtime"])
-    args.append("--install-riboloop")
+    args.extend(arguments or ("--install-riboloop",))
     if os.name == "nt":
         return "& " + " ".join("'" + arg.replace("'", "''") + "'" for arg in args)
     return shlex.join(args)
@@ -100,27 +103,14 @@ def stop_predictions() -> None:
             _active.wait(timeout=3)
 
 
-def install() -> None:
+def ensure_runtime(root: Path) -> None:
     import shutil
 
-    print(
-        "Optional RiboLoop provider for noncommercial use.\n"
-        "Code: PolyForm Noncommercial 1.0.0 — https://github.com/mbzuai-pai/RiboLoop/blob/"
-        f"{RUNTIME_REVISION}/LICENSE\n"
-        f"Model and head: CC BY-NC 4.0 — https://huggingface.co/{MODEL} "
-        f"and https://huggingface.co/{HEADS}\n"
-        "Installation downloads the upstream runtime, CPU PyTorch, one checkpoint and one head."
-    )
-    if input(
-        "Download these separately licensed resources? [y/N] "
-    ).strip().lower() not in {"y", "yes"}:
-        return
     uv = shutil.which("uv")
     if uv is None:
         raise SystemExit(
             "Install uv from https://docs.astral.sh/uv/ and run this command again."
         )
-    root = data_root()
     root.mkdir(parents=True, exist_ok=True)
     env = external_env()
     python = python_path(root)
@@ -147,24 +137,48 @@ def install() -> None:
             check=True,
             env=env,
         )
-        for repo, revision, files in (
-            (MODEL, MODEL_REVISION, MODEL_FILES),
-            (HEADS, HEAD_REVISION, HEAD_FILES),
-        ):
-            subprocess.run(
-                [
-                    str(python),
-                    "-I",
-                    str(WORKER),
-                    "download",
-                    repo,
-                    revision,
-                    str(root / revision),
-                    *files,
-                ],
-                check=True,
-                env=env,
-            )
+
+
+def download_files(
+    root: Path, repo: str, revision: str, destination: Path, files: list[str]
+) -> None:
+    with external_dll_search():
+        subprocess.run(
+            [
+                str(python_path(root)),
+                "-I",
+                str(WORKER),
+                "download",
+                repo,
+                revision,
+                str(destination),
+                *files,
+            ],
+            env=external_env(),
+            check=True,
+        )
+
+
+def install() -> None:
+    print(
+        "Optional RiboLoop provider for noncommercial use.\n"
+        "Code: PolyForm Noncommercial 1.0.0 — https://github.com/mbzuai-pai/RiboLoop/blob/"
+        f"{RUNTIME_REVISION}/LICENSE\n"
+        f"Model and head: CC BY-NC 4.0 — https://huggingface.co/{MODEL} "
+        f"and https://huggingface.co/{HEADS}\n"
+        "Installation downloads the upstream runtime, CPU PyTorch, one checkpoint and one head."
+    )
+    if input(
+        "Download these separately licensed resources? [y/N] "
+    ).strip().lower() not in {"y", "yes"}:
+        return
+    root = data_root()
+    ensure_runtime(root)
+    for repo, revision, files in (
+        (MODEL, MODEL_REVISION, MODEL_FILES),
+        (HEADS, HEAD_REVISION, HEAD_FILES),
+    ):
+        download_files(root, repo, revision, root / revision, list(files))
     if not ready(root):
         raise RuntimeError(
             "RiboLoop setup did not produce the required files. Run setup again."
