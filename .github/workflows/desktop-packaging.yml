@@ -61,7 +61,7 @@ jobs:
           workspaces: apps/desktop/src-tauri -> target
       - run: npm ci
         working-directory: apps/desktop
-      - run: uv run --locked --extra runtime --group desktop-build python packaging/build_sidecar.py
+      - run: uv run --locked --no-dev --extra runtime --group desktop-build python packaging/build_sidecar.py
       - run: npm exec -- tauri build --ci --bundles ${{ matrix.bundle }} -- --locked
         working-directory: apps/desktop
       - uses: actions/upload-artifact@v7

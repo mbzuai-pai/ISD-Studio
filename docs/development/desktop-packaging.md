@@ -7,7 +7,7 @@ Studio bundles a Tauri 2 webview and a CPython 3.11 FastAPI service. On startup 
 Install the [Tauri platform prerequisites](https://v2.tauri.app/start/prerequisites/), stable Rust, Node.js 24 and uv. From the repository root:
 
 ```sh
-uv run --locked --python 3.11 --extra runtime --group desktop-build python packaging/build_sidecar.py
+uv run --locked --no-dev --python 3.11 --extra runtime --group desktop-build python packaging/build_sidecar.py
 cd apps/desktop
 npm ci
 npm exec -- tauri build --bundles deb -- --locked
