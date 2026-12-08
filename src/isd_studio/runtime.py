@@ -52,6 +52,11 @@ app.include_router(workspace_router)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 
 
+@app.get("/operations")
+def operations() -> dict[str, list[str]]:
+    return {"operations": sorted(JOB_HANDLERS)}
+
+
 @app.get("/health")
 def health() -> dict[str, str | int]:
     return {"status": "ok", "pid": os.getpid(), "python": platform.python_version()}
@@ -137,7 +142,7 @@ def main() -> None:
             jobs.close()
 
     with socket.socket() as listener:
-        listener.bind(("127.0.0.1", 0))
+        listener.bind(("127.0.0.1", int(os.environ.get("ISD_STUDIO_PORT", "0"))))
         listener.listen()
         print(listener.getsockname()[1], flush=True)
         threading.Thread(target=stop_when_owner_exits, daemon=True).start()
