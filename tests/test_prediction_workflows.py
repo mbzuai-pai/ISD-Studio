@@ -21,6 +21,7 @@ def test_workflow_constraints_come_from_training_families(tmp_path: Path) -> Non
     assert protein["min_length"] == protein["max_length"] == 100
     mutation = predictions.workflow_info(tmp_path, "33M-Beta", "mutation_effect")
     assert mutation["head_path"] is None and mutation["seed"] is None
+    assert mutation["depth"] is None and mutation["fixed_depth"] == 5
 
 
 def test_pretrained_head_constraints_checked_before_inference() -> None:

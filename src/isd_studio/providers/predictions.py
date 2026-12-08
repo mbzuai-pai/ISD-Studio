@@ -44,6 +44,7 @@ def workflow_info(
         "min_length": minimum,
         "max_length": maximum,
         "depth": 12 if model.endswith("Alpha") else None,
+        "fixed_depth": None if model.endswith("Alpha") else 5,
     }
     if task is not None and seed not in seeds:
         return {

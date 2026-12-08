@@ -67,8 +67,16 @@ def test_head_catalog_matches_paths_and_training_seeds(tmp_path: Path) -> None:
     )
     assert found["total"] == 1 and found["heads"][0]["depth"] == 12
     assert found["heads"][0]["ready"] is False
+    beta = {
+        **row,
+        "model": "33M-Beta",
+        "path": row["path"].replace("10M-Alpha", "33M-Beta"),
+    }
+    path.write_text(json.dumps({"heads": [row, beta]}))
+    beta_head = resources.list_heads(tmp_path, "33M-Beta", None, None, 0, 1)["heads"][0]
+    assert beta_head["depth"] is None and beta_head["fixed_depth"] == 5
     assert resources.list_heads(tmp_path, None, None, 43, 0, 10)["total"] == 0
-    assert resources.list_heads(tmp_path, None, None, None, 1, 10)["heads"] == []
+    assert resources.list_heads(tmp_path, None, None, None, 2, 10)["heads"] == []
 
 
 def test_pretrained_head_depth_and_sequence_boundary() -> None:

@@ -63,7 +63,9 @@ def mutation_scores(
             # The leading <cls> puts the 1-based nucleotide at this token index.
             masked[0, position] = rb.MASK_IDX
             logits = model(
-                input_ids=masked, attention_mask=tokens["attention_mask"], k=depth
+                input_ids=masked,
+                attention_mask=tokens["attention_mask"],
+                **({"k": depth} if depth is not None else {}),
             ).logits
             positions[position] = (
                 logits[0, position, rb.ACGU_IDS].float().log_softmax(-1).cpu()
