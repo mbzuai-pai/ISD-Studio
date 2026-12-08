@@ -15,6 +15,8 @@ uv run --no-sync pytest
 uv build --no-sources
 ```
 
+For scientific operations, see the [provider contract and examples](docs/development/providers.md).
+
 The build creates a source archive and a wheel in `dist/`. When changing dependencies, run `uv lock` and commit the updated lockfile.
 
 ## Desktop frontend
