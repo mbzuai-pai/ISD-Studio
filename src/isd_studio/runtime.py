@@ -15,6 +15,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from isd_studio import jobs_api
+from isd_studio.atlas import api as atlas_api
+from isd_studio.atlas.acquire import resource_cli as atlas_cli
 from isd_studio.core.provider import JsonValue, dispatch
 from isd_studio.jobs import JobHandler, Jobs
 from isd_studio.paths import data_directory
@@ -25,6 +27,9 @@ JOB_HANDLERS: dict[str, JobHandler] = {
     "runtime.check_device": jobs_api.check_device,
     **models_api.JOB_HANDLERS,
 }
+
+
+JOB_HANDLERS.update(atlas_api.JOB_HANDLERS)
 
 
 @asynccontextmanager
@@ -39,6 +44,7 @@ async def lifespan(service: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(lifespan=lifespan)
 app.include_router(jobs_api.router)
+app.include_router(atlas_api.router)
 app.include_router(models_api.router)
 app.include_router(workspace_router)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
@@ -141,5 +147,7 @@ if __name__ == "__main__":
         riboloop.install()
     elif sys.argv[1:2] == ["--model-resources"]:
         resources.resource_cli(sys.argv[2:])
+    elif sys.argv[1:2] == ["--atlas-resources"]:
+        atlas_cli(sys.argv[2:])
     else:
         main()
