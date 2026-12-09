@@ -8,8 +8,8 @@ The script starts a private local Studio service unless ``--url`` names one that
 already running. It creates a new project, submits the example's jobs, writes every
 result to the output directory and compares the numbers with
 ``examples/<example>/expected.json``. Exit status: 0 when every check passes, 1 when
-a check fails, 2 when the run could not finish (for example because the RiboLoop
-resources are not set up yet).
+a check fails, 2 when the run or the comparison could not finish (for example because
+the RiboLoop resources are not set up yet, or a key is missing from the reference).
 
 ``--test-double`` replaces the RiboLoop interpreter with the deterministic stand-in in
 ``examples/provider_double.py``. It needs no model download and is what CI runs. Only
@@ -20,6 +20,7 @@ Maintainers regenerate a reference with ``--update-expected`` after a real run.
 
 import argparse
 import json
+import math
 import os
 import platform
 import subprocess
@@ -624,6 +625,18 @@ class Checks:
             detail = f"{len(actual)} values, expected {len(expected)}"
             self.add(name, False, detail, model_dependent)
             return
+        # NaN compares false with everything, so check before taking the maximum.
+        bad = [
+            v
+            for v in [*actual, *expected]
+            if isinstance(v, bool)
+            or not isinstance(v, int | float)
+            or not math.isfinite(v)
+        ]
+        if bad:
+            detail = f"not a finite number: {bad[0]!r}"
+            self.add(name, False, detail, model_dependent)
+            return
         worst = max((abs(a - b) for a, b in zip(actual, expected)), default=0.0)
         detail = f"max abs. difference {worst:.2g} (tolerance {tolerance:g})"
         self.add(name, worst <= tolerance, detail, model_dependent)
@@ -693,6 +706,11 @@ def main() -> int:
         help="compare an existing --out folder again without running anything",
     )
     parser.add_argument(
+        "--expected",
+        type=Path,
+        help="compare with this reference file instead of the example's expected.json",
+    )
+    parser.add_argument(
         "--update-expected",
         action="store_true",
         help="maintainers: store this real run as the new expected output",
@@ -705,9 +723,17 @@ def main() -> int:
         parser.error(
             "--test-double cannot be combined with --url or --update-expected."
         )
+    if args.expected and args.update_expected:
+        parser.error("--expected cannot be combined with --update-expected.")
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     out: Path = args.out or Path("runs") / f"{args.example}-{stamp}"
-    spec = load(HERE / args.example / "expected.json")
+    reference: Path = args.expected or HERE / args.example / "expected.json"
+    shown = args.expected or f"examples/{args.example}/expected.json"
+    try:
+        spec = load(reference)
+    except (OSError, ValueError) as exc:
+        print(f"Cannot read the reference {shown}: {exc}", file=sys.stderr)
+        return 2
     run_example, _, summary, check = EXAMPLE[args.example]
 
     if not args.check_only:
@@ -719,6 +745,13 @@ def main() -> int:
         try:
             with service(args.url, args.test_double, out / "service.log") as url:
                 run = run_example(Studio(url), spec, out, args.device)
+        except (KeyError, TypeError) as exc:
+            print(
+                f"\nThe example did not finish: missing or invalid value {exc!r} "
+                f"in {shown} or in Studio's response.",
+                file=sys.stderr,
+            )
+            return 2
         except RunError as exc:
             print(f"\nThe example did not finish: {exc}", file=sys.stderr)
             if "unavailable offline" in str(exc) or "Atlas setup" in str(exc):
@@ -743,12 +776,20 @@ def main() -> int:
             update_expected(args.example, spec, out, args.url)
             return 0
 
-    summary(out)
     checks = Checks(model_numbers=not args.test_double)
-    check(spec, out, checks)
+    try:
+        summary(out)
+        check(spec, out, checks)
+    except (OSError, KeyError, TypeError, ValueError) as exc:
+        print(
+            f"\nCould not compare {out} with {shown}: {exc!r}. "
+            "The reference or the results folder is incomplete.",
+            file=sys.stderr,
+        )
+        return 2
     write(out / "comparison.json", checks.rows)
     width = max(len(row["check"]) for row in checks.rows)
-    print(f"\n  Comparison with examples/{args.example}/expected.json")
+    print(f"\n  Comparison with {shown}")
     for row in checks.rows:
         print(f"  {row['status']:<7} {row['check']:<{width}}  {row['detail']}")
     if args.test_double:

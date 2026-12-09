@@ -44,13 +44,16 @@ jobs:
         run: |
           uv run --no-sync python examples/train/make_dataset.py
           git diff --exit-code examples/train/gc-content.csv
-      # The test double stands in for RiboLoop, so no model is downloaded. Studio's
-      # own service, jobs, import, splits, probe fitting and reuse all run for real.
+      # The test double stands in for RiboLoop's workers, so no model is downloaded.
+      # Studio's own service, jobs, import, splits, provenance, probe fitting and reuse
+      # run for real; comparisons of the model's numbers are skipped.
       - name: Run the three examples
         run: |
           for example in predict interpret train; do
             uv run --no-sync python examples/run_project.py "$example" --test-double --out "runs/$example"
           done
+      - name: Check that a changed reference fails the comparison
+        run: uv run --no-sync python examples/check_comparisons.py runs/train
       - uses: actions/upload-artifact@v7
         if: always()
         with:
