@@ -5,7 +5,7 @@
 # (B) setup from the login-node wheelhouse inside a network namespace with no interface
 # but loopback, recording every connect() with strace.
 #SBATCH --job-name=isd-d12-extra
-#SBATCH --partition=ws-ia
+#SBATCH --partition=<PARTITION>
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=16
 #SBATCH --mem=48G

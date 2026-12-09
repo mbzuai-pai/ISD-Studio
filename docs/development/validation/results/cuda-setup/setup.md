@@ -7,12 +7,13 @@ The first install of PyTorch's CUDA build by Studio's own setup on a real GPU. I
 - **Code.** #75 at `ec04f1f`, fetched again just before the run. The gate's two files (`packaging/check_scientific_validation.py` and `check_scientific_reference.py`) were replaced with those of #68 (`94530ba`), so the gate has the D11 rule. #75 does not change those files; they are byte-identical to `main` after #68. #75 later moved to `370ce9c`, which merges `main` (#68 and #73) and leaves #75's setup code, locks, scripts and docs unchanged. #73's request validation was not run here.
 - **Machine.** NVIDIA RTX 5000 Ada Generation, driver 570.195.03, compute capability 8.9; Intel Xeon w7-2495X; Linux. Each job had 16 CPUs with `OMP_NUM_THREADS=16`, one GPU and 48 GB. uv 0.13.13.
 - **Isolation from the earlier environment.** A new work folder held the data folder, uv's cache and every other cache. The provider environment built by hand for the earlier CUDA runs was not read or changed.
+- **Placeholders.** In the logs and scripts, `<WORK>` stands for the work folder, `<checkout>` for the Studio checkout and `<project>` for the project folder; the scripts read the last from `PROJECT`. `<PARTITION>` stands for the cluster partition, whose name is withheld, and job, node and user names are left out.
 
 | Job | What | Duration |
 | --- | --- | --- |
-| 362297 | #75's `packaging/verify_cuda_setup.sh`, unchanged ([log](logs/verify-cuda-setup-job.txt), [submission](logs/submit-verify-cuda-setup.sh)) | 62 min |
+| Job 1 | #75's `packaging/verify_cuda_setup.sh`, unchanged ([log](logs/verify-cuda-setup-job.txt), [submission](logs/submit-verify-cuda-setup.sh)) | 62 min |
 | login node | A CUDA wheelhouse made with Studio's `--riboloop-wheelhouse` (through `verify_airgapped_setup.py prepare`) ([log](logs/wheelhouse-login-node.txt), [script](logs/wheelhouse-login-node.sh)) | 343 s |
-| 362380 | A running service across build switches, and setup from the login-node wheelhouse without network ([log](logs/service-and-offline-job.txt), [script](logs/service-and-offline-job.sbatch)) | 3 min |
+| Job 2 | A running service across build switches, and setup from the login-node wheelhouse without network ([log](logs/service-and-offline-job.txt), [script](logs/service-and-offline-job.sbatch)) | 3 min |
 
 ## Results
 

@@ -17,5 +17,5 @@ export TMPDIR=$WORK/tmp
 export OMP_NUM_THREADS=16
 unset ISD_STUDIO_DATA_DIR UV_CACHE_DIR PIP_CACHE_DIR
 cd $P/code/isd-d12
-sbatch --partition=ws-ia --cpus-per-task=16 --output=$P/runs/d12/slurm-%j.out \
+sbatch --partition=<PARTITION> --cpus-per-task=16 --output=$P/runs/d12/slurm-%j.out \
   packaging/verify_cuda_setup.sh
