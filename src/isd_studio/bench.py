@@ -5,12 +5,30 @@ import json
 import math
 import random
 from collections import Counter, defaultdict
-from typing import Literal, TypedDict
+from collections.abc import Callable
+from typing import Literal, NotRequired, TypedDict
 
+from isd_studio import similarity
 from isd_studio.workspace import Record
 
 Strategy = Literal["random", "group", "similarity", "predefined"]
 PARTITIONS = ("train", "validation", "test")
+GROUP_RULE = "imported group label"
+# A split whose largest unit holds more than this share of the records is refused
+# (similarity) or flagged (group). See docs/development/bench-probes.md.
+LARGEST_UNIT_SHARE = 0.5
+LONG_SEQUENCE = 100
+
+
+class Units(TypedDict):
+    """What a generated split keeps together: the rule, and how many units of each size."""
+
+    rule: str
+    rule_version: NotRequired[int]
+    threshold: NotRequired[float]
+    count: int
+    largest: int
+    sizes: dict[str, int]
 
 
 class Split(TypedDict):
@@ -20,6 +38,8 @@ class Split(TypedDict):
     seed: int
     dataset_fingerprint: str
     protocol: str
+    units: NotRequired[Units]
+    warnings: NotRequired[list[str]]
 
 
 def dataset_fingerprint(rows: list[Record]) -> str:
@@ -36,33 +56,43 @@ def dataset_fingerprint(rows: list[Record]) -> str:
     return "sha256:" + digest.hexdigest()
 
 
-def _similarity_groups(rows: list[Record], threshold: float, k: int) -> list[list[str]]:
-    if not 0 < threshold <= 1 or k < 1:
-        raise ValueError("Use a Jaccard threshold in (0, 1] and a positive k-mer size")
-    parents = list(range(len(rows)))
+def _similarity_groups(
+    rows: list[Record],
+    threshold: float,
+    work_limit: int | None = None,
+    checkpoint: Callable[[float], None] | None = None,
+) -> list[list[str]]:
+    """Record IDs grouped by connected components of aligned identity >= threshold."""
+    found = similarity.components(
+        [r["sequence"] for r in rows],
+        threshold,
+        work_limit=work_limit,
+        checkpoint=checkpoint,
+    )
+    return [[rows[i]["id"] for i in component] for component in found]
 
-    def root(i: int) -> int:
-        while parents[i] != i:
-            parents[i] = parents[parents[i]]
-            i = parents[i]
-        return i
 
-    index: dict[str, list[int]] = defaultdict(list)
-    sizes = []
-    for i, record in enumerate(rows):
-        sequence = record["sequence"].upper()
-        words = {sequence[j : j + k] for j in range(max(1, len(sequence) - k + 1))}
-        sizes.append(len(words))
-        overlap: Counter[int] = Counter(j for word in words for j in index[word])
-        for j, common in overlap.items():
-            if common / (len(words) + sizes[j] - common) >= threshold:
-                parents[root(j)] = root(i)
-        for word in words:
-            index[word].append(i)
-    grouped: dict[int, list[str]] = defaultdict(list)
-    for i, r in enumerate(rows):
-        grouped[root(i)].append(r["id"])
-    return list(grouped.values())
+def _units(groups: list[list[str]], rule: str) -> Units:
+    sizes = Counter(len(g) for g in groups)
+    return Units(
+        rule=rule,
+        count=len(groups),
+        largest=max(sizes, default=0),
+        sizes={str(size): sizes[size] for size in sorted(sizes, reverse=True)},
+    )
+
+
+def _short_sequence_warning(rows: list[Record]) -> list[str]:
+    short = sum(len(r["sequence"]) < similarity.SHORT_SEQUENCE for r in rows)
+    if not short or max(len(r["sequence"]) for r in rows) < LONG_SEQUENCE:
+        return []
+    return [
+        (
+            f"{short} records are shorter than {similarity.SHORT_SEQUENCE} nt. A sequence this "
+            "short can align to a stretch of an unrelated, much longer RNA by chance, which "
+            "joins unrelated records into one component."
+        )
+    ]
 
 
 def split_records(
@@ -73,11 +103,23 @@ def split_records(
     train_fraction: float = 0.7,
     validation_fraction: float = 0.15,
     similarity_threshold: float = 0.8,
-    kmer_size: int = 3,
+    kmer_size: int | None = None,
+    similarity_work_limit: int | None = None,
+    checkpoint: Callable[[float], None] | None = None,
 ) -> Split:
+    """Assign every record to train, validation or test.
+
+    ``kmer_size`` is accepted for requests written for Studio 0.5 and ignored: the
+    similarity split links records by aligned identity (see ``similarity``).
+    ``similarity_work_limit`` bounds that alignment, in DP cells
+    (default ``similarity.MAX_ALIGNMENT_WORK``). ``checkpoint`` receives the
+    fraction of the alignment done and may raise to stop it.
+    """
     rows = sorted(rows, key=lambda r: r["id"])
     if len({r["id"] for r in rows}) != len(rows):
         raise ValueError("Split assignments require unique record IDs")
+    units: Units | None = None
+    warnings: list[str] = []
     if strategy == "predefined":
         aliases = {"val": "validation", "valid": "validation"}
         assignments = {}
@@ -112,9 +154,50 @@ def split_records(
                 by_group[key].append(r["id"])
             groups = list(by_group.values())
             detail = "Whole groups assigned together"
+            units = _units(groups, GROUP_RULE)
+            name, largest = max(
+                by_group.items(), key=lambda item: len(item[1]), default=("", [])
+            )
+            if len(largest) > LARGEST_UNIT_SHARE * len(rows):
+                warnings.append(
+                    f"Group {name!r} holds {len(largest)} of {len(rows)} records, so the "
+                    "validation and test records come almost entirely from the other "
+                    "groups and their metrics say little about this one."
+                )
         elif strategy == "similarity":
-            groups = _similarity_groups(rows, similarity_threshold, kmer_size)
-            detail = f"Connected components of upper-case {kmer_size}-mer set Jaccard >= {similarity_threshold:g}"
+            groups = _similarity_groups(
+                rows, similarity_threshold, similarity_work_limit, checkpoint
+            )
+            units = _units(groups, similarity.RULE)
+            units["rule_version"] = similarity.RULE_VERSION
+            units["threshold"] = similarity_threshold
+            short = _short_sequence_warning(rows)
+            if units["largest"] > LARGEST_UNIT_SHARE * len(rows):
+                raise ValueError(
+                    " ".join(
+                        [
+                            (
+                                f"{units['largest']} of {len(rows)} records form one component "
+                                f"at aligned identity >= {similarity_threshold:g}, so the "
+                                "held-out partitions could only come from the remaining "
+                                "minority. Use the group split with family or Rfam labels, or "
+                                "raise similarity_threshold."
+                            ),
+                            *short,
+                        ]
+                    )
+                )
+            warnings += short
+            if kmer_size is not None:
+                warnings.append(
+                    "kmer_size is ignored: the similarity split links records by aligned "
+                    "identity, not by shared k-mers."
+                )
+            detail = (
+                f"Connected components of {similarity.RULE} >= {similarity_threshold:g} "
+                f"(semi-global edit distance, rule version {similarity.RULE_VERSION}): "
+                f"{units['count']} components, largest {units['largest']} of {len(rows)} records"
+            )
         else:
             raise ValueError(f"Unknown split strategy: {strategy}")
         if len(groups) < 3:
@@ -142,7 +225,7 @@ def split_records(
         raise ValueError(
             "Training requires nonempty train, validation and test partitions"
         )
-    return Split(
+    split = Split(
         assignments=assignments,
         counts=counts,
         strategy=strategy,
@@ -150,3 +233,8 @@ def split_records(
         dataset_fingerprint=dataset_fingerprint(rows),
         protocol=protocol,
     )
+    if units is not None:
+        split["units"] = units
+    if warnings:
+        split["warnings"] = warnings
+    return split

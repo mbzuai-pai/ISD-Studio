@@ -131,10 +131,38 @@ def family_dataset(
     return rows
 
 
-def kmer_jaccard(a: str, b: str, k: int = 3) -> float:
-    sa = {a[i : i + k] for i in range(max(1, len(a) - k + 1))}
-    sb = {b[i : i + k] for i in range(max(1, len(b) - k + 1))}
-    return len(sa & sb) / len(sa | sb)
+def aligned_identity(a: str, b: str) -> float:
+    """Independent reference for Studio's similarity rule, by plain dynamic programming.
+
+    1 - (fewest substitutions and indels turning the shorter sequence into a stretch
+    of the longer) / (shorter length); upper case, T as U, only ACGU can match, and
+    sequences that are then identical have identity 1.
+    """
+    a, b = a.upper().replace("T", "U"), b.upper().replace("T", "U")
+    if a == b:
+        return 1.0
+
+    def edits(pattern: str, text: str) -> int:
+        column = list(range(len(pattern) + 1))
+        best = column[-1]
+        for c in text:
+            diagonal, column[0] = column[0], 0
+            for i, x in enumerate(pattern, 1):
+                cell = min(
+                    column[i] + 1,
+                    column[i - 1] + 1,
+                    diagonal + (0 if x == c and x in "ACGU" else 1),
+                )
+                diagonal, column[i] = column[i], cell
+            best = min(best, column[-1])
+        return best
+
+    if len(a) > len(b):
+        a, b = b, a
+    distance = edits(a, b)
+    if len(a) == len(b):
+        distance = min(distance, edits(b, a))
+    return (len(a) - distance) / len(a)
 
 
 def leakage(
@@ -151,7 +179,7 @@ def leakage(
             if by_id[a].get("group") and by_id[a]["group"] == by_id[b].get("group"):
                 group_cross += 1
             if (
-                kmer_jaccard(by_id[a]["sequence"].upper(), by_id[b]["sequence"].upper())
+                aligned_identity(by_id[a]["sequence"], by_id[b]["sequence"])
                 >= threshold
             ):
                 similar_cross += 1
@@ -1618,18 +1646,19 @@ def area_probes(ledger: Ledger, work: Path, device: str) -> None:
             clean = {
                 "random": True,
                 "group": counts["cross_partition_group_pairs"] == 0,
-                "similarity": counts["cross_partition_similar_pairs"] == 0,
+                "similarity": counts["cross_partition_similar_pairs"] == 0
+                and counts["cross_partition_group_pairs"] == 0,
                 "predefined": counts["cross_partition_group_pairs"] == 0,
             }[strategy]
             ledger.add(
                 "probes",
                 f"{strategy} split leakage",
-                reference="Independent brute force: shared family and 3-mer Jaccard ≥ 0.8 across partitions",
+                reference="Independent brute force: shared family and aligned identity ≥ 0.8 (plain dynamic programming) across partitions",
                 fixture="60 synthetic RNAs, 12 families × 5 (5% substitutions)",
                 tolerance={
                     "random": "reproducible with the seed (leakage expected)",
                     "group": "0 cross-partition family pairs",
-                    "similarity": "0 cross-partition pairs at Jaccard ≥ 0.8",
+                    "similarity": "0 cross-partition pairs at aligned identity ≥ 0.8; 0 family pairs separated",
                     "predefined": "assignments as imported",
                 }[strategy],
                 measured={
@@ -1641,7 +1670,7 @@ def area_probes(ledger: Ledger, work: Path, device: str) -> None:
                 ok=clean and split == again and honoured,
                 note={
                     "random": "Random splits leak family members; shown for contrast.",
-                    "similarity": "The rule holds, but 95%-identity relatives are not linked at the default k = 3 (see lead analysis of the similarity metric).",
+                    "similarity": "Rule: aligned identity over the shorter sequence (D3 fix); 5%-substitution family members are linked.",
                 }.get(strategy, ""),
             )
         jobs = {}

@@ -3,6 +3,8 @@
 import json
 import math
 import tempfile
+import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal, cast
 
@@ -30,8 +32,27 @@ class SplitOptions(BaseModel):
     seed: int = 42
     train_fraction: float = 0.7
     validation_fraction: float = 0.15
-    similarity_threshold: float = 0.8
-    kmer_size: int = Field(default=3, ge=1)
+    similarity_threshold: float = Field(
+        default=0.8,
+        description="Similarity split: link records whose aligned identity over the "
+        "shorter sequence is at least this value.",
+    )
+    kmer_size: int | None = Field(
+        default=None,
+        ge=1,
+        description="Ignored. Accepted for requests written for Studio 0.5, whose "
+        "similarity split compared k-mer sets; a similarity split that receives it "
+        "says so in its warnings.",
+        json_schema_extra={"deprecated": True},
+    )
+    similarity_work_limit: int | None = Field(
+        default=None,
+        ge=1,
+        description="Similarity split: the most alignment work to accept, in dynamic-"
+        "programming cells (default 300000000000, about a minute on one fast core). "
+        "A split whose estimated work is larger is refused before it starts. Raising "
+        "it accepts a proportionally longer preview or training job.",
+    )
 
 
 class SplitRequest(SplitOptions):
@@ -109,6 +130,20 @@ def _project(context: JobContext) -> int:
     return context.project_id
 
 
+def _split_progress(context: JobContext) -> Callable[[float], None]:
+    """Stop a long similarity split on cancellation; report progress twice a second."""
+    reported = -math.inf
+
+    def checkpoint(fraction: float) -> None:
+        nonlocal reported
+        context.checkpoint()
+        if time.monotonic() - reported >= 0.5:
+            reported = time.monotonic()
+            context.progress(0.05 * fraction, "Grouping records by aligned identity")
+
+    return checkpoint
+
+
 def _embed(
     model: str, rows: list[dict[str, Any]], depth: int | None, context: JobContext
 ) -> tuple[list[list[float]], dict[str, Any]]:
@@ -147,7 +182,9 @@ def train_job(params: dict[str, JsonValue], context: JobContext) -> JsonValue:
     req = TrainRequest.model_validate(params)
     project_id = _project(context)
     rows = workspace.records(project_id, req.dataset_id)
-    split = split_records(rows, **req.split.model_dump())
+    split = split_records(
+        rows, **req.split.model_dump(), checkpoint=_split_progress(context)
+    )
     for r in rows:
         if r["target"] is None:
             raise ValueError(f"Missing target in record {r['id']!r}")
