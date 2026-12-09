@@ -255,7 +255,11 @@ function extendFixture() {
 		}
 		if (command !== "scientific_request") return original(command, args);
 		const action = args.action;
-		if (action === "workflows") return { workflows };
+		if (action === "workflows") {
+			if (sessionStorage.getItem("shots-workflows") === "fail")
+				throw "The local runtime did not answer (workflows).";
+			return { workflows };
+		}
 		if (action === "heads") {
 			const q = String(args.query?.task ?? "").toLowerCase();
 			const found = heads.filter((h) => !q || h.task.toLowerCase().includes(q));
@@ -528,4 +532,15 @@ test("capture the Predict and Single sequence states", async ({ page }) => {
 	await page.getByRole("button", { name: "Export JSON" }).click();
 	await expect(page.getByText(/Saved to/)).toBeVisible();
 	await shot(page, "36-single-export");
+
+	// Predict when the workflows request fails: the error, and a run note that says so rather than "Loading".
+	await page.evaluate(() => sessionStorage.setItem("shots-workflows", "fail"));
+	await page.getByRole("button", { name: "Predict", exact: true }).click();
+	await expect(
+		page
+			.getByRole("alert")
+			.filter({ hasText: "Workflows could not be loaded" }),
+	).toBeVisible();
+	await page.evaluate(() => window.scrollTo(0, 0));
+	await shot(page, "37-predict-workflows-failed");
 });

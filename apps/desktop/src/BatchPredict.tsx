@@ -1,18 +1,9 @@
-import { CircleSlash, FileText, Target } from "lucide-react";
-import {
-	type ReactNode,
-	useEffect,
-	useId,
-	useMemo,
-	useRef,
-	useState,
-} from "react";
+import { FileText, Target } from "lucide-react";
+import { type ReactNode, useEffect, useId, useState } from "react";
 import {
 	Button,
 	Callout,
 	CodeBlock,
-	CollapsibleSection,
-	DataTable,
 	EmptyState,
 	Field,
 	Kbd,
@@ -20,17 +11,12 @@ import {
 	PageHeader,
 	RunStatus,
 	Section,
-	Skeleton,
 	Textarea,
 	Workbench,
 } from "./components";
-import { ExportResults } from "./ExportResults";
 import { type HeadCatalog, ModelCatalog } from "./ModelCatalog";
-import { kindOf, type OutputRecord } from "./pages/predict/outputs";
 import { PathText } from "./pages/predict/PathText";
-import { PropertyList, resultProperties } from "./pages/predict/PropertyList";
-import { RecordInspector } from "./pages/predict/RecordInspector";
-import { resultColumns } from "./pages/predict/resultColumns";
+import { PredictionResults } from "./pages/predict/PredictionResults";
 import { commandWrap } from "./pages/predict/styles";
 import {
 	type Artifact,
@@ -115,22 +101,27 @@ export function BatchPredict({
 	catalog,
 	onRefresh,
 	onAtlas,
+	recordsFailed = false,
 }: {
 	presetHead: number | null;
 	catalog: HeadCatalog | null;
 	onRefresh: () => void;
 	onAtlas: (s: string) => void;
+	/** The dataset's records could not be read (the shell shows the error, with Retry, above the page). */
+	recordsFailed?: boolean;
 } & RunProps) {
 	const formId = useId();
 	const [model, setModel] = useState("");
 	const [workflows, setWorkflows] = useState<Workflow[]>([]);
+	const [workflowsLoad, setWorkflowsLoad] = useState<
+		"loading" | "ready" | { error: string }
+	>("loading");
 	const [choice, setChoice] = useState("");
 	const [seed, setSeed] = useState("");
 	const [device, setDevice] = useState("auto");
 	const [variantText, setVariantText] = useState("");
 	const [error, setError] = useState("");
 	const [pending, setPending] = useState(false);
-	const [selectedId, setSelectedId] = useState("");
 	const selectedModel =
 		models.find((m) => m.id === model) ??
 		models.find((m) => m.ready) ??
@@ -145,16 +136,21 @@ export function BatchPredict({
 	useEffect(() => {
 		let current = true;
 		setWorkflows([]);
+		setWorkflowsLoad("loading");
 		if (!selectedModel) return;
 		const modelId = selectedModel.id;
 		api<{ workflows: Workflow[] }>("workflows", {
 			query: seed ? { model: modelId, seed: Number(seed) } : { model: modelId },
 		})
 			.then((r) => {
-				if (current) setWorkflows(r.workflows);
+				if (current) {
+					setWorkflows(r.workflows);
+					setWorkflowsLoad("ready");
+				}
 			})
 			.catch((e) => {
-				if (current) setError(errorText(e));
+				if (current)
+					setWorkflowsLoad({ error: errorText(e) || "Unknown error" });
 			});
 		return () => {
 			current = false;
@@ -179,11 +175,13 @@ export function BatchPredict({
 		(r) => r.sequence.length < low || r.sequence.length > high,
 	).length;
 	const [probeModel, setProbeModel] = useState<string | null>(null);
+	const [probeError, setProbeError] = useState("");
 	const artifactId = artifact?.id;
 	const projectId = project?.id;
 	useEffect(() => {
 		let active = true;
 		setProbeModel(null);
+		setProbeError("");
 		if (artifactId === undefined || projectId === undefined) return;
 		api<{ model: string }>("probe", { projectId, artifactId })
 			.then((h) => {
@@ -193,7 +191,7 @@ export function BatchPredict({
 				}
 			})
 			.catch((e) => {
-				if (active) setError(errorText(e));
+				if (active) setProbeError(errorText(e) || "Unknown error");
 			});
 		return () => {
 			active = false;
@@ -210,13 +208,20 @@ export function BatchPredict({
 		pending;
 	const busy = !!(job && running(job));
 	const hasSeeds = (workflow?.available_seeds?.length ?? 0) > 0;
+	const emptyDataset = dataset?.record_count === 0;
+	const workflowsError =
+		typeof workflowsLoad === "object" ? workflowsLoad.error : "";
 	// Why Run prediction is unavailable, in the order a person would fix it.
 	const blocker = !project
 		? "Open a project in Projects to run predictions."
 		: !dataset
 			? "Import a dataset in Projects to run predictions."
 			: !rows.length
-				? "Loading records…"
+				? emptyDataset
+					? `${dataset.name} has no records. Import another dataset in Projects.`
+					: recordsFailed
+						? "The records could not be loaded. Retry above."
+						: "Loading records…"
 				: !selectedModel
 					? "No foundation model is available."
 					: !selectedModel.ready
@@ -224,9 +229,17 @@ export function BatchPredict({
 						: incompatible > 0
 							? `${incompatible} of ${rows.length} records are outside ${lengthRange(low, high)} nt.`
 							: artifact && probeModel !== modelId
-								? "Loading the trained head…"
+								? probeError
+									? "The trained head could not be loaded."
+									: probeModel
+										? `This head was trained on ${probeModel}, which is not available.`
+										: "Loading the trained head…"
 								: !artifact && !workflow
-									? "Loading workflows…"
+									? workflowsError
+										? "The workflows could not be loaded."
+										: workflowsLoad === "ready"
+											? `No released workflows for ${selectedModel.id}.`
+											: "Loading workflows…"
 									: !artifact && !workflow?.ready
 										? workflow?.reason || "Set up this head to run predictions."
 										: busy
@@ -271,71 +284,6 @@ export function BatchPredict({
 			setPending(false);
 		}
 	}
-	const result = job?.result;
-	const output = useMemo(() => {
-		const reported = (result?.records ??
-			result?.predictions ??
-			[]) as OutputRecord[];
-		const inputRecords = (job?.parameters?.records ?? []) as {
-			id: string;
-			sequence: string;
-		}[];
-		const seqById = new Map(inputRecords.map((r) => [r.id, r.sequence]));
-		return reported.map((r) =>
-			r.sequence == null && seqById.has(String(r.id))
-				? { ...r, sequence: seqById.get(String(r.id)) }
-				: r,
-		);
-	}, [result, job?.parameters]);
-	const selected = output.find((x) => String(x.id) === selectedId) ?? output[0];
-	const kind = kindOf(output[0]);
-	const results = useRef<HTMLDivElement>(null);
-	const keyed = useRef(false);
-	useEffect(() => {
-		function selectRow(e: KeyboardEvent) {
-			const t = e.target as HTMLElement;
-			if (
-				t.closest("input,textarea,select,[contenteditable=true]") ||
-				e.metaKey ||
-				e.ctrlKey ||
-				e.altKey
-			)
-				return;
-			if ((e.key === "j" || e.key === "k") && selected) {
-				const i = output.indexOf(selected);
-				const next =
-					output[
-						Math.max(
-							0,
-							Math.min(output.length - 1, i + (e.key === "j" ? 1 : -1)),
-						)
-					];
-				if (next) {
-					e.preventDefault();
-					keyed.current = true;
-					setSelectedId(String(next.id));
-				}
-			}
-		}
-		window.addEventListener("keydown", selectRow);
-		return () => window.removeEventListener("keydown", selectRow);
-	}, [output, selected]);
-	const selectedKey = selected ? String(selected.id) : null;
-	useEffect(() => {
-		// Keep a row chosen with j / k in view inside the scrolling table.
-		if (!keyed.current || !selectedKey) return;
-		keyed.current = false;
-		results.current
-			?.querySelector('tr[aria-selected="true"]')
-			?.scrollIntoView({ block: "nearest" });
-	}, [selectedKey]);
-	const provenance = result
-		? Object.fromEntries(
-				Object.entries(result).filter(
-					([key]) => !["records", "predictions"].includes(key),
-				),
-			)
-		: {};
 	const predictModels = models.filter((m) =>
 		m.capabilities.includes("predict"),
 	);
@@ -347,11 +295,6 @@ export function BatchPredict({
 		}),
 		{ min: Number.POSITIVE_INFINITY, max: 0 },
 	);
-	const source =
-		job?.operation === "models.apply_probe"
-			? `Trained head #${String(result?.artifact_id ?? "")}`
-			: (workflowNames[String(result?.workflow)] ??
-				String(result?.workflow ?? "Released head"));
 	const deviceName =
 		device === "auto"
 			? "the best available device"
@@ -370,7 +313,9 @@ export function BatchPredict({
 							<p className="text-xs tabular-nums text-quiet">
 								{rows.length
 									? `${rows.length.toLocaleString("en-US")} records · ${lengthRange(lengths.min, lengths.max)} nt`
-									: `${dataset.record_count.toLocaleString("en-US")} records · loading…`}
+									: emptyDataset
+										? "No records"
+										: `${dataset.record_count.toLocaleString("en-US")} records · ${recordsFailed ? "could not be loaded" : "loading…"}`}
 							</p>
 						</div>
 					</div>
@@ -420,6 +365,16 @@ export function BatchPredict({
 								setSeed("");
 							}}
 						>
+							{/* Without workflows the select would show its first trained head as if it were chosen. */}
+							{!artifact && !workflow && (
+								<option value="" disabled>
+									{workflowsError
+										? "Workflows could not be loaded"
+										: workflowsLoad === "ready"
+											? "No released workflows"
+											: "Loading workflows…"}
+								</option>
+							)}
 							<optgroup label="Released workflows">
 								{workflows.map((w) => (
 									<option key={w.id} value={w.id}>
@@ -536,6 +491,16 @@ export function BatchPredict({
 					</Field>
 				</Group>
 			)}
+			{workflowsError && (
+				<Callout tone="danger" title="Workflows could not be loaded">
+					{workflowsError}
+				</Callout>
+			)}
+			{probeError && (
+				<Callout tone="danger" title="The trained head could not be loaded">
+					{probeError}
+				</Callout>
+			)}
 			{error && <Callout tone="danger">{error}</Callout>}
 		</form>
 	);
@@ -573,124 +538,26 @@ export function BatchPredict({
 				}
 			>
 				{job && <RunStatus job={job} onUpdate={onUpdate} />}
-				{job && output.length > 0 ? (
-					<Section
-						title="Prediction results"
-						description={`${output.length.toLocaleString("en-US")} records · ${source} · ${String(result?.model ?? modelId ?? "")}`}
-						actions={
-							<ExportResults
-								key={job.id}
-								records={output}
-								selected={selectedKey}
-								provenance={{
-									...provenance,
-									job_id: job.id,
-									device: job.device,
-									project_id: job.project_id,
-									backbone_license:
-										models.find(
-											(m) =>
-												m.id === result?.model || m.source === result?.model,
-										)?.license ?? "See provider terms",
-								}}
-							/>
-						}
-						flush
-					>
-						<div
-							ref={results}
-							className="@container/results border-line border-t"
-						>
-							<div className="grid [--results-height:360px] min-[1200px]:@[44rem]/results:grid-cols-[minmax(0,1fr)_320px] min-[1200px]:@[44rem]/results:[--results-height:600px]">
-								<DataTable
-									aria-label="Prediction results"
-									columns={resultColumns(kind, output)}
-									rows={output}
-									rowKey={(r) => String(r.id)}
-									selectedKey={selectedKey}
-									onRowClick={(r) => setSelectedId(String(r.id))}
-									maxHeight="var(--results-height)"
-									className="min-w-0"
-									footer={
-										<>
-											<span className="tabular-nums">
-												{output.length.toLocaleString("en-US")} records
-											</span>
-											<span className="flex items-center gap-1">
-												<Kbd>J</Kbd>
-												<Kbd>K</Kbd>
-												<span className="ml-1">next and previous record</span>
-											</span>
-										</>
-									}
-								/>
-								{selected && (
-									<div className="min-w-0 border-line border-t min-[1200px]:@[44rem]/results:border-t-0 min-[1200px]:@[44rem]/results:border-l">
-										<RecordInspector
-											key={String(selected.id)}
-											record={selected}
-											kind={kind}
-											onAtlas={onAtlas}
-										/>
-									</div>
-								)}
-							</div>
-							<CollapsibleSection
-								bare
-								defaultOpen={false}
-								title="Provenance"
-								className="border-line border-t px-4 py-2"
-							>
-								<PropertyList
-									items={[
-										{ label: "Job", value: `#${job.id}` },
-										...resultProperties(provenance),
-										{ label: "Device", value: job.device, mono: true },
-									]}
-								/>
-							</CollapsibleSection>
-						</div>
-					</Section>
-				) : job && running(job) ? (
-					<Section
-						title="Prediction results"
-						description="Each record’s prediction appears here when the job finishes."
-					>
-						<div className="grid gap-2" aria-busy="true">
-							{[0, 1, 2, 3, 4, 5].map((i) => (
-								<Skeleton key={i} className="h-7" />
-							))}
-						</div>
-					</Section>
+				{job ? (
+					<PredictionResults
+						job={job}
+						models={models}
+						model={modelId}
+						onAtlas={onAtlas}
+					/>
 				) : (
 					<Section>
-						{job ? (
-							<EmptyState
-								icon={<CircleSlash />}
-								title={
-									job.status === "cancelled"
-										? "Run cancelled"
-										: job.status === "failed"
-											? "No results from this run"
-											: "No records returned"
-								}
-								description={
-									job.status === "failed"
-										? "The error is shown above. Adjust the setup and run again."
-										: "Nothing was kept. Run again when the setup is ready."
-								}
-							/>
-						) : (
-							<EmptyState
-								icon={<Target />}
-								title="No predictions yet"
-								description={
-									dataset
-										? `Run a head over the ${rows.length.toLocaleString("en-US")} records of ${dataset.name}. Each record’s prediction appears here.`
-										: "Import a dataset in Projects, then run a head over its records."
-								}
-							/>
-						)}
+						<EmptyState
+							icon={<Target />}
+							title="No predictions yet"
+							description={
+								!dataset
+									? "Import a dataset in Projects, then run a head over its records."
+									: emptyDataset
+										? `${dataset.name} has no records. Import another dataset in Projects.`
+										: `Run a head over the ${dataset.record_count.toLocaleString("en-US")} records of ${dataset.name}. Each record’s prediction appears here.`
+							}
+						/>
 					</Section>
 				)}
 				{selectedModel && (

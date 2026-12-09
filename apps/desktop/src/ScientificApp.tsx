@@ -99,6 +99,7 @@ export function ScientificApp() {
 	const [detail, setDetail] = useState<Detail | null>(null);
 	const [datasetId, setDatasetId] = useState<number | null>(null);
 	const [rows, setRows] = useState<Row[]>([]);
+	const [rowsFailed, setRowsFailed] = useState(false);
 	const [models, setModels] = useState<Model[]>([]);
 	const [catalog, setCatalog] = useState<HeadCatalog | null>(null);
 	const [devices, setDevices] = useState<Device[]>([]);
@@ -282,13 +283,17 @@ export function ScientificApp() {
 	useEffect(() => {
 		let active = true;
 		setRows([]);
+		setRowsFailed(false);
 		if (!detail || !dataset) return;
 		readRecords(detail, dataset, () => active)
 			.then((records) => {
 				if (active) setRows(records);
 			})
 			.catch((e) => {
-				if (active) setError(errorText(e));
+				if (active) {
+					setError(errorText(e));
+					setRowsFailed(true);
+				}
 			});
 		return () => {
 			active = false;
@@ -499,6 +504,7 @@ export function ScientificApp() {
 				catalog={catalog}
 				onRefresh={refreshModels}
 				onAtlas={openAtlas}
+				recordsFailed={rowsFailed}
 			/>
 		);
 	else

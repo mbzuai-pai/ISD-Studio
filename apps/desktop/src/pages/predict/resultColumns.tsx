@@ -1,3 +1,4 @@
+import { memo, type ReactNode } from "react";
 import type { DataTableColumn } from "@/components";
 import {
 	candidatePairs,
@@ -15,9 +16,36 @@ import {
 } from "./outputs";
 import { ProbabilityValue } from "./Probability";
 
+type Column = DataTableColumn<OutputRecord>;
+
+type Render = (r: OutputRecord) => ReactNode;
+
+/** A cell's content. Its record and render function are stable, so it renders once per record and column. */
+const CellContent = memo(function CellContent({
+	record,
+	render,
+}: {
+	record: OutputRecord;
+	render: Render;
+}) {
+	return render(record);
+});
+
+/**
+ * A results column whose cell content renders once per record. The kit's DataTable re-renders every row when the
+ * selection moves (j / k, a click); a memoised cell limits that to the row and cell elements, not what is inside
+ * them. The values the cells show are cached per record in outputs.ts.
+ */
+function column({
+	cell,
+	...rest
+}: Omit<Column, "cell"> & { cell: Render }): Column {
+	return { ...rest, cell: (r) => <CellContent record={r} render={cell} /> };
+}
+
 const none = <span className="text-quiet">—</span>;
 
-const id: DataTableColumn<OutputRecord> = {
+const id = column({
 	key: "id",
 	header: "Record ID",
 	mono: true,
@@ -26,9 +54,9 @@ const id: DataTableColumn<OutputRecord> = {
 			{String(r.id)}
 		</span>
 	),
-};
+});
 
-const length: DataTableColumn<OutputRecord> = {
+const length = column({
 	key: "length",
 	header: "Length",
 	numeric: true,
@@ -44,159 +72,156 @@ const length: DataTableColumn<OutputRecord> = {
 			none
 		);
 	},
+});
+
+// Classification and RNA–protein binding: the likeliest class.
+const topClass = column({
+	key: "top",
+	header: "Top class",
+	cell: (r) => {
+		const top = scoresOf(r)[0];
+		return top ? (
+			<span className="block max-w-[28ch] truncate" title={top.label}>
+				{top.label}
+			</span>
+		) : (
+			none
+		);
+	},
+});
+const topProbability = column({
+	key: "probability",
+	header: "Probability",
+	numeric: true,
+	width: "136px",
+	cell: (r) => {
+		const top = scoresOf(r)[0];
+		return top ? <ProbabilityValue value={top.probability} /> : none;
+	},
+});
+
+// A head trained in this project: a class label, or a regression value (right-aligned).
+const probeCell = (r: OutputRecord) => (
+	<span title={String(r.prediction)}>{predictionText(r.prediction)}</span>
+);
+const probeLabel = column({
+	key: "prediction",
+	header: "Prediction",
+	cell: probeCell,
+});
+const probeValue = column({
+	key: "prediction",
+	header: "Prediction",
+	numeric: true,
+	width: "120px",
+	cell: probeCell,
+});
+
+// Secondary structure: candidate pairs and the strongest pair.
+const pairs = column({
+	key: "pairs",
+	header: "Pairs",
+	numeric: true,
+	width: "72px",
+	cell: (r) => candidatePairs(r).length,
+});
+const strongest = column({
+	key: "strongest",
+	header: "Strongest pair",
+	numeric: true,
+	width: "184px",
+	cell: (r) => {
+		const pair = strongestPair(r);
+		return pair ? (
+			<span className="inline-flex items-center gap-3">
+				<span className="font-mono text-xs text-quiet">
+					{pair.i}–{pair.j}
+				</span>
+				<ProbabilityValue value={pair.probability} />
+			</span>
+		) : (
+			none
+		);
+	},
+});
+
+// Molecular interface: the highest per-position probability.
+const peak = column({
+	key: "peak",
+	header: "Peak interface",
+	cell: (r) => {
+		const p = interfacePeak(r);
+		return p ? (
+			<span className="truncate">
+				{p.label} <span className="text-quiet">at {p.position}</span>
+			</span>
+		) : (
+			none
+		);
+	},
+});
+const peakProbability = column({
+	key: "probability",
+	header: "Probability",
+	numeric: true,
+	width: "136px",
+	cell: (r) => {
+		const p = interfacePeak(r);
+		return p ? <ProbabilityValue value={p.probability} /> : none;
+	},
+});
+
+// Mutation effect: how many variants, and the one the model disfavours most.
+const variants = column({
+	key: "variants",
+	header: "Variants",
+	numeric: true,
+	width: "88px",
+	cell: (r) => variantsOf(r).length,
+});
+const lowest = column({
+	key: "lowest",
+	header: "Lowest log odds",
+	numeric: true,
+	width: "160px",
+	cell: (r) => {
+		const v = lowestVariant(r);
+		return v ? (
+			<span className="inline-flex items-center gap-3">
+				<span className="font-mono text-xs text-quiet">{variantName(v)}</span>
+				<span title={String(v.log_odds)}>{logOddsText(v.log_odds)}</span>
+			</span>
+		) : (
+			none
+		);
+	},
+});
+
+const other = column({
+	key: "output",
+	header: "Prediction",
+	cell: () => <span className="text-quiet">See the record</span>,
+});
+
+// Module constants, so a kind always gets the same column objects and the memoised cells keep their identity.
+const columns: Record<Exclude<OutputKind, "probe">, Column[]> = {
+	classification: [id, length, topClass, topProbability],
+	structure: [id, length, pairs, strongest],
+	interface: [id, length, peak, peakProbability],
+	mutation: [id, length, variants, lowest],
+	other: [id, length, other],
 };
+const probeLabels = [id, length, probeLabel];
+const probeValues = [id, length, probeValue];
 
-/** The prediction columns of the results table, by output kind (see outputs.ts). */
-function predictionColumns(
-	kind: OutputKind,
-	numeric: boolean,
-): DataTableColumn<OutputRecord>[] {
-	switch (kind) {
-		case "classification":
-			return [
-				{
-					key: "top",
-					header: "Top class",
-					cell: (r) => {
-						const top = scoresOf(r)[0];
-						return top ? (
-							<span className="block max-w-[28ch] truncate" title={top.label}>
-								{top.label}
-							</span>
-						) : (
-							none
-						);
-					},
-				},
-				{
-					key: "probability",
-					header: "Probability",
-					numeric: true,
-					width: "136px",
-					cell: (r) => {
-						const top = scoresOf(r)[0];
-						return top ? <ProbabilityValue value={top.probability} /> : none;
-					},
-				},
-			];
-		case "probe":
-			return [
-				{
-					key: "prediction",
-					header: "Prediction",
-					numeric,
-					width: numeric ? "120px" : undefined,
-					cell: (r) => (
-						<span title={String(r.prediction)}>
-							{predictionText(r.prediction)}
-						</span>
-					),
-				},
-			];
-		case "structure":
-			return [
-				{
-					key: "pairs",
-					header: "Pairs",
-					numeric: true,
-					width: "72px",
-					cell: (r) => candidatePairs(r).length,
-				},
-				{
-					key: "strongest",
-					header: "Strongest pair",
-					numeric: true,
-					width: "184px",
-					cell: (r) => {
-						const pair = strongestPair(r);
-						return pair ? (
-							<span className="inline-flex items-center gap-3">
-								<span className="font-mono text-xs text-quiet">
-									{pair.i}–{pair.j}
-								</span>
-								<ProbabilityValue value={pair.probability} />
-							</span>
-						) : (
-							none
-						);
-					},
-				},
-			];
-		case "interface":
-			return [
-				{
-					key: "peak",
-					header: "Peak interface",
-					cell: (r) => {
-						const peak = interfacePeak(r);
-						return peak ? (
-							<span className="truncate">
-								{peak.label}{" "}
-								<span className="text-quiet">at {peak.position}</span>
-							</span>
-						) : (
-							none
-						);
-					},
-				},
-				{
-					key: "probability",
-					header: "Probability",
-					numeric: true,
-					width: "136px",
-					cell: (r) => {
-						const peak = interfacePeak(r);
-						return peak ? <ProbabilityValue value={peak.probability} /> : none;
-					},
-				},
-			];
-		case "mutation":
-			return [
-				{
-					key: "variants",
-					header: "Variants",
-					numeric: true,
-					width: "88px",
-					cell: (r) => variantsOf(r).length,
-				},
-				{
-					key: "lowest",
-					header: "Lowest log odds",
-					numeric: true,
-					width: "160px",
-					cell: (r) => {
-						const v = lowestVariant(r);
-						return v ? (
-							<span className="inline-flex items-center gap-3">
-								<span className="font-mono text-xs text-quiet">
-									{variantName(v)}
-								</span>
-								<span title={String(v.log_odds)}>
-									{logOddsText(v.log_odds)}
-								</span>
-							</span>
-						) : (
-							none
-						);
-					},
-				},
-			];
-		default:
-			return [
-				{
-					key: "output",
-					header: "Prediction",
-					cell: () => <span className="text-quiet">See the record</span>,
-				},
-			];
-	}
-}
-
-/** Columns for a job's records: ID, length, then the prediction of its kind. Regression values are right-aligned. */
+/** Columns for a job's records: ID, length, then the prediction of its kind (see outputs.ts). */
 export function resultColumns(
 	kind: OutputKind,
 	records: OutputRecord[],
-): DataTableColumn<OutputRecord>[] {
-	const numeric = typeof records[0]?.prediction === "number";
-	return [id, length, ...predictionColumns(kind, numeric)];
+): Column[] {
+	if (kind === "probe")
+		return typeof records[0]?.prediction === "number"
+			? probeValues
+			: probeLabels;
+	return columns[kind];
 }

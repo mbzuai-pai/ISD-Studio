@@ -49,12 +49,26 @@ export function sequenceOf(record: OutputRecord): string {
 	return typeof record.sequence === "string" ? record.sequence : "";
 }
 
-export function scoresOf(record: OutputRecord): Score[] {
+/**
+ * Values derived from a record are computed once per record object and kept while the job's records are: a 1,022 nt
+ * record has a million pair probabilities, and the results table reads every row's values on each render. Results
+ * are shared, so callers must not mutate them.
+ */
+function cached<T>(fn: (r: OutputRecord) => T) {
+	const cache = new WeakMap<OutputRecord, T>();
+	return (r: OutputRecord): T => {
+		if (!cache.has(r)) cache.set(r, fn(r));
+		return cache.get(r) as T;
+	};
+}
+
+/** Class probabilities, likeliest first. */
+export const scoresOf = cached((record): Score[] => {
 	const scores = outputOf(record).scores as Score[] | undefined;
 	return scores
 		? [...scores].sort((a, b) => b.probability - a.probability)
 		: [];
-}
+});
 
 /** A probe's output: a class label as it is, a regression value rounded (the exact value goes in a title). */
 export function predictionText(value: unknown): string {
@@ -64,15 +78,6 @@ export function predictionText(value: unknown): string {
 }
 
 export type Pair = { i: number; j: number; probability: number };
-
-/** Matrix scans are cached per record object: a 1,022 nt record has a million pair probabilities. */
-function cached<T>(fn: (r: OutputRecord) => T) {
-	const cache = new WeakMap<OutputRecord, T>();
-	return (r: OutputRecord): T => {
-		if (!cache.has(r)) cache.set(r, fn(r));
-		return cache.get(r) as T;
-	};
-}
 
 /** Candidate base pairs (1-based) with their probabilities, strongest first. */
 export const candidatePairs = cached((record): Pair[] => {
@@ -129,12 +134,12 @@ export function variantName(v: Variant) {
 }
 
 /** The variant the model disfavours most (lowest log-odds of alternate over reference). */
-export function lowestVariant(record: OutputRecord): ScoredVariant | null {
+export const lowestVariant = cached((record): ScoredVariant | null => {
 	const variants = variantsOf(record);
 	return variants.length
 		? variants.reduce((a, b) => (a.log_odds <= b.log_odds ? a : b))
 		: null;
-}
+});
 
 /** A signed log-odds value with a true minus sign. */
 export function logOddsText(value: number) {
