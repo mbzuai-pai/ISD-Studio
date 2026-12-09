@@ -1178,3 +1178,47 @@ def test_runtime_entry_point_accepts_setup_options(tmp_path: Path) -> None:
         env={"ISD_STUDIO_DATA_DIR": str(tmp_path), "PATH": ""},
     )
     assert "--torch {auto,cpu,cuda}" in done.stdout and "--wheelhouse" in done.stdout
+
+
+def offline_check_answers() -> list[str]:
+    """The answers packaging/verify_offline.py gives --install-riboloop."""
+    packaging = Path(__file__).resolve().parents[1] / "packaging"
+    sys.path.insert(0, str(packaging))
+    try:
+        import verify_offline
+    finally:
+        sys.path.remove(str(packaging))
+    args, answers = verify_offline.SETUP_STEPS[0]
+    assert args == ["--install-riboloop"]
+    return list(answers)
+
+
+@pytest.mark.parametrize("gpu", [None, ADA], ids=["no-nvidia-gpu", "nvidia-gpu"])
+def test_the_offline_check_answers_every_setup_question(
+    setup: Callable[..., FakeSetup],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    gpu: tb.Gpu | None,
+) -> None:
+    # The manual offline validation writes its answers to setup's standard input and
+    # closes it. A question added to setup would read past them (EOFError); a question
+    # removed would leave one unread. Either breaks only that manual run, so this
+    # check makes ordinary CI see it.
+    setup(tb.NvidiaReport((gpu,)) if gpu else None)
+    monkeypatch.setenv("ISD_STUDIO_DATA_DIR", str(tmp_path))
+
+    def download(
+        root: Path, repo: str, revision: str, destination: Path, files: list[str]
+    ) -> None:
+        for name in files:
+            (destination / name).parent.mkdir(parents=True, exist_ok=True)
+            (destination / name).write_text("")
+
+    monkeypatch.setattr(rl, "download_files", download)
+    stdin = io.StringIO("".join(f"{answer}\n" for answer in offline_check_answers()))
+    monkeypatch.setattr(sys, "stdin", stdin)
+    rl.install([])
+    assert stdin.read() == "", (
+        "setup asked fewer questions than the offline check answers"
+    )
+    assert installed(rl.data_root()) is not None
