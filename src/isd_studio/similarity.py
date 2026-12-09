@@ -22,9 +22,10 @@ The denominator is the shorter length, as in CD-HIT-EST's default global
 identity: a sequence contained in a longer one has identity 1, because a
 fragment of a training RNA in the test set is leakage. CD-HIT-EST counts
 identical aligned bases; here every edit, an insertion too, counts against
-identity, which makes it one exact and symmetric number. Sequences shorter
-than ``SHORT_SEQUENCE`` nucleotides can align to a stretch of an unrelated
-long RNA by chance at the default threshold; the split reports them.
+identity, which makes it one exact and symmetric number. Unrelated RNAs reach
+some identity by chance, more so when they are short and their partner is long
+(``chance_identity``); the split warns when its threshold is that low for the
+lengths in the dataset.
 
 All pairs are compared exactly. At 80% identity no lossless prefilter is
 effective: the q-gram lemma only holds for q <= 4, and long RNAs contain
@@ -44,7 +45,6 @@ from fractions import Fraction
 
 RULE = "aligned identity over the shorter sequence"
 RULE_VERSION = 1
-SHORT_SEQUENCE = 30
 # Work is counted in dynamic-programming cells (see alignment_work). The default
 # limit is about 50 s on one Apple M4 Max core; see bench-probes.md.
 MAX_ALIGNMENT_WORK = 300_000_000_000
@@ -76,6 +76,154 @@ def _walk_table() -> tuple[list[int], list[int]]:
     return sums, lows
 
 
+# Identity that unrelated random RNAs reach by chance in at least 1 pair in 1,000,
+# by shorter length m (outer key) and longer length n (inner key), made monotone in
+# both. Measured by docs/development/validation/analysis/similarity_chance.py; its
+# results/similarity_chance.json "envelope" must equal this table.
+CHANCE_IDENTITY: dict[int, dict[int, float]] = {
+    10: {
+        10: 0.8,
+        12: 0.8,
+        15: 0.8,
+        20: 0.8333,
+        25: 0.8333,
+        30: 0.9,
+        40: 0.9,
+        50: 0.9,
+        60: 0.9,
+        80: 0.9,
+        100: 0.9,
+        150: 0.9,
+        200: 0.9,
+        300: 0.9167,
+        500: 0.9167,
+        1022: 1.0,
+    },
+    12: {
+        12: 0.75,
+        15: 0.75,
+        20: 0.8333,
+        25: 0.8333,
+        30: 0.8333,
+        40: 0.8333,
+        50: 0.8333,
+        60: 0.8333,
+        80: 0.8333,
+        100: 0.8333,
+        150: 0.8333,
+        200: 0.8333,
+        300: 0.9167,
+        500: 0.9167,
+        1022: 0.9167,
+    },
+    15: {
+        15: 0.7333,
+        20: 0.7333,
+        25: 0.8,
+        30: 0.8,
+        40: 0.8,
+        50: 0.8,
+        60: 0.8,
+        80: 0.8,
+        100: 0.8,
+        150: 0.8,
+        200: 0.8,
+        300: 0.8,
+        500: 0.8667,
+        1022: 0.8667,
+    },
+    20: {
+        20: 0.7,
+        25: 0.7,
+        30: 0.7,
+        40: 0.75,
+        50: 0.75,
+        60: 0.75,
+        80: 0.75,
+        100: 0.75,
+        150: 0.75,
+        200: 0.75,
+        300: 0.76,
+        500: 0.8,
+        1022: 0.8,
+    },
+    25: {
+        25: 0.68,
+        30: 0.68,
+        40: 0.68,
+        50: 0.72,
+        60: 0.72,
+        80: 0.72,
+        100: 0.72,
+        150: 0.72,
+        200: 0.72,
+        300: 0.76,
+        500: 0.76,
+        1022: 0.76,
+    },
+    30: {
+        30: 0.6667,
+        40: 0.6667,
+        50: 0.6667,
+        60: 0.7,
+        80: 0.7,
+        100: 0.7,
+        150: 0.7,
+        200: 0.7,
+        300: 0.7,
+        500: 0.7333,
+        1022: 0.7333,
+    },
+    40: {
+        40: 0.65,
+        50: 0.65,
+        60: 0.65,
+        80: 0.65,
+        100: 0.65,
+        150: 0.675,
+        200: 0.675,
+        300: 0.675,
+        500: 0.675,
+        1022: 0.7,
+    },
+    50: {
+        50: 0.62,
+        60: 0.62,
+        80: 0.64,
+        100: 0.64,
+        150: 0.64,
+        200: 0.66,
+        300: 0.66,
+        500: 0.66,
+        1022: 0.68,
+    },
+    60: {
+        60: 0.6167,
+        80: 0.6167,
+        100: 0.6167,
+        150: 0.6333,
+        200: 0.6333,
+        300: 0.6333,
+        500: 0.65,
+        1022: 0.65,
+    },
+    80: {
+        80: 0.6,
+        100: 0.6,
+        150: 0.6125,
+        200: 0.6125,
+        300: 0.6125,
+        500: 0.6125,
+        1022: 0.625,
+    },
+    100: {100: 0.59, 150: 0.59, 200: 0.59, 300: 0.6, 500: 0.6, 1022: 0.61},
+    150: {150: 0.5667, 200: 0.5667, 300: 0.5733, 500: 0.58, 1022: 0.5867},
+    200: {200: 0.56, 300: 0.56, 500: 0.565, 1022: 0.575},
+    300: {300: 0.55, 500: 0.5533, 1022: 0.5533},
+    500: {500: 0.538, 1022: 0.54},
+    1022: {1022: 0.5274},
+}
+
 _SUM, _LOW = _walk_table()
 _ONES = bytes(byte.bit_count() for byte in range(256))
 
@@ -91,9 +239,30 @@ def _threshold(value: float) -> Fraction:
     return Fraction(repr(float(value)))
 
 
+def chance_identity(shorter: int, longer: int) -> float:
+    """Identity that unrelated RNAs of these lengths reach in at least 1 pair in 1,000.
+
+    Read from ``CHANCE_IDENTITY`` with the shorter length rounded down and the
+    longer rounded up to the measured grid, which can only raise the value.
+    Lengths beyond 1,022 nt use the 1,022-nt column; below 10 nt the value is 1.
+    """
+    shorter, longer = sorted((shorter, longer))
+    rows = [m for m in CHANCE_IDENTITY if m <= shorter]
+    if not rows:
+        return 1.0
+    row = CHANCE_IDENTITY[rows[-1]]
+    column = next((n for n in row if n >= longer), max(row))
+    return row[column]
+
+
 def allowed_edits(length: int, threshold: float) -> int:
     """Largest number of edits that keeps identity at or above the threshold."""
     return math.floor(length * (1 - _threshold(threshold)))
+
+
+def _width(length: int) -> int:
+    """Bits a sequence occupies when packed: its length, a zero guard bit, whole bytes."""
+    return (length + 8) // 8 * 8
 
 
 class _Packed:
@@ -103,7 +272,7 @@ class _Packed:
         self.order = sorted(range(len(sequences)), key=lambda i: -len(sequences[i]))
         self.lengths = [len(sequences[i]) for i in self.order]
         # At least one zero guard bit after each field stops carries and shifts.
-        self.widths = [(n + 8) // 8 * 8 for n in self.lengths]
+        self.widths = [_width(n) for n in self.lengths]
         self.offsets = [0]
         for width in self.widths:
             self.offsets.append(self.offsets[-1] + width)
@@ -166,18 +335,27 @@ def _lowest(
     return best
 
 
-def _infix_distance(pattern: str, text: str) -> int:
-    packed = _Packed([text])
+def infix_distances(pattern: str, texts: Sequence[str]) -> list[int]:
+    """Fewest edits turning ``pattern`` into a stretch of each text (rule step 2).
+
+    The whole pattern is aligned and end gaps in the text are free, whatever the
+    lengths; ``edit_distance`` adds the rule's choice of direction. Sequences are
+    normalised first.
+    """
+    pattern = normalize(pattern)
+    packed = _Packed([normalize(t) for t in texts])
     plus, minus = _final_column(pattern, packed.equal, packed.full, packed.low)
     size = packed.offsets[-1] // 8
-    return _lowest(
-        len(pattern),
+    plus_bytes, minus_bytes = (
         plus.to_bytes(size, "little"),
         minus.to_bytes(size, "little"),
-        0,
-        size,
-        -1,
     )
+    found = [0] * len(texts)
+    for k, index in enumerate(packed.order):
+        first = packed.offsets[k] // 8
+        last = first + (packed.lengths[k] + 7) // 8
+        found[index] = _lowest(len(pattern), plus_bytes, minus_bytes, first, last, -1)
+    return found
 
 
 def edit_distance(a: str, b: str) -> int:
@@ -189,9 +367,9 @@ def edit_distance(a: str, b: str) -> int:
         return 0
     if len(a) > len(b):
         a, b = b, a
-    distance = _infix_distance(a, b)
+    distance = infix_distances(a, [b])[0]
     if len(a) == len(b):
-        distance = min(distance, _infix_distance(b, a))
+        distance = min(distance, infix_distances(b, [a])[0])
     return distance
 
 
@@ -204,25 +382,36 @@ def identity(a: str, b: str) -> float:
 def alignment_work(lengths: Sequence[int]) -> int:
     """Work the component search does for sequences of these lengths, in DP cells.
 
-    Each distinct sequence is aligned against every distinct sequence at least as
-    long, itself included: m x n cells per pair, plus ``PAIR_WORK`` for reading the
-    pair's result. Pass the lengths of distinct sequences.
+    Each distinct sequence of length m is aligned against every distinct sequence
+    at least as long, itself included, packed side by side: m x (the packed width
+    of each, its length plus a guard bit rounded up to whole bytes) cells. That is
+    exactly the number of cells ``components`` updates, not an estimate. Reading
+    each pair's result is counted as ``PAIR_WORK`` more. Pass the lengths of
+    distinct sequences. Wall time is proportional to this work only approximately.
     """
-    work = longer = count = 0
+    work = wider = pairs = 0
     ordered = sorted(lengths, reverse=True)
     i = 0
     while i < len(ordered):
         j = i
         while j < len(ordered) and ordered[j] == ordered[i]:
-            longer += ordered[j]
+            wider += _width(ordered[j])
             j += 1
-        count = j
-        work += (j - i) * (ordered[i] * longer + PAIR_WORK * count)
+        pairs = j
+        work += (j - i) * (ordered[i] * wider + PAIR_WORK * pairs)
         i = j
     return work
 
 
-def _refusal(distinct: int, work: int, limit: int) -> str:
+def refusal(distinct: int, work: int, limit: int, *, preview: bool = False) -> str:
+    """Why a similarity split was refused, and what to do instead."""
+    raise_it = (
+        "The split preview always uses the default limit; a models.train_probe job "
+        "accepts a higher similarity_work_limit, reports its progress and can be "
+        "cancelled."
+        if preview
+        else "Or raise similarity_work_limit to accept a longer run."
+    )
     return (
         f"Aligning the {distinct:,} distinct sequences of this dataset for the "
         f"similarity split is about {work / limit:,.1f} times the work limit "
@@ -230,8 +419,26 @@ def _refusal(distinct: int, work: int, limit: int) -> str:
         "minute and covers about 1,400 RNAs of mixed length up to 1,022 nt). Use the "
         "group split with family or Rfam labels, or with cluster IDs from CD-HIT-EST "
         "or MMseqs2 run at the same identity threshold and imported as the group "
-        "column, or raise similarity_work_limit to accept a longer run."
+        f"column. {raise_it}"
     )
+
+
+class WorkLimitExceeded(ValueError):
+    """A similarity split refused before it started, because of its alignment work."""
+
+    def __init__(self, distinct: int, work: int, limit: int) -> None:
+        super().__init__(refusal(distinct, work, limit))
+        self.distinct, self.work, self.limit = distinct, work, limit
+
+
+def _work_limit(value: object) -> int:
+    if value is None:
+        return MAX_ALIGNMENT_WORK
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ValueError(
+            "The similarity work limit must be a positive whole number of cells"
+        )
+    return value
 
 
 def components(
@@ -244,15 +451,14 @@ def components(
     """Connected components of pairs at or above the identity threshold.
 
     Returns lists of input positions; each list is in input order and lists are
-    ordered by their first position. Raises ValueError before aligning anything
-    when ``alignment_work`` exceeds ``work_limit`` (default ``MAX_ALIGNMENT_WORK``).
-    ``checkpoint`` is called with the fraction of work done between sequences, so
-    a caller can report progress or stop the search by raising.
+    ordered by their first position. Raises ``WorkLimitExceeded`` before aligning
+    anything when ``alignment_work`` exceeds ``work_limit`` (a positive integer;
+    default ``MAX_ALIGNMENT_WORK``). ``checkpoint`` is called with the fraction of
+    work done between sequences, so a caller can report progress or stop the
+    search by raising.
     """
     _threshold(threshold)
-    limit = MAX_ALIGNMENT_WORK if work_limit is None else work_limit
-    if limit < 1:
-        raise ValueError("The similarity work limit must be a positive number of cells")
+    limit = _work_limit(work_limit)
     parents = list(range(len(sequences)))
 
     def root(i: int) -> int:
@@ -281,13 +487,10 @@ def components(
             members.append(i)
     total = alignment_work([len(s) for s in distinct])
     if total > limit:
-        raise ValueError(_refusal(len(distinct), total, limit))
+        raise WorkLimitExceeded(len(distinct), total, limit)
     packed = _Packed(distinct)
     starts = [offset // 8 for offset in packed.offsets]
     stops = [start + (n + 7) // 8 for start, n in zip(starts, packed.lengths)]
-    longer = [0]
-    for n in packed.lengths:
-        longer.append(longer[-1] + n)
     done = end = 0
     for k, index in enumerate(packed.order):
         m = packed.lengths[k]
@@ -295,7 +498,7 @@ def components(
             end += 1
         if checkpoint is not None:
             checkpoint(min(1.0, done / total))
-        done += m * longer[end] + PAIR_WORK * end
+        done += m * packed.offsets[end] + PAIR_WORK * end
         size = packed.offsets[end] // 8
         mask = (1 << packed.offsets[end]) - 1
         plus, minus = _final_column(

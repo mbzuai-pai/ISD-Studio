@@ -19,7 +19,13 @@ Import a labeled CSV or TSV into a [local project](workspace.md). IDs map embedd
 
 Generated splits assign larger groups first and use the seed to break size ties, filling towards the target counts. Actual group-based counts can differ from the requested fractions. At least three independent units are needed for three nonempty partitions. The response gives the assignments keyed by record ID, actual counts, seed, protocol and dataset fingerprint. The fingerprint is SHA-256 over one UTF-8 JSON array per line, sorted by ID, with fields `[id,sequence,target,group,split]`, no extra spaces and a trailing newline per row.
 
-Group and similarity splits also return `units`, what the split kept together: the `rule` (`imported group label`, or `aligned identity over the shorter sequence` with its `rule_version` and `threshold`), the number of units (`count`), the size of the `largest`, and `sizes`, the number of units of each size, largest first. The protocol text repeats the rule, its threshold and the component counts. Any `warnings` are listed as sentences. All of this is stored with the split in the training job's result, the saved probe and the comparison report's `metrics.json`.
+Group and similarity splits also return `units`, what the split kept together:
+
+- the `rule` (`imported group label`, or `aligned identity over the shorter sequence` with its `rule_version` and `threshold`);
+- the number of units (`count`), the size of the `largest`, and `sizes`, the number of units of each size, largest first;
+- `record_unit`, the unit number of every record, keyed by record ID like `assignments`. Units are numbered 0, 1, ... in the order of their first record by ID: one per imported group label in a group split, one per connected component in a similarity split.
+
+The protocol text repeats the rule, its threshold and the component counts. Any `warnings` are listed as sentences. All of this is stored with the split in the training job's result (`result.split`), the saved probe (`training.split`) and each candidate in the comparison report's `metrics.json` (`candidates[i].split`). Held-out predictions carry record IDs, so the unit of a held-out record is `split.units.record_unit[prediction.id]`. Splits saved before Studio recorded membership have no `record_unit`; random and predefined splits have no `units`.
 
 If one imported group holds more than half of the records, the group split still runs and warns: the validation and test records then come almost entirely from the other groups. The group labels are the user's own scientific statement, so Studio does not override them.
 
@@ -36,28 +42,36 @@ Examples at the default threshold: `ACGU`/`ACCU` 0.75; `ACGACGU`/`ACGUACGU` 6/7 
 
 The denominator is the shorter length, as in CD-HIT-EST's default global identity (`-G 1`, identical bases over the full length of the shorter sequence). A fragment contained in a longer record therefore has identity 1 and joins it, because a fragment of a training RNA in the test set is leakage. CD-HIT-EST counts only identical aligned bases; here an insertion into the shorter sequence also counts against identity, as every edit does.
 
-Unrelated random RNAs of equal length have identity around 0.51 (the highest of 300 pairs: 0.65 at 20–40 nt, 0.59 at 76 nt; of 100 pairs at 1,022 nt: 0.53), so thresholds near 0.65 or below link unrelated short RNAs by chance. A short record can also align to a stretch of an unrelated long RNA by chance. Measured at threshold 0.8 against unrelated random RNAs ([analysis](validation/analysis/similarity_split.py), [results](validation/results/similarity_split.json)):
+**What the threshold does.** Share of pairs linked at the default threshold, 200 pairs per cell ([analysis](validation/analysis/similarity_split.py), [results](validation/results/similarity_split.json)). Two kinds of relatives at identity *p*:
 
-| Shorter record | Chance of linking to one 300-nt RNA | to one 1,022-nt RNA |
-| ---: | ---: | ---: |
-| 12 nt | 3.0% | 11.9% |
-| 16 nt | 0.55% | 2.2% |
-| 20 nt | 0.10% | 0.25% |
-| 25 nt | 0 of 2,000 | 0.05% |
-| 30 or 40 nt | 0 of 2,000 | 0 of 2,000 |
+- with an *exact* edit budget, exactly round((1 − *p*) × length) edits, each a substitution or an insertion paired with a deletion. Their identity is at least *p* by construction, so this row checks the implementation rather than the rule's sensitivity;
+- with *random substitution* at rate 1 − *p* (the validation report's model), whose identity varies around *p*.
 
-When a dataset has records shorter than 30 nt and at least one of 100 nt or more, the split says so in its warnings.
+Studio 0.5's rule (3-mer set Jaccard ≥ 0.8) is shown for comparison:
 
-**What the threshold does.** Share of pairs linked at the default threshold, 200 pairs per cell. Relatives at identity *p* carry exactly round((1 − *p*) × length) edits, each a substitution or an insertion paired with a deletion, so their identity is at least *p*. Studio 0.5's rule (3-mer set Jaccard ≥ 0.8) is shown for comparison:
-
-| Length (nt) | Unrelated | 95% relatives | 90% relatives | 80% relatives | Studio 0.5, unrelated | Studio 0.5, 90% relatives |
+| Length (nt) | Unrelated | 95% or 90% relatives, either kind | 80%, exact edits | 80%, random substitution | Studio 0.5: unrelated | Studio 0.5: 90%, random substitution |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 40 | 0.00 | 1.00 | 1.00 | 1.00 | 0.00 | 0.26 |
-| 76 | 0.00 | 1.00 | 1.00 | 1.00 | 0.00 | 0.63 |
-| 150 | 0.00 | 1.00 | 1.00 | 1.00 | 0.61 | 1.00 |
-| 300, 600, 1,022 | 0.00 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 |
+| 40 | 0.00 | 1.00 | 1.00 | 0.61 | 0.00 | 0.29 |
+| 76 | 0.00 | 1.00 | 1.00 | 0.57 | 0.00 | 0.42 |
+| 150 | 0.00 | 1.00 | 1.00 | 0.60 | 0.61 | 1.00 |
+| 300 | 0.00 | 1.00 | 1.00 | 0.65 | 1.00 | 1.00 |
+| 600 | 0.00 | 1.00 | 1.00 | 0.60 | 1.00 | 1.00 |
+| 1,022 | 0.00 | 1.00 | 1.00 | 0.62 | 1.00 | 1.00 |
 
-Every decision in these tables equals an independent plain dynamic-programming computation of the same identity. With relatives made by random substitution at rate 1 − *p*, as in the validation report, identity varies around *p*, and about half of the "80%" relatives fall below 0.8 and are not linked; the JSON has that table too.
+A threshold is a hard cut on each pair's actual identity. Relatives that are 80% identical "on average" straddle 0.8, so only 57–65% of them are linked at 0.8. To keep relatives of about 80% identity together, choose a lower threshold, keeping it above the chance level below. Every Studio decision in these tables is checked against a second implementation of the same definition, by plain dynamic programming. That is an independent implementation, not an independent specification of the rule.
+
+**Chance links.** Unrelated RNAs reach some identity by chance, and more so when one of them is short and the other long, because the short one can match any stretch of the long one. [`similarity_chance.py`](validation/analysis/similarity_chance.py) aligns 20,000 pairs of unrelated random RNAs for each combination of lengths on a grid from 10 to 1,022 nt. It records the identity that at least 1 pair in 1,000 reaches ([results](validation/results/similarity_chance.json)), and makes the table monotone (never lower for a shorter record or a longer partner). Examples:
+
+| Shorter record | Partner of the same length | Partner of 300 nt | Partner of 1,022 nt |
+| ---: | ---: | ---: | ---: |
+| 12 nt | 0.75 | 0.92 | 0.92 |
+| 20 nt | 0.70 | 0.76 | 0.80 |
+| 40 nt | 0.65 | 0.68 | 0.70 |
+| 76 nt (read as 60, partner as 80) | 0.62 | 0.63 | 0.65 |
+| 150 nt | 0.57 | 0.57 | 0.59 |
+| 1,022 nt | | | 0.53 |
+
+The split warns when, for some records, the threshold is at or below this chance level for the record's length against the dataset's longest record (lengths between grid points are read conservatively: the record's length rounded down, the partner's rounded up). The warning names how many records and which lengths. This covers both short records beside long ones and thresholds set too low for the dataset (at 0.6, every record of 76 nt is flagged). It is a warning: the hard stop is the largest-component refusal below. At the default 0.8, the chance of linking one short random RNA to one unrelated 1,022-nt RNA was 11.9% at 12 nt, 2.2% at 16 nt, 0.25% at 20 nt, 0.05% at 25 nt and 0 of 2,000 at 30 nt.
 
 **An identity threshold is not a family definition.** Members of one RNA family often share well under 80% sequence identity, because structure is conserved more than sequence, so a family can fall into several components and its members can sit in different partitions. When family or Rfam labels are available, import them as the group column and use the group split: that is the stronger control. The similarity split guards against near-duplicates and close relatives when such labels are missing.
 
@@ -67,22 +81,22 @@ Every decision in these tables equals an independent plain dynamic-programming c
 
 ### Size limit of the similarity split
 
-Every pair of distinct sequences is aligned exactly: at 80% identity no lossless shortcut exists (the q-gram lemma only holds for words of up to 4 nt, which every long RNA contains, and free end gaps rule out a length filter). The work is counted in dynamic-programming cells: length × length for every pair, plus 1,000 per pair for reading its result. Studio estimates it before aligning anything and refuses a split above `similarity_work_limit`, by default 3 × 10<sup>11</sup> cells, about a minute on one core of an Apple M4 Max. The message gives the estimate as a multiple of the limit and the alternatives below.
+Every pair of distinct sequences is aligned exactly: at 80% identity no lossless shortcut exists (the q-gram lemma only holds for words of up to 4 nt, which every long RNA contains, and free end gaps rule out a length filter). The work is counted in dynamic-programming cells, exactly as the aligner lays them out: each sequence of length *m* is aligned against all sequences at least as long, packed side by side, so it fills *m* × (each partner's length plus one guard bit, rounded up to whole bytes) cells; reading each pair's result counts 1,000 more. Studio computes this count before aligning anything and refuses a split above the work limit, by default 3 × 10<sup>11</sup> cells, about a minute on one core of an Apple M4 Max. A split that runs therefore never fills more cells than the limit; its time is proportional to the work only approximately. The message gives the work as a multiple of the limit and the alternatives below.
 
 Measured on one core of an Apple M4 Max, Python 3.13, threshold 0.8, with unrelated random RNAs (the worst case: every pair is aligned in full). [Timing script](validation/analysis/similarity_split_cost.py), [results](validation/results/similarity_split_cost.json):
 
 | Records | Lengths | Work (cells) | Against the default limit | Wall time | Peak memory |
 | ---: | --- | ---: | --- | ---: | ---: |
-| 1,000 | 20–1,022 nt | 1.4 × 10<sup>11</sup> | 0.5 × | 24 s | 53 MB |
-| 2,000 | 20–500 nt | 1.4 × 10<sup>11</sup> | 0.5 × | 25 s | 50 MB |
-| 5,000 | 20–150 nt | 1.0 × 10<sup>11</sup> | 0.3 × | 20 s | 47 MB |
-| 20,000 | 20–40 nt | 4.0 × 10<sup>11</sup> | 1.3 ×, refused in 8 ms | 56 s with the limit raised | 66 MB |
-| 5,000 | 20–1,022 nt | 3.5 × 10<sup>12</sup> | 11.5 ×, refused in 5 ms | 9.4 min with the limit raised (9.6 min projected) | 123 MB |
-| 20,000 | 20–1,022 nt | 5.5 × 10<sup>13</sup> | 183 ×, refused in 24 ms | about 2.5 h, extrapolated from the throughput at 1,000 records (not run) | |
+| 1,000 | 20–1,022 nt | 1.4 × 10<sup>11</sup> | 0.48 × | 24 s | 54 MB |
+| 2,000 | 20–500 nt | 1.4 × 10<sup>11</sup> | 0.47 × | 25 s | 55 MB |
+| 5,000 | 20–150 nt | 1.1 × 10<sup>11</sup> | 0.36 × | 21 s | 50 MB |
+| 20,000 | 20–40 nt | 4.2 × 10<sup>11</sup> | 1.4 ×, refused in 9 ms | 56 s with the limit raised | 67 MB |
+| 5,000 | 20–1,022 nt | 3.5 × 10<sup>12</sup> | 11.6 ×, refused in 5 ms | 9.9 min with the limit raised (9.7 min projected) | 130 MB |
+| 20,000 | 20–1,022 nt | 5.5 × 10<sup>13</sup> | 184 ×, refused in 22 ms | about 2.6 h, extrapolated from the throughput at 1,000 records (not run) | |
 
 Time grows with the work, so with the square of the number of records. Expect two to three times longer on an older laptop. Memory stays small.
 
-To run a larger split anyway, set `similarity_work_limit` in the split options to at least the work in the message (a JSON integer). It applies to `POST /bench/splits` and to the `split` of a `models.train_probe` job from the SDK, CLI, REST API or MCP; the desktop app keeps the default. Raising it accepts a proportionally longer run: the 5,000-RNA split above, at 11.5 times the default limit, took 9.4 minutes. A training job reports progress while it groups the records and stops within a fraction of a second when cancelled. The split preview is a synchronous request, so a client must allow for its duration (the SDK's default timeout is 30 s). While a 24-s preview or training split ran, other requests to the runtime, including job polling, kept working with a median latency of about 0.2 s (0.3 s at most) instead of 2 ms ([responsiveness script](validation/analysis/similarity_split_responsiveness.py), [results](validation/results/similarity_split_responsiveness.json)). A cancelled training job stopped 0.12 s after the request.
+To run a larger split anyway, set `similarity_work_limit` (a positive JSON integer, at least the work in the message) in the `split` of a `models.train_probe` job, from the SDK, CLI, REST API or MCP; the desktop app keeps the default. Raising it accepts a proportionally longer run: the 5,000-RNA split above, at 11.6 times the default limit, took 9.9 minutes. A training job reports progress while it groups the records and stops within a fraction of a second when cancelled. `POST /bench/splits` always keeps the default limit, whatever the request says: a preview runs on a server thread that cannot be cancelled, so a large split belongs in a job. The preview's refusal says so, and a preview sent with the option lists it as ignored in its warnings. A preview at the default limit takes up to about a minute, so a client must allow for that (the SDK's default timeout is 30 s). While a 23-s preview or training split ran, other requests to the runtime, including job polling, kept working with a median latency of about 0.2 s (0.3 s at most) instead of 2 ms ([responsiveness script](validation/analysis/similarity_split_responsiveness.py), [results](validation/results/similarity_split_responsiveness.json)). A cancelled training job stopped 0.15 s after the request.
 
 Preview and training each compute the grouping; Studio does not store it between requests.
 
@@ -97,7 +111,7 @@ python examples/bench/cluster_groups.py groups records.csv clusters.clstr groupe
 isd-studio import-dataset PROJECT grouped.csv --target-column target --group-column cluster
 ```
 
-Then train with `"split": {"strategy": "group"}`. CD-HIT-EST options: `-c 0.8` identity threshold, `-n 5` the word length its guide gives for 0.80–0.85, `-G 1` identity over the full length of the shorter sequence, `-r 0` the given strand only (RNA), `-d 0` full record names, `-M 0 -T 0` no memory limit and all cores. `groups` also reads the two-column `clusters_cluster.tsv` (representative, member) of `mmseqs easy-cluster`; MMseqs2 computes identity on local alignments, so its threshold does not mean the same thing. The helper and the import are tested in CI (`tests/test_similarity_split.py`) with files in both formats; CD-HIT-EST and MMseqs2 themselves are not run there.
+Then train with `"split": {"strategy": "group"}`. The helper refuses names it did not write, records listed twice or missing, and representatives that are not their own members, so a wrong cluster file fails instead of giving wrong groups. CD-HIT-EST options: `-c 0.8` identity threshold, `-n 5` the word length its guide gives for 0.80–0.85, `-G 1` identity over the full length of the shorter sequence, `-r 0` the given strand only (RNA), `-d 0` full record names, `-M 0 -T 0` no memory limit and all cores. `groups` also reads the two-column `clusters_cluster.tsv` (representative, member) of `mmseqs easy-cluster`; MMseqs2 computes identity on local alignments, so its threshold does not mean the same thing. The helper and the import are tested in CI (`tests/test_similarity_split.py`) with files in both formats; CD-HIT-EST and MMseqs2 themselves are not run there.
 
 These tools assign each sequence to one cluster representative, so two sequences in different clusters can still be as similar as the threshold. Studio's own similarity split never separates such a pair. Family or Rfam labels remain the stronger control when available.
 

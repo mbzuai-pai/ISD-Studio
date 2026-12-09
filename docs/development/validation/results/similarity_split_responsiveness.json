@@ -1,29 +1,29 @@
 {
   "idle": {
-    "requests": 58,
-    "median_ms": 1.4,
+    "requests": 56,
+    "median_ms": 1.5,
     "p95_ms": 1.8,
-    "max_ms": 2.5
+    "max_ms": 4.1
   },
-  "preview_seconds": 23.7,
+  "preview_seconds": 23.3,
   "preview_components": 1000,
   "during_preview": {
-    "requests": 88,
-    "median_ms": 219.4,
-    "p95_ms": 294.9,
-    "max_ms": 327.3
+    "requests": 92,
+    "median_ms": 203.3,
+    "p95_ms": 290.0,
+    "max_ms": 307.6
   },
   "job_progress_before_cancel": {
     "status": "running",
-    "progress": 0.021897546920551555,
+    "progress": 0.02195567493250244,
     "message": "Grouping records by aligned identity"
   },
-  "cancel_seconds": 0.12,
+  "cancel_seconds": 0.15,
   "job_status_after_cancel": "cancelled",
   "during_job": {
     "requests": 42,
-    "median_ms": 204.7,
-    "p95_ms": 236.5,
-    "max_ms": 254.7
+    "median_ms": 199.6,
+    "p95_ms": 265.4,
+    "max_ms": 281.1
   }
 }

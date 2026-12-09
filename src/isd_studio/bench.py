@@ -17,11 +17,16 @@ GROUP_RULE = "imported group label"
 # A split whose largest unit holds more than this share of the records is refused
 # (similarity) or flagged (group). See docs/development/bench-probes.md.
 LARGEST_UNIT_SHARE = 0.5
-LONG_SEQUENCE = 100
 
 
 class Units(TypedDict):
-    """What a generated split keeps together: the rule, and how many units of each size."""
+    """What a generated split keeps together.
+
+    ``record_unit`` maps every record ID to its unit's number. Units are numbered
+    0, 1, ... in the order of their first record by ID: the imported group label's
+    unit for a group split, the connected component for a similarity split.
+    Splits saved before this field existed do not have it.
+    """
 
     rule: str
     rule_version: NotRequired[int]
@@ -29,6 +34,7 @@ class Units(TypedDict):
     count: int
     largest: int
     sizes: dict[str, int]
+    record_unit: dict[str, int]
 
 
 class Split(TypedDict):
@@ -73,24 +79,42 @@ def _similarity_groups(
 
 
 def _units(groups: list[list[str]], rule: str) -> Units:
+    """Summarise units listed in the order of their first record by ID."""
     sizes = Counter(len(g) for g in groups)
     return Units(
         rule=rule,
         count=len(groups),
         largest=max(sizes, default=0),
         sizes={str(size): sizes[size] for size in sorted(sizes, reverse=True)},
+        record_unit=dict(
+            sorted(
+                (record, number)
+                for number, group in enumerate(groups)
+                for record in group
+            )
+        ),
     )
 
 
-def _short_sequence_warning(rows: list[Record]) -> list[str]:
-    short = sum(len(r["sequence"]) < similarity.SHORT_SEQUENCE for r in rows)
-    if not short or max(len(r["sequence"]) for r in rows) < LONG_SEQUENCE:
+def _chance_warning(rows: list[Record], threshold: float) -> list[str]:
+    """Records whose length makes chance links likely at this threshold."""
+    lengths = [len(r["sequence"]) for r in rows]
+    if not lengths:
+        return []
+    longest = max(lengths)
+    at_risk = [
+        n for n in lengths if similarity.chance_identity(n, longest) >= threshold
+    ]
+    if not at_risk:
         return []
     return [
         (
-            f"{short} records are shorter than {similarity.SHORT_SEQUENCE} nt. A sequence this "
-            "short can align to a stretch of an unrelated, much longer RNA by chance, which "
-            "joins unrelated records into one component."
+            f"At aligned identity >= {float(threshold)!r}, {len(at_risk)} of {len(rows)} "
+            f"records ({min(at_risk)}-{max(at_risk)} nt) can be linked by chance to an "
+            f"unrelated RNA of up to {longest} nt: among random RNAs of these lengths, at "
+            "least 1 pair in 1,000 reaches this identity. Chance links can join unrelated "
+            "records. Raise similarity_threshold, or use the group split with family or "
+            "Rfam labels."
         )
     ]
 
@@ -171,7 +195,7 @@ def split_records(
             units = _units(groups, similarity.RULE)
             units["rule_version"] = similarity.RULE_VERSION
             units["threshold"] = similarity_threshold
-            short = _short_sequence_warning(rows)
+            chance = _chance_warning(rows, similarity_threshold)
             if units["largest"] > LARGEST_UNIT_SHARE * len(rows):
                 raise ValueError(
                     " ".join(
@@ -183,11 +207,11 @@ def split_records(
                                 "minority. Use the group split with family or Rfam labels, or "
                                 "raise similarity_threshold."
                             ),
-                            *short,
+                            *chance,
                         ]
                     )
                 )
-            warnings += short
+            warnings += chance
             if kmer_size is not None:
                 warnings.append(
                     "kmer_size is ignored: the similarity split links records by aligned "

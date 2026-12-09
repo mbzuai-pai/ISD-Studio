@@ -57,6 +57,7 @@ def test_similarity_transitive_components_and_predefined_assignments() -> None:
         "count": 5,
         "largest": 3,
         "sizes": {"3": 1, "1": 4},
+        "record_unit": {"a": 0, "ab": 0, "b": 0, "c": 1, "d": 2, "e": 3, "f": 4},
     }
     predefined = split_records(data, strategy="predefined")
     assert predefined["assignments"] == {

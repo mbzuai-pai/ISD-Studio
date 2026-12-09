@@ -132,11 +132,12 @@ def family_dataset(
 
 
 def aligned_identity(a: str, b: str) -> float:
-    """Independent reference for Studio's similarity rule, by plain dynamic programming.
+    """Studio's similarity rule, implemented a second time by plain dynamic programming.
 
-    1 - (fewest substitutions and indels turning the shorter sequence into a stretch
-    of the longer) / (shorter length); upper case, T as U, only ACGU can match, and
-    sequences that are then identical have identity 1.
+    An independent implementation of the same definition, not an independent
+    specification: 1 - (fewest substitutions and indels turning the shorter sequence
+    into a stretch of the longer) / (shorter length); upper case, T as U, only ACGU
+    can match, and sequences that are then identical have identity 1.
     """
     a, b = a.upper().replace("T", "U"), b.upper().replace("T", "U")
     if a == b:
@@ -1653,7 +1654,7 @@ def area_probes(ledger: Ledger, work: Path, device: str) -> None:
             ledger.add(
                 "probes",
                 f"{strategy} split leakage",
-                reference="Independent brute force: shared family and aligned identity ≥ 0.8 (plain dynamic programming) across partitions",
+                reference="Brute force across partitions: shared family, and aligned identity ≥ 0.8 by a second implementation of Studio's definition (plain dynamic programming)",
                 fixture="60 synthetic RNAs, 12 families × 5 (5% substitutions)",
                 tolerance={
                     "random": "reproducible with the seed (leakage expected)",

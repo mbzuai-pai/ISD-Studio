@@ -12,7 +12,7 @@ from fastapi import APIRouter
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from isd_studio import reports, workspace
+from isd_studio import reports, similarity, workspace
 from isd_studio.bench import Split, Strategy, split_records
 from isd_studio.core.provider import JsonValue
 from isd_studio.external import external_env
@@ -48,10 +48,11 @@ class SplitOptions(BaseModel):
     similarity_work_limit: int | None = Field(
         default=None,
         ge=1,
-        description="Similarity split: the most alignment work to accept, in dynamic-"
-        "programming cells (default 300000000000, about a minute on one fast core). "
-        "A split whose estimated work is larger is refused before it starts. Raising "
-        "it accepts a proportionally longer preview or training job.",
+        description="Similarity split in a training job: the most alignment work to "
+        "accept, in dynamic-programming cells (default 300000000000, about a minute "
+        "on one fast core). A split whose work is larger is refused before it "
+        "starts. Raising it accepts a proportionally longer job, which reports its "
+        "progress and can be cancelled. The split preview always uses the default.",
     )
 
 
@@ -93,11 +94,28 @@ class ApplyRequest(BaseModel):
 
 @router.post("/splits", response_model=None)
 def preview_split(body: SplitRequest) -> Split:
+    """Preview a split; a similarity preview always keeps the default work limit.
+
+    The preview runs on a server thread that cannot be cancelled, so a larger
+    similarity split runs only inside a training job, which can.
+    """
     with request_errors():
         rows = workspace.records(body.project_id, body.dataset_id)
-        return split_records(
-            rows, **body.model_dump(exclude={"project_id", "dataset_id"})
+        options = body.model_dump(
+            exclude={"project_id", "dataset_id", "similarity_work_limit"}
         )
+        try:
+            split = split_records(rows, **options)
+        except similarity.WorkLimitExceeded as exc:
+            raise ValueError(
+                similarity.refusal(exc.distinct, exc.work, exc.limit, preview=True)
+            ) from exc
+        if body.strategy == "similarity" and body.similarity_work_limit is not None:
+            split.setdefault("warnings", []).append(
+                "similarity_work_limit applies to training jobs only; the preview "
+                "used the default limit."
+            )
+        return split
 
 
 @router.post("/metrics")

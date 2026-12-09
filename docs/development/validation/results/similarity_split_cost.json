@@ -5,7 +5,7 @@
   "threshold": 0.8,
   "default_work_limit": 300000000000,
   "pair_work": 1000,
-  "throughput_work_per_second": 6006925679,
+  "throughput_work_per_second": 5961082593,
   "cases": [
     {
       "records": 1000,
@@ -13,12 +13,12 @@
         20,
         1022
       ],
-      "alignment_work": 143006879632,
-      "seconds": 23.807,
-      "peak_rss_mb": 52.5,
+      "alignment_work": 143840922968,
+      "seconds": 24.13,
+      "peak_rss_mb": 54.3,
       "status": "completed",
       "components": 995,
-      "projected_seconds": 23.8
+      "projected_seconds": 24.1
     },
     {
       "records": 5000,
@@ -26,17 +26,17 @@
         20,
         1022
       ],
-      "alignment_work": 3460146797110,
+      "alignment_work": 3480421518176,
       "seconds": 0.005,
-      "peak_rss_mb": 26.4,
+      "peak_rss_mb": 26.5,
       "status": "refused",
-      "message": "Aligning the 5,000 distinct sequences of this dataset for the similarity split is about 11.5 times the work limit (3.46e+12 of 3.00e+11 alignment cells; the default limit takes about a minute and covers about 1,400 RNAs of mixed length up to 1,022 nt). Use the group split with family or Rfam labels, or with cluster IDs from CD-HIT-EST or MMseqs2 run at the same identity threshold and imported as the group column, or raise similarity_work_limit to accept a longer run.",
+      "message": "Aligning the 5,000 distinct sequences of this dataset for the similarity split is about 11.6 times the work limit (3.48e+12 of 3.00e+11 alignment cells; the default limit takes about a minute and covers about 1,400 RNAs of mixed length up to 1,022 nt). Use the group split with family or Rfam labels, or with cluster IDs from CD-HIT-EST or MMseqs2 run at the same identity threshold and imported as the group column. Or raise similarity_work_limit to accept a longer run.",
       "forced": {
-        "seconds": 563.8,
+        "seconds": 594.6,
         "components": 4889,
-        "peak_rss_mb": 122.6
+        "peak_rss_mb": 130.3
       },
-      "projected_seconds": 576.0
+      "projected_seconds": 583.9
     },
     {
       "records": 20000,
@@ -44,12 +44,12 @@
         20,
         1022
       ],
-      "alignment_work": 54799712435192,
-      "seconds": 0.024,
-      "peak_rss_mb": 49.3,
+      "alignment_work": 55120022079392,
+      "seconds": 0.022,
+      "peak_rss_mb": 49.2,
       "status": "refused",
-      "message": "Aligning the 20,000 distinct sequences of this dataset for the similarity split is about 182.7 times the work limit (5.48e+13 of 3.00e+11 alignment cells; the default limit takes about a minute and covers about 1,400 RNAs of mixed length up to 1,022 nt). Use the group split with family or Rfam labels, or with cluster IDs from CD-HIT-EST or MMseqs2 run at the same identity threshold and imported as the group column, or raise similarity_work_limit to accept a longer run.",
-      "projected_seconds": 9122.8
+      "message": "Aligning the 20,000 distinct sequences of this dataset for the similarity split is about 183.7 times the work limit (5.51e+13 of 3.00e+11 alignment cells; the default limit takes about a minute and covers about 1,400 RNAs of mixed length up to 1,022 nt). Use the group split with family or Rfam labels, or with cluster IDs from CD-HIT-EST or MMseqs2 run at the same identity threshold and imported as the group column. Or raise similarity_work_limit to accept a longer run.",
+      "projected_seconds": 9246.6
     },
     {
       "records": 2000,
@@ -57,12 +57,12 @@
         20,
         500
       ],
-      "alignment_work": 140710739481,
-      "seconds": 25.173,
-      "peak_rss_mb": 50.2,
+      "alignment_work": 142381442392,
+      "seconds": 25.374,
+      "peak_rss_mb": 55.2,
       "status": "completed",
       "components": 1981,
-      "projected_seconds": 23.4
+      "projected_seconds": 23.9
     },
     {
       "records": 5000,
@@ -70,12 +70,12 @@
         20,
         150
       ],
-      "alignment_work": 103877546933,
-      "seconds": 20.466,
-      "peak_rss_mb": 46.9,
+      "alignment_work": 107402005944,
+      "seconds": 20.858,
+      "peak_rss_mb": 50.1,
       "status": "completed",
       "components": 4923,
-      "projected_seconds": 17.3
+      "projected_seconds": 18.0
     },
     {
       "records": 20000,
@@ -83,17 +83,17 @@
         20,
         40
       ],
-      "alignment_work": 399315397691,
-      "seconds": 0.008,
-      "peak_rss_mb": 26.8,
+      "alignment_work": 423533764880,
+      "seconds": 0.009,
+      "peak_rss_mb": 28.6,
       "status": "refused",
-      "message": "Aligning the 20,000 distinct sequences of this dataset for the similarity split is about 1.3 times the work limit (3.99e+11 of 3.00e+11 alignment cells; the default limit takes about a minute and covers about 1,400 RNAs of mixed length up to 1,022 nt). Use the group split with family or Rfam labels, or with cluster IDs from CD-HIT-EST or MMseqs2 run at the same identity threshold and imported as the group column, or raise similarity_work_limit to accept a longer run.",
+      "message": "Aligning the 20,000 distinct sequences of this dataset for the similarity split is about 1.4 times the work limit (4.24e+11 of 3.00e+11 alignment cells; the default limit takes about a minute and covers about 1,400 RNAs of mixed length up to 1,022 nt). Use the group split with family or Rfam labels, or with cluster IDs from CD-HIT-EST or MMseqs2 run at the same identity threshold and imported as the group column. Or raise similarity_work_limit to accept a longer run.",
       "forced": {
-        "seconds": 56.2,
+        "seconds": 56.4,
         "components": 18657,
-        "peak_rss_mb": 66.1
+        "peak_rss_mb": 66.5
       },
-      "projected_seconds": 66.5
+      "projected_seconds": 71.0
     }
   ]
 }

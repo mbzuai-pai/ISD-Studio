@@ -10,8 +10,11 @@ import that column as the group column and use the group split.
 
 The FASTA file names each record by its row number, so any record ID survives the round
 trip, and writes T for U. ``groups`` reads a CD-HIT ``.clstr`` file, or the two-column
-``<prefix>_cluster.tsv`` (representative, member) of ``mmseqs easy-cluster``. The new
-``cluster`` column holds the ID of the cluster's representative record.
+``<prefix>_cluster.tsv`` (representative, member) of ``mmseqs easy-cluster`` (a
+``.clstr`` suffix in any case selects the CD-HIT format). It refuses any name it did
+not write, a record listed twice or missing, and a representative that is not its own
+member, so a wrong file cannot silently give wrong groups. The new ``cluster`` column
+holds the ID of the cluster's representative record.
 
 These tools assign each sequence to one representative. Two sequences in different
 clusters can therefore still be as similar as the threshold, which Studio's own
@@ -23,7 +26,7 @@ import csv
 import re
 from pathlib import Path
 
-NAME = re.compile(r">(s\d+)\.\.\.")
+NAME = re.compile(r">(\S+?)\.\.\.")
 
 
 def read(path: Path) -> tuple[list[str], list[dict[str, str]]]:
@@ -41,31 +44,59 @@ def write_fasta(table: Path, fasta: Path, sequence_column: str) -> None:
             out.write(f">s{i}\n{sequence}\n")
 
 
-def clusters(path: Path) -> dict[str, str]:
-    """Representative name for every member name in a .clstr or two-column TSV file."""
-    found: dict[str, str] = {}
-    if path.suffix == ".clstr":
-        members: list[str] = []
+def clusters(path: Path, count: int) -> dict[int, int]:
+    """Representative row for every member row, from a .clstr or two-column TSV file.
+
+    Every name must be one this script wrote (s0 to s<count - 1>), no row may be
+    listed twice, and every representative must be its own member.
+    """
+
+    def row(name: str) -> int:
+        match = re.fullmatch(r"s(\d+)", name)
+        if match is None or int(match.group(1)) >= count:
+            raise ValueError(
+                f"{path}: {name!r} is not a record of this table "
+                f"(names run from s0 to s{count - 1})"
+            )
+        return int(match.group(1))
+
+    pairs: list[tuple[int, int]] = []  # (member, representative)
+    if path.suffix.lower() == ".clstr":
+        members: list[int] = []
         representative = None
         for line in [*path.read_text(encoding="utf-8").splitlines(), ">end"]:
             if line.startswith(">"):
                 if members:
                     if representative is None:
                         raise ValueError(f"{path}: a cluster has no representative (*)")
-                    found.update(dict.fromkeys(members, representative))
+                    pairs += [(m, representative) for m in members]
                 members, representative = [], None
             elif line.strip():
                 match = NAME.search(line)
                 if match is None:
                     raise ValueError(f"{path}: unexpected line {line!r}")
-                members.append(match.group(1))
+                members.append(row(match.group(1)))
                 if line.rstrip().endswith("*"):
-                    representative = match.group(1)
+                    representative = members[-1]
     else:
         for line in path.read_text(encoding="utf-8").splitlines():
             if line.strip() and not line.startswith("#"):
-                representative, member = line.split("\t")[:2]
-                found[member.strip()] = representative.strip()
+                fields = line.split("\t")
+                if len(fields) != 2:
+                    raise ValueError(
+                        f"{path}: expected two tab-separated names: {line!r}"
+                    )
+                pairs.append((row(fields[1].strip()), row(fields[0].strip())))
+    found: dict[int, int] = {}
+    for member, representative in pairs:
+        if member in found:
+            raise ValueError(f"{path}: s{member} is listed more than once")
+        found[member] = representative
+    for representative in set(found.values()):
+        if found.get(representative) != representative:
+            raise ValueError(
+                f"{path}: representative s{representative} is not its own member"
+            )
     return found
 
 
@@ -73,14 +104,11 @@ def add_groups(
     table: Path, cluster_file: Path, output: Path, id_column: str, column: str
 ) -> None:
     fields, rows = read(table)
-    assigned = clusters(cluster_file)
-    names = [f"s{i}" for i in range(len(rows))]
-    missing = [
-        rows[i][id_column] for i, name in enumerate(names) if name not in assigned
-    ]
-    if missing or len(assigned) != len(rows):
+    assigned = clusters(cluster_file, len(rows))
+    missing = [rows[i][id_column] for i in range(len(rows)) if i not in assigned]
+    if missing:
         raise ValueError(
-            f"{cluster_file} does not list every record exactly once "
+            f"{cluster_file} does not list every record "
             f"(missing: {missing[:5]}); cluster the FASTA written for this table"
         )
     with output.open("w", newline="", encoding="utf-8") as stream:
@@ -88,9 +116,8 @@ def add_groups(
             stream, fieldnames=fields if column in fields else [*fields, column]
         )
         writer.writeheader()
-        for row, name in zip(rows, names, strict=True):
-            representative = int(assigned[name][1:])
-            writer.writerow({**row, column: rows[representative][id_column]})
+        for i, row in enumerate(rows):
+            writer.writerow({**row, column: rows[assigned[i]][id_column]})
 
 
 def main(argv: list[str] | None = None) -> None:
