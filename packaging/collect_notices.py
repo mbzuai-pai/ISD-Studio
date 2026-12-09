@@ -83,8 +83,27 @@ CRATE_FAMILY_FALLBACK = {
     ("objc2", "block2", "dispatch2"): ["objc2.txt", "objc2-upstream.md"],
     ("webview2-com",): ["webview2-rs.txt"],
 }
-# Code that bundlers place in the built frontend although the package is a dev dependency.
-BUNDLER_RUNTIME = {"node_modules/vite", "node_modules/rolldown"}
+# Dev dependencies whose code or CSS the build puts into the frontend: bundler runtime
+# helpers, Tailwind's generated CSS with its preflight, and tw-animate-css's CSS.
+BUNDLER_RUNTIME = {
+    "node_modules/vite",
+    "node_modules/rolldown",
+    "node_modules/tailwindcss",
+    "node_modules/tw-animate-css",
+}
+NPM_FALLBACK = {"react-remove-scroll-bar": ["react-remove-scroll-bar.txt"]}
+# Font files committed to the frontend source rather than installed from npm, by
+# folder: name, licence, source and the licence text beside them. A font file anywhere
+# else in the frontend source fails the build until it is recorded here.
+VENDORED_FONTS = {
+    "apps/desktop/src/assets/brand/fonts": (
+        "Inter",
+        "OFL-1.1",
+        "https://github.com/rsms/inter",
+        "OFL.txt",
+    ),
+}
+FONT_SUFFIXES = {".woff", ".woff2", ".ttf", ".otf", ".eot"}
 # Components that come from outside every lockfile. Each version is read from the
 # build: from the installed Tauri CLI, whose bundler downloads them, or from the locked
 # crate that carries the file. The licence texts in packaging/licenses (and the plugin
@@ -713,9 +732,10 @@ def frontend_components() -> list[Component]:
                 continue
             raise NoticeError(f"npm package {name} is not installed; run npm ci")
         texts = sorted(f for f in folder.iterdir() if is_notice_file(f))
+        texts = texts or [SUPPLEMENT / f for f in NPM_FALLBACK.get(name, [])]
         if not texts or not pkg.get("license"):
             raise NoticeError(f"No recorded licence for npm package {name}")
-        note = "Bundler runtime code in the built frontend" if pkg.get("dev") else ""
+        note = "Build output in the frontend (dev dependency)" if pkg.get("dev") else ""
         components.append(
             Component(
                 "Frontend",
@@ -725,6 +745,34 @@ def frontend_components() -> list[Component]:
                 f"https://www.npmjs.com/package/{name}/v/{pkg['version']}",
                 texts,
                 note,
+            )
+        )
+    return components
+
+
+def vendored_fonts() -> list[Component]:
+    folders: dict[str, list[str]] = {}
+    for font in sorted((DESKTOP / "src").rglob("*")):
+        if font.suffix.lower() in FONT_SUFFIXES and font.is_file():
+            folder = font.parent.relative_to(ROOT).as_posix()
+            if folder not in VENDORED_FONTS:
+                raise NoticeError(
+                    f"Font {font.relative_to(ROOT).as_posix()} has no recorded licence;"
+                    " add its folder to VENDORED_FONTS in packaging/collect_notices.py"
+                )
+            folders.setdefault(folder, []).append(font.name)
+    components = []
+    for folder, files in folders.items():
+        name, license_name, source, text = VENDORED_FONTS[folder]
+        components.append(
+            Component(
+                "Frontend",
+                f"{name} font",
+                "as committed",
+                license_name,
+                source,
+                [ROOT / folder / text],
+                "Font files in the interface: " + ", ".join(files),
             )
         )
     return components
@@ -955,6 +1003,7 @@ def main() -> None:
         std,
         *crates,
         *frontend_components(),
+        *vendored_fonts(),
         *embedded_libraries(owners),
         *windows_components(target, shell_crates, cli),
     ]

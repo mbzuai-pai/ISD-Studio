@@ -160,3 +160,15 @@ def test_webview2_loader_version(notices: Any, tmp_path: Path) -> None:
     assert notices.file_version(dll) == "1.0.3800.47"
     with pytest.raises(notices.NoticeError, match="reviewed for 1.0.3800.47"):
         notices.reviewed("WebView2 SDK", "1.0.3900.1", "webview2-com-sys")
+
+
+def test_unrecorded_font_fails(
+    notices: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(notices, "ROOT", tmp_path)
+    monkeypatch.setattr(notices, "DESKTOP", tmp_path / "apps/desktop")
+    font = tmp_path / "apps/desktop/src/assets/other/Display.woff2"
+    font.parent.mkdir(parents=True)
+    font.write_bytes(b"wOF2")
+    with pytest.raises(notices.NoticeError, match="has no recorded licence"):
+        notices.vendored_fonts()
