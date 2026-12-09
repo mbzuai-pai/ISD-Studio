@@ -99,6 +99,8 @@ python3 -c 'import json; r = json.load(open("probe-result.json")); print(r["best
 16 {'mae': 0.12712990327625273, 'rmse': 0.1407315927395631, 'r2': 0.7953534332362088, 'spearman': 0.9393939393939394}
 ```
 
+The `split` object chooses how records are partitioned: `predefined` (the imported column, as here), `random`, `group` (records with the same imported group label stay together) or `similarity` (records whose aligned sequence identity is at least `similarity_threshold`, default 0.8, stay together). The similarity split aligns every pair of sequences and refuses datasets above a work limit, about 1,400 RNAs of mixed length up to 1,022 nt; its message gives the alternatives. In a training job's `split`, `"similarity_work_limit"` raises the limit for a longer run, which you can follow and cancel like any job; the split preview always keeps the default limit. If the threshold is close to the identity that unrelated RNAs of your lengths reach by chance, the split result says so in its `warnings`. The [held-out evaluation guide](https://github.com/mbzuai-pai/ISD-Studio/blob/main/docs/development/bench-probes.md#similarity-split) has the details.
+
 The saved probe is an artifact of the project; `isd-studio probe PROJECT ARTIFACT` prints it, with `ARTIFACT` from the result's `artifact_id`. The [Train tutorial](tutorials/train.md#compare-two-probes) shows how to compare two probes on the same test records.
 
 ### Other commands

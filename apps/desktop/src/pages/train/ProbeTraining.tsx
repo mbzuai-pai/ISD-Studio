@@ -55,7 +55,12 @@ import { ConfusionMatrix, type PredRow } from "./ConfusionMatrix";
 import { extent } from "./chart";
 import { type Epoch, LossChart } from "./LossChart";
 import { ObservedPredicted } from "./ObservedPredicted";
-import { type Split, SplitPreview } from "./SplitPreview";
+import {
+	type Split,
+	SplitPreview,
+	sentences,
+	splitWarnings,
+} from "./SplitPreview";
 
 type Baseline = {
 	predictor: string;
@@ -153,6 +158,43 @@ function Comparison({
 				)}
 			</span>
 		</span>
+	);
+}
+
+/** The calibration slope has no better direction, so it gets no arrow and no verdict: one fixed explanation. */
+const slopeExplanation =
+	"1 is calibrated; below 1 the predictions are too spread out; above 1 too compressed; 0 or below means the predictions do not follow the targets.";
+
+/**
+ * The runtime's checks of a finished head, verbatim. A result without the field does not say whether the head was
+ * checked, which is not the same as a check that found nothing.
+ */
+function ResultChecks({
+	warnings,
+	split,
+}: {
+	warnings: string[] | null;
+	split: string[];
+}) {
+	return (
+		<>
+			{warnings === null && (
+				<Callout tone="info" title="Baseline check not reported">
+					This result does not report whether the head was compared with its
+					baseline. Each tile below still compares its metric with the baseline.
+				</Callout>
+			)}
+			{warnings?.map((w) => (
+				<Callout key={w} tone="warning" title="Warning">
+					{w}
+				</Callout>
+			))}
+			{split.map((w) => (
+				<Callout key={w} tone="warning" title="Split warning">
+					{w}
+				</Callout>
+			))}
+		</>
 	);
 }
 
@@ -289,7 +331,18 @@ export function ProbeTraining({
 			? { similarity_threshold: Number(threshold) }
 			: {}),
 	};
-	const splitDisabled = !project || !dataset || !labelled || busy;
+	// The runtime accepts any identity above 0 and at most 1; its own warnings and refusals say when one is too low.
+	const thresholdError =
+		strategy === "similarity" &&
+		!(
+			threshold.trim() !== "" &&
+			Number(threshold) > 0 &&
+			Number(threshold) <= 1
+		)
+			? "Use an identity above 0 and at most 1."
+			: undefined;
+	const splitDisabled =
+		!project || !dataset || !labelled || busy || !!thresholdError;
 	const runDisabled =
 		splitDisabled || !selected?.ready || tooLong || !!(job && running(job));
 	async function checkSplit() {
@@ -395,21 +448,32 @@ export function ProbeTraining({
 					? "Loading the dataset's records…"
 					: !labelled
 						? "Every record needs a target value."
-						: !selected
-							? "No installed backbone can embed sequences."
-							: !selected.ready
-								? "Fetch the backbone weights first."
-								: tooLong
-									? "A record is longer than this backbone accepts."
-									: job && running(job)
-										? `Job #${job.id} is still running.`
-										: null;
+						: thresholdError
+							? "Set the minimum aligned identity above 0 and at most 1."
+							: !selected
+								? "No installed backbone can embed sequences."
+								: !selected.ready
+									? "Fetch the backbone weights first."
+									: tooLong
+										? "A record is longer than this backbone accepts."
+										: job && running(job)
+											? `Job #${job.id} is still running.`
+											: null;
 
 	// A metric the runtime could not compute is null (a constant target has no R² or Spearman): it keeps its tile.
 	const metricEntries = Object.entries(metrics).filter(
 		(entry): entry is [string, number | null] =>
 			entry[1] === null || Number.isFinite(entry[1]),
 	);
+	// Every training warning, verbatim; null when the result predates the check (no field), [] when it found nothing.
+	const warnings = sentences(result?.warnings);
+	// The split's own warnings travel with the result, for a run trained without a preview.
+	const checkedSplit = splitWarnings(splitResult);
+	// Regression results from v1.0 on carry it (null for constant predictions); older ones and classification do not.
+	const slope = result?.calibration_slope;
+	const showSlope =
+		result?.task === "regression" &&
+		(slope === null || (typeof slope === "number" && Number.isFinite(slope)));
 	const baselineName = String(baseline?.predictor ?? "baseline");
 	const baselineValue =
 		typeof baseline?.value === "number"
@@ -677,12 +741,17 @@ export function ProbeTraining({
 										</>
 									)}
 									{strategy === "similarity" && (
-										<Field label="Similarity threshold">
+										<Field
+											label="Minimum aligned identity"
+											className="col-span-2"
+											hint="Records at least this identical over the shorter sequence stay in one partition"
+											error={thresholdError}
+										>
 											<Input
 												type="number"
 												min={0}
 												max={1}
-												step={0.01}
+												step="any"
 												required
 												value={threshold}
 												onChange={(e) => setThreshold(e.target.value)}
@@ -800,6 +869,13 @@ export function ProbeTraining({
 							}
 							bodyClassName="grid gap-4"
 						>
+							{(warnings === null ||
+								warnings.length > 0 ||
+								checkedSplit.length > 0) && (
+								<div className="grid gap-2">
+									<ResultChecks warnings={warnings} split={checkedSplit} />
+								</div>
+							)}
 							<MetricGroup>
 								{metricEntries.map(([k, v]) => {
 									const reference = baseline?.metrics?.[k];
@@ -838,14 +914,28 @@ export function ProbeTraining({
 										/>
 									);
 								})}
+								{showSlope && (
+									<Metric
+										label="calibration slope"
+										value={typeof slope === "number" ? numberText(slope) : "—"}
+										exact={typeof slope === "number" ? slope : undefined}
+										hint={
+											typeof slope === "number"
+												? slopeExplanation
+												: "Not defined: the predictions are all equal, or there are fewer than two test records."
+										}
+									/>
+								)}
 							</MetricGroup>
 							{baseline && (
 								<p className="text-xs text-quiet">
 									Baseline: the {baselineName},{" "}
 									<span className="text-chalk">{baselineValue}</span>, predicted
 									for every test record and computed from the training split
-									only. Each tile says how far the head is from it and whether
-									that is better.
+									only. Each metric tile says how far the head is from it and
+									whether that is better.
+									{showSlope &&
+										" The calibration slope is read against 1, not the baseline."}
 								</p>
 							)}
 							<div className="grid gap-2.5 border-t border-line pt-4">

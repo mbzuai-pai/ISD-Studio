@@ -3,6 +3,8 @@
 import json
 import math
 import tempfile
+import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal, cast
 
@@ -10,7 +12,7 @@ from fastapi import APIRouter
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from isd_studio import reports, workspace
+from isd_studio import reports, similarity, workspace
 from isd_studio.bench import Split, Strategy, split_records
 from isd_studio.core.provider import JsonValue
 from isd_studio.external import external_env
@@ -30,8 +32,28 @@ class SplitOptions(BaseModel):
     seed: int = 42
     train_fraction: float = 0.7
     validation_fraction: float = 0.15
-    similarity_threshold: float = 0.8
-    kmer_size: int = Field(default=3, ge=1)
+    similarity_threshold: float = Field(
+        default=0.8,
+        description="Similarity split: link records whose aligned identity over the "
+        "shorter sequence is at least this value.",
+    )
+    kmer_size: int | None = Field(
+        default=None,
+        ge=1,
+        description="Ignored. Accepted for requests written for Studio 0.5, whose "
+        "similarity split compared k-mer sets; a similarity split that receives it "
+        "says so in its warnings.",
+        json_schema_extra={"deprecated": True},
+    )
+    similarity_work_limit: int | None = Field(
+        default=None,
+        ge=1,
+        description="Similarity split in a training job: the most alignment work to "
+        "accept, in dynamic-programming cells (default 300000000000, about a minute "
+        "on one fast core). A split whose work is larger is refused before it "
+        "starts. Raising it accepts a proportionally longer job, which reports its "
+        "progress and can be cancelled. The split preview always uses the default.",
+    )
 
 
 class SplitRequest(SplitOptions):
@@ -72,11 +94,28 @@ class ApplyRequest(BaseModel):
 
 @router.post("/splits", response_model=None)
 def preview_split(body: SplitRequest) -> Split:
+    """Preview a split; a similarity preview always keeps the default work limit.
+
+    The preview runs on a server thread that cannot be cancelled, so a larger
+    similarity split runs only inside a training job, which can.
+    """
     with request_errors():
         rows = workspace.records(body.project_id, body.dataset_id)
-        return split_records(
-            rows, **body.model_dump(exclude={"project_id", "dataset_id"})
+        options = body.model_dump(
+            exclude={"project_id", "dataset_id", "similarity_work_limit"}
         )
+        try:
+            split = split_records(rows, **options)
+        except similarity.WorkLimitExceeded as exc:
+            raise ValueError(
+                similarity.refusal(exc.distinct, exc.work, exc.limit, preview=True)
+            ) from exc
+        if body.strategy == "similarity" and body.similarity_work_limit is not None:
+            split.setdefault("warnings", []).append(
+                "similarity_work_limit applies to training jobs only; the preview "
+                "used the default limit."
+            )
+        return split
 
 
 @router.post("/metrics")
@@ -107,6 +146,20 @@ def _project(context: JobContext) -> int:
     if context.project_id is None:
         raise ValueError("Select a project for a saved probe")
     return context.project_id
+
+
+def _split_progress(context: JobContext) -> Callable[[float], None]:
+    """Stop a long similarity split on cancellation; report progress twice a second."""
+    reported = -math.inf
+
+    def checkpoint(fraction: float) -> None:
+        nonlocal reported
+        context.checkpoint()
+        if time.monotonic() - reported >= 0.5:
+            reported = time.monotonic()
+            context.progress(0.05 * fraction, "Grouping records by aligned identity")
+
+    return checkpoint
 
 
 def _embed(
@@ -147,7 +200,9 @@ def train_job(params: dict[str, JsonValue], context: JobContext) -> JsonValue:
     req = TrainRequest.model_validate(params)
     project_id = _project(context)
     rows = workspace.records(project_id, req.dataset_id)
-    split = split_records(rows, **req.split.model_dump())
+    split = split_records(
+        rows, **req.split.model_dump(), checkpoint=_split_progress(context)
+    )
     for r in rows:
         if r["target"] is None:
             raise ValueError(f"Missing target in record {r['id']!r}")

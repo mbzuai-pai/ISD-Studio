@@ -20,6 +20,67 @@ const metricNames: Record<string, string> = {
 	test_auroc: "Test AUROC",
 };
 
+/**
+ * What Studio shows about the order, and what the Atlas reports about its selection. Only rank 1's selection rule is
+ * published; how ranks 2 and on were chosen cannot be checked from the reports, so it is not stated.
+ */
+export const CANDIDATE_ORDER =
+	"Cards follow the Atlas's published rank order, and rank 1 is its published selection, which the Atlas reports choosing as the best on validation AUPRC among the 20 features with the highest training AUPRC, with the test set read once.";
+
+/** Where this fit stands among its concept's published candidates. Only a rank the evidence carries is shown. */
+function Standing({ evidence }: { evidence: Evidence }) {
+	const rank =
+		evidence.rank != null
+			? `rank ${evidence.rank}${evidence.candidates ? ` of ${evidence.candidates}` : ""}`
+			: null;
+	if (evidence.selected === true)
+		return (
+			<Badge variant="brand">
+				{rank ? `Selected fit · ${rank}` : "Selected fit"}
+			</Badge>
+		);
+	if (evidence.selected === false)
+		return <Badge>Candidate · {rank ?? "rank unknown"}</Badge>;
+	return (
+		<Badge>
+			{rank
+				? `${rank[0].toUpperCase()}${rank.slice(1)} · selection unknown`
+				: "Rank unknown"}
+		</Badge>
+	);
+}
+
+/** An AUPRC tile; a value the evidence does not carry is unknown. */
+function Auprc({
+	label,
+	value,
+}: {
+	label: string;
+	value: number | null | undefined;
+}) {
+	return (
+		<Metric
+			label={label}
+			value={
+				value == null ? (
+					<span className="text-sm font-normal text-quiet">Unknown</span>
+				) : (
+					numberText(value)
+				)
+			}
+			exact={value ?? undefined}
+		/>
+	);
+}
+
+/** Selected fits first, then candidates by rank; evidence without a rank last. */
+function byRank(a: Evidence, b: Evidence) {
+	return (
+		(a.rank ?? Number.POSITIVE_INFINITY) -
+			(b.rank ?? Number.POSITIVE_INFINITY) || 0
+	);
+}
+
 /** A record id that opens to show the record's title. */
 function ExampleRecord({ example }: { example: EvidenceExample }) {
 	const [open, setOpen] = useState(false);
@@ -86,25 +147,40 @@ function EvidenceCard({
 }) {
 	const definition = concept?.definition || evidence.definition;
 	const unit = evidence.unit || concept?.unit;
+	const name = concept?.name ?? evidence.concept;
 	return (
 		<article className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-line bg-ink">
 			<div className="grid gap-3 p-4">
-				<div className="min-w-0">
-					<h4 className="title-section">{concept?.name ?? evidence.concept}</h4>
-					{definition && (
-						<p className="mt-0.5 text-sm text-quiet">{definition}</p>
+				<div className="grid gap-1.5">
+					<div className="flex items-start justify-between gap-3">
+						<h4 className="title-section min-w-0">{name}</h4>
+						<span className="shrink-0">
+							<Standing evidence={evidence} />
+						</span>
+					</div>
+					{definition && <p className="text-sm text-quiet">{definition}</p>}
+					{evidence.selected === false && (
+						<p className="text-xs text-quiet">
+							Not the selected fit for {name}
+							{evidence.selected_feature != null &&
+								`: the Atlas selected feature #${evidence.selected_feature}`}
+							.
+						</p>
+					)}
+					{evidence.selected == null && (
+						<p className="text-xs text-quiet">
+							{evidence.rank == null
+								? "This evidence does not record its rank. Inspect the feature again to see whether it is the selected fit."
+								: "The published report does not identify a single selected fit for this concept."}
+						</p>
 					)}
 				</div>
 				<MetricGroup>
-					<Metric
+					<Auprc label="Training AUPRC" value={evidence.train_auprc} />
+					<Auprc label="Validation AUPRC" value={evidence.validation_auprc} />
+					<Auprc
 						label={metricNames[evidence.metric] ?? evidence.metric}
-						value={numberText(evidence.value)}
-						exact={evidence.value ?? undefined}
-						hint={
-							<span className="font-mono">
-								{evidence.metric} · {evidence.source}
-							</span>
-						}
+						value={evidence.value}
 					/>
 					{evidence.test_auroc != null && (
 						<Metric
@@ -115,6 +191,12 @@ function EvidenceCard({
 					)}
 					{unit && <Metric label="Evaluated per" value={unit} />}
 				</MetricGroup>
+				<p
+					className="truncate font-mono text-2xs text-quiet"
+					title={evidence.source}
+				>
+					{evidence.metric} · {evidence.source}
+				</p>
 			</div>
 			{evidence.examples?.length ? (
 				<div className="border-t border-line">
@@ -151,7 +233,10 @@ export type ConceptEvidenceProps = {
 	feature: number;
 };
 
-/** The feature's published concept associations, as cards with their metric, source and supporting examples. */
+/**
+ * The feature's published concept associations, as cards with their standing among the concept's candidates, their
+ * training, validation and test AUPRC, source and supporting examples. Selected fits come first.
+ */
 export function ConceptEvidence({
 	evidence,
 	concepts,
@@ -161,6 +246,7 @@ export function ConceptEvidence({
 	feature,
 }: ConceptEvidenceProps) {
 	const sources = [...new Set(evidence.map((e) => e.source))];
+	const ordered = [...evidence].sort(byRank);
 	return (
 		<Section
 			title="Concept evidence"
@@ -198,8 +284,11 @@ export function ConceptEvidence({
 					/>
 				)}
 				{evidence.length > 0 && (
+					<p className="text-xs text-quiet">{CANDIDATE_ORDER}</p>
+				)}
+				{evidence.length > 0 && (
 					<div className="grid items-start gap-3 @[44rem]/evidence:grid-cols-2">
-						{evidence.map((e) => (
+						{ordered.map((e) => (
 							<EvidenceCard
 								key={e.concept_id}
 								evidence={e}

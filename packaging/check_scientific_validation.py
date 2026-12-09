@@ -131,10 +131,39 @@ def family_dataset(
     return rows
 
 
-def kmer_jaccard(a: str, b: str, k: int = 3) -> float:
-    sa = {a[i : i + k] for i in range(max(1, len(a) - k + 1))}
-    sb = {b[i : i + k] for i in range(max(1, len(b) - k + 1))}
-    return len(sa & sb) / len(sa | sb)
+def aligned_identity(a: str, b: str) -> float:
+    """Studio's similarity rule, implemented a second time by plain dynamic programming.
+
+    An independent implementation of the same definition, not an independent
+    specification: 1 - (fewest substitutions and indels turning the shorter sequence
+    into a stretch of the longer) / (shorter length); upper case, T as U, only ACGU
+    can match, and sequences that are then identical have identity 1.
+    """
+    a, b = a.upper().replace("T", "U"), b.upper().replace("T", "U")
+    if a == b:
+        return 1.0
+
+    def edits(pattern: str, text: str) -> int:
+        column = list(range(len(pattern) + 1))
+        best = column[-1]
+        for c in text:
+            diagonal, column[0] = column[0], 0
+            for i, x in enumerate(pattern, 1):
+                cell = min(
+                    column[i] + 1,
+                    column[i - 1] + 1,
+                    diagonal + (0 if x == c and x in "ACGU" else 1),
+                )
+                diagonal, column[i] = column[i], cell
+            best = min(best, column[-1])
+        return best
+
+    if len(a) > len(b):
+        a, b = b, a
+    distance = edits(a, b)
+    if len(a) == len(b):
+        distance = min(distance, edits(b, a))
+    return (len(a) - distance) / len(a)
 
 
 def leakage(
@@ -151,7 +180,7 @@ def leakage(
             if by_id[a].get("group") and by_id[a]["group"] == by_id[b].get("group"):
                 group_cross += 1
             if (
-                kmer_jaccard(by_id[a]["sequence"].upper(), by_id[b]["sequence"].upper())
+                aligned_identity(by_id[a]["sequence"], by_id[b]["sequence"])
                 >= threshold
             ):
                 similar_cross += 1
@@ -1279,7 +1308,7 @@ def area_evidence(ledger: Ledger, work: Path, device: str, saes: list[str]) -> N
         status = library.evidence_status(sae)
         mismatches = 0
         compared = 0
-        flagged_selected = 0
+        marked = 0
         for concept in binary:
             report_path = library.root() / "concepts" / sae / f"{concept}.json"
             if not report_path.is_file():
@@ -1287,6 +1316,7 @@ def area_evidence(ledger: Ledger, work: Path, device: str, saes: list[str]) -> N
             report = json.loads(report_path.read_text())
             fit = index["fits"].get(sae, {}).get(concept)
             fitted = dict(zip(columns, fit, strict=True)) if fit else None
+            chosen = [e["feature"] for e in report["features"] if e.get("rank") == 1]
             for entry in report["features"]:
                 rows = [
                     r
@@ -1312,8 +1342,15 @@ def area_evidence(ledger: Ledger, work: Path, device: str, saes: list[str]) -> N
                     or got != expected_examples
                 ):
                     mismatches += 1
-                if "selected" in row or "rank" in row:
-                    flagged_selected += 1
+                if (
+                    row.get("rank") == entry["rank"]
+                    and row.get("selected") is (entry["rank"] == 1)
+                    and row.get("candidates") == len(report["features"])
+                    and [row.get("selected_feature")] == chosen
+                    and row.get("train_auprc") == entry["train_auprc"]
+                    and row.get("validation_auprc") == entry["validation_auprc"]
+                ):
+                    marked += 1
             if fitted:
                 ranks = [
                     e["rank"]
@@ -1351,15 +1388,19 @@ def area_evidence(ledger: Ledger, work: Path, device: str, saes: list[str]) -> N
             measured=f"{mismatches} mismatches",
             ok=mismatches == 0 and bool(status["evidence_complete"]),
         )
+        # Each feature's rows list selected fits first, then candidates by rank.
+        unordered = 0
+        for rows in associations.values():
+            ranks = [r["rank"] for r in rows if isinstance(r.get("rank"), int)]
+            unordered += len(ranks) != len(rows) or ranks != sorted(ranks)
         ledger.add(
             "evidence",
             f"{sae} selected fit marked",
             reference="Index protocol: one aligned feature per concept (best of top 20 by validation AUPRC)",
             fixture=f"{compared} candidate fits shown as evidence",
-            tolerance="each evidence row says whether it is the selected fit",
-            measured=f"{flagged_selected} rows carry a rank or selected flag",
-            ok=flagged_selected == compared,
-            known="D4",
+            tolerance="each row carries the report's rank, selected = rank 1, candidate count, selected feature, training and validation AUPRC; rows in rank order",
+            measured=f"{marked}/{compared} rows marked; {unordered} features with rows out of rank order or without a rank",
+            ok=marked == compared and unordered == 0,
         )
     ledger.data["index_fit_rank_in_reports"] = selected_rank
 
@@ -1618,18 +1659,19 @@ def area_probes(ledger: Ledger, work: Path, device: str) -> None:
             clean = {
                 "random": True,
                 "group": counts["cross_partition_group_pairs"] == 0,
-                "similarity": counts["cross_partition_similar_pairs"] == 0,
+                "similarity": counts["cross_partition_similar_pairs"] == 0
+                and counts["cross_partition_group_pairs"] == 0,
                 "predefined": counts["cross_partition_group_pairs"] == 0,
             }[strategy]
             ledger.add(
                 "probes",
                 f"{strategy} split leakage",
-                reference="Independent brute force: shared family and 3-mer Jaccard ≥ 0.8 across partitions",
+                reference="Brute force across partitions: shared family, and aligned identity ≥ 0.8 by a second implementation of Studio's definition (plain dynamic programming)",
                 fixture="60 synthetic RNAs, 12 families × 5 (5% substitutions)",
                 tolerance={
                     "random": "reproducible with the seed (leakage expected)",
                     "group": "0 cross-partition family pairs",
-                    "similarity": "0 cross-partition pairs at Jaccard ≥ 0.8",
+                    "similarity": "0 cross-partition pairs at aligned identity ≥ 0.8; 0 family pairs separated",
                     "predefined": "assignments as imported",
                 }[strategy],
                 measured={
@@ -1641,7 +1683,7 @@ def area_probes(ledger: Ledger, work: Path, device: str) -> None:
                 ok=clean and split == again and honoured,
                 note={
                     "random": "Random splits leak family members; shown for contrast.",
-                    "similarity": "The rule holds, but 95%-identity relatives are not linked at the default k = 3 (see lead analysis of the similarity metric).",
+                    "similarity": "Rule: aligned identity over the shorter sequence (D3 fix); 5%-substitution family members are linked.",
                 }.get(strategy, ""),
             )
         jobs = {}

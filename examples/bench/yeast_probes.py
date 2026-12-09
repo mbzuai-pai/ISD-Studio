@@ -87,17 +87,36 @@ def job(
     return record["result"]
 
 
+def aligned_identity(a: str, b: str) -> float:
+    """1 - (fewest edits turning the shorter RNA into a stretch of the longer) / its length."""
+    if a == b:
+        return 1.0
+
+    def edits(pattern: str, text: str) -> int:
+        column = list(range(len(pattern) + 1))
+        best = column[-1]
+        for c in text:
+            diagonal, column[0] = column[0], 0
+            for i, x in enumerate(pattern, 1):
+                cell = min(column[i] + 1, column[i - 1] + 1, diagonal + (x != c))
+                diagonal, column[i] = column[i], cell
+            best = min(best, column[-1])
+        return best
+
+    if len(a) > len(b):
+        a, b = b, a
+    distance = edits(a, b) if len(a) < len(b) else min(edits(a, b), edits(b, a))
+    return 1 - distance / len(a)
+
+
 def check_splits(
     base: str, project: int, dataset: int, rows: list[dict[str, str]]
 ) -> None:
-    kmers = {
-        r["id"]: {r["sequence"][i : i + 3] for i in range(len(r["sequence"]) - 2)}
-        for r in rows
-    }
+    sequences = {r["id"]: r["sequence"] for r in rows}
     similar = [
         (a, b)
-        for a, b in combinations(kmers, 2)
-        if len(kmers[a] & kmers[b]) / len(kmers[a] | kmers[b]) >= 0.8
+        for a, b in combinations(sequences, 2)
+        if aligned_identity(sequences[a], sequences[b]) >= 0.8
     ]
     for strategy in ("random", "group", "similarity", "predefined"):
         body = {
@@ -109,7 +128,7 @@ def check_splits(
         first = request(base, "/bench/splits", body)
         assert first == request(base, "/bench/splits", body)
         assigned = first["assignments"]
-        assert set(assigned) == set(kmers) and all(first["counts"].values())
+        assert set(assigned) == set(sequences) and all(first["counts"].values())
         if strategy == "group":
             for group in {r["group"] for r in rows}:
                 assert (
@@ -169,7 +188,6 @@ def run(base: str, files: list[Path]) -> list[dict[str, Any]]:
                         "seed": 47,
                         "train_fraction": 0.58,
                         "validation_fraction": 0.21,
-                        "kmer_size": 3,
                         "similarity_threshold": 0.8,
                     },
                     "name": task + " " + architecture,

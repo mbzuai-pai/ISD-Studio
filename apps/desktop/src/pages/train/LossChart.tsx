@@ -16,6 +16,7 @@ export type Epoch = {
 	validation_loss: number;
 };
 
+/** How the saved epoch was chosen, by the result's `selection_metric`. */
 const selectionNames: Record<string, string> = {
 	accuracy: "validation accuracy",
 	spearman: "validation Spearman correlation",
@@ -164,9 +165,13 @@ export function LossChart({
 	const scaleWords = log
 		? "Log scale, because the loss falls more than tenfold: later epochs stay readable after a steep start."
 		: "Linear scale.";
-	const selectionWords = bestRow
-		? ` The head from epoch ${bestRow.epoch}${selection && selectionNames[selection] ? `, chosen by ${selectionNames[selection]},` : ""} was saved.`
-		: " The selected epoch was not reported.";
+	const rule = selection ? selectionNames[selection] : undefined;
+	// Regression heads saved before v1.0 were chosen by validation Spearman correlation; say that it is the old rule.
+	const selectionWords = !bestRow
+		? " The selected epoch was not reported."
+		: selection === "spearman"
+			? ` The head from epoch ${bestRow.epoch} was saved, chosen by ${rule}: the earlier rule for regression heads. This version chooses by validation loss.`
+			: ` The head from epoch ${bestRow.epoch}${rule ? `, chosen by ${rule},` : ""} was saved.`;
 	const finalRow = rows[rows.length - 1];
 	const summary = `Train and validation loss over ${rows.length} epochs on a ${log ? "log" : "linear"} scale. ${
 		bestRow
