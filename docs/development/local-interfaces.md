@@ -128,7 +128,9 @@ isd-studio jobs --project "$PROJECT"
 
 For a returned ID, use `isd-studio job ID`, `isd-studio wait ID`, then `isd-studio result ID --output result.json`. `isd-studio probe PROJECT ARTIFACT` prints a saved head. `submit OPERATION parameters.json` also supports registered jobs such as embedding or applying a probe. The report workflow uses `download-report PROJECT ARTIFACT FILE` to retrieve a report artifact when the running service supports it.
 
-To check an unavailable capability, try `isd-studio submit unknown.operation predict.json --device cpu`. The server returns HTTP 422 and the CLI exits unsuccessfully. A registered operation whose optional resources are absent instead yields a failed job with setup guidance. The CLI, SDK and REST calls use the same rules.
+To check an unavailable capability, try `isd-studio submit unknown.operation predict.json --device cpu`. The server returns HTTP 422 and the CLI exits unsuccessfully. Parameters, record IDs, sequences and length limits are checked when a job is submitted (`src/isd_studio/job_inputs.py`), with the checks the job itself makes before it loads a model; a request that fails them is refused with HTTP 422 and no job is created. A registered operation whose optional resources are absent instead yields a failed job whose error ends with the terminal commands that set them up. The CLI, SDK, MCP and REST calls use the same rules and the same messages.
+
+`isd-studio project PROJECT` lists a project's datasets, `isd-studio records PROJECT DATASET` prints a dataset's records, and `--dataset DATASET` on `predict` or `submit` fills the parameters' `records` with the ID and sequence of every record of that dataset (it needs `--project`).
 
 ## Service secret and threat model
 

@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from isd_studio import bench_api, jobs_api, service_secret
+from isd_studio import bench_api, job_inputs, jobs_api, service_secret
 from isd_studio.atlas import api as atlas_api
 from isd_studio.atlas.acquire import resource_cli as atlas_cli
 from isd_studio.core.provider import JsonValue, dispatch
@@ -35,11 +35,14 @@ JOB_HANDLERS: dict[str, JobHandler] = {
 
 
 JOB_HANDLERS.update(atlas_api.JOB_HANDLERS)
+# Checks made when a job is submitted. A test that replaces a handler with a stand-in
+# that takes other parameters removes its check too.
+JOB_CHECKS = dict(job_inputs.CHECKS)
 
 
 @asynccontextmanager
 async def lifespan(service: FastAPI) -> AsyncIterator[None]:
-    jobs = Jobs(data_directory() / "jobs.sqlite3", JOB_HANDLERS)
+    jobs = Jobs(data_directory() / "jobs.sqlite3", JOB_HANDLERS, JOB_CHECKS)
     service.state.jobs = jobs
     try:
         yield

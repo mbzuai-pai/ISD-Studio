@@ -1,0 +1,99 @@
+{
+  "model": "160M-Beta",
+  "device": "cuda",
+  "records": 300,
+  "repeats": 3,
+  "workloads": {
+    "rna_protein_binding": {
+      "default": {
+        "precision": "bfloat16",
+        "precision_source": "default",
+        "one_record_s": [
+          3.5465230611152947,
+          3.480010770028457,
+          3.5301769920624793
+        ],
+        "all_records_s": [
+          5.969505704008043,
+          5.990346421021968,
+          6.172230609925464
+        ],
+        "median_one_record_s": 3.5301769920624793,
+        "median_all_records_s": 5.990346421021968,
+        "per_record_s": 0.008227991401202304,
+        "records_per_s_excluding_fixed_cost": 121.53634480632495,
+        "records_per_s_end_to_end": 50.08057613282726
+      },
+      "float32": {
+        "precision": "float32",
+        "precision_source": "requested",
+        "one_record_s": [
+          3.4587994611356407,
+          3.467934086918831,
+          3.4910989869385958
+        ],
+        "all_records_s": [
+          5.819115774938837,
+          6.120535924099386,
+          5.851105437148362
+        ],
+        "median_one_record_s": 3.467934086918831,
+        "median_all_records_s": 5.851105437148362,
+        "per_record_s": 0.00797047274324258,
+        "records_per_s_excluding_fixed_cost": 125.46307254457481,
+        "records_per_s_end_to_end": 51.272362671046004
+      },
+      "per_record_cost_ratio_default_to_float32": 1.0323090820651826,
+      "lengths": [
+        100
+      ]
+    },
+    "rna_classification": {
+      "default": {
+        "precision": "bfloat16",
+        "precision_source": "default",
+        "one_record_s": [
+          3.4450303681660444,
+          3.460097092902288,
+          3.522788285976276
+        ],
+        "all_records_s": [
+          6.257537645054981,
+          6.4251770889386535,
+          6.333856420125812
+        ],
+        "median_one_record_s": 3.460097092902288,
+        "median_all_records_s": 6.333856420125812,
+        "per_record_s": 0.009611235208105433,
+        "records_per_s_excluding_fixed_cost": 104.0448993649298,
+        "records_per_s_end_to_end": 47.364509092241306
+      },
+      "float32": {
+        "precision": "float32",
+        "precision_source": "requested",
+        "one_record_s": [
+          3.858697683084756,
+          3.531260386109352,
+          3.4601184488274157
+        ],
+        "all_records_s": [
+          12.996021188097075,
+          13.143836803967133,
+          13.199304322013631
+        ],
+        "median_one_record_s": 3.531260386109352,
+        "median_all_records_s": 13.143836803967133,
+        "per_record_s": 0.03214908500955779,
+        "records_per_s_excluding_fixed_cost": 31.10508431896908,
+        "records_per_s_end_to_end": 22.82438563977397
+      },
+      "per_record_cost_ratio_default_to_float32": 0.2989582815575638,
+      "lengths": [
+        64,
+        128,
+        256,
+        512
+      ]
+    }
+  }
+}

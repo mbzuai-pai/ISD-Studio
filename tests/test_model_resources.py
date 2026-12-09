@@ -18,8 +18,13 @@ def test_checkpoint_registry_and_actionable_offline_error(
         not r["ready"] and len(r["revision"]) == 40 and r["license"] == "CC-BY-NC-4.0"
         for r in index["models"]
     )
-    with pytest.raises(FileNotFoundError, match="download command"):
+    # The message names the exact command that downloads the missing checkpoint.
+    command = rl.setup_command(
+        "--model-resources", "download", "10M-Alpha", index["models"][0]["revision"]
+    )
+    with pytest.raises(FileNotFoundError) as missing:
         models.embed_batch("10M-Alpha", [{"id": "a", "sequence": "ACGU"}])
+    assert str(missing.value).endswith(f" run `{command}`.")
     with pytest.raises(ValueError, match="full Hugging Face"):
         resources.checkpoint_path(tmp_path, "10M-Alpha", "../local")
 

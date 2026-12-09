@@ -1,0 +1,196 @@
+{
+  "environment": {
+    "date": "2026-12-09",
+    "hardware": "x86_64, 48 cores, Linux 6.12.115-ql-generic-14-24",
+    "studio": "c60eca7",
+    "studio python": "3.11.18",
+    "provider": "RiboLoop bd1ad93d, torch 2.9.1+cu128, transformers 4.57.6, Python 3.11.18",
+    "accelerators": "MPS False, CUDA True",
+    "load average at start": "0.6 2.1 2.9",
+    "duration": "0.6 min",
+    "load average at end": "2.3 2.4 3.0"
+  },
+  "rows": [
+    {
+      "area": "embeddings",
+      "check": "160M-Beta K=T5 nucleotide rows (cpu)",
+      "reference": "Upstream single-record forward, states 1..L (no CLS/EOS)",
+      "fixture": "6 records, 1\u20131022 nt, Studio batches of 4",
+      "tolerance": "max abs 0.0002 (FP32; hidden states up to |80|, about 3e-6 relative)",
+      "measured": "max_abs 2.29e-05, max_rel 0.0989, max_value 79.8",
+      "status": "pass",
+      "note": ""
+    },
+    {
+      "area": "embeddings",
+      "check": "160M-Beta K=T5 sequence mean (cpu)",
+      "reference": "Mean of upstream single-record nucleotide states",
+      "fixture": "6 records, 1\u20131022 nt, Studio batches of 4",
+      "tolerance": "max abs 0.0002",
+      "measured": "max_abs 7.63e-06, max_rel 0.00844, max_value 79.8",
+      "status": "pass",
+      "note": ""
+    },
+    {
+      "area": "embeddings",
+      "check": "160M-Beta K=T5 pooling consistency (cpu)",
+      "reference": "Studio sequence vector = mean of Studio nucleotide rows",
+      "fixture": "6 records, 1\u20131022 nt, Studio batches of 4",
+      "tolerance": "max abs 1e-5",
+      "measured": "max_abs 7.63e-06, max_rel 6.55e-05, max_value 79.8",
+      "status": "pass",
+      "note": ""
+    },
+    {
+      "area": "atlas",
+      "check": "RiboLoop-SAE-33M16X-T5 activations \u00b7 trna (cpu)",
+      "reference": "Published infer_sae.py site_activations + encode (cpu, BF16 backbone)",
+      "fixture": "trna (76 nt), feature 5361, call 0, head 0",
+      "tolerance": "within the FP32 rounding bound at every position: 2\u00b7\u03b3(n+1)\u00b7(|x \u2212 b_dec|\u00b7|W_enc| + |b_enc|), n = SAE input width, \u03b3(m) = m\u00b7u/(1 \u2212 m\u00b7u), u = 2^-24; a TopK swap allowed only where the feature is within that bound of the selection boundary (D11)",
+      "measured": "max_abs 0, max_rel 0, max_value 93.5, max gap / bound 0, positions over bound 0, TopK boundary swaps 0",
+      "status": "pass",
+      "note": ""
+    },
+    {
+      "area": "atlas",
+      "check": "RiboLoop-SAE-33M16X-T5 attention \u00b7 trna (cpu)",
+      "reference": "Hooked Q/K projections (+ split-half RoPE for Beta), scaled softmax over all tokens",
+      "fixture": "trna (76 nt), feature 5361, call 0, head 0",
+      "tolerance": "max abs 1e-05; call count = registry",
+      "measured": "max_abs 0, max_rel 0, max_value 0.073, calls 12, min row sum 0.906",
+      "status": "pass",
+      "note": ""
+    },
+    {
+      "area": "atlas",
+      "check": "RiboLoop-SAE-33M16X-T5 stage RMS \u00b7 trna (cpu)",
+      "reference": "Forward hooks on the recurrent block / Prelude, Core and final norm",
+      "fixture": "trna (76 nt), feature 5361, call 0, head 0, stages 0\u20136",
+      "tolerance": "max abs 1e-05",
+      "measured": "max_abs 0, max_rel 0, max_value 28",
+      "status": "pass",
+      "note": ""
+    },
+    {
+      "area": "atlas",
+      "check": "RiboLoop-SAE-33M16X-T5 coordinates \u00b7 trna",
+      "reference": "1-based nucleotide positions; 0-based call/head as requested",
+      "fixture": "trna (76 nt), feature 5361, call 0, head 0",
+      "tolerance": "exact",
+      "measured": "positions 1..76, call 0, head 0, attention 76\u00d776",
+      "status": "pass",
+      "note": ""
+    },
+    {
+      "area": "atlas",
+      "check": "RiboLoop-SAE-33M16X-T5 activations \u00b7 trna last call/head (cpu)",
+      "reference": "Published infer_sae.py site_activations + encode (cpu, BF16 backbone)",
+      "fixture": "trna last call/head (76 nt), feature 5361, call 11, head 11",
+      "tolerance": "within the FP32 rounding bound at every position: 2\u00b7\u03b3(n+1)\u00b7(|x \u2212 b_dec|\u00b7|W_enc| + |b_enc|), n = SAE input width, \u03b3(m) = m\u00b7u/(1 \u2212 m\u00b7u), u = 2^-24; a TopK swap allowed only where the feature is within that bound of the selection boundary (D11)",
+      "measured": "max_abs 0, max_rel 0, max_value 93.5, max gap / bound 0, positions over bound 0, TopK boundary swaps 0",
+      "status": "pass",
+      "note": ""
+    },
+    {
+      "area": "atlas",
+      "check": "RiboLoop-SAE-33M16X-T5 attention \u00b7 trna last call/head (cpu)",
+      "reference": "Hooked Q/K projections (+ split-half RoPE for Beta), scaled softmax over all tokens",
+      "fixture": "trna last call/head (76 nt), feature 5361, call 11, head 11",
+      "tolerance": "max abs 1e-05; call count = registry",
+      "measured": "max_abs 0, max_rel 0, max_value 0.697, calls 12, min row sum 0.144",
+      "status": "pass",
+      "note": ""
+    },
+    {
+      "area": "atlas",
+      "check": "RiboLoop-SAE-33M16X-T5 stage RMS \u00b7 trna last call/head (cpu)",
+      "reference": "Forward hooks on the recurrent block / Prelude, Core and final norm",
+      "fixture": "trna last call/head (76 nt), feature 5361, call 11, head 11, stages 0\u20136",
+      "tolerance": "max abs 1e-05",
+      "measured": "max_abs 0, max_rel 0, max_value 28",
+      "status": "pass",
+      "note": ""
+    },
+    {
+      "area": "atlas",
+      "check": "RiboLoop-SAE-33M16X-T5 coordinates \u00b7 trna last call/head",
+      "reference": "1-based nucleotide positions; 0-based call/head as requested",
+      "fixture": "trna last call/head (76 nt), feature 5361, call 11, head 11",
+      "tolerance": "exact",
+      "measured": "positions 1..76, call 11, head 11, attention 76\u00d776",
+      "status": "pass",
+      "note": ""
+    },
+    {
+      "area": "atlas",
+      "check": "RiboLoop-SAE-33M16X-T5 activations \u00b7 1,022 nt (cpu)",
+      "reference": "Published infer_sae.py site_activations + encode (cpu, BF16 backbone)",
+      "fixture": "1,022 nt (1022 nt), feature 7331, call 6, head 6",
+      "tolerance": "within the FP32 rounding bound at every position: 2\u00b7\u03b3(n+1)\u00b7(|x \u2212 b_dec|\u00b7|W_enc| + |b_enc|), n = SAE input width, \u03b3(m) = m\u00b7u/(1 \u2212 m\u00b7u), u = 2^-24; a TopK swap allowed only where the feature is within that bound of the selection boundary (D11)",
+      "measured": "max_abs 0, max_rel 0, max_value 7.17, max gap / bound 0, positions over bound 0, TopK boundary swaps 0",
+      "status": "pass",
+      "note": ""
+    },
+    {
+      "area": "atlas",
+      "check": "RiboLoop-SAE-33M16X-T5 attention \u00b7 1,022 nt (cpu)",
+      "reference": "Hooked Q/K projections (+ split-half RoPE for Beta), scaled softmax over all tokens",
+      "fixture": "1,022 nt (1022 nt), feature 7331, call 6, head 6",
+      "tolerance": "max abs 1e-05; call count = registry",
+      "measured": "max_abs 0, max_rel 0, max_value 0.0451, calls 12, min row sum 0.984",
+      "status": "pass",
+      "note": ""
+    },
+    {
+      "area": "atlas",
+      "check": "RiboLoop-SAE-33M16X-T5 stage RMS \u00b7 1,022 nt (cpu)",
+      "reference": "Forward hooks on the recurrent block / Prelude, Core and final norm",
+      "fixture": "1,022 nt (1022 nt), feature 7331, call 6, head 6, stages 0\u20136",
+      "tolerance": "max abs 1e-05",
+      "measured": "max_abs 0, max_rel 0, max_value 12.8",
+      "status": "pass",
+      "note": ""
+    },
+    {
+      "area": "atlas",
+      "check": "RiboLoop-SAE-33M16X-T5 coordinates \u00b7 1,022 nt",
+      "reference": "1-based nucleotide positions; 0-based call/head as requested",
+      "fixture": "1,022 nt (1022 nt), feature 7331, call 6, head 6",
+      "tolerance": "exact",
+      "measured": "positions 1..1022, call 6, head 6, attention 1022\u00d71022",
+      "status": "pass",
+      "note": ""
+    },
+    {
+      "area": "atlas",
+      "check": "index ranges refused",
+      "reference": "Registry dimensions (10M16X: 10,240 features, 12 calls, 20 heads, stages 1\u201312)",
+      "fixture": "feature = d_sae, call = calls, head = heads, stage 13, structure length",
+      "tolerance": "refused before inference",
+      "measured": "5/5 refused",
+      "status": "pass",
+      "note": ""
+    },
+    {
+      "area": "embeddings",
+      "check": "row manifest",
+      "reference": "Rows this area writes for the pinned resources and the chosen models, SAEs and devices",
+      "fixture": "1 models, 1 SAEs, devices cpu",
+      "tolerance": "exact count",
+      "measured": "expected 3 rows, found 3",
+      "status": "pass",
+      "note": ""
+    },
+    {
+      "area": "atlas",
+      "check": "row manifest",
+      "reference": "Rows this area writes for the pinned resources and the chosen models, SAEs and devices",
+      "fixture": "1 models, 1 SAEs, devices cpu",
+      "tolerance": "exact count",
+      "measured": "expected 13 rows, found 13",
+      "status": "pass",
+      "note": ""
+    }
+  ],
+  "data": {}
+}

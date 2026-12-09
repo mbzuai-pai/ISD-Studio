@@ -14,6 +14,7 @@ from pathlib import Path
 
 from isd_studio.core.provider import JsonValue
 from isd_studio.external import external_dll_search, external_env
+from isd_studio.messages import bounded
 
 
 class JobContext:
@@ -84,6 +85,8 @@ class JobContext:
 
 
 JobHandler = Callable[[dict[str, JsonValue], JobContext], JsonValue]
+# Checks a job's parameters and project before it is queued; raises ValueError.
+JobCheck = Callable[[dict[str, JsonValue], int | None], None]
 
 
 def _owner_alive(pid: int) -> bool:
@@ -115,10 +118,16 @@ def _owner_alive(pid: int) -> bool:
 
 
 class Jobs:
-    def __init__(self, path: Path, handlers: Mapping[str, JobHandler]) -> None:
+    def __init__(
+        self,
+        path: Path,
+        handlers: Mapping[str, JobHandler],
+        checks: Mapping[str, JobCheck] | None = None,
+    ) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         self.path = path
         self.handlers = handlers
+        self.checks = checks or {}
         self._lock = threading.RLock()
         self._contexts: dict[int, JobContext] = {}
         self._closed = False
@@ -191,6 +200,25 @@ class Jobs:
     ) -> dict[str, JsonValue]:
         if operation not in self.handlers:
             raise ValueError(f"Unknown job operation: {operation}")
+        check = self.checks.get(operation)
+        if check is not None:
+            # A request that cannot run is refused now, not queued to fail later.
+            try:
+                check(parameters, project_id)
+            except TypeError as exc:
+                raise ValueError(str(exc)) from exc
+            except OSError as exc:
+                # The request may be fine: the service could not read its own files.
+                # Refuse it with a reason (HTTP 503), not an internal error.
+                name = exc.filename or "a file in the Studio data folder"
+                reason = exc.strerror or type(exc).__name__
+                raise RuntimeError(
+                    bounded(
+                        f"Studio could not check this request because it could not "
+                        f"read {name} ({reason}). Check that the Studio data folder "
+                        "is readable, then submit the request again."
+                    )
+                ) from exc
         with self._lock:
             if self._closed:
                 raise RuntimeError("The runtime is shutting down")

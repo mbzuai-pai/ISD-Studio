@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from isd_studio.core.provider import JsonValue
+from isd_studio.messages import setup_message
 from isd_studio.providers import models, resources
 from isd_studio.providers import riboloop as rl
 
@@ -209,6 +210,87 @@ def checked_variants(sequence: str, variants: Any) -> list[dict[str, Any]]:
     return mapped
 
 
+def length_range(minimum: int, maximum: int) -> str:
+    """'exactly 100' or '1–1,022', for messages about accepted input lengths."""
+    if minimum == maximum:
+        return f"exactly {minimum:,}"
+    return f"{minimum:,}–{maximum:,}"
+
+
+def checked_request(
+    workflow: str,
+    model: str,
+    records: list[dict[str, Any]],
+    *,
+    seed: int | None = None,
+    depth: int | None = None,
+    precision: str | None = None,
+) -> tuple[dict[str, Any], int | None, list[dict[str, Any]]]:
+    """Check a prediction request without running a model: the workflow's settings,
+    then each record's ID, sequence, length and substitutions."""
+    root = rl.data_root()
+    if workflow == "mutation_effect" and seed is not None:
+        raise ValueError("Masked mutation scoring has no trained head or seed.")
+    if workflow == "mutation_effect":
+        # No head card: only float32 can be requested (the device does not matter
+        # when a precision is named, and none is refused when it is not).
+        resolve_precision(None, None, precision, "cpu")
+    info = workflow_info(root, model, workflow, seed)
+    if "reason" in info:
+        raise ValueError(info["reason"])
+    selected = models.model_depth(
+        model, depth, pretrained_head=info["head_path"] is not None
+    )
+    accepted = length_range(info["min_length"], info["max_length"])
+
+    def check(record: dict[str, Any]) -> None:
+        n = len(record["sequence"])
+        if not info["min_length"] <= n <= info["max_length"]:
+            raise ValueError(
+                f"It has {n:,} nucleotides; {workflow} accepts {accepted} "
+                "nucleotides per record."
+            )
+        if workflow == "mutation_effect":
+            record["variants"] = checked_variants(
+                record["sequence"], record.get("variants")
+            )
+        elif record.get("variants"):
+            raise ValueError("Substitutions apply only to mutation_effect.")
+
+    return info, selected, models.mapped_records(records, check)
+
+
+def missing_resources(root: Path, model: str, info: dict[str, Any]) -> str:
+    """What a workflow is missing, with the desktop app's and the terminal's way to
+    set it up (the same message through every interface)."""
+    missing, controls, commands = [], [], []
+    revision = resources.active_revision(root, model)
+    if not resources.has_files(
+        resources.checkpoint_path(root, model, revision), rl.MODEL_FILES
+    ):
+        missing.append(f"the {model} checkpoint")
+    elif not rl.runtime_ready(root):
+        missing.append("the RiboLoop environment")
+    if missing:  # the download also installs the RiboLoop environment
+        controls.append(f"Download {model}")
+        commands.append(
+            rl.setup_command("--model-resources", "download", model, revision)
+        )
+    path = info["head_path"]
+    if path and not resources.has_files(
+        root / rl.HEAD_REVISION, resources.head_files(path, model)
+    ):
+        missing.append(f"its prediction head {path}")
+        controls.append("Set up this head")
+        commands.append(rl.setup_command("--model-resources", "head", path))
+    where = "the command" if len(commands) == 1 else "the commands"
+    return setup_message(
+        f"{info['id']} needs files that are not set up: {' and '.join(missing)}.",
+        f"{where} under {' and '.join(controls)} on the Predict page",
+        commands,
+    )
+
+
 def predict_batch(
     workflow: str,
     model: str,
@@ -221,31 +303,11 @@ def predict_batch(
     context: models.ExecutionContext | None = None,
 ) -> dict[str, Any]:
     root = rl.data_root()
-    if workflow == "mutation_effect" and seed is not None:
-        raise ValueError("Masked mutation scoring has no trained head or seed.")
-    if workflow == "mutation_effect":
-        resolve_precision(None, None, precision, device)
-    info = workflow_info(root, model, workflow, seed)
-    if "reason" in info:
-        raise ValueError(info["reason"])
-    selected = models.model_depth(
-        model, depth, pretrained_head=info["head_path"] is not None
+    info, selected, checked = checked_request(
+        workflow, model, records, seed=seed, depth=depth, precision=precision
     )
-    checked = models.mapped_records(records)
-    for r in checked:
-        n = len(r["sequence"])
-        if not info["min_length"] <= n <= info["max_length"]:
-            raise ValueError(
-                f"{workflow} accepts {info['min_length']}–{info['max_length']} nucleotides per record."
-            )
-        if workflow == "mutation_effect":
-            r["variants"] = checked_variants(r["sequence"], r.get("variants"))
-        elif r.get("variants"):
-            raise ValueError("Substitutions apply only to mutation_effect.")
     if not info["ready"]:
-        raise FileNotFoundError(
-            f"{workflow} resources unavailable offline. Run the setup command shown for this workflow."
-        )
+        raise FileNotFoundError(missing_resources(root, model, info))
     declared = declared_precision(root, info["head_path"])
     used, source = resolve_precision(info["head_path"], declared, precision, device)
     options = {

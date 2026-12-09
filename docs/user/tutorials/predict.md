@@ -104,7 +104,14 @@ Three heads declare `bfloat16` (BF16, a 16-bit number format): the 160M-Beta ncR
 | 160M-Beta ncRNA classification, secondary structure, PUM2 binding | BF16, as the card declares | FP32 |
 | All others | FP32 | FP32 |
 
-Studio follows the card on a GPU, where BF16 costs nothing on an Apple GPU. The BF16 default on NVIDIA GPUs (CUDA) has not been run on any CUDA device; only CPU and Apple GPU were measured. On a CPU, whether BF16 is faster or slower than FP32 depends on the processor. On an Apple M4 Max, BF16 made these three heads 1.8 to 9 times slower, depending on sequence length; on an Intel Xeon w7-2495X, the backbone ran 2.0 to 2.7 times faster at BF16. In Studio's measurements, CPU and GPU results at BF16 also differed from each other about as much as BF16 differs from FP32, so BF16 on a CPU does not reproduce a GPU's numbers anyway.
+Studio follows the card on a GPU, where BF16 costs nothing on an Apple GPU. On NVIDIA GPUs (CUDA) it was measured on one model, an NVIDIA RTX 5000 Ada:
+
+- At BF16, the three heads give exactly the result of upstream RiboLoop at BF16 on the same GPU.
+- With one record per call, CPU and that GPU agree to within 3e-6 at FP32.
+- At BF16 they differ by up to 0.009 (ncRNA class probabilities), 0.02 (base-pair probabilities, with 23 of 162,618 pairs crossing the threshold) and 0.008 (PUM2 binding).
+- At BF16, Studio runs each record in its own forward pass, and at FP32 up to four together. Over 300 records, the time per record at BF16 was 1.03 times that at FP32 for PUM2 binding, and 0.30 times for ncRNA classification.
+
+On a CPU, whether BF16 is faster or slower than FP32 depends on the processor. On an Apple M4 Max, BF16 made these three heads 1.8 to 9 times slower, depending on sequence length; on an Intel Xeon w7-2495X, the backbone ran 2.0 to 2.7 times faster at BF16. In Studio's measurements, CPU and GPU results at BF16 also differed from each other about as much as BF16 differs from FP32, so BF16 on a CPU does not reproduce a GPU's numbers anyway.
 
 How large the differences are, measured on the validation fixtures (tRNA-Phe, random RNAs of 42 to 1,022 nucleotides, and human NORAD windows for PUM2):
 
