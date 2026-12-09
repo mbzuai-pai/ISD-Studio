@@ -78,7 +78,7 @@ Details: [D13](https://github.com/mbzuai-pai/ISD-Studio/blob/main/docs/developme
 
 ## What was not verified
 
-- **NVIDIA GPUs in general.** One GPU model was measured, with a provider environment built by hand, because Studio's setup installs PyTorch for the CPU only ([D12](https://github.com/mbzuai-pai/ISD-Studio/blob/main/docs/development/validation/discrepancies.md#d12-provider-setup-installs-cpu-only-pytorch), to be fixed before the release). The run has not been repeated on the current `main`, on other GPU generations or through Studio's own setup.
+- **NVIDIA GPUs beyond one model.** The validation's CUDA runs used one GPU model with a provider environment built by hand, because Studio's setup then installed PyTorch for the CPU only ([D12](https://github.com/mbzuai-pai/ISD-Studio/blob/main/docs/development/validation/discrepancies.md#d12-provider-setup-installs-cpu-only-pytorch)). Setup now installs the CUDA build when it finds a supported NVIDIA GPU. On the same GPU model, on Linux with a driver of branch 570, a clean setup chose that build by itself, a prediction ran on the GPU, and the release check on CPU and CUDA ended without a failure, with 643 checks ([record](https://github.com/mbzuai-pai/ISD-Studio/blob/main/docs/development/pytorch-builds.md#verifying-a-real-cuda-install)). Not tried: other GPU generations, drivers older than branch 570, and Windows with the CUDA build.
 - **Windows** with the real models.
 - **Released heads other than each workflow's default training seed.**
 - **Biological accuracy.** These checks show that Studio computes what the upstream code computes. They do not re-estimate the published benchmark scores, and they cannot tell you whether a model is right about your RNAs.

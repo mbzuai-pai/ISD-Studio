@@ -3,7 +3,7 @@
 This page sets up ISD Studio from its source code and downloads the RiboLoop model files that the three tutorials use. Everything runs on your own computer. No account or GPU is needed. When there is one, Studio uses an NVIDIA GPU on Linux and Windows and the Apple GPU on a Mac.
 
 !!! note "Pre-release"
-    ISD Studio is at version 0.5, before its first public release. Desktop installers are not published yet, so this guide installs Studio from source with a few terminal commands. The commands were run on macOS 15 on Apple Silicon. They are written to work on Linux and Windows too, but those systems have not yet been tested with this guide.
+    ISD Studio has not had its first release yet. Desktop installers are not published yet, so this guide installs Studio from source with a few terminal commands. The commands were run on macOS 15 on Apple Silicon. They are written to work on Linux and Windows too, but those systems have not yet been tested with this guide.
 
 ## What you will install
 
@@ -217,6 +217,8 @@ The tutorials use the smallest backbone. Studio's registry lists four RiboLoop c
 
 ## Desktop app
 
-ISD Studio also has a desktop app. It runs the same local service and uses the same default data folder, so the resources you set up here are available to it too. CI builds it for macOS (a `.dmg`), Windows (an `.exe` installer) and Linux (a `.deb` package) on every change. Installers are published with each release, the macOS and Windows ones signed; this guide installs Studio from source instead. Without the desktop app, use Studio from the command line, from Python, through its REST API or from an AI agent, as described in [Scripts and AI agents](interfaces.md).
+ISD Studio also has a desktop app, described in [The desktop app](desktop/index.md). It runs the same local service and uses the same default data folder, so the resources you set up here are available to it too.
+
+Installers for macOS (a `.dmg`), Windows (an `.exe` installer) and Linux (a `.deb` package) will be published with Studio's first release, the macOS and Windows ones signed. None is published yet. Until then, you can build the app from source, unsigned, as described in the developer guide's [Desktop packages](https://github.com/mbzuai-pai/ISD-Studio/blob/main/docs/development/desktop-packaging.md#build-on-the-target-platform). Without the desktop app, use Studio from the command line, from Python, through its REST API or from an AI agent, as described in [Scripts and AI agents](interfaces.md).
 
 If something goes wrong, see [Troubleshooting](troubleshooting.md).

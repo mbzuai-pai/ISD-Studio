@@ -12,7 +12,7 @@ The screenshots show the app's demonstration workspace, not real data or results
     - **Foundation model:** `10M-Alpha`;
     - **Workflow / head:** **RNA classification**, under **Released workflows**;
     - **Head seed:** `44`;
-    - **Device:** **CPU**, the device of the tutorial's reference. **Automatic** uses the best device this computer has.
+    - **Device:** **CPU**, the device of the tutorial's reference. **Automatic** uses the best device that Studio's setup made available on this computer (see [PyTorch builds](../install.md#pytorch-builds)).
 
     The box under the choices names the head that will run, `10M-Alpha/function/ncrna_class/seed-44`, and its depth, 12.
 4. Choose **Run prediction**.
