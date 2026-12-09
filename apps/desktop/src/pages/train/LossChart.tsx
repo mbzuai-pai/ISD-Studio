@@ -1,7 +1,14 @@
 import { type KeyboardEvent, type PointerEvent, useId, useState } from "react";
 import { Section } from "@/components";
 import { numberText } from "@/science";
-import { epochTicks, linearScale, logScale, tickText, useWidth } from "./chart";
+import {
+	epochTicks,
+	extent,
+	linearScale,
+	logScale,
+	tickText,
+	useWidth,
+} from "./chart";
 
 export type Epoch = {
 	epoch: number;
@@ -88,13 +95,14 @@ export function LossChart({
 	const rows = history
 		.filter((r) => Number.isFinite(r.epoch))
 		.sort((a, b) => a.epoch - b.epoch);
-	const values = rows
-		.flatMap((r) => [r.train_loss, r.validation_loss])
-		.filter((v) => Number.isFinite(v));
-	if (!rows.length || !values.length) return null;
+	const range = extent(
+		rows
+			.flatMap((r) => [r.train_loss, r.validation_loss])
+			.filter((v) => Number.isFinite(v)),
+	);
+	if (!rows.length || !range) return null;
 
-	const min = Math.min(...values);
-	const max = Math.max(...values);
+	const [min, max] = range;
 	const log = min > 0 && max / min >= 10;
 	const y = log ? logScale(min, max) : linearScale(min, max);
 	const first = rows[0].epoch;

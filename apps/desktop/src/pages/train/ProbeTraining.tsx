@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import {
+	ArrowDownRight,
 	ArrowUpRight,
 	Ban,
 	Check,
@@ -7,8 +8,16 @@ import {
 	Database,
 	GraduationCap,
 	LoaderCircle,
+	Minus,
 } from "lucide-react";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import {
+	type ReactNode,
+	useCallback,
+	useEffect,
+	useId,
+	useRef,
+	useState,
+} from "react";
 import type { RunProps } from "@/BatchPredict";
 import {
 	Badge,
@@ -42,6 +51,7 @@ import {
 	running,
 } from "@/science";
 import { ConfusionMatrix, type PredRow } from "./ConfusionMatrix";
+import { extent } from "./chart";
 import { type Epoch, LossChart } from "./LossChart";
 import { ObservedPredicted } from "./ObservedPredicted";
 import { type Split, SplitPreview } from "./SplitPreview";
@@ -89,6 +99,62 @@ function Group({
 			</h4>
 			{children}
 		</fieldset>
+	);
+}
+
+/** Error metrics, where lower is better; every other metric the runtime reports is better when higher. */
+const lowerIsBetter = new Set(["mae", "rmse", "mse"]);
+
+/** Why the runtime reports a metric as null. */
+const undefinedReasons: Record<string, string> = {
+	spearman: "Not defined: the test targets or the predictions are all equal.",
+	r2: "Not defined: the test targets are all equal.",
+};
+
+/**
+ * The head against the baseline in words: how far apart and in which direction, then whether that is better, since
+ * an arrow alone reads the wrong way for error metrics.
+ */
+function Comparison({
+	metric,
+	value,
+	reference,
+}: {
+	metric: string;
+	value: number;
+	reference: number;
+}) {
+	const fmt = (n: number) =>
+		Number(n.toPrecision(3)).toString().replace("-", "\u2212");
+	const delta = value - reference;
+	const gap = fmt(Math.abs(delta));
+	const better = lowerIsBetter.has(metric) ? delta < 0 : delta > 0;
+	const Icon = gap === "0" ? Minus : delta > 0 ? ArrowUpRight : ArrowDownRight;
+	return (
+		<span className="flex items-start gap-1">
+			<Icon aria-hidden className="mt-px size-3.5 shrink-0 text-chalk" />
+			<span>
+				{gap === "0" ? (
+					<>Same as baseline {fmt(reference)}</>
+				) : (
+					<>
+						<span className="tabular-nums text-chalk">{gap}</span>{" "}
+						{delta > 0 ? "above" : "below"}{" "}
+						<span className="whitespace-nowrap">
+							baseline <span className="tabular-nums">{fmt(reference)}</span>
+						</span>
+						<span
+							className={cn(
+								"block font-medium",
+								better ? "text-success" : "text-warning",
+							)}
+						>
+							{better ? "Better" : "Worse"}
+						</span>
+					</>
+				)}
+			</span>
+		</span>
 	);
 }
 
@@ -165,18 +231,39 @@ export function ProbeTraining({
 	const [rate, setRate] = useState("0.01");
 	const [hidden, setHidden] = useState("32");
 	const [device, setDevice] = useState("auto");
-	const [preview, setPreview] = useState<Split | null>(null);
+	// The preview remembers its dataset, so counts never show under another dataset's name.
+	const [preview, setPreview] = useState<{
+		datasetId: number;
+		split: Split;
+	} | null>(null);
 	const [error, setError] = useState<Problem | null>(null);
 	const [pending, setPending] = useState<"split" | "train" | null>(null);
+	// Each preview request takes a ticket; a response whose ticket is no longer current is dropped.
+	const splitTicket = useRef(0);
 	const busy = pending !== null;
 	const id = dataset?.id;
+	const empty = dataset?.record_count === 0;
 	const missing = rows.filter((r) => !hasTarget(r)).length;
 	const labelled = rows.length > 0 && missing === 0;
+	const shownPreview =
+		preview && preview.datasetId === id ? preview.split : null;
+	/** Forget the preview and any request still in flight: the dataset or the split settings changed. */
+	const dropPreview = useCallback(() => {
+		splitTicket.current++;
+		setPreview(null);
+		setPending((p) => (p === "split" ? null : p));
+		setError((e) => (e?.at === "split" ? null : e));
+	}, []);
+	const previewDataset = useRef(id);
+	useEffect(() => {
+		if (previewDataset.current === id) return;
+		previewDataset.current = id;
+		dropPreview();
+	}, [id, dropPreview]);
 	const initializedDataset = useRef<number | undefined>(undefined);
 	useEffect(() => {
 		if (!rows.length || initializedDataset.current === id) return;
 		initializedDataset.current = id;
-		setPreview(null);
 		if (rows.length) {
 			const numeric = rows.every(
 				(r) =>
@@ -209,19 +296,22 @@ export function ProbeTraining({
 		splitDisabled || !selected?.ready || tooLong || !!(job && running(job));
 	async function checkSplit() {
 		if (!project || !dataset) return;
+		const ticket = ++splitTicket.current;
+		const datasetId = dataset.id;
 		setPending("split");
 		setError(null);
 		setPreview(null);
 		try {
-			setPreview(
-				await api<Split>("split", {
-					body: { project_id: project.id, dataset_id: dataset.id, ...split },
-				}),
-			);
+			const answer = await api<Split>("split", {
+				body: { project_id: project.id, dataset_id: datasetId, ...split },
+			});
+			if (ticket === splitTicket.current)
+				setPreview({ datasetId, split: answer });
 		} catch (e) {
-			setError({ at: "split", text: errorText(e) });
+			if (ticket === splitTicket.current)
+				setError({ at: "split", text: errorText(e) });
 		} finally {
-			setPending(null);
+			if (ticket === splitTicket.current) setPending(null);
 		}
 	}
 	async function train(e: React.FormEvent) {
@@ -289,37 +379,40 @@ export function ProbeTraining({
 	const numericTargets = targets.every((r) =>
 		Number.isFinite(Number(r.target)),
 	);
-	const targetValues = numericTargets
-		? targets.map((r) => Number(r.target))
-		: [];
+	const targetRange = numericTargets
+		? extent(targets.map((r) => Number(r.target)))
+		: null;
 	const classCount = new Set(targets.map((r) => String(r.target))).size;
 	const targetSummary =
-		task === "regression" && numericTargets && targetValues.length
-			? `numeric, ${numberText(Math.min(...targetValues))} to ${numberText(Math.max(...targetValues))}`
+		task === "regression" && targetRange
+			? `numeric, ${numberText(targetRange[0])} to ${numberText(targetRange[1])}`
 			: `${classCount} ${classCount === 1 ? "class" : "classes"}`;
 	const disabledReason = !project
 		? "Open a project to train a head."
 		: !dataset
 			? "Choose a labelled dataset to train on."
-			: !rows.length
-				? "Loading the dataset's records…"
-				: !labelled
-					? "Every record needs a target value."
-					: !selected
-						? "No installed backbone can embed sequences."
-						: !selected.ready
-							? "Fetch the backbone weights first."
-							: tooLong
-								? "A record is longer than this backbone accepts."
-								: job && running(job)
-									? `Job #${job.id} is still running.`
-									: null;
+			: empty
+				? "The dataset has no records."
+				: !rows.length
+					? "Loading the dataset's records…"
+					: !labelled
+						? "Every record needs a target value."
+						: !selected
+							? "No installed backbone can embed sequences."
+							: !selected.ready
+								? "Fetch the backbone weights first."
+								: tooLong
+									? "A record is longer than this backbone accepts."
+									: job && running(job)
+										? `Job #${job.id} is still running.`
+										: null;
 
+	// A metric the runtime could not compute is null (a constant target has no R² or Spearman): it keeps its tile.
 	const metricEntries = Object.entries(metrics).filter(
-		(entry): entry is [string, number] => typeof entry[1] === "number",
+		(entry): entry is [string, number | null] =>
+			entry[1] === null || Number.isFinite(entry[1]),
 	);
 	const baselineName = String(baseline?.predictor ?? "baseline");
-	const baselineLabel = baselineName.replace(/^training\s+/i, "");
 	const baselineValue =
 		typeof baseline?.value === "number"
 			? numberText(baseline.value)
@@ -454,7 +547,7 @@ export function ProbeTraining({
 									{selected && (
 										<>
 											{" "}
-											· backbone licence{" "}
+											· licence{" "}
 											<span className="whitespace-nowrap text-chalk">
 												{selected.license}
 											</span>
@@ -473,7 +566,7 @@ export function ProbeTraining({
 							<Group
 								title="Data and held-out split"
 								divider="stacked"
-								onChange={() => setPreview(null)}
+								onChange={dropPreview}
 								className="@[40rem]/config:col-start-2 @[40rem]/config:row-start-1"
 							>
 								{dataset ? (
@@ -490,7 +583,7 @@ export function ProbeTraining({
 												{dataset.name}
 											</span>
 											<span className="ml-auto shrink-0 text-xs tabular-nums text-quiet">
-												{rows.length} records
+												{dataset.record_count.toLocaleString("en-US")} records
 											</span>
 										</p>
 										{labelled && (
@@ -511,6 +604,12 @@ export function ProbeTraining({
 										{project
 											? "Choose a labelled dataset in the top bar, or import one in Projects."
 											: "Choose a project and a labelled dataset in Projects."}
+									</Callout>
+								)}
+								{empty && (
+									<Callout tone="warning" title="This dataset has no records">
+										Import a file with at least one record and a target column
+										in Projects.
 									</Callout>
 								)}
 								{dataset && rows.length > 0 && !labelled && (
@@ -602,13 +701,13 @@ export function ProbeTraining({
 									>
 										Preview split
 									</Button>
-									{!preview && (
+									{!shownPreview && (
 										<span className="text-xs text-quiet">
 											Check the partitions before training.
 										</span>
 									)}
 								</div>
-								{preview && <SplitPreview split={preview} />}
+								{shownPreview && <SplitPreview split={shownPreview} />}
 								{error?.at === "split" && (
 									<Callout tone="danger" title="Could not preview the split">
 										{error.text}
@@ -709,17 +808,34 @@ export function ProbeTraining({
 									return (
 										<Metric
 											key={k}
-											label={k.replaceAll("_", " ")}
-											value={numberText(v)}
-											exact={v}
-											baseline={
-												typeof reference === "number"
-													? {
-															label: baselineLabel,
-															value: reference,
-															current: v,
-														}
-													: undefined
+											label={
+												lowerIsBetter.has(k) ? (
+													<>
+														{k.replaceAll("_", " ")}
+														<span className="font-normal normal-case tracking-normal">
+															{" "}
+															· lower is better
+														</span>
+													</>
+												) : (
+													k.replaceAll("_", " ")
+												)
+											}
+											value={v == null ? "—" : numberText(v)}
+											exact={v ?? undefined}
+											hint={
+												v == null ? (
+													(undefinedReasons[k] ??
+													"Not defined for this test set.")
+												) : typeof reference === "number" ? (
+													<Comparison
+														metric={k}
+														value={v}
+														reference={reference}
+													/>
+												) : reference === null ? (
+													"Not defined for the baseline."
+												) : undefined
 											}
 										/>
 									);
@@ -730,7 +846,8 @@ export function ProbeTraining({
 									Baseline: the {baselineName},{" "}
 									<span className="text-chalk">{baselineValue}</span>, predicted
 									for every test record and computed from the training split
-									only. The arrows show the head's difference from it.
+									only. Each tile says how far the head is from it and whether
+									that is better.
 								</p>
 							)}
 							<div className="grid gap-2.5 border-t border-line pt-4">

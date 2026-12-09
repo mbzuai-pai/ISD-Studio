@@ -1,13 +1,14 @@
 // Small scale helpers for the Train page's SVG charts (no charting library).
 
-import { useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 
-/** The width of an element, kept current with a ResizeObserver, so charts draw at their real pixel size. */
+/**
+ * The width of an element, kept current with a ResizeObserver, so charts draw at their real pixel size. The ref is a
+ * callback, so the measurement starts whenever the element mounts, including after renders that drew nothing.
+ */
 export function useWidth<T extends HTMLElement>() {
-	const ref = useRef<T>(null);
 	const [width, setWidth] = useState(0);
-	useLayoutEffect(() => {
-		const el = ref.current;
+	const ref = useCallback((el: T | null) => {
 		if (!el) return;
 		setWidth(el.clientWidth);
 		const observer = new ResizeObserver(([entry]) =>
@@ -17,6 +18,20 @@ export function useWidth<T extends HTMLElement>() {
 		return () => observer.disconnect();
 	}, []);
 	return [ref, width] as const;
+}
+
+/**
+ * The smallest and largest of `values`, or null when there are none. A loop, not Math.min(...values): spreading
+ * per-record values into one call fails past 65,536 arguments in WebKit and overflows V8's stack a little later.
+ */
+export function extent(values: Iterable<number>): [number, number] | null {
+	let low = Number.POSITIVE_INFINITY;
+	let high = Number.NEGATIVE_INFINITY;
+	for (const v of values) {
+		if (v < low) low = v;
+		if (v > high) high = v;
+	}
+	return low <= high ? [low, high] : null;
 }
 
 /** A step of 1, 2 or 5 × 10^k close to `raw`. */
