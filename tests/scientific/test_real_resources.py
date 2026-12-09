@@ -133,12 +133,8 @@ def test_atlas_on_the_accelerator_matches_upstream_on_the_same_device(
     assert ref["stages"]["max_abs"] <= 1e-5
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="D5: the secondary-structure probability map reports 0.5 for self-pairs",
-)
 def test_secondary_structure_map_has_no_self_pair_probability() -> None:
+    """D5 (resolved): self-pairs are 0 by definition, not the head's sigmoid(0) = 0.5."""
     from isd_studio.providers import predictions
 
     result = predictions.predict_batch(
@@ -148,12 +144,8 @@ def test_secondary_structure_map_has_no_self_pair_probability() -> None:
     assert all(matrix[i][i] == 0 for i in range(len(matrix)))
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="D6: validation-Spearman epoch selection keeps heads worse than the training mean on validation",
-)
 def test_regression_selection_never_keeps_a_head_worse_than_the_mean() -> None:
+    """D6 (resolved): regression probes keep the epoch with the lowest validation loss."""
     import json
     import statistics
 

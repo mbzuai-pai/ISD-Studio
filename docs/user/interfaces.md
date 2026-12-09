@@ -63,7 +63,7 @@ uv run --no-sync isd-studio wait "$JOB"
 uv run --no-sync isd-studio result "$JOB" --output result.json
 ```
 
-`result.json` has the same layout as the Predict example's result. `interpret` works like `predict`, with the parameters shown in `examples/interpret/input.json`.
+`result.json` has the same layout as the Predict example's result. Prediction parameters can also name a backbone `precision`; see [Backbone precision](tutorials/predict.md#backbone-precision). `interpret` works like `predict`, with the parameters shown in `examples/interpret/input.json`.
 
 ### Train a probe
 
@@ -96,7 +96,7 @@ python3 -c 'import json; r = json.load(open("probe-result.json")); print(r["best
 ```
 
 ```text
-16 {'mae': 0.12712990327625273, 'rmse': 0.1407315927395631, 'r2': 0.7953534332362088, 'spearman': 0.9393939393939394}
+29 {'mae': 0.109135537991333, 'rmse': 0.14870655417078124, 'r2': 0.7715024867590126, 'spearman': 0.9515151515151515}
 ```
 
 The `split` object chooses how records are partitioned: `predefined` (the imported column, as here), `random`, `group` (records with the same imported group label stay together) or `similarity` (records whose aligned sequence identity is at least `similarity_threshold`, default 0.8, stay together). The similarity split aligns every pair of sequences and refuses datasets above a work limit, about 1,400 RNAs of mixed length up to 1,022 nt; its message gives the alternatives. In a training job's `split`, `"similarity_work_limit"` raises the limit for a longer run, which you can follow and cancel like any job; the split preview always keeps the default limit. If the threshold is close to the identity that unrelated RNAs of your lengths reach by chance, the split result says so in its `warnings`. The [held-out evaluation guide](https://github.com/mbzuai-pai/ISD-Studio/blob/main/docs/development/bench-probes.md#similarity-split) has the details.
@@ -105,7 +105,7 @@ The saved probe is an artifact of the project; `isd-studio probe PROJECT ARTIFAC
 
 ### Other commands
 
-`isd-studio jobs --project ID` lists a project's jobs, `isd-studio job ID` shows one, `isd-studio cancel ID` stops one, `isd-studio models` and `isd-studio atlas` show which model files are installed, and `isd-studio --help` lists everything.
+`isd-studio jobs --project ID` lists a project's jobs, `isd-studio job ID` shows one, `isd-studio cancel ID` stops one, `isd-studio models` and `isd-studio atlas` show which model files are installed, `isd-studio workflows --model 160M-Beta` and `isd-studio heads --model 160M-Beta` list a model's prediction workflows and released heads (also `studio.workflows()` and `studio.heads()` in Python), and `isd-studio --help` lists everything.
 
 ## Python
 

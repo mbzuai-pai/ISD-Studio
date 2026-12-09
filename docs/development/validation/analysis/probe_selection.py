@@ -1,12 +1,14 @@
 """Lead 3: why regression probes on the Train example vary so much between random splits.
 
-Studio selects the regression epoch by validation Spearman correlation. This script trains
-Studio's own probe (``isd_studio/probe_worker.py``, loaded by path in the provider
-interpreter) on frozen 10M-Alpha K=12 embeddings of the Train example's synthetic GC panel,
-on its predefined split and on random splits, and compares it with a line-for-line
+When this analysis was run, Studio selected the regression epoch by validation Spearman
+correlation; since the fix for D6 it selects by validation MSE. This script trains Studio's
+own probe (``isd_studio/probe_worker.py``, loaded by path in the provider interpreter) on
+frozen 10M-Alpha K=12 embeddings of the Train example's synthetic GC panel, on its
+predefined split and on random splits, and compares it with a line-for-line
 re-implementation of the same loop whose only change is the selection rule. The
-re-implementation must reproduce Studio's selected epoch and predictions exactly before any
-alternative is reported. Panels of 60, 240 and 960 records come from the same generator.
+re-implementation of the rule Studio reports (``selection_metric``) must reproduce Studio's
+selected epoch and predictions exactly before any alternative is reported. Panels of 60,
+240 and 960 records come from the same generator.
 
     ISD_STUDIO_DATA_DIR=/path/to/data uv run --no-sync python \
         docs/development/validation/analysis/probe_selection.py --output probe_selection.json
@@ -26,6 +28,8 @@ from typing import Any
 
 PROBE_WORKER = Path(__file__).parents[4] / "src" / "isd_studio" / "probe_worker.py"
 CRITERIA = ["spearman", "val_mse", "last_epoch"]
+# Studio's ``selection_metric`` for each criterion re-implemented here.
+STUDIO_RULE = {"spearman": "spearman", "negative_validation_mse": "val_mse"}
 
 
 def gc_panel(count: int, seed: int = 2026) -> list[dict[str, str]]:
@@ -139,6 +143,10 @@ def refit(data: dict[str, Any], criterion: str, studio: Any) -> dict[str, Any]:
 
 
 def calibration(truth: list[float], predictions: list[float]) -> dict[str, float]:
+    """Slope of the predictions on the targets (above 1: predictions too spread out).
+
+    Studio's ``calibration_slope`` regresses the other way, targets on predictions.
+    """
     mx, my = statistics.mean(truth), statistics.mean(predictions)
     sxx = sum((t - mx) ** 2 for t in truth)
     slope = (
@@ -175,11 +183,10 @@ def worker(request: dict[str, Any]) -> list[dict[str, Any]]:
         rows = {}
         for criterion in CRITERIA:
             rows[criterion] = refit(data, criterion, studio)
-        same = rows["spearman"]["best_epoch"] == official["best_epoch"] and all(
+        rule = rows[STUDIO_RULE[official["selection_metric"]]]
+        same = rule["best_epoch"] == official["best_epoch"] and all(
             math.isclose(a, b["prediction"], abs_tol=0)
-            for a, b in zip(
-                rows["spearman"]["predictions"], official["predictions"], strict=True
-            )
+            for a, b in zip(rule["predictions"], official["predictions"], strict=True)
         )
         truth = rows["spearman"]["truth"]
         out.append(
