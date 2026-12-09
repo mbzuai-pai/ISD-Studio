@@ -96,7 +96,7 @@ python3 -c 'import json; r = json.load(open("probe-result.json")); print(r["best
 ```
 
 ```text
-16 {'mae': 0.12712990327625273, 'rmse': 0.1407315927395631, 'r2': 0.7953534332362088, 'spearman': 0.9393939393939394}
+29 {'mae': 0.109135537991333, 'rmse': 0.14870655417078124, 'r2': 0.7715024867590126, 'spearman': 0.9515151515151515}
 ```
 
 The saved probe is an artifact of the project; `isd-studio probe PROJECT ARTIFACT` prints it, with `ARTIFACT` from the result's `artifact_id`. The [Train tutorial](tutorials/train.md#compare-two-probes) shows how to compare two probes on the same test records.

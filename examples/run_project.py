@@ -497,22 +497,41 @@ def reference_train(spec: Json, out: Path) -> Json:
             "dataset_fingerprint": result["split"]["dataset_fingerprint"],
             "best_epoch": result["best_epoch"],
             "metrics": result["metrics"],
+            "calibration_slope": result["calibration_slope"],
             "baseline": result["baseline"],
+            "warnings": result["warnings"],
             "predictions": result["predictions"],
         },
     }
+
+
+# Results recorded before v1.0 may name "spearman": the rule then used for regression.
+SELECTION_RULES = {
+    "negative_validation_mse": "lowest validation loss",
+    "accuracy": "highest validation accuracy",
+    "spearman": "highest validation Spearman correlation",
+}
 
 
 def summary_train(out: Path) -> None:
     result = load(out / "result.json")
     metrics, base = result["metrics"], result["baseline"]["metrics"]
     n = len(result["predictions"])
-    print(f"\n  Held-out test records: {n}. Selected epoch: {result['best_epoch']}.")
+    rule = SELECTION_RULES.get(result["selection_metric"], result["selection_metric"])
+    print(
+        f"\n  Held-out test records: {n}. Selected epoch: {result['best_epoch']} ({rule})."
+    )
     print("  Metric     Probe     Training-mean baseline")
     for key in ("mae", "rmse", "r2", "spearman"):
         probe = "n/a" if metrics[key] is None else f"{metrics[key]:.4f}"
         ref = "n/a" if base[key] is None else f"{base[key]:.4f}"
         print(f"  {key:<9}  {probe:<8}  {ref}")
+    slope = result.get("calibration_slope")
+    print(f"  Calibration slope: {'n/a' if slope is None else f'{slope:.4f}'}")
+    warnings = result.get("warnings", [])
+    print(f"  Warnings: {'none' if not warnings else len(warnings)}")
+    for warning in warnings:
+        print(f"    {warning}")
 
 
 def check_train(spec: Json, out: Path, checks: "Checks") -> None:
@@ -558,6 +577,16 @@ def check_train(spec: Json, out: Path, checks: "Checks") -> None:
             tolerance["metric"],
             model_dependent=True,
         )
+    checks.number(
+        "calibration slope",
+        result["calibration_slope"],
+        want["calibration_slope"],
+        tolerance["metric"],
+        model_dependent=True,
+    )
+    checks.equal(
+        "baseline warnings", result["warnings"], want["warnings"], model_dependent=True
+    )
     recorded = {r["id"]: r["prediction"] for r in result["predictions"]}
     checks.close(
         "saved head reproduces held-out predictions",
