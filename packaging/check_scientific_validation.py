@@ -780,6 +780,21 @@ def area_predictions(
             except Exception as error:  # noqa: BLE001 - recorded as a failed check
                 ledger.error("predictions", label, error)
                 continue
+            # The backbone precision the head card declares, read here from the card, not
+            # from Studio, and the precision Studio should use by default on this device.
+            # Reduced-precision references run on Studio's device: BF16 results
+            # legitimately differ between devices (lead 1).
+            card = (
+                json.loads(
+                    (
+                        root / riboloop.HEAD_REVISION / head_path / "config.json"
+                    ).read_text()
+                )["input"].get("precision")
+                if head_path
+                else None
+            )
+            declared = default_precision(card, device)
+            ref_device = device if declared != "float32" else "cpu"
             for name, result, used in (
                 ("single", single, records[:1]),
                 ("batch", batch, records),
@@ -787,28 +802,35 @@ def area_predictions(
                 path = write_json(
                     work, f"predict-{model}-{workflow}-{name}-{device}.json", result
                 )
+                request = {
+                    "op": "predict",
+                    "model": model,
+                    "workflow": workflow,
+                    "checkpoint": str(
+                        resources.checkpoint_path(root, model, pin[model])
+                    ),
+                    "heads_dir": str(root / riboloop.HEAD_REVISION),
+                    "head_path": head_path,
+                    "depth": result["depth"],
+                    "records": used,
+                    "studio_path": str(path),
+                    "dtype": declared,
+                    "device": ref_device,
+                }
                 try:
-                    ref = reference(
-                        {
-                            "op": "predict",
-                            "model": model,
-                            "workflow": workflow,
-                            "checkpoint": str(
-                                resources.checkpoint_path(root, model, pin[model])
-                            ),
-                            "heads_dir": str(root / riboloop.HEAD_REVISION),
-                            "head_path": head_path,
-                            "depth": result["depth"],
-                            "records": used,
-                            "studio_path": str(path),
-                        }
-                    )
+                    ref = reference(request)
                 except Exception as error:  # noqa: BLE001 - recorded as a failed check
                     ledger.error("predictions", f"{label} {name}", error)
                     continue
                 head = ref["head"]
                 settings_ok = (
                     result["model_revision"] == pin[model]
+                    and result.get("precision") == declared
+                    and result.get("precision_source") == "default"
+                    and result.get("declared_precision") == card
+                    and (not head or head["precision"] == card)
+                    and len(result.get("warnings", [None]))
+                    == (card is not None and card != declared)
                     and result["head"] == head_path
                     and result["depth"] == (12 if model.endswith("Alpha") else None)
                     and result["seed"] == info["seed"]
@@ -827,7 +849,12 @@ def area_predictions(
                 ledger.add(
                     "predictions",
                     f"{label} {name} ({device})",
-                    reference="Upstream backbone + released head network + config activation, one record per forward",
+                    reference="Upstream backbone + released head network + config activation, one record per forward"
+                    + (
+                        f"; backbone at {declared} on {ref_device}"
+                        if card is not None and card != "float32"
+                        else ""
+                    ),
                     fixture=f"{len(used)} record(s), {min(len(r['sequence']) for r in used)}–{max(len(r['sequence']) for r in used)} nt",
                     tolerance=f"max abs {PREDICTION_TOLERANCE:g} (FP32 batch vs single and CPU vs MPS; observed up to 1.9e-5); IDs, labels, pairs, variants exact",
                     measured={
@@ -845,50 +872,86 @@ def area_predictions(
                         else ""
                     ),
                 )
-                if head and head.get("precision") == "bfloat16":
-                    low = reference(
+                if card == "bfloat16" and name == "batch":
+                    # The same output against the upstream result at the other precision.
+                    # On tRNA-Phe alone the ncRNA head's BF16 and FP32 probabilities differ
+                    # by only 6-7e-6, below the tolerance, so these rows use all records.
+                    other = "float32" if declared == "bfloat16" else "bfloat16"
+                    alt = reference(
                         {
-                            "op": "predict",
-                            "model": model,
-                            "workflow": workflow,
-                            "checkpoint": str(
-                                resources.checkpoint_path(root, model, pin[model])
-                            ),
-                            "heads_dir": str(root / riboloop.HEAD_REVISION),
-                            "head_path": head_path,
-                            "depth": result["depth"],
-                            "records": used,
-                            "studio_path": str(path),
-                            "dtype": "bfloat16",
+                            **request,
+                            "dtype": other,
+                            "device": device if other == "bfloat16" else "cpu",
                         }
                     )
-                    if name == "single":
-                        # Does Studio follow the declared precision? Closer to the BF16
-                        # reference than to the FP32 one on an unpadded record means yes.
-                        to_bf16, to_fp32 = low["max"]["max_abs"], ref["max"]["max_abs"]
-                        ledger.add(
-                            "predictions",
-                            f"{label} follows the head card's BF16 input precision ({device})",
-                            reference="Head card input.precision = bfloat16; upstream backbone at BF16 and at FP32, one record",
-                            fixture="tRNA-Phe",
-                            tolerance="Studio closer to the BF16 reference than to the FP32 reference",
-                            measured=f"max abs to BF16 reference {to_bf16:.3g}; to FP32 reference {to_fp32:.3g}",
-                            ok=to_bf16 < to_fp32,
-                            known="D8",
+                    # Closer to the reference at the default precision than to the other:
+                    # Studio used the default.
+                    near, far = ref["max"]["max_abs"], alt["max"]["max_abs"]
+                    ledger.add(
+                        "predictions",
+                        f"{label} default precision: the card's BF16 on accelerators, FP32 on CPU ({device})",
+                        reference="Head card input.precision = bfloat16; upstream backbone at BF16 and at FP32, one record per forward",
+                        fixture=f"{len(used)} records, {min(len(r['sequence']) for r in used)}–{max(len(r['sequence']) for r in used)} nt",
+                        tolerance=f"Studio closer to the {declared} reference than to the {other} one; precision, source and a warning when it is not the card's recorded (resolved D8)",
+                        measured=f"Studio {result.get('precision')} ({result.get('precision_source')}, {len(result.get('warnings', []))} warning); max abs to {declared} reference {near:.3g}; to {other} reference {far:.3g}",
+                        ok=near < far and settings_ok,
+                        note="The distances separate the two precisions only where the references differ by more than the 5e-5 tolerance."
+                        + (
+                            " On tRNA-Phe alone this head's BF16 and FP32 probabilities differ by only 6-7e-6, so the row uses all five records."
+                            if workflow == "rna_classification"
+                            else ""
+                        ),
+                    )
+                    ledger.add(
+                        "predictions",
+                        f"{label} size of the BF16 input effect ({device})",
+                        reference=f"Upstream backbone at {other} with the released head, against Studio at {declared}",
+                        fixture=f"{len(used)} records",
+                        tolerance="characterisation",
+                        measured={
+                            **alt["max"],
+                            "top-label changes": alt["top_label_changes"],
+                            "pair changes": alt["pair_changes"],
+                        },
+                        ok=None,
+                    )
+                    if name == "batch" and device == "cpu":
+                        # A user can ask for the card's precision on CPU.
+                        asked = predictions.predict_batch(
+                            workflow,
+                            model,
+                            [dict(r) for r in used],
+                            device="cpu",
+                            precision="bfloat16",
                         )
-                    else:
+                        asked_path = write_json(
+                            work, f"predict-{model}-{workflow}-bf16-cpu.json", asked
+                        )
+                        exact = reference(
+                            {
+                                **request,
+                                "studio_path": str(asked_path),
+                                "dtype": "bfloat16",
+                                "device": "cpu",
+                            }
+                        )
                         ledger.add(
                             "predictions",
-                            f"{label} size of the BF16 input effect ({device})",
-                            reference="Upstream backbone at BF16 with the released head",
-                            fixture=f"{len(used)} records",
-                            tolerance="characterisation",
+                            f"{label} requested bfloat16 on CPU equals upstream BF16 (cpu)",
+                            reference="Upstream backbone at BF16 on CPU + released head, one record per forward",
+                            fixture=f"{len(used)} records, request precision bfloat16",
+                            tolerance=f"max abs {PREDICTION_TOLERANCE:g}; labels, pairs exact; precision bfloat16 (requested), no warning",
                             measured={
-                                **low["max"],
-                                "top-label changes": low["top_label_changes"],
-                                "pair changes": low["pair_changes"],
+                                **exact["max"],
+                                "mismatches": len(exact["mismatches"]),
+                                "precision": f"{asked.get('precision')} ({asked.get('precision_source')})",
+                                "warnings": len(asked.get("warnings", [None])),
                             },
-                            ok=None,
+                            ok=exact["max"]["max_abs"] <= PREDICTION_TOLERANCE
+                            and not exact["mismatches"]
+                            and asked.get("precision") == "bfloat16"
+                            and asked.get("precision_source") == "requested"
+                            and asked.get("warnings") == [],
                         )
                 if workflow == "secondary_structure" and name == "batch":
                     diagonal = sorted(
@@ -903,10 +966,9 @@ def area_predictions(
                         f"{model} secondary_structure self-pairs ({device})",
                         reference="A nucleotide cannot pair with itself; the head card zeroes the diagonal logit",
                         fixture=f"{len(used)} records",
-                        tolerance="diagonal probability 0 (or absent)",
+                        tolerance="diagonal probability exactly 0 (resolved D5)",
                         measured=f"diagonal values {diagonal}",
                         ok=diagonal == [0.0],
-                        known="D5",
                     )
                 if name == "single" and model == models[0]:
                     ledger.data.setdefault("prediction_first_records", {})[
@@ -1753,16 +1815,28 @@ def area_probes(ledger: Ledger, work: Path, device: str) -> None:
                     "spearman": float(stats.spearmanr(truth, predicted).statistic),
                 }
             delta = max(abs(result["metrics"][k] - v) for k, v in expected.items())
+            if task == "regression":
+                # Calibration slope: least-squares slope of the targets on the predictions.
+                slope = float(stats.linregress(predicted, truth).slope)
+                delta = max(delta, abs(result["calibration_slope"] - slope))
+                expected["calibration_slope"] = slope
+            elif result["calibration_slope"] is not None:
+                delta = math.inf
             test_ids = {
                 i for i, p in result["split"]["assignments"].items() if p == "test"
             }
             ledger.add(
                 "probes",
                 f"{name} held-out metrics",
-                reference="scikit-learn accuracy/macro-F1, MAE/RMSE/R²; SciPy Spearman",
+                reference="scikit-learn accuracy/macro-F1, MAE/RMSE/R²; SciPy Spearman and calibration slope (linregress of targets on predictions)",
                 fixture=f"{len(truth)} test records; {strategy} split, 10M-Alpha K=12",
                 tolerance="max abs 1e-12",
-                measured=f"max abs {delta:.3g}; {', '.join(f'{k} {v:.4g}' for k, v in result['metrics'].items() if v is not None)}",
+                measured=f"max abs {delta:.3g}; {', '.join(f'{k} {v:.4g}' for k, v in result['metrics'].items() if v is not None)}"
+                + (
+                    f", calibration slope {result['calibration_slope']:.4g}"
+                    if task == "regression"
+                    else ""
+                ),
                 ok=delta <= 1e-12
                 and {p["id"] for p in result["predictions"]} == test_ids,
             )
@@ -1852,6 +1926,27 @@ def area_probes(ledger: Ledger, work: Path, device: str) -> None:
         targets = {i: float(t) for i, _q, t, _s in gc_dataset()}
         violations: list[str] = []
         examined = 0
+        # Warnings of every training job against an independent baseline comparison.
+        flags: list[str] = []
+        for name, (_job, result) in jobs.items():
+            truth = [p["target"] for p in result["predictions"]]
+            predicted = [p["prediction"] for p in result["predictions"]]
+            constant = [result["baseline"]["value"]] * len(truth)
+            if result["task"] == "classification":
+                worse = sklearn_metrics.accuracy_score(
+                    truth, predicted
+                ) < sklearn_metrics.accuracy_score(truth, constant)
+            else:
+                worse = sklearn_metrics.mean_squared_error(
+                    truth, predicted
+                ) > sklearn_metrics.mean_squared_error(truth, constant) * (1 + 1e-9)
+            said = [
+                w for w in result.get("warnings", ["missing"]) if " test record" in w
+            ]
+            if not isinstance(result.get("warnings"), list) or bool(said) != worse:
+                flags.append(
+                    f"{name}: test worse than baseline {worse}, warnings {result.get('warnings')}"
+                )
         for strategy, seed in [("predefined", 42)] + [
             ("random", s) for s in range(1, 6)
         ]:
@@ -1902,20 +1997,43 @@ def area_probes(ledger: Ledger, work: Path, device: str) -> None:
                 violations.append(
                     f"seed {seed}: epoch {fitted['best_epoch']} kept with validation MSE {chosen:.3g} > baseline {baseline_val:.3g} (best epoch {losses.index(min(losses)) + 1}: {min(losses):.3g})"
                 )
+            # The validation warning must appear exactly when the kept epoch's validation
+            # MSE (job history) exceeds the training-mean baseline's (recomputed here).
+            said = [w for w in fitted.get("warnings", []) if "validation record" in w]
+            if bool(said) != (chosen > baseline_val * (1 + 1e-6)) or (
+                bool(said) and abs(chosen - baseline_val) < 1e-6 * baseline_val
+            ):
+                flags.append(
+                    f"GC {strategy} seed {seed}: validation MSE {chosen:.3g} vs baseline {baseline_val:.3g}, warnings {fitted.get('warnings')}"
+                )
+            worse_test = rmse > base * (1 + 1e-9)
+            if bool([w for w in fitted.get("warnings", []) if " test record" in w]) != (
+                worse_test
+            ):
+                flags.append(
+                    f"GC {strategy} seed {seed}: test RMSE {rmse:.3g} vs baseline {base:.3g}, warnings {fitted.get('warnings')}"
+                )
             text = (
                 f"selected epoch {fitted['best_epoch']} by {fitted['selection_metric']}; "
                 f"validation MSE {chosen:.3g} vs baseline {baseline_val:.3g}; "
-                f"test RMSE {rmse:.3f} vs baseline {base:.3f}; Spearman {fitted['metrics']['spearman']:.2f}"
+                f"test RMSE {rmse:.3f} vs baseline {base:.3f}; Spearman {fitted['metrics']['spearman']:.2f}; "
+                f"calibration slope {fitted['calibration_slope']:.2f}; warnings {len(fitted['warnings'])}"
             )
             if strategy == "predefined":
+                stored = json.loads(
+                    (
+                        Path(__file__).parents[1] / "examples/train/expected.json"
+                    ).read_text(encoding="utf-8")
+                )["result"]
                 ledger.add(
                     "probes",
                     "GC panel regression, predefined split (Train example)",
-                    reference="examples/train/expected.json: epoch 16, test RMSE 0.1407",
+                    reference=f"examples/train/expected.json: epoch {stored['best_epoch']}, test RMSE {stored['metrics']['rmse']:.4f}",
                     fixture="60 synthetic RNAs (fingerprint sha256:0860b7c0…), linear probe, 50 epochs",
                     tolerance="epoch exact; RMSE within 1e-3",
                     measured=text,
-                    ok=fitted["best_epoch"] == 16 and abs(rmse - 0.1407316) < 1e-3,
+                    ok=fitted["best_epoch"] == stored["best_epoch"]
+                    and abs(rmse - stored["metrics"]["rmse"]) < 1e-3,
                 )
             else:
                 ledger.add(
@@ -1932,10 +2050,18 @@ def area_probes(ledger: Ledger, work: Path, device: str) -> None:
             "regression epoch selection never keeps a head worse than the training mean on validation",
             reference="Validation MSE of every epoch (job history) against the training-mean baseline's validation MSE",
             fixture=f"Train example panel: predefined split and random seeds 1-5 ({examined} jobs)",
-            tolerance="when some epoch beats the baseline on validation, the selected epoch does too",
+            tolerance="when some epoch beats the baseline on validation, the selected epoch does too (resolved D6)",
             measured="; ".join(violations) or "no violation",
             ok=not violations and examined == 6,
-            known="D6",
+        )
+        ledger.add(
+            "probes",
+            "baseline warnings agree with the held-out and validation metrics",
+            reference="Test metrics of the head and the constant baseline (scikit-learn); validation MSE from the job history against the recomputed training-mean baseline",
+            fixture=f"{len(jobs)} family probes and {examined} GC panel probes",
+            tolerance="`warnings` is a list; a test (validation) warning exactly when the head is worse than its baseline there",
+            measured="; ".join(flags) or "all consistent",
+            ok=not flags and examined == 6 and len(jobs) == 4,
         )
         if "gc-similarity-linear" in jobs and "gc-similarity-mlp" in jobs:
             area_compare(
@@ -2733,6 +2859,17 @@ def environment() -> dict[str, Any]:
 
 # Head cards in the pinned catalog that declare BF16 input states (160M-Beta: ncRNA, bpRNA, PUM2).
 BF16_HEADS = {"160M-Beta": 3}
+# Studio's default backbone precision (D8, maintainer's decision of 2026-12-09, confirmed by
+# the checkpoints' author): the card's precision on accelerators; on CPU, FP32 unless the
+# request asks for the card's.
+CARD_PRECISION_ON_CPU = False
+
+
+def default_precision(card: str | None, device: str) -> str:
+    follow = device != "cpu" or CARD_PRECISION_ON_CPU
+    return (card or "float32") if follow else "float32"
+
+
 LONG_ATLAS_CASES = ("RiboLoop-SAE-10M16X-Final", "RiboLoop-SAE-33M16X-T5")
 LEDGER_AREA = {"precision": "lead 1"}
 
@@ -2750,15 +2887,17 @@ def expected_rows(
     if area == "embeddings":
         return n * (9 * alpha + 3 * beta)
     if area == "predictions":
-        per_device = 17 * len(models) + 2 * sum(BF16_HEADS.get(m, 0) for m in models)
-        return n * per_device + ("160M-Beta" in models)
+        bf16 = sum(BF16_HEADS.get(m, 0) for m in models)
+        per_device = 17 * len(models) + 2 * bf16
+        # Plus, on CPU, one row per BF16 head for a requested bfloat16.
+        return n * per_device + ("160M-Beta" in models) + bf16 * ("cpu" in devices)
     if area == "atlas":
         cases = sum(3 if sae in LONG_ATLAS_CASES else 2 for sae in saes)
         return n * (4 * cases + 1)
     if area == "evidence":
         return 2 + 2 * len(saes) + n * 4 * len(saes)
     if area == "probes":
-        return 4 + 12 + 6 + 1 + 4
+        return 4 + 12 + 6 + 2 + 4
     if area == "interfaces":
         try:
             __import__("mcp")

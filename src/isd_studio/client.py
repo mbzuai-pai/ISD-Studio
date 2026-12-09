@@ -8,7 +8,7 @@ import threading
 import time
 from pathlib import Path
 from typing import Any, cast
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 from isd_studio import service_secret
 from isd_studio.core.provider import JsonValue
@@ -183,6 +183,36 @@ class StudioClient:
 
     def models(self) -> dict[str, Any]:
         return self._object("GET", "/models")
+
+    def workflows(
+        self, model: str = "10M-Alpha", seed: int | None = None
+    ) -> dict[str, Any]:
+        """The five prediction workflows for a model: head, seeds, limits, readiness."""
+        query = {"model": model, **({} if seed is None else {"seed": seed})}
+        return self._object("GET", f"/models/workflows?{urlencode(query)}")
+
+    def heads(
+        self,
+        *,
+        model: str | None = None,
+        task: str | None = None,
+        seed: int | None = None,
+        offset: int = 0,
+        limit: int = 50,
+    ) -> dict[str, Any]:
+        """A page of the released head catalog, with each head's readiness."""
+        query = {
+            key: value
+            for key, value in {
+                "model": model,
+                "task": task,
+                "seed": seed,
+                "offset": offset,
+                "limit": limit,
+            }.items()
+            if value is not None
+        }
+        return self._object("GET", f"/models/heads?{urlencode(query)}")
 
     def atlas(self) -> dict[str, Any]:
         return self._object("GET", "/atlas")

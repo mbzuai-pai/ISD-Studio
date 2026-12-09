@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { CommandPalette } from "./app/CommandPalette";
 import { NewProjectDialog } from "./app/NewProjectDialog";
 import { jobPage, slug } from "./app/nav";
+import { openNotices } from "./app/notices";
 import { PageErrorBoundary } from "./app/PageErrorBoundary";
 import { type RuntimeState, Sidebar } from "./app/Sidebar";
 import { TopBar } from "./app/TopBar";
@@ -571,6 +572,7 @@ export function ScientificApp() {
 					runtimeMessage={connectError || undefined}
 					onRetry={retry}
 					providerReady={providerReady}
+					onNotices={openNotices}
 				/>
 				{narrow && railOpen && (
 					<button
@@ -630,6 +632,10 @@ export function ScientificApp() {
 					onProject={(p) => {
 						setCommands(false);
 						switchProject(p);
+					}}
+					onNotices={() => {
+						setCommands(false);
+						openNotices();
 					}}
 				/>
 				<NewProjectDialog

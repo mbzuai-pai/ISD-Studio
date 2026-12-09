@@ -4,9 +4,18 @@ This report records how ISD Studio's scientific results were checked against nam
 
 Validated: Studio at commit `72e07d9` (main `014601c`, which includes MCP from #46, plus the validation code), on 2026-12-09. Hardware measured at `146e0da` (no Studio change between them).
 
+**Rerun after the fixes for D5, D6 and D8 ([#63](https://github.com/mbzuai-pai/ISD-Studio/pull/63), 2026-12-09).** The ledger in [results/](results/results.md) now comes from a rerun at Studio commit `9cb6e6c`, on CPU and the Apple GPU, in 30 minutes, exit 0:
+
+- 619 checks: 573 passed, none failed;
+- 13 known discrepancies (D2: 2, D4: 11), 33 characterisations, none not run.
+
+The D5, D6 and D8 rows are now ordinary checks. The D8 rows check the default chosen by the maintainer and confirmed by the checkpoints' author: the head card's BF16 on the GPU, FP32 on CPU. The rerun adds four rows: one probes row checking each training job's `warnings`, and one CPU row per BF16 head checking that a requested `bfloat16` equals upstream BF16. The summary and tables below describe the original run; its ledger is in the repository history at `cc5b196`.
+
+After that rerun, the CUDA run ([#68](https://github.com/mbzuai-pai/ISD-Studio/pull/68)) found two defects in this change, which #63 then fixed: BF16 records of equal length that shared a forward pass changed each other's outputs on Linux CPU and CUDA (D10; each BF16 record now runs alone), and FP32 heads ran cuDNN layers in TF32 on CUDA (D9; the workers now turn TF32 off). The ledger here predates both fixes.
+
 ## Summary
 
-On 2026-12-09, [#65](https://github.com/mbzuai-pai/ISD-Studio/pull/65) resolved [D4](discrepancies.md#d4-atlas-evidence-does-not-mark-the-selected-fit) (Atlas evidence now marks the selected fit); the counts, tables and ledger below are as measured before that change.
+On 2026-12-09, [#65](https://github.com/mbzuai-pai/ISD-Studio/pull/65) resolved [D4](discrepancies.md#d4-atlas-evidence-does-not-mark-the-selected-fit) (Atlas evidence now marks the selected fit); the counts, tables and ledger in this report, including the rerun at `9cb6e6c` above, are as measured before that change.
 
 The release gate ran 615 checks on CPU and the Apple GPU (Apple M4 Max) in 35 minutes and exited 0. That count includes one row-manifest check per area. Results by status:
 
@@ -316,6 +325,32 @@ What the measurements show:
 - **Apple GPU.** The backbone forward is 2.6–3.7 times faster than on CPU at FP32 for 4 × 1,022 nt.
 - **BF16 is slow on this CPU.** PyTorch's CPU BF16 kernels are 9–13 times slower than FP32 here for 4 × 1,022 nt (100M-Alpha: 59 s against 4.4 s), and about twice as slow for the shortest inputs. Atlas runs its backbone at the released BF16, so Atlas on CPU is the slowest operation: 16.7 s for 100M at 1,022 nt and 11.8 s for 160M, against 3.4 s and 3.2 s on MPS. This is a further reason to allow MPS for Atlas (lead 1).
 - **Memory.** The largest CPU job used 1.82 GiB of worker RSS (160M-Beta secondary structure, 499 nt: the pair map is L × L × 64 channels). The largest forward measured used 2.90 GiB of RSS (100M-Alpha FP32, 4 × 1,022 nt). On MPS, `driver_allocated_memory` includes the allocator's cache and peaked at 3.56 GiB. Single-record jobs on every checkpoint should fit on an 8 GB machine; this was not measured there. Worker RSS on MPS excludes Metal allocations.
+
+### Cost of following the head cards' BF16 (D8)
+
+Since the fix for [D8](discrepancies.md#d8-160m-beta-heads-declare-bf16-inputs-studio-supplies-fp32), the three 160M-Beta heads whose cards declare `input.precision: bfloat16` run their backbone at BF16 on an accelerator. On CPU they stay at FP32 by default, because of the cost measured here; a request can ask for BF16. The 160M-Beta rows in the table above were measured at FP32. The table below was measured on 2026-12-09 on the same machine, with Studio's `predict_batch`: a fresh provider process, model load included, FP32 against BF16, median of three runs in seconds. Other sessions were running: the load average was 8–34 on 14 cores (about 29 during the CPU BF16 runs at 1,022 nt), so the CPU figures are pessimistic.
+
+| Head (160M-Beta) | Input | CPU FP32 → BF16 | MPS FP32 → BF16 |
+| --- | --- | ---: | ---: |
+| ncRNA classification | 4 × 256 nt | 2.9 → 8.0 (2.7×) | 3.0 → 2.7 |
+| ncRNA classification | 4 × 1,022 nt | 5.2 → 46.4 (8.9×) | 3.5 → 3.6 |
+| Secondary structure | 4 × 256 nt | 3.3 → 10.0 (3.0×) | 2.9 → 3.0 |
+| Secondary structure | 4 × 499 nt (the head's maximum) | 5.1 → 21.4 (4.2×) | 3.6 → 3.7 |
+| PUM2 binding | 4 × 100 nt (the only accepted length) | 2.7 → 4.8 (1.8×) | 2.8 → 2.8 |
+
+On the Apple GPU, following the cards costs nothing. On CPU, the cost grows with input length, as in the forward-pass table above. Unpadded, with one record per call, CPU and MPS agree at FP32 to at most 4.3e-6 for these heads. At BF16 they differ by up to 0.0099 (ncRNA), 0.020 (structure; 18 of 162,618 pair calls cross 0.5) and 0.0070 (PUM2). That is about the size of the BF16-against-FP32 effect itself.
+
+The BF16 column above was measured while records of equal length still shared a BF16 forward pass, four to a pass. Since the fix for D10 (found in the CUDA run, [#68](https://github.com/mbzuai-pai/ISD-Studio/pull/68)), each BF16 record runs alone. Its cost on MPS was measured on 2026-12-09 with the prediction worker in one process: backbone loaded once, 16 random RNAs per request, head loading included, median of three warm runs, in records per second. The machine was heavily shared (load average 70–200 on 14 cores), so these are rough.
+
+| Head (160M-Beta) | Input | FP32, 4 per pass | BF16, 4 per pass (before) | BF16, 1 per pass (now) |
+| --- | --- | ---: | ---: | ---: |
+| ncRNA classification | 256 nt | 13.4 | 12.3 | 11.6 |
+| ncRNA classification | 1,022 nt | 2.9 | 3.5 | 3.0 |
+| Secondary structure | 256 nt | 9.9 | 9.3 | 6.0 |
+| Secondary structure | 499 nt | 4.0 | 4.3 | 3.6 |
+| PUM2 binding | 100 nt | 15.0 | 21.1 | 10.2 |
+
+A Studio job also spends about 3 s starting the provider and loading the model, so for a request of a few records the difference is small.
 
 ## Determinism
 

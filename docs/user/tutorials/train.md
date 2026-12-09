@@ -45,12 +45,14 @@ The script starts the local service and creates a project named "Example: Train 
 The summary looks like this:
 
 ```text
-  Held-out test records: 10. Selected epoch: 16.
+  Held-out test records: 10. Selected epoch: 29 (lowest validation loss).
   Metric     Probe     Training-mean baseline
-  mae        0.1271    0.2824
-  rmse       0.1407    0.3112
-  r2         0.7954    -0.0007
-  spearman   0.9394    n/a
+  mae        0.1091    0.2824
+  rmse       0.1487    0.3112
+  r2         0.7715    -0.0007
+  spearman   0.9515    n/a
+  Calibration slope: 0.7368
+  Warnings: none
   ...
 Result: the train example matches the expected output.
 ```
@@ -59,7 +61,7 @@ The results folder `runs/train-<date>-<time>` contains:
 
 | File | Contents |
 | --- | --- |
-| `result.json` | The test predictions with their true targets, the test metrics, the baseline and its metrics, the selected epoch, the loss and validation score of every epoch, the full split with its seed, and the dataset fingerprint (a checksum of the imported records). |
+| `result.json` | The test predictions with their true targets, the test metrics and calibration slope, the baseline and its metrics, the selected epoch and the rule that chose it (`selection_metric`), the validation metrics of the saved probe and of the baseline, any `warnings`, the training and validation loss of every epoch, the full split with its seed, and the dataset fingerprint (a checksum of the imported records). |
 | `probe.json` | The saved probe: its weights, the scaling learned from the training records, the training settings and the identity of the backbone it needs. This file is all you need to reuse the probe. |
 | `reloaded.json` | The saved probe's predictions for the 10 test records, from the separate reuse job. |
 
@@ -69,46 +71,51 @@ The project in Studio also lists the probe as a saved artifact, so the [command 
 
 The four metrics describe the 10 test records only:
 
-- **MAE** (mean absolute error) 0.127: on average a prediction is 0.127 away from the true GC fraction, against 0.282 for the baseline.
-- **RMSE** (root mean squared error) 0.141, against 0.311. RMSE weighs large errors more heavily than MAE.
-- **R²** 0.80: the predictions explain about 80% of the variation in GC fraction among the test records. The baseline scores close to 0 because it predicts the training mean for every record.
-- **Spearman** 0.94: the probe ranks the test records almost in the correct order of GC content. The baseline gives every record the same value, so it has no ranking.
+- **MAE** (mean absolute error) 0.109: on average a prediction is 0.109 away from the true GC fraction, against 0.282 for the baseline.
+- **RMSE** (root mean squared error) 0.149, against 0.311. RMSE weighs large errors more heavily than MAE.
+- **R²** 0.77: the predictions explain about 77% of the variation in GC fraction among the test records. The baseline scores close to 0 because it predicts the training mean for every record.
+- **Spearman** 0.95: the probe ranks the test records almost in the correct order of GC content. The baseline gives every record the same value, so it has no ranking.
+- **Calibration slope** 0.74: the slope of the straight line that best predicts the true GC fraction from the probe's prediction. At 1, the predictions spread out exactly as much as the true values. Below 1, as here, they are too spread out: high predictions are too high and low ones too low. Above 1 they are too compressed.
 
-Validation records chose epoch 16 of 50. For regression, Studio keeps the epoch with the best validation **Spearman** correlation, following the RiboLoop-Bench protocol. This rule rewards putting records in the right order; it does not look at the size of the errors.
+Validation records chose epoch 29 of 50. For regression, Studio keeps the epoch with the lowest validation **loss** (the mean squared error on the validation records), so the chosen probe is the one whose errors were smallest on data it was not fitted to. For classification it keeps the epoch with the highest validation accuracy.
+
+**Warnings: none** means the saved probe did better than the baseline on both the validation and the test records. When it does worse on either, the result's `warnings` list says so in a sentence that gives both errors, and the saved probe keeps the same sentences. Treat such a probe as not useful: its predictions are further from the truth than the training mean.
+
+Results saved before version 1.0 record `selection_metric: "spearman"`: regression probes were then chosen by validation Spearman correlation, which looks only at the order of the predictions. With only 10 validation records, that rule sometimes kept a probe that was worse than the baseline. The [validation findings](https://github.com/mbzuai-pai/ISD-Studio/blob/main/docs/development/validation/discrepancies.md#d6-regression-probe-selection-can-keep-a-head-worse-than-the-training-mean) give examples on this dataset.
 
 The reuse job reproduces the stored test predictions to within 0.000001. The tiny difference arises because the embeddings are recomputed in a different batch.
 
 **How stable are these numbers?** While preparing this guide we trained the same probe on five other random 40/10/10 partitions of the same 60 records (Studio's *random* split strategy, seeds 1 to 5):
 
-| Split | Test RMSE | Baseline RMSE | Test R² | Test Spearman |
-| --- | ---: | ---: | ---: | ---: |
-| Predefined (this example) | 0.141 | 0.311 | 0.80 | 0.94 |
-| Random, seed 1 | 0.329 | 0.250 | −0.88 | 0.98 |
-| Random, seed 2 | 0.156 | 0.258 | 0.60 | 0.98 |
-| Random, seed 3 | 0.520 | 0.265 | −2.84 | 0.95 |
-| Random, seed 4 | 0.069 | 0.214 | 0.89 | 0.98 |
-| Random, seed 5 | 0.072 | 0.176 | 0.81 | 0.88 |
+| Split | Selected epoch | Test RMSE | Baseline RMSE | Test R² | Test Spearman | Calibration slope |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Predefined (this example) | 29 | 0.149 | 0.311 | 0.77 | 0.95 | 0.74 |
+| Random, seed 1 | 30 | 0.054 | 0.250 | 0.95 | 0.98 | 1.08 |
+| Random, seed 2 | 11 | 0.082 | 0.258 | 0.89 | 0.95 | 1.09 |
+| Random, seed 3 | 37 | 0.072 | 0.265 | 0.93 | 0.92 | 0.99 |
+| Random, seed 4 | 44 | 0.069 | 0.214 | 0.89 | 0.98 | 0.80 |
+| Random, seed 5 | 50 | 0.074 | 0.176 | 0.80 | 0.90 | 0.77 |
 
-The ranking is consistently good, but the size of the errors is not: with two of the five random splits the probe was worse than the baseline.
+The probe beat the baseline on every split, with no warnings, but its test RMSE still varied almost threefold, and this example's predefined split gave the largest error.
 
-**What you can conclude.** The frozen 10M-Alpha sequence embedding orders short synthetic RNAs by GC content: test Spearman correlation was 0.88 or higher in all six partitions. Studio's training, held-out scoring and reuse give consistent, reproducible numbers for a given split.
+**What you can conclude.** The frozen 10M-Alpha sequence embedding orders short synthetic RNAs by GC content: test Spearman correlation was 0.90 or higher in all six partitions, and every probe's errors were well below the baseline's. Studio's training, held-out scoring and reuse give consistent, reproducible numbers for a given split.
 
 **What you should not conclude.**
 
-- That the probe predicts GC fraction accurately. Its predicted values depend strongly on which 40 records it was trained on. In this example its errors reach 0.25, and two predictions (1.12 and 1.17) exceed the possible maximum of 1, because a linear probe is not limited to the range of the target. Forty training records are few for 640 weights, and the epoch was chosen for ranking, not for error size. This example does not show which of these matters more.
+- That the probe predicts GC fraction accurately. Its predicted values depend strongly on which 40 records it was trained on. In this example its errors reach 0.33, and two predictions (1.20 and 1.21) exceed the possible maximum of 1, because a linear probe is not limited to the range of the target; the calibration slope of 0.74 shows the same overshoot. Forty training records are few for 640 weights.
 - That one split tells you how good a probe is. Ten test records give a rough estimate, and the table above shows how far it can move. Repeat with several splits, or use more data, before reporting a number.
 - Anything about properties that are not simple functions of the sequence. GC content is close to a count of letters, and an average of nucleotide embeddings can retain such composition information.
 - Anything about natural RNA families. Random synthetic sequences have no secondary structure or relatives. Natural RNAs that are related to each other need a split that keeps relatives apart; otherwise test metrics overestimate performance on new families. Studio's *group* split keeps records with the same imported label together: with family or Rfam labels it is the stronger control. Its *similarity* split keeps together records whose sequences are at least 80% identical when aligned. An identity threshold is not a family definition, because members of one family often share much less sequence.
 
 ## Expected output and tolerance
 
-The reference is [`examples/train/expected.json`](https://github.com/mbzuai-pai/ISD-Studio/blob/main/examples/train/expected.json). It records the backbone (10M-Alpha, revision `f45fbee7d60a139f7f0a608054e63feb89fb1727`), the RiboLoop runtime revision, depth 12, the probe settings, the selection rule, CPU, PyTorch 2.9.1, the dataset fingerprint, the split and seed, the selected epoch, all 10 test predictions, the test metrics and the baseline.
+The reference is [`examples/train/expected.json`](https://github.com/mbzuai-pai/ISD-Studio/blob/main/examples/train/expected.json). It records the backbone (10M-Alpha, revision `f45fbee7d60a139f7f0a608054e63feb89fb1727`), the RiboLoop runtime revision, depth 12, the probe settings, the selection rule, CPU, PyTorch 2.9.1, the dataset fingerprint, the split and seed, the selected epoch, all 10 test predictions, the test metrics, the calibration slope, the baseline and the warnings.
 
 A run matches when:
 
 - the settings, split, dataset fingerprint, test IDs and targets are identical;
 - the baseline value and baseline metrics agree to within 1e-9, because they depend only on the data;
-- the selected epoch is the same, and every test prediction and metric is within 0.001 of the reference;
+- the selected epoch and the warnings are the same, and every test prediction, metric and the calibration slope are within 0.001 of the reference;
 - the reused probe reproduces this run's own test predictions to within 0.00001.
 
 The reference was produced on an Apple Silicon Mac. Training repeats many small calculations, so a different processor could change the last digits. Please report differences during the [beta](../beta.md).
@@ -177,9 +184,9 @@ print("Report:", result["paths"]["report"])
 It takes about 15 seconds and prints:
 
 ```text
-linear probe: RMSE 0.141, 95% interval 0.099 to 0.179
-mlp probe: RMSE 0.091, 95% interval 0.048 to 0.126
-MLP minus linear: -0.050, 95% interval -0.109 to 0.009
+linear probe: RMSE 0.149, 95% interval 0.067 to 0.215
+mlp probe: RMSE 0.093, 95% interval 0.048 to 0.129
+MLP minus linear: -0.056, 95% interval -0.141 to 0.039
 Report: <data folder>/artifacts/<project>/comparison-<random>/report.md
 ```
 
@@ -187,7 +194,7 @@ The last line shows the report's full path on your computer. The first job in `j
 
 **How the intervals are made.** Studio draws 10 records at random, with replacement, from the 10 test records, scores both probes on the same draw, and repeats this 1,000 times. The 95% interval spans the middle 95% of those scores. The difference interval does the same for the MLP's RMSE minus the linear probe's, so it accounts for both probes being scored on the same records.
 
-**What you can conclude.** On these 10 test records the MLP's predictions were closer to the true GC fraction: RMSE 0.091 against 0.141, and R² 0.91 against 0.80 (in the report's second table). Its ranking was slightly worse (Spearman 0.92 against 0.94). The difference interval, −0.109 to 0.009, includes 0: even taken at face value, these records do not show that one probe has the lower error.
+**What you can conclude.** On these 10 test records the MLP's predictions were closer to the true GC fraction: RMSE 0.093 against 0.149, and R² 0.91 against 0.77 (in the report's second table). Its ranking was slightly worse (Spearman 0.92 against 0.95). The difference interval, −0.141 to 0.039, includes 0: even taken at face value, these records do not show that one probe has the lower error.
 
 **What you should not conclude.**
 

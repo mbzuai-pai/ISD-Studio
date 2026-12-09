@@ -1,5 +1,5 @@
 {
-  "description": "Linear probe on frozen RiboLoop 10M-Alpha sequence embeddings (depth K=12) predicting the GC fraction of 60 synthetic RNAs, with the predefined 40/10/10 train/validation/test split in gc-content.csv. Validation Spearman selects the epoch; the 10 test records are scored once.",
+  "description": "Linear probe on frozen RiboLoop 10M-Alpha sequence embeddings (depth K=12) predicting the GC fraction of 60 synthetic RNAs, with the predefined 40/10/10 train/validation/test split in gc-content.csv. The epoch with the lowest validation loss (mean squared error) is kept; the 10 test records are scored once.",
   "inputs": "gc-content.csv",
   "request": {
     "name": "GC fraction, linear probe",
@@ -30,7 +30,7 @@
     "epochs": 50,
     "learning_rate": 0.01,
     "hidden_size": 32,
-    "selection_metric": "spearman"
+    "selection_metric": "negative_validation_mse"
   },
   "result": {
     "split_counts": {
@@ -40,13 +40,14 @@
     },
     "split_seed": 42,
     "dataset_fingerprint": "sha256:0860b7c0c8c9710caef734f6ce3054b5c4b3d4549886fd3e2add6bcc1c197d4f",
-    "best_epoch": 16,
+    "best_epoch": 29,
     "metrics": {
-      "mae": 0.12712990327625273,
-      "rmse": 0.1407315927395631,
-      "r2": 0.7953534332362088,
-      "spearman": 0.9393939393939394
+      "mae": 0.109135537991333,
+      "rmse": 0.14870655417078124,
+      "r2": 0.7715024867590126,
+      "spearman": 0.9515151515151515
     },
+    "calibration_slope": 0.7368179899863949,
     "baseline": {
       "predictor": "training mean target",
       "value": 0.54481041431427,
@@ -55,64 +56,71 @@
         "rmse": 0.3111962663258432,
         "r2": -0.0006680025396079703,
         "spearman": null
+      },
+      "validation_metrics": {
+        "mae": 0.24459501713714601,
+        "rmse": 0.27180847680460735,
+        "r2": -0.015432441668390195,
+        "spearman": null
       }
     },
+    "warnings": [],
     "predictions": [
       {
         "id": "syn-06",
         "target": 0.451613,
-        "prediction": 0.330296128988266
+        "prediction": 0.3579709529876709
       },
       {
         "id": "syn-07",
         "target": 0.6,
-        "prediction": 0.5186408758163452
+        "prediction": 0.6305311322212219
       },
       {
         "id": "syn-14",
         "target": 0.131579,
-        "prediction": 0.28057628870010376
+        "prediction": 0.192486971616745
       },
       {
         "id": "syn-21",
         "target": 0.135135,
-        "prediction": 0.20031782984733582
+        "prediction": 0.11777469515800476
       },
       {
         "id": "syn-27",
         "target": 0.757576,
-        "prediction": 0.9015576243400574
+        "prediction": 0.8901317119598389
       },
       {
         "id": "syn-29",
         "target": 0.903226,
-        "prediction": 0.8530230522155762
+        "prediction": 0.8820600509643555
       },
       {
         "id": "syn-35",
         "target": 0.375,
-        "prediction": 0.29021260142326355
+        "prediction": 0.24704492092132568
       },
       {
         "id": "syn-36",
         "target": 0.178571,
-        "prediction": 0.29414498805999756
+        "prediction": 0.20299679040908813
       },
       {
         "id": "syn-45",
         "target": 0.875,
-        "prediction": 1.1238934993743896
+        "prediction": 1.2024719715118408
       },
       {
         "id": "syn-46",
         "target": 0.96,
-        "prediction": 1.1710034608840942
+        "prediction": 1.2153394222259521
       }
     ]
   },
   "reference_run": {
     "date": "2026-12-09",
-    "studio_commit": "8ad033708f8403564e9cbb78e564cc30843f4a7e",
+    "studio_commit": "c429b465306372853c259c902f12cab64654b1fc",
     "platform": "macOS-15.7.3-arm64-arm-64bit-Mach-O",
     "device": "cpu",
     "torch": "2.9.1"
