@@ -1,0 +1,447 @@
+{
+  "description": "Released 13-class ncRNA classifier (RiboLoop 10M-Alpha backbone at depth K=12, RNA-Scope head trained with seed 44) applied to seven structured RNAs of known class from the Protein Data Bank. known_class is the class implied by each PDB entry's description; it is not a model output.",
+  "inputs": "input.fasta",
+  "request": {
+    "model": "10M-Alpha",
+    "workflow": "rna_classification",
+    "seed": 44,
+    "depth": 12
+  },
+  "tolerance": {
+    "probability": 0.0001
+  },
+  "records": [
+    {
+      "id": "1EHZ_1",
+      "known_class": "tRNA",
+      "length": 76,
+      "scores": [
+        {
+          "label": "tRNA",
+          "probability": 0.9999953508377075
+        },
+        {
+          "label": "microRNA",
+          "probability": 3.4907488952740096e-06
+        },
+        {
+          "label": "Group II intron",
+          "probability": 5.38526023774466e-07
+        },
+        {
+          "label": "Y RNA-like",
+          "probability": 4.77189985303994e-07
+        },
+        {
+          "label": "Riboswitch",
+          "probability": 1.0402435179912572e-07
+        },
+        {
+          "label": "H/ACA-box snoRNA",
+          "probability": 1.4264286640752744e-08
+        },
+        {
+          "label": "Ribozyme",
+          "probability": 5.459418250808312e-09
+        },
+        {
+          "label": "C/D-box snoRNA",
+          "probability": 2.8501867532781944e-09
+        },
+        {
+          "label": "5.8S rRNA",
+          "probability": 7.780052713179941e-10
+        },
+        {
+          "label": "Leader",
+          "probability": 3.961876660074637e-11
+        },
+        {
+          "label": "Group I intron",
+          "probability": 2.86153566120273e-11
+        },
+        {
+          "label": "5S rRNA",
+          "probability": 1.6149385648200898e-11
+        },
+        {
+          "label": "Y RNA",
+          "probability": 1.2030717134320357e-12
+        }
+      ]
+    },
+    {
+      "id": "2ZZN_2",
+      "known_class": "tRNA",
+      "length": 75,
+      "scores": [
+        {
+          "label": "tRNA",
+          "probability": 0.9999996423721313
+        },
+        {
+          "label": "Y RNA-like",
+          "probability": 1.954934418790799e-07
+        },
+        {
+          "label": "Riboswitch",
+          "probability": 7.204734941979041e-08
+        },
+        {
+          "label": "Ribozyme",
+          "probability": 8.830974174145467e-09
+        },
+        {
+          "label": "microRNA",
+          "probability": 8.426060738031538e-09
+        },
+        {
+          "label": "H/ACA-box snoRNA",
+          "probability": 4.974985312600211e-09
+        },
+        {
+          "label": "Group II intron",
+          "probability": 3.4227383149953994e-09
+        },
+        {
+          "label": "C/D-box snoRNA",
+          "probability": 8.084518055007095e-10
+        },
+        {
+          "label": "Group I intron",
+          "probability": 1.5843842904317285e-10
+        },
+        {
+          "label": "Leader",
+          "probability": 3.5557342660530455e-12
+        },
+        {
+          "label": "5.8S rRNA",
+          "probability": 3.015784887441808e-12
+        },
+        {
+          "label": "Y RNA",
+          "probability": 6.664481249848975e-13
+        },
+        {
+          "label": "5S rRNA",
+          "probability": 3.214408177566047e-13
+        }
+      ]
+    },
+    {
+      "id": "1Y26_1",
+      "known_class": "Riboswitch",
+      "length": 71,
+      "scores": [
+        {
+          "label": "Ribozyme",
+          "probability": 0.6938857436180115
+        },
+        {
+          "label": "H/ACA-box snoRNA",
+          "probability": 0.2318124622106552
+        },
+        {
+          "label": "Riboswitch",
+          "probability": 0.03075254149734974
+        },
+        {
+          "label": "microRNA",
+          "probability": 0.020624062046408653
+        },
+        {
+          "label": "C/D-box snoRNA",
+          "probability": 0.012999552302062511
+        },
+        {
+          "label": "Leader",
+          "probability": 0.005564235150814056
+        },
+        {
+          "label": "Y RNA",
+          "probability": 0.002230274025350809
+        },
+        {
+          "label": "Y RNA-like",
+          "probability": 0.0015374637441709638
+        },
+        {
+          "label": "tRNA",
+          "probability": 0.0005262575577944517
+        },
+        {
+          "label": "Group II intron",
+          "probability": 5.451770266517997e-05
+        },
+        {
+          "label": "Group I intron",
+          "probability": 1.2698873433691915e-05
+        },
+        {
+          "label": "5S rRNA",
+          "probability": 1.9882014612448984e-07
+        },
+        {
+          "label": "5.8S rRNA",
+          "probability": 3.0368853265461127e-11
+        }
+      ]
+    },
+    {
+      "id": "4YBB_23",
+      "known_class": "5S rRNA",
+      "length": 120,
+      "scores": [
+        {
+          "label": "5S rRNA",
+          "probability": 0.9942382574081421
+        },
+        {
+          "label": "Riboswitch",
+          "probability": 0.005346203222870827
+        },
+        {
+          "label": "microRNA",
+          "probability": 0.0003855888789985329
+        },
+        {
+          "label": "Group II intron",
+          "probability": 2.1810645193909295e-05
+        },
+        {
+          "label": "tRNA",
+          "probability": 7.881029887357727e-06
+        },
+        {
+          "label": "5.8S rRNA",
+          "probability": 2.2215719752693985e-07
+        },
+        {
+          "label": "Y RNA",
+          "probability": 8.059333111987144e-08
+        },
+        {
+          "label": "Leader",
+          "probability": 3.111086854801215e-08
+        },
+        {
+          "label": "Y RNA-like",
+          "probability": 3.036620199736717e-08
+        },
+        {
+          "label": "Ribozyme",
+          "probability": 9.557736824206131e-09
+        },
+        {
+          "label": "C/D-box snoRNA",
+          "probability": 1.118883763417955e-09
+        },
+        {
+          "label": "H/ACA-box snoRNA",
+          "probability": 8.231379466927535e-10
+        },
+        {
+          "label": "Group I intron",
+          "probability": 2.5859741865225105e-12
+        }
+      ]
+    },
+    {
+      "id": "4OJI_1",
+      "known_class": "Ribozyme",
+      "length": 54,
+      "scores": [
+        {
+          "label": "Ribozyme",
+          "probability": 0.4615647494792938
+        },
+        {
+          "label": "Riboswitch",
+          "probability": 0.3018362820148468
+        },
+        {
+          "label": "Leader",
+          "probability": 0.22356395423412323
+        },
+        {
+          "label": "H/ACA-box snoRNA",
+          "probability": 0.007802919950336218
+        },
+        {
+          "label": "Group I intron",
+          "probability": 0.004901399370282888
+        },
+        {
+          "label": "Group II intron",
+          "probability": 0.00027827260782942176
+        },
+        {
+          "label": "Y RNA-like",
+          "probability": 1.6061323549365625e-05
+        },
+        {
+          "label": "C/D-box snoRNA",
+          "probability": 1.5220150089589879e-05
+        },
+        {
+          "label": "Y RNA",
+          "probability": 1.4702591215609573e-05
+        },
+        {
+          "label": "microRNA",
+          "probability": 5.917173439229373e-06
+        },
+        {
+          "label": "tRNA",
+          "probability": 4.753324276407511e-07
+        },
+        {
+          "label": "5S rRNA",
+          "probability": 3.703822315515026e-08
+        },
+        {
+          "label": "5.8S rRNA",
+          "probability": 3.424142913655004e-12
+        }
+      ]
+    },
+    {
+      "id": "1DRZ_1",
+      "known_class": "Ribozyme",
+      "length": 72,
+      "scores": [
+        {
+          "label": "Ribozyme",
+          "probability": 0.6860554218292236
+        },
+        {
+          "label": "H/ACA-box snoRNA",
+          "probability": 0.2621505558490753
+        },
+        {
+          "label": "microRNA",
+          "probability": 0.016729792580008507
+        },
+        {
+          "label": "C/D-box snoRNA",
+          "probability": 0.013053935952484608
+        },
+        {
+          "label": "Riboswitch",
+          "probability": 0.010872160084545612
+        },
+        {
+          "label": "Group II intron",
+          "probability": 0.007115223444998264
+        },
+        {
+          "label": "Leader",
+          "probability": 0.004010384902358055
+        },
+        {
+          "label": "Y RNA-like",
+          "probability": 9.42502902034903e-06
+        },
+        {
+          "label": "Y RNA",
+          "probability": 2.843384208972566e-06
+        },
+        {
+          "label": "tRNA",
+          "probability": 1.764254449199143e-07
+        },
+        {
+          "label": "Group I intron",
+          "probability": 1.4711966400682286e-07
+        },
+        {
+          "label": "5S rRNA",
+          "probability": 3.2733469268464432e-09
+        },
+        {
+          "label": "5.8S rRNA",
+          "probability": 1.7034372176705226e-11
+        }
+      ]
+    },
+    {
+      "id": "1U6B_1",
+      "known_class": "Group I intron",
+      "length": 197,
+      "scores": [
+        {
+          "label": "Group I intron",
+          "probability": 0.9998857975006104
+        },
+        {
+          "label": "Group II intron",
+          "probability": 0.00011333982547512278
+        },
+        {
+          "label": "Riboswitch",
+          "probability": 5.40358030320931e-07
+        },
+        {
+          "label": "Leader",
+          "probability": 1.4431736872211332e-07
+        },
+        {
+          "label": "H/ACA-box snoRNA",
+          "probability": 5.100454458784043e-08
+        },
+        {
+          "label": "Ribozyme",
+          "probability": 3.2847200515107033e-08
+        },
+        {
+          "label": "Y RNA-like",
+          "probability": 3.3115292730201418e-09
+        },
+        {
+          "label": "5.8S rRNA",
+          "probability": 2.1950800552228422e-12
+        },
+        {
+          "label": "C/D-box snoRNA",
+          "probability": 2.0037081802787293e-12
+        },
+        {
+          "label": "microRNA",
+          "probability": 6.114427540671041e-13
+        },
+        {
+          "label": "tRNA",
+          "probability": 1.085076564596955e-14
+        },
+        {
+          "label": "Y RNA",
+          "probability": 5.536957390928901e-15
+        },
+        {
+          "label": "5S rRNA",
+          "probability": 1.7678680075517659e-16
+        }
+      ]
+    }
+  ],
+  "provenance": {
+    "model": "10M-Alpha",
+    "model_id": "mbzuai-pai-lab/RiboLoop-FM-10M-Alpha-Base",
+    "model_revision": "f45fbee7d60a139f7f0a608054e63feb89fb1727",
+    "runtime_revision": "bd1ad93d4de5a097b64aa46cebdc2d6a2283153c",
+    "workflow": "rna_classification",
+    "head": "10M-Alpha/function/ncrna_class/seed-44",
+    "head_repository": "mbzuai-pai-lab/RiboLoop-Heads",
+    "head_revision": "f3be8025793b921be24a522f036cdd4b0e88faf9",
+    "seed": 44,
+    "depth": 12
+  },
+  "reference_run": {
+    "date": "2026-12-09",
+    "studio_commit": "8ad033708f8403564e9cbb78e564cc30843f4a7e",
+    "platform": "macOS-15.7.3-arm64-arm-64bit-Mach-O",
+    "device": "cpu",
+    "torch": "2.9.1"
+  }
+}

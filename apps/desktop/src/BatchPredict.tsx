@@ -1,9 +1,23 @@
-import { useEffect, useState } from "react";
-import { RunStatus } from "./components/RunStatus";
-import { ExportResults } from "./ExportResults";
+import { FileText, Target } from "lucide-react";
+import { type ReactNode, useEffect, useId, useState } from "react";
+import {
+	Button,
+	Callout,
+	CodeBlock,
+	EmptyState,
+	Field,
+	Kbd,
+	NativeSelect,
+	PageHeader,
+	RunStatus,
+	Section,
+	Textarea,
+	Workbench,
+} from "./components";
 import { type HeadCatalog, ModelCatalog } from "./ModelCatalog";
-import { probabilityText } from "./prediction";
-import { ScientificControls } from "./ScientificControls";
+import { PathText } from "./pages/predict/PathText";
+import { PredictionResults } from "./pages/predict/PredictionResults";
+import { commandWrap } from "./pages/predict/styles";
 import {
 	type Artifact,
 	api,
@@ -13,8 +27,6 @@ import {
 	errorText,
 	type Job,
 	type Model,
-	numberText,
-	type Params,
 	type Row,
 	running,
 	type Submit,
@@ -59,143 +71,23 @@ function variantsByRecord(text: string, rows: Row[]) {
 	return map;
 }
 
-function OutputInspector({
-	record,
-	onAtlas,
-}: {
-	record: Params;
-	onAtlas: (s: string) => void;
-}) {
-	const [from, setFrom] = useState(1);
-	const [to, setTo] = useState(1);
-	const sequence = String(record.sequence ?? "");
-	const output = (record.output ?? {}) as Params;
-	const scores = output.scores as
-		| { label: string; probability: number }[]
-		| undefined;
-	const matrix = output.pair_probabilities as number[][] | undefined;
-	const interfaceValues = output.probabilities as number[][] | undefined;
-	const variants = output.variants as
-		| (Variant & { log_odds: number })[]
-		| undefined;
-	const labels = output.labels as string[] | undefined;
+function lengthRange(low: number, high: number) {
+	return low === high
+		? high.toLocaleString("en-US")
+		: `${low.toLocaleString("en-US")}–${high.toLocaleString("en-US")}`;
+}
+
+/** A labelled group of the configuration column. */
+function Group({ title, children }: { title: string; children: ReactNode }) {
 	return (
-		<aside className="inspector">
-			<h3>Record · {String(record.id)}</h3>
-			{sequence && (
-				<>
-					<p className="sequence-readout">{sequence}</p>
-					<button
-						type="button"
-						className="text-button"
-						onClick={() => onAtlas(sequence)}
-					>
-						Open in Atlas
-					</button>
-				</>
-			)}
-			{scores && (
-				<table className="record-table">
-					<caption>Model scores</caption>
-					<tbody>
-						{scores.map((s) => (
-							<tr key={s.label}>
-								<th>{s.label}</th>
-								<td title={String(s.probability)}>
-									{probabilityText(s.probability)}
-								</td>
-							</tr>
-						))}
-					</tbody>
-				</table>
-			)}
-			{(matrix || interfaceValues) && (
-				<label>
-					Position from
-					<input
-						type="number"
-						min={1}
-						max={sequence.length}
-						value={from}
-						onChange={(e) => setFrom(Number(e.target.value))}
-					/>
-				</label>
-			)}
-			{matrix && (
-				<>
-					<label>
-						Position to
-						<input
-							type="number"
-							min={1}
-							max={sequence.length}
-							value={to}
-							onChange={(e) => setTo(Number(e.target.value))}
-						/>
-					</label>
-					<output>
-						Pair probability ({from}, {to}):{" "}
-						{numberText(matrix[from - 1]?.[to - 1])}
-					</output>
-				</>
-			)}
-			{interfaceValues && labels && (
-				<dl>
-					{labels.map((l, i) => (
-						<div key={l}>
-							<dt>{l}</dt>
-							<dd>{numberText(interfaceValues[from - 1]?.[i])}</dd>
-						</div>
-					))}
-				</dl>
-			)}
-			{variants && (
-				<table className="record-table">
-					<thead>
-						<tr>
-							<th>Variant</th>
-							<th>Log odds</th>
-						</tr>
-					</thead>
-					<tbody>
-						{variants.map((v) => (
-							<tr key={v.ref + v.position + v.alt}>
-								<th>
-									{v.ref}
-									{v.position}
-									{v.alt}
-								</th>
-								<td>{numberText(v.log_odds)}</td>
-							</tr>
-						))}
-					</tbody>
-				</table>
-			)}
-			{record.prediction != null && (
-				<p>Prediction: {String(record.prediction)}</p>
-			)}
-		</aside>
+		<fieldset className="m-0 grid min-w-0 gap-3 border-0 border-line border-t p-0 pt-4 first:border-t-0 first:pt-0">
+			{/* A floated legend is laid out as an ordinary grid item, not cut into the fieldset's border. */}
+			<legend className="eyebrow float-left w-full p-0">{title}</legend>
+			{children}
+		</fieldset>
 	);
 }
-function summary(row: Params): string {
-	if (row.prediction != null) return String(row.prediction);
-	const o = (row.output ?? {}) as Params;
-	const scores = o.scores as
-		| { label: string; probability: number }[]
-		| undefined;
-	if (scores?.length) {
-		const max = scores.reduce((a, b) =>
-			a.probability >= b.probability ? a : b,
-		);
-		return `${max.label} · ${probabilityText(max.probability)}`;
-	}
-	if (Array.isArray(o.variants)) return `${o.variants.length} variant(s)`;
-	if (Array.isArray(o.pair_probabilities))
-		return `${o.pair_probabilities.length} × ${o.pair_probabilities.length} pair matrix`;
-	if (Array.isArray(o.probabilities))
-		return `${o.probabilities.length} position scores`;
-	return "Inspect output";
-}
+
 export function BatchPredict({
 	project,
 	dataset,
@@ -209,21 +101,27 @@ export function BatchPredict({
 	catalog,
 	onRefresh,
 	onAtlas,
+	recordsFailed = false,
 }: {
 	presetHead: number | null;
 	catalog: HeadCatalog | null;
 	onRefresh: () => void;
 	onAtlas: (s: string) => void;
+	/** The dataset's records could not be read (the shell shows the error, with Retry, above the page). */
+	recordsFailed?: boolean;
 } & RunProps) {
+	const formId = useId();
 	const [model, setModel] = useState("");
 	const [workflows, setWorkflows] = useState<Workflow[]>([]);
+	const [workflowsLoad, setWorkflowsLoad] = useState<
+		"loading" | "ready" | { error: string }
+	>("loading");
 	const [choice, setChoice] = useState("");
 	const [seed, setSeed] = useState("");
 	const [device, setDevice] = useState("auto");
 	const [variantText, setVariantText] = useState("");
 	const [error, setError] = useState("");
 	const [pending, setPending] = useState(false);
-	const [selectedId, setSelectedId] = useState("");
 	const selectedModel =
 		models.find((m) => m.id === model) ??
 		models.find((m) => m.ready) ??
@@ -238,16 +136,21 @@ export function BatchPredict({
 	useEffect(() => {
 		let current = true;
 		setWorkflows([]);
+		setWorkflowsLoad("loading");
 		if (!selectedModel) return;
 		const modelId = selectedModel.id;
 		api<{ workflows: Workflow[] }>("workflows", {
 			query: seed ? { model: modelId, seed: Number(seed) } : { model: modelId },
 		})
 			.then((r) => {
-				if (current) setWorkflows(r.workflows);
+				if (current) {
+					setWorkflows(r.workflows);
+					setWorkflowsLoad("ready");
+				}
 			})
 			.catch((e) => {
-				if (current) setError(errorText(e));
+				if (current)
+					setWorkflowsLoad({ error: errorText(e) || "Unknown error" });
 			});
 		return () => {
 			current = false;
@@ -263,15 +166,22 @@ export function BatchPredict({
 			workflows[0]);
 	const low = workflow?.min_length ?? 1;
 	const high = workflow?.max_length ?? selectedModel?.max_length ?? 1022;
+	const outside = (w: { min_length: number; max_length: number }) =>
+		rows.filter(
+			(r) =>
+				r.sequence.length < w.min_length || r.sequence.length > w.max_length,
+		).length;
 	const incompatible = rows.filter(
 		(r) => r.sequence.length < low || r.sequence.length > high,
 	).length;
 	const [probeModel, setProbeModel] = useState<string | null>(null);
+	const [probeError, setProbeError] = useState("");
 	const artifactId = artifact?.id;
 	const projectId = project?.id;
 	useEffect(() => {
 		let active = true;
 		setProbeModel(null);
+		setProbeError("");
 		if (artifactId === undefined || projectId === undefined) return;
 		api<{ model: string }>("probe", { projectId, artifactId })
 			.then((h) => {
@@ -281,7 +191,7 @@ export function BatchPredict({
 				}
 			})
 			.catch((e) => {
-				if (active) setError(errorText(e));
+				if (active) setProbeError(errorText(e) || "Unknown error");
 			});
 		return () => {
 			active = false;
@@ -296,6 +206,45 @@ export function BatchPredict({
 		(!!artifact && probeModel !== modelId) ||
 		(!artifact && !workflow?.ready) ||
 		pending;
+	const busy = !!(job && running(job));
+	const hasSeeds = (workflow?.available_seeds?.length ?? 0) > 0;
+	const emptyDataset = dataset?.record_count === 0;
+	const workflowsError =
+		typeof workflowsLoad === "object" ? workflowsLoad.error : "";
+	// Why Run prediction is unavailable, in the order a person would fix it.
+	const blocker = !project
+		? "Open a project in Projects to run predictions."
+		: !dataset
+			? "Import a dataset in Projects to run predictions."
+			: !rows.length
+				? emptyDataset
+					? `${dataset.name} has no records. Import another dataset in Projects.`
+					: recordsFailed
+						? "The records could not be loaded. Retry above."
+						: "Loading records…"
+				: !selectedModel
+					? "No foundation model is available."
+					: !selectedModel.ready
+						? `Download ${selectedModel.id} to run predictions.`
+						: incompatible > 0
+							? `${incompatible} of ${rows.length} records are outside ${lengthRange(low, high)} nt.`
+							: artifact && probeModel !== modelId
+								? probeError
+									? "The trained head could not be loaded."
+									: probeModel
+										? `This head was trained on ${probeModel}, which is not available.`
+										: "Loading the trained head…"
+								: !artifact && !workflow
+									? workflowsError
+										? "The workflows could not be loaded."
+										: workflowsLoad === "ready"
+											? `No released workflows for ${selectedModel.id}.`
+											: "Loading workflows…"
+									: !artifact && !workflow?.ready
+										? workflow?.reason || "Set up this head to run predictions."
+										: busy
+											? "A prediction is running. Cancel it to start another."
+											: null;
 	async function run(e: React.FormEvent) {
 		e.preventDefault();
 		if (disabled || !modelId) return;
@@ -335,266 +284,291 @@ export function BatchPredict({
 			setPending(false);
 		}
 	}
-	const result = job?.result;
-	const reported = (result?.records ?? result?.predictions ?? []) as Params[];
-	const inputRecords = (job?.parameters?.records ?? []) as {
-		id: string;
-		sequence: string;
-	}[];
-	const seqById = new Map(inputRecords.map((r) => [r.id, r.sequence]));
-	const output = reported.map((r) =>
-		r.sequence == null && seqById.has(String(r.id))
-			? { ...r, sequence: seqById.get(String(r.id)) }
-			: r,
+	const predictModels = models.filter((m) =>
+		m.capabilities.includes("predict"),
 	);
-	const selected = output.find((x) => String(x.id) === selectedId) ?? output[0];
-	useEffect(() => {
-		function selectRow(e: KeyboardEvent) {
-			const t = e.target as HTMLElement;
-			if (
-				t.closest("input,textarea,select,[contenteditable=true]") ||
-				e.metaKey ||
-				e.ctrlKey ||
-				e.altKey
-			)
-				return;
-			if ((e.key === "j" || e.key === "k") && selected) {
-				const i = output.indexOf(selected);
-				const next =
-					output[
-						Math.max(
-							0,
-							Math.min(output.length - 1, i + (e.key === "j" ? 1 : -1)),
-						)
-					];
-				if (next) {
-					e.preventDefault();
-					setSelectedId(String(next.id));
-				}
-			}
-		}
-		window.addEventListener("keydown", selectRow);
-		return () => window.removeEventListener("keydown", selectRow);
-	}, [output, selected]);
-	const provenance = result
-		? Object.fromEntries(
-				Object.entries(result).filter(
-					([key]) => !["records", "predictions"].includes(key),
-				),
-			)
-		: {};
-	return (
-		<div className="science-stack science-workbench">
-			<h2>Predict</h2>
-			<div className="controls-column">
-				<ScientificControls title="Prediction setup" job={job}>
-					<form onSubmit={run}>
-						<p>
-							{dataset
-								? `${dataset.name} · ${rows.length} records`
-								: "Choose a project and import a dataset in Projects."}
-						</p>
-						<div className="field-grid">
-							<label>
-								Foundation model
-								<select
-									disabled={!!artifact}
-									value={modelId ?? ""}
-									onChange={(e) => {
-										setModel(e.target.value);
-										setChoice("");
-										setSeed("");
-									}}
-								>
-									{models
-										.filter((m) => m.capabilities.includes("predict"))
-										.map((m) => (
-											<option key={m.id} value={m.id}>
-												{m.id}
-												{m.ready ? "" : " · not cached"}
-											</option>
-										))}
-								</select>
-							</label>
-							<label>
-								Workflow / head
-								<select
-									value={artifact ? choice : (workflow?.id ?? "")}
-									onChange={(e) => {
-										setChoice(e.target.value);
-										setSeed("");
-									}}
-								>
-									{workflows.map((w) => (
-										<option key={w.id} value={w.id}>
-											{workflowNames[w.id] ?? w.id}
-											{w.ready ? "" : " · setup required"}
-										</option>
-									))}
+	// A loop, not Math.min(...lengths): large datasets overflow the argument limit.
+	const lengths = rows.reduce(
+		(range, r) => ({
+			min: Math.min(range.min, r.sequence.length),
+			max: Math.max(range.max, r.sequence.length),
+		}),
+		{ min: Number.POSITIVE_INFINITY, max: 0 },
+	);
+	const deviceName =
+		device === "auto"
+			? "the best available device"
+			: (devices.find((d) => d.id === device)?.name ?? device);
+
+	const config = (
+		<form id={formId} onSubmit={run} className="@container/setup grid gap-4">
+			<Group title="Data in use">
+				{dataset ? (
+					<div className="flex min-w-0 items-center gap-3 rounded-lg border border-line bg-ink-3/40 px-3 py-2.5">
+						<FileText aria-hidden className="size-4 shrink-0 text-quiet" />
+						<div className="min-w-0 flex-1">
+							<p className="truncate text-sm text-chalk" title={dataset.name}>
+								{dataset.name}
+							</p>
+							<p className="text-xs tabular-nums text-quiet">
+								{rows.length
+									? `${rows.length.toLocaleString("en-US")} records · ${lengthRange(lengths.min, lengths.max)} nt`
+									: emptyDataset
+										? "No records"
+										: `${dataset.record_count.toLocaleString("en-US")} records · ${recordsFailed ? "could not be loaded" : "loading…"}`}
+							</p>
+						</div>
+					</div>
+				) : (
+					<Callout>Choose a project and import a dataset in Projects.</Callout>
+				)}
+			</Group>
+			<Group title="Model">
+				<div className="grid gap-4 @lg/setup:grid-cols-2">
+					<Field
+						label="Foundation model"
+						hint={
+							selectedModel &&
+							`${artifact ? "Set by the trained head · " : ""}Licence ${selectedModel.license}`
+						}
+					>
+						<NativeSelect
+							disabled={!!artifact}
+							value={modelId ?? ""}
+							onChange={(e) => {
+								setModel(e.target.value);
+								setChoice("");
+								setSeed("");
+							}}
+						>
+							{predictModels.map((m) => (
+								<option key={m.id} value={m.id}>
+									{m.id}
+									{m.ready ? "" : " · not cached"}
+								</option>
+							))}
+						</NativeSelect>
+					</Field>
+					<Field
+						label="Workflow / head"
+						hint={`Allowed length ${lengthRange(low, high)} nt`}
+						error={
+							incompatible > 0
+								? `${incompatible} of ${rows.length} records fall outside this range.`
+								: undefined
+						}
+					>
+						<NativeSelect
+							value={artifact ? choice : (workflow?.id ?? "")}
+							onChange={(e) => {
+								setChoice(e.target.value);
+								setSeed("");
+							}}
+						>
+							{/* Without workflows the select would show its first trained head as if it were chosen. */}
+							{!artifact && !workflow && (
+								<option value="" disabled>
+									{workflowsError
+										? "Workflows could not be loaded"
+										: workflowsLoad === "ready"
+											? "No released workflows"
+											: "Loading workflows…"}
+								</option>
+							)}
+							<optgroup label="Released workflows">
+								{workflows.map((w) => (
+									<option key={w.id} value={w.id}>
+										{workflowNames[w.id] ?? w.id}
+										{!w.ready
+											? " · setup required"
+											: rows.length && outside(w) > 0
+												? ` · ${lengthRange(w.min_length, w.max_length)} nt only`
+												: ""}
+									</option>
+								))}
+							</optgroup>
+							{saved.length > 0 && (
+								<optgroup label="Trained in this project">
 									{saved.map((a) => (
 										<option key={a.id} value={`probe:${a.id}`}>
-											Trained in this project · {a.name}
+											{a.name} · #{a.id}
 										</option>
 									))}
-								</select>
-							</label>
-							{(workflow?.available_seeds?.length ?? 0) > 0 && (
-								<label>
-									Head seed
-									<select
-										value={seed || String(workflow?.seed ?? "")}
-										onChange={(e) => setSeed(e.target.value)}
-									>
-										{workflow?.available_seeds.map((v) => (
-											<option key={v}>{v}</option>
-										))}
-									</select>
-								</label>
+								</optgroup>
 							)}
-							<label>
-								Device
-								<select
-									value={device}
-									onChange={(e) => setDevice(e.target.value)}
-								>
-									<option value="auto">Automatic</option>
-									{devices.map((d) => (
-										<option key={d.id} value={d.id}>
-											{d.name}
-										</option>
-									))}
-								</select>
-							</label>
-						</div>
-						{selectedModel && (
-							<p className="quiet">
-								Allowed length:{" "}
-								{low === high
-									? high.toLocaleString()
-									: `${low}–${high.toLocaleString()}`}{" "}
-								nt · Licence: {selectedModel.license}
-							</p>
-						)}
-						{workflow?.head_path && (
-							<p className="identifier">
-								Head: {workflow.head_path}
-								{workflow.depth != null ? ` · depth ${workflow.depth}` : ""}
-							</p>
-						)}
-						{!selectedModel?.ready && selectedModel?.download_command && (
-							<pre className="file-preview">
-								{selectedModel.download_command}
-							</pre>
-						)}
-						{workflow && !workflow.ready && workflow.setup_command && (
-							<pre className="file-preview">{workflow.setup_command}</pre>
-						)}
-						{workflow?.id === "mutation_effect" && (
-							<label>
-								Observed variants (record ID, position, ref, alt)
-								<textarea
-									rows={2}
-									value={variantText}
-									onChange={(e) => setVariantText(e.target.value)}
-								/>
-							</label>
-						)}
-						{incompatible > 0 && (
-							<p className="error">
-								{incompatible} record(s) fall outside this workflow’s nucleotide
-								length range.
-							</p>
-						)}
-						<button
-							type="submit"
-							data-shortcut="run"
-							title="Run job (⌘/Ctrl+Enter)"
-							className="primary"
-							disabled={disabled || !!(job && running(job))}
+						</NativeSelect>
+					</Field>
+				</div>
+				<div className="grid grid-cols-2 gap-4">
+					{hasSeeds && (
+						<Field label="Head seed">
+							<NativeSelect
+								value={seed || String(workflow?.seed ?? "")}
+								onChange={(e) => setSeed(e.target.value)}
+							>
+								{workflow?.available_seeds.map((v) => (
+									<option key={v}>{v}</option>
+								))}
+							</NativeSelect>
+						</Field>
+					)}
+					<Field label="Device" className={hasSeeds ? undefined : "col-span-2"}>
+						<NativeSelect
+							value={device}
+							onChange={(e) => setDevice(e.target.value)}
 						>
-							Run prediction
-						</button>
-						{error && (
-							<p role="alert" className="error">
-								{error}
+							<option value="auto">Automatic</option>
+							{devices.map((d) => (
+								<option key={d.id} value={d.id}>
+									{d.name}
+								</option>
+							))}
+						</NativeSelect>
+					</Field>
+				</div>
+				{(workflow || artifact) && (
+					<div className="relative rounded-md bg-ink-3/50 px-3 py-2.5 text-xs text-quiet">
+						{artifact ? (
+							<p className="grid gap-0.5">
+								<span>
+									Trained head<span className="sr-only">: </span>
+								</span>
+								<span className="text-chalk [overflow-wrap:anywhere]">
+									{artifact.name}{" "}
+									<span className="font-mono text-quiet">{artifact.path}</span>
+								</span>
+							</p>
+						) : workflow?.head_path ? (
+							<p className="grid gap-0.5">
+								<span>
+									Head<span className="sr-only">: </span>
+								</span>
+								<span className="font-mono text-chalk">
+									<PathText path={workflow.head_path} />
+								</span>
+							</p>
+						) : (
+							<p className="pr-16">
+								No head: the foundation model scores each variant itself, from
+								its masked-nucleotide predictions.
 							</p>
 						)}
-					</form>
-				</ScientificControls>
+						{!artifact && workflow?.depth != null && (
+							<span className="absolute top-2.5 right-3">
+								depth {workflow.depth}
+							</span>
+						)}
+					</div>
+				)}
+				{!selectedModel?.ready && selectedModel?.download_command && (
+					<CodeBlock
+						label={`Download ${selectedModel.id} · run in your terminal`}
+						code={selectedModel.download_command}
+						className={commandWrap}
+					/>
+				)}
+				{workflow && !workflow.ready && workflow.setup_command && (
+					<CodeBlock
+						label="Set up this head · run in your terminal"
+						code={workflow.setup_command}
+						className={commandWrap}
+					/>
+				)}
+			</Group>
+			{workflow?.id === "mutation_effect" && (
+				<Group title="Variants">
+					<Field
+						label="Observed variants (record ID, position, ref, alt)"
+						hint="One variant per line, for example first,2,C,U. Every record needs at least one."
+					>
+						<Textarea
+							mono
+							rows={3}
+							spellCheck={false}
+							value={variantText}
+							onChange={(e) => setVariantText(e.target.value)}
+						/>
+					</Field>
+				</Group>
+			)}
+			{workflowsError && (
+				<Callout tone="danger" title="Workflows could not be loaded">
+					{workflowsError}
+				</Callout>
+			)}
+			{probeError && (
+				<Callout tone="danger" title="The trained head could not be loaded">
+					{probeError}
+				</Callout>
+			)}
+			{error && <Callout tone="danger">{error}</Callout>}
+		</form>
+	);
+
+	return (
+		<>
+			<PageHeader
+				eyebrow="Models"
+				title="Predict"
+				description="Run a released head, or one trained in this project, over every record of the dataset in use."
+			/>
+			<Workbench
+				configTitle="Prediction setup"
+				configDescription="One head over every record in the dataset."
+				config={config}
+				action={
+					<Button
+						variant="primary"
+						type="submit"
+						form={formId}
+						data-shortcut="run"
+						loading={pending}
+						disabled={disabled || busy}
+					>
+						Run prediction
+					</Button>
+				}
+				actionNote={
+					blocker ?? (
+						<>
+							<Kbd mod>↵</Kbd> runs {rows.length.toLocaleString("en-US")}{" "}
+							records on {deviceName}
+						</>
+					)
+				}
+			>
+				{job && <RunStatus job={job} onUpdate={onUpdate} />}
+				{job ? (
+					<PredictionResults
+						job={job}
+						models={models}
+						model={modelId}
+						onAtlas={onAtlas}
+					/>
+				) : (
+					<Section>
+						<EmptyState
+							icon={<Target />}
+							title="No predictions yet"
+							description={
+								!dataset
+									? "Import a dataset in Projects, then run a head over its records."
+									: emptyDataset
+										? `${dataset.name} has no records. Import another dataset in Projects.`
+										: `Run a head over the ${dataset.record_count.toLocaleString("en-US")} records of ${dataset.name}. Each record’s prediction appears here.`
+							}
+						/>
+					</Section>
+				)}
 				{selectedModel && (
 					<ModelCatalog
-						key={selectedModel.id}
+						models={models}
 						model={selectedModel}
 						catalog={catalog}
 						onRefresh={onRefresh}
 					/>
 				)}
-			</div>
-			<div className="outcomes-column">
-				{job && <RunStatus job={job} onUpdate={onUpdate} />}
-				{output.length > 0 && job && (
-					<section className="panel pad">
-						<h3>Prediction results</h3>
-						<div className="results-grid">
-							<div className="table-scroll">
-								<table className="record-table">
-									<thead>
-										<tr>
-											<th>Record ID</th>
-											<th>Length</th>
-											<th>Prediction</th>
-										</tr>
-									</thead>
-									<tbody>
-										{output.map((row) => (
-											<tr key={String(row.id)} aria-selected={row === selected}>
-												<th>
-													<button
-														type="button"
-														className="text-button"
-														onClick={() => setSelectedId(String(row.id))}
-													>
-														{String(row.id)}
-													</button>
-												</th>
-												<td>
-													{typeof row.sequence === "string"
-														? row.sequence.length
-														: "—"}{" "}
-													nt
-												</td>
-												<td>{summary(row)}</td>
-											</tr>
-										))}
-									</tbody>
-								</table>
-							</div>
-							{selected && (
-								<OutputInspector
-									key={String(selected.id)}
-									record={selected}
-									onAtlas={onAtlas}
-								/>
-							)}
-						</div>
-						<ExportResults
-							key={job.id}
-							records={output}
-							selected={selected ? String(selected.id) : null}
-							provenance={{
-								...provenance,
-								job_id: job.id,
-								device: job.device,
-								project_id: job.project_id,
-								backbone_license:
-									models.find(
-										(m) => m.id === result?.model || m.source === result?.model,
-									)?.license ?? "See provider terms",
-							}}
-						/>
-					</section>
-				)}
-			</div>
-		</div>
+			</Workbench>
+		</>
 	);
 }
