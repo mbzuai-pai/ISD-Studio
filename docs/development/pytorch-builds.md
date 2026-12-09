@@ -26,14 +26,14 @@ Provider setup chooses the PyTorch build for the machine ([issue #69](https://gi
 
 `packaging/measure_torch_downloads.py` measures every system and build. It resolves the provider's pinned requirements with uv for that platform, exactly as setup installs them, and adds up the file sizes the indexes record, or the `Content-Length` where they record none. It reads each wheel's zip index with HTTP range requests for the space the wheel takes once installed, so nothing large is downloaded. The results are `DOWNLOAD_BYTES` and `INSTALLED_BYTES` in `torch_build.py`. Setup shows them before downloading, and a test requires an entry for every supported system and build. Rerun the script whenever a pin, the CUDA build or the RiboLoop revision changes.
 
-Download sizes of everything setup installs in the provider environment:
+Download sizes (and installed sizes) of everything setup installs in the provider environment:
 
 | System | CPU build | CUDA build |
 | --- | --- | --- |
-| macOS (Apple Silicon) | 122 MB | – |
-| Linux x86_64 | 236 MB | 4.1 GB |
-| Linux ARM (aarch64) | 155 MB | 3.7 GB |
-| Windows x86_64 | 156 MB | 2.9 GB |
+| macOS (Apple Silicon) | 122 MB (498 MB installed) | – |
+| Linux x86_64 | 236 MB (868 MB installed) | 4.1 GB (7.1 GB installed) |
+| Linux ARM (aarch64) | 155 MB (605 MB installed) | 3.7 GB (6.2 GB installed) |
+| Windows x86_64 | 156 MB (577 MB installed) | 2.9 GB (4.7 GB installed) |
 
 The CUDA build on Linux brings 15 `nvidia-*` wheels and Triton; the largest are cuDNN (0.71 GB), cuBLAS (0.59 GB), NCCL (0.32 GB) and cuSPARSELt (0.29 GB). The Windows CUDA wheel carries its CUDA libraries inside the PyTorch wheel.
 
@@ -87,7 +87,7 @@ Example, a Linux machine whose CPU build predates its GPU:
  "nvidia_gpu": {"name": "NVIDIA RTX 5000 Ada Generation", "driver": "570.195.03", "compute_capability": "8.9", "usable": true, "problem": null},
  "gpu_unused": true, "switch_to": "cuda",
  "switch_command": "'/path/to/python' -m isd_studio.runtime --install-riboloop --torch cuda",
- "switch_download": "about 4.1 GB to download",
+ "switch_download": "about 4.1 GB to download, about 7.1 GB once installed",
  "cpu_setup_command": null, "note": null
 }
 ```
@@ -99,7 +99,7 @@ Example, a Linux machine whose CPU build predates its GPU:
 `--riboloop-wheelhouse FOLDER --torch cpu|cuda [--target macos-arm64|linux-x86_64|linux-aarch64|windows-amd64]` prepares an installation for a computer without network access:
 
 - It resolves the pinned requirements for the target with uv (`pylock.toml`).
-- It downloads every wheel and checks the SHA-256 that the lock records. It resumes interrupted downloads and keeps complete files across runs.
+- It downloads every wheel and checks the SHA-256 that the lock records. It resumes an interrupted download when the server states the file's size, downloads GitHub's generated source archive whole each time, and keeps complete files across runs.
 - It builds the RiboLoop wheel from the pinned source archive.
 - It writes `riboloop-wheelhouse.json` with the RiboLoop revision, the target, the build and every file's SHA-256.
 
@@ -107,6 +107,14 @@ Example, a Linux machine whose CPU build predates its GPU:
 
 `packaging/verify_airgapped_setup.py` tests this inside the network isolation of `packaging/offline/`. `prepare` makes a wheelhouse with Studio's own command and copies the pinned checkpoint and head. `install`, run inside the isolation with a new data folder, runs setup from the wheelhouse and one prediction, and compares the prediction with the independent upstream calculation (`check_riboloop_reference.py`).
 
+Run on 2026-12-10 on macOS 15.7 (Apple M4 Max) with the CPU build:
+
+- The wheelhouse held 28 packages (0.12 GB, as measured above), plus the checkpoint and head.
+- The negative control (`probe.py denied`) was refused with `EPERM`, and the denial log recorded it, so this Mac keeps the log.
+- In `expect-none`, setup from the wheelhouse and the prediction passed: top label tRNA at 0.999995351, 3.4e-12 from the upstream calculation.
+- The denial log recorded no attempt by Python: with the log working, that shows that no connection was attempted, not only that none was needed.
+
+The RiboLoop source archive in that wheelhouse was a copy fetched earlier with `curl`, identical to the lock's SHA-256. The download itself was exercised before the resume fix, against GitHub archives that broke off about 1 MB in. Not run: Linux (`linux-netns.sh` needs sudo), Windows, and a CUDA wheelhouse.
 
 ## Package checks
 

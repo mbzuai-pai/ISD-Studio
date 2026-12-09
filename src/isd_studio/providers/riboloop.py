@@ -522,37 +522,49 @@ def prepare_wheelhouse(argv: Sequence[str] = ()) -> None:
                 digest.update(block)
         return digest.hexdigest()
 
-    def fetch(url: str, sha256: str | None, name: str) -> Path:
-        """Download a file, resuming after interruptions; a complete copy is kept."""
-        target = folder / name
-        if sha256 is not None and target.is_file() and sha256_of(target) == sha256:
-            return target  # from an earlier, interrupted run of this command
+    def download(url: str, target: Path, resume: bool) -> None:
+        """Fetch url into target, resuming a partial copy where the server allows."""
         for attempt in range(6):
-            have = target.stat().st_size if target.is_file() else 0
+            have = target.stat().st_size if resume and target.is_file() else 0
             headers = {"Range": f"bytes={have}-"} if have else {}
             try:
                 request = urllib.request.Request(url, headers=headers)
                 with urllib.request.urlopen(request, timeout=60) as response:
                     mode = "ab" if have and response.status == 206 else "wb"
+                    # Only a file of known length is resumed: GitHub generates
+                    # source archives on request, and a range of a new one need not
+                    # continue the old.
+                    resume = response.headers.get("Content-Length") is not None
                     with target.open(mode) as out:
                         while block := response.read(1 << 20):
                             out.write(block)
-                break
+                return
             except urllib.error.HTTPError as exc:
                 if exc.code == 416 and have:  # nothing left to fetch
-                    break
+                    return
                 if attempt == 5:
-                    raise SystemExit(f"Could not download {name}: {exc}") from exc
+                    raise SystemExit(
+                        f"Could not download {target.name}: {exc}"
+                    ) from exc
             except (OSError, http.client.HTTPException) as exc:
                 if attempt == 5:
                     raise SystemExit(
-                        f"Could not download {name}: {exc}. Run the same command "
-                        "again; it keeps what it has and resumes."
+                        f"Could not download {target.name}: {exc}. Run the same "
+                        "command again; it keeps what it has and resumes."
                     ) from exc
             time.sleep(2**attempt)
+
+    def fetch(url: str, sha256: str | None, name: str) -> Path:
+        """A verified copy of url: kept from an earlier run, resumed, or fetched anew."""
+        target = folder / name
+        if sha256 is not None and target.is_file() and sha256_of(target) == sha256:
+            return target  # complete from an earlier, interrupted run of this command
+        download(url, target, resume=True)
         if sha256 is not None and sha256_of(target) != sha256:
-            target.unlink()
-            raise SystemExit(f"{name} does not match the hash its index records.")
+            download(url, target, resume=False)  # a resumed copy can be inconsistent
+            if sha256_of(target) != sha256:
+                target.unlink()
+                raise SystemExit(f"{name} does not match the hash its index records.")
         return target
 
     for package in tomllib.loads(lock.read_text(encoding="utf-8"))["packages"]:
