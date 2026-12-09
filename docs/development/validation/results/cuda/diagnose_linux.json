@@ -1,0 +1,495 @@
+{
+  "torch_defaults": {
+    "torch": "2.9.1+cu128",
+    "cudnn_allow_tf32": true,
+    "cuda_matmul_allow_tf32": false,
+    "float32_matmul_precision": "highest",
+    "device": "NVIDIA RTX 5000 Ada Generation"
+  },
+  "tf32": {
+    "10M-Alpha secondary_structure float32": {
+      "cuda default (TF32 allowed in cuDNN) vs cpu": {
+        "max_abs": 0.0005638599395751953,
+        "pair_calls_changed": 0,
+        "records": [
+          {
+            "id": "trna",
+            "max_abs": 0.0004108846187591553,
+            "pair_calls_changed": 0
+          },
+          {
+            "id": "trna-42",
+            "max_abs": 0.0002958029508590698,
+            "pair_calls_changed": 0
+          },
+          {
+            "id": "r64",
+            "max_abs": 0.0004245340824127197,
+            "pair_calls_changed": 0
+          },
+          {
+            "id": "r256",
+            "max_abs": 0.0005638599395751953,
+            "pair_calls_changed": 0
+          },
+          {
+            "id": "r-long",
+            "max_abs": 0.0005615353584289551,
+            "pair_calls_changed": 0
+          }
+        ]
+      },
+      "cuda NVIDIA_TF32_OVERRIDE=0 vs cpu": {
+        "max_abs": 4.291534423828125e-06,
+        "pair_calls_changed": 0,
+        "records": [
+          {
+            "id": "trna",
+            "max_abs": 8.642673492431641e-07,
+            "pair_calls_changed": 0
+          },
+          {
+            "id": "trna-42",
+            "max_abs": 5.364418029785156e-07,
+            "pair_calls_changed": 0
+          },
+          {
+            "id": "r64",
+            "max_abs": 2.0563602447509766e-06,
+            "pair_calls_changed": 0
+          },
+          {
+            "id": "r256",
+            "max_abs": 4.291534423828125e-06,
+            "pair_calls_changed": 0
+          },
+          {
+            "id": "r-long",
+            "max_abs": 2.652406692504883e-06,
+            "pair_calls_changed": 0
+          }
+        ]
+      },
+      "seconds": 24.5
+    },
+    "10M-Alpha molecular_interface float32": {
+      "cuda default (TF32 allowed in cuDNN) vs cpu": {
+        "max_abs": 0.00022846460342407227,
+        "records": [
+          {
+            "id": "trna",
+            "max_abs": 0.00022846460342407227
+          },
+          {
+            "id": "trna-42",
+            "max_abs": 0.0001499950885772705
+          },
+          {
+            "id": "r64",
+            "max_abs": 0.00012969970703125
+          },
+          {
+            "id": "r256",
+            "max_abs": 0.00020554661750793457
+          },
+          {
+            "id": "r-long",
+            "max_abs": 0.00015610456466674805
+          }
+        ]
+      },
+      "cuda NVIDIA_TF32_OVERRIDE=0 vs cpu": {
+        "max_abs": 4.112720489501953e-06,
+        "records": [
+          {
+            "id": "trna",
+            "max_abs": 1.6391277313232422e-06
+          },
+          {
+            "id": "trna-42",
+            "max_abs": 1.4603137969970703e-06
+          },
+          {
+            "id": "r64",
+            "max_abs": 1.6093254089355469e-06
+          },
+          {
+            "id": "r256",
+            "max_abs": 4.112720489501953e-06
+          },
+          {
+            "id": "r-long",
+            "max_abs": 2.1010637283325195e-06
+          }
+        ]
+      },
+      "seconds": 11.7
+    },
+    "33M-Beta secondary_structure float32": {
+      "cuda default (TF32 allowed in cuDNN) vs cpu": {
+        "max_abs": 0.0007146894931793213,
+        "pair_calls_changed": 1,
+        "records": [
+          {
+            "id": "trna",
+            "max_abs": 0.00044536590576171875,
+            "pair_calls_changed": 0
+          },
+          {
+            "id": "trna-42",
+            "max_abs": 0.00015163421630859375,
+            "pair_calls_changed": 0
+          },
+          {
+            "id": "r64",
+            "max_abs": 0.0005340278148651123,
+            "pair_calls_changed": 0
+          },
+          {
+            "id": "r256",
+            "max_abs": 0.0007146894931793213,
+            "pair_calls_changed": 0
+          },
+          {
+            "id": "r-long",
+            "max_abs": 0.0006684064865112305,
+            "pair_calls_changed": 1
+          }
+        ]
+      },
+      "cuda NVIDIA_TF32_OVERRIDE=0 vs cpu": {
+        "max_abs": 3.9637088775634766e-06,
+        "pair_calls_changed": 0,
+        "records": [
+          {
+            "id": "trna",
+            "max_abs": 1.1771917343139648e-06,
+            "pair_calls_changed": 0
+          },
+          {
+            "id": "trna-42",
+            "max_abs": 5.960464477539062e-07,
+            "pair_calls_changed": 0
+          },
+          {
+            "id": "r64",
+            "max_abs": 1.2814998626708984e-06,
+            "pair_calls_changed": 0
+          },
+          {
+            "id": "r256",
+            "max_abs": 3.9637088775634766e-06,
+            "pair_calls_changed": 0
+          },
+          {
+            "id": "r-long",
+            "max_abs": 2.8014183044433594e-06,
+            "pair_calls_changed": 0
+          }
+        ]
+      },
+      "seconds": 12.5
+    },
+    "33M-Beta molecular_interface float32": {
+      "cuda default (TF32 allowed in cuDNN) vs cpu": {
+        "max_abs": 0.00032648444175720215,
+        "records": [
+          {
+            "id": "trna",
+            "max_abs": 0.00026595592498779297
+          },
+          {
+            "id": "trna-42",
+            "max_abs": 0.00022161006927490234
+          },
+          {
+            "id": "r64",
+            "max_abs": 0.0001252293586730957
+          },
+          {
+            "id": "r256",
+            "max_abs": 0.0002117156982421875
+          },
+          {
+            "id": "r-long",
+            "max_abs": 0.00032648444175720215
+          }
+        ]
+      },
+      "cuda NVIDIA_TF32_OVERRIDE=0 vs cpu": {
+        "max_abs": 4.231929779052734e-06,
+        "records": [
+          {
+            "id": "trna",
+            "max_abs": 2.2649765014648438e-06
+          },
+          {
+            "id": "trna-42",
+            "max_abs": 2.9206275939941406e-06
+          },
+          {
+            "id": "r64",
+            "max_abs": 2.2649765014648438e-06
+          },
+          {
+            "id": "r256",
+            "max_abs": 4.231929779052734e-06
+          },
+          {
+            "id": "r-long",
+            "max_abs": 3.337860107421875e-06
+          }
+        ]
+      },
+      "seconds": 10.4
+    },
+    "160M-Beta secondary_structure float32": {
+      "cuda default (TF32 allowed in cuDNN) vs cpu": {
+        "max_abs": 0.0007967352867126465,
+        "pair_calls_changed": 1,
+        "records": [
+          {
+            "id": "trna",
+            "max_abs": 0.0004537999629974365,
+            "pair_calls_changed": 0
+          },
+          {
+            "id": "trna-42",
+            "max_abs": 0.0005434602499008179,
+            "pair_calls_changed": 0
+          },
+          {
+            "id": "r64",
+            "max_abs": 0.0007677674293518066,
+            "pair_calls_changed": 0
+          },
+          {
+            "id": "r256",
+            "max_abs": 0.0007170438766479492,
+            "pair_calls_changed": 0
+          },
+          {
+            "id": "r-long",
+            "max_abs": 0.0007967352867126465,
+            "pair_calls_changed": 1
+          }
+        ]
+      },
+      "cuda NVIDIA_TF32_OVERRIDE=0 vs cpu": {
+        "max_abs": 2.384185791015625e-06,
+        "pair_calls_changed": 0,
+        "records": [
+          {
+            "id": "trna",
+            "max_abs": 1.519918441772461e-06,
+            "pair_calls_changed": 0
+          },
+          {
+            "id": "trna-42",
+            "max_abs": 1.5497207641601562e-06,
+            "pair_calls_changed": 0
+          },
+          {
+            "id": "r64",
+            "max_abs": 1.9073486328125e-06,
+            "pair_calls_changed": 0
+          },
+          {
+            "id": "r256",
+            "max_abs": 2.2649765014648438e-06,
+            "pair_calls_changed": 0
+          },
+          {
+            "id": "r-long",
+            "max_abs": 2.384185791015625e-06,
+            "pair_calls_changed": 0
+          }
+        ]
+      },
+      "seconds": 17.7
+    },
+    "160M-Beta molecular_interface float32": {
+      "cuda default (TF32 allowed in cuDNN) vs cpu": {
+        "max_abs": 0.0002976059913635254,
+        "records": [
+          {
+            "id": "trna",
+            "max_abs": 0.0002976059913635254
+          },
+          {
+            "id": "trna-42",
+            "max_abs": 0.0001723766326904297
+          },
+          {
+            "id": "r64",
+            "max_abs": 0.0001938343048095703
+          },
+          {
+            "id": "r256",
+            "max_abs": 0.00018462538719177246
+          },
+          {
+            "id": "r-long",
+            "max_abs": 0.00025659799575805664
+          }
+        ]
+      },
+      "cuda NVIDIA_TF32_OVERRIDE=0 vs cpu": {
+        "max_abs": 1.1712312698364258e-05,
+        "records": [
+          {
+            "id": "trna",
+            "max_abs": 2.086162567138672e-06
+          },
+          {
+            "id": "trna-42",
+            "max_abs": 1.996755599975586e-06
+          },
+          {
+            "id": "r64",
+            "max_abs": 3.635883331298828e-06
+          },
+          {
+            "id": "r256",
+            "max_abs": 3.337860107421875e-06
+          },
+          {
+            "id": "r-long",
+            "max_abs": 1.1712312698364258e-05
+          }
+        ]
+      },
+      "seconds": 13.1
+    }
+  },
+  "batching": {
+    "cpu bfloat16": {
+      "lengths": [
+        100,
+        100,
+        100,
+        100,
+        100
+      ],
+      "max_abs": 0.008885324001312256,
+      "records": [
+        {
+          "id": "NORAD-2601",
+          "max_abs": 0.00032006390392780304
+        },
+        {
+          "id": "NORAD-2701",
+          "max_abs": 0.004991099238395691
+        },
+        {
+          "id": "r100a",
+          "max_abs": 0.008885324001312256
+        },
+        {
+          "id": "r100b",
+          "max_abs": 0.005630992352962494
+        },
+        {
+          "id": "r100c",
+          "max_abs": 0.0
+        }
+      ]
+    },
+    "cpu float32": {
+      "lengths": [
+        100,
+        100,
+        100,
+        100,
+        100
+      ],
+      "max_abs": 4.172325134277344e-07,
+      "records": [
+        {
+          "id": "NORAD-2601",
+          "max_abs": 2.7939677238464355e-08
+        },
+        {
+          "id": "NORAD-2701",
+          "max_abs": 3.8743019104003906e-07
+        },
+        {
+          "id": "r100a",
+          "max_abs": 4.172325134277344e-07
+        },
+        {
+          "id": "r100b",
+          "max_abs": 3.5762786865234375e-07
+        },
+        {
+          "id": "r100c",
+          "max_abs": 0.0
+        }
+      ]
+    },
+    "cuda bfloat16": {
+      "lengths": [
+        100,
+        100,
+        100,
+        100,
+        100
+      ],
+      "max_abs": 0.008629262447357178,
+      "records": [
+        {
+          "id": "NORAD-2601",
+          "max_abs": 0.0001462697982788086
+        },
+        {
+          "id": "NORAD-2701",
+          "max_abs": 0.0029592514038085938
+        },
+        {
+          "id": "r100a",
+          "max_abs": 0.008629262447357178
+        },
+        {
+          "id": "r100b",
+          "max_abs": 0.002821803092956543
+        },
+        {
+          "id": "r100c",
+          "max_abs": 0.0
+        }
+      ]
+    },
+    "cuda float32": {
+      "lengths": [
+        100,
+        100,
+        100,
+        100,
+        100
+      ],
+      "max_abs": 7.748603820800781e-07,
+      "records": [
+        {
+          "id": "NORAD-2601",
+          "max_abs": 7.450580596923828e-09
+        },
+        {
+          "id": "NORAD-2701",
+          "max_abs": 5.364418029785156e-07
+        },
+        {
+          "id": "r100a",
+          "max_abs": 5.960464477539063e-08
+        },
+        {
+          "id": "r100b",
+          "max_abs": 7.748603820800781e-07
+        },
+        {
+          "id": "r100c",
+          "max_abs": 0.0
+        }
+      ]
+    }
+  }
+}

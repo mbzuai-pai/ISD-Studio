@@ -9,6 +9,8 @@ Each entry gives:
 
 Studio's scientific behaviour was not changed by this validation. Each defect has a strict expected-failure reproduction (`xfail(strict=True, raises=AssertionError)` in `tests/scientific/`, or a `known (Dn)` row of the release gate). A fix turns the reproduction into a failure until its marker is removed. Tests under `tests/scientific/` that need no real resources run in CI. The ones in `test_real_resources.py`, and the release gate, need the real models. D1 is a characterised precision effect, not a defect, so it has no expected failure.
 
+D9–D12 come from the [CUDA run on Linux](README.md#cuda-run-nvidia-rtx-5000-ada-linux) at commit `9cb6e6c`, the head of [#63](https://github.com/mbzuai-pai/ISD-Studio/pull/63), on an NVIDIA RTX 5000 Ada. Their reproductions are failing rows of that run's ledger ([results/cuda/](results/cuda/results.md)) and the diagnostic [analysis/diagnose_linux.py](analysis/diagnose_linux.py). No gate row, tolerance or status rule was changed for them, so the rows keep failing until Studio or the gate changes. Their maintainer disposition is pending.
+
 | ID | Discrepancy | Severity | Release blocker (validator's view) | Maintainer disposition |
 | --- | --- | --- | --- | --- |
 | [D3](#d3-the-similarity-split-is-not-a-homology-control) | The similarity-aware split links unrelated RNAs of 150 nt or more and misses close relatives of tRNA length | High | Yes, for the similarity-aware split claim | Fix for v1.0, release blocker. The similarity split must group by sequence identity under alignment, with a guard when one component holds most records; the k-mer set method is removed or renamed for what it is. |
@@ -19,6 +21,10 @@ Studio's scientific behaviour was not changed by this validation. Each defect ha
 | [D1](#d1-atlas-results-at-bf16-depend-on-the-device) | Atlas results at the released BF16 precision differ between CPU and Apple GPU (a precision effect, not a defect) | Medium | No, with labelling | Accept for v1.0 with labelling: precision and device recorded in provenance and explained in the user guide. |
 | [D5](#d5-the-secondary-structure-map-reports-05-for-self-pairs) | The secondary-structure probability map reports 0.5 for self-pairs | Low | No | Fix for v1.0 (self-pairs carry no probability). |
 | [D7](#d7-sae-backbones-are-downloaded-twice) | SAE backbones are downloaded a second time, although their weights are byte-identical to the model pins | Low (storage) | No | Fix if time allows in v1.0, otherwise v1.1; not a blocker. |
+| [D10](#d10-at-bf16-a-records-output-depends-on-the-records-that-share-its-forward-pass) | At BF16, a record's output depends on the records that share its forward pass, on Linux CPU and CUDA (not on Apple) | Medium | Yes, for #63's claim that each BF16 output is what the record gives on its own | Pending |
+| [D12](#d12-provider-setup-installs-cpu-only-pytorch) | Provider setup installs CPU-only PyTorch, so Studio cannot use an NVIDIA GPU as shipped | Medium (platform) | Only if v1.0 claims CUDA support | Pending |
+| [D9](#d9-on-cuda-fp32-structure-and-interface-heads-run-with-tf32) | On CUDA, FP32 structure and interface heads run their cuDNN layers at TF32 and differ from CPU beyond the FP32 tolerance | Low–Medium | No; fix or label before claiming FP32 agreement on CUDA | Pending |
+| [D11](#d11-the-gates-helper-tolerance-is-below-fp32-rounding-for-large-activations) | The release gate's Studio-against-helper tolerance for SAE tracks (1e-5 absolute) is below FP32 rounding for large activations; fails on Linux | Low (validation tooling) | No | Pending |
 
 ## D3. The similarity split is not a homology control
 
@@ -185,3 +191,86 @@ No top class changed.
 **Why it matters.** If these heads were trained and evaluated on BF16 states, Studio's FP32 inputs are slightly out of distribution, and its outputs differ from the published evaluation by about 0.02 in probability. Near the structure threshold, that changes which pairs are reported. The effect is small for confident predictions.
 
 **Proposed fix.** Run the backbone at the precision the head card declares, and record the precision in the result, as Atlas already does.
+
+## D10. At BF16, a record's output depends on the records that share its forward pass
+
+Found in the CUDA run on Linux at `9cb6e6c` ([#63](https://github.com/mbzuai-pai/ISD-Studio/pull/63)).
+
+**Reproduction.** Release gate rows (ledger in [results/cuda/](results/cuda/results.md)):
+- `160M-Beta rna_protein_binding requested bfloat16 on CPU equals upstream BF16 (cpu)`;
+- `160M-Beta rna_protein_binding batch (cuda)`;
+- `160M-Beta rna_protein_binding default precision … (cuda)`.
+
+Part 2 of [analysis/diagnose_linux.py](analysis/diagnose_linux.py) (results in [results/cuda/diagnose_linux.json](results/cuda/diagnose_linux.json)) calls Studio's prediction worker directly. It compares one request holding the gate's five PUM2 records against one request per record.
+
+**Measured.** #63 runs BF16 records together, up to four per forward pass, when they have equal length (`models_worker.batches`). Its stated premise is that "each output is what the record gives on its own". The PUM2 head accepts only 100-nt windows, so the gate's five records are all 100 nt: Studio runs four of them in one pass and the fifth alone. Compared with one record per request, the largest difference in probability per record is:
+
+| Device and precision | NORAD-2601 | NORAD-2701 | r100a | r100b | r100c (alone) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Linux CPU (Xeon w7-2495X), BF16 | 0.00032 | 0.0050 | 0.0089 | 0.0056 | 0 |
+| CUDA (RTX 5000 Ada), BF16 | 0.00015 | 0.0030 | 0.0086 | 0.0028 | 0 |
+| Linux CPU, FP32 | 2.8e-8 | 3.9e-7 | 4.2e-7 | 3.6e-7 | 0 |
+| CUDA, FP32 | 7.5e-9 | 5.4e-7 | 6.0e-8 | 7.7e-7 | 0 |
+
+On the Apple M4 Max at the same commit, the same gate rows measured exactly 0 on CPU and MPS. With a single record, the CUDA row also matches upstream BF16 exactly (max abs 0). The effect is about the size of the BF16-against-FP32 effect for this head. On CUDA, Studio's default output is therefore closer to the FP32 reference (0.0028) than to the BF16 one (0.0086), and the D8 row fails. No top label changed.
+
+**Why it matters.** The same sequence gets a different PUM2 probability depending on which other records are in the request. This happens on CUDA, where BF16 is Studio's default for this head, and on CPU when BF16 is requested. Every multi-record PUM2 request is affected, because all PUM2 inputs are 100 nt. Requests to the other BF16 heads are affected whenever they contain records of equal length. Results are not reproducible record by record. Batching was introduced precisely to keep each output equal to the record's own, and on Linux it does not.
+
+**Proposed fix.** At reduced precision, run one record per forward pass, as the reference does. The cost should be small but was not measured: on CUDA, a 160M-Beta forward pass of 64–256 nt takes about 0.01 s at BF16 ([benchmark](results/cuda/benchmark.md)), against 3–4 s to start a job. The alternative is to batch only after showing that batched and single outputs agree on the platform.
+
+## D12. Provider setup installs CPU-only PyTorch
+
+Found while preparing the CUDA run.
+
+**Reproduction.** `src/isd_studio/providers/riboloop.py` (provider setup) installs the runtime with `uv pip install --torch-backend cpu … torch==2.9.1`, on every operating system. This is unchanged on `main` and on #63.
+
+**Measured.** With `--torch-backend cpu`, uv installs PyTorch from the CPU index, which on Linux and Windows has no CUDA support. The provider's PyTorch then cannot see an NVIDIA GPU, whatever device a request names. For the CUDA run, the provider environment was built by hand with the same pins (RiboLoop `bd1ad93d`, torch 2.9.1, transformers 4.57.6) and `--torch-backend cu128` (PyTorch 2.9.1+cu128). On Linux that build takes 5.4 GB.
+
+**Why it matters.** Studio accepts `cuda` as a device, and the gate and benchmark support it. Every CUDA result in this report, however, used an environment that Studio's own setup does not create. A user with an NVIDIA GPU who follows the setup gets CPU only.
+
+**Proposed fix.** Choose the PyTorch build at setup, for example with `--torch-backend auto`, which lets uv pick a CUDA build from the installed driver. Alternatively, offer a CUDA option in setup. Either way, record the PyTorch build (`torch.__version__`, CUDA version) in result provenance.
+
+## D9. On CUDA, FP32 structure and interface heads run with TF32
+
+Found in the CUDA run on Linux at `9cb6e6c`.
+
+**Reproduction.** Release gate rows (ledger in [results/cuda/](results/cuda/results.md)):
+- `<model> secondary_structure single|batch (cuda)` and `<model> molecular_interface single|batch (cuda)`: 14 rows, covering every FP32 structure and interface head on the four checkpoints;
+- `determinism · predict CPU vs cuda`, which uses the 10M-Alpha interface head.
+
+Part 1 of [analysis/diagnose_linux.py](analysis/diagnose_linux.py) reruns these heads through Studio's worker on CUDA, with cuDNN's default settings and with `NVIDIA_TF32_OVERRIDE=0`.
+
+**Measured.** In this build (PyTorch 2.9.1+cu128), `torch.backends.cudnn.allow_tf32` defaults to `True` and `torch.backends.cuda.matmul.allow_tf32` to `False`. The structure heads are pair ResNets (3×3 convolutions) and the interface heads are BiGRUs, so both run in cuDNN. At FP32 on CUDA they differ from CPU by:
+
+| Head | Default (TF32 in cuDNN) vs CPU | `NVIDIA_TF32_OVERRIDE=0` vs CPU |
+| --- | ---: | ---: |
+| 10M-Alpha structure | 5.6e-4 | 4.3e-6 |
+| 10M-Alpha interface | 2.3e-4 | 4.1e-6 |
+| 33M-Beta structure | 7.1e-4 (1 candidate pair changes) | 4.0e-6 (none) |
+| 33M-Beta interface | 3.3e-4 | 4.2e-6 |
+| 160M-Beta structure (requested FP32) | 8.0e-4 (1 candidate pair changes) | 2.4e-6 (none) |
+| 160M-Beta interface | 3.0e-4 | 1.2e-5 |
+
+The gate's FP32 tolerance is 5e-5; on the Apple GPU the same rows measured at most 1.6e-5. The backbone and the MLP heads (classification, PUM2), like mutation scoring, are not affected:
+- their FP32 CUDA rows are within 7.2e-6 of CPU;
+- the SAE-site hidden states agree to a relative L2 of 2.2e-6.
+
+**Why it matters.** A result Studio labels FP32 is computed on NVIDIA GPUs (Ampere and newer) with TF32 convolutions and recurrent matrix products, which keep 10 mantissa bits. The effect, about 1e-3 in probability, is a twentieth of the BF16 effect. It is still enough to move a structure call near the threshold, and to put CUDA results outside the FP32 agreement that CPU and MPS reach. The recorded precision, "float32", is not what ran in those layers.
+
+**Proposed fix.** Disable TF32 in the provider worker when the precision is float32 (`torch.backends.cudnn.allow_tf32 = False`; the matrix-product flag is already off), so FP32 means FP32 on every device. The heads are small, so the cost should be small; it was not measured. The alternative is to keep TF32 for speed, record it in provenance, and give the gate a CUDA-specific tolerance.
+
+## D11. The gate's helper tolerance is below FP32 rounding for large activations
+
+Found in the CUDA run on Linux at `9cb6e6c`. This is a property of the release gate, not of Studio.
+
+**Reproduction.** Release gate rows `RiboLoop-SAE-160M16X-T2…T5 published example … (cpu)` (10 rows) and `(cuda)` (11 rows), plus `RiboLoop-SAE-100M16X-Final published example g5793 (cuda)`.
+
+**Measured.** On Linux, Studio's activation track and the released helper's track are not bitwise identical. They differ by 1.1e-5 to 1.5e-4 in absolute terms, which is at most 1.3e-6 of the peak for every SAE on both devices. That is the size of FP32 rounding: between 64 and 512, one unit in the last place is 7.6e-6 to 3.1e-5. The gate's helper tolerance is 1e-5 absolute (`ATLAS_TOLERANCE`), so it fails where activations are large enough for rounding to exceed 1e-5: the failing rows have peaks from 11.6 to 269. In every failing row:
+- the evidence position equals the published position;
+- Studio's peak is within 0.86% of the published value (the tolerance is 3%).
+
+On the Apple M4 Max, both tracks were bitwise identical on CPU and MPS (gap 0), so the tolerance was never exercised there. The cause of the difference on Linux (different kernels or shapes on the two paths) was not isolated.
+
+**Why it matters.** These 22 failures say nothing about Studio's wiring, but as written the gate cannot pass on Linux.
+
+**Proposed fix.** A tolerance scaled to the activation magnitude would separate rounding from wiring errors; the largest gap measured is 1.3e-6 of the peak. It was not changed here: the run's instructions did not allow loosening a tolerance to obtain a pass.
