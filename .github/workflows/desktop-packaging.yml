@@ -315,17 +315,9 @@ jobs:
           hdiutil detach "$mount"
           python3 packaging/inspect_package.py "$app/Contents/Resources/notices" "$app/Contents/MacOS/isd-runtime" "$app"
           # Every build must carry a valid signature that seals the whole bundle: the
-          # recorded signer's on a release build, ad hoc otherwise. Only a Developer ID
-          # build can also pass Gatekeeper's distribution check; an ad hoc one is
-          # expected to report the missing notarisation.
+          # recorded signer's on a release build, ad hoc otherwise.
           codesign --display --verbose=2 "$app" 2>&1 | grep -E '^(Identifier|Format|CodeDirectory|Signature|Authority|TeamIdentifier)' || true
           python3 packaging/check_signature.py signing/signing.json "$app" "$app/Contents/MacOS/isd-runtime"
-          if codesign --display --verbose=2 "$app" 2>&1 | grep -Eq '^TeamIdentifier=[A-Z0-9]{10}$'; then
-            syspolicy_check distribution "$app"
-          else
-            echo "Ad-hoc signed build: Gatekeeper's distribution check is expected to fail (no notarisation)."
-            syspolicy_check distribution "$app" || true
-          fi
           # Positive control (the address is reachable; the capture attributes packets),
           # negative control (the sandbox refuses the connection), then the app twice:
           # it works with the network denied, and with the network available the
@@ -339,6 +331,19 @@ jobs:
           if pgrep -l -x tcpdump || pgrep -l -f 'log stream --style compact --level debug'; then
             echo "::error::An observer was left running"
             exit 1
+          fi
+          # Gatekeeper's distribution check needs a Developer ID signature, which has a
+          # Team ID, and notarisation. A release build must pass it; any other build is
+          # expected to fail it, and the result is shown.
+          if codesign --display --verbose=2 "$app" 2>&1 | grep -Eq '^TeamIdentifier=[A-Z0-9]{10}$'; then
+            syspolicy_check distribution "$app"
+          elif [ "$ISD_SIGNING_EXPECTED" = true ]; then
+            syspolicy_check distribution "$app" || true
+            echo "::error::A release build needs a Developer ID signature (with a Team ID) and notarisation"
+            exit 1
+          else
+            echo "No Developer ID signature: Gatekeeper's distribution check is expected to fail (no notarisation)."
+            syspolicy_check distribution "$app" || true
           fi
       - name: Run the per-user NSIS installer and launch the installed executable with no network
         if: runner.os == 'Windows'
