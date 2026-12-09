@@ -76,7 +76,10 @@ export type Comparison = {
 	candidates?: Candidate[];
 	experiment_id?: number;
 	artifact_ids?: Partial<Record<ReportFile, number>>;
-	/** Caveats the runtime attaches to this result, shown verbatim. */
+	/**
+	 * The caveats about the intervals that report.md states, one sentence each, shown verbatim. Empty when there are
+	 * none; missing in a result stored by an older runtime.
+	 */
 	warnings?: string[];
 };
 

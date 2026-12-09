@@ -337,12 +337,17 @@ test("the confidence level and method come from the result, not from the page", 
 	await expect(page.getByText("Second caveat.", { exact: true })).toBeVisible();
 });
 
-test("a comparison with enough units shows no warning", async ({ page }) => {
+test("a record comparison with enough units shows its warnings and method as returned", async ({
+	page,
+}) => {
 	await open(page);
 	await openJob(page, 27);
 	const r = await result(page, 27);
-	expect(r.warnings).toEqual([]);
-	await expect(page.getByText("Warning", { exact: true })).toHaveCount(0);
+	await expect(page.getByText("Warning", { exact: true })).toHaveCount(
+		r.warnings.length,
+	);
+	for (const w of r.warnings)
+		await expect(page.getByText(w, { exact: true })).toBeVisible();
 	await expect(
 		page.getByLabel("Interval method").getByRole("definition"),
 	).toHaveText([
@@ -354,6 +359,43 @@ test("a comparison with enough units shows no warning", async ({ page }) => {
 		"42",
 		"candidate minus reference",
 	]);
+});
+
+/** Rewrites a stored comparison result, as another runtime would have stored it, and reloads the page. */
+async function restate(
+	page: Page,
+	id: number,
+	patch: Record<string, unknown>,
+	drop: string[] = [],
+) {
+	await page.evaluate(
+		([id, patch, drop]) => {
+			const store = JSON.parse(localStorage.getItem("test-store") ?? "{}");
+			const job = store.jobs.find((j: { id: number }) => j.id === id);
+			Object.assign(job.result, patch);
+			for (const key of drop) delete job.result[key];
+			localStorage.setItem("test-store", JSON.stringify(store));
+		},
+		[id, patch, drop] as const,
+	);
+	await page.reload();
+	await expect(status(page, id)).toContainText("succeeded");
+}
+
+test("no warnings shows no caveat, and a result from an older runtime points to report.md", async ({
+	page,
+}) => {
+	await open(page);
+	await expect(status(page, 31)).toContainText("succeeded");
+	await restate(page, 31, { warnings: [] });
+	await expect(page.getByText("Warning", { exact: true })).toHaveCount(0);
+	await expect(page.getByText("Caveats are in the report")).toHaveCount(0);
+	await restate(page, 31, {}, ["warnings"]);
+	await expect(page.getByText("Warning", { exact: true })).toHaveCount(0);
+	await expect(page.getByText("Caveats are in the report")).toBeVisible();
+	await expect(page.getByText(/predates caveat reporting/)).toContainText(
+		"report.md",
+	);
 });
 
 test("a regression comparison reports RMSE and the regression metrics", async ({

@@ -375,16 +375,25 @@ export function installFixture(options: FixtureOptions = {}) {
 		const primary = pairedBootstrap(task, truth, predictions, units, seed);
 		const count = new Set(units).size;
 		const replicates = count > 1 ? 1000 : 0;
-		// The sentences report.md adds about few units, as a `warnings` list: what the page expects the runtime to
-		// return with the result (it writes them only into report.md and figure.svg today).
-		const warnings = replicates
-			? count < FEW_UNITS
-				? [
-						`With fewer than ${FEW_UNITS} units, percentile intervals are too narrow and can collapse to a single value. Treat them as indicative only, not as evidence that the candidates differ or agree.`,
-					]
-				: []
+		// reports._caveats: the result's `warnings`, word for word. tests/test_reports.py fails when these sentences
+		// and the runtime's drift apart.
+		const warnings = !replicates
+			? [
+					unit === "group"
+						? "No interval can be estimated from 1 held-out group unit."
+						: "No interval can be estimated from 1 held-out record unit.",
+				]
 			: [
-					`No interval can be estimated from ${count} held-out ${unit} unit${count === 1 ? "" : "s"}.`,
+					...(unit === "record"
+						? [
+								"Records are resampled independently, ignoring any shared group or sequence similarity among them.",
+							]
+						: []),
+					...(count < FEW_UNITS
+						? [
+								"With fewer than 30 units, percentile intervals are too narrow and can collapse to a single value. Treat them as indicative only, not as evidence that the candidates differ or agree.",
+							]
+						: []),
 				];
 		const base = s.artifacts.reduce((m, a) => Math.max(m, a.id), 0) + 1;
 		const files = [

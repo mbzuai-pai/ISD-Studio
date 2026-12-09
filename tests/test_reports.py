@@ -217,3 +217,116 @@ def test_report_does_not_claim_an_interval_from_one_unit(tmp_path: Path) -> None
     reports._figure(tmp_path / "figure.svg", summary)
     figure = (tmp_path / "figure.svg").read_text()
     assert "one group unit: no interval" in figure and "95%" not in figure
+
+
+@pytest.mark.parametrize(
+    ("held_out", "unit", "expected"),
+    [
+        (3, "record", {"record", "few"}),
+        (3, "group", {"few"}),
+        (reports.FEW_UNITS, "record", {"record"}),
+        (reports.FEW_UNITS, "group", set()),
+        (1, "group", {"none"}),
+    ],
+)
+def test_result_warnings_are_the_caveats_the_report_states(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    held_out: int,
+    unit: str,
+    expected: set[str],
+) -> None:
+    monkeypatch.setenv("ISD_STUDIO_DATA_DIR", str(tmp_path))
+    project = workspace.create_project("Caveats")["id"]
+    assert isinstance(project, int)
+    ids = [f"r{i:02d}" for i in range(held_out)]
+    lines = [
+        "id,sequence,target,group,split",
+        "t0,AA,A,g,train",
+        "v0,CC,B,g,validation",
+    ]
+    lines += [f"{r},GG,{'AB'[i % 2]},g{i},test" for i, r in enumerate(ids)]
+    text = "\n".join(lines) + "\n"
+    dataset = workspace.import_dataset(project, filename="rna.csv", text=text)["id"]
+    assert isinstance(dataset, int)
+
+    def train(params: dict[str, JsonValue], ctx: JobContext) -> JsonValue:
+        del params, ctx
+        split = split_records(
+            workspace.records(project, dataset), strategy="predefined"
+        )
+        pred = [
+            {"id": r, "target": "AB"[i % 2], "prediction": "A"}
+            for i, r in enumerate(ids)
+        ]
+        return cast(
+            JsonValue,
+            {
+                "dataset": workspace.dataset_source(project, dataset),
+                "task": "classification",
+                "model": "toy",
+                "model_id": "example/test",
+                "model_revision": "r1",
+                "runtime_revision": "v1",
+                "architecture": "linear",
+                "depth": 2,
+                "fixed_depth": None,
+                "device": "cpu",
+                "artifact_id": 1,
+                "best_epoch": 1,
+                "selection_metric": "accuracy",
+                "predictions": pred,
+                "split": split,
+            },
+        )
+
+    queue = Jobs(
+        tmp_path / "jobs.sqlite3",
+        {"models.train_probe": train, "bench.compare": reports.compare_job},
+    )
+    try:
+        a = run(queue, project, "models.train_probe")
+        b = run(queue, project, "models.train_probe")
+        job = run(
+            queue,
+            project,
+            "bench.compare",
+            job_ids=[a["id"], b["id"]],
+            bootstrap_unit=unit,
+        )
+    finally:
+        queue.close()
+    assert job["status"] == "succeeded", job["error"]
+    result = job["result"]
+    warnings = result["warnings"]
+    # An empty list, not a missing key, when the report states no caveat.
+    assert isinstance(warnings, list) and len(warnings) == len(expected)
+    joined = " ".join(warnings)
+    assert ("Records are resampled independently" in joined) == ("record" in expected)
+    assert ("indicative only" in joined) == ("few" in expected)
+    assert ("No interval can be estimated" in joined) == ("none" in expected)
+    # The report's uncertainty paragraph ends with exactly these sentences, in this order.
+    report = Path(result["paths"]["report"]).read_text(encoding="utf-8")
+    paragraph = next(
+        line for line in report.splitlines() if line.startswith("accuracy: ")
+    )
+    assert paragraph.endswith(joined if warnings else "or training data.")
+    for caveat in ("independently", "indicative only", "No interval"):
+        assert (caveat in paragraph) == (caveat in joined)
+    # The figure shows the short form of the same caveats, and metrics.json is unchanged.
+    figure = Path(result["paths"]["figure"]).read_text(encoding="utf-8")
+    assert ("intervals indicative only" in figure) == ("few" in expected)
+    metrics = json.loads(Path(result["paths"]["metrics"]).read_text())
+    assert "warnings" not in metrics
+
+
+def test_desktop_fixture_states_the_runtime_caveats() -> None:
+    # The desktop app's development fixture copies these sentences; fail when they drift apart.
+    root = Path(__file__).resolve().parents[1]
+    fixture = (root / "apps/desktop/src/fixture/runtime.ts").read_text(encoding="utf-8")
+    assert f"const FEW_UNITS = {reports.FEW_UNITS};" in fixture
+    for unit in ("record", "group"):
+        for units, replicates in ((1, 0), (2, 1000)):
+            boot = {"unit": unit, "units": units, "replicates": replicates}
+            for caveat in reports._caveats(boot):
+                assert json.dumps(caveat.text) in fixture, caveat.text

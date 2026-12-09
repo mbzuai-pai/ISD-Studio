@@ -12,7 +12,7 @@ import xml.etree.ElementTree as ET
 from datetime import UTC, datetime
 from importlib import metadata
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, Literal, NamedTuple, cast
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -41,6 +41,46 @@ class CompareRequest(BaseModel):
     name: str = Field(default="Held-out comparison", min_length=1)
     bootstrap_seed: int = 42
     bootstrap_unit: Literal["record", "group"] = "record"
+
+
+class Caveat(NamedTuple):
+    """A caveat about the intervals: one sentence, and its short form in the figure, if any."""
+
+    text: str
+    label: str | None = None
+
+
+def _units(boot: dict[str, Any]) -> str:
+    count = boot["units"]
+    return f"{count} held-out {boot['unit']} unit{'s' if count != 1 else ''}"
+
+
+def _caveats(boot: dict[str, Any]) -> list[Caveat]:
+    # The single source of these sentences: report.md states them, figure.svg shows their labels,
+    # and the job result returns them as `warnings`, so the three cannot disagree.
+    if not boot["replicates"]:
+        return [
+            Caveat(
+                f"No interval can be estimated from {_units(boot)}.",
+                f"one {boot['unit']} unit: no interval",
+            )
+        ]
+    caveats = []
+    if boot["unit"] == "record":
+        caveats.append(
+            Caveat(
+                "Records are resampled independently, ignoring any shared group or sequence similarity among them."
+            )
+        )
+    if boot["units"] < FEW_UNITS:
+        caveats.append(
+            Caveat(
+                f"With fewer than {FEW_UNITS} units, percentile intervals are too narrow and can collapse to a single value. "
+                "Treat them as indicative only, not as evidence that the candidates differ or agree.",
+                f"{boot['units']} units: intervals indicative only",
+            )
+        )
+    return caveats
 
 
 def _software() -> dict[str, str | None]:
@@ -168,12 +208,8 @@ def _figure(path: Path, summary: dict[str, Any]) -> None:
         )
 
     boot = summary["bootstrap"]
-    if boot["replicates"]:
-        uncertainty = f"95% paired {boot['unit']} bootstrap"
-        if boot["units"] < FEW_UNITS:
-            uncertainty += f" · {boot['units']} units: intervals indicative only"
-    else:
-        uncertainty = f"one {boot['unit']} unit: no interval"
+    method = [f"95% paired {boot['unit']} bootstrap"] if boot["replicates"] else []
+    uncertainty = " · ".join(method + [c.label for c in _caveats(boot) if c.label])
     label(18, 25, f"Paired held-out {summary['primary_metric']}", 19)
     label(
         18,
@@ -380,23 +416,14 @@ def _markdown(summary: dict[str, Any]) -> str:
         return "not estimable" if v is None else f"[{number(v[0])}, {number(v[1])}]"
 
     boot = summary["bootstrap"]
-    units = f"{boot['units']} held-out {boot['unit']} unit{'s' if boot['units'] != 1 else ''}"
-    if boot["replicates"]:
-        uncertainty = (
-            f"Intervals are the 2.5th and 97.5th percentiles of {boot['replicates']:,} paired bootstrap replicates. "
-            f"Each replicate resamples the {units} with replacement and draws the same units for every candidate (seed {boot['seed']}). "
-            "The intervals treat each trained head as fixed: they reflect which records happened to be held out, "
-            "not variation from retraining with other seeds or training data."
-        )
-        if boot["unit"] == "record":
-            uncertainty += " Records are resampled independently, ignoring any shared group or sequence similarity among them."
-        if boot["units"] < FEW_UNITS:
-            uncertainty += (
-                f" With fewer than {FEW_UNITS} units, percentile intervals are too narrow and can collapse to a single value. "
-                "Treat them as indicative only, not as evidence that the candidates differ or agree."
-            )
-    else:
-        uncertainty = f"No interval can be estimated from {units}."
+    method = (
+        f"Intervals are the 2.5th and 97.5th percentiles of {boot['replicates']:,} paired bootstrap replicates. "
+        f"Each replicate resamples the {_units(boot)} with replacement and draws the same units for every candidate (seed {boot['seed']}). "
+        "The intervals treat each trained head as fixed: they reflect which records happened to be held out, "
+        "not variation from retraining with other seeds or training data."
+    )
+    sentences = [method] if boot["replicates"] else []
+    uncertainty = " ".join(sentences + [c.text for c in _caveats(boot)])
     rows = [
         f"# {clean(summary['name'])}",
         "",
@@ -455,6 +482,16 @@ def compare_job(params: dict[str, JsonValue], context: JobContext) -> JsonValue:
             )
         units = [str(data[i]["group"]) for i in ids]
     task = cs[0]["task"]
+    count = len(set(units))
+    bootstrap: dict[str, Any] = {
+        "method": "paired percentile bootstrap",
+        "confidence": 0.95,
+        "difference": "candidate minus reference",
+        "unit": request.bootstrap_unit,
+        "units": count,
+        "seed": request.bootstrap_seed,
+        "replicates": 1000 if count > 1 else 0,
+    }
     for c, primary in zip(
         cs,
         _bootstrap(task, truth, preds, units, request.bootstrap_seed, context),
@@ -471,15 +508,7 @@ def compare_job(params: dict[str, JsonValue], context: JobContext) -> JsonValue:
         "dataset_fingerprint": cs[0]["split"]["dataset_fingerprint"],
         "primary_metric": "accuracy" if task == "classification" else "RMSE",
         "reference_job_id": request.job_ids[0],
-        "bootstrap": {
-            "method": "paired percentile bootstrap",
-            "confidence": 0.95,
-            "difference": "candidate minus reference",
-            "unit": request.bootstrap_unit,
-            "units": len(set(units)),
-            "seed": request.bootstrap_seed,
-            "replicates": 1000 if len(set(units)) > 1 else 0,
-        },
+        "bootstrap": bootstrap,
         "software": _software(),
         "candidates": cs,
     }
@@ -528,5 +557,7 @@ def compare_job(params: dict[str, JsonValue], context: JobContext) -> JsonValue:
             "experiment_id": exp,
             "artifact_ids": dict(zip(paths, keys, strict=True)),
             "paths": {k: str(p) for k, p in paths.items()},
+            # The report's caveats about the intervals, one sentence each; empty when it states none.
+            "warnings": [c.text for c in _caveats(bootstrap)],
         },
     )

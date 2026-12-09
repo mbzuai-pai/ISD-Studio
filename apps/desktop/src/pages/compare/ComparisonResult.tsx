@@ -151,10 +151,11 @@ export function ComparisonResult({
 	const intervalHeader = lvl ? `${lvl} interval` : "Interval";
 	const n = result.test_count;
 	const classification = result.task === "classification";
-	// Every warning the runtime returns, verbatim; an identical sentence twice is shown once.
+	// Every warning the runtime returns, verbatim; an identical sentence twice is shown once. A result without the
+	// field was stored by a runtime that did not return its caveats (null), which is not the same as none ([]).
 	const warnings = Array.isArray(result.warnings)
 		? [...new Set(result.warnings.filter((w) => typeof w === "string"))]
-		: [];
+		: null;
 
 	const columns: DataTableColumn<Candidate>[] = [
 		{
@@ -354,11 +355,18 @@ export function ComparisonResult({
 					</Property>
 				</dl>
 			</Section>
-			{warnings.map((w) => (
-				<Callout key={w} tone="warning" title="Warning">
-					{w}
+			{warnings ? (
+				warnings.map((w) => (
+					<Callout key={w} tone="warning" title="Warning">
+						{w}
+					</Callout>
+				))
+			) : (
+				<Callout tone="info" title="Caveats are in the report">
+					This result predates caveat reporting in the comparison result. Read
+					the caveats about its intervals in report.md, under Report files.
 				</Callout>
-			))}
+			)}
 			<Section
 				title={`Held-out ${metric}`}
 				description="Each job's estimate on the shared held-out records, and its difference from the reference."

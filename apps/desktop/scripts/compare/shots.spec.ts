@@ -49,7 +49,7 @@ test("capture the Compare page", async ({ page }) => {
 	await expect(
 		page.getByText("Rfam families · record resampling"),
 	).toBeVisible();
-	await shot(page, "42-compare-no-warning");
+	await shot(page, "42-compare-record-units");
 
 	await openJob(page, 28);
 	await expect(
