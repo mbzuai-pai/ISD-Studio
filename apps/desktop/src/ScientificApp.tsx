@@ -595,7 +595,10 @@ export function ScientificApp() {
 				<NewProjectDialog
 					open={newProject}
 					onOpenChange={setNewProject}
-					onCreate={createProject}
+					onCreate={async (name) => {
+						await createProject(name);
+						go("Projects");
+					}}
 				/>
 				<Toaster />
 			</div>
