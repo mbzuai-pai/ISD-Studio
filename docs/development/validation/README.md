@@ -9,7 +9,7 @@ Validated: Studio at commit `72e07d9` (main `014601c`, which includes MCP from #
 - 619 checks: 573 passed, none failed;
 - 13 known discrepancies (D2: 2, D4: 11), 33 characterisations, none not run.
 
-The D5, D6 and D8 rows are now ordinary checks. The D8 rows check the default chosen by the maintainer: the head card's BF16 on the GPU, FP32 on CPU. The rerun adds four rows: one probes row checking each training job's `warnings`, and one CPU row per BF16 head checking that a requested `bfloat16` equals upstream BF16. The summary and tables below describe the original run; its ledger is in the repository history at `cc5b196`.
+The D5, D6 and D8 rows are now ordinary checks. The D8 rows check the default chosen by the maintainer and confirmed by the checkpoints' author: the head card's BF16 on the GPU, FP32 on CPU. The rerun adds four rows: one probes row checking each training job's `warnings`, and one CPU row per BF16 head checking that a requested `bfloat16` equals upstream BF16. The summary and tables below describe the original run; its ledger is in the repository history at `cc5b196`.
 
 ## Summary
 

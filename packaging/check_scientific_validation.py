@@ -2814,8 +2814,9 @@ def environment() -> dict[str, Any]:
 
 # Head cards in the pinned catalog that declare BF16 input states (160M-Beta: ncRNA, bpRNA, PUM2).
 BF16_HEADS = {"160M-Beta": 3}
-# Studio's default backbone precision (D8, maintainer's decision of 2026-12-09): the card's
-# precision on accelerators; on CPU, FP32 unless the request asks for the card's.
+# Studio's default backbone precision (D8, maintainer's decision of 2026-12-09, confirmed by
+# the checkpoints' author): the card's precision on accelerators; on CPU, FP32 unless the
+# request asks for the card's.
 CARD_PRECISION_ON_CPU = False
 
 

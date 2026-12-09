@@ -33,9 +33,9 @@ REQUESTABLE = ("float32", "bfloat16")
 # These two switches are the only place that decides the default.
 # On an accelerator (MPS, CUDA), follow the card: BF16 is as fast as FP32 or faster.
 FOLLOW_HEAD_CARD = True
-# On CPU, BF16 is 1.8 to 9 times slower than FP32 for the 160M-Beta heads, and BF16
-# results differ between CPU and GPU about as much as BF16 differs from FP32 (pending
-# the maintainer's confirmation of this default).
+# On CPU, run FP32 (maintainer's decision, 2026-12-09): BF16 is 1.8 to 9 times slower
+# than FP32 there for the 160M-Beta heads, and BF16 results differ between CPU and GPU
+# about as much as BF16 differs from FP32.
 FOLLOW_HEAD_CARD_ON_CPU = False
 
 

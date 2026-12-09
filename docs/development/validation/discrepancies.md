@@ -15,7 +15,7 @@ Studio's scientific behaviour was not changed by this validation. Each defect ha
 | [D2](#d2-comparison-intervals-labelled-95-under-cover-at-small-held-out-sizes) | Comparison intervals labelled 95% under-cover in simulation at small held-out sizes; resampling ignores the split's grouping | High | Yes, for the "95%" label | Fix for v1.0, release blocker for the label. The resampling unit follows the split's unit, and the interval is not labelled 95% where it does not cover. |
 | [D6](#d6-regression-probe-selection-can-keep-a-head-worse-than-the-training-mean) | Regression probes selected by validation Spearman can keep an epoch that is worse than the training mean on validation and test | Medium | No, if the default changes or a warning is shown before release | Fix for v1.0. Regression probes select the epoch by validation loss, and a result worse than its baseline is flagged. |
 | [D4](#d4-atlas-evidence-does-not-mark-the-selected-fit) | Atlas evidence shows four non-selected candidate features per concept with their test AUPRC and no rank | Medium | No; small fix recommended before release | Fix for v1.0 as a labelling change on the Atlas evidence (candidate fits shown as candidates, ordered, with the ordering stated). |
-| [D8](#d8-160m-beta-heads-declare-bf16-inputs-studio-supplies-fp32) | Three 160M-Beta head cards declare BF16 input states; Studio supplies FP32 states | Low–Medium | No | Fix for v1.0: Studio follows the precision the head card declares. |
+| [D8](#d8-160m-beta-heads-declare-bf16-inputs-studio-supplies-fp32) | Three 160M-Beta head cards declare BF16 input states; Studio supplies FP32 states | Low–Medium | No | Fix for v1.0: Studio follows the precision the head card declares. Superseded on 2026-12-09: the card's precision on accelerators, FP32 on CPU ([D8](#d8-160m-beta-heads-declare-bf16-inputs-studio-supplies-fp32)). |
 | [D1](#d1-atlas-results-at-bf16-depend-on-the-device) | Atlas results at the released BF16 precision differ between CPU and Apple GPU (a precision effect, not a defect) | Medium | No, with labelling | Accept for v1.0 with labelling: precision and device recorded in provenance and explained in the user guide. |
 | [D5](#d5-the-secondary-structure-map-reports-05-for-self-pairs) | The secondary-structure probability map reports 0.5 for self-pairs | Low | No | Fix for v1.0 (self-pairs carry no probability). |
 | [D7](#d7-sae-backbones-are-downloaded-twice) | SAE backbones are downloaded a second time, although their weights are byte-identical to the model pins | Low (storage) | No | Fix if time allows in v1.0, otherwise v1.1; not a blocker. |
@@ -186,4 +186,19 @@ No top class changed.
 
 **Proposed fix.** Run the backbone at the precision the head card declares, and record the precision in the result, as Atlas already does.
 
-**Resolved by [#63](https://github.com/mbzuai-pai/ISD-Studio/pull/63) (2026-12-09), with the maintainer's defaults.** On an accelerator (MPS or CUDA), Studio runs the backbone at the precision the head card declares: BF16 for these three heads. On CPU it runs FP32 by default, pending the checkpoint author's confirmation, because there BF16 is 1.8–9 times slower. Also, unpadded BF16 results differ between CPU and MPS by up to 0.020 (18 pairs cross 0.5), about the size of the BF16 effect itself, against at most 4.3e-6 at FP32. A `precision` request field selects either precision. Every prediction result records `precision`, `precision_source` and `declared_precision`, and `warnings` says when the precision used is not the card's. At BF16 only records of equal length share a forward pass: padding had moved BF16 outputs by up to 0.04, and now each output equals upstream BF16 on the same device exactly. The gate rows check this rule: BF16 on MPS, FP32 on CPU, and a requested BF16 on CPU equal to upstream BF16.
+**Resolved by [#63](https://github.com/mbzuai-pai/ISD-Studio/pull/63) (2026-12-09).** The maintainer set this rule, confirmed by the checkpoints' author. It replaces the earlier disposition, "follow the card on every device":
+
+- On an accelerator (CUDA or MPS), Studio runs the backbone at the precision the head card declares: BF16 for these three heads.
+- On CPU, it runs them at FP32 by default.
+
+Two measurements led to the CPU default:
+
+- **CPU cost.** On CPU, BF16 made these heads 1.8–9 times slower (wall time, 4 × 100 to 4 × 1,022 nt), the opposite of BF16's purpose of reducing computation. On MPS it costs nothing.
+- **Device effect.** With one record per call, BF16 results differ between CPU and MPS by up to 0.020, and 18 of 162,618 pair calls cross 0.5. That is about as much as BF16 differs from FP32 (up to 0.02 and 20 pairs). At FP32, CPU and MPS agree to at most 4.3e-6.
+
+Other changes:
+
+- A `precision` request field selects either precision.
+- Every prediction result records `precision`, `precision_source` and `declared_precision`. Its `warnings` say when the precision used is not the card's, and how to request the card's.
+- At BF16, only records of equal length share a forward pass. Padding had moved BF16 outputs by up to 0.04; now each output equals upstream BF16 on the same device exactly.
+- The gate rows check this rule: BF16 on MPS, FP32 on CPU, and a requested BF16 on CPU equal to upstream BF16.
