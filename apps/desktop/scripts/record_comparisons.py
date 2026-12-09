@@ -20,8 +20,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import random
 import sys
+from collections.abc import Iterator
 from itertools import permutations
 from pathlib import Path
 from typing import Any
@@ -445,6 +447,54 @@ def uncovered(recorded: dict[str, Any]) -> list[str]:
     ]
 
 
+# Numbers are compared within floating-point rounding, everything else exactly. The intervals go through lgamma,
+# log, log1p and exp (beta and t quantiles, the jackknife on log MSE), which C libraries round differently in the last
+# bits: macOS and Linux differ there. Arithmetic, sqrt and fsum are correctly rounded everywhere, so p-values, shares,
+# effective units and every number inside a sentence are identical across platforms, and sentences are compared
+# exactly. With those four functions off by up to 5 ulps (deterministic in their inputs, as a C library is), no
+# recorded number moved by more than 2.3e-14 relative, and nothing else moved. REL_TOL is about 40 times that and
+# still six orders of magnitude below the six significant digits report.md shows, so a real change fails the check;
+# ABS_TOL covers numbers at or near zero.
+REL_TOL = 1e-12
+ABS_TOL = 1e-14
+
+
+def _results(recorded: dict[str, Any]) -> dict[str, Any]:
+    """Every comparison's result with its table entries filled in, so that results are compared, not table layout."""
+    out: dict[str, Any] = {}
+    for key, c in recorded["comparisons"].items():
+        out[key] = (
+            c
+            if "error" in c
+            else {
+                "uncertainty": recorded["uncertainty"][c["uncertainty"]],
+                "primary": [recorded["primary"][k] for k in c["primary"]],
+                "warnings": [recorded["sentences"][k] for k in c["warnings"]],
+            }
+        )
+    return out
+
+
+def _differences(a: Any, b: Any, path: str = "") -> Iterator[str]:
+    """Where two JSON values differ: numbers beyond rounding, anything else at all."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        for k in sorted(a.keys() | b.keys()):
+            if k not in a or k not in b:
+                yield f"{path}.{k} (only in one)"
+            else:
+                yield from _differences(a[k], b[k], f"{path}.{k}")
+    elif isinstance(a, list) and isinstance(b, list):
+        if len(a) != len(b):
+            yield f"{path} (length {len(a)} vs {len(b)})"
+        for i, (x, y) in enumerate(zip(a, b, strict=False)):
+            yield from _differences(x, y, f"{path}[{i}]")
+    elif isinstance(a, float) and isinstance(b, float):
+        if not math.isclose(a, b, rel_tol=REL_TOL, abs_tol=ABS_TOL):
+            yield f"{path} ({a!r} vs {b!r})"
+    elif type(a) is not type(b) or a != b:
+        yield f"{path} ({a!r} vs {b!r})"
+
+
 def problems() -> list[str]:
     """Why comparisons.json is out of date, or why the demo misses a state; empty when it is current."""
     fresh = record()
@@ -453,12 +503,19 @@ def problems() -> list[str]:
         stored = json.loads(OUTPUT.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return [*out, f"{OUTPUT.name} is missing: run {COMMAND}"]
-    if stored != fresh:
-        changed = sorted(
-            k for k in fresh.keys() | stored.keys() if fresh.get(k) != stored.get(k)
+    inputs = ("_generated", "datasets", "heads", "demo")
+    found = [
+        *_differences(
+            {k: stored.get(k) for k in inputs}, {k: fresh[k] for k in inputs}
+        ),
+        *_differences(_results(stored), _results(fresh), ".comparisons"),
+    ]
+    if found:
+        shown = "; ".join(found[:5]) + (
+            f"; and {len(found) - 5} more" if len(found) > 5 else ""
         )
         out.append(
-            f"{OUTPUT.name} differs from what the runtime records now ({', '.join(changed)}): run {COMMAND}"
+            f"{OUTPUT.name} differs from what the runtime records now ({shown}): run {COMMAND}"
         )
     return out
 
