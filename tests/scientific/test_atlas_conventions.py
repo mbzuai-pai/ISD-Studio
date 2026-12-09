@@ -211,3 +211,25 @@ def test_an_index_fit_without_its_report_is_the_selected_fit(evidence: Path) -> 
     row = next(r for r in library.associations(SAE)[11] if r["concept_id"] == "loop")
     assert (row["rank"], row["selected"], row["candidates"]) == (1, True, None)
     assert row["selected_feature"] == 11 and row["source"].endswith("/index.json")
+
+
+def test_two_rank_one_entries_leave_the_selection_unknown(evidence: Path) -> None:
+    _add_concept(
+        evidence,
+        "loop",
+        {
+            "features": [
+                {"feature": 11, "rank": 1, "test_auprc": 0.4},
+                {"feature": 13, "rank": 1, "test_auprc": 0.5},
+                {"feature": 7, "rank": 2, "test_auprc": 0.6},
+            ]
+        },
+    )
+    shown = library.associations(SAE)
+    rows = [next(r for r in shown[f] if r["concept_id"] == "loop") for f in (11, 13, 7)]
+    assert [(r["rank"], r["selected"]) for r in rows] == [
+        (1, None),
+        (1, None),
+        (2, False),
+    ]
+    assert all(r["selected_feature"] is None for r in rows)

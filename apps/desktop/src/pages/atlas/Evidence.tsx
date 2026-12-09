@@ -20,28 +20,34 @@ const metricNames: Record<string, string> = {
 	test_auroc: "Test AUROC",
 };
 
-/** How the Atlas orders a concept's candidate features, from its published protocol. */
+/**
+ * What Studio shows about the order, and what the Atlas reports about its selection. Only rank 1's selection rule is
+ * published; how ranks 2 and on were chosen cannot be checked from the reports, so it is not stated.
+ */
 export const CANDIDATE_ORDER =
-	"The Atlas ranks a concept's candidate features by validation AUPRC among the 20 with the highest training AUPRC; rank 1 is the selected fit, and test AUPRC, read once after that choice, plays no part in the ranking.";
+	"Cards follow the Atlas's published rank order, and rank 1 is its published selection, which the Atlas reports choosing as the best on validation AUPRC among the 20 features with the highest training AUPRC, with the test set read once.";
 
-/** Where this fit stands among its concept's published candidates. */
+/** Where this fit stands among its concept's published candidates. Only a rank the evidence carries is shown. */
 function Standing({ evidence }: { evidence: Evidence }) {
-	const of = evidence.candidates ? ` of ${evidence.candidates}` : "";
+	const rank =
+		evidence.rank != null
+			? `rank ${evidence.rank}${evidence.candidates ? ` of ${evidence.candidates}` : ""}`
+			: null;
 	if (evidence.selected === true)
 		return (
 			<Badge variant="brand">
-				Selected fit · rank {evidence.rank ?? 1}
-				{of}
+				{rank ? `Selected fit · ${rank}` : "Selected fit"}
 			</Badge>
 		);
 	if (evidence.selected === false)
-		return (
-			<Badge>
-				Candidate ·{" "}
-				{evidence.rank != null ? `rank ${evidence.rank}${of}` : "rank unknown"}
-			</Badge>
-		);
-	return <Badge>Rank unknown</Badge>;
+		return <Badge>Candidate · {rank ?? "rank unknown"}</Badge>;
+	return (
+		<Badge>
+			{rank
+				? `${rank[0].toUpperCase()}${rank.slice(1)} · selection unknown`
+				: "Rank unknown"}
+		</Badge>
+	);
 }
 
 /** An AUPRC tile; a value the evidence does not carry is unknown. */
@@ -163,8 +169,9 @@ function EvidenceCard({
 					)}
 					{evidence.selected == null && (
 						<p className="text-xs text-quiet">
-							This evidence does not record its rank. Inspect the feature again
-							to see whether it is the selected fit.
+							{evidence.rank == null
+								? "This evidence does not record its rank. Inspect the feature again to see whether it is the selected fit."
+								: "The published report does not identify a single selected fit for this concept."}
 						</p>
 					)}
 				</div>

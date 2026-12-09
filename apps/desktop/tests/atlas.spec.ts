@@ -153,7 +153,7 @@ test("evidence marks the selected fit and labels the other candidates by rank", 
 	await inspect(page, tRNA, "", { rich: true });
 	await expect(
 		page.getByText(
-			/ranks a concept's candidate features by validation AUPRC among the 20 with the highest training AUPRC; rank 1 is the selected fit/,
+			/Cards follow the Atlas's published rank order, and rank 1 is its published selection, which the Atlas reports choosing/,
 		),
 	).toBeVisible();
 	const cards = evidenceCards(page);

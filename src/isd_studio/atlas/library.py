@@ -144,12 +144,13 @@ def _feature_number(value: Any) -> int | None:
 def associations(sae: str) -> dict[int, list[dict[str, Any]]]:
     """Published concept evidence per feature, selected fits first.
 
-    The Atlas protocol ranks all features by training AUPRC, picks the best of the top 20 on
-    validation AUPRC as the concept's selected (aligned) fit, and reads the test set once. A
-    per-concept report lists the selected fit as rank 1 and further candidates in rank order; the
-    catalog's index holds the selected fit only. Each row carries ``rank``, ``selected`` (rank 1),
-    the number of ``candidates`` in the report, the ``selected_feature`` and the training and
-    validation AUPRC next to the test value. A field the source lacks is ``None`` (unknown).
+    The Atlas reports choosing each concept's selected (aligned) fit as the best of the top 20
+    features by training AUPRC on validation AUPRC, with the test set read once. A per-concept
+    report lists the selected fit as rank 1 and further candidates in rank order; the catalog's
+    index holds the selected fit only. Each row carries ``rank``, ``selected`` (rank 1), the number
+    of ``candidates`` in the report, the ``selected_feature`` and the training and validation AUPRC
+    next to the test value. A field the source lacks is ``None`` (unknown). A report that names
+    more than one rank-1 feature leaves the selection unknown: none of them is marked selected.
     """
     dictionary(sae)
     index = root() / "index.json"
@@ -174,10 +175,8 @@ def associations(sae: str) -> dict[int, list[dict[str, Any]]]:
             # The index keeps one fit per concept, the protocol's aligned feature: rank 1.
             ranks = [1] * len(features)
             candidates = None
-        chosen = next(
-            (_feature_number(f["feature"]) for f, r in zip(features, ranks) if r == 1),
-            None,
-        )
+        top = [f for f, r in zip(features, ranks, strict=True) if r == 1]
+        chosen = _feature_number(top[0]["feature"]) if len(top) == 1 else None
         for fit, rank in zip(features, ranks, strict=True):
             examples = [
                 {
@@ -201,7 +200,9 @@ def associations(sae: str) -> dict[int, list[dict[str, Any]]]:
                     "source": source,
                     "examples": examples,
                     "rank": rank,
-                    "selected": None if rank is None else rank == 1,
+                    "selected": None
+                    if rank is None or (rank == 1 and len(top) != 1)
+                    else rank == 1,
                     "candidates": candidates,
                     "selected_feature": chosen,
                     "train_auprc": fit.get("train_auprc"),

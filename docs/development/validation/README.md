@@ -6,6 +6,8 @@ Validated: Studio at commit `72e07d9` (main `014601c`, which includes MCP from #
 
 ## Summary
 
+On 2026-12-09, [#65](https://github.com/mbzuai-pai/ISD-Studio/pull/65) resolved [D4](discrepancies.md#d4-atlas-evidence-does-not-mark-the-selected-fit) (Atlas evidence now marks the selected fit); the counts, tables and ledger below are as measured before that change.
+
 The release gate ran 615 checks on CPU and the Apple GPU (Apple M4 Max) in 35 minutes and exited 0. That count includes one row-manifest check per area. Results by status:
 
 - 554 passed and none failed;

@@ -353,15 +353,20 @@ def reference_interpret(spec: Json, out: Path) -> Json:
     }
 
 
+def known(value: object) -> object:
+    """A value, or "unknown" when the evidence does not give it (missing or null)."""
+    return "unknown" if value is None else value
+
+
 def evidence_standing(e: Json) -> str:
     """Where a fit stands among its concept's candidates: rank 1 is the Atlas's selected fit."""
-    rank = e.get("rank")
     count = f" of {e['candidates']}" if e.get("candidates") else ""
+    rank = f"rank {e['rank']}{count}" if e.get("rank") is not None else None
     if e.get("selected") is True:
-        return f"selected fit (rank {rank}{count})"
-    if e.get("selected") is False and rank is not None:
-        return f"candidate, rank {rank}{count}"
-    return "rank unknown"
+        return f"selected fit ({rank})" if rank else "selected fit"
+    if e.get("selected") is False:
+        return f"candidate, {rank or 'rank unknown'}"
+    return f"{rank}, selection unknown" if rank else "rank unknown"
 
 
 def summary_interpret(out: Path) -> None:
@@ -380,12 +385,11 @@ def summary_interpret(out: Path) -> None:
         f"  Evidence reports cached: {result['evidence_reports']} of "
         f"{result['evidence_expected']}. Linked concepts, selected fits first:"
     )
-    unknown = "unknown"
     for e in result["evidence"][:5]:
         print(
             f"    {e['concept']}: {evidence_standing(e)}; AUPRC training "
-            f"{e.get('train_auprc', unknown)}, validation "
-            f"{e.get('validation_auprc', unknown)}, test {e['value']}"
+            f"{known(e.get('train_auprc'))}, validation "
+            f"{known(e.get('validation_auprc'))}, test {known(e.get('value'))}"
         )
 
 
