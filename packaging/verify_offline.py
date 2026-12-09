@@ -34,10 +34,12 @@ PROBE = HERE / "offline/probe.py"
 # The Linux namespace drops the packets, which its capture records; the macOS sandbox
 # and Windows Firewall refuse the connection with a permission error.
 NEGATIVE = "blocked" if sys.platform.startswith("linux") else "denied"
+# Each setup command with its answers. Provider setup asks for consent to the licences,
+# then whether to install the PyTorch build it chose (#75); the others ask once.
 SETUP_STEPS = (
-    ["--install-riboloop"],
-    ["--atlas-resources", "catalog"],
-    ["--atlas-resources", "install", "RiboLoop-SAE-10M16X-Final"],
+    (["--install-riboloop"], ["y", "y"]),
+    (["--atlas-resources", "catalog"], ["y"]),
+    (["--atlas-resources", "install", "RiboLoop-SAE-10M16X-Final"], ["y"]),
 )
 CONTROL_HOSTS = ("huggingface.co", "github.com")
 
@@ -76,13 +78,13 @@ def setup(binary: Path) -> None:
         print(f"Unconfigured window: {json.dumps(cold)}", flush=True)
         started = time.monotonic()
         checks = 0
-        for args in SETUP_STEPS:
+        for args, answers in SETUP_STEPS:
             # The person running this test has opted in to these resources.
             with subprocess.Popen(
                 [str(helper), *args], env=helper_env, stdin=subprocess.PIPE, text=True
             ) as child:
                 assert child.stdin is not None
-                child.stdin.write("y\n")
+                child.stdin.write("".join(f"{answer}\n" for answer in answers))
                 child.stdin.close()
                 while child.poll() is None:
                     if not app.alive():
