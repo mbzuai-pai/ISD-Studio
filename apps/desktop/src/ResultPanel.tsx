@@ -173,10 +173,6 @@ export function ResultPanel({
 								value: `${result.depth} / ${result.seed}`,
 							},
 							{ label: "Device", value: result.device, mono: true },
-							// This head's card declares no precision, so only the precision used, when reported.
-							...(typeof result.precision === "string" && result.precision
-								? [{ label: "Backbone precision", value: result.precision }]
-								: []),
 							{
 								label: "Input",
 								value: `${result.sequence.length} nt · ${result.data_source}`,

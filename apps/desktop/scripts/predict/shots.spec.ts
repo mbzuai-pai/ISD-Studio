@@ -548,35 +548,9 @@ test("capture the Predict and Single sequence states", async ({ page }) => {
 	await shot(page, "37-predict-workflows-failed");
 });
 
-/** Single sequence from a runtime that reports the backbone precision. Self-contained: Playwright serialises it. */
-function reportPrecision() {
-	// biome-ignore lint/suspicious/noExplicitAny: the bridge's payloads are untyped JSON, shaped by the fixture.
-	type Any = Record<string, any>;
-	let internals: Any;
-	Object.defineProperty(window, "__TAURI_INTERNALS__", {
-		configurable: true,
-		get: () => internals,
-		set(value: Any) {
-			const original = value.invoke.bind(value);
-			internals = {
-				...value,
-				invoke: async (command: string, args?: Any) => {
-					const result = await original(command, args);
-					return command === "predict_sequence"
-						? { ...result, precision: "float32" }
-						: result;
-				},
-			};
-		},
-	});
-}
-
 // The fixture's own workflows (no extendFixture): 160M-Beta's heads declare bfloat16, and cuda:1 is a GPU without it.
-test("capture backbone precision on Predict and Single sequence", async ({
-	page,
-}) => {
+test("capture backbone precision on Predict", async ({ page }) => {
 	test.setTimeout(180_000);
-	await page.addInitScript(reportPrecision);
 	await page.goto("/?fixture=reset#predict");
 	const model = page.getByLabel("Foundation model");
 	const device = page.getByLabel("Device", { exact: true });
@@ -636,16 +610,4 @@ test("capture backbone precision on Predict and Single sequence", async ({
 	await provenance.click();
 	await capture("54-predict-precision-older-runtime");
 	await page.evaluate(() => sessionStorage.removeItem("test-older-runtime"));
-
-	// Single sequence: the precision row when the result reports it.
-	await page
-		.getByRole("button", { name: "Single sequence", exact: true })
-		.click();
-	await page.getByRole("button", { name: "Load example" }).click();
-	await page.getByRole("button", { name: "Run locally" }).click();
-	await expect(
-		page.getByRole("table", { name: "Ranked probabilities" }),
-	).toBeVisible({ timeout: 10_000 });
-	await provenance.click();
-	await capture("55-single-precision");
 });

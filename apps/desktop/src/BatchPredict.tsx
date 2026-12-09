@@ -440,7 +440,7 @@ export function BatchPredict({
 						<Field
 							label="Precision"
 							className="col-span-2"
-							hint="The head card declares bfloat16. Default: bfloat16 on a GPU, float32 on a CPU."
+							hint="The head card declares bfloat16. Default: bfloat16 on a GPU that supports it, otherwise float32."
 						>
 							<NativeSelect
 								value={precision}

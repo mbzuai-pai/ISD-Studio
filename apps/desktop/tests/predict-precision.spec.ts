@@ -1,6 +1,5 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { type FixtureOptions, installFixture } from "../src/fixture/runtime";
-import type { Prediction } from "../src/prediction";
 
 // Backbone precision on the Predict pages. The fixture resolves precision as the runtime does: a 160M-Beta head card
 // declares bfloat16, which runs by default on a GPU (cuda:0), at float32 on CPU (with a warning) and at float32 on
@@ -111,7 +110,7 @@ test("the Precision choice appears only for a released head whose card declares 
 	await expect(precisionSelect(page)).toHaveValue("");
 	await expect(
 		page.getByText(
-			"The head card declares bfloat16. Default: bfloat16 on a GPU, float32 on a CPU.",
+			"The head card declares bfloat16. Default: bfloat16 on a GPU that supports it, otherwise float32.",
 		),
 	).toBeVisible();
 	// The secondary-structure and PUM2 heads declare bfloat16 too; the interface head declares float32.
@@ -311,53 +310,3 @@ test("a precision the device cannot run is refused with the runtime's message", 
 	await expect(page.getByText("No results from this run")).toBeVisible();
 	await expect(warnings(page)).toHaveCount(0);
 });
-
-const single: Prediction = {
-	sequence: "ACGU",
-	model: "test-model",
-	model_revision: "model-test-revision",
-	head: "test-head",
-	head_revision: "head-test-revision",
-	runtime_revision: "runtime-test-revision",
-	depth: 12,
-	seed: 44,
-	device: "cpu",
-	data_source: "user input",
-	scores: [
-		{ label: "Class A", probability: 0.875 },
-		{ label: "Class B", probability: 0.125 },
-	],
-};
-
-for (const precision of ["float32", undefined])
-	test(`Single sequence shows the backbone precision only when the result reports it (${precision ?? "absent"})`, async ({
-		page,
-	}) => {
-		const options: FixtureOptions = {
-			strict: true,
-			prediction: precision ? { ...single, precision } : single,
-		};
-		await page.addInitScript(installFixture, options);
-		await page.goto("/");
-		await page.getByRole("textbox", { name: "RNA sequence" }).fill("ACGU");
-		await page.getByRole("button", { name: "Run locally" }).click();
-		await page.getByRole("button", { name: "Provenance" }).click();
-		const provenance = page
-			.locator("dl")
-			.filter({ has: page.locator('dt:text-is("Device")') });
-		await expect(value(provenance, "Device")).toHaveText("cpu");
-		if (precision)
-			await expect(value(provenance, "Backbone precision")).toHaveText(
-				precision,
-			);
-		else
-			await expect(
-				provenance.locator('dt:text-is("Backbone precision")'),
-			).toHaveCount(0);
-		await expect(
-			provenance.locator(
-				'dt:text-is("Precision source"), dt:text-is("Head card precision")',
-			),
-		).toHaveCount(0);
-		await expect(warnings(page)).toHaveCount(0);
-	});
