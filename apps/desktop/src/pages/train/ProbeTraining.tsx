@@ -40,6 +40,7 @@ import {
 	Workbench,
 } from "@/components";
 import { ExportResults } from "@/ExportResults";
+import { lowerIsBetter } from "@/lib/metrics";
 import { cn } from "@/lib/utils";
 import {
 	type Artifact,
@@ -101,9 +102,6 @@ function Group({
 		</fieldset>
 	);
 }
-
-/** Error metrics, where lower is better; every other metric the runtime reports is better when higher. */
-const lowerIsBetter = new Set(["mae", "rmse", "mse"]);
 
 /** Why the runtime reports a metric as null. */
 const undefinedReasons: Record<string, string> = {

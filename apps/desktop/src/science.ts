@@ -6,7 +6,9 @@ export type PageName =
 	| "Predict"
 	| "Train"
 	| "Atlas"
-	| "Jobs";
+	| "Jobs"
+	| "Compare";
+/** Pages in shortcut order: ⌘/Ctrl+1 opens the first. */
 export const pages: PageName[] = [
 	"Projects",
 	"Single sequence",
@@ -14,6 +16,7 @@ export const pages: PageName[] = [
 	"Train",
 	"Atlas",
 	"Jobs",
+	"Compare",
 ];
 export type Params = Record<string, unknown>;
 export type Project = { id: number; name: string };
@@ -131,6 +134,7 @@ export const operationLabels: Record<string, string> = {
 	"models.predict": "Batch prediction",
 	"models.apply_probe": "Trained-head prediction",
 	"models.train_probe": "Probe training",
+	"bench.compare": "Probe comparison",
 	"models.embed": "Embeddings",
 	"atlas.inspect": "Atlas inspection",
 };
