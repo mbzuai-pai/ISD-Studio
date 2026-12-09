@@ -14,10 +14,10 @@ from itertools import combinations
 from pathlib import Path
 from typing import Any
 
-from Bio import SeqIO
-
 
 def examples(files: list[Path]) -> list[dict[str, str]]:
+    from Bio import SeqIO
+
     rows = []
     seen = set()
     genomes = [SeqIO.read(file, "genbank") for file in files]
