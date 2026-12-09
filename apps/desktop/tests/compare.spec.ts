@@ -198,8 +198,10 @@ test("submits bench.compare with the reference first and only the options the us
 
 	await page.getByLabel("Reference job", { exact: true }).selectOption("23");
 	await page.getByLabel("Report name").fill("  QA comparison ");
-	await page.getByLabel("Bootstrap seed").fill("4.5");
-	await expect(page.getByText("Use a whole number.")).toBeVisible();
+	for (const seed of ["4.5", "9007199254740993"]) {
+		await page.getByLabel("Bootstrap seed").fill(seed);
+		await expect(page.getByText("Use a whole number.")).toBeVisible();
+	}
 	await expect(
 		page.getByRole("button", { name: "Compare heads" }),
 	).toBeDisabled();

@@ -404,7 +404,9 @@ export function ComparisonResult({
 						<Property label="Resampling unit">{shown(boot?.unit)}</Property>
 						<Property label="Units">{shown(boot?.units)}</Property>
 						<Property label="Replicates">{shown(boot?.replicates)}</Property>
-						<Property label="Bootstrap seed">{shown(boot?.seed)}</Property>
+						<Property label="Bootstrap seed">
+							{boot?.seed == null ? "—" : String(boot.seed)}
+						</Property>
 						<Property label="Difference">{shown(boot?.difference)}</Property>
 					</dl>
 				</div>

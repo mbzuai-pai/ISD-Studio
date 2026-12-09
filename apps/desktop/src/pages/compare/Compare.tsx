@@ -154,7 +154,9 @@ export function Compare({
 		chosen.find((h) => h.job.id === reference) ?? chosen[0] ?? undefined;
 	const others = chosen.filter((h) => h !== ref);
 	const problems = ref ? mismatches(ref, others) : [];
-	const seedValid = /^-?\d+$/.test(seed.trim());
+	// A whole number that survives the trip to the runtime exactly (JSON numbers beyond 2^53 do not).
+	const seedValid =
+		/^-?\d+$/.test(seed.trim()) && Number.isSafeInteger(Number(seed.trim()));
 	const ready =
 		!!project && chosen.length >= 2 && !problems.length && seedValid && !busy;
 
