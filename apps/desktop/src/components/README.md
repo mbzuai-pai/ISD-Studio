@@ -3,7 +3,15 @@
 The ISD Studio desktop UI is built from these components. Import them from `@/components`:
 
 ```tsx
-import { Button, Field, NativeSelect, PageHeader, RunStatus, Section, Workbench } from "@/components";
+import {
+	Button,
+	Field,
+	NativeSelect,
+	PageHeader,
+	RunStatus,
+	Section,
+	Workbench,
+} from "@/components";
 ```
 
 See every component in its states with `npm run dev` and `/?kit`. The shell (sidebar, top bar, command palette) lives
@@ -26,19 +34,19 @@ in `src/app`; pages live in `src/pages`.
 - **No hex in components.** Use the Tailwind colours below. Tailwind's default palette is removed, so `bg-red-500`
   does not compile.
 
-| Tailwind colour | Token | Use |
-|---|---|---|
-| `background`, `ink` | `--ink` | page ground |
-| `card`, `popover`, `ink-2` | `--ink-2` | panels, menus, dialogs |
-| `muted`, `secondary`, `accent`, `ink-3` | `--ink-3` | wells, hovered and selected rows, secondary buttons |
-| `ink-4` | `--ink-4` | hover on ink-3 |
-| `foreground`, `chalk` | `--chalk` | text |
-| `muted-foreground`, `quiet` | `--quiet` | secondary text, icons |
-| `border`, `line` / `input`, `line-2` | `--line` / `--line-2` | hairlines / input and menu edges |
-| `primary`, `brand` / `brand-2` | `--accent` / `--accent-2` | primary action, selection / small pink words |
-| `ramp-1` … `ramp-6`, `bg-ramp` | `--ramp-*`, `--ramp` | data, selection bars, progress |
-| `ring` | `--ramp-1` | focus rings |
-| `success`, `warning`, `danger` | status tokens | with an icon or label only |
+| Tailwind colour                         | Token                     | Use                                                 |
+| --------------------------------------- | ------------------------- | --------------------------------------------------- |
+| `background`, `ink`                     | `--ink`                   | page ground                                         |
+| `card`, `popover`, `ink-2`              | `--ink-2`                 | panels, menus, dialogs                              |
+| `muted`, `secondary`, `accent`, `ink-3` | `--ink-3`                 | wells, hovered and selected rows, secondary buttons |
+| `ink-4`                                 | `--ink-4`                 | hover on ink-3                                      |
+| `foreground`, `chalk`                   | `--chalk`                 | text                                                |
+| `muted-foreground`, `quiet`             | `--quiet`                 | secondary text, icons                               |
+| `border`, `line` / `input`, `line-2`    | `--line` / `--line-2`     | hairlines / input and menu edges                    |
+| `primary`, `brand` / `brand-2`          | `--accent` / `--accent-2` | primary action, selection / small pink words        |
+| `ramp-1` … `ramp-6`, `bg-ramp`          | `--ramp-*`, `--ramp`      | data, selection bars, progress                      |
+| `ring`                                  | `--ramp-1`                | focus rings                                         |
+| `success`, `warning`, `danger`          | status tokens             | with an icon or label only                          |
 
 `accent` is shadcn's hover surface (ink-3), not ISD's `--accent`: ISD's salmon is `primary` or `brand`. Colours
 resolve where they are used, so a `data-project="…"` block (see `src/styles/tokens.css`) can bring its own ramp.
