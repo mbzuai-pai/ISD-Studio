@@ -37,6 +37,8 @@ To work on the interface in a browser, run `npm run dev` and open `http://localh
 
 `npm run shots` walks every page and state of that preview at 1440×900 and 1100×800 and writes PNG captures to `apps/desktop/shots/` (git-ignored). Attach before and after captures to pull requests that change the interface.
 
+The user guide's desktop pages (`docs/user/desktop/`) show screenshots of the same preview. `npx playwright test --config scripts/docs/playwright.config.ts`, run in `apps/desktop`, regenerates all of them in `docs/user/desktop/img/` and fails if a page no longer reaches a state they show. Run it when an interface change alters a page the guide shows, and before a release, then commit the images and check that the guide's text still names the controls as the app does.
+
 ## Review and delivery
 
 Every PR to `main` and every push to `main` runs the Python, desktop and distribution checks. Download the built frontend, wheel and source distribution from a successful Actions run.
