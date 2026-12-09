@@ -4,7 +4,7 @@ All notable changes to ISD Studio are recorded here. Versions follow [Semantic V
 
 ## 1.0.0 (draft, not released)
 
-> **Before release.** This entry is a draft. It describes `main` at `c049a59` and must be checked against the [release checklist](docs/development/release-checklist.md) when the release commit is chosen. In particular: replace "Installers" below with what the release actually ships (signed or not), add the final validation run, link the user guide's validation summary (`docs/user/checks.md`, from [#79](https://github.com/mbzuai-pai/ISD-Studio/pull/79)) under "Known limits", and add the date.
+> **Before release.** This entry is a draft. It describes `main` at `c9f12a2` and must be checked against the [release checklist](docs/development/release-checklist.md) when the release commit is chosen. In particular: replace "Installers" below with what the release actually ships (signed or not), add the final validation run, and add the date.
 
 ISD Studio is a local workspace for scientific AI that you can inspect. It runs the RiboLoop RNA foundation models on your own computer to **predict** properties of RNA sequences, to **interpret** what a model has learned through its sparse autoencoder (SAE) features and concepts, and to **train** small predictors on your own labelled data with a held-out evaluation. Every result records the model revision, settings and data it came from. You can use Studio from the desktop app, the command line, Python, its local REST API, or an AI agent through MCP.
 
@@ -20,28 +20,54 @@ RiboLoop is not part of Studio. It is an optional provider that Studio downloads
 - **Setup.** One command per resource, which shows the licences and asks before it downloads. Provider setup chooses a PyTorch build for your computer, installs it from a hash-checked lock, and can install from a prepared folder on a computer without network access. After setup, Studio works offline.
 - **Documentation**: a user guide with three tutorials and three self-checking example projects.
 
-### Changes for people who used 0.5
+### Breaking changes for people who used 0.5
 
-0.5 was the development checkpoint of December 2026 (it was never published as a release). If you used it from source, these changes affect you:
+0.5 was the development checkpoint of December 2026; it was never published as a release. If you used it from source, these changes can break your scripts or clients:
 
-- **The local service needs a secret.** Each launch creates a secret, and every request except `GET /health` must send it as `Authorization: Bearer …`. The desktop app, the Python library, the command line and the MCP server find it for you. Clients from 0.5 receive HTTP 401 and must be updated. For curl, `isd-studio auth-header | curl --noproxy '*' -H @- …` sends the header. The process ID and Python version moved from `/health` to `/status`, which needs the secret. ([#72](https://github.com/mbzuai-pai/ISD-Studio/pull/72))
-- **`/docs` and `/redoc` are gone.** The interactive API pages are no longer served, because a browser cannot send the secret to them. `GET /openapi.json`, with the secret, still describes the API. ([#72](https://github.com/mbzuai-pai/ISD-Studio/pull/72))
-- **Bad requests are refused when you submit them.** A request with a wrong parameter, a duplicate record ID, an invalid sequence or a sequence outside a workflow's length limits now gets HTTP 422 with a one-line explanation that names the record, and no job is created. In 0.5 the job was queued and failed later. A missing model file still fails the job, and its message now ends with the exact command that downloads it. The command line can list a project's datasets and records (`isd-studio project`, `isd-studio records`). ([#73](https://github.com/mbzuai-pai/ISD-Studio/pull/73))
-- **New similarity-split rule.** The similarity split now links two records when their aligned identity over the shorter sequence reaches the threshold (default 0.8), counting substitutions, insertions and deletions. 0.5 compared shared 3-mers, which linked unrelated RNAs of 150 nt or more and missed close tRNA-length relatives. Splits made with the new rule can differ from 0.5's for the same seed. The exact alignment has a size limit; for larger datasets, cluster externally and use the group split. ([#64](https://github.com/mbzuai-pai/ISD-Studio/pull/64))
-- **Regression probes are selected by validation loss.** The saved epoch is the one with the lowest validation mean squared error. 0.5 used validation Spearman correlation, which could keep a probe worse than predicting the training mean. Every training result now carries `warnings`. Results saved by 0.5 still say `selection_metric: "spearman"`. ([#63](https://github.com/mbzuai-pai/ISD-Studio/pull/63))
-- **Precision defaults follow the head cards.** The three 160M-Beta heads whose cards declare BF16 inputs (ncRNA classification, secondary structure, PUM2 binding) run at BF16 on a GPU (CUDA or Apple) and at FP32 on CPU. You can request `float32` or `bfloat16`, and the Predict pages show and set it. Every result records the precision used and why. At BF16 each record runs in its own forward pass, so its result does not depend on the other records in the batch. Every other head runs at FP32, as before. ([#63](https://github.com/mbzuai-pai/ISD-Studio/pull/63), [#66](https://github.com/mbzuai-pai/ISD-Studio/pull/66))
+- **The local service requires authentication.** Each launch creates a secret, and every request except `GET /health` must send it as `Authorization: Bearer …`. Requests without it get HTTP 401, so clients from 0.5 must be updated. The desktop app, the Python library, the command line and the MCP server find the secret for you. For curl, `isd-studio auth-header | curl --noproxy '*' -H @- …` sends the header. `GET /health` now answers only that the service is alive: the process ID and Python version moved to `GET /status`, which needs the secret. ([#72](https://github.com/mbzuai-pai/ISD-Studio/pull/72))
+- **`/docs` and `/redoc` are removed.** The interactive API pages are no longer served, because a browser cannot send the secret to them. `GET /openapi.json`, with the secret, still describes the API. ([#72](https://github.com/mbzuai-pai/ISD-Studio/pull/72))
+- **Comparison output: `uncertainty` replaces `bootstrap`.**
+  - In comparison results and `metrics.json`, the top-level `uncertainty` block replaces the `bootstrap` block; [bench-probes.md](docs/development/bench-probes.md#result-schema) maps the old fields to the new.
+  - `predictions.csv` names its unit column `unit` instead of `bootstrap_unit`.
+  - Requests take `unit` and `seed`. The 0.5 names `bootstrap_unit` and `bootstrap_seed` are still accepted with their old meaning; sending an old and a new name with different values is refused.
+  - Results saved by 0.5 keep their `bootstrap` block and are not recomputed.
+
+  ([#71](https://github.com/mbzuai-pai/ISD-Studio/pull/71))
+- **Bad requests are refused when you submit them.** A request with a wrong parameter, a duplicate record ID, an invalid sequence or a sequence outside a workflow's length limits now gets HTTP 422, with a one-line explanation that names the record, and no job is created. In 0.5 it was accepted (HTTP 202) and the job failed later. A missing model file still fails the job; its message now ends with the exact command that downloads it. ([#73](https://github.com/mbzuai-pai/ISD-Studio/pull/73))
+
+### Changes in results: the same input can give different numbers
+
+- **Similarity split.** The similarity split now links two records when their aligned identity over the shorter sequence reaches the threshold (default 0.8), counting substitutions, insertions and deletions. 0.5 compared shared 3-mers, which linked unrelated RNAs of 150 nt or more and missed close tRNA-length relatives. For the same seed, partitions can differ from 0.5's. The exact alignment has a size limit; for larger datasets, cluster externally and use the group split. ([#64](https://github.com/mbzuai-pai/ISD-Studio/pull/64))
+- **Precision.** The three 160M-Beta heads whose cards declare BF16 inputs (ncRNA classification, secondary structure, PUM2 binding) now run at BF16 on a GPU (CUDA or Apple) and at FP32 on CPU. 0.5 ran them at FP32 everywhere.
+  - You can request `float32` or `bfloat16`; the Predict pages show and set it.
+  - Every result records the precision used and why.
+  - At BF16 each record runs in its own forward pass, so its result does not depend on the other records in the batch.
+  - Every other head runs at FP32, as before.
+
+  ([#63](https://github.com/mbzuai-pai/ISD-Studio/pull/63), [#66](https://github.com/mbzuai-pai/ISD-Studio/pull/66))
+- **Regression probe selection.** The saved epoch is the one with the lowest validation mean squared error. 0.5 used validation Spearman correlation, which could keep a probe worse than predicting the training mean. Every training result now carries `warnings`. Results saved by 0.5 still say `selection_metric: "spearman"`. ([#63](https://github.com/mbzuai-pai/ISD-Studio/pull/63))
+- **Comparison uncertainty.**
+  - A comparison of heads trained on a group or similarity split analyses the groups that the split kept together, not single records. Heads trained by 0.5 on such a split are analysed record by record, with a warning, because 0.5 did not store the grouping.
+  - An interval is labelled 95% only where simulated coverage supports that label. Otherwise it is marked approximate or withheld, with a warning; 0.5 labelled every percentile-bootstrap interval 95%.
+  - Every difference also gets a paired sign-flip test. The test is exact up to 30 differing units; beyond that it is estimated from 10,000 random sign patterns.
+  - The Compare page shows the same statuses.
+
+  ([#71](https://github.com/mbzuai-pai/ISD-Studio/pull/71), [#76](https://github.com/mbzuai-pai/ISD-Studio/pull/76))
 - **Self-pairs in secondary structure are 0.** The diagonal of the pair-probability map is now 0; in 0.5 it was 0.5. Other values are unchanged. ([#63](https://github.com/mbzuai-pai/ISD-Studio/pull/63))
-- **Comparison uncertainty reports only what the evidence supports.** A comparison now analyses the groups that the split kept together, not single records, when the heads were trained on a group or similarity split. An interval is labelled 95% only where simulated coverage supports that label. Otherwise it is marked approximate or withheld, with a warning. Every comparison reports an exact paired test, and `metrics.json` has an `uncertainty` block. Heads trained by 0.5 on a group or similarity split are analysed record by record, with a warning, because 0.5 did not store the grouping. The Compare page shows the same statuses. ([#71](https://github.com/mbzuai-pai/ISD-Studio/pull/71), [#76](https://github.com/mbzuai-pai/ISD-Studio/pull/76))
-- **Atlas marks the selected fit.** Concept evidence now says which candidate fit the published protocol selected, and lists it first by rank. ([#65](https://github.com/mbzuai-pai/ISD-Studio/pull/65))
-- **Setup chooses a PyTorch build.** On Linux and Windows with a supported NVIDIA GPU and driver, provider setup installs the CUDA 12.8 build of PyTorch 2.9.1, and otherwise the CPU build. 0.5 always installed the CPU build. Setup reports its choice and the reason, and you can override it with `--torch cpu` or `--torch cuda`. Installs come from per-platform locks with hashes, and `--riboloop-wheelhouse` prepares a folder for a computer without network access. Apple GPUs work as before. ([#75](https://github.com/mbzuai-pai/ISD-Studio/pull/75))
-- **On GPUs, FP32 heads no longer use TF32.** On CUDA, FP32 structure and interface heads used reduced-precision TF32 arithmetic in some layers. They now compute in full FP32. ([#63](https://github.com/mbzuai-pai/ISD-Studio/pull/63))
+- **No TF32 on CUDA.** On CUDA, FP32 structure and interface heads used reduced-precision TF32 arithmetic in some layers; they now compute in full FP32. ([#63](https://github.com/mbzuai-pai/ISD-Studio/pull/63))
+
+### Other changes
+
+- **Setup chooses the PyTorch build.** On Linux and Windows with a supported NVIDIA GPU and driver, provider setup now installs the CUDA 12.8 build of PyTorch 2.9.1; otherwise it installs the CPU build. 0.5 always installed the CPU build. Setup shows its choice, the reason and the download size, and asks before installing. `--torch cpu` or `--torch cuda` overrides the choice. Installs come from per-platform locks with hashes, and `--riboloop-wheelhouse` prepares a folder for a computer without network access. Apple GPUs work as before. ([#75](https://github.com/mbzuai-pai/ISD-Studio/pull/75))
+- **Atlas marks the selected fit.** Concept evidence says which candidate fit the published protocol selected, and lists it first by rank. ([#65](https://github.com/mbzuai-pai/ISD-Studio/pull/65))
+- **Datasets from the command line.** `isd-studio project` lists a project's datasets and `isd-studio records` prints a dataset's records. ([#73](https://github.com/mbzuai-pai/ISD-Studio/pull/73))
 
 ### New since 0.5
 
 - Python library, command line and REST API for Predict, Interpret and Train ([#44](https://github.com/mbzuai-pai/ISD-Studio/pull/44)); held-out comparisons with reproducible reports ([#45](https://github.com/mbzuai-pai/ISD-Studio/pull/45)); the MCP server with permission-scoped tools ([#46](https://github.com/mbzuai-pai/ISD-Studio/pull/46)).
 - The redesigned desktop app: [#49](https://github.com/mbzuai-pai/ISD-Studio/pull/49), [#52](https://github.com/mbzuai-pai/ISD-Studio/pull/52), [#53](https://github.com/mbzuai-pai/ISD-Studio/pull/53), [#56](https://github.com/mbzuai-pai/ISD-Studio/pull/56), [#58](https://github.com/mbzuai-pai/ISD-Studio/pull/58), [#67](https://github.com/mbzuai-pai/ISD-Studio/pull/67), [#70](https://github.com/mbzuai-pai/ISD-Studio/pull/70).
 - Installers with third-party notices, tested installed and offline ([#50](https://github.com/mbzuai-pai/ISD-Studio/pull/50)). The release workflow's third-party actions are pinned to commits ([#74](https://github.com/mbzuai-pai/ISD-Studio/pull/74)).
-- The user guide, three example projects and the beta testing materials ([#51](https://github.com/mbzuai-pai/ISD-Studio/pull/51)).
+- The user guide, three example projects and the beta testing materials ([#51](https://github.com/mbzuai-pai/ISD-Studio/pull/51)); desktop walkthroughs and a summary of the validation for users ([#79](https://github.com/mbzuai-pai/ISD-Studio/pull/79)).
 - The scientific validation against upstream RiboLoop calculations and the hardware measurements ([#57](https://github.com/mbzuai-pai/ISD-Studio/pull/57), [#68](https://github.com/mbzuai-pai/ISD-Studio/pull/68)).
 
 ### Supported platforms, as tested
@@ -61,7 +87,7 @@ Not tested: Intel Macs (no installer is built for them), Windows 11 and other cl
 
 ### Known limits
 
-The [validation report](docs/development/validation/README.md) and its [list of discrepancies](docs/development/validation/discrepancies.md) give the evidence and the maintainer's decision for each finding. Those still open at `c049a59`:
+[What Studio checks, and what it cannot promise](docs/user/checks.md) summarises the validation for users. The [validation report](docs/development/validation/README.md) and its [list of discrepancies](docs/development/validation/discrepancies.md) give the evidence and the maintainer's decision for each finding. Those still open at `c9f12a2`:
 
 - Atlas results at the released BF16 precision depend on the device (CPU and GPU differ); reproduce on CPU for exact agreement (D1).
 - Atlas setup downloads each SAE's backbone again, although its weights are identical to the foundation checkpoint's: about 1.2 GB extra for all four (D7).
