@@ -43,6 +43,8 @@ The code does what its documentation says: it measures shared k-mers, not aligne
 
 Even an identity threshold is not a family definition. RNA family members often share well under 80% sequence identity, so family or Rfam labels with the group split remain the better control when they are available.
 
+**Resolved by** [#64](https://github.com/mbzuai-pai/ISD-Studio/pull/64) (2026-12-09). The similarity split now links two records when their aligned identity over the shorter sequence is at least the threshold (semi-global alignment, every substitution, insertion and deletion counted; default 0.8), keeps connected components together, and refuses a split whose largest component holds more than half of the records. The k-mer rule is removed, and results recorded with it still name it. Both reproductions above pass without their markers. Unrelated random RNAs are now linked in 0 of 200 pairs at every length from 40 to 1,022 nt, and relatives at 95%, 90% and 80% identity with substitutions and indels in 200 of 200 ([analysis](analysis/similarity_split.py), [results](results/similarity_split.json)). The 26 natural test RNAs above form 26 components; their closest pair, two members of one class, has identity 0.64. Definition, size limit and measurements: [bench-probes.md](../bench-probes.md#similarity-split).
+
 ## D2. Comparison intervals labelled 95% under-cover at small held-out sizes
 
 **Reproduction.**
