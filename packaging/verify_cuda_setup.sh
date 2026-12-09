@@ -57,7 +57,8 @@ uv --version
 git log -1 --format='Studio commit %H'
 
 step "2. Studio's own environment (uv installs Python 3.11 if needed)"
-uv sync --locked --extra runtime --extra cli
+# The gate also checks the MCP server, so the mcp extra is needed (step 7).
+uv sync --locked --extra runtime --extra cli --extra mcp
 
 step "3. Provider status before setup: what setup would choose"
 status

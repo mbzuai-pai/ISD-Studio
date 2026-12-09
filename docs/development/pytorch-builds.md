@@ -110,7 +110,7 @@ The CUDA build on Linux brings 15 `nvidia-*` wheels and Triton; the largest are 
 
 ## Status, device list and provenance
 
-`GET /providers/riboloop` (the desktop's `riboloop_status`) gains a `torch` object. It reads the installed version from the environment's `torch-*.dist-info` folder name, so it imports nothing. It asks `nvidia-smi` at most once a minute.
+`GET /providers/riboloop` (the desktop's `riboloop_status`) gains a `torch` object. Like every route but `GET /health`, it needs the service's per-launch secret; clients go through the SDK or the CLI ([local interfaces](local-interfaces.md)). It reads the installed version from the environment's `torch-*.dist-info` folder name, so it imports nothing. It asks `nvidia-smi` at most once a minute.
 
 | Field | Value |
 | --- | --- |
@@ -203,7 +203,7 @@ WORK=/scratch/path/isd-d12-work sbatch --partition=PARTITION packaging/verify_cu
 The job asks for one GPU, 8 CPUs, 48 GB and 4 hours; override any of them on the `sbatch` line. Its log is `slurm-JOBID.out`, with one `== ` heading per step:
 
 1. **GPU and driver**, as `nvidia-smi` reports them, and the Studio commit.
-2. **Studio's environment** (`uv sync`; uv fetches Python 3.11 if needed).
+2. **Studio's environment** (`uv sync` with the `runtime`, `cli` and `mcp` extras, which the gate needs; uv fetches Python 3.11 if needed).
 3. **Provider status before setup.** Expect `recommended_build: "cuda"`, `nvidia_gpu.usable: true` and a `cpu_setup_command`.
 4. **Clean setup**, which chooses the build itself (`--install-riboloop`, answering yes). The job prints the time it took, `torch-build.json` and the environment's size, and stops unless the record says `"build": "cuda"`. The record's `verified` part is the post-install check: the installed PyTorch computed on the GPU.
 5. **The gate's resources**, the same commands as in the [validation report](validation/README.md#rerun-the-validation).
