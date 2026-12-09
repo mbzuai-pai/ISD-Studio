@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 from types import TracebackType
@@ -35,12 +36,59 @@ def process_exists(pid: int) -> bool:
     return True
 
 
-def read_health(port: int) -> dict[str, Any]:
+def fetch(port: int, path: str, authorization: str | None = None) -> dict[str, Any]:
+    """GET a JSON object from the service; HTTP errors raise urllib.error.HTTPError."""
     client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    with client.open(f"http://127.0.0.1:{port}/health", timeout=5) as response:
+    headers = {} if authorization is None else {"Authorization": authorization}
+    request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", headers=headers)
+    with client.open(request, timeout=5) as response:
         if response.status != 200:
-            raise RuntimeError(f"Unexpected health status: {response.status}")
+            raise RuntimeError(f"Unexpected status for {path}: {response.status}")
         return dict(json.load(response))
+
+
+def read_health(port: int, authorization: str) -> dict[str, Any]:
+    """The service's own PID and Python version, which need its secret."""
+    return fetch(port, "/status", authorization)
+
+
+def read_authorization(helper: Path, port: int, env: dict[str, str]) -> str:
+    """The service's Authorization header, obtained the way the user guide documents
+    for curl: `auth-header` from the command line bundled in the same installation."""
+    result = subprocess.run(
+        [str(helper), "cli", "--url", f"http://127.0.0.1:{port}", "auth-header"],
+        env=env,
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+        check=False,
+    )
+    name, _, value = result.stdout.strip().partition(": ")
+    if (
+        result.returncode != 0
+        or name != "Authorization"
+        or not value.startswith("Bearer ")
+    ):
+        # Never print stdout here: on success it holds the secret.
+        raise RuntimeError(
+            f"The packaged CLI gave no Authorization header (exit "
+            f"{result.returncode}): {result.stderr.strip()}"
+        )
+    return value
+
+
+def check_refused_without_secret(port: int) -> None:
+    """Only the liveness probe answers without the secret, and it reveals nothing."""
+    if fetch(port, "/health") != {"status": "ok", "service": "isd-studio"}:
+        raise RuntimeError("Unexpected answer from the open liveness probe")
+    try:
+        fetch(port, "/status")
+    except urllib.error.HTTPError as refused:
+        if refused.code == 401:
+            return
+        raise
+    raise RuntimeError("The packaged service answered /status without its secret")
 
 
 def isolated_env(extra: dict[str, str] | None = None) -> dict[str, str]:
@@ -89,7 +137,12 @@ class InstalledApp:
             self.pids.add(int(child))
             self.connected = time.monotonic() - self.started
             self.port = int(port)
-            self.health = read_health(self.port)
+            check_refused_without_secret(self.port)
+            self.helper = self.binary.with_name(
+                "isd-runtime" + (".exe" if os.name == "nt" else "")
+            )
+            self.authorization = read_authorization(self.helper, self.port, env)
+            self.health = read_health(self.port, self.authorization)
             self.pids.add(int(self.health["pid"]))
             if self.health["status"] != "ok" or not str(
                 self.health["python"]
@@ -148,7 +201,7 @@ class InstalledApp:
         if self.process.poll() is not None:
             return False
         try:
-            return int(read_health(self.port)["pid"]) in self.pids
+            return int(read_health(self.port, self.authorization)["pid"]) in self.pids
         except OSError:
             return False
 

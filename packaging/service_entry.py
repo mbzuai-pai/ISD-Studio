@@ -9,7 +9,8 @@ provides the local interfaces that a wheel installs as console scripts:
   isd-runtime mcp ARGS...   the ``isd-studio-mcp`` server, when the build includes it
 
 Both connect to a running local service, such as the desktop's when it is started
-with ``ISD_STUDIO_PORT`` set, or one started with ``isd-runtime cli serve``.
+with ``ISD_STUDIO_PORT`` set, or one started with ``isd-runtime cli serve``. The
+service itself expects the desktop shell to send its per-launch secret on stdin.
 """
 
 import runpy

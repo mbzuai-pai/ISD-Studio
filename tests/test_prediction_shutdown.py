@@ -9,7 +9,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 
-def test_runtime_eof_reaps_active_provider(tmp_path: Path) -> None:
+def test_runtime_eof_reaps_active_provider(tmp_path: Path, launch_secret: str) -> None:
+    secret = launch_secret
     port_file = tmp_path / "provider-port"
     worker = tmp_path / "slow.py"
     worker.write_text(
@@ -31,7 +32,10 @@ def test_runtime_eof_reaps_active_provider(tmp_path: Path) -> None:
         request = urllib.request.Request(
             f"http://127.0.0.1:{port}/predictions",
             data=b'{"sequence":"ACGU"}',
-            headers={"Content-Type": "application/json"},
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {secret}",
+            },
         )
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         try:
@@ -51,6 +55,8 @@ def test_runtime_eof_reaps_active_provider(tmp_path: Path) -> None:
     ):
         assert app.stdin is not None and app.stdout is not None
         try:
+            app.stdin.write(secret + "\n")
+            app.stdin.flush()
             port = int(pool.submit(app.stdout.readline).result(timeout=10))
             pending = pool.submit(predict, port)
             deadline = time.monotonic() + 8

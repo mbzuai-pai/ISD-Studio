@@ -25,7 +25,7 @@ uv run --no-sync isd-studio serve --port 8765
 
 Use the same `ISD_STUDIO_DATA_DIR` as during setup, if you set one. Run one service per data folder.
 
-The service listens only on your own computer (the loopback address 127.0.0.1) and refuses requests that a web browser marks as coming from another website. It does not check which local program is calling: any program running on this computer can use it. Do not run it on a computer that you share with people you do not trust.
+The service listens only on your own computer (the loopback address 127.0.0.1) and refuses requests that a web browser marks as coming from another website. Each time it starts, it creates a secret that every request must carry. The command line, the Python library and the MCP server find it for you when you run them under your own user account, with the same `ISD_STUDIO_DATA_DIR`. Web pages and other people's accounts on the computer cannot use the service. Programs that run under your account and can read your files can, so run only programs you trust.
 
 ## Command line
 
@@ -142,14 +142,20 @@ Save it as `classify.py` and run `uv run --no-sync python classify.py`. `wait` r
 
 ## REST
 
-The service's own interactive reference, with every route and schema, is at [http://127.0.0.1:8765/docs](http://127.0.0.1:8765/docs) while it runs. Jobs are submitted to `POST /jobs` with the operation, project, device and parameters:
+Every request needs the service's secret in an `Authorization` header. `isd-studio auth-header` prints that header, and `curl -H @-` reads it from the pipe, so the secret never appears on a command line, where other accounts could see it. Jobs are submitted to `POST /jobs` with the operation, project, device and parameters:
 
 ```sh
-curl -s "http://127.0.0.1:8765/operations"
-curl -s -H 'Content-Type: application/json' -d '{"operation": "runtime.check_device", "device": "cpu", "parameters": {}}' "http://127.0.0.1:8765/jobs"
+uv run --no-sync isd-studio auth-header | curl -s -H @- "http://127.0.0.1:8765/operations"
+uv run --no-sync isd-studio auth-header | curl -s -H @- -H 'Content-Type: application/json' -d '{"operation": "runtime.check_device", "device": "cpu", "parameters": {}}' "http://127.0.0.1:8765/jobs"
 ```
 
-The response contains the job's `id`. Poll `GET /jobs/ID` until `status` is `succeeded`, `failed` or `cancelled`; a succeeded job has a `result`, a failed one an `error`. Put URLs in quotes: some shells treat `?` in an unquoted URL as a wildcard.
+The response contains the job's `id`. Poll `GET /jobs/ID` until `status` is `succeeded`, `failed` or `cancelled`; a succeeded job has a `result`, a failed one an `error`. Put URLs in quotes: some shells treat `?` in an unquoted URL as a wildcard. Without the header, or with an old one, every route except `GET /health` answers `401`. The secret changes each time the service starts, and it stops working when the service stops.
+
+Every route and schema is described in OpenAPI format at `/openapi.json`:
+
+```sh
+uv run --no-sync isd-studio auth-header | curl -s -H @- "http://127.0.0.1:8765/openapi.json" > openapi.json
+```
 
 ## MCP for AI agents
 
@@ -182,7 +188,7 @@ The [Model Context Protocol](https://modelcontextprotocol.io/) (MCP) lets an AI 
     }
     ```
 
-Each `--allow` grants one permission. Restart the MCP server after changing them.
+Each `--allow` grants one permission. Restart the MCP server after changing them. If you started the service with `ISD_STUDIO_DATA_DIR`, add `"env": {"ISD_STUDIO_DATA_DIR": "/absolute/path/to/data"}` to the server's entry, so that it finds the service's secret.
 
 | Tool | Available when | What it does |
 | --- | --- | --- |
@@ -196,6 +202,6 @@ With no `--allow`, the agent can only read results in its project. Train uses da
 We tested this configuration with the official MCP Python client. With `--allow predict --allow export` the server offered exactly `capabilities`, `export_result`, `job_result`, `job_status` and `predict`. A prediction of yeast tRNA-Phe returned tRNA with probability 0.9999953508377075, identical to the command line. A call to `train` failed with `Unknown tool: train`, and an export named `../outside.json` was refused.
 
 !!! warning "What the grants do not restrict"
-    The grants limit only what the agent does through this MCP server. The Studio service does not authenticate local programs, so an agent that also has a shell, can run code or can make HTTP requests can reach every project directly. Do not give such tools to an agent whose access to Studio must stay within these grants.
+    The MCP server never gives the agent the service's secret, so an agent whose only tools are these, or these and web requests, cannot reach other projects. An agent that can also run commands, run code or read your files can read the secret as any program running as you can, and reach every project directly. Do not give such tools to an agent whose access to Studio must stay within these grants.
 
 The MCP server has no tool for reading files, running commands, installing model files or calling arbitrary REST routes. Its developer guide has a complete Python example: [MCP server](https://github.com/mbzuai-pai/ISD-Studio/blob/main/docs/development/mcp.md).

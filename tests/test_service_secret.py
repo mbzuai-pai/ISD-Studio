@@ -1,0 +1,674 @@
+"""Only the person who started the local service, and the clients they run, can use it.
+
+Every test talks to a real service process over loopback HTTP, as the desktop shell,
+SDK, CLI and MCP server do. Secrets are generated at test time.
+"""
+
+import http.client
+import http.server
+import importlib
+import json
+import os
+import re
+import secrets
+import shutil
+import signal
+import socket
+import stat
+import subprocess
+import sys
+import threading
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import pytest
+from typer.testing import CliRunner
+
+from isd_studio import service_secret
+from isd_studio.cli.app import app as cli_app
+from isd_studio.client import StudioClient, StudioError
+from isd_studio.runtime import OPEN_ROUTES, REFUSED
+from isd_studio.runtime import app as runtime_app
+
+POSIX = os.name != "nt"
+REFUSAL = json.dumps({"detail": REFUSED}, separators=(",", ":")).encode()
+
+
+@dataclass
+class Service:
+    process: "subprocess.Popen[str]"
+    port: int
+    secret: str
+    data: Path
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.port}"
+
+
+@contextmanager
+def sidecar(
+    data: Path, secret: str, *, port: int = 0, code: str = ""
+) -> Iterator[Service]:
+    """The desktop's service, started as the shell starts it."""
+    env = {**os.environ, "ISD_STUDIO_DATA_DIR": str(data), "ISD_STUDIO_PORT": str(port)}
+    argv = (
+        ["-c", f"{code}\nfrom isd_studio import runtime\nruntime.main()"]
+        if code
+        else ["-m", "isd_studio.runtime"]
+    )
+    with subprocess.Popen(
+        [sys.executable, *argv],
+        env=env,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    ) as process:
+        assert process.stdin is not None and process.stdout is not None
+        try:
+            process.stdin.write(secret + "\n")
+            process.stdin.flush()
+            yield Service(process, int(process.stdout.readline()), secret, data)
+        finally:
+            if process.poll() is None:
+                process.stdin.close()
+                try:
+                    process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+
+
+def call(
+    port: int,
+    method: str,
+    path: str,
+    headers: dict[str, str] | list[tuple[str, str]] | None = None,
+    body: object = None,
+) -> tuple[int, dict[str, str], bytes]:
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+    try:
+        conn.putrequest(method, path)
+        data = None if body is None else json.dumps(body).encode()
+        pairs = list(headers.items()) if isinstance(headers, dict) else headers or []
+        if data is not None:
+            pairs += [("Content-Type", "application/json")]
+            pairs += [("Content-Length", str(len(data)))]
+        for name, value in pairs:
+            conn.putheader(name, value)
+        conn.endheaders(data)
+        response = conn.getresponse()
+        return response.status, dict(response.getheaders()), response.read()
+    finally:
+        conn.close()
+
+
+def bearer(secret: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {secret}"}
+
+
+@pytest.fixture(scope="module")
+def service(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Service]:
+    with sidecar(tmp_path_factory.mktemp("data"), secrets.token_hex(32)) as running:
+        yield running
+
+
+# Every route family, with the status the service gives an authorized request.
+# "exports" are the routes clients save results from: stored job results, report
+# files and the registration of exported files as experiment artifacts.
+FAMILIES = [
+    ("workspace", "GET", "/workspace/projects", None, 200),
+    ("workspace", "POST", "/workspace/projects", {"name": "Secret test"}, 201),
+    ("workspace", "GET", "/workspace/projects/999", None, 404),
+    (
+        "workspace",
+        "POST",
+        "/workspace/projects/999/datasets",
+        {"filename": "a.csv", "text": "id,sequence\na,ACGU\n"},
+        404,
+    ),
+    ("workspace", "GET", "/workspace/projects/999/datasets/1/records", None, 404),
+    ("jobs", "GET", "/jobs", None, 200),
+    ("jobs", "POST", "/jobs", {"operation": "runtime.unknown"}, 422),
+    ("jobs", "GET", "/jobs/999", None, 404),
+    ("jobs", "POST", "/jobs/999/cancel", None, 404),
+    ("jobs", "GET", "/operations", None, 200),
+    ("jobs", "GET", "/devices", None, 200),
+    ("models", "GET", "/models", None, 200),
+    ("models", "GET", "/models/heads", None, 409),  # no catalogue in a new folder
+    ("models", "GET", "/models/workflows", None, 200),
+    ("models", "GET", "/providers/riboloop", None, 200),
+    ("models", "POST", "/predictions", {"sequence": "ACGU"}, 503),
+    ("bench", "POST", "/bench/splits", {}, 422),
+    ("bench", "POST", "/bench/metrics", {}, 422),
+    ("bench", "GET", "/bench/projects/999/probes/1", None, 404),
+    ("atlas", "GET", "/atlas", None, 200),
+    ("atlas", "GET", "/atlas/features", None, 422),
+    ("reports", "GET", "/bench/projects/999/reports/1", None, 404),
+    ("exports", "GET", "/jobs/999", None, 404),
+    ("exports", "GET", "/bench/projects/999/reports/2", None, 404),
+    (
+        "exports",
+        "POST",
+        "/workspace/projects/999/experiments",
+        {"name": "export", "dataset_id": 1},
+        404,
+    ),
+    ("runtime", "GET", "/status", None, 200),
+    ("runtime", "GET", "/openapi.json", None, 200),
+]
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body", "authorized"),
+    [case[1:] for case in FAMILIES],
+    ids=[f"{case[0]}:{case[1]} {case[2]}" for case in FAMILIES],
+)
+def test_every_route_family_requires_the_secret(
+    service: Service, method: str, path: str, body: object, authorized: int
+) -> None:
+    missing = call(service.port, method, path, body=body)
+    wrong = call(service.port, method, path, bearer(secrets.token_hex(32)), body)
+    right = call(service.port, method, path, bearer(service.secret), body)
+    assert missing[0] == wrong[0] == 401
+    assert missing[2] == wrong[2] == REFUSAL
+    assert right[0] == authorized
+
+
+def test_every_refusal_is_identical_and_reveals_nothing(service: Service) -> None:
+    attempts: list[list[tuple[str, str]]] = [
+        [],
+        [("Authorization", "")],
+        [("Authorization", "Bearer")],
+        [("Authorization", f"Basic {service.secret}")],
+        [("Authorization", f"Bearer {service.secret[:-1]}")],
+        [("Authorization", f"Bearer {service.secret}0")],
+        [("Authorization", f"Bearer {service.secret.upper()}")],
+        [("Authorization", service.secret)],
+        [("X-ISD-Studio-Secret", service.secret)],
+        # Two credentials are ambiguous, even if one of them is right.
+        [("Authorization", "Bearer 0"), ("Authorization", f"Bearer {service.secret}")],
+    ]
+    replies = {
+        (status, headers.get("www-authenticate"), body)
+        for path in ("/jobs", "/workspace/projects/1", "/no/such/route", "/docs")
+        for headers_sent in attempts
+        for status, headers, body in [call(service.port, "GET", path, headers_sent)]
+    }
+    assert replies == {(401, "Bearer", REFUSAL)}
+    # The scheme name is case-insensitive, as in HTTP.
+    assert (
+        call(
+            service.port, "GET", "/jobs", {"Authorization": "bearer " + service.secret}
+        )[0]
+        == 200
+    )
+
+
+def routes(entries: list[Any], prefix: str = "") -> Iterator[tuple[str, str]]:
+    """Every (method, path) the application serves, through included routers."""
+    for entry in entries:
+        included = getattr(entry, "original_router", None)
+        if included is not None:
+            yield from routes(included.routes, prefix + entry.include_context.prefix)
+        else:
+            for method in sorted(getattr(entry, "methods", None) or {"GET"}):
+                yield method, prefix + entry.path
+
+
+def test_every_route_is_protected_except_the_liveness_probe(service: Service) -> None:
+    assert OPEN_ROUTES == {"/health"}
+    served = list(routes(runtime_app.routes))
+    paths = {path for _, path in served}
+    # The enumeration reaches every documented route, and the pages are gone.
+    assert set(runtime_app.openapi()["paths"]) <= paths
+    assert "/openapi.json" in paths
+    assert "/docs" not in paths and "/redoc" not in paths
+    for method, path in served:
+        concrete = re.sub(r"\{[^}]+\}", "1", path)
+        status = call(service.port, method, concrete)[0]
+        if path in OPEN_ROUTES:
+            assert status == 200, path
+        else:
+            assert status == 401, (
+                f"{method} {path} answered {status} without the secret"
+            )
+
+
+def test_a_route_added_later_is_protected_without_further_code(tmp_path: Path) -> None:
+    added = (
+        "from isd_studio.runtime import app\n"
+        "app.get('/added-later')(lambda: {'private': 'data'})\n"
+    )
+    with sidecar(tmp_path / "data", secrets.token_hex(32), code=added) as running:
+        assert call(running.port, "GET", "/added-later")[0] == 401
+        status, _, body = call(
+            running.port, "GET", "/added-later", bearer(running.secret)
+        )
+        assert (status, json.loads(body)) == (200, {"private": "data"})
+
+
+def test_health_says_only_that_a_service_is_here_and_proves_the_secret(
+    service: Service,
+) -> None:
+    status, _, body = call(service.port, "GET", "/health")
+    assert (status, json.loads(body)) == (
+        200,
+        {"status": "ok", "service": "isd-studio"},
+    )
+    challenge = service_secret.new_challenge()
+    _, _, body = call(
+        service.port, "GET", "/health", {service_secret.CHALLENGE_HEADER: challenge}
+    )
+    reply = json.loads(body)
+    assert reply["proof"] == service_secret.proof(service.secret, challenge)
+    assert service.secret not in body.decode()
+    for invalid in ("short", "g" * 32, "0" * 129):
+        _, _, body = call(
+            service.port, "GET", "/health", {service_secret.CHALLENGE_HEADER: invalid}
+        )
+        assert "proof" not in json.loads(body)
+    # Process details need the secret.
+    assert call(service.port, "GET", "/status")[0] == 401
+    status, _, body = call(service.port, "GET", "/status", bearer(service.secret))
+    assert status == 200 and json.loads(body)["pid"] == service.process.pid
+
+
+def test_cross_origin_requests_stay_refused_with_the_secret(service: Service) -> None:
+    headers = bearer(service.secret) | {"Origin": "https://example.com"}
+    assert call(service.port, "GET", "/jobs", headers)[0] == 403
+    assert call(service.port, "POST", "/jobs/1/cancel", headers)[0] == 403
+
+
+def test_the_service_will_not_start_without_a_strong_secret(tmp_path: Path) -> None:
+    for line in ("", "too-short", "0" * 63, "Z" * 64):
+        result = subprocess.run(
+            [sys.executable, "-m", "isd_studio.runtime"],
+            input=line + "\n",
+            check=False,
+            env={
+                **os.environ,
+                "ISD_STUDIO_DATA_DIR": str(tmp_path),
+                "ISD_STUDIO_PORT": "0",
+            },
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        assert result.returncode != 0 and result.stdout == ""
+        assert "isd-studio serve" in result.stderr
+        assert not line or line not in result.stderr
+    assert not (tmp_path / "run").exists() or not list((tmp_path / "run").iterdir())
+
+
+# The record that clients read ---------------------------------------------------
+
+
+def _windows_aces(path: Path) -> tuple[str, str, list[list[str]]]:
+    sddl = service_secret.windows_security(path)  # type: ignore[attr-defined]
+    found = re.fullmatch(
+        r"O:(?P<owner>\S+?)D:(?P<flags>[A-Z]*)(?P<aces>(\([^)]*\))+)", sddl
+    )
+    assert found, sddl
+    aces = [ace.split(";") for ace in re.findall(r"\(([^)]*)\)", found["aces"])]
+    return found["owner"], found["flags"], aces
+
+
+def test_the_record_is_private_to_its_owner_and_removed_on_stop(
+    private_data_directory: Path,
+) -> None:
+    data = private_data_directory
+    with sidecar(data, secrets.token_hex(32)) as running:
+        record = service_secret.record_path(running.port)
+        assert record.parent == data / "run"
+        assert json.loads(record.read_text()) == {
+            "port": running.port,
+            "pid": running.process.pid,
+            "secret": running.secret,
+        }
+        if POSIX:
+            assert stat.S_IMODE(record.stat().st_mode) == 0o600
+            assert stat.S_IMODE(record.parent.stat().st_mode) == 0o700
+            assert record.stat().st_uid == os.geteuid()
+        else:
+            user = service_secret.user_sid()  # type: ignore[attr-defined]
+            for path, inherit in ((record, ""), (record.parent, "OICI")):
+                owner, flags, aces = _windows_aces(path)
+                assert owner == user and "P" in flags, (path, flags)
+                assert [(a[0], a[1], a[5]) for a in aces] == [("A", inherit, user)]
+                assert aces[0][2] in ("FA", "0x1f01ff")
+        running.process.stdin.close()  # type: ignore[union-attr]
+        assert running.process.wait(timeout=10) == 0
+        assert not record.exists()
+
+
+@pytest.mark.skipif(not POSIX, reason="file modes and umask are POSIX")
+def test_the_record_is_owner_only_before_the_secret_is_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ISD_STUDIO_DATA_DIR", str(tmp_path))
+    modes: list[int] = []
+    real = os.fdopen
+
+    def watched(fd: int, *args: Any, **kwargs: Any) -> Any:
+        modes.append(stat.S_IMODE(os.fstat(fd).st_mode))
+        return real(fd, *args, **kwargs)
+
+    monkeypatch.setattr(os, "fdopen", watched)
+    for mask in (0o000, 0o022, 0o777):
+        old = os.umask(mask)
+        try:
+            with service_secret.service_record(40000 + mask, secrets.token_hex(32)):
+                pass
+        finally:
+            os.umask(old)
+    assert modes == [0o600, 0o600, 0o600]
+
+
+def test_a_stale_record_is_never_sent_to_another_program(
+    private_data_directory: Path,
+) -> None:
+    data = private_data_directory
+    stale = secrets.token_hex(32)
+    with sidecar(data, stale) as crashed:
+        port = crashed.port
+        crashed.process.kill()  # no chance to remove the record
+        crashed.process.wait()
+    record = service_secret.record_path(port)
+    assert stale in record.read_text()
+
+    received: list[str] = []
+
+    class Impostor(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            received.append(f"{self.requestline}\n{self.headers}")
+            body = json.dumps(
+                {"status": "ok", "service": "isd-studio", "proof": "0" * 64}
+            ).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        do_POST = do_GET
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    impostor = http.server.ThreadingHTTPServer(("127.0.0.1", port), Impostor)
+    threading.Thread(target=impostor.serve_forever, daemon=True).start()
+    try:
+        with pytest.raises(StudioError, match="not the ISD Studio service recorded"):
+            StudioClient(f"http://127.0.0.1:{port}").create_project("Private")
+        refused = CliRunner().invoke(
+            cli_app, ["--url", f"http://127.0.0.1:{port}", "operations"]
+        )
+        assert refused.exit_code != 0
+    finally:
+        impostor.shutdown()
+        impostor.server_close()
+    assert received, "the client should have asked the program for its proof"
+    assert all(line.startswith("GET /health ") for line in received)
+    assert not any(stale in line or "Authorization" in line for line in received)
+
+    if POSIX:  # a new service on the same port replaces the stale record
+        with sidecar(data, secrets.token_hex(32), port=port) as restarted:
+            assert StudioClient(restarted.url).create_project("Restarted")["id"] == 1
+            assert stale not in record.read_text()
+
+
+@pytest.mark.skipif(not POSIX, reason="ownership and modes are POSIX")
+def test_records_that_are_not_private_are_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ISD_STUDIO_DATA_DIR", str(tmp_path))
+    with pytest.raises(service_secret.RecordError, match="No ISD Studio service"):
+        service_secret.read_secret(45000)
+    secret = secrets.token_hex(32)
+    with service_secret.service_record(45000, secret) as record:
+        assert service_secret.read_secret(45000) == secret
+        record.chmod(0o644)
+        with pytest.raises(service_secret.RecordError, match="not private"):
+            service_secret.read_secret(45000)
+        record.chmod(0o600)
+        record.parent.chmod(0o777)
+        with pytest.raises(service_secret.RecordError, match="not private"):
+            service_secret.read_secret(45000)
+        record.parent.chmod(0o700)
+        # A record for another port, or a link in place of the record, is not used.
+        os.replace(record, record.with_name("service-45001.json"))
+        record.symlink_to(record.with_name("service-45001.json"))
+        with pytest.raises(service_secret.RecordError, match="not private"):
+            service_secret.read_secret(45000)
+        record.unlink()
+        os.replace(record.with_name("service-45001.json"), record)
+    with service_secret.service_record(45002, secret) as record:
+        os.replace(record, record.with_name("service-45003.json"))
+        with pytest.raises(service_secret.RecordError, match="not private"):
+            service_secret.read_secret(45003)
+
+
+# Clients find the secret without user action ------------------------------------
+
+
+def free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return int(probe.getsockname()[1])
+
+
+@contextmanager
+def serve_command(port: int, log: Path) -> Iterator["subprocess.Popen[bytes]"]:
+    """`isd-studio serve`, as a user starts it in a terminal."""
+    with log.open("wb") as output:
+        process = subprocess.Popen(
+            [sys.executable, "-c", "from isd_studio.cli import main; main()"]
+            + ["serve", "--port", str(port)],
+            stdout=output,
+            stderr=subprocess.STDOUT,
+            start_new_session=POSIX,
+        )
+    try:
+        deadline = time.monotonic() + 60
+        while not service_secret.record_path(port).exists():
+            assert process.poll() is None, log.read_text()
+            assert time.monotonic() < deadline, log.read_text()
+            time.sleep(0.05)
+        yield process
+    finally:
+        if process.poll() is None:
+            if POSIX:
+                process.send_signal(signal.SIGINT)
+            else:
+                process.terminate()
+            try:
+                process.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+
+
+@pytest.mark.skipif(not POSIX, reason="stopped with SIGINT, as CTRL+C in a terminal")
+def test_serve_records_its_secret_and_removes_it_on_ctrl_c(tmp_path: Path) -> None:
+    port = free_port()
+    log = tmp_path / "serve.log"
+    with serve_command(port, log) as process:
+        record = service_secret.record_path(port)
+        secret = service_secret.read_secret(port)
+        sdk = StudioClient(f"http://127.0.0.1:{port}")
+        assert sdk.create_project("Served")["id"] == 1
+        assert "models.predict" in sdk.operations()
+        # The CLI and the documented curl recipe find it too.
+        cli = CliRunner().invoke(cli_app, ["--url", sdk_url(port), "operations"])
+        assert cli.exit_code == 0 and "models.predict" in cli.stdout
+        if shutil.which("curl"):
+            header = subprocess.run(
+                [sys.executable, "-c", "from isd_studio.cli import main; main()"]
+                + ["--url", sdk_url(port), "auth-header"],
+                capture_output=True,
+                check=True,
+            ).stdout
+            fetched = subprocess.run(
+                ["curl", "-s", "-H", "@-", f"{sdk_url(port)}/operations"],
+                input=header,
+                capture_output=True,
+                check=True,
+            )
+            assert "models.predict" in json.loads(fetched.stdout)["operations"]
+        process.send_signal(signal.SIGINT)
+        assert process.wait(timeout=15) in (0, 130)  # 130: ended by CTRL+C
+        assert not record.exists()
+    assert secret not in log.read_text()
+
+
+def sdk_url(port: int) -> str:
+    return f"http://127.0.0.1:{port}"
+
+
+def test_studio_client_with_defaults_finds_the_service_on_8765(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ISD_STUDIO_DATA_DIR", str(tmp_path / "data"))
+    try:
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 8765))
+    except OSError:
+        pytest.skip("port 8765 is in use on this computer")
+    with sidecar(tmp_path / "data", secrets.token_hex(32), port=8765):
+        assert StudioClient().create_project("Defaults")["id"] == 1
+
+
+def test_a_restarted_service_is_found_again_by_a_long_lived_client(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = tmp_path / "data"
+    monkeypatch.setenv("ISD_STUDIO_DATA_DIR", str(data))
+    with sidecar(data, secrets.token_hex(32)) as first:
+        port = first.port
+        sdk = StudioClient(first.url)
+        assert sdk.create_project("Before")["id"] == 1
+    if not POSIX:
+        return  # immediate reuse of the same port is a POSIX convenience
+    with sidecar(data, secrets.token_hex(32), port=port):
+        assert sdk.create_project("After")["id"] == 2
+
+
+# The secret stays out of everything a user or an agent can see ------------------
+
+PREDICT = {
+    "model": "10M-Alpha",
+    "workflow": "rna_classification",
+    "seed": 44,
+    "depth": 12,
+    "records": [{"id": "trna", "sequence": "GCGGAUUUAGCUCAGUUGGGAGAGCGCCAGACUGAAGA"}],
+}
+
+
+async def _agent_session(url: str, project: int, exports: Path) -> list[str]:
+    import asyncio
+
+    from mcp import Client, StdioServerParameters
+
+    args = ["-m", "isd_studio.mcp", "--url", url, "--project-id", str(project)]
+    args += ["--workspace", str(exports), "--allow", "predict", "--allow", "export"]
+    env = {"ISD_STUDIO_DATA_DIR": os.environ["ISD_STUDIO_DATA_DIR"]}
+    seen: list[str] = []
+    async with Client(
+        StdioServerParameters(command=sys.executable, args=args, env=env)
+    ) as agent:
+
+        async def tool(name: str, arguments: dict[str, Any]) -> Any:
+            reply = await agent.call_tool(name, arguments)
+            seen.append(reply.model_dump_json())
+            return reply
+
+        seen.append((await agent.list_tools()).model_dump_json())
+        await tool("capabilities", {})
+        job = await tool("predict", {"parameters": PREDICT, "device": "cpu"})
+        key = job.structured_content["id"]
+        for _ in range(400):
+            state = (await tool("job_status", {"job_id": key})).structured_content
+            if state["status"] in {"succeeded", "failed", "cancelled"}:
+                break
+            await asyncio.sleep(0.05)
+        assert state["status"] == "succeeded", state
+        await tool("job_result", {"job_id": key})
+        assert not (
+            await tool("export_result", {"job_id": key, "filename": "agent.json"})
+        ).is_error
+        # Errors from the service reach the agent too.
+        await tool("predict", {"parameters": PREDICT, "device": "tpu"})
+        await tool("job_status", {"job_id": 10**6})
+        await tool("export_result", {"job_id": key, "filename": "../outside.json"})
+    return seen
+
+
+@pytest.mark.skipif(not POSIX, reason="the provider double is a POSIX shell script")
+def test_the_secret_is_absent_from_logs_records_exports_and_tool_results(
+    tmp_path: Path, private_data_directory: Path
+) -> None:
+    import asyncio
+
+    sys.path.insert(0, str(Path(__file__).parents[1] / "examples"))
+    try:
+        install_double = importlib.import_module("provider_double").install_double
+    finally:
+        sys.path.pop(0)
+    data = private_data_directory
+    install_double(data)
+    exports = tmp_path / "exports"
+    exports.mkdir()
+    port = free_port()
+    log = tmp_path / "serve.log"
+    url = sdk_url(port)
+    visible: list[str] = []
+    with serve_command(port, log) as process:
+        secret = service_secret.read_secret(port)
+        # Process arguments and, where the system shows it, the environment.
+        visible.append(
+            subprocess.run(
+                ["ps", "-ww", "-o", "command=", "-p", str(process.pid)],
+                capture_output=True,
+                check=False,
+                text=True,
+            ).stdout
+        )
+        if Path(f"/proc/{process.pid}/environ").exists():
+            visible.append(Path(f"/proc/{process.pid}/environ").read_bytes().decode())
+        sdk = StudioClient(url)
+        project = sdk.create_project("Leak check")["id"]
+        fasta = tmp_path / "input.fasta"
+        fasta.write_text(">trna\nGCGGAUUUAGCUCAGUUGGGAGAGCGCCAGACUGAAGA\n")
+        visible.append(json.dumps(sdk.import_dataset(project, fasta)))
+        job = sdk.predict(PREDICT, project_id=project, device="cpu")
+        visible.append(json.dumps(sdk.wait(job["id"], timeout=120)))
+        sdk.export(job["id"], exports / "sdk.json")
+        cli = CliRunner()
+        params = tmp_path / "predict.json"
+        params.write_text(json.dumps(PREDICT))
+        for command in (
+            ["predict", str(params), "--project", str(project), "--device", "cpu"],
+            ["jobs", "--project", str(project)],
+            ["result", str(job["id"]), "--output", str(exports / "cli.json")],
+            ["result", "999999"],
+            ["submit", "missing.operation", str(params)],
+        ):
+            shown = cli.invoke(cli_app, ["--url", url, *command])
+            visible.append(shown.output)
+        visible += asyncio.run(_agent_session(url, project, exports))
+        _, _, body = call(
+            port, "POST", "/predictions", bearer(secret), {"sequence": "ACGU"}
+        )
+        visible.append(body.decode())
+    assert {p.name for p in exports.iterdir()} == {"sdk.json", "cli.json", "agent.json"}
+    for text in visible:
+        assert secret not in text
+    assert secret not in log.read_text()
+    assert not service_secret.record_path(port).exists()
+    for path in [*data.rglob("*"), *exports.rglob("*")]:
+        if path.is_file():
+            assert secret.encode() not in path.read_bytes(), path

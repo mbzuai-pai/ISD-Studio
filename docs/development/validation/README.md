@@ -93,7 +93,7 @@ The release gate records one row per check with its reference, fixture, toleranc
 - `known (Dn)` is an expected failure tied to a discrepancy;
 - `info` is a characterisation without a pass criterion;
 - `not run` marks a check that could not run, which fails the gate unless the caller allows that check by name (`--allow-not-run`);
-- `not verified (allowed)` is reserved for the optional raw-HTTP leg once the service requires a secret.
+- `not verified (allowed)` is reserved for an optional leg that cannot run; no check uses it at present.
 
 Each area must also write exactly the number of rows its pinned resources imply (the `row manifest` rows), so an area that returns early fails. The complete ledger for the run on CPU and Apple GPU is [results/results.md](results/results.md) (machine-readable: [results/results.json](results/results.json)). The tables below summarise it. `known (Dn)` rows are expected failures tied to a discrepancy.
 
@@ -203,7 +203,7 @@ The CI subset adds 14 seeds of group splits and 28 seeded similarity splits with
 
 ### Agreement across interfaces
 
-All four requests went to one runtime and one project. Each was submitted, read and exported through the Python SDK and the CLI (the `submit`, `result` and `result --output` commands). The three MCP tools were driven with the official MCP client over stdio, with grants for predict, interpret, train and export. The SDK result is the baseline. The HTTP routes were also called directly, as one optional leg: once the service requires a secret ([#54](https://github.com/mbzuai-pai/ISD-Studio/issues/54)), that leg records itself as not verified, and the SDK, CLI and MCP comparisons keep working.
+All four requests went to one runtime and one project. Each was submitted, read and exported through the Python SDK and the CLI (the `submit`, `result` and `result --output` commands). The three MCP tools were driven with the official MCP client over stdio, with grants for predict, interpret, train and export. The SDK result is the baseline. The HTTP routes were also called directly, without a client library. The service did not yet require a secret in the recorded run; since [#54](https://github.com/mbzuai-pai/ISD-Studio/issues/54) the gate sends the `Authorization` header that `isd-studio auth-header` prints, as the user guide does for curl, and this leg remains a required check.
 
 | Operation | SDK = CLI | MCP = SDK | HTTP routes = SDK |
 | --- | --- | --- | --- |

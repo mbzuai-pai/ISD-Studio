@@ -18,12 +18,14 @@ interfaces, determinism.
 
 import argparse
 import asyncio
+import functools
 import hashlib
 import http.client
 import json
 import math
 import os
 import random
+import secrets
 import statistics
 import subprocess
 import sys
@@ -1543,6 +1545,9 @@ def runtime(data: Path) -> Iterator[str]:
     ) as process:
         assert process.stdout is not None and process.stdin is not None
         try:
+            # As the desktop shell does: a per-launch secret on the service's stdin.
+            process.stdin.write(secrets.token_hex(32) + "\n")
+            process.stdin.flush()
             port = int(process.stdout.readline())
             yield f"http://127.0.0.1:{port}"
         finally:
@@ -1553,8 +1558,18 @@ def runtime(data: Path) -> Iterator[str]:
                 process.kill()
 
 
-class AuthenticationRequired(RuntimeError):
-    """The local service refused an unauthenticated request (planned in #54)."""
+@functools.cache
+def documented_authorization(url: str) -> str:
+    """The Authorization header, obtained as the user guide does for curl."""
+    from typer.testing import CliRunner
+
+    from isd_studio.cli.app import app
+
+    printed = CliRunner().invoke(app, ["--url", url, "auth-header"])
+    name, _, value = printed.stdout.strip().partition(": ")
+    if printed.exit_code != 0 or name != "Authorization":
+        raise RuntimeError(f"`isd-studio auth-header` exited {printed.exit_code}")
+    return value
 
 
 def raw_http(url: str, method: str, path: str, body: object = None) -> Any:
@@ -1564,16 +1579,12 @@ def raw_http(url: str, method: str, path: str, body: object = None) -> Any:
     )
     try:
         data = None if body is None else json.dumps(body)
-        conn.request(
-            method,
-            path,
-            body=data,
-            headers={} if body is None else {"Content-Type": "application/json"},
-        )
+        headers = {"Authorization": documented_authorization(url)}
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+        conn.request(method, path, body=data, headers=headers)
         response = conn.getresponse()
         raw = response.read()
-        if response.status in (401, 403):
-            raise AuthenticationRequired(f"HTTP {response.status}")
         if not 200 <= response.status < 300:
             raise RuntimeError(f"HTTP {response.status}: {raw[:300]!r}")
         return json.loads(raw)
@@ -1583,18 +1594,15 @@ def raw_http(url: str, method: str, path: str, body: object = None) -> Any:
 
 def raw_http_submit(
     url: str, operation: str, params: dict[str, Any], project: int, device: str
-) -> tuple[int | None, str]:
-    """Submit through POST /jobs; once the service requires a secret, report it as unverified."""
+) -> int:
+    """Submit through POST /jobs with the documented Authorization header."""
     body = {
         "operation": operation,
         "parameters": params,
         "project_id": project,
         "device": device,
     }
-    try:
-        return int(raw_http(url, "POST", "/jobs", body)["id"]), ""
-    except AuthenticationRequired as error:
-        return None, f"the service requires authentication ({error})"
+    return int(raw_http(url, "POST", "/jobs", body)["id"])
 
 
 def _csv(rows: list[dict[str, str]], columns: list[str]) -> str:
@@ -2200,9 +2208,7 @@ def area_interfaces(ledger: Ledger, work: Path, device: str) -> None:
             via_cli = (
                 json.loads(invoked.stdout)["id"] if invoked.exit_code == 0 else None
             )
-            via_http, http_note = raw_http_submit(
-                url, operation, params, project, device
-            )
+            via_http = raw_http_submit(url, operation, params, project, device)
             jobs = [j for j in (via_sdk, via_cli, via_http) if j is not None]
             rows = [sdk.wait(j, timeout=1800) for j in jobs]
             if via_cli is None or any(r["status"] != "succeeded" for r in rows):
@@ -2239,30 +2245,18 @@ def area_interfaces(ledger: Ledger, work: Path, device: str) -> None:
                 measured=f"results {'identical' if bitwise else ('identical apart from artifact IDs' if same else 'DIFFERENT')}; export {'byte-identical' if same_bytes else ('identical apart from artifact IDs' if same_export else 'DIFFERENT')}",
                 ok=same and same_export and (same_bytes or name == "train"),
             )
-            if via_http is not None:
-                http_result = raw_http(url, "GET", f"/jobs/{via_http}")["result"]
-                ledger.add(
-                    "interfaces",
-                    f"{operation} HTTP routes = SDK ({device})",
-                    reference="POST /jobs and GET /jobs/{id} without a client library",
-                    fixture="same request",
-                    tolerance="identical results apart from artifact IDs",
-                    measured="identical"
-                    if stable(http_result) == stable(sdk_result)
-                    else "DIFFERENT",
-                    ok=stable(http_result) == stable(sdk_result),
-                )
-            else:
-                ledger.add(
-                    "interfaces",
-                    f"{operation} HTTP routes = SDK ({device})",
-                    reference="POST /jobs and GET /jobs/{id} without a client library",
-                    fixture="same request",
-                    tolerance="identical results apart from artifact IDs",
-                    measured="",
-                    ok=None,
-                    not_verified=http_note,
-                )
+            http_result = raw_http(url, "GET", f"/jobs/{via_http}")["result"]
+            ledger.add(
+                "interfaces",
+                f"{operation} HTTP routes = SDK ({device})",
+                reference="POST /jobs and GET /jobs/{id} without a client library, with the Authorization header from `isd-studio auth-header`",
+                fixture="same request",
+                tolerance="identical results apart from artifact IDs",
+                measured="identical"
+                if stable(http_result) == stable(sdk_result)
+                else "DIFFERENT",
+                ok=stable(http_result) == stable(sdk_result),
+            )
             ledger.data.setdefault("interface_results", {})[name] = bitwise
             reference_rows[name] = (sdk_result, exported)
         # MCP tools (PR #46) for the three operations they expose.
@@ -2331,8 +2325,11 @@ async def mcp_session(
     for grant in ("predict", "interpret", "train", "export"):
         args += ["--allow", grant]
     out: dict[str, tuple[Any, str]] = {}
+    # MCP hosts pass a reduced environment: name the data folder whose service
+    # record the server reads, as a host configuration would.
+    env = {"ISD_STUDIO_DATA_DIR": os.environ["ISD_STUDIO_DATA_DIR"]}
     async with Client(
-        StdioServerParameters(command=sys.executable, args=args)
+        StdioServerParameters(command=sys.executable, args=args, env=env)
     ) as agent:
         for name, (_operation, params) in requests.items():
             launch = await agent.call_tool(

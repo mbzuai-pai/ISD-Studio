@@ -13,9 +13,22 @@ use tauri::Manager;
 /// Menu item that opens the licences and third-party notices shipped in the package.
 const NOTICES_MENU_ID: &str = "third-party-notices";
 
+/// The service the shell started. `secret` authenticates the shell's requests to it; it
+/// stays in this process and never reaches the webview, arguments, environment or logs.
 struct Runtime {
     child: Child,
     port: u16,
+    secret: String,
+}
+
+/// A per-launch service secret: 32 bytes from the operating system's secure random
+/// source, as 64 lowercase hexadecimal characters.
+fn new_secret() -> Result<String, String> {
+    let mut bytes = [0u8; 32];
+    if let Err(error) = getrandom::fill(&mut bytes) {
+        return Err(format!("no secure random source: {error}"));
+    }
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 impl Drop for Runtime {
@@ -42,11 +55,21 @@ fn start_runtime() -> Result<Runtime, Box<dyn std::error::Error>> {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x08000000); // CREATE_NO_WINDOW
     }
+    let secret = new_secret()?;
     let child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;
-    let mut runtime = Runtime { child, port: 0 };
+    let mut runtime = Runtime {
+        child,
+        port: 0,
+        secret,
+    };
+    // The secret goes to the service over its private stdin pipe, which stays open
+    // afterwards: its end tells the service to stop.
+    let stdin = runtime.child.stdin.as_mut().expect("piped stdin");
+    writeln!(stdin, "{}", runtime.secret)?;
+    stdin.flush()?;
     let stdout = runtime.child.stdout.take().expect("piped stdout");
     let (sender, receiver) = mpsc::channel();
     std::thread::spawn(move || {
@@ -69,12 +92,13 @@ fn connect(state: &RuntimeState) -> Result<(u16, u32), Box<dyn std::error::Error
         Some(runtime) => runtime,
         None => state.insert(start_runtime()?),
     };
-    let url = format!("http://127.0.0.1:{}/health", runtime.port);
+    let url = format!("http://127.0.0.1:{}/status", runtime.port);
     let health: serde_json::Value = reqwest::blocking::Client::builder()
         .no_proxy()
         .timeout(Duration::from_secs(15))
         .build()?
         .get(url)
+        .bearer_auth(&runtime.secret)
         .send()?
         .error_for_status()?
         .json()?;

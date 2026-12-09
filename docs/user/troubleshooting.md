@@ -14,6 +14,18 @@ Find the message you see in the left column. Messages from the example script st
 | A setup command stops before its final `ready` line | Usually a network interruption. Run the same command again; completed downloads are kept. |
 | The setup prompt `[y/N]` does nothing | Type `y` and press Enter. Pressing Enter alone means no, and the command exits without downloading. |
 
+## Connecting to the service
+
+The command line, the Python library and the MCP server find the running service's secret by themselves. These messages mean that they could not.
+
+| Message | What it means and what to do |
+| --- | --- |
+| `No ISD Studio service started by you was found at 127.0.0.1:8765.` | No service is running on that port under your user account, or it uses another data folder. Start one with `uv run --no-sync isd-studio serve --port 8765`. If you started it with `ISD_STUDIO_DATA_DIR`, set the same value in this terminal, or in the `env` of the MCP server's entry. |
+| `The program at 127.0.0.1:8765 is not the ISD Studio service recorded for that port, so nothing was sent to it.` | The service stopped without cleaning up, and another program now uses its port. Start the service again. |
+| `The record of the ISD Studio service at 127.0.0.1:8765 is not private to you, so it was not used.` | The service's record in your data folder can be read or changed by other accounts. Stop the service, delete the file the message names, keep the data folder private to your account, and start the service again. |
+| `HTTP 401: This request needs the secret of the ISD Studio service.` | A request without the service's current secret, for example from curl without `isd-studio auth-header \| curl -H @-`, or with a header saved before the service restarted. See [Scripts and AI agents](interfaces.md#rest). |
+| `The Studio service expects the program that starts it to send a service secret on standard input.` | The desktop app's service program was started on its own. Start the service with `isd-studio serve` instead. |
+
 ## Results that differ from the expected output
 
 The comparison table at the end of each run lists every check as `pass`, `FAIL`, `note` or `skipped`.

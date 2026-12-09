@@ -13,14 +13,19 @@ pub(super) fn request(
     route: &str,
 ) -> Result<RequestBuilder, String> {
     let state = app.state::<RuntimeState>();
-    let state = state.lock().map_err(|_| "Runtime lock unavailable")?;
-    let port = state.as_ref().ok_or("Local runtime is disconnected")?.port;
+    let mut state = state.lock().map_err(|_| "Runtime lock unavailable")?;
+    let runtime = state.as_mut().ok_or("Local runtime is disconnected")?;
+    // Once the service has exited, another program may hold its port: send it nothing.
+    if !matches!(runtime.child.try_wait(), Ok(None)) {
+        return Err("The local runtime has stopped. Restart ISD Studio.".into());
+    }
     let client = reqwest::Client::builder()
         .no_proxy()
         .timeout(Duration::from_secs(180))
         .build()
         .map_err(|error| error.to_string())?;
-    Ok(client.request(method, format!("http://127.0.0.1:{port}{route}")))
+    let url = format!("http://127.0.0.1:{}{route}", runtime.port);
+    Ok(client.request(method, url).bearer_auth(&runtime.secret))
 }
 
 pub(super) async fn response(request: RequestBuilder) -> Result<Value, String> {

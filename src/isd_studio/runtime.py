@@ -1,5 +1,6 @@
-"""Loopback service owned by the desktop process."""
+"""Loopback service owned by the desktop process or by `isd-studio serve`."""
 
+import hmac
 import os
 import platform
 import socket
@@ -8,14 +9,16 @@ import sys
 import threading
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from typing import Any
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.types import ASGIApp, Receive, Scope, Send
 
-from isd_studio import bench_api, jobs_api
+from isd_studio import bench_api, jobs_api, service_secret
 from isd_studio.atlas import api as atlas_api
 from isd_studio.atlas.acquire import resource_cli as atlas_cli
 from isd_studio.core.provider import JsonValue, dispatch
@@ -44,12 +47,68 @@ async def lifespan(service: FastAPI) -> AsyncIterator[None]:
         jobs.close()
 
 
-app = FastAPI(lifespan=lifespan)
+# The only route served without the service secret. It says that a Studio service is
+# listening and, when asked, proves that this service knows the secret in a client's
+# record, so that the client checks the service before sending the secret itself.
+OPEN_ROUTES = frozenset({"/health"})
+REFUSED = (
+    "This request needs the secret of the ISD Studio service. The Python library, "
+    "command line and MCP server send it for you; for other programs, run "
+    "`isd-studio auth-header`."
+)
+
+
+class RequireSecret:
+    """Refuse every request except OPEN_ROUTES unless it carries the service secret.
+
+    The check wraps the whole application, so a route added later is protected without
+    further code. A missing, malformed or wrong secret gets one identical refusal, and an
+    unknown path gets it too, so a refused caller learns nothing about the service.
+    """
+
+    def __init__(self, inner: ASGIApp) -> None:
+        self.inner = inner
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "websocket":
+            await send({"type": "websocket.close", "code": 1008})
+            return
+        if (
+            scope["type"] == "http"
+            and scope["path"] not in OPEN_ROUTES
+            and not _authorized(scope)
+        ):
+            refusal = JSONResponse(
+                status_code=401,
+                content={"detail": REFUSED},
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+            await refusal(scope, receive, send)
+            return
+        await self.inner(scope, receive, send)
+
+
+def _authorized(scope: Scope) -> bool:
+    expected = getattr(scope["app"].state, "service_secret", None)
+    values = [v for k, v in scope["headers"] if k == b"authorization"]
+    if not isinstance(expected, str) or len(values) != 1:
+        return False
+    scheme, _, token = values[0].partition(b" ")
+    # Compare in constant time; the length of a valid secret is public.
+    return scheme.lower() == b"bearer" and hmac.compare_digest(
+        token.strip(), expected.encode("ascii")
+    )
+
+
+# A browser cannot attach the secret to a page it opens, and the interactive pages load
+# their scripts from a CDN, so they are not served. /openapi.json needs the secret.
+app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None)
 app.include_router(jobs_api.router)
 app.include_router(atlas_api.router)
 app.include_router(bench_api.router)
 app.include_router(models_api.router)
 app.include_router(workspace_router)
+app.add_middleware(RequireSecret)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 
 
@@ -73,7 +132,18 @@ def operations() -> dict[str, list[str]]:
 
 
 @app.get("/health")
-def health() -> dict[str, str | int]:
+def health(request: Request) -> dict[str, str]:
+    """Liveness without the secret: only that a Studio service is listening here."""
+    reply = {"status": "ok", "service": "isd-studio"}
+    challenge = request.headers.get(service_secret.CHALLENGE_HEADER, "")
+    secret = getattr(request.app.state, "service_secret", None)
+    if isinstance(secret, str) and service_secret.is_challenge(challenge):
+        reply["proof"] = service_secret.proof(secret, challenge)
+    return reply
+
+
+@app.get("/status")
+def status() -> dict[str, str | int]:
     return {"status": "ok", "pid": os.getpid(), "python": platform.python_version()}
 
 
@@ -137,31 +207,54 @@ def predict_rna(body: PredictionInput) -> dict[str, JsonValue]:
     }
 
 
+def server(**options: Any) -> uvicorn.Server:
+    config = uvicorn.Config(app, loop="asyncio", http="h11", ws="none", **options)
+    return uvicorn.Server(config)
+
+
+def serve(
+    service: uvicorn.Server, port: int, secret: str, ready: Callable[[int], None]
+) -> None:
+    """Bind the loopback port, record the service for its user's clients, then serve.
+
+    The record is written only once the port is bound, so a service that cannot bind
+    never replaces the record of the one already listening, and it is removed on stop.
+    """
+    if not service_secret.is_secret(secret):
+        raise ValueError("A service secret has 64 lowercase hexadecimal characters.")
+    app.state.service_secret = secret
+    with socket.socket() as listener:
+        if os.name != "nt":
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind(("127.0.0.1", port))
+        listener.listen()
+        bound = int(listener.getsockname()[1])
+        with service_secret.service_record(bound, secret):
+            ready(bound)
+            service.run(sockets=[listener])
+
+
 def main() -> None:
-    config = uvicorn.Config(
-        app,
-        loop="asyncio",
-        http="h11",
-        ws="none",
-        log_config=None,
-        timeout_graceful_shutdown=2,
-    )
-    server = uvicorn.Server(config)
+    """The desktop's service: the secret arrives on stdin, and EOF stops it."""
+    try:
+        secret = service_secret.read_launch_secret(sys.stdin.buffer)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    service = server(log_config=None, timeout_graceful_shutdown=2)
 
     def stop_when_owner_exits() -> None:
         sys.stdin.buffer.read()
-        server.should_exit = True
+        service.should_exit = True
         riboloop.stop_predictions()
         jobs = getattr(app.state, "jobs", None)
         if jobs is not None:
             jobs.close()
 
-    with socket.socket() as listener:
-        listener.bind(("127.0.0.1", int(os.environ.get("ISD_STUDIO_PORT", "0"))))
-        listener.listen()
-        print(listener.getsockname()[1], flush=True)
+    def ready(port: int) -> None:
+        print(port, flush=True)
         threading.Thread(target=stop_when_owner_exits, daemon=True).start()
-        server.run(sockets=[listener])
+
+    serve(service, int(os.environ.get("ISD_STUDIO_PORT", "0")), secret, ready)
 
 
 if __name__ == "__main__":

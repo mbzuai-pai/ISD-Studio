@@ -34,18 +34,42 @@ def configure(
 def serve(port: Annotated[int, typer.Option(min=1, max=65535)] = 8765) -> None:
     """Start the shared FastAPI service on the local loopback interface."""
     try:
-        import uvicorn
-
+        from isd_studio import runtime, service_secret
         from isd_studio.providers import riboloop
-        from isd_studio.runtime import app as runtime
     except ModuleNotFoundError as exc:
         raise typer.BadParameter(
             "Install isd-studio[runtime,cli] to start the service."
         ) from exc
+
+    def ready(bound: int) -> None:
+        typer.echo(
+            f"ISD Studio is serving at http://127.0.0.1:{bound} (press CTRL+C to "
+            "stop). Clients you run find its secret; for curl, see "
+            "`isd-studio auth-header --help`.",
+            err=True,
+        )
+
     try:
-        uvicorn.run(runtime, host="127.0.0.1", port=port, timeout_graceful_shutdown=4)
+        runtime.serve(
+            runtime.server(timeout_graceful_shutdown=4),
+            port,
+            service_secret.new_secret(),
+            ready,
+        )
     finally:
         riboloop.stop_predictions()
+
+
+@app.command("auth-header")
+def auth_header(ctx: typer.Context) -> None:
+    """Print the Authorization header of the service at --url, for curl or scripts.
+
+    The service must have been started by you. Pass the header without putting the
+    secret on a command line, for example
+    `isd-studio auth-header | curl -H @- http://127.0.0.1:8765/operations`.
+    Treat it like a password: it lets any program use the service until it stops.
+    """
+    typer.echo(f"Authorization: {client(ctx).authorization()}")
 
 
 @app.command()

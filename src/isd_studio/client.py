@@ -1,5 +1,6 @@
 """Synchronous client for a local ISD Studio runtime."""
 
+import hmac
 import http.client
 import json
 import time
@@ -7,6 +8,7 @@ from pathlib import Path
 from typing import Any, cast
 from urllib.parse import urlsplit
 
+from isd_studio import service_secret
 from isd_studio.core.provider import JsonValue
 
 DEFAULT_URL = "http://127.0.0.1:8765"
@@ -39,33 +41,78 @@ class StudioClient:
             )
         self.port = location.port or 80
         self.timeout = timeout
+        self._authorization: str | None = None
 
-    def _request(self, method: str, path: str, payload: object | None = None) -> bytes:
+    def _send(
+        self, method: str, path: str, data: bytes | None, headers: dict[str, str]
+    ) -> tuple[int, str, bytes]:
         # A direct loopback connection uses neither HTTP proxies nor redirects.
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=self.timeout)
         try:
-            data = (
-                None
-                if payload is None
-                else json.dumps(payload, allow_nan=False).encode()
-            )
-            headers = {} if data is None else {"Content-Type": "application/json"}
             conn.request(method, path, body=data, headers=headers)
             response = conn.getresponse()
-            raw = response.read()
-            if not 200 <= response.status < 300:
-                try:
-                    detail = json.loads(raw)["detail"]
-                except (ValueError, KeyError, TypeError):
-                    detail = response.reason
-                raise StudioError(f"HTTP {response.status}: {detail}", response.status)
-            return raw
+            return response.status, response.reason, response.read()
         except (OSError, http.client.HTTPException) as exc:
             raise StudioError(
                 f"Cannot reach Studio at 127.0.0.1:{self.port}: {exc}"
             ) from exc
         finally:
             conn.close()
+
+    def authorization(self) -> str:
+        """The Authorization header value for this service, for tools that build
+        their own requests. It is a password for the running service: do not log it.
+
+        The secret comes from the record that the service wrote for its own user.
+        Before it is used, the program listening on the port must prove that it
+        knows the same secret, so a record left behind by a service that stopped is
+        never sent to another program that has taken the port since.
+        """
+        if self._authorization is None:
+            try:
+                secret = service_secret.read_secret(self.port)
+            except service_secret.RecordError as exc:
+                raise StudioError(str(exc)) from exc
+            challenge = service_secret.new_challenge()
+            status, _, raw = self._send(
+                "GET", "/health", None, {service_secret.CHALLENGE_HEADER: challenge}
+            )
+            try:
+                answer = json.loads(raw)["proof"] if status == 200 else None
+            except (ValueError, KeyError, TypeError):
+                answer = None
+            if not isinstance(answer, str) or not hmac.compare_digest(
+                answer, service_secret.proof(secret, challenge)
+            ):
+                raise StudioError(
+                    f"The program at 127.0.0.1:{self.port} is not the ISD Studio "
+                    "service recorded for that port, so nothing was sent to it. The "
+                    "record may be left over from a service that stopped: start "
+                    "Studio again."
+                )
+            self._authorization = f"Bearer {secret}"
+        return self._authorization
+
+    def _request(self, method: str, path: str, payload: object | None = None) -> bytes:
+        data = (
+            None if payload is None else json.dumps(payload, allow_nan=False).encode()
+        )
+        headers = {} if data is None else {"Content-Type": "application/json"}
+        for attempt in (1, 2):
+            headers["Authorization"] = self.authorization()
+            status, reason, raw = self._send(method, path, data, headers)
+            if status == 401 and attempt == 1:
+                # The service may have been restarted on this port with a new secret.
+                self._authorization = None
+                continue
+            break
+        if not 200 <= status < 300:
+            try:
+                detail = json.loads(raw)["detail"]
+            except (ValueError, KeyError, TypeError):
+                detail = reason
+            raise StudioError(f"HTTP {status}: {detail}", status)
+        return raw
 
     def _object(
         self, method: str, path: str, payload: object | None = None
