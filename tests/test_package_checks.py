@@ -53,6 +53,29 @@ def test_native_files_are_matched_by_content(tmp_path: Path) -> None:
     assert "not covered" in problem("libextra.so", b"\x7fELF")
 
 
+@pytest.mark.parametrize(
+    ("relative", "problem"),
+    [
+        ("resources/torch/lib/libtorch_cpu.dylib", "Optional provider content"),
+        ("lib/python3.11/nvidia/cudnn/include/cudnn.h", "Optional provider content"),
+        ("lib/triton/_c/include.txt", "Optional provider content"),
+        ("lib/libcudnn.so.9", "NVIDIA CUDA library"),
+        ("bin/cublas64_12.dll", "NVIDIA CUDA library"),
+        ("lib/libcudart.so.12.8.90", "NVIDIA CUDA library"),
+        ("lib/libnccl.so.2", "NVIDIA CUDA library"),
+        ("heads/model.safetensors", "Model weights"),
+        ("resources/notices/third-party-notices.txt", None),
+        ("isd-runtime", None),
+    ],
+)
+def test_pytorch_and_nvidia_content_is_refused(
+    relative: str, problem: str | None
+) -> None:
+    # Provider setup installs PyTorch and, for the CUDA build, NVIDIA's libraries on
+    # the user's computer; Studio's installers must never contain them (#69).
+    assert load("inspect_package").excluded(relative) == problem
+
+
 def unused_port() -> int:
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
