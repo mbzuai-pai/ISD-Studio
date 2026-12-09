@@ -1,17 +1,19 @@
 """Record the Compare page's development fixture from the runtime's own comparison code.
 
 The desktop fixture (apps/desktop/src/fixture/runtime.ts) answers ``bench.compare`` for its "Probe benchmark"
-project with results recorded here, so every number and sentence the page shows in development and in the
-Playwright specs is the runtime's. This script defines the project's datasets (record IDs, targets, groups and
-predefined splits; the fixture adds the sequences) and its finished training jobs (split, held-out predictions),
-runs ``isd_studio.reports`` on every comparison the fixture can be asked for (each ordering of each set of
-comparable heads, with each analysis unit), and writes all of it as JSON between the markers in runtime.ts.
+project from comparisons.json, which this script writes, so every number and sentence the page shows in development
+and in the Playwright specs is the runtime's. The script defines the project's synthetic inputs: its datasets (record
+IDs, targets, groups and predefined splits; the fixture adds the sequences), its finished training jobs (split, units,
+held-out predictions) and the comparison jobs of its demo. It runs ``isd_studio.reports`` on every comparison the
+fixture can be asked for (each ordering of each set of comparable heads, with each analysis unit) and writes the
+inputs and results to comparisons.json. Nothing comes from a model: it needs no network, models or desktop build.
 
 Run it from the repository root after any change to the comparison statistics or wording, and commit the result:
 
     uv run --no-sync python apps/desktop/scripts/record_comparisons.py
 
-``--check`` writes nothing and fails when runtime.ts differs from what the runtime records now.
+``--check`` writes nothing and fails when comparisons.json differs from what the runtime records now, or when the
+demo stops covering a state the page shows. tests/test_reports.py runs the same check.
 """
 
 from __future__ import annotations
@@ -27,9 +29,8 @@ from typing import Any
 from isd_studio import reports
 from isd_studio.jobs import JobContext
 
-FIXTURE = Path(__file__).resolve().parents[1] / "src" / "fixture" / "runtime.ts"
-BEGIN = "\t// <recorded-comparisons>\n"
-END = "\t// </recorded-comparisons>\n"
+OUTPUT = Path(__file__).resolve().parents[1] / "src" / "fixture" / "comparisons.json"
+COMMAND = "uv run --no-sync python apps/desktop/scripts/record_comparisons.py"
 CONTEXT = JobContext("cpu", None, lambda *_: None)
 # Every recorded comparison is computed with this seed. The fixture returns the requested seed in its place,
 # which changes nothing because every recorded p-value is exact (checked below), so no random sign pattern is drawn.
@@ -37,6 +38,19 @@ SEED = 42
 UNITS: tuple[reports.UnitChoice, ...] = ("split", "record", "group")
 IDENTITY = "aligned identity over the shorter sequence"
 FRACTIONS = "target fractions train=0.7, validation=0.15, remainder test."
+# The comparison jobs of the demo, newest first: job, training jobs (reference first), name, unit, status. A failed
+# one is refused before anything is computed (here: different held-out records). The demo's oldest comparison, #31,
+# was stored by Studio 0.5, which the runtime no longer is: runtime.ts writes it by hand.
+DEMO: list[tuple[int, list[int], str, reports.UnitChoice, str]] = [
+    (39, [21, 22, 23], "Rfam families · three heads", "split", "succeeded"),
+    (38, [29, 30], "Aptamer heads · 0.5 splits", "split", "succeeded"),
+    (37, [27, 28], "Aptamer heads · records", "record", "succeeded"),
+    (36, [27, 28], "Aptamer heads", "split", "succeeded"),
+    (35, [24, 25], "GC fraction · by cluster", "group", "succeeded"),
+    (34, [24, 25], "GC fraction heads", "split", "succeeded"),
+    (33, [24, 25], "GC fraction rerun", "split", "running"),
+    (32, [21, 26], "Split check", "split", "failed"),
+]
 
 # Dataset 4: Rfam-style classes, six families, a predefined split.
 CLASSES = [
@@ -301,7 +315,12 @@ def _groups(heads: dict[str, Any]) -> list[list[int]]:
     return [sorted(g) for g in groups.values() if len(g) > 1]
 
 
+def _key(unit: str, job_ids: list[int]) -> str:
+    return f"{unit}:{','.join(map(str, job_ids))}"
+
+
 def record() -> dict[str, Any]:
+    """Everything comparisons.json holds: the demo's inputs, then every comparison's result."""
     datasets, heads = _project()
     tables: dict[str, list[Any]] = {"uncertainty": [], "primary": [], "sentence": []}
     index: dict[str, dict[str, int]] = {k: {} for k in tables}
@@ -319,7 +338,7 @@ def record() -> dict[str, Any]:
             for ordered in permutations(group, size):
                 for unit in UNITS:
                     out = _compare(datasets, heads, list(ordered), unit)
-                    key = f"{unit}:{','.join(map(str, ordered))}"
+                    key = _key(unit, list(ordered))
                     if "error" in out:
                         comparisons[key] = {"error": out["error"]}
                         continue
@@ -328,9 +347,18 @@ def record() -> dict[str, Any]:
                         "primary": [put("primary", p) for p in out["primaries"]],
                         "warnings": [put("sentence", w) for w in out["warnings"]],
                     }
+    demo = [
+        {"job": job, "job_ids": ids, "name": name, "unit": unit, "status": status}
+        for job, ids, name, unit, status in DEMO
+    ]
     return {
+        "_generated": (
+            "Written by apps/desktop/scripts/record_comparisons.py from isd_studio.reports; do not edit. "
+            f"Regenerate from the repository root with: {COMMAND}"
+        ),
         "datasets": datasets,
         "heads": heads,
+        "demo": demo,
         "comparisons": comparisons,
         "uncertainty": tables["uncertainty"],
         "primary": tables["primary"],
@@ -338,59 +366,119 @@ def record() -> dict[str, Any]:
     }
 
 
-def _dataset(dataset: dict[str, Any]) -> str:
-    """A dataset with one record per line."""
-    fields = json.dumps({k: v for k, v in dataset.items() if k != "records"})[:-1]
-    rows = ",\n".join(f"\t\t\t\t{json.dumps(r)}" for r in dataset["records"])
-    return f'{fields}, "records": [\n{rows}\n\t\t\t]}}'
+def uncovered(recorded: dict[str, Any]) -> list[str]:
+    """Comparison states the page shows that no finished demo comparison has, and demo comparisons not recorded."""
+    seen: set[str] = set()
+    out = []
+    for d in recorded["demo"]:
+        if d["status"] != "succeeded":
+            continue
+        result = recorded["comparisons"].get(_key(d["unit"], d["job_ids"]))
+        if result is None:
+            out.append(f"demo comparison #{d['job']} is not recorded")
+            continue
+        if "error" in result:
+            out.append(f"demo comparison #{d['job']} is refused: {result['error']}")
+            continue
+        u = recorded["uncertainty"][result["uncertainty"]]
+        heads = [recorded["heads"][str(j)] for j in d["job_ids"]]
+        seen.add(f"task {recorded['datasets'][str(heads[0]['dataset'])]['task']}")
+        for quantity in ("estimate", "difference"):
+            seen.add(f"{quantity} {u[quantity]['status']}")
+            if u[quantity]["withheld_because"]:
+                seen.add(f"withheld because {u[quantity]['withheld_because']}")
+        seen.add(f"unit from {u['unit_source']}")
+        if (u["unit"], u["unit_source"]) == ("record", "requested") and any(
+            "units" in h["split"] for h in heads
+        ):
+            seen.add("record unit requested on a grouped split")
+        if len(d["job_ids"]) > 2:
+            seen.add("several candidates")
+    wanted = [
+        "task classification",
+        "task regression",
+        *(
+            f"{q} {s}"
+            for q in ("estimate", "difference")
+            for s in ("labelled", "approximate", "withheld")
+        ),
+        "withheld because dominant unit",
+        "withheld because few effective units",
+        "withheld because low simulated coverage",
+        "unit from split",
+        "unit from requested",
+        "unit from fallback",
+        "record unit requested on a grouped split",
+        "several candidates",
+    ]
+    # A score interval is approximate only from 100 effective units (regression), more than the demo's held-out
+    # sets; the differences show the approximate state, with the same header and cells.
+    optional = {"estimate approximate"}
+    return out + [
+        f"no finished demo comparison shows: {s}"
+        for s in wanted
+        if s not in seen and s not in optional
+    ]
+
+
+def problems() -> list[str]:
+    """Why comparisons.json is out of date, or why the demo misses a state; empty when it is current."""
+    fresh = record()
+    out = uncovered(fresh)
+    try:
+        stored = json.loads(OUTPUT.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return [*out, f"{OUTPUT.name} is missing: run {COMMAND}"]
+    if stored != fresh:
+        changed = sorted(
+            k for k in fresh.keys() | stored.keys() if fresh.get(k) != stored.get(k)
+        )
+        out.append(
+            f"{OUTPUT.name} differs from what the runtime records now ({', '.join(changed)}): run {COMMAND}"
+        )
+    return out
 
 
 def render(recorded: dict[str, Any]) -> str:
-    """The block between the markers: one JSON value per line, ASCII only (other characters as \\u escapes)."""
-    lines = [
-        BEGIN,
-        "\t// Written by apps/desktop/scripts/record_comparisons.py from isd_studio.reports. Do not edit by hand;\n",
-        "\t// run the script again after any change to the comparison statistics or wording.\n",
-        "\t// biome-ignore format: generated\n",
-        "\tconst RECORDED: Recorded = {\n",
-    ]
+    """comparisons.json: one JSON value per line (a dataset's records one per line), ASCII only."""
+
+    def dataset(d: dict[str, Any]) -> str:
+        fields = json.dumps({k: v for k, v in d.items() if k != "records"})[:-1]
+        rows = ",\n".join(f"\t\t\t{json.dumps(r)}" for r in d["records"])
+        return f'{fields}, "records": [\n{rows}\n\t\t]}}'
+
+    parts = []
     for key, value in recorded.items():
         if isinstance(value, dict):
-            show = _dataset if key == "datasets" else json.dumps
-            items = [f"\t\t\t{json.dumps(k)}: {show(v)}" for k, v in value.items()]
-            body = "{\n" + ",\n".join(items) + "\n\t\t}"
+            show = dataset if key == "datasets" else json.dumps
+            items = [f"\t\t{json.dumps(k)}: {show(v)}" for k, v in value.items()]
+            body = "{\n" + ",\n".join(items) + "\n\t}"
+        elif isinstance(value, list):
+            body = "[\n" + ",\n".join(f"\t\t{json.dumps(v)}" for v in value) + "\n\t]"
         else:
-            body = (
-                "[\n" + ",\n".join(f"\t\t\t{json.dumps(v)}" for v in value) + "\n\t\t]"
-            )
-        lines.append(f"\t\t{json.dumps(key)}: {body},\n")
-    lines += ["\t};\n", END]
-    return "".join(lines)
-
-
-def block(text: str) -> tuple[int, int]:
-    start, end = text.index(BEGIN), text.index(END)
-    return start, end + len(END)
+            body = json.dumps(value)
+        parts.append(f"\t{json.dumps(key)}: {body}")
+    return "{\n" + ",\n".join(parts) + "\n}\n"
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Record the Compare fixture.")
     parser.add_argument(
-        "--check", action="store_true", help="fail if runtime.ts is out of date"
+        "--check", action="store_true", help=f"fail if {OUTPUT.name} is out of date"
     )
     args = parser.parse_args()
-    text = FIXTURE.read_text(encoding="utf-8")
-    start, end = block(text)
-    fresh = render(record())
     if args.check:
-        if text[start:end] != fresh:
-            print(
-                f"{FIXTURE} is out of date: run {Path(__file__).name} again",
-                file=sys.stderr,
-            )
-            return 1
-        return 0
-    FIXTURE.write_text(text[:start] + fresh + text[end:], encoding="utf-8")
+        found = problems()
+        for p in found:
+            print(p, file=sys.stderr)
+        return 1 if found else 0
+    recorded = record()
+    missing = uncovered(recorded)
+    if missing:
+        for p in missing:
+            print(p, file=sys.stderr)
+        return 1
+    OUTPUT.write_text(render(recorded), encoding="utf-8")
     return 0
 
 

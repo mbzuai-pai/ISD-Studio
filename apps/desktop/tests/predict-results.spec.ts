@@ -1,5 +1,9 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import { type FixtureOptions, installFixture } from "../src/fixture/runtime";
+import {
+	type FixtureOptions,
+	fixtureOptions,
+	installFixture,
+} from "../src/fixture/runtime";
 
 // The fixture answers RNA classification only. These flows wrap its native bridge so that the other released
 // workflows and the heads trained in a project return small, hand-set outputs, then check what the Predict page
@@ -349,7 +353,7 @@ test("workflows that cannot be loaded are not shown as loading", async ({
 	page,
 }) => {
 	const options: FixtureOptions = { seed: "demo", fail: ["workflows"] };
-	await page.addInitScript(installFixture, options);
+	await page.addInitScript(installFixture, fixtureOptions(options));
 	await page.goto("/#predict");
 	await expect(
 		page
@@ -373,7 +377,7 @@ test("records that cannot be read are not shown as loading", async ({
 	page,
 }) => {
 	const options: FixtureOptions = { seed: "demo", fail: ["records"] };
-	await page.addInitScript(installFixture, options);
+	await page.addInitScript(installFixture, fixtureOptions(options));
 	await page.goto("/#predict");
 	await expect(
 		page.getByText("The records could not be loaded. Retry above."),

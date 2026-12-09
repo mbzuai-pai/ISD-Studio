@@ -4,7 +4,10 @@
 // bundle: main.tsx imports it only behind import.meta.env.DEV.
 //
 // installFixture must stay self-contained (no imports, no module-level values), because Playwright serialises the
-// function's source into the page. Types may live outside it.
+// function's source into the page. Types may live outside it, and data it needs from a file comes in through its
+// options: fixtureOptions adds the demo's recorded comparisons (comparisons.json).
+
+import comparisons from "./comparisons.json" with { type: "json" };
 
 export type FixtureProvider = {
 	ready: boolean;
@@ -15,6 +18,55 @@ export type FixtureProvider = {
 	head?: string;
 	depth?: number;
 	seed?: number;
+};
+
+type RecordedRecord = [
+	id: string,
+	length: number,
+	/** G or C bases in the sequence, where the target is the GC fraction. */
+	gc: number | null,
+	target: string,
+	group: string | null,
+	split: string | null,
+];
+
+/**
+ * comparisons.json, written by scripts/record_comparisons.py from the runtime's comparison code: the synthetic
+ * inputs of the demo's comparison project (datasets, training jobs, comparison jobs) and every comparison's result.
+ */
+export type Recorded = {
+	datasets: Record<
+		string,
+		{ name: string; task: string; records: RecordedRecord[] }
+	>;
+	heads: Record<
+		string,
+		{
+			dataset: number;
+			name: string;
+			architecture: string;
+			depth: number;
+			split: Record<string, unknown>;
+			held_out: string[];
+			predictions: (string | number)[];
+		}
+	>;
+	demo: {
+		job: number;
+		job_ids: number[];
+		name: string;
+		unit: string;
+		status: string;
+	}[];
+	/** By `${unit}:${job_ids}`: indices into the tables below, or the runtime's refusal. */
+	comparisons: Record<
+		string,
+		| { error: string }
+		| { uncertainty: number; primary: number[]; warnings: number[] }
+	>;
+	uncertainty: Record<string, unknown>[];
+	primary: Record<string, unknown>[];
+	sentences: string[];
 };
 
 export type FixtureOptions = {
@@ -49,7 +101,17 @@ export type FixtureOptions = {
 	largeDataset?: number;
 	/** Serve records without sequences, to exercise the page error boundary. */
 	malformedRecords?: boolean;
+	/** The demo's recorded comparisons; the demo seed needs them (fixtureOptions adds them). */
+	comparisons?: Recorded;
 };
+
+/** `options` with what the demo workspace needs from a file: its recorded comparisons, for the demo seed. */
+export function fixtureOptions(options: FixtureOptions = {}): FixtureOptions {
+	// The JSON's arrays are typed as arrays, not as the tuples Recorded names.
+	return options.seed === "demo"
+		? { ...options, comparisons: comparisons as unknown as Recorded }
+		: options;
+}
 
 export function installFixture(options: FixtureOptions = {}) {
 	type Row = Record<string, unknown>;
@@ -136,403 +198,17 @@ export function installFixture(options: FixtureOptions = {}) {
 
 	// Probe comparison (the Compare page). Project 4 holds finished probe-training jobs on three datasets and
 	// comparisons of them. Its datasets (record IDs, targets, groups and predefined splits), the splits and held-out
-	// predictions of its training jobs, and the result of every comparison of them the fixture can be asked for are
-	// recorded from src/isd_studio/reports.py by apps/desktop/scripts/record_comparisons.py (RECORDED, below), so the
-	// numbers and sentences are the runtime's own. The fixture adds the sequences, refuses what compare_job refuses
-	// before it computes anything, and returns the recorded result.
+	// predictions of its training jobs, its comparison jobs, and the result of every comparison of them the fixture can
+	// be asked for are recorded from src/isd_studio/reports.py by apps/desktop/scripts/record_comparisons.py, which
+	// writes comparisons.json, so the numbers and sentences are the runtime's own. The fixture adds the sequences,
+	// refuses what compare_job refuses before it computes anything, and returns the recorded result.
 	const NOT_COMPARABLE =
 		"Select jobs for the same task, dataset and complete held-out IDs and targets";
-	type RecordedRecord = [
-		id: string,
-		length: number,
-		/** G or C bases in the sequence, where the target is the GC fraction. */
-		gc: number | null,
-		target: string,
-		group: string | null,
-		split: string | null,
-	];
-	type Recorded = {
-		datasets: Record<
-			string,
-			{ name: string; task: string; records: RecordedRecord[] }
-		>;
-		heads: Record<
-			string,
-			{
-				dataset: number;
-				name: string;
-				architecture: string;
-				depth: number;
-				split: Row;
-				held_out: string[];
-				predictions: (string | number)[];
-			}
-		>;
-		/** By `${unit}:${job_ids}`: indices into the tables below, or the runtime's refusal. */
-		comparisons: Record<
-			string,
-			| { error: string }
-			| { uncertainty: number; primary: number[]; warnings: number[] }
-		>;
-		uncertainty: Row[];
-		primary: Row[];
-		sentences: string[];
-	};
-	// <recorded-comparisons>
-	// Written by apps/desktop/scripts/record_comparisons.py from isd_studio.reports. Do not edit by hand;
-	// run the script again after any change to the comparison statistics or wording.
-	// biome-ignore format: generated
-	const RECORDED: Recorded = {
-		"datasets": {
-			"4": {"name": "rfam-families.csv", "task": "classification", "records": [
-				["fam-001", 73, null, "tRNA", "family-1", "train"],
-				["fam-002", 114, null, "5S rRNA", "family-2", "train"],
-				["fam-003", 70, null, "snoRNA", "family-3", "train"],
-				["fam-004", 83, null, "miRNA precursor", "family-4", "train"],
-				["fam-005", 100, null, "riboswitch", "family-5", "train"],
-				["fam-006", 75, null, "tRNA", "family-6", "train"],
-				["fam-007", 112, null, "5S rRNA", "family-1", "train"],
-				["fam-008", 69, null, "snoRNA", "family-2", "train"],
-				["fam-009", 62, null, "miRNA precursor", "family-3", "train"],
-				["fam-010", 88, null, "riboswitch", "family-4", "train"],
-				["fam-011", 75, null, "tRNA", "family-5", "train"],
-				["fam-012", 118, null, "5S rRNA", "family-6", "train"],
-				["fam-013", 82, null, "snoRNA", "family-1", "train"],
-				["fam-014", 85, null, "miRNA precursor", "family-2", "train"],
-				["fam-015", 112, null, "riboswitch", "family-3", "train"],
-				["fam-016", 72, null, "tRNA", "family-4", "train"],
-				["fam-017", 113, null, "5S rRNA", "family-5", "train"],
-				["fam-018", 97, null, "snoRNA", "family-6", "train"],
-				["fam-019", 77, null, "miRNA precursor", "family-1", "train"],
-				["fam-020", 99, null, "riboswitch", "family-2", "train"],
-				["fam-021", 74, null, "tRNA", "family-3", "train"],
-				["fam-022", 112, null, "5S rRNA", "family-4", "train"],
-				["fam-023", 70, null, "snoRNA", "family-5", "train"],
-				["fam-024", 68, null, "miRNA precursor", "family-6", "train"],
-				["fam-025", 94, null, "riboswitch", "family-1", "train"],
-				["fam-026", 72, null, "tRNA", "family-2", "train"],
-				["fam-027", 120, null, "5S rRNA", "family-3", "train"],
-				["fam-028", 80, null, "snoRNA", "family-4", "train"],
-				["fam-029", 85, null, "miRNA precursor", "family-5", "train"],
-				["fam-030", 96, null, "riboswitch", "family-6", "train"],
-				["fam-031", 73, null, "tRNA", "family-1", "train"],
-				["fam-032", 112, null, "5S rRNA", "family-2", "train"],
-				["fam-033", 83, null, "snoRNA", "family-3", "train"],
-				["fam-034", 69, null, "miRNA precursor", "family-4", "train"],
-				["fam-035", 108, null, "riboswitch", "family-5", "train"],
-				["fam-036", 78, null, "tRNA", "family-6", "train"],
-				["fam-037", 115, null, "5S rRNA", "family-1", "train"],
-				["fam-038", 69, null, "snoRNA", "family-2", "train"],
-				["fam-039", 79, null, "miRNA precursor", "family-3", "train"],
-				["fam-040", 98, null, "riboswitch", "family-4", "train"],
-				["fam-041", 77, null, "tRNA", "family-5", "train"],
-				["fam-042", 116, null, "5S rRNA", "family-6", "train"],
-				["fam-043", 96, null, "snoRNA", "family-1", "train"],
-				["fam-044", 67, null, "miRNA precursor", "family-2", "train"],
-				["fam-045", 93, null, "riboswitch", "family-3", "train"],
-				["fam-046", 73, null, "tRNA", "family-4", "train"],
-				["fam-047", 117, null, "5S rRNA", "family-5", "train"],
-				["fam-048", 81, null, "snoRNA", "family-6", "train"],
-				["fam-049", 62, null, "miRNA precursor", "family-1", "train"],
-				["fam-050", 118, null, "riboswitch", "family-2", "train"],
-				["fam-051", 78, null, "tRNA", "family-3", "train"],
-				["fam-052", 118, null, "5S rRNA", "family-4", "train"],
-				["fam-053", 83, null, "snoRNA", "family-5", "train"],
-				["fam-054", 60, null, "miRNA precursor", "family-6", "train"],
-				["fam-055", 117, null, "riboswitch", "family-1", "train"],
-				["fam-056", 74, null, "tRNA", "family-2", "train"],
-				["fam-057", 119, null, "5S rRNA", "family-3", "train"],
-				["fam-058", 83, null, "snoRNA", "family-4", "train"],
-				["fam-059", 84, null, "miRNA precursor", "family-5", "train"],
-				["fam-060", 104, null, "riboswitch", "family-6", "train"],
-				["fam-061", 73, null, "tRNA", "family-1", "train"],
-				["fam-062", 116, null, "5S rRNA", "family-2", "train"],
-				["fam-063", 91, null, "snoRNA", "family-3", "train"],
-				["fam-064", 79, null, "miRNA precursor", "family-4", "train"],
-				["fam-065", 97, null, "riboswitch", "family-5", "train"],
-				["fam-066", 75, null, "tRNA", "family-6", "train"],
-				["fam-067", 117, null, "5S rRNA", "family-1", "train"],
-				["fam-068", 74, null, "snoRNA", "family-2", "train"],
-				["fam-069", 67, null, "miRNA precursor", "family-3", "train"],
-				["fam-070", 97, null, "riboswitch", "family-4", "train"],
-				["fam-071", 74, null, "tRNA", "family-5", "train"],
-				["fam-072", 110, null, "5S rRNA", "family-6", "train"],
-				["fam-073", 69, null, "snoRNA", "family-1", "validation"],
-				["fam-074", 61, null, "miRNA precursor", "family-2", "validation"],
-				["fam-075", 102, null, "riboswitch", "family-3", "validation"],
-				["fam-076", 77, null, "tRNA", "family-4", "validation"],
-				["fam-077", 114, null, "5S rRNA", "family-5", "validation"],
-				["fam-078", 97, null, "snoRNA", "family-6", "validation"],
-				["fam-079", 77, null, "miRNA precursor", "family-1", "validation"],
-				["fam-080", 108, null, "riboswitch", "family-2", "validation"],
-				["fam-081", 75, null, "tRNA", "family-3", "validation"],
-				["fam-082", 115, null, "5S rRNA", "family-4", "validation"],
-				["fam-083", 73, null, "snoRNA", "family-5", "validation"],
-				["fam-084", 81, null, "miRNA precursor", "family-6", "validation"],
-				["fam-085", 94, null, "riboswitch", "family-1", "validation"],
-				["fam-086", 72, null, "tRNA", "family-2", "validation"],
-				["fam-087", 116, null, "5S rRNA", "family-3", "validation"],
-				["fam-088", 76, null, "snoRNA", "family-4", "validation"],
-				["fam-089", 80, null, "miRNA precursor", "family-5", "test"],
-				["fam-090", 108, null, "riboswitch", "family-6", "test"],
-				["fam-091", 75, null, "tRNA", "family-1", "test"],
-				["fam-092", 114, null, "5S rRNA", "family-2", "test"],
-				["fam-093", 75, null, "snoRNA", "family-3", "test"],
-				["fam-094", 71, null, "miRNA precursor", "family-4", "test"],
-				["fam-095", 101, null, "riboswitch", "family-5", "test"],
-				["fam-096", 77, null, "tRNA", "family-6", "test"],
-				["fam-097", 119, null, "5S rRNA", "family-1", "test"],
-				["fam-098", 84, null, "snoRNA", "family-2", "test"],
-				["fam-099", 80, null, "miRNA precursor", "family-3", "test"],
-				["fam-100", 105, null, "riboswitch", "family-4", "test"],
-				["fam-101", 73, null, "tRNA", "family-5", "test"],
-				["fam-102", 115, null, "5S rRNA", "family-6", "test"],
-				["fam-103", 70, null, "snoRNA", "family-1", "test"],
-				["fam-104", 86, null, "miRNA precursor", "family-2", "test"],
-				["fam-105", 89, null, "riboswitch", "family-3", "test"],
-				["fam-106", 77, null, "tRNA", "family-4", "test"],
-				["fam-107", 113, null, "5S rRNA", "family-5", "test"],
-				["fam-108", 81, null, "snoRNA", "family-6", "test"],
-				["fam-109", 84, null, "miRNA precursor", "family-1", "test"],
-				["fam-110", 106, null, "riboswitch", "family-2", "test"],
-				["fam-111", 76, null, "tRNA", "family-3", "test"],
-				["fam-112", 113, null, "5S rRNA", "family-4", "test"],
-				["fam-113", 71, null, "snoRNA", "family-5", "test"],
-				["fam-114", 70, null, "miRNA precursor", "family-6", "test"],
-				["fam-115", 117, null, "riboswitch", "family-1", "test"],
-				["fam-116", 73, null, "tRNA", "family-2", "test"],
-				["fam-117", 114, null, "5S rRNA", "family-3", "test"],
-				["fam-118", 93, null, "snoRNA", "family-4", "test"],
-				["fam-119", 60, null, "miRNA precursor", "family-5", "test"],
-				["fam-120", 89, null, "riboswitch", "family-6", "test"]
-			]},
-			"5": {"name": "gc-fraction.csv", "task": "regression", "records": [
-				["gc-001", 87, 42, "0.4828", "cluster-1", "train"],
-				["gc-002", 70, 46, "0.6571", "cluster-2", "train"],
-				["gc-003", 81, 25, "0.3086", "cluster-3", "train"],
-				["gc-004", 77, 38, "0.4935", "cluster-1", "train"],
-				["gc-005", 51, 20, "0.3922", "cluster-2", "train"],
-				["gc-006", 55, 27, "0.4909", "cluster-3", "train"],
-				["gc-007", 78, 38, "0.4872", "cluster-1", "train"],
-				["gc-008", 72, 39, "0.5417", "cluster-2", "train"],
-				["gc-009", 54, 34, "0.6296", "cluster-3", "train"],
-				["gc-010", 63, 19, "0.3016", "cluster-1", "train"],
-				["gc-011", 61, 31, "0.5082", "cluster-2", "train"],
-				["gc-012", 65, 25, "0.3846", "cluster-3", "train"],
-				["gc-013", 72, 27, "0.3750", "cluster-1", "train"],
-				["gc-014", 52, 20, "0.3846", "cluster-2", "train"],
-				["gc-015", 87, 54, "0.6207", "cluster-3", "train"],
-				["gc-016", 56, 21, "0.3750", "cluster-1", "train"],
-				["gc-017", 48, 14, "0.2917", "cluster-2", "train"],
-				["gc-018", 61, 42, "0.6885", "cluster-3", "train"],
-				["gc-019", 61, 23, "0.3770", "cluster-1", "train"],
-				["gc-020", 58, 26, "0.4483", "cluster-2", "train"],
-				["gc-021", 68, 26, "0.3824", "cluster-3", "validation"],
-				["gc-022", 82, 38, "0.4634", "cluster-1", "validation"],
-				["gc-023", 59, 40, "0.6780", "cluster-2", "validation"],
-				["gc-024", 60, 30, "0.5000", "cluster-3", "validation"],
-				["gc-025", 67, 20, "0.2985", "cluster-1", "test"],
-				["gc-026", 71, 34, "0.4789", "cluster-2", "test"],
-				["gc-027", 58, 21, "0.3621", "cluster-3", "test"],
-				["gc-028", 64, 21, "0.3281", "cluster-1", "test"],
-				["gc-029", 69, 30, "0.4348", "cluster-2", "test"],
-				["gc-030", 86, 26, "0.3023", "cluster-3", "test"]
-			]},
-			"6": {"name": "aptamer-affinity.csv", "task": "regression", "records": [
-				["apt-001", 110, null, "7.30", null, null],
-				["apt-002", 65, null, "6.94", null, null],
-				["apt-003", 76, null, "5.15", null, null],
-				["apt-004", 69, null, "7.65", null, null],
-				["apt-005", 90, null, "8.86", null, null],
-				["apt-006", 107, null, "6.49", null, null],
-				["apt-007", 109, null, "5.09", null, null],
-				["apt-008", 91, null, "8.21", null, null],
-				["apt-009", 106, null, "8.49", null, null],
-				["apt-010", 94, null, "7.16", null, null],
-				["apt-011", 66, null, "5.77", null, null],
-				["apt-012", 95, null, "7.80", null, null],
-				["apt-013", 106, null, "6.06", null, null],
-				["apt-014", 99, null, "7.74", null, null],
-				["apt-015", 87, null, "6.34", null, null],
-				["apt-016", 65, null, "6.45", null, null],
-				["apt-017", 86, null, "8.22", null, null],
-				["apt-018", 88, null, "7.80", null, null],
-				["apt-019", 108, null, "5.79", null, null],
-				["apt-020", 100, null, "8.19", null, null],
-				["apt-021", 66, null, "8.81", null, null],
-				["apt-022", 97, null, "8.61", null, null],
-				["apt-023", 101, null, "8.65", null, null],
-				["apt-024", 91, null, "8.73", null, null],
-				["apt-025", 72, null, "7.06", null, null],
-				["apt-026", 101, null, "8.88", null, null],
-				["apt-027", 92, null, "8.91", null, null],
-				["apt-028", 61, null, "7.53", null, null],
-				["apt-029", 75, null, "7.41", null, null],
-				["apt-030", 79, null, "6.43", null, null],
-				["apt-031", 67, null, "5.36", null, null],
-				["apt-032", 103, null, "7.10", null, null],
-				["apt-033", 67, null, "7.43", null, null],
-				["apt-034", 77, null, "6.25", null, null],
-				["apt-035", 72, null, "6.52", null, null],
-				["apt-036", 74, null, "5.55", null, null],
-				["apt-037", 73, null, "8.34", null, null],
-				["apt-038", 104, null, "7.09", null, null],
-				["apt-039", 72, null, "8.11", null, null],
-				["apt-040", 61, null, "7.59", null, null]
-			]}
-		},
-		"heads": {
-			"21": {"dataset": 4, "name": "Linear probe", "architecture": "linear", "depth": 12, "split": {"strategy": "predefined", "seed": 42, "counts": {"train": 72, "validation": 16, "test": 32}, "protocol": "held-out test split, fixed before training"}, "held_out": ["fam-089", "fam-090", "fam-091", "fam-092", "fam-093", "fam-094", "fam-095", "fam-096", "fam-097", "fam-098", "fam-099", "fam-100", "fam-101", "fam-102", "fam-103", "fam-104", "fam-105", "fam-106", "fam-107", "fam-108", "fam-109", "fam-110", "fam-111", "fam-112", "fam-113", "fam-114", "fam-115", "fam-116", "fam-117", "fam-118", "fam-119", "fam-120"], "predictions": ["riboswitch", "riboswitch", "miRNA precursor", "5S rRNA", "snoRNA", "tRNA", "riboswitch", "riboswitch", "riboswitch", "snoRNA", "riboswitch", "riboswitch", "snoRNA", "5S rRNA", "snoRNA", "miRNA precursor", "miRNA precursor", "tRNA", "5S rRNA", "snoRNA", "miRNA precursor", "snoRNA", "5S rRNA", "5S rRNA", "snoRNA", "miRNA precursor", "riboswitch", "tRNA", "5S rRNA", "snoRNA", "riboswitch", "riboswitch"]},
-			"22": {"dataset": 4, "name": "MLP probe", "architecture": "mlp", "depth": 12, "split": {"strategy": "predefined", "seed": 42, "counts": {"train": 72, "validation": 16, "test": 32}, "protocol": "held-out test split, fixed before training"}, "held_out": ["fam-089", "fam-090", "fam-091", "fam-092", "fam-093", "fam-094", "fam-095", "fam-096", "fam-097", "fam-098", "fam-099", "fam-100", "fam-101", "fam-102", "fam-103", "fam-104", "fam-105", "fam-106", "fam-107", "fam-108", "fam-109", "fam-110", "fam-111", "fam-112", "fam-113", "fam-114", "fam-115", "fam-116", "fam-117", "fam-118", "fam-119", "fam-120"], "predictions": ["miRNA precursor", "riboswitch", "tRNA", "5S rRNA", "snoRNA", "miRNA precursor", "riboswitch", "tRNA", "5S rRNA", "snoRNA", "riboswitch", "riboswitch", "tRNA", "5S rRNA", "5S rRNA", "miRNA precursor", "riboswitch", "tRNA", "5S rRNA", "5S rRNA", "miRNA precursor", "riboswitch", "tRNA", "5S rRNA", "tRNA", "miRNA precursor", "riboswitch", "tRNA", "5S rRNA", "snoRNA", "riboswitch", "riboswitch"]},
-			"23": {"dataset": 4, "name": "Linear probe \u00b7 layer 6", "architecture": "linear", "depth": 6, "split": {"strategy": "predefined", "seed": 42, "counts": {"train": 72, "validation": 16, "test": 32}, "protocol": "held-out test split, fixed before training"}, "held_out": ["fam-089", "fam-090", "fam-091", "fam-092", "fam-093", "fam-094", "fam-095", "fam-096", "fam-097", "fam-098", "fam-099", "fam-100", "fam-101", "fam-102", "fam-103", "fam-104", "fam-105", "fam-106", "fam-107", "fam-108", "fam-109", "fam-110", "fam-111", "fam-112", "fam-113", "fam-114", "fam-115", "fam-116", "fam-117", "fam-118", "fam-119", "fam-120"], "predictions": ["miRNA precursor", "riboswitch", "tRNA", "5S rRNA", "snoRNA", "miRNA precursor", "riboswitch", "tRNA", "5S rRNA", "snoRNA", "tRNA", "riboswitch", "5S rRNA", "5S rRNA", "snoRNA", "snoRNA", "riboswitch", "tRNA", "5S rRNA", "snoRNA", "miRNA precursor", "riboswitch", "tRNA", "5S rRNA", "snoRNA", "miRNA precursor", "riboswitch", "tRNA", "5S rRNA", "5S rRNA", "5S rRNA", "tRNA"]},
-			"24": {"dataset": 5, "name": "GC linear", "architecture": "linear", "depth": 12, "split": {"strategy": "predefined", "seed": 42, "counts": {"train": 20, "validation": 4, "test": 6}, "protocol": "held-out test split, fixed before training"}, "held_out": ["gc-025", "gc-026", "gc-027", "gc-028", "gc-029", "gc-030"], "predictions": [0.2877, 0.4558, 0.3208, 0.3093, 0.427, 0.301]},
-			"25": {"dataset": 5, "name": "GC MLP", "architecture": "mlp", "depth": 12, "split": {"strategy": "predefined", "seed": 42, "counts": {"train": 20, "validation": 4, "test": 6}, "protocol": "held-out test split, fixed before training"}, "held_out": ["gc-025", "gc-026", "gc-027", "gc-028", "gc-029", "gc-030"], "predictions": [0.3351, 0.3331, 0.3877, 0.3191, 0.5399, 0.3384]},
-			"26": {"dataset": 4, "name": "Linear probe \u00b7 random split", "architecture": "linear", "depth": 12, "split": {"strategy": "random", "seed": 7, "counts": {"train": 70, "validation": 18, "test": 32}, "protocol": "Seeded record split; target fractions train=0.7, validation=0.15, remainder test."}, "held_out": ["fam-001", "fam-002", "fam-003", "fam-017", "fam-023", "fam-025", "fam-027", "fam-028", "fam-031", "fam-032", "fam-033", "fam-042", "fam-045", "fam-048", "fam-074", "fam-077", "fam-079", "fam-083", "fam-085", "fam-087", "fam-089", "fam-091", "fam-095", "fam-097", "fam-098", "fam-099", "fam-102", "fam-107", "fam-112", "fam-113", "fam-115", "fam-117"], "predictions": ["tRNA", "5S rRNA", "snoRNA", "5S rRNA", "miRNA precursor", "riboswitch", "5S rRNA", "5S rRNA", "tRNA", "5S rRNA", "miRNA precursor", "5S rRNA", "riboswitch", "snoRNA", "miRNA precursor", "5S rRNA", "miRNA precursor", "tRNA", "riboswitch", "5S rRNA", "miRNA precursor", "tRNA", "tRNA", "5S rRNA", "snoRNA", "miRNA precursor", "5S rRNA", "5S rRNA", "tRNA", "snoRNA", "tRNA", "riboswitch"]},
-			"27": {"dataset": 6, "name": "Aptamer linear", "architecture": "linear", "depth": 12, "split": {"strategy": "similarity", "seed": 7, "counts": {"train": 22, "validation": 6, "test": 12}, "protocol": "Connected components of aligned identity over the shorter sequence >= 0.8 (semi-global edit distance, rule version 1): 28 components, largest 7 of 40 records; target fractions train=0.7, validation=0.15, remainder test.", "units": {"rule": "aligned identity over the shorter sequence", "rule_version": 1, "threshold": 0.8, "count": 28, "largest": 7, "sizes": {"7": 1, "3": 2, "2": 2, "1": 23}, "record_unit": {"apt-001": 0, "apt-002": 1, "apt-003": 2, "apt-004": 3, "apt-005": 4, "apt-006": 5, "apt-007": 6, "apt-008": 7, "apt-009": 8, "apt-010": 0, "apt-011": 0, "apt-012": 6, "apt-013": 9, "apt-014": 10, "apt-015": 11, "apt-016": 12, "apt-017": 0, "apt-018": 0, "apt-019": 13, "apt-020": 14, "apt-021": 15, "apt-022": 16, "apt-023": 4, "apt-024": 17, "apt-025": 18, "apt-026": 19, "apt-027": 20, "apt-028": 21, "apt-029": 16, "apt-030": 0, "apt-031": 6, "apt-032": 22, "apt-033": 0, "apt-034": 23, "apt-035": 12, "apt-036": 24, "apt-037": 25, "apt-038": 26, "apt-039": 27, "apt-040": 12}}}, "held_out": ["apt-001", "apt-003", "apt-010", "apt-011", "apt-017", "apt-018", "apt-021", "apt-026", "apt-027", "apt-028", "apt-030", "apt-033"], "predictions": [6.9675, 5.3369, 6.9223, 5.6081, 8.1091, 6.8369, 8.9367, 9.0166, 8.9672, 7.542, 6.4521, 7.5082]},
-			"28": {"dataset": 6, "name": "Aptamer MLP", "architecture": "mlp", "depth": 12, "split": {"strategy": "similarity", "seed": 7, "counts": {"train": 22, "validation": 6, "test": 12}, "protocol": "Connected components of aligned identity over the shorter sequence >= 0.8 (semi-global edit distance, rule version 1): 28 components, largest 7 of 40 records; target fractions train=0.7, validation=0.15, remainder test.", "units": {"rule": "aligned identity over the shorter sequence", "rule_version": 1, "threshold": 0.8, "count": 28, "largest": 7, "sizes": {"7": 1, "3": 2, "2": 2, "1": 23}, "record_unit": {"apt-001": 0, "apt-002": 1, "apt-003": 2, "apt-004": 3, "apt-005": 4, "apt-006": 5, "apt-007": 6, "apt-008": 7, "apt-009": 8, "apt-010": 0, "apt-011": 0, "apt-012": 6, "apt-013": 9, "apt-014": 10, "apt-015": 11, "apt-016": 12, "apt-017": 0, "apt-018": 0, "apt-019": 13, "apt-020": 14, "apt-021": 15, "apt-022": 16, "apt-023": 4, "apt-024": 17, "apt-025": 18, "apt-026": 19, "apt-027": 20, "apt-028": 21, "apt-029": 16, "apt-030": 0, "apt-031": 6, "apt-032": 22, "apt-033": 0, "apt-034": 23, "apt-035": 12, "apt-036": 24, "apt-037": 25, "apt-038": 26, "apt-039": 27, "apt-040": 12}}}, "held_out": ["apt-001", "apt-003", "apt-010", "apt-011", "apt-017", "apt-018", "apt-021", "apt-026", "apt-027", "apt-028", "apt-030", "apt-033"], "predictions": [7.3634, 5.2177, 7.6367, 5.7475, 7.7079, 7.8946, 9.0203, 8.6964, 8.7822, 7.4723, 6.4263, 7.1585]},
-			"29": {"dataset": 6, "name": "Aptamer linear \u00b7 0.5 split", "architecture": "linear", "depth": 12, "split": {"strategy": "similarity", "seed": 5, "counts": {"train": 22, "validation": 6, "test": 12}, "protocol": "Connected components of aligned identity over the shorter sequence >= 0.8 (semi-global edit distance, rule version 1): 28 components, largest 7 of 40 records; target fractions train=0.7, validation=0.15, remainder test."}, "held_out": ["apt-004", "apt-007", "apt-008", "apt-012", "apt-013", "apt-015", "apt-016", "apt-031", "apt-035", "apt-038", "apt-039", "apt-040"], "predictions": [7.9461, 4.6499, 7.5979, 8.2173, 5.6757, 5.9304, 6.4001, 5.3101, 5.9186, 7.8711, 7.952, 6.9029]},
-			"30": {"dataset": 6, "name": "Aptamer MLP \u00b7 0.5 split", "architecture": "mlp", "depth": 12, "split": {"strategy": "similarity", "seed": 5, "counts": {"train": 22, "validation": 6, "test": 12}, "protocol": "Connected components of aligned identity over the shorter sequence >= 0.8 (semi-global edit distance, rule version 1): 28 components, largest 7 of 40 records; target fractions train=0.7, validation=0.15, remainder test."}, "held_out": ["apt-004", "apt-007", "apt-008", "apt-012", "apt-013", "apt-015", "apt-016", "apt-031", "apt-035", "apt-038", "apt-039", "apt-040"], "predictions": [7.2387, 4.8828, 7.553, 7.7668, 5.859, 6.6479, 6.0519, 5.0691, 6.531, 7.4844, 8.0974, 7.0589]}
-		},
-		"comparisons": {
-			"split:21,22": {"uncertainty": 0, "primary": [0, 1], "warnings": [0]},
-			"record:21,22": {"uncertainty": 1, "primary": [0, 1], "warnings": []},
-			"group:21,22": {"uncertainty": 2, "primary": [2, 3], "warnings": [1]},
-			"split:21,23": {"uncertainty": 0, "primary": [0, 4], "warnings": [0]},
-			"record:21,23": {"uncertainty": 1, "primary": [0, 4], "warnings": []},
-			"group:21,23": {"uncertainty": 2, "primary": [2, 5], "warnings": [2]},
-			"split:22,21": {"uncertainty": 0, "primary": [6, 7], "warnings": [0]},
-			"record:22,21": {"uncertainty": 1, "primary": [6, 7], "warnings": []},
-			"group:22,21": {"uncertainty": 2, "primary": [8, 9], "warnings": [3]},
-			"split:22,23": {"uncertainty": 0, "primary": [6, 10], "warnings": [0]},
-			"record:22,23": {"uncertainty": 1, "primary": [6, 10], "warnings": []},
-			"group:22,23": {"uncertainty": 2, "primary": [8, 11], "warnings": [2]},
-			"split:23,21": {"uncertainty": 0, "primary": [12, 13], "warnings": [0]},
-			"record:23,21": {"uncertainty": 1, "primary": [12, 13], "warnings": []},
-			"group:23,21": {"uncertainty": 2, "primary": [14, 15], "warnings": [4]},
-			"split:23,22": {"uncertainty": 0, "primary": [12, 16], "warnings": [0]},
-			"record:23,22": {"uncertainty": 1, "primary": [12, 16], "warnings": []},
-			"group:23,22": {"uncertainty": 2, "primary": [14, 17], "warnings": [5]},
-			"split:21,22,23": {"uncertainty": 0, "primary": [0, 1, 4], "warnings": [0, 6]},
-			"record:21,22,23": {"uncertainty": 1, "primary": [0, 1, 4], "warnings": [6]},
-			"group:21,22,23": {"uncertainty": 2, "primary": [2, 3, 5], "warnings": [7, 6]},
-			"split:21,23,22": {"uncertainty": 0, "primary": [0, 4, 1], "warnings": [0, 6]},
-			"record:21,23,22": {"uncertainty": 1, "primary": [0, 4, 1], "warnings": [6]},
-			"group:21,23,22": {"uncertainty": 2, "primary": [2, 5, 3], "warnings": [8, 6]},
-			"split:22,21,23": {"uncertainty": 0, "primary": [6, 7, 10], "warnings": [0, 6]},
-			"record:22,21,23": {"uncertainty": 1, "primary": [6, 7, 10], "warnings": [6]},
-			"group:22,21,23": {"uncertainty": 2, "primary": [8, 9, 11], "warnings": [9, 6]},
-			"split:22,23,21": {"uncertainty": 0, "primary": [6, 10, 7], "warnings": [0, 6]},
-			"record:22,23,21": {"uncertainty": 1, "primary": [6, 10, 7], "warnings": [6]},
-			"group:22,23,21": {"uncertainty": 2, "primary": [8, 11, 9], "warnings": [10, 6]},
-			"split:23,21,22": {"uncertainty": 0, "primary": [12, 13, 16], "warnings": [0, 6]},
-			"record:23,21,22": {"uncertainty": 1, "primary": [12, 13, 16], "warnings": [6]},
-			"group:23,21,22": {"uncertainty": 2, "primary": [14, 15, 17], "warnings": [11, 6]},
-			"split:23,22,21": {"uncertainty": 0, "primary": [12, 16, 13], "warnings": [0, 6]},
-			"record:23,22,21": {"uncertainty": 1, "primary": [12, 16, 13], "warnings": [6]},
-			"group:23,22,21": {"uncertainty": 2, "primary": [14, 17, 15], "warnings": [12, 6]},
-			"split:24,25": {"uncertainty": 3, "primary": [18, 19], "warnings": [13, 14, 15]},
-			"record:24,25": {"uncertainty": 4, "primary": [18, 19], "warnings": [14, 15]},
-			"group:24,25": {"uncertainty": 5, "primary": [20, 21], "warnings": [16, 17]},
-			"split:25,24": {"uncertainty": 3, "primary": [22, 23], "warnings": [13, 14, 15]},
-			"record:25,24": {"uncertainty": 4, "primary": [22, 23], "warnings": [14, 15]},
-			"group:25,24": {"uncertainty": 5, "primary": [24, 25], "warnings": [16, 18]},
-			"split:27,28": {"uncertainty": 6, "primary": [26, 27], "warnings": [19]},
-			"record:27,28": {"uncertainty": 7, "primary": [28, 29], "warnings": [20, 21, 22]},
-			"group:27,28": {"error": "Group analysis requires a group label for every held-out record"},
-			"split:28,27": {"uncertainty": 6, "primary": [30, 31], "warnings": [19]},
-			"record:28,27": {"uncertainty": 7, "primary": [32, 33], "warnings": [20, 21, 22]},
-			"group:28,27": {"error": "Group analysis requires a group label for every held-out record"},
-			"split:29,30": {"uncertainty": 8, "primary": [34, 35], "warnings": [23, 21, 22]},
-			"record:29,30": {"uncertainty": 7, "primary": [34, 35], "warnings": [24, 21, 22]},
-			"group:29,30": {"error": "Group analysis requires a group label for every held-out record"},
-			"split:30,29": {"uncertainty": 8, "primary": [36, 37], "warnings": [25, 21, 22]},
-			"record:30,29": {"uncertainty": 7, "primary": [36, 37], "warnings": [26, 21, 22]},
-			"group:30,29": {"error": "Group analysis requires a group label for every held-out record"}
-		},
-		"uncertainty": [
-			{"unit": "record", "unit_rule": null, "unit_source": "split", "units": 32, "records": 32, "effective_units": 32.0, "largest_share": 0.03125, "degrees_of_freedom": 31.0, "seed": 42, "nominal_level": 0.95, "tail_check": null, "estimate": {"method": "Clopper-Pearson exact interval", "status": "labelled", "level": 0.95, "withheld_because": null, "simulated_effective_units": 30, "simulated_coverage": [0.952, 0.997]}, "difference": {"definition": "candidate minus reference", "method": "Newcombe hybrid score interval for paired proportions", "status": "labelled", "level": 0.95, "withheld_because": null, "simulated_effective_units": 30, "simulated_coverage": [0.948, 1.0], "test": {"method": "paired sign-flip test", "statistic": "sum over units of candidate minus reference correct records", "alternative": "two-sided", "null_hypothesis": "the two heads are exchangeable within each unit", "exact_up_to_units": 30, "replicates": 10000}}},
-			{"unit": "record", "unit_rule": null, "unit_source": "requested", "units": 32, "records": 32, "effective_units": 32.0, "largest_share": 0.03125, "degrees_of_freedom": 31.0, "seed": 42, "nominal_level": 0.95, "tail_check": null, "estimate": {"method": "Clopper-Pearson exact interval", "status": "labelled", "level": 0.95, "withheld_because": null, "simulated_effective_units": 30, "simulated_coverage": [0.952, 0.997]}, "difference": {"definition": "candidate minus reference", "method": "Newcombe hybrid score interval for paired proportions", "status": "labelled", "level": 0.95, "withheld_because": null, "simulated_effective_units": 30, "simulated_coverage": [0.948, 1.0], "test": {"method": "paired sign-flip test", "statistic": "sum over units of candidate minus reference correct records", "alternative": "two-sided", "null_hypothesis": "the two heads are exchangeable within each unit", "exact_up_to_units": 30, "replicates": 10000}}},
-			{"unit": "group", "unit_rule": "imported group label", "unit_source": "requested", "units": 6, "records": 32, "effective_units": 5.953488372093023, "largest_share": 0.1875, "degrees_of_freedom": 4.953488372093023, "seed": 42, "nominal_level": 0.95, "tail_check": null, "estimate": {"method": "Clopper-Pearson interval on Kish's effective number of units", "status": "labelled", "level": 0.95, "withheld_because": null, "simulated_effective_units": 5, "simulated_coverage": [0.9705, 1.0]}, "difference": {"definition": "candidate minus reference", "method": "Newcombe hybrid score interval on counts scaled to Kish's effective number of units", "status": "labelled", "level": 0.95, "withheld_because": null, "simulated_effective_units": 5, "simulated_coverage": [0.999, 1.0], "test": {"method": "paired sign-flip test", "statistic": "sum over units of candidate minus reference correct records", "alternative": "two-sided", "null_hypothesis": "the two heads are exchangeable within each unit", "exact_up_to_units": 30, "replicates": 10000}}},
-			{"unit": "record", "unit_rule": null, "unit_source": "split", "units": 6, "records": 6, "effective_units": 6.0, "largest_share": 0.16666666666666666, "degrees_of_freedom": 5.0, "seed": 42, "nominal_level": 0.95, "tail_check": {"statistic": "largest unit's share of the squared error, and of the absolute unit-level difference", "estimate_threshold": 0.967, "difference_threshold": 0.937, "withholds": false}, "estimate": {"method": "leave-one-unit-out jackknife t interval for the log mean squared error", "status": "withheld", "level": null, "withheld_because": "low simulated coverage", "simulated_effective_units": 5, "simulated_coverage": [0.8675, 0.949]}, "difference": {"definition": "candidate minus reference", "method": "leave-one-unit-out jackknife t interval", "status": "approximate", "level": null, "withheld_because": null, "simulated_effective_units": 5, "simulated_coverage": [0.9215, 0.956], "test": {"method": "paired sign-flip test", "statistic": "sum over units of candidate minus reference squared errors", "alternative": "two-sided", "null_hypothesis": "the two heads are exchangeable within each unit", "exact_up_to_units": 30, "replicates": 10000}}},
-			{"unit": "record", "unit_rule": null, "unit_source": "requested", "units": 6, "records": 6, "effective_units": 6.0, "largest_share": 0.16666666666666666, "degrees_of_freedom": 5.0, "seed": 42, "nominal_level": 0.95, "tail_check": {"statistic": "largest unit's share of the squared error, and of the absolute unit-level difference", "estimate_threshold": 0.967, "difference_threshold": 0.937, "withholds": false}, "estimate": {"method": "leave-one-unit-out jackknife t interval for the log mean squared error", "status": "withheld", "level": null, "withheld_because": "low simulated coverage", "simulated_effective_units": 5, "simulated_coverage": [0.8675, 0.949]}, "difference": {"definition": "candidate minus reference", "method": "leave-one-unit-out jackknife t interval", "status": "approximate", "level": null, "withheld_because": null, "simulated_effective_units": 5, "simulated_coverage": [0.9215, 0.956], "test": {"method": "paired sign-flip test", "statistic": "sum over units of candidate minus reference squared errors", "alternative": "two-sided", "null_hypothesis": "the two heads are exchangeable within each unit", "exact_up_to_units": 30, "replicates": 10000}}},
-			{"unit": "group", "unit_rule": "imported group label", "unit_source": "requested", "units": 3, "records": 6, "effective_units": 3.0, "largest_share": 0.3333333333333333, "degrees_of_freedom": 2.0, "seed": 42, "nominal_level": 0.95, "tail_check": {"statistic": "largest unit's share of the squared error, and of the absolute unit-level difference", "estimate_threshold": null, "difference_threshold": null, "withholds": false}, "estimate": {"method": "leave-one-unit-out jackknife t interval for the log mean squared error", "status": "withheld", "level": null, "withheld_because": "few effective units", "simulated_effective_units": null, "simulated_coverage": null}, "difference": {"definition": "candidate minus reference", "method": "leave-one-unit-out jackknife t interval", "status": "withheld", "level": null, "withheld_because": "few effective units", "simulated_effective_units": null, "simulated_coverage": null, "test": {"method": "paired sign-flip test", "statistic": "sum over units of candidate minus reference squared errors", "alternative": "two-sided", "null_hypothesis": "the two heads are exchangeable within each unit", "exact_up_to_units": 30, "replicates": 10000}}},
-			{"unit": "group", "unit_rule": "aligned identity over the shorter sequence \u2265 0.8", "unit_source": "split", "units": 6, "records": 12, "effective_units": 2.6666666666666665, "largest_share": 0.5833333333333334, "degrees_of_freedom": 1.6666666666666665, "seed": 42, "nominal_level": 0.95, "tail_check": {"statistic": "largest unit's share of the squared error, and of the absolute unit-level difference", "estimate_threshold": null, "difference_threshold": null, "withholds": false}, "estimate": {"method": "leave-one-unit-out jackknife t interval for the log mean squared error", "status": "withheld", "level": null, "withheld_because": "dominant unit", "simulated_effective_units": null, "simulated_coverage": null}, "difference": {"definition": "candidate minus reference", "method": "leave-one-unit-out jackknife t interval", "status": "withheld", "level": null, "withheld_because": "dominant unit", "simulated_effective_units": null, "simulated_coverage": null, "test": {"method": "paired sign-flip test", "statistic": "sum over units of candidate minus reference squared errors", "alternative": "two-sided", "null_hypothesis": "the two heads are exchangeable within each unit", "exact_up_to_units": 30, "replicates": 10000}}},
-			{"unit": "record", "unit_rule": null, "unit_source": "requested", "units": 12, "records": 12, "effective_units": 12.0, "largest_share": 0.08333333333333333, "degrees_of_freedom": 11.0, "seed": 42, "nominal_level": 0.95, "tail_check": {"statistic": "largest unit's share of the squared error, and of the absolute unit-level difference", "estimate_threshold": 0.858, "difference_threshold": 0.832, "withholds": false}, "estimate": {"method": "leave-one-unit-out jackknife t interval for the log mean squared error", "status": "withheld", "level": null, "withheld_because": "low simulated coverage", "simulated_effective_units": 10, "simulated_coverage": [0.8675, 0.949]}, "difference": {"definition": "candidate minus reference", "method": "leave-one-unit-out jackknife t interval", "status": "approximate", "level": null, "withheld_because": null, "simulated_effective_units": 10, "simulated_coverage": [0.9215, 0.956], "test": {"method": "paired sign-flip test", "statistic": "sum over units of candidate minus reference squared errors", "alternative": "two-sided", "null_hypothesis": "the two heads are exchangeable within each unit", "exact_up_to_units": 30, "replicates": 10000}}},
-			{"unit": "record", "unit_rule": null, "unit_source": "fallback", "units": 12, "records": 12, "effective_units": 12.0, "largest_share": 0.08333333333333333, "degrees_of_freedom": 11.0, "seed": 42, "nominal_level": 0.95, "tail_check": {"statistic": "largest unit's share of the squared error, and of the absolute unit-level difference", "estimate_threshold": 0.858, "difference_threshold": 0.832, "withholds": false}, "estimate": {"method": "leave-one-unit-out jackknife t interval for the log mean squared error", "status": "withheld", "level": null, "withheld_because": "low simulated coverage", "simulated_effective_units": 10, "simulated_coverage": [0.8675, 0.949]}, "difference": {"definition": "candidate minus reference", "method": "leave-one-unit-out jackknife t interval", "status": "approximate", "level": null, "withheld_because": null, "simulated_effective_units": 10, "simulated_coverage": [0.9215, 0.956], "test": {"method": "paired sign-flip test", "statistic": "sum over units of candidate minus reference squared errors", "alternative": "two-sided", "null_hypothesis": "the two heads are exchangeable within each unit", "exact_up_to_units": 30, "replicates": 10000}}}
-		],
-		"primary": [
-			{"estimate": 0.65625, "interval": [0.4680689637197317, 0.8142809082834337], "difference": 0.0, "difference_interval": null, "p_value": null, "p_value_exact": null, "smallest_p": null, "differing_units": null, "squared_error_share": null, "difference_share": null},
-			{"estimate": 0.84375, "interval": [0.6721212343179588, 0.9472494355978656], "difference": 0.1875, "difference_interval": [-0.025844430605036856, 0.3815410540217737], "p_value": 0.14599609375, "p_value_exact": true, "smallest_p": 0.00048828125, "differing_units": 12, "squared_error_share": null, "difference_share": null},
-			{"estimate": 0.65625, "interval": [0.21389205159658997, 0.953577235360539], "difference": 0.0, "difference_interval": null, "p_value": null, "p_value_exact": null, "smallest_p": null, "differing_units": null, "squared_error_share": null, "difference_share": null},
-			{"estimate": 0.84375, "interval": [0.36648065213274883, 0.9969034346618295], "difference": 0.1875, "difference_interval": [-0.27950392415859754, 0.5747735805991906], "p_value": 0.0625, "p_value_exact": true, "smallest_p": 0.0625, "differing_units": 5, "squared_error_share": null, "difference_share": null},
-			{"estimate": 0.8125, "interval": [0.6356076901359098, 0.9279238345415022], "difference": 0.15625, "difference_interval": [-0.05234211265697419, 0.349075986259894], "p_value": 0.2265625, "p_value_exact": true, "smallest_p": 0.0009765625, "differing_units": 11, "squared_error_share": null, "difference_share": null},
-			{"estimate": 0.8125, "interval": [0.33784131277617047, 0.9933655177276197], "difference": 0.15625, "difference_interval": [-0.3080510633954382, 0.5511759561255751], "p_value": 0.25, "p_value_exact": true, "smallest_p": 0.25, "differing_units": 3, "squared_error_share": null, "difference_share": null},
-			{"estimate": 0.84375, "interval": [0.6721212343179588, 0.9472494355978656], "difference": 0.0, "difference_interval": null, "p_value": null, "p_value_exact": null, "smallest_p": null, "differing_units": null, "squared_error_share": null, "difference_share": null},
-			{"estimate": 0.65625, "interval": [0.4680689637197317, 0.8142809082834337], "difference": -0.1875, "difference_interval": [-0.3815410540217737, 0.025844430605036856], "p_value": 0.14599609375, "p_value_exact": true, "smallest_p": 0.00048828125, "differing_units": 12, "squared_error_share": null, "difference_share": null},
-			{"estimate": 0.84375, "interval": [0.36648065213274883, 0.9969034346618295], "difference": 0.0, "difference_interval": null, "p_value": null, "p_value_exact": null, "smallest_p": null, "differing_units": null, "squared_error_share": null, "difference_share": null},
-			{"estimate": 0.65625, "interval": [0.21389205159658997, 0.953577235360539], "difference": -0.1875, "difference_interval": [-0.5747735805991906, 0.27950392415859754], "p_value": 0.0625, "p_value_exact": true, "smallest_p": 0.0625, "differing_units": 5, "squared_error_share": null, "difference_share": null},
-			{"estimate": 0.8125, "interval": [0.6356076901359098, 0.9279238345415022], "difference": -0.03125, "difference_interval": [-0.2087229517499477, 0.14705448369429694], "p_value": 1.0, "p_value_exact": true, "smallest_p": 0.015625, "differing_units": 7, "squared_error_share": null, "difference_share": null},
-			{"estimate": 0.8125, "interval": [0.33784131277617047, 0.9933655177276197], "difference": -0.03125, "difference_interval": [-0.44789321081935024, 0.39547524816658536], "p_value": 1.0, "p_value_exact": true, "smallest_p": 0.25, "differing_units": 3, "squared_error_share": null, "difference_share": null},
-			{"estimate": 0.8125, "interval": [0.6356076901359098, 0.9279238345415022], "difference": 0.0, "difference_interval": null, "p_value": null, "p_value_exact": null, "smallest_p": null, "differing_units": null, "squared_error_share": null, "difference_share": null},
-			{"estimate": 0.65625, "interval": [0.4680689637197317, 0.8142809082834337], "difference": -0.15625, "difference_interval": [-0.349075986259894, 0.05234211265697419], "p_value": 0.2265625, "p_value_exact": true, "smallest_p": 0.0009765625, "differing_units": 11, "squared_error_share": null, "difference_share": null},
-			{"estimate": 0.8125, "interval": [0.33784131277617047, 0.9933655177276197], "difference": 0.0, "difference_interval": null, "p_value": null, "p_value_exact": null, "smallest_p": null, "differing_units": null, "squared_error_share": null, "difference_share": null},
-			{"estimate": 0.65625, "interval": [0.21389205159658997, 0.953577235360539], "difference": -0.15625, "difference_interval": [-0.5511759561255751, 0.3080510633954382], "p_value": 0.25, "p_value_exact": true, "smallest_p": 0.25, "differing_units": 3, "squared_error_share": null, "difference_share": null},
-			{"estimate": 0.84375, "interval": [0.6721212343179588, 0.9472494355978656], "difference": 0.03125, "difference_interval": [-0.14705448369429694, 0.20872295174994768], "p_value": 1.0, "p_value_exact": true, "smallest_p": 0.015625, "differing_units": 7, "squared_error_share": null, "difference_share": null},
-			{"estimate": 0.84375, "interval": [0.36648065213274883, 0.9969034346618295], "difference": 0.03125, "difference_interval": [-0.39547524816658536, 0.44789321081935024], "p_value": 1.0, "p_value_exact": true, "smallest_p": 0.25, "differing_units": 3, "squared_error_share": null, "difference_share": null},
-			{"estimate": 0.021493836325793495, "interval": null, "difference": 0.0, "difference_interval": null, "p_value": null, "p_value_exact": null, "smallest_p": null, "differing_units": null, "squared_error_share": 0.6153482616679474, "difference_share": null},
-			{"estimate": 0.07711763741194358, "interval": null, "difference": 0.05562380108615009, "difference_interval": [-0.0133964504752742, 0.12464405264757437], "p_value": 0.1875, "p_value_exact": true, "smallest_p": 0.03125, "differing_units": 6, "squared_error_share": 0.5957394575198456, "difference_share": 0.5828493371518665},
-			{"estimate": 0.021493836325793495, "interval": null, "difference": 0.0, "difference_interval": null, "p_value": null, "p_value_exact": null, "smallest_p": null, "differing_units": null, "squared_error_share": 0.6159579495726775, "difference_share": null},
-			{"estimate": 0.07711763741194358, "interval": null, "difference": 0.05562380108615009, "difference_interval": null, "p_value": 0.25, "p_value_exact": true, "smallest_p": 0.25, "differing_units": 3, "squared_error_share": 0.9053008201715225, "difference_share": 0.9634871396593283},
-			{"estimate": 0.07711763741194358, "interval": null, "difference": 0.0, "difference_interval": null, "p_value": null, "p_value_exact": null, "smallest_p": null, "differing_units": null, "squared_error_share": 0.5957394575198456, "difference_share": null},
-			{"estimate": 0.021493836325793495, "interval": null, "difference": -0.05562380108615009, "difference_interval": [-0.12464405264757437, 0.0133964504752742], "p_value": 0.1875, "p_value_exact": true, "smallest_p": 0.03125, "differing_units": 6, "squared_error_share": 0.6153482616679474, "difference_share": 0.5828493371518665},
-			{"estimate": 0.07711763741194358, "interval": null, "difference": 0.0, "difference_interval": null, "p_value": null, "p_value_exact": null, "smallest_p": null, "differing_units": null, "squared_error_share": 0.9053008201715225, "difference_share": null},
-			{"estimate": 0.021493836325793495, "interval": null, "difference": -0.05562380108615009, "difference_interval": null, "p_value": 0.25, "p_value_exact": true, "smallest_p": 0.25, "differing_units": 3, "squared_error_share": 0.6159579495726775, "difference_share": 0.9634871396593283},
-			{"estimate": 0.3179089387439952, "interval": null, "difference": 0.0, "difference_interval": null, "p_value": null, "p_value_exact": null, "smallest_p": null, "differing_units": null, "squared_error_share": 0.9397589755456399, "difference_share": null},
-			{"estimate": 0.23784986160741547, "interval": null, "difference": -0.0800590771365797, "difference_interval": null, "p_value": 0.75, "p_value_exact": true, "smallest_p": 0.03125, "differing_units": 6, "squared_error_share": 0.8494846323308582, "difference_share": 0.8624250532525929},
-			{"estimate": 0.3179089387439952, "interval": null, "difference": 0.0, "difference_interval": null, "p_value": null, "p_value_exact": null, "smallest_p": null, "differing_units": null, "squared_error_share": 0.764814373287342, "difference_share": null},
-			{"estimate": 0.23784986160741547, "interval": null, "difference": -0.0800590771365797, "difference_interval": [-0.4619454303689937, 0.3018272760958344], "p_value": 0.8525390625, "p_value_exact": true, "smallest_p": 0.00048828125, "differing_units": 12, "squared_error_share": 0.3862980354373237, "difference_share": 0.5637621509779012},
-			{"estimate": 0.23784986160741547, "interval": null, "difference": 0.0, "difference_interval": null, "p_value": null, "p_value_exact": null, "smallest_p": null, "differing_units": null, "squared_error_share": 0.8494846323308582, "difference_share": null},
-			{"estimate": 0.3179089387439952, "interval": null, "difference": 0.0800590771365797, "difference_interval": null, "p_value": 0.75, "p_value_exact": true, "smallest_p": 0.03125, "differing_units": 6, "squared_error_share": 0.9397589755456399, "difference_share": 0.8624250532525929},
-			{"estimate": 0.23784986160741547, "interval": null, "difference": 0.0, "difference_interval": null, "p_value": null, "p_value_exact": null, "smallest_p": null, "differing_units": null, "squared_error_share": 0.3862980354373237, "difference_share": null},
-			{"estimate": 0.3179089387439952, "interval": null, "difference": 0.0800590771365797, "difference_interval": [-0.3018272760958344, 0.4619454303689937], "p_value": 0.8525390625, "p_value_exact": true, "smallest_p": 0.00048828125, "differing_units": 12, "squared_error_share": 0.764814373287342, "difference_share": 0.5637621509779012},
-			{"estimate": 0.46721490148182004, "interval": null, "difference": 0.0, "difference_interval": null, "p_value": null, "p_value_exact": null, "smallest_p": null, "differing_units": null, "squared_error_share": 0.23291564323883768, "difference_share": null},
-			{"estimate": 0.34893396342765703, "interval": null, "difference": -0.11828093805416301, "difference_interval": [-0.2573629186481189, 0.020801042539792897], "p_value": 0.09716796875, "p_value_exact": true, "smallest_p": 0.00048828125, "differing_units": 12, "squared_error_share": 0.29543572208959473, "difference_share": 0.23779075831331808},
-			{"estimate": 0.34893396342765703, "interval": null, "difference": 0.0, "difference_interval": null, "p_value": null, "p_value_exact": null, "smallest_p": null, "differing_units": null, "squared_error_share": 0.29543572208959473, "difference_share": null},
-			{"estimate": 0.46721490148182004, "interval": null, "difference": 0.11828093805416301, "difference_interval": [-0.020801042539792897, 0.2573629186481189], "p_value": 0.09716796875, "p_value_exact": true, "smallest_p": 0.00048828125, "differing_units": 12, "squared_error_share": 0.23291564323883768, "difference_share": 0.23779075831331808}
-		],
-		"sentences": [
-			"32 of the 32 held-out records share an imported group label with another held-out record, but the split kept no groups together, so records are analysed as independent units. Request unit \"group\" to treat each imported group as one unit.",
-			"The sign-flip test cannot give a p-value below 0.05 for job 22 (5 units differ, smallest possible p 0.0625).",
-			"The sign-flip test cannot give a p-value below 0.05 for job 23 (3 units differ, smallest possible p 0.25).",
-			"The sign-flip test cannot give a p-value below 0.05 for job 21 (5 units differ, smallest possible p 0.0625).",
-			"The sign-flip test cannot give a p-value below 0.05 for job 21 (3 units differ, smallest possible p 0.25).",
-			"The sign-flip test cannot give a p-value below 0.05 for job 22 (3 units differ, smallest possible p 0.25).",
-			"The 2 p-values are not adjusted for testing 2 candidates against one reference.",
-			"The sign-flip test cannot give a p-value below 0.05 for job 22 (5 units differ, smallest possible p 0.0625); job 23 (3 units differ, smallest possible p 0.25).",
-			"The sign-flip test cannot give a p-value below 0.05 for job 23 (3 units differ, smallest possible p 0.25); job 22 (5 units differ, smallest possible p 0.0625).",
-			"The sign-flip test cannot give a p-value below 0.05 for job 21 (5 units differ, smallest possible p 0.0625); job 23 (3 units differ, smallest possible p 0.25).",
-			"The sign-flip test cannot give a p-value below 0.05 for job 23 (3 units differ, smallest possible p 0.25); job 21 (5 units differ, smallest possible p 0.0625).",
-			"The sign-flip test cannot give a p-value below 0.05 for job 21 (3 units differ, smallest possible p 0.25); job 22 (3 units differ, smallest possible p 0.25).",
-			"The sign-flip test cannot give a p-value below 0.05 for job 22 (3 units differ, smallest possible p 0.25); job 21 (3 units differ, smallest possible p 0.25).",
-			"6 of the 6 held-out records share an imported group label with another held-out record, but the split kept no groups together, so records are analysed as independent units. Request unit \"group\" to treat each imported group as one unit.",
-			"RMSE intervals for each head are not reported: in that simulation, the leave-one-unit-out jackknife t interval for the log mean squared error contained the true value in as few as 86.8% of test sets with 5 or more effective units; the paired sign-flip test still applies to the differences.",
-			"Intervals for the differences are approximate: in that simulation, the leave-one-unit-out jackknife t interval contained the true value in 92.2\u201395.6% of test sets with 5 or more effective units, so no confidence level is claimed.",
-			"No interval is reported: the 3 units are worth 3 equal units (Kish's effective number), fewer than the 5 that were simulated; the paired sign-flip test still applies to the differences.",
-			"The sign-flip test cannot give a p-value below 0.05 for job 25 (3 units differ, smallest possible p 0.25).",
-			"The sign-flip test cannot give a p-value below 0.05 for job 24 (3 units differ, smallest possible p 0.25).",
-			"One unit holds 7 of the 12 held-out records (58.3%), so the comparison rests mostly on that unit and no interval is reported; the paired sign-flip test still applies to the differences.",
-			"The held-out records are analysed as independent units, as requested, although the split kept them in 6 groups (aligned identity over the shorter sequence \u2265 0.8): when held-out records are related, the intervals are too narrow and the test finds differences too often.",
-			"RMSE intervals for each head are not reported: in that simulation, the leave-one-unit-out jackknife t interval for the log mean squared error contained the true value in as few as 86.8% of test sets with 10 or more effective units; the paired sign-flip test still applies to the differences.",
-			"Intervals for the differences are approximate: in that simulation, the leave-one-unit-out jackknife t interval contained the true value in 92.2\u201395.6% of test sets with 10 or more effective units, so no confidence level is claimed.",
-			"Jobs 29 and 30 used a similarity split saved without the unit of each record, so the held-out records are analysed as independent units: when held-out records are related, the intervals are too narrow and the test finds differences too often.",
-			"The held-out records are analysed as independent units, as requested, although jobs 29 and 30 used a similarity split, which keeps related records together: when held-out records are related, the intervals are too narrow and the test finds differences too often.",
-			"Jobs 30 and 29 used a similarity split saved without the unit of each record, so the held-out records are analysed as independent units: when held-out records are related, the intervals are too narrow and the test finds differences too often.",
-			"The held-out records are analysed as independent units, as requested, although jobs 30 and 29 used a similarity split, which keeps related records together: when held-out records are related, the intervals are too narrow and the test finds differences too often."
-		],
-	};
-	// </recorded-comparisons>
-	// A comparison stored by Studio 0.5, before the uncertainty block: paired percentile bootstrap over the six
-	// imported families of jobs 21, 22 and 23 (reports.py at that version, on the recorded held-out predictions).
+	// The demo's comparison project, recorded from the runtime (comparisons.json, passed in by fixtureOptions).
+	const RECORDED = options.comparisons;
+	// HAND-WRITTEN, not generated: a comparison stored by Studio 0.5, before the uncertainty block, which the current
+	// runtime no longer produces. Paired percentile bootstrap over the six imported families of jobs 21, 22 and 23,
+	// as reports.py at that version computed it on the recorded held-out predictions; kept as it was written.
 	const STUDIO_05 = {
 		date: "2026-12-05",
 		bootstrap: {
@@ -746,17 +422,17 @@ export function installFixture(options: FixtureOptions = {}) {
 		else {
 			if (!["split", "record", "group"].includes(unit))
 				throw Error("Input should be 'split', 'record' or 'group'");
-			const recorded = RECORDED.comparisons[`${unit}:${ids.join(",")}`];
-			if (!recorded)
+			const found = RECORDED?.comparisons[`${unit}:${ids.join(",")}`];
+			if (!RECORDED || !found)
 				throw Error(
 					`The development fixture has no recorded comparison of jobs ${ids.join(", ")} by unit "${unit}": add them to apps/desktop/scripts/record_comparisons.py and run it.`,
 				);
-			if ("error" in recorded) throw Error(recorded.error);
+			if ("error" in found) throw Error(found.error);
 			statistics = {
 				// Recorded with seed 42. Every recorded p-value is exact, so the seed changes nothing but this field.
-				uncertainty: { ...RECORDED.uncertainty[recorded.uncertainty], seed },
-				primary: recorded.primary.map((k) => RECORDED.primary[k]),
-				warnings: recorded.warnings.map((k) => RECORDED.sentences[k]),
+				uncertainty: { ...RECORDED.uncertainty[found.uncertainty], seed },
+				primary: found.primary.map((k) => RECORDED.primary[k]),
+				warnings: found.warnings.map((k) => RECORDED.sentences[k]),
 			};
 		}
 		const base = s.artifacts.reduce((m, a) => Math.max(m, a.id), 0) + 1;
@@ -809,7 +485,7 @@ export function installFixture(options: FixtureOptions = {}) {
 		}
 		return bases.join("");
 	}
-	/** Project 4: the recorded datasets and training jobs, and nine comparisons of them (see compareResult). */
+	/** Project 4: the recorded datasets, training jobs and comparisons, and the hand-written Studio 0.5 one. */
 	function benchmark(): Pick<
 		Store,
 		"datasets" | "records" | "jobs" | "artifacts"
@@ -817,10 +493,15 @@ export function installFixture(options: FixtureOptions = {}) {
 		project: { id: number; name: string };
 		stored: Record<number, typeof STUDIO_05>;
 	} {
+		const recorded = RECORDED;
+		if (!recorded)
+			throw Error(
+				'The demo workspace needs its recorded comparisons: install the fixture with fixtureOptions({ seed: "demo" }).',
+			);
 		const rand = random(20261210);
 		const datasets: Dataset[] = [];
 		const records: Record<string, Rec[]> = {};
-		for (const [id, d] of Object.entries(RECORDED.datasets)) {
+		for (const [id, d] of Object.entries(recorded.datasets)) {
 			datasets.push({
 				id: Number(id),
 				project_id: 4,
@@ -841,9 +522,9 @@ export function installFixture(options: FixtureOptions = {}) {
 		}
 		const artifacts: Artifact[] = [];
 		const trained = (id: number): Job => {
-			const h = RECORDED.heads[String(id)];
+			const h = recorded.heads[String(id)];
 			const rows = records[String(h.dataset)];
-			const task = RECORDED.datasets[String(h.dataset)].task;
+			const task = recorded.datasets[String(h.dataset)].task;
 			const target = new Map(rows.map((x) => [x.id, x.target]));
 			const predictions = h.held_out.map((rid, i) => ({
 				id: rid,
@@ -951,11 +632,14 @@ export function installFixture(options: FixtureOptions = {}) {
 			};
 		};
 		const compare = (
-			id: number,
-			jobIds: number[],
-			name: string,
-			unit: string,
-			status = "succeeded",
+			{
+				job: id,
+				job_ids: jobIds,
+				name,
+				unit,
+				status,
+			}: Recorded["demo"][number],
+			older = false,
 		): Job => ({
 			id,
 			operation: "bench.compare",
@@ -969,24 +653,29 @@ export function installFixture(options: FixtureOptions = {}) {
 					: "Pairing held-out IDs and targets",
 			error: status === "failed" ? NOT_COMPARABLE : null,
 			hold: status === "running",
-			// #31 was requested before the unit followed the split, with the names of that version.
-			parameters:
-				id === 31
-					? { job_ids: jobIds, name, bootstrap_seed: 42, bootstrap_unit: unit }
-					: { job_ids: jobIds, name, unit, seed: 42 },
+			// An older comparison was requested before the unit followed the split, with the names of that version.
+			parameters: older
+				? { job_ids: jobIds, name, bootstrap_seed: 42, bootstrap_unit: unit }
+				: { job_ids: jobIds, name, unit, seed: 42 },
 			result: null,
 		});
 		const jobs = [
-			compare(39, [21, 22, 23], "Rfam families · three heads", "split"),
-			compare(38, [29, 30], "Aptamer heads · 0.5 splits", "split"),
-			compare(37, [27, 28], "Aptamer heads · records", "record"),
-			compare(36, [27, 28], "Aptamer heads", "split"),
-			compare(35, [24, 25], "GC fraction · by cluster", "group"),
-			compare(34, [24, 25], "GC fraction heads", "split"),
-			compare(33, [24, 25], "GC fraction rerun", "split", "running"),
-			compare(32, [21, 26], "Split check", "split", "failed"),
-			compare(31, [21, 22, 23], "Rfam families · group resampling", "group"),
-			...[30, 29, 28, 27, 26, 25, 24, 23, 22, 21].map(trained),
+			...recorded.demo.map((d) => compare(d)),
+			// HAND-WRITTEN: the comparison Studio 0.5 stored (STUDIO_05).
+			compare(
+				{
+					job: 31,
+					job_ids: [21, 22, 23],
+					name: "Rfam families · group resampling",
+					unit: "group",
+					status: "succeeded",
+				},
+				true,
+			),
+			...Object.keys(recorded.heads)
+				.map(Number)
+				.sort((a, b) => b - a)
+				.map(trained),
 		];
 		return {
 			project: { id: 4, name: "Probe benchmark" },

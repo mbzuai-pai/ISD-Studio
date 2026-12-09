@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { type FixtureOptions, installFixture } from "../src/fixture/runtime";
+import { fixtureOptions, installFixture } from "../src/fixture/runtime";
 
 // The Compare page against the demo workspace. Project 4 ("Probe benchmark") holds ten finished training jobs
 // (#21–#30) and comparisons #31–#39, whose results the fixture recorded from the runtime's own comparison code
@@ -61,8 +61,7 @@ type Result = {
 
 /** Opens Compare on the demo workspace with `project` active, recording every native call. */
 async function open(page: Page, project = 4) {
-	const demo: FixtureOptions = { seed: "demo" };
-	await page.addInitScript(installFixture, demo);
+	await page.addInitScript(installFixture, fixtureOptions({ seed: "demo" }));
 	await page.addInitScript((id) => {
 		localStorage.setItem("isd-project", String(id));
 		const w = window as unknown as {
