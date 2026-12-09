@@ -70,6 +70,57 @@ FLOAT32_TOLERANCE = 2e-4
 PREDICTION_TOLERANCE = 5e-5
 ATLAS_TOLERANCE = 1e-5
 PUBLISHED_PEAK_TOLERANCE = 0.03
+# Studio's SAE activations against the released helper's (D11): the FP32 rounding bound
+# of the helper's encode, per position, computed by the reference (`rounding_terms`).
+HELPER_RULE = (
+    "within the FP32 rounding bound at every position: 2·γ(n+1)·(|x − b_dec|·|W_enc| + "
+    "|b_enc|), n = SAE input width, γ(m) = m·u/(1 − m·u), u = 2^-24; a TopK swap "
+    "allowed only where the feature is within that bound of the selection boundary (D11)"
+)
+
+
+def helper_agreement(
+    studio: list[float], helper: list[float], bound: list[float], flip: list[bool]
+) -> dict[str, Any]:
+    """Whether two SAE activation tracks differ only by FP32 rounding of the helper's encode.
+
+    ``bound`` and ``flip`` come from the reference (``rounding_terms``). At each position the
+    tracks may differ by at most ``bound``, or, where ``flip`` marks the feature as within
+    rounding of the TopK selection boundary, one track may be 0 while the other is not.
+    ``ratio`` is the largest difference as a fraction of its position's bound; any value
+    above 1 is a violation.
+    """
+    if not len(studio) == len(helper) == len(bound) == len(flip):
+        return {
+            "ok": False,
+            "max_abs": None,
+            "ratio": None,
+            "violations": max(len(studio), len(helper)),
+            "boundary_swaps": 0,
+        }
+    max_abs = ratio = 0.0
+    violations = swaps = 0
+    for a, h, b, f in zip(studio, helper, bound, flip, strict=True):
+        gap = abs(a - h)
+        max_abs = max(max_abs, gap)
+        if gap <= b:
+            ratio = max(ratio, gap / b if b > 0 else 0.0)
+        elif f and (a == 0.0) != (h == 0.0):
+            swaps += 1
+        else:
+            violations += 1
+            ratio = max(ratio, gap / b if b > 0 else math.inf)
+    return {
+        "ok": violations == 0,
+        "max_abs": max_abs,
+        "ratio": ratio,
+        "violations": violations,
+        "boundary_swaps": swaps,
+    }
+
+
+def _ratio_text(ratio: float | None) -> str:
+    return "n/a (lengths differ)" if ratio is None else f"{ratio:.2g}"
 
 
 def random_rna(length: int, seed: int) -> str:
@@ -1190,14 +1241,25 @@ def area_atlas(ledger: Ledger, work: Path, device: str, saes: list[str]) -> None
                 ledger.error("atlas", f"{sae} {name}", error)
                 continue
             fixture = f"{name} ({len(sequence)} nt), feature {params['feature']}, call {call}, head {head}"
+            rule = helper_agreement(
+                studio["activations"],
+                ref["helper_track"],
+                ref["helper_bound"],
+                ref["helper_flip"],
+            )
             ledger.add(
                 "atlas",
                 f"{sae} activations · {name} ({device})",
                 reference=f"Published infer_sae.py site_activations + encode ({device}, BF16 backbone)",
                 fixture=fixture,
-                tolerance=f"max abs {ATLAS_TOLERANCE:g}",
-                measured=ref["activations"],
-                ok=ref["activations"]["max_abs"] <= ATLAS_TOLERANCE
+                tolerance=HELPER_RULE,
+                measured={
+                    **ref["activations"],
+                    "max gap / bound": _ratio_text(rule["ratio"]),
+                    "positions over bound": rule["violations"],
+                    "TopK boundary swaps": rule["boundary_swaps"],
+                },
+                ok=rule["ok"]
                 and studio["backbone_dtype"] == ref["backbone_dtype"]
                 and ref["config_backbone"]["revision"] == spec.backbone_revision
                 and ref["config_backbone"]["model"]
@@ -1461,8 +1523,17 @@ def published_items(saes: list[str], per_concept: int = 2) -> list[dict[str, Any
 def area_published_examples(
     ledger: Ledger, work: Path, device: str, saes: list[str]
 ) -> None:
-    """Recompute published example peaks and positions through Studio and the released helper."""
+    """Recompute published example peaks and positions through Studio and the released helper.
+
+    The first example of each SAE also checks that the helper rule rejects three wrong
+    answers: another feature's track, a track moved by one position, and the helper with
+    the backbone at FP32 instead of the released BF16.
+    """
     items = published_items(saes)
+    seen: set[str] = set()
+    for item in items:
+        item["controls"] = item["sae"] not in seen
+        seen.add(item["sae"])
     ref = reference({"op": "published_examples", "items": items, "device": device})
     upstream = {
         f"{item['sae']}/{row['key']}": row
@@ -1485,7 +1556,7 @@ def area_published_examples(
         peak = max(track)
         position = track.index(peak) + 1
         up = upstream[f"{item['sae']}/{item['key']}"]
-        helper_gap = max(abs(a - b) for a, b in zip(track, up["track"], strict=True))
+        rule = helper_agreement(track, up["track"], up["bound"], up["flip"])
         shown = [
             e
             for r in studio["evidence"]
@@ -1495,7 +1566,7 @@ def area_published_examples(
         ]
         relative = abs(peak - item["peak"]) / abs(item["peak"])
         wiring = (
-            helper_gap <= ATLAS_TOLERANCE
+            rule["ok"]
             and bool(shown)
             and shown[0]["position"] == item["argmax"] + 1
             and shown[0]["peak"] == item["peak"]
@@ -1503,9 +1574,14 @@ def area_published_examples(
         published = (
             relative <= PUBLISHED_PEAK_TOLERANCE and position == item["argmax"] + 1
         )
+        at_peak = up["track"].index(max(up["track"]))
         measured = (
             f"Studio peak {peak:.4f} at {position} (published {item['peak']} at {item['argmax'] + 1}, "
-            f"rel. diff {relative:.2%}); released helper on {device} max abs diff {helper_gap:.2g}; "
+            f"rel. diff {relative:.2%}); released helper on {device}: max abs diff "
+            f"{rule['max_abs'] if rule['max_abs'] is None else format(rule['max_abs'], '.2g')}, "
+            f"largest gap {_ratio_text(rule['ratio'])} of its FP32 bound "
+            f"(bound at the peak {up['bound'][at_peak]:.2g}), {rule['violations']} positions over, "
+            f"{rule['boundary_swaps']} TopK boundary swaps; "
             f"evidence shows position {shown[0]['position'] if shown else 'none'}"
         )
         if device == "cpu":
@@ -1514,7 +1590,7 @@ def area_published_examples(
                 f"{item['sae']} published example {item['key']} ({device})",
                 reference=f"Atlas v2.1 report: feature {item['feature']} peak {item['peak']} at 0-based {item['argmax']}; released helper on the same device",
                 fixture=f"{item['concept']} {len(item['sequence'])}-nt sequence from {CONCEPTS_DATASET}@{CONCEPTS_REVISION[:8]}",
-                tolerance=f"peak within {PUBLISHED_PEAK_TOLERANCE:.0%} relative; position exact (1-based = argmax + 1); helper {ATLAS_TOLERANCE:g}",
+                tolerance=f"peak within {PUBLISHED_PEAK_TOLERANCE:.0%} relative; position exact (1-based = argmax + 1); helper {HELPER_RULE}",
                 measured=measured,
                 ok=wiring and published,
             )
@@ -1524,10 +1600,35 @@ def area_published_examples(
                 f"{item['sae']} published example {item['key']} ({device})",
                 reference=f"Released helper on {device}; Atlas v2.1 report peak {item['peak']} at 0-based {item['argmax']}",
                 fixture=f"{item['concept']} {len(item['sequence'])}-nt sequence",
-                tolerance=f"helper {ATLAS_TOLERANCE:g} and evidence position exact; published peak within {PUBLISHED_PEAK_TOLERANCE:.0%} (BF16 device effect: D1)",
+                tolerance=f"helper {HELPER_RULE}, and evidence position exact; published peak within {PUBLISHED_PEAK_TOLERANCE:.0%} (BF16 device effect: D1)",
                 measured=measured,
                 ok=wiring and published,
                 known="D1" if wiring and not published else None,
+            )
+        if "controls" in up:
+            controls = up["controls"]
+            wrong = {
+                f"feature {controls['other_feature']} (most active other feature at the peak)": controls[
+                    "other_feature_track"
+                ],
+                "Studio's track moved by one position": track[1:] + [0.0],
+                "helper with the backbone at FP32": controls["fp32_backbone_track"],
+            }
+            results = {
+                name: helper_agreement(values, up["track"], up["bound"], up["flip"])
+                for name, values in wrong.items()
+            }
+            ledger.add(
+                "evidence",
+                f"{item['sae']} helper rule rejects wrong answers ({device})",
+                reference=f"Released helper on {device}, BF16 backbone, with its FP32 rounding bound",
+                fixture=f"{item['key']} ({len(item['sequence'])} nt), feature {item['feature']}",
+                tolerance="each wrong answer fails the helper rule (D11)",
+                measured="; ".join(
+                    f"{name}: {r['violations']} positions over bound, largest gap {_ratio_text(r['ratio'])} of its bound"
+                    for name, r in results.items()
+                ),
+                ok=not any(r["ok"] for r in results.values()),
             )
 
 
@@ -2759,7 +2860,8 @@ def expected_rows(
         cases = sum(3 if sae in LONG_ATLAS_CASES else 2 for sae in saes)
         return n * (4 * cases + 1)
     if area == "evidence":
-        return 2 + 2 * len(saes) + n * 4 * len(saes)
+        # Per device and SAE: four published examples and one helper-rule control.
+        return 2 + 2 * len(saes) + n * 5 * len(saes)
     if area == "probes":
         return 4 + 12 + 6 + 1 + 4
     if area == "interfaces":

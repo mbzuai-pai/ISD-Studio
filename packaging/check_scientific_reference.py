@@ -368,6 +368,52 @@ def _rope(t: Any, positions: Any, theta: float) -> Any:
     )
 
 
+FP32_UNIT_ROUNDOFF = 2.0**-24
+
+
+def _gamma(n: int) -> float:
+    """gamma_n = n u / (1 - n u): relative error bound of an n-term FP32 sum (Higham 2002, §3.1)."""
+    return n * FP32_UNIT_ROUNDOFF / (1 - n * FP32_UNIT_ROUNDOFF)
+
+
+def rounding_terms(
+    torch: Any, hidden: Any, weights: dict[str, Any], k: int, features: list[int]
+) -> dict[int, dict[str, list[Any]]]:
+    """Per position, how far two FP32 evaluations of the helper's encode may differ.
+
+    The helper computes pre = (x - b_dec) @ W_enc + b_enc in FP32, keeps the k largest per
+    token and applies ReLU. x - b_dec is elementwise, so every evaluation gets the same
+    values. Each pre-activation is then a sum of n + 1 terms (n = SAE input width), and in
+    any summation order its computed value lies within
+    gamma_{n+1} * (|x - b_dec| @ |W_enc| + |b_enc|) of the exact value. Two evaluations
+    (for example Studio's 128-row chunks and the helper's single product) therefore differ by
+    at most twice that: ``bound``. ReLU does not increase a difference. TopK can keep a
+    feature in one evaluation and drop it in the other only where the feature's
+    pre-activation is within rounding of the selection boundary: ``flip`` marks those
+    positions. The bound comes from the arithmetic, not from observed differences.
+    """
+    x = hidden.to(weights["W_enc"]) - weights["b_dec"]
+    pre = x @ weights["W_enc"] + weights["b_enc"]
+    scale = x.abs() @ weights["W_enc"].abs() + weights["b_enc"].abs()
+    width = 2 * _gamma(x.shape[-1] + 1)
+    # Largest difference any feature's pre-activation can have between two evaluations.
+    worst = width * scale.max(dim=-1).values
+    top = pre.topk(k + 1, dim=-1).values
+    out = {}
+    for f in features:
+        p = pre[:, f]
+        kept = p >= top[:, k - 1]
+        # Distance to the nearest competitor across the boundary: the largest dropped
+        # value if the feature is kept, the smallest kept value if it is not. A swap needs
+        # the two exact values within `worst`; this computed margin adds up to `worst`.
+        margin = torch.where(kept, p - top[:, k], top[:, k - 1] - p)
+        out[f] = {
+            "bound": (width * scale[:, f]).cpu().tolist(),
+            "flip": (margin <= 2 * worst).cpu().tolist(),
+        }
+    return out
+
+
 def atlas_forward(
     sae_dir: str,
     backbone: str,
@@ -379,8 +425,13 @@ def atlas_forward(
     stages: list[int],
     dtype: str,
     device: str,
+    bounds: bool = False,
 ) -> dict[str, Any]:
-    """Released-helper feature tracks plus independently hooked attention and stage RMS."""
+    """Released-helper feature tracks plus independently hooked attention and stage RMS.
+
+    With ``bounds``, also the FP32 rounding terms of each requested feature's track
+    (`rounding_terms`) and the full code matrix.
+    """
     torch = _torch()
     published = _published(sae_dir)
     config, weights = published.load_sae(sae_dir, device=device)
@@ -440,6 +491,11 @@ def atlas_forward(
             codes = published.encode(hidden, weights, config["sae"]["k"])
             tracks = {f: codes[:, f].float().cpu() for f in features}
             active = (codes > 0).cpu()
+            terms = (
+                rounding_terms(torch, hidden, weights, config["sae"]["k"], features)
+                if bounds
+                else {}
+            )
             attention = {}
             for call in calls:
                 args = attention_inputs[call]
@@ -497,6 +553,8 @@ def atlas_forward(
         "site_hidden": hidden.cpu(),
         "attention_calls": len(attention_inputs),
         "config": config,
+        "rounding": terms,
+        "codes": codes.cpu() if bounds else None,
     }
 
 
@@ -515,8 +573,10 @@ def atlas(request: dict[str, Any]) -> dict[str, Any]:
         stages=params["stages"],
         dtype=request.get("dtype", "bfloat16"),
         device=request.get("device", "cpu"),
+        bounds=True,
     )
     track = ref["tracks"][params["feature"]]
+    rounding = ref["rounding"][params["feature"]]
     echoed = (
         studio["sequence"] == sequence
         and studio["feature"] == params["feature"]
@@ -528,6 +588,9 @@ def atlas(request: dict[str, Any]) -> dict[str, Any]:
     return {
         "inputs_echoed": echoed,
         "activations": diff(studio["activations"], track),
+        "helper_track": track.tolist(),
+        "helper_bound": rounding["bound"],
+        "helper_flip": rounding["flip"],
         "attention": diff(studio["attention"], ref["attention"][params["call"]]),
         "attention_row_sum_min": float(ref["attention"][params["call"]].sum(-1).min()),
         "stages": merge(
@@ -642,7 +705,15 @@ def atlas_precision(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def published_examples(request: dict[str, Any]) -> dict[str, Any]:
-    """Recompute published example peaks directly with the released helper (CPU, BF16)."""
+    """Recompute published example peaks directly with the released helper (BF16 backbone).
+
+    Each row carries the FP32 rounding terms of its track (`rounding_terms`). Rows with
+    ``controls`` also carry three wrong answers that the gate's rule must reject: the track
+    of the other feature most active at the peak, and the track with the backbone at FP32
+    instead of the released BF16.
+    """
+    torch = _torch()
+    device = request.get("device", "cpu")
     rows = []
     for item in request["items"]:
         ref = atlas_forward(
@@ -654,17 +725,39 @@ def published_examples(request: dict[str, Any]) -> dict[str, Any]:
             head=0,
             stages=[],
             dtype="bfloat16",
-            device=request.get("device", "cpu"),
+            device=device,
+            bounds=True,
         )
         track = ref["tracks"][item["feature"]]
-        rows.append(
-            {
-                "key": item["key"],
-                "track": track.tolist(),
-                "peak": float(track.max()),
-                "argmax_zero_based": int(track.argmax()),
+        row: dict[str, Any] = {
+            "key": item["key"],
+            "track": track.tolist(),
+            "bound": ref["rounding"][item["feature"]]["bound"],
+            "flip": ref["rounding"][item["feature"]]["flip"],
+            "peak": float(track.max()),
+            "argmax_zero_based": int(track.argmax()),
+        }
+        if item.get("controls"):
+            at_peak = ref["codes"][int(track.argmax())].clone()
+            at_peak[item["feature"]] = -torch.inf
+            other = int(at_peak.argmax())
+            fp32 = atlas_forward(
+                item["sae_dir"],
+                item["backbone"],
+                item["sequence"],
+                features=[item["feature"]],
+                calls=[0],
+                head=0,
+                stages=[],
+                dtype="float32",
+                device=device,
+            )
+            row["controls"] = {
+                "other_feature": other,
+                "other_feature_track": ref["codes"][:, other].tolist(),
+                "fp32_backbone_track": fp32["tracks"][item["feature"]].tolist(),
             }
-        )
+        rows.append(row)
     return {"rows": rows}
 
 

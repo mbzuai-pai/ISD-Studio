@@ -9,7 +9,7 @@ Each entry gives:
 
 Studio's scientific behaviour was not changed by this validation. Each defect has a strict expected-failure reproduction (`xfail(strict=True, raises=AssertionError)` in `tests/scientific/`, or a `known (Dn)` row of the release gate). A fix turns the reproduction into a failure until its marker is removed. Tests under `tests/scientific/` that need no real resources run in CI. The ones in `test_real_resources.py`, and the release gate, need the real models. D1 is a characterised precision effect, not a defect, so it has no expected failure.
 
-D9–D12 come from the [CUDA run on Linux](README.md#cuda-run-nvidia-rtx-5000-ada-linux) at commit `9cb6e6c`, the head of [#63](https://github.com/mbzuai-pai/ISD-Studio/pull/63), on an NVIDIA RTX 5000 Ada. Their reproductions are failing rows of that run's ledger ([results/cuda/](results/cuda/results.md)) and the diagnostic [analysis/diagnose_linux.py](analysis/diagnose_linux.py). No gate row, tolerance or status rule was changed for them, so the rows keep failing until Studio or the gate changes. Their maintainer disposition is pending.
+D9–D12 come from the [CUDA run on Linux](README.md#cuda-run-nvidia-rtx-5000-ada-linux) at commit `9cb6e6c`, the head of [#63](https://github.com/mbzuai-pai/ISD-Studio/pull/63), on an NVIDIA RTX 5000 Ada. Their reproductions are failing rows of that run's ledger ([results/cuda/](results/cuda/results.md)) and the diagnostic [analysis/diagnose_linux.py](analysis/diagnose_linux.py). No gate row, tolerance or status rule was changed for them, so the rows keep failing until Studio or the gate changes. Their maintainer dispositions were recorded on 2026-12-09.
 
 | ID | Discrepancy | Severity | Release blocker (validator's view) | Maintainer disposition |
 | --- | --- | --- | --- | --- |
@@ -21,10 +21,10 @@ D9–D12 come from the [CUDA run on Linux](README.md#cuda-run-nvidia-rtx-5000-ad
 | [D1](#d1-atlas-results-at-bf16-depend-on-the-device) | Atlas results at the released BF16 precision differ between CPU and Apple GPU (a precision effect, not a defect) | Medium | No, with labelling | Accept for v1.0 with labelling: precision and device recorded in provenance and explained in the user guide. |
 | [D5](#d5-the-secondary-structure-map-reports-05-for-self-pairs) | The secondary-structure probability map reports 0.5 for self-pairs | Low | No | Fix for v1.0 (self-pairs carry no probability). |
 | [D7](#d7-sae-backbones-are-downloaded-twice) | SAE backbones are downloaded a second time, although their weights are byte-identical to the model pins | Low (storage) | No | Fix if time allows in v1.0, otherwise v1.1; not a blocker. |
-| [D10](#d10-at-bf16-a-records-output-depends-on-the-records-that-share-its-forward-pass) | At BF16, a record's output depends on the records that share its forward pass, on Linux CPU and CUDA (not on Apple) | Medium | Yes, for #63's claim that each BF16 output is what the record gives on its own | Pending |
-| [D12](#d12-provider-setup-installs-cpu-only-pytorch) | Provider setup installs CPU-only PyTorch, so Studio cannot use an NVIDIA GPU as shipped | Medium (platform) | Only if v1.0 claims CUDA support | Pending |
-| [D9](#d9-on-cuda-fp32-structure-and-interface-heads-run-with-tf32) | On CUDA, FP32 structure and interface heads run their cuDNN layers at TF32 and differ from CPU beyond the FP32 tolerance | Low–Medium | No; fix or label before claiming FP32 agreement on CUDA | Pending |
-| [D11](#d11-the-gates-helper-tolerance-is-below-fp32-rounding-for-large-activations) | The release gate's Studio-against-helper tolerance for SAE tracks (1e-5 absolute) is below FP32 rounding for large activations; fails on Linux | Low (validation tooling) | No | Pending |
+| [D10](#d10-at-bf16-a-records-output-depends-on-the-records-that-share-its-forward-pass) | At BF16, a record's output depends on the records that share its forward pass, on Linux CPU and CUDA (not on Apple) | Medium | Yes, for #63's claim that each BF16 output is what the record gives on its own | Fix before #63 merges: one record per forward pass at reduced precision. |
+| [D12](#d12-provider-setup-installs-cpu-only-pytorch) | Provider setup installs CPU-only PyTorch, so Studio cannot use an NVIDIA GPU as shipped | Medium (platform) | Only if v1.0 claims CUDA support | Fix for v1.0, as a separate change after #63. |
+| [D9](#d9-on-cuda-fp32-structure-and-interface-heads-run-with-tf32) | On CUDA, FP32 structure and interface heads run their cuDNN layers at TF32 and differ from CPU beyond the FP32 tolerance | Low–Medium | No; fix or label before claiming FP32 agreement on CUDA | Fix for v1.0 in #63: TF32 off for cuDNN and CUDA matrix products in the provider workers. |
+| [D11](#d11-the-gates-helper-tolerance-is-below-fp32-rounding-for-large-activations) | The release gate's Studio-against-helper tolerance for SAE tracks (1e-5 absolute) is below FP32 rounding for large activations; fails on Linux | Low (validation tooling) | No | Gate rule corrected in #68: the FP32 rounding bound of the helper's encode, with wrong-answer controls. |
 
 ## D3. The similarity split is not a homology control
 
@@ -192,6 +192,8 @@ No top class changed.
 
 **Proposed fix.** Run the backbone at the precision the head card declares, and record the precision in the result, as Atlas already does.
 
+**Measured on Linux (CUDA run, 2026-12-09).** The cost of BF16 on CPU depends on the CPU. On an Intel Xeon w7-2495X (16 threads), the backbone forward pass for 4 × 1,022 nt is 2.0–2.7 times faster at BF16 than at FP32 (160M-Beta: 2.21 s against 5.31 s; [benchmark](results/cuda/benchmark.md)). On the Apple M4 Max CPU it is 9–13 times slower. The CPU default for these heads stays float32 (maintainer's decision); a request can ask for the card's BF16.
+
 ## D10. At BF16, a record's output depends on the records that share its forward pass
 
 Found in the CUDA run on Linux at `9cb6e6c` ([#63](https://github.com/mbzuai-pai/ISD-Studio/pull/63)).
@@ -218,6 +220,8 @@ On the Apple M4 Max at the same commit, the same gate rows measured exactly 0 on
 
 **Proposed fix.** At reduced precision, run one record per forward pass, as the reference does. The cost should be small but was not measured: on CUDA, a 160M-Beta forward pass of 64–256 nt takes about 0.01 s at BF16 ([benchmark](results/cuda/benchmark.md)), against 3–4 s to start a job. The alternative is to batch only after showing that batched and single outputs agree on the platform.
 
+**Disposition (2026-12-09).** Fix before #63 merges: at reduced precision, one record per forward pass. #63 is held until a re-run of the gate on CUDA and Linux CPU confirms it, with the throughput cost of one record per pass at BF16 measured against batched FP32.
+
 ## D12. Provider setup installs CPU-only PyTorch
 
 Found while preparing the CUDA run.
@@ -229,6 +233,8 @@ Found while preparing the CUDA run.
 **Why it matters.** Studio accepts `cuda` as a device, and the gate and benchmark support it. Every CUDA result in this report, however, used an environment that Studio's own setup does not create. A user with an NVIDIA GPU who follows the setup gets CPU only.
 
 **Proposed fix.** Choose the PyTorch build at setup, for example with `--torch-backend auto`, which lets uv pick a CUDA build from the installed driver. Alternatively, offer a CUDA option in setup. Either way, record the PyTorch build (`torch.__version__`, CUDA version) in result provenance.
+
+**Disposition (2026-12-09).** Fix for v1.0, as a separate change after #63 (its own issue and PR).
 
 ## D9. On CUDA, FP32 structure and interface heads run with TF32
 
@@ -259,6 +265,8 @@ The gate's FP32 tolerance is 5e-5; on the Apple GPU the same rows measured at mo
 
 **Proposed fix.** Disable TF32 in the provider worker when the precision is float32 (`torch.backends.cudnn.allow_tf32 = False`; the matrix-product flag is already off), so FP32 means FP32 on every device. The heads are small, so the cost should be small; it was not measured. The alternative is to keep TF32 for speed, record it in provenance, and give the gate a CUDA-specific tolerance.
 
+**Disposition (2026-12-09).** Fix for v1.0 in #63: the provider workers switch TF32 off for cuDNN and for CUDA matrix products. The gate's FP32 tolerance is unchanged; the re-run on CUDA must pass it.
+
 ## D11. The gate's helper tolerance is below FP32 rounding for large activations
 
 Found in the CUDA run on Linux at `9cb6e6c`. This is a property of the release gate, not of Studio.
@@ -269,8 +277,22 @@ Found in the CUDA run on Linux at `9cb6e6c`. This is a property of the release g
 - the evidence position equals the published position;
 - Studio's peak is within 0.86% of the published value (the tolerance is 3%).
 
-On the Apple M4 Max, both tracks were bitwise identical on CPU and MPS (gap 0), so the tolerance was never exercised there. The cause of the difference on Linux (different kernels or shapes on the two paths) was not isolated.
+On the Apple M4 Max, both tracks were bitwise identical on CPU and MPS (gap 0), so the tolerance was never exercised there. The cause: Studio encodes the SAE input in chunks of 128 positions (`atlas/worker.py`), while the helper encodes the whole sequence in one product. On Linux, the CPU and CUDA matrix-product kernels then sum in a different order; every failing example has its peak beyond position 128.
 
 **Why it matters.** These 22 failures say nothing about Studio's wiring, but as written the gate cannot pass on Linux.
 
-**Proposed fix.** A tolerance scaled to the activation magnitude would separate rounding from wiring errors; the largest gap measured is 1.3e-6 of the peak. It was not changed here: the run's instructions did not allow loosening a tolerance to obtain a pass.
+**Proposed fix.** Replace the absolute number with the rounding bound of the computation itself, and show that the rule still rejects real errors.
+
+**Resolved by [#68](https://github.com/mbzuai-pai/ISD-Studio/pull/68) (2026-12-09).** The gate now compares Studio's SAE activations with the released helper's by the FP32 rounding bound of the helper's encode. This applies to the 22 published-example rows per device and to the Atlas area's `activations` rows. Attention and stage RMS keep 1e-5 absolute.
+
+- **Derivation.** The helper computes `(x − b_dec) @ W_enc + b_enc` in FP32, keeps the top k per position and applies ReLU. `x − b_dec` is elementwise and identical in every evaluation. Each pre-activation is a sum of n + 1 terms (n is the SAE input width, 640 to 2,048). In any order, its computed value lies within γ(n+1)·(|x − b_dec|·|W_enc| + |b_enc|) of the exact value, where γ(m) = m·u/(1 − m·u) and u = 2⁻²⁴ (Higham 2002, §3.1). Two evaluations therefore differ by at most twice that, and ReLU does not increase a difference.
+- **Rule.** The reference (`rounding_terms` in `check_scientific_reference.py`) computes the bound at every position of the track. A row fails if any position exceeds it. The one exception is where TopK keeps the feature in one evaluation and drops it in the other, and the reference finds the feature within that bound of the selection boundary. The bound is derived from the arithmetic; no observed gap was used to set it.
+- **Size.** For the 160M16X-T5 examples, the bound at the peak is 0.067–0.074, 2.5e-4 to 3.7e-4 of the peak. The largest Linux gap, 1.5e-4, uses about 0.2% of its bound.
+- **Rejects real errors.** For the first published example of each SAE on each device, a control row checks that three wrong answers fail the rule. On the Apple M4 Max all 22 control rows pass, CPU and MPS ([ledger](results/helper-rule-mac/results.md)):
+  - the track of the most active other feature at the peak: up to 15,000 times its bound, and at least 2,500 times;
+  - Studio's track moved by one position: 540 to 7,200 times its bound;
+  - the helper with the backbone at FP32 instead of the released BF16: 2.0 to 31 times its bound, at 1 to 5 positions.
+
+  The precision control has the narrowest margin, because the bound is a worst case: in the synthetic test, a different summation order uses about 5e-4 of it. The Atlas rows also check the backbone precision Studio reports, so a precision error is caught there independently. `tests/scientific/test_helper_rule.py` repeats these checks on synthetic data in CI. It passes the 128-row chunked product, a reversed summation order and the exactly rounded value, and rejects another feature, a shifted track and hidden states 1% away.
+- **Mac re-run.** On the Mac data directory, the Atlas and evidence areas ran on CPU and MPS: 330 checks, all passed. Against the earlier Mac ledgers, the 283 rows they share keep their status and their measured gaps (all 0). The exception is the 11 "selected fit marked" rows, which moved from known (D4) to pass with #65. The 22 control rows are new.
+- **Linux.** To be confirmed by the re-run on the cluster at #63's new head.
