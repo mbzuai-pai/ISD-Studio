@@ -34,22 +34,31 @@ def test_splits_preserve_assignment_under_reordered_input_and_targets_affect_fin
 
 
 def test_similarity_transitive_components_and_predefined_assignments() -> None:
-    # Shared 1-mer sets connect A--AB--B at Jaccard 0.5 despite A and B being disjoint.
+    # "ab" contains both "a" and "b" (identity 1 over the shorter sequence), so the
+    # chain a--ab--b is one component although a and b share no aligned identity.
+    a, b = "ACGUUGCAAC", "GGAUCCGAUU"
     data = [
-        row("a", "AAAA", "x", "train"),
-        row("ab", "AB", "x", "train"),
-        row("b", "BBBB", "x", "train"),
-        row("c", "CCCC", "y", "val"),
-        row("d", "DDDD", "z", "test"),
+        row("a", a, "x", "train"),
+        row("ab", a + b, "x", "train"),
+        row("b", b, "x", "train"),
+        row("c", "CCCCCCCCCC", "y", "val"),
+        row("d", "AAAAAAAAAA", "z", "test"),
+        row("e", "UUUUUUUUUU", "z", "test"),
+        row("f", "GGGGGGGGGG", "z", "test"),
     ]
-    ds = split_records(
-        data, strategy="similarity", kmer_size=1, similarity_threshold=0.5
-    )
+    ds = split_records(data, strategy="similarity")
     assert ds["assignments"]["a"] == ds["assignments"]["ab"] == ds["assignments"]["b"]
-    assert ds == split_records(
-        data[::-1], strategy="similarity", kmer_size=1, similarity_threshold=0.5
-    )
+    assert ds == split_records(data[::-1], strategy="similarity")
     assert len(set(ds["assignments"].values())) == 3
+    assert ds["units"] == {
+        "rule": "aligned identity over the shorter sequence",
+        "rule_version": 1,
+        "threshold": 0.8,
+        "count": 5,
+        "largest": 3,
+        "sizes": {"3": 1, "1": 4},
+        "record_unit": {"a": 0, "ab": 0, "b": 0, "c": 1, "d": 2, "e": 3, "f": 4},
+    }
     predefined = split_records(data, strategy="predefined")
     assert predefined["assignments"] == {
         "a": "train",
@@ -57,14 +66,14 @@ def test_similarity_transitive_components_and_predefined_assignments() -> None:
         "b": "train",
         "c": "validation",
         "d": "test",
+        "e": "test",
+        "f": "test",
     }
-    data[-1]["split"] = "unknown"
+    data[4]["split"] = "unknown"
     with pytest.raises(ValueError, match="Record 'd'"):
         split_records(data, strategy="predefined")
     with pytest.raises(ValueError, match="independent"):
-        split_records(
-            data[:3], strategy="similarity", kmer_size=1, similarity_threshold=0.5
-        )
+        split_records(data[3:5], strategy="similarity")
 
 
 def test_metrics_known_values_and_undefined_correlations() -> None:

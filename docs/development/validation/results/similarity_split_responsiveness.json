@@ -1,0 +1,29 @@
+{
+  "idle": {
+    "requests": 56,
+    "median_ms": 1.5,
+    "p95_ms": 1.8,
+    "max_ms": 4.1
+  },
+  "preview_seconds": 23.3,
+  "preview_components": 1000,
+  "during_preview": {
+    "requests": 92,
+    "median_ms": 203.3,
+    "p95_ms": 290.0,
+    "max_ms": 307.6
+  },
+  "job_progress_before_cancel": {
+    "status": "running",
+    "progress": 0.02195567493250244,
+    "message": "Grouping records by aligned identity"
+  },
+  "cancel_seconds": 0.15,
+  "job_status_after_cancel": "cancelled",
+  "during_job": {
+    "requests": 42,
+    "median_ms": 199.6,
+    "p95_ms": 265.4,
+    "max_ms": 281.1
+  }
+}

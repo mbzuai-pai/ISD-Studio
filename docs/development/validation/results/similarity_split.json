@@ -1,0 +1,249 @@
+{
+  "threshold": 0.8,
+  "pairs_per_cell": 200,
+  "rule": "aligned identity over the shorter sequence, version 1",
+  "old_rule": "3-mer set Jaccard (Studio 0.5)",
+  "tables": {
+    "exact_edits": {
+      "40": {
+        "unrelated": {
+          "identity_rule": 0.0,
+          "kmer_rule": 0.0
+        },
+        "0.95": {
+          "identity_rule": 1.0,
+          "kmer_rule": 0.74
+        },
+        "0.90": {
+          "identity_rule": 1.0,
+          "kmer_rule": 0.26
+        },
+        "0.80": {
+          "identity_rule": 1.0,
+          "kmer_rule": 0.01
+        }
+      },
+      "76": {
+        "unrelated": {
+          "identity_rule": 0.0,
+          "kmer_rule": 0.0
+        },
+        "0.95": {
+          "identity_rule": 1.0,
+          "kmer_rule": 0.98
+        },
+        "0.90": {
+          "identity_rule": 1.0,
+          "kmer_rule": 0.625
+        },
+        "0.80": {
+          "identity_rule": 1.0,
+          "kmer_rule": 0.18
+        }
+      },
+      "150": {
+        "unrelated": {
+          "identity_rule": 0.0,
+          "kmer_rule": 0.61
+        },
+        "0.95": {
+          "identity_rule": 1.0,
+          "kmer_rule": 1.0
+        },
+        "0.90": {
+          "identity_rule": 1.0,
+          "kmer_rule": 1.0
+        },
+        "0.80": {
+          "identity_rule": 1.0,
+          "kmer_rule": 0.98
+        }
+      },
+      "300": {
+        "unrelated": {
+          "identity_rule": 0.0,
+          "kmer_rule": 1.0
+        },
+        "0.95": {
+          "identity_rule": 1.0,
+          "kmer_rule": 1.0
+        },
+        "0.90": {
+          "identity_rule": 1.0,
+          "kmer_rule": 1.0
+        },
+        "0.80": {
+          "identity_rule": 1.0,
+          "kmer_rule": 1.0
+        }
+      },
+      "600": {
+        "unrelated": {
+          "identity_rule": 0.0,
+          "kmer_rule": 1.0
+        },
+        "0.95": {
+          "identity_rule": 1.0,
+          "kmer_rule": 1.0
+        },
+        "0.90": {
+          "identity_rule": 1.0,
+          "kmer_rule": 1.0
+        },
+        "0.80": {
+          "identity_rule": 1.0,
+          "kmer_rule": 1.0
+        }
+      },
+      "1022": {
+        "unrelated": {
+          "identity_rule": 0.0,
+          "kmer_rule": 1.0
+        },
+        "0.95": {
+          "identity_rule": 1.0,
+          "kmer_rule": 1.0
+        },
+        "0.90": {
+          "identity_rule": 1.0,
+          "kmer_rule": 1.0
+        },
+        "0.80": {
+          "identity_rule": 1.0,
+          "kmer_rule": 1.0
+        }
+      }
+    },
+    "random_substitution": {
+      "40": {
+        "unrelated": {
+          "identity_rule": 0.0,
+          "kmer_rule": 0.0
+        },
+        "0.95": {
+          "identity_rule": 1.0,
+          "kmer_rule": 0.565
+        },
+        "0.90": {
+          "identity_rule": 1.0,
+          "kmer_rule": 0.29
+        },
+        "0.80": {
+          "identity_rule": 0.605,
+          "kmer_rule": 0.015
+        }
+      },
+      "76": {
+        "unrelated": {
+          "identity_rule": 0.0,
+          "kmer_rule": 0.0
+        },
+        "0.95": {
+          "identity_rule": 1.0,
+          "kmer_rule": 0.875
+        },
+        "0.90": {
+          "identity_rule": 1.0,
+          "kmer_rule": 0.42
+        },
+        "0.80": {
+          "identity_rule": 0.57,
+          "kmer_rule": 0.035
+        }
+      },
+      "150": {
+        "unrelated": {
+          "identity_rule": 0.0,
+          "kmer_rule": 0.61
+        },
+        "0.95": {
+          "identity_rule": 1.0,
+          "kmer_rule": 1.0
+        },
+        "0.90": {
+          "identity_rule": 1.0,
+          "kmer_rule": 1.0
+        },
+        "0.80": {
+          "identity_rule": 0.595,
+          "kmer_rule": 0.945
+        }
+      },
+      "300": {
+        "unrelated": {
+          "identity_rule": 0.0,
+          "kmer_rule": 1.0
+        },
+        "0.95": {
+          "identity_rule": 1.0,
+          "kmer_rule": 1.0
+        },
+        "0.90": {
+          "identity_rule": 1.0,
+          "kmer_rule": 1.0
+        },
+        "0.80": {
+          "identity_rule": 0.65,
+          "kmer_rule": 1.0
+        }
+      },
+      "600": {
+        "unrelated": {
+          "identity_rule": 0.0,
+          "kmer_rule": 1.0
+        },
+        "0.95": {
+          "identity_rule": 1.0,
+          "kmer_rule": 1.0
+        },
+        "0.90": {
+          "identity_rule": 1.0,
+          "kmer_rule": 1.0
+        },
+        "0.80": {
+          "identity_rule": 0.6,
+          "kmer_rule": 1.0
+        }
+      },
+      "1022": {
+        "unrelated": {
+          "identity_rule": 0.0,
+          "kmer_rule": 1.0
+        },
+        "0.95": {
+          "identity_rule": 1.0,
+          "kmer_rule": 1.0
+        },
+        "0.90": {
+          "identity_rule": 1.0,
+          "kmer_rule": 1.0
+        },
+        "0.80": {
+          "identity_rule": 0.62,
+          "kmer_rule": 1.0
+        }
+      }
+    }
+  },
+  "chance_links_short_against_long": {
+    "pairs_per_cell": 2000,
+    "by_partner_length": {
+      "300": {
+        "12": 0.03,
+        "16": 0.0055,
+        "20": 0.001,
+        "25": 0.0,
+        "30": 0.0,
+        "40": 0.0
+      },
+      "1022": {
+        "12": 0.119,
+        "16": 0.022,
+        "20": 0.0025,
+        "25": 0.0005,
+        "30": 0.0,
+        "40": 0.0
+      }
+    }
+  }
+}

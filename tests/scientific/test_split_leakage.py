@@ -4,6 +4,7 @@ import random
 
 import pytest
 
+from isd_studio import similarity
 from isd_studio.bench import (
     Strategy,
     _similarity_groups,
@@ -46,7 +47,7 @@ def test_group_split_never_separates_a_group(seed: int) -> None:
 
 
 @pytest.mark.parametrize("seed", range(0, 40, 3))
-@pytest.mark.parametrize("threshold", [0.5, 0.8])
+@pytest.mark.parametrize("threshold", [0.8, 0.9])
 def test_similarity_split_keeps_every_qualifying_pair_together(
     seed: int, threshold: float
 ) -> None:
@@ -110,11 +111,6 @@ def test_train_example_fingerprint_matches_the_published_example() -> None:
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="D3: default 3-mer Jaccard >= 0.8 links unrelated RNAs of 150 nt or more",
-)
 def test_default_similarity_rule_does_not_link_unrelated_long_rnas() -> None:
     rng = random.Random(3)
     rows = [
@@ -122,15 +118,10 @@ def test_default_similarity_rule_does_not_link_unrelated_long_rnas() -> None:
         for i in range(12)
     ]
     # Unrelated random sequences share no homology: each should be its own component.
-    components = _similarity_groups(records(rows), 0.8, 3)
+    components = _similarity_groups(records(rows), 0.8)
     assert len(components) == len(rows)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="D3: default 3-mer Jaccard >= 0.8 misses 90%-identity relatives of tRNA length",
-)
 def test_default_similarity_split_keeps_close_relatives_of_trna_length_together() -> (
     None
 ):
@@ -147,3 +138,62 @@ def test_default_similarity_split_keeps_close_relatives_of_trna_length_together(
         for i in range(20)
     )
     assert separated == 0
+
+
+def edited(sequence: str, rate: float, rng: random.Random) -> str:
+    out = []
+    for base in sequence:
+        r = rng.random()
+        if r < rate / 3:
+            continue  # deletion
+        if r < 2 * rate / 3:
+            out.append(rng.choice("ACGU"))  # insertion
+        elif r < rate:
+            base = rng.choice([b for b in "ACGU" if b != base])
+        out.append(base)
+    return "".join(out) or "A"
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_identity_and_components_match_an_independent_dynamic_program(
+    seed: int,
+) -> None:
+    rng = random.Random(seed)
+    for _ in range(25):
+        seqs: list[str] = []
+        while len(seqs) < 8:
+            kind = rng.random()
+            if kind < 0.4 or not seqs:
+                length = rng.randint(1, 90)
+                seqs.append("".join(rng.choice("ACGUNTacguRY") for _ in range(length)))
+            elif kind < 0.7:
+                seqs.append(edited(rng.choice(seqs), rng.choice([0.05, 0.1, 0.2]), rng))
+            else:
+                parent = rng.choice(seqs)
+                start = rng.randint(0, len(parent) - 1)
+                seqs.append(
+                    edited(
+                        parent[start : rng.randint(start + 1, len(parent))], 0.1, rng
+                    )
+                )
+        threshold = rng.choice([0.6, 0.7, 0.75, 0.8, 0.85, 0.9, 1.0])
+        parent_of = list(range(len(seqs)))
+
+        def root(i: int, parent_of: list[int] = parent_of) -> int:
+            while parent_of[i] != i:
+                i = parent_of[i]
+            return i
+
+        for i in range(len(seqs)):
+            for j in range(i + 1, len(seqs)):
+                expected = GATE.aligned_identity(seqs[i], seqs[j])
+                assert similarity.identity(seqs[i], seqs[j]) == pytest.approx(
+                    expected, abs=1e-12
+                )
+                if expected >= threshold:
+                    parent_of[root(j)] = root(i)
+        brute = sorted(
+            sorted(i for i in range(len(seqs)) if root(i) == r)
+            for r in {root(i) for i in range(len(seqs))}
+        )
+        assert sorted(similarity.components(seqs, threshold)) == brute
