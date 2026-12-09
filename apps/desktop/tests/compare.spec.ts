@@ -440,6 +440,64 @@ test("a regression comparison reports RMSE and the regression metrics", async ({
 	}
 });
 
+test("says which way is better, in Train's words, without reading a sign the result does not define", async ({
+	page,
+}) => {
+	await open(page);
+	await expect(status(page, 31)).toContainText("succeeded");
+	const tile = page.locator('[data-slot="metric"]', {
+		hasText: "Primary metric",
+	});
+	const chart = page.getByRole("img", { name: /by job, with intervals/ });
+	await expect(tile).toHaveText("Primary metricaccuracyhigher is better");
+	await expect(
+		page.getByText(
+			"Higher is better for accuracy: a positive difference means a higher accuracy than the reference.",
+		),
+	).toBeVisible();
+	await expect(
+		page.getByText("Higher is better for Accuracy and Macro-F1."),
+	).toBeVisible();
+	await expect(
+		chart.locator("text").filter({ hasText: /^higher is better$/ }),
+	).toHaveCount(2);
+
+	await openJob(page, 28);
+	await expect(tile).toHaveText("Primary metricRMSElower is better");
+	await expect(
+		page.getByText(
+			"Lower is better for RMSE: a negative difference means a lower RMSE than the reference.",
+		),
+	).toBeVisible();
+	await expect(
+		page.getByText(
+			"Lower is better for MAE and RMSE; higher is better for R² and Spearman ρ.",
+		),
+	).toBeVisible();
+	await expect(
+		chart.locator("text").filter({ hasText: /^lower is better$/ }),
+	).toHaveCount(2);
+	await expect(chart.locator("desc")).toContainText(
+		"For RMSE, lower is better.",
+	);
+
+	// Another definition of the difference: the direction stays, the sign is not read for it. (A reload shows the
+	// latest comparison, #31.)
+	await restate(page, 31, {
+		bootstrap: { ...(await result(page, 31)).bootstrap, difference: "other" },
+	});
+	await expect(
+		page.getByText(/Higher is better for accuracy\.$/),
+	).toBeVisible();
+	await expect(page.getByText(/positive difference/)).toHaveCount(0);
+	// No metric named: nothing is claimed about the primary metric.
+	await restate(page, 31, {}, ["primary_metric"]);
+	await expect(tile).toHaveText("Primary metricprimary metric");
+	await expect(
+		chart.locator("text").filter({ hasText: /is better$/ }),
+	).toHaveCount(0);
+});
+
 test("running, failed and cancelled comparisons show their state", async ({
 	page,
 }) => {

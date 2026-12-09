@@ -54,7 +54,9 @@ const bounds = (v: number[] | null) =>
 	v && v.length === 2 && v.every(finite) ? v : null;
 
 const ROW = 40;
-const TOP = 30;
+/** Room for the panel titles, and for the line under them that says which way is better. */
+const TITLE = 30;
+const DIRECTION = 14;
 const BOTTOM = 46;
 const GAP = 40;
 const INSET = 10;
@@ -70,6 +72,7 @@ export function IntervalChart({
 	classification,
 	differenceLabel,
 	intervalLabel,
+	direction,
 }: {
 	rows: ChartRow[];
 	/** The metric as the result names it, e.g. "accuracy" or "RMSE". */
@@ -79,6 +82,8 @@ export function IntervalChart({
 	differenceLabel: string | null;
 	/** What the whiskers are, from the result, e.g. "95% paired percentile bootstrap interval". */
 	intervalLabel: string;
+	/** Which way the metric improves ("lower is better"), or null when the result does not name its metric. */
+	direction: string | null;
 }) {
 	const [ref, width] = useWidth<HTMLDivElement>();
 	const titleId = useId();
@@ -114,8 +119,9 @@ export function IntervalChart({
 			title: "Difference from reference",
 		},
 	] as const;
-	const height = TOP + rows.length * ROW + BOTTOM;
-	const bottom = TOP + rows.length * ROW;
+	const plotTop = TITLE + (direction ? DIRECTION : 0);
+	const height = plotTop + rows.length * ROW + BOTTOM;
+	const bottom = plotTop + rows.length * ROW;
 	const px = (a: Axis, x0: number, v: number) =>
 		x0 + ((v - a.min) / (a.max - a.min)) * plotW;
 
@@ -135,7 +141,7 @@ export function IntervalChart({
 							{`${metric} by job, with intervals, and difference from the reference job`}
 						</title>
 						<desc id={descId}>
-							{`${rows.length} jobs on one ${metric} axis from ${value(left.min)} to ${value(left.max)}, and their differences from the reference on an axis from ${value(right.min)} to ${value(right.max)}. Exact values are in the results table.`}
+							{`${rows.length} jobs on one ${metric} axis from ${value(left.min)} to ${value(left.max)}, and their differences from the reference on an axis from ${value(right.min)} to ${value(right.max)}.${direction ? ` For ${metric}, ${direction}.` : ""} Exact values are in the results table.`}
 						</desc>
 						{panels.map((p) => (
 							<g key={p.key}>
@@ -148,6 +154,16 @@ export function IntervalChart({
 								>
 									{p.title}
 								</text>
+								{direction && (
+									<text
+										x={p.x}
+										y={14 + DIRECTION}
+										fill="var(--quiet)"
+										fontSize={11}
+									>
+										{direction}
+									</text>
+								)}
 								{p.axis.ticks.map((t) => {
 									const x = px(p.axis, p.x, t);
 									return (
@@ -155,7 +171,7 @@ export function IntervalChart({
 											<line
 												x1={x}
 												x2={x}
-												y1={TOP - 6}
+												y1={plotTop - 6}
 												y2={bottom}
 												stroke={
 													p.key === "difference" && t === 0
@@ -200,7 +216,7 @@ export function IntervalChart({
 							</g>
 						))}
 						{rows.map((r, i) => {
-							const y = TOP + i * ROW + ROW / 2;
+							const y = plotTop + i * ROW + ROW / 2;
 							return (
 								<g key={r.job}>
 									<text x={0} y={y - (compact ? -4 : 2)} fontSize={12}>

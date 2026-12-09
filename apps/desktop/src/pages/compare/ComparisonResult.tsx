@@ -12,6 +12,7 @@ import {
 	Section,
 	toast,
 } from "@/components";
+import { betterDirection, lowerIsBetter } from "@/lib/metrics";
 import { errorText } from "@/science";
 import { IntervalChart } from "./IntervalChart";
 import {
@@ -42,6 +43,14 @@ function Property({ label, children }: { label: string; children: ReactNode }) {
 
 const shown = (v: unknown) =>
 	v == null || v === "" ? "—" : typeof v === "number" ? count(v) : String(v);
+
+/** Metric names as a list in a sentence: "MAE and RMSE", "R², Spearman ρ and accuracy". */
+function names(keys: string[]) {
+	const all = keys.map(metricName);
+	return all.length > 1
+		? `${all.slice(0, -1).join(", ")} and ${all[all.length - 1]}`
+		: all[0];
+}
 
 function ReportExport({
 	projectId,
@@ -148,6 +157,10 @@ export function ComparisonResult({
 	const boot = result.bootstrap;
 	const lvl = level(boot);
 	const metric = result.primary_metric ?? "primary metric";
+	// Which way is better, in Train's words; nothing is claimed for a result that does not name its metric.
+	const direction = result.primary_metric
+		? betterDirection(result.primary_metric)
+		: null;
 	const intervalHeader = lvl ? `${lvl} interval` : "Interval";
 	const n = result.test_count;
 	const classification = result.task === "classification";
@@ -312,6 +325,24 @@ export function ComparisonResult({
 
 	const methodLabel =
 		[lvl, boot?.method].filter(Boolean).join(" ") || "Interval";
+	const lower = direction === "lower is better";
+	// The sign only reads one way when the difference is the one the runtime defines.
+	const sign =
+		direction && boot?.difference === "candidate minus reference"
+			? `: a ${lower ? "negative" : "positive"} difference means a ${lower ? "lower" : "higher"} ${metric} than the reference`
+			: "";
+	const primaryDirection = direction
+		? ` ${lower ? "Lower" : "Higher"} is better for ${metric}${sign}.`
+		: "";
+	const lowerNames = metricKeys.filter((k) => lowerIsBetter.has(k));
+	const higherNames = metricKeys.filter((k) => !lowerIsBetter.has(k));
+	const metricsDirection = [
+		lowerNames.length && `Lower is better for ${names(lowerNames)}`,
+		higherNames.length &&
+			`${lowerNames.length ? "higher" : "Higher"} is better for ${names(higherNames)}`,
+	]
+		.filter(Boolean)
+		.join("; ");
 
 	return (
 		<>
@@ -336,7 +367,11 @@ export function ComparisonResult({
 						}
 					/>
 					<Metric label="Task" value={result.task ?? "—"} />
-					<Metric label="Primary metric" value={metric} />
+					<Metric
+						label="Primary metric"
+						value={metric}
+						hint={direction ?? undefined}
+					/>
 					<Metric
 						label="Split"
 						value={split?.strategy ?? "—"}
@@ -369,7 +404,7 @@ export function ComparisonResult({
 			)}
 			<Section
 				title={`Held-out ${metric}`}
-				description="Each job's estimate on the shared held-out records, and its difference from the reference."
+				description={`Each job's estimate on the shared held-out records, and its difference from the reference.${primaryDirection}`}
 			>
 				<div className="grid gap-5">
 					<IntervalChart
@@ -386,6 +421,7 @@ export function ComparisonResult({
 						classification={classification}
 						differenceLabel={boot?.difference ?? null}
 						intervalLabel={methodLabel}
+						direction={direction}
 					/>
 					<DataTable
 						aria-label={`Held-out ${metric} by job`}
@@ -413,7 +449,7 @@ export function ComparisonResult({
 			</Section>
 			<Section
 				title="All held-out metrics"
-				description="Recomputed by the comparison from each job's held-out predictions."
+				description={`Recomputed by the comparison from each job's held-out predictions.${metricsDirection ? ` ${metricsDirection}.` : ""}`}
 				flush
 			>
 				<DataTable
