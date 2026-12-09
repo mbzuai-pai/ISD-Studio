@@ -6,11 +6,12 @@ import socket
 import subprocess
 import sys
 import threading
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
 import uvicorn
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -50,6 +51,25 @@ app.include_router(bench_api.router)
 app.include_router(models_api.router)
 app.include_router(workspace_router)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
+
+
+@app.middleware("http")
+async def refuse_cross_origin(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
+    # Browsers label requests from other sites with Origin, including bodyless form
+    # posts such as job cancellation. Desktop, SDK, CLI and MCP clients send none.
+    origin = request.headers.get("origin")
+    if origin is not None and origin != f"http://{request.headers.get('host')}":
+        return JSONResponse(
+            status_code=403, content={"detail": "Cross-origin requests are refused."}
+        )
+    return await call_next(request)
+
+
+@app.get("/operations")
+def operations() -> dict[str, list[str]]:
+    return {"operations": sorted(JOB_HANDLERS)}
 
 
 @app.get("/health")
@@ -137,7 +157,7 @@ def main() -> None:
             jobs.close()
 
     with socket.socket() as listener:
-        listener.bind(("127.0.0.1", 0))
+        listener.bind(("127.0.0.1", int(os.environ.get("ISD_STUDIO_PORT", "0"))))
         listener.listen()
         print(listener.getsockname()[1], flush=True)
         threading.Thread(target=stop_when_owner_exits, daemon=True).start()
