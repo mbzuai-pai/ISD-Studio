@@ -92,6 +92,22 @@ BUNDLER_RUNTIME = {
     "node_modules/tw-animate-css",
 }
 NPM_FALLBACK = {"react-remove-scroll-bar": ["react-remove-scroll-bar.txt"]}
+# Code that an npm package carries from another publisher and that reaches the
+# frontend: package -> (name, version, licence, source, licence text, file, marker).
+# Tailwind's preflight (its base styles, compiled into the frontend CSS) reproduces
+# rules and comments of modern-normalize 2.0.0. The build fails when the file no longer
+# contains the marker, so the entry is reviewed when the package changes.
+EMBEDDED_NPM = {
+    "tailwindcss": (
+        "modern-normalize",
+        "2.0.0",
+        "MIT",
+        "https://github.com/sindresorhus/modern-normalize/tree/v2.0.0",
+        "modern-normalize.txt",
+        "preflight.css",
+        "Add the correct text decoration in Chrome, Edge, and Safari.",
+    ),
+}
 # Font files committed to the frontend source rather than installed from npm, by
 # folder: name, licence, source and the licence text beside them. A font file anywhere
 # else in the frontend source fails the build until it is recorded here.
@@ -763,7 +779,28 @@ def frontend_components() -> list[Component]:
                 note,
             )
         )
+        if name in EMBEDDED_NPM:
+            components.append(embedded_npm(name, folder))
     return components
+
+
+def embedded_npm(package: str, folder: Path) -> Component:
+    name, version, license_name, source, text, carrier, marker = EMBEDDED_NPM[package]
+    path = folder / carrier
+    if not path.is_file() or marker not in path.read_text(encoding="utf-8"):
+        raise NoticeError(
+            f"{package}/{carrier} no longer contains the {name} code it is listed with;"
+            f" review EMBEDDED_NPM[{package!r}] in packaging/collect_notices.py"
+        )
+    return Component(
+        "Frontend",
+        name,
+        version,
+        license_name,
+        source,
+        [SUPPLEMENT / text],
+        f"Included in {package}'s {carrier}, compiled into the frontend CSS",
+    )
 
 
 def vendored_fonts() -> list[Component]:

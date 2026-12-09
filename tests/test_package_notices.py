@@ -174,6 +174,32 @@ def test_unrecorded_font_fails(
         notices.vendored_fonts()
 
 
+def test_embedded_npm_code_is_listed_while_present(
+    notices: Any, tmp_path: Path
+) -> None:
+    folder = tmp_path / "tailwindcss"
+    folder.mkdir()
+    marker = notices.EMBEDDED_NPM["tailwindcss"][-1]
+    (folder / "preflight.css").write_text(f"/* {marker} */\nabbr {{}}\n")
+    component = notices.embedded_npm("tailwindcss", folder)
+    assert (component.name, component.version, component.license) == (
+        "modern-normalize",
+        "2.0.0",
+        "MIT",
+    )
+    assert all(path.is_file() for path in component.texts)
+    (folder / "preflight.css").write_text("/* rewritten */\n")
+    with pytest.raises(notices.NoticeError, match="review EMBEDDED_NPM"):
+        notices.embedded_npm("tailwindcss", folder)
+
+
+def test_installed_tailwind_carries_modern_normalize(notices: Any) -> None:
+    folder = notices.DESKTOP / "node_modules/tailwindcss"
+    if not folder.is_dir():
+        pytest.skip("npm packages are not installed")
+    assert notices.embedded_npm("tailwindcss", folder).name == "modern-normalize"
+
+
 def test_cli_package_for_each_target(notices: Any) -> None:
     assert notices.cli_package("aarch64-apple-darwin") == "cli-darwin-arm64"
     assert notices.cli_package("x86_64-unknown-linux-gnu") == "cli-linux-x64-gnu"

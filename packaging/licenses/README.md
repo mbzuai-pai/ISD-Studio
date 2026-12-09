@@ -12,6 +12,7 @@
 | `objc2-upstream.md` | [Upstream text](https://raw.githubusercontent.com/madsmtm/objc2/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md) |
 | `jni-sys-macros.txt` | [Upstream text](https://raw.githubusercontent.com/jni-rs/jni-sys/64d77b7a5f119d7b55b4e2c169a4668067ff59e6/LICENSE-MIT) |
 | `react-remove-scroll-bar.txt` | [Upstream text](https://raw.githubusercontent.com/theKashey/react-remove-scroll-bar/7301c160fda44cb8cf2b9fdfde61efad35736196/LICENSE); the npm package (a dependency of the Radix dialog) is published without it |
+| `modern-normalize.txt` | [Upstream text](https://raw.githubusercontent.com/sindresorhus/modern-normalize/c997a1e1d37aadbf9b6bc46ed396e7d9ebc8632f/license) of modern-normalize 2.0.0, whose rules Tailwind's preflight reproduces in the frontend CSS (`EMBEDDED_NPM` in `collect_notices.py`) |
 | `MPL-2.0.txt` | [Upstream text](https://raw.githubusercontent.com/spdx/license-list-data/v3.26.0/text/MPL-2.0.txt) |
 | `WebView2-LICENSE.txt`, `WebView2-NOTICE.txt` | `LICENSE.txt` and `NOTICE.txt` from [Microsoft.Web.WebView2 1.0.3800.47](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.3800.47). The x64 `WebView2LoaderStatic.lib` in webview2-com-sys 0.39.1 matches that SDK package. |
 | `NSIS-COPYING.txt` | [NSIS 3.13 `COPYING`](https://raw.githubusercontent.com/kichik/nsis/a4ba28e60bd9e7c271cd2bfc1558889ce3355653/COPYING), the version the Tauri CLI downloads to build the Windows setup program. |
