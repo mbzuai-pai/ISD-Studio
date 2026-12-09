@@ -29,14 +29,16 @@ from isd_studio.providers import riboloop as rl
 CLI = [sys.executable, "-c", "from isd_studio.cli import main; main()"]
 MCP_TOOLS = {"models.predict": "predict", "atlas.inspect": "interpret"}
 MCP_TOOLS["models.train_probe"] = "train"
+SHELL = "in PowerShell" if os.name == "nt" else "in a terminal"
 TRNA = "GCGGAUUUAGCUCAGUUGGGAGAGCGCCAGACUGAAGAUCUGGAGGUCCUGUGUUCGAUCCACAGAAUUCGCACCA"
 
 
 @contextmanager
-def service() -> Iterator[str]:
+def service(code: str = "") -> Iterator[str]:
     """The desktop's service in the test's data folder, with the real job handlers."""
+    argv = ["-c", f"{code}\nfrom isd_studio import runtime\nruntime.main()"]
     with subprocess.Popen(
-        [sys.executable, "-m", "isd_studio.runtime"],
+        [sys.executable, *(argv if code else ["-m", "isd_studio.runtime"])],
         env={**os.environ, "ISD_STUDIO_PORT": "0"},
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
@@ -157,7 +159,7 @@ CASES = [
     (
         "models.predict",
         predict("rna_classification", {"id": "r1", "sequence": "ACGTN"}),
-        "Record 'r1': Enter one RNA sequence using A, C, G and U.",
+        "Record 1 ('r1'): Enter one RNA sequence using A, C, G and U.",
     ),
     (
         "models.predict",
@@ -167,24 +169,24 @@ CASES = [
             {"id": "r1", "sequence": "GGCC"},
         ),
         (
-            "Record ID 'r1' is used more than once. Each record needs a unique, "
-            "nonempty ID."
+            "Record 2 ('r1'): Its ID is also used by record 1. Each record needs a "
+            "unique, nonempty ID."
         ),
     ),
     (
         "models.predict",
         predict("rna_protein_binding", {"id": "r1", "sequence": "A" * 99}),
         (
-            "Record 'r1' has 99 nucleotides; rna_protein_binding accepts exactly 100 "
-            "nucleotides per record."
+            "Record 1 ('r1'): It has 99 nucleotides; rna_protein_binding accepts "
+            "exactly 100 nucleotides per record."
         ),
     ),
     (
         "models.predict",
         predict("secondary_structure", {"id": "r1", "sequence": "A" * 500}),
         (
-            "Record 'r1' has 500 nucleotides; secondary_structure accepts 1–499 "
-            "nucleotides per record."
+            "Record 1 ('r1'): It has 500 nucleotides; secondary_structure accepts "
+            "1–499 nucleotides per record."
         ),
     ),
     (
@@ -195,7 +197,7 @@ CASES = [
     (
         "models.embed",
         {"model": "10M-Alpha", "records": [{"id": "r1", "sequence": "ACGU-"}]},
-        "Record 'r1': Enter one RNA sequence using A, C, G and U.",
+        "Record 1 ('r1'): Enter one RNA sequence using A, C, G and U.",
     ),
     (
         "atlas.inspect",
@@ -215,7 +217,35 @@ CASES = [
     (
         "models.apply_probe",
         {"artifact_id": 1, "records": [{"id": "r1", "sequence": "ACGUX"}]},
-        "Record 'r1': Enter one RNA sequence using A, C, G and U.",
+        "Record 1 ('r1'): Enter one RNA sequence using A, C, G and U.",
+    ),
+    (
+        # Every record is checked; the first five problems are named, the rest
+        # counted. A long ID is shortened and no sequence is repeated.
+        "models.predict",
+        predict(
+            "rna_protein_binding",
+            {"id": "ok", "sequence": "A" * 100},
+            {"id": "short", "sequence": "A" * 99},
+            {"id": "dna", "sequence": "T" * 100},
+            {"id": "ok", "sequence": "C" * 100},
+            {"id": "x" * 100_000, "sequence": "G" * 101},
+            {"id": " ", "sequence": "A" * 100},  # blank: passes the type check
+            {"id": "n1", "sequence": "N" * 100},
+            {"id": "n2", "sequence": "N" * 100},
+        ),
+        (
+            "7 of 8 records cannot be used. "
+            "Record 2 ('short'): It has 99 nucleotides; rna_protein_binding accepts "
+            "exactly 100 nucleotides per record. "
+            "Record 3 ('dna'): Enter one RNA sequence using A, C, G and U. "
+            "Record 4 ('ok'): Its ID is also used by record 1. Each record needs a "
+            "unique, nonempty ID. "
+            f"Record 5 ('{'x' * 40}…'): It has 101 nucleotides; rna_protein_binding "
+            "accepts exactly 100 nucleotides per record. "
+            "Record 6: Each record needs a unique, nonempty ID. "
+            "2 more records have problems."
+        ),
     ),
 ]
 
@@ -242,7 +272,7 @@ def test_training_on_a_dataset_with_an_invalid_sequence_is_refused(
     dataset = sdk.import_dataset(project, source, target_column="target")["id"]
     params = {"dataset_id": dataset, "task": "classification", "epochs": 1}
     reason = refused_everywhere(studio, project, "models.train_probe", params, tmp_path)
-    assert reason == "Record 'b': Enter one RNA sequence using A, C, G and U."
+    assert reason == "Record 2 ('b'): Enter one RNA sequence using A, C, G and U."
 
 
 def test_a_missing_model_names_its_setup_commands(studio: str) -> None:
@@ -259,10 +289,13 @@ def test_a_missing_model_names_its_setup_commands(studio: str) -> None:
     )
     assert row["status"] == "failed"
     assert row["error"] == (
-        "rna_classification resources are unavailable offline. Run in a terminal:\n"
-        f"  {download}\n  {head}"
+        "rna_classification needs files that are not set up: the 10M-Alpha "
+        "checkpoint and its prediction head 10M-Alpha/function/ncrna_class/seed-44. "
+        "Copy the commands under Download 10M-Alpha and Set up this head on the "
+        f"Predict page in the desktop app, or {SHELL} run `{download}`, then `{head}`."
     )
-    # The same text through each interface, with no reference to desktop screens.
+    assert "\n" not in row["error"]  # the desktop shows it as one paragraph
+    # The same text through each interface.
     reason = row["error"]
     assert rest(studio, "GET", f"/jobs/{job}")[1]["error"] == reason
     with pytest.raises(StudioError) as raised:
@@ -300,18 +333,23 @@ def test_missing_atlas_and_device_resources_name_their_setup_commands(
     )["id"]
     device = sdk.submit("runtime.check_device", {}, device="cpu")["id"]
     atlas_error = sdk.wait(inspect, timeout=60)["error"]
+    install = library.setup_command("install", "RiboLoop-SAE-10M16X-Final")
     assert atlas_error == (
-        "RiboLoop-SAE-10M16X-Final and its pinned backbone are unavailable offline. "
-        "Run in a terminal:\n  "
-        + library.setup_command("install", "RiboLoop-SAE-10M16X-Final")
+        "RiboLoop-SAE-10M16X-Final and its pinned backbone are not set up. Copy the "
+        "setup command for RiboLoop-SAE-10M16X-Final on the Atlas page in the "
+        f"desktop app, or {SHELL} run `{install}`."
     )
-    assert sdk.wait(device, timeout=60)["error"].endswith(
-        f"Run in a terminal:\n  {rl.setup_command()}"
+    assert sdk.wait(device, timeout=60)["error"] == (
+        "The PyTorch device check needs the optional RiboLoop environment, which is "
+        "not set up. Copy the setup command on the Single sequence page in the "
+        f"desktop app, or {SHELL} run `{rl.setup_command()}`."
     )
     status, body = rest(studio, "GET", "/models/heads")
+    catalog = rl.setup_command("--model-resources", "catalog")
     assert status == 409 and body["detail"] == (
-        "Head catalog unavailable offline. Run in a terminal:\n  "
-        + rl.setup_command("--model-resources", "catalog")
+        "The head catalog is not downloaded. Copy the command under Download the "
+        "head catalog on the Predict page in the desktop app, or "
+        f"{SHELL} run `{catalog}`."
     )
 
 
@@ -382,3 +420,205 @@ def test_the_cli_lists_a_dataset_and_uses_its_records_as_input(
     assert "already lists records. Remove them to use --dataset." in unboxed(
         twice.stderr
     )
+
+
+def test_a_large_batch_of_wrong_parameters_gets_a_short_answer(
+    studio: str, tmp_path: Path
+) -> None:
+    from isd_studio.messages import MESSAGE_LIMIT
+
+    records = [{"id": f"r{i}", "sequence": i} for i in range(50_000)]
+    params = {
+        "model": "10M-Alpha",
+        "workflow": "rna_classification",
+        "records": records,
+    }
+    project = StudioClient(studio).create_project("Large")["id"]
+    reason = refused_everywhere(studio, project, "models.predict", params, tmp_path)
+    assert reason == (
+        "Invalid parameters for models.predict: "
+        + "; ".join(
+            f"records.{i}.sequence: Input should be a valid string" for i in range(5)
+        )
+        + "; and 49,995 more."
+    )
+    assert len(reason) <= MESSAGE_LIMIT
+
+
+def test_a_file_the_check_cannot_read_refuses_the_request_with_a_reason(
+    tmp_path: Path,
+) -> None:
+    unreadable = (
+        "from isd_studio import runtime\n"
+        "def check(parameters, project):\n"
+        "    raise PermissionError(13, 'Permission denied', 'manifest.json')\n"
+        "runtime.JOB_CHECKS['models.predict'] = check\n"
+    )
+    reason = (
+        "Studio could not check this request because it could not read "
+        "manifest.json (Permission denied). Check that the Studio data folder is "
+        "readable, then submit the request again."
+    )
+    params = predict("rna_classification", {"id": "r1", "sequence": "ACGU"})
+    with service(unreadable) as url:
+        body = {"operation": "models.predict", "parameters": params, "device": "cpu"}
+        assert rest(url, "POST", "/jobs", body) == (503, {"detail": reason})
+        with pytest.raises(StudioError) as raised:
+            StudioClient(url).predict(params, device="cpu")
+        assert str(raised.value) == f"HTTP 503: {reason}"
+        assert StudioClient(url).jobs() == []
+
+
+def test_dataset_option_is_refused_for_operations_without_records(
+    tmp_path: Path,
+) -> None:
+    params = tmp_path / "check.json"
+    params.write_text("{}")
+    # No service is needed: the command line refuses before it connects.
+    refused = cli(
+        "http://127.0.0.1:9",
+        "submit",
+        "runtime.check_device",
+        str(params),
+        "--project",
+        "1",
+        "--dataset",
+        "1",
+    )
+    assert refused.returncode == 2
+    assert (
+        "--dataset does not apply to runtime.check_device, which takes no list of "
+        "records. It applies to models.predict, models.embed, models.apply_probe."
+    ) in unboxed(refused.stderr)
+
+
+def test_the_troubleshooting_page_shows_the_messages_as_users_see_them(
+    tmp_path: Path,
+) -> None:
+    """Each message, as the code produces it, appears word for word on the page.
+
+    Setup messages end with commands for this computer, so the page shows the text up
+    to the commands."""
+    from isd_studio import job_inputs
+    from isd_studio.atlas import api as atlas_api
+    from isd_studio.jobs import Jobs
+    from isd_studio.jobs_api import check_device
+    from isd_studio.providers import models, predictions
+    from isd_studio.providers.models_api import PredictionRequest
+
+    page = (
+        Path(__file__).resolve().parents[1] / "docs/user/troubleshooting.md"
+    ).read_text(encoding="utf-8")
+    root = rl.data_root()
+    shown: list[str] = []
+
+    def message(call: Any) -> str:
+        try:
+            call()
+        except (ValueError, OSError, RuntimeError) as exc:
+            return str(exc)
+        raise AssertionError("no message")
+
+    def before_commands(text: str) -> str:
+        return text[: text.index(" `")]
+
+    info = predictions.workflow_info(root, "10M-Alpha", "rna_classification")
+    shown.append(
+        before_commands(predictions.missing_resources(root, "10M-Alpha", info))
+    )
+    shown.append(
+        before_commands(
+            message(
+                lambda: models.embed_batch("10M-Alpha", [{"id": "a", "sequence": "A"}])
+            )
+        )
+    )
+    inspect = {"sae": "RiboLoop-SAE-10M16X-Final", "feature": 296, "sequence": TRNA}
+    shown.append(before_commands(message(lambda: atlas_api.inspect_job(inspect, None))))  # type: ignore[arg-type]
+    shown.append(before_commands(message(lambda: resources.head_catalog(root))))
+    shown.append(before_commands(message(lambda: check_device({}, None))))  # type: ignore[arg-type]
+    assert all(text.endswith(" run") for text in shown)
+
+    def records(workflow: str, *rows: dict[str, Any]) -> str:
+        return message(
+            lambda: predictions.checked_request(workflow, "10M-Alpha", list(rows))
+        )
+
+    shown += [
+        records("rna_classification", {"id": "r1", "sequence": "ACGT"}),
+        message(lambda: rl.normalize_sequence("ACGT")),
+        records("rna_classification", {"id": "r1", "sequence": "A" * 1023}),
+        records("rna_protein_binding", {"id": "r1", "sequence": "A" * 99}),
+        records(
+            "rna_classification",
+            {"id": "r1", "sequence": "A"},
+            {"id": "r1", "sequence": "A"},
+        ),
+        records(
+            "rna_classification",
+            {"id": "r1", "sequence": "A"},
+            {"id": "r2", "sequence": "A"},
+            {"id": "", "sequence": "A"},
+        ),
+    ]
+    batch = [{"id": f"r{i}", "sequence": "A"} for i in range(120)]
+    for i in range(4):
+        batch[i]["sequence"] = "T"
+    shown.append(
+        records("rna_classification", *batch)[: len("4 of 120 records cannot be used.")]
+    )
+    for i in range(7):
+        batch[i]["sequence"] = "T"
+    shown.append(records("rna_classification", *batch).split(". ")[-1])
+    shown.append(
+        message(
+            lambda: job_inputs.parsed(
+                PredictionRequest,
+                "models.predict",
+                {"model": "10M-Alpha", "workflow": "rna_classification"},
+            )
+        )
+    )
+    many: dict[str, Any] = {
+        "model": "m",
+        "workflow": "w",
+        "records": [{"id": "a", "sequence": 1}] * 50_000,
+    }
+    shown.append(
+        message(lambda: job_inputs.parsed(PredictionRequest, "models.predict", many))[
+            -len("; and 49,995 more.") :
+        ]
+    )
+    shown.append(
+        message(
+            lambda: job_inputs.check_train(
+                {"dataset_id": 1, "task": "classification"}, None
+            )
+        )
+    )
+
+    def unreadable(parameters: Any, project: int | None) -> None:
+        raise PermissionError(13, "REASON", "FILE")
+
+    jobs = Jobs(
+        tmp_path / "jobs.sqlite3", {"op": lambda p, c: None}, {"op": unreadable}
+    )
+    try:
+        shown.append(message(lambda: jobs.submit("op", {}, "cpu")))
+    finally:
+        jobs.close()
+    params = tmp_path / "check.json"
+    params.write_text("{}")
+    refused = cli(
+        "http://127.0.0.1:9",
+        "submit",
+        "runtime.check_device",
+        str(params),
+        "--dataset",
+        "1",
+    )
+    shown.append(
+        unboxed(refused.stderr).split("Invalid value: ")[1].split(" ╰")[0].strip()
+    )
+    for text in shown:
+        assert f"`{text}" in page or text in page, text

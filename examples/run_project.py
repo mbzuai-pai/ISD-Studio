@@ -780,7 +780,7 @@ def main() -> int:
             return 2
         except RunError as exc:
             print(f"\nThe example did not finish: {exc}", file=sys.stderr)
-            if "unavailable offline" in str(exc) or "Atlas setup" in str(exc):
+            if "not set up" in str(exc):
                 print(
                     "The RiboLoop model files are not set up in this data folder. "
                     "Follow steps 4 and 5 of docs/user/install.md.",

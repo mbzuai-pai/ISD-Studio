@@ -13,6 +13,7 @@ from pydantic import BaseModel, ValidationError
 
 from isd_studio import workspace
 from isd_studio.core.provider import JsonValue
+from isd_studio.messages import SHOWN, bounded
 
 Parameters = dict[str, JsonValue]
 Check = Callable[[Parameters, int | None], None]
@@ -24,12 +25,20 @@ def parsed(model: type[Model], operation: str, parameters: Parameters) -> Model:
     try:
         return model.model_validate(parameters)
     except ValidationError as exc:
-        problems = "; ".join(
-            f"{'.'.join(str(part) for part in error['loc']) or 'parameters'}: "
-            f"{error['msg']}"
-            for error in exc.errors()
+        errors = exc.errors()
+        shown = "; ".join(
+            f"{_location(error['loc'])}: {error['msg']}" for error in errors[:SHOWN]
         )
-        raise ValueError(f"Invalid parameters for {operation}: {problems}") from None
+        text = f"Invalid parameters for {operation}: {shown}"
+        if len(errors) > SHOWN:
+            text += f"; and {len(errors) - SHOWN:,} more."
+        raise ValueError(bounded(text)) from None
+
+
+def _location(path: tuple[int | str, ...]) -> str:
+    """A field's path such as records.0.sequence, shortened if a name is long."""
+    text = ".".join(str(part) for part in path) or "parameters"
+    return text if len(text) <= 80 else text[:80] + "…"
 
 
 def _project(project_id: int | None) -> int:

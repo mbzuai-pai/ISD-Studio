@@ -24,7 +24,7 @@ def test_checkpoint_registry_and_actionable_offline_error(
     )
     with pytest.raises(FileNotFoundError) as missing:
         models.embed_batch("10M-Alpha", [{"id": "a", "sequence": "ACGU"}])
-    assert str(missing.value).endswith(f"Run in a terminal:\n  {command}")
+    assert str(missing.value).endswith(f" run `{command}`.")
     with pytest.raises(ValueError, match="full Hugging Face"):
         resources.checkpoint_path(tmp_path, "10M-Alpha", "../local")
 

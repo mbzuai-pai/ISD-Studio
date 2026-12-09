@@ -2,11 +2,13 @@
 
 import json
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol
 
 from isd_studio.core.provider import JsonValue
 from isd_studio.external import external_dll_search, external_env
+from isd_studio.messages import RecordProblems, setup_message
 from isd_studio.providers import resources
 from isd_studio.providers import riboloop as rl
 
@@ -46,26 +48,39 @@ def model_depth(
     return result
 
 
-def mapped_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def mapped_records(
+    records: list[dict[str, Any]],
+    check: Callable[[dict[str, Any]], None] | None = None,
+) -> list[dict[str, Any]]:
+    """Normalize every record's sequence, then run `check` on it, if given.
+
+    Every record is checked; the problems of the whole batch are reported together,
+    each named by its position (from 1) and its shortened ID, never its sequence."""
     if not records:
         raise ValueError("Supply at least one RNA sequence.")
+    problems = RecordProblems(len(records))
     result = []
-    seen = set()
-    for record in records:
+    seen: dict[str, int] = {}
+    for position, record in enumerate(records, 1):
         identifier = record.get("id")
-        if not isinstance(identifier, str) or not identifier.strip():
-            raise ValueError("Each record needs a unique, nonempty ID.")
-        if identifier in seen:
-            raise ValueError(
-                f"Record ID {identifier!r} is used more than once. Each record "
-                "needs a unique, nonempty ID."
-            )
-        seen.add(identifier)
         try:
+            if not isinstance(identifier, str) or not identifier.strip():
+                raise ValueError("Each record needs a unique, nonempty ID.")
+            if identifier in seen:
+                raise ValueError(
+                    f"Its ID is also used by record {seen[identifier]:,}. Each record "
+                    "needs a unique, nonempty ID."
+                )
+            seen[identifier] = position
             sequence = rl.normalize_sequence(record.get("sequence"))
+            mapped = {**record, "id": identifier, "sequence": sequence}
+            if check is not None:
+                check(mapped)
         except (TypeError, ValueError) as exc:
-            raise ValueError(f"Record {identifier!r}: {exc}") from exc
-        result.append({**record, "id": identifier, "sequence": sequence})
+            problems.add(position, identifier, str(exc))
+            continue
+        result.append(mapped)
+    problems.raise_if_any()
     return result
 
 
@@ -84,10 +99,12 @@ def run_model(
     if not rl.runtime_ready(root) or not resources.has_files(
         checkpoint, rl.MODEL_FILES
     ):
-        command = rl.setup_command("--model-resources", "download", model, rev)
         raise FileNotFoundError(
-            f"{model} ({rev[:8]}) is unavailable offline. Run in a terminal:"
-            f"\n  {command}"
+            setup_message(
+                f"{model} ({rev[:8]}) is not set up.",
+                f"the command under Download {model} on the Predict page",
+                [rl.setup_command("--model-resources", "download", model, rev)],
+            )
         )
     if device not in {"cpu", "mps", "cuda"}:
         raise ValueError("Select cpu, mps or cuda for local inference.")

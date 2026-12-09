@@ -13,6 +13,7 @@ from pydantic import JsonValue as InputValue
 from isd_studio.core.provider import JsonValue
 from isd_studio.external import external_dll_search, external_env
 from isd_studio.jobs import JobContext, Jobs
+from isd_studio.messages import setup_message
 from isd_studio.providers import riboloop
 
 router = APIRouter()
@@ -78,8 +79,12 @@ def check_device(params: dict[str, JsonValue], context: JobContext) -> JsonValue
     python = riboloop.python_path(riboloop.data_root())
     if not python.is_file():
         raise FileNotFoundError(
-            "The PyTorch device check needs the optional RiboLoop environment, which is "
-            f"unavailable offline. Run in a terminal:\n  {riboloop.setup_command()}"
+            setup_message(
+                "The PyTorch device check needs the optional RiboLoop environment, "
+                "which is not set up.",
+                "the setup command on the Single sequence page",
+                [riboloop.setup_command()],
+            )
         )
     dtype = params.get("dtype", "float32")
     if dtype not in ("float32", "float64"):

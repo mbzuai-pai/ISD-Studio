@@ -14,6 +14,7 @@ from pathlib import Path
 
 from isd_studio.core.provider import JsonValue
 from isd_studio.external import external_dll_search, external_env
+from isd_studio.messages import bounded
 
 
 class JobContext:
@@ -206,6 +207,18 @@ class Jobs:
                 check(parameters, project_id)
             except TypeError as exc:
                 raise ValueError(str(exc)) from exc
+            except OSError as exc:
+                # The request may be fine: the service could not read its own files.
+                # Refuse it with a reason (HTTP 503), not an internal error.
+                name = exc.filename or "a file in the Studio data folder"
+                reason = exc.strerror or type(exc).__name__
+                raise RuntimeError(
+                    bounded(
+                        f"Studio could not check this request because it could not "
+                        f"read {name} ({reason}). Check that the Studio data folder "
+                        "is readable, then submit the request again."
+                    )
+                ) from exc
         with self._lock:
             if self._closed:
                 raise RuntimeError("The runtime is shutting down")

@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Any
 
 from isd_studio.core.provider import JsonValue
+from isd_studio.messages import setup_message
 from isd_studio.providers import models, resources
 from isd_studio.providers import riboloop as rl
 
@@ -125,29 +126,38 @@ def checked_request(
     selected = models.model_depth(
         model, depth, pretrained_head=info["head_path"] is not None
     )
-    checked = models.mapped_records(records)
-    for r in checked:
-        n = len(r["sequence"])
+    accepted = length_range(info["min_length"], info["max_length"])
+
+    def check(record: dict[str, Any]) -> None:
+        n = len(record["sequence"])
         if not info["min_length"] <= n <= info["max_length"]:
-            accepted = length_range(info["min_length"], info["max_length"])
             raise ValueError(
-                f"Record {r['id']!r} has {n:,} nucleotides; {workflow} accepts "
-                f"{accepted} nucleotides per record."
+                f"It has {n:,} nucleotides; {workflow} accepts {accepted} "
+                "nucleotides per record."
             )
         if workflow == "mutation_effect":
-            r["variants"] = checked_variants(r["sequence"], r.get("variants"))
-        elif r.get("variants"):
+            record["variants"] = checked_variants(
+                record["sequence"], record.get("variants")
+            )
+        elif record.get("variants"):
             raise ValueError("Substitutions apply only to mutation_effect.")
-    return info, selected, checked
+
+    return info, selected, models.mapped_records(records, check)
 
 
 def missing_resources(root: Path, model: str, info: dict[str, Any]) -> str:
-    """Name the terminal commands that set up a workflow's missing files."""
-    commands = []
+    """What a workflow is missing, with the desktop app's and the terminal's way to
+    set it up (the same message through every interface)."""
+    missing, controls, commands = [], [], []
     revision = resources.active_revision(root, model)
-    if not rl.runtime_ready(root) or not resources.has_files(
+    if not resources.has_files(
         resources.checkpoint_path(root, model, revision), rl.MODEL_FILES
     ):
+        missing.append(f"the {model} checkpoint")
+    elif not rl.runtime_ready(root):
+        missing.append("the RiboLoop environment")
+    if missing:  # the download also installs the RiboLoop environment
+        controls.append(f"Download {model}")
         commands.append(
             rl.setup_command("--model-resources", "download", model, revision)
         )
@@ -155,13 +165,15 @@ def missing_resources(root: Path, model: str, info: dict[str, Any]) -> str:
     if path and not resources.has_files(
         root / rl.HEAD_REVISION, resources.head_files(path, model)
     ):
+        missing.append(f"its prediction head {path}")
+        controls.append("Set up this head")
         commands.append(rl.setup_command("--model-resources", "head", path))
-    return run_in_terminal(f"{info['id']} resources are unavailable offline.", commands)
-
-
-def run_in_terminal(problem: str, commands: list[str]) -> str:
-    """A message that ends with setup commands, one per line, ready to copy."""
-    return f"{problem} Run in a terminal:" + "".join(f"\n  {c}" for c in commands)
+    where = "the command" if len(commands) == 1 else "the commands"
+    return setup_message(
+        f"{info['id']} needs files that are not set up: {' and '.join(missing)}.",
+        f"{where} under {' and '.join(controls)} on the Predict page",
+        commands,
+    )
 
 
 def predict_batch(

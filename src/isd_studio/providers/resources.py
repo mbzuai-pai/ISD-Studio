@@ -8,6 +8,7 @@ import urllib.request
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from isd_studio.messages import setup_message
 from isd_studio.providers import riboloop as rl
 
 # Published checkpoint revisions, embedding widths, and trained Alpha depth range.
@@ -87,9 +88,12 @@ def catalog_path(root: Path) -> Path:
 def head_catalog(root: Path) -> list[dict[str, Any]]:
     manifest = catalog_path(root)
     if not manifest.is_file():
-        command = rl.setup_command("--model-resources", "catalog")
         raise FileNotFoundError(
-            f"Head catalog unavailable offline. Run in a terminal:\n  {command}"
+            setup_message(
+                "The head catalog is not downloaded.",
+                "the command under Download the head catalog on the Predict page",
+                [rl.setup_command("--model-resources", "catalog")],
+            )
         )
     return list(json.loads(manifest.read_text())["heads"])
 

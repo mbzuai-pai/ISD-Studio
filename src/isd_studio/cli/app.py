@@ -157,11 +157,16 @@ def import_dataset(
     )
 
 
+# Operations whose parameters take a list of records, which --dataset can fill.
+RECORD_OPERATIONS = ("models.predict", "models.embed", "models.apply_probe")
+
+
 def parameters(
     path: Path,
     ctx: typer.Context | None = None,
     project: int | None = None,
     dataset: int | None = None,
+    operation: str = "models.predict",
 ) -> dict[str, Any]:
     try:
         value = json.loads(path.read_text(encoding="utf-8-sig"))
@@ -170,6 +175,11 @@ def parameters(
     if not isinstance(value, dict):
         raise typer.BadParameter("The parameters file must contain a JSON object.")
     if dataset is not None:
+        if operation not in RECORD_OPERATIONS:
+            raise typer.BadParameter(
+                f"--dataset does not apply to {operation}, which takes no list of "
+                f"records. It applies to {', '.join(RECORD_OPERATIONS)}."
+            )
         if project is None or ctx is None:
             raise typer.BadParameter(
                 f"Name the project that holds dataset {dataset} with --project."
@@ -193,7 +203,7 @@ def submit(
     dataset: DatasetOption = None,
 ) -> None:
     """Submit a registered operation and print its durable job ID and state."""
-    params = parameters(path, ctx, project, dataset)
+    params = parameters(path, ctx, project, dataset, operation)
     emit(client(ctx).submit(operation, params, project_id=project, device=device))
 
 

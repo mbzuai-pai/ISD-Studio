@@ -12,6 +12,7 @@ from isd_studio.atlas.release import Dictionary
 from isd_studio.core.provider import JsonValue
 from isd_studio.external import external_env
 from isd_studio.jobs import JobContext
+from isd_studio.messages import setup_message
 from isd_studio.providers import riboloop
 
 router = APIRouter(prefix="/atlas")
@@ -78,8 +79,11 @@ def inspect_job(params: dict[str, JsonValue], context: JobContext) -> JsonValue:
     spec, seq, stages, pairs = checked_inspection(request)
     if not library.ready(request.sae):
         raise FileNotFoundError(
-            f"{request.sae} and its pinned backbone are unavailable offline. Run in a "
-            f"terminal:\n  {library.setup_command('install', request.sae)}"
+            setup_message(
+                f"{request.sae} and its pinned backbone are not set up.",
+                f"the setup command for {request.sae} on the Atlas page",
+                [library.setup_command("install", request.sae)],
+            )
         )
     context.progress(0.1, "Loading the released SAE and its compatible backbone")
     env = external_env()
