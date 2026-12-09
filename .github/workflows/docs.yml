@@ -1,0 +1,62 @@
+name: Documentation
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  site:
+    name: User guide
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.2"
+          python-version: "3.11"
+      - name: Build the user guide and fail on any warning
+        run: uv run --no-project --with-requirements docs/requirements.txt mkdocs build --strict
+      - uses: actions/upload-artifact@v7
+        with:
+          name: user-guide
+          path: site/
+          if-no-files-found: error
+
+  examples:
+    name: Example projects (test double)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.2"
+          python-version: "3.11"
+      - run: uv sync --locked --extra runtime
+      - name: Install CPU PyTorch for probe fitting
+        run: uv pip install --python .venv/bin/python --torch-backend cpu torch==2.9.1
+      - name: Check that the Train dataset is reproducible
+        run: |
+          uv run --no-sync python examples/train/make_dataset.py
+          git diff --exit-code examples/train/gc-content.csv
+      # The test double stands in for RiboLoop's workers, so no model is downloaded.
+      # Studio's own service, jobs, import, splits, provenance, probe fitting and reuse
+      # run for real; comparisons of the model's numbers are skipped.
+      - name: Run the three examples
+        run: |
+          for example in predict interpret train; do
+            uv run --no-sync python examples/run_project.py "$example" --test-double --out "runs/$example"
+          done
+      - name: Check that a changed reference fails the comparison
+        run: uv run --no-sync python examples/check_comparisons.py runs/train
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: example-runs
+          path: runs/
+          if-no-files-found: ignore

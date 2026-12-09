@@ -1,15 +1,34 @@
 # ISD Studio
 
-ISD Studio is a local-first workspace for interpretable AI and scientific discovery. Its first release targets RNA prediction, interpretation and probe training with RiboLoop.
+ISD Studio is a local workspace for scientific AI that you can inspect. It runs foundation models on your own computer to **predict** properties of biological sequences, **interpret** what the model has learned, and **train** small predictors on your own labelled data with held-out evaluation. Every result records the model revision, settings and data it came from. Studio runs as a local service that you use from the command line, from Python, through its REST API or from an AI agent; a desktop app will arrive with version 1.0.
 
-The repository currently contains an installable Python package in `src/isd_studio` and the Tauri desktop shell with its React/TypeScript frontend in `apps/desktop`. The shell starts a bundled local Python service. See [desktop packaging](docs/development/desktop-packaging.md) for native builds. Scientific workflows are tracked in the [development plan](docs/development/v1.0-plan.md).
+The first supported models are [RiboLoop](https://github.com/mbzuai-pai/RiboLoop) RNA foundation models, an optional provider obtained separately under noncommercial licences.
 
-The first desktop workflow classifies one RNA sequence with the optional RiboLoop Alpha 10M model and exports its ranked probabilities. [Run your first prediction](docs/development/first-prediction.md).
+> **Status: pre-release, version 0.5.** The scientific workflows work end to end from source. Desktop installers are not published yet, and names and interfaces can change before version 1.0. Track progress in [issues](https://github.com/mbzuai-pai/ISD-Studio/issues) and [milestones](https://github.com/mbzuai-pai/ISD-Studio/milestones).
 
-The M1 runtime supports [local projects and dataset import](docs/development/workspace.md), [model resources, heads and embeddings](docs/development/model-resources.md), and [persistent CPU or accelerator jobs](docs/development/jobs.md).
+## Try it
 
-For contributor setup and local checks, see [Contributing](CONTRIBUTING.md). Follow development on the [project board](https://github.com/orgs/mbzuai-pai/projects/2).
+You need [git](https://git-scm.com/downloads) and [uv](https://docs.astral.sh/uv/getting-started/installation/). Each RiboLoop setup command shows its licences and asks before downloading (about 700 MB in total).
+
+```sh
+git clone https://github.com/mbzuai-pai/ISD-Studio.git
+cd ISD-Studio
+uv sync --locked --extra runtime
+uv run --no-sync python -m isd_studio.runtime --install-riboloop
+uv run --no-sync python -m isd_studio.runtime --atlas-resources install RiboLoop-SAE-10M16X-Final
+uv run --no-sync python examples/run_project.py predict
+```
+
+The last command classifies seven RNAs of known class and checks the result against a stored reference.
+
+## Documentation
+
+- [User guide](docs/user/index.md): [installation](docs/user/install.md), and tutorials for [Predict](docs/user/tutorials/predict.md), [Interpret](docs/user/tutorials/interpret.md) and [Train](docs/user/tutorials/train.md) that explain what the results mean and what they do not show.
+- [Example projects](examples/README.md): three projects that run with one command each and compare their output with expected results.
+- [Scripts and AI agents](docs/user/interfaces.md): the Python library, command line, REST API and MCP server for agents.
+- [Beta testing guide](docs/user/beta.md) for pre-release testers.
+- [Development documentation](docs/development/v1.0-plan.md): the v1.0 plan, architecture and validation notes. To contribute, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
-Original Studio code is available under [Apache-2.0](LICENSE). Original documentation and README prose are available under [CC BY 4.0](LICENSE-DOCS). RiboLoop is an optional, separately obtained provider with its own code, model and data terms. See the [licensing and distribution decision](docs/development/licensing.md).
+Original Studio code is available under [Apache-2.0](LICENSE). Original documentation and README prose are available under [CC BY 4.0](LICENSE-DOCS). RiboLoop is an optional, separately obtained provider with its own code, model and data terms. The stored reference outputs of the example projects are computed with the RiboLoop checkpoints and follow their CC BY-NC 4.0 terms. See the [licensing and distribution decision](docs/development/licensing.md).

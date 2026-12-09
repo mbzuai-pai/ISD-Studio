@@ -1,0 +1,93 @@
+name: Beta test report
+description: Report what happened when you installed ISD Studio and ran the tutorials.
+title: "[Beta] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for testing ISD Studio. The [beta testing guide](https://github.com/mbzuai-pai/ISD-Studio/blob/main/docs/user/beta.md) explains what to try. One report per tester is fine; open a separate report for any problem that needs its own discussion.
+
+        **This issue is public.** Do not include unpublished sequences, credentials, account tokens or personal file paths. Report security vulnerabilities privately as described in SECURITY.md.
+  - type: input
+    id: version
+    attributes:
+      label: Studio version
+      description: Run `git rev-parse --short HEAD` in your ISD-Studio folder and paste the result.
+      placeholder: "e.g. 8ad0337"
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Computer
+      description: Operating system and version, and processor.
+      placeholder: "e.g. macOS 15.7 on Apple M2; Ubuntu 24.04 on Intel Core i7; Windows 11 on AMD Ryzen 7"
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How did you install Studio?
+      options:
+        - From source, following the installation guide
+        - Other (describe below)
+    validations:
+      required: true
+  - type: checkboxes
+    id: completed
+    attributes:
+      label: What did you complete?
+      description: Tick each step that finished without help. Describe the others under Findings.
+      options:
+        - label: "Installation, steps 1 to 6"
+        - label: Predict tutorial
+        - label: Interpret tutorial
+        - label: Train tutorial
+        - label: Re-ran an example with the network disconnected
+        - label: Used the command line, Python library, REST API or MCP server
+        - label: Tried my own data
+  - type: textarea
+    id: comparisons
+    attributes:
+      label: Example results
+      description: "For each example you ran, paste the last line (`Result: ...`) and every row marked FAIL or note from the comparison table."
+      render: text
+  - type: input
+    id: time
+    attributes:
+      label: Time taken
+      description: Roughly how long installation and each tutorial took, including waiting for downloads.
+      placeholder: "e.g. install 20 min, Predict 5 min, Interpret 10 min, Train 10 min"
+  - type: textarea
+    id: findings
+    attributes:
+      label: Findings
+      description: |
+        For each problem or confusing step: what you did (the exact command), what you expected, what happened, and the full error message. Number them 1, 2, 3 so we can refer to them.
+    validations:
+      required: true
+  - type: dropdown
+    id: impact
+    attributes:
+      label: Worst impact
+      description: How much did the worst finding above affect you?
+      options:
+        - I could not finish a tutorial
+        - I finished, but only with a workaround or outside help
+        - Wrong or misleading result or explanation
+        - Minor problem or unclear wording
+        - Suggestion only
+    validations:
+      required: true
+  - type: textarea
+    id: science
+    attributes:
+      label: Scientific clarity
+      description: Did the tutorials explain what the numbers mean and what not to conclude? What would you want to know before using Studio on your own data?
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy
+      options:
+        - label: This report contains no unpublished sequences, credentials or personal file paths.
+          required: true
