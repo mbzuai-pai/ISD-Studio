@@ -36,9 +36,10 @@ SOURCES = ("default", "requested", "fallback")
 # These two switches are the only place that decides the default.
 # On an accelerator (MPS, CUDA), follow the card: BF16 is as fast as FP32 or faster.
 FOLLOW_HEAD_CARD = True
-# On CPU, run FP32 (maintainer's decision, 2026-12-09): BF16 is 1.8 to 9 times slower
-# than FP32 there for the 160M-Beta heads, and BF16 results differ between CPU and GPU
-# about as much as BF16 differs from FP32.
+# On CPU, run FP32 (maintainer's decision, 2026-12-09). BF16 results differ between CPU
+# and GPU about as much as BF16 differs from FP32, and its speed on a CPU depends on the
+# processor: the backbone ran 9 to 13 times slower at BF16 than at FP32 on an Apple M4
+# Max, but 2.0 to 2.7 times faster on an Intel Xeon w7-2495X (4 x 1,022 nt).
 FOLLOW_HEAD_CARD_ON_CPU = False
 
 
@@ -115,12 +116,11 @@ def precision_warnings(
                 "at the card's precision by up to about 0.02."
             )
         ]
-    if source == "requested":
-        why = "as requested"
-    elif device == "cpu":
-        why = f"Studio's default on CPU, where {declared} is several times slower"
-    else:
-        why = f"Studio's default on {device.upper()}"
+    why = (
+        "as requested"
+        if source == "requested"
+        else f"Studio's default on {device.upper()}"
+    )
     message = (
         f"The head card of {head_path} declares {declared} input states, but this "
         f"prediction ran the backbone at {used} ({why}), so its outputs can differ "

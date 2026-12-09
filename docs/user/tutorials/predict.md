@@ -104,13 +104,18 @@ Three heads declare `bfloat16` (BF16, a 16-bit number format): the 160M-Beta ncR
 | 160M-Beta ncRNA classification, secondary structure, PUM2 binding | BF16, as the card declares | FP32 |
 | All others | FP32 | FP32 |
 
-Studio follows the card on a GPU, where BF16 costs nothing on an Apple GPU. The BF16 default on NVIDIA GPUs (CUDA) has not been run on any CUDA device; only CPU and Apple GPU were measured. On a CPU, BF16 made these three heads 1.8 to 9 times slower in Studio's measurements, depending on sequence length. In the same measurements, CPU and GPU results at BF16 differed from each other about as much as BF16 differs from FP32, so BF16 on a CPU does not reproduce a GPU's numbers anyway.
+Studio follows the card on a GPU, where BF16 costs nothing on an Apple GPU. The BF16 default on NVIDIA GPUs (CUDA) has not been run on any CUDA device; only CPU and Apple GPU were measured. On a CPU, whether BF16 is faster or slower than FP32 depends on the processor. On an Apple M4 Max, BF16 made these three heads 1.8 to 9 times slower, depending on sequence length; on an Intel Xeon w7-2495X, the backbone ran 2.0 to 2.7 times faster at BF16. In Studio's measurements, CPU and GPU results at BF16 also differed from each other about as much as BF16 differs from FP32, so BF16 on a CPU does not reproduce a GPU's numbers anyway.
 
 How large the differences are, measured on the validation fixtures (tRNA-Phe, random RNAs of 42 to 1,022 nucleotides, and human NORAD windows for PUM2):
 
 - **BF16 against FP32, same device:** probabilities move by up to about 0.02. On five RNAs, 20 secondary-structure pairs crossed the 0.5 threshold; no top class changed.
 - **BF16 on CPU against BF16 on GPU:** up to 0.02 as well, with 18 structure pairs crossing the threshold.
-- **FP32 on CPU against FP32 on GPU:** at most 0.000004.
+- **FP32 on CPU against FP32 on an Apple GPU:** at most 0.000004.
+
+Two more rules keep a result from depending on how Studio computed it:
+
+- **At BF16, each record runs in its own forward pass.** On Linux CPUs and NVIDIA GPUs, records that share a BF16 pass change each other's outputs by up to 0.009, even when they have the same length. On an Apple GPU, BF16 predictions of 16 records then took 0.9 to 1.7 times as long as FP32 ones, which still run four records to a pass.
+- **Float32 means float32.** On NVIDIA GPUs, PyTorch otherwise runs some float32 operations in TF32, a format with fewer digits, which moved the outputs of the FP32 structure and interface heads by up to 0.0009. Studio turns TF32 off for every model it runs.
 
 A head can run at float32 or at the precision its card declares. To choose between the two, add `"precision": "float32"` or, for the three BF16 heads, `"precision": "bfloat16"` to the prediction parameters. This works the same way in the Python library, the command line, the REST API and MCP. Mutation scoring has no head card and runs at float32 only. Studio refuses any other combination with a message, for example `bfloat16` for a head whose card declares `float32` or nothing. It also refuses a requested precision that the device cannot compute.
 

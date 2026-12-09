@@ -1,9 +1,11 @@
-"""What the prediction worker hands a released head: precision (D8) and the pair map (D5).
+"""What the prediction worker hands a released head: precision (D8), the pair map (D5),
+one record per pass at BF16 (D10) and float32 without TF32 in the workers (D9).
 
 The provider's PyTorch and RiboLoop are replaced by small stand-ins, so these run in CI.
 The real-model checks are in tests/scientific/test_real_resources.py and the release gate.
 """
 
+import io
 import json
 import subprocess
 import sys
@@ -16,6 +18,7 @@ import pytest
 from pydantic import ValidationError
 from typer.testing import CliRunner
 
+from isd_studio import probe_worker
 from isd_studio.cli.app import app
 from isd_studio.client import StudioClient
 from isd_studio.providers import (
@@ -26,6 +29,7 @@ from isd_studio.providers import (
     resources,
 )
 from isd_studio.providers import riboloop as rl
+from isd_studio.providers.strict_float32 import strict_float32
 
 TRNA = "GCGGAUUUAGCUCAGUUGGGAGAGCGCCAGACUGAAGAUCUGGAGGUCCUGUGUUCGAUCCACAGAAUUCGCACCA"
 
@@ -295,11 +299,7 @@ def test_default_precision_is_one_switch_per_kind_of_device(
     if declared in (None, used):
         assert result["warnings"] == []
     else:
-        where = (
-            "Studio's default on CPU, where bfloat16 is several times slower"
-            if device == "cpu"
-            else f"Studio's default on {device.upper()}"
-        )
+        where = f"Studio's default on {device.upper()}"
         assert result["warnings"] == [
             (
                 f"The head card of {HEAD} declares {declared} input states, but this "
@@ -494,17 +494,23 @@ def test_unknown_declared_precisions_are_refused(
         predictions.declared_precision(root, "160M-Beta/structure/bprna/seed-44")
 
 
-def test_reduced_precision_batches_only_records_of_equal_length() -> None:
-    lengths = [76, 42, 76, 76, 42, 76, 76]
-    # FP32: input order, four at a time (padding moves outputs only in the last bits).
-    assert models_worker.batches(lengths, unpadded=False) == [[0, 1, 2, 3], [4, 5, 6]]
-    # BF16: no padding, so each record's output does not depend on its neighbours.
-    assert models_worker.batches(lengths, unpadded=True) == [[0, 2, 3, 5], [6], [1, 4]]
+def test_bf16_runs_one_record_per_forward_pass() -> None:
+    # FP32: input order, four records to a pass (their effect on each other is ~2e-5).
+    assert models_worker.batches(7, "float32") == [[0, 1, 2, 3], [4, 5, 6]]
+    # BF16: one record per pass, even for records of equal length (D10).
+    assert models_worker.batches(3, "bfloat16") == [[0], [1], [2]]
+    assert models_worker.batches(0, "bfloat16") == []
 
 
-def test_unpadded_batches_return_records_in_input_order(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    ("precision", "passes"),
+    [("bfloat16", [[100]] * 5), ("float32", [[100] * 4, [100]])],
+)
+def test_no_bf16_forward_pass_holds_more_than_one_record(
+    monkeypatch: pytest.MonkeyPatch, precision: str, passes: list[list[int]]
 ) -> None:
+    # Five records of equal length, as in the PUM2 fixture: at BF16 they used to share
+    # a pass, and on Linux CPU and CUDA each then changed the others' outputs (D10).
     stand_in(monkeypatch, [[0.5]])
     seen: list[list[int]] = []
 
@@ -520,22 +526,95 @@ def test_unpadded_batches_return_records_in_input_order(
     )
     head = sys.modules["riboloop.heads"].load_head()
     head.predict = lambda n: Matrix([[0.9] * n for _ in range(n)])
-    records = [
-        {"id": f"r{i}", "sequence": "A" * n} for i, n in enumerate((3, 2, 3, 2, 4))
-    ]
+    records = [{"id": f"r{i}", "sequence": "A" * 100} for i in range(5)]
     request = {
         "workflow": "secondary_structure",
         "device": "cpu",
         "task": "structure/bprna",
         "seed": 44,
         "depth": None,
-        "precision": "bfloat16",
+        "precision": precision,
         "records": records,
     }
     rows = models_worker.predict(None, None, "160M-Beta", Path("."), request)
-    assert seen == [[3, 3], [2, 2], [4]]
+    assert seen == passes
     assert [r["id"] for r in rows] == ["r0", "r1", "r2", "r3", "r4"]
-    assert [len(r["output"]["pair_probabilities"]) for r in rows] == [3, 2, 3, 2, 4]
+
+
+def tf32_allowed() -> Any:
+    """A stand-in torch with PyTorch's CUDA defaults: TF32 allowed in cuDNN and matmul."""
+    return SimpleNamespace(
+        backends=SimpleNamespace(
+            cudnn=SimpleNamespace(allow_tf32=True),
+            cuda=SimpleNamespace(matmul=SimpleNamespace(allow_tf32=True)),
+        )
+    )
+
+
+def tf32_flags(torch: Any) -> tuple[bool, bool]:
+    return (
+        torch.backends.cudnn.allow_tf32,
+        torch.backends.cuda.matmul.allow_tf32,
+    )
+
+
+def test_prediction_worker_turns_tf32_off_before_loading_the_backbone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    torch = tf32_allowed()
+    monkeypatch.setitem(sys.modules, "torch", torch)
+    at_load: list[tuple[bool, bool]] = []
+
+    def load_backbone(*_: Any) -> Any:
+        at_load.append(tf32_flags(torch))
+        raise SystemExit(0)
+
+    monkeypatch.setattr(models_worker, "load_backbone", load_backbone)
+    monkeypatch.setattr(
+        sys, "argv", ["models_worker.py", "predict", "160M-Beta", "model", "heads"]
+    )
+    monkeypatch.setattr(
+        sys, "stdin", io.StringIO(json.dumps({"device": "cuda", "records": []}))
+    )
+    with pytest.raises(SystemExit):
+        models_worker.main()
+    assert at_load == [(False, False)]
+
+
+def test_probe_worker_turns_tf32_off_before_fitting_or_applying(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    torch = tf32_allowed()
+    monkeypatch.setitem(sys.modules, "torch", torch)
+    seen: list[tuple[bool, bool]] = []
+
+    def run(*_: Any) -> list[float]:
+        seen.append(tf32_flags(torch))
+        return []
+
+    monkeypatch.setattr(probe_worker, "fit", run)
+    monkeypatch.setattr(probe_worker, "apply", run)
+    for operation in ("train", "apply"):
+        monkeypatch.setattr(sys, "argv", ["probe_worker.py", operation])
+        monkeypatch.setattr(
+            sys,
+            "stdin",
+            io.StringIO(json.dumps({"head": {}, "vectors": [], "device": "cuda"})),
+        )
+        probe_worker.main()
+    assert seen == [(False, False), (False, False)]
+    assert capsys.readouterr().out == "[]\n[]\n"
+
+
+def test_strict_float32_sets_pytorchs_own_tf32_switches() -> None:
+    torch = pytest.importorskip("torch")
+    before = (torch._C._get_cudnn_allow_tf32(), torch._C._get_cublas_allow_tf32())
+    try:
+        assert strict_float32(torch) is torch
+        assert torch._C._get_cudnn_allow_tf32() is False
+        assert torch._C._get_cublas_allow_tf32() is False
+    finally:
+        torch.backends.cudnn.allow_tf32, torch.backends.cuda.matmul.allow_tf32 = before
 
 
 def catalog(root: Path) -> None:

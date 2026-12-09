@@ -4,6 +4,7 @@ import json
 import sys
 from importlib import import_module
 from pathlib import Path
+from runpy import run_path
 from typing import Any
 
 PRECISIONS = ("float32", "bfloat16", "float16")
@@ -82,9 +83,10 @@ def embeddings(
     model: Any, tokenizer: Any, request: dict[str, Any]
 ) -> list[dict[str, Any]]:
     rb = import_module("riboloop")
+    records = request["records"]
     result = []
-    for start in range(0, len(request["records"]), 4):
-        batch = request["records"][start : start + 4]
+    for indices in batches(len(records), request.get("precision", "float32")):
+        batch = [records[index] for index in indices]
         encoded = rb.extract_embeddings(
             model,
             tokenizer,
@@ -134,27 +136,18 @@ def mutation_scores(
     return {"variants": scored}
 
 
-def batches(lengths: list[int], unpadded: bool, size: int = 4) -> list[list[int]]:
-    """Record indices for each forward pass, at most ``size`` records each.
+def batches(count: int, precision: str, size: int = 4) -> list[list[int]]:
+    """Record indices for each forward pass, in input order.
 
-    FP32 batches records in input order; padding changes outputs only in the last bits.
-    At reduced precision (BF16), padding a record to its neighbours' length changes its
-    outputs by up to a few hundredths, so only records of equal length share a pass and
-    each output is what the record gives on its own.
+    At float32, up to ``size`` records share a pass: the records sharing it (and the
+    padding they bring) move a record's outputs by about 2e-5 at most. At reduced
+    precision (BF16) every record runs alone. Padding to a neighbour's length moves BF16
+    outputs by up to a few hundredths (validation finding D8), and on Linux CPU and CUDA
+    even records of equal length move each other's outputs by up to 0.009 (D10), so only
+    one record per pass gives each record the output it gives on its own.
     """
-    if not unpadded:
-        return [
-            list(range(start, min(start + size, len(lengths))))
-            for start in range(0, len(lengths), size)
-        ]
-    by_length: dict[int, list[int]] = {}
-    for index, length in enumerate(lengths):
-        by_length.setdefault(length, []).append(index)
-    return [
-        group[start : start + size]
-        for group in by_length.values()
-        for start in range(0, len(group), size)
-    ]
+    step = size if precision == "float32" else 1
+    return [list(range(i, min(i + step, count))) for i in range(0, count, step)]
 
 
 def predict(
@@ -179,11 +172,8 @@ def predict(
             device=device,
         )
     records = request["records"]
-    outputs: dict[int, dict[str, Any]] = {}
-    for indices in batches(
-        [len(r["sequence"]) for r in records],
-        request.get("precision", "float32") != "float32",
-    ):
+    result = []
+    for indices in batches(len(records), request.get("precision", "float32")):
         batch = [records[index] for index in indices]
         if workflow != "mutation_effect":
             encoded = rb.extract_embeddings(
@@ -241,18 +231,16 @@ def predict(
                     output = {"labels": head.labels, "probabilities": probs.tolist()}
                 else:
                     raise ValueError("Unknown prediction workflow")
-            outputs[indices[i]] = {
-                "id": r["id"],
-                "sequence": r["sequence"],
-                "output": output,
-            }
-    return [outputs[index] for index in range(len(records))]
+            result.append({"id": r["id"], "sequence": r["sequence"], "output": output})
+    return result
 
 
 def main() -> None:
     operation, handle, checkpoint, heads_path = sys.argv[1:]
     request = json.load(sys.stdin)
-    torch = import_module("torch")
+    # Float32 without TF32 on NVIDIA GPUs; the one definition is shared by the workers.
+    strict = run_path(str(Path(__file__).with_name("strict_float32.py")))
+    torch = strict["strict_float32"](import_module("torch"))
     precision, problem = choose_precision(
         torch,
         request["device"],

@@ -197,7 +197,7 @@ No top class changed.
 
 Two measurements led to the CPU default:
 
-- **CPU cost.** On CPU, BF16 made these heads 1.8–9 times slower (wall time, 4 × 100 to 4 × 1,022 nt), the opposite of BF16's purpose of reducing computation. On MPS it costs nothing.
+- **CPU cost.** On the Apple M4 Max CPU, BF16 made these heads 1.8–9 times slower (wall time, 4 × 100 to 4 × 1,022 nt), the opposite of BF16's purpose of reducing computation. On MPS it costs nothing. This depends on the processor: a later run on an Intel Xeon w7-2495X found the backbone 2.0–2.7 times faster at BF16 than at FP32 on CPU. The CPU default stays FP32.
 - **Device effect.** With one record per call, BF16 results differ between CPU and MPS by up to 0.020, and 18 of 162,618 pair calls cross 0.5. That is about as much as BF16 differs from FP32 (up to 0.02 and 20 pairs). At FP32, CPU and MPS agree to at most 4.3e-6.
 
 Other changes:
@@ -205,5 +205,5 @@ Other changes:
 - A head can run at float32 or at the precision its card declares, and a `precision` request field chooses between the two. A default BF16 that the device cannot compute falls back to float32, recorded as `precision_source: fallback`, with a warning. A requested precision is never replaced.
 - The BF16 default on CUDA has not been run on any CUDA device; only CPU and MPS were measured.
 - Every prediction result records `precision`, `precision_source` and `declared_precision`. Its `warnings` say when the precision used is not the card's, and how to request the card's.
-- At BF16, only records of equal length share a forward pass. Padding had moved BF16 outputs by up to 0.04; now each output equals upstream BF16 on the same device exactly.
+- At BF16, each record runs in its own forward pass, so each output equals upstream BF16 for that record on the same device. Padding had moved BF16 outputs by up to 0.04. Batching only records of equal length, as first done here, was not enough: on Linux CPU and CUDA, equal-length records still moved each other's BF16 outputs by up to 0.009.
 - The gate rows check this rule: BF16 on MPS, FP32 on CPU, and a requested BF16 on CPU equal to upstream BF16.

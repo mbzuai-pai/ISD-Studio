@@ -7,6 +7,8 @@ import sys
 from collections import Counter
 from importlib import import_module
 from itertools import groupby
+from pathlib import Path
+from runpy import run_path
 from typing import Any
 
 
@@ -344,11 +346,18 @@ def apply(
         ]
 
 
-if __name__ == "__main__":
+def main() -> None:
     request = json.load(sys.stdin)
+    # Float32 without TF32 on NVIDIA GPUs; the one definition is shared by the workers.
+    strict = Path(__file__).parent / "providers" / "strict_float32.py"
+    run_path(str(strict))["strict_float32"](import_module("torch"))
     result = (
         fit(request)
         if sys.argv[1] == "train"
         else apply(request["head"], request["vectors"], request["device"])
     )
     print(json.dumps(result, allow_nan=False))
+
+
+if __name__ == "__main__":
+    main()

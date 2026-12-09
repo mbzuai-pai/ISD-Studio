@@ -11,6 +11,8 @@ Validated: Studio at commit `72e07d9` (main `014601c`, which includes MCP from #
 
 The D5, D6 and D8 rows are now ordinary checks. The D8 rows check the default chosen by the maintainer and confirmed by the checkpoints' author: the head card's BF16 on the GPU, FP32 on CPU. The rerun adds four rows: one probes row checking each training job's `warnings`, and one CPU row per BF16 head checking that a requested `bfloat16` equals upstream BF16. The summary and tables below describe the original run; its ledger is in the repository history at `cc5b196`.
 
+After that rerun, the CUDA run ([#68](https://github.com/mbzuai-pai/ISD-Studio/pull/68)) found two defects in this change, which #63 then fixed: BF16 records of equal length that shared a forward pass changed each other's outputs on Linux CPU and CUDA (D10; each BF16 record now runs alone), and FP32 heads ran cuDNN layers in TF32 on CUDA (D9; the workers now turn TF32 off). The ledger here predates both fixes.
+
 ## Summary
 
 On 2026-12-09, [#65](https://github.com/mbzuai-pai/ISD-Studio/pull/65) resolved [D4](discrepancies.md#d4-atlas-evidence-does-not-mark-the-selected-fit) (Atlas evidence now marks the selected fit); the counts, tables and ledger in this report, including the rerun at `9cb6e6c` above, are as measured before that change.
@@ -337,6 +339,18 @@ Since the fix for [D8](discrepancies.md#d8-160m-beta-heads-declare-bf16-inputs-s
 | PUM2 binding | 4 × 100 nt (the only accepted length) | 2.7 → 4.8 (1.8×) | 2.8 → 2.8 |
 
 On the Apple GPU, following the cards costs nothing. On CPU, the cost grows with input length, as in the forward-pass table above. Unpadded, with one record per call, CPU and MPS agree at FP32 to at most 4.3e-6 for these heads. At BF16 they differ by up to 0.0099 (ncRNA), 0.020 (structure; 18 of 162,618 pair calls cross 0.5) and 0.0070 (PUM2). That is about the size of the BF16-against-FP32 effect itself.
+
+The BF16 column above was measured while records of equal length still shared a BF16 forward pass, four to a pass. Since the fix for D10 (found in the CUDA run, [#68](https://github.com/mbzuai-pai/ISD-Studio/pull/68)), each BF16 record runs alone. Its cost on MPS was measured on 2026-12-09 with the prediction worker in one process: backbone loaded once, 16 random RNAs per request, head loading included, median of three warm runs, in records per second. The machine was heavily shared (load average 70–200 on 14 cores), so these are rough.
+
+| Head (160M-Beta) | Input | FP32, 4 per pass | BF16, 4 per pass (before) | BF16, 1 per pass (now) |
+| --- | --- | ---: | ---: | ---: |
+| ncRNA classification | 256 nt | 13.4 | 12.3 | 11.6 |
+| ncRNA classification | 1,022 nt | 2.9 | 3.5 | 3.0 |
+| Secondary structure | 256 nt | 9.9 | 9.3 | 6.0 |
+| Secondary structure | 499 nt | 4.0 | 4.3 | 3.6 |
+| PUM2 binding | 100 nt | 15.0 | 21.1 | 10.2 |
+
+A Studio job also spends about 3 s starting the provider and loading the model, so for a request of a few records the difference is small.
 
 ## Determinism
 
