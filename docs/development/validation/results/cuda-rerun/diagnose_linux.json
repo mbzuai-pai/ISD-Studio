@@ -1,0 +1,495 @@
+{
+  "torch_defaults": {
+    "torch": "2.9.1+cu128",
+    "cudnn_allow_tf32": true,
+    "cuda_matmul_allow_tf32": false,
+    "float32_matmul_precision": "highest",
+    "device": "NVIDIA RTX 5000 Ada Generation"
+  },
+  "tf32": {
+    "10M-Alpha secondary_structure float32": {
+      "cuda, no environment override vs cpu": {
+        "max_abs": 4.291534423828125e-06,
+        "pair_calls_changed": 0,
+        "records": [
+          {
+            "id": "trna",
+            "max_abs": 7.748603820800781e-07,
+            "pair_calls_changed": 0
+          },
+          {
+            "id": "trna-42",
+            "max_abs": 7.748603820800781e-07,
+            "pair_calls_changed": 0
+          },
+          {
+            "id": "r64",
+            "max_abs": 2.384185791015625e-06,
+            "pair_calls_changed": 0
+          },
+          {
+            "id": "r256",
+            "max_abs": 4.291534423828125e-06,
+            "pair_calls_changed": 0
+          },
+          {
+            "id": "r-long",
+            "max_abs": 2.652406692504883e-06,
+            "pair_calls_changed": 0
+          }
+        ]
+      },
+      "cuda NVIDIA_TF32_OVERRIDE=0 vs cpu": {
+        "max_abs": 4.291534423828125e-06,
+        "pair_calls_changed": 0,
+        "records": [
+          {
+            "id": "trna",
+            "max_abs": 7.748603820800781e-07,
+            "pair_calls_changed": 0
+          },
+          {
+            "id": "trna-42",
+            "max_abs": 7.748603820800781e-07,
+            "pair_calls_changed": 0
+          },
+          {
+            "id": "r64",
+            "max_abs": 2.384185791015625e-06,
+            "pair_calls_changed": 0
+          },
+          {
+            "id": "r256",
+            "max_abs": 4.291534423828125e-06,
+            "pair_calls_changed": 0
+          },
+          {
+            "id": "r-long",
+            "max_abs": 2.652406692504883e-06,
+            "pair_calls_changed": 0
+          }
+        ]
+      },
+      "seconds": 12.1
+    },
+    "10M-Alpha molecular_interface float32": {
+      "cuda, no environment override vs cpu": {
+        "max_abs": 4.112720489501953e-06,
+        "records": [
+          {
+            "id": "trna",
+            "max_abs": 1.6391277313232422e-06
+          },
+          {
+            "id": "trna-42",
+            "max_abs": 1.4603137969970703e-06
+          },
+          {
+            "id": "r64",
+            "max_abs": 1.6093254089355469e-06
+          },
+          {
+            "id": "r256",
+            "max_abs": 4.112720489501953e-06
+          },
+          {
+            "id": "r-long",
+            "max_abs": 2.1010637283325195e-06
+          }
+        ]
+      },
+      "cuda NVIDIA_TF32_OVERRIDE=0 vs cpu": {
+        "max_abs": 4.112720489501953e-06,
+        "records": [
+          {
+            "id": "trna",
+            "max_abs": 1.6391277313232422e-06
+          },
+          {
+            "id": "trna-42",
+            "max_abs": 1.4603137969970703e-06
+          },
+          {
+            "id": "r64",
+            "max_abs": 1.6093254089355469e-06
+          },
+          {
+            "id": "r256",
+            "max_abs": 4.112720489501953e-06
+          },
+          {
+            "id": "r-long",
+            "max_abs": 2.1010637283325195e-06
+          }
+        ]
+      },
+      "seconds": 10.2
+    },
+    "33M-Beta secondary_structure float32": {
+      "cuda, no environment override vs cpu": {
+        "max_abs": 3.9637088775634766e-06,
+        "pair_calls_changed": 0,
+        "records": [
+          {
+            "id": "trna",
+            "max_abs": 1.3709068298339844e-06,
+            "pair_calls_changed": 0
+          },
+          {
+            "id": "trna-42",
+            "max_abs": 7.152557373046875e-07,
+            "pair_calls_changed": 0
+          },
+          {
+            "id": "r64",
+            "max_abs": 1.385807991027832e-06,
+            "pair_calls_changed": 0
+          },
+          {
+            "id": "r256",
+            "max_abs": 3.9637088775634766e-06,
+            "pair_calls_changed": 0
+          },
+          {
+            "id": "r-long",
+            "max_abs": 2.8014183044433594e-06,
+            "pair_calls_changed": 0
+          }
+        ]
+      },
+      "cuda NVIDIA_TF32_OVERRIDE=0 vs cpu": {
+        "max_abs": 3.9637088775634766e-06,
+        "pair_calls_changed": 0,
+        "records": [
+          {
+            "id": "trna",
+            "max_abs": 1.3709068298339844e-06,
+            "pair_calls_changed": 0
+          },
+          {
+            "id": "trna-42",
+            "max_abs": 7.152557373046875e-07,
+            "pair_calls_changed": 0
+          },
+          {
+            "id": "r64",
+            "max_abs": 1.385807991027832e-06,
+            "pair_calls_changed": 0
+          },
+          {
+            "id": "r256",
+            "max_abs": 3.9637088775634766e-06,
+            "pair_calls_changed": 0
+          },
+          {
+            "id": "r-long",
+            "max_abs": 2.8014183044433594e-06,
+            "pair_calls_changed": 0
+          }
+        ]
+      },
+      "seconds": 11.6
+    },
+    "33M-Beta molecular_interface float32": {
+      "cuda, no environment override vs cpu": {
+        "max_abs": 4.231929779052734e-06,
+        "records": [
+          {
+            "id": "trna",
+            "max_abs": 2.2649765014648438e-06
+          },
+          {
+            "id": "trna-42",
+            "max_abs": 2.9206275939941406e-06
+          },
+          {
+            "id": "r64",
+            "max_abs": 2.2649765014648438e-06
+          },
+          {
+            "id": "r256",
+            "max_abs": 4.231929779052734e-06
+          },
+          {
+            "id": "r-long",
+            "max_abs": 3.337860107421875e-06
+          }
+        ]
+      },
+      "cuda NVIDIA_TF32_OVERRIDE=0 vs cpu": {
+        "max_abs": 4.231929779052734e-06,
+        "records": [
+          {
+            "id": "trna",
+            "max_abs": 2.2649765014648438e-06
+          },
+          {
+            "id": "trna-42",
+            "max_abs": 2.9206275939941406e-06
+          },
+          {
+            "id": "r64",
+            "max_abs": 2.2649765014648438e-06
+          },
+          {
+            "id": "r256",
+            "max_abs": 4.231929779052734e-06
+          },
+          {
+            "id": "r-long",
+            "max_abs": 3.337860107421875e-06
+          }
+        ]
+      },
+      "seconds": 10.2
+    },
+    "160M-Beta secondary_structure float32": {
+      "cuda, no environment override vs cpu": {
+        "max_abs": 2.384185791015625e-06,
+        "pair_calls_changed": 0,
+        "records": [
+          {
+            "id": "trna",
+            "max_abs": 1.6093254089355469e-06,
+            "pair_calls_changed": 0
+          },
+          {
+            "id": "trna-42",
+            "max_abs": 1.430511474609375e-06,
+            "pair_calls_changed": 0
+          },
+          {
+            "id": "r64",
+            "max_abs": 1.9371509552001953e-06,
+            "pair_calls_changed": 0
+          },
+          {
+            "id": "r256",
+            "max_abs": 2.2649765014648438e-06,
+            "pair_calls_changed": 0
+          },
+          {
+            "id": "r-long",
+            "max_abs": 2.384185791015625e-06,
+            "pair_calls_changed": 0
+          }
+        ]
+      },
+      "cuda NVIDIA_TF32_OVERRIDE=0 vs cpu": {
+        "max_abs": 2.384185791015625e-06,
+        "pair_calls_changed": 0,
+        "records": [
+          {
+            "id": "trna",
+            "max_abs": 1.6093254089355469e-06,
+            "pair_calls_changed": 0
+          },
+          {
+            "id": "trna-42",
+            "max_abs": 1.430511474609375e-06,
+            "pair_calls_changed": 0
+          },
+          {
+            "id": "r64",
+            "max_abs": 1.9371509552001953e-06,
+            "pair_calls_changed": 0
+          },
+          {
+            "id": "r256",
+            "max_abs": 2.2649765014648438e-06,
+            "pair_calls_changed": 0
+          },
+          {
+            "id": "r-long",
+            "max_abs": 2.384185791015625e-06,
+            "pair_calls_changed": 0
+          }
+        ]
+      },
+      "seconds": 17.6
+    },
+    "160M-Beta molecular_interface float32": {
+      "cuda, no environment override vs cpu": {
+        "max_abs": 1.1712312698364258e-05,
+        "records": [
+          {
+            "id": "trna",
+            "max_abs": 2.086162567138672e-06
+          },
+          {
+            "id": "trna-42",
+            "max_abs": 1.996755599975586e-06
+          },
+          {
+            "id": "r64",
+            "max_abs": 3.635883331298828e-06
+          },
+          {
+            "id": "r256",
+            "max_abs": 3.337860107421875e-06
+          },
+          {
+            "id": "r-long",
+            "max_abs": 1.1712312698364258e-05
+          }
+        ]
+      },
+      "cuda NVIDIA_TF32_OVERRIDE=0 vs cpu": {
+        "max_abs": 1.1712312698364258e-05,
+        "records": [
+          {
+            "id": "trna",
+            "max_abs": 2.086162567138672e-06
+          },
+          {
+            "id": "trna-42",
+            "max_abs": 1.996755599975586e-06
+          },
+          {
+            "id": "r64",
+            "max_abs": 3.635883331298828e-06
+          },
+          {
+            "id": "r256",
+            "max_abs": 3.337860107421875e-06
+          },
+          {
+            "id": "r-long",
+            "max_abs": 1.1712312698364258e-05
+          }
+        ]
+      },
+      "seconds": 13.0
+    }
+  },
+  "batching": {
+    "cpu bfloat16": {
+      "lengths": [
+        100,
+        100,
+        100,
+        100,
+        100
+      ],
+      "max_abs": 0.0,
+      "records": [
+        {
+          "id": "NORAD-2601",
+          "max_abs": 0.0
+        },
+        {
+          "id": "NORAD-2701",
+          "max_abs": 0.0
+        },
+        {
+          "id": "r100a",
+          "max_abs": 0.0
+        },
+        {
+          "id": "r100b",
+          "max_abs": 0.0
+        },
+        {
+          "id": "r100c",
+          "max_abs": 0.0
+        }
+      ]
+    },
+    "cpu float32": {
+      "lengths": [
+        100,
+        100,
+        100,
+        100,
+        100
+      ],
+      "max_abs": 4.172325134277344e-07,
+      "records": [
+        {
+          "id": "NORAD-2601",
+          "max_abs": 2.7939677238464355e-08
+        },
+        {
+          "id": "NORAD-2701",
+          "max_abs": 3.8743019104003906e-07
+        },
+        {
+          "id": "r100a",
+          "max_abs": 4.172325134277344e-07
+        },
+        {
+          "id": "r100b",
+          "max_abs": 3.5762786865234375e-07
+        },
+        {
+          "id": "r100c",
+          "max_abs": 0.0
+        }
+      ]
+    },
+    "cuda bfloat16": {
+      "lengths": [
+        100,
+        100,
+        100,
+        100,
+        100
+      ],
+      "max_abs": 0.0,
+      "records": [
+        {
+          "id": "NORAD-2601",
+          "max_abs": 0.0
+        },
+        {
+          "id": "NORAD-2701",
+          "max_abs": 0.0
+        },
+        {
+          "id": "r100a",
+          "max_abs": 0.0
+        },
+        {
+          "id": "r100b",
+          "max_abs": 0.0
+        },
+        {
+          "id": "r100c",
+          "max_abs": 0.0
+        }
+      ]
+    },
+    "cuda float32": {
+      "lengths": [
+        100,
+        100,
+        100,
+        100,
+        100
+      ],
+      "max_abs": 7.748603820800781e-07,
+      "records": [
+        {
+          "id": "NORAD-2601",
+          "max_abs": 7.450580596923828e-09
+        },
+        {
+          "id": "NORAD-2701",
+          "max_abs": 5.364418029785156e-07
+        },
+        {
+          "id": "r100a",
+          "max_abs": 5.960464477539063e-08
+        },
+        {
+          "id": "r100b",
+          "max_abs": 7.748603820800781e-07
+        },
+        {
+          "id": "r100c",
+          "max_abs": 0.0
+        }
+      ]
+    }
+  }
+}

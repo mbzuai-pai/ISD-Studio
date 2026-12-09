@@ -1,0 +1,3838 @@
+{
+  "schema": "isd-studio-benchmark/1",
+  "created": "2026-12-09",
+  "duration_s": 1072.0965197086334,
+  "hardware": {
+    "machine": "x86_64",
+    "os": "Linux 6.12.115-ql-generic-14-24",
+    "logical_cpus": 48,
+    "chip": "x86_64",
+    "memory_gb": 251.0
+  },
+  "software": {
+    "isd_studio": "0.5.0.dev0",
+    "studio_python": "3.11.18",
+    "riboloop_runtime_revision": "bd1ad93d4de5a097b64aa46cebdc2d6a2283153c",
+    "provider": {
+      "torch": "2.9.1+cu128",
+      "transformers": "4.57.6",
+      "python": "3.11.18",
+      "mps": false,
+      "cuda": true,
+      "threads": 16,
+      "cuda_device": "NVIDIA RTX 5000 Ada Generation",
+      "cuda_version": "12.8"
+    }
+  },
+  "conditions": {
+    "load_average_start": [
+      6.783203125,
+      4.056640625,
+      3.1376953125
+    ],
+    "load_average_end": [
+      2.4716796875,
+      3.88916015625,
+      4.08056640625
+    ],
+    "provisional": false,
+    "note": "Machine otherwise idle at start and end."
+  },
+  "devices_measured": [
+    "cpu",
+    "cuda"
+  ],
+  "not_measured": [
+    {
+      "device": "mps",
+      "reason": "not available to the provider's PyTorch on this machine"
+    }
+  ],
+  "errors": [],
+  "results": [
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "10M-Alpha",
+      "device": "cpu",
+      "dtype": "float32",
+      "depth": 12,
+      "length": 64,
+      "batch": 1,
+      "model_load_s": 0.008739836979657412,
+      "first_s": 0.04373673303052783,
+      "warm_s": {
+        "median": 0.022710212972015142,
+        "min": 0.022320854011923075,
+        "max": 0.024456365033984184,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 44.03305249634861,
+        "nucleotides_per_s": 2818.115359766311
+      },
+      "peak_memory_bytes": 609058816,
+      "memory_kind": "process peak RSS so far (inputs run in increasing size)"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "10M-Alpha",
+      "device": "cpu",
+      "dtype": "float32",
+      "depth": 12,
+      "length": 64,
+      "batch": 4,
+      "model_load_s": 0.008739836979657412,
+      "first_s": 0.09166915784589946,
+      "warm_s": {
+        "median": 0.09491654299199581,
+        "min": 0.09303544089198112,
+        "max": 0.0969840600155294,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 42.14228493696104,
+        "nucleotides_per_s": 2697.1062359655066
+      },
+      "peak_memory_bytes": 648978432,
+      "memory_kind": "process peak RSS so far (inputs run in increasing size)"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "10M-Alpha",
+      "device": "cpu",
+      "dtype": "float32",
+      "depth": 12,
+      "length": 256,
+      "batch": 1,
+      "model_load_s": 0.008739836979657412,
+      "first_s": 0.09148777602240443,
+      "warm_s": {
+        "median": 0.09343254007399082,
+        "min": 0.093028225004673,
+        "max": 0.09440788114443421,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 10.702909277732179,
+        "nucleotides_per_s": 2739.9447750994377
+      },
+      "peak_memory_bytes": 648978432,
+      "memory_kind": "process peak RSS so far (inputs run in increasing size)"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "10M-Alpha",
+      "device": "cpu",
+      "dtype": "float32",
+      "depth": 12,
+      "length": 256,
+      "batch": 4,
+      "model_load_s": 0.008739836979657412,
+      "first_s": 0.3423310308717191,
+      "warm_s": {
+        "median": 0.34252329799346626,
+        "min": 0.34120161179453135,
+        "max": 0.34484205790795386,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 11.678037737673252,
+        "nucleotides_per_s": 2989.5776608443525
+      },
+      "peak_memory_bytes": 782905344,
+      "memory_kind": "process peak RSS so far (inputs run in increasing size)"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "10M-Alpha",
+      "device": "cpu",
+      "dtype": "float32",
+      "depth": 12,
+      "length": 1022,
+      "batch": 1,
+      "model_load_s": 0.008739836979657412,
+      "first_s": 0.3567482871003449,
+      "warm_s": {
+        "median": 0.35110033908858895,
+        "min": 0.34951328206807375,
+        "max": 0.3546860620845109,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 2.8481886477121345,
+        "nucleotides_per_s": 2910.848797961801
+      },
+      "peak_memory_bytes": 783781888,
+      "memory_kind": "process peak RSS so far (inputs run in increasing size)"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "10M-Alpha",
+      "device": "cpu",
+      "dtype": "float32",
+      "depth": 12,
+      "length": 1022,
+      "batch": 4,
+      "model_load_s": 0.008739836979657412,
+      "first_s": 1.3939303699880838,
+      "warm_s": {
+        "median": 1.3482888059224933,
+        "min": 1.3431832809001207,
+        "max": 1.3994243040215224,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 2.966723436721866,
+        "nucleotides_per_s": 3031.991352329747
+      },
+      "peak_memory_bytes": 1103708160,
+      "memory_kind": "process peak RSS so far (inputs run in increasing size)"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "10M-Alpha",
+      "device": "cpu",
+      "dtype": "bfloat16",
+      "depth": 12,
+      "length": 64,
+      "batch": 1,
+      "model_load_s": 0.016270004911348224,
+      "first_s": 0.0232054409570992,
+      "warm_s": {
+        "median": 0.015309418085962534,
+        "min": 0.014927823096513748,
+        "max": 0.015727614052593708,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 65.31926911819836,
+        "nucleotides_per_s": 4180.433223564695
+      },
+      "peak_memory_bytes": 613740544,
+      "memory_kind": "process peak RSS so far (inputs run in increasing size)"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "10M-Alpha",
+      "device": "cpu",
+      "dtype": "bfloat16",
+      "depth": 12,
+      "length": 64,
+      "batch": 4,
+      "model_load_s": 0.016270004911348224,
+      "first_s": 0.04802341805770993,
+      "warm_s": {
+        "median": 0.04443724895827472,
+        "min": 0.0437274519354105,
+        "max": 0.04514965298585594,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 90.01457321887507,
+        "nucleotides_per_s": 5760.932686008005
+      },
+      "peak_memory_bytes": 613740544,
+      "memory_kind": "process peak RSS so far (inputs run in increasing size)"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "10M-Alpha",
+      "device": "cpu",
+      "dtype": "bfloat16",
+      "depth": 12,
+      "length": 256,
+      "batch": 1,
+      "model_load_s": 0.016270004911348224,
+      "first_s": 0.05287193204276264,
+      "warm_s": {
+        "median": 0.0477753970772028,
+        "min": 0.047099069925025105,
+        "max": 0.049299557926133275,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 20.931275534644893,
+        "nucleotides_per_s": 5358.406536869093
+      },
+      "peak_memory_bytes": 613740544,
+      "memory_kind": "process peak RSS so far (inputs run in increasing size)"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "10M-Alpha",
+      "device": "cpu",
+      "dtype": "bfloat16",
+      "depth": 12,
+      "length": 256,
+      "batch": 4,
+      "model_load_s": 0.016270004911348224,
+      "first_s": 0.14617089787498116,
+      "warm_s": {
+        "median": 0.1476814798079431,
+        "min": 0.14285359694622457,
+        "max": 0.14819898991845548,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 27.08531906100834,
+        "nucleotides_per_s": 6933.8416796181355
+      },
+      "peak_memory_bytes": 653209600,
+      "memory_kind": "process peak RSS so far (inputs run in increasing size)"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "10M-Alpha",
+      "device": "cpu",
+      "dtype": "bfloat16",
+      "depth": 12,
+      "length": 1022,
+      "batch": 1,
+      "model_load_s": 0.016270004911348224,
+      "first_s": 0.15535376383922994,
+      "warm_s": {
+        "median": 0.15445898612961173,
+        "min": 0.1532195780891925,
+        "max": 0.15551437996327877,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 6.474210565909493,
+        "nucleotides_per_s": 6616.643198359501
+      },
+      "peak_memory_bytes": 671084544,
+      "memory_kind": "process peak RSS so far (inputs run in increasing size)"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "10M-Alpha",
+      "device": "cpu",
+      "dtype": "bfloat16",
+      "depth": 12,
+      "length": 1022,
+      "batch": 4,
+      "model_load_s": 0.016270004911348224,
+      "first_s": 0.6630076360888779,
+      "warm_s": {
+        "median": 0.6685696910135448,
+        "min": 0.6634096950292587,
+        "max": 0.688820461044088,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 5.982921531988746,
+        "nucleotides_per_s": 6114.545805692498
+      },
+      "peak_memory_bytes": 817029120,
+      "memory_kind": "process peak RSS so far (inputs run in increasing size)"
+    },
+    {
+      "layer": "job",
+      "operation": "embed",
+      "model": "10M-Alpha",
+      "device": "cpu",
+      "dtype": "float32",
+      "length": 256,
+      "batch": 4,
+      "cold_s": 3.4565131128765643,
+      "warm_s": {
+        "median": 3.3834627000615,
+        "min": 3.3788896640762687,
+        "max": 3.3880357360467315,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 1.182220805900208,
+        "nucleotides_per_s": 302.64852631045324
+      },
+      "peak_memory_bytes": 780226560,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "embed",
+      "model": "10M-Alpha",
+      "device": "cpu",
+      "dtype": "float32",
+      "length": 1022,
+      "batch": 1,
+      "cold_s": 3.39950865204446,
+      "warm_s": {
+        "median": 3.427882796502672,
+        "min": 3.411191748920828,
+        "max": 3.444573844084516,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 0.2917252599827097,
+        "nucleotides_per_s": 298.1432157023293
+      },
+      "peak_memory_bytes": 784842752,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "predict rna_classification",
+      "model": "10M-Alpha",
+      "device": "cpu",
+      "dtype": "float32",
+      "length": 256,
+      "batch": 4,
+      "cold_s": 3.014917632099241,
+      "warm_s": {
+        "median": 3.1107686534523964,
+        "min": 3.003603121964261,
+        "max": 3.217934184940532,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 1.2858558271637193,
+        "nucleotides_per_s": 329.17909175391213
+      },
+      "peak_memory_bytes": 785747968,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "predict secondary_structure",
+      "model": "10M-Alpha",
+      "device": "cpu",
+      "dtype": "float32",
+      "length": 499,
+      "batch": 1,
+      "cold_s": 3.3127735960297287,
+      "warm_s": {
+        "median": 3.3107876614667475,
+        "min": 3.3086582000833005,
+        "max": 3.3129171228501946,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 0.3020429282248138,
+        "nucleotides_per_s": 150.7194211841821
+      },
+      "peak_memory_bytes": 958808064,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "predict molecular_interface",
+      "model": "10M-Alpha",
+      "device": "cpu",
+      "dtype": "float32",
+      "length": 1022,
+      "batch": 1,
+      "cold_s": 3.100826072972268,
+      "warm_s": {
+        "median": 3.1807844216236845,
+        "min": 3.116775126196444,
+        "max": 3.244793717050925,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 0.3143878576623352,
+        "nucleotides_per_s": 321.3043905309065
+      },
+      "peak_memory_bytes": 798732288,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "atlas RiboLoop-SAE-10M16X-Final",
+      "model": "10M-Alpha",
+      "device": "cpu",
+      "dtype": "bfloat16",
+      "length": 256,
+      "batch": 1,
+      "cold_s": 3.3718866161070764,
+      "warm_s": {
+        "median": 3.383661778527312,
+        "min": 3.37866646097973,
+        "max": 3.388657096074894,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 0.2955378124214398,
+        "nucleotides_per_s": 75.65767997988858
+      },
+      "peak_memory_bytes": 638345216,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "atlas RiboLoop-SAE-10M16X-Final",
+      "model": "10M-Alpha",
+      "device": "cpu",
+      "dtype": "bfloat16",
+      "length": 1022,
+      "batch": 1,
+      "cold_s": 4.277197771007195,
+      "warm_s": {
+        "median": 4.221118213026784,
+        "min": 4.201804877026007,
+        "max": 4.240431549027562,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 0.2369040499538492,
+        "nucleotides_per_s": 242.11593905283388
+      },
+      "peak_memory_bytes": 706789376,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "train",
+      "model": "10M-Alpha",
+      "device": "cpu",
+      "dtype": "float32",
+      "length": 40,
+      "batch": 60,
+      "cold_s": 5.536736662965268,
+      "warm_s": {
+        "median": 5.789998528081924,
+        "min": 5.559172051027417,
+        "max": 6.02082500513643,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 10.362696934894808,
+        "nucleotides_per_s": 296.20042072240994
+      },
+      "peak_memory_bytes": 637747200,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process",
+      "embedding_s_median": 3.444948156015016
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "10M-Alpha",
+      "device": "cuda",
+      "dtype": "float32",
+      "depth": 12,
+      "length": 64,
+      "batch": 1,
+      "model_load_s": 0.21080215997062624,
+      "first_s": 0.18162812083028257,
+      "warm_s": {
+        "median": 0.005036711227148771,
+        "min": 0.005005443003028631,
+        "max": 0.0051447071600705385,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 198.5422540426423,
+        "nucleotides_per_s": 12706.704258729107
+      },
+      "peak_memory_bytes": 53914112,
+      "memory_kind": "CUDA max allocated"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "10M-Alpha",
+      "device": "cuda",
+      "dtype": "float32",
+      "depth": 12,
+      "length": 64,
+      "batch": 4,
+      "model_load_s": 0.21080215997062624,
+      "first_s": 0.008319682907313108,
+      "warm_s": {
+        "median": 0.005093856947496533,
+        "min": 0.005093035055324435,
+        "max": 0.005190992029383779,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 785.2595864447806,
+        "nucleotides_per_s": 50256.613532465955
+      },
+      "peak_memory_bytes": 70957056,
+      "memory_kind": "CUDA max allocated"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "10M-Alpha",
+      "device": "cuda",
+      "dtype": "float32",
+      "depth": 12,
+      "length": 256,
+      "batch": 1,
+      "model_load_s": 0.21080215997062624,
+      "first_s": 0.005346017889678478,
+      "warm_s": {
+        "median": 0.005084338830783963,
+        "min": 0.005025060847401619,
+        "max": 0.005168803036212921,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 196.68240714905465,
+        "nucleotides_per_s": 50350.69623015799
+      },
+      "peak_memory_bytes": 70396416,
+      "memory_kind": "CUDA max allocated"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "10M-Alpha",
+      "device": "cuda",
+      "dtype": "float32",
+      "depth": 12,
+      "length": 256,
+      "batch": 4,
+      "model_load_s": 0.21080215997062624,
+      "first_s": 0.013570612063631415,
+      "warm_s": {
+        "median": 0.013946603052318096,
+        "min": 0.013436055043712258,
+        "max": 0.014168740017339587,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 286.8081915714344,
+        "nucleotides_per_s": 73422.89704228721
+      },
+      "peak_memory_bytes": 139783168,
+      "memory_kind": "CUDA max allocated"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "10M-Alpha",
+      "device": "cuda",
+      "dtype": "float32",
+      "depth": 12,
+      "length": 1022,
+      "batch": 1,
+      "model_load_s": 0.21080215997062624,
+      "first_s": 0.016268055886030197,
+      "warm_s": {
+        "median": 0.016183777013793588,
+        "min": 0.01615740405395627,
+        "max": 0.016186167020350695,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 61.79027300905657,
+        "nucleotides_per_s": 63149.65901525581
+      },
+      "peak_memory_bytes": 139041792,
+      "memory_kind": "CUDA max allocated"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "10M-Alpha",
+      "device": "cuda",
+      "dtype": "float32",
+      "depth": 12,
+      "length": 1022,
+      "batch": 4,
+      "model_load_s": 0.21080215997062624,
+      "first_s": 0.06581050297245383,
+      "warm_s": {
+        "median": 0.06622705492191017,
+        "min": 0.0662146219983697,
+        "max": 0.06623640097677708,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 60.398276878180546,
+        "nucleotides_per_s": 61727.03896950052
+      },
+      "peak_memory_bytes": 414368256,
+      "memory_kind": "CUDA max allocated"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "10M-Alpha",
+      "device": "cuda",
+      "dtype": "bfloat16",
+      "depth": 12,
+      "length": 64,
+      "batch": 1,
+      "model_load_s": 0.20548965595662594,
+      "first_s": 0.20720222080126405,
+      "warm_s": {
+        "median": 0.004713429836556315,
+        "min": 0.003787598107010126,
+        "max": 0.0051903140265494585,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 212.1597296822416,
+        "nucleotides_per_s": 13578.222699663462
+      },
+      "peak_memory_bytes": 31387136,
+      "memory_kind": "CUDA max allocated"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "10M-Alpha",
+      "device": "cuda",
+      "dtype": "bfloat16",
+      "depth": 12,
+      "length": 64,
+      "batch": 4,
+      "model_load_s": 0.20548965595662594,
+      "first_s": 0.0044130070600658655,
+      "warm_s": {
+        "median": 0.004960492020472884,
+        "min": 0.0036876851227134466,
+        "max": 0.004985013045370579,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 806.3716227122727,
+        "nucleotides_per_s": 51607.78385358545
+      },
+      "peak_memory_bytes": 40271872,
+      "memory_kind": "CUDA max allocated"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "10M-Alpha",
+      "device": "cuda",
+      "dtype": "bfloat16",
+      "depth": 12,
+      "length": 256,
+      "batch": 1,
+      "model_load_s": 0.20548965595662594,
+      "first_s": 0.003866744926199317,
+      "warm_s": {
+        "median": 0.004622000036761165,
+        "min": 0.004197813104838133,
+        "max": 0.004897660110145807,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 216.35655388283882,
+        "nucleotides_per_s": 55387.27779400674
+      },
+      "peak_memory_bytes": 39991808,
+      "memory_kind": "CUDA max allocated"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "10M-Alpha",
+      "device": "cuda",
+      "dtype": "bfloat16",
+      "depth": 12,
+      "length": 256,
+      "batch": 4,
+      "model_load_s": 0.20548965595662594,
+      "first_s": 0.0044781111646443605,
+      "warm_s": {
+        "median": 0.004796693101525307,
+        "min": 0.004299652995541692,
+        "max": 0.004984571132808924,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 833.9078434532396,
+        "nucleotides_per_s": 213480.40792402934
+      },
+      "peak_memory_bytes": 75254784,
+      "memory_kind": "CUDA max allocated"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "10M-Alpha",
+      "device": "cuda",
+      "dtype": "bfloat16",
+      "depth": 12,
+      "length": 1022,
+      "batch": 1,
+      "model_load_s": 0.20548965595662594,
+      "first_s": 0.004191813990473747,
+      "warm_s": {
+        "median": 0.0045654261484742165,
+        "min": 0.004396878881379962,
+        "max": 0.0048484220169484615,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 219.03760294845728,
+        "nucleotides_per_s": 223856.43021332333
+      },
+      "peak_memory_bytes": 74975744,
+      "memory_kind": "CUDA max allocated"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "10M-Alpha",
+      "device": "cuda",
+      "dtype": "bfloat16",
+      "depth": 12,
+      "length": 1022,
+      "batch": 4,
+      "model_load_s": 0.20548965595662594,
+      "first_s": 0.019284922862425447,
+      "warm_s": {
+        "median": 0.019186306046321988,
+        "min": 0.019156535156071186,
+        "max": 0.019237383035942912,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 208.4820282936537,
+        "nucleotides_per_s": 213068.6329161141
+      },
+      "peak_memory_bytes": 212009472,
+      "memory_kind": "CUDA max allocated"
+    },
+    {
+      "layer": "job",
+      "operation": "embed",
+      "model": "10M-Alpha",
+      "device": "cuda",
+      "dtype": "float32",
+      "length": 256,
+      "batch": 4,
+      "cold_s": 3.7161848980467767,
+      "warm_s": {
+        "median": 3.6630500458413735,
+        "min": 3.657017971854657,
+        "max": 3.66908211982809,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 1.0919861727090414,
+        "nucleotides_per_s": 279.5484602135146
+      },
+      "peak_memory_bytes": 1124753408,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "embed",
+      "model": "10M-Alpha",
+      "device": "cuda",
+      "dtype": "float32",
+      "length": 1022,
+      "batch": 1,
+      "cold_s": 3.7027206299826503,
+      "warm_s": {
+        "median": 3.723413444473408,
+        "min": 3.6973805129528046,
+        "max": 3.7494463759940118,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 0.2685707657537416,
+        "nucleotides_per_s": 274.47932260032394
+      },
+      "peak_memory_bytes": 1126653952,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "predict rna_classification",
+      "model": "10M-Alpha",
+      "device": "cuda",
+      "dtype": "float32",
+      "length": 256,
+      "batch": 4,
+      "cold_s": 3.282530535943806,
+      "warm_s": {
+        "median": 3.3415473100030795,
+        "min": 3.331897194031626,
+        "max": 3.351197425974533,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 1.1970502371837775,
+        "nucleotides_per_s": 306.444860719047
+      },
+      "peak_memory_bytes": 1116291072,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "predict secondary_structure",
+      "model": "10M-Alpha",
+      "device": "cuda",
+      "dtype": "float32",
+      "length": 499,
+      "batch": 1,
+      "cold_s": 3.6524549699388444,
+      "warm_s": {
+        "median": 3.619837344507687,
+        "min": 3.577806730987504,
+        "max": 3.6618679580278695,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 0.27625550676117583,
+        "nucleotides_per_s": 137.85149787382673
+      },
+      "peak_memory_bytes": 1270145024,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "predict molecular_interface",
+      "model": "10M-Alpha",
+      "device": "cuda",
+      "dtype": "float32",
+      "length": 1022,
+      "batch": 1,
+      "cold_s": 3.3720498180482537,
+      "warm_s": {
+        "median": 3.3553305399836972,
+        "min": 3.3412966490723193,
+        "max": 3.369364430895075,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 0.29803323043245056,
+        "nucleotides_per_s": 304.58996150196447
+      },
+      "peak_memory_bytes": 1161715712,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "atlas RiboLoop-SAE-10M16X-Final",
+      "model": "10M-Alpha",
+      "device": "cuda",
+      "dtype": "bfloat16",
+      "length": 256,
+      "batch": 1,
+      "cold_s": 3.847610190976411,
+      "warm_s": {
+        "median": 3.944571414962411,
+        "min": 3.839991905959323,
+        "max": 4.049150923965499,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 0.2535129662520077,
+        "nucleotides_per_s": 64.89931936051397
+      },
+      "peak_memory_bytes": 1493643264,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "atlas RiboLoop-SAE-10M16X-Final",
+      "model": "10M-Alpha",
+      "device": "cuda",
+      "dtype": "bfloat16",
+      "length": 1022,
+      "batch": 1,
+      "cold_s": 4.666157044004649,
+      "warm_s": {
+        "median": 4.756220261915587,
+        "min": 4.653176731895655,
+        "max": 4.859263791935518,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 0.21025098606287967,
+        "nucleotides_per_s": 214.87650775626304
+      },
+      "peak_memory_bytes": 1557544960,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "train",
+      "model": "10M-Alpha",
+      "device": "cuda",
+      "dtype": "float32",
+      "length": 40,
+      "batch": 60,
+      "cold_s": 6.038860948989168,
+      "warm_s": {
+        "median": 6.099382890039124,
+        "min": 6.047699369024485,
+        "max": 6.151066411053762,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 9.837060745601944,
+        "nucleotides_per_s": 281.1759863117889
+      },
+      "peak_memory_bytes": 1101045760,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process",
+      "embedding_s_median": 3.6450776024721563
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "100M-Alpha",
+      "device": "cpu",
+      "dtype": "float32",
+      "depth": 12,
+      "length": 64,
+      "batch": 1,
+      "model_load_s": 0.030573844211176038,
+      "first_s": 0.9585794091690332,
+      "warm_s": {
+        "median": 0.1884828470647335,
+        "min": 0.1871876260265708,
+        "max": 0.2159063839353621,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 5.30552257445769,
+        "nucleotides_per_s": 339.55344476529217
+      },
+      "peak_memory_bytes": 987725824,
+      "memory_kind": "process peak RSS so far (inputs run in increasing size)"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "100M-Alpha",
+      "device": "cpu",
+      "dtype": "float32",
+      "depth": 12,
+      "length": 64,
+      "batch": 4,
+      "model_load_s": 0.030573844211176038,
+      "first_s": 0.6468948689289391,
+      "warm_s": {
+        "median": 0.660850603831932,
+        "min": 0.6520081351045519,
+        "max": 0.6630561598576605,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 6.05280524343333,
+        "nucleotides_per_s": 387.3795355797331
+      },
+      "peak_memory_bytes": 1090269184,
+      "memory_kind": "process peak RSS so far (inputs run in increasing size)"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "100M-Alpha",
+      "device": "cpu",
+      "dtype": "float32",
+      "depth": 12,
+      "length": 256,
+      "batch": 1,
+      "model_load_s": 0.030573844211176038,
+      "first_s": 0.6534850751049817,
+      "warm_s": {
+        "median": 0.6472695590928197,
+        "min": 0.6468710850458592,
+        "max": 0.6475364880170673,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 1.5449513822364047,
+        "nucleotides_per_s": 395.5075538525196
+      },
+      "peak_memory_bytes": 1090269184,
+      "memory_kind": "process peak RSS so far (inputs run in increasing size)"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "100M-Alpha",
+      "device": "cpu",
+      "dtype": "float32",
+      "depth": 12,
+      "length": 256,
+      "batch": 4,
+      "model_load_s": 0.030573844211176038,
+      "first_s": 2.2838815269060433,
+      "warm_s": {
+        "median": 2.1874169409275055,
+        "min": 2.1790885939262807,
+        "max": 2.1937405900098383,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 1.828640861812072,
+        "nucleotides_per_s": 468.1320606238904
+      },
+      "peak_memory_bytes": 1461694464,
+      "memory_kind": "process peak RSS so far (inputs run in increasing size)"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "100M-Alpha",
+      "device": "cpu",
+      "dtype": "float32",
+      "depth": 12,
+      "length": 1022,
+      "batch": 1,
+      "model_load_s": 0.030573844211176038,
+      "first_s": 2.349342839792371,
+      "warm_s": {
+        "median": 2.323388753924519,
+        "min": 2.322558016050607,
+        "max": 2.395987285999581,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 0.4304058020040186,
+        "nucleotides_per_s": 439.874729648107
+      },
+      "peak_memory_bytes": 1468612608,
+      "memory_kind": "process peak RSS so far (inputs run in increasing size)"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "100M-Alpha",
+      "device": "cpu",
+      "dtype": "float32",
+      "depth": 12,
+      "length": 1022,
+      "batch": 4,
+      "model_load_s": 0.030573844211176038,
+      "first_s": 8.605870987987146,
+      "warm_s": {
+        "median": 8.500470478087664,
+        "min": 8.477171064121649,
+        "max": 8.598572135902941,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 0.47056218950599465,
+        "nucleotides_per_s": 480.9145576751265
+      },
+      "peak_memory_bytes": 2434498560,
+      "memory_kind": "process peak RSS so far (inputs run in increasing size)"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "100M-Alpha",
+      "device": "cpu",
+      "dtype": "bfloat16",
+      "depth": 12,
+      "length": 64,
+      "batch": 1,
+      "model_load_s": 0.16033967095427215,
+      "first_s": 0.07666352693922818,
+      "warm_s": {
+        "median": 0.06397688598372042,
+        "min": 0.06328194681555033,
+        "max": 0.06511976709589362,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 15.630645109148643,
+        "nucleotides_per_s": 1000.3612869855132
+      },
+      "peak_memory_bytes": 1152929792,
+      "memory_kind": "process peak RSS so far (inputs run in increasing size)"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "100M-Alpha",
+      "device": "cpu",
+      "dtype": "bfloat16",
+      "depth": 12,
+      "length": 64,
+      "batch": 4,
+      "model_load_s": 0.16033967095427215,
+      "first_s": 0.24398385919630527,
+      "warm_s": {
+        "median": 0.24193457304500043,
+        "min": 0.23739026091061532,
+        "max": 0.2480473939795047,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 16.533395577390216,
+        "nucleotides_per_s": 1058.1373169529738
+      },
+      "peak_memory_bytes": 1152929792,
+      "memory_kind": "process peak RSS so far (inputs run in increasing size)"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "100M-Alpha",
+      "device": "cpu",
+      "dtype": "bfloat16",
+      "depth": 12,
+      "length": 256,
+      "batch": 1,
+      "model_load_s": 0.16033967095427215,
+      "first_s": 0.256136059993878,
+      "warm_s": {
+        "median": 0.25470695295371115,
+        "min": 0.25342148798517883,
+        "max": 0.25973561010323465,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 3.9260804952652144,
+        "nucleotides_per_s": 1005.0766067878949
+      },
+      "peak_memory_bytes": 1152929792,
+      "memory_kind": "process peak RSS so far (inputs run in increasing size)"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "100M-Alpha",
+      "device": "cpu",
+      "dtype": "bfloat16",
+      "depth": 12,
+      "length": 256,
+      "batch": 4,
+      "model_load_s": 0.16033967095427215,
+      "first_s": 0.8928375449031591,
+      "warm_s": {
+        "median": 0.8517906670458615,
+        "min": 0.8360395231284201,
+        "max": 0.8651113640516996,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 4.695989466370421,
+        "nucleotides_per_s": 1202.1733033908279
+      },
+      "peak_memory_bytes": 1152929792,
+      "memory_kind": "process peak RSS so far (inputs run in increasing size)"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "100M-Alpha",
+      "device": "cpu",
+      "dtype": "bfloat16",
+      "depth": 12,
+      "length": 1022,
+      "batch": 1,
+      "model_load_s": 0.16033967095427215,
+      "first_s": 0.8421211040113121,
+      "warm_s": {
+        "median": 0.8526319270022213,
+        "min": 0.8458119230344892,
+        "max": 0.8560068181250244,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 1.1728390274053093,
+        "nucleotides_per_s": 1198.6414860082261
+      },
+      "peak_memory_bytes": 1152929792,
+      "memory_kind": "process peak RSS so far (inputs run in increasing size)"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "100M-Alpha",
+      "device": "cpu",
+      "dtype": "bfloat16",
+      "depth": 12,
+      "length": 1022,
+      "batch": 4,
+      "model_load_s": 0.16033967095427215,
+      "first_s": 3.2250101291574538,
+      "warm_s": {
+        "median": 3.2006808961741626,
+        "min": 3.1705481871031225,
+        "max": 3.2680733441375196,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 1.2497340815141176,
+        "nucleotides_per_s": 1277.2282313074281
+      },
+      "peak_memory_bytes": 1547362304,
+      "memory_kind": "process peak RSS so far (inputs run in increasing size)"
+    },
+    {
+      "layer": "job",
+      "operation": "embed",
+      "model": "100M-Alpha",
+      "device": "cpu",
+      "dtype": "float32",
+      "length": 256,
+      "batch": 4,
+      "cold_s": 6.227963081095368,
+      "warm_s": {
+        "median": 6.385298945358954,
+        "min": 6.372733298921958,
+        "max": 6.397864591795951,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 0.6264389552046473,
+        "nucleotides_per_s": 160.3683725323897
+      },
+      "peak_memory_bytes": 1413943296,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "embed",
+      "model": "100M-Alpha",
+      "device": "cpu",
+      "dtype": "float32",
+      "length": 1022,
+      "batch": 1,
+      "cold_s": 6.44862029585056,
+      "warm_s": {
+        "median": 6.401888588559814,
+        "min": 6.399816757999361,
+        "max": 6.403960419120267,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 0.1562039054829854,
+        "nucleotides_per_s": 159.6403914036111
+      },
+      "peak_memory_bytes": 1418792960,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "predict rna_classification",
+      "model": "100M-Alpha",
+      "device": "cpu",
+      "dtype": "float32",
+      "length": 256,
+      "batch": 4,
+      "cold_s": 5.158852590946481,
+      "warm_s": {
+        "median": 5.063530744519085,
+        "min": 5.036810367135331,
+        "max": 5.090251121902838,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 0.7899626173554329,
+        "nucleotides_per_s": 202.23043004299083
+      },
+      "peak_memory_bytes": 1430687744,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "predict secondary_structure",
+      "model": "100M-Alpha",
+      "device": "cpu",
+      "dtype": "float32",
+      "length": 499,
+      "batch": 1,
+      "cold_s": 4.419249644037336,
+      "warm_s": {
+        "median": 4.475371913635172,
+        "min": 4.411037712125108,
+        "max": 4.539706115145236,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 0.22344511680767523,
+        "nucleotides_per_s": 111.49911328702994
+      },
+      "peak_memory_bytes": 1372950528,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "predict molecular_interface",
+      "model": "100M-Alpha",
+      "device": "cpu",
+      "dtype": "float32",
+      "length": 1022,
+      "batch": 1,
+      "cold_s": 5.370116475969553,
+      "warm_s": {
+        "median": 5.2567766985157505,
+        "min": 5.238338198047131,
+        "max": 5.27521519898437,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 0.19023064081880248,
+        "nucleotides_per_s": 194.4157149168161
+      },
+      "peak_memory_bytes": 1450594304,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "atlas RiboLoop-SAE-100M16X-Final",
+      "model": "100M-Alpha",
+      "device": "cpu",
+      "dtype": "bfloat16",
+      "length": 256,
+      "batch": 1,
+      "cold_s": 3.6016052460763603,
+      "warm_s": {
+        "median": 3.6042814031243324,
+        "min": 3.518843575147912,
+        "max": 3.689719231100753,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 0.27744781501609744,
+        "nucleotides_per_s": 71.02664064412095
+      },
+      "peak_memory_bytes": 1165242368,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "atlas RiboLoop-SAE-100M16X-Final",
+      "model": "100M-Alpha",
+      "device": "cpu",
+      "dtype": "bfloat16",
+      "length": 1022,
+      "batch": 1,
+      "cold_s": 4.979481219081208,
+      "warm_s": {
+        "median": 4.88732972193975,
+        "min": 4.877780298003927,
+        "max": 4.896879145875573,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 0.2046107090976269,
+        "nucleotides_per_s": 209.1121446977747
+      },
+      "peak_memory_bytes": 1325629440,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "train",
+      "model": "100M-Alpha",
+      "device": "cpu",
+      "dtype": "float32",
+      "length": 40,
+      "batch": 60,
+      "cold_s": 11.165094116935506,
+      "warm_s": {
+        "median": 11.07569666695781,
+        "min": 10.991207384038717,
+        "max": 11.160185949876904,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 5.417266453224414,
+        "nucleotides_per_s": 154.84353278799782
+      },
+      "peak_memory_bytes": 1151356928,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process",
+      "embedding_s_median": 8.877686699968763
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "100M-Alpha",
+      "device": "cuda",
+      "dtype": "float32",
+      "depth": 12,
+      "length": 64,
+      "batch": 1,
+      "model_load_s": 0.3256043470464647,
+      "first_s": 0.16040814784355462,
+      "warm_s": {
+        "median": 0.012630647979676723,
+        "min": 0.01262978301383555,
+        "max": 0.01357632502913475,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 79.17250180743258,
+        "nucleotides_per_s": 5067.040115675685
+      },
+      "peak_memory_bytes": 429593600,
+      "memory_kind": "CUDA max allocated"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "100M-Alpha",
+      "device": "cuda",
+      "dtype": "float32",
+      "depth": 12,
+      "length": 64,
+      "batch": 4,
+      "model_load_s": 0.3256043470464647,
+      "first_s": 0.03688465803861618,
+      "warm_s": {
+        "median": 0.034980971133336425,
+        "min": 0.03485566610470414,
+        "max": 0.03502692491747439,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 114.34788316062645,
+        "nucleotides_per_s": 7318.264522280093
+      },
+      "peak_memory_bytes": 492929024,
+      "memory_kind": "CUDA max allocated"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "100M-Alpha",
+      "device": "cuda",
+      "dtype": "float32",
+      "depth": 12,
+      "length": 256,
+      "batch": 1,
+      "model_load_s": 0.3256043470464647,
+      "first_s": 0.03494250983931124,
+      "warm_s": {
+        "median": 0.03495882800780237,
+        "min": 0.03488973714411259,
+        "max": 0.034993721172213554,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 28.60507794416943,
+        "nucleotides_per_s": 7322.899953707374
+      },
+      "peak_memory_bytes": 490938368,
+      "memory_kind": "CUDA max allocated"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "100M-Alpha",
+      "device": "cuda",
+      "dtype": "float32",
+      "depth": 12,
+      "length": 256,
+      "batch": 4,
+      "model_load_s": 0.3256043470464647,
+      "first_s": 0.10929343500174582,
+      "warm_s": {
+        "median": 0.10994144692085683,
+        "min": 0.1099106608889997,
+        "max": 0.11042482010088861,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 36.38300306234341,
+        "nucleotides_per_s": 9314.048783959914
+      },
+      "peak_memory_bytes": 738309120,
+      "memory_kind": "CUDA max allocated"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "100M-Alpha",
+      "device": "cuda",
+      "dtype": "float32",
+      "depth": 12,
+      "length": 1022,
+      "batch": 1,
+      "model_load_s": 0.3256043470464647,
+      "first_s": 0.10743306297808886,
+      "warm_s": {
+        "median": 0.10715626901946962,
+        "min": 0.1070399759337306,
+        "max": 0.10736821312457323,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 9.33216515608906,
+        "nucleotides_per_s": 9537.472789523019
+      },
+      "peak_memory_bytes": 735677952,
+      "memory_kind": "CUDA max allocated"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "100M-Alpha",
+      "device": "cuda",
+      "dtype": "float32",
+      "depth": 12,
+      "length": 1022,
+      "batch": 4,
+      "model_load_s": 0.3256043470464647,
+      "first_s": 0.41686857608146966,
+      "warm_s": {
+        "median": 0.42010905290953815,
+        "min": 0.41899770591408014,
+        "max": 0.4208552008494735,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 9.521337310627576,
+        "nucleotides_per_s": 9730.806731461382
+      },
+      "peak_memory_bytes": 1717271040,
+      "memory_kind": "CUDA max allocated"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "100M-Alpha",
+      "device": "cuda",
+      "dtype": "bfloat16",
+      "depth": 12,
+      "length": 64,
+      "batch": 1,
+      "model_load_s": 0.27360613201744854,
+      "first_s": 0.19682037108577788,
+      "warm_s": {
+        "median": 0.006405162159353495,
+        "min": 0.006348743103444576,
+        "max": 0.006428942084312439,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 156.1240722906124,
+        "nucleotides_per_s": 9991.940626599193
+      },
+      "peak_memory_bytes": 219321344,
+      "memory_kind": "CUDA max allocated"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "100M-Alpha",
+      "device": "cuda",
+      "dtype": "bfloat16",
+      "depth": 12,
+      "length": 64,
+      "batch": 4,
+      "model_load_s": 0.27360613201744854,
+      "first_s": 0.011581077007576823,
+      "warm_s": {
+        "median": 0.008207668084651232,
+        "min": 0.008167262887582183,
+        "max": 0.008214992005378008,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 487.3491421369986,
+        "nucleotides_per_s": 31190.34509676791
+      },
+      "peak_memory_bytes": 251260928,
+      "memory_kind": "CUDA max allocated"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "100M-Alpha",
+      "device": "cuda",
+      "dtype": "bfloat16",
+      "depth": 12,
+      "length": 256,
+      "batch": 1,
+      "model_load_s": 0.27360613201744854,
+      "first_s": 0.008459039032459259,
+      "warm_s": {
+        "median": 0.008233539061620831,
+        "min": 0.008091446943581104,
+        "max": 0.008308672113344073,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 121.45445506675507,
+        "nucleotides_per_s": 31092.3404970893
+      },
+      "peak_memory_bytes": 250314752,
+      "memory_kind": "CUDA max allocated"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "100M-Alpha",
+      "device": "cuda",
+      "dtype": "bfloat16",
+      "depth": 12,
+      "length": 256,
+      "batch": 4,
+      "model_load_s": 0.27360613201744854,
+      "first_s": 0.02363337599672377,
+      "warm_s": {
+        "median": 0.02342689293436706,
+        "min": 0.023326353169977665,
+        "max": 0.02369176410138607,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 170.74393993289792,
+        "nucleotides_per_s": 43710.44862282187
+      },
+      "peak_memory_bytes": 373498880,
+      "memory_kind": "CUDA max allocated"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "100M-Alpha",
+      "device": "cuda",
+      "dtype": "bfloat16",
+      "depth": 12,
+      "length": 1022,
+      "batch": 1,
+      "model_load_s": 0.27360613201744854,
+      "first_s": 0.023983411956578493,
+      "warm_s": {
+        "median": 0.023776953108608723,
+        "min": 0.023684462998062372,
+        "max": 0.02378992293961346,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 42.05753342037497,
+        "nucleotides_per_s": 42982.79915562322
+      },
+      "peak_memory_bytes": 372182528,
+      "memory_kind": "CUDA max allocated"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "100M-Alpha",
+      "device": "cuda",
+      "dtype": "bfloat16",
+      "depth": 12,
+      "length": 1022,
+      "batch": 4,
+      "model_load_s": 0.27360613201744854,
+      "first_s": 0.09803308406844735,
+      "warm_s": {
+        "median": 0.09816791513003409,
+        "min": 0.09813593211583793,
+        "max": 0.09821283700875938,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 40.74651065678195,
+        "nucleotides_per_s": 41642.93389123115
+      },
+      "peak_memory_bytes": 863005184,
+      "memory_kind": "CUDA max allocated"
+    },
+    {
+      "layer": "job",
+      "operation": "embed",
+      "model": "100M-Alpha",
+      "device": "cuda",
+      "dtype": "float32",
+      "length": 256,
+      "batch": 4,
+      "cold_s": 4.9276481741108,
+      "warm_s": {
+        "median": 4.8139377910410985,
+        "min": 4.7082437430508435,
+        "max": 4.919631839031354,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 0.8309205838605009,
+        "nucleotides_per_s": 212.71566946828824
+      },
+      "peak_memory_bytes": 1235783680,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "embed",
+      "model": "100M-Alpha",
+      "device": "cuda",
+      "dtype": "float32",
+      "length": 1022,
+      "batch": 1,
+      "cold_s": 4.7664111838676035,
+      "warm_s": {
+        "median": 4.782536517595872,
+        "min": 4.764774909010157,
+        "max": 4.800298126181588,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 0.20909406469157268,
+        "nucleotides_per_s": 213.69413411478726
+      },
+      "peak_memory_bytes": 1260650496,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "predict rna_classification",
+      "model": "100M-Alpha",
+      "device": "cuda",
+      "dtype": "float32",
+      "length": 256,
+      "batch": 4,
+      "cold_s": 3.6825703061185777,
+      "warm_s": {
+        "median": 3.5115318580064923,
+        "min": 3.4792908809613436,
+        "max": 3.543772835051641,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 1.1391040041057217,
+        "nucleotides_per_s": 291.61062505106474
+      },
+      "peak_memory_bytes": 1094836224,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "predict secondary_structure",
+      "model": "100M-Alpha",
+      "device": "cuda",
+      "dtype": "float32",
+      "length": 499,
+      "batch": 1,
+      "cold_s": 3.7816994299646467,
+      "warm_s": {
+        "median": 3.7637703699292615,
+        "min": 3.7200812238734215,
+        "max": 3.8074595159851015,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 0.2656910230203004,
+        "nucleotides_per_s": 132.5798204871299
+      },
+      "peak_memory_bytes": 1242292224,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "predict molecular_interface",
+      "model": "100M-Alpha",
+      "device": "cuda",
+      "dtype": "float32",
+      "length": 1022,
+      "batch": 1,
+      "cold_s": 3.731083730002865,
+      "warm_s": {
+        "median": 3.5646878144470975,
+        "min": 3.5498172850348055,
+        "max": 3.5795583438593894,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 0.28052947468419626,
+        "nucleotides_per_s": 286.7011231272486
+      },
+      "peak_memory_bytes": 1148862464,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "atlas RiboLoop-SAE-100M16X-Final",
+      "model": "100M-Alpha",
+      "device": "cuda",
+      "dtype": "bfloat16",
+      "length": 256,
+      "batch": 1,
+      "cold_s": 4.122591238003224,
+      "warm_s": {
+        "median": 4.182913909899071,
+        "min": 4.1590468098875135,
+        "max": 4.206781009910628,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 0.23906779377731177,
+        "nucleotides_per_s": 61.20135520699181
+      },
+      "peak_memory_bytes": 1708572672,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "atlas RiboLoop-SAE-100M16X-Final",
+      "model": "100M-Alpha",
+      "device": "cuda",
+      "dtype": "bfloat16",
+      "length": 1022,
+      "batch": 1,
+      "cold_s": 5.047264704015106,
+      "warm_s": {
+        "median": 4.892035870114341,
+        "min": 4.859622347168624,
+        "max": 4.924449393060058,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 0.2044138731911275,
+        "nucleotides_per_s": 208.9109784013323
+      },
+      "peak_memory_bytes": 1793425408,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "train",
+      "model": "100M-Alpha",
+      "device": "cuda",
+      "dtype": "float32",
+      "length": 40,
+      "batch": 60,
+      "cold_s": 6.447270310018212,
+      "warm_s": {
+        "median": 6.607826591003686,
+        "min": 6.590201577171683,
+        "max": 6.625451604835689,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 9.080141431327482,
+        "nucleotides_per_s": 259.54070924544385
+      },
+      "peak_memory_bytes": 1103646720,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process",
+      "embedding_s_median": 4.042340244515799
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "33M-Beta",
+      "device": "cpu",
+      "dtype": "float32",
+      "depth": "T=5",
+      "length": 64,
+      "batch": 1,
+      "model_load_s": 0.03224720596335828,
+      "first_s": 0.44800057099200785,
+      "warm_s": {
+        "median": 0.023960093967616558,
+        "min": 0.023737118113785982,
+        "max": 0.027353214100003242,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 41.73606336233728,
+        "nucleotides_per_s": 2671.108055189586
+      },
+      "peak_memory_bytes": 699510784,
+      "memory_kind": "process peak RSS so far (inputs run in increasing size)"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "33M-Beta",
+      "device": "cpu",
+      "dtype": "float32",
+      "depth": "T=5",
+      "length": 64,
+      "batch": 4,
+      "model_load_s": 0.03224720596335828,
+      "first_s": 0.05568233714438975,
+      "warm_s": {
+        "median": 0.05471456586383283,
+        "min": 0.05389583110809326,
+        "max": 0.056410228833556175,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 73.10667528560363,
+        "nucleotides_per_s": 4678.827218278632
+      },
+      "peak_memory_bytes": 721924096,
+      "memory_kind": "process peak RSS so far (inputs run in increasing size)"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "33M-Beta",
+      "device": "cpu",
+      "dtype": "float32",
+      "depth": "T=5",
+      "length": 256,
+      "batch": 1,
+      "model_load_s": 0.03224720596335828,
+      "first_s": 0.05536536895669997,
+      "warm_s": {
+        "median": 0.05567807098850608,
+        "min": 0.05510947993025184,
+        "max": 0.05590814910829067,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 17.960392345604706,
+        "nucleotides_per_s": 4597.860440474805
+      },
+      "peak_memory_bytes": 721924096,
+      "memory_kind": "process peak RSS so far (inputs run in increasing size)"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "33M-Beta",
+      "device": "cpu",
+      "dtype": "float32",
+      "depth": "T=5",
+      "length": 256,
+      "batch": 4,
+      "model_load_s": 0.03224720596335828,
+      "first_s": 0.2297890109475702,
+      "warm_s": {
+        "median": 0.24827133887447417,
+        "min": 0.24052205705083907,
+        "max": 0.2496929808985442,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 16.11140463548391,
+        "nucleotides_per_s": 4124.519586683881
+      },
+      "peak_memory_bytes": 802779136,
+      "memory_kind": "process peak RSS so far (inputs run in increasing size)"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "33M-Beta",
+      "device": "cpu",
+      "dtype": "float32",
+      "depth": "T=5",
+      "length": 1022,
+      "batch": 1,
+      "model_load_s": 0.03224720596335828,
+      "first_s": 0.22710610507056117,
+      "warm_s": {
+        "median": 0.22547471802681684,
+        "min": 0.22331149503588676,
+        "max": 0.23003506497479975,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 4.435087041027211,
+        "nucleotides_per_s": 4532.65895592981
+      },
+      "peak_memory_bytes": 802779136,
+      "memory_kind": "process peak RSS so far (inputs run in increasing size)"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "33M-Beta",
+      "device": "cpu",
+      "dtype": "float32",
+      "depth": "T=5",
+      "length": 1022,
+      "batch": 4,
+      "model_load_s": 0.03224720596335828,
+      "first_s": 0.9934799098409712,
+      "warm_s": {
+        "median": 1.0053000908810645,
+        "min": 0.9998864480294287,
+        "max": 1.0113780142273754,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 3.978911407930265,
+        "nucleotides_per_s": 4066.447458904731
+      },
+      "peak_memory_bytes": 1087705088,
+      "memory_kind": "process peak RSS so far (inputs run in increasing size)"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "33M-Beta",
+      "device": "cpu",
+      "dtype": "bfloat16",
+      "depth": "T=5",
+      "length": 64,
+      "batch": 1,
+      "model_load_s": 0.04688488715328276,
+      "first_s": 0.022319342009723186,
+      "warm_s": {
+        "median": 0.014220080804079771,
+        "min": 0.013373510912060738,
+        "max": 0.01484307018108666,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 70.32308843934965,
+        "nucleotides_per_s": 4500.677660118377
+      },
+      "peak_memory_bytes": 756441088,
+      "memory_kind": "process peak RSS so far (inputs run in increasing size)"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "33M-Beta",
+      "device": "cpu",
+      "dtype": "bfloat16",
+      "depth": "T=5",
+      "length": 64,
+      "batch": 4,
+      "model_load_s": 0.04688488715328276,
+      "first_s": 0.03164694597944617,
+      "warm_s": {
+        "median": 0.025193392066285014,
+        "min": 0.02483541495166719,
+        "max": 0.02533973497338593,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 158.77179180460533,
+        "nucleotides_per_s": 10161.394675494741
+      },
+      "peak_memory_bytes": 756441088,
+      "memory_kind": "process peak RSS so far (inputs run in increasing size)"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "33M-Beta",
+      "device": "cpu",
+      "dtype": "bfloat16",
+      "depth": "T=5",
+      "length": 256,
+      "batch": 1,
+      "model_load_s": 0.04688488715328276,
+      "first_s": 0.03335307282395661,
+      "warm_s": {
+        "median": 0.026418326888233423,
+        "min": 0.02608886011876166,
+        "max": 0.027392552932724357,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 37.85251065408667,
+        "nucleotides_per_s": 9690.242727446188
+      },
+      "peak_memory_bytes": 756441088,
+      "memory_kind": "process peak RSS so far (inputs run in increasing size)"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "33M-Beta",
+      "device": "cpu",
+      "dtype": "bfloat16",
+      "depth": "T=5",
+      "length": 256,
+      "batch": 4,
+      "model_load_s": 0.04688488715328276,
+      "first_s": 0.07860679388977587,
+      "warm_s": {
+        "median": 0.07045718701556325,
+        "min": 0.07016701810061932,
+        "max": 0.07052427995949984,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 56.77206498630782,
+        "nucleotides_per_s": 14533.648636494801
+      },
+      "peak_memory_bytes": 756441088,
+      "memory_kind": "process peak RSS so far (inputs run in increasing size)"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "33M-Beta",
+      "device": "cpu",
+      "dtype": "bfloat16",
+      "depth": "T=5",
+      "length": 1022,
+      "batch": 1,
+      "model_load_s": 0.04688488715328276,
+      "first_s": 0.0777908458840102,
+      "warm_s": {
+        "median": 0.07379764504730701,
+        "min": 0.07084576087072492,
+        "max": 0.07510050083510578,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 13.550567899002239,
+        "nucleotides_per_s": 13848.680392780288
+      },
+      "peak_memory_bytes": 756441088,
+      "memory_kind": "process peak RSS so far (inputs run in increasing size)"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "33M-Beta",
+      "device": "cpu",
+      "dtype": "bfloat16",
+      "depth": "T=5",
+      "length": 1022,
+      "batch": 4,
+      "model_load_s": 0.04688488715328276,
+      "first_s": 0.41254824004136026,
+      "warm_s": {
+        "median": 0.44088269700296223,
+        "min": 0.42280666599981487,
+        "max": 0.4426571780350059,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 9.072708063145251,
+        "nucleotides_per_s": 9272.307640534447
+      },
+      "peak_memory_bytes": 794984448,
+      "memory_kind": "process peak RSS so far (inputs run in increasing size)"
+    },
+    {
+      "layer": "job",
+      "operation": "embed",
+      "model": "33M-Beta",
+      "device": "cpu",
+      "dtype": "float32",
+      "length": 256,
+      "batch": 4,
+      "cold_s": 3.6116569901350886,
+      "warm_s": {
+        "median": 3.4402776316273957,
+        "min": 3.4276725330855697,
+        "max": 3.4528827301692218,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 1.1626968600519116,
+        "nucleotides_per_s": 297.6503961732894
+      },
+      "peak_memory_bytes": 794783744,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "embed",
+      "model": "33M-Beta",
+      "device": "cpu",
+      "dtype": "float32",
+      "length": 1022,
+      "batch": 1,
+      "cold_s": 3.506446833955124,
+      "warm_s": {
+        "median": 3.4698618289548904,
+        "min": 3.4644692419096828,
+        "max": 3.475254416000098,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 0.28819591363993774,
+        "nucleotides_per_s": 294.5362237400164
+      },
+      "peak_memory_bytes": 794353664,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "predict rna_classification",
+      "model": "33M-Beta",
+      "device": "cpu",
+      "dtype": "float32",
+      "length": 256,
+      "batch": 4,
+      "cold_s": 3.029584893025458,
+      "warm_s": {
+        "median": 3.0564983704825863,
+        "min": 2.977690789848566,
+        "max": 3.1353059511166066,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 1.3086871037226975,
+        "nucleotides_per_s": 335.02389855301055
+      },
+      "peak_memory_bytes": 784322560,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "predict secondary_structure",
+      "model": "33M-Beta",
+      "device": "cpu",
+      "dtype": "float32",
+      "length": 499,
+      "batch": 1,
+      "cold_s": 3.288887094007805,
+      "warm_s": {
+        "median": 3.289628359489143,
+        "min": 3.273964479099959,
+        "max": 3.3052922398783267,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 0.3039857062015641,
+        "nucleotides_per_s": 151.6888673945805
+      },
+      "peak_memory_bytes": 1055846400,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "predict molecular_interface",
+      "model": "33M-Beta",
+      "device": "cpu",
+      "dtype": "float32",
+      "length": 1022,
+      "batch": 1,
+      "cold_s": 3.105227652937174,
+      "warm_s": {
+        "median": 3.129921890096739,
+        "min": 3.064659988041967,
+        "max": 3.1951837921515107,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 0.31949679101068307,
+        "nucleotides_per_s": 326.52572041291813
+      },
+      "peak_memory_bytes": 792150016,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "atlas RiboLoop-SAE-33M16X-T5",
+      "model": "33M-Beta",
+      "device": "cpu",
+      "dtype": "bfloat16",
+      "length": 256,
+      "batch": 1,
+      "cold_s": 3.836938149994239,
+      "warm_s": {
+        "median": 3.1892110984772444,
+        "min": 3.189072774956003,
+        "max": 3.189349421998486,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 0.31355716793957944,
+        "nucleotides_per_s": 80.27063499253234
+      },
+      "peak_memory_bytes": 758108160,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "atlas RiboLoop-SAE-33M16X-T5",
+      "model": "33M-Beta",
+      "device": "cpu",
+      "dtype": "bfloat16",
+      "length": 1022,
+      "batch": 1,
+      "cold_s": 3.9198995588812977,
+      "warm_s": {
+        "median": 3.883717820397578,
+        "min": 3.851288510952145,
+        "max": 3.9161471298430115,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 0.25748523611780566,
+        "nucleotides_per_s": 263.14991131239736
+      },
+      "peak_memory_bytes": 786722816,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "train",
+      "model": "33M-Beta",
+      "device": "cpu",
+      "dtype": "float32",
+      "length": 40,
+      "batch": 60,
+      "cold_s": 5.718357981881127,
+      "warm_s": {
+        "median": 5.563301451620646,
+        "min": 5.539088783087209,
+        "max": 5.587514120154083,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 10.784962943635096,
+        "nucleotides_per_s": 308.2701908055698
+      },
+      "peak_memory_bytes": 724652032,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process",
+      "embedding_s_median": 3.472995737567544
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "33M-Beta",
+      "device": "cuda",
+      "dtype": "float32",
+      "depth": "T=5",
+      "length": 64,
+      "batch": 1,
+      "model_load_s": 0.24687010701745749,
+      "first_s": 0.14234165800735354,
+      "warm_s": {
+        "median": 0.003408615943044424,
+        "min": 0.0033450769260525703,
+        "max": 0.0034404380712658167,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 293.37420721762055,
+        "nucleotides_per_s": 18775.949261927715
+      },
+      "peak_memory_bytes": 152062976,
+      "memory_kind": "CUDA max allocated"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "33M-Beta",
+      "device": "cuda",
+      "dtype": "float32",
+      "depth": "T=5",
+      "length": 64,
+      "batch": 4,
+      "model_load_s": 0.24687010701745749,
+      "first_s": 0.004345359047874808,
+      "warm_s": {
+        "median": 0.003913244931027293,
+        "min": 0.0038979549426585436,
+        "max": 0.0039665671065449715,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 1022.1695985050269,
+        "nucleotides_per_s": 65418.85430432172
+      },
+      "peak_memory_bytes": 164250112,
+      "memory_kind": "CUDA max allocated"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "33M-Beta",
+      "device": "cuda",
+      "dtype": "float32",
+      "depth": "T=5",
+      "length": 256,
+      "batch": 1,
+      "model_load_s": 0.24687010701745749,
+      "first_s": 0.004324996843934059,
+      "warm_s": {
+        "median": 0.004187349928542972,
+        "min": 0.004104753956198692,
+        "max": 0.004342023050412536,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 238.8145287747565,
+        "nucleotides_per_s": 61136.51936633766
+      },
+      "peak_memory_bytes": 164113920,
+      "memory_kind": "CUDA max allocated"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "33M-Beta",
+      "device": "cuda",
+      "dtype": "float32",
+      "depth": "T=5",
+      "length": 256,
+      "batch": 4,
+      "model_load_s": 0.24687010701745749,
+      "first_s": 0.011969137005507946,
+      "warm_s": {
+        "median": 0.01204518903978169,
+        "min": 0.011719596805050969,
+        "max": 0.012609334895387292,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 332.0827914604898,
+        "nucleotides_per_s": 85013.19461388538
+      },
+      "peak_memory_bytes": 205164032,
+      "memory_kind": "CUDA max allocated"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "33M-Beta",
+      "device": "cuda",
+      "dtype": "float32",
+      "depth": "T=5",
+      "length": 1022,
+      "batch": 1,
+      "model_load_s": 0.24687010701745749,
+      "first_s": 0.012904209084808826,
+      "warm_s": {
+        "median": 0.012654524995014071,
+        "min": 0.012654086109250784,
+        "max": 0.012822310207411647,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 79.02311626821265,
+        "nucleotides_per_s": 80761.62482611332
+      },
+      "peak_memory_bytes": 203865600,
+      "memory_kind": "CUDA max allocated"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "33M-Beta",
+      "device": "cuda",
+      "dtype": "float32",
+      "depth": "T=5",
+      "length": 1022,
+      "batch": 4,
+      "model_load_s": 0.24687010701745749,
+      "first_s": 0.04494825494475663,
+      "warm_s": {
+        "median": 0.046294892905279994,
+        "min": 0.04623719910159707,
+        "max": 0.04630438005551696,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 86.40261914384502,
+        "nucleotides_per_s": 88303.4767650096
+      },
+      "peak_memory_bytes": 367782400,
+      "memory_kind": "CUDA max allocated"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "33M-Beta",
+      "device": "cuda",
+      "dtype": "bfloat16",
+      "depth": "T=5",
+      "length": 64,
+      "batch": 1,
+      "model_load_s": 0.22903733421117067,
+      "first_s": 0.18112703505903482,
+      "warm_s": {
+        "median": 0.0034441479947417974,
+        "min": 0.0032948730513453484,
+        "max": 0.003631704021245241,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 290.34756971149505,
+        "nucleotides_per_s": 18582.244461535684
+      },
+      "peak_memory_bytes": 80171008,
+      "memory_kind": "CUDA max allocated"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "33M-Beta",
+      "device": "cuda",
+      "dtype": "bfloat16",
+      "depth": "T=5",
+      "length": 64,
+      "batch": 4,
+      "model_load_s": 0.22903733421117067,
+      "first_s": 0.0033225470688194036,
+      "warm_s": {
+        "median": 0.0030822111293673515,
+        "min": 0.00280741392634809,
+        "max": 0.003408118849620223,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 1297.7696309924856,
+        "nucleotides_per_s": 83057.25638351908
+      },
+      "peak_memory_bytes": 86775296,
+      "memory_kind": "CUDA max allocated"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "33M-Beta",
+      "device": "cuda",
+      "dtype": "bfloat16",
+      "depth": "T=5",
+      "length": 256,
+      "batch": 1,
+      "model_load_s": 0.22903733421117067,
+      "first_s": 0.0039040620904415846,
+      "warm_s": {
+        "median": 0.00283142295666039,
+        "min": 0.0028209860902279615,
+        "max": 0.003023511031642556,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 353.1793078274258,
+        "nucleotides_per_s": 90413.90280382101
+      },
+      "peak_memory_bytes": 86737408,
+      "memory_kind": "CUDA max allocated"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "33M-Beta",
+      "device": "cuda",
+      "dtype": "bfloat16",
+      "depth": "T=5",
+      "length": 256,
+      "batch": 4,
+      "model_load_s": 0.22903733421117067,
+      "first_s": 0.004092364106327295,
+      "warm_s": {
+        "median": 0.003499372163787484,
+        "min": 0.0032675110269337893,
+        "max": 0.00358830695040524,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 1143.0621873812559,
+        "nucleotides_per_s": 292623.9199696015
+      },
+      "peak_memory_bytes": 107037184,
+      "memory_kind": "CUDA max allocated"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "33M-Beta",
+      "device": "cuda",
+      "dtype": "bfloat16",
+      "depth": "T=5",
+      "length": 1022,
+      "batch": 1,
+      "model_load_s": 0.22903733421117067,
+      "first_s": 0.0035399370826780796,
+      "warm_s": {
+        "median": 0.0034972711000591516,
+        "min": 0.0034937849268317223,
+        "max": 0.0035053230822086334,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 285.93722688043437,
+        "nucleotides_per_s": 292227.84587180393
+      },
+      "peak_memory_bytes": 106992128,
+      "memory_kind": "CUDA max allocated"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "33M-Beta",
+      "device": "cuda",
+      "dtype": "bfloat16",
+      "depth": "T=5",
+      "length": 1022,
+      "batch": 4,
+      "model_load_s": 0.22903733421117067,
+      "first_s": 0.012148027075454593,
+      "warm_s": {
+        "median": 0.012102378066629171,
+        "min": 0.012075687060132623,
+        "max": 0.012619996909052134,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 330.5135551028199,
+        "nucleotides_per_s": 337784.853315082
+      },
+      "peak_memory_bytes": 188595712,
+      "memory_kind": "CUDA max allocated"
+    },
+    {
+      "layer": "job",
+      "operation": "embed",
+      "model": "33M-Beta",
+      "device": "cuda",
+      "dtype": "float32",
+      "length": 256,
+      "batch": 4,
+      "cold_s": 3.861158249899745,
+      "warm_s": {
+        "median": 3.8717921301722527,
+        "min": 3.710827261209488,
+        "max": 4.032756999135017,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 1.0331133143302411,
+        "nucleotides_per_s": 264.4770084685417
+      },
+      "peak_memory_bytes": 1098686464,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "embed",
+      "model": "33M-Beta",
+      "device": "cuda",
+      "dtype": "float32",
+      "length": 1022,
+      "batch": 1,
+      "cold_s": 3.7062751320190728,
+      "warm_s": {
+        "median": 3.7827311189612374,
+        "min": 3.7727607768028975,
+        "max": 3.7927014611195773,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 0.264359260161903,
+        "nucleotides_per_s": 270.1751638854648
+      },
+      "peak_memory_bytes": 1131229184,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "predict rna_classification",
+      "model": "33M-Beta",
+      "device": "cuda",
+      "dtype": "float32",
+      "length": 256,
+      "batch": 4,
+      "cold_s": 3.379950440954417,
+      "warm_s": {
+        "median": 3.319484281470068,
+        "min": 3.312775769038126,
+        "max": 3.3261927939020097,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 1.2050064590842282,
+        "nucleotides_per_s": 308.4816535255624
+      },
+      "peak_memory_bytes": 1098625024,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "predict secondary_structure",
+      "model": "33M-Beta",
+      "device": "cuda",
+      "dtype": "float32",
+      "length": 499,
+      "batch": 1,
+      "cold_s": 4.2427655309438705,
+      "warm_s": {
+        "median": 3.5910384935559705,
+        "min": 3.589356340933591,
+        "max": 3.59272064617835,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 0.2784709776279133,
+        "nucleotides_per_s": 138.95701783632873
+      },
+      "peak_memory_bytes": 1248497664,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "predict molecular_interface",
+      "model": "33M-Beta",
+      "device": "cuda",
+      "dtype": "float32",
+      "length": 1022,
+      "batch": 1,
+      "cold_s": 3.5507019660435617,
+      "warm_s": {
+        "median": 3.3701782651478425,
+        "min": 3.37014745012857,
+        "max": 3.3702090801671147,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 0.2967202092368049,
+        "nucleotides_per_s": 303.2480538400146
+      },
+      "peak_memory_bytes": 1211469824,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "atlas RiboLoop-SAE-33M16X-T5",
+      "model": "33M-Beta",
+      "device": "cuda",
+      "dtype": "bfloat16",
+      "length": 256,
+      "batch": 1,
+      "cold_s": 4.001923960866407,
+      "warm_s": {
+        "median": 3.9390980059979483,
+        "min": 3.8588478099554777,
+        "max": 4.019348202040419,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 0.25386522459642524,
+        "nucleotides_per_s": 64.98949749668486
+      },
+      "peak_memory_bytes": 1513689088,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "atlas RiboLoop-SAE-33M16X-T5",
+      "model": "33M-Beta",
+      "device": "cuda",
+      "dtype": "bfloat16",
+      "length": 1022,
+      "batch": 1,
+      "cold_s": 4.6012078719213605,
+      "warm_s": {
+        "median": 4.6285301020834595,
+        "min": 4.552294273162261,
+        "max": 4.704765931004658,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 0.21605131174362804,
+        "nucleotides_per_s": 220.80444060198786
+      },
+      "peak_memory_bytes": 1573912576,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "train",
+      "model": "33M-Beta",
+      "device": "cuda",
+      "dtype": "float32",
+      "length": 40,
+      "batch": 60,
+      "cold_s": 6.0611112110782415,
+      "warm_s": {
+        "median": 6.106016998062842,
+        "min": 6.022967582102865,
+        "max": 6.189066414022818,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 9.8263729070907,
+        "nucleotides_per_s": 280.8704922610092
+      },
+      "peak_memory_bytes": 1100926976,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process",
+      "embedding_s_median": 3.64161548553966
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "160M-Beta",
+      "device": "cpu",
+      "dtype": "float32",
+      "depth": "T=5",
+      "length": 64,
+      "batch": 1,
+      "model_load_s": 0.05197947286069393,
+      "first_s": 2.936201801057905,
+      "warm_s": {
+        "median": 0.11593248602002859,
+        "min": 0.1148423571139574,
+        "max": 0.12109287991188467,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 8.625709965602214,
+        "nucleotides_per_s": 552.0454377985417
+      },
+      "peak_memory_bytes": 1204801536,
+      "memory_kind": "process peak RSS so far (inputs run in increasing size)"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "160M-Beta",
+      "device": "cpu",
+      "dtype": "float32",
+      "depth": "T=5",
+      "length": 64,
+      "batch": 4,
+      "model_load_s": 0.05197947286069393,
+      "first_s": 0.34132901998236775,
+      "warm_s": {
+        "median": 0.33925338997505605,
+        "min": 0.3351874379441142,
+        "max": 0.34411367401480675,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 11.790596993869697,
+        "nucleotides_per_s": 754.5982076076606
+      },
+      "peak_memory_bytes": 1244123136,
+      "memory_kind": "process peak RSS so far (inputs run in increasing size)"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "160M-Beta",
+      "device": "cpu",
+      "dtype": "float32",
+      "depth": "T=5",
+      "length": 256,
+      "batch": 1,
+      "model_load_s": 0.05197947286069393,
+      "first_s": 0.3465315599460155,
+      "warm_s": {
+        "median": 0.3423990241717547,
+        "min": 0.34172977320849895,
+        "max": 0.343172593973577,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 2.92056907118514,
+        "nucleotides_per_s": 747.6656822233958
+      },
+      "peak_memory_bytes": 1244123136,
+      "memory_kind": "process peak RSS so far (inputs run in increasing size)"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "160M-Beta",
+      "device": "cpu",
+      "dtype": "float32",
+      "depth": "T=5",
+      "length": 256,
+      "batch": 4,
+      "model_load_s": 0.05197947286069393,
+      "first_s": 1.1704336570110172,
+      "warm_s": {
+        "median": 1.1382545619271696,
+        "min": 1.1332746839616448,
+        "max": 1.1876868861727417,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 3.514152399466454,
+        "nucleotides_per_s": 899.6230142634122
+      },
+      "peak_memory_bytes": 1344446464,
+      "memory_kind": "process peak RSS so far (inputs run in increasing size)"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "160M-Beta",
+      "device": "cpu",
+      "dtype": "float32",
+      "depth": "T=5",
+      "length": 1022,
+      "batch": 1,
+      "model_load_s": 0.05197947286069393,
+      "first_s": 1.1871805579867214,
+      "warm_s": {
+        "median": 1.201791464118287,
+        "min": 1.1870937959756702,
+        "max": 1.2144826049916446,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 0.8320911155195012,
+        "nucleotides_per_s": 850.3971200609302
+      },
+      "peak_memory_bytes": 1344446464,
+      "memory_kind": "process peak RSS so far (inputs run in increasing size)"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "160M-Beta",
+      "device": "cpu",
+      "dtype": "float32",
+      "depth": "T=5",
+      "length": 1022,
+      "batch": 4,
+      "model_load_s": 0.05197947286069393,
+      "first_s": 5.406199448974803,
+      "warm_s": {
+        "median": 5.306435875827447,
+        "min": 5.288073340896517,
+        "max": 5.337089859880507,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 0.7538016276087138,
+        "nucleotides_per_s": 770.3852634161055
+      },
+      "peak_memory_bytes": 1718657024,
+      "memory_kind": "process peak RSS so far (inputs run in increasing size)"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "160M-Beta",
+      "device": "cpu",
+      "dtype": "bfloat16",
+      "depth": "T=5",
+      "length": 64,
+      "batch": 1,
+      "model_load_s": 0.15858951304107904,
+      "first_s": 0.07402790803462267,
+      "warm_s": {
+        "median": 0.06343647721223533,
+        "min": 0.06296148197725415,
+        "max": 0.0642730959225446,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 15.763800954053051,
+        "nucleotides_per_s": 1008.8832610593953
+      },
+      "peak_memory_bytes": 1504034816,
+      "memory_kind": "process peak RSS so far (inputs run in increasing size)"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "160M-Beta",
+      "device": "cpu",
+      "dtype": "bfloat16",
+      "depth": "T=5",
+      "length": 64,
+      "batch": 4,
+      "model_load_s": 0.15858951304107904,
+      "first_s": 0.13629473303444684,
+      "warm_s": {
+        "median": 0.13081262889318168,
+        "min": 0.12944429810158908,
+        "max": 0.13278245693072677,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 30.57808740520229,
+        "nucleotides_per_s": 1956.9975939329465
+      },
+      "peak_memory_bytes": 1504034816,
+      "memory_kind": "process peak RSS so far (inputs run in increasing size)"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "160M-Beta",
+      "device": "cpu",
+      "dtype": "bfloat16",
+      "depth": "T=5",
+      "length": 256,
+      "batch": 1,
+      "model_load_s": 0.15858951304107904,
+      "first_s": 0.15016813296824694,
+      "warm_s": {
+        "median": 0.1385170330759138,
+        "min": 0.13765370706096292,
+        "max": 0.13980147894471884,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 7.219328755417057,
+        "nucleotides_per_s": 1848.1481613867666
+      },
+      "peak_memory_bytes": 1504034816,
+      "memory_kind": "process peak RSS so far (inputs run in increasing size)"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "160M-Beta",
+      "device": "cpu",
+      "dtype": "bfloat16",
+      "depth": "T=5",
+      "length": 256,
+      "batch": 4,
+      "model_load_s": 0.15858951304107904,
+      "first_s": 0.4657137868925929,
+      "warm_s": {
+        "median": 0.45583270979113877,
+        "min": 0.42702247318811715,
+        "max": 0.47738705412484705,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 8.775149115193573,
+        "nucleotides_per_s": 2246.4381734895546
+      },
+      "peak_memory_bytes": 1504034816,
+      "memory_kind": "process peak RSS so far (inputs run in increasing size)"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "160M-Beta",
+      "device": "cpu",
+      "dtype": "bfloat16",
+      "depth": "T=5",
+      "length": 1022,
+      "batch": 1,
+      "model_load_s": 0.15858951304107904,
+      "first_s": 0.4433375510852784,
+      "warm_s": {
+        "median": 0.394890669034794,
+        "min": 0.3674265800509602,
+        "max": 0.4304345748387277,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 2.5323464908508373,
+        "nucleotides_per_s": 2588.058113649556
+      },
+      "peak_memory_bytes": 1504034816,
+      "memory_kind": "process peak RSS so far (inputs run in increasing size)"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "160M-Beta",
+      "device": "cpu",
+      "dtype": "bfloat16",
+      "depth": "T=5",
+      "length": 1022,
+      "batch": 4,
+      "model_load_s": 0.15858951304107904,
+      "first_s": 2.162105275085196,
+      "warm_s": {
+        "median": 2.2092820641119033,
+        "min": 2.189825707115233,
+        "max": 2.264790399931371,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 1.8105429202440646,
+        "nucleotides_per_s": 1850.374864489434
+      },
+      "peak_memory_bytes": 1504034816,
+      "memory_kind": "process peak RSS so far (inputs run in increasing size)"
+    },
+    {
+      "layer": "job",
+      "operation": "embed",
+      "model": "160M-Beta",
+      "device": "cpu",
+      "dtype": "float32",
+      "length": 256,
+      "batch": 4,
+      "cold_s": 4.889165743952617,
+      "warm_s": {
+        "median": 5.018233806011267,
+        "min": 4.960687448037788,
+        "max": 5.075780163984746,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 0.7970931914747496,
+        "nucleotides_per_s": 204.05585701753589
+      },
+      "peak_memory_bytes": 1345871872,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "embed",
+      "model": "160M-Beta",
+      "device": "cpu",
+      "dtype": "float32",
+      "length": 1022,
+      "batch": 1,
+      "cold_s": 5.104275390040129,
+      "warm_s": {
+        "median": 5.026480054948479,
+        "min": 4.974543367046863,
+        "max": 5.078416742850095,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 0.19894637779682783,
+        "nucleotides_per_s": 203.32319810835804
+      },
+      "peak_memory_bytes": 1349890048,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "predict rna_classification",
+      "model": "160M-Beta",
+      "device": "cpu",
+      "dtype": "float32",
+      "length": 256,
+      "batch": 4,
+      "cold_s": 4.2579051540233195,
+      "warm_s": {
+        "median": 4.1935850160662085,
+        "min": 4.140206760028377,
+        "max": 4.24696327210404,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 0.9538378224539249,
+        "nucleotides_per_s": 244.18248254820477
+      },
+      "peak_memory_bytes": 1314021376,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "predict secondary_structure",
+      "model": "160M-Beta",
+      "device": "cpu",
+      "dtype": "float32",
+      "length": 499,
+      "batch": 1,
+      "cold_s": 4.097056845901534,
+      "warm_s": {
+        "median": 3.9833032259484753,
+        "min": 3.9663790739141405,
+        "max": 4.00022737798281,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 0.2510479226099809,
+        "nucleotides_per_s": 125.27291338238045
+      },
+      "peak_memory_bytes": 1576181760,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "predict molecular_interface",
+      "model": "160M-Beta",
+      "device": "cpu",
+      "dtype": "float32",
+      "length": 1022,
+      "batch": 1,
+      "cold_s": 4.5375443699304014,
+      "warm_s": {
+        "median": 4.362702192971483,
+        "min": 4.356410891981795,
+        "max": 4.36899349396117,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 0.22921573734990364,
+        "nucleotides_per_s": 234.25848357160152
+      },
+      "peak_memory_bytes": 1322631168,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "atlas RiboLoop-SAE-160M16X-T3",
+      "model": "160M-Beta",
+      "device": "cpu",
+      "dtype": "bfloat16",
+      "length": 256,
+      "batch": 1,
+      "cold_s": 6.069096582941711,
+      "warm_s": {
+        "median": 3.365550573565997,
+        "min": 3.360332193085924,
+        "max": 3.3707689540460706,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 0.2971282047740681,
+        "nucleotides_per_s": 76.06482042216143
+      },
+      "peak_memory_bytes": 1506385920,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "atlas RiboLoop-SAE-160M16X-T3",
+      "model": "160M-Beta",
+      "device": "cpu",
+      "dtype": "bfloat16",
+      "length": 1022,
+      "batch": 1,
+      "cold_s": 4.446021592011675,
+      "warm_s": {
+        "median": 4.314962412929162,
+        "min": 4.312023869948462,
+        "max": 4.317900955909863,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 0.23175172905414987,
+        "nucleotides_per_s": 236.85026709334116
+      },
+      "peak_memory_bytes": 1506349056,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "train",
+      "model": "160M-Beta",
+      "device": "cpu",
+      "dtype": "float32",
+      "length": 40,
+      "batch": 60,
+      "cold_s": 8.307017016923055,
+      "warm_s": {
+        "median": 8.377086676540785,
+        "min": 8.324738526949659,
+        "max": 8.42943482613191,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 7.162394555141009,
+        "nucleotides_per_s": 204.72511103444717
+      },
+      "peak_memory_bytes": 1246056448,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process",
+      "embedding_s_median": 6.2531926400261
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "160M-Beta",
+      "device": "cuda",
+      "dtype": "float32",
+      "depth": "T=5",
+      "length": 64,
+      "batch": 1,
+      "model_load_s": 0.42183826002292335,
+      "first_s": 0.14282343117520213,
+      "warm_s": {
+        "median": 0.009947266895323992,
+        "min": 0.009797343984246254,
+        "max": 0.010052188066765666,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 100.5301265687442,
+        "nucleotides_per_s": 6433.928100399628
+      },
+      "peak_memory_bytes": 655680512,
+      "memory_kind": "CUDA max allocated"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "160M-Beta",
+      "device": "cuda",
+      "dtype": "float32",
+      "depth": "T=5",
+      "length": 64,
+      "batch": 4,
+      "model_load_s": 0.42183826002292335,
+      "first_s": 0.0198328229598701,
+      "warm_s": {
+        "median": 0.021080824080854654,
+        "min": 0.01968435407616198,
+        "max": 0.02297400706447661,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 189.74590294279582,
+        "nucleotides_per_s": 12143.737788338933
+      },
+      "peak_memory_bytes": 671158784,
+      "memory_kind": "CUDA max allocated"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "160M-Beta",
+      "device": "cuda",
+      "dtype": "float32",
+      "depth": "T=5",
+      "length": 256,
+      "batch": 1,
+      "model_load_s": 0.42183826002292335,
+      "first_s": 0.02300625992938876,
+      "warm_s": {
+        "median": 0.022832930088043213,
+        "min": 0.022795423166826367,
+        "max": 0.022847509011626244,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 43.79639389881302,
+        "nucleotides_per_s": 11211.876838096134
+      },
+      "peak_memory_bytes": 670832128,
+      "memory_kind": "CUDA max allocated"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "160M-Beta",
+      "device": "cuda",
+      "dtype": "float32",
+      "depth": "T=5",
+      "length": 256,
+      "batch": 4,
+      "model_load_s": 0.42183826002292335,
+      "first_s": 0.06436569592915475,
+      "warm_s": {
+        "median": 0.06706983386538923,
+        "min": 0.06693840399384499,
+        "max": 0.06742656999267638,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 59.63933067179048,
+        "nucleotides_per_s": 15267.668651978363
+      },
+      "peak_memory_bytes": 728839680,
+      "memory_kind": "CUDA max allocated"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "160M-Beta",
+      "device": "cuda",
+      "dtype": "float32",
+      "depth": "T=5",
+      "length": 1022,
+      "batch": 1,
+      "model_load_s": 0.42183826002292335,
+      "first_s": 0.07160837901756167,
+      "warm_s": {
+        "median": 0.07081068912521005,
+        "min": 0.0707602659240365,
+        "max": 0.07085665687918663,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 14.122161672961035,
+        "nucleotides_per_s": 14432.849229766176
+      },
+      "peak_memory_bytes": 728346112,
+      "memory_kind": "CUDA max allocated"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "160M-Beta",
+      "device": "cuda",
+      "dtype": "float32",
+      "depth": "T=5",
+      "length": 1022,
+      "batch": 4,
+      "model_load_s": 0.42183826002292335,
+      "first_s": 0.2502619188744575,
+      "warm_s": {
+        "median": 0.25080793211236596,
+        "min": 0.25032541900873184,
+        "max": 0.2542990860529244,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 15.948458911610244,
+        "nucleotides_per_s": 16299.32500766567
+      },
+      "peak_memory_bytes": 959109632,
+      "memory_kind": "CUDA max allocated"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "160M-Beta",
+      "device": "cuda",
+      "dtype": "bfloat16",
+      "depth": "T=5",
+      "length": 64,
+      "batch": 1,
+      "model_load_s": 0.33580720401369035,
+      "first_s": 0.13029417605139315,
+      "warm_s": {
+        "median": 0.008516911882907152,
+        "min": 0.007339599076658487,
+        "max": 0.008591607911512256,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 117.41344911727104,
+        "nucleotides_per_s": 7514.460743505347
+      },
+      "peak_memory_bytes": 331097600,
+      "memory_kind": "CUDA max allocated"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "160M-Beta",
+      "device": "cuda",
+      "dtype": "bfloat16",
+      "depth": "T=5",
+      "length": 64,
+      "batch": 4,
+      "model_load_s": 0.33580720401369035,
+      "first_s": 0.009339932119473815,
+      "warm_s": {
+        "median": 0.007864085026085377,
+        "min": 0.007125888951122761,
+        "max": 0.008462769910693169,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 508.6414995173494,
+        "nucleotides_per_s": 32553.055969110363
+      },
+      "peak_memory_bytes": 339885568,
+      "memory_kind": "CUDA max allocated"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "160M-Beta",
+      "device": "cuda",
+      "dtype": "bfloat16",
+      "depth": "T=5",
+      "length": 256,
+      "batch": 1,
+      "model_load_s": 0.33580720401369035,
+      "first_s": 0.008322182111442089,
+      "warm_s": {
+        "median": 0.009235257050022483,
+        "min": 0.009178536012768745,
+        "max": 0.009285212028771639,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 108.28068938238872,
+        "nucleotides_per_s": 27719.85648189151
+      },
+      "peak_memory_bytes": 339741696,
+      "memory_kind": "CUDA max allocated"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "160M-Beta",
+      "device": "cuda",
+      "dtype": "bfloat16",
+      "depth": "T=5",
+      "length": 256,
+      "batch": 4,
+      "model_load_s": 0.33580720401369035,
+      "first_s": 0.01459063496440649,
+      "warm_s": {
+        "median": 0.014575045090168715,
+        "min": 0.014457412995398045,
+        "max": 0.015650260960683227,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 274.4416895628072,
+        "nucleotides_per_s": 70257.07252807864
+      },
+      "peak_memory_bytes": 367473152,
+      "memory_kind": "CUDA max allocated"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "160M-Beta",
+      "device": "cuda",
+      "dtype": "bfloat16",
+      "depth": "T=5",
+      "length": 1022,
+      "batch": 1,
+      "model_load_s": 0.33580720401369035,
+      "first_s": 0.017678119940683246,
+      "warm_s": {
+        "median": 0.01741220010444522,
+        "min": 0.01740442682057619,
+        "max": 0.017584404908120632,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 57.430996313022305,
+        "nucleotides_per_s": 58694.4782319088
+      },
+      "peak_memory_bytes": 369005056,
+      "memory_kind": "CUDA max allocated"
+    },
+    {
+      "layer": "forward",
+      "operation": "backbone forward",
+      "model": "160M-Beta",
+      "device": "cuda",
+      "dtype": "bfloat16",
+      "depth": "T=5",
+      "length": 1022,
+      "batch": 4,
+      "model_load_s": 0.33580720401369035,
+      "first_s": 0.06717547005973756,
+      "warm_s": {
+        "median": 0.0671946860384196,
+        "min": 0.06718142004683614,
+        "max": 0.06726194405928254,
+        "n": 3
+      },
+      "throughput": {
+        "sequences_per_s": 59.52851684898026,
+        "nucleotides_per_s": 60838.14421965783
+      },
+      "peak_memory_bytes": 483900928,
+      "memory_kind": "CUDA max allocated"
+    },
+    {
+      "layer": "job",
+      "operation": "embed",
+      "model": "160M-Beta",
+      "device": "cuda",
+      "dtype": "float32",
+      "length": 256,
+      "batch": 4,
+      "cold_s": 4.453082744963467,
+      "warm_s": {
+        "median": 4.319271213840693,
+        "min": 4.29048142186366,
+        "max": 4.348061005817726,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 0.9260821564486112,
+        "nucleotides_per_s": 237.07703205084448
+      },
+      "peak_memory_bytes": 1311088640,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "embed",
+      "model": "160M-Beta",
+      "device": "cuda",
+      "dtype": "float32",
+      "length": 1022,
+      "batch": 1,
+      "cold_s": 4.32833494595252,
+      "warm_s": {
+        "median": 4.386549838585779,
+        "min": 4.3060385580174625,
+        "max": 4.467061119154096,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 0.2279695972455654,
+        "nucleotides_per_s": 232.98492838496784
+      },
+      "peak_memory_bytes": 1310691328,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "predict rna_classification",
+      "model": "160M-Beta",
+      "device": "cuda",
+      "dtype": "float32",
+      "length": 256,
+      "batch": 4,
+      "cold_s": 3.4660972231067717,
+      "warm_s": {
+        "median": 3.586849263869226,
+        "min": 3.4798766309395432,
+        "max": 3.6938218967989087,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 1.1151848616256312,
+        "nucleotides_per_s": 285.4873245761616
+      },
+      "peak_memory_bytes": 1860415488,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "predict secondary_structure",
+      "model": "160M-Beta",
+      "device": "cuda",
+      "dtype": "float32",
+      "length": 499,
+      "batch": 1,
+      "cold_s": 3.7717394339852035,
+      "warm_s": {
+        "median": 3.778341676457785,
+        "min": 3.7398793587926775,
+        "max": 3.8168039941228926,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 0.26466637631816964,
+        "nucleotides_per_s": 132.06852178276662
+      },
+      "peak_memory_bytes": 1860485120,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "predict molecular_interface",
+      "model": "160M-Beta",
+      "device": "cuda",
+      "dtype": "float32",
+      "length": 1022,
+      "batch": 1,
+      "cold_s": 3.615809260867536,
+      "warm_s": {
+        "median": 3.8560231419978663,
+        "min": 3.8414350380189717,
+        "max": 3.870611245976761,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 0.25933454317441784,
+        "nucleotides_per_s": 265.03990312425503
+      },
+      "peak_memory_bytes": 1311080448,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "atlas RiboLoop-SAE-160M16X-T3",
+      "model": "160M-Beta",
+      "device": "cuda",
+      "dtype": "bfloat16",
+      "length": 256,
+      "batch": 1,
+      "cold_s": 4.209372804965824,
+      "warm_s": {
+        "median": 3.9647865095175803,
+        "min": 3.941033503971994,
+        "max": 3.9885395150631666,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 0.2522203900763565,
+        "nucleotides_per_s": 64.56841985954726
+      },
+      "peak_memory_bytes": 1760673792,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "atlas RiboLoop-SAE-160M16X-T3",
+      "model": "160M-Beta",
+      "device": "cuda",
+      "dtype": "bfloat16",
+      "length": 1022,
+      "batch": 1,
+      "cold_s": 4.829595664981753,
+      "warm_s": {
+        "median": 4.68146707303822,
+        "min": 4.635459194192663,
+        "max": 4.727474951883778,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 0.21360825237012956,
+        "nucleotides_per_s": 218.30763392227243
+      },
+      "peak_memory_bytes": 1760907264,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process"
+    },
+    {
+      "layer": "job",
+      "operation": "train",
+      "model": "160M-Beta",
+      "device": "cuda",
+      "dtype": "float32",
+      "length": 40,
+      "batch": 60,
+      "cold_s": 6.338882059091702,
+      "warm_s": {
+        "median": 6.508813225082122,
+        "min": 6.407520052045584,
+        "max": 6.61010639811866,
+        "n": 2
+      },
+      "throughput": {
+        "sequences_per_s": 9.218270355152644,
+        "nucleotides_per_s": 263.48889431811307
+      },
+      "peak_memory_bytes": 1310892032,
+      "note": "",
+      "memory_kind": "peak RSS of the provider worker process",
+      "embedding_s_median": 3.995242255507037
+    }
+  ]
+}
