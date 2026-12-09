@@ -195,6 +195,22 @@ CASES = [
         "Invalid parameters for models.predict: records: Field required",
     ),
     (
+        # Precision (#63): mutation scoring has no head card, so float32 only.
+        "models.predict",
+        {
+            **predict(
+                "mutation_effect",
+                {
+                    "id": "r1",
+                    "sequence": "ACGU",
+                    "variants": [{"position": 1, "ref": "A", "alt": "G"}],
+                },
+            ),
+            "precision": "bfloat16",
+        },
+        "Mutation scoring has no head card and runs the backbone at float32 only.",
+    ),
+    (
         "models.embed",
         {"model": "10M-Alpha", "records": [{"id": "r1", "sequence": "ACGU-"}]},
         "Record 1 ('r1'): Enter one RNA sequence using A, C, G and U.",
