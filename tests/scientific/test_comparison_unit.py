@@ -1,4 +1,4 @@
-"""The comparison report's resampling unit should follow the split that produced the heads."""
+"""The comparison report's analysis unit follows the split that produced the heads."""
 
 import time
 from collections.abc import Iterator
@@ -15,8 +15,8 @@ from isd_studio.jobs import JobContext, Jobs
 ROWS = [
     (f"r{i}", "ACGU"[i % 4] * (4 + i), "AB"[i % 2], f"g{i // 2}") for i in range(24)
 ]
-# The unit a comparison should resample for heads trained on each split.
-UNIT = {"random": "record", "group": "group"}
+# The unit a comparison should analyse for heads trained on each split.
+UNIT = {"random": "record", "group": "group", "similarity": "group"}
 
 
 @pytest.fixture
@@ -93,20 +93,7 @@ def run(jobs: Jobs, project: int, op: str, **args: Any) -> dict[str, Any]:
     raise AssertionError("Job did not finish")
 
 
-@pytest.mark.parametrize(
-    "strategy",
-    [
-        "random",
-        pytest.param(
-            "group",
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason="D2: comparisons resample records even when the split kept groups together",
-            ),
-        ),
-    ],
-)
+@pytest.mark.parametrize("strategy", ["random", "group", "similarity"])
 def test_comparison_resamples_the_unit_the_split_kept_together(
     queue: tuple[Jobs, int], strategy: str
 ) -> None:
@@ -118,4 +105,15 @@ def test_comparison_resamples_the_unit_the_split_kept_together(
     assert report["status"] == "succeeded", report["error"]
     result = report["result"]
     assert isinstance(result, dict)
-    assert result["bootstrap"]["unit"] == UNIT[strategy]
+    uncertainty = result["uncertainty"]
+    assert uncertainty["unit"] == UNIT[strategy]
+    assert uncertainty["unit_source"] == "split"
+    # The number of units is what the split kept together among the held-out records.
+    split = a["result"]["split"]
+    held_out = [i for i, p in split["assignments"].items() if p == "test"]
+    units = (
+        {split["units"]["record_unit"][i] for i in held_out}
+        if "units" in split
+        else set(held_out)
+    )
+    assert uncertainty["units"] == len(units)
