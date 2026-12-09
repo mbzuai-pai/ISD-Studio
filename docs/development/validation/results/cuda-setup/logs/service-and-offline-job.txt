@@ -1,0 +1,339 @@
+
+== 0. Commit, GPU, threads (19:40:59 UTC)
+Studio commit ec04f1fb40e6e202de2f03be27e083284a709797
+M  packaging/check_scientific_reference.py
+M  packaging/check_scientific_validation.py
+NVIDIA RTX 5000 Ada Generation, 570.195.03, 8.9
+Model name:                              Intel(R) Xeon(R) w7-2495X
+cpus allowed 16; OMP_NUM_THREADS=16
+{
+ "build": "cuda",
+ "torch": "2.9.1+cu128",
+
+== A0. Start the service (isd-studio serve, with its own per-launch secret) (19:40:59 UTC)
+{"status":"ok","service":"isd-studio"}
+unauthenticated /devices: HTTP 401
+
+== A1. CUDA build installed: device list, provider status, a prediction through the service (19:41:02 UTC)
+devices: ['cpu', 'cuda'] | torch 2.9.1+cu128
+{
+ "build": "cuda",
+ "version": "2.9.1+cu128",
+ "label": "PyTorch 2.9.1 with CUDA 12.8",
+ "reason": "Found the NVIDIA RTX 5000 Ada Generation with NVIDIA driver 570.195.03, which supports Studio's CUDA build (CUDA 12.8).",
+ "recommended_build": "cuda",
+ "gpu_unused": false,
+ "switch_to": "cpu",
+ "switch_command": "<checkout>/.venv/bin/python -m isd_studio.runtime --install-riboloop --torch cpu",
+ "switch_download": "about 237 MB to download, about 869 MB once installed",
+ "cpu_setup_command": null,
+ "note": null
+}
+nvidia_gpu: {"name": "NVIDIA RTX 5000 Ada Generation", "driver": "570.195.03", "compute_capability": "8.9", "index": 0, "bus_id": "00000000:55:00.0", "usable": true, "problem": null}
+job 33 | device cuda | NVIDIA RTX 5000 Ada Generation | torch 2.9.1+cu128 | precision float32 | top {'label': 'tRNA', 'probability': 0.9999953508377075}
+
+== A2. Switch to the CPU build while the service runs (19:41:27 UTC)
+Optional RiboLoop provider for noncommercial use.
+Code: PolyForm Noncommercial 1.0.0 — https://github.com/mbzuai-pai/RiboLoop/blob/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c/LICENSE
+Model and head: CC BY-NC 4.0 — https://huggingface.co/mbzuai-pai-lab/RiboLoop-FM-10M-Alpha-Base and https://huggingface.co/mbzuai-pai-lab/RiboLoop-Heads
+Installation downloads the upstream runtime, PyTorch (setup shows which build and its size before fetching it), one checkpoint and one head.
+Download these separately licensed resources? [y/N] PyTorch build: PyTorch 2.9.1, CPU only.
+Why: You chose the CPU build. The NVIDIA RTX 5000 Ada Generation is not used.
+Size: about 237 MB to download, about 869 MB once installed (PyTorch, Transformers, the RiboLoop runtime and their dependencies, from the PyTorch and Python package indexes and GitHub).
+The CUDA build instead: about 4.1 GB to download, about 7.1 GB once installed, for the NVIDIA RTX 5000 Ada Generation.
+Installed now: PyTorch 2.9.1+cu128. Setup builds the new environment first and removes the old one only once the new one works.
+Install PyTorch 2.9.1, CPU only? [y/N] Using CPython 3.11.18
+Creating virtual environment at: <WORK>/data/providers/riboloop/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c
+Activate with: source <WORK>/data/providers/riboloop/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c/bin/activate
+Using Python 3.11.18 environment at: <WORK>/data/providers/riboloop/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c
+Resolved 29 packages in 402ms
+Installed 29 packages in 6.62s
+ + certifi==2026.11.20 (from https://files.pythonhosted.org/packages/6d/39/5eec3296860b94ac20bb8ed807725b88f6adfab3f343df592afd975f5f86/certifi-2026.11.20-py3-none-any.whl)
+ + charset-normalizer==3.5.3 (from https://files.pythonhosted.org/packages/98/ff/6b85c4ee2809f4dbfcee89d128f64d2e5141f2d4c3191cb00048bb93b150/charset_normalizer-3.5.3-cp311-cp311-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl)
+ + filelock==4.4.1 (from https://files.pythonhosted.org/packages/b1/af/702b9af161ea5a01c5317d045c2197ffa16e7930baf6af2eb624703be4ac/filelock-4.4.1-py3-none-any.whl)
+ + fsspec==2026.9.0 (from https://files.pythonhosted.org/packages/6c/c0/a98505f18594f1bce828bb159cec0fcf9860562f1a2c85913409fc8f3d9e/fsspec-2026.9.0-py3-none-any.whl)
+ + hatchling==1.33.0 (from https://files.pythonhosted.org/packages/32/64/4afe5dd77b2939a93e8c9513f8082dbd049ecba9c1484a379a0f6ae29d6b/hatchling-1.33.0-py3-none-any.whl)
+ + hf-xet==1.8.2 (from https://files.pythonhosted.org/packages/5c/10/512cf2d89ed1c9bd559ad6d7c44ef79f956d0ef44cb3817977244c201332/hf_xet-1.8.2-cp38-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl)
+ + huggingface-hub==0.36.2 (from https://files.pythonhosted.org/packages/a8/af/48ac8483240de756d2438c380746e7130d1c6f75802ef22f3c6d49982787/huggingface_hub-0.36.2-py3-none-any.whl)
+ + idna==3.21 (from https://files.pythonhosted.org/packages/1a/b2/3b613e8a32f9de30d202ae40031f4946248eb716797a3ecb4fc9d9610ef5/idna-3.21-py3-none-any.whl)
+ + jinja2==3.1.6 (from https://files.pythonhosted.org/packages/62/a1/3d680cbfd5f4b8f15abc1d571870c5fc3e594bb582bc3b64ea099db13e56/jinja2-3.1.6-py3-none-any.whl)
+ + markupsafe==3.0.4 (from https://files.pythonhosted.org/packages/81/a5/a513b76c139a3915b43404324e55c0b7979ae4f0d39eb6f075b0282e90a8/markupsafe-3.0.4-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl)
+ + mpmath==1.3.0 (from https://files.pythonhosted.org/packages/43/e3/7d92a15f894aa0c9c4b49b8ee9ac9850d6e63b03c9c32c0367a13ae62209/mpmath-1.3.0-py3-none-any.whl)
+ + networkx==3.6.1 (from https://files.pythonhosted.org/packages/9e/c9/b2622292ea83fbb4ec318f5b9ab867d0a28ab43c5717bb85b0a5f6b3b0a4/networkx-3.6.1-py3-none-any.whl)
+ + numpy==2.4.6 (from https://files.pythonhosted.org/packages/02/03/74fe2a4cb3817d94d86402f2506554130a2f01414e299b5a843e5a8a957f/numpy-2.4.6-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl)
+ + packaging==26.4 (from https://files.pythonhosted.org/packages/ba/7b/5504f91c9c2733f693d7759e50ede5d27119d4da7e5836c46d3b5ff81d56/packaging-26.4-py3-none-any.whl)
+ + pathspec==1.1.1 (from https://files.pythonhosted.org/packages/f1/d9/7fb5aa316bc299258e68c73ba3bddbc499654a07f151cba08f6153988714/pathspec-1.1.1-py3-none-any.whl)
+ + pluggy==1.7.0 (from https://files.pythonhosted.org/packages/40/9e/2b38731e0fc536806f16490e1a12d7f0dc2a1235aa8cc07bcc75416a7daa/pluggy-1.7.0-py3-none-any.whl)
+ + pyyaml==6.0.4 (from https://files.pythonhosted.org/packages/9d/3e/c1c307b6c03e4ea7d86f166f14920ead07aecc35e88d873814d12aa2da66/pyyaml-6.0.4-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl)
+ + regex==2026.12.8 (from https://files.pythonhosted.org/packages/f8/24/60aa75979c7c52a3b9abfd45d5f9097776d6e8c162cb25272682212f68de/regex-2026.12.8-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl)
+ + requests==2.34.2 (from https://files.pythonhosted.org/packages/a0/f4/c67b0b3f1b9245e8d266f0f112c500d50e5b4e83cb6f3b71b6528104182a/requests-2.34.2-py3-none-any.whl)
+ + safetensors==0.8.0 (from https://files.pythonhosted.org/packages/28/50/f203ff3a3ddfe19308efc83c5a3a29ed02bf786732ec35e68bf9162f3365/safetensors-0.8.0-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl)
+ + sympy==1.14.0 (from https://files.pythonhosted.org/packages/a2/09/77d55d46fd61b4a135c444fc97158ef34a095e5681d0a6c10b75bf356191/sympy-1.14.0-py3-none-any.whl)
+ + tokenizers==0.22.2 (from https://files.pythonhosted.org/packages/2e/76/932be4b50ef6ccedf9d3c6639b056a967a86258c6d9200643f01269211ca/tokenizers-0.22.2-cp39-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl)
+ + tomlkit==0.15.3 (from https://files.pythonhosted.org/packages/c3/49/6b0a22e69c844c0b18cb66c206bdd791693d0cf845badc5f84e6448f2192/tomlkit-0.15.3-py3-none-any.whl)
+ + torch==2.9.1+cpu (from https://download-r2.pytorch.org/whl/cpu/torch-2.9.1%2Bcpu-cp311-cp311-manylinux_2_28_x86_64.whl)
+ + tqdm==4.70.1 (from https://files.pythonhosted.org/packages/a7/03/921a3d3c75785aca9ebfbfcabfbc3a1be12e2ab5265deb026d55a5a3f83e/tqdm-4.70.1-py3-none-any.whl)
+ + transformers==4.57.6 (from https://files.pythonhosted.org/packages/03/b8/e484ef633af3887baeeb4b6ad12743363af7cce68ae51e938e00aaa0529d/transformers-4.57.6-py3-none-any.whl)
+ + trove-classifiers==2026.9.21.13 (from https://files.pythonhosted.org/packages/30/81/0da8afb52a71d0a4f2bd3152357b1a441e393b286374802b9d3addab4ab5/trove_classifiers-2026.9.21.13-py3-none-any.whl)
+ + typing-extensions==4.16.0 (from https://files.pythonhosted.org/packages/49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl)
+ + urllib3==2.8.0 (from https://files.pythonhosted.org/packages/92/9d/c4e665119135114480843e7ab388fa94d8480650450e6f8e26b70d323a4c/urllib3-2.8.0-py3-none-any.whl)
+Using Python 3.11.18 environment at: <WORK>/data/providers/riboloop/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c
+Resolved 1 package in 642ms
+Installed 1 package in 29ms
+ + riboloop==0.1.0 (from https://github.com/mbzuai-pai/RiboLoop/archive/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c.tar.gz)
+Using Python 3.11.18 environment at: <WORK>/data/providers/riboloop/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c
+Checked 30 packages in 24ms
+All installed packages are compatible
+Installed PyTorch 2.9.1, CPU only.
+RiboLoop is ready for offline prediction. Resources: <WORK>/data/providers/riboloop
+setup exit 0
+devices: ['cpu'] | torch 2.9.1+cpu
+{
+ "build": "cpu",
+ "version": "2.9.1+cpu",
+ "label": "PyTorch 2.9.1, CPU only",
+ "reason": "You chose the CPU build. The NVIDIA RTX 5000 Ada Generation is not used.",
+ "recommended_build": "cuda",
+ "gpu_unused": true,
+ "switch_to": "cuda",
+ "switch_command": "<checkout>/.venv/bin/python -m isd_studio.runtime --install-riboloop --torch cuda",
+ "switch_download": "about 4.1 GB to download, about 7.1 GB once installed",
+ "cpu_setup_command": null,
+ "note": null
+}
+nvidia_gpu: {"name": "NVIDIA RTX 5000 Ada Generation", "driver": "570.195.03", "compute_capability": "8.9", "index": 0, "bus_id": "00000000:55:00.0", "usable": true, "problem": null}
+Traceback (most recent call last):
+  File "<string>", line 1, in <module>
+  File "<project>/env/python/cpython-3.11.18-linux-x86_64-gnu/lib/python3.11/json/__init__.py", line 293, in load
+    return loads(fp.read(),
+           ^^^^^^^^^^^^^^^^
+  File "<project>/env/python/cpython-3.11.18-linux-x86_64-gnu/lib/python3.11/json/__init__.py", line 346, in loads
+    return _default_decoder.decode(s)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<project>/env/python/cpython-3.11.18-linux-x86_64-gnu/lib/python3.11/json/decoder.py", line 337, in decode
+    obj, end = self.raw_decode(s, idx=_w(s, 0).end())
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<project>/env/python/cpython-3.11.18-linux-x86_64-gnu/lib/python3.11/json/decoder.py", line 355, in raw_decode
+    raise JSONDecodeError("Expecting value", s, err.value) from None
+json.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)
+submit refused: HTTP 422: Device cuda is unavailable. Choose from cpu. 
+job 34 | device cpu | CPU | torch 2.9.1+cpu | precision float32 | top {'label': 'tRNA', 'probability': 0.9999953508377075}
+
+== A3. Setup again with the CPU build: keeps it, prints the switch command (19:42:09 UTC)
+Optional RiboLoop provider for noncommercial use.
+Code: PolyForm Noncommercial 1.0.0 — https://github.com/mbzuai-pai/RiboLoop/blob/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c/LICENSE
+Model and head: CC BY-NC 4.0 — https://huggingface.co/mbzuai-pai-lab/RiboLoop-FM-10M-Alpha-Base and https://huggingface.co/mbzuai-pai-lab/RiboLoop-Heads
+Installation downloads the upstream runtime, PyTorch (setup shows which build and its size before fetching it), one checkpoint and one head.
+Download these separately licensed resources? [y/N] PyTorch 2.9.1+cpu is installed; setup keeps it and installs nothing.
+The NVIDIA RTX 5000 Ada Generation could use the CUDA build. To switch, run: <checkout>/.venv/bin/python -m isd_studio.runtime --install-riboloop --torch cuda
+RiboLoop is ready for offline prediction. Resources: <WORK>/data/providers/riboloop
+setup exit 0
+
+== A4. Switch back to the CUDA build while the service runs (19:42:09 UTC)
+Optional RiboLoop provider for noncommercial use.
+Code: PolyForm Noncommercial 1.0.0 — https://github.com/mbzuai-pai/RiboLoop/blob/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c/LICENSE
+Model and head: CC BY-NC 4.0 — https://huggingface.co/mbzuai-pai-lab/RiboLoop-FM-10M-Alpha-Base and https://huggingface.co/mbzuai-pai-lab/RiboLoop-Heads
+Installation downloads the upstream runtime, PyTorch (setup shows which build and its size before fetching it), one checkpoint and one head.
+Download these separately licensed resources? [y/N] PyTorch build: PyTorch 2.9.1 with CUDA 12.8.
+Why: Found the NVIDIA RTX 5000 Ada Generation with NVIDIA driver 570.195.03, which supports Studio's CUDA build (CUDA 12.8).
+Size: about 4.1 GB to download, about 7.1 GB once installed (PyTorch, Transformers, the RiboLoop runtime and their dependencies, from the PyTorch and Python package indexes and GitHub).
+The CPU build instead: about 237 MB to download, about 869 MB once installed.
+The CUDA build includes NVIDIA's CUDA libraries (CUDA runtime, cuBLAS, cuDNN, NCCL and others), which NVIDIA licenses under its own terms: the CUDA Toolkit licence (https://docs.nvidia.com/cuda/eula/index.html) and the cuDNN licence (https://docs.nvidia.com/deeplearning/cudnn/latest/reference/eula.html). Installing them means accepting those terms. Studio does not include or redistribute them.
+Installed now: PyTorch 2.9.1+cpu. Setup builds the new environment first and removes the old one only once the new one works.
+Install PyTorch 2.9.1 with CUDA 12.8? [y/N] Using CPython 3.11.18
+Creating virtual environment at: <WORK>/data/providers/riboloop/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c
+Activate with: source <WORK>/data/providers/riboloop/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c/bin/activate
+Using Python 3.11.18 environment at: <WORK>/data/providers/riboloop/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c
+Resolved 45 packages in 407ms
+Installed 45 packages in 6.10s
+ + certifi==2026.11.20 (from https://files.pythonhosted.org/packages/6d/39/5eec3296860b94ac20bb8ed807725b88f6adfab3f343df592afd975f5f86/certifi-2026.11.20-py3-none-any.whl)
+ + charset-normalizer==3.5.3 (from https://files.pythonhosted.org/packages/98/ff/6b85c4ee2809f4dbfcee89d128f64d2e5141f2d4c3191cb00048bb93b150/charset_normalizer-3.5.3-cp311-cp311-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl)
+ + filelock==4.4.1 (from https://files.pythonhosted.org/packages/b1/af/702b9af161ea5a01c5317d045c2197ffa16e7930baf6af2eb624703be4ac/filelock-4.4.1-py3-none-any.whl)
+ + fsspec==2026.9.0 (from https://files.pythonhosted.org/packages/6c/c0/a98505f18594f1bce828bb159cec0fcf9860562f1a2c85913409fc8f3d9e/fsspec-2026.9.0-py3-none-any.whl)
+ + hatchling==1.33.0 (from https://files.pythonhosted.org/packages/32/64/4afe5dd77b2939a93e8c9513f8082dbd049ecba9c1484a379a0f6ae29d6b/hatchling-1.33.0-py3-none-any.whl)
+ + hf-xet==1.8.2 (from https://files.pythonhosted.org/packages/5c/10/512cf2d89ed1c9bd559ad6d7c44ef79f956d0ef44cb3817977244c201332/hf_xet-1.8.2-cp38-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl)
+ + huggingface-hub==0.36.2 (from https://files.pythonhosted.org/packages/a8/af/48ac8483240de756d2438c380746e7130d1c6f75802ef22f3c6d49982787/huggingface_hub-0.36.2-py3-none-any.whl)
+ + idna==3.21 (from https://files.pythonhosted.org/packages/1a/b2/3b613e8a32f9de30d202ae40031f4946248eb716797a3ecb4fc9d9610ef5/idna-3.21-py3-none-any.whl)
+ + jinja2==3.1.6 (from https://files.pythonhosted.org/packages/62/a1/3d680cbfd5f4b8f15abc1d571870c5fc3e594bb582bc3b64ea099db13e56/jinja2-3.1.6-py3-none-any.whl)
+ + markupsafe==3.0.4 (from https://files.pythonhosted.org/packages/81/a5/a513b76c139a3915b43404324e55c0b7979ae4f0d39eb6f075b0282e90a8/markupsafe-3.0.4-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl)
+ + mpmath==1.3.0 (from https://files.pythonhosted.org/packages/43/e3/7d92a15f894aa0c9c4b49b8ee9ac9850d6e63b03c9c32c0367a13ae62209/mpmath-1.3.0-py3-none-any.whl)
+ + networkx==3.6.1 (from https://files.pythonhosted.org/packages/9e/c9/b2622292ea83fbb4ec318f5b9ab867d0a28ab43c5717bb85b0a5f6b3b0a4/networkx-3.6.1-py3-none-any.whl)
+ + numpy==2.4.6 (from https://files.pythonhosted.org/packages/02/03/74fe2a4cb3817d94d86402f2506554130a2f01414e299b5a843e5a8a957f/numpy-2.4.6-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl)
+ + nvidia-cublas-cu12==12.8.4.1 (from https://files.pythonhosted.org/packages/dc/61/e24b560ab2e2eaeb3c839129175fb330dfcfc29e5203196e5541a4c44682/nvidia_cublas_cu12-12.8.4.1-py3-none-manylinux_2_27_x86_64.whl)
+ + nvidia-cuda-cupti-cu12==12.8.90 (from https://files.pythonhosted.org/packages/f8/02/2adcaa145158bf1a8295d83591d22e4103dbfd821bcaf6f3f53151ca4ffa/nvidia_cuda_cupti_cu12-12.8.90-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl)
+ + nvidia-cuda-nvrtc-cu12==12.8.93 (from https://files.pythonhosted.org/packages/05/6b/32f747947df2da6994e999492ab306a903659555dddc0fbdeb9d71f75e52/nvidia_cuda_nvrtc_cu12-12.8.93-py3-none-manylinux2010_x86_64.manylinux_2_12_x86_64.whl)
+ + nvidia-cuda-runtime-cu12==12.8.90 (from https://files.pythonhosted.org/packages/0d/9b/a997b638fcd068ad6e4d53b8551a7d30fe8b404d6f1804abf1df69838932/nvidia_cuda_runtime_cu12-12.8.90-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl)
+ + nvidia-cudnn-cu12==9.10.2.21 (from https://files.pythonhosted.org/packages/ba/51/e123d997aa098c61d029f76663dedbfb9bc8dcf8c60cbd6adbe42f76d049/nvidia_cudnn_cu12-9.10.2.21-py3-none-manylinux_2_27_x86_64.whl)
+ + nvidia-cufft-cu12==11.3.3.83 (from https://files.pythonhosted.org/packages/1f/13/ee4e00f30e676b66ae65b4f08cb5bcbb8392c03f54f2d5413ea99a5d1c80/nvidia_cufft_cu12-11.3.3.83-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl)
+ + nvidia-cufile-cu12==1.13.1.3 (from https://files.pythonhosted.org/packages/bb/fe/1bcba1dfbfb8d01be8d93f07bfc502c93fa23afa6fd5ab3fc7c1df71038a/nvidia_cufile_cu12-1.13.1.3-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl)
+ + nvidia-curand-cu12==10.3.9.90 (from https://files.pythonhosted.org/packages/fb/aa/6584b56dc84ebe9cf93226a5cde4d99080c8e90ab40f0c27bda7a0f29aa1/nvidia_curand_cu12-10.3.9.90-py3-none-manylinux_2_27_x86_64.whl)
+ + nvidia-cusolver-cu12==11.7.3.90 (from https://files.pythonhosted.org/packages/85/48/9a13d2975803e8cf2777d5ed57b87a0b6ca2cc795f9a4f59796a910bfb80/nvidia_cusolver_cu12-11.7.3.90-py3-none-manylinux_2_27_x86_64.whl)
+ + nvidia-cusparse-cu12==12.5.8.93 (from https://files.pythonhosted.org/packages/c2/f5/e1854cb2f2bcd4280c44736c93550cc300ff4b8c95ebe370d0aa7d2b473d/nvidia_cusparse_cu12-12.5.8.93-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl)
+ + nvidia-cusparselt-cu12==0.7.1 (from https://files.pythonhosted.org/packages/56/79/12978b96bd44274fe38b5dde5cfb660b1d114f70a65ef962bcbbed99b549/nvidia_cusparselt_cu12-0.7.1-py3-none-manylinux2014_x86_64.whl)
+ + nvidia-nccl-cu12==2.27.5 (from https://files.pythonhosted.org/packages/6e/89/f7a07dc961b60645dbbf42e80f2bc85ade7feb9a491b11a1e973aa00071f/nvidia_nccl_cu12-2.27.5-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl)
+ + nvidia-nvjitlink-cu12==12.8.93 (from https://files.pythonhosted.org/packages/f6/74/86a07f1d0f42998ca31312f998bd3b9a7eff7f52378f4f270c8679c77fb9/nvidia_nvjitlink_cu12-12.8.93-py3-none-manylinux2010_x86_64.manylinux_2_12_x86_64.whl)
+ + nvidia-nvshmem-cu12==3.3.20 (from https://files.pythonhosted.org/packages/3b/6c/99acb2f9eb85c29fc6f3a7ac4dccfd992e22666dd08a642b303311326a97/nvidia_nvshmem_cu12-3.3.20-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl)
+ + nvidia-nvtx-cu12==12.8.90 (from https://files.pythonhosted.org/packages/a2/eb/86626c1bbc2edb86323022371c39aa48df6fd8b0a1647bc274577f72e90b/nvidia_nvtx_cu12-12.8.90-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl)
+ + packaging==26.4 (from https://files.pythonhosted.org/packages/ba/7b/5504f91c9c2733f693d7759e50ede5d27119d4da7e5836c46d3b5ff81d56/packaging-26.4-py3-none-any.whl)
+ + pathspec==1.1.1 (from https://files.pythonhosted.org/packages/f1/d9/7fb5aa316bc299258e68c73ba3bddbc499654a07f151cba08f6153988714/pathspec-1.1.1-py3-none-any.whl)
+ + pluggy==1.7.0 (from https://files.pythonhosted.org/packages/40/9e/2b38731e0fc536806f16490e1a12d7f0dc2a1235aa8cc07bcc75416a7daa/pluggy-1.7.0-py3-none-any.whl)
+ + pyyaml==6.0.4 (from https://files.pythonhosted.org/packages/9d/3e/c1c307b6c03e4ea7d86f166f14920ead07aecc35e88d873814d12aa2da66/pyyaml-6.0.4-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl)
+ + regex==2026.12.8 (from https://files.pythonhosted.org/packages/f8/24/60aa75979c7c52a3b9abfd45d5f9097776d6e8c162cb25272682212f68de/regex-2026.12.8-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl)
+ + requests==2.34.2 (from https://files.pythonhosted.org/packages/a0/f4/c67b0b3f1b9245e8d266f0f112c500d50e5b4e83cb6f3b71b6528104182a/requests-2.34.2-py3-none-any.whl)
+ + safetensors==0.8.0 (from https://files.pythonhosted.org/packages/28/50/f203ff3a3ddfe19308efc83c5a3a29ed02bf786732ec35e68bf9162f3365/safetensors-0.8.0-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl)
+ + sympy==1.14.0 (from https://files.pythonhosted.org/packages/a2/09/77d55d46fd61b4a135c444fc97158ef34a095e5681d0a6c10b75bf356191/sympy-1.14.0-py3-none-any.whl)
+ + tokenizers==0.22.2 (from https://files.pythonhosted.org/packages/2e/76/932be4b50ef6ccedf9d3c6639b056a967a86258c6d9200643f01269211ca/tokenizers-0.22.2-cp39-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl)
+ + tomlkit==0.15.3 (from https://files.pythonhosted.org/packages/c3/49/6b0a22e69c844c0b18cb66c206bdd791693d0cf845badc5f84e6448f2192/tomlkit-0.15.3-py3-none-any.whl)
+ + torch==2.9.1+cu128 (from https://download-r2.pytorch.org/whl/cu128/torch-2.9.1%2Bcu128-cp311-cp311-manylinux_2_28_x86_64.whl)
+ + tqdm==4.70.1 (from https://files.pythonhosted.org/packages/a7/03/921a3d3c75785aca9ebfbfcabfbc3a1be12e2ab5265deb026d55a5a3f83e/tqdm-4.70.1-py3-none-any.whl)
+ + transformers==4.57.6 (from https://files.pythonhosted.org/packages/03/b8/e484ef633af3887baeeb4b6ad12743363af7cce68ae51e938e00aaa0529d/transformers-4.57.6-py3-none-any.whl)
+ + triton==3.5.1 (from https://download-r2.pytorch.org/whl/triton-3.5.1-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl)
+ + trove-classifiers==2026.9.21.13 (from https://files.pythonhosted.org/packages/30/81/0da8afb52a71d0a4f2bd3152357b1a441e393b286374802b9d3addab4ab5/trove_classifiers-2026.9.21.13-py3-none-any.whl)
+ + typing-extensions==4.16.0 (from https://files.pythonhosted.org/packages/49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl)
+ + urllib3==2.8.0 (from https://files.pythonhosted.org/packages/92/9d/c4e665119135114480843e7ab388fa94d8480650450e6f8e26b70d323a4c/urllib3-2.8.0-py3-none-any.whl)
+Using Python 3.11.18 environment at: <WORK>/data/providers/riboloop/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c
+Resolved 1 package in 496ms
+Installed 1 package in 27ms
+ + riboloop==0.1.0 (from https://github.com/mbzuai-pai/RiboLoop/archive/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c.tar.gz)
+Using Python 3.11.18 environment at: <WORK>/data/providers/riboloop/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c
+Checked 46 packages in 37ms
+All installed packages are compatible
+Installed PyTorch 2.9.1 with CUDA 12.8.
+RiboLoop is ready for offline prediction. Resources: <WORK>/data/providers/riboloop
+setup exit 0
+devices: ['cpu', 'cuda'] | torch 2.9.1+cu128
+{
+ "build": "cuda",
+ "version": "2.9.1+cu128",
+ "label": "PyTorch 2.9.1 with CUDA 12.8",
+ "reason": "Found the NVIDIA RTX 5000 Ada Generation with NVIDIA driver 570.195.03, which supports Studio's CUDA build (CUDA 12.8).",
+ "recommended_build": "cuda",
+ "gpu_unused": false,
+ "switch_to": "cpu",
+ "switch_command": "<checkout>/.venv/bin/python -m isd_studio.runtime --install-riboloop --torch cpu",
+ "switch_download": "about 237 MB to download, about 869 MB once installed",
+ "cpu_setup_command": null,
+ "note": null
+}
+nvidia_gpu: {"name": "NVIDIA RTX 5000 Ada Generation", "driver": "570.195.03", "compute_capability": "8.9", "index": 0, "bus_id": "00000000:55:00.0", "usable": true, "problem": null}
+job 35 | device cuda | NVIDIA RTX 5000 Ada Generation | torch 2.9.1+cu128 | precision float32 | top {'label': 'tRNA', 'probability': 0.9999953508377075}
+service exit 0
+
+== B0. Network namespace: interfaces and the negative control (19:42:50 UTC)
+Interfaces inside:
+    lo
+Outbound probe (blocked) to 1.1.1.1:443: failed: ENETUNREACH (101): as expected
+probe exit 0
+Outside, for comparison: HTTP 200
+Inside: 000 curl exit 6
+
+== B1. Setup from the login-node wheelhouse without network (new data folder, empty uv cache) (19:42:52 UTC)
+Optional RiboLoop provider for noncommercial use.
+Code: PolyForm Noncommercial 1.0.0 — https://github.com/mbzuai-pai/RiboLoop/blob/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c/LICENSE
+Model and head: CC BY-NC 4.0 — https://huggingface.co/mbzuai-pai-lab/RiboLoop-FM-10M-Alpha-Base and https://huggingface.co/mbzuai-pai-lab/RiboLoop-Heads
+Installation downloads the upstream runtime, PyTorch (setup shows which build and its size before fetching it), one checkpoint and one head.
+Download these separately licensed resources? [y/N] PyTorch build: PyTorch 2.9.1 with CUDA 12.8.
+Why: The wheelhouse holds the CUDA build. Found the NVIDIA RTX 5000 Ada Generation with NVIDIA driver 570.195.03, which supports Studio's CUDA build (CUDA 12.8).
+Source: the wheelhouse <WORK>/wheelhouse-login; nothing is downloaded. It takes about 7.1 GB once installed.
+The CUDA build includes NVIDIA's CUDA libraries (CUDA runtime, cuBLAS, cuDNN, NCCL and others), which NVIDIA licenses under its own terms: the CUDA Toolkit licence (https://docs.nvidia.com/cuda/eula/index.html) and the cuDNN licence (https://docs.nvidia.com/deeplearning/cudnn/latest/reference/eula.html). Installing them means accepting those terms. Studio does not include or redistribute them.
+Install PyTorch 2.9.1 with CUDA 12.8? [y/N] Using CPython 3.11.18
+Creating virtual environment at: <WORK>/airgapped-login/providers/riboloop/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c
+Activate with: source <WORK>/airgapped-login/providers/riboloop/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c/bin/activate
+Using Python 3.11.18 environment at: <WORK>/airgapped-login/providers/riboloop/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c
+Resolved 45 packages in 19ms
+Prepared 45 packages in 20.48s
+Installed 45 packages in 4.14s
+ + certifi==2026.11.20 (from file://<WORK>/wheelhouse-login/certifi-2026.11.20-py3-none-any.whl)
+ + charset-normalizer==3.5.3 (from file://<WORK>/wheelhouse-login/charset_normalizer-3.5.3-cp311-cp311-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl)
+ + filelock==4.4.1 (from file://<WORK>/wheelhouse-login/filelock-4.4.1-py3-none-any.whl)
+ + fsspec==2026.9.0 (from file://<WORK>/wheelhouse-login/fsspec-2026.9.0-py3-none-any.whl)
+ + hatchling==1.33.0 (from file://<WORK>/wheelhouse-login/hatchling-1.33.0-py3-none-any.whl)
+ + hf-xet==1.8.2 (from file://<WORK>/wheelhouse-login/hf_xet-1.8.2-cp38-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl)
+ + huggingface-hub==0.36.2 (from file://<WORK>/wheelhouse-login/huggingface_hub-0.36.2-py3-none-any.whl)
+ + idna==3.21 (from file://<WORK>/wheelhouse-login/idna-3.21-py3-none-any.whl)
+ + jinja2==3.1.6 (from file://<WORK>/wheelhouse-login/jinja2-3.1.6-py3-none-any.whl)
+ + markupsafe==3.0.4 (from file://<WORK>/wheelhouse-login/markupsafe-3.0.4-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl)
+ + mpmath==1.3.0 (from file://<WORK>/wheelhouse-login/mpmath-1.3.0-py3-none-any.whl)
+ + networkx==3.6.1 (from file://<WORK>/wheelhouse-login/networkx-3.6.1-py3-none-any.whl)
+ + numpy==2.4.6 (from file://<WORK>/wheelhouse-login/numpy-2.4.6-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl)
+ + nvidia-cublas-cu12==12.8.4.1 (from file://<WORK>/wheelhouse-login/nvidia_cublas_cu12-12.8.4.1-py3-none-manylinux_2_27_x86_64.whl)
+ + nvidia-cuda-cupti-cu12==12.8.90 (from file://<WORK>/wheelhouse-login/nvidia_cuda_cupti_cu12-12.8.90-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl)
+ + nvidia-cuda-nvrtc-cu12==12.8.93 (from file://<WORK>/wheelhouse-login/nvidia_cuda_nvrtc_cu12-12.8.93-py3-none-manylinux2010_x86_64.manylinux_2_12_x86_64.whl)
+ + nvidia-cuda-runtime-cu12==12.8.90 (from file://<WORK>/wheelhouse-login/nvidia_cuda_runtime_cu12-12.8.90-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl)
+ + nvidia-cudnn-cu12==9.10.2.21 (from file://<WORK>/wheelhouse-login/nvidia_cudnn_cu12-9.10.2.21-py3-none-manylinux_2_27_x86_64.whl)
+ + nvidia-cufft-cu12==11.3.3.83 (from file://<WORK>/wheelhouse-login/nvidia_cufft_cu12-11.3.3.83-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl)
+ + nvidia-cufile-cu12==1.13.1.3 (from file://<WORK>/wheelhouse-login/nvidia_cufile_cu12-1.13.1.3-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl)
+ + nvidia-curand-cu12==10.3.9.90 (from file://<WORK>/wheelhouse-login/nvidia_curand_cu12-10.3.9.90-py3-none-manylinux_2_27_x86_64.whl)
+ + nvidia-cusolver-cu12==11.7.3.90 (from file://<WORK>/wheelhouse-login/nvidia_cusolver_cu12-11.7.3.90-py3-none-manylinux_2_27_x86_64.whl)
+ + nvidia-cusparse-cu12==12.5.8.93 (from file://<WORK>/wheelhouse-login/nvidia_cusparse_cu12-12.5.8.93-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl)
+ + nvidia-cusparselt-cu12==0.7.1 (from file://<WORK>/wheelhouse-login/nvidia_cusparselt_cu12-0.7.1-py3-none-manylinux2014_x86_64.whl)
+ + nvidia-nccl-cu12==2.27.5 (from file://<WORK>/wheelhouse-login/nvidia_nccl_cu12-2.27.5-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl)
+ + nvidia-nvjitlink-cu12==12.8.93 (from file://<WORK>/wheelhouse-login/nvidia_nvjitlink_cu12-12.8.93-py3-none-manylinux2010_x86_64.manylinux_2_12_x86_64.whl)
+ + nvidia-nvshmem-cu12==3.3.20 (from file://<WORK>/wheelhouse-login/nvidia_nvshmem_cu12-3.3.20-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl)
+ + nvidia-nvtx-cu12==12.8.90 (from file://<WORK>/wheelhouse-login/nvidia_nvtx_cu12-12.8.90-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl)
+ + packaging==26.4 (from file://<WORK>/wheelhouse-login/packaging-26.4-py3-none-any.whl)
+ + pathspec==1.1.1 (from file://<WORK>/wheelhouse-login/pathspec-1.1.1-py3-none-any.whl)
+ + pluggy==1.7.0 (from file://<WORK>/wheelhouse-login/pluggy-1.7.0-py3-none-any.whl)
+ + pyyaml==6.0.4 (from file://<WORK>/wheelhouse-login/pyyaml-6.0.4-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl)
+ + regex==2026.12.8 (from file://<WORK>/wheelhouse-login/regex-2026.12.8-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl)
+ + requests==2.34.2 (from file://<WORK>/wheelhouse-login/requests-2.34.2-py3-none-any.whl)
+ + safetensors==0.8.0 (from file://<WORK>/wheelhouse-login/safetensors-0.8.0-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl)
+ + sympy==1.14.0 (from file://<WORK>/wheelhouse-login/sympy-1.14.0-py3-none-any.whl)
+ + tokenizers==0.22.2 (from file://<WORK>/wheelhouse-login/tokenizers-0.22.2-cp39-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl)
+ + tomlkit==0.15.3 (from file://<WORK>/wheelhouse-login/tomlkit-0.15.3-py3-none-any.whl)
+ + torch==2.9.1+cu128 (from file://<WORK>/wheelhouse-login/torch-2.9.1+cu128-cp311-cp311-manylinux_2_28_x86_64.whl)
+ + tqdm==4.70.1 (from file://<WORK>/wheelhouse-login/tqdm-4.70.1-py3-none-any.whl)
+ + transformers==4.57.6 (from file://<WORK>/wheelhouse-login/transformers-4.57.6-py3-none-any.whl)
+ + triton==3.5.1 (from file://<WORK>/wheelhouse-login/triton-3.5.1-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl)
+ + trove-classifiers==2026.9.21.13 (from file://<WORK>/wheelhouse-login/trove_classifiers-2026.9.21.13-py3-none-any.whl)
+ + typing-extensions==4.16.0 (from file://<WORK>/wheelhouse-login/typing_extensions-4.16.0-py3-none-any.whl)
+ + urllib3==2.8.0 (from file://<WORK>/wheelhouse-login/urllib3-2.8.0-py3-none-any.whl)
+Using Python 3.11.18 environment at: <WORK>/airgapped-login/providers/riboloop/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c
+Resolved 1 package in 75ms
+   Building riboloop @ file://<WORK>/wheelhouse-login/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c.tar.gz
+      Built riboloop @ file://<WORK>/wheelhouse-login/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c.tar.gz
+Prepared 1 package in 589ms
+Installed 1 package in 25ms
+ + riboloop==0.1.0 (from file://<WORK>/wheelhouse-login/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c.tar.gz)
+Using Python 3.11.18 environment at: <WORK>/airgapped-login/providers/riboloop/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c
+Checked 46 packages in 58ms
+All installed packages are compatible
+Installed PyTorch 2.9.1 with CUDA 12.8.
+RiboLoop is ready for offline prediction. Resources: <WORK>/airgapped-login/providers/riboloop
+PASS: 76 nucleotides, 13 labels, top=tRNA, probability=0.999995351, max absolute delta=5.12e-13
+PASS: PyTorch 2.9.1+cu128 (cuda build) was installed from the wheelhouse without network access, and a prediction (top tRNA) matches the upstream calculation. On the NVIDIA RTX 5000 Ada Generation, the example's embedding is within 1.5e-06 of the CPU's (limit 2e-4).
+install exit 0 after 73 s
+connect() calls: 22; by family:
+      3 sa_family=AF_UNIX
+{
+ "build": "cuda",
+ "torch": "2.9.1+cu128",
+ "cuda": "12.8",
+ "reason": "The wheelhouse holds the CUDA build. Found the NVIDIA RTX 5000 Ada Generation with NVIDIA driver 570.195.03, which supports Studio's CUDA build (CUDA 12.8).",
+ "warning": null,
+ "gpu": {
+  "name": "NVIDIA RTX 5000 Ada Generation",
+  "driver": "570.195.03",
+  "compute_capability": "8.9",
+  "index": 0,
+  "bus_id": "00000000:55:00.0"
+ },
+ "verified": {
+  "torch": "2.9.1+cu128",
+  "cuda": "12.8",
+  "cuda_available": true,
+  "difference": 4.76837158203125e-07,
+  "device": "NVIDIA RTX 5000 Ada Generation",
+  "device_index": 0,
+  "compute_capability": "8.9"
+ },
+ "lock": "linux-x86_64-cuda.txt",
+ "lock_sha256": "b8b327ca16955b25090e604c94183a5fc907dd9c5f45e03aa724304d3c17aae6",
+ "source": "wheelhouse"
+}
+
+4.8G	<WORK>/airgapped-login/providers/riboloop/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c/
+5.2M	<WORK>/airgapped-login/providers/riboloop/f3be8025793b921be24a522f036cdd4b0e88faf9/
+34M	<WORK>/airgapped-login/providers/riboloop/f45fbee7d60a139f7f0a608054e63feb89fb1727/
+
+== Done (19:44:09 UTC)

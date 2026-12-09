@@ -22,7 +22,7 @@ D9–D12 come from the [CUDA run on Linux](README.md#cuda-run-nvidia-rtx-5000-ad
 | [D5](#d5-the-secondary-structure-map-reports-05-for-self-pairs) | The secondary-structure probability map reports 0.5 for self-pairs | Low | No | Fix for v1.0 (self-pairs carry no probability). |
 | [D7](#d7-sae-backbones-are-downloaded-twice) | SAE backbones are downloaded a second time, although their weights are byte-identical to the model pins | Low (storage) | No | Fix if time allows in v1.0, otherwise v1.1; not a blocker. |
 | [D10](#d10-at-bf16-a-records-output-depends-on-the-records-that-share-its-forward-pass) | At BF16, a record's output depends on the records that share its forward pass, on Linux CPU and CUDA (not on Apple) | Medium | Yes, for #63's claim that each BF16 output is what the record gives on its own | Fixed in #63 (one record per forward pass at reduced precision); verified on Linux CPU and CUDA at `c60eca7`. |
-| [D12](#d12-provider-setup-installs-cpu-only-pytorch) | Provider setup installs CPU-only PyTorch, so Studio cannot use an NVIDIA GPU as shipped | Medium (platform) | Only if v1.0 claims CUDA support | Fix for v1.0, as a separate change after #63. |
+| [D12](#d12-provider-setup-installs-cpu-only-pytorch) | Provider setup installs CPU-only PyTorch, so Studio cannot use an NVIDIA GPU as shipped | Medium (platform) | Only if v1.0 claims CUDA support | Fix for v1.0, as a separate change after #63. Resolved by [#75](https://github.com/mbzuai-pai/ISD-Studio/pull/75) (2026-12-10): setup installs the CUDA build for a supported NVIDIA GPU, verified on an RTX 5000 Ada. |
 | [D9](#d9-on-cuda-fp32-structure-and-interface-heads-run-with-tf32) | On CUDA, FP32 structure and interface heads run their cuDNN layers at TF32 and differ from CPU beyond the FP32 tolerance | Low–Medium | No; fix or label before claiming FP32 agreement on CUDA | Fixed in #63 (TF32 off for cuDNN and CUDA matrix products in the provider workers); verified on CUDA at `c60eca7`. The gate's reference also switches TF32 off (#68). |
 | [D11](#d11-the-gates-helper-tolerance-is-below-fp32-rounding-for-large-activations) | The release gate's Studio-against-helper tolerance for SAE tracks (1e-5 absolute) is below FP32 rounding for large activations; fails on Linux | Low (validation tooling) | No | Gate rule corrected in #68: the FP32 rounding bound of the helper's encode, with wrong-answer controls. |
 | [D13](#d13-a-linux-cpu-result-changed-once-between-identical-runs) | In one of three full Linux gate runs, five CPU rows (160M-Beta K=T5 embeddings; 33M16X-T5 Atlas at 1,022 nt) gave different results; not reproduced on the same machine | Low–Medium (reproducibility) | No, unless it recurs | Investigate before release; not attributed to any change. |
@@ -291,6 +291,21 @@ Found while preparing the CUDA run.
 
 **Disposition (2026-12-09).** Fix for v1.0, as a separate change after #63 (its own issue and PR).
 
+**Resolved by** [#75](https://github.com/mbzuai-pai/ISD-Studio/pull/75) (2026-12-10). Setup now chooses PyTorch's CUDA build (2.9.1+cu128) or CPU build from what `nvidia-smi` reports, and installs it from a committed lock with a hash for every file. It shows the build, the reason, the sizes and NVIDIA's licences first, and checks afterwards that PyTorch computes on the GPU.
+
+It was verified at `ec04f1f` on an NVIDIA RTX 5000 Ada Generation (compute capability 8.9, driver 570.195.03) with an Intel Xeon w7-2495X, 16 CPUs and Linux. It used a new data folder, with nothing built by hand ([measurements, consent text and logs](results/cuda-setup/setup.md)):
+- **Clean setup.** It chose the CUDA build by itself and showed 4.1 GB to download and 7.1 GB installed before fetching anything. It installed in 123 s. The installed environment measured 7.12 GB, and its check computed on the GPU (4.8e-7 from the CPU).
+- **Release gate** on CPU and CUDA, with the environment setup made: exit 0, 643 checks, 610 passed, 0 failed, 33 characterisations, none not run, in 35.1 min. Every CUDA row has the status it had with the environment built by hand.
+- **Switching builds** (54 s to the CPU build, 25 s back) with a service running:
+    - Its `GET /devices` dropped `cuda`, and it refused a `cuda` job with HTTP 422, until the switch back.
+    - While the CPU build was installed, the provider status showed `gpu_unused: true` and the switch command.
+- **Without network.** Two CUDA wheelhouses were made by Studio's `--riboloop-wheelhouse`, one in the job and one on a login node; each is 46 files, 4.11 GB. Both installed and passed.
+    - **How the network was withheld.** Each install ran in an unprivileged network namespace (`unshare -rn`) with only a loopback interface. An outbound probe failed with `ENETUNREACH`.
+    - **What was recorded.** `strace` recorded no IP connection attempt, only three local connections to NVIDIA's MPS socket.
+    - **Results.** The prediction was 5.1e-13 from the upstream calculation, and the GPU embedding 1.5e-6 from the CPU's. The install from the login-node wheelhouse took 73 s, with an empty uv cache.
+
+Not tested: drivers older than branch 570, other GPUs, Linux on ARM and Windows.
+
 ## D9. On CUDA, FP32 structure and interface heads run with TF32
 
 Found in the CUDA run on Linux at `9cb6e6c`.
@@ -389,23 +404,43 @@ The same rows gave identical, passing values in the first two runs (at `9cb6e6c`
 
 **Machines and threads.**
 - **Machines.** Every job ran in one cluster partition whose machines report the same topology: one socket, 24 cores, 2 threads per core, and one RTX 5000 Ada.
-- **CPU model.** Two jobs recorded it: the first run and the re-run of these rows. Both report an Intel Xeon w7-2495X with AMX-BF16 and AVX-512 BF16.
-- **Which machine.** The third run and that re-run used the same machine. The second run used a machine in another node group of the partition, whose CPU model was not recorded.
+- **Which machine.** The first and second runs used one machine. The third run and the re-run of these rows used a second machine, in another node group of the partition.
+- **CPU model.** Two jobs recorded it, one on each machine: the first run and the re-run. Both report an Intel Xeon w7-2495X. The re-run also recorded the flags AMX-BF16 and AVX-512 BF16.
 - **Threads.** Each job had 16 CPUs allocated and set `OMP_NUM_THREADS=16`, which Studio's provider worker and the gate's reference both inherit. PyTorch reported 16 threads in the first run; the later jobs did not record a per-process thread count. `MKL_NUM_THREADS`, `OMP_DYNAMIC` and `MKL_DYNAMIC` were not set in any job.
 - **Load.** Load averages were 0.8–0.9 at the start of each gate run and 2.3–7.7 at the end.
 
 **Why it matters.** On Linux CPU, a result can differ between two runs of the same code and input. Studio's provider and the gate's reference use the same PyTorch, so Studio's results may vary in the same way. The cause was not isolated. One candidate is CPU kernels whose summation order depends on how many threads they actually get.
 
-**Plan (final run).** Run the gate's embeddings and Atlas areas repeatedly on Linux CPU (five runs or more per series), on at least two node types where the cluster has them. In every job, record:
-- the CPU model and flags;
-- `torch.get_num_threads()` in Studio's provider and in the reference;
-- `OMP_NUM_THREADS`, `MKL_NUM_THREADS`, `OMP_DYNAMIC` and `MKL_DYNAMIC`.
+**A fourth run (2026-12-10).** The gate ran again, at #75's `ec04f1f` with the same gate code, on the machine of runs 1 and 2, with the same allocation (16 CPUs, `OMP_NUM_THREADS=16`) ([ledger](results/cuda-setup/results.md)).
+- **The five rows.** They passed, with the values of runs 1 and 2.
+- **Three more rows.** Comparing every row shows that run 3 also differed in three CPU rows that did not fail:
+    - `160M-Beta K=T5 sequence mean (cpu)`: 9.87e-5 in run 3, against 7.63e-6 in runs 1 and 4. The limit is 2e-4.
+    - Two Lead 1 characterisation rows of `RiboLoop-SAE-160M16X-T3` that involve CPU BF16: 461 against 462 threshold calls in one, and a minimum TopK overlap of 0.910 against 0.882 in the other.
 
-Run three series:
-- threads fixed at the allocation with dynamic threading off;
-- a different fixed thread count;
-- the defaults used here.
+  Runs 1 and 4 agree on all three. So run 3 moved eight CPU rows, all from Beta checkpoints at loop depth T3 or T5.
+- **By machine.** Runs 1, 2 and 4 ran on one machine and gave identical values. Run 3 and the re-run of its five rows ran on a second machine. There the rows moved in run 3 and not in the re-run.
 
-The series separate the processor type, the thread count and run-to-run variation. No tolerance was changed for D13.
+**Leading hypothesis (unconfirmed).** The machine, not the code: the same code and inputs gave different CPU results in one run on one machine. Three facts limit what "the machine" can mean here:
+- **Processor model.** Both machines report the same model, an Intel Xeon w7-2495X; AMX-BF16 and AVX-512 BF16 are recorded on the second. So the model name alone does not separate them.
+- **Repeatability.** On the second machine the rows did not move when they were re-run.
+- **Precision.** Three of the eight rows are FP32 (the 160M-Beta embeddings), so BF16 arithmetic alone does not explain them.
+
+If the cause is the machine, it is something the model name does not show: microcode, firmware or kernel settings, a hardware fault, or a condition of that run, such as other jobs on the node or the number of threads the kernels actually obtained.
+
+**Plan (final run).** Run the gate's embeddings and Atlas areas, and the Lead 1 rows, repeatedly on Linux CPU: five runs or more per series.
+- **Machines.** Use both machines of the earlier runs, and a second node type. Besides these RTX 5000 Ada nodes, the cluster has a GPU partition with 128 CPUs per node, if this account may use it.
+- **What each job records:**
+    - the CPU model, stepping and microcode version;
+    - the instruction-set flags that bear on BF16 (`amx_bf16`, `amx_tile`, `avx512_bf16`, `avx512_fp16`);
+    - the kernel version;
+    - other jobs on the node during the run;
+    - `torch.get_num_threads()` in Studio's provider and in the reference;
+    - `OMP_NUM_THREADS`, `MKL_NUM_THREADS`, `OMP_DYNAMIC` and `MKL_DYNAMIC`.
+- **Three series:**
+    - threads fixed at the allocation, with dynamic threading off;
+    - a different fixed thread count;
+    - the defaults used here.
+
+The series separate the machine and processor type, the thread count and run-to-run variation. Suppose CPU results, at BF16 or FP32, turn out to differ reproducibly between processor types or machines. Then this is a characterisation like [D1](#d1-atlas-results-at-bf16-depend-on-the-device), stated in the validation report and the user guide, not a defect to tolerate silently. No tolerance was changed for D13.
 
 **Disposition (2026-12-10).** Investigate before release; not attributed to any change.

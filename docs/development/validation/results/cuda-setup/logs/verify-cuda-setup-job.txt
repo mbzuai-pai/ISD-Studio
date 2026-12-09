@@ -1,0 +1,1429 @@
+
+== 1. GPU, driver and tools (18:37:42 UTC)
+NVIDIA RTX 5000 Ada Generation, 570.195.03, 8.9
+uv 0.13.13 (x86_64-unknown-linux-gnu)
+Studio commit ec04f1fb40e6e202de2f03be27e083284a709797
+
+== 2. Studio's own environment (uv installs Python 3.11 if needed) (18:37:42 UTC)
+Using CPython 3.11.18
+Creating virtual environment at: .venv
+Resolved 57 packages in 20ms
+   Building isd-studio @ file://<checkout>
+warning: `build_system.requires = ["uv-build>=0.11.2,<0.12"]` does not contain the current uv version 0.13.13
+      Built isd-studio @ file://<checkout>
+Downloading pydantic-core (2.2MiB)
+Downloading ruff (10.2MiB)
+Downloading ast-serialize (1.3MiB)
+Downloading pygments (1.2MiB)
+Downloading cryptography (4.7MiB)
+Downloading mypy (14.7MiB)
+ Downloaded ast-serialize
+ Downloaded pydantic-core
+ Downloaded pygments
+ Downloaded cryptography
+ Downloaded ruff
+ Downloaded mypy
+Prepared 47 packages in 4.72s
+Installed 47 packages in 746ms
+ + annotated-doc==0.0.7
+ + annotated-types==0.8.0
+ + anyio==4.16.0
+ + ast-serialize==0.13.1
+ + attrs==26.1.0
+ + cffi==2.1.1
+ + click==8.5.1
+ + cryptography==51.0.1
+ + fastapi==0.165.2
+ + h11==0.16.0
+ + httpcore2==2.18.1
+ + httpx2==2.18.1
+ + idna==3.21
+ + iniconfig==2.3.1
+ + isd-studio==0.5.0.dev0 (from file://<checkout>)
+ + jsonschema==4.26.0
+ + jsonschema-specifications==2025.9.1
+ + librt==0.17.0
+ + markdown-it-py==4.3.0
+ + mcp==2.3.0
+ + mcp-types==2.3.0
+ + mdurl==0.1.2
+ + mypy==2.4.1
+ + mypy-extensions==1.2.0
+ + opentelemetry-api==1.46.1
+ + packaging==26.4
+ + pathspec==1.1.1
+ + pluggy==1.7.0
+ + pycparser==3.12
+ + pydantic==2.14.4
+ + pydantic-core==2.50.5
+ + pygments==2.21.0
+ + pyjwt==2.15.1
+ + pytest==9.2.0
+ + python-multipart==0.0.34
+ + referencing==0.37.0
+ + rich==15.0.0
+ + rpds-py==2026.9.1
+ + ruff==0.17.6
+ + shellingham==1.5.4
+ + sse-starlette==3.7.1
+ + starlette==1.10.0
+ + truststore==0.10.5
+ + typer==0.29.3
+ + typing-extensions==4.16.0
+ + typing-inspection==0.4.5
+ + uvicorn==0.56.0
+
+== 3. Provider status before setup: what setup would choose (18:37:48 UTC)
+{
+ "installed": false,
+ "build": null,
+ "version": null,
+ "label": null,
+ "reason": null,
+ "recommended_build": "cuda",
+ "recommended_reason": "Found the NVIDIA RTX 5000 Ada Generation with NVIDIA driver 570.195.03, which supports Studio's CUDA build (CUDA 12.8).",
+ "nvidia_gpu": {
+  "name": "NVIDIA RTX 5000 Ada Generation",
+  "driver": "570.195.03",
+  "compute_capability": "8.9",
+  "index": 0,
+  "bus_id": "00000000:55:00.0",
+  "usable": true,
+  "problem": null
+ },
+ "gpu_unused": false,
+ "switch_to": null,
+ "switch_command": null,
+ "switch_download": null,
+ "cpu_setup_command": "<checkout>/.venv/bin/python -m isd_studio.runtime --install-riboloop --torch cpu",
+ "note": null
+}
+
+== 4. Clean setup, choosing the PyTorch build by itself (18:37:49 UTC)
+Optional RiboLoop provider for noncommercial use.
+Code: PolyForm Noncommercial 1.0.0 — https://github.com/mbzuai-pai/RiboLoop/blob/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c/LICENSE
+Model and head: CC BY-NC 4.0 — https://huggingface.co/mbzuai-pai-lab/RiboLoop-FM-10M-Alpha-Base and https://huggingface.co/mbzuai-pai-lab/RiboLoop-Heads
+Installation downloads the upstream runtime, PyTorch (setup shows which build and its size before fetching it), one checkpoint and one head.
+Download these separately licensed resources? [y/N] PyTorch build: PyTorch 2.9.1 with CUDA 12.8.
+Why: Found the NVIDIA RTX 5000 Ada Generation with NVIDIA driver 570.195.03, which supports Studio's CUDA build (CUDA 12.8).
+Size: about 4.1 GB to download, about 7.1 GB once installed (PyTorch, Transformers, the RiboLoop runtime and their dependencies, from the PyTorch and Python package indexes and GitHub).
+The CPU build instead: about 237 MB to download, about 869 MB once installed.
+The CUDA build includes NVIDIA's CUDA libraries (CUDA runtime, cuBLAS, cuDNN, NCCL and others), which NVIDIA licenses under its own terms: the CUDA Toolkit licence (https://docs.nvidia.com/cuda/eula/index.html) and the cuDNN licence (https://docs.nvidia.com/deeplearning/cudnn/latest/reference/eula.html). Installing them means accepting those terms. Studio does not include or redistribute them.
+Install the CUDA build? [y = yes / c = the CPU build instead / N = cancel] Using CPython 3.11.18
+Creating virtual environment at: <WORK>/data/providers/riboloop/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c
+Activate with: source <WORK>/data/providers/riboloop/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c/bin/activate
+Using Python 3.11.18 environment at: <WORK>/data/providers/riboloop/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c
+Resolved 45 packages in 1.15s
+Downloading triton (162.5MiB)
+Downloading torch (859.2MiB)
+Downloading nvidia-cusolver-cu12 (255.1MiB)
+Downloading nvidia-cublas-cu12 (566.8MiB)
+Downloading nvidia-nvjitlink-cu12 (37.4MiB)
+Downloading numpy (16.1MiB)
+Downloading nvidia-cuda-nvrtc-cu12 (84.0MiB)
+Downloading nvidia-cusparse-cu12 (274.9MiB)
+Downloading nvidia-cufile-cu12 (1.1MiB)
+Downloading nvidia-cufft-cu12 (184.2MiB)
+Downloading transformers (11.4MiB)
+Downloading nvidia-cuda-cupti-cu12 (9.8MiB)
+Downloading nvidia-nvshmem-cu12 (118.9MiB)
+Downloading nvidia-nccl-cu12 (307.4MiB)
+Downloading tokenizers (3.1MiB)
+Downloading nvidia-curand-cu12 (60.7MiB)
+Downloading nvidia-cudnn-cu12 (674.0MiB)
+Downloading nvidia-cusparselt-cu12 (273.9MiB)
+Downloading hf-xet (4.2MiB)
+Downloading networkx (2.0MiB)
+Downloading sympy (6.0MiB)
+ Downloaded nvidia-cufile-cu12
+ Downloaded networkx
+ Downloaded triton
+ Downloaded tokenizers
+ Downloaded hf-xet
+ Downloaded sympy
+ Downloaded nvidia-cuda-cupti-cu12
+ Downloaded transformers
+ Downloaded numpy
+ Downloaded nvidia-nvjitlink-cu12
+ Downloaded torch
+ Downloaded nvidia-curand-cu12
+ Downloaded nvidia-cuda-nvrtc-cu12
+ Downloaded nvidia-nvshmem-cu12
+ Downloaded nvidia-cufft-cu12
+ Downloaded nvidia-cusolver-cu12
+ Downloaded nvidia-cusparselt-cu12
+ Downloaded nvidia-cusparse-cu12
+ Downloaded nvidia-nccl-cu12
+ Downloaded nvidia-cublas-cu12
+ Downloaded nvidia-cudnn-cu12
+Prepared 45 packages in 1m 35s
+Installed 45 packages in 4.07s
+ + certifi==2026.11.20 (from https://files.pythonhosted.org/packages/6d/39/5eec3296860b94ac20bb8ed807725b88f6adfab3f343df592afd975f5f86/certifi-2026.11.20-py3-none-any.whl)
+ + charset-normalizer==3.5.3 (from https://files.pythonhosted.org/packages/98/ff/6b85c4ee2809f4dbfcee89d128f64d2e5141f2d4c3191cb00048bb93b150/charset_normalizer-3.5.3-cp311-cp311-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl)
+ + filelock==4.4.1 (from https://files.pythonhosted.org/packages/b1/af/702b9af161ea5a01c5317d045c2197ffa16e7930baf6af2eb624703be4ac/filelock-4.4.1-py3-none-any.whl)
+ + fsspec==2026.9.0 (from https://files.pythonhosted.org/packages/6c/c0/a98505f18594f1bce828bb159cec0fcf9860562f1a2c85913409fc8f3d9e/fsspec-2026.9.0-py3-none-any.whl)
+ + hatchling==1.33.0 (from https://files.pythonhosted.org/packages/32/64/4afe5dd77b2939a93e8c9513f8082dbd049ecba9c1484a379a0f6ae29d6b/hatchling-1.33.0-py3-none-any.whl)
+ + hf-xet==1.8.2 (from https://files.pythonhosted.org/packages/5c/10/512cf2d89ed1c9bd559ad6d7c44ef79f956d0ef44cb3817977244c201332/hf_xet-1.8.2-cp38-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl)
+ + huggingface-hub==0.36.2 (from https://files.pythonhosted.org/packages/a8/af/48ac8483240de756d2438c380746e7130d1c6f75802ef22f3c6d49982787/huggingface_hub-0.36.2-py3-none-any.whl)
+ + idna==3.21 (from https://files.pythonhosted.org/packages/1a/b2/3b613e8a32f9de30d202ae40031f4946248eb716797a3ecb4fc9d9610ef5/idna-3.21-py3-none-any.whl)
+ + jinja2==3.1.6 (from https://files.pythonhosted.org/packages/62/a1/3d680cbfd5f4b8f15abc1d571870c5fc3e594bb582bc3b64ea099db13e56/jinja2-3.1.6-py3-none-any.whl)
+ + markupsafe==3.0.4 (from https://files.pythonhosted.org/packages/81/a5/a513b76c139a3915b43404324e55c0b7979ae4f0d39eb6f075b0282e90a8/markupsafe-3.0.4-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl)
+ + mpmath==1.3.0 (from https://files.pythonhosted.org/packages/43/e3/7d92a15f894aa0c9c4b49b8ee9ac9850d6e63b03c9c32c0367a13ae62209/mpmath-1.3.0-py3-none-any.whl)
+ + networkx==3.6.1 (from https://files.pythonhosted.org/packages/9e/c9/b2622292ea83fbb4ec318f5b9ab867d0a28ab43c5717bb85b0a5f6b3b0a4/networkx-3.6.1-py3-none-any.whl)
+ + numpy==2.4.6 (from https://files.pythonhosted.org/packages/02/03/74fe2a4cb3817d94d86402f2506554130a2f01414e299b5a843e5a8a957f/numpy-2.4.6-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl)
+ + nvidia-cublas-cu12==12.8.4.1 (from https://files.pythonhosted.org/packages/dc/61/e24b560ab2e2eaeb3c839129175fb330dfcfc29e5203196e5541a4c44682/nvidia_cublas_cu12-12.8.4.1-py3-none-manylinux_2_27_x86_64.whl)
+ + nvidia-cuda-cupti-cu12==12.8.90 (from https://files.pythonhosted.org/packages/f8/02/2adcaa145158bf1a8295d83591d22e4103dbfd821bcaf6f3f53151ca4ffa/nvidia_cuda_cupti_cu12-12.8.90-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl)
+ + nvidia-cuda-nvrtc-cu12==12.8.93 (from https://files.pythonhosted.org/packages/05/6b/32f747947df2da6994e999492ab306a903659555dddc0fbdeb9d71f75e52/nvidia_cuda_nvrtc_cu12-12.8.93-py3-none-manylinux2010_x86_64.manylinux_2_12_x86_64.whl)
+ + nvidia-cuda-runtime-cu12==12.8.90 (from https://files.pythonhosted.org/packages/0d/9b/a997b638fcd068ad6e4d53b8551a7d30fe8b404d6f1804abf1df69838932/nvidia_cuda_runtime_cu12-12.8.90-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl)
+ + nvidia-cudnn-cu12==9.10.2.21 (from https://files.pythonhosted.org/packages/ba/51/e123d997aa098c61d029f76663dedbfb9bc8dcf8c60cbd6adbe42f76d049/nvidia_cudnn_cu12-9.10.2.21-py3-none-manylinux_2_27_x86_64.whl)
+ + nvidia-cufft-cu12==11.3.3.83 (from https://files.pythonhosted.org/packages/1f/13/ee4e00f30e676b66ae65b4f08cb5bcbb8392c03f54f2d5413ea99a5d1c80/nvidia_cufft_cu12-11.3.3.83-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl)
+ + nvidia-cufile-cu12==1.13.1.3 (from https://files.pythonhosted.org/packages/bb/fe/1bcba1dfbfb8d01be8d93f07bfc502c93fa23afa6fd5ab3fc7c1df71038a/nvidia_cufile_cu12-1.13.1.3-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl)
+ + nvidia-curand-cu12==10.3.9.90 (from https://files.pythonhosted.org/packages/fb/aa/6584b56dc84ebe9cf93226a5cde4d99080c8e90ab40f0c27bda7a0f29aa1/nvidia_curand_cu12-10.3.9.90-py3-none-manylinux_2_27_x86_64.whl)
+ + nvidia-cusolver-cu12==11.7.3.90 (from https://files.pythonhosted.org/packages/85/48/9a13d2975803e8cf2777d5ed57b87a0b6ca2cc795f9a4f59796a910bfb80/nvidia_cusolver_cu12-11.7.3.90-py3-none-manylinux_2_27_x86_64.whl)
+ + nvidia-cusparse-cu12==12.5.8.93 (from https://files.pythonhosted.org/packages/c2/f5/e1854cb2f2bcd4280c44736c93550cc300ff4b8c95ebe370d0aa7d2b473d/nvidia_cusparse_cu12-12.5.8.93-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl)
+ + nvidia-cusparselt-cu12==0.7.1 (from https://files.pythonhosted.org/packages/56/79/12978b96bd44274fe38b5dde5cfb660b1d114f70a65ef962bcbbed99b549/nvidia_cusparselt_cu12-0.7.1-py3-none-manylinux2014_x86_64.whl)
+ + nvidia-nccl-cu12==2.27.5 (from https://files.pythonhosted.org/packages/6e/89/f7a07dc961b60645dbbf42e80f2bc85ade7feb9a491b11a1e973aa00071f/nvidia_nccl_cu12-2.27.5-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl)
+ + nvidia-nvjitlink-cu12==12.8.93 (from https://files.pythonhosted.org/packages/f6/74/86a07f1d0f42998ca31312f998bd3b9a7eff7f52378f4f270c8679c77fb9/nvidia_nvjitlink_cu12-12.8.93-py3-none-manylinux2010_x86_64.manylinux_2_12_x86_64.whl)
+ + nvidia-nvshmem-cu12==3.3.20 (from https://files.pythonhosted.org/packages/3b/6c/99acb2f9eb85c29fc6f3a7ac4dccfd992e22666dd08a642b303311326a97/nvidia_nvshmem_cu12-3.3.20-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl)
+ + nvidia-nvtx-cu12==12.8.90 (from https://files.pythonhosted.org/packages/a2/eb/86626c1bbc2edb86323022371c39aa48df6fd8b0a1647bc274577f72e90b/nvidia_nvtx_cu12-12.8.90-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl)
+ + packaging==26.4 (from https://files.pythonhosted.org/packages/ba/7b/5504f91c9c2733f693d7759e50ede5d27119d4da7e5836c46d3b5ff81d56/packaging-26.4-py3-none-any.whl)
+ + pathspec==1.1.1 (from https://files.pythonhosted.org/packages/f1/d9/7fb5aa316bc299258e68c73ba3bddbc499654a07f151cba08f6153988714/pathspec-1.1.1-py3-none-any.whl)
+ + pluggy==1.7.0 (from https://files.pythonhosted.org/packages/40/9e/2b38731e0fc536806f16490e1a12d7f0dc2a1235aa8cc07bcc75416a7daa/pluggy-1.7.0-py3-none-any.whl)
+ + pyyaml==6.0.4 (from https://files.pythonhosted.org/packages/9d/3e/c1c307b6c03e4ea7d86f166f14920ead07aecc35e88d873814d12aa2da66/pyyaml-6.0.4-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl)
+ + regex==2026.12.8 (from https://files.pythonhosted.org/packages/f8/24/60aa75979c7c52a3b9abfd45d5f9097776d6e8c162cb25272682212f68de/regex-2026.12.8-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl)
+ + requests==2.34.2 (from https://files.pythonhosted.org/packages/a0/f4/c67b0b3f1b9245e8d266f0f112c500d50e5b4e83cb6f3b71b6528104182a/requests-2.34.2-py3-none-any.whl)
+ + safetensors==0.8.0 (from https://files.pythonhosted.org/packages/28/50/f203ff3a3ddfe19308efc83c5a3a29ed02bf786732ec35e68bf9162f3365/safetensors-0.8.0-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl)
+ + sympy==1.14.0 (from https://files.pythonhosted.org/packages/a2/09/77d55d46fd61b4a135c444fc97158ef34a095e5681d0a6c10b75bf356191/sympy-1.14.0-py3-none-any.whl)
+ + tokenizers==0.22.2 (from https://files.pythonhosted.org/packages/2e/76/932be4b50ef6ccedf9d3c6639b056a967a86258c6d9200643f01269211ca/tokenizers-0.22.2-cp39-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl)
+ + tomlkit==0.15.3 (from https://files.pythonhosted.org/packages/c3/49/6b0a22e69c844c0b18cb66c206bdd791693d0cf845badc5f84e6448f2192/tomlkit-0.15.3-py3-none-any.whl)
+ + torch==2.9.1+cu128 (from https://download-r2.pytorch.org/whl/cu128/torch-2.9.1%2Bcu128-cp311-cp311-manylinux_2_28_x86_64.whl)
+ + tqdm==4.70.1 (from https://files.pythonhosted.org/packages/a7/03/921a3d3c75785aca9ebfbfcabfbc3a1be12e2ab5265deb026d55a5a3f83e/tqdm-4.70.1-py3-none-any.whl)
+ + transformers==4.57.6 (from https://files.pythonhosted.org/packages/03/b8/e484ef633af3887baeeb4b6ad12743363af7cce68ae51e938e00aaa0529d/transformers-4.57.6-py3-none-any.whl)
+ + triton==3.5.1 (from https://download-r2.pytorch.org/whl/triton-3.5.1-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl)
+ + trove-classifiers==2026.9.21.13 (from https://files.pythonhosted.org/packages/30/81/0da8afb52a71d0a4f2bd3152357b1a441e393b286374802b9d3addab4ab5/trove_classifiers-2026.9.21.13-py3-none-any.whl)
+ + typing-extensions==4.16.0 (from https://files.pythonhosted.org/packages/49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl)
+ + urllib3==2.8.0 (from https://files.pythonhosted.org/packages/92/9d/c4e665119135114480843e7ab388fa94d8480650450e6f8e26b70d323a4c/urllib3-2.8.0-py3-none-any.whl)
+Using Python 3.11.18 environment at: <WORK>/data/providers/riboloop/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c
+Resolved 1 package in 1.09s
+   Building riboloop @ https://github.com/mbzuai-pai/RiboLoop/archive/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c.tar.gz
+      Built riboloop @ https://github.com/mbzuai-pai/RiboLoop/archive/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c.tar.gz
+Prepared 1 package in 814ms
+Installed 1 package in 31ms
+ + riboloop==0.1.0 (from https://github.com/mbzuai-pai/RiboLoop/archive/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c.tar.gz)
+Using Python 3.11.18 environment at: <WORK>/data/providers/riboloop/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c
+Checked 46 packages in 34ms
+All installed packages are compatible
+Fetching 9 files:   0%|          | 0/9 [00:00<?, ?it/s]Fetching 9 files:  89%|████████▉ | 8/9 [00:00<00:00, 14.27it/s]Fetching 9 files: 100%|██████████| 9/9 [00:06<00:00,  1.35it/s]
+Fetching 5 files:   0%|          | 0/5 [00:00<?, ?it/s]Fetching 5 files:  20%|██        | 1/5 [00:00<00:01,  3.21it/s]Fetching 5 files:  60%|██████    | 3/5 [00:00<00:00,  6.06it/s]Fetching 5 files: 100%|██████████| 5/5 [00:04<00:00,  1.15it/s]Fetching 5 files: 100%|██████████| 5/5 [00:04<00:00,  1.15it/s]
+Installed PyTorch 2.9.1 with CUDA 12.8.
+RiboLoop is ready for offline prediction. Resources: <WORK>/data/providers/riboloop
+setup took 123 s
+{
+ "build": "cuda",
+ "torch": "2.9.1+cu128",
+ "cuda": "12.8",
+ "reason": "Found the NVIDIA RTX 5000 Ada Generation with NVIDIA driver 570.195.03, which supports Studio's CUDA build (CUDA 12.8).",
+ "warning": null,
+ "gpu": {
+  "name": "NVIDIA RTX 5000 Ada Generation",
+  "driver": "570.195.03",
+  "compute_capability": "8.9",
+  "index": 0,
+  "bus_id": "00000000:55:00.0"
+ },
+ "verified": {
+  "torch": "2.9.1+cu128",
+  "cuda": "12.8",
+  "cuda_available": true,
+  "difference": 4.76837158203125e-07,
+  "device": "NVIDIA RTX 5000 Ada Generation",
+  "device_index": 0,
+  "compute_capability": "8.9"
+ },
+ "lock": "linux-x86_64-cuda.txt",
+ "lock_sha256": "b8b327ca16955b25090e604c94183a5fc907dd9c5f45e03aa724304d3c17aae6",
+ "source": "package indexes"
+}
+4.7G	<WORK>/data/providers/riboloop/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c
+{
+ "installed": true,
+ "build": "cuda",
+ "version": "2.9.1+cu128",
+ "label": "PyTorch 2.9.1 with CUDA 12.8",
+ "reason": "Found the NVIDIA RTX 5000 Ada Generation with NVIDIA driver 570.195.03, which supports Studio's CUDA build (CUDA 12.8).",
+ "recommended_build": "cuda",
+ "recommended_reason": "Found the NVIDIA RTX 5000 Ada Generation with NVIDIA driver 570.195.03, which supports Studio's CUDA build (CUDA 12.8).",
+ "nvidia_gpu": {
+  "name": "NVIDIA RTX 5000 Ada Generation",
+  "driver": "570.195.03",
+  "compute_capability": "8.9",
+  "index": 0,
+  "bus_id": "00000000:55:00.0",
+  "usable": true,
+  "problem": null
+ },
+ "gpu_unused": false,
+ "switch_to": "cpu",
+ "switch_command": "<checkout>/.venv/bin/python -m isd_studio.runtime --install-riboloop --torch cpu",
+ "switch_download": "about 237 MB to download, about 869 MB once installed",
+ "cpu_setup_command": null,
+ "note": null
+}
+
+== 5. Resources for the release gate (about 5 GB) (18:39:58 UTC)
+RiboLoop source: PolyForm Noncommercial 1.0.0 (https://github.com/mbzuai-pai/RiboLoop). Weights and heads: CC BY-NC 4.0 (https://huggingface.co/mbzuai-pai-lab).
+Obtain the separately licensed runtime and requested official resources? [y/N] Fetching 9 files:   0%|          | 0/9 [00:00<?, ?it/s]Fetching 9 files:  89%|████████▉ | 8/9 [00:00<00:00, 11.77it/s]Fetching 9 files:  89%|████████▉ | 8/9 [00:20<00:02,  2.50s/it]Fetching 9 files: 100%|██████████| 9/9 [00:20<00:00,  2.31s/it]Fetching 9 files: 100%|██████████| 9/9 [00:20<00:00,  2.31s/it]
+RiboLoop source: PolyForm Noncommercial 1.0.0 (https://github.com/mbzuai-pai/RiboLoop). Weights and heads: CC BY-NC 4.0 (https://huggingface.co/mbzuai-pai-lab).
+Obtain the separately licensed runtime and requested official resources? [y/N] Fetching 9 files:   0%|          | 0/9 [00:00<?, ?it/s]Fetching 9 files:  89%|████████▉ | 8/9 [00:00<00:00, 10.19it/s]Fetching 9 files: 100%|██████████| 9/9 [00:10<00:00,  1.21s/it]
+RiboLoop source: PolyForm Noncommercial 1.0.0 (https://github.com/mbzuai-pai/RiboLoop). Weights and heads: CC BY-NC 4.0 (https://huggingface.co/mbzuai-pai-lab).
+Obtain the separately licensed runtime and requested official resources? [y/N] Fetching 9 files:   0%|          | 0/9 [00:00<?, ?it/s]Fetching 9 files:  89%|████████▉ | 8/9 [00:00<00:00, 10.53it/s]Fetching 9 files:  89%|████████▉ | 8/9 [00:20<00:02,  2.50s/it]Fetching 9 files: 100%|██████████| 9/9 [00:31<00:00,  3.51s/it]Fetching 9 files: 100%|██████████| 9/9 [00:31<00:00,  3.51s/it]
+RiboLoop source: PolyForm Noncommercial 1.0.0 (https://github.com/mbzuai-pai/RiboLoop). Weights and heads: CC BY-NC 4.0 (https://huggingface.co/mbzuai-pai-lab).
+Obtain the separately licensed runtime and requested official resources? [y/N] Fetching 3 files:   0%|          | 0/3 [00:00<?, ?it/s]Fetching 3 files: 100%|██████████| 3/3 [00:00<00:00,  8.39it/s]Fetching 3 files: 100%|██████████| 3/3 [00:00<00:00,  8.38it/s]
+RiboLoop source: PolyForm Noncommercial 1.0.0 (https://github.com/mbzuai-pai/RiboLoop). Weights and heads: CC BY-NC 4.0 (https://huggingface.co/mbzuai-pai-lab).
+Obtain the separately licensed runtime and requested official resources? [y/N] Fetching 5 files:   0%|          | 0/5 [00:00<?, ?it/s]Fetching 5 files: 100%|██████████| 5/5 [00:00<00:00, 760.17it/s]
+RiboLoop source: PolyForm Noncommercial 1.0.0 (https://github.com/mbzuai-pai/RiboLoop). Weights and heads: CC BY-NC 4.0 (https://huggingface.co/mbzuai-pai-lab).
+Obtain the separately licensed runtime and requested official resources? [y/N] Fetching 5 files:   0%|          | 0/5 [00:00<?, ?it/s]Fetching 5 files:  60%|██████    | 3/5 [00:00<00:00,  7.43it/s]Fetching 5 files: 100%|██████████| 5/5 [00:03<00:00,  1.39it/s]
+RiboLoop source: PolyForm Noncommercial 1.0.0 (https://github.com/mbzuai-pai/RiboLoop). Weights and heads: CC BY-NC 4.0 (https://huggingface.co/mbzuai-pai-lab).
+Obtain the separately licensed runtime and requested official resources? [y/N] Fetching 5 files:   0%|          | 0/5 [00:00<?, ?it/s]Fetching 5 files:  60%|██████    | 3/5 [00:00<00:00,  6.78it/s]Fetching 5 files: 100%|██████████| 5/5 [00:04<00:00,  1.20it/s]
+RiboLoop source: PolyForm Noncommercial 1.0.0 (https://github.com/mbzuai-pai/RiboLoop). Weights and heads: CC BY-NC 4.0 (https://huggingface.co/mbzuai-pai-lab).
+Obtain the separately licensed runtime and requested official resources? [y/N] Fetching 4 files:   0%|          | 0/4 [00:00<?, ?it/s]Fetching 4 files:  75%|███████▌  | 3/4 [00:00<00:00,  7.52it/s]Fetching 4 files: 100%|██████████| 4/4 [00:07<00:00,  1.83s/it]
+RiboLoop source: PolyForm Noncommercial 1.0.0 (https://github.com/mbzuai-pai/RiboLoop). Weights and heads: CC BY-NC 4.0 (https://huggingface.co/mbzuai-pai-lab).
+Obtain the separately licensed runtime and requested official resources? [y/N] Fetching 5 files:   0%|          | 0/5 [00:00<?, ?it/s]Fetching 5 files:  60%|██████    | 3/5 [00:00<00:00,  6.83it/s]Fetching 5 files: 100%|██████████| 5/5 [00:06<00:00,  1.31s/it]
+RiboLoop source: PolyForm Noncommercial 1.0.0 (https://github.com/mbzuai-pai/RiboLoop). Weights and heads: CC BY-NC 4.0 (https://huggingface.co/mbzuai-pai-lab).
+Obtain the separately licensed runtime and requested official resources? [y/N] Fetching 5 files:   0%|          | 0/5 [00:00<?, ?it/s]Fetching 5 files:  60%|██████    | 3/5 [00:00<00:00,  6.54it/s]Fetching 5 files: 100%|██████████| 5/5 [00:03<00:00,  1.53it/s]
+RiboLoop source: PolyForm Noncommercial 1.0.0 (https://github.com/mbzuai-pai/RiboLoop). Weights and heads: CC BY-NC 4.0 (https://huggingface.co/mbzuai-pai-lab).
+Obtain the separately licensed runtime and requested official resources? [y/N] Fetching 5 files:   0%|          | 0/5 [00:00<?, ?it/s]Fetching 5 files:  60%|██████    | 3/5 [00:00<00:00,  6.16it/s]Fetching 5 files: 100%|██████████| 5/5 [00:04<00:00,  1.06it/s]
+RiboLoop source: PolyForm Noncommercial 1.0.0 (https://github.com/mbzuai-pai/RiboLoop). Weights and heads: CC BY-NC 4.0 (https://huggingface.co/mbzuai-pai-lab).
+Obtain the separately licensed runtime and requested official resources? [y/N] Fetching 4 files:   0%|          | 0/4 [00:00<?, ?it/s]Fetching 4 files:  75%|███████▌  | 3/4 [00:00<00:00,  7.02it/s]Fetching 4 files: 100%|██████████| 4/4 [00:05<00:00,  1.41s/it]
+RiboLoop source: PolyForm Noncommercial 1.0.0 (https://github.com/mbzuai-pai/RiboLoop). Weights and heads: CC BY-NC 4.0 (https://huggingface.co/mbzuai-pai-lab).
+Obtain the separately licensed runtime and requested official resources? [y/N] Fetching 5 files:   0%|          | 0/5 [00:00<?, ?it/s]Fetching 5 files:  60%|██████    | 3/5 [00:00<00:00,  7.02it/s]Fetching 5 files:  80%|████████  | 4/5 [00:00<00:00,  9.36it/s]Fetching 5 files: 100%|██████████| 5/5 [00:04<00:00,  1.22it/s]
+RiboLoop source: PolyForm Noncommercial 1.0.0 (https://github.com/mbzuai-pai/RiboLoop). Weights and heads: CC BY-NC 4.0 (https://huggingface.co/mbzuai-pai-lab).
+Obtain the separately licensed runtime and requested official resources? [y/N] Fetching 5 files:   0%|          | 0/5 [00:00<?, ?it/s]Fetching 5 files:  60%|██████    | 3/5 [00:00<00:00,  7.49it/s]Fetching 5 files: 100%|██████████| 5/5 [00:03<00:00,  1.49it/s]
+RiboLoop source: PolyForm Noncommercial 1.0.0 (https://github.com/mbzuai-pai/RiboLoop). Weights and heads: CC BY-NC 4.0 (https://huggingface.co/mbzuai-pai-lab).
+Obtain the separately licensed runtime and requested official resources? [y/N] Fetching 5 files:   0%|          | 0/5 [00:00<?, ?it/s]Fetching 5 files:  60%|██████    | 3/5 [00:00<00:00,  5.39it/s]Fetching 5 files: 100%|██████████| 5/5 [00:03<00:00,  1.28it/s]
+RiboLoop source: PolyForm Noncommercial 1.0.0 (https://github.com/mbzuai-pai/RiboLoop). Weights and heads: CC BY-NC 4.0 (https://huggingface.co/mbzuai-pai-lab).
+Obtain the separately licensed runtime and requested official resources? [y/N] Fetching 4 files:   0%|          | 0/4 [00:00<?, ?it/s]Fetching 4 files:  75%|███████▌  | 3/4 [00:00<00:00,  7.52it/s]Fetching 4 files: 100%|██████████| 4/4 [00:04<00:00,  1.18s/it]
+RiboLoop source: PolyForm Noncommercial 1.0.0 (https://github.com/mbzuai-pai/RiboLoop). Weights and heads: CC BY-NC 4.0 (https://huggingface.co/mbzuai-pai-lab).
+Obtain the separately licensed runtime and requested official resources? [y/N] Fetching 5 files:   0%|          | 0/5 [00:00<?, ?it/s]Fetching 5 files:  60%|██████    | 3/5 [00:00<00:00,  7.79it/s]Fetching 5 files: 100%|██████████| 5/5 [00:04<00:00,  1.05it/s]
+RiboLoop source: PolyForm Noncommercial 1.0.0 (https://github.com/mbzuai-pai/RiboLoop). Weights and heads: CC BY-NC 4.0 (https://huggingface.co/mbzuai-pai-lab).
+Obtain the separately licensed runtime and requested official resources? [y/N] Fetching 5 files:   0%|          | 0/5 [00:00<?, ?it/s]Fetching 5 files:  60%|██████    | 3/5 [00:00<00:00,  6.72it/s]Fetching 5 files: 100%|██████████| 5/5 [00:03<00:00,  1.54it/s]
+RiboLoop source: PolyForm Noncommercial 1.0.0 (https://github.com/mbzuai-pai/RiboLoop). Weights and heads: CC BY-NC 4.0 (https://huggingface.co/mbzuai-pai-lab).
+Obtain the separately licensed runtime and requested official resources? [y/N] Fetching 5 files:   0%|          | 0/5 [00:00<?, ?it/s]Fetching 5 files:  60%|██████    | 3/5 [00:00<00:00,  6.42it/s]Fetching 5 files: 100%|██████████| 5/5 [00:04<00:00,  1.12it/s]
+RiboLoop source: PolyForm Noncommercial 1.0.0 (https://github.com/mbzuai-pai/RiboLoop). Weights and heads: CC BY-NC 4.0 (https://huggingface.co/mbzuai-pai-lab).
+Obtain the separately licensed runtime and requested official resources? [y/N] Fetching 4 files:   0%|          | 0/4 [00:00<?, ?it/s]Fetching 4 files:  75%|███████▌  | 3/4 [00:00<00:00,  6.91it/s]Fetching 4 files: 100%|██████████| 4/4 [00:05<00:00,  1.30s/it]
+Optional research resources: RiboLoop SAE Concept Atlas v2.1 reports from https://riboloop-sae-atlas.hf.space/data
+Concept definitions and their source terms: https://huggingface.co/datasets/mbzuai-pai-lab/RiboLoop-SAE-Concepts
+Optional RiboLoop code: PolyForm Noncommercial 1.0.0 — https://github.com/mbzuai-pai/RiboLoop/blob/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c/LICENSE
+If needed, uv will install the separate local RiboLoop/PyTorch environment.
+Dictionary and compatible backbone: CC BY-NC 4.0. Source: https://huggingface.co/mbzuai-pai-lab/RiboLoop-SAE-10M16X-Final
+Setup also fetches the published dictionary's pinned inference helper for local use.
+Local evidence directory: <WORK>/data/atlas
+Acquire these separately licensed resources for permitted use? [y/N] Fetching 9 files:   0%|          | 0/9 [00:00<?, ?it/s]Fetching 9 files:  89%|████████▉ | 8/9 [00:00<00:00, 13.20it/s]Fetching 9 files: 100%|██████████| 9/9 [00:06<00:00,  1.31it/s]
+Fetching 5 files:   0%|          | 0/5 [00:00<?, ?it/s]Fetching 5 files:  20%|██        | 1/5 [00:00<00:01,  2.25it/s]Fetching 5 files:  80%|████████  | 4/5 [00:00<00:00,  7.31it/s]Fetching 5 files: 100%|██████████| 5/5 [00:09<00:00,  1.95s/it]
+Indexed 72 binary concepts from Atlas v2.1
+RiboLoop-SAE-10M16X-Final ready for offline inspection (72 concept reports).
+Optional research resources: RiboLoop SAE Concept Atlas v2.1 reports from https://riboloop-sae-atlas.hf.space/data
+Concept definitions and their source terms: https://huggingface.co/datasets/mbzuai-pai-lab/RiboLoop-SAE-Concepts
+Optional RiboLoop code: PolyForm Noncommercial 1.0.0 — https://github.com/mbzuai-pai/RiboLoop/blob/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c/LICENSE
+If needed, uv will install the separate local RiboLoop/PyTorch environment.
+Dictionary and compatible backbone: CC BY-NC 4.0. Source: https://huggingface.co/mbzuai-pai-lab/RiboLoop-SAE-100M16X-Final
+Setup also fetches the published dictionary's pinned inference helper for local use.
+Local evidence directory: <WORK>/data/atlas
+Acquire these separately licensed resources for permitted use? [y/N] Fetching 9 files:   0%|          | 0/9 [00:00<?, ?it/s]Fetching 9 files:  89%|████████▉ | 8/9 [00:00<00:00,  8.67it/s]Fetching 9 files:  89%|████████▉ | 8/9 [00:20<00:02,  2.50s/it]Fetching 9 files: 100%|██████████| 9/9 [00:27<00:00,  3.06s/it]Fetching 9 files: 100%|██████████| 9/9 [00:27<00:00,  3.06s/it]
+Fetching 5 files:   0%|          | 0/5 [00:00<?, ?it/s]Fetching 5 files:  20%|██        | 1/5 [00:00<00:02,  1.88it/s]Fetching 5 files:  40%|████      | 2/5 [00:00<00:01,  2.75it/s]Fetching 5 files: 100%|██████████| 5/5 [00:24<00:00,  4.93s/it]Fetching 5 files: 100%|██████████| 5/5 [00:24<00:00,  4.93s/it]
+Indexed 72 binary concepts from Atlas v2.1
+RiboLoop-SAE-100M16X-Final ready for offline inspection (72 concept reports).
+Optional research resources: RiboLoop SAE Concept Atlas v2.1 reports from https://riboloop-sae-atlas.hf.space/data
+Concept definitions and their source terms: https://huggingface.co/datasets/mbzuai-pai-lab/RiboLoop-SAE-Concepts
+Optional RiboLoop code: PolyForm Noncommercial 1.0.0 — https://github.com/mbzuai-pai/RiboLoop/blob/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c/LICENSE
+If needed, uv will install the separate local RiboLoop/PyTorch environment.
+Dictionary and compatible backbone: CC BY-NC 4.0. Source: https://huggingface.co/mbzuai-pai-lab/RiboLoop-SAE-33M16X-T5
+Setup also fetches the published dictionary's pinned inference helper for local use.
+Local evidence directory: <WORK>/data/atlas
+Acquire these separately licensed resources for permitted use? [y/N] Fetching 9 files:   0%|          | 0/9 [00:00<?, ?it/s]Fetching 9 files:  89%|████████▉ | 8/9 [00:00<00:00, 10.97it/s]Fetching 9 files: 100%|██████████| 9/9 [00:11<00:00,  1.29s/it]
+Fetching 5 files:   0%|          | 0/5 [00:00<?, ?it/s]Fetching 5 files:  20%|██        | 1/5 [00:00<00:01,  2.82it/s]Fetching 5 files:  40%|████      | 2/5 [00:00<00:00,  4.31it/s]Fetching 5 files:  80%|████████  | 4/5 [00:00<00:00,  6.32it/s]Fetching 5 files: 100%|██████████| 5/5 [00:10<00:00,  2.01s/it]
+Indexed 72 binary concepts from Atlas v2.1
+RiboLoop-SAE-33M16X-T5 ready for offline inspection (72 concept reports).
+Optional research resources: RiboLoop SAE Concept Atlas v2.1 reports from https://riboloop-sae-atlas.hf.space/data
+Concept definitions and their source terms: https://huggingface.co/datasets/mbzuai-pai-lab/RiboLoop-SAE-Concepts
+Optional RiboLoop code: PolyForm Noncommercial 1.0.0 — https://github.com/mbzuai-pai/RiboLoop/blob/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c/LICENSE
+If needed, uv will install the separate local RiboLoop/PyTorch environment.
+Dictionary and compatible backbone: CC BY-NC 4.0. Source: https://huggingface.co/mbzuai-pai-lab/RiboLoop-SAE-33M16X-Coda
+Setup also fetches the published dictionary's pinned inference helper for local use.
+Local evidence directory: <WORK>/data/atlas
+Acquire these separately licensed resources for permitted use? [y/N] Fetching 9 files:   0%|          | 0/9 [00:00<?, ?it/s]Fetching 9 files: 100%|██████████| 9/9 [00:00<00:00, 790.73it/s]
+Fetching 5 files:   0%|          | 0/5 [00:00<?, ?it/s]Fetching 5 files:  20%|██        | 1/5 [00:00<00:01,  2.77it/s]Fetching 5 files:  60%|██████    | 3/5 [00:00<00:00,  4.66it/s]Fetching 5 files: 100%|██████████| 5/5 [00:10<00:00,  2.07s/it]Fetching 5 files: 100%|██████████| 5/5 [00:10<00:00,  2.07s/it]
+Indexed 72 binary concepts from Atlas v2.1
+RiboLoop-SAE-33M16X-Coda ready for offline inspection (72 concept reports).
+Optional research resources: RiboLoop SAE Concept Atlas v2.1 reports from https://riboloop-sae-atlas.hf.space/data
+Concept definitions and their source terms: https://huggingface.co/datasets/mbzuai-pai-lab/RiboLoop-SAE-Concepts
+Optional RiboLoop code: PolyForm Noncommercial 1.0.0 — https://github.com/mbzuai-pai/RiboLoop/blob/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c/LICENSE
+If needed, uv will install the separate local RiboLoop/PyTorch environment.
+Dictionary and compatible backbone: CC BY-NC 4.0. Source: https://huggingface.co/mbzuai-pai-lab/RiboLoop-SAE-160M16X-Prelude
+Setup also fetches the published dictionary's pinned inference helper for local use.
+Local evidence directory: <WORK>/data/atlas
+Acquire these separately licensed resources for permitted use? [y/N] Fetching 9 files:   0%|          | 0/9 [00:00<?, ?it/s]Fetching 9 files:  89%|████████▉ | 8/9 [00:00<00:00,  8.14it/s]Fetching 9 files:  89%|████████▉ | 8/9 [00:20<00:02,  2.50s/it]Fetching 9 files: 100%|██████████| 9/9 [00:31<00:00,  3.49s/it]Fetching 9 files: 100%|██████████| 9/9 [00:31<00:00,  3.49s/it]
+Fetching 5 files:   0%|          | 0/5 [00:00<?, ?it/s]Fetching 5 files:  20%|██        | 1/5 [00:00<00:01,  2.74it/s]Fetching 5 files:  40%|████      | 2/5 [00:00<00:00,  4.29it/s]Fetching 5 files:  80%|████████  | 4/5 [00:00<00:00,  6.66it/s]Fetching 5 files: 100%|██████████| 5/5 [00:19<00:00,  3.99s/it]
+Indexed 72 binary concepts from Atlas v2.1
+RiboLoop-SAE-160M16X-Prelude ready for offline inspection (72 concept reports).
+Optional research resources: RiboLoop SAE Concept Atlas v2.1 reports from https://riboloop-sae-atlas.hf.space/data
+Concept definitions and their source terms: https://huggingface.co/datasets/mbzuai-pai-lab/RiboLoop-SAE-Concepts
+Optional RiboLoop code: PolyForm Noncommercial 1.0.0 — https://github.com/mbzuai-pai/RiboLoop/blob/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c/LICENSE
+If needed, uv will install the separate local RiboLoop/PyTorch environment.
+Dictionary and compatible backbone: CC BY-NC 4.0. Source: https://huggingface.co/mbzuai-pai-lab/RiboLoop-SAE-160M16X-T1
+Setup also fetches the published dictionary's pinned inference helper for local use.
+Local evidence directory: <WORK>/data/atlas
+Acquire these separately licensed resources for permitted use? [y/N] Fetching 9 files:   0%|          | 0/9 [00:00<?, ?it/s]Fetching 9 files: 100%|██████████| 9/9 [00:00<00:00, 818.35it/s]
+Fetching 5 files:   0%|          | 0/5 [00:00<?, ?it/s]Fetching 5 files:  20%|██        | 1/5 [00:00<00:01,  2.73it/s]Fetching 5 files:  60%|██████    | 3/5 [00:00<00:00,  6.11it/s]Fetching 5 files: 100%|██████████| 5/5 [00:13<00:00,  2.65s/it]Fetching 5 files: 100%|██████████| 5/5 [00:13<00:00,  2.65s/it]
+Indexed 72 binary concepts from Atlas v2.1
+RiboLoop-SAE-160M16X-T1 ready for offline inspection (72 concept reports).
+Optional research resources: RiboLoop SAE Concept Atlas v2.1 reports from https://riboloop-sae-atlas.hf.space/data
+Concept definitions and their source terms: https://huggingface.co/datasets/mbzuai-pai-lab/RiboLoop-SAE-Concepts
+Optional RiboLoop code: PolyForm Noncommercial 1.0.0 — https://github.com/mbzuai-pai/RiboLoop/blob/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c/LICENSE
+If needed, uv will install the separate local RiboLoop/PyTorch environment.
+Dictionary and compatible backbone: CC BY-NC 4.0. Source: https://huggingface.co/mbzuai-pai-lab/RiboLoop-SAE-160M16X-T2
+Setup also fetches the published dictionary's pinned inference helper for local use.
+Local evidence directory: <WORK>/data/atlas
+Acquire these separately licensed resources for permitted use? [y/N] Fetching 9 files:   0%|          | 0/9 [00:00<?, ?it/s]Fetching 9 files: 100%|██████████| 9/9 [00:00<00:00, 806.10it/s]
+Fetching 5 files:   0%|          | 0/5 [00:00<?, ?it/s]Fetching 5 files:  20%|██        | 1/5 [00:00<00:02,  1.91it/s]Fetching 5 files:  60%|██████    | 3/5 [00:00<00:00,  4.40it/s]Fetching 5 files: 100%|██████████| 5/5 [00:13<00:00,  2.79s/it]Fetching 5 files: 100%|██████████| 5/5 [00:13<00:00,  2.79s/it]
+Indexed 72 binary concepts from Atlas v2.1
+RiboLoop-SAE-160M16X-T2 ready for offline inspection (72 concept reports).
+Optional research resources: RiboLoop SAE Concept Atlas v2.1 reports from https://riboloop-sae-atlas.hf.space/data
+Concept definitions and their source terms: https://huggingface.co/datasets/mbzuai-pai-lab/RiboLoop-SAE-Concepts
+Optional RiboLoop code: PolyForm Noncommercial 1.0.0 — https://github.com/mbzuai-pai/RiboLoop/blob/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c/LICENSE
+If needed, uv will install the separate local RiboLoop/PyTorch environment.
+Dictionary and compatible backbone: CC BY-NC 4.0. Source: https://huggingface.co/mbzuai-pai-lab/RiboLoop-SAE-160M16X-T3
+Setup also fetches the published dictionary's pinned inference helper for local use.
+Local evidence directory: <WORK>/data/atlas
+Acquire these separately licensed resources for permitted use? [y/N] Fetching 9 files:   0%|          | 0/9 [00:00<?, ?it/s]Fetching 9 files: 100%|██████████| 9/9 [00:00<00:00, 809.28it/s]
+Fetching 5 files:   0%|          | 0/5 [00:00<?, ?it/s]Fetching 5 files:  20%|██        | 1/5 [00:00<00:01,  2.12it/s]Fetching 5 files:  60%|██████    | 3/5 [00:00<00:00,  5.17it/s]Fetching 5 files: 100%|██████████| 5/5 [00:14<00:00,  2.82s/it]Fetching 5 files: 100%|██████████| 5/5 [00:14<00:00,  2.82s/it]
+Indexed 72 binary concepts from Atlas v2.1
+RiboLoop-SAE-160M16X-T3 ready for offline inspection (72 concept reports).
+Optional research resources: RiboLoop SAE Concept Atlas v2.1 reports from https://riboloop-sae-atlas.hf.space/data
+Concept definitions and their source terms: https://huggingface.co/datasets/mbzuai-pai-lab/RiboLoop-SAE-Concepts
+Optional RiboLoop code: PolyForm Noncommercial 1.0.0 — https://github.com/mbzuai-pai/RiboLoop/blob/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c/LICENSE
+If needed, uv will install the separate local RiboLoop/PyTorch environment.
+Dictionary and compatible backbone: CC BY-NC 4.0. Source: https://huggingface.co/mbzuai-pai-lab/RiboLoop-SAE-160M16X-T4
+Setup also fetches the published dictionary's pinned inference helper for local use.
+Local evidence directory: <WORK>/data/atlas
+Acquire these separately licensed resources for permitted use? [y/N] Fetching 9 files:   0%|          | 0/9 [00:00<?, ?it/s]Fetching 9 files: 100%|██████████| 9/9 [00:00<00:00, 896.35it/s]
+Fetching 5 files:   0%|          | 0/5 [00:00<?, ?it/s]Fetching 5 files:  20%|██        | 1/5 [00:00<00:01,  2.29it/s]Fetching 5 files:  60%|██████    | 3/5 [00:00<00:00,  5.52it/s]Fetching 5 files: 100%|██████████| 5/5 [00:12<00:00,  2.59s/it]Fetching 5 files: 100%|██████████| 5/5 [00:12<00:00,  2.59s/it]
+Indexed 72 binary concepts from Atlas v2.1
+RiboLoop-SAE-160M16X-T4 ready for offline inspection (72 concept reports).
+Optional research resources: RiboLoop SAE Concept Atlas v2.1 reports from https://riboloop-sae-atlas.hf.space/data
+Concept definitions and their source terms: https://huggingface.co/datasets/mbzuai-pai-lab/RiboLoop-SAE-Concepts
+Optional RiboLoop code: PolyForm Noncommercial 1.0.0 — https://github.com/mbzuai-pai/RiboLoop/blob/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c/LICENSE
+If needed, uv will install the separate local RiboLoop/PyTorch environment.
+Dictionary and compatible backbone: CC BY-NC 4.0. Source: https://huggingface.co/mbzuai-pai-lab/RiboLoop-SAE-160M16X-T5
+Setup also fetches the published dictionary's pinned inference helper for local use.
+Local evidence directory: <WORK>/data/atlas
+Acquire these separately licensed resources for permitted use? [y/N] Fetching 9 files:   0%|          | 0/9 [00:00<?, ?it/s]Fetching 9 files: 100%|██████████| 9/9 [00:00<00:00, 861.37it/s]
+Fetching 5 files:   0%|          | 0/5 [00:00<?, ?it/s]Fetching 5 files:  20%|██        | 1/5 [00:00<00:01,  2.81it/s]Fetching 5 files:  60%|██████    | 3/5 [00:00<00:00,  6.36it/s]Fetching 5 files: 100%|██████████| 5/5 [00:16<00:00,  3.37s/it]Fetching 5 files: 100%|██████████| 5/5 [00:16<00:00,  3.37s/it]
+Indexed 72 binary concepts from Atlas v2.1
+RiboLoop-SAE-160M16X-T5 ready for offline inspection (72 concept reports).
+Optional research resources: RiboLoop SAE Concept Atlas v2.1 reports from https://riboloop-sae-atlas.hf.space/data
+Concept definitions and their source terms: https://huggingface.co/datasets/mbzuai-pai-lab/RiboLoop-SAE-Concepts
+Optional RiboLoop code: PolyForm Noncommercial 1.0.0 — https://github.com/mbzuai-pai/RiboLoop/blob/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c/LICENSE
+If needed, uv will install the separate local RiboLoop/PyTorch environment.
+Dictionary and compatible backbone: CC BY-NC 4.0. Source: https://huggingface.co/mbzuai-pai-lab/RiboLoop-SAE-160M16X-Coda
+Setup also fetches the published dictionary's pinned inference helper for local use.
+Local evidence directory: <WORK>/data/atlas
+Acquire these separately licensed resources for permitted use? [y/N] Fetching 9 files:   0%|          | 0/9 [00:00<?, ?it/s]Fetching 9 files: 100%|██████████| 9/9 [00:00<00:00, 874.58it/s]
+Fetching 5 files:   0%|          | 0/5 [00:00<?, ?it/s]Fetching 5 files:  20%|██        | 1/5 [00:00<00:01,  2.90it/s]Fetching 5 files:  40%|████      | 2/5 [00:00<00:00,  4.23it/s]Fetching 5 files:  80%|████████  | 4/5 [00:00<00:00,  5.89it/s]Fetching 5 files: 100%|██████████| 5/5 [00:17<00:00,  3.40s/it]
+Indexed 72 binary concepts from Atlas v2.1
+RiboLoop-SAE-160M16X-Coda ready for offline inspection (72 concept reports).
+
+== 6. Device list and a prediction on the GPU, with its provenance (18:51:55 UTC)
+devices: {'cpu': 'CPU', 'cuda': 'NVIDIA RTX 5000 Ada Generation'}
+device cuda | NVIDIA RTX 5000 Ada Generation | torch 2.9.1+cu128 | precision float32 | top {'label': 'tRNA', 'probability': 0.9999953508377075}
+PASS: the prediction ran on the GPU with the CUDA build setup installed
+
+== 7. Release gate on CPU and CUDA, with the environment setup made (18:52:16 UTC)
+Downloading numpy (16.1MiB)
+Downloading scikit-learn (8.9MiB)
+Downloading pyarrow (52.5MiB)
+Downloading scipy (33.7MiB)
+ Downloaded scikit-learn
+ Downloaded numpy
+ Downloaded scipy
+ Downloaded pyarrow
+Installed 8 packages in 562ms
+[        pass] models · 10M-Alpha revision: f45fbee7d60a
+[        pass] models · 10M-Alpha weights checksum: fd7b8f3a8fc4bdee
+[        pass] models · 10M-Alpha embedding width: registry 640, config 640, states [1022, 640]
+[        pass] models · 10M-Alpha native length: max positions 1024, 1,022 nt → 1024 tokens, upstream 1,023 nt refused: IndexError, Studio 1,023 nt refused
+[        pass] models · 10M-Alpha Alpha depth range: config K 4–20 (default 12); Studio accepts 4–20
+[        pass] models · 10M-Alpha released heads need K=12: refused: Released Alpha heads require depth K=12.
+[        pass] models · 100M-Alpha revision: 13b57da1fc14
+[        pass] models · 100M-Alpha weights checksum: 85b8384de95ea2f3
+[        pass] models · 100M-Alpha embedding width: registry 2048, config 2048, states [1022, 2048]
+[        pass] models · 100M-Alpha native length: max positions 1024, 1,022 nt → 1024 tokens, upstream 1,023 nt refused: IndexError, Studio 1,023 nt refused
+[        pass] models · 100M-Alpha Alpha depth range: config K 4–16 (default 12); Studio accepts 4–16
+[        pass] models · 100M-Alpha released heads need K=12: refused: Released Alpha heads require depth K=12.
+[        pass] models · 33M-Beta revision: a4e727bff425
+[        pass] models · 33M-Beta weights checksum: 869221f6c45e4a8f
+[        pass] models · 33M-Beta embedding width: registry 768, config 768, states [1022, 768]
+[        pass] models · 33M-Beta native length: max positions 1024, 1,022 nt → 1024 tokens, upstream 1,023 nt refused: ValueError, Studio 1,023 nt refused
+[        pass] models · 33M-Beta fixed depth T=5: config layout P1/R2/C1, T=5; depth 6 refused; depth 5 accepted
+[        pass] models · 160M-Beta revision: 9fcbc7d73045
+[        pass] models · 160M-Beta weights checksum: d18bf1e7641742d4
+[        pass] models · 160M-Beta embedding width: registry 1280, config 1280, states [1022, 1280]
+[        pass] models · 160M-Beta native length: max positions 1024, 1,022 nt → 1024 tokens, upstream 1,023 nt refused: ValueError, Studio 1,023 nt refused
+[        pass] models · 160M-Beta fixed depth T=5: config layout P1/R6/C1, T=5; depth 6 refused; depth 5 accepted
+[        pass] models · input refused: T: refused: Enter one RNA sequence using A, C, G and U.
+[        pass] models · input refused: N: refused: Enter one RNA sequence using A, C, G and U.
+[        pass] models · input refused: empty: refused: Enter a sequence between 1 and 1,022 nucleotides.
+[        pass] models · input refused: 1,023 nt: refused: Enter a sequence between 1 and 1,022 nucleotides.
+[        pass] models · input refused: duplicate IDs: refused: Each record needs a unique, nonempty ID.
+[        info] models · 100M-Alpha SAE backbone a7371b39 vs model pin: identical weights
+[        info] models · 10M-Alpha SAE backbone 34277cf3 vs model pin: identical weights
+[        info] models · 160M-Beta SAE backbone 8f1f8d93 vs model pin: identical weights
+[        info] models · 33M-Beta SAE backbone 027c95a2 vs model pin: identical weights
+[        pass] embeddings · 10M-Alpha K=12 nucleotide rows (cpu): max_abs 6.38e-06, max_rel 0.167, max_value 5.14
+[        pass] embeddings · 10M-Alpha K=12 sequence mean (cpu): max_abs 1.91e-06, max_rel 0.0123, max_value 4.68
+[        pass] embeddings · 10M-Alpha K=12 pooling consistency (cpu): max_abs 2.38e-07, max_rel 5.97e-05, max_value 4.68
+[        pass] embeddings · 10M-Alpha K=4 nucleotide rows (cpu): max_abs 3.81e-06, max_rel 0.126, max_value 5.07
+[        pass] embeddings · 10M-Alpha K=4 sequence mean (cpu): max_abs 7.15e-07, max_rel 0.014, max_value 4.45
+[        pass] embeddings · 10M-Alpha K=4 pooling consistency (cpu): max_abs 2.38e-07, max_rel 1.71e-05, max_value 4.45
+[        pass] embeddings · 10M-Alpha K=20 nucleotide rows (cpu): max_abs 3.43e-06, max_rel 0.101, max_value 5.19
+[        pass] embeddings · 10M-Alpha K=20 sequence mean (cpu): max_abs 2.15e-06, max_rel 0.00192, max_value 4.78
+[        pass] embeddings · 10M-Alpha K=20 pooling consistency (cpu): max_abs 4.77e-07, max_rel 9.13e-05, max_value 4.78
+[        pass] embeddings · 100M-Alpha K=12 nucleotide rows (cpu): max_abs 1e-05, max_rel 1.66, max_value 28.4
+[        pass] embeddings · 100M-Alpha K=12 sequence mean (cpu): max_abs 2.62e-06, max_rel 0.232, max_value 28.4
+[        pass] embeddings · 100M-Alpha K=12 pooling consistency (cpu): max_abs 1.91e-06, max_rel 0.00384, max_value 28.4
+[        pass] embeddings · 100M-Alpha K=4 nucleotide rows (cpu): max_abs 8.58e-06, max_rel 0.537, max_value 25.8
+[        pass] embeddings · 100M-Alpha K=4 sequence mean (cpu): max_abs 3.34e-06, max_rel 0.0142, max_value 24.4
+[        pass] embeddings · 100M-Alpha K=4 pooling consistency (cpu): max_abs 9.54e-07, max_rel 0.00107, max_value 24.4
+[        pass] embeddings · 100M-Alpha K=16 nucleotide rows (cpu): max_abs 1e-05, max_rel 1.31, max_value 24.5
+[        pass] embeddings · 100M-Alpha K=16 sequence mean (cpu): max_abs 2.5e-06, max_rel 0.00345, max_value 23.8
+[        pass] embeddings · 100M-Alpha K=16 pooling consistency (cpu): max_abs 1.91e-06, max_rel 3.39e-05, max_value 23.8
+[        pass] embeddings · 33M-Beta K=T5 nucleotide rows (cpu): max_abs 1.91e-05, max_rel 0.592, max_value 44.3
+[        pass] embeddings · 33M-Beta K=T5 sequence mean (cpu): max_abs 1.91e-05, max_rel 0.0131, max_value 41.1
+[        pass] embeddings · 33M-Beta K=T5 pooling consistency (cpu): max_abs 3.81e-06, max_rel 3.17e-05, max_value 41.1
+[        pass] embeddings · 160M-Beta K=T5 nucleotide rows (cpu): max_abs 2.29e-05, max_rel 0.0989, max_value 79.8
+[        pass] embeddings · 160M-Beta K=T5 sequence mean (cpu): max_abs 7.63e-06, max_rel 0.00844, max_value 79.8
+[        pass] embeddings · 160M-Beta K=T5 pooling consistency (cpu): max_abs 7.63e-06, max_rel 6.55e-05, max_value 79.8
+[        pass] embeddings · 10M-Alpha K=12 nucleotide rows (cuda): max_abs 2.28e-05, max_rel 0.403, max_value 5.14
+[        pass] embeddings · 10M-Alpha K=12 sequence mean (cuda): max_abs 1.43e-06, max_rel 0.0121, max_value 4.68
+[        pass] embeddings · 10M-Alpha K=12 pooling consistency (cuda): max_abs 4.77e-07, max_rel 0.000134, max_value 4.68
+[        pass] embeddings · 10M-Alpha K=4 nucleotide rows (cuda): max_abs 5.96e-06, max_rel 0.607, max_value 5.07
+[        pass] embeddings · 10M-Alpha K=4 sequence mean (cuda): max_abs 1.91e-06, max_rel 0.0484, max_value 4.45
+[        pass] embeddings · 10M-Alpha K=4 pooling consistency (cuda): max_abs 4.77e-07, max_rel 0.000102, max_value 4.45
+[        pass] embeddings · 10M-Alpha K=20 nucleotide rows (cuda): max_abs 6.59e-06, max_rel 0.194, max_value 5.19
+[        pass] embeddings · 10M-Alpha K=20 sequence mean (cuda): max_abs 1.91e-06, max_rel 0.0021, max_value 4.78
+[        pass] embeddings · 10M-Alpha K=20 pooling consistency (cuda): max_abs 2.38e-07, max_rel 0.000274, max_value 4.78
+[        pass] embeddings · 100M-Alpha K=12 nucleotide rows (cuda): max_abs 2.38e-05, max_rel 1.2, max_value 28.4
+[        pass] embeddings · 100M-Alpha K=12 sequence mean (cuda): max_abs 6.2e-06, max_rel 0.156, max_value 28.4
+[        pass] embeddings · 100M-Alpha K=12 pooling consistency (cuda): max_abs 1.91e-06, max_rel 0.00559, max_value 28.4
+[        pass] embeddings · 100M-Alpha K=4 nucleotide rows (cuda): max_abs 2.62e-05, max_rel 2.36, max_value 25.8
+[        pass] embeddings · 100M-Alpha K=4 sequence mean (cuda): max_abs 9.54e-06, max_rel 0.0633, max_value 24.4
+[        pass] embeddings · 100M-Alpha K=4 pooling consistency (cuda): max_abs 9.54e-07, max_rel 0.000684, max_value 24.4
+[        pass] embeddings · 100M-Alpha K=16 nucleotide rows (cuda): max_abs 2.57e-05, max_rel 1.59, max_value 24.5
+[        pass] embeddings · 100M-Alpha K=16 sequence mean (cuda): max_abs 6.2e-06, max_rel 0.00776, max_value 23.8
+[        pass] embeddings · 100M-Alpha K=16 pooling consistency (cuda): max_abs 1.91e-06, max_rel 4.53e-05, max_value 23.8
+[        pass] embeddings · 33M-Beta K=T5 nucleotide rows (cuda): max_abs 3.81e-05, max_rel 0.622, max_value 44.3
+[        pass] embeddings · 33M-Beta K=T5 sequence mean (cuda): max_abs 1.14e-05, max_rel 0.0151, max_value 41.1
+[        pass] embeddings · 33M-Beta K=T5 pooling consistency (cuda): max_abs 3.81e-06, max_rel 3.51e-05, max_value 41.1
+[        pass] embeddings · 160M-Beta K=T5 nucleotide rows (cuda): max_abs 4.58e-05, max_rel 0.599, max_value 79.8
+[        pass] embeddings · 160M-Beta K=T5 sequence mean (cuda): max_abs 1.53e-05, max_rel 0.0176, max_value 79.8
+[        pass] embeddings · 160M-Beta K=T5 pooling consistency (cuda): max_abs 7.63e-06, max_rel 0.000346, max_value 79.8
+[        pass] predictions · 10M-Alpha rna_classification head identity: Studio 10M-Alpha/function/ncrna_class/seed-44, seed 44 (Studio 44), sha256 match
+[        pass] predictions · 10M-Alpha rna_classification single (cpu): max_abs 5.12e-13, max_rel 5.12e-07, max_value 1, mismatches 0, borderline pairs 0
+[        pass] predictions · 10M-Alpha rna_classification batch (cpu): max_abs 2.98e-07, max_rel 9e-06, max_value 1, mismatches 0, borderline pairs 0
+[        pass] predictions · 10M-Alpha secondary_structure head identity: Studio 10M-Alpha/structure/bprna/seed-44, seed 44 (Studio 44), sha256 match
+[        pass] predictions · 10M-Alpha secondary_structure single (cpu): max_abs 0, max_rel 0, max_value 0.987, mismatches 0, borderline pairs 0
+[        pass] predictions · 10M-Alpha secondary_structure batch (cpu): max_abs 2.12e-06, max_rel 2.47e-05, max_value 0.987, mismatches 0, borderline pairs 1
+[        pass] predictions · 10M-Alpha secondary_structure self-pairs (cpu): diagonal values [0.0]
+[        pass] predictions · 10M-Alpha mutation_effect single (cpu): max_abs 0, max_rel 0, max_value 7.27, mismatches 0, borderline pairs 0
+[        pass] predictions · 10M-Alpha mutation_effect batch (cpu): max_abs 1.19e-07, max_rel 1.77e-06, max_value 8.59, mismatches 0, borderline pairs 0
+[        pass] predictions · 10M-Alpha rna_protein_binding head identity: Studio 10M-Alpha/interaction/rbp/PUM2_K562/seed-44, seed 44 (Studio 44), sha256 match
+[        pass] predictions · 10M-Alpha rna_protein_binding single (cpu): max_abs 1.86e-08, max_rel 9.88e-07, max_value 0.981, mismatches 0, borderline pairs 0
+[        pass] predictions · 10M-Alpha rna_protein_binding batch (cpu): max_abs 1.79e-07, max_rel 1.09e-06, max_value 0.981, mismatches 0, borderline pairs 0
+[        pass] predictions · 10M-Alpha molecular_interface head identity: Studio 10M-Alpha/interaction/interface, seed 0 (Studio 0), sha256 match
+[        pass] predictions · 10M-Alpha molecular_interface single (cpu): max_abs 0, max_rel 0, max_value 0.965, mismatches 0, borderline pairs 0
+[        pass] predictions · 10M-Alpha molecular_interface batch (cpu): max_abs 1.64e-06, max_rel 1.49e-05, max_value 0.999, mismatches 0, borderline pairs 0
+[        pass] predictions · 10M-Alpha input constraints: 10/10 refused
+[        pass] predictions · 10M-Alpha seed paths: all resolve
+[        pass] predictions · 100M-Alpha rna_classification head identity: Studio 100M-Alpha/function/ncrna_class/seed-44, seed 44 (Studio 44), sha256 match
+[        pass] predictions · 100M-Alpha rna_classification single (cpu): max_abs 3.64e-23, max_rel 3.64e-17, max_value 1, mismatches 0, borderline pairs 0
+[        pass] predictions · 100M-Alpha rna_classification batch (cpu): max_abs 1.1e-06, max_rel 6.05e-06, max_value 1, mismatches 0, borderline pairs 0
+[        pass] predictions · 100M-Alpha secondary_structure head identity: Studio 100M-Alpha/structure/bprna/seed-44, seed 44 (Studio 44), sha256 match
+[        pass] predictions · 100M-Alpha secondary_structure single (cpu): max_abs 0, max_rel 0, max_value 0.995, mismatches 0, borderline pairs 0
+[        pass] predictions · 100M-Alpha secondary_structure batch (cpu): max_abs 1.13e-06, max_rel 6.16e-06, max_value 0.995, mismatches 0, borderline pairs 1
+[        pass] predictions · 100M-Alpha secondary_structure self-pairs (cpu): diagonal values [0.0]
+[        pass] predictions · 100M-Alpha mutation_effect single (cpu): max_abs 4.77e-07, max_rel 1.2e-07, max_value 4.2, mismatches 0, borderline pairs 0
+[        pass] predictions · 100M-Alpha mutation_effect batch (cpu): max_abs 4.77e-07, max_rel 6.62e-07, max_value 8.77, mismatches 0, borderline pairs 0
+[        pass] predictions · 100M-Alpha rna_protein_binding head identity: Studio 100M-Alpha/interaction/rbp/PUM2_K562/seed-44, seed 44 (Studio 44), sha256 match
+[        pass] predictions · 100M-Alpha rna_protein_binding single (cpu): max_abs 0, max_rel 0, max_value 0.997, mismatches 0, borderline pairs 0
+[        pass] predictions · 100M-Alpha rna_protein_binding batch (cpu): max_abs 5.36e-07, max_rel 1.39e-06, max_value 0.997, mismatches 0, borderline pairs 0
+[        pass] predictions · 100M-Alpha molecular_interface head identity: Studio 100M-Alpha/interaction/interface, seed 0 (Studio 0), sha256 match
+[        pass] predictions · 100M-Alpha molecular_interface single (cpu): max_abs 0, max_rel 0, max_value 0.985, mismatches 0, borderline pairs 0
+[        pass] predictions · 100M-Alpha molecular_interface batch (cpu): max_abs 9.54e-07, max_rel 4.61e-06, max_value 0.991, mismatches 0, borderline pairs 0
+[        pass] predictions · 100M-Alpha input constraints: 10/10 refused
+[        pass] predictions · 100M-Alpha seed paths: all resolve
+[        pass] predictions · 33M-Beta rna_classification head identity: Studio 33M-Beta/function/ncrna_class/seed-44, seed 44 (Studio 44), sha256 match
+[        pass] predictions · 33M-Beta rna_classification single (cpu): max_abs 5.82e-11, max_rel 9.6e-07, max_value 1, mismatches 0, borderline pairs 0
+[        pass] predictions · 33M-Beta rna_classification batch (cpu): max_abs 3.28e-07, max_rel 9.45e-06, max_value 1, mismatches 0, borderline pairs 0
+[        pass] predictions · 33M-Beta secondary_structure head identity: Studio 33M-Beta/structure/bprna/seed-44, seed 44 (Studio 44), sha256 match
+[        pass] predictions · 33M-Beta secondary_structure single (cpu): max_abs 0, max_rel 0, max_value 0.965, mismatches 0, borderline pairs 0
+[        pass] predictions · 33M-Beta secondary_structure batch (cpu): max_abs 1.22e-06, max_rel 8.5e-06, max_value 0.965, mismatches 0, borderline pairs 0
+[        pass] predictions · 33M-Beta secondary_structure self-pairs (cpu): diagonal values [0.0]
+[        pass] predictions · 33M-Beta mutation_effect single (cpu): max_abs 0, max_rel 0, max_value 6.95, mismatches 0, borderline pairs 0
+[        pass] predictions · 33M-Beta mutation_effect batch (cpu): max_abs 1.19e-07, max_rel 1.44e-07, max_value 8.18, mismatches 0, borderline pairs 0
+[        pass] predictions · 33M-Beta rna_protein_binding head identity: Studio 33M-Beta/interaction/rbp/PUM2_K562/seed-44, seed 44 (Studio 44), sha256 match
+[        pass] predictions · 33M-Beta rna_protein_binding single (cpu): max_abs 1.86e-08, max_rel 4.18e-07, max_value 0.955, mismatches 0, borderline pairs 0
+[        pass] predictions · 33M-Beta rna_protein_binding batch (cpu): max_abs 4.77e-07, max_rel 1.18e-06, max_value 0.955, mismatches 0, borderline pairs 0
+[        pass] predictions · 33M-Beta molecular_interface head identity: Studio 33M-Beta/interaction/interface, seed 0 (Studio 0), sha256 match
+[        pass] predictions · 33M-Beta molecular_interface single (cpu): max_abs 0, max_rel 0, max_value 0.983, mismatches 0, borderline pairs 0
+[        pass] predictions · 33M-Beta molecular_interface batch (cpu): max_abs 1.58e-06, max_rel 6.3e-06, max_value 0.989, mismatches 0, borderline pairs 0
+[        pass] predictions · 33M-Beta input constraints: 9/9 refused
+[        pass] predictions · 33M-Beta seed paths: all resolve
+[        pass] predictions · 160M-Beta rna_classification head identity: Studio 160M-Beta/function/ncrna_class/seed-44, seed 44 (Studio 44), sha256 match
+[        pass] predictions · 160M-Beta rna_classification single (cpu): max_abs 9.76e-19, max_rel 9.76e-13, max_value 1, mismatches 0, borderline pairs 0
+[        pass] predictions · 160M-Beta rna_classification batch (cpu): max_abs 1.85e-06, max_rel 1.41e-05, max_value 1, mismatches 0, borderline pairs 0
+[        pass] predictions · 160M-Beta rna_classification default precision: the card's BF16 on accelerators, FP32 on CPU (cpu): Studio float32 (default, 1 warning); max abs to float32 reference 1.85e-06; to bfloat16 reference 0.0132
+[        info] predictions · 160M-Beta rna_classification size of the BF16 input effect (cpu): max_abs 0.0132, max_rel 0.215, max_value 1, top-label changes 0, pair changes 0
+[        pass] predictions · 160M-Beta rna_classification requested bfloat16 on CPU equals upstream BF16 (cpu): max_abs 0, max_rel 0, max_value 1, mismatches 0, precision bfloat16 (requested), warnings 0
+[        pass] predictions · 160M-Beta secondary_structure head identity: Studio 160M-Beta/structure/bprna/seed-44, seed 44 (Studio 44), sha256 match
+[        pass] predictions · 160M-Beta secondary_structure single (cpu): max_abs 0, max_rel 0, max_value 0.986, mismatches 0, borderline pairs 0
+[        pass] predictions · 160M-Beta secondary_structure batch (cpu): max_abs 1.55e-06, max_rel 1.17e-05, max_value 0.987, mismatches 0, borderline pairs 0
+[        pass] predictions · 160M-Beta secondary_structure default precision: the card's BF16 on accelerators, FP32 on CPU (cpu): Studio float32 (default, 1 warning); max abs to float32 reference 1.55e-06; to bfloat16 reference 0.0216
+[        info] predictions · 160M-Beta secondary_structure size of the BF16 input effect (cpu): max_abs 0.0216, max_rel 0.124, max_value 0.987, top-label changes 0, pair changes 15
+[        pass] predictions · 160M-Beta secondary_structure requested bfloat16 on CPU equals upstream BF16 (cpu): max_abs 0, max_rel 0, max_value 0.987, mismatches 0, precision bfloat16 (requested), warnings 0
+[        pass] predictions · 160M-Beta secondary_structure self-pairs (cpu): diagonal values [0.0]
+[        pass] predictions · 160M-Beta mutation_effect single (cpu): max_abs 0, max_rel 0, max_value 5.43, mismatches 0, borderline pairs 0
+[        pass] predictions · 160M-Beta mutation_effect batch (cpu): max_abs 1.19e-07, max_rel 1.33e-07, max_value 9.1, mismatches 0, borderline pairs 0
+[        pass] predictions · 160M-Beta rna_protein_binding head identity: Studio 160M-Beta/interaction/rbp/PUM2_K562/seed-44, seed 44 (Studio 44), sha256 match
+[        pass] predictions · 160M-Beta rna_protein_binding single (cpu): max_abs 0, max_rel 0, max_value 0.981, mismatches 0, borderline pairs 0
+[        pass] predictions · 160M-Beta rna_protein_binding batch (cpu): max_abs 5.36e-07, max_rel 2.84e-06, max_value 0.981, mismatches 0, borderline pairs 0
+[        pass] predictions · 160M-Beta rna_protein_binding default precision: the card's BF16 on accelerators, FP32 on CPU (cpu): Studio float32 (default, 1 warning); max abs to float32 reference 5.36e-07; to bfloat16 reference 0.00425
+[        info] predictions · 160M-Beta rna_protein_binding size of the BF16 input effect (cpu): max_abs 0.00425, max_rel 0.0366, max_value 0.981, top-label changes 0, pair changes 0
+[        pass] predictions · 160M-Beta rna_protein_binding requested bfloat16 on CPU equals upstream BF16 (cpu): max_abs 0, max_rel 0, max_value 0.981, mismatches 0, precision bfloat16 (requested), warnings 0
+[        pass] predictions · 160M-Beta molecular_interface head identity: Studio 160M-Beta/interaction/interface, seed 0 (Studio 0), sha256 match
+[        pass] predictions · 160M-Beta molecular_interface single (cpu): max_abs 0, max_rel 0, max_value 0.996, mismatches 0, borderline pairs 0
+[        pass] predictions · 160M-Beta molecular_interface batch (cpu): max_abs 2.92e-06, max_rel 7.61e-06, max_value 0.997, mismatches 0, borderline pairs 0
+[        pass] predictions · 160M-Beta input constraints: 9/9 refused
+[        pass] predictions · 160M-Beta seed paths: all resolve
+[        pass] predictions · 160M-Beta ncRNA head on published test examples: 26/26 correct (1.000); P = 1
+[        pass] predictions · 10M-Alpha rna_classification head identity: Studio 10M-Alpha/function/ncrna_class/seed-44, seed 44 (Studio 44), sha256 match
+[        pass] predictions · 10M-Alpha rna_classification single (cuda): max_abs 1.02e-12, max_rel 1.02e-06, max_value 1, mismatches 0, borderline pairs 0
+[        pass] predictions · 10M-Alpha rna_classification batch (cuda): max_abs 2.21e-06, max_rel 2.62e-05, max_value 1, mismatches 0, borderline pairs 0
+[        pass] predictions · 10M-Alpha secondary_structure head identity: Studio 10M-Alpha/structure/bprna/seed-44, seed 44 (Studio 44), sha256 match
+[        pass] predictions · 10M-Alpha secondary_structure single (cuda): max_abs 8.94e-07, max_rel 6.78e-06, max_value 0.987, mismatches 0, borderline pairs 0
+[        pass] predictions · 10M-Alpha secondary_structure batch (cuda): max_abs 5.93e-06, max_rel 9.15e-05, max_value 0.987, mismatches 0, borderline pairs 1
+[        pass] predictions · 10M-Alpha secondary_structure self-pairs (cuda): diagonal values [0.0]
+[        pass] predictions · 10M-Alpha mutation_effect single (cuda): max_abs 5.72e-06, max_rel 9.4e-07, max_value 7.27, mismatches 0, borderline pairs 0
+[        pass] predictions · 10M-Alpha mutation_effect batch (cuda): max_abs 5.72e-06, max_rel 1.83e-05, max_value 8.59, mismatches 0, borderline pairs 0
+[        pass] predictions · 10M-Alpha rna_protein_binding head identity: Studio 10M-Alpha/interaction/rbp/PUM2_K562/seed-44, seed 44 (Studio 44), sha256 match
+[        pass] predictions · 10M-Alpha rna_protein_binding single (cuda): max_abs 1.12e-08, max_rel 5.93e-07, max_value 0.981, mismatches 0, borderline pairs 0
+[        pass] predictions · 10M-Alpha rna_protein_binding batch (cuda): max_abs 7.15e-07, max_rel 3.97e-06, max_value 0.981, mismatches 0, borderline pairs 0
+[        pass] predictions · 10M-Alpha molecular_interface head identity: Studio 10M-Alpha/interaction/interface, seed 0 (Studio 0), sha256 match
+[        pass] predictions · 10M-Alpha molecular_interface single (cuda): max_abs 1.37e-06, max_rel 6.59e-06, max_value 0.965, mismatches 0, borderline pairs 0
+[        pass] predictions · 10M-Alpha molecular_interface batch (cuda): max_abs 5.45e-06, max_rel 4.53e-05, max_value 0.999, mismatches 0, borderline pairs 0
+[        pass] predictions · 10M-Alpha input constraints: 10/10 refused
+[        pass] predictions · 10M-Alpha seed paths: all resolve
+[        pass] predictions · 100M-Alpha rna_classification head identity: Studio 100M-Alpha/function/ncrna_class/seed-44, seed 44 (Studio 44), sha256 match
+[        pass] predictions · 100M-Alpha rna_classification single (cuda): max_abs 5.1e-18, max_rel 5.1e-12, max_value 1, mismatches 0, borderline pairs 0
+[        pass] predictions · 100M-Alpha rna_classification batch (cuda): max_abs 1.12e-06, max_rel 1.29e-05, max_value 1, mismatches 0, borderline pairs 0
+[        pass] predictions · 100M-Alpha secondary_structure head identity: Studio 100M-Alpha/structure/bprna/seed-44, seed 44 (Studio 44), sha256 match
+[        pass] predictions · 100M-Alpha secondary_structure single (cuda): max_abs 1.22e-06, max_rel 7.76e-06, max_value 0.995, mismatches 0, borderline pairs 0
+[        pass] predictions · 100M-Alpha secondary_structure batch (cuda): max_abs 4.14e-06, max_rel 1.88e-05, max_value 0.995, mismatches 0, borderline pairs 1
+[        pass] predictions · 100M-Alpha secondary_structure self-pairs (cuda): diagonal values [0.0]
+[        pass] predictions · 100M-Alpha mutation_effect single (cuda): max_abs 2.86e-06, max_rel 6.86e-07, max_value 4.2, mismatches 0, borderline pairs 0
+[        pass] predictions · 100M-Alpha mutation_effect batch (cuda): max_abs 7.15e-06, max_rel 1.37e-05, max_value 8.77, mismatches 0, borderline pairs 0
+[        pass] predictions · 100M-Alpha rna_protein_binding head identity: Studio 100M-Alpha/interaction/rbp/PUM2_K562/seed-44, seed 44 (Studio 44), sha256 match
+[        pass] predictions · 100M-Alpha rna_protein_binding single (cuda): max_abs 3.03e-09, max_rel 8.99e-07, max_value 0.997, mismatches 0, borderline pairs 0
+[        pass] predictions · 100M-Alpha rna_protein_binding batch (cuda): max_abs 5.66e-07, max_rel 2.33e-06, max_value 0.997, mismatches 0, borderline pairs 0
+[        pass] predictions · 100M-Alpha molecular_interface head identity: Studio 100M-Alpha/interaction/interface, seed 0 (Studio 0), sha256 match
+[        pass] predictions · 100M-Alpha molecular_interface single (cuda): max_abs 8.34e-07, max_rel 3.04e-06, max_value 0.985, mismatches 0, borderline pairs 0
+[        pass] predictions · 100M-Alpha molecular_interface batch (cuda): max_abs 1.46e-06, max_rel 1.65e-05, max_value 0.991, mismatches 0, borderline pairs 0
+[        pass] predictions · 100M-Alpha input constraints: 10/10 refused
+[        pass] predictions · 100M-Alpha seed paths: all resolve
+[        pass] predictions · 33M-Beta rna_classification head identity: Studio 33M-Beta/function/ncrna_class/seed-44, seed 44 (Studio 44), sha256 match
+[        pass] predictions · 33M-Beta rna_classification single (cuda): max_abs 3.49e-10, max_rel 1.53e-05, max_value 1, mismatches 0, borderline pairs 0
+[        pass] predictions · 33M-Beta rna_classification batch (cuda): max_abs 2.21e-06, max_rel 2e-05, max_value 1, mismatches 0, borderline pairs 0
+[        pass] predictions · 33M-Beta secondary_structure head identity: Studio 33M-Beta/structure/bprna/seed-44, seed 44 (Studio 44), sha256 match
+[        pass] predictions · 33M-Beta secondary_structure single (cuda): max_abs 7.45e-07, max_rel 8.69e-06, max_value 0.965, mismatches 0, borderline pairs 0
+[        pass] predictions · 33M-Beta secondary_structure batch (cuda): max_abs 5.01e-06, max_rel 1.75e-05, max_value 0.965, mismatches 0, borderline pairs 0
+[        pass] predictions · 33M-Beta secondary_structure self-pairs (cuda): diagonal values [0.0]
+[        pass] predictions · 33M-Beta mutation_effect single (cuda): max_abs 4.29e-06, max_rel 7.78e-07, max_value 6.95, mismatches 0, borderline pairs 0
+[        pass] predictions · 33M-Beta mutation_effect batch (cuda): max_abs 4.29e-06, max_rel 2.36e-05, max_value 8.18, mismatches 0, borderline pairs 0
+[        pass] predictions · 33M-Beta rna_protein_binding head identity: Studio 33M-Beta/interaction/rbp/PUM2_K562/seed-44, seed 44 (Studio 44), sha256 match
+[        pass] predictions · 33M-Beta rna_protein_binding single (cuda): max_abs 1.19e-07, max_rel 1.67e-06, max_value 0.955, mismatches 0, borderline pairs 0
+[        pass] predictions · 33M-Beta rna_protein_binding batch (cuda): max_abs 5.36e-07, max_rel 2.64e-06, max_value 0.955, mismatches 0, borderline pairs 0
+[        pass] predictions · 33M-Beta molecular_interface head identity: Studio 33M-Beta/interaction/interface, seed 0 (Studio 0), sha256 match
+[        pass] predictions · 33M-Beta molecular_interface single (cuda): max_abs 1.85e-06, max_rel 1.02e-05, max_value 0.983, mismatches 0, borderline pairs 0
+[        pass] predictions · 33M-Beta molecular_interface batch (cuda): max_abs 5.04e-06, max_rel 2.03e-05, max_value 0.989, mismatches 0, borderline pairs 0
+[        pass] predictions · 33M-Beta input constraints: 9/9 refused
+[        pass] predictions · 33M-Beta seed paths: all resolve
+[        pass] predictions · 160M-Beta rna_classification head identity: Studio 160M-Beta/function/ncrna_class/seed-44, seed 44 (Studio 44), sha256 match
+[        pass] predictions · 160M-Beta rna_classification single (cuda): max_abs 0, max_rel 0, max_value 1, mismatches 0, borderline pairs 0
+[        pass] predictions · 160M-Beta rna_classification batch (cuda): max_abs 0, max_rel 0, max_value 1, mismatches 0, borderline pairs 0
+[        pass] predictions · 160M-Beta rna_classification default precision: the card's BF16 on accelerators, FP32 on CPU (cuda): Studio bfloat16 (default, 0 warning); max abs to bfloat16 reference 0; to float32 reference 0.0077
+[        info] predictions · 160M-Beta rna_classification size of the BF16 input effect (cuda): max_abs 0.0077, max_rel 0.128, max_value 1, top-label changes 0, pair changes 0
+[        pass] predictions · 160M-Beta secondary_structure head identity: Studio 160M-Beta/structure/bprna/seed-44, seed 44 (Studio 44), sha256 match
+[        pass] predictions · 160M-Beta secondary_structure single (cuda): max_abs 0, max_rel 0, max_value 0.986, mismatches 0, borderline pairs 0
+[        pass] predictions · 160M-Beta secondary_structure batch (cuda): max_abs 0, max_rel 0, max_value 0.988, mismatches 0, borderline pairs 0
+[        pass] predictions · 160M-Beta secondary_structure default precision: the card's BF16 on accelerators, FP32 on CPU (cuda): Studio bfloat16 (default, 0 warning); max abs to bfloat16 reference 0; to float32 reference 0.0205
+[        info] predictions · 160M-Beta secondary_structure size of the BF16 input effect (cuda): max_abs 0.0205, max_rel 0.141, max_value 0.987, top-label changes 0, pair changes 16
+[        pass] predictions · 160M-Beta secondary_structure self-pairs (cuda): diagonal values [0.0]
+[        pass] predictions · 160M-Beta mutation_effect single (cuda): max_abs 6.68e-06, max_rel 1.28e-06, max_value 5.43, mismatches 0, borderline pairs 0
+[        pass] predictions · 160M-Beta mutation_effect batch (cuda): max_abs 6.68e-06, max_rel 0.000382, max_value 9.1, mismatches 0, borderline pairs 0
+[        pass] predictions · 160M-Beta rna_protein_binding head identity: Studio 160M-Beta/interaction/rbp/PUM2_K562/seed-44, seed 44 (Studio 44), sha256 match
+[        pass] predictions · 160M-Beta rna_protein_binding single (cuda): max_abs 0, max_rel 0, max_value 0.981, mismatches 0, borderline pairs 0
+[        pass] predictions · 160M-Beta rna_protein_binding batch (cuda): max_abs 0, max_rel 0, max_value 0.981, mismatches 0, borderline pairs 0
+[        pass] predictions · 160M-Beta rna_protein_binding default precision: the card's BF16 on accelerators, FP32 on CPU (cuda): Studio bfloat16 (default, 0 warning); max abs to bfloat16 reference 0; to float32 reference 0.0105
+[        info] predictions · 160M-Beta rna_protein_binding size of the BF16 input effect (cuda): max_abs 0.0105, max_rel 0.0269, max_value 0.981, top-label changes 0, pair changes 0
+[        pass] predictions · 160M-Beta molecular_interface head identity: Studio 160M-Beta/interaction/interface, seed 0 (Studio 0), sha256 match
+[        pass] predictions · 160M-Beta molecular_interface single (cuda): max_abs 1.91e-06, max_rel 7.17e-06, max_value 0.996, mismatches 0, borderline pairs 0
+[        pass] predictions · 160M-Beta molecular_interface batch (cuda): max_abs 1.17e-05, max_rel 4.11e-05, max_value 0.997, mismatches 0, borderline pairs 0
+[        pass] predictions · 160M-Beta input constraints: 9/9 refused
+[        pass] predictions · 160M-Beta seed paths: all resolve
+[        pass] atlas · RiboLoop-SAE-100M16X-Final activations · trna (cpu): max_abs 0, max_rel 0, max_value 10.9, max gap / bound 0, positions over bound 0, TopK boundary swaps 0
+[        pass] atlas · RiboLoop-SAE-100M16X-Final attention · trna (cpu): max_abs 0, max_rel 0, max_value 0.23, calls 12, min row sum 0.1
+[        pass] atlas · RiboLoop-SAE-100M16X-Final stage RMS · trna (cpu): max_abs 0, max_rel 0, max_value 0.635
+[        pass] atlas · RiboLoop-SAE-100M16X-Final coordinates · trna: positions 1..76, call 0, head 0, attention 76×76
+[        pass] atlas · RiboLoop-SAE-100M16X-Final activations · trna last call/head (cpu): max_abs 0, max_rel 0, max_value 10.9, max gap / bound 0, positions over bound 0, TopK boundary swaps 0
+[        pass] atlas · RiboLoop-SAE-100M16X-Final attention · trna last call/head (cpu): max_abs 0, max_rel 0, max_value 0.414, calls 12, min row sum 0.928
+[        pass] atlas · RiboLoop-SAE-100M16X-Final stage RMS · trna last call/head (cpu): max_abs 0, max_rel 0, max_value 0.635
+[        pass] atlas · RiboLoop-SAE-100M16X-Final coordinates · trna last call/head: positions 1..76, call 11, head 31, attention 76×76
+[        pass] atlas · RiboLoop-SAE-10M16X-Final activations · trna (cpu): max_abs 0, max_rel 0, max_value 1.33, max gap / bound 0, positions over bound 0, TopK boundary swaps 0
+[        pass] atlas · RiboLoop-SAE-10M16X-Final attention · trna (cpu): max_abs 1.19e-07, max_rel 1.99e-06, max_value 1, calls 12, min row sum 0.00199
+[        pass] atlas · RiboLoop-SAE-10M16X-Final stage RMS · trna (cpu): max_abs 0, max_rel 0, max_value 3.54
+[        pass] atlas · RiboLoop-SAE-10M16X-Final coordinates · trna: positions 1..76, call 0, head 0, attention 76×76
+[        pass] atlas · RiboLoop-SAE-10M16X-Final activations · trna last call/head (cpu): max_abs 0, max_rel 0, max_value 1.33, max gap / bound 0, positions over bound 0, TopK boundary swaps 0
+[        pass] atlas · RiboLoop-SAE-10M16X-Final attention · trna last call/head (cpu): max_abs 7.45e-08, max_rel 8.21e-07, max_value 0.284, calls 12, min row sum 0.919
+[        pass] atlas · RiboLoop-SAE-10M16X-Final stage RMS · trna last call/head (cpu): max_abs 0, max_rel 0, max_value 3.54
+[        pass] atlas · RiboLoop-SAE-10M16X-Final coordinates · trna last call/head: positions 1..76, call 11, head 19, attention 76×76
+[        pass] atlas · RiboLoop-SAE-10M16X-Final activations · 1,022 nt (cpu): max_abs 0, max_rel 0, max_value 1.04, max gap / bound 0, positions over bound 0, TopK boundary swaps 0
+[        pass] atlas · RiboLoop-SAE-10M16X-Final attention · 1,022 nt (cpu): max_abs 1.19e-07, max_rel 3.92e-06, max_value 1, calls 12, min row sum 1
+[        pass] atlas · RiboLoop-SAE-10M16X-Final stage RMS · 1,022 nt (cpu): max_abs 0, max_rel 0, max_value 2.66
+[        pass] atlas · RiboLoop-SAE-10M16X-Final coordinates · 1,022 nt: positions 1..1022, call 6, head 10, attention 1022×1022
+[        pass] atlas · RiboLoop-SAE-160M16X-Coda activations · trna (cpu): max_abs 0, max_rel 0, max_value 1.05, max gap / bound 0, positions over bound 0, TopK boundary swaps 0
+[        pass] atlas · RiboLoop-SAE-160M16X-Coda attention · trna (cpu): max_abs 0, max_rel 0, max_value 0.297, calls 32, min row sum 0.744
+[        pass] atlas · RiboLoop-SAE-160M16X-Coda stage RMS · trna (cpu): max_abs 0, max_rel 0, max_value 52.7
+[        pass] atlas · RiboLoop-SAE-160M16X-Coda coordinates · trna: positions 1..76, call 0, head 0, attention 76×76
+[        pass] atlas · RiboLoop-SAE-160M16X-Coda activations · trna last call/head (cpu): max_abs 0, max_rel 0, max_value 1.05, max gap / bound 0, positions over bound 0, TopK boundary swaps 0
+[        pass] atlas · RiboLoop-SAE-160M16X-Coda attention · trna last call/head (cpu): max_abs 0, max_rel 0, max_value 0.358, calls 32, min row sum 0.652
+[        pass] atlas · RiboLoop-SAE-160M16X-Coda stage RMS · trna last call/head (cpu): max_abs 0, max_rel 0, max_value 52.7
+[        pass] atlas · RiboLoop-SAE-160M16X-Coda coordinates · trna last call/head: positions 1..76, call 31, head 19, attention 76×76
+[        pass] atlas · RiboLoop-SAE-160M16X-Prelude activations · trna (cpu): max_abs 0, max_rel 0, max_value 0.37, max gap / bound 0, positions over bound 0, TopK boundary swaps 0
+[        pass] atlas · RiboLoop-SAE-160M16X-Prelude attention · trna (cpu): max_abs 0, max_rel 0, max_value 0.297, calls 32, min row sum 0.744
+[        pass] atlas · RiboLoop-SAE-160M16X-Prelude stage RMS · trna (cpu): max_abs 0, max_rel 0, max_value 52.7
+[        pass] atlas · RiboLoop-SAE-160M16X-Prelude coordinates · trna: positions 1..76, call 0, head 0, attention 76×76
+[        pass] atlas · RiboLoop-SAE-160M16X-Prelude activations · trna last call/head (cpu): max_abs 0, max_rel 0, max_value 0.37, max gap / bound 0, positions over bound 0, TopK boundary swaps 0
+[        pass] atlas · RiboLoop-SAE-160M16X-Prelude attention · trna last call/head (cpu): max_abs 0, max_rel 0, max_value 0.358, calls 32, min row sum 0.652
+[        pass] atlas · RiboLoop-SAE-160M16X-Prelude stage RMS · trna last call/head (cpu): max_abs 0, max_rel 0, max_value 52.7
+[        pass] atlas · RiboLoop-SAE-160M16X-Prelude coordinates · trna last call/head: positions 1..76, call 31, head 19, attention 76×76
+[        pass] atlas · RiboLoop-SAE-160M16X-T1 activations · trna (cpu): max_abs 0, max_rel 0, max_value 12.8, max gap / bound 0, positions over bound 0, TopK boundary swaps 0
+[        pass] atlas · RiboLoop-SAE-160M16X-T1 attention · trna (cpu): max_abs 0, max_rel 0, max_value 0.297, calls 32, min row sum 0.744
+[        pass] atlas · RiboLoop-SAE-160M16X-T1 stage RMS · trna (cpu): max_abs 0, max_rel 0, max_value 52.7
+[        pass] atlas · RiboLoop-SAE-160M16X-T1 coordinates · trna: positions 1..76, call 0, head 0, attention 76×76
+[        pass] atlas · RiboLoop-SAE-160M16X-T1 activations · trna last call/head (cpu): max_abs 0, max_rel 0, max_value 12.8, max gap / bound 0, positions over bound 0, TopK boundary swaps 0
+[        pass] atlas · RiboLoop-SAE-160M16X-T1 attention · trna last call/head (cpu): max_abs 0, max_rel 0, max_value 0.358, calls 32, min row sum 0.652
+[        pass] atlas · RiboLoop-SAE-160M16X-T1 stage RMS · trna last call/head (cpu): max_abs 0, max_rel 0, max_value 52.7
+[        pass] atlas · RiboLoop-SAE-160M16X-T1 coordinates · trna last call/head: positions 1..76, call 31, head 19, attention 76×76
+[        pass] atlas · RiboLoop-SAE-160M16X-T2 activations · trna (cpu): max_abs 0, max_rel 0, max_value 23.9, max gap / bound 0, positions over bound 0, TopK boundary swaps 0
+[        pass] atlas · RiboLoop-SAE-160M16X-T2 attention · trna (cpu): max_abs 0, max_rel 0, max_value 0.297, calls 32, min row sum 0.744
+[        pass] atlas · RiboLoop-SAE-160M16X-T2 stage RMS · trna (cpu): max_abs 0, max_rel 0, max_value 52.7
+[        pass] atlas · RiboLoop-SAE-160M16X-T2 coordinates · trna: positions 1..76, call 0, head 0, attention 76×76
+[        pass] atlas · RiboLoop-SAE-160M16X-T2 activations · trna last call/head (cpu): max_abs 0, max_rel 0, max_value 23.9, max gap / bound 0, positions over bound 0, TopK boundary swaps 0
+[        pass] atlas · RiboLoop-SAE-160M16X-T2 attention · trna last call/head (cpu): max_abs 0, max_rel 0, max_value 0.358, calls 32, min row sum 0.652
+[        pass] atlas · RiboLoop-SAE-160M16X-T2 stage RMS · trna last call/head (cpu): max_abs 0, max_rel 0, max_value 52.7
+[        pass] atlas · RiboLoop-SAE-160M16X-T2 coordinates · trna last call/head: positions 1..76, call 31, head 19, attention 76×76
+[        pass] atlas · RiboLoop-SAE-160M16X-T3 activations · trna (cpu): max_abs 0, max_rel 0, max_value 103, max gap / bound 0, positions over bound 0, TopK boundary swaps 0
+[        pass] atlas · RiboLoop-SAE-160M16X-T3 attention · trna (cpu): max_abs 0, max_rel 0, max_value 0.297, calls 32, min row sum 0.744
+[        pass] atlas · RiboLoop-SAE-160M16X-T3 stage RMS · trna (cpu): max_abs 0, max_rel 0, max_value 52.7
+[        pass] atlas · RiboLoop-SAE-160M16X-T3 coordinates · trna: positions 1..76, call 0, head 0, attention 76×76
+[        pass] atlas · RiboLoop-SAE-160M16X-T3 activations · trna last call/head (cpu): max_abs 0, max_rel 0, max_value 103, max gap / bound 0, positions over bound 0, TopK boundary swaps 0
+[        pass] atlas · RiboLoop-SAE-160M16X-T3 attention · trna last call/head (cpu): max_abs 0, max_rel 0, max_value 0.358, calls 32, min row sum 0.652
+[        pass] atlas · RiboLoop-SAE-160M16X-T3 stage RMS · trna last call/head (cpu): max_abs 0, max_rel 0, max_value 52.7
+[        pass] atlas · RiboLoop-SAE-160M16X-T3 coordinates · trna last call/head: positions 1..76, call 31, head 19, attention 76×76
+[        pass] atlas · RiboLoop-SAE-160M16X-T4 activations · trna (cpu): max_abs 0, max_rel 0, max_value 195, max gap / bound 0, positions over bound 0, TopK boundary swaps 0
+[        pass] atlas · RiboLoop-SAE-160M16X-T4 attention · trna (cpu): max_abs 0, max_rel 0, max_value 0.297, calls 32, min row sum 0.744
+[        pass] atlas · RiboLoop-SAE-160M16X-T4 stage RMS · trna (cpu): max_abs 0, max_rel 0, max_value 52.7
+[        pass] atlas · RiboLoop-SAE-160M16X-T4 coordinates · trna: positions 1..76, call 0, head 0, attention 76×76
+[        pass] atlas · RiboLoop-SAE-160M16X-T4 activations · trna last call/head (cpu): max_abs 0, max_rel 0, max_value 195, max gap / bound 0, positions over bound 0, TopK boundary swaps 0
+[        pass] atlas · RiboLoop-SAE-160M16X-T4 attention · trna last call/head (cpu): max_abs 0, max_rel 0, max_value 0.358, calls 32, min row sum 0.652
+[        pass] atlas · RiboLoop-SAE-160M16X-T4 stage RMS · trna last call/head (cpu): max_abs 0, max_rel 0, max_value 52.7
+[        pass] atlas · RiboLoop-SAE-160M16X-T4 coordinates · trna last call/head: positions 1..76, call 31, head 19, attention 76×76
+[        pass] atlas · RiboLoop-SAE-160M16X-T5 activations · trna (cpu): max_abs 0, max_rel 0, max_value 145, max gap / bound 0, positions over bound 0, TopK boundary swaps 0
+[        pass] atlas · RiboLoop-SAE-160M16X-T5 attention · trna (cpu): max_abs 0, max_rel 0, max_value 0.297, calls 32, min row sum 0.744
+[        pass] atlas · RiboLoop-SAE-160M16X-T5 stage RMS · trna (cpu): max_abs 0, max_rel 0, max_value 52.7
+[        pass] atlas · RiboLoop-SAE-160M16X-T5 coordinates · trna: positions 1..76, call 0, head 0, attention 76×76
+[        pass] atlas · RiboLoop-SAE-160M16X-T5 activations · trna last call/head (cpu): max_abs 0, max_rel 0, max_value 145, max gap / bound 0, positions over bound 0, TopK boundary swaps 0
+[        pass] atlas · RiboLoop-SAE-160M16X-T5 attention · trna last call/head (cpu): max_abs 0, max_rel 0, max_value 0.358, calls 32, min row sum 0.652
+[        pass] atlas · RiboLoop-SAE-160M16X-T5 stage RMS · trna last call/head (cpu): max_abs 0, max_rel 0, max_value 52.7
+[        pass] atlas · RiboLoop-SAE-160M16X-T5 coordinates · trna last call/head: positions 1..76, call 31, head 19, attention 76×76
+[        pass] atlas · RiboLoop-SAE-33M16X-Coda activations · trna (cpu): max_abs 0, max_rel 0, max_value 1.47, max gap / bound 0, positions over bound 0, TopK boundary swaps 0
+[        pass] atlas · RiboLoop-SAE-33M16X-Coda attention · trna (cpu): max_abs 0, max_rel 0, max_value 0.073, calls 12, min row sum 0.906
+[        pass] atlas · RiboLoop-SAE-33M16X-Coda stage RMS · trna (cpu): max_abs 0, max_rel 0, max_value 28
+[        pass] atlas · RiboLoop-SAE-33M16X-Coda coordinates · trna: positions 1..76, call 0, head 0, attention 76×76
+[        pass] atlas · RiboLoop-SAE-33M16X-Coda activations · trna last call/head (cpu): max_abs 0, max_rel 0, max_value 1.47, max gap / bound 0, positions over bound 0, TopK boundary swaps 0
+[        pass] atlas · RiboLoop-SAE-33M16X-Coda attention · trna last call/head (cpu): max_abs 0, max_rel 0, max_value 0.697, calls 12, min row sum 0.144
+[        pass] atlas · RiboLoop-SAE-33M16X-Coda stage RMS · trna last call/head (cpu): max_abs 0, max_rel 0, max_value 28
+[        pass] atlas · RiboLoop-SAE-33M16X-Coda coordinates · trna last call/head: positions 1..76, call 11, head 11, attention 76×76
+[        pass] atlas · RiboLoop-SAE-33M16X-T5 activations · trna (cpu): max_abs 0, max_rel 0, max_value 93.5, max gap / bound 0, positions over bound 0, TopK boundary swaps 0
+[        pass] atlas · RiboLoop-SAE-33M16X-T5 attention · trna (cpu): max_abs 0, max_rel 0, max_value 0.073, calls 12, min row sum 0.906
+[        pass] atlas · RiboLoop-SAE-33M16X-T5 stage RMS · trna (cpu): max_abs 0, max_rel 0, max_value 28
+[        pass] atlas · RiboLoop-SAE-33M16X-T5 coordinates · trna: positions 1..76, call 0, head 0, attention 76×76
+[        pass] atlas · RiboLoop-SAE-33M16X-T5 activations · trna last call/head (cpu): max_abs 0, max_rel 0, max_value 93.5, max gap / bound 0, positions over bound 0, TopK boundary swaps 0
+[        pass] atlas · RiboLoop-SAE-33M16X-T5 attention · trna last call/head (cpu): max_abs 0, max_rel 0, max_value 0.697, calls 12, min row sum 0.144
+[        pass] atlas · RiboLoop-SAE-33M16X-T5 stage RMS · trna last call/head (cpu): max_abs 0, max_rel 0, max_value 28
+[        pass] atlas · RiboLoop-SAE-33M16X-T5 coordinates · trna last call/head: positions 1..76, call 11, head 11, attention 76×76
+[        pass] atlas · RiboLoop-SAE-33M16X-T5 activations · 1,022 nt (cpu): max_abs 0, max_rel 0, max_value 7.17, max gap / bound 0, positions over bound 0, TopK boundary swaps 0
+[        pass] atlas · RiboLoop-SAE-33M16X-T5 attention · 1,022 nt (cpu): max_abs 0, max_rel 0, max_value 0.0451, calls 12, min row sum 0.984
+[        pass] atlas · RiboLoop-SAE-33M16X-T5 stage RMS · 1,022 nt (cpu): max_abs 0, max_rel 0, max_value 12.8
+[        pass] atlas · RiboLoop-SAE-33M16X-T5 coordinates · 1,022 nt: positions 1..1022, call 6, head 6, attention 1022×1022
+[        pass] atlas · index ranges refused: 5/5 refused
+[        pass] atlas · RiboLoop-SAE-100M16X-Final activations · trna (cuda): max_abs 0, max_rel 0, max_value 10.9, max gap / bound 0, positions over bound 0, TopK boundary swaps 0
+[        pass] atlas · RiboLoop-SAE-100M16X-Final attention · trna (cuda): max_abs 0, max_rel 0, max_value 0.23, calls 12, min row sum 0.1
+[        pass] atlas · RiboLoop-SAE-100M16X-Final stage RMS · trna (cuda): max_abs 0, max_rel 0, max_value 0.634
+[        pass] atlas · RiboLoop-SAE-100M16X-Final coordinates · trna: positions 1..76, call 0, head 0, attention 76×76
+[        pass] atlas · RiboLoop-SAE-100M16X-Final activations · trna last call/head (cuda): max_abs 0, max_rel 0, max_value 10.9, max gap / bound 0, positions over bound 0, TopK boundary swaps 0
+[        pass] atlas · RiboLoop-SAE-100M16X-Final attention · trna last call/head (cuda): max_abs 0, max_rel 0, max_value 0.407, calls 12, min row sum 0.927
+[        pass] atlas · RiboLoop-SAE-100M16X-Final stage RMS · trna last call/head (cuda): max_abs 0, max_rel 0, max_value 0.634
+[        pass] atlas · RiboLoop-SAE-100M16X-Final coordinates · trna last call/head: positions 1..76, call 11, head 31, attention 76×76
+[        pass] atlas · RiboLoop-SAE-10M16X-Final activations · trna (cuda): max_abs 0, max_rel 0, max_value 1.33, max gap / bound 0, positions over bound 0, TopK boundary swaps 0
+[        pass] atlas · RiboLoop-SAE-10M16X-Final attention · trna (cuda): max_abs 0, max_rel 0, max_value 1, calls 12, min row sum 0.00198
+[        pass] atlas · RiboLoop-SAE-10M16X-Final stage RMS · trna (cuda): max_abs 0, max_rel 0, max_value 3.54
+[        pass] atlas · RiboLoop-SAE-10M16X-Final coordinates · trna: positions 1..76, call 0, head 0, attention 76×76
+[        pass] atlas · RiboLoop-SAE-10M16X-Final activations · trna last call/head (cuda): max_abs 0, max_rel 0, max_value 1.33, max gap / bound 0, positions over bound 0, TopK boundary swaps 0
+[        pass] atlas · RiboLoop-SAE-10M16X-Final attention · trna last call/head (cuda): max_abs 0, max_rel 0, max_value 0.284, calls 12, min row sum 0.92
+[        pass] atlas · RiboLoop-SAE-10M16X-Final stage RMS · trna last call/head (cuda): max_abs 0, max_rel 0, max_value 3.54
+[        pass] atlas · RiboLoop-SAE-10M16X-Final coordinates · trna last call/head: positions 1..76, call 11, head 19, attention 76×76
+[        pass] atlas · RiboLoop-SAE-10M16X-Final activations · 1,022 nt (cuda): max_abs 0, max_rel 0, max_value 1.04, max gap / bound 0, positions over bound 0, TopK boundary swaps 0
+[        pass] atlas · RiboLoop-SAE-10M16X-Final attention · 1,022 nt (cuda): max_abs 0, max_rel 0, max_value 1, calls 12, min row sum 1
+[        pass] atlas · RiboLoop-SAE-10M16X-Final stage RMS · 1,022 nt (cuda): max_abs 0, max_rel 0, max_value 2.66
+[        pass] atlas · RiboLoop-SAE-10M16X-Final coordinates · 1,022 nt: positions 1..1022, call 6, head 10, attention 1022×1022
+[        pass] atlas · RiboLoop-SAE-160M16X-Coda activations · trna (cuda): max_abs 0, max_rel 0, max_value 1.04, max gap / bound 0, positions over bound 0, TopK boundary swaps 0
+[        pass] atlas · RiboLoop-SAE-160M16X-Coda attention · trna (cuda): max_abs 0, max_rel 0, max_value 0.297, calls 32, min row sum 0.744
+[        pass] atlas · RiboLoop-SAE-160M16X-Coda stage RMS · trna (cuda): max_abs 0, max_rel 0, max_value 52.8
+[        pass] atlas · RiboLoop-SAE-160M16X-Coda coordinates · trna: positions 1..76, call 0, head 0, attention 76×76
+[        pass] atlas · RiboLoop-SAE-160M16X-Coda activations · trna last call/head (cuda): max_abs 0, max_rel 0, max_value 1.04, max gap / bound 0, positions over bound 0, TopK boundary swaps 0
+[        pass] atlas · RiboLoop-SAE-160M16X-Coda attention · trna last call/head (cuda): max_abs 0, max_rel 0, max_value 0.353, calls 32, min row sum 0.646
+[        pass] atlas · RiboLoop-SAE-160M16X-Coda stage RMS · trna last call/head (cuda): max_abs 0, max_rel 0, max_value 52.8
+[        pass] atlas · RiboLoop-SAE-160M16X-Coda coordinates · trna last call/head: positions 1..76, call 31, head 19, attention 76×76
+[        pass] atlas · RiboLoop-SAE-160M16X-Prelude activations · trna (cuda): max_abs 0, max_rel 0, max_value 0.37, max gap / bound 0, positions over bound 0, TopK boundary swaps 0
+[        pass] atlas · RiboLoop-SAE-160M16X-Prelude attention · trna (cuda): max_abs 0, max_rel 0, max_value 0.297, calls 32, min row sum 0.744
+[        pass] atlas · RiboLoop-SAE-160M16X-Prelude stage RMS · trna (cuda): max_abs 0, max_rel 0, max_value 52.8
+[        pass] atlas · RiboLoop-SAE-160M16X-Prelude coordinates · trna: positions 1..76, call 0, head 0, attention 76×76
+[        pass] atlas · RiboLoop-SAE-160M16X-Prelude activations · trna last call/head (cuda): max_abs 0, max_rel 0, max_value 0.37, max gap / bound 0, positions over bound 0, TopK boundary swaps 0
+[        pass] atlas · RiboLoop-SAE-160M16X-Prelude attention · trna last call/head (cuda): max_abs 0, max_rel 0, max_value 0.353, calls 32, min row sum 0.646
+[        pass] atlas · RiboLoop-SAE-160M16X-Prelude stage RMS · trna last call/head (cuda): max_abs 0, max_rel 0, max_value 52.8
+[        pass] atlas · RiboLoop-SAE-160M16X-Prelude coordinates · trna last call/head: positions 1..76, call 31, head 19, attention 76×76
+[        pass] atlas · RiboLoop-SAE-160M16X-T1 activations · trna (cuda): max_abs 0, max_rel 0, max_value 12.8, max gap / bound 0, positions over bound 0, TopK boundary swaps 0
+[        pass] atlas · RiboLoop-SAE-160M16X-T1 attention · trna (cuda): max_abs 0, max_rel 0, max_value 0.297, calls 32, min row sum 0.744
+[        pass] atlas · RiboLoop-SAE-160M16X-T1 stage RMS · trna (cuda): max_abs 0, max_rel 0, max_value 52.8
+[        pass] atlas · RiboLoop-SAE-160M16X-T1 coordinates · trna: positions 1..76, call 0, head 0, attention 76×76
+[        pass] atlas · RiboLoop-SAE-160M16X-T1 activations · trna last call/head (cuda): max_abs 0, max_rel 0, max_value 12.8, max gap / bound 0, positions over bound 0, TopK boundary swaps 0
+[        pass] atlas · RiboLoop-SAE-160M16X-T1 attention · trna last call/head (cuda): max_abs 0, max_rel 0, max_value 0.353, calls 32, min row sum 0.646
+[        pass] atlas · RiboLoop-SAE-160M16X-T1 stage RMS · trna last call/head (cuda): max_abs 0, max_rel 0, max_value 52.8
+[        pass] atlas · RiboLoop-SAE-160M16X-T1 coordinates · trna last call/head: positions 1..76, call 31, head 19, attention 76×76
+[        pass] atlas · RiboLoop-SAE-160M16X-T2 activations · trna (cuda): max_abs 0, max_rel 0, max_value 23.9, max gap / bound 0, positions over bound 0, TopK boundary swaps 0
+[        pass] atlas · RiboLoop-SAE-160M16X-T2 attention · trna (cuda): max_abs 0, max_rel 0, max_value 0.297, calls 32, min row sum 0.744
+[        pass] atlas · RiboLoop-SAE-160M16X-T2 stage RMS · trna (cuda): max_abs 0, max_rel 0, max_value 52.8
+[        pass] atlas · RiboLoop-SAE-160M16X-T2 coordinates · trna: positions 1..76, call 0, head 0, attention 76×76
+[        pass] atlas · RiboLoop-SAE-160M16X-T2 activations · trna last call/head (cuda): max_abs 0, max_rel 0, max_value 23.9, max gap / bound 0, positions over bound 0, TopK boundary swaps 0
+[        pass] atlas · RiboLoop-SAE-160M16X-T2 attention · trna last call/head (cuda): max_abs 0, max_rel 0, max_value 0.353, calls 32, min row sum 0.646
+[        pass] atlas · RiboLoop-SAE-160M16X-T2 stage RMS · trna last call/head (cuda): max_abs 0, max_rel 0, max_value 52.8
+[        pass] atlas · RiboLoop-SAE-160M16X-T2 coordinates · trna last call/head: positions 1..76, call 31, head 19, attention 76×76
+[        pass] atlas · RiboLoop-SAE-160M16X-T3 activations · trna (cuda): max_abs 0, max_rel 0, max_value 103, max gap / bound 0, positions over bound 0, TopK boundary swaps 0
+[        pass] atlas · RiboLoop-SAE-160M16X-T3 attention · trna (cuda): max_abs 0, max_rel 0, max_value 0.297, calls 32, min row sum 0.744
+[        pass] atlas · RiboLoop-SAE-160M16X-T3 stage RMS · trna (cuda): max_abs 0, max_rel 0, max_value 52.8
+[        pass] atlas · RiboLoop-SAE-160M16X-T3 coordinates · trna: positions 1..76, call 0, head 0, attention 76×76
+[        pass] atlas · RiboLoop-SAE-160M16X-T3 activations · trna last call/head (cuda): max_abs 0, max_rel 0, max_value 103, max gap / bound 0, positions over bound 0, TopK boundary swaps 0
+[        pass] atlas · RiboLoop-SAE-160M16X-T3 attention · trna last call/head (cuda): max_abs 0, max_rel 0, max_value 0.353, calls 32, min row sum 0.646
+[        pass] atlas · RiboLoop-SAE-160M16X-T3 stage RMS · trna last call/head (cuda): max_abs 0, max_rel 0, max_value 52.8
+[        pass] atlas · RiboLoop-SAE-160M16X-T3 coordinates · trna last call/head: positions 1..76, call 31, head 19, attention 76×76
+[        pass] atlas · RiboLoop-SAE-160M16X-T4 activations · trna (cuda): max_abs 0, max_rel 0, max_value 195, max gap / bound 0, positions over bound 0, TopK boundary swaps 0
+[        pass] atlas · RiboLoop-SAE-160M16X-T4 attention · trna (cuda): max_abs 0, max_rel 0, max_value 0.297, calls 32, min row sum 0.744
+[        pass] atlas · RiboLoop-SAE-160M16X-T4 stage RMS · trna (cuda): max_abs 0, max_rel 0, max_value 52.8
+[        pass] atlas · RiboLoop-SAE-160M16X-T4 coordinates · trna: positions 1..76, call 0, head 0, attention 76×76
+[        pass] atlas · RiboLoop-SAE-160M16X-T4 activations · trna last call/head (cuda): max_abs 0, max_rel 0, max_value 195, max gap / bound 0, positions over bound 0, TopK boundary swaps 0
+[        pass] atlas · RiboLoop-SAE-160M16X-T4 attention · trna last call/head (cuda): max_abs 0, max_rel 0, max_value 0.353, calls 32, min row sum 0.646
+[        pass] atlas · RiboLoop-SAE-160M16X-T4 stage RMS · trna last call/head (cuda): max_abs 0, max_rel 0, max_value 52.8
+[        pass] atlas · RiboLoop-SAE-160M16X-T4 coordinates · trna last call/head: positions 1..76, call 31, head 19, attention 76×76
+[        pass] atlas · RiboLoop-SAE-160M16X-T5 activations · trna (cuda): max_abs 0, max_rel 0, max_value 145, max gap / bound 0, positions over bound 0, TopK boundary swaps 0
+[        pass] atlas · RiboLoop-SAE-160M16X-T5 attention · trna (cuda): max_abs 0, max_rel 0, max_value 0.297, calls 32, min row sum 0.744
+[        pass] atlas · RiboLoop-SAE-160M16X-T5 stage RMS · trna (cuda): max_abs 0, max_rel 0, max_value 52.8
+[        pass] atlas · RiboLoop-SAE-160M16X-T5 coordinates · trna: positions 1..76, call 0, head 0, attention 76×76
+[        pass] atlas · RiboLoop-SAE-160M16X-T5 activations · trna last call/head (cuda): max_abs 0, max_rel 0, max_value 145, max gap / bound 0, positions over bound 0, TopK boundary swaps 0
+[        pass] atlas · RiboLoop-SAE-160M16X-T5 attention · trna last call/head (cuda): max_abs 0, max_rel 0, max_value 0.353, calls 32, min row sum 0.646
+[        pass] atlas · RiboLoop-SAE-160M16X-T5 stage RMS · trna last call/head (cuda): max_abs 0, max_rel 0, max_value 52.8
+[        pass] atlas · RiboLoop-SAE-160M16X-T5 coordinates · trna last call/head: positions 1..76, call 31, head 19, attention 76×76
+[        pass] atlas · RiboLoop-SAE-33M16X-Coda activations · trna (cuda): max_abs 0, max_rel 0, max_value 1.47, max gap / bound 0, positions over bound 0, TopK boundary swaps 0
+[        pass] atlas · RiboLoop-SAE-33M16X-Coda attention · trna (cuda): max_abs 0, max_rel 0, max_value 0.073, calls 12, min row sum 0.906
+[        pass] atlas · RiboLoop-SAE-33M16X-Coda stage RMS · trna (cuda): max_abs 0, max_rel 0, max_value 28.1
+[        pass] atlas · RiboLoop-SAE-33M16X-Coda coordinates · trna: positions 1..76, call 0, head 0, attention 76×76
+[        pass] atlas · RiboLoop-SAE-33M16X-Coda activations · trna last call/head (cuda): max_abs 0, max_rel 0, max_value 1.47, max gap / bound 0, positions over bound 0, TopK boundary swaps 0
+[        pass] atlas · RiboLoop-SAE-33M16X-Coda attention · trna last call/head (cuda): max_abs 0, max_rel 0, max_value 0.689, calls 12, min row sum 0.143
+[        pass] atlas · RiboLoop-SAE-33M16X-Coda stage RMS · trna last call/head (cuda): max_abs 0, max_rel 0, max_value 28.1
+[        pass] atlas · RiboLoop-SAE-33M16X-Coda coordinates · trna last call/head: positions 1..76, call 11, head 11, attention 76×76
+[        pass] atlas · RiboLoop-SAE-33M16X-T5 activations · trna (cuda): max_abs 0, max_rel 0, max_value 93.2, max gap / bound 0, positions over bound 0, TopK boundary swaps 0
+[        pass] atlas · RiboLoop-SAE-33M16X-T5 attention · trna (cuda): max_abs 0, max_rel 0, max_value 0.073, calls 12, min row sum 0.906
+[        pass] atlas · RiboLoop-SAE-33M16X-T5 stage RMS · trna (cuda): max_abs 0, max_rel 0, max_value 28.1
+[        pass] atlas · RiboLoop-SAE-33M16X-T5 coordinates · trna: positions 1..76, call 0, head 0, attention 76×76
+[        pass] atlas · RiboLoop-SAE-33M16X-T5 activations · trna last call/head (cuda): max_abs 0, max_rel 0, max_value 93.2, max gap / bound 0, positions over bound 0, TopK boundary swaps 0
+[        pass] atlas · RiboLoop-SAE-33M16X-T5 attention · trna last call/head (cuda): max_abs 0, max_rel 0, max_value 0.689, calls 12, min row sum 0.143
+[        pass] atlas · RiboLoop-SAE-33M16X-T5 stage RMS · trna last call/head (cuda): max_abs 0, max_rel 0, max_value 28.1
+[        pass] atlas · RiboLoop-SAE-33M16X-T5 coordinates · trna last call/head: positions 1..76, call 11, head 11, attention 76×76
+[        pass] atlas · RiboLoop-SAE-33M16X-T5 activations · 1,022 nt (cuda): max_abs 0, max_rel 0, max_value 7.21, max gap / bound 0, positions over bound 0, TopK boundary swaps 0
+[        pass] atlas · RiboLoop-SAE-33M16X-T5 attention · 1,022 nt (cuda): max_abs 0, max_rel 0, max_value 0.0452, calls 12, min row sum 0.984
+[        pass] atlas · RiboLoop-SAE-33M16X-T5 stage RMS · 1,022 nt (cuda): max_abs 0, max_rel 0, max_value 12.8
+[        pass] atlas · RiboLoop-SAE-33M16X-T5 coordinates · 1,022 nt: positions 1..1022, call 6, head 6, attention 1022×1022
+[        pass] atlas · index ranges refused: 5/5 refused
+[        pass] evidence · binary concept library: 72 binary concepts in Studio, 72 in index, 83 total
+[        pass] evidence · SAE registry dimensions: 11/11 match index; 11/11 match config
+[        pass] evidence · RiboLoop-SAE-100M16X-Final concept evidence: 0 mismatches
+[        pass] evidence · RiboLoop-SAE-100M16X-Final selected fit marked: 360/360 rows marked; 0 features with rows out of rank order or without a rank
+[        pass] evidence · RiboLoop-SAE-10M16X-Final concept evidence: 0 mismatches
+[        pass] evidence · RiboLoop-SAE-10M16X-Final selected fit marked: 360/360 rows marked; 0 features with rows out of rank order or without a rank
+[        pass] evidence · RiboLoop-SAE-160M16X-Coda concept evidence: 0 mismatches
+[        pass] evidence · RiboLoop-SAE-160M16X-Coda selected fit marked: 360/360 rows marked; 0 features with rows out of rank order or without a rank
+[        pass] evidence · RiboLoop-SAE-160M16X-Prelude concept evidence: 0 mismatches
+[        pass] evidence · RiboLoop-SAE-160M16X-Prelude selected fit marked: 360/360 rows marked; 0 features with rows out of rank order or without a rank
+[        pass] evidence · RiboLoop-SAE-160M16X-T1 concept evidence: 0 mismatches
+[        pass] evidence · RiboLoop-SAE-160M16X-T1 selected fit marked: 360/360 rows marked; 0 features with rows out of rank order or without a rank
+[        pass] evidence · RiboLoop-SAE-160M16X-T2 concept evidence: 0 mismatches
+[        pass] evidence · RiboLoop-SAE-160M16X-T2 selected fit marked: 360/360 rows marked; 0 features with rows out of rank order or without a rank
+[        pass] evidence · RiboLoop-SAE-160M16X-T3 concept evidence: 0 mismatches
+[        pass] evidence · RiboLoop-SAE-160M16X-T3 selected fit marked: 360/360 rows marked; 0 features with rows out of rank order or without a rank
+[        pass] evidence · RiboLoop-SAE-160M16X-T4 concept evidence: 0 mismatches
+[        pass] evidence · RiboLoop-SAE-160M16X-T4 selected fit marked: 360/360 rows marked; 0 features with rows out of rank order or without a rank
+[        pass] evidence · RiboLoop-SAE-160M16X-T5 concept evidence: 0 mismatches
+[        pass] evidence · RiboLoop-SAE-160M16X-T5 selected fit marked: 360/360 rows marked; 0 features with rows out of rank order or without a rank
+[        pass] evidence · RiboLoop-SAE-33M16X-Coda concept evidence: 0 mismatches
+[        pass] evidence · RiboLoop-SAE-33M16X-Coda selected fit marked: 360/360 rows marked; 0 features with rows out of rank order or without a rank
+[        pass] evidence · RiboLoop-SAE-33M16X-T5 concept evidence: 0 mismatches
+[        pass] evidence · RiboLoop-SAE-33M16X-T5 selected fit marked: 360/360 rows marked; 0 features with rows out of rank order or without a rank
+[        pass] evidence · RiboLoop-SAE-100M16X-Final published example g27126 (cpu): Studio peak 12.3359 at 137 (published 12.355 at 137, rel. diff 0.15%); released helper on cpu: max abs diff 1.9e-06, largest gap 0.00028 of its FP32 bound (bound at the peak 0.0069), 0 positions over, 0 TopK boundary swaps; evidence shows position 137
+[        pass] evidence · RiboLoop-SAE-100M16X-Final helper rule rejects wrong answers (cpu): feature 2931 (most active other feature at the peak): 18 positions over bound, largest gap 2.9e+03 of its bound; Studio's track moved by one position: 5 positions over bound, largest gap 1.8e+03 of its bound; helper with the backbone at FP32: 3 positions over bound, largest gap 3.1 of its bound
+[        pass] evidence · RiboLoop-SAE-100M16X-Final published example g27172 (cpu): Studio peak 11.9866 at 71 (published 12.0075 at 71, rel. diff 0.17%); released helper on cpu: max abs diff 0, largest gap 0 of its FP32 bound (bound at the peak 0.0069), 0 positions over, 0 TopK boundary swaps; evidence shows position 71
+[        pass] evidence · RiboLoop-SAE-100M16X-Final published example g5793 (cpu): Studio peak 11.5790 at 371 (published 11.6204 at 371, rel. diff 0.36%); released helper on cpu: max abs diff 1.9e-06, largest gap 0.00028 of its FP32 bound (bound at the peak 0.0069), 0 positions over, 0 TopK boundary swaps; evidence shows position 371
+[        pass] evidence · RiboLoop-SAE-100M16X-Final published example g10810 (cpu): Studio peak 11.5935 at 354 (published 11.6144 at 354, rel. diff 0.18%); released helper on cpu: max abs diff 1.9e-06, largest gap 0.00028 of its FP32 bound (bound at the peak 0.0067), 0 positions over, 0 TopK boundary swaps; evidence shows position 354
+[        pass] evidence · RiboLoop-SAE-10M16X-Final published example g27015 (cpu): Studio peak 1.7039 at 171 (published 1.7117 at 171, rel. diff 0.45%); released helper on cpu: max abs diff 0, largest gap 0 of its FP32 bound (bound at the peak 0.00032), 0 positions over, 0 TopK boundary swaps; evidence shows position 171
+[        pass] evidence · RiboLoop-SAE-10M16X-Final helper rule rejects wrong answers (cpu): feature 1286 (most active other feature at the peak): 16 positions over bound, largest gap 9.8e+03 of its bound; Studio's track moved by one position: 5 positions over bound, largest gap 5.8e+03 of its bound; helper with the backbone at FP32: 3 positions over bound, largest gap 30 of its bound
+[        pass] evidence · RiboLoop-SAE-10M16X-Final published example g27043 (cpu): Studio peak 1.6890 at 63 (published 1.687 at 63, rel. diff 0.12%); released helper on cpu: max abs diff 0, largest gap 0 of its FP32 bound (bound at the peak 0.00031), 0 positions over, 0 TopK boundary swaps; evidence shows position 63
+[        pass] evidence · RiboLoop-SAE-10M16X-Final published example g10507 (cpu): Studio peak 0.7062 at 213 (published 0.7069 at 213, rel. diff 0.10%); released helper on cpu: max abs diff 0, largest gap 0 of its FP32 bound (bound at the peak 0.00019), 0 positions over, 0 TopK boundary swaps; evidence shows position 213
+[        pass] evidence · RiboLoop-SAE-10M16X-Final published example g10899 (cpu): Studio peak 0.6880 at 524 (published 0.6897 at 524, rel. diff 0.24%); released helper on cpu: max abs diff 0, largest gap 0 of its FP32 bound (bound at the peak 0.00018), 0 positions over, 0 TopK boundary swaps; evidence shows position 524
+[        pass] evidence · RiboLoop-SAE-160M16X-Coda published example g26951 (cpu): Studio peak 1.8278 at 156 (published 1.8217 at 156, rel. diff 0.33%); released helper on cpu: max abs diff 3.6e-07, largest gap 0.00024 of its FP32 bound (bound at the peak 0.0015), 0 positions over, 0 TopK boundary swaps; evidence shows position 156
+[        pass] evidence · RiboLoop-SAE-160M16X-Coda helper rule rejects wrong answers (cpu): feature 2093 (most active other feature at the peak): 36 positions over bound, largest gap 5.1e+03 of its bound; Studio's track moved by one position: 6 positions over bound, largest gap 8.4e+02 of its bound; helper with the backbone at FP32: 2 positions over bound, largest gap 2 of its bound
+[        pass] evidence · RiboLoop-SAE-160M16X-Coda published example g27218 (cpu): Studio peak 1.7976 at 183 (published 1.8044 at 183, rel. diff 0.38%); released helper on cpu: max abs diff 7.2e-07, largest gap 0.00049 of its FP32 bound (bound at the peak 0.0015), 0 positions over, 0 TopK boundary swaps; evidence shows position 183
+[        pass] evidence · RiboLoop-SAE-160M16X-Coda published example g10145 (cpu): Studio peak 4.2365 at 399 (published 4.24 at 399, rel. diff 0.08%); released helper on cpu: max abs diff 4.8e-07, largest gap 0.00035 of its FP32 bound (bound at the peak 0.0016), 0 positions over, 0 TopK boundary swaps; evidence shows position 399
+[        pass] evidence · RiboLoop-SAE-160M16X-Coda published example g7351 (cpu): Studio peak 4.2304 at 361 (published 4.1965 at 361, rel. diff 0.81%); released helper on cpu: max abs diff 9.5e-07, largest gap 0.00061 of its FP32 bound (bound at the peak 0.0016), 0 positions over, 0 TopK boundary swaps; evidence shows position 361
+[        pass] evidence · RiboLoop-SAE-160M16X-Prelude published example g27217 (cpu): Studio peak 0.3603 at 57 (published 0.3607 at 57, rel. diff 0.12%); released helper on cpu: max abs diff 0, largest gap 0 of its FP32 bound (bound at the peak 0.00077), 0 positions over, 0 TopK boundary swaps; evidence shows position 57
+[        pass] evidence · RiboLoop-SAE-160M16X-Prelude helper rule rejects wrong answers (cpu): feature 10256 (most active other feature at the peak): 35 positions over bound, largest gap 6.7e+03 of its bound; Studio's track moved by one position: 12 positions over bound, largest gap 5.4e+02 of its bound; helper with the backbone at FP32: 4 positions over bound, largest gap 4.4 of its bound
+[        pass] evidence · RiboLoop-SAE-160M16X-Prelude published example g27193 (cpu): Studio peak 0.3589 at 81 (published 0.3581 at 81, rel. diff 0.23%); released helper on cpu: max abs diff 4.5e-08, largest gap 5e-05 of its FP32 bound (bound at the peak 0.00079), 0 positions over, 0 TopK boundary swaps; evidence shows position 81
+[        pass] evidence · RiboLoop-SAE-160M16X-Prelude published example g10555 (cpu): Studio peak 0.2807 at 588 (published 0.2808 at 588, rel. diff 0.03%); released helper on cpu: max abs diff 1.8e-07, largest gap 0.00028 of its FP32 bound (bound at the peak 0.00077), 0 positions over, 0 TopK boundary swaps; evidence shows position 588
+[        pass] evidence · RiboLoop-SAE-160M16X-Prelude published example g6311 (cpu): Studio peak 0.2684 at 384 (published 0.2682 at 384, rel. diff 0.07%); released helper on cpu: max abs diff 1.9e-07, largest gap 0.00024 of its FP32 bound (bound at the peak 0.00074), 0 positions over, 0 TopK boundary swaps; evidence shows position 384
+[        pass] evidence · RiboLoop-SAE-160M16X-T1 published example g27191 (cpu): Studio peak 10.7524 at 81 (published 10.7513 at 81, rel. diff 0.01%); released helper on cpu: max abs diff 9.5e-07, largest gap 0.00021 of its FP32 bound (bound at the peak 0.0046), 0 positions over, 0 TopK boundary swaps; evidence shows position 81
+[        pass] evidence · RiboLoop-SAE-160M16X-T1 helper rule rejects wrong answers (cpu): feature 17178 (most active other feature at the peak): 163 positions over bound, largest gap 6.4e+03 of its bound; Studio's track moved by one position: 2 positions over bound, largest gap 2.6e+03 of its bound; helper with the backbone at FP32: 1 positions over bound, largest gap 21 of its bound
+[        pass] evidence · RiboLoop-SAE-160M16X-T1 published example g27192 (cpu): Studio peak 10.5413 at 82 (published 10.5389 at 82, rel. diff 0.02%); released helper on cpu: max abs diff 0, largest gap 0 of its FP32 bound (bound at the peak 0.0043), 0 positions over, 0 TopK boundary swaps; evidence shows position 82
+[        pass] evidence · RiboLoop-SAE-160M16X-T1 published example g7860 (cpu): Studio peak 10.6699 at 584 (published 10.6962 at 584, rel. diff 0.25%); released helper on cpu: max abs diff 3.8e-06, largest gap 0.0008 of its FP32 bound (bound at the peak 0.0046), 0 positions over, 0 TopK boundary swaps; evidence shows position 584
+[        pass] evidence · RiboLoop-SAE-160M16X-T1 published example g9419 (cpu): Studio peak 10.2526 at 509 (published 10.2481 at 509, rel. diff 0.04%); released helper on cpu: max abs diff 1.9e-06, largest gap 0.00052 of its FP32 bound (bound at the peak 0.0041), 0 positions over, 0 TopK boundary swaps; evidence shows position 509
+[        pass] evidence · RiboLoop-SAE-160M16X-T2 published example g26914 (cpu): Studio peak 38.3252 at 68 (published 38.4396 at 68, rel. diff 0.30%); released helper on cpu: max abs diff 0, largest gap 0 of its FP32 bound (bound at the peak 0.014), 0 positions over, 0 TopK boundary swaps; evidence shows position 68
+[        pass] evidence · RiboLoop-SAE-160M16X-T2 helper rule rejects wrong answers (cpu): feature 10329 (most active other feature at the peak): 17 positions over bound, largest gap 3.2e+03 of its bound; Studio's track moved by one position: 3 positions over bound, largest gap 2.7e+03 of its bound; helper with the backbone at FP32: 1 positions over bound, largest gap 11 of its bound
+[        pass] evidence · RiboLoop-SAE-160M16X-T2 published example g26908 (cpu): Studio peak 37.5438 at 88 (published 37.5822 at 88, rel. diff 0.10%); released helper on cpu: max abs diff 7.6e-06, largest gap 0.00056 of its FP32 bound (bound at the peak 0.014), 0 positions over, 0 TopK boundary swaps; evidence shows position 88
+[        pass] evidence · RiboLoop-SAE-160M16X-T2 published example g9976 (cpu): Studio peak 32.5847 at 428 (published 32.6992 at 428, rel. diff 0.35%); released helper on cpu: max abs diff 1.1e-05, largest gap 0.00085 of its FP32 bound (bound at the peak 0.015), 0 positions over, 0 TopK boundary swaps; evidence shows position 428
+[        pass] evidence · RiboLoop-SAE-160M16X-T2 published example g9347 (cpu): Studio peak 31.3223 at 223 (published 31.44 at 223, rel. diff 0.37%); released helper on cpu: max abs diff 5.7e-06, largest gap 0.0006 of its FP32 bound (bound at the peak 0.011), 0 positions over, 0 TopK boundary swaps; evidence shows position 223
+[        pass] evidence · RiboLoop-SAE-160M16X-T3 published example g26899 (cpu): Studio peak 87.1064 at 184 (published 87.2808 at 184, rel. diff 0.20%); released helper on cpu: max abs diff 3.8e-06, largest gap 0.00014 of its FP32 bound (bound at the peak 0.027), 0 positions over, 0 TopK boundary swaps; evidence shows position 184
+[        pass] evidence · RiboLoop-SAE-160M16X-T3 helper rule rejects wrong answers (cpu): feature 14159 (most active other feature at the peak): 19 positions over bound, largest gap 4.8e+03 of its bound; Studio's track moved by one position: 3 positions over bound, largest gap 3.6e+03 of its bound; helper with the backbone at FP32: 2 positions over bound, largest gap 4.1 of its bound
+[        pass] evidence · RiboLoop-SAE-160M16X-T3 published example g26992 (cpu): Studio peak 85.5754 at 131 (published 85.6005 at 131, rel. diff 0.03%); released helper on cpu: max abs diff 1.5e-05, largest gap 0.00056 of its FP32 bound (bound at the peak 0.026), 0 positions over, 0 TopK boundary swaps; evidence shows position 131
+[        pass] evidence · RiboLoop-SAE-160M16X-T3 published example g9819 (cpu): Studio peak 39.6971 at 299 (published 39.7654 at 299, rel. diff 0.17%); released helper on cpu: max abs diff 7.6e-06, largest gap 0.00065 of its FP32 bound (bound at the peak 0.014), 0 positions over, 0 TopK boundary swaps; evidence shows position 299
+[        pass] evidence · RiboLoop-SAE-160M16X-T3 published example g9419 (cpu): Studio peak 36.0133 at 507 (published 36.1102 at 507, rel. diff 0.27%); released helper on cpu: max abs diff 1.5e-05, largest gap 0.00057 of its FP32 bound (bound at the peak 0.027), 0 positions over, 0 TopK boundary swaps; evidence shows position 507
+[        pass] evidence · RiboLoop-SAE-160M16X-T4 published example g26969 (cpu): Studio peak 150.4761 at 58 (published 150.5471 at 58, rel. diff 0.05%); released helper on cpu: max abs diff 1.5e-05, largest gap 0.00028 of its FP32 bound (bound at the peak 0.054), 0 positions over, 0 TopK boundary swaps; evidence shows position 58
+[        pass] evidence · RiboLoop-SAE-160M16X-T4 helper rule rejects wrong answers (cpu): feature 15649 (most active other feature at the peak): 21 positions over bound, largest gap 8.2e+03 of its bound; Studio's track moved by one position: 3 positions over bound, largest gap 2.8e+03 of its bound; helper with the backbone at FP32: 2 positions over bound, largest gap 13 of its bound
+[        pass] evidence · RiboLoop-SAE-160M16X-T4 published example g27199 (cpu): Studio peak 147.1419 at 92 (published 146.7982 at 92, rel. diff 0.23%); released helper on cpu: max abs diff 3.1e-05, largest gap 0.00056 of its FP32 bound (bound at the peak 0.055), 0 positions over, 0 TopK boundary swaps; evidence shows position 92
+[        pass] evidence · RiboLoop-SAE-160M16X-T4 published example g8371 (cpu): Studio peak 69.0249 at 452 (published 69.0989 at 452, rel. diff 0.11%); released helper on cpu: max abs diff 1.5e-05, largest gap 0.00049 of its FP32 bound (bound at the peak 0.031), 0 positions over, 0 TopK boundary swaps; evidence shows position 452
+[        pass] evidence · RiboLoop-SAE-160M16X-T4 published example g9360 (cpu): Studio peak 64.7266 at 498 (published 64.6026 at 498, rel. diff 0.19%); released helper on cpu: max abs diff 9.5e-06, largest gap 0.00042 of its FP32 bound (bound at the peak 0.031), 0 positions over, 0 TopK boundary swaps; evidence shows position 498
+[        pass] evidence · RiboLoop-SAE-160M16X-T5 published example g27158 (cpu): Studio peak 194.7131 at 98 (published 194.08 at 98, rel. diff 0.33%); released helper on cpu: max abs diff 3.1e-05, largest gap 0.00043 of its FP32 bound (bound at the peak 0.071), 0 positions over, 0 TopK boundary swaps; evidence shows position 98
+[        pass] evidence · RiboLoop-SAE-160M16X-T5 helper rule rejects wrong answers (cpu): feature 15906 (most active other feature at the peak): 15 positions over bound, largest gap 6.9e+03 of its bound; Studio's track moved by one position: 5 positions over bound, largest gap 2.9e+03 of its bound; helper with the backbone at FP32: 1 positions over bound, largest gap 2.3 of its bound
+[        pass] evidence · RiboLoop-SAE-160M16X-T5 published example g27058 (cpu): Studio peak 192.3635 at 120 (published 191.9906 at 120, rel. diff 0.19%); released helper on cpu: max abs diff 1.9e-05, largest gap 0.0003 of its FP32 bound (bound at the peak 0.074), 0 positions over, 0 TopK boundary swaps; evidence shows position 120
+[        pass] evidence · RiboLoop-SAE-160M16X-T5 published example g9657 (cpu): Studio peak 268.8528 at 565 (published 267.1577 at 565, rel. diff 0.63%); released helper on cpu: max abs diff 3.1e-05, largest gap 0.00067 of its FP32 bound (bound at the peak 0.067), 0 positions over, 0 TopK boundary swaps; evidence shows position 565
+[        pass] evidence · RiboLoop-SAE-160M16X-T5 published example g7552 (cpu): Studio peak 259.2046 at 382 (published 261.4427 at 382, rel. diff 0.86%); released helper on cpu: max abs diff 3.1e-05, largest gap 0.00045 of its FP32 bound (bound at the peak 0.068), 0 positions over, 0 TopK boundary swaps; evidence shows position 382
+[        pass] evidence · RiboLoop-SAE-33M16X-Coda published example g27238 (cpu): Studio peak 2.5221 at 101 (published 2.5244 at 101, rel. diff 0.09%); released helper on cpu: max abs diff 0, largest gap 0 of its FP32 bound (bound at the peak 0.00087), 0 positions over, 0 TopK boundary swaps; evidence shows position 101
+[        pass] evidence · RiboLoop-SAE-33M16X-Coda helper rule rejects wrong answers (cpu): feature 3053 (most active other feature at the peak): 55 positions over bound, largest gap 1.5e+04 of its bound; Studio's track moved by one position: 5 positions over bound, largest gap 2.8e+03 of its bound; helper with the backbone at FP32: 3 positions over bound, largest gap 6.8 of its bound
+[        pass] evidence · RiboLoop-SAE-33M16X-Coda published example g26951 (cpu): Studio peak 2.3592 at 154 (published 2.3576 at 154, rel. diff 0.07%); released helper on cpu: max abs diff 0, largest gap 0 of its FP32 bound (bound at the peak 0.00087), 0 positions over, 0 TopK boundary swaps; evidence shows position 154
+[        pass] evidence · RiboLoop-SAE-33M16X-Coda published example g6978 (cpu): Studio peak 1.2921 at 127 (published 1.2879 at 127, rel. diff 0.32%); released helper on cpu: max abs diff 0, largest gap 0 of its FP32 bound (bound at the peak 0.00062), 0 positions over, 0 TopK boundary swaps; evidence shows position 127
+[        pass] evidence · RiboLoop-SAE-33M16X-Coda published example g10772 (cpu): Studio peak 1.2198 at 452 (published 1.2157 at 452, rel. diff 0.34%); released helper on cpu: max abs diff 0, largest gap 0 of its FP32 bound (bound at the peak 0.00058), 0 positions over, 0 TopK boundary swaps; evidence shows position 452
+[        pass] evidence · RiboLoop-SAE-33M16X-T5 published example g27255 (cpu): Studio peak 97.8068 at 59 (published 98.2863 at 59, rel. diff 0.49%); released helper on cpu: max abs diff 0, largest gap 0 of its FP32 bound (bound at the peak 0.042), 0 positions over, 0 TopK boundary swaps; evidence shows position 59
+[        pass] evidence · RiboLoop-SAE-33M16X-T5 helper rule rejects wrong answers (cpu): feature 1768 (most active other feature at the peak): 3 positions over bound, largest gap 2.6e+03 of its bound; Studio's track moved by one position: 5 positions over bound, largest gap 7.2e+03 of its bound; helper with the backbone at FP32: 3 positions over bound, largest gap 7.8 of its bound
+[        pass] evidence · RiboLoop-SAE-33M16X-T5 published example g27159 (cpu): Studio peak 98.3690 at 92 (published 98.2512 at 92, rel. diff 0.12%); released helper on cpu: max abs diff 0, largest gap 0 of its FP32 bound (bound at the peak 0.041), 0 positions over, 0 TopK boundary swaps; evidence shows position 92
+[        pass] evidence · RiboLoop-SAE-33M16X-T5 published example g9593 (cpu): Studio peak 71.7897 at 540 (published 71.9513 at 540, rel. diff 0.22%); released helper on cpu: max abs diff 0, largest gap 0 of its FP32 bound (bound at the peak 0.014), 0 positions over, 0 TopK boundary swaps; evidence shows position 540
+[        pass] evidence · RiboLoop-SAE-33M16X-T5 published example g10012 (cpu): Studio peak 70.6079 at 483 (published 70.5275 at 483, rel. diff 0.11%); released helper on cpu: max abs diff 0, largest gap 0 of its FP32 bound (bound at the peak 0.017), 0 positions over, 0 TopK boundary swaps; evidence shows position 483
+[        pass] evidence · RiboLoop-SAE-100M16X-Final published example g27126 (cuda): Studio peak 12.3550 at 137 (published 12.355 at 137, rel. diff 0.00%); released helper on cuda: max abs diff 2.4e-07, largest gap 3.8e-05 of its FP32 bound (bound at the peak 0.0069), 0 positions over, 0 TopK boundary swaps; evidence shows position 137
+[        pass] evidence · RiboLoop-SAE-100M16X-Final helper rule rejects wrong answers (cuda): feature 2931 (most active other feature at the peak): 18 positions over bound, largest gap 2.9e+03 of its bound; Studio's track moved by one position: 5 positions over bound, largest gap 1.8e+03 of its bound; helper with the backbone at FP32: 3 positions over bound, largest gap 3.4 of its bound
+[        pass] evidence · RiboLoop-SAE-100M16X-Final published example g27172 (cuda): Studio peak 11.9992 at 71 (published 12.0075 at 71, rel. diff 0.07%); released helper on cuda: max abs diff 0, largest gap 0 of its FP32 bound (bound at the peak 0.0069), 0 positions over, 0 TopK boundary swaps; evidence shows position 71
+[        pass] evidence · RiboLoop-SAE-100M16X-Final published example g5793 (cuda): Studio peak 11.5870 at 371 (published 11.6204 at 371, rel. diff 0.29%); released helper on cuda: max abs diff 1.5e-05, largest gap 0.0022 of its FP32 bound (bound at the peak 0.0069), 0 positions over, 0 TopK boundary swaps; evidence shows position 371
+[        pass] evidence · RiboLoop-SAE-100M16X-Final published example g10810 (cuda): Studio peak 11.6129 at 354 (published 11.6144 at 354, rel. diff 0.01%); released helper on cuda: max abs diff 1.9e-06, largest gap 0.00028 of its FP32 bound (bound at the peak 0.0067), 0 positions over, 0 TopK boundary swaps; evidence shows position 354
+[        pass] evidence · RiboLoop-SAE-10M16X-Final published example g27015 (cuda): Studio peak 1.7143 at 171 (published 1.7117 at 171, rel. diff 0.15%); released helper on cuda: max abs diff 4.8e-07, largest gap 0.0015 of its FP32 bound (bound at the peak 0.00032), 0 positions over, 0 TopK boundary swaps; evidence shows position 171
+[        pass] evidence · RiboLoop-SAE-10M16X-Final helper rule rejects wrong answers (cuda): feature 1286 (most active other feature at the peak): 16 positions over bound, largest gap 9.8e+03 of its bound; Studio's track moved by one position: 5 positions over bound, largest gap 5.8e+03 of its bound; helper with the backbone at FP32: 3 positions over bound, largest gap 22 of its bound
+[        pass] evidence · RiboLoop-SAE-10M16X-Final published example g27043 (cuda): Studio peak 1.6789 at 63 (published 1.687 at 63, rel. diff 0.48%); released helper on cuda: max abs diff 6e-07, largest gap 0.0019 of its FP32 bound (bound at the peak 0.00031), 0 positions over, 0 TopK boundary swaps; evidence shows position 63
+[        pass] evidence · RiboLoop-SAE-10M16X-Final published example g10507 (cuda): Studio peak 0.7071 at 213 (published 0.7069 at 213, rel. diff 0.02%); released helper on cuda: max abs diff 0, largest gap 0 of its FP32 bound (bound at the peak 0.00019), 0 positions over, 0 TopK boundary swaps; evidence shows position 213
+[        pass] evidence · RiboLoop-SAE-10M16X-Final published example g10899 (cuda): Studio peak 0.6875 at 524 (published 0.6897 at 524, rel. diff 0.31%); released helper on cuda: max abs diff 0, largest gap 0 of its FP32 bound (bound at the peak 0.00018), 0 positions over, 0 TopK boundary swaps; evidence shows position 524
+[        pass] evidence · RiboLoop-SAE-160M16X-Coda published example g26951 (cuda): Studio peak 1.8244 at 156 (published 1.8217 at 156, rel. diff 0.15%); released helper on cuda: max abs diff 4.8e-07, largest gap 0.00033 of its FP32 bound (bound at the peak 0.0015), 0 positions over, 0 TopK boundary swaps; evidence shows position 156
+[        pass] evidence · RiboLoop-SAE-160M16X-Coda helper rule rejects wrong answers (cuda): feature 2093 (most active other feature at the peak): 36 positions over bound, largest gap 5e+03 of its bound; Studio's track moved by one position: 6 positions over bound, largest gap 8.4e+02 of its bound; helper with the backbone at FP32: 3 positions over bound, largest gap 3.4 of its bound
+[        pass] evidence · RiboLoop-SAE-160M16X-Coda published example g27218 (cuda): Studio peak 1.8086 at 183 (published 1.8044 at 183, rel. diff 0.23%); released helper on cuda: max abs diff 8.3e-07, largest gap 0.00057 of its FP32 bound (bound at the peak 0.0015), 0 positions over, 0 TopK boundary swaps; evidence shows position 183
+[        pass] evidence · RiboLoop-SAE-160M16X-Coda published example g10145 (cuda): Studio peak 4.2325 at 399 (published 4.24 at 399, rel. diff 0.18%); released helper on cuda: max abs diff 7.2e-07, largest gap 0.00051 of its FP32 bound (bound at the peak 0.0016), 0 positions over, 0 TopK boundary swaps; evidence shows position 399
+[        pass] evidence · RiboLoop-SAE-160M16X-Coda published example g7351 (cuda): Studio peak 4.2197 at 361 (published 4.1965 at 361, rel. diff 0.55%); released helper on cuda: max abs diff 5.1e-07, largest gap 0.00036 of its FP32 bound (bound at the peak 0.0016), 0 positions over, 0 TopK boundary swaps; evidence shows position 361
+[        pass] evidence · RiboLoop-SAE-160M16X-Prelude published example g27217 (cuda): Studio peak 0.3600 at 57 (published 0.3607 at 57, rel. diff 0.18%); released helper on cuda: max abs diff 0, largest gap 0 of its FP32 bound (bound at the peak 0.00077), 0 positions over, 0 TopK boundary swaps; evidence shows position 57
+[        pass] evidence · RiboLoop-SAE-160M16X-Prelude helper rule rejects wrong answers (cuda): feature 10256 (most active other feature at the peak): 35 positions over bound, largest gap 6.7e+03 of its bound; Studio's track moved by one position: 12 positions over bound, largest gap 5.4e+02 of its bound; helper with the backbone at FP32: 5 positions over bound, largest gap 4 of its bound
+[        pass] evidence · RiboLoop-SAE-160M16X-Prelude published example g27193 (cuda): Studio peak 0.3581 at 81 (published 0.3581 at 81, rel. diff 0.01%); released helper on cuda: max abs diff 8.9e-08, largest gap 0.0001 of its FP32 bound (bound at the peak 0.00079), 0 positions over, 0 TopK boundary swaps; evidence shows position 81
+[        pass] evidence · RiboLoop-SAE-160M16X-Prelude published example g10555 (cuda): Studio peak 0.2807 at 588 (published 0.2808 at 588, rel. diff 0.05%); released helper on cuda: max abs diff 1.6e-07, largest gap 0.00021 of its FP32 bound (bound at the peak 0.00077), 0 positions over, 0 TopK boundary swaps; evidence shows position 588
+[        pass] evidence · RiboLoop-SAE-160M16X-Prelude published example g6311 (cuda): Studio peak 0.2678 at 384 (published 0.2682 at 384, rel. diff 0.17%); released helper on cuda: max abs diff 1.5e-07, largest gap 0.00021 of its FP32 bound (bound at the peak 0.00074), 0 positions over, 0 TopK boundary swaps; evidence shows position 384
+[        pass] evidence · RiboLoop-SAE-160M16X-T1 published example g27191 (cuda): Studio peak 10.7269 at 81 (published 10.7513 at 81, rel. diff 0.23%); released helper on cuda: max abs diff 0, largest gap 0 of its FP32 bound (bound at the peak 0.0046), 0 positions over, 0 TopK boundary swaps; evidence shows position 81
+[        pass] evidence · RiboLoop-SAE-160M16X-T1 helper rule rejects wrong answers (cuda): feature 17178 (most active other feature at the peak): 163 positions over bound, largest gap 6.4e+03 of its bound; Studio's track moved by one position: 2 positions over bound, largest gap 2.6e+03 of its bound; helper with the backbone at FP32: 1 positions over bound, largest gap 15 of its bound
+[        pass] evidence · RiboLoop-SAE-160M16X-T1 published example g27192 (cuda): Studio peak 10.5452 at 82 (published 10.5389 at 82, rel. diff 0.06%); released helper on cuda: max abs diff 0, largest gap 0 of its FP32 bound (bound at the peak 0.0043), 0 positions over, 0 TopK boundary swaps; evidence shows position 82
+[        pass] evidence · RiboLoop-SAE-160M16X-T1 published example g7860 (cuda): Studio peak 10.6886 at 584 (published 10.6962 at 584, rel. diff 0.07%); released helper on cuda: max abs diff 1.9e-06, largest gap 0.00042 of its FP32 bound (bound at the peak 0.0046), 0 positions over, 0 TopK boundary swaps; evidence shows position 584
+[        pass] evidence · RiboLoop-SAE-160M16X-T1 published example g9419 (cuda): Studio peak 10.2417 at 509 (published 10.2481 at 509, rel. diff 0.06%); released helper on cuda: max abs diff 2.9e-06, largest gap 0.00074 of its FP32 bound (bound at the peak 0.0041), 0 positions over, 0 TopK boundary swaps; evidence shows position 509
+[        pass] evidence · RiboLoop-SAE-160M16X-T2 published example g26914 (cuda): Studio peak 38.1255 at 68 (published 38.4396 at 68, rel. diff 0.82%); released helper on cuda: max abs diff 0, largest gap 0 of its FP32 bound (bound at the peak 0.014), 0 positions over, 0 TopK boundary swaps; evidence shows position 68
+[        pass] evidence · RiboLoop-SAE-160M16X-T2 helper rule rejects wrong answers (cuda): feature 10329 (most active other feature at the peak): 17 positions over bound, largest gap 3.2e+03 of its bound; Studio's track moved by one position: 3 positions over bound, largest gap 2.7e+03 of its bound; helper with the backbone at FP32: 1 positions over bound, largest gap 3.6 of its bound
+[        pass] evidence · RiboLoop-SAE-160M16X-T2 published example g26908 (cuda): Studio peak 37.4411 at 88 (published 37.5822 at 88, rel. diff 0.38%); released helper on cuda: max abs diff 7.6e-06, largest gap 0.00056 of its FP32 bound (bound at the peak 0.014), 0 positions over, 0 TopK boundary swaps; evidence shows position 88
+[        pass] evidence · RiboLoop-SAE-160M16X-T2 published example g9976 (cuda): Studio peak 32.5948 at 428 (published 32.6992 at 428, rel. diff 0.32%); released helper on cuda: max abs diff 1.3e-05, largest gap 0.00094 of its FP32 bound (bound at the peak 0.015), 0 positions over, 0 TopK boundary swaps; evidence shows position 428
+[        pass] evidence · RiboLoop-SAE-160M16X-T2 published example g9347 (cuda): Studio peak 31.4011 at 223 (published 31.44 at 223, rel. diff 0.12%); released helper on cuda: max abs diff 9.5e-06, largest gap 0.001 of its FP32 bound (bound at the peak 0.011), 0 positions over, 0 TopK boundary swaps; evidence shows position 223
+[        pass] evidence · RiboLoop-SAE-160M16X-T3 published example g26899 (cuda): Studio peak 87.3586 at 184 (published 87.2808 at 184, rel. diff 0.09%); released helper on cuda: max abs diff 6.9e-05, largest gap 0.0025 of its FP32 bound (bound at the peak 0.027), 0 positions over, 0 TopK boundary swaps; evidence shows position 184
+[        pass] evidence · RiboLoop-SAE-160M16X-T3 helper rule rejects wrong answers (cuda): feature 14159 (most active other feature at the peak): 19 positions over bound, largest gap 4.8e+03 of its bound; Studio's track moved by one position: 3 positions over bound, largest gap 3.6e+03 of its bound; helper with the backbone at FP32: 2 positions over bound, largest gap 8.4 of its bound
+[        pass] evidence · RiboLoop-SAE-160M16X-T3 published example g26992 (cuda): Studio peak 85.9277 at 131 (published 85.6005 at 131, rel. diff 0.38%); released helper on cuda: max abs diff 1.5e-05, largest gap 0.00058 of its FP32 bound (bound at the peak 0.026), 0 positions over, 0 TopK boundary swaps; evidence shows position 131
+[        pass] evidence · RiboLoop-SAE-160M16X-T3 published example g9819 (cuda): Studio peak 39.7112 at 299 (published 39.7654 at 299, rel. diff 0.14%); released helper on cuda: max abs diff 8.6e-06, largest gap 0.00079 of its FP32 bound (bound at the peak 0.014), 0 positions over, 0 TopK boundary swaps; evidence shows position 299
+[        pass] evidence · RiboLoop-SAE-160M16X-T3 published example g9419 (cuda): Studio peak 36.0398 at 507 (published 36.1102 at 507, rel. diff 0.19%); released helper on cuda: max abs diff 1.1e-05, largest gap 0.00083 of its FP32 bound (bound at the peak 0.027), 0 positions over, 0 TopK boundary swaps; evidence shows position 507
+[        pass] evidence · RiboLoop-SAE-160M16X-T4 published example g26969 (cuda): Studio peak 150.4409 at 58 (published 150.5471 at 58, rel. diff 0.07%); released helper on cuda: max abs diff 7.6e-05, largest gap 0.0014 of its FP32 bound (bound at the peak 0.054), 0 positions over, 0 TopK boundary swaps; evidence shows position 58
+[        pass] evidence · RiboLoop-SAE-160M16X-T4 helper rule rejects wrong answers (cuda): feature 15649 (most active other feature at the peak): 21 positions over bound, largest gap 8.2e+03 of its bound; Studio's track moved by one position: 3 positions over bound, largest gap 2.8e+03 of its bound; helper with the backbone at FP32: 2 positions over bound, largest gap 12 of its bound
+[        pass] evidence · RiboLoop-SAE-160M16X-T4 published example g27199 (cuda): Studio peak 146.7822 at 92 (published 146.7982 at 92, rel. diff 0.01%); released helper on cuda: max abs diff 3.1e-05, largest gap 0.00056 of its FP32 bound (bound at the peak 0.054), 0 positions over, 0 TopK boundary swaps; evidence shows position 92
+[        pass] evidence · RiboLoop-SAE-160M16X-T4 published example g8371 (cuda): Studio peak 69.1587 at 452 (published 69.0989 at 452, rel. diff 0.09%); released helper on cuda: max abs diff 1.1e-05, largest gap 0.00058 of its FP32 bound (bound at the peak 0.031), 0 positions over, 0 TopK boundary swaps; evidence shows position 452
+[        pass] evidence · RiboLoop-SAE-160M16X-T4 published example g9360 (cuda): Studio peak 64.5322 at 498 (published 64.6026 at 498, rel. diff 0.11%); released helper on cuda: max abs diff 9.5e-06, largest gap 0.00038 of its FP32 bound (bound at the peak 0.031), 0 positions over, 0 TopK boundary swaps; evidence shows position 498
+[        pass] evidence · RiboLoop-SAE-160M16X-T5 published example g27158 (cuda): Studio peak 194.0447 at 98 (published 194.08 at 98, rel. diff 0.02%); released helper on cuda: max abs diff 6.1e-05, largest gap 0.00086 of its FP32 bound (bound at the peak 0.071), 0 positions over, 0 TopK boundary swaps; evidence shows position 98
+[        pass] evidence · RiboLoop-SAE-160M16X-T5 helper rule rejects wrong answers (cuda): feature 15906 (most active other feature at the peak): 15 positions over bound, largest gap 6.9e+03 of its bound; Studio's track moved by one position: 5 positions over bound, largest gap 2.9e+03 of its bound; helper with the backbone at FP32: 3 positions over bound, largest gap 7.2 of its bound
+[        pass] evidence · RiboLoop-SAE-160M16X-T5 published example g27058 (cuda): Studio peak 192.2524 at 120 (published 191.9906 at 120, rel. diff 0.14%); released helper on cuda: max abs diff 3.1e-05, largest gap 0.00041 of its FP32 bound (bound at the peak 0.074), 0 positions over, 0 TopK boundary swaps; evidence shows position 120
+[        pass] evidence · RiboLoop-SAE-160M16X-T5 published example g9657 (cuda): Studio peak 268.0892 at 565 (published 267.1577 at 565, rel. diff 0.35%); released helper on cuda: max abs diff 9.2e-05, largest gap 0.0014 of its FP32 bound (bound at the peak 0.067), 0 positions over, 0 TopK boundary swaps; evidence shows position 565
+[        pass] evidence · RiboLoop-SAE-160M16X-T5 published example g7552 (cuda): Studio peak 262.1019 at 382 (published 261.4427 at 382, rel. diff 0.25%); released helper on cuda: max abs diff 0.00015, largest gap 0.0022 of its FP32 bound (bound at the peak 0.069), 0 positions over, 0 TopK boundary swaps; evidence shows position 382
+[        pass] evidence · RiboLoop-SAE-33M16X-Coda published example g27238 (cuda): Studio peak 2.5242 at 101 (published 2.5244 at 101, rel. diff 0.01%); released helper on cuda: max abs diff 2.1e-06, largest gap 0.0025 of its FP32 bound (bound at the peak 0.00087), 0 positions over, 0 TopK boundary swaps; evidence shows position 101
+[        pass] evidence · RiboLoop-SAE-33M16X-Coda helper rule rejects wrong answers (cuda): feature 3053 (most active other feature at the peak): 54 positions over bound, largest gap 1.5e+04 of its bound; Studio's track moved by one position: 5 positions over bound, largest gap 2.8e+03 of its bound; helper with the backbone at FP32: 2 positions over bound, largest gap 11 of its bound
+[        pass] evidence · RiboLoop-SAE-33M16X-Coda published example g26951 (cuda): Studio peak 2.3569 at 154 (published 2.3576 at 154, rel. diff 0.03%); released helper on cuda: max abs diff 1.4e-06, largest gap 0.0016 of its FP32 bound (bound at the peak 0.00087), 0 positions over, 0 TopK boundary swaps; evidence shows position 154
+[        pass] evidence · RiboLoop-SAE-33M16X-Coda published example g6978 (cuda): Studio peak 1.2823 at 127 (published 1.2879 at 127, rel. diff 0.44%); released helper on cuda: max abs diff 0, largest gap 0 of its FP32 bound (bound at the peak 0.00062), 0 positions over, 0 TopK boundary swaps; evidence shows position 127
+[        pass] evidence · RiboLoop-SAE-33M16X-Coda published example g10772 (cuda): Studio peak 1.2136 at 452 (published 1.2157 at 452, rel. diff 0.17%); released helper on cuda: max abs diff 0, largest gap 0 of its FP32 bound (bound at the peak 0.00058), 0 positions over, 0 TopK boundary swaps; evidence shows position 452
+[        pass] evidence · RiboLoop-SAE-33M16X-T5 published example g27255 (cuda): Studio peak 97.7560 at 59 (published 98.2863 at 59, rel. diff 0.54%); released helper on cuda: max abs diff 0, largest gap 0 of its FP32 bound (bound at the peak 0.042), 0 positions over, 0 TopK boundary swaps; evidence shows position 59
+[        pass] evidence · RiboLoop-SAE-33M16X-T5 helper rule rejects wrong answers (cuda): feature 1768 (most active other feature at the peak): 3 positions over bound, largest gap 2.5e+03 of its bound; Studio's track moved by one position: 5 positions over bound, largest gap 7.1e+03 of its bound; helper with the backbone at FP32: 3 positions over bound, largest gap 13 of its bound
+[        pass] evidence · RiboLoop-SAE-33M16X-T5 published example g27159 (cuda): Studio peak 98.6824 at 92 (published 98.2512 at 92, rel. diff 0.44%); released helper on cuda: max abs diff 0, largest gap 0 of its FP32 bound (bound at the peak 0.041), 0 positions over, 0 TopK boundary swaps; evidence shows position 92
+[        pass] evidence · RiboLoop-SAE-33M16X-T5 published example g9593 (cuda): Studio peak 72.1163 at 540 (published 71.9513 at 540, rel. diff 0.23%); released helper on cuda: max abs diff 0, largest gap 0 of its FP32 bound (bound at the peak 0.014), 0 positions over, 0 TopK boundary swaps; evidence shows position 540
+[        pass] evidence · RiboLoop-SAE-33M16X-T5 published example g10012 (cuda): Studio peak 70.7486 at 483 (published 70.5275 at 483, rel. diff 0.31%); released helper on cuda: max abs diff 0, largest gap 0 of its FP32 bound (bound at the peak 0.017), 0 positions over, 0 TopK boundary swaps; evidence shows position 483
+[        pass] probes · random split leakage: cross_partition_group_pairs 49, cross_partition_similar_pairs 49, counts 42/9/9
+[        pass] probes · group split leakage: cross_partition_group_pairs 0, cross_partition_similar_pairs 0, counts 40/10/10
+[        pass] probes · similarity split leakage: cross_partition_group_pairs 0, cross_partition_similar_pairs 0, counts 40/10/10
+[        pass] probes · predefined split leakage: cross_partition_group_pairs 0, cross_partition_similar_pairs 0, counts 40/10/10
+[        pass] probes · class-group-linear held-out metrics: max abs 0; accuracy 0.5, macro_f1 0.3333
+[        pass] probes · class-group-linear baseline: training majority label even
+[        pass] probes · class-group-linear reload reproduces predictions: label differences 0
+[        pass] probes · class-group-mlp held-out metrics: max abs 0; accuracy 0.4, macro_f1 0.2857
+[        pass] probes · class-group-mlp baseline: training majority label even
+[        pass] probes · class-group-mlp reload reproduces predictions: label differences 0
+[        pass] probes · gc-similarity-linear held-out metrics: max abs 1.11e-16; mae 0.03206, rmse 0.03768, r2 -0.3414, spearman 0.7461, calibration slope 0.5365
+[        pass] probes · gc-similarity-linear baseline: training mean target 0.4858333468437195
+[        pass] probes · gc-similarity-linear reload reproduces predictions: max abs 1.19e-07
+[        pass] probes · gc-similarity-mlp held-out metrics: max abs 4.44e-16; mae 0.03605, rmse 0.04059, r2 -0.5567, spearman 0.7655, calibration slope 0.807
+[        pass] probes · gc-similarity-mlp baseline: training mean target 0.4858333468437195
+[        pass] probes · gc-similarity-mlp reload reproduces predictions: max abs 1.19e-07
+[        pass] probes · GC panel regression, predefined split (Train example): selected epoch 29 by negative_validation_mse; validation MSE 0.0551 vs baseline 1.15; test RMSE 0.149 vs baseline 0.311; Spearman 0.95; calibration slope 0.74; warnings 0
+[        info] probes · GC panel regression, random split seed 1: selected epoch 30 by negative_validation_mse; validation MSE 0.0381 vs baseline 1.54; test RMSE 0.054 vs baseline 0.250; Spearman 0.98; calibration slope 1.08; warnings 0
+[        info] probes · GC panel regression, random split seed 2: selected epoch 11 by negative_validation_mse; validation MSE 0.11 vs baseline 1.34; test RMSE 0.082 vs baseline 0.258; Spearman 0.95; calibration slope 1.09; warnings 0
+[        info] probes · GC panel regression, random split seed 3: selected epoch 37 by negative_validation_mse; validation MSE 0.0708 vs baseline 0.644; test RMSE 0.072 vs baseline 0.265; Spearman 0.92; calibration slope 0.99; warnings 0
+[        info] probes · GC panel regression, random split seed 4: selected epoch 44 by negative_validation_mse; validation MSE 0.0441 vs baseline 1.04; test RMSE 0.069 vs baseline 0.214; Spearman 0.98; calibration slope 0.80; warnings 0
+[        info] probes · GC panel regression, random split seed 5: selected epoch 50 by negative_validation_mse; validation MSE 0.0762 vs baseline 0.907; test RMSE 0.074 vs baseline 0.176; Spearman 0.90; calibration slope 0.77; warnings 0
+[        pass] probes · regression epoch selection never keeps a head worse than the training mean on validation: no violation
+[        pass] probes · baseline warnings agree with the held-out and validation metrics: all consistent
+[        pass] probes · paired comparison report (regression, split unit): CSV matches; units match (group, split, 2); 3 values, max difference 0
+[        pass] probes · report uncertainty with 2 units (regression): estimate withheld, difference withheld; 2 warnings, identical: True
+[        pass] probes · paired comparison report (classification, split unit): CSV matches; units match (group, split, 2); 3 values, max difference 0
+[        pass] probes · report uncertainty with 2 units (classification): estimate withheld, difference withheld; 2 warnings, identical: True
+[        pass] probes · paired comparison report (classification, record unit): CSV matches; units match (record, requested, 10); 9 values, max difference 3.33e-16
+[        pass] probes · record unit requested on a group split: unit record (requested); warning present
+[        pass] interfaces · models.predict SDK = CLI (cpu): results identical; export byte-identical
+[        pass] interfaces · models.predict HTTP routes = SDK (cpu): identical
+[        pass] interfaces · models.embed SDK = CLI (cpu): results identical; export byte-identical
+[        pass] interfaces · models.embed HTTP routes = SDK (cpu): identical
+[        pass] interfaces · atlas.inspect SDK = CLI (cpu): results identical; export byte-identical
+[        pass] interfaces · atlas.inspect HTTP routes = SDK (cpu): identical
+[        pass] interfaces · models.train_probe SDK = CLI (cpu): results identical apart from artifact IDs; export identical apart from artifact IDs
+[        pass] interfaces · models.train_probe HTTP routes = SDK (cpu): identical
+[        pass] interfaces · models.predict MCP = SDK (cpu): results identical; export bytes identical
+[        pass] interfaces · atlas.inspect MCP = SDK (cpu): results identical; export bytes identical
+[        pass] interfaces · models.train_probe MCP = SDK (cpu): results identical; export bytes DIFFERENT
+[        pass] determinism · predict repeat on cpu: identical
+[        pass] determinism · embed repeat on cpu: identical
+[        pass] determinism · atlas repeat on cpu: identical
+[        pass] determinism · predict repeat on cuda: identical
+[        pass] determinism · embed repeat on cuda: identical
+[        pass] determinism · atlas repeat on cuda: identical
+[        pass] determinism · probe training repeat on cpu: identical
+[        pass] determinism · probe training repeat on cuda: identical
+[        info] determinism · probe training CPU vs cuda: selected epoch 46 vs 46; max abs prediction difference 1.49e-07
+[        pass] determinism · predict CPU vs cuda: max abs 5.6e-06
+[        pass] determinism · embed CPU vs cuda: max abs 4.77e-06
+[        info] determinism · atlas CPU vs cuda: max abs 0.0226
+[        info] lead 1 · RiboLoop-SAE-10M16X-Final: cuda/bfloat16 vs cpu/bfloat16: SAE-site hidden rel. L2 ≤ 0.01; TopK overlap mean 0.978 (min 0.882); published-threshold calls flipped 55/2231 (2.47%); attention max abs 0.00013
+[        pass] lead 1 · RiboLoop-SAE-10M16X-Final: cuda/float32 vs cpu/float32: SAE-site hidden rel. L2 ≤ 2.2e-06; TopK overlap mean 1.000 (min 0.969); published-threshold calls flipped 0/2226 (0.00%); attention max abs 3.6e-07
+[        info] lead 1 · RiboLoop-SAE-10M16X-Final: cpu/bfloat16 vs cpu/float32: SAE-site hidden rel. L2 ≤ 0.016; TopK overlap mean 0.963 (min 0.882); published-threshold calls flipped 82/2257 (3.63%); attention max abs 0.0049
+[        info] lead 1 · RiboLoop-SAE-100M16X-Final: cuda/bfloat16 vs cpu/bfloat16: SAE-site hidden rel. L2 ≤ 0.0092; TopK overlap mean 0.983 (min 0.910); published-threshold calls flipped 7/1273 (0.55%); attention max abs 0.0002
+[        pass] lead 1 · RiboLoop-SAE-100M16X-Final: cuda/float32 vs cpu/float32: SAE-site hidden rel. L2 ≤ 1.3e-06; TopK overlap mean 1.000 (min 1.000); published-threshold calls flipped 0/1279 (0.00%); attention max abs 3.9e-07
+[        info] lead 1 · RiboLoop-SAE-100M16X-Final: cpu/bfloat16 vs cpu/float32: SAE-site hidden rel. L2 ≤ 0.014; TopK overlap mean 0.975 (min 0.910); published-threshold calls flipped 13/1279 (1.02%); attention max abs 0.0016
+[        info] lead 1 · RiboLoop-SAE-33M16X-T5: cuda/bfloat16 vs cpu/bfloat16: SAE-site hidden rel. L2 ≤ 0.012; TopK overlap mean 0.970 (min 0.882); published-threshold calls flipped 34/2003 (1.70%); attention max abs 1.9e-08
+[        pass] lead 1 · RiboLoop-SAE-33M16X-T5: cuda/float32 vs cpu/float32: SAE-site hidden rel. L2 ≤ 1.3e-06; TopK overlap mean 1.000 (min 1.000); published-threshold calls flipped 0/1988 (0.00%); attention max abs 7.8e-08
+[        info] lead 1 · RiboLoop-SAE-33M16X-T5: cpu/bfloat16 vs cpu/float32: SAE-site hidden rel. L2 ≤ 0.0088; TopK overlap mean 0.972 (min 0.910); published-threshold calls flipped 34/2000 (1.70%); attention max abs 0.00036
+[        info] lead 1 · RiboLoop-SAE-33M16X-Coda: cuda/bfloat16 vs cpu/bfloat16: SAE-site hidden rel. L2 ≤ 0.0064; TopK overlap mean 0.968 (min 0.855); published-threshold calls flipped 65/3202 (2.03%); attention max abs 1.9e-08
+[        pass] lead 1 · RiboLoop-SAE-33M16X-Coda: cuda/float32 vs cpu/float32: SAE-site hidden rel. L2 ≤ 5e-07; TopK overlap mean 1.000 (min 1.000); published-threshold calls flipped 0/3180 (0.00%); attention max abs 7.8e-08
+[        info] lead 1 · RiboLoop-SAE-33M16X-Coda: cpu/bfloat16 vs cpu/float32: SAE-site hidden rel. L2 ≤ 0.0065; TopK overlap mean 0.971 (min 0.882); published-threshold calls flipped 44/3193 (1.38%); attention max abs 0.00036
+[        info] lead 1 · RiboLoop-SAE-160M16X-T3: cuda/bfloat16 vs cpu/bfloat16: SAE-site hidden rel. L2 ≤ 0.0063; TopK overlap mean 0.973 (min 0.882); published-threshold calls flipped 9/460 (1.96%); attention max abs 3.3e-07
+[        pass] lead 1 · RiboLoop-SAE-160M16X-T3: cuda/float32 vs cpu/float32: SAE-site hidden rel. L2 ≤ 9.2e-07; TopK overlap mean 1.000 (min 1.000); published-threshold calls flipped 0/455 (0.00%); attention max abs 3.6e-07
+[        info] lead 1 · RiboLoop-SAE-160M16X-T3: cpu/bfloat16 vs cpu/float32: SAE-site hidden rel. L2 ≤ 0.008; TopK overlap mean 0.965 (min 0.855); published-threshold calls flipped 12/462 (2.60%); attention max abs 0.0018
+[        info] lead 1 · RiboLoop-SAE-160M16X-Coda: cuda/bfloat16 vs cpu/bfloat16: SAE-site hidden rel. L2 ≤ 0.0047; TopK overlap mean 0.969 (min 0.829); published-threshold calls flipped 24/2320 (1.03%); attention max abs 3.3e-07
+[        pass] lead 1 · RiboLoop-SAE-160M16X-Coda: cuda/float32 vs cpu/float32: SAE-site hidden rel. L2 ≤ 4.2e-07; TopK overlap mean 1.000 (min 1.000); published-threshold calls flipped 0/2325 (0.00%); attention max abs 3.6e-07
+[        info] lead 1 · RiboLoop-SAE-160M16X-Coda: cpu/bfloat16 vs cpu/float32: SAE-site hidden rel. L2 ≤ 0.0053; TopK overlap mean 0.963 (min 0.829); published-threshold calls flipped 33/2333 (1.41%); attention max abs 0.0018
+[        info] lead 1 · published example peaks at cpu/bfloat16: median rel. error 0.20%, max 0.81%; argmax + 1 matches 24/24
+[        info] lead 1 · published example peaks at cuda/bfloat16: median rel. error 0.19%, max 0.55%; argmax + 1 matches 24/24
+[        info] lead 1 · published example peaks at cpu/float32: median rel. error 0.24%, max 1.05%; argmax + 1 matches 24/24
+[        info] lead 1 · published example peaks at cuda/float32: median rel. error 0.24%, max 1.05%; argmax + 1 matches 24/24
+[        pass] models · row manifest: expected 31 rows, found 31
+[        pass] embeddings · row manifest: expected 48 rows, found 48
+[        pass] predictions · row manifest: expected 152 rows, found 152
+[        pass] atlas · row manifest: expected 194 rows, found 194
+[        pass] evidence · row manifest: expected 134 rows, found 134
+[        pass] probes · row manifest: expected 30 rows, found 30
+[        pass] interfaces · row manifest: expected 11 rows, found 11
+[        pass] determinism · row manifest: expected 12 rows, found 12
+[        pass] lead 1 · row manifest: expected 22 rows, found 22
+643 checks: pass 610, fail 0, unexpected 0, known 0, info 33, not run 0, not verified 0. 0 failed, 0 not run and not allowed. Results: <WORK>/gate/results.md
+gate exit 0; ledger in <WORK>/gate/results.md
+
+== 8a. Setup again: the installed CUDA build is kept, nothing is fetched (19:27:38 UTC)
+Optional RiboLoop provider for noncommercial use.
+Code: PolyForm Noncommercial 1.0.0 — https://github.com/mbzuai-pai/RiboLoop/blob/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c/LICENSE
+Model and head: CC BY-NC 4.0 — https://huggingface.co/mbzuai-pai-lab/RiboLoop-FM-10M-Alpha-Base and https://huggingface.co/mbzuai-pai-lab/RiboLoop-Heads
+Installation downloads the upstream runtime, PyTorch (setup shows which build and its size before fetching it), one checkpoint and one head.
+Download these separately licensed resources? [y/N] PyTorch 2.9.1+cu128 is installed; setup keeps it and installs nothing.
+RiboLoop is ready for offline prediction. Resources: <WORK>/data/providers/riboloop
+
+== 8b. Switch to the CPU build (asks first; the old environment stays until the new one works) (19:27:39 UTC)
+Optional RiboLoop provider for noncommercial use.
+Code: PolyForm Noncommercial 1.0.0 — https://github.com/mbzuai-pai/RiboLoop/blob/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c/LICENSE
+Model and head: CC BY-NC 4.0 — https://huggingface.co/mbzuai-pai-lab/RiboLoop-FM-10M-Alpha-Base and https://huggingface.co/mbzuai-pai-lab/RiboLoop-Heads
+Installation downloads the upstream runtime, PyTorch (setup shows which build and its size before fetching it), one checkpoint and one head.
+Download these separately licensed resources? [y/N] PyTorch build: PyTorch 2.9.1, CPU only.
+Why: You chose the CPU build. The NVIDIA RTX 5000 Ada Generation is not used.
+Size: about 237 MB to download, about 869 MB once installed (PyTorch, Transformers, the RiboLoop runtime and their dependencies, from the PyTorch and Python package indexes and GitHub).
+The CUDA build instead: about 4.1 GB to download, about 7.1 GB once installed, for the NVIDIA RTX 5000 Ada Generation.
+Installed now: PyTorch 2.9.1+cu128. Setup builds the new environment first and removes the old one only once the new one works.
+Install PyTorch 2.9.1, CPU only? [y/N] Using CPython 3.11.18
+Creating virtual environment at: <WORK>/data/providers/riboloop/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c
+Activate with: source <WORK>/data/providers/riboloop/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c/bin/activate
+Using Python 3.11.18 environment at: <WORK>/data/providers/riboloop/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c
+Resolved 29 packages in 1.88s
+Downloading torch (175.9MiB)
+ Downloaded torch
+Prepared 1 package in 25.03s
+Installed 29 packages in 4.20s
+ + certifi==2026.11.20 (from https://files.pythonhosted.org/packages/6d/39/5eec3296860b94ac20bb8ed807725b88f6adfab3f343df592afd975f5f86/certifi-2026.11.20-py3-none-any.whl)
+ + charset-normalizer==3.5.3 (from https://files.pythonhosted.org/packages/98/ff/6b85c4ee2809f4dbfcee89d128f64d2e5141f2d4c3191cb00048bb93b150/charset_normalizer-3.5.3-cp311-cp311-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl)
+ + filelock==4.4.1 (from https://files.pythonhosted.org/packages/b1/af/702b9af161ea5a01c5317d045c2197ffa16e7930baf6af2eb624703be4ac/filelock-4.4.1-py3-none-any.whl)
+ + fsspec==2026.9.0 (from https://files.pythonhosted.org/packages/6c/c0/a98505f18594f1bce828bb159cec0fcf9860562f1a2c85913409fc8f3d9e/fsspec-2026.9.0-py3-none-any.whl)
+ + hatchling==1.33.0 (from https://files.pythonhosted.org/packages/32/64/4afe5dd77b2939a93e8c9513f8082dbd049ecba9c1484a379a0f6ae29d6b/hatchling-1.33.0-py3-none-any.whl)
+ + hf-xet==1.8.2 (from https://files.pythonhosted.org/packages/5c/10/512cf2d89ed1c9bd559ad6d7c44ef79f956d0ef44cb3817977244c201332/hf_xet-1.8.2-cp38-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl)
+ + huggingface-hub==0.36.2 (from https://files.pythonhosted.org/packages/a8/af/48ac8483240de756d2438c380746e7130d1c6f75802ef22f3c6d49982787/huggingface_hub-0.36.2-py3-none-any.whl)
+ + idna==3.21 (from https://files.pythonhosted.org/packages/1a/b2/3b613e8a32f9de30d202ae40031f4946248eb716797a3ecb4fc9d9610ef5/idna-3.21-py3-none-any.whl)
+ + jinja2==3.1.6 (from https://files.pythonhosted.org/packages/62/a1/3d680cbfd5f4b8f15abc1d571870c5fc3e594bb582bc3b64ea099db13e56/jinja2-3.1.6-py3-none-any.whl)
+ + markupsafe==3.0.4 (from https://files.pythonhosted.org/packages/81/a5/a513b76c139a3915b43404324e55c0b7979ae4f0d39eb6f075b0282e90a8/markupsafe-3.0.4-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl)
+ + mpmath==1.3.0 (from https://files.pythonhosted.org/packages/43/e3/7d92a15f894aa0c9c4b49b8ee9ac9850d6e63b03c9c32c0367a13ae62209/mpmath-1.3.0-py3-none-any.whl)
+ + networkx==3.6.1 (from https://files.pythonhosted.org/packages/9e/c9/b2622292ea83fbb4ec318f5b9ab867d0a28ab43c5717bb85b0a5f6b3b0a4/networkx-3.6.1-py3-none-any.whl)
+ + numpy==2.4.6 (from https://files.pythonhosted.org/packages/02/03/74fe2a4cb3817d94d86402f2506554130a2f01414e299b5a843e5a8a957f/numpy-2.4.6-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl)
+ + packaging==26.4 (from https://files.pythonhosted.org/packages/ba/7b/5504f91c9c2733f693d7759e50ede5d27119d4da7e5836c46d3b5ff81d56/packaging-26.4-py3-none-any.whl)
+ + pathspec==1.1.1 (from https://files.pythonhosted.org/packages/f1/d9/7fb5aa316bc299258e68c73ba3bddbc499654a07f151cba08f6153988714/pathspec-1.1.1-py3-none-any.whl)
+ + pluggy==1.7.0 (from https://files.pythonhosted.org/packages/40/9e/2b38731e0fc536806f16490e1a12d7f0dc2a1235aa8cc07bcc75416a7daa/pluggy-1.7.0-py3-none-any.whl)
+ + pyyaml==6.0.4 (from https://files.pythonhosted.org/packages/9d/3e/c1c307b6c03e4ea7d86f166f14920ead07aecc35e88d873814d12aa2da66/pyyaml-6.0.4-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl)
+ + regex==2026.12.8 (from https://files.pythonhosted.org/packages/f8/24/60aa75979c7c52a3b9abfd45d5f9097776d6e8c162cb25272682212f68de/regex-2026.12.8-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl)
+ + requests==2.34.2 (from https://files.pythonhosted.org/packages/a0/f4/c67b0b3f1b9245e8d266f0f112c500d50e5b4e83cb6f3b71b6528104182a/requests-2.34.2-py3-none-any.whl)
+ + safetensors==0.8.0 (from https://files.pythonhosted.org/packages/28/50/f203ff3a3ddfe19308efc83c5a3a29ed02bf786732ec35e68bf9162f3365/safetensors-0.8.0-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl)
+ + sympy==1.14.0 (from https://files.pythonhosted.org/packages/a2/09/77d55d46fd61b4a135c444fc97158ef34a095e5681d0a6c10b75bf356191/sympy-1.14.0-py3-none-any.whl)
+ + tokenizers==0.22.2 (from https://files.pythonhosted.org/packages/2e/76/932be4b50ef6ccedf9d3c6639b056a967a86258c6d9200643f01269211ca/tokenizers-0.22.2-cp39-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl)
+ + tomlkit==0.15.3 (from https://files.pythonhosted.org/packages/c3/49/6b0a22e69c844c0b18cb66c206bdd791693d0cf845badc5f84e6448f2192/tomlkit-0.15.3-py3-none-any.whl)
+ + torch==2.9.1+cpu (from https://download-r2.pytorch.org/whl/cpu/torch-2.9.1%2Bcpu-cp311-cp311-manylinux_2_28_x86_64.whl)
+ + tqdm==4.70.1 (from https://files.pythonhosted.org/packages/a7/03/921a3d3c75785aca9ebfbfcabfbc3a1be12e2ab5265deb026d55a5a3f83e/tqdm-4.70.1-py3-none-any.whl)
+ + transformers==4.57.6 (from https://files.pythonhosted.org/packages/03/b8/e484ef633af3887baeeb4b6ad12743363af7cce68ae51e938e00aaa0529d/transformers-4.57.6-py3-none-any.whl)
+ + trove-classifiers==2026.9.21.13 (from https://files.pythonhosted.org/packages/30/81/0da8afb52a71d0a4f2bd3152357b1a441e393b286374802b9d3addab4ab5/trove_classifiers-2026.9.21.13-py3-none-any.whl)
+ + typing-extensions==4.16.0 (from https://files.pythonhosted.org/packages/49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl)
+ + urllib3==2.8.0 (from https://files.pythonhosted.org/packages/92/9d/c4e665119135114480843e7ab388fa94d8480650450e6f8e26b70d323a4c/urllib3-2.8.0-py3-none-any.whl)
+Using Python 3.11.18 environment at: <WORK>/data/providers/riboloop/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c
+Resolved 1 package in 864ms
+Installed 1 package in 29ms
+ + riboloop==0.1.0 (from https://github.com/mbzuai-pai/RiboLoop/archive/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c.tar.gz)
+Using Python 3.11.18 environment at: <WORK>/data/providers/riboloop/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c
+Checked 30 packages in 27ms
+All installed packages are compatible
+Installed PyTorch 2.9.1, CPU only.
+RiboLoop is ready for offline prediction. Resources: <WORK>/data/providers/riboloop
+{
+ "installed": true,
+ "build": "cpu",
+ "version": "2.9.1+cpu",
+ "label": "PyTorch 2.9.1, CPU only",
+ "reason": "You chose the CPU build. The NVIDIA RTX 5000 Ada Generation is not used.",
+ "recommended_build": "cuda",
+ "recommended_reason": "Found the NVIDIA RTX 5000 Ada Generation with NVIDIA driver 570.195.03, which supports Studio's CUDA build (CUDA 12.8).",
+ "nvidia_gpu": {
+  "name": "NVIDIA RTX 5000 Ada Generation",
+  "driver": "570.195.03",
+  "compute_capability": "8.9",
+  "index": 0,
+  "bus_id": "00000000:55:00.0",
+  "usable": true,
+  "problem": null
+ },
+ "gpu_unused": true,
+ "switch_to": "cuda",
+ "switch_command": "<checkout>/.venv/bin/python -m isd_studio.runtime --install-riboloop --torch cuda",
+ "switch_download": "about 4.1 GB to download, about 7.1 GB once installed",
+ "cpu_setup_command": null,
+ "note": null
+}
+
+== 8c. Setup again: keeps the CPU build and prints the command that switches (19:28:33 UTC)
+Optional RiboLoop provider for noncommercial use.
+Code: PolyForm Noncommercial 1.0.0 — https://github.com/mbzuai-pai/RiboLoop/blob/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c/LICENSE
+Model and head: CC BY-NC 4.0 — https://huggingface.co/mbzuai-pai-lab/RiboLoop-FM-10M-Alpha-Base and https://huggingface.co/mbzuai-pai-lab/RiboLoop-Heads
+Installation downloads the upstream runtime, PyTorch (setup shows which build and its size before fetching it), one checkpoint and one head.
+Download these separately licensed resources? [y/N] PyTorch 2.9.1+cpu is installed; setup keeps it and installs nothing.
+The NVIDIA RTX 5000 Ada Generation could use the CUDA build. To switch, run: <checkout>/.venv/bin/python -m isd_studio.runtime --install-riboloop --torch cuda
+RiboLoop is ready for offline prediction. Resources: <WORK>/data/providers/riboloop
+
+== 8d. Switch back to the CUDA build (19:28:34 UTC)
+Optional RiboLoop provider for noncommercial use.
+Code: PolyForm Noncommercial 1.0.0 — https://github.com/mbzuai-pai/RiboLoop/blob/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c/LICENSE
+Model and head: CC BY-NC 4.0 — https://huggingface.co/mbzuai-pai-lab/RiboLoop-FM-10M-Alpha-Base and https://huggingface.co/mbzuai-pai-lab/RiboLoop-Heads
+Installation downloads the upstream runtime, PyTorch (setup shows which build and its size before fetching it), one checkpoint and one head.
+Download these separately licensed resources? [y/N] PyTorch build: PyTorch 2.9.1 with CUDA 12.8.
+Why: Found the NVIDIA RTX 5000 Ada Generation with NVIDIA driver 570.195.03, which supports Studio's CUDA build (CUDA 12.8).
+Size: about 4.1 GB to download, about 7.1 GB once installed (PyTorch, Transformers, the RiboLoop runtime and their dependencies, from the PyTorch and Python package indexes and GitHub).
+The CPU build instead: about 237 MB to download, about 869 MB once installed.
+The CUDA build includes NVIDIA's CUDA libraries (CUDA runtime, cuBLAS, cuDNN, NCCL and others), which NVIDIA licenses under its own terms: the CUDA Toolkit licence (https://docs.nvidia.com/cuda/eula/index.html) and the cuDNN licence (https://docs.nvidia.com/deeplearning/cudnn/latest/reference/eula.html). Installing them means accepting those terms. Studio does not include or redistribute them.
+Installed now: PyTorch 2.9.1+cpu. Setup builds the new environment first and removes the old one only once the new one works.
+Install PyTorch 2.9.1 with CUDA 12.8? [y/N] Using CPython 3.11.18
+Creating virtual environment at: <WORK>/data/providers/riboloop/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c
+Activate with: source <WORK>/data/providers/riboloop/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c/bin/activate
+Using Python 3.11.18 environment at: <WORK>/data/providers/riboloop/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c
+Resolved 45 packages in 439ms
+Installed 45 packages in 7.11s
+ + certifi==2026.11.20 (from https://files.pythonhosted.org/packages/6d/39/5eec3296860b94ac20bb8ed807725b88f6adfab3f343df592afd975f5f86/certifi-2026.11.20-py3-none-any.whl)
+ + charset-normalizer==3.5.3 (from https://files.pythonhosted.org/packages/98/ff/6b85c4ee2809f4dbfcee89d128f64d2e5141f2d4c3191cb00048bb93b150/charset_normalizer-3.5.3-cp311-cp311-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl)
+ + filelock==4.4.1 (from https://files.pythonhosted.org/packages/b1/af/702b9af161ea5a01c5317d045c2197ffa16e7930baf6af2eb624703be4ac/filelock-4.4.1-py3-none-any.whl)
+ + fsspec==2026.9.0 (from https://files.pythonhosted.org/packages/6c/c0/a98505f18594f1bce828bb159cec0fcf9860562f1a2c85913409fc8f3d9e/fsspec-2026.9.0-py3-none-any.whl)
+ + hatchling==1.33.0 (from https://files.pythonhosted.org/packages/32/64/4afe5dd77b2939a93e8c9513f8082dbd049ecba9c1484a379a0f6ae29d6b/hatchling-1.33.0-py3-none-any.whl)
+ + hf-xet==1.8.2 (from https://files.pythonhosted.org/packages/5c/10/512cf2d89ed1c9bd559ad6d7c44ef79f956d0ef44cb3817977244c201332/hf_xet-1.8.2-cp38-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl)
+ + huggingface-hub==0.36.2 (from https://files.pythonhosted.org/packages/a8/af/48ac8483240de756d2438c380746e7130d1c6f75802ef22f3c6d49982787/huggingface_hub-0.36.2-py3-none-any.whl)
+ + idna==3.21 (from https://files.pythonhosted.org/packages/1a/b2/3b613e8a32f9de30d202ae40031f4946248eb716797a3ecb4fc9d9610ef5/idna-3.21-py3-none-any.whl)
+ + jinja2==3.1.6 (from https://files.pythonhosted.org/packages/62/a1/3d680cbfd5f4b8f15abc1d571870c5fc3e594bb582bc3b64ea099db13e56/jinja2-3.1.6-py3-none-any.whl)
+ + markupsafe==3.0.4 (from https://files.pythonhosted.org/packages/81/a5/a513b76c139a3915b43404324e55c0b7979ae4f0d39eb6f075b0282e90a8/markupsafe-3.0.4-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl)
+ + mpmath==1.3.0 (from https://files.pythonhosted.org/packages/43/e3/7d92a15f894aa0c9c4b49b8ee9ac9850d6e63b03c9c32c0367a13ae62209/mpmath-1.3.0-py3-none-any.whl)
+ + networkx==3.6.1 (from https://files.pythonhosted.org/packages/9e/c9/b2622292ea83fbb4ec318f5b9ab867d0a28ab43c5717bb85b0a5f6b3b0a4/networkx-3.6.1-py3-none-any.whl)
+ + numpy==2.4.6 (from https://files.pythonhosted.org/packages/02/03/74fe2a4cb3817d94d86402f2506554130a2f01414e299b5a843e5a8a957f/numpy-2.4.6-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl)
+ + nvidia-cublas-cu12==12.8.4.1 (from https://files.pythonhosted.org/packages/dc/61/e24b560ab2e2eaeb3c839129175fb330dfcfc29e5203196e5541a4c44682/nvidia_cublas_cu12-12.8.4.1-py3-none-manylinux_2_27_x86_64.whl)
+ + nvidia-cuda-cupti-cu12==12.8.90 (from https://files.pythonhosted.org/packages/f8/02/2adcaa145158bf1a8295d83591d22e4103dbfd821bcaf6f3f53151ca4ffa/nvidia_cuda_cupti_cu12-12.8.90-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl)
+ + nvidia-cuda-nvrtc-cu12==12.8.93 (from https://files.pythonhosted.org/packages/05/6b/32f747947df2da6994e999492ab306a903659555dddc0fbdeb9d71f75e52/nvidia_cuda_nvrtc_cu12-12.8.93-py3-none-manylinux2010_x86_64.manylinux_2_12_x86_64.whl)
+ + nvidia-cuda-runtime-cu12==12.8.90 (from https://files.pythonhosted.org/packages/0d/9b/a997b638fcd068ad6e4d53b8551a7d30fe8b404d6f1804abf1df69838932/nvidia_cuda_runtime_cu12-12.8.90-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl)
+ + nvidia-cudnn-cu12==9.10.2.21 (from https://files.pythonhosted.org/packages/ba/51/e123d997aa098c61d029f76663dedbfb9bc8dcf8c60cbd6adbe42f76d049/nvidia_cudnn_cu12-9.10.2.21-py3-none-manylinux_2_27_x86_64.whl)
+ + nvidia-cufft-cu12==11.3.3.83 (from https://files.pythonhosted.org/packages/1f/13/ee4e00f30e676b66ae65b4f08cb5bcbb8392c03f54f2d5413ea99a5d1c80/nvidia_cufft_cu12-11.3.3.83-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl)
+ + nvidia-cufile-cu12==1.13.1.3 (from https://files.pythonhosted.org/packages/bb/fe/1bcba1dfbfb8d01be8d93f07bfc502c93fa23afa6fd5ab3fc7c1df71038a/nvidia_cufile_cu12-1.13.1.3-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl)
+ + nvidia-curand-cu12==10.3.9.90 (from https://files.pythonhosted.org/packages/fb/aa/6584b56dc84ebe9cf93226a5cde4d99080c8e90ab40f0c27bda7a0f29aa1/nvidia_curand_cu12-10.3.9.90-py3-none-manylinux_2_27_x86_64.whl)
+ + nvidia-cusolver-cu12==11.7.3.90 (from https://files.pythonhosted.org/packages/85/48/9a13d2975803e8cf2777d5ed57b87a0b6ca2cc795f9a4f59796a910bfb80/nvidia_cusolver_cu12-11.7.3.90-py3-none-manylinux_2_27_x86_64.whl)
+ + nvidia-cusparse-cu12==12.5.8.93 (from https://files.pythonhosted.org/packages/c2/f5/e1854cb2f2bcd4280c44736c93550cc300ff4b8c95ebe370d0aa7d2b473d/nvidia_cusparse_cu12-12.5.8.93-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl)
+ + nvidia-cusparselt-cu12==0.7.1 (from https://files.pythonhosted.org/packages/56/79/12978b96bd44274fe38b5dde5cfb660b1d114f70a65ef962bcbbed99b549/nvidia_cusparselt_cu12-0.7.1-py3-none-manylinux2014_x86_64.whl)
+ + nvidia-nccl-cu12==2.27.5 (from https://files.pythonhosted.org/packages/6e/89/f7a07dc961b60645dbbf42e80f2bc85ade7feb9a491b11a1e973aa00071f/nvidia_nccl_cu12-2.27.5-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl)
+ + nvidia-nvjitlink-cu12==12.8.93 (from https://files.pythonhosted.org/packages/f6/74/86a07f1d0f42998ca31312f998bd3b9a7eff7f52378f4f270c8679c77fb9/nvidia_nvjitlink_cu12-12.8.93-py3-none-manylinux2010_x86_64.manylinux_2_12_x86_64.whl)
+ + nvidia-nvshmem-cu12==3.3.20 (from https://files.pythonhosted.org/packages/3b/6c/99acb2f9eb85c29fc6f3a7ac4dccfd992e22666dd08a642b303311326a97/nvidia_nvshmem_cu12-3.3.20-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl)
+ + nvidia-nvtx-cu12==12.8.90 (from https://files.pythonhosted.org/packages/a2/eb/86626c1bbc2edb86323022371c39aa48df6fd8b0a1647bc274577f72e90b/nvidia_nvtx_cu12-12.8.90-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl)
+ + packaging==26.4 (from https://files.pythonhosted.org/packages/ba/7b/5504f91c9c2733f693d7759e50ede5d27119d4da7e5836c46d3b5ff81d56/packaging-26.4-py3-none-any.whl)
+ + pathspec==1.1.1 (from https://files.pythonhosted.org/packages/f1/d9/7fb5aa316bc299258e68c73ba3bddbc499654a07f151cba08f6153988714/pathspec-1.1.1-py3-none-any.whl)
+ + pluggy==1.7.0 (from https://files.pythonhosted.org/packages/40/9e/2b38731e0fc536806f16490e1a12d7f0dc2a1235aa8cc07bcc75416a7daa/pluggy-1.7.0-py3-none-any.whl)
+ + pyyaml==6.0.4 (from https://files.pythonhosted.org/packages/9d/3e/c1c307b6c03e4ea7d86f166f14920ead07aecc35e88d873814d12aa2da66/pyyaml-6.0.4-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl)
+ + regex==2026.12.8 (from https://files.pythonhosted.org/packages/f8/24/60aa75979c7c52a3b9abfd45d5f9097776d6e8c162cb25272682212f68de/regex-2026.12.8-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl)
+ + requests==2.34.2 (from https://files.pythonhosted.org/packages/a0/f4/c67b0b3f1b9245e8d266f0f112c500d50e5b4e83cb6f3b71b6528104182a/requests-2.34.2-py3-none-any.whl)
+ + safetensors==0.8.0 (from https://files.pythonhosted.org/packages/28/50/f203ff3a3ddfe19308efc83c5a3a29ed02bf786732ec35e68bf9162f3365/safetensors-0.8.0-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl)
+ + sympy==1.14.0 (from https://files.pythonhosted.org/packages/a2/09/77d55d46fd61b4a135c444fc97158ef34a095e5681d0a6c10b75bf356191/sympy-1.14.0-py3-none-any.whl)
+ + tokenizers==0.22.2 (from https://files.pythonhosted.org/packages/2e/76/932be4b50ef6ccedf9d3c6639b056a967a86258c6d9200643f01269211ca/tokenizers-0.22.2-cp39-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl)
+ + tomlkit==0.15.3 (from https://files.pythonhosted.org/packages/c3/49/6b0a22e69c844c0b18cb66c206bdd791693d0cf845badc5f84e6448f2192/tomlkit-0.15.3-py3-none-any.whl)
+ + torch==2.9.1+cu128 (from https://download-r2.pytorch.org/whl/cu128/torch-2.9.1%2Bcu128-cp311-cp311-manylinux_2_28_x86_64.whl)
+ + tqdm==4.70.1 (from https://files.pythonhosted.org/packages/a7/03/921a3d3c75785aca9ebfbfcabfbc3a1be12e2ab5265deb026d55a5a3f83e/tqdm-4.70.1-py3-none-any.whl)
+ + transformers==4.57.6 (from https://files.pythonhosted.org/packages/03/b8/e484ef633af3887baeeb4b6ad12743363af7cce68ae51e938e00aaa0529d/transformers-4.57.6-py3-none-any.whl)
+ + triton==3.5.1 (from https://download-r2.pytorch.org/whl/triton-3.5.1-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl)
+ + trove-classifiers==2026.9.21.13 (from https://files.pythonhosted.org/packages/30/81/0da8afb52a71d0a4f2bd3152357b1a441e393b286374802b9d3addab4ab5/trove_classifiers-2026.9.21.13-py3-none-any.whl)
+ + typing-extensions==4.16.0 (from https://files.pythonhosted.org/packages/49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl)
+ + urllib3==2.8.0 (from https://files.pythonhosted.org/packages/92/9d/c4e665119135114480843e7ab388fa94d8480650450e6f8e26b70d323a4c/urllib3-2.8.0-py3-none-any.whl)
+Using Python 3.11.18 environment at: <WORK>/data/providers/riboloop/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c
+Resolved 1 package in 307ms
+Installed 1 package in 25ms
+ + riboloop==0.1.0 (from https://github.com/mbzuai-pai/RiboLoop/archive/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c.tar.gz)
+Using Python 3.11.18 environment at: <WORK>/data/providers/riboloop/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c
+Checked 46 packages in 37ms
+All installed packages are compatible
+Installed PyTorch 2.9.1 with CUDA 12.8.
+RiboLoop is ready for offline prediction. Resources: <WORK>/data/providers/riboloop
+{
+ "installed": true,
+ "build": "cuda",
+ "version": "2.9.1+cu128",
+ "label": "PyTorch 2.9.1 with CUDA 12.8",
+ "reason": "Found the NVIDIA RTX 5000 Ada Generation with NVIDIA driver 570.195.03, which supports Studio's CUDA build (CUDA 12.8).",
+ "recommended_build": "cuda",
+ "recommended_reason": "Found the NVIDIA RTX 5000 Ada Generation with NVIDIA driver 570.195.03, which supports Studio's CUDA build (CUDA 12.8).",
+ "nvidia_gpu": {
+  "name": "NVIDIA RTX 5000 Ada Generation",
+  "driver": "570.195.03",
+  "compute_capability": "8.9",
+  "index": 0,
+  "bus_id": "00000000:55:00.0",
+  "usable": true,
+  "problem": null
+ },
+ "gpu_unused": false,
+ "switch_to": "cpu",
+ "switch_command": "<checkout>/.venv/bin/python -m isd_studio.runtime --install-riboloop --torch cpu",
+ "switch_download": "about 237 MB to download, about 869 MB once installed",
+ "cpu_setup_command": null,
+ "note": null
+}
+
+== 9a. Prepare a CUDA wheelhouse (with network) (19:28:59 UTC)
+PyTorch build: PyTorch 2.9.1 with CUDA 12.8.
+Why: You chose the CUDA build for this computer.
+Size: about 4.1 GB to download, about 7.1 GB once installed (PyTorch, Transformers, the RiboLoop runtime and their dependencies, from the PyTorch and Python package indexes and GitHub).
+The CPU build instead: about 237 MB to download, about 869 MB once installed.
+The CUDA build includes NVIDIA's CUDA libraries (CUDA runtime, cuBLAS, cuDNN, NCCL and others), which NVIDIA licenses under its own terms: the CUDA Toolkit licence (https://docs.nvidia.com/cuda/eula/index.html) and the cuDNN licence (https://docs.nvidia.com/deeplearning/cudnn/latest/reference/eula.html). Installing them means accepting those terms. Studio does not include or redistribute them.
+Download these files? [y/N]   certifi-2026.11.20-py3-none-any.whl
+  charset_normalizer-3.5.3-cp311-cp311-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl
+  filelock-4.4.1-py3-none-any.whl
+  fsspec-2026.9.0-py3-none-any.whl
+  hatchling-1.33.0-py3-none-any.whl
+  hf_xet-1.8.2-cp38-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
+  huggingface_hub-0.36.2-py3-none-any.whl
+  idna-3.21-py3-none-any.whl
+  jinja2-3.1.6-py3-none-any.whl
+  markupsafe-3.0.4-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl
+  mpmath-1.3.0-py3-none-any.whl
+  networkx-3.6.1-py3-none-any.whl
+  numpy-2.4.6-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
+  nvidia_cublas_cu12-12.8.4.1-py3-none-manylinux_2_27_x86_64.whl
+  nvidia_cuda_cupti_cu12-12.8.90-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
+  nvidia_cuda_nvrtc_cu12-12.8.93-py3-none-manylinux2010_x86_64.manylinux_2_12_x86_64.whl
+  nvidia_cuda_runtime_cu12-12.8.90-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
+  nvidia_cudnn_cu12-9.10.2.21-py3-none-manylinux_2_27_x86_64.whl
+  nvidia_cufft_cu12-11.3.3.83-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
+  nvidia_cufile_cu12-1.13.1.3-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
+  nvidia_curand_cu12-10.3.9.90-py3-none-manylinux_2_27_x86_64.whl
+  nvidia_cusolver_cu12-11.7.3.90-py3-none-manylinux_2_27_x86_64.whl
+  nvidia_cusparse_cu12-12.5.8.93-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
+  nvidia_cusparselt_cu12-0.7.1-py3-none-manylinux2014_x86_64.whl
+  nvidia_nccl_cu12-2.27.5-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
+  nvidia_nvjitlink_cu12-12.8.93-py3-none-manylinux2010_x86_64.manylinux_2_12_x86_64.whl
+  nvidia_nvshmem_cu12-3.3.20-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
+  nvidia_nvtx_cu12-12.8.90-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
+  packaging-26.4-py3-none-any.whl
+  pathspec-1.1.1-py3-none-any.whl
+  pluggy-1.7.0-py3-none-any.whl
+  pyyaml-6.0.4-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl
+  regex-2026.12.8-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl
+  requests-2.34.2-py3-none-any.whl
+  bd1ad93d4de5a097b64aa46cebdc2d6a2283153c.tar.gz
+  safetensors-0.8.0-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl
+  sympy-1.14.0-py3-none-any.whl
+  tokenizers-0.22.2-cp39-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl
+  tomlkit-0.15.3-py3-none-any.whl
+  torch-2.9.1+cu128-cp311-cp311-manylinux_2_28_x86_64.whl
+  tqdm-4.70.1-py3-none-any.whl
+  transformers-4.57.6-py3-none-any.whl
+  triton-3.5.1-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
+  trove_classifiers-2026.9.21.13-py3-none-any.whl
+  typing_extensions-4.16.0-py3-none-any.whl
+  urllib3-2.8.0-py3-none-any.whl
+Wheelhouse ready: 46 files, 4.11 GB, in <WORK>/wheelhouse. Copy this folder to the other computer and run setup there with --wheelhouse FOLDER.
+Prepared <WORK>/wheelhouse: packages and the pinned checkpoint and head.
+
+== 9b. Air-gapped setup in an unprivileged network namespace (19:38:51 UTC)
+Interfaces inside the namespace:
+    lo
+Negative control: a connection from inside must fail
+Outbound probe (blocked) to 1.1.1.1:443: failed: ENETUNREACH (101): as expected
+Optional RiboLoop provider for noncommercial use.
+Code: PolyForm Noncommercial 1.0.0 — https://github.com/mbzuai-pai/RiboLoop/blob/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c/LICENSE
+Model and head: CC BY-NC 4.0 — https://huggingface.co/mbzuai-pai-lab/RiboLoop-FM-10M-Alpha-Base and https://huggingface.co/mbzuai-pai-lab/RiboLoop-Heads
+Installation downloads the upstream runtime, PyTorch (setup shows which build and its size before fetching it), one checkpoint and one head.
+Download these separately licensed resources? [y/N] PyTorch build: PyTorch 2.9.1 with CUDA 12.8.
+Why: The wheelhouse holds the CUDA build. Found the NVIDIA RTX 5000 Ada Generation with NVIDIA driver 570.195.03, which supports Studio's CUDA build (CUDA 12.8).
+Source: the wheelhouse <WORK>/wheelhouse; nothing is downloaded. It takes about 7.1 GB once installed.
+The CUDA build includes NVIDIA's CUDA libraries (CUDA runtime, cuBLAS, cuDNN, NCCL and others), which NVIDIA licenses under its own terms: the CUDA Toolkit licence (https://docs.nvidia.com/cuda/eula/index.html) and the cuDNN licence (https://docs.nvidia.com/deeplearning/cudnn/latest/reference/eula.html). Installing them means accepting those terms. Studio does not include or redistribute them.
+Install PyTorch 2.9.1 with CUDA 12.8? [y/N] Using CPython 3.11.18
+Creating virtual environment at: <WORK>/airgapped/providers/riboloop/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c
+Activate with: source <WORK>/airgapped/providers/riboloop/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c/bin/activate
+Using Python 3.11.18 environment at: <WORK>/airgapped/providers/riboloop/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c
+Resolved 45 packages in 17ms
+Prepared 45 packages in 20.48s
+Installed 45 packages in 4.40s
+ + certifi==2026.11.20 (from file://<WORK>/wheelhouse/certifi-2026.11.20-py3-none-any.whl)
+ + charset-normalizer==3.5.3 (from file://<WORK>/wheelhouse/charset_normalizer-3.5.3-cp311-cp311-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl)
+ + filelock==4.4.1 (from file://<WORK>/wheelhouse/filelock-4.4.1-py3-none-any.whl)
+ + fsspec==2026.9.0 (from file://<WORK>/wheelhouse/fsspec-2026.9.0-py3-none-any.whl)
+ + hatchling==1.33.0 (from file://<WORK>/wheelhouse/hatchling-1.33.0-py3-none-any.whl)
+ + hf-xet==1.8.2 (from file://<WORK>/wheelhouse/hf_xet-1.8.2-cp38-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl)
+ + huggingface-hub==0.36.2 (from file://<WORK>/wheelhouse/huggingface_hub-0.36.2-py3-none-any.whl)
+ + idna==3.21 (from file://<WORK>/wheelhouse/idna-3.21-py3-none-any.whl)
+ + jinja2==3.1.6 (from file://<WORK>/wheelhouse/jinja2-3.1.6-py3-none-any.whl)
+ + markupsafe==3.0.4 (from file://<WORK>/wheelhouse/markupsafe-3.0.4-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl)
+ + mpmath==1.3.0 (from file://<WORK>/wheelhouse/mpmath-1.3.0-py3-none-any.whl)
+ + networkx==3.6.1 (from file://<WORK>/wheelhouse/networkx-3.6.1-py3-none-any.whl)
+ + numpy==2.4.6 (from file://<WORK>/wheelhouse/numpy-2.4.6-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl)
+ + nvidia-cublas-cu12==12.8.4.1 (from file://<WORK>/wheelhouse/nvidia_cublas_cu12-12.8.4.1-py3-none-manylinux_2_27_x86_64.whl)
+ + nvidia-cuda-cupti-cu12==12.8.90 (from file://<WORK>/wheelhouse/nvidia_cuda_cupti_cu12-12.8.90-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl)
+ + nvidia-cuda-nvrtc-cu12==12.8.93 (from file://<WORK>/wheelhouse/nvidia_cuda_nvrtc_cu12-12.8.93-py3-none-manylinux2010_x86_64.manylinux_2_12_x86_64.whl)
+ + nvidia-cuda-runtime-cu12==12.8.90 (from file://<WORK>/wheelhouse/nvidia_cuda_runtime_cu12-12.8.90-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl)
+ + nvidia-cudnn-cu12==9.10.2.21 (from file://<WORK>/wheelhouse/nvidia_cudnn_cu12-9.10.2.21-py3-none-manylinux_2_27_x86_64.whl)
+ + nvidia-cufft-cu12==11.3.3.83 (from file://<WORK>/wheelhouse/nvidia_cufft_cu12-11.3.3.83-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl)
+ + nvidia-cufile-cu12==1.13.1.3 (from file://<WORK>/wheelhouse/nvidia_cufile_cu12-1.13.1.3-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl)
+ + nvidia-curand-cu12==10.3.9.90 (from file://<WORK>/wheelhouse/nvidia_curand_cu12-10.3.9.90-py3-none-manylinux_2_27_x86_64.whl)
+ + nvidia-cusolver-cu12==11.7.3.90 (from file://<WORK>/wheelhouse/nvidia_cusolver_cu12-11.7.3.90-py3-none-manylinux_2_27_x86_64.whl)
+ + nvidia-cusparse-cu12==12.5.8.93 (from file://<WORK>/wheelhouse/nvidia_cusparse_cu12-12.5.8.93-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl)
+ + nvidia-cusparselt-cu12==0.7.1 (from file://<WORK>/wheelhouse/nvidia_cusparselt_cu12-0.7.1-py3-none-manylinux2014_x86_64.whl)
+ + nvidia-nccl-cu12==2.27.5 (from file://<WORK>/wheelhouse/nvidia_nccl_cu12-2.27.5-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl)
+ + nvidia-nvjitlink-cu12==12.8.93 (from file://<WORK>/wheelhouse/nvidia_nvjitlink_cu12-12.8.93-py3-none-manylinux2010_x86_64.manylinux_2_12_x86_64.whl)
+ + nvidia-nvshmem-cu12==3.3.20 (from file://<WORK>/wheelhouse/nvidia_nvshmem_cu12-3.3.20-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl)
+ + nvidia-nvtx-cu12==12.8.90 (from file://<WORK>/wheelhouse/nvidia_nvtx_cu12-12.8.90-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl)
+ + packaging==26.4 (from file://<WORK>/wheelhouse/packaging-26.4-py3-none-any.whl)
+ + pathspec==1.1.1 (from file://<WORK>/wheelhouse/pathspec-1.1.1-py3-none-any.whl)
+ + pluggy==1.7.0 (from file://<WORK>/wheelhouse/pluggy-1.7.0-py3-none-any.whl)
+ + pyyaml==6.0.4 (from file://<WORK>/wheelhouse/pyyaml-6.0.4-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl)
+ + regex==2026.12.8 (from file://<WORK>/wheelhouse/regex-2026.12.8-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl)
+ + requests==2.34.2 (from file://<WORK>/wheelhouse/requests-2.34.2-py3-none-any.whl)
+ + safetensors==0.8.0 (from file://<WORK>/wheelhouse/safetensors-0.8.0-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl)
+ + sympy==1.14.0 (from file://<WORK>/wheelhouse/sympy-1.14.0-py3-none-any.whl)
+ + tokenizers==0.22.2 (from file://<WORK>/wheelhouse/tokenizers-0.22.2-cp39-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl)
+ + tomlkit==0.15.3 (from file://<WORK>/wheelhouse/tomlkit-0.15.3-py3-none-any.whl)
+ + torch==2.9.1+cu128 (from file://<WORK>/wheelhouse/torch-2.9.1+cu128-cp311-cp311-manylinux_2_28_x86_64.whl)
+ + tqdm==4.70.1 (from file://<WORK>/wheelhouse/tqdm-4.70.1-py3-none-any.whl)
+ + transformers==4.57.6 (from file://<WORK>/wheelhouse/transformers-4.57.6-py3-none-any.whl)
+ + triton==3.5.1 (from file://<WORK>/wheelhouse/triton-3.5.1-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl)
+ + trove-classifiers==2026.9.21.13 (from file://<WORK>/wheelhouse/trove_classifiers-2026.9.21.13-py3-none-any.whl)
+ + typing-extensions==4.16.0 (from file://<WORK>/wheelhouse/typing_extensions-4.16.0-py3-none-any.whl)
+ + urllib3==2.8.0 (from file://<WORK>/wheelhouse/urllib3-2.8.0-py3-none-any.whl)
+Using Python 3.11.18 environment at: <WORK>/airgapped/providers/riboloop/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c
+Resolved 1 package in 70ms
+   Building riboloop @ file://<WORK>/wheelhouse/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c.tar.gz
+      Built riboloop @ file://<WORK>/wheelhouse/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c.tar.gz
+Prepared 1 package in 607ms
+Installed 1 package in 24ms
+ + riboloop==0.1.0 (from file://<WORK>/wheelhouse/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c.tar.gz)
+Using Python 3.11.18 environment at: <WORK>/airgapped/providers/riboloop/bd1ad93d4de5a097b64aa46cebdc2d6a2283153c
+Checked 46 packages in 57ms
+All installed packages are compatible
+Installed PyTorch 2.9.1 with CUDA 12.8.
+RiboLoop is ready for offline prediction. Resources: <WORK>/airgapped/providers/riboloop
+PASS: 76 nucleotides, 13 labels, top=tRNA, probability=0.999995351, max absolute delta=5.12e-13
+PASS: PyTorch 2.9.1+cu128 (cuda build) was installed from the wheelhouse without network access, and a prediction (top tRNA) matches the upstream calculation. On the NVIDIA RTX 5000 Ada Generation, the example's embedding is within 1.5e-06 of the CPU's (limit 2e-4).
+strace: no IP connection was attempted during setup and the predictions
+
+== Done (19:40:04 UTC)
+gate exit 0. Report: step 1, the setup time and du of step 4, torch-build.json, steps 6 and 9b, and <WORK>/gate/results.md.
