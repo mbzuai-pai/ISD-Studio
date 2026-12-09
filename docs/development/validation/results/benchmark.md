@@ -1,4 +1,4 @@
-Hardware: Apple M4 Max, 14 logical CPUs (10 performance + 4 efficiency), 36.0 GB, Darwin 15.7.3.
+Hardware: Apple M4 Max, 14 logical CPUs (10 performance + 4 efficiency), 36.0 GB, macOS 15.7.3.
 Software: PyTorch 2.9.1, transformers 4.57.6, provider Python 3.11.15, RiboLoop runtime bd1ad93d, ISD Studio 0.5.0.dev0.
 Load average at start 7.7, at end 5.6. Other processes were running; treat timings as provisional.
 Not measured: cuda (not available to the provider's PyTorch on this machine).

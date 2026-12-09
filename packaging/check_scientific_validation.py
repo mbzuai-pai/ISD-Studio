@@ -24,6 +24,7 @@ import json
 import math
 import os
 import random
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -63,7 +64,10 @@ NORAD = [
 CONCEPTS_DATASET = "mbzuai-pai-lab/RiboLoop-SAE-Concepts"
 CONCEPTS_REVISION = "fb569579817795c4470fe3339a8a19073a792074"
 EXAMPLE_CONCEPTS = ["function_gene_tRNA_anticodon", "function_gene_ARE_AUUUA_3UTR"]
+# Hidden states reach |80| (160M-Beta); 2e-4 absolute is about 3e-6 relative at the largest values.
 FLOAT32_TOLERANCE = 2e-4
+# Probabilities and log-odds: observed batch-vs-single and CPU-vs-MPS gaps reach 1.9e-5.
+PREDICTION_TOLERANCE = 5e-5
 ATLAS_TOLERANCE = 1e-5
 PUBLISHED_PEAK_TOLERANCE = 0.03
 
@@ -186,8 +190,22 @@ class Ledger:
         ok: bool | None,
         known: str | None = None,
         note: str = "",
+        not_run: str | None = None,
+        not_verified: str | None = None,
     ) -> bool:
-        if ok is None:
+        """Record one check.
+
+        ``ok=None`` is a characterisation without a pass criterion. ``not_run`` marks a
+        check that could not run (counted as a failure unless allowed by name);
+        ``not_verified`` marks an optional leg that is allowed to be unavailable.
+        """
+        if not_run is not None:
+            status = "not run"
+            measured = f"not run: {not_run}"
+        elif not_verified is not None:
+            status = "not verified (allowed)"
+            measured = f"not verified: {not_verified}"
+        elif ok is None:
             status = "info"
         elif known:
             status = f"known ({known})" if not ok else f"unexpected-pass ({known})"
@@ -233,6 +251,13 @@ def _fmt(value: object) -> str:
     return str(value)
 
 
+STATUSES = ("pass", "fail", "unexpected", "known", "info", "not run", "not verified")
+
+
+def status_counts(rows: list[Row]) -> dict[str, int]:
+    return {s: sum(r.status.startswith(s) for r in rows) for s in STATUSES}
+
+
 def render(ledger: Ledger, environment: dict[str, Any]) -> str:
     areas: dict[str, list[Row]] = {}
     for row in ledger.rows:
@@ -241,17 +266,21 @@ def render(ledger: Ledger, environment: dict[str, Any]) -> str:
     lines += [f"- {k}: {v}" for k, v in environment.items()]
     lines += [
         "",
-        "| Area | Pass | Fail | Known | Info |",
-        "| --- | ---: | ---: | ---: | ---: |",
+        "| Area | Checks | Pass | Fail | Known discrepancy | Characterisation | Not run | Not verified (allowed) |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for area, rows in areas.items():
-        count = {
-            s: sum(r.status.startswith(s) for r in rows)
-            for s in ("pass", "fail", "known", "info", "unexpected")
-        }
+        count = status_counts(rows)
         lines.append(
-            f"| {area} | {count['pass']} | {count['fail'] + count['unexpected']} | {count['known']} | {count['info']} |"
+            f"| {area} | {len(rows)} | {count['pass']} | {count['fail'] + count['unexpected']} | {count['known']} | {count['info']} | {count['not run']} | {count['not verified']} |"
         )
+    pending = [
+        r for r in ledger.rows if r.status in ("not run", "not verified (allowed)")
+    ]
+    lines += ["", "## Checks that did not run", ""]
+    lines += [
+        f"- {r.area} · {r.check}: {r.status} ({r.measured})" for r in pending
+    ] or ["None."]
     for area, rows in areas.items():
         lines += [
             "",
@@ -396,8 +425,9 @@ def area_models(ledger: Ledger, work: Path, models: list[str]) -> None:
             reference=f"Hub LFS SHA-256 at {revision[:8]}",
             fixture="model.safetensors",
             tolerance="exact",
-            measured=row["weights_sha256"][:16] + ("" if hub else " (Hub unreachable)"),
-            ok=None if hub is None else hub == row["weights_sha256"],
+            measured=row["weights_sha256"][:16],
+            ok=hub == row["weights_sha256"],
+            not_run=None if hub else "the Hugging Face Hub was unreachable",
         )
         ledger.add(
             "models",
@@ -588,7 +618,7 @@ def area_embeddings(ledger: Ledger, work: Path, models: list[str], device: str) 
                 f"{label} nucleotide rows ({device})",
                 reference="Upstream single-record forward, states 1..L (no CLS/EOS)",
                 fixture=fixture,
-                tolerance=f"max abs {FLOAT32_TOLERANCE:g} (FP32)",
+                tolerance=f"max abs {FLOAT32_TOLERANCE:g} (FP32; hidden states up to |80|, about 3e-6 relative)",
                 measured=result["nucleotide"],
                 ok=result["rows_per_record"] == lengths
                 and result["nucleotide"]["max_abs"] <= FLOAT32_TOLERANCE
@@ -768,13 +798,13 @@ def area_predictions(
                     f"{label} {name} ({device})",
                     reference="Upstream backbone + released head network + config activation, one record per forward",
                     fixture=f"{len(used)} record(s), {min(len(r['sequence']) for r in used)}–{max(len(r['sequence']) for r in used)} nt",
-                    tolerance=f"max abs {FLOAT32_TOLERANCE:g}; IDs, labels, pairs, variants exact",
+                    tolerance=f"max abs {PREDICTION_TOLERANCE:g} (FP32 batch vs single and CPU vs MPS; observed up to 1.9e-5); IDs, labels, pairs, variants exact",
                     measured={
                         **ref["max"],
                         "mismatches": len(ref["mismatches"]),
                         "borderline pairs": ref["borderline_pairs"],
                     },
-                    ok=ref["max"]["max_abs"] <= FLOAT32_TOLERANCE
+                    ok=ref["max"]["max_abs"] <= PREDICTION_TOLERANCE
                     and not ref["mismatches"]
                     and settings_ok,
                     note="; ".join(ref["mismatches"])
@@ -784,7 +814,7 @@ def area_predictions(
                         else ""
                     ),
                 )
-                if name == "batch" and head and head.get("precision") == "bfloat16":
+                if head and head.get("precision") == "bfloat16":
                     low = reference(
                         {
                             "op": "predict",
@@ -801,20 +831,34 @@ def area_predictions(
                             "dtype": "bfloat16",
                         }
                     )
-                    ledger.add(
-                        "predictions",
-                        f"{label} at the head card's BF16 input precision ({device})",
-                        reference="Head card input.precision = bfloat16: upstream backbone at BF16, released head",
-                        fixture=f"{len(used)} records",
-                        tolerance=f"max abs {FLOAT32_TOLERANCE:g} (Studio runs the backbone at FP32)",
-                        measured={
-                            **low["max"],
-                            "top-label changes": low["top_label_changes"],
-                            "pair changes": low["pair_changes"],
-                        },
-                        ok=low["max"]["max_abs"] <= FLOAT32_TOLERANCE,
-                        known="D8",
-                    )
+                    if name == "single":
+                        # Does Studio follow the declared precision? Closer to the BF16
+                        # reference than to the FP32 one on an unpadded record means yes.
+                        to_bf16, to_fp32 = low["max"]["max_abs"], ref["max"]["max_abs"]
+                        ledger.add(
+                            "predictions",
+                            f"{label} follows the head card's BF16 input precision ({device})",
+                            reference="Head card input.precision = bfloat16; upstream backbone at BF16 and at FP32, one record",
+                            fixture="tRNA-Phe",
+                            tolerance="Studio closer to the BF16 reference than to the FP32 reference",
+                            measured=f"max abs to BF16 reference {to_bf16:.3g}; to FP32 reference {to_fp32:.3g}",
+                            ok=to_bf16 < to_fp32,
+                            known="D8",
+                        )
+                    else:
+                        ledger.add(
+                            "predictions",
+                            f"{label} size of the BF16 input effect ({device})",
+                            reference="Upstream backbone at BF16 with the released head",
+                            fixture=f"{len(used)} records",
+                            tolerance="characterisation",
+                            measured={
+                                **low["max"],
+                                "top-label changes": low["top_label_changes"],
+                                "pair changes": low["pair_changes"],
+                            },
+                            ok=None,
+                        )
                 if workflow == "secondary_structure" and name == "batch":
                     diagonal = sorted(
                         {
@@ -1755,7 +1799,12 @@ def area_probes(ledger: Ledger, work: Path, device: str) -> None:
         gc_set = sdk.import_dataset(
             project, gc_file, target_column="target", split_column="split"
         )["id"]
-        for strategy, seed in (("predefined", 42), ("random", 1), ("random", 3)):
+        targets = {i: float(t) for i, _q, t, _s in gc_dataset()}
+        violations: list[str] = []
+        examined = 0
+        for strategy, seed in [("predefined", 42)] + [
+            ("random", s) for s in range(1, 6)
+        ]:
             job = sdk.train(
                 {
                     "dataset_id": gc_set,
@@ -1777,7 +1826,7 @@ def area_probes(ledger: Ledger, work: Path, device: str) -> None:
             if row["status"] != "succeeded":
                 ledger.add(
                     "probes",
-                    f"GC panel {strategy} {seed}",
+                    f"GC panel regression, {strategy} split seed {seed}",
                     reference="-",
                     fixture="-",
                     tolerance="-",
@@ -1790,21 +1839,54 @@ def area_probes(ledger: Ledger, work: Path, device: str) -> None:
                 fitted["metrics"]["rmse"],
                 fitted["baseline"]["metrics"]["rmse"],
             )
-            is_reference = strategy == "predefined"
-            ledger.add(
-                "probes",
-                f"GC panel regression, {strategy} split seed {seed}",
-                reference="Train example (examples/train/expected.json: epoch 16, RMSE 0.1407) and the training-mean baseline",
-                fixture="60 synthetic RNAs (fingerprint sha256:0860b7c0…), linear probe, 50 epochs",
-                tolerance="selected head beats the training-mean baseline on test RMSE",
-                measured=f"selected epoch {fitted['best_epoch']} by {fitted['selection_metric']}; test RMSE {rmse:.3f} vs baseline {base:.3f}; Spearman {fitted['metrics']['spearman']:.2f}",
-                ok=rmse < base
-                and (
-                    not is_reference
-                    or (fitted["best_epoch"] == 16 and abs(rmse - 0.1407316) < 1e-3)
-                ),
-                known=None if is_reference else "D6",
+            # Validation loss of the training-mean baseline, in the probe's standardised units.
+            assignments = fitted["split"]["assignments"]
+            train = [targets[i] for i, p in assignments.items() if p == "train"]
+            val = [targets[i] for i, p in assignments.items() if p == "validation"]
+            mean, scale = statistics.fmean(train), statistics.pstdev(train) or 1.0
+            baseline_val = statistics.fmean(((t - mean) / scale) ** 2 for t in val)
+            losses = [h["validation_loss"] for h in fitted["history"]]
+            chosen = losses[fitted["best_epoch"] - 1]
+            examined += 1
+            if chosen > baseline_val + 1e-6 and min(losses) < baseline_val - 1e-6:
+                violations.append(
+                    f"seed {seed}: epoch {fitted['best_epoch']} kept with validation MSE {chosen:.3g} > baseline {baseline_val:.3g} (best epoch {losses.index(min(losses)) + 1}: {min(losses):.3g})"
+                )
+            text = (
+                f"selected epoch {fitted['best_epoch']} by {fitted['selection_metric']}; "
+                f"validation MSE {chosen:.3g} vs baseline {baseline_val:.3g}; "
+                f"test RMSE {rmse:.3f} vs baseline {base:.3f}; Spearman {fitted['metrics']['spearman']:.2f}"
             )
+            if strategy == "predefined":
+                ledger.add(
+                    "probes",
+                    "GC panel regression, predefined split (Train example)",
+                    reference="examples/train/expected.json: epoch 16, test RMSE 0.1407",
+                    fixture="60 synthetic RNAs (fingerprint sha256:0860b7c0…), linear probe, 50 epochs",
+                    tolerance="epoch exact; RMSE within 1e-3",
+                    measured=text,
+                    ok=fitted["best_epoch"] == 16 and abs(rmse - 0.1407316) < 1e-3,
+                )
+            else:
+                ledger.add(
+                    "probes",
+                    f"GC panel regression, random split seed {seed}",
+                    reference="Training-mean baseline on the same records",
+                    fixture="Train example panel, 40/10/10, linear probe, 50 epochs",
+                    tolerance="characterisation",
+                    measured=text,
+                    ok=None,
+                )
+        ledger.add(
+            "probes",
+            "regression epoch selection never keeps a head worse than the training mean on validation",
+            reference="Validation MSE of every epoch (job history) against the training-mean baseline's validation MSE",
+            fixture=f"Train example panel: predefined split and random seeds 1-5 ({examined} jobs)",
+            tolerance="when some epoch beats the baseline on validation, the selected epoch does too",
+            measured="; ".join(violations) or "no violation",
+            ok=not violations and examined == 6,
+            known="D6",
+        )
         if "gc-similarity-linear" in jobs and "gc-similarity-mlp" in jobs:
             area_compare(
                 ledger,
@@ -2131,12 +2213,13 @@ def area_interfaces(ledger: Ledger, work: Path, device: str) -> None:
             else:
                 ledger.add(
                     "interfaces",
-                    f"{operation} HTTP routes ({device})",
-                    reference="POST /jobs without a client library",
+                    f"{operation} HTTP routes = SDK ({device})",
+                    reference="POST /jobs and GET /jobs/{id} without a client library",
                     fixture="same request",
-                    tolerance="-",
-                    measured=f"not verified: {http_note}",
+                    tolerance="identical results apart from artifact IDs",
+                    measured="",
                     ok=None,
+                    not_verified=http_note,
                 )
             ledger.data.setdefault("interface_results", {})[name] = bitwise
             reference_rows[name] = (sdk_result, exported)
@@ -2151,8 +2234,9 @@ def area_interfaces(ledger: Ledger, work: Path, device: str) -> None:
                 reference="isd_studio.mcp with the mcp extra",
                 fixture="-",
                 tolerance="-",
-                measured="not verified: MCP server or SDK not installed",
-                ok=None,
+                measured="",
+                ok=False,
+                not_run="the MCP server or the MCP SDK is not installed (install the mcp extra)",
             )
             return
         exports = work / "mcp-exports"
@@ -2327,52 +2411,66 @@ def area_determinism(ledger: Ledger, work: Path, devices: list[str]) -> None:
             else f"DIFFERENT (selected epochs {a['best_epoch']} vs {b['best_epoch']})",
             ok=a == b,
         )
-    if "cpu" in devices and "mps" in devices:
-        a, b = fits["cpu-1"], fits["mps-1"]
-        gap = max(
-            abs(x["prediction"] - y["prediction"])
-            for x, y in zip(a["predictions"], b["predictions"], strict=True)
-        )
+    accelerator = next((d for d in devices if d != "cpu"), None)
+    if "cpu" not in devices or accelerator is None:
         ledger.add(
             "determinism",
-            "probe training CPU vs MPS",
-            reference="Same fit on CPU and Apple GPU",
-            fixture="Train example panel, MLP",
-            tolerance="characterisation",
-            measured=f"selected epoch {a['best_epoch']} vs {b['best_epoch']}; max abs prediction difference {gap:.3g}",
-            ok=None,
-            note="Optimisation on different kernels diverges slowly; the selected epoch can differ.",
+            "CPU vs accelerator",
+            reference="Same inputs on CPU and an accelerator",
+            fixture="-",
+            tolerance="-",
+            measured="",
+            ok=False,
+            not_run="needs --devices cpu plus an accelerator (mps or cuda)",
         )
-    if "cpu" in devices and "mps" in devices:
+        return
+    a, b = fits["cpu-1"], fits[f"{accelerator}-1"]
+    gap = max(
+        abs(x["prediction"] - y["prediction"])
+        for x, y in zip(a["predictions"], b["predictions"], strict=True)
+    )
+    ledger.add(
+        "determinism",
+        f"probe training CPU vs {accelerator}",
+        reference="Same fit on CPU and the accelerator",
+        fixture="Train example panel, MLP",
+        tolerance="characterisation",
+        measured=f"selected epoch {a['best_epoch']} vs {b['best_epoch']}; max abs prediction difference {gap:.3g}",
+        ok=None,
+        note="Optimisation on different kernels diverges slowly; the selected epoch can differ.",
+    )
 
-        def flat(value: Any) -> list[float]:
-            if isinstance(value, float):
-                return [value]
-            if isinstance(value, dict):
-                return [
-                    x
-                    for k, v in sorted(value.items())
-                    if k not in ("device",)
-                    for x in flat(v)
-                ]
-            if isinstance(value, list):
-                return [x for v in value for x in flat(v)]
-            return []
+    def flat(value: Any) -> list[float]:
+        if isinstance(value, float):
+            return [value]
+        if isinstance(value, dict):
+            return [
+                x
+                for k, v in sorted(value.items())
+                if k not in ("device",)
+                for x in flat(v)
+            ]
+        if isinstance(value, list):
+            return [x for v in value for x in flat(v)]
+        return []
 
-        for kind in ("predict", "embed", "atlas"):
-            a, b = flat(outputs[f"{kind}-cpu-1"]), flat(outputs[f"{kind}-mps-1"])
-            gap = max(abs(x - y) for x, y in zip(a, b, strict=True))
-            ledger.add(
-                "determinism",
-                f"{kind} CPU vs MPS",
-                reference="Same inputs on CPU and Apple GPU",
-                fixture="as above",
-                tolerance="FP32 paths max abs 2e-4; Atlas BF16 max abs 1e-3",
-                measured=f"max abs {gap:.3g}",
-                ok=gap <= (FLOAT32_TOLERANCE if kind != "atlas" else 1e-3),
-                known="D1" if kind == "atlas" else None,
-                note="Different kernels legitimately change the last bits of FP32 results; see lead 1 for BF16.",
-            )
+    tolerances = {"predict": PREDICTION_TOLERANCE, "embed": FLOAT32_TOLERANCE}
+    for kind in ("predict", "embed", "atlas"):
+        a_values = flat(outputs[f"{kind}-cpu-1"])
+        b_values = flat(outputs[f"{kind}-{accelerator}-1"])
+        gap = max(abs(x - y) for x, y in zip(a_values, b_values, strict=True))
+        ledger.add(
+            "determinism",
+            f"{kind} CPU vs {accelerator}",
+            reference="Same inputs on CPU and the accelerator",
+            fixture="as above",
+            tolerance=f"max abs {tolerances[kind]:g} (FP32)"
+            if kind in tolerances
+            else "characterisation (BF16; see lead 1)",
+            measured=f"max abs {gap:.3g}",
+            ok=gap <= tolerances[kind] if kind in tolerances else None,
+            note="FP32 kernels legitimately differ in the last bits between devices; BF16 Atlas differences are a precision effect (D1).",
+        )
 
 
 PRECISION_SAES = [
@@ -2574,7 +2672,12 @@ def environment() -> dict[str, Any]:
     )
     return {
         "date": time.strftime("%Y-%m-%d"),
-        "hardware": f"{chip}, {os.cpu_count()} cores, {platform.system()} {platform.mac_ver()[0] or platform.release()}",
+        "hardware": f"{chip}, {os.cpu_count()} cores, "
+        + (
+            f"macOS {platform.mac_ver()[0]}"
+            if sys.platform == "darwin"
+            else f"{platform.system()} {platform.release()}"
+        ),
         "studio": subprocess.run(
             ["git", "rev-parse", "--short", "HEAD"],
             capture_output=True,
@@ -2587,6 +2690,48 @@ def environment() -> dict[str, Any]:
         "accelerators": f"MPS {versions[3] if len(versions) > 3 else '?'}, CUDA {versions[4] if len(versions) > 4 else '?'}",
         "load average at start": " ".join(f"{x:.1f}" for x in os.getloadavg()),
     }
+
+
+# Head cards in the pinned catalog that declare BF16 input states (160M-Beta: ncRNA, bpRNA, PUM2).
+BF16_HEADS = {"160M-Beta": 3}
+LONG_ATLAS_CASES = ("RiboLoop-SAE-10M16X-Final", "RiboLoop-SAE-33M16X-T5")
+LEDGER_AREA = {"precision": "lead 1"}
+
+
+def expected_rows(
+    area: str, models: list[str], saes: list[str], devices: list[str]
+) -> int:
+    """Rows each area must write for the pinned resources, so a silent early return fails."""
+    accelerator = any(d != "cpu" for d in devices) and "cpu" in devices
+    n = len(devices)
+    alpha = sum(m.endswith("Alpha") for m in models)
+    beta = len(models) - alpha
+    if area == "models":
+        return 4 * len(models) + 2 * alpha + beta + 5 + 4
+    if area == "embeddings":
+        return n * (9 * alpha + 3 * beta)
+    if area == "predictions":
+        per_device = 17 * len(models) + 2 * sum(BF16_HEADS.get(m, 0) for m in models)
+        return n * per_device + ("160M-Beta" in models)
+    if area == "atlas":
+        cases = sum(3 if sae in LONG_ATLAS_CASES else 2 for sae in saes)
+        return n * (4 * cases + 1)
+    if area == "evidence":
+        return 2 + 2 * len(saes) + n * 4 * len(saes)
+    if area == "probes":
+        return 4 + 12 + 6 + 1 + 4
+    if area == "interfaces":
+        try:
+            __import__("mcp")
+            __import__("isd_studio.mcp")
+        except ImportError:
+            return 4 * 2 + 1
+        return 4 * 2 + 3
+    if area == "determinism":
+        return 4 * n + (4 if accelerator else 1)
+    if area == "precision":
+        return 3 * len(PRECISION_SAES) + 4 if accelerator else 1
+    raise ValueError(area)
 
 
 def main() -> None:
@@ -2603,6 +2748,13 @@ def main() -> None:
         help="cpu, and mps or cuda where present",
     )
     parser.add_argument("--saes", nargs="+", help="default: all 11 released SAEs")
+    parser.add_argument(
+        "--allow-not-run",
+        nargs="+",
+        default=[],
+        metavar="CHECK",
+        help="exact check names that may report 'not run' without failing the gate",
+    )
     args = parser.parse_args()
     if "ISD_STUDIO_DATA_DIR" not in os.environ:
         parser.error("Set ISD_STUDIO_DATA_DIR to the validation data directory")
@@ -2644,10 +2796,34 @@ def main() -> None:
                         area_determinism(ledger, work, args.devices)
                     elif area == "precision":
                         accelerators = [d for d in args.devices if d != "cpu"]
-                        if accelerators:
+                        if accelerators and "cpu" in args.devices:
                             area_precision(ledger, work, accelerators[0])
+                        else:
+                            ledger.add(
+                                "lead 1",
+                                "CPU vs accelerator precision",
+                                reference="Released SAEs on CPU and an accelerator at BF16 and FP32",
+                                fixture="-",
+                                tolerance="-",
+                                measured="",
+                                ok=False,
+                                not_run="needs --devices cpu plus an accelerator (mps or cuda)",
+                            )
                 except Exception as error:  # noqa: BLE001 - record and continue with the next area
                     ledger.error(area, f"area aborted ({device})", error)
+    for area in args.areas:
+        name = LEDGER_AREA.get(area, area)
+        found = sum(r.area == name for r in ledger.rows)
+        wanted = expected_rows(area, args.models, saes, args.devices)
+        ledger.add(
+            name,
+            "row manifest",
+            reference="Rows this area writes for the pinned resources and the chosen models, SAEs and devices",
+            fixture=f"{len(args.models)} models, {len(saes)} SAEs, devices {' '.join(args.devices)}",
+            tolerance="exact count",
+            measured=f"expected {wanted} rows, found {found}",
+            ok=found == wanted,
+        )
     env["duration"] = f"{(time.perf_counter() - started) / 60:.1f} min"
     env["load average at end"] = " ".join(f"{x:.1f}" for x in os.getloadavg())
     (args.output / "results.json").write_text(
@@ -2669,10 +2845,20 @@ def main() -> None:
         for r in ledger.rows
         if r.status == "fail" or r.status.startswith("unexpected")
     ]
+    not_run = [
+        r
+        for r in ledger.rows
+        if r.status == "not run" and r.check not in args.allow_not_run
+    ]
+    counts = status_counts(ledger.rows)
     print(
-        f"{len(ledger.rows)} checks, {len(failed)} failed. Results: {args.output / 'results.md'}"
+        f"{len(ledger.rows)} checks: "
+        + ", ".join(f"{k} {v}" for k, v in counts.items())
+        + f". {len(failed)} failed, {len(not_run)} not run and not allowed. Results: {args.output / 'results.md'}"
     )
-    sys.exit(1 if failed else 0)
+    for r in not_run:
+        print(f"not run: {r.area} · {r.check} ({r.measured})")
+    sys.exit(1 if failed or not_run else 0)
 
 
 if __name__ == "__main__":

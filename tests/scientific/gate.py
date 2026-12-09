@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 PATH = Path(__file__).parents[2] / "packaging" / "check_scientific_validation.py"
+REFERENCE = Path(__file__).parents[2] / "packaging" / "check_scientific_reference.py"
 
 
 def load() -> Any:

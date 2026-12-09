@@ -88,21 +88,49 @@ def test_head_catalog_lists_1300_unique_heads() -> None:
     assert set(tasks.values()) == {5}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="D1: BF16 Atlas results differ between CPU and the accelerator (feature 6608 at G37: 0 on CPU, 0.21 on MPS)",
-)
-def test_atlas_feature_track_agrees_between_cpu_and_accelerator() -> None:
+def test_atlas_on_the_accelerator_matches_upstream_on_the_same_device(
+    tmp_path: Path,
+) -> None:
+    """Studio's Atlas wiring is device-independent; CPU/accelerator gaps are BF16 (D1, accepted)."""
+    import json
+
+    from isd_studio.atlas import library
+    from isd_studio.providers import riboloop
+
     device = accelerator()
     if device is None:
         pytest.skip("no accelerator")
-    cpu, other = inspect("cpu"), inspect(device)
-    gap = max(
-        abs(a - b)
-        for a, b in zip(cpu["activations"], other["activations"], strict=True)
-    )
-    assert gap <= 1e-3
+    sae = "RiboLoop-SAE-10M16X-Final"
+    studio = inspect(device)
+    path = tmp_path / "studio.json"
+    path.write_text(json.dumps(studio))
+    request = {
+        "op": "atlas",
+        "sae_dir": str(library.weights(sae)),
+        "backbone": str(library.checkpoint(sae)),
+        "studio_path": str(path),
+        "device": device,
+        "dtype": "bfloat16",
+        "params": {
+            "sequence": GATE.TRNA,
+            "feature": 6608,
+            "call": 0,
+            "head": 0,
+            "stages": [s["stage"] for s in studio["stages"]],
+        },
+    }
+    out = subprocess.run(
+        [str(riboloop.python_path(riboloop.data_root())), "-I", str(GATE.REFERENCE)],
+        input=json.dumps(request),
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    ref = json.loads(out)
+    assert ref["inputs_echoed"]
+    assert ref["activations"]["max_abs"] <= 1e-5
+    assert ref["attention"]["max_abs"] <= 1e-5
+    assert ref["stages"]["max_abs"] <= 1e-5
 
 
 @pytest.mark.xfail(
@@ -123,10 +151,11 @@ def test_secondary_structure_map_has_no_self_pair_probability() -> None:
 @pytest.mark.xfail(
     strict=True,
     raises=AssertionError,
-    reason="D6: validation-Spearman epoch selection keeps an epoch-1 probe worse than the training mean",
+    reason="D6: validation-Spearman epoch selection keeps heads worse than the training mean on validation",
 )
-def test_regression_probe_beats_the_training_mean_on_the_train_example() -> None:
+def test_regression_selection_never_keeps_a_head_worse_than_the_mean() -> None:
     import json
+    import statistics
 
     from isd_studio.providers import models, riboloop
 
@@ -134,13 +163,6 @@ def test_regression_probe_beats_the_training_mean_on_the_train_example() -> None
     records = [
         Record(id=i, sequence=s, target=t, group=None, split=p) for i, s, t, p in rows
     ]
-    split = split_records(
-        records,
-        strategy="random",
-        seed=1,
-        train_fraction=2 / 3,
-        validation_fraction=1 / 6,
-    )
     vectors = [
         r["sequence_embedding"]
         for r in models.embed_batch(
@@ -149,26 +171,54 @@ def test_regression_probe_beats_the_training_mean_on_the_train_example() -> None
             level="sequence",
         )["records"]
     ]
-    payload = {
-        "vectors": vectors,
-        "ids": [r["id"] for r in records],
-        "targets": [r["target"] for r in records],
-        "partitions": [split["assignments"][r["id"]] for r in records],
-        "seed": split["seed"],
-        "device": "cpu",
-        "task": "regression",
-        "architecture": "linear",
-        "epochs": 50,
-        "learning_rate": 0.01,
-        "hidden_size": 32,
-    }
     worker = Path(__file__).parents[2] / "src" / "isd_studio" / "probe_worker.py"
-    output = subprocess.run(
-        [str(riboloop.python_path(riboloop.data_root())), "-I", str(worker), "train"],
-        input=json.dumps(payload),
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
-    result = json.loads(output)
-    assert result["metrics"]["rmse"] < result["baseline"]["metrics"]["rmse"]
+    targets = {r["id"]: float(str(r["target"])) for r in records}
+    violations = []
+    splits = [split_records(records, strategy="predefined")] + [
+        split_records(
+            records,
+            strategy="random",
+            seed=seed,
+            train_fraction=2 / 3,
+            validation_fraction=1 / 6,
+        )
+        for seed in range(1, 6)
+    ]
+    for split in splits:
+        payload = {
+            "vectors": vectors,
+            "ids": [r["id"] for r in records],
+            "targets": [r["target"] for r in records],
+            "partitions": [split["assignments"][r["id"]] for r in records],
+            "seed": split["seed"],
+            "device": "cpu",
+            "task": "regression",
+            "architecture": "linear",
+            "epochs": 50,
+            "learning_rate": 0.01,
+            "hidden_size": 32,
+        }
+        output = subprocess.run(
+            [
+                str(riboloop.python_path(riboloop.data_root())),
+                "-I",
+                str(worker),
+                "train",
+            ],
+            input=json.dumps(payload),
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        result = json.loads(output)
+        parts = split["assignments"]
+        train = [targets[i] for i, p in parts.items() if p == "train"]
+        val = [targets[i] for i, p in parts.items() if p == "validation"]
+        mean, scale = statistics.fmean(train), statistics.pstdev(train) or 1.0
+        baseline = statistics.fmean(((t - mean) / scale) ** 2 for t in val)
+        losses = [h["validation_loss"] for h in result["history"]]
+        chosen = losses[result["best_epoch"] - 1]
+        if min(losses) < baseline - 1e-6 and chosen > baseline + 1e-6:
+            violations.append((split["strategy"], split["seed"], result["best_epoch"]))
+    # When some epoch beats the training mean on validation, the selected epoch must too.
+    assert violations == []

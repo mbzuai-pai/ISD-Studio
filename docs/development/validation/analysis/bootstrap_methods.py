@@ -16,6 +16,10 @@ Data-generating processes (true values in brackets):
   1.2 with correlation 0.7 [RMSE difference B - A = 0.2]; null: both sigma 1.0 [0].
 * classification: correct/incorrect indicators with accuracies 0.80 and 0.85; B copies A's
   latent draw except for 20% redraws [accuracy difference 0.05]; null: both 0.80 [0].
+* heavy-tailed regression: the same errors multiplied by a per-record scale
+  sqrt(5 / V), V ~ chi-squared(5), shared by both heads (Student t errors with 5 degrees of
+  freedom, as when some records are hard for every head) [RMSE difference
+  0.2 * sqrt(5/3) = 0.258]; null: both sigma 1.0 [0].
 * clustered: G held-out groups of m = 4 records. Each head's error has a family effect
   (intra-class correlation 0.5) and the two heads' family effects correlate 0.3 while
   their record-level errors correlate 0.7 [RMSE difference 0.2].
@@ -154,11 +158,15 @@ def mcnemar_exact_p(correct_a: np.ndarray, correct_b: np.ndarray) -> float:
     return float(stats.binomtest(f, f + g, 0.5).pvalue)
 
 
+HEAVY_DF = 5
+
+
 def regression_draw(
-    rng: np.random.Generator, n: int, sigma_b: float
+    rng: np.random.Generator, n: int, sigma_b: float, heavy: bool = False
 ) -> tuple[np.ndarray, np.ndarray]:
     z1, z2 = rng.standard_normal(n), rng.standard_normal(n)
-    return z1, sigma_b * (0.7 * z1 + np.sqrt(1 - 0.49) * z2)
+    scale = np.sqrt(HEAVY_DF / rng.chisquare(HEAVY_DF, n)) if heavy else 1.0
+    return z1 * scale, sigma_b * (0.7 * z1 + np.sqrt(1 - 0.49) * z2) * scale
 
 
 def classification_draw(
@@ -173,7 +181,7 @@ def classification_draw(
 
 
 def run_regression(
-    sets: int, sizes: list[int], seed: int
+    sets: int, sizes: list[int], seed: int, heavy: bool = False
 ) -> dict[str, dict[str, float]]:
     rng = np.random.default_rng(seed)
     out: dict[str, dict[str, float]] = {}
@@ -184,9 +192,13 @@ def run_regression(
             ["percentile", "bca", "bootstrap_t", "delta_t", "sign_flip"], 0
         )
         for null in (False, True):
-            truth = 0.0 if null else 0.2
+            truth = (
+                0.0
+                if null
+                else 0.2 * (np.sqrt(HEAVY_DF / (HEAVY_DF - 2)) if heavy else 1.0)
+            )
             for _ in range(sets):
-                err_a, err_b = regression_draw(rng, n, 1.0 if null else 1.2)
+                err_a, err_b = regression_draw(rng, n, 1.0 if null else 1.2, heavy)
                 theta = float(rmse_difference(err_a, err_b))
                 idx = rng.integers(0, n, size=(REPLICATES, n))
                 boot = rmse_difference(err_a[idx], err_b[idx])
@@ -324,6 +336,9 @@ def main() -> None:
     sizes = [5, 10, 30, 100]
     runs: dict[str, Callable[[], dict[str, dict[str, float]]]] = {
         "regression": lambda: run_regression(args.sets, sizes, 1),
+        "regression_heavy_tailed": lambda: run_regression(
+            args.sets, sizes, 4, heavy=True
+        ),
         "classification": lambda: run_classification(args.sets, sizes, 2),
         "clustered": lambda: run_clustered(args.sets, [5, 10, 30], 3),
     }
@@ -352,6 +367,32 @@ def main() -> None:
         table(
             "RMSE: rejection rate of a true null at the 5% level",
             reg,
+            [
+                "type1_percentile",
+                "type1_bca",
+                "type1_bootstrap_t",
+                "type1_delta_t",
+                "type1_sign_flip",
+            ],
+        )
+    )
+    heavy = results["regression_heavy_tailed"]
+    print(
+        table(
+            f"Heavy-tailed (t, {HEAVY_DF} df) RMSE difference: coverage of nominal 95% intervals",
+            heavy,
+            [
+                "coverage_percentile",
+                "coverage_bca",
+                "coverage_bootstrap_t",
+                "coverage_delta_t",
+            ],
+        )
+    )
+    print(
+        table(
+            f"Heavy-tailed (t, {HEAVY_DF} df) RMSE: rejection rate of a true null at the 5% level",
+            heavy,
             [
                 "type1_percentile",
                 "type1_bca",

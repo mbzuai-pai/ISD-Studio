@@ -264,9 +264,12 @@ def predict(request: dict[str, Any]) -> dict[str, Any]:
                 first = first or {"log_odds": expected[0]}
                 continue
             assert head is not None and config is not None
-            nt = states(model, handle, encoded, request["depth"]).float()
+            native = states(model, handle, encoded, request["depth"])
+            nt = native.float()
             pooled = config["input"]["state"] == "mean of nucleotide states"
-            raw = head(nt.mean(0, keepdim=True)) if pooled else head(nt)
+            # Pool in the backbone's precision, as riboloop.extract_embeddings does.
+            mean = (native.sum(0, keepdim=True) / native.shape[0]).float()
+            raw = head(mean) if pooled else head(nt)
             probs = _activation(config, raw)
             if workflow in ("rna_classification", "rna_protein_binding"):
                 labels = config["output"]["labels"]
@@ -292,7 +295,7 @@ def predict(request: dict[str, Any]) -> dict[str, Any]:
                     for j in range(i + 1, length)
                     if float(probs[i, j]) > cutoff
                 ]
-                near = (probs - cutoff).abs() < 2e-4
+                near = (probs - cutoff).abs() < 5e-5
                 borderline += int(torch.triu(near, diagonal=1).sum())
                 changed = {tuple(p) for p in out["candidate_pairs"]} ^ {
                     tuple(p) for p in expected_pairs

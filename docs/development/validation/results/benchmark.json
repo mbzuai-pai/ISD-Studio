@@ -1,10 +1,10 @@
 {
   "schema": "isd-studio-benchmark/1",
-  "created": "2026-12-09T16:05:28+0800",
+  "created": "2026-12-09",
   "duration_s": 1481.8239188194275,
   "hardware": {
     "machine": "arm64",
-    "os": "Darwin 15.7.3",
+    "os": "macOS 15.7.3",
     "logical_cpus": 14,
     "chip": "Apple M4 Max",
     "memory_gb": 36.0,

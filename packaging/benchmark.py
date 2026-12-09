@@ -196,6 +196,13 @@ def scrub(text: str) -> str:
     return text.replace(str(Path.home()), "~")
 
 
+def os_label() -> str:
+    """macOS reports its product version through mac_ver(); release() is the Darwin kernel."""
+    if sys.platform == "darwin":
+        return f"macOS {platform.mac_ver()[0]}"
+    return f"{platform.system()} {platform.release()}"
+
+
 def hardware() -> dict[str, Any]:
     def sysctl(name: str) -> str:
         return subprocess.run(
@@ -204,7 +211,7 @@ def hardware() -> dict[str, Any]:
 
     info: dict[str, Any] = {
         "machine": platform.machine(),
-        "os": f"{platform.system()} {platform.mac_ver()[0] or platform.release()}",
+        "os": os_label(),
         "logical_cpus": os.cpu_count(),
     }
     if sys.platform == "darwin":
@@ -578,7 +585,7 @@ def main() -> None:
         version = None
     result = {
         "schema": SCHEMA,
-        "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "created": time.strftime("%Y-%m-%d"),
         "duration_s": time.time() - started,
         "hardware": hardware(),
         "software": {

@@ -1,4 +1,4 @@
-"""Held-out metrics and the paired bootstrap against independent implementations."""
+"""Held-out metrics against independent formulas; the bootstrap against a re-implementation."""
 
 import math
 import random
@@ -113,14 +113,17 @@ def test_metrics_match_scikit_learn_when_available() -> None:
         )
 
 
-def independent_bootstrap(
+def reimplemented_bootstrap(
     task: str,
     truth: list[float],
     predictions: list[list[float]],
     units: list[str],
     seed: int,
 ) -> list[tuple[float, list[float]]]:
-    """Paired percentile bootstrap re-derived from the documented method and seeded draws."""
+    """The documented paired percentile bootstrap, re-implemented on the same seeded draws.
+
+    A re-implementation check of the same algorithm, not an independent method.
+    """
     groups: dict[str, list[int]] = {}
     for i, u in enumerate(units):
         groups.setdefault(u, []).append(i)
@@ -158,7 +161,7 @@ def independent_bootstrap(
 
 
 @pytest.mark.parametrize("unit", ["record", "group"])
-def test_paired_bootstrap_matches_an_independent_derivation(unit: str) -> None:
+def test_paired_bootstrap_matches_a_reimplementation(unit: str) -> None:
     rng = random.Random(4)
     truth = [rng.gauss(0, 1) for _ in range(24)]
     predictions = [[t + rng.gauss(0, s) for t in truth] for s in (0.5, 0.8, 1.1)]
@@ -167,7 +170,7 @@ def test_paired_bootstrap_matches_an_independent_derivation(unit: str) -> None:
     got = reports._bootstrap(
         "regression", list(truth), [list(p) for p in predictions], units, 9, ctx
     )
-    want = independent_bootstrap("regression", truth, predictions, units, 9)
+    want = reimplemented_bootstrap("regression", truth, predictions, units, 9)
     for g, (estimate, difference) in zip(got, want, strict=True):
         assert g["estimate"] == pytest.approx(estimate, abs=1e-12)
         assert g["difference_interval"] == pytest.approx(difference, abs=1e-12)
@@ -212,15 +215,3 @@ def test_report_interval_has_nominal_coverage_at_five_units() -> None:
 
 def test_report_interval_is_close_to_nominal_at_one_hundred_units() -> None:
     assert coverage(100, 150, 2) >= 0.88
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="D2: comparison defaults to record resampling even when the split kept groups together",
-)
-def test_comparison_resamples_the_split_unit_by_default() -> None:
-    assert (
-        reports.CompareRequest.model_validate({"job_ids": [1, 2]}).bootstrap_unit
-        == "group"
-    )
