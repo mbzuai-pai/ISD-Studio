@@ -1,0 +1,9 @@
+{
+  "sae": "RiboLoop-SAE-10M16X-Final",
+  "feature": 6608,
+  "sequence": "GCGGAUUUAGCUCAGUUGGGAGAGCGCCAGACUGAAGAUCUGGAGGUCCUGUGUUCGAUCCACAGAAUUCGCACCA",
+  "structure": "(((((((..((((........)))).(((((.......))))).....(((((.......))))))))))))....",
+  "stages": [1, 6, 12],
+  "attention_layer": 11,
+  "attention_head": 0
+}

@@ -16,3 +16,7 @@ test-results/
 /apps/desktop/shots/
 
 /apps/desktop/src-tauri/notices/
+
+# Built user guide and example-project results
+/site/
+/runs/
