@@ -47,6 +47,9 @@ FORBIDDEN_MODULES = {
     "saeflow",
     "torch",
     "transformers",
+    # Installed with the CUDA build of PyTorch by provider setup, never shipped (#69).
+    "nvidia",
+    "triton",
     "huggingface_hub",
     "mypy",
     "pytest",

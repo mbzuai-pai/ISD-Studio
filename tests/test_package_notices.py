@@ -57,7 +57,15 @@ def test_archive_must_match_its_manifest(notices: Any) -> None:
 
 
 @pytest.mark.parametrize(
-    "module", ["riboloop.model", "torch", "transformers.models", "mypy.api"]
+    "module",
+    [
+        "riboloop.model",
+        "torch",
+        "transformers.models",
+        "mypy.api",
+        "nvidia.cudnn",
+        "triton.language",
+    ],
 )
 def test_provider_and_development_modules_fail(notices: Any, module: str) -> None:
     groups = frozen([module])
