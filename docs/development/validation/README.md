@@ -17,7 +17,7 @@ After that rerun, the CUDA run ([#68](https://github.com/mbzuai-pai/ISD-Studio/p
 
 ## Summary
 
-On 2026-12-09, [#65](https://github.com/mbzuai-pai/ISD-Studio/pull/65) resolved [D4](discrepancies.md#d4-atlas-evidence-does-not-mark-the-selected-fit) (Atlas evidence now marks the selected fit); the counts, tables and ledger in this report, including the rerun at `9cb6e6c` above, are as measured before that change.
+On 2026-12-09, [#65](https://github.com/mbzuai-pai/ISD-Studio/pull/65) resolved [D4](discrepancies.md#d4-atlas-evidence-does-not-mark-the-selected-fit) (Atlas evidence now marks the selected fit). On 2026-12-10, [#71](https://github.com/mbzuai-pai/ISD-Studio/pull/71) resolved [D2](discrepancies.md#d2-comparison-intervals-labelled-95-under-cover-at-small-held-out-sizes) (the analysis unit follows the split, and an interval is labelled 95% only where simulated coverage allows); the gate's D2 rows are now ordinary checks that recompute the statistics. The counts, tables and ledgers in this report, including the rerun at `9cb6e6c` above and the CUDA runs, are as measured before those changes.
 
 The release gate ran 615 checks on CPU and the Apple GPU (Apple M4 Max) in 35 minutes and exited 0. That count includes one row-manifest check per area. Results by status:
 
@@ -41,7 +41,7 @@ The release gate ran 615 checks on CPU and the Apple GPU (Apple M4 Max) in 35 mi
 | Discrepancy | Severity | Validator's blocker view | Maintainer disposition |
 | --- | --- | --- | --- |
 | [D3](discrepancies.md#d3-the-similarity-split-is-not-a-homology-control) Similarity split links unrelated RNAs ≥ 150 nt, misses close tRNA-length relatives | High | Yes | Fix for v1.0; release blocker |
-| [D2](discrepancies.md#d2-comparison-intervals-labelled-95-under-cover-at-small-held-out-sizes) "95%" comparison intervals under-cover in simulation (31–82% at 5 units); record resampling ignores groups | High | Yes, for the label | Fix for v1.0; blocker for the label |
+| [D2](discrepancies.md#d2-comparison-intervals-labelled-95-under-cover-at-small-held-out-sizes) "95%" comparison intervals under-cover in simulation (31–82% at 5 units); record resampling ignores groups | High | Yes, for the label | Fix for v1.0; blocker for the label. Resolved by [#71](https://github.com/mbzuai-pai/ISD-Studio/pull/71) |
 | [D6](discrepancies.md#d6-regression-probe-selection-can-keep-a-head-worse-than-the-training-mean) Regression probe selection can keep an epoch worse than the training mean | Medium | No, if the default changes or a warning is shown | Fix for v1.0 |
 | [D4](discrepancies.md#d4-atlas-evidence-does-not-mark-the-selected-fit) Atlas evidence does not mark the protocol-selected fit | Medium | No | Fix for v1.0 (labelling) |
 | [D1](discrepancies.md#d1-atlas-results-at-bf16-depend-on-the-device) Atlas BF16 results depend on the device (precision effect, not a defect) | Medium | No, with labelling | Accept for v1.0 with labelling |
@@ -531,7 +531,7 @@ On 2026-12-10, Studio at `c60eca7`, the head of #63 with the D9 and D10 fixes an
 **What moved, against the first CUDA run.**
 - All 40 earlier failures pass: D9 (15 rows), D10 (3) and D11 (22).
 - The 11 D4 rows moved from known to pass, from #65.
-- The D2 probes row is now named for 10 units instead of 9, after #64's split.
+- The D2 probes row is now named for 10 units instead of 9, after #64's split. Both D2 rows were still expected failures at `c60eca7`, which predates [#71](https://github.com/mbzuai-pai/ISD-Studio/pull/71); on `main` they are ordinary checks, and the final run will record them as passed or failed.
 - The 22 helper-rule control rows are new, and pass.
 
 Two sets of rows failed. Neither traces to a change in #63:
