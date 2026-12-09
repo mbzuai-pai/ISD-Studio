@@ -2,9 +2,10 @@ import { expect, type Page, test } from "@playwright/test";
 import { fixtureOptions, installFixture } from "../src/fixture/runtime";
 
 // The Compare page against the demo workspace. Project 4 ("Probe benchmark") holds ten finished training jobs
-// (#21–#30) and comparisons #31–#39, whose results the fixture recorded from the runtime's own comparison code
+// (#21–#30) and comparisons #31–#40, whose results the fixture recorded from the runtime's own comparison code
 // (scripts/record_comparisons.py), so the expected values are read from the stored results:
-//   #39 three heads by record: 95% intervals for scores and differences, two unadjusted p-values
+//   #40 three heads by record: 95% intervals for scores and differences, two unadjusted p-values
+//   #39 the same heads by family: 95% intervals for scores, conservative 95% intervals for differences
 //   #38 heads whose similarity split was saved without units: records as a fallback
 //   #37 records requested on a similarity split, #36 its units: one holds most of the records
 //   #35 groups requested on six records in three clusters: too few effective units
@@ -29,6 +30,7 @@ type Evidence = {
 	method: string;
 	status: string;
 	level: number | null;
+	conservative: boolean;
 	withheld_because: string | null;
 	simulated_effective_units: number | null;
 	simulated_coverage: number[] | null;
@@ -140,10 +142,12 @@ const num = (n: number) => String(Number(n.toPrecision(4))).replace("-", "−");
 const diff = (n: number) => (n > 0 ? `+${num(n)}` : num(n));
 const span = (v: number[], f = num) => `[${f(v[0])}, ${f(v[1])}]`;
 const pv = (n: number) => String(Number(n.toPrecision(3)));
-const pct = (n: number) => `${(Math.round(n * 1000 + 1e-9) / 10).toFixed(1)}`;
+const pct = (n: number, round = Math.round) =>
+	`${(round(n * 1000 + 1e-9) / 10).toFixed(1)}`;
+// The runtime rounds the lower end of a coverage range down.
 const coverage = (e: Evidence) =>
 	e.simulated_coverage
-		? `${pct(e.simulated_coverage[0])}–${pct(e.simulated_coverage[1])}% of test sets with ${e.simulated_effective_units} or more effective units`
+		? `${pct(e.simulated_coverage[0], Math.floor)}–${pct(e.simulated_coverage[1])}% of test sets with ${e.simulated_effective_units} or more effective units`
 		: "—";
 
 /** Every warning of the result is on the page, word for word, and nothing else is shown as one. */
@@ -199,7 +203,7 @@ test("a selection that is not comparable shows the runtime's refusal before anyt
 	page,
 }) => {
 	await open(page);
-	// #39 is shown, with its three heads selected. Swap two of them for heads on another test set and task.
+	// #40 is shown, with its three heads selected. Swap two of them for heads on another test set and task.
 	await expect(head(page, 23)).toBeChecked();
 	await head(page, 22).click();
 	await head(page, 23).click();
@@ -261,13 +265,13 @@ test("submits bench.compare with the unit of analysis and the seed, the referenc
 			"Seeds the random sign patterns of the test when it is not exact.",
 		),
 	).toBeVisible();
-	// The setup shows how #39 was made; clear its name to submit the runtime's default name.
+	// The setup shows how #40 was made; clear its name to submit the runtime's default name.
 	await expect(page.getByLabel("Report name")).toHaveValue(
 		"Rfam families · three heads",
 	);
 	await page.getByLabel("Report name").fill("");
 	await page.getByRole("button", { name: "Compare heads" }).click();
-	await expect(status(page, 40)).toBeVisible();
+	await expect(status(page, 41)).toBeVisible();
 	expect(
 		(await calls(page, "scientific_request", "submit")).map((c) => c.args.body),
 	).toEqual([
@@ -293,7 +297,7 @@ test("submits bench.compare with the unit of analysis and the seed, the referenc
 	await unit.selectOption("group");
 	// The run shortcut submits from inside the form.
 	await page.getByLabel("Seed", { exact: true }).press("ControlOrMeta+Enter");
-	await expect(status(page, 41)).toBeVisible();
+	await expect(status(page, 42)).toBeVisible();
 	const submits = await calls(page, "scientific_request", "submit");
 	expect(submits).toHaveLength(2);
 	expect(submits[1].args.body).toEqual({
@@ -313,13 +317,13 @@ test("submits bench.compare with the unit of analysis and the seed, the referenc
 				(s.args.body as { parameters: Record<string, unknown> }).parameters,
 			).filter((k) => k.startsWith("bootstrap")),
 		).toEqual([]);
-	await expect(status(page, 41)).toContainText("succeeded");
+	await expect(status(page, 42)).toContainText("succeeded");
 	await expect(
 		page.getByRole("heading", { name: "QA comparison" }),
 	).toBeVisible();
 	await expect(scores(page, "accuracy").getByRole("row")).toHaveCount(4);
 	// The result states the seed the request carried.
-	expect((await result(page, 41)).uncertainty.seed).toBe(7);
+	expect((await result(page, 42)).uncertainty.seed).toBe(7);
 	await expect(group(page, "Paired test").last()).toHaveText("7");
 });
 
@@ -327,8 +331,8 @@ test("labelled intervals: 95% headers from the result, the paired test beside ea
 	page,
 }) => {
 	await open(page);
-	await expect(status(page, 39)).toContainText("succeeded");
-	const r = await result(page, 39);
+	await expect(status(page, 40)).toContainText("succeeded");
+	const r = await result(page, 40);
 	const u = r.uncertainty;
 	expect([u.estimate.status, u.difference.status]).toEqual([
 		"labelled",
@@ -337,7 +341,7 @@ test("labelled intervals: 95% headers from the result, the paired test beside ea
 	await warningsShown(page, r);
 	await expect(
 		page.getByText(
-			"The 2 p-values are not adjusted for testing 2 candidates against one reference.",
+			"The 2 p-values and difference intervals are not adjusted for comparing 2 candidates with one reference.",
 			{ exact: true },
 		),
 	).toBeVisible();
@@ -428,6 +432,55 @@ test("labelled intervals: 95% headers from the result, the paired test beside ea
 		"higher is better · 95% intervals",
 	]);
 	await expect(page.getByText("of 32 eligible")).toBeVisible();
+});
+
+test("conservative intervals say so beside their level, and nothing more", async ({
+	page,
+}) => {
+	await open(page);
+	await openJob(page, 39);
+	const r = await result(page, 39);
+	const u = r.uncertainty;
+	expect([u.estimate.conservative, u.difference.conservative]).toEqual([
+		false,
+		true,
+	]);
+	await warningsShown(page, r);
+	await expect(
+		scores(page, "accuracy").getByRole("columnheader").nth(3),
+	).toHaveText("95% interval");
+	const paired = differences(page, 21);
+	await expect(paired.getByRole("columnheader").nth(2)).toHaveText(
+		"95% interval, conservative",
+	);
+	for (const c of r.candidates.slice(1))
+		await expect(row(paired, c.job_id).nth(2)).toHaveText(
+			span(c.primary.difference_interval ?? [], diff),
+		);
+	await expect(group(page, "Score intervals").nth(2)).toHaveText(
+		"95% interval",
+	);
+	await expect(group(page, "Difference intervals").nth(3)).toHaveText(
+		"95% interval, conservative",
+	);
+	await expect(group(page, "Difference intervals").nth(4)).toHaveText(
+		coverage(u.difference),
+	);
+	const chart = page.getByRole("img", {
+		name: /accuracy by job, with intervals/,
+	});
+	await expect(
+		chart.locator("text").filter({ hasText: /95% intervals/ }),
+	).toHaveText([
+		"higher is better · 95% intervals",
+		"higher is better · 95% intervals, conservative",
+	]);
+	await expect(group(page, "Analysis unit").nth(1)).toHaveText("Requested");
+	await expect(group(page, "Analysis unit").nth(2)).toHaveText(
+		"imported group label",
+	);
+	// The page adds no wording of its own about what conservative means.
+	await expect(page.getByText(/needs to be/)).toHaveCount(0);
 });
 
 test("score intervals withheld and difference intervals approximate: no level is claimed, nothing null is printed or drawn", async ({
@@ -686,13 +739,17 @@ test("levels, headers and methods come from the result, never from the page", as
 	page,
 }) => {
 	await open(page);
-	await expect(status(page, 39)).toContainText("succeeded");
-	await restate(page, 39, [
+	await expect(status(page, 40)).toContainText("succeeded");
+	await restate(page, 40, [
 		["uncertainty.estimate.level", 0.9],
+		["uncertainty.estimate.conservative", true],
 		["uncertainty.estimate.method", "fixture method"],
 		["uncertainty.difference.status", "approximate"],
 		["uncertainty.difference.level", null],
-		// A labelled interval the runtime could not estimate for one head.
+		// One head's interval withheld with the reason the runtime gives for it.
+		["candidates.1.primary.interval", null],
+		["candidates.1.primary.interval_withheld_because", "no squared error"],
+		// A labelled interval the runtime could not estimate for one head, without a reason.
 		["candidates.2.primary.interval", null],
 		["warnings", ["First caveat.", "Second caveat."]],
 	]);
@@ -700,9 +757,12 @@ test("levels, headers and methods come from the result, never from the page", as
 		"Job",
 		"Head",
 		"accuracy",
-		"90% interval",
+		"90% interval, conservative",
 		"n",
 	]);
+	await expect(row(scores(page, "accuracy"), 22).nth(3)).toHaveText(
+		"not reported",
+	);
 	await expect(row(scores(page, "accuracy"), 23).nth(3)).toHaveText(
 		"not estimable",
 	);
@@ -714,23 +774,23 @@ test("levels, headers and methods come from the result, never from the page", as
 		"fixture method",
 	);
 	await expect(group(page, "Score intervals").nth(2)).toHaveText(
-		"90% interval",
+		"90% interval, conservative",
 	);
 	await expect(page.getByText("First caveat.", { exact: true })).toBeVisible();
 	await expect(page.getByText("Second caveat.", { exact: true })).toBeVisible();
-	// Two scores and two differences keep their intervals; the one not estimated is not drawn.
-	await expect(whiskers(page)).toHaveCount(12);
+	// One score and two differences keep their intervals; the two null ones are not drawn.
+	await expect(whiskers(page)).toHaveCount(9);
 });
 
 test("no warnings shows no caveat, and a result from an older runtime points to report.md", async ({
 	page,
 }) => {
 	await open(page);
-	await expect(status(page, 39)).toContainText("succeeded");
-	await restate(page, 39, [["warnings", []]]);
+	await expect(status(page, 40)).toContainText("succeeded");
+	await restate(page, 40, [["warnings", []]]);
 	await expect(page.getByText("Warning", { exact: true })).toHaveCount(0);
 	await expect(page.getByText("Caveats are in the report")).toHaveCount(0);
-	await restate(page, 39, [], ["warnings"]);
+	await restate(page, 40, [], ["warnings"]);
 	await expect(page.getByText("Warning", { exact: true })).toHaveCount(0);
 	await expect(page.getByText("Caveats are in the report")).toBeVisible();
 	await expect(page.getByText(/predates caveat reporting/)).toContainText(
@@ -742,7 +802,7 @@ test("says which way is better, in Train's words, without reading a sign the res
 	page,
 }) => {
 	await open(page);
-	await expect(status(page, 39)).toContainText("succeeded");
+	await expect(status(page, 40)).toContainText("succeeded");
 	const tile = page.locator('[data-slot="metric"]', {
 		hasText: "Primary metric",
 	});
@@ -780,14 +840,14 @@ test("says which way is better, in Train's words, without reading a sign the res
 	);
 
 	// Another definition of the difference: the direction stays, the sign is not read for it. (A reload shows the
-	// latest comparison, #39.)
-	await restate(page, 39, [["uncertainty.difference.definition", "other"]]);
+	// latest comparison, #40.)
+	await restate(page, 40, [["uncertainty.difference.definition", "other"]]);
 	await expect(
 		page.getByText(/Higher is better for accuracy\.$/),
 	).toBeVisible();
 	await expect(page.getByText(/positive difference/)).toHaveCount(0);
 	// No metric named: nothing is claimed about the primary metric.
-	await restate(page, 39, [], ["primary_metric"]);
+	await restate(page, 40, [], ["primary_metric"]);
 	await expect(tile).toHaveText("Primary metricprimary metric");
 	await expect(
 		chart.locator("text").filter({ hasText: /is better/ }),
@@ -802,8 +862,8 @@ test("a comparison the runtime refuses fails with its message", async ({
 	// The aptamer dataset has no group labels.
 	await page.getByLabel("Unit of analysis").selectOption("group");
 	await page.getByRole("button", { name: "Compare heads" }).click();
-	await expect(status(page, 40)).toContainText("failed");
-	await expect(status(page, 40).getByRole("alert")).toHaveText(
+	await expect(status(page, 41)).toContainText("failed");
+	await expect(status(page, 41).getByRole("alert")).toHaveText(
 		"Group analysis requires a group label for every held-out record",
 	);
 	expect(
@@ -852,8 +912,8 @@ test("exports the four report files of the shown comparison by their artifact ID
 	page,
 }) => {
 	await open(page);
-	await expect(status(page, 39)).toContainText("succeeded");
-	const r = await result(page, 39);
+	await expect(status(page, 40)).toContainText("succeeded");
+	const r = await result(page, 40);
 	await page.getByRole("heading", { name: "Compare", exact: true }).click();
 	await page.keyboard.press("ControlOrMeta+e");
 	await expect(
@@ -884,7 +944,7 @@ test("reopening a comparison whose heads are gone says so and does not pass the 
 	page,
 }) => {
 	await open(page);
-	await expect(status(page, 39)).toContainText("succeeded");
+	await expect(status(page, 40)).toContainText("succeeded");
 	// As if #31's reference were no longer a finished training job of this project.
 	await page.evaluate(() => {
 		const store = JSON.parse(localStorage.getItem("test-store") ?? "{}");
@@ -914,7 +974,7 @@ test("reopening a comparison whose heads are gone says so and does not pass the 
 		),
 	).toBeVisible();
 	await page.getByRole("button", { name: "Compare heads" }).click();
-	await expect(status(page, 40)).toBeVisible();
+	await expect(status(page, 41)).toBeVisible();
 	const submits = await calls(page, "scientific_request", "submit");
 	// #31 asked for groups under the old name; the new request says so with the new one.
 	expect(submits.map((c) => c.args.body)).toEqual([

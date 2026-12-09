@@ -40,6 +40,11 @@ export type Primary = {
 	squared_error_share?: number | null;
 	/** Regression only: the largest unit's share of the absolute unit-level difference from the reference. */
 	difference_share?: number | null;
+	/**
+	 * Why this head's interval is null although intervals are reported: "no squared error" or "squared error in one
+	 * unit" (regression); null otherwise.
+	 */
+	interval_withheld_because?: string | null;
 };
 
 export type Candidate = {
@@ -81,6 +86,8 @@ export type Evidence = {
 	status?: string;
 	/** The confidence level, only when labelled. */
 	level?: number | null;
+	/** Labelled, and wider than an interval at that level needs to be (the simulated coverage stays above 0.975). */
+	conservative?: boolean;
 	/** "dominant unit", "few effective units" or "low simulated coverage"; null when reported. */
 	withheld_because?: string | null;
 	/** The effective-units band whose evidence applies, e.g. 30 for "30 or more effective units". */
@@ -284,6 +291,14 @@ export function exact(v: unknown) {
 	return undefined;
 }
 
+/** A labelled interval's level, with the result's qualifier when it is conservative: "95%", "95% … conservative". */
+function labelled(e: Evidence | undefined, noun: string) {
+	const lvl = e?.status === "labelled" ? levelText(e.level) : null;
+	return lvl
+		? `${lvl} ${noun}${e?.conservative ? ", conservative" : ""}`
+		: null;
+}
+
 /** A level as a percentage (0.95 → "95%"), or null when the result states none. */
 export function levelText(n: unknown) {
 	return finite(n) ? `${Number((n * 100).toPrecision(4))}%` : null;
@@ -295,13 +310,14 @@ export function level(b: Bootstrap | undefined) {
 }
 
 /**
- * A share or coverage with one decimal, as reports._percent writes it (0.8715 → "87.2%"): rounded half up. The
- * small offset keeps a stored decimal such as 0.8715, which is a hair below it in binary, rounding up as it does there.
+ * A share or coverage with one decimal, as reports._percent writes it: rounded half up (0.8715 → "87.2%"), or down
+ * with `floor`, as the runtime writes the lower end of a coverage range (0.9215 → "92.1%"). The small offset keeps a
+ * stored decimal such as 0.8715, which is a hair below it in binary, rounding as it does there.
  */
-export function percent(n: unknown, sign = "%") {
-	return finite(n)
-		? `${(Math.round(n * 1000 + 1e-9) / 10).toFixed(1)}${sign}`
-		: "—";
+export function percent(n: unknown, sign = "%", floor = false) {
+	if (!finite(n)) return "—";
+	const tenths = (floor ? Math.floor : Math.round)(n * 1000 + 1e-9) / 10;
+	return `${tenths.toFixed(1)}${sign}`;
 }
 
 /** An effective number of units, truncated to one decimal as the report shows it (4.96 → "4.9"). */
@@ -325,23 +341,28 @@ export function pValue(n: unknown) {
 
 /**
  * The header of an interval column, from what the result says about that kind of interval: the level only when it
- * is labelled, "Approximate interval" when approximate, and "Interval" (its cells read "not reported") when withheld.
+ * is labelled (with "conservative" when the result says so), "Approximate interval" when approximate, and
+ * "Interval" (its cells read "not reported") when withheld.
  */
 export function intervalHeader(e: Evidence | undefined) {
-	const lvl = e?.status === "labelled" ? levelText(e.level) : null;
-	if (lvl) return `${lvl} interval`;
+	const lvl = labelled(e, "interval");
+	if (lvl) return lvl;
 	return e?.status === "approximate" ? "Approximate interval" : "Interval";
 }
 
-/** An interval cell: the interval, else "not reported" where withheld and "not estimable" where it could not be. */
+/**
+ * An interval cell: the interval, else "not reported" where the result withholds it (for every head, or for this
+ * one with a reason) and "not estimable" where it could not be estimated.
+ */
 export function intervalCell(
 	v: unknown,
 	e: Evidence | undefined,
 	format = value,
+	withheldBecause?: string | null,
 ) {
 	const shown = interval(v, format);
 	if (shown !== "—") return shown;
-	if (e?.status === "withheld") return "not reported";
+	if (e?.status === "withheld" || withheldBecause) return "not reported";
 	return e?.status === "labelled" || e?.status === "approximate"
 		? "not estimable"
 		: "—";
@@ -349,16 +370,16 @@ export function intervalCell(
 
 /** The intervals of one panel of the chart, in the words of the runtime's figure. */
 export function intervalNote(e: Evidence | undefined) {
-	const lvl = e?.status === "labelled" ? levelText(e.level) : null;
-	if (lvl) return `${lvl} intervals`;
+	const lvl = labelled(e, "intervals");
+	if (lvl) return lvl;
 	if (e?.status === "approximate") return "approximate intervals";
 	return e?.status === "withheld" ? "intervals not reported" : null;
 }
 
 /** What the result says about one kind of interval, with the reason it gives when it reports none. */
 export function statusText(e: Evidence | undefined) {
-	const lvl = e?.status === "labelled" ? levelText(e.level) : null;
-	if (lvl) return `${lvl} interval`;
+	const lvl = labelled(e, "interval");
+	if (lvl) return lvl;
 	if (e?.status === "approximate") return "Approximate, no level claimed";
 	if (e?.status === "withheld")
 		return e.withheld_because
@@ -372,7 +393,7 @@ export function coverageText(e: Evidence | undefined) {
 	const c = e?.simulated_coverage;
 	if (!Array.isArray(c) || c.length !== 2 || !c.every(finite)) return "—";
 	const band = e?.simulated_effective_units;
-	return `${percent(c[0], "")}–${percent(c[1])} of test sets${finite(band) ? ` with ${band} or more effective units` : ""}`;
+	return `${percent(c[0], "", true)}–${percent(c[1])} of test sets${finite(band) ? ` with ${band} or more effective units` : ""}`;
 }
 
 /** How the analysis unit was chosen (`unit_source`). */

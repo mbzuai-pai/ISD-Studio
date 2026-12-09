@@ -42,7 +42,8 @@ FRACTIONS = "target fractions train=0.7, validation=0.15, remainder test."
 # one is refused before anything is computed (here: different held-out records). The demo's oldest comparison, #31,
 # was stored by Studio 0.5, which the runtime no longer is: runtime.ts writes it by hand.
 DEMO: list[tuple[int, list[int], str, reports.UnitChoice, str]] = [
-    (39, [21, 22, 23], "Rfam families · three heads", "split", "succeeded"),
+    (40, [21, 22, 23], "Rfam families · three heads", "split", "succeeded"),
+    (39, [21, 22, 23], "Rfam families · by family", "group", "succeeded"),
     (38, [29, 30], "Aptamer heads · 0.5 splits", "split", "succeeded"),
     (37, [27, 28], "Aptamer heads · records", "record", "succeeded"),
     (36, [27, 28], "Aptamer heads", "split", "succeeded"),
@@ -384,7 +385,10 @@ def uncovered(recorded: dict[str, Any]) -> list[str]:
         heads = [recorded["heads"][str(j)] for j in d["job_ids"]]
         seen.add(f"task {recorded['datasets'][str(heads[0]['dataset'])]['task']}")
         for quantity in ("estimate", "difference"):
-            seen.add(f"{quantity} {u[quantity]['status']}")
+            status = u[quantity]["status"]
+            if u[quantity]["conservative"]:
+                status = "labelled and conservative"
+            seen.add(f"{quantity} {status}")
             if u[quantity]["withheld_because"]:
                 seen.add(f"withheld because {u[quantity]['withheld_because']}")
         seen.add(f"unit from {u['unit_source']}")
@@ -400,7 +404,12 @@ def uncovered(recorded: dict[str, Any]) -> list[str]:
         *(
             f"{q} {s}"
             for q in ("estimate", "difference")
-            for s in ("labelled", "approximate", "withheld")
+            for s in (
+                "labelled",
+                "labelled and conservative",
+                "approximate",
+                "withheld",
+            )
         ),
         "withheld because dominant unit",
         "withheld because few effective units",
@@ -411,9 +420,10 @@ def uncovered(recorded: dict[str, Any]) -> list[str]:
         "record unit requested on a grouped split",
         "several candidates",
     ]
-    # A score interval is approximate only from 100 effective units (regression), more than the demo's held-out
-    # sets; the differences show the approximate state, with the same header and cells.
-    optional = {"estimate approximate"}
+    # The simulation gives no score interval either state: one head's RMSE is never reported, and no accuracy
+    # interval's lowest coverage reaches the conservative limit. The differences show both, with the same headers
+    # and cells.
+    optional = {"estimate approximate", "estimate labelled and conservative"}
     return out + [
         f"no finished demo comparison shows: {s}"
         for s in wanted

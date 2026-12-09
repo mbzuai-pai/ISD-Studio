@@ -353,7 +353,12 @@ export function ComparisonResult({
 			numeric: true,
 			cell: (c) => (
 				<span title={exact(c.primary?.interval)} className="text-quiet">
-					{intervalCell(c.primary?.interval, u?.estimate)}
+					{intervalCell(
+						c.primary?.interval,
+						u?.estimate,
+						value,
+						c.primary?.interval_withheld_because,
+					)}
 				</span>
 			),
 		},
