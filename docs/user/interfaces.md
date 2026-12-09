@@ -1,9 +1,6 @@
 # Scripts and AI agents
 
-The Python library, the command line, the REST API and the MCP server all talk to the same local service, as will the desktop app when it arrives with version 1.0. A job submitted from one appears in all the others, with the same project, ID and stored result. This page shows how to run the [Predict](tutorials/predict.md) example from each interface, and how to give an AI agent limited access through MCP.
-
-!!! note "Added after version 0.5"
-    The Python library, command line and MCP server are on the `main` branch but not yet in a released version of Studio. Names and options can still change before version 1.0.
+The Python library, the command line, the REST API and the MCP server all talk to the same local service, and work on the same projects, datasets and jobs as the [desktop app](desktop/index.md). A job submitted from one appears in all the others, with the same project, ID and stored result. This page shows how to run the [Predict](tutorials/predict.md) example from each interface, and how to give an AI agent limited access through MCP.
 
 ## Install the interfaces
 
@@ -23,7 +20,7 @@ The examples on this page connect to a service at `http://127.0.0.1:8765`. Start
 uv run --no-sync isd-studio serve --port 8765
 ```
 
-Use the same `ISD_STUDIO_DATA_DIR` as during setup, if you set one. Run one service per data folder.
+Use the same `ISD_STUDIO_DATA_DIR` as during setup, if you set one. Run one service per data folder: the desktop app runs its own while it is open, so close the app first or connect to its service ([Scripts beside the app](desktop/index.md#scripts-beside-the-app)).
 
 The service listens only on your own computer (the loopback address 127.0.0.1) and refuses requests that a web browser marks as coming from another website. Each time it starts, it creates a secret that every request must carry. The command line, the Python library and the MCP server find it for you when you run them under your own user account, with the same `ISD_STUDIO_DATA_DIR`. Web pages and other people's accounts on the computer cannot use the service. Programs that run under your account and can read your files can, so run only programs you trust.
 

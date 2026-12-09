@@ -1,10 +1,10 @@
 # ISD Studio
 
-ISD Studio is a local workspace for scientific AI that you can inspect. It runs foundation models on your own computer to **predict** properties of biological sequences, **interpret** what the model has learned, and **train** small predictors on your own labelled data with held-out evaluation. Every result records the model revision, settings and data it came from. Studio runs as a local service that you use from the command line, from Python, through its REST API or from an AI agent; a desktop app will arrive with version 1.0.
+ISD Studio is a local workspace for scientific AI that you can inspect. It runs foundation models on your own computer to **predict** properties of biological sequences, **interpret** what the model has learned, and **train** small predictors on your own labelled data with held-out evaluation. Every result records the model revision, settings and data it came from. Studio runs as a local service that you use from the command line, from Python, through its REST API or from an AI agent, and it has a desktop app.
 
 The first supported models are [RiboLoop](https://github.com/mbzuai-pai/RiboLoop) RNA foundation models, an optional provider obtained separately under noncommercial licences.
 
-> **Status: pre-release, version 0.5.** The scientific workflows work end to end from source. Desktop installers are not published yet, and names and interfaces can change before version 1.0. Track progress in [issues](https://github.com/mbzuai-pai/ISD-Studio/issues) and [milestones](https://github.com/mbzuai-pai/ISD-Studio/milestones).
+> **Status: in development, before the first release.** Desktop installers are not published yet, and names, interfaces and numbers can still change. Track progress in [issues](https://github.com/mbzuai-pai/ISD-Studio/issues) and [milestones](https://github.com/mbzuai-pai/ISD-Studio/milestones).
 
 ## Try it
 
@@ -25,7 +25,9 @@ The last command classifies seven RNAs of known class and checks the result agai
 
 - [User guide](docs/user/index.md): [installation](docs/user/install.md), and tutorials for [Predict](docs/user/tutorials/predict.md), [Interpret](docs/user/tutorials/interpret.md) and [Train](docs/user/tutorials/train.md) that explain what the results mean and what they do not show.
 - [Example projects](examples/README.md): three projects that run with one command each and compare their output with expected results.
+- [The desktop app](docs/user/desktop/index.md): the same workflows in a window, page by page.
 - [Scripts and AI agents](docs/user/interfaces.md): the Python library, command line, REST API and MCP server for agents.
+- [What Studio checks, and what it cannot promise](docs/user/checks.md): how the results were validated and their known limits.
 - [Beta testing guide](docs/user/beta.md) for pre-release testers.
 - [Development documentation](docs/development/v1.0-plan.md): the v1.0 plan, architecture and validation notes. To contribute, see [CONTRIBUTING.md](CONTRIBUTING.md).
 

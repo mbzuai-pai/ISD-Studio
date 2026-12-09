@@ -591,8 +591,8 @@ export function installFixture(options: FixtureOptions = {}) {
 				},
 				result: {
 					model: "10M-Alpha",
-					model_id: "riboloop/RiboLoop-Alpha-10M",
-					model_revision: "7f3c2a1",
+					model_id: "mbzuai-pai-lab/RiboLoop-FM-10M-Alpha-Base",
+					model_revision: "f45fbee7d60a139f7f0a608054e63feb89fb1727",
 					runtime_revision: "fixture-runtime",
 					depth: h.depth,
 					fixed_depth: null,
@@ -1451,7 +1451,7 @@ export function installFixture(options: FixtureOptions = {}) {
 				id,
 				name,
 				definition,
-				source: "riboloop-atlas-2026.11",
+				source: "demo-evidence",
 			}))
 		: [
 				{
@@ -1931,9 +1931,9 @@ export function installFixture(options: FixtureOptions = {}) {
 							selected_feature: fits[i].selectedFeature,
 							train_auprc: fits[i].train,
 							validation_auprc: fits[i].validation,
-							source: "riboloop-atlas-2026.11",
+							source: "demo-evidence",
 							examples: [0, 1, 2].map((k) => ({
-								id: `RF0000${5 + k + i}_${100 + k * 17}`,
+								id: `demo-rna-${5 + k + i}-${100 + k * 17}`,
 								title: `${c.name} example ${k + 1}`,
 								position: 8 + k * 11,
 								split: "held-out",
@@ -2033,11 +2033,11 @@ export function installFixture(options: FixtureOptions = {}) {
 			}
 			return {
 				sequence,
-				model: "riboloop/RiboLoop-Alpha-10M",
-				model_revision: "7f3c2a1",
-				head: "function/ncrna_class/seed-44",
-				head_revision: "b91e04d",
-				runtime_revision: "isd-runtime 0.5.0",
+				model: "mbzuai-pai-lab/RiboLoop-FM-10M-Alpha-Base",
+				model_revision: "f45fbee7d60a139f7f0a608054e63feb89fb1727",
+				head: "10M-Alpha/function/ncrna_class/seed-44",
+				head_revision: "f3be8025793b921be24a522f036cdd4b0e88faf9",
+				runtime_revision: "bd1ad93d4de5a097b64aa46cebdc2d6a2283153c",
 				depth: 12,
 				seed: 44,
 				device: "cpu",
@@ -2195,8 +2195,12 @@ export function installFixture(options: FixtureOptions = {}) {
 						{
 							id: "10M-Alpha",
 							ready: true,
-							source: rich ? "riboloop/RiboLoop-Alpha-10M" : "fixture",
-							revision: rich ? "7f3c2a1" : "fixture-model",
+							source: rich
+								? "mbzuai-pai-lab/RiboLoop-FM-10M-Alpha-Base"
+								: "fixture",
+							revision: rich
+								? "f45fbee7d60a139f7f0a608054e63feb89fb1727"
+								: "fixture-model",
 							license: "CC-BY-NC-4.0",
 							max_length: 1022,
 							width: 640,
@@ -2205,11 +2209,15 @@ export function installFixture(options: FixtureOptions = {}) {
 						{
 							id: "160M-Beta",
 							ready: true,
-							source: rich ? "riboloop/RiboLoop-Beta-160M" : "fixture",
-							revision: rich ? "c4e8d10" : "fixture-model",
+							source: rich
+								? "mbzuai-pai-lab/RiboLoop-FM-160M-Beta-Base"
+								: "fixture",
+							revision: rich
+								? "9fcbc7d73045f4f7045227b245ae198da0da2a30"
+								: "fixture-model",
 							license: "CC-BY-NC-4.0",
 							max_length: 1022,
-							width: 768,
+							width: 1280,
 							// Predict only, so Train and Compare keep their single model.
 							capabilities: ["predict"],
 						},
@@ -2219,7 +2227,7 @@ export function installFixture(options: FixtureOptions = {}) {
 						ready: true,
 						count: 6,
 						expected_count: 6,
-						source: "riboloop/RiboLoop-Heads",
+						source: "mbzuai-pai-lab/RiboLoop-Heads",
 						revision: "fixture-head",
 						license: "CC-BY-NC-4.0",
 						setup_command: "",
