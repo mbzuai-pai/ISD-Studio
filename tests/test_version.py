@@ -115,8 +115,11 @@ def test_a_value_the_pattern_misses_is_reported(copy: Path) -> None:
     path.write_text(text.replace("{\n", '{\n\t"private": true,\n', 1), "utf-8")
     assert set_version.read_versions(copy)["package.json"] == "?"
     assert set_version.problems(copy)
-    with pytest.raises(SystemExit, match="package.json: no version"):
+    before = {p: (copy / p).read_bytes() for p in {x.path for x in set_version.PLACES}}
+    with pytest.raises(SystemExit, match="nothing was changed: package.json"):
         set_version.set_version("1.0.0", copy)
+    after = {p: (copy / p).read_bytes() for p in before}
+    assert after == before  # no file was written, not even those that were readable
 
 
 def test_the_tag_must_match(copy: Path) -> None:
@@ -134,6 +137,7 @@ def test_the_command_line(copy: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert set_version.main(["v1.0.0"]) == 0
     assert set_version.main(["--check", "--tag", "v1.0.0"]) == 0
     assert set_version.main(["--check", "--tag", "v1.0.1"]) == 1
+    assert set_version.main(["--check", "--tag", ""]) == 1  # an empty tag is compared
     with pytest.raises(SystemExit):
         set_version.main([])
     with pytest.raises(SystemExit):

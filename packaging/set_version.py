@@ -7,9 +7,14 @@
 The desktop files (npm, Tauri, Cargo) spell the version in Semantic Versioning,
 ``1.0.0-rc.1``; the Python package spells it in PEP 440, ``1.0.0rc1``. Only the
 ``-alpha.N``, ``-beta.N``, ``-rc.N`` and ``-dev.N`` pre-releases are accepted, because
-each has exactly one PEP 440 spelling. Each version value is replaced where it stands,
-so formatting and every other value stay as they are. The files are then read again
-as TOML or JSON, and the script fails if any of them does not hold the new version.
+each has exactly one PEP 440 spelling. The two schemes order them differently:
+Semantic Versioning compares the labels alphabetically, so ``-dev.N`` comes after
+``-beta.N`` (and before ``-rc.N``), while PEP 440 puts ``.devN`` before ``aN``. For one
+release, use either ``-dev.N`` or ``-alpha.N`` and ``-beta.N``, never both.
+
+Each version value is replaced where it stands, so formatting and every other value
+stay as they are. The files are then read again as TOML or JSON, and the script fails
+if any of them does not hold the new version.
 
 Afterwards, ``uv lock --check`` and ``npm ci`` confirm the lock files; cargo checks
 ``Cargo.lock`` on the next ``--locked`` build.
@@ -220,6 +225,14 @@ def problems(root: Path = ROOT, expected: str | None = None) -> list[str]:
 def set_version(version: str, root: Path = ROOT) -> None:
     """Write ``version`` (Semantic Versioning) to every place."""
     spelling = {False: version, True: pep440(version)}
+    # Refuse before writing anything if a file no longer has the shape this script
+    # expects, so that no file is changed and none is left half-written.
+    unreadable = [k for k, v in read_versions(root).items() if v == "?"]
+    if unreadable:
+        raise SystemExit(
+            "No version where the script expects one, so nothing was changed: "
+            + ", ".join(unreadable)
+        )
     texts: dict[str, tuple[str, str]] = {}
     for place in PLACES:
         text, newline = texts.get(place.path) or _read(root / place.path)
@@ -244,13 +257,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--check", action="store_true", help="only check agreement")
     parser.add_argument("--tag", help="with --check: the release tag, such as v1.0.0")
     args = parser.parse_args(argv)
-    if args.check == (args.version is not None) or (args.tag and not args.check):
+    if args.check == (args.version is not None) or (
+        args.tag is not None and not args.check
+    ):
         parser.error("give a version to set, or --check (optionally with --tag)")
     if args.check:
-        expected = args.tag.removeprefix("v") if args.tag else None
+        expected = args.tag.removeprefix("v") if args.tag is not None else None
         found = problems(ROOT, expected)
         if found:
-            print("The version is not the same everywhere:", *found, sep="\n  ")
+            print("The version check failed:", *found, sep="\n  ")
             return 1
         print(read_versions(ROOT)["package.json"])
         return 0
