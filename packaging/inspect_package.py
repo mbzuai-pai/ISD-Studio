@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from service_digest import digest_bytes, service_digest
+from service_digest import digest_bytes, plan_for, service_digest
 
 REQUIRED = ("LICENSE", "LICENSE-DOCS", "THIRD-PARTY-NOTICES.txt", "inventory.json")
 WEIGHT_SUFFIXES = (".safetensors", ".pt", ".pth", ".ckpt", ".onnx", ".gguf", ".h5")
@@ -62,11 +62,32 @@ def native_code_problem(
     return "is not covered by the notices"
 
 
-def one_byte_changed(data: bytes) -> bytes:
-    """``data`` with the byte in the middle inverted: in the program's code, not in a
-    signature, which every format here keeps at the end."""
-    middle = len(data) // 2
-    return data[:middle] + bytes([data[middle] ^ 0xFF]) + data[middle + 1 :]
+def probe_offsets(data: bytes) -> list[int]:
+    """Offsets near the start, in the middle and near the end of what the digest
+    covers, each a byte whose change must change the digest."""
+    plan = plan_for(data)
+    wanted = (min(64, plan.end - 1), plan.end // 2, plan.end - 1)
+    offsets = []
+    for offset in wanted:
+        step = 1 if offset < plan.end // 2 else -1
+        while not plan.covers(offset):
+            offset += step
+        offsets.append(offset)
+    return offsets
+
+
+def one_byte_changed(data: bytes, offset: int) -> bytes:
+    """``data`` with the byte at ``offset`` inverted."""
+    return data[:offset] + bytes([data[offset] ^ 0xFF]) + data[offset + 1 :]
+
+
+def changed_digest(data: bytes, offset: int) -> tuple[str, str] | None:
+    """The digest of ``data`` with one byte changed; None if the change leaves a file
+    the digest refuses to describe, which cannot match either."""
+    try:
+        return digest_bytes(one_byte_changed(data, offset))
+    except ValueError:
+        return None
 
 
 def excluded(relative: str) -> str | None:
@@ -93,9 +114,11 @@ def main(notices: Path, service: Path, roots: list[Path]) -> None:
             "The installed service differs from the one the notices describe "
             f"({method}: installed {value[:16]}, notices {recorded['digest'][:16]})"
         )
-    changed = one_byte_changed(service.read_bytes())
-    if digest_bytes(changed)[1] == value:
-        raise SystemExit("The service digest did not notice a changed byte")
+    data = service.read_bytes()
+    offsets = probe_offsets(data)
+    for offset in offsets:
+        if changed_digest(data, offset) == (method, value):
+            raise SystemExit(f"The service digest missed a change at byte {offset}")
     for crate in inventory["covered_source"]:
         if not (notices / "covered-source" / crate).is_file():
             raise SystemExit(f"Covered source {crate} is missing")
@@ -128,7 +151,8 @@ def main(notices: Path, service: Path, roots: list[Path]) -> None:
         f"PASS: {total:,} bytes installed; notices for {inventory['target']} cover "
         + ", ".join(f"{n} {layer}" for layer, n in layers.items())
         + f"; {len(inventory['covered_source'])} covered-source archives; "
-        f"service {method} matches, and a copy with one byte changed does not; "
+        f"service {method} matches, and copies with one byte changed at "
+        f"{', '.join(f'{o:,}' for o in offsets)} do not; "
         "no weights or provider modules",
         flush=True,
     )
