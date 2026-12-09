@@ -285,3 +285,199 @@ test("a dataset with no records says so instead of loading for ever", async ({
 	).toBeDisabled();
 	expect(errors).toEqual([]);
 });
+
+/** The result the fixture runtime stored for the newest training job. */
+async function latestTraining(page: Page) {
+	return page.evaluate(() => {
+		const s = JSON.parse(localStorage.getItem("test-store") ?? "{}") as {
+			jobs: { id: number; operation: string; result: Body | null }[];
+		};
+		return s.jobs
+			.filter((j) => j.operation === "models.train_probe")
+			.sort((a, b) => b.id - a.id)[0].result as Body & {
+			warnings?: string[];
+			calibration_slope?: number | null;
+			split: { warnings?: string[] };
+		};
+	});
+}
+
+test("a group or similarity preview shows the runtime's warnings verbatim and what it kept together", async ({
+	page,
+}) => {
+	const errors = await open(page);
+	// Six distinct 100-nt records and two short motif oligos.
+	const long = (k: number) => {
+		let x = k * 7919;
+		return Array.from({ length: 100 }, () => {
+			x = (x * 1103515245 + 12345) % 2147483648;
+			return "ACGU"[x >> 29];
+		}).join("");
+	};
+	await createDataset(
+		page,
+		[
+			"id,sequence,target,group",
+			...[1, 2, 3, 4, 5, 6].map(
+				(k) => `r${k},${long(k)},${k % 2 ? "a" : "b"},${k < 6 ? "g1" : "g2"}`,
+			),
+			"r7,UGUAAAUAGCGCAUGCAUGCAUGC,a,g3",
+			"r8,UGUAUAUACGCGAUGCAUCGAUCG,b,g4",
+		].join("\n"),
+	);
+	const identity = page.getByLabel("Minimum aligned identity");
+	const preview = page.getByRole("button", { name: "Preview split" });
+	await page.getByLabel("Split strategy").selectOption("similarity");
+	await expect(identity).toHaveValue("0.8");
+	await expect(identity).toHaveAttribute("min", "0.7");
+	await expect(identity).toHaveAttribute("max", "1");
+	await expect(
+		page.getByText(
+			"Records at least this identical over the shorter sequence stay in one partition",
+		),
+	).toBeVisible();
+
+	// Below 0.7 unrelated RNAs link by chance: the field says so, and nothing can be previewed or trained.
+	const bound =
+		"Use 0.7 to 1. Unrelated RNAs reach about 0.65 by chance, so a lower value links every record and the split is refused.";
+	for (const value of ["0.65", "1.2"]) {
+		await identity.fill(value);
+		await expect(page.getByText(bound)).toBeVisible();
+		await expect(preview).toBeDisabled();
+		await expect(
+			page.getByRole("button", { name: "Train head", exact: true }),
+		).toBeDisabled();
+	}
+
+	// A refusal (HTTP 422) is shown in full.
+	await identity.fill("0.7");
+	await preview.click();
+	const short =
+		"2 records are shorter than 30 nt. A sequence this short can align to a stretch of an unrelated, much longer RNA by chance, which joins unrelated records into one component.";
+	await expect(page.getByRole("alert")).toHaveText(
+		`Could not preview the split7 of 8 records form one component at aligned identity >= 0.7, so the held-out partitions could only come from the remaining minority. Use the group split with family or Rfam labels, or raise similarity_threshold. ${short}`,
+	);
+
+	await identity.fill("0.8");
+	await preview.click();
+	await expect(page.getByText(short, { exact: true })).toBeVisible();
+	await expect(page.getByText("Warning", { exact: true })).toHaveCount(1);
+	await expect(page.getByText(/^Kept together:/)).toHaveText(
+		"Kept together: 3 groups, the largest 3 records",
+	);
+	const split = {
+		strategy: "similarity",
+		seed: 42,
+		train_fraction: 0.7,
+		validation_fraction: 0.15,
+		similarity_threshold: 0.8,
+	};
+	const sent = await requests(page, "split");
+	expect(sent.at(-1)).toEqual({
+		project_id: expect.any(Number),
+		dataset_id: expect.any(Number),
+		...split,
+	});
+	expect(sent.every((body) => !("kmer_size" in body))).toBe(true);
+	await page.getByRole("button", { name: "Train head", exact: true }).click();
+	await expect(
+		page.getByRole("heading", { name: /Held-out test metrics/ }),
+	).toBeVisible();
+	const [submitted] = await requests(page, "submit");
+	expect((submitted.parameters as Body).split).toEqual(split);
+
+	await page.getByLabel("Split strategy").selectOption("group");
+	await preview.click();
+	await expect(
+		page.getByText(
+			"Group 'g1' holds 5 of 8 records, so the validation and test records come almost entirely from the other groups and their metrics say little about this one.",
+			{ exact: true },
+		),
+	).toBeVisible();
+	await expect(page.getByText(/^Kept together:/)).toHaveText(
+		"Kept together: 4 groups, the largest 5 records",
+	);
+
+	// A random split keeps nothing together and the fixture returns no warnings: neither line is shown.
+	await page.getByLabel("Split strategy").selectOption("random");
+	await preview.click();
+	await expect(page.getByText(/train: \d+ · validation/)).toBeVisible();
+	await expect(page.getByText(/^Kept together:/)).toHaveCount(0);
+	await expect(page.getByText("Warning", { exact: true })).toHaveCount(0);
+	expect(errors).toEqual([]);
+});
+
+test("training warnings are shown verbatim above the metrics, and a result without them reads as not checked", async ({
+	page,
+}) => {
+	test.setTimeout(60_000);
+	const errors = await open(page, { seed: "demo", rich: true });
+	await page.goto("/#projects");
+	await page.getByRole("button", { name: /Switch project/ }).click();
+	await page.getByRole("option", { name: /PUM2 binding/ }).click();
+	await page.getByRole("button", { name: "Train", exact: true }).click();
+
+	// Job #5 was saved by an earlier runtime: no warnings field, no calibration slope, selected by Spearman.
+	await expect(page.getByText(/Job #5/)).toBeVisible();
+	await expect(page.getByText("Not checked by this version")).toBeVisible();
+	await expect(page.getByText("Warning", { exact: true })).toHaveCount(0);
+	await expect(metric(page, "calibration slope")).toHaveCount(0);
+	await expect(
+		page.getByText(
+			/chosen by validation Spearman correlation: the earlier rule for regression heads\. This version chooses by validation loss\./,
+		),
+	).toBeVisible();
+
+	// A linear head beats the baseline everywhere: an empty list shows nothing, and the slope has no direction.
+	await expect(page.getByText(/Target column · numeric/)).toBeVisible();
+	await page.getByLabel("Split strategy").selectOption("random");
+	await page.getByRole("button", { name: "Train head", exact: true }).click();
+	const slope = metric(page, "calibration slope");
+	await expect(slope).toBeVisible({ timeout: 20_000 });
+	const linear = await latestTraining(page);
+	expect(linear.warnings).toEqual([]);
+	await expect(page.getByText("Not checked by this version")).toHaveCount(0);
+	await expect(page.getByText("Warning", { exact: true })).toHaveCount(0);
+	expect(linear.calibration_slope).toBeLessThan(1);
+	await expect(slope.locator("[title]")).toHaveAttribute(
+		"title",
+		String(linear.calibration_slope),
+	);
+	await expect(slope).toContainText("Too spread out");
+	await expect(slope).toContainText("1 is calibrated");
+	await expect(slope).not.toContainText(/Better|Worse|above|below baseline/);
+	await expect(slope.locator("svg")).toHaveCount(0);
+	await expect(slope.locator("dt")).toHaveText("calibration slope");
+	await expect(
+		page.getByText(
+			/The head from epoch \d+, chosen by validation loss, was saved\./,
+		),
+	).toBeVisible();
+
+	// An MLP head on a similarity split is worse than the baseline: each sentence verbatim, above the tiles, with the
+	// split's own warnings.
+	await page.getByLabel("Head type").selectOption("mlp");
+	await page.getByLabel("Split strategy").selectOption("similarity");
+	await page.getByRole("button", { name: "Train head", exact: true }).click();
+	await expect(page.getByText("Split warning", { exact: true })).toBeVisible({
+		timeout: 20_000,
+	});
+	const mlp = await latestTraining(page);
+	expect(mlp.warnings?.length).toBeGreaterThan(0);
+	for (const w of mlp.warnings ?? [])
+		await expect(page.getByText(w, { exact: true })).toBeVisible();
+	for (const w of mlp.split.warnings ?? [])
+		await expect(page.getByText(w, { exact: true })).toBeVisible();
+	await expect(page.getByText("Warning", { exact: true })).toHaveCount(
+		mlp.warnings?.length ?? 0,
+	);
+	const warning = await page
+		.getByText((mlp.warnings ?? [])[0], { exact: true })
+		.boundingBox();
+	const firstTile = await page
+		.locator("[data-slot=metric]")
+		.first()
+		.boundingBox();
+	expect(warning?.y ?? Infinity).toBeLessThan(firstTile?.y ?? 0);
+	expect(errors).toEqual([]);
+});

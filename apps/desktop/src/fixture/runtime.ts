@@ -682,6 +682,381 @@ export function installFixture(options: FixtureOptions = {}) {
 		};
 	}
 
+	// Probe training (the Train page). From v1.0 the runtime adds to a group or similarity split its units (what it
+	// kept together) and warnings, and refuses a similarity split whose largest component holds more than half the
+	// records or whose alignment would exceed the work limit, with the messages of src/isd_studio/bench.py and
+	// similarity.py. The similarity grouping here is a stand-in for the alignment: identical sequences link, and
+	// otherwise runs of 1, 2 or 3 distinct sequences at thresholds from 0.95, 0.85 and 0.75; below 0.75 most of them link.
+	// A training result adds `warnings` (where the head is worse than its baseline), `calibration_slope` (regression)
+	// and its `selection_metric`. Project 3 holds a regression dataset and a head saved by an earlier runtime, which
+	// has none of these fields and was selected by Spearman correlation.
+	const SHORT_SEQUENCE = 30;
+	const MAX_ALIGNMENT_WORK = 300_000_000_000;
+	const IDENTITY_RULE = "aligned identity over the shorter sequence";
+
+	/** Python's `f"{x:.4g}"` for the magnitudes the fixture produces. */
+	function g4(x: number) {
+		return String(Number(x.toPrecision(4)));
+	}
+	function unitsOf(sizes: number[], rule: string) {
+		const tally = new Map<number, number>();
+		for (const k of sizes) tally.set(k, (tally.get(k) ?? 0) + 1);
+		const ordered = [...tally.keys()].sort((a, b) => b - a);
+		return {
+			rule,
+			count: sizes.length,
+			largest: ordered[0] ?? 0,
+			sizes: Object.fromEntries(ordered.map((k) => [String(k), tally.get(k)])),
+		};
+	}
+	/** Dynamic-programming cells the runtime's component search would align (similarity.alignment_work). */
+	function alignmentWork(lengths: number[]) {
+		const ordered = [...lengths].sort((a, b) => b - a);
+		const prefix = [0];
+		for (const m of ordered) prefix.push(prefix[prefix.length - 1] + m);
+		let work = 0;
+		let end = 0;
+		for (const m of ordered) {
+			while (end < ordered.length && ordered[end] >= m) end++;
+			work += m * prefix[end] + 1000 * end;
+		}
+		return work;
+	}
+	function shortSequenceWarning(records: Rec[]) {
+		const short = records.filter(
+			(r) => r.sequence.length < SHORT_SEQUENCE,
+		).length;
+		const longest = records.reduce((n, r) => Math.max(n, r.sequence.length), 0);
+		return short && longest >= 100
+			? [
+					`${short} records are shorter than ${SHORT_SEQUENCE} nt. A sequence this short can align to a stretch of an unrelated, much longer RNA by chance, which joins unrelated records into one component.`,
+				]
+			: [];
+	}
+	/** The `split` action and the split of a training result: counts, then units, warnings or a refusal. */
+	function heldOutSplit(records: Rec[], body: Row) {
+		const strategy = String(body.strategy ?? "predefined");
+		const n = records.length;
+		const trainFraction = Number(body.train_fraction ?? 0.7);
+		const validationFraction = Number(body.validation_fraction ?? 0.15);
+		const counts: Record<string, number> = { train: 0, validation: 0, test: 0 };
+		if (strategy === "predefined")
+			for (const r of records)
+				counts[r.split ?? "train"] = (counts[r.split ?? "train"] ?? 0) + 1;
+		else {
+			counts.validation = Math.round(n * validationFraction);
+			counts.train = Math.round(n * trainFraction);
+			counts.test = n - counts.train - counts.validation;
+		}
+		const fractions = `target fractions train=${trainFraction}, validation=${validationFraction}, remainder test.`;
+		let protocol = "held-out test split, fixed before training";
+		let units: Row | undefined;
+		const warnings: string[] = [];
+		if (strategy === "group") {
+			const groups = new Map<string, number>();
+			for (const r of records)
+				groups.set(r.group ?? r.id, (groups.get(r.group ?? r.id) ?? 0) + 1);
+			units = unitsOf([...groups.values()], "imported group label");
+			const [name, largest] = [...groups].reduce((a, b) =>
+				b[1] > a[1] ? b : a,
+			);
+			if (largest > n / 2)
+				warnings.push(
+					`Group '${name}' holds ${largest} of ${n} records, so the validation and test records come almost entirely from the other groups and their metrics say little about this one.`,
+				);
+			protocol = `Whole groups assigned together; ${fractions}`;
+		} else if (strategy === "similarity") {
+			const threshold = Number(body.similarity_threshold ?? 0.8);
+			if (!(threshold > 0 && threshold <= 1))
+				throw Error("Use an identity threshold above 0 and at most 1");
+			const normal = records.map((r) =>
+				r.sequence.toUpperCase().replaceAll("T", "U"),
+			);
+			const distinct = [...new Set(normal)];
+			const work = alignmentWork(distinct.map((x) => x.length));
+			if (work > MAX_ALIGNMENT_WORK)
+				throw Error(
+					`Aligning the ${distinct.length.toLocaleString("en-US")} distinct sequences of this dataset for the similarity split is about ${(
+						work / MAX_ALIGNMENT_WORK
+					).toLocaleString("en-US", {
+						minimumFractionDigits: 1,
+						maximumFractionDigits: 1,
+					})} times the work limit (${work.toExponential(2)} of ${MAX_ALIGNMENT_WORK.toExponential(2)} alignment cells; the default limit takes about a minute and covers about 1,400 RNAs of mixed length up to 1,022 nt). Use the group split with family or Rfam labels, or with cluster IDs from CD-HIT-EST or MMseqs2 run at the same identity threshold and imported as the group column, or raise similarity_work_limit to accept a longer run.`,
+				);
+			const run =
+				threshold >= 0.95
+					? 1
+					: threshold >= 0.85
+						? 2
+						: threshold >= 0.75
+							? 3
+							: Math.ceil(distinct.length * 0.85);
+			const component = new Map(
+				distinct.map((x, i) => [x, Math.floor(i / run)]),
+			);
+			const sizes = new Map<number, number>();
+			for (const x of normal) {
+				const c = component.get(x) ?? 0;
+				sizes.set(c, (sizes.get(c) ?? 0) + 1);
+			}
+			const u = unitsOf([...sizes.values()], IDENTITY_RULE);
+			units = { ...u, rule_version: 1, threshold };
+			const short = shortSequenceWarning(records);
+			if (u.largest > n / 2)
+				throw Error(
+					[
+						`${u.largest} of ${n} records form one component at aligned identity >= ${threshold}, so the held-out partitions could only come from the remaining minority. Use the group split with family or Rfam labels, or raise similarity_threshold.`,
+						...short,
+					].join(" "),
+				);
+			warnings.push(...short);
+			if (body.kmer_size != null)
+				warnings.push(
+					"kmer_size is ignored: the similarity split links records by aligned identity, not by shared k-mers.",
+				);
+			protocol = `Connected components of ${IDENTITY_RULE} >= ${threshold} (semi-global edit distance, rule version 1): ${u.count} components, largest ${u.largest} of ${n} records; ${fractions}`;
+		}
+		if (units && Number(units.count) < 3)
+			throw Error(
+				"At least three independent records or groups are needed for train/validation/test",
+			);
+		return {
+			counts,
+			strategy,
+			seed: Number(body.seed ?? 42),
+			dataset_fingerprint: `sha256:${hash(
+				records.map((r) => r.id + r.sequence).join(),
+			)
+				.toString(16)
+				.padStart(8, "0")}9c41e07b`,
+			protocol,
+			...(units ? { units } : {}),
+			...(warnings.length ? { warnings } : {}),
+		};
+	}
+	/** probe_worker.calibration_slope: least-squares slope of the targets on the predictions. */
+	function calibrationSlope(truth: number[], pred: number[]) {
+		if (truth.length < 2 || new Set(pred).size < 2) return null;
+		const mp = pred.reduce((a, b) => a + b, 0) / pred.length;
+		const mt = truth.reduce((a, b) => a + b, 0) / truth.length;
+		let cov = 0;
+		let spread = 0;
+		for (let i = 0; i < pred.length; i++) {
+			cov += (pred[i] - mp) * (truth[i] - mt);
+			spread += (pred[i] - mp) ** 2;
+		}
+		return cov / spread;
+	}
+	/**
+	 * A regression head on the training split. The linear head spreads its predictions a little too widely (slope
+	 * below 1) and beats the training mean; the MLP head is worse than the mean on both held-out partitions, so the
+	 * result warns twice.
+	 */
+	function regressionRun(
+		p: Row,
+		records: Rec[],
+		heldOut: ReturnType<typeof heldOutSplit>,
+		artifactId: number,
+	) {
+		const byRecord =
+			heldOut.strategy === "predefined"
+				? (r: Rec) => r.split ?? "train"
+				: (() => {
+						const order = new Map(records.map((r, i) => [r.id, i]));
+						const firstTest = records.length - heldOut.counts.test;
+						const firstValidation = firstTest - heldOut.counts.validation;
+						return (r: Rec) => {
+							const i = order.get(r.id) ?? 0;
+							return i >= firstTest
+								? "test"
+								: i >= firstValidation
+									? "validation"
+									: "train";
+						};
+					})();
+		const part = (name: string) => records.filter((r) => byRecord(r) === name);
+		const train = part("train");
+		const mean =
+			train.reduce((a, r) => a + Number(r.target), 0) /
+			Math.max(1, train.length);
+		const linear = String(p.architecture ?? "linear") !== "mlp";
+		const rand = random(hash(`${p.architecture}${records.length}`));
+		const predict = (rows: Rec[]) =>
+			rows.map((r) =>
+				Number(
+					(
+						mean +
+						(Number(r.target) - mean) * (linear ? 1.3 : 0.25) +
+						(rand() - 0.5) * (linear ? 0.3 : 3.4)
+					).toFixed(4),
+				),
+			);
+		const evaluate = (rows: Rec[]) => {
+			const truth = rows.map((r) => Number(r.target));
+			const pred = predict(rows);
+			return {
+				truth,
+				pred,
+				head: probeMetrics("regression", truth, pred),
+				base: probeMetrics(
+					"regression",
+					truth,
+					truth.map(() => mean),
+				),
+			};
+		};
+		const validation = evaluate(part("validation"));
+		const testRows = part("test");
+		const test = evaluate(testRows);
+		const warnings: string[] = [];
+		for (const [name, score] of [
+			["validation", validation],
+			["test", test],
+		] as const) {
+			const ours = Number(score.head.rmse);
+			const theirs = Number(score.base.rmse);
+			const n = score.truth.length;
+			if (ours > theirs * (1 + 1e-9))
+				warnings.push(
+					`On the ${n} ${name} ${n === 1 ? "record" : "records"}, the saved head is worse than the baseline, which predicts the training mean ${g4(mean)} for every record: RMSE ${g4(ours)} against ${g4(theirs)}.`,
+				);
+		}
+		const epochs = Number(p.epochs) || 20;
+		const history = Array.from({ length: epochs }, (_, e) => ({
+			epoch: e + 1,
+			train_loss: Number(
+				(0.9 * Math.exp(-e / 5) + 0.05 + rand() * 0.02).toFixed(4),
+			),
+			validation_loss: Number(
+				(
+					0.8 * Math.exp(-e / 6) +
+					0.12 +
+					rand() * 0.03 +
+					(e > epochs * 0.7 ? 0.015 * (e - epochs * 0.7) : 0)
+				).toFixed(4),
+			),
+		}));
+		const best = history.reduce((a, b) =>
+			b.validation_loss < a.validation_loss ? b : a,
+		);
+		return {
+			model: String(p.model ?? "10M-Alpha"),
+			task: "regression",
+			architecture: String(p.architecture ?? "linear"),
+			classes: null,
+			experiment_id: 3,
+			artifact_id: artifactId,
+			metrics: test.head,
+			validation_metrics: validation.head,
+			calibration_slope: calibrationSlope(test.truth, test.pred),
+			baseline: {
+				predictor: "training mean target",
+				value: Number(mean.toFixed(4)),
+				metrics: test.base,
+				validation_metrics: validation.base,
+			},
+			warnings,
+			predictions: testRows.map((r, i) => ({
+				id: r.id,
+				target: test.truth[i],
+				prediction: test.pred[i],
+				split: "test",
+			})),
+			split: heldOut,
+			history,
+			best_epoch: best.epoch,
+			selection_metric: "negative_validation_mse",
+			epochs,
+		} as Row;
+	}
+	/** Project 3: PUM2 binding scores (regression) and one head trained by an earlier runtime. */
+	function bindingDemo(): Pick<
+		Store,
+		"datasets" | "records" | "jobs" | "artifacts"
+	> {
+		const rand = random(20261211);
+		const motif = "UGUAAAUA";
+		const rows: Rec[] = [];
+		// 40 records: 36 windows of 100 nt and 4 short motif oligos; 22 from UTRs; 26 train, 6 validation, 8 test.
+		for (let i = 0; i < 40; i++) {
+			const short = i % 10 === 9;
+			let sequence = rna(short ? 24 + (i % 5) : 100, rand);
+			const sites = short ? 1 : i % 4;
+			for (let k = 0; k < sites; k++) {
+				const at = short ? 8 : 10 + k * 28;
+				sequence =
+					sequence.slice(0, at) + motif + sequence.slice(at + motif.length);
+			}
+			const slot = i % 20;
+			rows.push({
+				id: `pum2-${String(i + 1).padStart(3, "0")}`,
+				sequence,
+				target: (-0.8 + 1.1 * sites + (rand() - 0.5) * 0.9).toFixed(3),
+				split: slot < 13 ? "train" : slot < 16 ? "validation" : "test",
+				group: i < 22 ? "UTR" : ["CDS", "intron", "ncRNA"][i % 3],
+			});
+		}
+		const dataset = {
+			id: 6,
+			project_id: 3,
+			name: "pum2-k562-scores.csv",
+			source: "pum2-k562-scores.csv",
+			record_count: rows.length,
+		};
+		const parameters = {
+			dataset_id: 6,
+			name: "PUM2 linear head",
+			model: "10M-Alpha",
+			task: "regression",
+			architecture: "linear",
+			split: { strategy: "predefined", seed: 42 },
+			epochs: 30,
+			learning_rate: 0.01,
+		};
+		const result = regressionRun(
+			parameters,
+			rows,
+			heldOutSplit(rows, parameters.split),
+			105,
+		);
+		// What a runtime before v1.0 saved: no warnings, no calibration slope, chosen by validation Spearman.
+		const { warnings, calibration_slope, validation_metrics, ...earlier } =
+			result;
+		const { validation_metrics: _, ...baseline } = result.baseline as Row;
+		return {
+			datasets: [dataset],
+			records: { 6: rows },
+			jobs: [
+				{
+					id: 5,
+					operation: "models.train_probe",
+					status: "succeeded",
+					project_id: 3,
+					device: "cuda:0",
+					progress: 1,
+					message: "Finished",
+					error: null,
+					parameters,
+					result: {
+						...earlier,
+						baseline,
+						best_epoch: 24,
+						selection_metric: "spearman",
+					},
+				},
+			],
+			artifacts: [
+				{
+					id: 105,
+					project_id: 3,
+					name: "PUM2 linear head",
+					kind: "probe",
+					path: "heads/probe-105.json",
+				},
+			],
+		};
+	}
+
 	function demoStore(): Store {
 		const rand = random(20261209);
 		const records: Rec[] = [];
@@ -726,6 +1101,7 @@ export function installFixture(options: FixtureOptions = {}) {
 			...j,
 		});
 		const bench = benchmark();
+		const binding = bindingDemo();
 		const store: Store = {
 			projects: [
 				{ id: 1, name: "ncRNA pilot" },
@@ -756,10 +1132,18 @@ export function installFixture(options: FixtureOptions = {}) {
 					record_count: screen.length,
 				},
 				...bench.datasets,
+				...binding.datasets,
 			],
-			records: { 1: records, 2: holdout, 3: screen, ...bench.records },
+			records: {
+				1: records,
+				2: holdout,
+				3: screen,
+				...bench.records,
+				...binding.records,
+			},
 			jobs: [
 				...bench.jobs,
+				...binding.jobs,
 				job({
 					id: 4,
 					operation: "models.embed",
@@ -808,7 +1192,7 @@ export function installFixture(options: FixtureOptions = {}) {
 					parameters: { dataset_id: 2, model: "10M-Alpha" },
 				}),
 			],
-			artifacts: bench.artifacts,
+			artifacts: [...bench.artifacts, ...binding.artifacts],
 		};
 		// The finished comparisons are computed from the training jobs above, as the runtime would.
 		for (const j of store.jobs)
@@ -914,31 +1298,10 @@ export function installFixture(options: FixtureOptions = {}) {
 		return s.records[String(datasetId)] ?? [];
 	}
 	function splitFor(s: Store, body: Row) {
-		if (!rich) return split;
-		const records = datasetRecords(s, body.dataset_id);
-		const counts: Record<string, number> = { train: 0, validation: 0, test: 0 };
-		if (body.strategy === "predefined")
-			for (const r of records)
-				counts[r.split ?? "train"] = (counts[r.split ?? "train"] ?? 0) + 1;
-		else {
-			const n = records.length;
-			counts.validation = Math.round(
-				n * Number(body.validation_fraction ?? 0.15),
-			);
-			counts.train = Math.round(n * Number(body.train_fraction ?? 0.7));
-			counts.test = n - counts.train - counts.validation;
-		}
-		return {
-			counts,
-			strategy: String(body.strategy ?? "predefined"),
-			seed: Number(body.seed ?? 42),
-			dataset_fingerprint: `sha256:${hash(
-				records.map((r) => r.id + r.sequence).join(),
-			)
-				.toString(16)
-				.padStart(8, "0")}9c41e07b`,
-			protocol: "held-out test split, fixed before training",
-		};
+		// The specs' plain split, except for a group or similarity split, which depends on the records.
+		if (!rich && body.strategy !== "group" && body.strategy !== "similarity")
+			return split;
+		return heldOutSplit(datasetRecords(s, body.dataset_id), body);
 	}
 	function scores(sequence: string, target: string | null) {
 		const rand = random(hash(sequence));
@@ -1011,8 +1374,18 @@ export function installFixture(options: FixtureOptions = {}) {
 						{ epoch: 1, train_loss: 0.8, validation_loss: 0.7 },
 						{ epoch: 2, train_loss: 0.54, validation_loss: 0.6 },
 					],
+					selection_metric: "accuracy",
+					calibration_slope: null,
+					warnings: [],
 				};
 			const records = datasetRecords(s, p.dataset_id);
+			// A split the runtime refuses fails the job with its message (see finish).
+			const heldOut = splitFor(s, {
+				...((p.split as Row) ?? {}),
+				dataset_id: p.dataset_id,
+			}) as ReturnType<typeof heldOutSplit>;
+			if (p.task === "regression")
+				return regressionRun(p, records, heldOut, id);
 			const names = [
 				...new Set(
 					records.map((r) => r.target).filter((t): t is string => !!t),
@@ -1054,6 +1427,9 @@ export function installFixture(options: FixtureOptions = {}) {
 			const correct = predictions.filter(
 				(r) => r.prediction === r.target,
 			).length;
+			const accuracy = correct / Math.max(1, predictions.length);
+			const majority = predictions.filter((r) => r.target === names[0]).length;
+			const baselineAccuracy = majority / Math.max(1, predictions.length);
 			return {
 				model: String(p.model ?? "10M-Alpha"),
 				task: "classification",
@@ -1077,13 +1453,18 @@ export function installFixture(options: FixtureOptions = {}) {
 					value: names[0],
 					metrics: { accuracy: 0.2, macro_f1: 0.0667 },
 				},
+				warnings:
+					accuracy < baselineAccuracy
+						? [
+								`On the ${predictions.length} test records, the saved head is less accurate than the baseline, which predicts the training majority label \u201c${names[0]}\u201d for every record: accuracy ${g4(accuracy)} against ${g4(baselineAccuracy)}.`,
+							]
+						: [],
+				calibration_slope: null,
 				predictions,
-				split: splitFor(s, {
-					...((p.split as Row) ?? {}),
-					dataset_id: p.dataset_id,
-				}),
+				split: heldOut,
 				history,
 				best_epoch: Math.round(epochs * 0.7),
+				selection_metric: "accuracy",
 			};
 		}
 		if (j.operation === "models.apply_probe")
@@ -1266,15 +1647,18 @@ export function installFixture(options: FixtureOptions = {}) {
 			});
 	}
 
-	// Completes a job. A comparison the runtime would refuse fails with the runtime's message instead.
+	// Completes a job. A comparison or training split the runtime would refuse fails with the runtime's message instead.
 	function finish(j: Job, s: Store) {
 		try {
 			j.result = jobResult(j, s);
 		} catch (e) {
-			if (j.operation !== "bench.compare") throw e;
+			const training = j.operation === "models.train_probe";
+			if (j.operation !== "bench.compare" && !training) throw e;
 			j.status = "failed";
-			j.progress = 0.1;
-			j.message = "Pairing held-out IDs and targets";
+			j.progress = training ? 0.05 : 0.1;
+			j.message = training
+				? "Grouping records by aligned identity"
+				: "Pairing held-out IDs and targets";
 			j.error = e instanceof Error ? e.message : String(e);
 			return;
 		}
