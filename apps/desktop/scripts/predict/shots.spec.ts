@@ -118,6 +118,9 @@ function extendFixture() {
 						setup_command: ready
 							? ""
 							: `uv run isd-runtime --heads install ${path}`,
+						// As the runtime lists 10M-Alpha: float32 for the interface heads, none otherwise (or not set up).
+						declared_precision:
+							ready && name === "binding_interface" ? "float32" : null,
 					});
 				}
 
@@ -590,6 +593,22 @@ test("capture backbone precision on Predict and Single sequence", async ({
 	await device.selectOption("cpu");
 	await expect(precision).toBeVisible();
 	await capture("50-predict-precision-setup");
+	// The head catalog with each card's precision.
+	await page
+		.getByRole("button", { name: /Model resources and head catalog/ })
+		.click();
+	await page.getByRole("button", { name: "Search head catalog" }).click();
+	await expect(
+		page.getByRole("columnheader", { name: "Card precision" }),
+	).toBeVisible();
+	await page
+		.getByText(/heads$/)
+		.last()
+		.scrollIntoViewIfNeeded();
+	await shot(page, "56-predict-precision-catalog", false);
+	await page
+		.getByRole("button", { name: /Model resources and head catalog/ })
+		.click();
 	await run(page);
 	await provenance.click();
 	await capture("51-predict-precision-cpu");

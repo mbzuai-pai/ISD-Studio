@@ -114,9 +114,15 @@ test("the Precision choice appears only for a released head whose card declares 
 			"The head card declares bfloat16. Default: bfloat16 on a GPU, float32 on a CPU.",
 		),
 	).toBeVisible();
-	// The PUM2 head declares bfloat16 too.
-	await page.getByLabel("Workflow / head").selectOption("rna_protein_binding");
+	// The secondary-structure and PUM2 heads declare bfloat16 too; the interface head declares float32.
+	const workflow = page.getByLabel("Workflow / head");
+	await workflow.selectOption("secondary_structure");
 	await expect(precisionSelect(page)).toBeVisible();
+	await workflow.selectOption("rna_protein_binding");
+	await expect(precisionSelect(page)).toBeVisible();
+	await workflow.selectOption("molecular_interface");
+	await expect(workflow).toHaveValue("molecular_interface");
+	await expect(precisionSelect(page)).toHaveCount(0);
 
 	// A runtime that does not list the card's precision: no choice.
 	await page.evaluate(() => sessionStorage.setItem("test-older-runtime", "1"));
@@ -126,6 +132,52 @@ test("the Precision choice appears only for a released head whose card declares 
 		"rna_classification",
 	);
 	await expect(precisionSelect(page)).toHaveCount(0);
+});
+
+test("the head catalog lists each card's precision when the runtime does", async ({
+	page,
+}) => {
+	await openPredict(page);
+	const model = page.getByLabel("Foundation model", { exact: true });
+	const heads = page.getByRole("table", { name: "Released heads" });
+	async function search() {
+		await page.getByRole("button", { name: "Search head catalog" }).click();
+		await expect(heads.getByRole("row").nth(1)).toBeVisible();
+	}
+	await page
+		.getByRole("button", { name: /Model resources and head catalog/ })
+		.click();
+
+	await model.selectOption("160M-Beta");
+	await search();
+	await expect(heads.getByRole("columnheader")).toHaveText([
+		"Task",
+		"Seed",
+		"Cache",
+		"Card precision",
+	]);
+	const precisionOf = (task: string) =>
+		heads.getByRole("row").filter({ hasText: task }).getByRole("cell").last();
+	await expect(precisionOf("function/ncrna_class")).toHaveText("bfloat16");
+	await expect(precisionOf("structure/bprna_pairs")).toHaveText("bfloat16");
+	await expect(precisionOf("PUM2_K562")).toHaveText("bfloat16");
+	await expect(precisionOf("interaction/binding_interface")).toHaveText(
+		"float32",
+	);
+
+	// 10M-Alpha's cards declare none.
+	await model.selectOption("10M-Alpha");
+	await search();
+	await expect(precisionOf("function/ncrna_class")).toHaveText("none");
+
+	// An older runtime lists no precision: no column.
+	await page.evaluate(() => sessionStorage.setItem("test-older-runtime", "1"));
+	await search();
+	await expect(heads.getByRole("columnheader")).toHaveText([
+		"Task",
+		"Seed",
+		"Cache",
+	]);
 });
 
 test("the request names a precision only when one is chosen", async ({

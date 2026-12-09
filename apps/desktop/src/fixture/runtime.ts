@@ -954,9 +954,11 @@ export function installFixture(options: FixtureOptions = {}) {
 			.sort((a, b) => b.probability - a.probability);
 	}
 
-	// Prediction (the Predict page). The released workflows of each model, as the runtime lists them: 160M-Beta's
-	// head cards declare bfloat16 input states, 10M-Alpha's declare none. With sessionStorage "test-older-runtime"
-	// set, listings and results carry no precision fields, as from a runtime before they were reported.
+	// Prediction (the Predict page). The released workflows of each model, as the runtime lists them with the
+	// precision each head card declares: bfloat16 for 160M-Beta's ncRNA classification, secondary structure and PUM2
+	// heads, float32 for its interface head, none for 10M-Alpha's. Every workflow answers with class scores. With
+	// sessionStorage "test-older-runtime" set, listings and results carry no precision fields, as from a runtime
+	// before they were reported.
 	const olderRuntime = () => !!sessionStorage.getItem("test-older-runtime");
 	function releasedWorkflows(model: string): Row[] {
 		const beta = model === "160M-Beta";
@@ -986,6 +988,34 @@ export function installFixture(options: FixtureOptions = {}) {
 				available_seeds: [44],
 				declared_precision: beta ? "bfloat16" : null,
 			},
+			...(beta
+				? [
+						{
+							id: "secondary_structure",
+							task: "structure/bprna_pairs",
+							head_path: "160M-Beta/structure/bprna_pairs/seed-44",
+							ready: true,
+							seed: 44,
+							depth: 5,
+							available_seeds: [44],
+							min_length: 1,
+							max_length: 499,
+							declared_precision: "bfloat16",
+						},
+						{
+							id: "molecular_interface",
+							task: "interaction/binding_interface",
+							head_path: "160M-Beta/interaction/binding_interface/seed-44",
+							ready: true,
+							seed: 44,
+							depth: 5,
+							available_seeds: [44],
+							min_length: 1,
+							max_length: 1022,
+							declared_precision: "float32",
+						},
+					]
+				: []),
 		];
 		return olderRuntime()
 			? listed.map(({ declared_precision, ...w }) => w)
@@ -1592,6 +1622,16 @@ export function installFixture(options: FixtureOptions = {}) {
 							capabilities: ["predict"],
 						},
 					],
+					// The released heads of the workflows below, searchable in the Predict page's head catalog.
+					catalog: {
+						ready: true,
+						count: 6,
+						expected_count: 6,
+						source: "riboloop/RiboLoop-Heads",
+						revision: "fixture-head",
+						license: "CC-BY-NC-4.0",
+						setup_command: "",
+					},
 				};
 			case "workflows":
 				return {
@@ -1703,6 +1743,27 @@ export function installFixture(options: FixtureOptions = {}) {
 				return {
 					total: found.length,
 					features: found.slice(offset, offset + Number(query.limit ?? 12)),
+				};
+			}
+			case "heads": {
+				// The released heads of the model's workflows, for the head catalog.
+				const task = String(query.task ?? "");
+				const heads = releasedWorkflows(String(query.model))
+					.filter((w) => w.head_path && String(w.task).includes(task))
+					.map(({ task, head_path, seed, ready, declared_precision }) => ({
+						model: query.model,
+						task,
+						path: head_path,
+						seed,
+						ready,
+						revision: "fixture-head",
+						setup_command: "",
+						...(declared_precision !== undefined ? { declared_precision } : {}),
+					}));
+				const offset = Number(query.offset ?? 0);
+				return {
+					total: heads.length,
+					heads: heads.slice(offset, offset + Number(query.limit ?? 10)),
 				};
 			}
 			case "probe":
