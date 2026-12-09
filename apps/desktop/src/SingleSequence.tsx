@@ -12,6 +12,7 @@ import {
 } from "./components";
 import { cn } from "./lib/utils";
 import { ProviderPanel } from "./ProviderPanel";
+import { isPageShortcut } from "./pages/predict/shortcuts";
 import {
 	exampleSequence,
 	type Prediction,
@@ -84,6 +85,8 @@ export function SingleSequence({
 	useEffect(() => {
 		function shortcut(e: KeyboardEvent) {
 			if (!e.ctrlKey && !e.metaKey) return;
+			// ⌘/Ctrl+Enter in the New project dialog must not also run a prediction.
+			if (!isPageShortcut(e)) return;
 			if (e.key === "Enter") {
 				e.preventDefault();
 				form.current?.requestSubmit();
