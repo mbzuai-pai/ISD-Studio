@@ -8,6 +8,7 @@ import csv
 import json
 import os
 import queue
+import signal
 import socket
 import subprocess
 import tempfile
@@ -57,42 +58,56 @@ def isolated_env(extra: dict[str, str] | None = None) -> dict[str, str]:
 
 
 class InstalledApp:
-    """One launch of the installed shell, from an empty working directory."""
+    """One launch of the installed shell, from an empty working directory.
+
+    The shell runs in a process group of its own (POSIX), so a failed run can stop it
+    together with the service processes it started.
+    """
 
     def __init__(self, binary: Path, env: dict[str, str], ready_timeout: int = 180):
         self.binary = binary.resolve(strict=True)
         self._workdir = tempfile.TemporaryDirectory()
         self.started = time.monotonic()
+        self.pids: set[int] = set()
+        self._reader_error: Exception | None = None
         self.process = subprocess.Popen(
             [str(self.binary), "--smoke-test"],
             cwd=self._workdir.name,
             env=env,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            text=True,
+            # The shell prints UTF-8 JSON on every platform.
+            encoding="utf-8",
+            errors="replace",
+            process_group=None if os.name == "nt" else 0,
         )
         self._lines: queue.Queue[str] = queue.Queue()
         threading.Thread(target=self._consume, daemon=True).start()
         try:
             port, child = self.marker("ISD_READY ", ready_timeout).split()
+            self.pids.add(int(child))
+            self.connected = time.monotonic() - self.started
+            self.port = int(port)
+            self.health = read_health(self.port)
+            self.pids.add(int(self.health["pid"]))
+            if self.health["status"] != "ok" or not str(
+                self.health["python"]
+            ).startswith("3.11."):
+                raise RuntimeError(f"Unexpected packaged service: {self.health}")
         except BaseException:
             self.kill()
+            self._release()
             raise
-        self.connected = time.monotonic() - self.started
-        self.port = int(port)
-        self.health = read_health(self.port)
-        if self.health["status"] != "ok" or not self.health["python"].startswith(
-            "3.11."
-        ):
-            self.kill()
-            raise RuntimeError(f"Unexpected packaged service: {self.health}")
-        self.pids = {int(child), int(self.health["pid"])}
 
     def _consume(self) -> None:
         assert self.process.stdout is not None
-        for line in self.process.stdout:
-            self._lines.put(line)
-        self._lines.put("")
+        try:
+            for line in self.process.stdout:
+                self._lines.put(line)
+        except (OSError, ValueError) as exc:
+            self._reader_error = exc
+        finally:  # a dead reader must not look like a slow shell
+            self._lines.put("")
 
     def marker(self, prefix: str, timeout: float) -> str:
         """The next stdout line that starts with prefix, without the prefix."""
@@ -105,8 +120,14 @@ class InstalledApp:
                     f"No {prefix.strip()} within {timeout:.0f}s"
                 ) from exc
             if not line:
+                self._lines.put("")  # later calls fail at once too
+                reason = (
+                    f"reading its output failed: {self._reader_error!r}"
+                    if self._reader_error
+                    else f"exit code {self.process.poll()}"
+                )
                 raise RuntimeError(
-                    f"Shell exited before {prefix.strip()} (code {self.process.poll()})"
+                    f"Shell output ended before {prefix.strip()} ({reason})"
                 )
             if line.startswith(prefix):
                 return line[len(prefix) :].strip()
@@ -146,9 +167,36 @@ class InstalledApp:
                 raise RuntimeError("Runtime port still accepts connections")
 
     def kill(self) -> None:
+        """Stop the shell and every service process it started, without waiting."""
+        if os.name == "nt":
+            for pid in (self.process.pid, *self.pids):
+                subprocess.run(
+                    ["taskkill", "/F", "/T", "/PID", str(pid)],
+                    capture_output=True,
+                    check=False,
+                )
+        else:
+            try:
+                os.killpg(self.process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            for pid in self.pids:  # in case a service process left the group
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
         if self.process.poll() is None:
             self.process.kill()
         self.process.wait()
+
+    def _release(self) -> None:
+        for stream in (self.process.stdin, self.process.stdout):
+            if stream is not None:
+                try:
+                    stream.close()
+                except OSError:
+                    pass
+        self._workdir.cleanup()
 
     def __enter__(self) -> Self:
         return self
@@ -167,7 +215,9 @@ class InstalledApp:
         try:
             self.process.wait(timeout=15)
         except subprocess.TimeoutExpired:
+            pass
+        # After a failure, or if the shell did not close, nothing it started may outlive
+        # the test. A clean run has already shown that close() stops every process.
+        if error is not None or self.process.poll() is None:
             self.kill()
-        if self.process.stdout is not None:
-            self.process.stdout.close()
-        self._workdir.cleanup()
+        self._release()

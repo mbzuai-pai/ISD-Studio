@@ -7,7 +7,9 @@ terms permit (see docs/development/licensing.md). Nothing is bundled or uploaded
   verify_offline.py setup BINARY     fresh data directory; external setup while the
                                      unconfigured window stays open
   verify_offline.py control BINARY   inside the isolation: the provider's Python must
-                                     fail to reach the address it reached in setup
+                                     be refused (macOS, Windows) or fail (Linux, where
+                                     the capture records it) on the address it
+                                     reached in setup
   verify_offline.py offline BINARY   inside the isolation: prediction, Atlas evidence
                                      and both exports from the installed window
 
@@ -28,6 +30,10 @@ from typing import Any
 from installed_app import InstalledApp, isolated_env
 
 HERE = Path(__file__).resolve().parent
+PROBE = HERE / "offline/probe.py"
+# The Linux namespace drops the packets, which its capture records; the macOS sandbox
+# and Windows Firewall refuse the connection with a permission error.
+NEGATIVE = "blocked" if sys.platform.startswith("linux") else "denied"
 SETUP_STEPS = (
     ["--install-riboloop"],
     ["--atlas-resources", "catalog"],
@@ -48,13 +54,10 @@ def provider_python(data: Path) -> Path:
     return found[0]
 
 
-def can_connect(python: Path, address: str) -> bool:
-    code = (
-        "import socket,sys; s=socket.socket(); s.settimeout(5); "
-        "sys.exit(0 if s.connect_ex((sys.argv[1], 443)) == 0 else 1)"
-    )
-    probe = subprocess.run([str(python), "-I", "-c", code, address], check=False)
-    return probe.returncode == 0
+def probe(python: Path, mode: str, address: str) -> bool:
+    """Whether packaging/offline/probe.py, run by python, saw the expected result."""
+    run = subprocess.run([str(python), "-I", str(PROBE), mode, address], check=False)
+    return run.returncode == 0
 
 
 def app_env() -> dict[str, str]:
@@ -103,7 +106,7 @@ def setup(binary: Path) -> None:
     python = provider_python(data)
     for host in CONTROL_HOSTS:
         address = socket.gethostbyname(host)
-        if can_connect(python, address):
+        if probe(python, "connect", address):
             (data.parent / "network-control.json").write_text(
                 json.dumps({"host": host, "address": address})
             )
@@ -126,13 +129,13 @@ def checkpoint(data: Path, result: dict[str, Any]) -> Path:
 def control(binary: Path) -> None:
     data = data_dir()
     target = json.loads((data.parent / "network-control.json").read_text())
-    if can_connect(provider_python(data), target["address"]):
+    if not probe(provider_python(data), NEGATIVE, target["address"]):
         raise RuntimeError(
-            "Network isolation failed: the provider reached the internet"
+            f"Network isolation failed: the provider's connection was not {NEGATIVE}"
         )
     print(
-        f"PASS: negative control could not reach {target['host']} "
-        f"({target['address']}):443 from the provider's Python",
+        f"PASS: negative control: the provider's Python was {NEGATIVE} on "
+        f"{target['host']} ({target['address']}):443",
         flush=True,
     )
 

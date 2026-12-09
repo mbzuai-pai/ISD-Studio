@@ -14,6 +14,7 @@ import hashlib
 import json
 import re
 import shutil
+import site
 import subprocess
 import sys
 import sysconfig
@@ -84,10 +85,30 @@ CRATE_FAMILY_FALLBACK = {
 }
 # Code that bundlers place in the built frontend although the package is a dev dependency.
 BUNDLER_RUNTIME = {"node_modules/vite", "node_modules/rolldown"}
-# The Tauri bundler adds this prebuilt GStreamer plugin to every Linux package. Its
-# crates are resolved from the tagged source, whose Cargo.lock must match this hash.
+# Components that come from outside every lockfile. Each version is read from the
+# build: from the installed Tauri CLI, whose bundler downloads them, or from the locked
+# crate that carries the file. The licence texts in packaging/licenses (and the plugin
+# source below) were checked for these releases. Any other release fails the build
+# until its texts are checked and this table is updated.
+REVIEWED_RELEASES = {
+    "WebView2 SDK": "1.0.3800.47",
+    "NSIS": "3.13",
+    "nsis_tauri_utils": "0.6.1",
+    "gst-plugin-tauri": "0.0.2",
+}
+# Where the Tauri CLI records what its bundler downloads.
+BUNDLER_PATTERNS = {
+    "NSIS": rb"binary-releases/releases/download/nsis-([0-9][0-9.]*)/nsis-",
+    "nsis_tauri_utils": rb"nsis_tauri_utils-v([0-9][0-9.]*)/nsis_tauri_utils\.zip",
+    "gst-plugin-tauri": rb"tauri-gstreamer-plugin/releases/download/gst-plugin-tauri-v"
+    rb"([0-9][0-9.]*)",
+}
+# The SHA-256 values the bundler accepts for the prebuilt plugin, one per architecture.
+GSTREAMER_PLUGIN_HASHES = rb"gst_plugin((?:[0-9A-Fa-f]{64})+)libgsttauriasset\.so"
+# The bundler adds that prebuilt plugin to every Linux package. Its crates are resolved
+# from the source of the reviewed release (the commit tagged gst-plugin-tauri-v0.0.2),
+# whose Cargo.lock must match this hash.
 GSTREAMER_PLUGIN = {
-    "version": "0.0.2",
     "commit": "17eb91d8402ed0286ed0be6a086acad8e10e6c15",
     "lock_sha256": "550165167cf55d722d8aaac7aa56a9c3ea666ff987dc1f54c2b610d6801c32fe",
 }
@@ -204,12 +225,22 @@ def check_frozen_contents(
         raise NoticeError(f"Operating-system DLLs in the frozen service: {system}")
 
 
-def distribution_files() -> dict[Path, metadata.Distribution]:
+def distribution_files(base: Path) -> dict[Path, metadata.Distribution]:
+    """Installed files by owning distribution, including the base interpreter's own
+    site-packages, which the build environment does not see but PyInstaller can."""
     owners: dict[Path, metadata.Distribution] = {}
-    for dist in metadata.distributions():
+    paths = [*sys.path, *site.getsitepackages([str(base)])]
+    for dist in metadata.distributions(path=paths):
         for item in dist.files or []:
-            owners[Path(str(dist.locate_file(item))).resolve()] = dist
+            owners.setdefault(Path(str(dist.locate_file(item))).resolve(), dist)
     return owners
+
+
+def cpython_file(path: Path, base: Path) -> bool:
+    """A file of the interpreter or its standard library, not of a package in it."""
+    return path.is_relative_to(base) and not {"site-packages", "dist-packages"} & set(
+        path.relative_to(base).parts
+    )
 
 
 def canonical(name: str) -> str:
@@ -249,7 +280,7 @@ def frozen_python(
     studio = (ROOT / "src/isd_studio").resolve()
     entry = (ROOT / "packaging/service_entry.py").resolve()
     work = (SIDECAR / "work").resolve()
-    owners = distribution_files()
+    owners = distribution_files(base)
     used: dict[str, metadata.Distribution] = {}
     native: list[str] = []
     stdlib = set(sys.stdlib_module_names)
@@ -263,19 +294,21 @@ def frozen_python(
             path = Path(source).resolve()
             if path.is_relative_to(studio) or path == entry:
                 continue
-            if path.is_relative_to(base):
+            # A package's own record decides first, so that a package installed in
+            # the base interpreter is not listed under CPython's licence.
+            if path in owners:
+                dist = owners[path]
+                owner = canonical(dist.metadata["Name"])
+                if owner == "isd-studio":
+                    continue  # Studio's own metadata, under LICENSE and LICENSE-DOCS
+                used[owner] = dist
+            elif cpython_file(path, base):
                 owner = "CPython"
             elif path.is_relative_to(work) and name == "base_library.zip":
                 members = zipfile.ZipFile(path).namelist()
                 if any(m.split("/")[0].split(".")[0] not in stdlib for m in members):
                     raise NoticeError("base_library.zip contains non-standard modules")
                 owner = "CPython"
-            elif path in owners:
-                dist = owners[path]
-                owner = canonical(dist.metadata["Name"])
-                if owner == "isd-studio":
-                    continue  # Studio's own metadata, under LICENSE and LICENSE-DOCS
-                used[owner] = dist
             else:
                 raise NoticeError(f"No distribution owns {name} ({source})")
             if key == "binaries":
@@ -432,6 +465,67 @@ def covered_source(pkg: dict[str, Any], checksum: str, destination: Path) -> Pat
     return target
 
 
+def reviewed(component: str, found: str, where: str) -> str:
+    expected = REVIEWED_RELEASES[component]
+    if found != expected:
+        raise NoticeError(
+            f"{where} uses {component} {found}, but the notices were reviewed for "
+            f"{expected}. Check its licence texts in packaging/licenses (for the "
+            "GStreamer plugin, also GSTREAMER_PLUGIN) and update REVIEWED_RELEASES in "
+            "packaging/collect_notices.py."
+        )
+    return found
+
+
+@dataclass
+class TauriCli:
+    """The installed Tauri CLI. Its bundler adds downloaded tools to the packages."""
+
+    version: str
+    binary: bytes
+
+    @classmethod
+    def installed(cls) -> TauriCli:
+        lock = json.loads((DESKTOP / "package-lock.json").read_text(encoding="utf-8"))
+        version = lock["packages"]["node_modules/@tauri-apps/cli"]["version"]
+        found = sorted((DESKTOP / "node_modules/@tauri-apps").glob("cli-*/*.node"))
+        if len(found) != 1:
+            raise NoticeError(
+                f"Expected one installed Tauri CLI binary, found {len(found)}; run npm ci"
+            )
+        package = json.loads((found[0].parent / "package.json").read_text("utf-8"))
+        if package["version"] != version:
+            raise NoticeError(
+                f"Installed Tauri CLI {package['version']} differs from "
+                f"package-lock.json ({version}); run npm ci"
+            )
+        return cls(version, found[0].read_bytes())
+
+    def download(self, component: str) -> str:
+        """The reviewed release of a component the bundler downloads."""
+        found = {
+            m.group(1).decode().rstrip(".")
+            for m in re.finditer(BUNDLER_PATTERNS[component], self.binary)
+        }
+        if len(found) != 1:
+            raise NoticeError(
+                f"Cannot read the {component} release from Tauri CLI {self.version} "
+                f"(found {sorted(found)}). Check what its bundler downloads and update "
+                "BUNDLER_PATTERNS in packaging/collect_notices.py."
+            )
+        return reviewed(component, found.pop(), f"Tauri CLI {self.version}")
+
+    def gstreamer_plugin_hashes(self) -> list[str]:
+        found = re.findall(GSTREAMER_PLUGIN_HASHES, self.binary)
+        if len(found) != 1:
+            raise NoticeError(
+                f"Cannot read the GStreamer plugin hashes from Tauri CLI {self.version}."
+                " Update GSTREAMER_PLUGIN_HASHES in packaging/collect_notices.py."
+            )
+        hashes = found[0].decode().lower()
+        return [hashes[i : i + 64] for i in range(0, len(hashes), 64)]
+
+
 def gstreamer_plugin_manifest() -> Path:
     """Unpack the source of the GStreamer plugin the Tauri bundler adds on Linux."""
     commit = GSTREAMER_PLUGIN["commit"]
@@ -459,19 +553,19 @@ def gstreamer_plugin_manifest() -> Path:
     )
     manifest = folder / "Cargo.toml"
     text = manifest.read_text(encoding="utf-8")
-    declared = f'version = "{GSTREAMER_PLUGIN["version"]}"'
+    declared = f'version = "{REVIEWED_RELEASES["gst-plugin-tauri"]}"'
     locked = f'version = "{root["version"]}"'
     if declared in text and declared != locked:
         manifest.write_text(text.replace(declared, locked, 1), encoding="utf-8")
     return manifest
 
 
-def gstreamer_plugin(manifest: Path) -> Component:
+def gstreamer_plugin(manifest: Path, version: str) -> Component:
     folder = manifest.parent
     return Component(
         "Native shell",
         "gst-plugin-tauri (libgsttauriasset.so)",
-        GSTREAMER_PLUGIN["version"],
+        version,
         "MIT OR Apache-2.0",
         "https://github.com/tauri-apps/tauri-gstreamer-plugin/tree/"
         + GSTREAMER_PLUGIN["commit"],
@@ -482,8 +576,10 @@ def gstreamer_plugin(manifest: Path) -> Component:
 
 
 def rust_components(
-    target: str, covered_dir: Path, extensions: set[str]
-) -> tuple[list[Component], list[str], list[str]]:
+    target: str, covered_dir: Path, extensions: set[str], cli: TauriCli
+) -> tuple[list[Component], list[str], dict[str, Path]]:
+    """Crates in the shell and the Rust extensions, the covered-source archives, and
+    the shell's crates by name with their source folders."""
     shell = DESKTOP / "src-tauri/Cargo.toml"
     graphs = [
         ("Native shell", shell, cargo_lock_checksums(shell.with_name("Cargo.lock")))
@@ -499,8 +595,9 @@ def rust_components(
         )
     extra = []
     if "linux" in target:
+        version = cli.download("gst-plugin-tauri")
         plugin = gstreamer_plugin_manifest()
-        extra.append(gstreamer_plugin(plugin))
+        extra.append(gstreamer_plugin(plugin, version))
         graphs.append(
             (
                 "Linux GStreamer plugin",
@@ -510,8 +607,11 @@ def rust_components(
         )
     seen: dict[tuple[str, str], Component] = {}
     covered: list[str] = []
+    shell_crates: dict[str, Path] = {}
     for layer, manifest, checksums in graphs:
         for pkg in shipped_crates(manifest, target):
+            if manifest == shell:
+                shell_crates[pkg["name"]] = Path(pkg["manifest_path"]).parent
             key = (pkg["name"], pkg["version"])
             if key in seen:
                 if layer not in seen[key].layer:
@@ -543,11 +643,10 @@ def rust_components(
                 texts,
                 note,
             )
-    names = {name for name, _ in seen}
     return (
         extra + sorted(seen.values(), key=lambda c: (c.name, c.version)),
         covered,
-        sorted(names),
+        shell_crates,
     )
 
 
@@ -662,18 +761,41 @@ def embedded_libraries(owners: set[str]) -> list[Component]:
     return found
 
 
-def windows_components(crates: list[str]) -> list[Component]:
+def file_version(dll: Path) -> str:
+    """The file version in a Windows executable's version resource."""
+    data = dll.read_bytes()
+    at = data.find((0xFEEF04BD).to_bytes(4, "little"))  # VS_FIXEDFILEINFO signature
+    if at < 0:
+        raise NoticeError(f"No version resource in {dll}")
+    high = int.from_bytes(data[at + 8 : at + 12], "little")
+    low = int.from_bytes(data[at + 12 : at + 16], "little")
+    return f"{high >> 16}.{high & 0xFFFF}.{low >> 16}.{low & 0xFFFF}"
+
+
+def windows_components(
+    target: str, crates: dict[str, Path], cli: TauriCli
+) -> list[Component]:
     if sys.platform != "win32":
         return []
     found = []
-    if any(c.startswith("webview2-com-sys") for c in crates):
+    if "webview2-com-sys" in crates:
+        # The crate carries the loader from one WebView2 SDK release for each
+        # architecture; the shell links its static form.
+        arch = {"x86_64": "x64", "aarch64": "arm64", "i686": "x86"}[
+            target.split("-")[0]
+        ]
+        sdk = reviewed(
+            "WebView2 SDK",
+            file_version(crates["webview2-com-sys"] / arch / "WebView2Loader.dll"),
+            "webview2-com-sys",
+        )
         found.append(
             Component(
                 "Native shell",
                 "Microsoft WebView2 SDK loader (static, via webview2-com-sys)",
-                "1.0.3800.47",
+                sdk,
                 "BSD-3-Clause-style Microsoft licence",
-                "https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.3800.47",
+                f"https://www.nuget.org/packages/Microsoft.Web.WebView2/{sdk}",
                 [
                     SUPPLEMENT / "WebView2-LICENSE.txt",
                     SUPPLEMENT / "WebView2-NOTICE.txt",
@@ -681,13 +803,15 @@ def windows_components(crates: list[str]) -> list[Component]:
                 "The WebView2 runtime itself is not bundled; it is installed with Windows.",
             )
         )
+    nsis = cli.download("NSIS")
+    utils = cli.download("nsis_tauri_utils")
     found += [
         Component(
             "Installer",
             "NSIS installer stub and plug-ins",
-            "3.13",
+            nsis,
             "Zlib AND bzip2-1.0.6 AND CPL-1.0 (LZMA module)",
-            "https://github.com/kichik/nsis/tree/v313",
+            "https://github.com/kichik/nsis/tree/v" + nsis.replace(".", ""),
             [SUPPLEMENT / "NSIS-COPYING.txt"],
             "Corresponding source of the LZMA decompressor in the setup program is "
             "available from the source link.",
@@ -695,9 +819,10 @@ def windows_components(crates: list[str]) -> list[Component]:
         Component(
             "Installer",
             "nsis_tauri_utils plug-in",
-            "0.6.1",
+            utils,
             "MIT OR Apache-2.0",
-            "https://github.com/tauri-apps/nsis-tauri-utils/tree/nsis_tauri_utils-v0.6.1",
+            "https://github.com/tauri-apps/nsis-tauri-utils/tree/nsis_tauri_utils-v"
+            + utils,
             [
                 SUPPLEMENT / "nsis-tauri-utils-MIT.txt",
                 SUPPLEMENT / "nsis-tauri-utils-Apache-2.0.txt",
@@ -716,6 +841,7 @@ def write_notices(
     components: list[Component],
     covered: list[str],
     attribution: Path,
+    bundled: dict[str, list[str]],
 ) -> None:
     texts: dict[str, int] = {}
     for component in components:
@@ -776,6 +902,8 @@ def write_notices(
         "target": target,
         "service": {"file": sidecar.name, "sha256": sha256(sidecar)},
         "covered_source": covered,
+        # Files the bundler adds from a download, with the hashes it accepts for them.
+        "bundled_files": bundled,
         "components": [
             {
                 "layer": c.layer,
@@ -812,8 +940,14 @@ def main() -> None:
     std, attribution = rust_standard_library()
     shutil.copyfile(attribution, OUTPUT / attribution.name)
     owners = {entry.rsplit("[", 1)[1].rstrip("]") for entry in native}
-    crates, covered, crate_names = rust_components(
-        target, covered_dir, owners & RUST_EXTENSIONS
+    cli = TauriCli.installed()
+    crates, covered, shell_crates = rust_components(
+        target, covered_dir, owners & RUST_EXTENSIONS, cli
+    )
+    bundled = (
+        {"libgsttauriasset.so": cli.gstreamer_plugin_hashes()}
+        if "linux" in target
+        else {}
     )
     components = [
         python_distribution(native),
@@ -822,9 +956,9 @@ def main() -> None:
         *crates,
         *frontend_components(),
         *embedded_libraries(owners),
-        *windows_components(crate_names),
+        *windows_components(target, shell_crates, cli),
     ]
-    write_notices(target, sidecar, components, covered, attribution)
+    write_notices(target, sidecar, components, covered, attribution, bundled)
     print(
         f"Notices for {target}: {len(components)} components, "
         f"{len(covered)} covered-source archives, service sha256 "

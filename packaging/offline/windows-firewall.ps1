@@ -5,9 +5,12 @@ connection the Windows Filtering Platform blocked for them while it ran (event 5
   windows-firewall.ps1 -Mode expect-none|expect-attempt -Programs a.exe,b.exe -Command cmd,arg...
 
 Windows Firewall does not filter loopback, so the shell still reaches its service.
-expect-none fails if anything was blocked. expect-attempt (the negative control) fails
-unless a blocked attempt was recorded, which shows the audit works. Run as administrator
-on a disposable machine: the firewall profile and its audit policy are switched on.
+expect-none fails if anything was blocked: a pass shows that the listed programs made
+no connection attempt. Name lookups go through the DNS Client service (svchost), which
+is not listed, so they are neither blocked nor recorded. expect-attempt (the negative
+control, probe.py denied) fails unless a blocked attempt was recorded, which shows the
+audit works. Run as administrator on a disposable machine: the firewall profile and
+its audit policy are switched on.
 #>
 param(
     [Parameter(Mandatory)][ValidateSet('expect-none', 'expect-attempt')][string]$Mode,
@@ -45,3 +48,9 @@ $blocked | Select-Object -First 50 | ForEach-Object {
 if ($Mode -eq 'expect-none' -and $blocked.Count -ne 0) { throw 'Network attempts while offline' }
 if ($Mode -eq 'expect-attempt' -and $blocked.Count -eq 0) { throw 'The audit recorded no attempt for the negative control' }
 if ($status -ne 0) { throw "The command exited with $status" }
+if ($Mode -eq 'expect-attempt') {
+    Write-Host 'RESULT (negative control): the firewall refused the connection and the audit recorded it.'
+} else {
+    Write-Host ('RESULT: works with the network blocked, and the audit recorded no connection attempt by the listed programs. ' +
+        'Name lookups are made by the DNS Client service, not by these programs, so they are not covered.')
+}

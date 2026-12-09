@@ -7,8 +7,9 @@
 # drops everything sent to it, so an outbound attempt becomes a recorded packet instead
 # of an immediate routing error. Name lookups use the resolver in /etc/resolv.conf
 # rather than systemd-resolved's socket outside the namespace, so they are packets too.
-# expect-none fails if any packet left loopback or any DNS query was made.
-# expect-attempt (the negative control) fails unless an outbound attempt was recorded.
+# expect-none fails if any packet left loopback or any DNS query was made, so a pass
+# shows that NO ATTEMPT was made. expect-attempt (the negative control, probe.py
+# blocked) fails unless an outbound attempt was recorded.
 set -euo pipefail
 
 mode=$1
@@ -64,4 +65,13 @@ if [[ $mode == expect-attempt && $outside -eq 0 ]]; then
   echo "FAIL: the capture recorded no attempt from the negative control" >&2
   exit 1
 fi
-exit "$status"
+if [[ $status -ne 0 ]]; then
+  echo "FAIL: the command exited with $status" >&2
+  exit "$status"
+fi
+if [[ $mode == expect-attempt ]]; then
+  echo "RESULT (negative control): the capture recorded the control's attempt."
+else
+  echo "RESULT: no attempt: every process the command started had only this namespace," \
+    "and the capture recorded no packet outside loopback and no DNS query."
+fi

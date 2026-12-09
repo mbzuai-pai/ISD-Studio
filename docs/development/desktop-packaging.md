@@ -45,10 +45,12 @@ The inputs are the locked environment, never a hand-kept list:
 | Native code in the service | Rust crates compiled into pydantic-core, rpds-py and cryptography | Each sdist pinned in `uv.lock` is downloaded, its hash checked, and its `Cargo.lock` resolved for the target. |
 | Native shell | The Rust standard library and every registry crate reached through normal or build dependencies | `cargo metadata --locked --filter-platform` for the target. Build-only crates are included conservatively. |
 | Frontend | Production npm packages, plus Vite and Rolldown, whose runtime helpers are bundled | `package-lock.json` and the installed packages. |
-| Linux only | Tauri's prebuilt GStreamer plugin for `asset://` media, which the bundler adds to every DEB | Its tagged source is downloaded, its `Cargo.lock` hash checked, and its crates resolved for the target. Upstream did not update the plugin's own version in that lock; the unpacked manifest is given the locked version so that `--locked` resolution needs no change. |
-| Windows only | The WebView2 loader statically linked by webview2-com-sys; NSIS 3.13 and nsis_tauri_utils 0.6.1 in the setup program | Supplemental texts in `packaging/licenses/`, with the NSIS source location for its CPL-1.0 LZMA module. |
+| Linux only | Tauri's prebuilt GStreamer plugin for `asset://` media, which the bundler adds to every DEB | The release and the plugin hashes the bundler accepts are read from the installed Tauri CLI. The release's tagged source is downloaded, its `Cargo.lock` hash checked, and its crates resolved for the target. Upstream did not update the plugin's own version in that lock; the unpacked manifest is given the locked version so that `--locked` resolution needs no change. |
+| Windows only | The WebView2 loader statically linked by webview2-com-sys; NSIS and nsis_tauri_utils in the setup program | The WebView2 SDK release is read from the version resource of the loader in the locked webview2-com-sys crate; the NSIS and nsis_tauri_utils releases from the download addresses in the installed Tauri CLI. Supplemental texts in `packaging/licenses/`, with the NSIS source location for its CPL-1.0 LZMA module. |
 
-The build fails when the archive differs from its manifest, a file belongs to no distribution, a component has no licence text or declared licence, a site-packages distribution brings native code that has not been reviewed (`RUST_EXTENSIONS` and `OWN_NATIVE_CODE` in the script), the archive contains Windows system DLLs, or it contains RiboLoop, PyTorch, Transformers, Hugging Face Hub, mypy, pytest, ruff, setuptools or PyInstaller modules or a model weight file. `tests/test_package_notices.py` covers these refusals.
+These four components come from outside every lockfile, so their licence texts were checked for one release each (`REVIEWED_RELEASES` in `collect_notices.py`). The build fails when the release it finds differs, or when the Tauri CLI no longer records it where `BUNDLER_PATTERNS` expects, with a message naming the entry to update.
+
+The build fails when the archive differs from its manifest, a file belongs to no distribution (a file of a package installed in the base interpreter is attributed to that package, not to CPython), a component has no licence text or declared licence, a site-packages distribution brings native code that has not been reviewed (`RUST_EXTENSIONS` and `OWN_NATIVE_CODE` in the script), the archive contains Windows system DLLs, or it contains RiboLoop, PyTorch, Transformers, Hugging Face Hub, mypy, pytest, ruff, setuptools or PyInstaller modules or a model weight file. `tests/test_package_notices.py` covers these refusals and `tests/test_package_checks.py` the installed-package checks.
 
 On Windows the frozen service includes `vcruntime140.dll` and `vcruntime140_1.dll` from the Python distribution, so it does not depend on the Visual C++ Redistributable. CPython's Windows licence text, which is included, sets the conditions for redistributing them.
 
@@ -62,24 +64,26 @@ The `open_notices` command opens the same file from the interface on every platf
 
 ### Updating them
 
-Update a supplemental text when the Tauri CLI, uv or the pinned Python changes; `packaging/licenses/README.md` lists the source of each. A new native Python dependency needs its embedded components recorded before `REVIEWED_NATIVE` in `collect_notices.py` may include it.
+Update a supplemental text when the Tauri CLI, uv or the pinned Python changes; `packaging/licenses/README.md` lists the source of each. A Tauri CLI update that changes a downloaded tool fails the build until the tool's texts are checked and `REVIEWED_RELEASES` is updated. A new native Python dependency needs its embedded components recorded before `REVIEWED_NATIVE` in `collect_notices.py` may include it.
 
 ## Installed-app test
 
 Every packaging run builds each package on its target OS. A second hosted VM then installs only that package, as a user would: it installs the DEB, copies the app from the mounted DMG, or runs the per-user NSIS installer. It then:
 
-1. Lists every installed file with its size. It checks that the notices are present, that `inventory.json` describes the installed service byte for byte, that every native program or library is one the notices cover, and that no weight files or provider modules are installed. On macOS it also verifies that the signature seals the whole bundle.
+1. Lists every installed file with its size. It checks that the notices are present, that `inventory.json` describes the installed service byte for byte, and that no weight files or provider modules are installed. Every native program or library must be one the notices cover, matched by content where it is not built in the same run: the service by its hash in `inventory.json`, the GStreamer plugin by the hashes the Tauri bundler accepts, and the Windows uninstaller by its NSIS signature. On macOS it also verifies that the signature seals the whole bundle.
 2. Launches the installed executable from an empty working directory with a fresh data directory and confirms a real webview-to-service connection. In the unconfigured window it checks that the setup command is shown. The bundled command line (`isd-runtime cli operations`) must reach that window's service, and the bundled MCP server must complete an MCP handshake over stdio for a project created with that command line.
 3. Starts the installed setup helper (`isd-runtime --install-riboloop`) as a separate process and leaves it at its confirmation prompt for 15 seconds. The window and its service must stay up throughout. The helper is then declined, so nothing is downloaded.
 4. Requests a native window close. Success requires exit code zero, both runtime processes gone and the port closed.
 
-Steps 2 to 4 run with networking isolated at the process level. A negative control first attempts one outbound connection, which must be recorded, so the record is known to work. The run must then record no attempt at all:
+Steps 2 to 4 run with networking isolated at the process level, after two controls (`packaging/offline/probe.py`). A positive control connects to an internet address outside the isolation, so the network is known to be reachable. A negative control then tries the same connection inside the isolation: it must be refused with a permission error where the isolation refuses (macOS, Windows), and it must be recorded where a recorder exists. A pass does not show the same thing on each OS:
 
-| Target | Isolation | What records an attempt | Not covered |
-| --- | --- | --- | --- |
-| Linux | A new network namespace with loopback and a dummy default route; name lookups go to the configured DNS server rather than to systemd-resolved's socket | A packet capture of the namespace. Any packet outside loopback, or any DNS packet, fails. | Nothing in the process tree; the WebKitGTK processes are children of the shell. |
-| macOS | `sandbox-exec` denying outbound IP connections and mDNSResponder lookups, except loopback | Sandbox denials in the unified log for the shell, the service and Python processes | WebKit's networking and content processes are XPC services outside the sandbox. The content security policy restricts the webview to the app's own resources and the IPC channel. The hosted macOS runners enforce the profile but keep no sandbox reports, so there the run shows that the app works without the network, not that it made no attempt. A Mac that keeps the reports, such as a developer machine, records them. |
-| Windows | Windows Firewall outbound block rules for the shell, the service and the WebView2 processes; Windows does not filter loopback | Filtering Platform audit events (5157) for those programs | Other processes |
+| Target | Isolation | What records an attempt | What a pass shows | Not covered |
+| --- | --- | --- | --- | --- |
+| Linux | A new network namespace with loopback and a dummy default route; name lookups go to the configured DNS server rather than to systemd-resolved's socket | A packet capture of the namespace. Any packet outside loopback, or any DNS packet, fails. | **No attempt**: nothing the app started sent a packet or a name lookup outside loopback. | Nothing in the process tree; the WebKitGTK processes are children of the shell. |
+| macOS | `sandbox-exec` denying outbound IP connections and mDNSResponder lookups, except loopback | Sandbox denials in the unified log for the shell, the service and Python processes. The hosted runners enforce the profile but keep no denial log; a Mac that keeps it, such as a developer machine, records them. | **Works with the network denied.** Not that no attempt was made: a process that tried, was refused and carried on would still pass on the runners. | WebKit's networking and content processes are XPC services outside the sandbox; the content security policy restricts the webview to the app's own resources and the IPC channel. See the second run below. |
+| Windows | Windows Firewall outbound block rules for the shell, the service and the WebView2 processes; Windows does not filter loopback | Filtering Platform audit events (5157) for those programs | **No connection attempt by those programs.** | Name lookups, which the DNS Client service makes for them; other processes. |
+
+On macOS the app runs a second time without the sandbox, with the network available, under a packet capture that records the sending process of each packet (pktap, `macos-sandbox.sh observe-none`). The capture covers WebKit's processes too and must attribute no packet outside loopback to the shell, the service, Python or WebKit. It counts only where the positive control showed the capture attributing the probe's own packets. Name lookups are sent by mDNSResponder for the asking process and are not attributed. Each wrapper ends with a `RESULT:` line that states which of these was shown.
 
 The logs record OS, architecture, Python version and launch-to-connection time. Cold-start times include one-file extraction.
 
@@ -105,8 +109,8 @@ Run the **Desktop packaging** workflow manually with **offline** selected. Each 
 `packaging/verify_offline.py` drives the installed app:
 
 1. `setup`: with a fresh data directory, the unconfigured window stays open while the installed helper performs the three setup commands in separate processes. The same window then reports the provider, the SAE and complete evidence as ready, without a relaunch. A positive control records an internet address that the provider's Python can reach.
-2. `control`, inside the isolation: that address is no longer reachable, and the isolation records the attempt.
-3. `offline`, inside the isolation: the installed window predicts the 76-nt yeast tRNA example, exports it, runs an Atlas inspection of feature 296 and exports that result. The isolation must record no attempt. The exported prediction is compared with an independent upstream calculation (`check_riboloop_reference.py`, tolerance 1e-6), and the exported Atlas result with the released SAE and independent attention hooks (`check_atlas.py`).
+2. `control`, inside the isolation: the provider's Python is refused on that address (macOS, Windows) or its attempt is captured (Linux).
+3. `offline`, inside the isolation: the installed window predicts the 76-nt yeast tRNA example, exports it, runs an Atlas inspection of feature 296 and exports that result. The isolation must record no attempt; the table above says what that shows on each OS, and on macOS the run is repeated under the packet capture. The exported prediction is compared with an independent upstream calculation (`check_riboloop_reference.py`, tolerance 1e-6), and the exported Atlas result with the released SAE and independent attention hooks (`check_atlas.py`).
 
 The checks inside the window call the same native commands as the interface, with fixed inputs, so they do not depend on the interface's markup. They run only with `--smoke-test`.
 
@@ -116,13 +120,24 @@ To repeat the offline run on a Mac from a CI-built DMG, copy the app out of the 
 python3 packaging/verify_offline.py setup "<scratch>/ISD Studio.app/Contents/MacOS/isd-studio"
 bash packaging/offline/macos-sandbox.sh expect-attempt python3 packaging/verify_offline.py control "<scratch>/ISD Studio.app/Contents/MacOS/isd-studio"
 bash packaging/offline/macos-sandbox.sh expect-none python3 packaging/verify_offline.py offline "<scratch>/ISD Studio.app/Contents/MacOS/isd-studio"
+bash packaging/offline/macos-sandbox.sh observe-attempt python3 packaging/offline/probe.py connect
+bash packaging/offline/macos-sandbox.sh observe-none python3 packaging/verify_offline.py offline "<scratch>/ISD Studio.app/Contents/MacOS/isd-studio"
 ```
+
+The packet capture needs administrator rights, so without them `observe-attempt` reports it unavailable and `observe-none` is skipped.
 
 Exports go to the Downloads folder of `HOME`.
 
 ## Signing and notarisation
 
-Packages are unsigned unless the repository has the secrets below. Signing steps are skipped without them, for example on pull requests from forks.
+Only release builds are signed: a pushed `v*` tag, or a manual run of **Desktop packaging** with **sign** selected. Their macOS and Windows build jobs run in a GitHub environment named `release`, and the signing and notarisation steps run only there. Pull requests, pushes to `main` and other manual runs use no environment and build unsigned packages, exactly as without secrets: cargo build scripts, npm packages and PyInstaller hooks of an unreviewed change never run beside an unlocked signing keychain. A release build fails at once if any signing secret for its platform is missing.
+
+The repository owner sets this up once in **Settings → Environments** (the workflow does not create it):
+
+1. Create the environment `release`.
+2. Under **Deployment branches and tags**, choose **Selected branches and tags** and add the tag rule `v*`, plus `main` if manual signed runs from `main` are wanted.
+3. Add **Required reviewers**, so that every release job waits for approval.
+4. Add the secrets below as **environment secrets** of `release`. Do not add them as repository or organisation secrets, which every workflow run could read.
 
 | Secret | Content |
 | --- | --- |

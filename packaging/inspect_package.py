@@ -10,21 +10,14 @@ import hashlib
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 REQUIRED = ("LICENSE", "LICENSE-DOCS", "THIRD-PARTY-NOTICES.txt", "inventory.json")
 WEIGHT_SUFFIXES = (".safetensors", ".pt", ".pth", ".ckpt", ".onnx", ".gguf", ".h5")
 PROVIDER_NAMES = ("riboloop", "saeflow", "torch", "transformers")
-# Every native program or library a package may install. Any other one has no entry
-# in the notices, so it fails the inspection until it is accounted for.
-EXPECTED_BINARIES = {
-    "isd-studio",
-    "isd-studio.exe",
-    "isd-runtime",
-    "isd-runtime.exe",
-    "libgsttauriasset.so",
-    "uninstall.exe",
-}
 BINARY_MAGIC = (b"\x7fELF", b"MZ", b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe")
+# NSIS writes this signature into every installer and uninstaller it builds.
+NSIS_SIGNATURE = b"NullsoftInst"
 
 
 def sha256(path: Path) -> str:
@@ -35,12 +28,33 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def native_code_problem(
+    path: Path, inventory: dict[str, Any], service_hash: str
+) -> str | None:
+    """Why a native program or library is not one the notices account for, if so."""
+    name = path.name.lower()
+    if name in ("isd-studio", "isd-studio.exe"):
+        return None  # the shell, built after the notices (Rust crates and toolchain)
+    if name in ("isd-runtime", "isd-runtime.exe"):
+        same = sha256(path) == service_hash
+        return None if same else "differs from the service the notices describe"
+    if name in inventory.get("bundled_files", {}):
+        accepted = inventory["bundled_files"][name]
+        same = sha256(path) in accepted
+        return None if same else "differs from the release the Tauri bundler accepts"
+    if name == "uninstall.exe" and "windows" in inventory["target"]:
+        found = NSIS_SIGNATURE in path.read_bytes()
+        return None if found else "is not an NSIS uninstaller"
+    return "is not covered by the notices"
+
+
 def main(notices: Path, service: Path, roots: list[Path]) -> None:
     missing = [name for name in REQUIRED if not (notices / name).is_file()]
     if missing:
         raise SystemExit(f"Missing from {notices}: {missing}")
     inventory = json.loads((notices / "inventory.json").read_text(encoding="utf-8"))
-    if inventory["service"]["sha256"] != sha256(service):
+    service_hash = inventory["service"]["sha256"]
+    if service_hash != sha256(service):
         raise SystemExit(
             "The installed service differs from the one the notices describe"
         )
@@ -66,8 +80,10 @@ def main(notices: Path, service: Path, roots: list[Path]) -> None:
                 raise SystemExit(f"Optional provider content in the package: {path}")
             with path.open("rb") as stream:
                 native = stream.read(4).startswith(BINARY_MAGIC)
-            if native and path.name.lower() not in EXPECTED_BINARIES:
-                raise SystemExit(f"Native code not covered by the notices: {path}")
+            if native and (
+                problem := native_code_problem(path, inventory, service_hash)
+            ):
+                raise SystemExit(f"Native code {path} {problem}")
             size = path.stat().st_size
             total += size
             print(f"{size:>12,}  {path}")

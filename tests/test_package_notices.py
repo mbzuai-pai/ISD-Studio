@@ -100,5 +100,63 @@ def test_component_without_licence_text_fails(
     component.texts.append(tmp_path / "missing-LICENSE")
     with pytest.raises(notices.NoticeError, match="Missing licence text"):
         notices.write_notices(
-            "target", PACKAGING / "collect_notices.py", [component], [], tmp_path
+            "target", PACKAGING / "collect_notices.py", [component], [], tmp_path, {}
         )
+
+
+def test_base_interpreter_packages_are_not_cpython(
+    notices: Any, tmp_path: Path
+) -> None:
+    base = tmp_path / "base"
+    stdlib = base / "lib/python3.11/json/__init__.py"
+    package = base / "lib/python3.11/site-packages/extra/__init__.py"
+    for path in (stdlib, package):
+        path.parent.mkdir(parents=True)
+        path.write_text("")
+    assert notices.cpython_file(stdlib, base)
+    assert not notices.cpython_file(package, base)
+    frozen_manifest = {**manifest([["extra", str(package)]]), "base_prefix": str(base)}
+    with pytest.raises(notices.NoticeError, match="No distribution owns"):
+        notices.frozen_python(frozen_manifest, {})
+
+
+def cli(binary: bytes) -> Any:
+    sys.path.insert(0, str(PACKAGING))
+    try:
+        return importlib.import_module("collect_notices").TauriCli("2.99.0", binary)
+    finally:
+        sys.path.remove(str(PACKAGING))
+
+
+def test_bundler_downloads_are_read_from_the_cli(notices: Any) -> None:
+    binary = (
+        b"..https://github.com/tauri-apps/binary-releases/releases/download/nsis-3.13/"
+        b"nsis-3.13.zipDB14..nsis_tauri_utils-v0.6.1/nsis_tauri_utils.zip83AE.."
+    )
+    assert cli(binary).download("NSIS") == "3.13"
+    assert cli(binary).download("nsis_tauri_utils") == "0.6.1"
+    with pytest.raises(notices.NoticeError, match="Cannot read the gst-plugin-tauri"):
+        cli(binary).download("gst-plugin-tauri")
+
+
+def test_unreviewed_bundler_release_fails(notices: Any) -> None:
+    binary = b"binary-releases/releases/download/nsis-3.14/nsis-3.14.zip"
+    with pytest.raises(notices.NoticeError, match="reviewed for 3.13"):
+        cli(binary).download("NSIS")
+
+
+def test_gstreamer_plugin_hashes(notices: Any) -> None:
+    first, second = "AB" * 32, "cd" * 32
+    binary = f"bundle::linux::gst_plugin{first}{second}libgsttauriasset.so".encode()
+    assert cli(binary).gstreamer_plugin_hashes() == [first.lower(), second]
+
+
+def test_webview2_loader_version(notices: Any, tmp_path: Path) -> None:
+    dll = tmp_path / "WebView2Loader.dll"
+    fixed = (0xFEEF04BD).to_bytes(4, "little") + bytes(4)
+    fixed += ((1 << 16) | 0).to_bytes(4, "little")
+    fixed += ((3800 << 16) | 47).to_bytes(4, "little")
+    dll.write_bytes(b"MZ" + bytes(100) + fixed)
+    assert notices.file_version(dll) == "1.0.3800.47"
+    with pytest.raises(notices.NoticeError, match="reviewed for 1.0.3800.47"):
+        notices.reviewed("WebView2 SDK", "1.0.3900.1", "webview2-com-sys")
