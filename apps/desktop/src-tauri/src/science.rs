@@ -1,7 +1,7 @@
 use crate::prediction::{downloads_dir, request, response, write_export};
 use reqwest::Method;
 use serde_json::Value;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tauri::AppHandle;
 
 /// Only named local operations are exposed to the webview. Resource IDs are numeric;
@@ -89,4 +89,108 @@ pub fn export_scientific_result(
         &content,
     )
     .map_err(|error| error.to_string())
+}
+
+/// The files of one comparison report, in the order of the command's IDs: the name
+/// report.md links to, and the media type the runtime serves it with.
+const REPORT_FILES: [(&str, &str); 4] = [
+    ("report.md", "text/markdown"),
+    ("metrics.json", "application/json"),
+    ("predictions.csv", "text/csv"),
+    ("figure.svg", "image/svg+xml"),
+];
+
+/// Saves the four files of one comparison report in a new folder in Downloads, under the
+/// names report.md links to. Each file is read from the fixed reports route by numeric ID
+/// and must have the media type of its slot.
+#[tauri::command]
+pub async fn export_comparison_report(
+    app: AppHandle,
+    project_id: u64,
+    report_id: u64,
+    metrics_id: u64,
+    predictions_id: u64,
+    figure_id: u64,
+) -> Result<PathBuf, String> {
+    let ids = [report_id, metrics_id, predictions_id, figure_id];
+    let mut files = Vec::new();
+    for (artifact_id, (name, media)) in ids.into_iter().zip(REPORT_FILES) {
+        let route = format!("/bench/projects/{project_id}/reports/{artifact_id}");
+        let builder = request(&app, Method::GET, &route)?;
+        let reply = builder.send().await.map_err(|error| error.to_string())?;
+        let status = reply.status();
+        if !status.is_success() {
+            let body: Value = reply.json().await.unwrap_or(Value::Null);
+            let detail = body["detail"].as_str().map(str::to_owned);
+            return Err(detail.unwrap_or_else(|| format!("Local runtime returned {status}")));
+        }
+        let served = reply.headers().get(reqwest::header::CONTENT_TYPE);
+        let served = served.and_then(|kind| kind.to_str().ok()).unwrap_or("");
+        if !served.starts_with(media) {
+            return Err(format!("Artifact {artifact_id} is not this report's {name}"));
+        }
+        let content = reply.bytes().await.map_err(|error| error.to_string())?;
+        files.push((name, content.to_vec()));
+    }
+    let folder = downloads_dir(&app)?;
+    write_folder(&folder, "isd-studio-comparison", &files).map_err(|error| error.to_string())
+}
+
+/// Creates `stem` in `directory`, or `stem-2`, `stem-3`... when that name is taken, and
+/// writes each file into it. If a write fails, the new folder is removed again.
+fn write_folder(
+    directory: &Path,
+    stem: &str,
+    files: &[(&str, Vec<u8>)],
+) -> std::io::Result<PathBuf> {
+    let mut number = 1;
+    let folder = loop {
+        let name = if number == 1 {
+            stem.to_string()
+        } else {
+            format!("{stem}-{number}")
+        };
+        let path = directory.join(name);
+        match std::fs::create_dir(&path) {
+            Ok(()) => break path,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => number += 1,
+            Err(error) => return Err(error),
+        }
+    };
+    for (name, content) in files {
+        if let Err(error) = std::fs::write(folder.join(name), content) {
+            let _ = std::fs::remove_dir_all(&folder);
+            return Err(error);
+        }
+    }
+    Ok(folder)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn report_files_keep_their_names_in_a_new_folder() {
+        let test_id = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("isd-report-{test_id}"));
+        std::fs::create_dir(&dir).unwrap();
+        let files = [
+            ("report.md", b"# Report\n".to_vec()),
+            ("figure.svg", b"<svg/>".to_vec()),
+        ];
+        let first = write_folder(&dir, "isd-studio-comparison", &files).unwrap();
+        let second = write_folder(&dir, "isd-studio-comparison", &files).unwrap();
+        assert_eq!(first, dir.join("isd-studio-comparison"));
+        assert_eq!(second, dir.join("isd-studio-comparison-2"));
+        let report = std::fs::read(second.join("report.md")).unwrap();
+        assert_eq!(report, b"# Report\n");
+        let figure = std::fs::read(first.join("figure.svg")).unwrap();
+        assert_eq!(figure, b"<svg/>");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

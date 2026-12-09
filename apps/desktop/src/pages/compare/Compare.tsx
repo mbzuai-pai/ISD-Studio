@@ -1,0 +1,392 @@
+import { ArrowUpRight, FolderOpen, Scale } from "lucide-react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+	Button,
+	Callout,
+	Checkbox,
+	EmptyState,
+	Field,
+	Input,
+	NativeSelect,
+	PageHeader,
+	RunStatus,
+	Section,
+	Workbench,
+} from "@/components";
+import { cn } from "@/lib/utils";
+import {
+	type Detail,
+	errorText,
+	type Job,
+	type PageName,
+	running,
+	type Submit,
+} from "@/science";
+import { ComparisonResult } from "./ComparisonResult";
+import {
+	COMPARE,
+	type Comparison,
+	finishedHeads,
+	type Head,
+	metricName,
+	mismatches,
+	NOT_COMPARABLE,
+	value,
+} from "./model";
+
+export type CompareProps = {
+	project: Detail | null;
+	/** The current project's jobs, newest first. */
+	jobs: Job[];
+	/** The comparison to show: the one just submitted or opened from Jobs, else the newest. */
+	job: Job | null;
+	submit: Submit;
+	onUpdate: (job: Job) => void;
+	onNavigate: (page: PageName) => void;
+};
+
+/** The runtime's default name (CompareRequest.name), used when the field is left empty. */
+const DEFAULT_NAME = "Held-out comparison";
+
+function primaryOf(head: Head) {
+	const key = head.task === "regression" ? "rmse" : "accuracy";
+	return key in head.metrics
+		? `${metricName(key)} ${value(head.metrics[key])}`
+		: null;
+}
+
+function HeadOption({
+	head,
+	checked,
+	onChange,
+}: {
+	head: Head;
+	checked: boolean;
+	onChange: (checked: boolean) => void;
+}) {
+	const id = useId();
+	const n = head.heldOut?.size;
+	const detail = [head.model, head.architecture, primaryOf(head)]
+		.filter(Boolean)
+		.join(" · ");
+	const data = [
+		head.dataset,
+		head.split?.strategy
+			? `${head.split.strategy}, seed ${head.split.seed ?? "—"}`
+			: null,
+		n != null ? `n = ${n}` : null,
+	]
+		.filter(Boolean)
+		.join(" · ");
+	return (
+		<li
+			className={cn(
+				"flex items-start gap-2.5 rounded-md px-2 py-1.5 transition-colors duration-150 hover:bg-ink-3",
+				checked && "bg-ink-3",
+			)}
+		>
+			<Checkbox
+				id={id}
+				checked={checked}
+				onCheckedChange={(v) => onChange(v === true)}
+				className="mt-0.5"
+			/>
+			<label htmlFor={id} className="grid min-w-0 flex-1 cursor-pointer">
+				<span className="flex min-w-0 items-baseline gap-1.5 text-sm text-chalk">
+					<span className="font-mono text-xs text-quiet">#{head.job.id}</span>
+					<span className="truncate" title={head.name}>
+						{head.name}
+					</span>
+				</span>
+				<span className="truncate text-xs text-quiet" title={detail}>
+					{detail || "—"}
+				</span>
+				<span className="truncate text-xs text-quiet" title={data}>
+					{data || "—"}
+				</span>
+			</label>
+		</li>
+	);
+}
+
+/**
+ * Compare finished probe heads on their shared held-out records (`bench.compare`): pick the jobs and the reference,
+ * run the comparison as a job, read the paired estimates and intervals exactly as the runtime reports them, and save
+ * the four report files.
+ */
+export function Compare({
+	project,
+	jobs,
+	job,
+	submit,
+	onUpdate,
+	onNavigate,
+}: CompareProps) {
+	const heads = useMemo(() => finishedHeads(jobs), [jobs]);
+	const [selected, setSelected] = useState<number[]>([]);
+	const [reference, setReference] = useState<number | null>(null);
+	const [name, setName] = useState("");
+	const [seed, setSeed] = useState("42");
+	const [unit, setUnit] = useState<"record" | "group">("record");
+	const [busy, setBusy] = useState(false);
+	const [error, setError] = useState("");
+	// The setup shows how the comparison on screen was made: whenever another comparison is shown (opened from
+	// Jobs, or just submitted), take its jobs, reference, name, seed and unit. Edits stay until the next one.
+	const shown = useRef<number | null>(null);
+	useEffect(() => {
+		if (!job || shown.current === job.id) return;
+		shown.current = job.id;
+		const p = job.parameters ?? {};
+		const ids = Array.isArray(p.job_ids)
+			? p.job_ids.filter((id): id is number => typeof id === "number")
+			: [];
+		setSelected(ids);
+		setReference(ids[0] ?? null);
+		setName(typeof p.name === "string" ? p.name : "");
+		setSeed(String(p.bootstrap_seed ?? 42));
+		setUnit(p.bootstrap_unit === "group" ? "group" : "record");
+	}, [job]);
+
+	const chosen = selected
+		.map((id) => heads.find((h) => h.job.id === id))
+		.filter((h): h is Head => !!h);
+	const ref =
+		chosen.find((h) => h.job.id === reference) ?? chosen[0] ?? undefined;
+	const others = chosen.filter((h) => h !== ref);
+	const problems = ref ? mismatches(ref, others) : [];
+	const seedValid = /^-?\d+$/.test(seed.trim());
+	const ready =
+		!!project && chosen.length >= 2 && !problems.length && seedValid && !busy;
+
+	function toggle(id: number, on: boolean) {
+		setSelected((s) => (on ? [...s, id] : s.filter((x) => x !== id)));
+	}
+	async function run(e?: React.FormEvent) {
+		e?.preventDefault();
+		if (!ready || !ref) return;
+		setError("");
+		setBusy(true);
+		try {
+			await submit(
+				COMPARE,
+				{
+					job_ids: [ref.job.id, ...others.map((h) => h.job.id)],
+					...(name.trim() ? { name: name.trim() } : {}),
+					bootstrap_seed: Number(seed.trim()),
+					bootstrap_unit: unit,
+				},
+				"cpu",
+			);
+		} catch (err) {
+			setError(errorText(err));
+		} finally {
+			setBusy(false);
+		}
+	}
+
+	const header = (
+		<PageHeader
+			eyebrow="Models"
+			title="Compare"
+			description="Compare finished probe heads on the held-out records they share, and save the comparison as report files."
+		/>
+	);
+	if (!project)
+		return (
+			<>
+				{header}
+				<Section>
+					<EmptyState
+						icon={<FolderOpen />}
+						title="Open a project to compare its heads"
+						description="Comparisons use the probe-training jobs of one project."
+						action={
+							<Button onClick={() => onNavigate("Projects")}>
+								Go to Projects
+								<ArrowUpRight />
+							</Button>
+						}
+					/>
+				</Section>
+			</>
+		);
+
+	const note = !chosen.length
+		? "Select at least two finished training jobs."
+		: chosen.length === 1
+			? "Select at least one more training job."
+			: problems.length
+				? "These jobs cannot be compared."
+				: !seedValid
+					? "Enter a whole-number bootstrap seed."
+					: `Compares ${chosen.length} heads against job #${ref?.job.id}.`;
+	const result =
+		job?.status === "succeeded" ? (job.result as Comparison | null) : null;
+
+	return (
+		<>
+			{header}
+			<form onSubmit={run}>
+				<Workbench
+					configTitle="Comparison setup"
+					configDescription={`${heads.length} finished training job${heads.length === 1 ? "" : "s"} in ${project.name}`}
+					config={
+						<>
+							<fieldset className="grid min-w-0 gap-1.5">
+								<legend className="mb-1.5 text-xs font-medium text-quiet">
+									Heads to compare
+								</legend>
+								{heads.length ? (
+									<ul
+										aria-label="Finished training jobs"
+										className="-mx-2 grid gap-0.5"
+									>
+										{heads.map((h) => (
+											<HeadOption
+												key={h.job.id}
+												head={h}
+												checked={selected.includes(h.job.id)}
+												onChange={(on) => toggle(h.job.id, on)}
+											/>
+										))}
+									</ul>
+								) : (
+									<p className="text-sm text-quiet">
+										No finished probe-training jobs yet.
+									</p>
+								)}
+							</fieldset>
+							{problems.length > 0 && (
+								<Callout tone="warning" title={NOT_COMPARABLE}>
+									<ul className="grid gap-0.5">
+										{problems.map((p) => (
+											<li key={p.job}>
+												Job #{p.job} differs from reference job #{ref?.job.id}{" "}
+												in {p.what.join(", ")}.
+											</li>
+										))}
+									</ul>
+								</Callout>
+							)}
+							<Field
+								label="Reference job"
+								hint="Differences are reported against this job."
+							>
+								<NativeSelect
+									value={ref?.job.id ?? ""}
+									disabled={chosen.length < 2}
+									onChange={(e) => setReference(Number(e.target.value))}
+								>
+									{!chosen.length && <option value="">—</option>}
+									{chosen.map((h) => (
+										<option key={h.job.id} value={h.job.id}>
+											#{h.job.id} · {h.name}
+										</option>
+									))}
+								</NativeSelect>
+							</Field>
+							<Field label="Report name" aside="Optional">
+								<Input
+									value={name}
+									placeholder={DEFAULT_NAME}
+									onChange={(e) => setName(e.target.value)}
+								/>
+							</Field>
+							<div className="grid grid-cols-2 gap-3">
+								<Field
+									label="Bootstrap seed"
+									error={seedValid ? undefined : "Use a whole number."}
+								>
+									<Input
+										value={seed}
+										inputMode="numeric"
+										mono
+										onChange={(e) => setSeed(e.target.value)}
+									/>
+								</Field>
+								<Field label="Resampling unit">
+									<NativeSelect
+										value={unit}
+										onChange={(e) =>
+											setUnit(e.target.value as "record" | "group")
+										}
+									>
+										<option value="record">Record</option>
+										<option value="group">Group</option>
+									</NativeSelect>
+								</Field>
+							</div>
+							<p className="-mt-2 text-xs text-quiet">
+								Group resamples whole imported groups and needs a group label on
+								every held-out record.
+							</p>
+						</>
+					}
+					action={
+						<Button
+							type="submit"
+							variant="primary"
+							data-shortcut="run"
+							title="Compare heads (⌘/Ctrl+↵)"
+							disabled={!ready}
+							loading={busy}
+						>
+							<Scale />
+							Compare heads
+						</Button>
+					}
+					actionNote={note}
+				>
+					{error && (
+						<Callout tone="danger" title="The comparison could not start">
+							{error}
+						</Callout>
+					)}
+					{job && <RunStatus job={job} onUpdate={onUpdate} />}
+					{job && running(job) && (
+						<Section>
+							<EmptyState
+								icon={<Scale />}
+								title="Comparing heads"
+								description="The paired estimates, intervals and report files appear here when the job finishes."
+							/>
+						</Section>
+					)}
+					{result ? (
+						<ComparisonResult
+							key={job?.id}
+							result={result}
+							heads={heads}
+							projectId={job?.project_id ?? project.id}
+						/>
+					) : (
+						!job &&
+						(heads.length < 2 ? (
+							<Section>
+								<EmptyState
+									icon={<Scale />}
+									title="Nothing to compare yet"
+									description="A comparison needs at least two finished probe-training jobs in this project, trained on the same held-out records."
+									action={
+										<Button onClick={() => onNavigate("Train")}>
+											Go to Train
+											<ArrowUpRight />
+										</Button>
+									}
+								/>
+							</Section>
+						) : (
+							<Section>
+								<EmptyState
+									icon={<Scale />}
+									title="No comparison yet"
+									description="Select two or more heads trained on the same held-out records, then compare them."
+								/>
+							</Section>
+						))
+					)}
+				</Workbench>
+			</form>
+		</>
+	);
+}

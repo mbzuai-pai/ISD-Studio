@@ -134,6 +134,545 @@ export function installFixture(options: FixtureOptions = {}) {
 		{ name: "riboswitch", prefix: "rbsw", length: [88, 118] },
 	];
 
+	// Probe comparison (the Compare page). Project 4 holds finished probe-training jobs on two datasets and
+	// comparisons of them. A `bench.compare` job pairs the held-out predictions of its training jobs and runs the
+	// paired percentile bootstrap of src/isd_studio/reports.py, with the same rules and refusals (JavaScript's
+	// generator, so other draws than Python's).
+	const NOT_COMPARABLE =
+		"Select jobs for the same task, dataset and complete held-out IDs and targets";
+	const FEW_UNITS = 30;
+	function fingerprint(records: Rec[]) {
+		const text = records
+			.map((r) => [r.id, r.sequence, r.target, r.group, r.split].join("|"))
+			.join("\n");
+		let hex = "";
+		for (let k = 0; k < 8; k++)
+			hex += hash(`${k}:${text}`).toString(16).padStart(8, "0");
+		return `sha256:${hex}`;
+	}
+	function ranks(values: number[]) {
+		const order = values.map((v, i) => [v, i]).sort((a, b) => a[0] - b[0]);
+		const out = new Array<number>(values.length);
+		for (let i = 0; i < order.length; ) {
+			let k = i;
+			while (k + 1 < order.length && order[k + 1][0] === order[i][0]) k++;
+			for (let m = i; m <= k; m++) out[order[m][1]] = (i + k) / 2 + 1;
+			i = k + 1;
+		}
+		return out;
+	}
+	function pearson(a: number[], b: number[]) {
+		const ma = a.reduce((x, y) => x + y, 0) / a.length;
+		const mb = b.reduce((x, y) => x + y, 0) / b.length;
+		let ab = 0;
+		let aa = 0;
+		let bb = 0;
+		for (let i = 0; i < a.length; i++) {
+			ab += (a[i] - ma) * (b[i] - mb);
+			aa += (a[i] - ma) ** 2;
+			bb += (b[i] - mb) ** 2;
+		}
+		return ab / Math.sqrt(aa * bb);
+	}
+	/** The held-out metrics of probe_worker.metrics: accuracy and macro-F1, or MAE, RMSE, R² and Spearman. */
+	function probeMetrics(task: string, truth: unknown[], pred: unknown[]) {
+		const n = truth.length;
+		if (task === "classification") {
+			const labels = new Set([...truth, ...pred].map(String));
+			let correct = 0;
+			for (let i = 0; i < n; i++) if (truth[i] === pred[i]) correct++;
+			let f1 = 0;
+			for (const label of labels) {
+				let both = 0;
+				let actual = 0;
+				let predicted = 0;
+				for (let i = 0; i < n; i++) {
+					const t = String(truth[i]) === label;
+					const p = String(pred[i]) === label;
+					if (t) actual++;
+					if (p) predicted++;
+					if (t && p) both++;
+				}
+				f1 += (2 * both) / (actual + predicted);
+			}
+			return { accuracy: correct / n, macro_f1: f1 / labels.size };
+		}
+		const y = truth.map(Number);
+		const yhat = pred.map(Number);
+		const mean = y.reduce((a, b) => a + b, 0) / n;
+		let abs = 0;
+		let sq = 0;
+		let variance = 0;
+		for (let i = 0; i < n; i++) {
+			abs += Math.abs(y[i] - yhat[i]);
+			sq += (y[i] - yhat[i]) ** 2;
+			variance += (y[i] - mean) ** 2;
+		}
+		variance /= n;
+		return {
+			mae: abs / n,
+			rmse: Math.sqrt(sq / n),
+			r2: variance ? 1 - sq / n / variance : null,
+			spearman:
+				new Set(y).size > 1 && new Set(yhat).size > 1
+					? pearson(ranks(y), ranks(yhat))
+					: null,
+		};
+	}
+	/** reports._bootstrap: the same resampled units for every head, the first head as reference. */
+	function pairedBootstrap(
+		task: string,
+		truth: unknown[],
+		predictions: unknown[][],
+		units: string[],
+		seed: number,
+	) {
+		const groups = new Map<string, number[]>();
+		units.forEach((u, i) => {
+			const members = groups.get(u);
+			if (members) members.push(i);
+			else groups.set(u, [i]);
+		});
+		const indices = [...groups.values()];
+		const sizes = indices.map((g) => g.length);
+		const contributions = predictions.map((values) => {
+			const each = values.map((p, i) =>
+				task === "classification"
+					? Number(truth[i] === p)
+					: (Number(truth[i]) - Number(p)) ** 2,
+			);
+			return indices.map((g) => g.reduce((a, i) => a + each[i], 0));
+		});
+		const score = (total: number, count: number) =>
+			task === "classification" ? total / count : Math.sqrt(total / count);
+		const points = contributions.map((row) =>
+			score(
+				row.reduce((a, b) => a + b, 0),
+				truth.length,
+			),
+		);
+		const samples = points.map(() => [] as number[]);
+		if (indices.length > 1) {
+			const rand = random(seed);
+			for (let r = 0; r < 1000; r++) {
+				const chosen = indices.map(() => Math.floor(rand() * indices.length));
+				const count = chosen.reduce((a, i) => a + sizes[i], 0);
+				contributions.forEach((row, k) => {
+					samples[k].push(
+						score(
+							chosen.reduce((a, i) => a + row[i], 0),
+							count,
+						),
+					);
+				});
+			}
+		}
+		const percentiles = (values: number[]) => {
+			const o = [...values].sort((a, b) => a - b);
+			const q = (p: number) => {
+				const x = p * (o.length - 1);
+				const lo = Math.floor(x);
+				return o[lo] + (x - lo) * (o[Math.ceil(x)] - o[lo]);
+			};
+			return [q(0.025), q(0.975)];
+		};
+		return points.map((point, k) => ({
+			estimate: point,
+			interval: samples[k].length ? percentiles(samples[k]) : null,
+			difference: point - points[0],
+			difference_interval: samples[k].length
+				? percentiles(samples[k].map((v, r) => v - samples[0][r]))
+				: null,
+		}));
+	}
+	/** reports.compare_job: refuses what the runtime refuses, registers the four report files, returns the result. */
+	function compareResult(j: Job, s: Store): Row {
+		const p = j.parameters;
+		const ids = Array.isArray(p.job_ids) ? (p.job_ids as number[]) : [];
+		if (ids.length < 2) throw Error("Select at least two training jobs");
+		if (new Set(ids).size !== ids.length)
+			throw Error("Select distinct training jobs");
+		const unit = String(p.bootstrap_unit ?? "record");
+		const seed = Number(p.bootstrap_seed ?? 42);
+		type Prediction = { id: string; target: unknown; prediction: unknown };
+		const candidates: Row[] = [];
+		const predictions: unknown[][] = [];
+		let order: string[] = [];
+		let truth: unknown[] = [];
+		let first: Row | null = null;
+		for (const key of ids) {
+			const t = s.jobs.find((x) => x.id === key);
+			if (!t) throw Error(`Job ${key} is unavailable for this project`);
+			if (
+				t.project_id !== j.project_id ||
+				t.operation !== "models.train_probe" ||
+				t.status !== "succeeded" ||
+				!t.result
+			)
+				throw Error(
+					`Job ${key} must be a successful probe training job in this project`,
+				);
+			const r = t.result;
+			const rows = (r.predictions ?? []) as Prediction[];
+			const byId = new Map(rows.map((x) => [x.id, x]));
+			const ids2 = [...byId.keys()].sort();
+			const targets = ids2.map((i) => byId.get(i)?.target);
+			const split = (r.split ?? {}) as Row;
+			if (
+				first &&
+				(split.dataset_fingerprint !==
+					(first.split as Row).dataset_fingerprint ||
+					r.task !== first.task ||
+					ids2.join("\n") !== order.join("\n") ||
+					targets.some((v, i) => v !== truth[i]))
+			)
+				throw Error(NOT_COMPARABLE);
+			if (!first) {
+				first = r;
+				order = ids2;
+				truth = targets;
+			}
+			predictions.push(ids2.map((i) => byId.get(i)?.prediction));
+			candidates.push({
+				job_id: key,
+				name:
+					t.parameters.name || `${String(r.model)} ${String(r.architecture)}`,
+				task: r.task,
+				dataset: r.dataset,
+				model: r.model,
+				model_id: r.model_id,
+				model_revision: r.model_revision,
+				runtime_revision: r.runtime_revision,
+				depth: r.depth,
+				fixed_depth: r.fixed_depth ?? null,
+				architecture: r.architecture,
+				device: t.device,
+				artifact_id: r.artifact_id,
+				best_epoch: r.best_epoch,
+				selection_metric: r.selection_metric,
+				metrics: probeMetrics(
+					String(r.task),
+					targets,
+					predictions[predictions.length - 1],
+				),
+				baseline: r.baseline ?? null,
+			});
+		}
+		const reference = first as Row;
+		const task = String(reference.task);
+		let units = order;
+		if (unit === "group") {
+			const dataset = (reference.dataset as Row | undefined)?.id;
+			const groups = new Map(
+				datasetRecords(s, dataset).map((r) => [r.id, r.group]),
+			);
+			if (order.some((i) => !groups.get(i)))
+				throw Error(
+					"Group bootstrap requires a group label for every held-out record",
+				);
+			units = order.map((i) => String(groups.get(i)));
+		}
+		const primary = pairedBootstrap(task, truth, predictions, units, seed);
+		const count = new Set(units).size;
+		const replicates = count > 1 ? 1000 : 0;
+		// The sentences report.md adds about few units, as a `warnings` list: what the page expects the runtime to
+		// return with the result (it writes them only into report.md and figure.svg today).
+		const warnings = replicates
+			? count < FEW_UNITS
+				? [
+						`With fewer than ${FEW_UNITS} units, percentile intervals are too narrow and can collapse to a single value. Treat them as indicative only, not as evidence that the candidates differ or agree.`,
+					]
+				: []
+			: [
+					`No interval can be estimated from ${count} held-out ${unit} unit${count === 1 ? "" : "s"}.`,
+				];
+		const base = s.artifacts.reduce((m, a) => Math.max(m, a.id), 0) + 1;
+		const files = [
+			["predictions", "predictions.csv", "report-predictions"],
+			["metrics", "metrics.json", "report-metrics"],
+			["figure", "figure.svg", "report-figure"],
+			["report", "report.md", "report-markdown"],
+		];
+		const artifactIds: Record<string, number> = {};
+		files.forEach(([file, name, kind], i) => {
+			artifactIds[file] = base + i;
+			s.artifacts.push({
+				id: base + i,
+				project_id: j.project_id ?? 0,
+				name,
+				kind,
+				path: `artifacts/${j.project_id}/comparison-${j.id}/${name}`,
+			});
+		});
+		return {
+			name: String(p.name ?? "Held-out comparison"),
+			date: "2026-12-09",
+			task,
+			test_count: order.length,
+			eligible_count: order.length,
+			project_id: j.project_id,
+			dataset_fingerprint: (reference.split as Row).dataset_fingerprint,
+			primary_metric: task === "classification" ? "accuracy" : "RMSE",
+			reference_job_id: ids[0],
+			bootstrap: {
+				method: "paired percentile bootstrap",
+				confidence: 0.95,
+				difference: "candidate minus reference",
+				unit,
+				units: count,
+				seed,
+				replicates,
+			},
+			software: { isd_studio: "0.5.0.dev0", python: "3.11.15" },
+			candidates: candidates.map((c, i) => ({ ...c, primary: primary[i] })),
+			experiment_id: 100 + j.id,
+			artifact_ids: artifactIds,
+			warnings,
+		};
+	}
+	/** Project 4: two labelled datasets, six finished training jobs and five comparisons (see compareResult). */
+	function benchmark(): Pick<
+		Store,
+		"datasets" | "records" | "jobs" | "artifacts"
+	> & { project: { id: number; name: string } } {
+		const rand = random(20261210);
+		const families: Rec[] = [];
+		// 120 records: 72 train, 16 validation and 32 test; the test records come from six families.
+		for (let i = 0; i < 120; i++) {
+			const c = classes[i % classes.length];
+			const length =
+				c.length[0] + Math.floor(rand() * (c.length[1] - c.length[0] + 1));
+			families.push({
+				id: `fam-${String(i + 1).padStart(3, "0")}`,
+				sequence: rna(length, rand),
+				target: c.name,
+				split: i < 72 ? "train" : i < 88 ? "validation" : "test",
+				group: `family-${1 + (i % 6)}`,
+			});
+		}
+		// 30 records with their GC fraction as a regression target: 20 train, 4 validation and 6 test.
+		const gc: Rec[] = [];
+		for (let i = 0; i < 30; i++) {
+			const sequence = rna(48 + Math.floor(rand() * 40), rand);
+			const strong = [...sequence].filter((b) => b === "G" || b === "C");
+			gc.push({
+				id: `gc-${String(i + 1).padStart(3, "0")}`,
+				sequence,
+				target: (strong.length / sequence.length).toFixed(4),
+				split: i < 20 ? "train" : i < 24 ? "validation" : "test",
+				group: `cluster-${1 + (i % 3)}`,
+			});
+		}
+		const datasets: Dataset[] = [
+			{
+				id: 4,
+				project_id: 4,
+				name: "rfam-families.csv",
+				source: "rfam-families.csv",
+				record_count: families.length,
+			},
+			{
+				id: 5,
+				project_id: 4,
+				name: "gc-fraction.csv",
+				source: "gc-fraction.csv",
+				record_count: gc.length,
+			},
+		];
+		const records: Record<string, Rec[]> = { 4: families, 5: gc };
+		const artifacts: Artifact[] = [];
+		const trained = (
+			id: number,
+			dataset: number,
+			name: string,
+			architecture: string,
+			depth: number,
+			strategy: string,
+			skill: number,
+		): Job => {
+			const rows = records[String(dataset)];
+			const task = dataset === 4 ? "classification" : "regression";
+			const r = random(hash(name) + id);
+			const pick = random(7);
+			const test =
+				strategy === "predefined"
+					? rows.filter((x) => x.split === "test")
+					: rows.filter(() => pick() < 32 / 120).slice(0, 32);
+			const train = rows.filter((x) => x.split === "train");
+			const names = [...new Set(rows.map((x) => String(x.target)))];
+			const predictions = test.map((x) => {
+				if (task === "classification") {
+					const k = names.indexOf(String(x.target));
+					const wrong = names[(k + 1 + Math.floor(r() * 4)) % names.length];
+					return {
+						id: x.id,
+						target: x.target,
+						prediction: r() < skill ? x.target : wrong,
+					};
+				}
+				const t = Number(x.target);
+				return {
+					id: x.id,
+					target: t,
+					prediction: Number((t + (r() - 0.5) * 2 * skill).toFixed(4)),
+				};
+			});
+			const truth = predictions.map((x) => x.target);
+			const baselineValue =
+				task === "classification"
+					? names[0]
+					: Number(
+							(
+								train.reduce((a, x) => a + Number(x.target), 0) / train.length
+							).toFixed(4),
+						);
+			const counts = { train: 0, validation: 0, test: test.length };
+			for (const x of rows)
+				if (!test.includes(x))
+					counts[x.split === "validation" ? "validation" : "train"]++;
+			artifacts.push({
+				id: 100 + id,
+				project_id: 4,
+				name,
+				kind: "probe",
+				path: `heads/probe-${100 + id}.json`,
+			});
+			return {
+				id,
+				operation: "models.train_probe",
+				status: "succeeded",
+				project_id: 4,
+				device: "cpu",
+				progress: 1,
+				message: "Finished",
+				error: null,
+				parameters: {
+					dataset_id: dataset,
+					name,
+					model: "10M-Alpha",
+					depth,
+					task,
+					architecture,
+					split: { strategy, seed: strategy === "predefined" ? 42 : 7 },
+					epochs: 12,
+				},
+				result: {
+					model: "10M-Alpha",
+					model_id: "riboloop/RiboLoop-Alpha-10M",
+					model_revision: "7f3c2a1",
+					runtime_revision: "fixture-runtime",
+					depth,
+					fixed_depth: null,
+					architecture,
+					task,
+					device: "cpu",
+					dataset: {
+						id: dataset,
+						name: datasets[dataset - 4].name,
+						source: datasets[dataset - 4].source,
+					},
+					experiment_id: id,
+					artifact_id: 100 + id,
+					classes: task === "classification" ? names : null,
+					metrics: probeMetrics(
+						task,
+						truth,
+						predictions.map((x) => x.prediction),
+					),
+					baseline: {
+						predictor:
+							task === "classification"
+								? "training majority label"
+								: "training mean target",
+						value: baselineValue,
+						metrics: probeMetrics(
+							task,
+							truth,
+							truth.map(() => baselineValue),
+						),
+					},
+					predictions,
+					split: {
+						strategy,
+						seed: strategy === "predefined" ? 42 : 7,
+						counts,
+						dataset_fingerprint: fingerprint(rows),
+						protocol: "held-out test split, fixed before training",
+					},
+					history: Array.from({ length: 12 }, (_, e) => ({
+						epoch: e + 1,
+						train_loss: Number((1.2 * Math.exp(-e / 4) + 0.1).toFixed(4)),
+						validation_loss: Number((1.1 * Math.exp(-e / 5) + 0.2).toFixed(4)),
+					})),
+					best_epoch: 9,
+					selection_metric: task === "classification" ? "accuracy" : "spearman",
+					epochs: 12,
+				},
+			};
+		};
+		const compare = (
+			id: number,
+			jobIds: number[],
+			unit: string,
+			name: string,
+			status = "succeeded",
+		): Job => ({
+			id,
+			operation: "bench.compare",
+			status,
+			project_id: 4,
+			device: "cpu",
+			progress: status === "succeeded" ? 1 : 0.1,
+			message:
+				status === "succeeded"
+					? "Finished"
+					: "Pairing held-out IDs and targets",
+			error: status === "failed" ? NOT_COMPARABLE : null,
+			hold: status === "running",
+			parameters: {
+				job_ids: jobIds,
+				name,
+				bootstrap_seed: 42,
+				bootstrap_unit: unit,
+			},
+			result: null,
+		});
+		const jobs = [
+			compare(31, [21, 22, 23], "group", "Rfam families · group resampling"),
+			compare(
+				30,
+				[24, 25],
+				"group",
+				"GC fraction · group resampling",
+				"running",
+			),
+			compare(29, [21, 26], "record", "Split check", "failed"),
+			compare(28, [24, 25], "record", "GC fraction heads"),
+			compare(27, [21, 22, 23], "record", "Rfam families · record resampling"),
+			trained(
+				26,
+				4,
+				"Linear probe · random split",
+				"linear",
+				12,
+				"random",
+				0.8,
+			),
+			trained(25, 5, "GC MLP", "mlp", 12, "predefined", 0.06),
+			trained(24, 5, "GC linear", "linear", 12, "predefined", 0.035),
+			trained(23, 4, "Linear probe · layer 6", "linear", 6, "predefined", 0.72),
+			trained(22, 4, "MLP probe", "mlp", 12, "predefined", 0.84),
+			trained(21, 4, "Linear probe", "linear", 12, "predefined", 0.78),
+		];
+		return {
+			project: { id: 4, name: "Probe benchmark" },
+			datasets,
+			records,
+			jobs,
+			artifacts,
+		};
+	}
+
 	function demoStore(): Store {
 		const rand = random(20261209);
 		const records: Rec[] = [];
@@ -177,11 +716,13 @@ export function installFixture(options: FixtureOptions = {}) {
 			result: null,
 			...j,
 		});
-		return {
+		const bench = benchmark();
+		const store: Store = {
 			projects: [
 				{ id: 1, name: "ncRNA pilot" },
 				{ id: 2, name: "Riboswitch screen" },
 				{ id: 3, name: "PUM2 binding" },
+				bench.project,
 			],
 			datasets: [
 				{
@@ -205,9 +746,11 @@ export function installFixture(options: FixtureOptions = {}) {
 					source: "screen-plate-1.tsv",
 					record_count: screen.length,
 				},
+				...bench.datasets,
 			],
-			records: { 1: records, 2: holdout, 3: screen },
+			records: { 1: records, 2: holdout, 3: screen, ...bench.records },
 			jobs: [
+				...bench.jobs,
 				job({
 					id: 4,
 					operation: "models.embed",
@@ -256,8 +799,13 @@ export function installFixture(options: FixtureOptions = {}) {
 					parameters: { dataset_id: 2, model: "10M-Alpha" },
 				}),
 			],
-			artifacts: [],
+			artifacts: bench.artifacts,
 		};
+		// The finished comparisons are computed from the training jobs above, as the runtime would.
+		for (const j of store.jobs)
+			if (j.operation === "bench.compare" && j.status === "succeeded")
+				j.result = compareResult(j, store);
+		return store;
 	}
 	const empty = (): Store => ({
 		projects: [],
@@ -399,6 +947,7 @@ export function installFixture(options: FixtureOptions = {}) {
 
 	function jobResult(j: Job, s: Store): Row {
 		const p = j.parameters;
+		if (j.operation === "bench.compare") return compareResult(j, s);
 		if (j.operation === "models.predict") {
 			const records = p.records as { id: string; sequence: string }[];
 			const targets = new Map(
@@ -708,6 +1257,23 @@ export function installFixture(options: FixtureOptions = {}) {
 			});
 	}
 
+	// Completes a job. A comparison the runtime would refuse fails with the runtime's message instead.
+	function finish(j: Job, s: Store) {
+		try {
+			j.result = jobResult(j, s);
+		} catch (e) {
+			if (j.operation !== "bench.compare") throw e;
+			j.status = "failed";
+			j.progress = 0.1;
+			j.message = "Pairing held-out IDs and targets";
+			j.error = e instanceof Error ? e.message : String(e);
+			return;
+		}
+		j.progress = 1;
+		j.status = "succeeded";
+		if (rich) j.message = "Finished";
+	}
+
 	let checks = 0;
 	async function handle(command: string, args: Row) {
 		if (command === "connect_runtime") return;
@@ -762,6 +1328,25 @@ export function installFixture(options: FixtureOptions = {}) {
 		if (command === "export_scientific_result") {
 			localStorage.setItem("test-export", String(args.content ?? ""));
 			return `Downloads/isd-studio-results.${args.format}`;
+		}
+		if (command === "export_comparison_report") {
+			// Like the native command: four numeric IDs, each a report file of the given kind in this project.
+			const s = read();
+			const slots: Record<string, string> = {
+				reportId: "report-markdown",
+				metricsId: "report-metrics",
+				predictionsId: "report-predictions",
+				figureId: "report-figure",
+			};
+			for (const [arg, kind] of Object.entries(slots)) {
+				const a = s.artifacts.find(
+					(x) => x.id === args[arg] && x.project_id === args.projectId,
+				);
+				if (!a || a.kind !== kind)
+					throw Error("Report artifact unavailable in this project");
+			}
+			localStorage.setItem("test-report-export", JSON.stringify(args));
+			return "Downloads/isd-studio-comparison";
 		}
 		if (command !== "scientific_request")
 			throw Error(`Unexpected native call ${command}`);
@@ -960,27 +1545,23 @@ export function installFixture(options: FixtureOptions = {}) {
 					if (j.status === "queued") {
 						j.status = "running";
 						j.progress = 0.5;
-					} else if (j.status === "running") {
-						j.result = jobResult(j, s);
-						j.progress = 1;
-						j.status = "succeeded";
-					}
+					} else if (j.status === "running") finish(j, s);
 				} else if (j.status === "queued") {
 					j.status = "running";
 					j.progress = 0.15;
-					j.message = "Loading 10M-Alpha";
+					j.message =
+						j.operation === "bench.compare"
+							? "Pairing held-out IDs and targets"
+							: "Loading 10M-Alpha";
 				} else if (j.status === "running" && j.progress < 0.8) {
 					j.progress = Number((j.progress + 0.3).toFixed(2));
 					j.message =
 						j.operation === "atlas.inspect"
 							? "Reading activations"
-							: "Embedding records";
-				} else if (j.status === "running") {
-					j.result = jobResult(j, s);
-					j.progress = 1;
-					j.status = "succeeded";
-					j.message = "Finished";
-				}
+							: j.operation === "bench.compare"
+								? "Writing the paired predictions, figure and report"
+								: "Embedding records";
+				} else if (j.status === "running") finish(j, s);
 				persist(s);
 				return j;
 			}
