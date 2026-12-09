@@ -122,7 +122,7 @@ The reference was produced on an Apple Silicon Mac. Training repeats many small 
 
 ## Compare two probes
 
-One probe's test score does not tell you whether a different probe would do better. Studio's comparison report puts two or more trained probes side by side on exactly the same test records, with paired uncertainty intervals. Here it compares the linear probe with an **MLP** probe, which adds one hidden layer of 32 units (Studio's default) and so can fit curved relationships. Both are trained on the same split with the same settings.
+One probe's test score does not tell you whether a different probe would do better. Studio's comparison report puts two or more trained probes side by side on exactly the same test records, with a paired test of each difference and, where they can be trusted, uncertainty intervals. Here it compares the linear probe with an **MLP** probe, which adds one hidden layer of 32 units (Studio's default) and so can fit curved relationships. Both are trained on the same split with the same settings.
 
 This step uses the Python library. Install the interfaces and start the service as described in [Scripts and AI agents](../interfaces.md). Then save this script as `compare.py` in the `ISD-Studio` folder and run `uv run --no-sync python compare.py` in a second terminal:
 
@@ -163,42 +163,55 @@ comparison = studio.submit(
 )
 studio.wait(comparison["id"])
 result = studio.result(comparison["id"])
+uncertainty = result["uncertainty"]
 
 
-def span(values):
-    return f"{values[0]:.3f} to {values[1]:.3f}"
+def span(values, quantity):
+    if values is None:
+        return "no interval reported"
+    level = uncertainty[quantity]["level"]
+    kind = f"{level:.0%} interval" if level else "approximate interval"
+    return f"{kind} {values[0]:.3f} to {values[1]:.3f}"
 
 
 for candidate in result["candidates"]:
     rmse = candidate["primary"]
     print(
-        f"{candidate['name']}: RMSE {rmse['estimate']:.3f}, 95% interval {span(rmse['interval'])}"
+        f"{candidate['name']}: RMSE {rmse['estimate']:.3f}, {span(rmse['interval'], 'estimate')}"
     )
 mlp = result["candidates"][1]["primary"]
 print(
-    f"MLP minus linear: {mlp['difference']:+.3f}, 95% interval {span(mlp['difference_interval'])}"
+    f"MLP minus linear: {mlp['difference']:+.3f}, {span(mlp['difference_interval'], 'difference')}"
 )
+print(f"Sign-flip test: p = {mlp['p_value']:.3f}")
+for warning in result["warnings"]:
+    print("Warning:", warning)
 print("Report:", result["paths"]["report"])
 ```
 
-It takes about 15 seconds and prints:
+The script reads the interval's level from the result instead of assuming one: Studio states a confidence level only where its simulations show that the interval earns it. It takes about 15 seconds and prints:
 
 ```text
-linear probe: RMSE 0.149, 95% interval 0.067 to 0.215
-mlp probe: RMSE 0.093, 95% interval 0.048 to 0.129
-MLP minus linear: -0.056, 95% interval -0.141 to 0.039
+linear probe: RMSE 0.149, no interval reported
+mlp probe: RMSE 0.093, no interval reported
+MLP minus linear: -0.056, approximate interval -0.173 to 0.061
+Sign-flip test: p = 0.367
+Warning: RMSE intervals for each head are not reported: in that simulation, the leave-one-unit-out jackknife t interval for the log mean squared error contained the true value in as few as 86.7% of test sets with 10 or more effective units; the paired sign-flip test still applies to the differences.
+Warning: Intervals for the differences are approximate: in that simulation, the leave-one-unit-out jackknife t interval contained the true value in 92.1–95.6% of test sets with 10 or more effective units, so no confidence level is claimed.
 Report: <data folder>/artifacts/<project>/comparison-<random>/report.md
 ```
 
-The last line shows the report's full path on your computer. The first job in `job_ids`, here the linear probe, is the **reference**. Studio first checks that both jobs used the same dataset, task, test records and targets, and refuses to compare them otherwise. The report folder in your data folder holds four files: `report.md`, readable in any Markdown viewer; `figure.svg`, which plots each RMSE and the difference with their intervals; `predictions.csv`, both probes' prediction for every test record; and `metrics.json`, every metric with the settings, split, seeds and software versions. The [held-out evaluation guide](https://github.com/mbzuai-pai/ISD-Studio/blob/main/docs/development/bench-probes.md#compare-completed-heads) describes them in full.
+The last line shows the report's full path on your computer. The first job in `job_ids`, here the linear probe, is the **reference**. Studio first checks that both jobs used the same dataset, task, test records and targets, and refuses to compare them otherwise. The report folder in your data folder holds four files: `report.md`, readable in any Markdown viewer, which states how the uncertainty was computed and repeats the warnings; `figure.svg`, which plots each RMSE and the difference with their intervals and the p-value; `predictions.csv`, both probes' prediction for every test record; and `metrics.json`, every metric with the settings, split, seeds, test results and software versions. The [held-out evaluation guide](https://github.com/mbzuai-pai/ISD-Studio/blob/main/docs/development/bench-probes.md#compare-completed-heads) describes them in full.
 
-**How the intervals are made.** Studio draws 10 records at random, with replacement, from the 10 test records, scores both probes on the same draw, and repeats this 1,000 times. The 95% interval spans the middle 95% of those scores. The difference interval does the same for the MLP's RMSE minus the linear probe's, so it accounts for both probes being scored on the same records.
+**How the uncertainty is computed.** The `split` column of this dataset keeps no groups of related records together, so Studio treats each of the 10 test records as an independent unit. (After a group or similarity split it would treat each group of related records as one unit.) To test the difference, it takes each record's squared error under the MLP minus its squared error under the linear probe. If the two probes were interchangeable, each of these 10 differences would be equally likely to favour either probe. The p-value is the share of all 1,024 ways of giving them signs that produce a total at least as large as the one observed. The test relies on nothing else, so it holds however unevenly the errors are spread.
 
-**What you can conclude.** On these 10 test records the MLP's predictions were closer to the true GC fraction: RMSE 0.093 against 0.149, and R² 0.91 against 0.77 (in the report's second table). Its ranking was slightly worse (Spearman 0.92 against 0.95). The difference interval, −0.141 to 0.039, includes 0: even taken at face value, these records do not show that one probe has the lower error.
+Studio also computes 95% intervals, but reports them only as far as its simulations show that they contain the true value about that often. For 10 records, an interval for one probe's RMSE did not (as little as 87% of the time), so none is reported. The interval for the difference came close (92–96%), so it is reported as approximate, and the warnings give the measured coverage. Both rest on an assumption the report states: that no small set of records dominates the squared error. With heavier-tailed errors they cover less.
+
+**What you can conclude.** On these 10 test records the MLP's predictions were closer to the true GC fraction: RMSE 0.093 against 0.149, and R² 0.91 against 0.77 (in the report's second table). Its ranking was slightly worse (Spearman 0.92 against 0.95). The test gives p = 0.37: if the two probes were interchangeable, a total difference at least this large would arise by chance more than one time in three. The approximate interval for the difference, −0.173 to 0.061, includes 0. These records do not show that one probe has the lower error.
 
 **What you should not conclude.**
 
-- That the MLP is the better architecture for this task. With fewer than 30 test records Studio labels the intervals as indicative only, because they are too narrow: in Studio's simulation, nominal 95% intervals from 10 records contained the true RMSE difference only about 87% of the time.
+- That the MLP is the better architecture for this task, or that the two are equally good. Ten records give the test little power: in Studio's simulation, it detected a real RMSE difference of 0.2 between heads with errors of size 1 and 1.2 only 9% of the time with 10 records, and 69% of the time with 100.
 - That the intervals cover retraining. They treat both trained probes as fixed and vary only which test records are drawn. Training on another split can move a probe's RMSE far more, as the table of random splits above shows for the linear probe.
 - That the result would hold with more data or other settings. The MLP has about 20,000 weights fitted to 40 training records. To compare architectures, repeat the comparison over several splits, or use a larger dataset.
 

@@ -85,6 +85,28 @@ With families in the held-out set (4 records per family, intra-class correlation
 - Resample the split's unit by default (`group` for group splits; similarity components once they are exposed as units), record the unit used, and report how many units there are.
 - Below about 10 units, show the exact test result instead of interval endpoints.
 
+**Resolved by** the pull request for [#60](https://github.com/mbzuai-pai/ISD-Studio/issues/60) (2026-12-10). The analysis unit now follows the split: a comparison of heads trained on a group or similarity split analyses the groups the split kept together (`split.units.record_unit`), and records otherwise. A request for records on a grouped split is honoured with a warning, and a split saved without its units falls back to records with a warning. Every difference carries an exact paired sign-flip test (McNemar's exact test for classification with one record per unit). It relies only on exchangeability in sign under the null, not on tail weight; when it cannot reach 0.05, the result says so.
+
+The percentile bootstrap is replaced:
+- **Accuracy:** Clopper–Pearson and Newcombe intervals. With groups, the records count as Kish's effective number of trials, which bounds the variance for any within-unit correlation.
+- **RMSE difference:** a leave-one-unit-out jackknife t interval.
+- **One RMSE:** a jackknife interval on log MSE.
+
+A [simulation](analysis/comparison_methods.py) runs Studio's own implementation ([results](results/comparison_methods.json); 1,125 cells of 2,000 test sets). It covers:
+- 5 to 1,501 units of 1 to 418 records, of equal or very unequal sizes, including a few large units among many single records (up to 223 effective units);
+- intra-class correlation 0.05–0.9;
+- Gaussian, t5 and t3 errors per record and per unit;
+- accuracies 0.5–0.99.
+
+Whether an interval keeps its 95% label, is approximate or is not reported depends on the task, the unit kind and Kish's effective number of units. The 95% label and the 0.90 floor for "approximate" are both judged beyond Monte Carlo error, by the minimum over an envelope: every classification condition, and for regression, errors whose squared values have finite variance. There is no interval when one unit holds more than half of the records or there are fewer than 5 effective units.
+
+Outcome:
+- Accuracy and accuracy differences: 95% from 5 effective units (lowest coverage 0.948; grouped differences conservative).
+- RMSE difference: approximate for records from 5 (lowest 0.922) and 95% from 100; for groups, not reported below 50 effective units and approximate from 50 (lowest 0.928).
+- One head's RMSE: not reported at any size (as low as 0.830 inside the envelope, and 0.872 with very unequal units at 100 or more effective units).
+
+With t3 errors, outside the envelope, the RMSE intervals covered 0.71–0.96, and report.md states the assumption. A data check on the largest unit's share of the squared error or of the difference warns but does not withhold, because withholding lowered t3 coverage instead of raising it. The sign-flip test rejected a true null in 3.8–6.2% of test sets for regression (cells with 10 or more units tested on all null sets; the range Monte Carlo noise gives over several hundred cells) and at most 5.6% for classification. Analysing grouped records as independent records rejected it in up to 45%. The reproductions above pass without their markers: the five-unit test now checks whatever interval Studio reports, and the unit test also covers the similarity split. The release gate's report rows are ordinary checks that recompute the statistics independently. Decision rule, schema and full tables: [bench-probes.md](../bench-probes.md#what-is-reported).
+
 ## D6. Regression probe selection can keep a head worse than the training mean
 
 **Reproduction.**
