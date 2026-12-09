@@ -1,17 +1,54 @@
 {
   "name": "Held-out probe comparison",
-  "date": "2026-12-08",
+  "date": "2026-12-09",
   "task": "regression",
   "test_count": 5,
   "eligible_count": 5,
   "project_id": 1,
   "dataset_fingerprint": "sha256:a01d19ab43ca5893474d5cb18aed47ae98916133c53c4805e6d64c23bfb7b9e9",
   "primary_metric": "RMSE",
-  "bootstrap": {
+  "reference_job_id": 5,
+  "uncertainty": {
     "unit": "record",
+    "unit_rule": null,
+    "unit_source": "fallback",
     "units": 5,
+    "records": 5,
     "seed": 42,
-    "replicates": 1000
+    "nominal_level": 0.95,
+    "estimate": {
+      "method": "Bonett-type log interval for the mean squared error",
+      "status": "approximate",
+      "level": null,
+      "simulated_units": 5,
+      "simulated_coverage": [
+        0.903,
+        0.982
+      ]
+    },
+    "difference": {
+      "definition": "candidate minus reference",
+      "method": "leave-one-unit-out jackknife t interval",
+      "status": "approximate",
+      "level": null,
+      "simulated_units": 5,
+      "simulated_coverage": [
+        0.9265,
+        0.9515
+      ],
+      "test": {
+        "method": "paired sign-flip test",
+        "statistic": "sum over units of candidate minus reference squared errors",
+        "alternative": "two-sided",
+        "null_hypothesis": "the two heads are exchangeable within each unit",
+        "exact_up_to_units": 30,
+        "replicates": 10000
+      }
+    }
+  },
+  "software": {
+    "isd_studio": "0.5.0.dev0",
+    "python": "3.13.5"
   },
   "candidates": [
     {
@@ -109,14 +146,15 @@
       "primary": {
         "estimate": 0.06363339534435992,
         "interval": [
-          0.014203745649976217,
-          0.09452726478292224
+          0.017354594349954802,
+          0.3837487753638138
         ],
         "difference": 0.0,
-        "difference_interval": [
-          0.0,
-          0.0
-        ]
+        "difference_interval": null,
+        "p_value": null,
+        "p_value_exact": null,
+        "smallest_p": null,
+        "differing_units": null
       }
     },
     {
@@ -214,15 +252,25 @@
       "primary": {
         "estimate": 0.07519352218489998,
         "interval": [
-          0.022150634402527073,
-          0.11599688770124787
+          0.02050173943396188,
+          0.45358786031790044
         ],
         "difference": 0.011560126840540058,
         "difference_interval": [
-          -0.062141031328317414,
-          0.0924888177934665
-        ]
+          -0.11891247580023673,
+          0.14203272948131684
+        ],
+        "p_value": 0.75,
+        "p_value_exact": true,
+        "smallest_p": 0.0625,
+        "differing_units": 5
       }
     }
+  ],
+  "warnings": [
+    "Jobs 5 and 7 used a similarity split saved without the unit of each record, so the held-out records are analysed as independent units: when held-out records are related, the intervals are too narrow and the test finds differences too often.",
+    "RMSE intervals for each head are approximate: in simulation (Gaussian and heavy-tailed errors, independent and grouped records), the Bonett-type log interval for the mean squared error contained the true value in 90.3\u201398.2% of test sets with 5 or more units, so no confidence level is claimed.",
+    "Intervals for the differences are approximate: in simulation (Gaussian and heavy-tailed errors, independent and grouped records), the leave-one-unit-out jackknife t interval contained the true value in 92.7\u201395.2% of test sets with 5 or more units, so no confidence level is claimed.",
+    "The sign-flip test cannot give a p-value below 0.05 for job 7 (5 units differ, smallest possible p 0.0625)."
   ]
 }
