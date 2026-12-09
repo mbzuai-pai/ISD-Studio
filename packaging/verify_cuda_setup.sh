@@ -70,7 +70,8 @@ echo "setup took $SECONDS s"
 VENV=$(uv run --no-sync python -c 'from isd_studio.providers import riboloop as r
 print(r.data_root() / r.RUNTIME_REVISION)')
 cat "$VENV/torch-build.json"
-du -sh "$VENV"
+# The apparent size: some file systems report allocated space, which can be far less.
+du -sh --apparent-size "$VENV"
 status
 if ! grep -q '"build": "cuda"' "$VENV/torch-build.json"; then
   echo "FAIL: setup did not install the CUDA build; its reason is above" >&2
@@ -149,8 +150,11 @@ else
   echo "Negative control: a connection from inside must fail"
   unshare -rn .venv/bin/python -I packaging/offline/probe.py blocked
   AIR="$WORK/airgapped"
+  # An empty package cache: nothing from the online installs above can be reused.
+  OFFLINE_CACHE="$WORK/uv-cache-offline"
+  mkdir -p "$OFFLINE_CACHE"
   if command -v strace >/dev/null; then
-    ISD_STUDIO_DATA_DIR="$AIR" unshare -rn strace -f -qq -e trace=connect \
+    ISD_STUDIO_DATA_DIR="$AIR" UV_CACHE_DIR="$OFFLINE_CACHE" unshare -rn strace -f -qq -e trace=connect \
       -o "$WORK/connect.trace" .venv/bin/python packaging/verify_airgapped_setup.py \
       install "$WORK/wheelhouse"
     if grep -E 'AF_INET6?' "$WORK/connect.trace"; then
@@ -159,7 +163,7 @@ else
     fi
     echo "strace: no IP connection was attempted during setup and the predictions"
   else
-    ISD_STUDIO_DATA_DIR="$AIR" unshare -rn .venv/bin/python \
+    ISD_STUDIO_DATA_DIR="$AIR" UV_CACHE_DIR="$OFFLINE_CACHE" unshare -rn .venv/bin/python \
       packaging/verify_airgapped_setup.py install "$WORK/wheelhouse"
     echo "strace is not installed: this shows that setup works without network," \
       "not that no connection was attempted"

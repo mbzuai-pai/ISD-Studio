@@ -53,6 +53,8 @@ Setup never resolves anything. It installs a lock in three steps, each with `--n
 2. The same command with `--no-build-isolation -r source.txt` builds RiboLoop from its hash-checked source archive with the locked hatchling already in the environment, so nothing else is fetched.
 3. `uv pip check` checks the result.
 
+uv still prints `Resolved N packages` for steps 1 and 2. There it only reads the lock's N lines: with `--no-deps` and `--no-index` it adds no package and asks no index.
+
 Setup also removes `UV_*` variables from uv's environment, except `UV_CACHE_DIR`, `UV_PYTHON_INSTALL_DIR`, `UV_NATIVE_TLS` and `UV_HTTP_TIMEOUT`. So `UV_INDEX_URL`, `UV_NO_VERIFY_HASHES` or `UV_CONSTRAINT` cannot change what is installed. These are long-standing, stable uv options; installing from `pylock.toml` directly would need a preview feature. Setup requires uv 0.11.2 or newer, the version CI pins, and refuses an older one with the command that updates it.
 
 ## Sizes
@@ -86,7 +88,7 @@ The CUDA build on Linux brings 15 `nvidia-*` wheels and Triton; the largest are 
     - for the CUDA build, the CPU build's size and NVIDIA's CUDA Toolkit and cuDNN licences.
 
     Setup then creates the environment (`uv venv --no-config --python 3.11`), installs the lock as above, and runs the installed PyTorch once. For the CUDA build, the run computes a small product with an activation on the CPU and on the selected GPU, and the two must agree within 1e-4. If the check fails or times out (300 s), setup removes the environment and fails with the reason and the command that installs the CPU build.
-2. **Working environment.** Setup keeps the installed build, asks nothing and installs nothing, unless `--torch` names the other build. When a usable NVIDIA GPU sits next to an installed CPU build, it prints the command that switches. It never switches on its own. An environment that lacks packages is set up again, with the same consent.
+2. **Working environment.** Setup keeps the installed build, asks nothing and installs nothing, unless `--torch` names the other build. When the checkpoint and head are also present, `--install-riboloop` skips even its licence question: it asks only when something will be downloaded or installed. When a usable NVIDIA GPU sits next to an installed CPU build, it prints the command that switches. It never switches on its own. An environment that lacks packages is set up again, with the same consent.
 3. **Switch.** `--torch cuda` or `--torch cpu` against the other installed build shows the same information and asks first.
     - It moves the old environment aside (`<revision>.previous`), builds the new one, and deletes the old one only after the new one passed its check.
     - On any failure or interrupt it puts the old one back. An interrupted switch is resolved on the next run: the new environment is kept only if its record exists.
@@ -175,7 +177,7 @@ Run on 2026-12-10 on macOS 15.7 (Apple M4 Max), with the CPU build and the locke
 - In `expect-none`, setup installed the 29 wheels by hash, built RiboLoop from its hash-checked archive with the locked hatchling, and passed `uv pip check`. The prediction matched: top label tRNA at 0.999995351, 3.4e-12 from the upstream calculation.
 - The denial log recorded no attempt by Python. With the log working, that shows that no connection was attempted, not only that none was needed.
 
-That wheelhouse was assembled from earlier downloads checked against the lock's hashes, not by one `--riboloop-wheelhouse` run: PyPI ran at about 10 KB/s here. The preparation itself is tested in CI, with downloads replaced by local files. Not run: Linux (see the cluster job below), Windows, and a CUDA wheelhouse.
+That wheelhouse was assembled from earlier downloads checked against the lock's hashes, not by one `--riboloop-wheelhouse` run: PyPI ran at about 10 KB/s here. The preparation itself is tested in CI, with downloads replaced by local files. A CUDA wheelhouse prepared by `--riboloop-wheelhouse` on Linux passed in the cluster run below. Not run: Windows.
 
 ## Package checks
 
@@ -205,11 +207,21 @@ The job asks for one GPU, 8 CPUs, 48 GB and 4 hours; override any of them on the
 1. **GPU and driver**, as `nvidia-smi` reports them, and the Studio commit.
 2. **Studio's environment** (`uv sync` with the `runtime`, `cli` and `mcp` extras, which the gate needs; uv fetches Python 3.11 if needed).
 3. **Provider status before setup.** Expect `recommended_build: "cuda"`, `nvidia_gpu.usable: true` and a `cpu_setup_command`.
-4. **Clean setup**, which chooses the build itself (`--install-riboloop`, answering yes). The job prints the time it took, `torch-build.json` and the environment's size, and stops unless the record says `"build": "cuda"`. The record's `verified` part is the post-install check: the installed PyTorch computed on the GPU.
+4. **Clean setup**, which chooses the build itself (`--install-riboloop`, answering yes). The job prints the time it took, `torch-build.json` and the environment's apparent size (`du --apparent-size`; on some file systems `du` reports allocated space, which can be far less), and stops unless the record says `"build": "cuda"`. The record's `verified` part is the post-install check: the installed PyTorch computed on the GPU.
 5. **The gate's resources**, the same commands as in the [validation report](validation/README.md#rerun-the-validation).
 6. **The device list and a prediction on the GPU.** The prediction must report device `cuda`, the GPU's name as `device_name` and `torch` ending in `+cu128`.
 7. **The release gate on CPU and CUDA**, using the environment setup made; nothing is built by hand. The ledger is in `WORK/gate/results.md`. A failing gate does not stop the job.
 8. **Keeping and switching.** Setup again keeps the CUDA build and downloads nothing new. `--torch cpu` switches, after which the status shows `gpu_unused: true` and a `switch_command`. Setup again keeps the CPU build and prints that command, and `--torch cuda` switches back.
-9. **Air-gapped setup from a CUDA wheelhouse.** `verify_airgapped_setup.py prepare` makes the wheelhouse. Then `install` runs in an unprivileged network namespace (`unshare -rn`), whose only interface is loopback, after a negative control (`probe.py blocked`) shows that a connection from inside fails. `install` runs setup from the wheelhouse, a prediction compared with the upstream calculation, and an embedding on the GPU within 2e-4 of the CPU's. Where `strace` is installed, the job records every `connect` call and fails on any IP connection attempt. Where the node does not allow unprivileged namespaces, the step says it was not run; it then needs `packaging/offline/linux-netns.sh` and sudo.
+9. **Air-gapped setup from a CUDA wheelhouse.** `verify_airgapped_setup.py prepare` makes the wheelhouse. Then `install` runs in an unprivileged network namespace (`unshare -rn`), whose only interface is loopback, with an empty uv package cache, after a negative control (`probe.py blocked`) shows that a connection from inside fails. `install` runs setup from the wheelhouse, a prediction compared with the upstream calculation, and an embedding on the GPU within 2e-4 of the CPU's. Where `strace` is installed, the job records every `connect` call and fails on any IP connection attempt. Where the node does not allow unprivileged namespaces, the step says it was not run; it then needs `packaging/offline/linux-netns.sh` and sudo.
 
-Report steps 1, 4 (time, size and record), 6 and 9, and the gate ledger. Delete `WORK` afterwards. Windows with the CUDA build has not been run anywhere yet.
+Report steps 1, 4 (time, size and record), 6 and 9, and the gate ledger. Delete `WORK` afterwards.
+
+**Run on 2026-12-10**, at `ec04f1f`, whose setup code is that of this page, on Linux x86_64 with an NVIDIA RTX 5000 Ada (compute capability 8.9) and an NVIDIA driver of branch 570. The evidence is in [#78](https://github.com/mbzuai-pai/ISD-Studio/pull/78).
+
+- **Setup:** a clean setup chose the CUDA build by itself and showed the full consent text before fetching. It took 123 s, and the environment took 7.12 GB, as stated. The post-install check computed on the GPU.
+- **Prediction:** it ran on `cuda` with PyTorch `2.9.1+cu128`.
+- **Release gate:** on CPU and CUDA it exited 0 with 643 checks, and every CUDA row had the same status as with the hand-built environment of the earlier CUDA run.
+- **Switching:** to the CPU build and back worked. In between, the status showed `gpu_unused: true` and the switch command. A running service dropped `cuda` from its device list after the switch to CPU, and refused a `cuda` job with 422. It offered `cuda` again after switching back.
+- **Air-gapped:** the install from a CUDA wheelhouse (46 files, 4.11 GB, the same lock) passed twice in a network namespace with only loopback, the second time with an empty package cache. A trace recorded no connection attempt.
+
+Not run: an NVIDIA driver older than branch 570 (the path between NVIDIA's minimum, branch 525, and 570 included), and Windows with the CUDA build.

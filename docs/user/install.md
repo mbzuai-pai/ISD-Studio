@@ -134,7 +134,7 @@ Studio chooses the PyTorch build from what your computer has, and always shows t
 | Linux ARM (aarch64) | 155 MB (605 MB installed) | 3.7 GB (6.2 GB installed) |
 | Windows x86_64 | 157 MB (578 MB installed) | 2.9 GB (4.7 GB installed) |
 
-Each size is the download and, in brackets, the disk space once installed, measured for everything setup installs in the provider environment: PyTorch, Transformers, the RiboLoop runtime and their dependencies. Setup also shows them before it downloads anything. They do not include the checkpoint and head (about 40 MB). The CUDA build is larger because it brings NVIDIA's CUDA libraries, which NVIDIA licenses under its own terms; Studio does not include them in anything it distributes. Setting up the CUDA build has not yet been tried on a real NVIDIA GPU, on Linux or Windows; if you try it, please report what you see during the [beta](beta.md).
+Each size is the download and, in brackets, the disk space once installed, measured for everything setup installs in the provider environment: PyTorch, Transformers, the RiboLoop runtime and their dependencies. Setup also shows them before it downloads anything. They do not include the checkpoint and head (about 40 MB). The CUDA build is larger because it brings NVIDIA's CUDA libraries, which NVIDIA licenses under its own terms; Studio does not include them in anything it distributes. The CUDA build was set up on Linux with an NVIDIA RTX 5000 Ada (driver branch 570): setup chose it by itself, and predictions and the release checks ran on the GPU. It has not yet been tried on Windows or with a driver older than branch 570; if you try it, please report what you see during the [beta](beta.md).
 
 To install the CPU build on a computer with a supported NVIDIA GPU, add `--torch cpu` to the command, or answer `c` at the prompt:
 
@@ -202,7 +202,7 @@ To set up the RiboLoop provider on a computer without network access, download i
 
 The wheelhouse holds the same separately licensed packages that setup would otherwise download, including NVIDIA's libraries in the CUDA build. Copy it only to computers where you may use them under their licences; see [Licences](licensing.md).
 
-We checked this on macOS 15 on Apple Silicon with the CPU build. Inside the macOS sandbox profile described above, which blocks every outgoing connection, setup ran from a wheelhouse and a prediction followed. The prediction matched the upstream calculation, and the sandbox's log recorded no attempt to connect. It has not been checked on Linux or Windows, or with the CUDA build.
+We checked this on macOS 15 on Apple Silicon with the CPU build. Inside the macOS sandbox profile described above, which blocks every outgoing connection, setup ran from a wheelhouse and a prediction followed. The prediction matched the upstream calculation, and the sandbox's log recorded no attempt to connect. On Linux, setup from a CUDA wheelhouse and a prediction ran inside a network namespace with only a loopback interface, with an empty package cache, and a trace recorded no attempt to connect. It has not been checked on Windows.
 
 ## Other models and heads
 
@@ -217,6 +217,6 @@ The tutorials use the smallest backbone. Studio's registry lists four RiboLoop c
 
 ## Desktop app
 
-The desktop app will arrive with the version 1.0 installers. Until then, use Studio from the command line, from Python, through its REST API or from an AI agent, as described in [Scripts and AI agents](interfaces.md). The desktop app will use the same local service and the same default data folder, so resources you set up here will also be available to it.
+ISD Studio also has a desktop app. It runs the same local service and uses the same default data folder, so the resources you set up here are available to it too. CI builds it for macOS (a `.dmg`), Windows (an `.exe` installer) and Linux (a `.deb` package) on every change. Installers are published with each release, the macOS and Windows ones signed; this guide installs Studio from source instead. Without the desktop app, use Studio from the command line, from Python, through its REST API or from an AI agent, as described in [Scripts and AI agents](interfaces.md).
 
 If something goes wrong, see [Troubleshooting](troubleshooting.md).

@@ -320,6 +320,30 @@ def create_runtime(
     return record
 
 
+def wheelhouse_build(wheelhouse: Path) -> str:
+    """The build a wheelhouse's manifest names (its files are checked before installing)."""
+    try:
+        manifest = json.loads((wheelhouse / tb.WHEELHOUSE_MANIFEST).read_text("utf-8"))
+        build = manifest["build"]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise SystemExit(
+            f"{wheelhouse} is not a RiboLoop wheelhouse ({exc}). Prepare one with: "
+            + setup_command("--riboloop-wheelhouse", "FOLDER")
+        ) from exc
+    if build not in ("cpu", "cuda"):
+        raise SystemExit(f"The wheelhouse names no known build ({build!r}).")
+    return str(build)
+
+
+def runtime_kept(root: Path, requested: str) -> bool:
+    """Whether setup keeps the installed environment as it is and installs nothing."""
+    venv = root / RUNTIME_REVISION
+    if venv.with_name(venv.name + ".previous").exists() or not runtime_ready(root):
+        return False
+    current = tb.installed_version(venv)
+    return current is not None and requested in ("auto", tb.build_of(current))
+
+
 def ensure_runtime(
     root: Path,
     requested: Literal["auto", "cpu", "cuda"] = "auto",
@@ -333,22 +357,14 @@ def ensure_runtime(
     A working environment keeps its build unless ``requested`` names the other one:
     setup never switches on its own and then installs nothing.
     """
-    uv = uv_program()
     os_name, machine = tb.system()
-    files = None
     if wheelhouse is not None:
-        manifest, files = wheelhouse_lock(wheelhouse)
-        if requested not in ("auto", manifest["build"]):
+        built = wheelhouse_build(wheelhouse)
+        if requested not in ("auto", built):
             raise SystemExit(
-                f"The wheelhouse holds the {manifest['build']} build, not the "
-                f"{requested} build."
+                f"The wheelhouse holds the {built} build, not the {requested} build."
             )
-        requested = manifest["build"]
-    report = None if os_name == "Darwin" else tb.nvidia_smi()
-    try:
-        choice = tb.choose(os_name, machine, report, requested)
-    except ValueError as exc:
-        raise SystemExit(str(exc)) from exc
+        requested = built  # type: ignore[assignment]
     root.mkdir(parents=True, exist_ok=True)
     venv = root / RUNTIME_REVISION
     previous = venv.with_name(venv.name + ".previous")
@@ -360,22 +376,28 @@ def ensure_runtime(
         else:
             shutil.rmtree(venv, ignore_errors=True)
             previous.rename(venv)
-    current = tb.installed_version(venv) if runtime_ready(root) else None
-    if current is not None and (
-        requested == "auto" or tb.build_of(current) == choice.build
-    ):
+    report = None if os_name == "Darwin" else tb.nvidia_smi()
+    if runtime_kept(root, requested):
+        current = tb.installed_version(venv)
         print(f"PyTorch {current} is installed; setup keeps it and installs nothing.")
-        if (
-            requested == "auto"
-            and tb.build_of(current) == "cpu"
-            and choice.build == "cuda"
-        ):
-            print(
-                f"The {choice.gpu.name if choice.gpu else 'NVIDIA GPU'} could use the "
-                "CUDA build. To switch, run: "
-                + setup_command("--install-riboloop", "--torch", "cuda")
-            )
+        if requested == "auto" and current and tb.build_of(current) == "cpu":
+            usable = tb.choose(os_name, machine, report)
+            if usable.build == "cuda":
+                print(
+                    f"The {usable.gpu.name if usable.gpu else 'NVIDIA GPU'} could use "
+                    "the CUDA build. To switch, run: "
+                    + setup_command("--install-riboloop", "--torch", "cuda")
+                )
         return
+    uv = uv_program()
+    files = None
+    if wheelhouse is not None:
+        _manifest, files = wheelhouse_lock(wheelhouse)
+    try:
+        choice = tb.choose(os_name, machine, report, requested)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    current = tb.installed_version(venv) if runtime_ready(root) else None
     if wheelhouse is not None:
         held = f"The wheelhouse holds the {choice.build.upper()} build."
         reason = (
@@ -474,6 +496,23 @@ def install(argv: Sequence[str] = ()) -> None:
         "--riboloop-wheelhouse",
     )
     args = parser.parse_args(list(argv))
+    root = data_root()
+    resources = [
+        (repo, revision, files)
+        for repo, revision, files in (
+            (MODEL, MODEL_REVISION, MODEL_FILES),
+            (HEADS, HEAD_REVISION, HEAD_FILES),
+        )
+        if not all((root / revision / item).is_file() for item in files)
+    ]
+    requested = args.torch
+    if args.wheelhouse is not None:
+        requested = wheelhouse_build(args.wheelhouse)
+    if not resources and runtime_kept(root, requested):
+        # Nothing to download or install: no licence question.
+        ensure_runtime(root, args.torch, args.wheelhouse)
+        print(f"RiboLoop is already set up; nothing was downloaded. Resources: {root}")
+        return
     print(
         "Optional RiboLoop provider for noncommercial use.\n"
         "Code: PolyForm Noncommercial 1.0.0 — https://github.com/mbzuai-pai/RiboLoop/blob/"
@@ -487,14 +526,8 @@ def install(argv: Sequence[str] = ()) -> None:
         "Download these separately licensed resources? [y/N] "
     ).strip().lower() not in {"y", "yes"}:
         return
-    root = data_root()
     ensure_runtime(root, args.torch, args.wheelhouse)
-    for repo, revision, files in (
-        (MODEL, MODEL_REVISION, MODEL_FILES),
-        (HEADS, HEAD_REVISION, HEAD_FILES),
-    ):
-        if all((root / revision / item).is_file() for item in files):
-            continue  # already here, for example copied for an offline installation
+    for repo, revision, files in resources:
         if args.wheelhouse is not None:
             raise SystemExit(
                 f"{repo} at {revision[:8]} is not in {root / revision}. Without "

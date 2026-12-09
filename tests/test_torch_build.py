@@ -1120,9 +1120,53 @@ def test_install_passes_the_build_choice_and_wheelhouse(
         raise SystemExit("stop")
 
     monkeypatch.setattr(rl, "ensure_runtime", ensure)
+    folder = tmp_path / "w"
+    folder.mkdir()
+    (folder / tb.WHEELHOUSE_MANIFEST).write_text(json.dumps({"build": "cpu"}))
     with pytest.raises(SystemExit):
-        rl.install(["--torch", "cpu", "--wheelhouse", str(tmp_path / "w")])
-    assert seen == [("cpu", tmp_path / "w")]
+        rl.install(["--torch", "cpu", "--wheelhouse", str(folder)])
+    assert seen == [("cpu", folder)]
+
+
+def test_setup_asks_nothing_when_it_installs_nothing(
+    setup: Callable[..., FakeSetup],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("ISD_STUDIO_DATA_DIR", str(tmp_path))
+    root = rl.data_root()
+    setup(None)
+    rl.ensure_runtime(root, ask=answers("y"))
+    for revision, files in (
+        (rl.MODEL_REVISION, rl.MODEL_FILES),
+        (rl.HEAD_REVISION, rl.HEAD_FILES),
+    ):
+        for name in files:
+            (root / revision / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / revision / name).write_text("")
+
+    def no_question(prompt: str) -> str:
+        raise AssertionError(f"asked: {prompt}")
+
+    monkeypatch.setattr("builtins.input", no_question)
+    fake = setup(tb.NvidiaReport((ADA,)))
+    rl.install([])
+    out = capsys.readouterr().out
+    assert "setup keeps it and installs nothing" in out
+    assert "already set up; nothing was downloaded" in out
+    assert "--install-riboloop --torch cuda" in out  # the GPU could be used
+    assert fake.calls == []
+    # Asking for the other build is an installation: the licence question comes first.
+    asked: list[str] = []
+
+    def decline(prompt: str) -> str:
+        asked.append(prompt)
+        return "n"
+
+    monkeypatch.setattr("builtins.input", decline)
+    rl.install(["--torch", "cuda"])
+    assert asked == ["Download these separately licensed resources? [y/N] "]
 
 
 def test_runtime_entry_point_accepts_setup_options(tmp_path: Path) -> None:
