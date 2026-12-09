@@ -91,6 +91,10 @@ def main() -> None:
     import torch
 
     torch.set_grad_enabled(False)
+    # FP32 means FP32 (D9): no TF32 in cuDNN or CUDA matrix products. The first CUDA run
+    # (9cb6e6c) predates this line and used cuDNN's default TF32.
+    torch.backends.cudnn.allow_tf32 = False
+    torch.backends.cuda.matmul.allow_tf32 = False
     ref = load(args.repo / "packaging/check_scientific_reference.py", "reference")
     gate = load(args.repo / "packaging/check_scientific_validation.py", "gate")
     root = args.data / "providers/riboloop"

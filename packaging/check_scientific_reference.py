@@ -775,4 +775,9 @@ if __name__ == "__main__":
     payload = json.load(sys.stdin)
     torch = _torch()
     torch.set_grad_enabled(False)
+    # FP32 means FP32 (D9): by default cuDNN runs float32 convolutions and recurrent
+    # layers in TF32 on NVIDIA GPUs (10 mantissa bits), which moves the structure and
+    # interface heads by up to 8.6e-4. The reference computes at the precision it names.
+    torch.backends.cudnn.allow_tf32 = False
+    torch.backends.cuda.matmul.allow_tf32 = False
     print(json.dumps(OPERATIONS[payload["op"]](payload), allow_nan=False))

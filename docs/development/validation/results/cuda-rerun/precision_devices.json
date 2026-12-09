@@ -1,0 +1,101 @@
+{
+  "torch": "2.9.1+cu128",
+  "cuda": "12.8",
+  "device_name": "NVIDIA RTX 5000 Ada Generation",
+  "bf16_supported": true,
+  "heads": {
+    "rna_classification": {
+      "records": [
+        76,
+        42,
+        64,
+        256,
+        1022
+      ],
+      "comparisons": {
+        "cuda/float32 vs cpu/float32": {
+          "max_abs": 1.9073486328125e-06,
+          "top_label_changes": 0,
+          "records": 5
+        },
+        "cuda/bfloat16 vs cpu/bfloat16": {
+          "max_abs": 0.008642226457595825,
+          "top_label_changes": 0,
+          "records": 5
+        },
+        "cpu/bfloat16 vs cpu/float32": {
+          "max_abs": 0.013247191905975342,
+          "top_label_changes": 0,
+          "records": 5
+        },
+        "cuda/bfloat16 vs cuda/float32": {
+          "max_abs": 0.007702261209487915,
+          "top_label_changes": 0,
+          "records": 5
+        }
+      }
+    },
+    "secondary_structure": {
+      "records": [
+        76,
+        42,
+        64,
+        256,
+        499
+      ],
+      "comparisons": {
+        "cuda/float32 vs cpu/float32": {
+          "max_abs": 2.771615982055664e-06,
+          "pair_calls_changed": 0,
+          "pair_calls": 162618
+        },
+        "cuda/bfloat16 vs cpu/bfloat16": {
+          "max_abs": 0.020396649837493896,
+          "pair_calls_changed": 23,
+          "pair_calls": 162618
+        },
+        "cpu/bfloat16 vs cpu/float32": {
+          "max_abs": 0.021624445915222168,
+          "pair_calls_changed": 15,
+          "pair_calls": 162618
+        },
+        "cuda/bfloat16 vs cuda/float32": {
+          "max_abs": 0.020473629236221313,
+          "pair_calls_changed": 16,
+          "pair_calls": 162618
+        }
+      }
+    },
+    "rna_protein_binding": {
+      "records": [
+        100,
+        100,
+        100,
+        100,
+        100
+      ],
+      "comparisons": {
+        "cuda/float32 vs cpu/float32": {
+          "max_abs": 1.1324882507324219e-06,
+          "top_label_changes": 0,
+          "records": 5
+        },
+        "cuda/bfloat16 vs cpu/bfloat16": {
+          "max_abs": 0.008294761180877686,
+          "top_label_changes": 0,
+          "records": 5
+        },
+        "cpu/bfloat16 vs cpu/float32": {
+          "max_abs": 0.004252731800079346,
+          "top_label_changes": 0,
+          "records": 5
+        },
+        "cuda/bfloat16 vs cuda/float32": {
+          "max_abs": 0.01052546501159668,
+          "top_label_changes": 0,
+          "records": 5
+        }
+      }
+    }
+  }
+}

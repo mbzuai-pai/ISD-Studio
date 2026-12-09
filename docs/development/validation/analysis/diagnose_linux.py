@@ -6,7 +6,9 @@ started as Studio starts it (``-I models_worker.py predict MODEL CHECKPOINT HEAD
     ISD_STUDIO_DATA_DIR=... python diagnose_linux.py --repo CHECKOUT --output diagnose.json
 
 1. FP32 pair-ResNet (secondary_structure) and BiGRU (molecular_interface) heads: CUDA
-   against CPU, with cuDNN's default TF32 and with NVIDIA_TF32_OVERRIDE=0.
+   against CPU, as Studio's worker runs them (no environment override) and with
+   NVIDIA_TF32_OVERRIDE=0. At 9cb6e6c the worker left cuDNN's default TF32 on; from #63's
+   D9 fix it switches TF32 off itself.
 2. 160M-Beta rna_protein_binding, the gate's five 100-nt records: all five in one request
    (at BF16 Studio runs equal-length records four to a forward pass) against one record per
    request; BF16 and FP32, CPU and CUDA.
@@ -159,7 +161,7 @@ def main() -> None:
             cpu = worker(root, model, workflow, records, "cpu", "float32")
             entry: dict[str, Any] = {}
             for label, extra in (
-                ("cuda default (TF32 allowed in cuDNN)", None),
+                ("cuda, no environment override", None),
                 ("cuda NVIDIA_TF32_OVERRIDE=0", {"NVIDIA_TF32_OVERRIDE": "0"}),
             ):
                 cuda = worker(root, model, workflow, records, "cuda", "float32", extra)

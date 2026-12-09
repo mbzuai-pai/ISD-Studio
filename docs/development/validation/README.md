@@ -4,7 +4,7 @@ This report records how ISD Studio's scientific results were checked against nam
 
 Validated: Studio at commit `72e07d9` (main `014601c`, which includes MCP from #46, plus the validation code), on 2026-12-09. Hardware measured at `146e0da` (no Studio change between them).
 
-**CUDA on Linux.** The gate, the real-resource tests and the benchmark also ran on an NVIDIA RTX 5000 Ada under Linux, at `9cb6e6c` (the head of [#63](https://github.com/mbzuai-pai/ISD-Studio/pull/63)). That run found D9–D12; see [CUDA run](#cuda-run-nvidia-rtx-5000-ada-linux). Its ledger is kept apart from the Apple one, in [results/cuda/](results/cuda/results.md).
+**CUDA on Linux.** The gate, the real-resource tests and the benchmark also ran on an NVIDIA RTX 5000 Ada under Linux, at `9cb6e6c` (the head of [#63](https://github.com/mbzuai-pai/ISD-Studio/pull/63)). That run found D9–D12, and a re-run at #63's head `c60eca7` verified the D9 and D10 fixes and found D13; see [CUDA run](#cuda-run-nvidia-rtx-5000-ada-linux). Its ledger is kept apart from the Apple one, in [results/cuda/](results/cuda/results.md).
 
 ## Summary
 
@@ -43,6 +43,7 @@ The release gate ran 615 checks on CPU and the Apple GPU (Apple M4 Max) in 35 mi
 | [D12](discrepancies.md#d12-provider-setup-installs-cpu-only-pytorch) Provider setup installs CPU-only PyTorch; no CUDA as shipped (CUDA run) | Medium | If v1.0 claims CUDA | Fix for v1.0, separate change after #63 |
 | [D9](discrepancies.md#d9-on-cuda-fp32-structure-and-interface-heads-run-with-tf32) FP32 structure and interface heads use TF32 on CUDA (CUDA run) | Low–Medium | No | Fix for v1.0 in #63 (TF32 off) |
 | [D11](discrepancies.md#d11-the-gates-helper-tolerance-is-below-fp32-rounding-for-large-activations) Gate's SAE helper tolerance is below FP32 rounding on Linux (CUDA run) | Low (tooling) | No | Gate rule corrected in #68 |
+| [D13](discrepancies.md#d13-a-linux-cpu-result-changed-once-between-identical-runs) A Linux CPU result changed once between identical runs (re-run) | Low–Medium | No, unless it recurs | Pending |
 
 **Scope.** One machine (Apple M4 Max), CPU and Apple GPU; at most six records per check; the default training seed of each head; the pinned revisions below. Within that scope, Studio agrees with the upstream RiboLoop calculations it wraps:
 
@@ -381,7 +382,7 @@ The Apple ledger at the same commit, with 619 checks, 573 passed and none failed
 | [D10](discrepancies.md#d10-at-bf16-a-records-output-depends-on-the-records-that-share-its-forward-pass): at BF16, a record's output depends on the records that share its forward pass | 3 rows for 160M-Beta PUM2: requested BF16 on CPU, batch on CUDA, default precision on CUDA | 0.0089 on CPU, 0.0086 on CUDA (limit 5e-5); the record run alone matches exactly | 0 on CPU and MPS; pass |
 | [D11](discrepancies.md#d11-the-gates-helper-tolerance-is-below-fp32-rounding-for-large-activations): the gate's 1e-5 absolute tolerance between Studio and the released helper is below FP32 rounding | 22 published-example rows: 160M16X-T2 to T5 on CPU (10) and CUDA (11), and 100M16X-Final g5793 on CUDA | 1.1e-5 to 1.5e-4, at most 1.3e-6 of the peak. Positions exact; peaks within 0.86% of the published values (limit 3%) | 0; pass |
 
-Status of these causes: D9 and D10 are being fixed in #63, and #63 is held until a re-run on CUDA and Linux CPU confirms them. D11 is corrected in this PR: the gate now uses the FP32 rounding bound of the helper's encode, with control rows showing it still rejects wrong answers (see [Tolerances](#tolerances) and [D11](discrepancies.md#d11-the-gates-helper-tolerance-is-below-fp32-rounding-for-large-activations)). On the Mac, the corrected Atlas and evidence areas pass all 330 checks.
+Status of these causes: D9 and D10 are fixed in #63, verified on CUDA and Linux CPU at its head `c60eca7` (see [the re-run](#re-run-at-63s-head-c60eca7)). D11 is corrected in this PR: the gate now uses the FP32 rounding bound of the helper's encode, with control rows showing it still rejects wrong answers (see [Tolerances](#tolerances) and [D11](discrepancies.md#d11-the-gates-helper-tolerance-is-below-fp32-rounding-for-large-activations)). On the Mac, the corrected Atlas and evidence areas pass all 330 checks.
 
 The ledgers can be compared row by row with the Apple run at the same commit:
 - **Rows that name no accelerator (358).** 347 have the same status on Linux. The 11 that differ are D10 (1) and D11 (10).
@@ -479,6 +480,61 @@ uv pip install --python <provider>/bin/python --torch-backend cu128 "riboloop @ 
 ```
 
 Stage the resources as in [Rerun the validation](#rerun-the-validation). Then run the gate with `--devices cpu cuda` and `packaging/benchmark.py`. The two analysis scripts document their own invocation.
+
+### Re-run at #63's head `c60eca7`
+
+On 2026-12-10, Studio at `c60eca7`, the head of #63 with the D9 and D10 fixes and `main` merged in. The gate ran with this PR's changes applied (the D11 rule and a reference that switches TF32 off), on the same GPU model, driver and PyTorch build. No TF32 override was set in the environment. Results: [results/cuda-rerun/](results/cuda-rerun/results.md).
+
+| Step | Result |
+| --- | --- |
+| Full test suite (`pytest`) | 309 passed, 16 skipped, 2 expected failures |
+| Real-resource tests (`tests/scientific`) | 134 passed, 2 expected failures (D2) |
+| Release gate, run 2 (reference still with cuDNN's TF32) | 641 checks: 604 passed, 2 failed, 2 known (D2), 33 characterisations |
+| Release gate, run 3 (reference without TF32) | 641 checks: 601 passed, 5 failed, 2 known (D2), 33 characterisations, none not run |
+| Re-run on the run-3 node of the 5 rows that failed there (160M-Beta embeddings, 33M16X-T5 Atlas, CPU) | 18 checks, all passed, with the values of runs 1 and 2 |
+
+**What moved, against the first CUDA run.**
+- All 40 earlier failures pass: D9 (15 rows), D10 (3) and D11 (22).
+- The 11 D4 rows moved from known to pass, from #65.
+- The D2 probes row is now named for 10 units instead of 9, after #64's split.
+- The 22 helper-rule control rows are new, and pass.
+
+Two things failed that are not Studio defects in #63:
+- **Run 2.** `160M-Beta secondary_structure single (cuda)` and `batch (cuda)` failed by 6.2e-4 and 7.3e-4. This head's card declares BF16, so the gate's reference ran it on CUDA, still with cuDNN's TF32, against a Studio that no longer uses it. The reference now switches TF32 off, and in run 3 both rows pass at 0 ([D9](discrepancies.md#d9-on-cuda-fp32-structure-and-interface-heads-run-with-tf32)).
+- **Run 3.** Five CPU rows failed: 160M-Beta K=T5 embeddings (9.5e-4 against 2e-4), and the 33M16X-T5 Atlas activations, attention and stage RMS at 1,022 nt (0.19 against 0). They passed with identical values in runs 1 and 2, and again in a re-run on the same node. In run 3 the reference's own value moved. This intermittent difference on Linux CPU is recorded as [D13](discrepancies.md#d13-a-linux-cpu-result-changed-once-between-identical-runs); it was not reproduced.
+
+**D9 without the override.** Studio's worker runs on CUDA as it ships, with no environment override, compared with CPU at FP32 ([diagnostics](results/cuda-rerun/diagnose_linux.json)):
+
+| Head | CUDA vs CPU, Studio's settings | With `NVIDIA_TF32_OVERRIDE=0` | First run (TF32 in cuDNN) |
+| --- | ---: | ---: | ---: |
+| 10M-Alpha structure | 4.3e-6 | 4.3e-6 | 5.6e-4 |
+| 10M-Alpha interface | 4.1e-6 | 4.1e-6 | 2.3e-4 |
+| 33M-Beta structure | 4.0e-6 | 4.0e-6 | 7.1e-4 |
+| 33M-Beta interface | 4.2e-6 | 4.2e-6 | 3.3e-4 |
+| 160M-Beta structure (FP32 requested) | 2.4e-6 | 2.4e-6 | 8.0e-4 |
+| 160M-Beta interface | 1.2e-5 | 1.2e-5 | 3.0e-4 |
+
+All are within the gate's 5e-5. In the gate, every FP32 structure and interface row on CUDA passes, and `predict CPU vs cuda` is 5.6e-6.
+
+**D10.** Studio's worker took one request of the five PUM2 records, then one request per record. At BF16, the difference is 0 for every record, on Linux CPU and on CUDA; at FP32 (still batched) it is at most 7.7e-7. On CUDA, Studio's default for PUM2 now equals upstream BF16 exactly (0, and 0.0105 from FP32). The D8 row passes for all three BF16 heads.
+
+**Throughput of one record per pass** (CUDA, 160M-Beta, 300 records, `predict_batch`, median of three, process start and model load included):
+
+| Head | BF16, one per pass | FP32, four per pass | Per record, BF16 / FP32 |
+| --- | --- | --- | ---: |
+| PUM2 (100 nt) | 6.0 s; 8.2 ms per record | 5.9 s; 8.0 ms per record | 1.03 |
+| ncRNA (64–512 nt) | 6.3 s; 9.6 ms per record | 13.1 s; 32.1 ms per record | 0.30 |
+
+The per-record time excludes the fixed cost of a job, about 3.5 s, measured with one record. One record per pass costs PUM2 3%. For ncRNA, BF16 is 3.3 times faster, because FP32 batches pad each record to the longest in its batch.
+
+**CPU against CUDA without TF32** (three 160M-Beta heads, the same table as above, [results](results/cuda-rerun/precision_devices.json)). At FP32, structure now agrees to 2.8e-6 with no pair call changed (9.3e-4 and one call with TF32). The other values are unchanged:
+- ncRNA: 1.9e-6 at FP32 and 0.0086 at BF16;
+- structure: 0.020 at BF16, with 23 of 162,618 pair calls changed;
+- PUM2: 1.1e-6 at FP32 and 0.0083 at BF16.
+
+**D11 on Linux.**
+- All 44 published-example rows pass on CPU and all 44 on CUDA. The largest gap uses 0.085% (CPU) and 0.25% (CUDA) of its FP32 bound.
+- The 22 control rows pass; the FP32-backbone control is rejected at 2 to 30 times its bound.
 
 ## What was not verified
 
