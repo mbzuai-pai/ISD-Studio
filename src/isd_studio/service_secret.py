@@ -477,6 +477,20 @@ if sys.platform == "win32":
     def user_sid() -> str:
         return _user_sid()
 
+    _advapi32.ConvertStringSidToSidW.argtypes = [
+        wintypes.LPCWSTR,
+        ctypes.POINTER(wintypes.LPVOID),
+    ]
+
+    def full_sid(text: str) -> str:
+        """A SID as SDDL writes it, which may be an alias such as LA, in S-1-... form."""
+        sid = wintypes.LPVOID()
+        _check(_advapi32.ConvertStringSidToSidW(text, ctypes.byref(sid)))
+        try:
+            return _sid_string(sid.value)
+        finally:
+            _kernel32.LocalFree(sid)
+
 else:
 
     def _windows_private_directory(path: Path) -> None:

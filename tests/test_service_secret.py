@@ -318,7 +318,9 @@ def _windows_aces(path: Path) -> tuple[str, str, list[list[str]]]:
     )
     assert found, sddl
     aces = [ace.split(";") for ace in re.findall(r"\(([^)]*)\)", found["aces"])]
-    return found["owner"], found["flags"], aces
+    # SDDL abbreviates some account SIDs, such as the built-in Administrator's (LA).
+    full = service_secret.full_sid  # type: ignore[attr-defined]
+    return full(found["owner"]), found["flags"], [[*a[:5], full(a[5])] for a in aces]
 
 
 def test_the_record_is_private_to_its_owner_and_removed_on_stop(
