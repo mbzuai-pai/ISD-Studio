@@ -4,7 +4,12 @@ import random
 
 import pytest
 
-from isd_studio.bench import Strategy, dataset_fingerprint, split_records
+from isd_studio.bench import (
+    Strategy,
+    _similarity_groups,
+    dataset_fingerprint,
+    split_records,
+)
 from isd_studio.workspace import Record
 
 from . import gate
@@ -107,6 +112,7 @@ def test_train_example_fingerprint_matches_the_published_example() -> None:
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="D3: default 3-mer Jaccard >= 0.8 links unrelated RNAs of 150 nt or more",
 )
 def test_default_similarity_rule_does_not_link_unrelated_long_rnas() -> None:
@@ -115,21 +121,29 @@ def test_default_similarity_rule_does_not_link_unrelated_long_rnas() -> None:
         {"id": f"u{i}", "sequence": "".join(rng.choice("ACGU") for _ in range(300))}
         for i in range(12)
     ]
-    split = split_records(records(rows), strategy="similarity", seed=1)
-    # Unrelated random sequences share no homology, so each should be its own component.
-    assert len(set(split["assignments"].values())) == 3
-    assert GATE.kmer_jaccard(rows[0]["sequence"], rows[1]["sequence"]) < 0.8
+    # Unrelated random sequences share no homology: each should be its own component.
+    components = _similarity_groups(records(rows), 0.8, 3)
+    assert len(components) == len(rows)
 
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="D3: default 3-mer Jaccard >= 0.8 misses 90%-identity relatives of tRNA length",
 )
-def test_default_similarity_rule_links_close_relatives_of_trna_length() -> None:
+def test_default_similarity_split_keeps_close_relatives_of_trna_length_together() -> (
+    None
+):
     rng = random.Random(5)
-    pairs = []
-    for _ in range(20):
+    rows = []
+    for i in range(20):
         root = "".join(rng.choice("ACGU") for _ in range(76))
-        pairs.append(GATE.kmer_jaccard(root, mutate(root, 0.10, rng)))
-    # Relatives at 90% identity should be linked (and so kept in one partition).
-    assert min(pairs) >= 0.8
+        rows.append({"id": f"r{i}", "sequence": root})
+        rows.append({"id": f"r{i}-m", "sequence": mutate(root, 0.10, rng)})
+    split = split_records(records(rows), strategy="similarity", seed=1)
+    # Relatives at 90% identity belong in the same partition.
+    separated = sum(
+        split["assignments"][f"r{i}"] != split["assignments"][f"r{i}-m"]
+        for i in range(20)
+    )
+    assert separated == 0

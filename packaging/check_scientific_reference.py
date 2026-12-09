@@ -207,7 +207,9 @@ def _activation(config: dict[str, Any], raw: Any) -> Any:
 def predict(request: dict[str, Any]) -> dict[str, Any]:
     torch = _torch()
     handle, workflow = request["model"], request["workflow"]
-    model, tokenizer = load_backbone(handle, request["checkpoint"])
+    model, tokenizer = load_backbone(
+        handle, request["checkpoint"], request.get("dtype", "float32")
+    )
     studio = json.loads(Path(request["studio_path"]).read_text())
     head = config = None
     head_info: dict[str, Any] = {}
@@ -222,10 +224,12 @@ def predict(request: dict[str, Any]) -> dict[str, Any]:
             "activation": config["output"].get("activation"),
             "threshold": config["output"].get("threshold"),
             "labels": config["output"].get("labels"),
+            "precision": config["input"].get("precision"),
         }
     deltas: list[dict[str, float]] = []
     exact_mismatches: list[str] = []
     borderline = 0
+    top_label_changes = pair_changes = 0
     first: dict[str, Any] = {}
     with torch.inference_mode():
         for got, source in zip(studio["records"], request["records"], strict=True):
@@ -260,7 +264,7 @@ def predict(request: dict[str, Any]) -> dict[str, Any]:
                 first = first or {"log_odds": expected[0]}
                 continue
             assert head is not None and config is not None
-            nt = states(model, handle, encoded, request["depth"])
+            nt = states(model, handle, encoded, request["depth"]).float()
             pooled = config["input"]["state"] == "mean of nucleotide states"
             raw = head(nt.mean(0, keepdim=True)) if pooled else head(nt)
             probs = _activation(config, raw)
@@ -275,6 +279,7 @@ def predict(request: dict[str, Any]) -> dict[str, Any]:
                     exact_mismatches.append(f"{source['id']}: ranking")
                 deltas.append(diff(values, [by_label[label] for label in got_labels]))
                 top = max(by_label, key=by_label.__getitem__)
+                top_label_changes += got_labels[0] != top
                 first = first or {"top": top, "probability": by_label[top]}
             elif workflow == "secondary_structure":
                 cutoff = float(config["output"]["threshold"])
@@ -292,6 +297,7 @@ def predict(request: dict[str, Any]) -> dict[str, Any]:
                 changed = {tuple(p) for p in out["candidate_pairs"]} ^ {
                     tuple(p) for p in expected_pairs
                 }
+                pair_changes += len(changed)
                 if any(not bool(near[i - 1, j - 1]) for i, j in changed):
                     exact_mismatches.append(f"{source['id']}: candidate pairs")
                 studio_map = torch.tensor(out["pair_probabilities"])
@@ -323,6 +329,8 @@ def predict(request: dict[str, Any]) -> dict[str, Any]:
         "max": merge(*deltas),
         "mismatches": exact_mismatches,
         "borderline_pairs": borderline,
+        "top_label_changes": top_label_changes,
+        "pair_changes": pair_changes,
         "head": head_info,
         "first_record": first,
     }
@@ -490,37 +498,48 @@ def atlas_forward(
 
 
 def atlas(request: dict[str, Any]) -> dict[str, Any]:
+    """Recompute the requested inspection; the request, not Studio's output, sets the inputs."""
     studio = json.loads(Path(request["studio_path"]).read_text())
+    params = request["params"]
+    sequence = "".join(params["sequence"].split()).upper()
     ref = atlas_forward(
         request["sae_dir"],
         request["backbone"],
-        studio["sequence"],
-        features=[studio["feature"]],
-        calls=[studio["attention_layer"]],
-        head=studio["attention_head"],
-        stages=[s["stage"] for s in studio["stages"]],
+        sequence,
+        features=[params["feature"]],
+        calls=[params["call"]],
+        head=params["head"],
+        stages=params["stages"],
         dtype=request.get("dtype", "bfloat16"),
         device=request.get("device", "cpu"),
     )
-    track = ref["tracks"][studio["feature"]]
+    track = ref["tracks"][params["feature"]]
+    echoed = (
+        studio["sequence"] == sequence
+        and studio["feature"] == params["feature"]
+        and studio["attention_layer"] == params["call"]
+        and studio["attention_head"] == params["head"]
+        and [s["stage"] for s in studio["stages"]] == params["stages"]
+        and len(studio["activations"]) == len(sequence)
+    )
     return {
+        "inputs_echoed": echoed,
         "activations": diff(studio["activations"], track),
-        "attention": diff(
-            studio["attention"], ref["attention"][studio["attention_layer"]]
-        ),
-        "attention_row_sum_min": float(
-            ref["attention"][studio["attention_layer"]].sum(-1).min()
-        ),
+        "attention": diff(studio["attention"], ref["attention"][params["call"]]),
+        "attention_row_sum_min": float(ref["attention"][params["call"]].sum(-1).min()),
         "stages": merge(
-            *[diff(s["values"], ref["rms"][s["stage"]]) for s in studio["stages"]]
+            *[
+                diff(s["values"], ref["rms"][stage])
+                for s, stage in zip(studio["stages"], params["stages"], strict=True)
+            ]
         ),
         "attention_calls": ref["attention_calls"],
         "studio_attention_calls": studio["attention_calls_observed"],
-        "positions_ok": studio["positions"]
-        == list(range(1, len(studio["sequence"]) + 1)),
+        "positions_ok": studio["positions"] == list(range(1, len(sequence) + 1)),
         "peak": float(track.max()),
         "argmax_one_based": int(track.argmax()) + 1,
         "backbone_dtype": ref["config"]["backbone"]["dtype"],
+        "config_backbone": ref["config"]["backbone"],
     }
 
 
@@ -632,12 +651,13 @@ def published_examples(request: dict[str, Any]) -> dict[str, Any]:
             head=0,
             stages=[],
             dtype="bfloat16",
-            device="cpu",
+            device=request.get("device", "cpu"),
         )
         track = ref["tracks"][item["feature"]]
         rows.append(
             {
                 "key": item["key"],
+                "track": track.tolist(),
                 "peak": float(track.max()),
                 "argmax_zero_based": int(track.argmax()),
             }

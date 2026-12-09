@@ -138,6 +138,7 @@ def test_out_of_range_indices_are_refused_before_the_worker(
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="D4: evidence rows do not say which candidate is the protocol-selected fit",
 )
 def test_evidence_distinguishes_the_selected_fit_from_other_candidates(

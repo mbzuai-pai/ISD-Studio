@@ -70,7 +70,7 @@ def _memory(torch: Any, device: str) -> tuple[int, str]:
     scale = 1 if sys.platform == "darwin" else 1024
     return (
         int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss) * scale,
-        "process peak RSS",
+        "process peak RSS so far (inputs run in increasing size)",
     )
 
 
@@ -186,6 +186,14 @@ def environment_worker() -> dict[str, Any]:
 
 
 # --- Studio side ------------------------------------------------------------------------
+
+
+def scrub(text: str) -> str:
+    """Keep local directories and the user name out of the shared result file."""
+    data = os.environ.get("ISD_STUDIO_DATA_DIR")
+    if data:
+        text = text.replace(str(Path(data).expanduser()), "$ISD_STUDIO_DATA_DIR")
+    return text.replace(str(Path.home()), "~")
 
 
 def hardware() -> dict[str, Any]:
@@ -357,6 +365,9 @@ def run_job(spec: dict[str, Any], repeats: int) -> dict[str, Any]:
             "nucleotides_per_s": sum(lengths) / median,
         },
         "peak_memory_bytes": max(r["worker_peak_rss_bytes"] for r in runs),
+        "note": "RSS excludes Metal (MPS) allocations"
+        if spec["device"] == "mps"
+        else "",
         "memory_kind": "peak RSS of the provider worker process",
     }
     if spec["operation"] == "train":
@@ -473,7 +484,8 @@ def main() -> None:
             root, model, resources.active_revision(root, model)
         )
         for device in [d for d in devices if d in present]:
-            if not args.skip_forward:
+            # One provider process per dtype, so a process peak belongs to one precision.
+            for dtype in [] if args.skip_forward else ["float32", "bfloat16"]:
                 try:
                     rows += provider(
                         {
@@ -481,15 +493,20 @@ def main() -> None:
                             "model": model,
                             "checkpoint": str(checkpoint),
                             "device": device,
-                            "dtypes": ["float32", "bfloat16"],
-                            "lengths": args.lengths,
-                            "batches": args.batches,
+                            "dtypes": [dtype],
+                            "lengths": sorted(args.lengths),
+                            "batches": sorted(args.batches),
                             "repeats": args.repeats,
                         }
                     )
                 except (RuntimeError, subprocess.TimeoutExpired) as error:
                     errors.append(
-                        {"model": model, "device": device, "error": str(error)}
+                        {
+                            "model": model,
+                            "device": device,
+                            "dtype": dtype,
+                            "error": scrub(str(error)),
+                        }
                     )
             if args.skip_jobs:
                 continue
@@ -543,7 +560,7 @@ def main() -> None:
                             "model": model,
                             "device": device,
                             "operation": spec["operation"],
-                            "error": str(error)[-300:],
+                            "error": scrub(str(error))[-300:],
                         }
                     )
             print(

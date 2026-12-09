@@ -38,6 +38,13 @@ from typing import Any
 
 REFERENCE = Path(__file__).with_name("check_scientific_reference.py")
 MODELS = ["10M-Alpha", "100M-Alpha", "33M-Beta", "160M-Beta"]
+# Released head of each workflow and its default seed, from the head card (not from Studio).
+HEAD_TASKS = {
+    "rna_classification": ("function/ncrna_class", 44),
+    "secondary_structure": ("structure/bprna", 44),
+    "rna_protein_binding": ("interaction/rbp/PUM2_K562", 44),
+    "molecular_interface": ("interaction/interface", 0),
+}
 WORKFLOWS = [
     "rna_classification",
     "secondary_structure",
@@ -187,7 +194,9 @@ class Ledger:
         else:
             status = "pass" if ok else "fail"
         text = measured if isinstance(measured, str) else _fmt(measured)
-        row = Row(area, check, reference, fixture, tolerance, text, status, note)
+        row = Row(
+            area, check, reference, fixture, tolerance, scrub(text), status, scrub(note)
+        )
         self.rows.append(row)
         print(f"[{status:>12}] {area} · {check}: {text}", flush=True)
         return bool(ok)
@@ -202,6 +211,16 @@ class Ledger:
             measured=f"error: {type(exc).__name__}: {str(exc).splitlines()[-1][:300] if str(exc) else ''}",
             ok=False,
         )
+
+
+def scrub(text: str) -> str:
+    """Remove the local data directory and home directory from recorded text."""
+    data = os.environ.get("ISD_STUDIO_DATA_DIR")
+    if data:
+        text = text.replace(str(Path(data).expanduser()), "$ISD_STUDIO_DATA_DIR")
+    text = text.replace(str(Path(tempfile.gettempdir()).resolve()), "$TMPDIR")
+    text = text.replace(tempfile.gettempdir(), "$TMPDIR")
+    return text.replace(str(Path.home()), "~")
 
 
 def _fmt(value: object) -> str:
@@ -328,8 +347,10 @@ def fetch_fixture(relative: str, destination: Path, kind: str = "datasets") -> P
 def expect_refusal(call: Callable[[], object]) -> str:
     try:
         call()
-    except (ValueError, TypeError, FileNotFoundError) as error:
+    except (ValueError, TypeError) as error:
         return f"refused: {str(error)[:90]}"
+    except FileNotFoundError as error:
+        return f"accepted (then missing resource: {str(error)[:60]})"
     return "accepted"
 
 
@@ -536,6 +557,12 @@ def area_embeddings(ledger: Ledger, work: Path, models: list[str], device: str) 
                 )
                 path = write_json(work, f"embed-{model}-{depth}-{device}.json", studio)
                 applied = studio["depth"]
+                if depth is not None and applied != depth:
+                    raise ValueError(
+                        f"Studio applied depth {applied}, requested {depth}"
+                    )
+                if studio["model_revision"] != resources.MODELS[model][0]:
+                    raise ValueError("Studio used an unpinned checkpoint revision")
                 result = reference(
                     {
                         "op": "embed",
@@ -645,11 +672,22 @@ def area_predictions(
         row["path"]: row
         for row in json.loads(resources.catalog_path(root).read_text())["heads"]
     }
+    by_task = {
+        (
+            row["model"],
+            resources.head_task(row["path"], row["model"]),
+            row["seed"],
+        ): row["path"]
+        for row in manifest.values()
+    }
+    pin = {m: resources.MODELS[m][0] for m in models}
     for model in models:
         for workflow in WORKFLOWS:
             info = predictions.workflow_info(root, model, workflow)
             records = prediction_records(workflow)
             label = f"{model} {workflow}"
+            task = HEAD_TASKS.get(workflow)
+            head_path = by_task.get((model, task[0], task[1])) if task else None
             if info["head_path"]:
                 row = manifest.get(info["head_path"])
                 files = {f["name"]: f["sha256"] for f in row["files"]} if row else {}
@@ -662,11 +700,12 @@ def area_predictions(
                 ledger.add(
                     "predictions",
                     f"{label} head identity",
-                    reference="Pinned head manifest: path, training seed, SHA-256",
-                    fixture=info["head_path"],
+                    reference="Pinned head manifest: path for the default seed, training seed, SHA-256",
+                    fixture=f"manifest {head_path}",
                     tolerance="exact",
-                    measured=f"seed {row['seed'] if row else '?'} (Studio {info['seed']}), sha256 {'match' if local.is_file() and files.get('model.safetensors') == sha256(local) else 'MISMATCH'}",
+                    measured=f"Studio {info['head_path']}, seed {row['seed'] if row else '?'} (Studio {info['seed']}), sha256 {'match' if local.is_file() and files.get('model.safetensors') == sha256(local) else 'MISMATCH'}",
                     ok=row is not None
+                    and info["head_path"] == head_path
                     and row["seed"] == info["seed"]
                     and files.get("model.safetensors") == sha256(local),
                 )
@@ -694,12 +733,10 @@ def area_predictions(
                             "model": model,
                             "workflow": workflow,
                             "checkpoint": str(
-                                resources.checkpoint_path(
-                                    root, model, result["model_revision"]
-                                )
+                                resources.checkpoint_path(root, model, pin[model])
                             ),
                             "heads_dir": str(root / riboloop.HEAD_REVISION),
-                            "head_path": info["head_path"],
+                            "head_path": head_path,
                             "depth": result["depth"],
                             "records": used,
                             "studio_path": str(path),
@@ -710,7 +747,9 @@ def area_predictions(
                     continue
                 head = ref["head"]
                 settings_ok = (
-                    result["depth"] == (12 if model.endswith("Alpha") else None)
+                    result["model_revision"] == pin[model]
+                    and result["head"] == head_path
+                    and result["depth"] == (12 if model.endswith("Alpha") else None)
                     and result["seed"] == info["seed"]
                     and (not head or head["training_seed"] == info["seed"])
                     and (
@@ -745,6 +784,37 @@ def area_predictions(
                         else ""
                     ),
                 )
+                if name == "batch" and head and head.get("precision") == "bfloat16":
+                    low = reference(
+                        {
+                            "op": "predict",
+                            "model": model,
+                            "workflow": workflow,
+                            "checkpoint": str(
+                                resources.checkpoint_path(root, model, pin[model])
+                            ),
+                            "heads_dir": str(root / riboloop.HEAD_REVISION),
+                            "head_path": head_path,
+                            "depth": result["depth"],
+                            "records": used,
+                            "studio_path": str(path),
+                            "dtype": "bfloat16",
+                        }
+                    )
+                    ledger.add(
+                        "predictions",
+                        f"{label} at the head card's BF16 input precision ({device})",
+                        reference="Head card input.precision = bfloat16: upstream backbone at BF16, released head",
+                        fixture=f"{len(used)} records",
+                        tolerance=f"max abs {FLOAT32_TOLERANCE:g} (Studio runs the backbone at FP32)",
+                        measured={
+                            **low["max"],
+                            "top-label changes": low["top_label_changes"],
+                            "pair changes": low["pair_changes"],
+                        },
+                        ok=low["max"]["max_abs"] <= FLOAT32_TOLERANCE,
+                        known="D8",
+                    )
                 if workflow == "secondary_structure" and name == "batch":
                     diagonal = sorted(
                         {
@@ -1032,8 +1102,15 @@ def area_atlas(ledger: Ledger, work: Path, device: str, saes: list[str]) -> None
                         "sae_dir": str(library.weights(sae)),
                         "backbone": str(library.checkpoint(sae)),
                         "studio_path": str(path),
-                        "device": "cpu",
+                        "device": device,
                         "dtype": "bfloat16",
+                        "params": {
+                            "sequence": sequence,
+                            "feature": params["feature"],
+                            "call": call,
+                            "head": head,
+                            "stages": stages,
+                        },
                     }
                 )
             except Exception as error:  # noqa: BLE001 - recorded as a failed check
@@ -1043,15 +1120,15 @@ def area_atlas(ledger: Ledger, work: Path, device: str, saes: list[str]) -> None
             ledger.add(
                 "atlas",
                 f"{sae} activations · {name} ({device})",
-                reference="Published infer_sae.py site_activations + encode (CPU, BF16 backbone)",
+                reference=f"Published infer_sae.py site_activations + encode ({device}, BF16 backbone)",
                 fixture=fixture,
                 tolerance=f"max abs {ATLAS_TOLERANCE:g}",
                 measured=ref["activations"],
                 ok=ref["activations"]["max_abs"] <= ATLAS_TOLERANCE
-                and studio["backbone_dtype"] == ref["backbone_dtype"],
-                known="D1"
-                if device == "mps" and ref["activations"]["max_abs"] > ATLAS_TOLERANCE
-                else None,
+                and studio["backbone_dtype"] == ref["backbone_dtype"]
+                and ref["config_backbone"]["revision"] == spec.backbone_revision
+                and ref["config_backbone"]["model"]
+                == f"mbzuai-pai-lab/RiboLoop-FM-{spec.model}-Base",
             )
             ledger.add(
                 "atlas",
@@ -1068,9 +1145,6 @@ def area_atlas(ledger: Ledger, work: Path, device: str, saes: list[str]) -> None
                 and ref["attention_calls"]
                 == spec.calls
                 == studio["attention_calls_observed"],
-                known="D1"
-                if device == "mps" and ref["attention"]["max_abs"] > ATLAS_TOLERANCE
-                else None,
             )
             ledger.add(
                 "atlas",
@@ -1080,9 +1154,6 @@ def area_atlas(ledger: Ledger, work: Path, device: str, saes: list[str]) -> None
                 tolerance=f"max abs {ATLAS_TOLERANCE:g}",
                 measured=ref["stages"],
                 ok=ref["stages"]["max_abs"] <= ATLAS_TOLERANCE,
-                known="D1"
-                if device == "mps" and ref["stages"]["max_abs"] > ATLAS_TOLERANCE
-                else None,
             )
             ledger.add(
                 "atlas",
@@ -1092,6 +1163,7 @@ def area_atlas(ledger: Ledger, work: Path, device: str, saes: list[str]) -> None
                 tolerance="exact",
                 measured=f"positions 1..{len(studio['positions'])}, call {studio['attention_layer']}, head {studio['attention_head']}, attention {len(studio['attention'])}×{len(studio['attention'][0])}",
                 ok=ref["positions_ok"]
+                and ref["inputs_echoed"]
                 and studio["attention_layer"] == call
                 and studio["attention_head"] == head
                 and len(studio["attention"]) == len(sequence),
@@ -1206,6 +1278,8 @@ def area_evidence(ledger: Ledger, work: Path, device: str, saes: list[str]) -> N
                 ]
                 if ranks:
                     selected_rank[ranks[0]] = selected_rank.get(ranks[0], 0) + 1
+                    if ranks[0] != 1:
+                        mismatches += 1
                     match = next(
                         e
                         for e in report["features"]
@@ -1304,7 +1378,7 @@ def area_published_examples(
 ) -> None:
     """Recompute published example peaks and positions through Studio and the released helper."""
     items = published_items(saes)
-    ref = reference({"op": "published_examples", "items": items})
+    ref = reference({"op": "published_examples", "items": items, "device": device})
     upstream = {
         f"{item['sae']}/{row['key']}": row
         for item, row in zip(items, ref["rows"], strict=True)
@@ -1326,6 +1400,7 @@ def area_published_examples(
         peak = max(track)
         position = track.index(peak) + 1
         up = upstream[f"{item['sae']}/{item['key']}"]
+        helper_gap = max(abs(a - b) for a, b in zip(track, up["track"], strict=True))
         shown = [
             e
             for r in studio["evidence"]
@@ -1333,23 +1408,42 @@ def area_published_examples(
             for e in r["examples"]
             if e["id"] == item["key"]
         ]
-        ok = (
-            abs(peak - item["peak"])
-            <= PUBLISHED_PEAK_TOLERANCE * max(1.0, item["peak"])
-            and position == item["argmax"] + 1
+        relative = abs(peak - item["peak"]) / abs(item["peak"])
+        wiring = (
+            helper_gap <= ATLAS_TOLERANCE
             and bool(shown)
             and shown[0]["position"] == item["argmax"] + 1
+            and shown[0]["peak"] == item["peak"]
         )
-        ledger.add(
-            "evidence",
-            f"{item['sae']} published example {item['key']} ({device})",
-            reference=f"Atlas v2.1 report: feature {item['feature']} peak {item['peak']} at 0-based {item['argmax']}",
-            fixture=f"{item['concept']} {len(item['sequence'])}-nt sequence from {CONCEPTS_DATASET}@{CONCEPTS_REVISION[:8]}",
-            tolerance=f"peak within {PUBLISHED_PEAK_TOLERANCE:.0%}; position exact (1-based = argmax + 1)",
-            measured=f"Studio peak {peak:.4f} at {position}; released helper {up['peak']:.4f} at {up['argmax_zero_based'] + 1}; shown position {shown[0]['position'] if shown else 'none'}",
-            ok=ok,
-            known="D1" if device == "mps" and not ok else None,
+        published = (
+            relative <= PUBLISHED_PEAK_TOLERANCE and position == item["argmax"] + 1
         )
+        measured = (
+            f"Studio peak {peak:.4f} at {position} (published {item['peak']} at {item['argmax'] + 1}, "
+            f"rel. diff {relative:.2%}); released helper on {device} max abs diff {helper_gap:.2g}; "
+            f"evidence shows position {shown[0]['position'] if shown else 'none'}"
+        )
+        if device == "cpu":
+            ledger.add(
+                "evidence",
+                f"{item['sae']} published example {item['key']} ({device})",
+                reference=f"Atlas v2.1 report: feature {item['feature']} peak {item['peak']} at 0-based {item['argmax']}; released helper on the same device",
+                fixture=f"{item['concept']} {len(item['sequence'])}-nt sequence from {CONCEPTS_DATASET}@{CONCEPTS_REVISION[:8]}",
+                tolerance=f"peak within {PUBLISHED_PEAK_TOLERANCE:.0%} relative; position exact (1-based = argmax + 1); helper {ATLAS_TOLERANCE:g}",
+                measured=measured,
+                ok=wiring and published,
+            )
+        else:
+            ledger.add(
+                "evidence",
+                f"{item['sae']} published example {item['key']} ({device})",
+                reference=f"Released helper on {device}; Atlas v2.1 report peak {item['peak']} at 0-based {item['argmax']}",
+                fixture=f"{item['concept']} {len(item['sequence'])}-nt sequence",
+                tolerance=f"helper {ATLAS_TOLERANCE:g} and evidence position exact; published peak within {PUBLISHED_PEAK_TOLERANCE:.0%} (BF16 device effect: D1)",
+                measured=measured,
+                ok=wiring and published,
+                known="D1" if wiring and not published else None,
+            )
 
 
 @contextmanager
@@ -1684,7 +1778,7 @@ def area_probes(ledger: Ledger, work: Path, device: str) -> None:
                 measured=f"selected epoch {fitted['best_epoch']} by {fitted['selection_metric']}; test RMSE {rmse:.3f} vs baseline {base:.3f}; Spearman {fitted['metrics']['spearman']:.2f}",
                 ok=rmse < base
                 and (
-                    not expected
+                    not is_reference
                     or (fitted["best_epoch"] == 16 and abs(rmse - 0.1407316) < 1e-3)
                 ),
                 known=None if is_reference else "D6",
@@ -1698,6 +1792,7 @@ def area_probes(ledger: Ledger, work: Path, device: str) -> None:
                 project,
                 [jobs["gc-similarity-linear"][0], jobs["gc-similarity-mlp"][0]],
                 [jobs["gc-similarity-linear"][1], jobs["gc-similarity-mlp"][1]],
+                {r["id"]: r["gc"] for r in family},
             )
         if "class-group-linear" in jobs and "class-group-mlp" in jobs:
             area_compare(
@@ -1708,6 +1803,7 @@ def area_probes(ledger: Ledger, work: Path, device: str) -> None:
                 project,
                 [jobs["class-group-linear"][0], jobs["class-group-mlp"][0]],
                 [jobs["class-group-linear"][1], jobs["class-group-mlp"][1]],
+                {r["id"]: r["label"] for r in family},
                 unit="group",
             )
 
@@ -1727,6 +1823,7 @@ def area_compare(
     project: int,
     job_ids: list[int],
     results: list[dict[str, Any]],
+    targets: dict[str, str],
     unit: str = "record",
 ) -> None:
     """Paired report: recompute pairing, metrics and the bootstrap from the exported files."""
@@ -1766,10 +1863,21 @@ def area_compare(
     expected_preds = [
         {p["id"]: p["prediction"] for p in r["predictions"]} for r in results
     ]
-    csv_ok = header[:3] == ["id", "target", "bootstrap_unit"] and all(
-        (b[3 + j] == str(expected_preds[j][b[0]]))
-        for b in body
-        for j in range(len(results))
+    csv_ok = (
+        header[:3] == ["id", "target", "bootstrap_unit"]
+        and all(
+            (b[3 + j] == str(expected_preds[j][b[0]]))
+            for b in body
+            for j in range(len(results))
+        )
+        and all(
+            (b[1] == targets[b[0]])
+            if task == "classification"
+            else math.isclose(float(b[1]), float(targets[b[0]]), abs_tol=1e-12)
+            for b in body
+        )
+        and {b[0] for b in body}
+        == {i for i, p in results[0]["split"]["assignments"].items() if p == "test"}
     )
     truth: list[Any] = [b[1] if task == "classification" else float(b[1]) for b in body]
     units = [b[2] for b in body]
@@ -1804,6 +1912,12 @@ def area_compare(
                     if task == "classification"
                     else math.sqrt(total / count)
                 )
+    boot = metrics_json["bootstrap"]
+    claims_95 = (
+        boot.get("confidence") == 0.95
+        and boot.get("method") == "paired percentile bootstrap"
+        and boot.get("replicates", 0) > 0
+    )
     worst = 0.0
     for j, candidate in enumerate(metrics_json["candidates"]):
         primary = candidate["primary"]
@@ -1834,12 +1948,12 @@ def area_compare(
     ledger.add(
         "probes",
         f"report uncertainty with {len(order)} units ({unit})",
-        reference="Lead 2: coverage simulation (docs/development/validation/analysis/bootstrap_methods.py)",
-        fixture=f"{len(order)} resampling units",
-        tolerance="nominal 95% coverage",
-        measured="labelled 95%; simulated coverage at 5 units: 0.82 (RMSE), 0.31 (accuracy)",
-        ok=len(order) >= 30,
-        known="D2" if len(order) < 30 else None,
+        reference="Lead 2: coverage of the exported method at this many units (analysis/bootstrap_methods.py)",
+        fixture=f"{len(order)} resampling units; metrics.json bootstrap block",
+        tolerance="a 95% claim only where the method reaches nominal coverage (percentile: 30 units or more)",
+        measured=f"method '{boot['method']}', confidence {boot['confidence']}, unit {boot['unit']}, {boot['units']} units; simulated percentile coverage at 5 units 0.82 (RMSE), 0.31 (accuracy)",
+        ok=not (claims_95 and boot["units"] < 30),
+        known="D2" if boot["units"] < 30 else None,
     )
 
 
@@ -2226,10 +2340,11 @@ def area_determinism(ledger: Ledger, work: Path, devices: list[str]) -> None:
                 f"{kind} CPU vs MPS",
                 reference="Same inputs on CPU and Apple GPU",
                 fixture="as above",
-                tolerance="FP32 paths ≤ 2e-4; Atlas see lead 1",
+                tolerance="FP32 paths max abs 2e-4; Atlas BF16 max abs 1e-3",
                 measured=f"max abs {gap:.3g}",
-                ok=gap <= FLOAT32_TOLERANCE if kind != "atlas" else None,
-                note="Different kernels legitimately change the last bits; Atlas BF16 is characterised separately.",
+                ok=gap <= (FLOAT32_TOLERANCE if kind != "atlas" else 1e-3),
+                known="D1" if kind == "atlas" else None,
+                note="Different kernels legitimately change the last bits of FP32 results; see lead 1 for BF16.",
             )
 
 

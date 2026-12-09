@@ -71,8 +71,26 @@ def test_documented_trna_classification_is_reproduced() -> None:
     assert top["probability"] == pytest.approx(0.99999535, abs=1e-8)
 
 
+def test_head_catalog_lists_1300_unique_heads() -> None:
+    from collections import Counter
+
+    from isd_studio.providers import resources, riboloop
+
+    root = riboloop.data_root()
+    rows = resources.head_catalog(root)
+    # v1.0 plan: 65 tasks x 5 training seeds x 4 checkpoints, all discoverable.
+    assert len({r["path"] for r in rows}) == 1300
+    assert resources.list_heads(root, None, None, None, 0, 2000)["total"] == 1300
+    tasks = Counter(
+        (r["model"], resources.head_task(r["path"], r["model"])) for r in rows
+    )
+    assert Counter(model for model, _ in tasks) == dict.fromkeys(resources.MODELS, 65)
+    assert set(tasks.values()) == {5}
+
+
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="D1: BF16 Atlas results differ between CPU and the accelerator (feature 6608 at G37: 0 on CPU, 0.21 on MPS)",
 )
 def test_atlas_feature_track_agrees_between_cpu_and_accelerator() -> None:
@@ -89,6 +107,7 @@ def test_atlas_feature_track_agrees_between_cpu_and_accelerator() -> None:
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="D5: the secondary-structure probability map reports 0.5 for self-pairs",
 )
 def test_secondary_structure_map_has_no_self_pair_probability() -> None:
@@ -103,6 +122,7 @@ def test_secondary_structure_map_has_no_self_pair_probability() -> None:
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="D6: validation-Spearman epoch selection keeps an epoch-1 probe worse than the training mean",
 )
 def test_regression_probe_beats_the_training_mean_on_the_train_example() -> None:

@@ -202,6 +202,7 @@ def coverage(units: int, sets: int, seed: int) -> float:
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="D2: Studio's 95% paired percentile interval covers the true RMSE difference ~82% of the time at 5 units",
 )
 def test_report_interval_has_nominal_coverage_at_five_units() -> None:
@@ -215,6 +216,7 @@ def test_report_interval_is_close_to_nominal_at_one_hundred_units() -> None:
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="D2: comparison defaults to record resampling even when the split kept groups together",
 )
 def test_comparison_resamples_the_split_unit_by_default() -> None:
