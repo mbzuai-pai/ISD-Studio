@@ -3,13 +3,15 @@
 import argparse
 import json
 import ntpath
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from isd_studio.client import DEFAULT_URL, StudioClient
+from isd_studio.client import DEFAULT_URL, StudioClient, StudioError
 
 OPERATIONS = {
     "predict": "models.predict",
@@ -22,6 +24,16 @@ def _reserved_name(name: PureWindowsPath) -> bool:
     # Python 3.13 moved Windows device-name checks to ntpath.isreserved.
     check = getattr(ntpath, "isreserved", None)
     return bool(check(str(name))) if check else name.is_reserved()
+
+
+@contextmanager
+def _service_errors() -> Iterator[None]:
+    # The MCP SDK hides the text of unexpected exceptions from the client. Pass on
+    # the service's reason, such as an invalid device, so an agent can correct it.
+    try:
+        yield
+    except StudioError as exc:
+        raise ToolError(str(exc)) from exc
 
 
 def build_server(
@@ -45,14 +57,20 @@ def build_server(
     )
 
     def authorized_job(job_id: int) -> dict[str, Any]:
-        job = client.job(job_id)
+        try:
+            job: dict[str, Any] | None = client.job(job_id)
+        except StudioError as exc:
+            if exc.status != 404:
+                raise ToolError(str(exc)) from exc
+            job = None
+        # A missing job and another project's job get the same answer, so a
+        # session cannot learn which job IDs exist outside its project.
         if (
-            job["project_id"] != project_id
+            job is None
+            or job["project_id"] != project_id
             or job["operation"] not in OPERATIONS.values()
         ):
-            raise ToolError(
-                "This job is outside the permitted scientific project scope."
-            )
+            raise ToolError(f"Job {job_id} is not available in this project.")
         return job
 
     def completed_result(job_id: int) -> Any:
@@ -101,9 +119,10 @@ def build_server(
             description=f"Submit {operation} in the authorized project using its JSON parameters. Poll the returned job ID.",
         )
         def submit(parameters: dict[str, Any], device: str = "cpu") -> dict[str, Any]:
-            job = client.submit(
-                operation, parameters, project_id=project_id, device=device
-            )
+            with _service_errors():
+                job = client.submit(
+                    operation, parameters, project_id=project_id, device=device
+                )
             return {
                 key: job[key]
                 for key in ("id", "project_id", "operation", "device", "status")
@@ -169,7 +188,10 @@ def main() -> None:
         help="Grant one named operation. Repeat for multiple grants.",
     )
     args = parser.parse_args()
-    server = build_server(
-        StudioClient(args.url), args.project_id, args.workspace, set(args.allow)
-    )
+    try:
+        server = build_server(
+            StudioClient(args.url), args.project_id, args.workspace, set(args.allow)
+        )
+    except (StudioError, ValueError) as exc:
+        parser.exit(1, f"{parser.prog}: {exc}\n")
     server.run(transport="stdio")
