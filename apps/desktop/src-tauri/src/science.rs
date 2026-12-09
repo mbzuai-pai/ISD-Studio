@@ -100,9 +100,13 @@ const REPORT_FILES: [(&str, &str); 4] = [
     ("figure.svg", "image/svg+xml"),
 ];
 
+/// The largest report file the command saves. Comparison reports are small (predictions.csv
+/// has one row per held-out record); anything larger is refused rather than written.
+const REPORT_LIMIT_MIB: usize = 64;
+
 /// Saves the four files of one comparison report in a new folder in Downloads, under the
 /// names report.md links to. Each file is read from the fixed reports route by numeric ID
-/// and must have the media type of its slot.
+/// and must have the media type of its slot and at most `REPORT_LIMIT_MIB`.
 #[tauri::command]
 pub async fn export_comparison_report(
     app: AppHandle,
@@ -117,7 +121,7 @@ pub async fn export_comparison_report(
     for (artifact_id, (name, media)) in ids.into_iter().zip(REPORT_FILES) {
         let route = format!("/bench/projects/{project_id}/reports/{artifact_id}");
         let builder = request(&app, Method::GET, &route)?;
-        let reply = builder.send().await.map_err(|error| error.to_string())?;
+        let mut reply = builder.send().await.map_err(|error| error.to_string())?;
         let status = reply.status();
         if !status.is_success() {
             let body: Value = reply.json().await.unwrap_or(Value::Null);
@@ -131,15 +135,24 @@ pub async fn export_comparison_report(
                 "Artifact {artifact_id} is not this report's {name}"
             ));
         }
-        let content = reply.bytes().await.map_err(|error| error.to_string())?;
-        files.push((name, content.to_vec()));
+        let mut content = Vec::new();
+        while let Some(chunk) = reply.chunk().await.map_err(|error| error.to_string())? {
+            if content.len() + chunk.len() > REPORT_LIMIT_MIB * 1024 * 1024 {
+                return Err(format!(
+                    "{name} is larger than {REPORT_LIMIT_MIB} MiB; nothing was saved"
+                ));
+            }
+            content.extend_from_slice(&chunk);
+        }
+        files.push((name, content));
     }
     let folder = downloads_dir(&app)?;
     write_folder(&folder, "isd-studio-comparison", &files).map_err(|error| error.to_string())
 }
 
 /// Creates `stem` in `directory`, or `stem-2`, `stem-3`... when that name is taken, and
-/// writes each file into it. If a write fails, the new folder is removed again.
+/// writes each file into it. If a write fails, the new folder is removed again, and if that
+/// fails too, the error says so.
 fn write_folder(
     directory: &Path,
     stem: &str,
@@ -161,7 +174,11 @@ fn write_folder(
     };
     for (name, content) in files {
         if let Err(error) = std::fs::write(folder.join(name), content) {
-            let _ = std::fs::remove_dir_all(&folder);
+            if let Err(cleanup) = std::fs::remove_dir_all(&folder) {
+                let place = folder.display();
+                let message = format!("{error}; could not remove {place}: {cleanup}");
+                return Err(std::io::Error::new(error.kind(), message));
+            }
             return Err(error);
         }
     }
@@ -193,6 +210,20 @@ mod tests {
         assert_eq!(report, b"# Report\n");
         let figure = std::fs::read(first.join("figure.svg")).unwrap();
         assert_eq!(figure, b"<svg/>");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_failed_write_removes_the_new_folder() {
+        let test_id = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("isd-report-fail-{test_id}"));
+        std::fs::create_dir(&dir).unwrap();
+        let files = [("missing/report.md", Vec::<u8>::new())];
+        assert!(write_folder(&dir, "broken", &files).is_err());
+        assert!(!dir.join("broken").exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
