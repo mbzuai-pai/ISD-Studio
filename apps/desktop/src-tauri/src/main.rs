@@ -92,20 +92,26 @@ fn connect(state: &RuntimeState) -> Result<(u16, u32), Box<dyn std::error::Error
         Some(runtime) => runtime,
         None => state.insert(start_runtime()?),
     };
-    let url = format!("http://127.0.0.1:{}/status", runtime.port);
-    let health: serde_json::Value = reqwest::blocking::Client::builder()
+    let (port, child) = (runtime.port, runtime.child.id());
+    let url = format!("http://127.0.0.1:{port}/status");
+    let reply = reqwest::blocking::Client::builder()
         .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(15))
         .build()?
         .get(url)
         .bearer_auth(&runtime.secret)
-        .send()?
-        .error_for_status()?
-        .json()?;
+        .send()?;
+    if reply.status() == reqwest::StatusCode::UNAUTHORIZED {
+        // Not this shell's service: stop using it; the next connection starts anew.
+        state.take();
+        return Err("the local runtime did not accept the shell's secret".into());
+    }
+    let health: serde_json::Value = reply.error_for_status()?.json()?;
     if health["status"] != "ok" {
         return Err("unexpected response from the local runtime".into());
     }
-    Ok((runtime.port, runtime.child.id()))
+    Ok((port, child))
 }
 
 #[tauri::command]
@@ -267,4 +273,22 @@ fn main() {
                 }
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::new_secret;
+
+    fn is_secret(value: &str) -> bool {
+        let digits = "0123456789abcdef";
+        value.len() == 64 && value.chars().all(|c| digits.contains(c))
+    }
+
+    #[test]
+    fn secrets_are_64_lowercase_hex_characters_and_differ() {
+        let first = new_secret().unwrap();
+        let second = new_secret().unwrap();
+        assert!(is_secret(&first) && is_secret(&second));
+        assert!(first != second);
+    }
 }

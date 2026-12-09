@@ -19,7 +19,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -469,11 +469,13 @@ def free_port() -> int:
 
 
 @contextmanager
-def serve_command(port: int, log: Path) -> Iterator["subprocess.Popen[bytes]"]:
+def serve_command(
+    port: int, log: Path, code: str = ""
+) -> Iterator["subprocess.Popen[bytes]"]:
     """`isd-studio serve`, as a user starts it in a terminal."""
     with log.open("wb") as output:
         process = subprocess.Popen(
-            [sys.executable, "-c", "from isd_studio.cli import main; main()"]
+            [sys.executable, "-c", f"{code}\nfrom isd_studio.cli import main; main()"]
             + ["serve", "--port", str(port)],
             stdout=output,
             stderr=subprocess.STDOUT,
@@ -675,7 +677,332 @@ def test_the_secret_is_absent_from_logs_records_exports_and_tool_results(
     for text in visible:
         assert secret not in text
     assert secret not in log.read_text()
-    assert not service_secret.record_path(port).exists()
+    # The record folder is empty once the service has stopped; the job database,
+    # provenance in results and every export are searched below.
+    assert list((data / "run").iterdir()) == []
+    assert (data / "jobs.sqlite3").is_file()
     for path in [*data.rglob("*"), *exports.rglob("*")]:
         if path.is_file():
             assert secret.encode() not in path.read_bytes(), path
+
+
+# Clients check the program on the port before they send anything -----------------
+
+Reply = tuple[int, dict[str, str], bytes]
+
+
+class Listener:
+    """A program on a loopback port, answering as a test tells it to.
+
+    It records every request it receives, with its Authorization header, so a test can
+    show what a client sent to it."""
+
+    def __init__(self, answer: Callable[[http.server.BaseHTTPRequestHandler], Reply]):
+        self.requests: list[tuple[str, str | None]] = []
+        received = self.requests
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                received.append(
+                    (self.path.split("?")[0], self.headers.get("Authorization"))
+                )
+                status, headers, body = answer(self)
+                self.send_response(status)
+                for name, value in headers.items():
+                    self.send_header(name, value)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            do_POST = do_GET
+
+            def log_message(self, *args: object) -> None:
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server.daemon_threads = True
+        self.server.block_on_close = False
+        self.port = int(self.server.server_address[1])
+        self.url = f"http://127.0.0.1:{self.port}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+
+@contextmanager
+def listener(
+    answer: Callable[[http.server.BaseHTTPRequestHandler], Reply],
+) -> Iterator[Listener]:
+    running = Listener(answer)
+    try:
+        yield running
+    finally:
+        running.close()
+
+
+def health(secret: str | None, request: http.server.BaseHTTPRequestHandler) -> Reply:
+    body: dict[str, str] = {"status": "ok", "service": "isd-studio"}
+    challenge = request.headers.get(service_secret.CHALLENGE_HEADER) or ""
+    if secret is not None:
+        body["proof"] = service_secret.proof(secret, challenge)
+    return 200, {}, json.dumps(body).encode()
+
+
+def refusal(request: http.server.BaseHTTPRequestHandler) -> Reply:
+    return 401, {}, REFUSAL
+
+
+ANSWERS = ["no proof", "malformed proof", "wrong proof", "redirect", "error", "timeout"]
+
+
+@pytest.mark.parametrize("answer", ANSWERS)
+def test_the_secret_is_sent_only_after_a_valid_proof(answer: str) -> None:
+    secret = secrets.token_hex(32)
+    with listener(lambda request: (200, {}, b"{}")) as elsewhere:
+
+        def answer_health(request: http.server.BaseHTTPRequestHandler) -> Reply:
+            if request.path.split("?")[0] != "/health":
+                return 200, {}, b"[]"
+            if answer == "timeout":
+                time.sleep(3)
+            if answer == "redirect":
+                return 307, {"Location": f"{elsewhere.url}/health"}, b""
+            if answer == "error":
+                return 500, {}, b"{}"
+            if answer == "no proof":  # also how a service without a secret answers
+                return health(None, request)
+            status, headers, body = health(secrets.token_hex(32), request)
+            if answer == "malformed proof":
+                body = body.replace(b'"proof": "', b'"proof": "zz')
+            return status, headers, body
+
+        with (
+            listener(answer_health) as program,
+            service_secret.service_record(program.port, secret),
+        ):
+            with pytest.raises(StudioError):
+                StudioClient(program.url, timeout=0.5).jobs()
+            refused = CliRunner().invoke(cli_app, ["--url", program.url, "jobs"])
+            assert refused.exit_code != 0
+    assert program.requests == [("/health", None), ("/health", None)]
+    assert elsewhere.requests == []
+
+
+def test_after_a_refusal_the_client_proves_again_before_sending_a_new_secret() -> None:
+    first, second, third = (secrets.token_hex(32) for _ in range(3))
+    proves, accepts = [first], [first]
+
+    def answer(request: http.server.BaseHTTPRequestHandler) -> Reply:
+        if request.path == "/health" or request.path.startswith("/health?"):
+            return health(proves[0], request)
+        if request.headers.get("Authorization") == f"Bearer {accepts[0]}":
+            return 200, {}, b"[]"
+        return refusal(request)
+
+    with listener(answer) as program:
+        client = StudioClient(program.url)
+        with service_secret.service_record(program.port, first):
+            assert client.jobs() == []
+        # The service restarts on the same port with a new secret.
+        proves[0] = accepts[0] = second
+        with service_secret.service_record(program.port, second):
+            assert client.jobs() == []
+        assert program.requests == [
+            ("/health", None),
+            ("/jobs", f"Bearer {first}"),
+            ("/jobs", f"Bearer {first}"),
+            ("/health", None),
+            ("/jobs", f"Bearer {second}"),
+        ]
+        # A new record whose secret the program cannot prove is never sent.
+        program.requests.clear()
+        accepts[0] = third
+        with (
+            service_secret.service_record(program.port, third),
+            pytest.raises(StudioError, match="not the ISD Studio service"),
+        ):
+            client.jobs()
+        assert program.requests == [("/jobs", f"Bearer {second}"), ("/health", None)]
+
+
+def test_an_authenticated_request_never_follows_a_redirect() -> None:
+    secret = secrets.token_hex(32)
+    with listener(lambda request: (200, {}, b"[]")) as elsewhere:
+
+        def answer(request: http.server.BaseHTTPRequestHandler) -> Reply:
+            if request.path.split("?")[0] == "/health":
+                return health(secret, request)
+            return 307, {"Location": f"{elsewhere.url}/jobs"}, b""
+
+        with (
+            listener(answer) as program,
+            service_secret.service_record(program.port, secret),
+            pytest.raises(StudioError, match="HTTP 307"),
+        ):
+            StudioClient(program.url).jobs()
+    assert elsewhere.requests == []
+
+
+def test_a_client_without_a_record_says_which_data_folder_it_looked_in(
+    private_data_directory: Path,
+) -> None:
+    with (
+        listener(lambda request: health(None, request)) as program,
+        pytest.raises(StudioError) as missing,
+    ):
+        StudioClient(program.url).jobs()
+    message = str(missing.value)
+    assert str(private_data_directory) in message
+    assert "started with another data folder" in message
+    assert "ISD_STUDIO_DATA_DIR" in message
+    assert program.requests == []  # nothing about the port is revealed or probed
+
+
+# The record is written only where it stays private ------------------------------
+
+
+@pytest.mark.skipif(not POSIX, reason="ownership and modes are POSIX")
+def test_the_service_will_not_record_its_secret_where_it_cannot_stay_private(
+    private_data_directory: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    secret = secrets.token_hex(32)
+    run = private_data_directory / "run"
+    unsafe = pytest.raises(service_secret.UnsafeLocation, match="cannot keep")
+
+    # Each case patches only inside its own block: the data folder stays the test's.
+    # A data folder that belongs to another account.
+    real = os.geteuid()
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "geteuid", lambda: real + 1)
+        with unsafe, service_secret.service_record(41000, secret):
+            pass
+    assert not run.exists()
+
+    # A record folder whose permissions cannot be narrowed, as on some file systems.
+    run.mkdir(mode=0o777)
+    run.chmod(0o777)
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "chmod", lambda *args, **kwargs: None)
+        with unsafe, service_secret.service_record(41000, secret):
+            pass
+    assert list(run.iterdir()) == []
+
+    # A file system that does not keep a new file private.
+    run.chmod(0o700)
+    real_fstat = os.fstat
+
+    def widened(fd: int) -> os.stat_result:
+        info = real_fstat(fd)
+        return os.stat_result((info.st_mode | 0o044, *tuple(info)[1:]))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "fstat", widened)
+        with unsafe, service_secret.service_record(41000, secret):
+            pass
+    assert list(run.iterdir()) == []
+    assert str(private_data_directory) == os.environ["ISD_STUDIO_DATA_DIR"]
+
+
+@pytest.mark.skipif(not POSIX, reason="the file system is simulated with os.chmod")
+def test_a_service_that_cannot_keep_its_secret_private_does_not_start(
+    tmp_path: Path,
+) -> None:
+    data = tmp_path / "shared"
+    (data / "run").mkdir(parents=True, mode=0o777)
+    (data / "run").chmod(0o777)
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import os\nos.chmod = lambda *a, **k: None\n"
+                "from isd_studio import runtime\nruntime.main()"
+            ),
+        ],
+        input=secrets.token_hex(32) + "\n",
+        env={**os.environ, "ISD_STUDIO_DATA_DIR": str(data), "ISD_STUDIO_PORT": "0"},
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode != 0 and result.stdout == ""
+    message = " ".join(result.stderr.split())
+    assert f"cannot keep its service secret private in the data folder {data}" in (
+        message
+    )
+    assert list((data / "run").iterdir()) == []
+
+
+@pytest.mark.skipif(POSIX, reason="access-control lists are Windows")
+def test_a_record_folder_with_inherited_permissions_is_refused_on_windows(
+    private_data_directory: Path,
+) -> None:
+    (private_data_directory / "run").mkdir()  # inherits its parent's permissions
+    with (
+        pytest.raises(service_secret.UnsafeLocation, match="not private"),
+        service_secret.service_record(41000, secrets.token_hex(32)),
+    ):
+        pass
+    assert list((private_data_directory / "run").iterdir()) == []
+
+
+@pytest.mark.skipif(not POSIX, reason="stopped with SIGINT, as CTRL+C in a terminal")
+def test_access_and_error_logs_never_contain_the_secret(tmp_path: Path) -> None:
+    port = free_port()
+    log = tmp_path / "serve.log"
+    failing = "from isd_studio import runtime\nruntime.app.get('/fail')(lambda: 1 / 0)"
+    with serve_command(port, log, failing):
+        secret = service_secret.read_secret(port)
+        assert call(port, "GET", "/jobs", bearer(secret))[0] == 200
+        assert call(port, "GET", "/fail", bearer(secret))[0] == 500
+        assert call(port, "GET", "/jobs", bearer(secrets.token_hex(32)))[0] == 401
+    text = log.read_text()
+    assert '"GET /jobs HTTP/1.1" 200' in text  # the access log is on
+    assert "ZeroDivisionError" in text  # and so is the error log
+    leaked = secret in text or "Authorization" in text or "Bearer" in text
+    assert not leaked
+
+
+# The desktop shell's handling of the secret --------------------------------------
+
+SHELL = Path(__file__).resolve().parents[1] / "apps/desktop/src-tauri/src"
+# Every use of the secret's value in the shell; anything else fails the check below.
+SHELL_USES = {
+    "secret: String,",
+    "fn new_secret() -> Result<String, String> {",
+    "let secret = new_secret()?;",
+    "secret,",
+    'writeln!(stdin, "", runtime.secret)?;',  # string contents are blanked
+    ".bearer_auth(&runtime.secret)",
+    "Ok(client.request(method, url).bearer_auth(&runtime.secret))",
+    "use super::new_secret;",
+    "fn is_secret(value: &str) -> bool {",
+    "fn secrets_are_64_lowercase_hex_characters_and_differ() {",
+    "let first = new_secret().unwrap();",
+    "let second = new_secret().unwrap();",
+    "assert!(is_secret(&first) && is_secret(&second));",
+}
+
+
+def test_the_desktop_shell_uses_the_secret_only_to_send_it_to_its_service() -> None:
+    """Rust is built only in CI, so this reads the shell's source instead.
+
+    The secret's value may appear only in the allowed statements: it is created,
+    written to the service's stdin and attached to the shell's requests. It is never
+    formatted into a message, a log line, a returned value or the webview, and the
+    type that holds it cannot be printed with {:?}."""
+    found = set()
+    for source in sorted(SHELL.glob("*.rs")):
+        text = source.read_text(encoding="utf-8")
+        assert not re.search(r"#\[derive\([^)]*Debug[^)]*\)\]\s*struct Runtime", text)
+        for number, line in enumerate(text.splitlines(), 1):
+            code = re.sub(r'"(?:\\.|[^"\\])*"', '""', line.split("//")[0]).strip()
+            if re.search(r"secret", code, re.IGNORECASE) is None:
+                continue
+            assert code in SHELL_USES, f"{source.name}:{number}: {line.strip()}"
+            found.add(code)
+            assert not re.search(r"\b(e?print(ln)?|format|panic|json)!", code), line
+    assert found == SHELL_USES

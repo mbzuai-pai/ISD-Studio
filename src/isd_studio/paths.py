@@ -9,6 +9,11 @@ def data_directory() -> Path:
     override = os.environ.get("ISD_STUDIO_DATA_DIR")
     if override:
         return Path(override)
+    return default_data_directory()
+
+
+def default_data_directory() -> Path:
+    """The data folder used when ISD_STUDIO_DATA_DIR is not set."""
     if sys.platform == "darwin":
         return Path.home() / "Library/Application Support/ISD Studio"
     if sys.platform == "win32":

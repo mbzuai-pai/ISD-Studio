@@ -22,7 +22,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import BinaryIO
 
-from isd_studio.paths import data_directory
+from isd_studio.paths import data_directory, default_data_directory
 
 SECRET_BYTES = 32
 CHALLENGE_HEADER = "X-ISD-Studio-Challenge"
@@ -81,9 +81,27 @@ def record_path(port: int) -> Path:
 # Service side -----------------------------------------------------------------
 
 
+class UnsafeLocation(RecordError):
+    """The data folder cannot keep the record private, so the service does not start."""
+
+
+def _unsafe(reason: str) -> UnsafeLocation:
+    return UnsafeLocation(
+        f"ISD Studio cannot keep its service secret private in the data folder "
+        f"{data_directory()}: {reason} Use a data folder on a local disk that your "
+        "account owns and that only it can change (or leave ISD_STUDIO_DATA_DIR "
+        "unset), then start Studio again."
+    )
+
+
 @contextmanager
 def service_record(port: int, secret: str) -> Iterator[Path]:
-    """Record a bound service for local clients until the block ends."""
+    """Record a bound service for local clients until the block ends.
+
+    The record is written only where it can be kept private to the current user; if
+    the folder or the file cannot be made owner-only, UnsafeLocation is raised and
+    nothing is written. There is no weaker fallback.
+    """
     if not is_secret(secret):
         raise ValueError("A service secret has 64 lowercase hexadecimal characters.")
     directory = run_directory()
@@ -126,15 +144,21 @@ def _private_directory(path: Path) -> None:
     if os.name == "nt":
         _windows_private_directory(path)
         return
+    if os.stat(path.parent).st_uid != os.geteuid():
+        raise _unsafe("the folder belongs to another account.")
     try:
         os.mkdir(path, 0o700)
     except FileExistsError:
         pass
     info = os.lstat(path)
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid():
-        raise RecordError(f"{path} is not a folder that belongs to you.")
+        raise _unsafe(f"{path} is not a folder that belongs to your account.")
     if info.st_mode & 0o077:
         os.chmod(path, 0o700)
+        if os.lstat(path).st_mode & 0o077:
+            raise _unsafe(
+                f"its file system does not keep {path} private to your account."
+            )
 
 
 def _create_private_file(path: Path, content: bytes) -> None:
@@ -146,6 +170,9 @@ def _create_private_file(path: Path, content: bytes) -> None:
         descriptor = os.open(path, flags | getattr(os, "O_CLOEXEC", 0), 0o600)
         try:
             os.fchmod(descriptor, 0o600)  # an unusual umask must not change it
+            info = os.fstat(descriptor)
+            if stat.S_IMODE(info.st_mode) != 0o600 or info.st_uid != os.geteuid():
+                raise _unsafe("its file system does not keep files private to you.")
         except BaseException:
             os.close(descriptor)
             path.unlink(missing_ok=True)
@@ -164,10 +191,14 @@ def _create_private_file(path: Path, content: bytes) -> None:
 def read_secret(port: int) -> str:
     """The secret recorded by the current user's service on this loopback port."""
     path = record_path(port)
+    # Nothing is sent to the port here, so the message cannot reveal what listens.
     missing = RecordError(
-        f"No ISD Studio service started by you was found at 127.0.0.1:{port}. Start "
-        "one with `isd-studio serve` or open the desktop app. If it uses "
-        "ISD_STUDIO_DATA_DIR, set the same value here."
+        f"No ISD Studio service of yours is recorded for 127.0.0.1:{port} in the data "
+        f"folder {data_directory()}. If a Studio service is running there, it was "
+        "started with another data folder: run this program with ISD_STUDIO_DATA_DIR "
+        "set to that folder. The desktop app and `isd-studio serve` use "
+        f"{default_data_directory()} unless ISD_STUDIO_DATA_DIR is set. Otherwise, "
+        "start a service with `isd-studio serve` or open the desktop app."
     )
     unsafe = RecordError(
         f"The record of the ISD Studio service at 127.0.0.1:{port} is not private to "
@@ -192,10 +223,7 @@ def read_secret(port: int) -> str:
 
 def _read_private_file(path: Path) -> bytes:
     if os.name == "nt":
-        with path.open("rb") as stream:
-            if not _windows_owned_by_user(stream.fileno()):
-                raise PermissionError(path)
-            return stream.read(_RECORD_LIMIT)
+        return _windows_read_private(path)
     folder = os.lstat(path.parent)
     if (
         not stat.S_ISDIR(folder.st_mode)
@@ -316,6 +344,7 @@ if sys.platform == "win32":
     _OWNER_SECURITY_INFORMATION = 0x1
     _DACL_SECURITY_INFORMATION = 0x4
     _GENERIC_WRITE = 0x40000000
+    _READ_CONTROL = 0x00020000
     _CREATE_NEW = 1
     _FILE_ATTRIBUTE_NORMAL = 0x80
     _ERROR_ALREADY_EXISTS = 183
@@ -378,18 +407,23 @@ if sys.platform == "win32":
 
     def _windows_private_directory(path: Path) -> None:
         with _owner_only(inherit=True) as attributes:
-            if _kernel32.CreateDirectoryW(str(path), ctypes.byref(attributes)):
-                return
+            created = _kernel32.CreateDirectoryW(str(path), ctypes.byref(attributes))
             error = ctypes.get_last_error()
-        if error != _ERROR_ALREADY_EXISTS:
+        if not created and error != _ERROR_ALREADY_EXISTS:
             raise ctypes.WinError(error)
-        if not path.is_dir() or not _directory_owned_by_user(path):
-            raise RecordError(f"{path} is not a folder that belongs to you.")
+        # A folder made here has the descriptor above, unless the file system keeps
+        # none; one found here must have it too. Either way, verify before use.
+        if not path.is_dir() or not _directory_private(path):
+            raise _unsafe(
+                f"{path} is not private to your account, or its file system does not "
+                "support access control. If the folder was copied or made by hand, "
+                "delete it."
+            )
 
-    def _directory_owned_by_user(path: Path) -> bool:
+    def _directory_private(path: Path) -> bool:
         handle = _kernel32.CreateFileW(
             str(path),
-            0x00020000,  # READ_CONTROL
+            _READ_CONTROL,
             0x7,  # share reading, writing and deleting
             None,
             3,  # OPEN_EXISTING
@@ -399,18 +433,17 @@ if sys.platform == "win32":
         if handle in (None, _INVALID_HANDLE):
             raise ctypes.WinError(ctypes.get_last_error())
         try:
-            return _owner_is_user(handle)
+            return _windows_private(handle)
         finally:
             _kernel32.CloseHandle(handle)
 
-    def _owner_is_user(handle: int) -> bool:
-        owner = wintypes.LPVOID()
+    def _descriptor_text(handle: int) -> str:
         descriptor = wintypes.LPVOID()
         error = _advapi32.GetSecurityInfo(
             handle,
             _SE_FILE_OBJECT,
-            _OWNER_SECURITY_INFORMATION,
-            ctypes.byref(owner),
+            _OWNER_SECURITY_INFORMATION | _DACL_SECURITY_INFORMATION,
+            None,
             None,
             None,
             None,
@@ -419,15 +452,30 @@ if sys.platform == "win32":
         if error:
             raise ctypes.WinError(error)
         try:
-            return _sid_string(owner.value) == _user_sid()
+            return _sddl(descriptor)
         finally:
             _kernel32.LocalFree(descriptor)
+
+    def _windows_private(handle: int) -> bool:
+        """Owned by the user, with a protected DACL that grants only the user."""
+        try:
+            sddl = _descriptor_text(handle)
+        except OSError:
+            return False  # for example a file system without security descriptors
+        found = re.fullmatch(r"O:(\S+?)D:([A-Z]*)((?:\([^)]*\))+)", sddl)
+        if not found or "P" not in found[2]:
+            return False
+        user = _user_sid()
+        aces = [ace.split(";") for ace in re.findall(r"\(([^)]*)\)", found[3])]
+        return full_sid(found[1]) == user and all(
+            len(ace) == 6 and ace[0] == "A" and full_sid(ace[5]) == user for ace in aces
+        )
 
     def _windows_create_private_file(path: Path) -> int:
         with _owner_only(inherit=False) as attributes:
             handle = _kernel32.CreateFileW(
                 str(path),
-                _GENERIC_WRITE,
+                _GENERIC_WRITE | _READ_CONTROL,
                 0,
                 ctypes.byref(attributes),
                 _CREATE_NEW,
@@ -436,10 +484,33 @@ if sys.platform == "win32":
             )
         if handle in (None, _INVALID_HANDLE):
             raise ctypes.WinError(ctypes.get_last_error())
+        if not _windows_private(handle):
+            _kernel32.CloseHandle(handle)
+            path.unlink(missing_ok=True)
+            raise _unsafe("its file system does not keep files private to you.")
         return msvcrt.open_osfhandle(handle, os.O_WRONLY | os.O_BINARY)
 
-    def _windows_owned_by_user(descriptor: int) -> bool:
-        return _owner_is_user(msvcrt.get_osfhandle(descriptor))
+    def _windows_read_private(path: Path) -> bytes:
+        with path.open("rb") as stream:
+            if not _windows_private(msvcrt.get_osfhandle(stream.fileno())):
+                raise PermissionError(path)
+            return stream.read(_RECORD_LIMIT)
+
+    def _sddl(descriptor: wintypes.LPVOID) -> str:
+        text = wintypes.LPWSTR()
+        _check(
+            _advapi32.ConvertSecurityDescriptorToStringSecurityDescriptorW(
+                descriptor,
+                1,
+                _OWNER_SECURITY_INFORMATION | _DACL_SECURITY_INFORMATION,
+                ctypes.byref(text),
+                None,
+            )
+        )
+        try:
+            return str(text.value)
+        finally:
+            _kernel32.LocalFree(ctypes.cast(text, wintypes.LPVOID))
 
     def windows_security(path: Path) -> str:
         """The owner and DACL of a file or folder in SDDL, for tests and support."""
@@ -457,20 +528,7 @@ if sys.platform == "win32":
         if error:
             raise ctypes.WinError(error)
         try:
-            text = wintypes.LPWSTR()
-            _check(
-                _advapi32.ConvertSecurityDescriptorToStringSecurityDescriptorW(
-                    descriptor,
-                    1,
-                    _OWNER_SECURITY_INFORMATION | _DACL_SECURITY_INFORMATION,
-                    ctypes.byref(text),
-                    None,
-                )
-            )
-            try:
-                return str(text.value)
-            finally:
-                _kernel32.LocalFree(ctypes.cast(text, wintypes.LPVOID))
+            return _sddl(descriptor)
         finally:
             _kernel32.LocalFree(descriptor)
 
@@ -499,5 +557,5 @@ else:
     def _windows_create_private_file(path: Path) -> int:
         raise NotImplementedError
 
-    def _windows_owned_by_user(descriptor: int) -> bool:
+    def _windows_read_private(path: Path) -> bytes:
         raise NotImplementedError

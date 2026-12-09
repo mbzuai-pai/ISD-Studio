@@ -65,18 +65,22 @@ def serve(port: Annotated[int, typer.Option(min=1, max=65535)] = 8765) -> None:
             service_secret.new_secret(),
             ready,
         )
+    except service_secret.UnsafeLocation as exc:
+        raise SystemExit(str(exc)) from exc
     finally:
         riboloop.stop_predictions()
 
 
 @app.command("auth-header")
 def auth_header(ctx: typer.Context) -> None:
-    """Print the Authorization header of the service at --url, for curl or scripts.
+    """Print the Authorization header that the service at --url requires.
 
-    The service must have been started by you. Pass the header without putting the
-    secret on a command line, for example
-    `isd-studio auth-header | curl -H @- http://127.0.0.1:8765/operations`.
-    Treat it like a password: it lets any program use the service until it stops.
+    For curl and other programs that call the service's HTTP routes.
+    It works only for a service that you started.
+    Anyone who can read this output can use the service until it stops,
+    so pipe it into the program instead of a command line or a file:
+    isd-studio auth-header | curl -H @- http://127.0.0.1:8765/operations
+    Only the header line is printed, to standard output.
     """
     typer.echo(f"Authorization: {client(ctx).authorization()}")
 

@@ -54,10 +54,10 @@ async def lifespan(service: FastAPI) -> AsyncIterator[None]:
 # listening and, when asked, proves that this service knows the secret in a client's
 # record, so that the client checks the service before sending the secret itself.
 OPEN_ROUTES = frozenset({"/health"})
+# One fixed sentence for every refusal: it depends on nothing in the request.
 REFUSED = (
-    "This request needs the secret of the ISD Studio service. The Python library, "
-    "command line and MCP server send it for you; for other programs, run "
-    "`isd-studio auth-header`."
+    "This ISD Studio service needs its per-launch secret, which Studio clients from "
+    "this version on send for you (for other programs, see `isd-studio auth-header`)."
 )
 
 
@@ -257,7 +257,10 @@ def main() -> None:
         print(port, flush=True)
         threading.Thread(target=stop_when_owner_exits, daemon=True).start()
 
-    serve(service, int(os.environ.get("ISD_STUDIO_PORT", "0")), secret, ready)
+    try:
+        serve(service, int(os.environ.get("ISD_STUDIO_PORT", "0")), secret, ready)
+    except service_secret.UnsafeLocation as exc:
+        raise SystemExit(str(exc)) from exc
 
 
 if __name__ == "__main__":

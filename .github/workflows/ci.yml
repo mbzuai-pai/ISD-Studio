@@ -34,7 +34,7 @@ jobs:
           uv run --no-sync pytest -q tests/test_probe_training.py
 
   # The service secret's record is created with POSIX modes or a Windows access-control
-  # list. Run its tests, and the clients that read the record, on the other two systems.
+  # list, so its tests also run on the other two systems. Small and model-free.
   service-secret:
     name: Service secret (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -49,7 +49,7 @@ jobs:
           version: "0.11.2"
           python-version: "3.11"
       - run: uv sync --locked --extra runtime
-      - run: uv run --no-sync pytest -q tests/test_service_secret.py tests/test_local_client.py tests/test_mcp_permissions.py
+      - run: uv run --no-sync pytest -q tests/test_service_secret.py
 
   desktop:
     name: Desktop frontend
