@@ -159,6 +159,26 @@ async function warningsShown(page: Page, r: Result) {
 		await expect(page.getByText(w, { exact: true })).toBeVisible();
 }
 
+/**
+ * No level is claimed anywhere in the tables or the method block: no whole-number percentage such as "95%" or "90%".
+ * Measured shares and coverages ("58.3%", "92.1–95.6%") have one decimal and are allowed.
+ */
+async function noLevelClaimed(page: Page, metric: string, reference: number) {
+	const level = /(?<![\d.])\d+%/;
+	for (const part of [
+		scores(page, metric),
+		differences(page, reference),
+		...[
+			"Analysis unit",
+			"Paired test",
+			"Score intervals",
+			"Difference intervals",
+		].map((name) => page.getByLabel(name, { exact: true })),
+	])
+		await expect(part).not.toContainText(level);
+	await expect(page.getByText(/nominal/)).toHaveCount(0);
+}
+
 test("Compare opens from its hash, the sidebar, ⌘7, the command palette and Train's empty state", async ({
 	page,
 }) => {
@@ -409,14 +429,12 @@ test("labelled intervals: 95% headers from the result, the paired test beside ea
 	]);
 	await expect(group(page, "Score intervals")).toHaveText([
 		u.estimate.method,
-		"95% (nominal)",
 		"95% interval",
 		coverage(u.estimate),
 	]);
 	await expect(group(page, "Difference intervals")).toHaveText([
 		"candidate minus reference",
 		u.difference.method,
-		"95% (nominal)",
 		"95% interval",
 		coverage(u.difference),
 	]);
@@ -457,13 +475,13 @@ test("conservative intervals say so beside their level, and nothing more", async
 		await expect(row(paired, c.job_id).nth(2)).toHaveText(
 			span(c.primary.difference_interval ?? [], diff),
 		);
-	await expect(group(page, "Score intervals").nth(2)).toHaveText(
+	await expect(group(page, "Score intervals").nth(1)).toHaveText(
 		"95% interval",
 	);
-	await expect(group(page, "Difference intervals").nth(3)).toHaveText(
+	await expect(group(page, "Difference intervals").nth(2)).toHaveText(
 		"95% interval, conservative",
 	);
-	await expect(group(page, "Difference intervals").nth(4)).toHaveText(
+	await expect(group(page, "Difference intervals").nth(3)).toHaveText(
 		coverage(u.difference),
 	);
 	const chart = page.getByRole("img", {
@@ -516,6 +534,7 @@ test("score intervals withheld and difference intervals approximate: no level is
 		span(p.difference_interval ?? [], diff),
 	);
 	await expect(page.getByText(/95% interval/)).toHaveCount(0);
+	await noLevelClaimed(page, "RMSE", 24);
 	// One whisker: the difference of #25. The scores show their points alone.
 	await expect(whiskers(page)).toHaveCount(3);
 	const chart = page.getByRole("img", { name: /RMSE by job, with intervals/ });
@@ -528,16 +547,16 @@ test("score intervals withheld and difference intervals approximate: no level is
 	await expect(chart.locator("desc")).toContainText(
 		"Scores: intervals not reported. Differences: approximate intervals.",
 	);
-	await expect(group(page, "Score intervals").nth(2)).toHaveText(
+	await expect(group(page, "Score intervals").nth(1)).toHaveText(
 		"Not reported · low simulated coverage",
 	);
-	await expect(group(page, "Score intervals").nth(3)).toHaveText(
+	await expect(group(page, "Score intervals").nth(2)).toHaveText(
 		coverage(u.estimate),
 	);
-	await expect(group(page, "Difference intervals").nth(3)).toHaveText(
+	await expect(group(page, "Difference intervals").nth(2)).toHaveText(
 		"Approximate, no level claimed",
 	);
-	await expect(group(page, "Difference intervals").nth(4)).toHaveText(
+	await expect(group(page, "Difference intervals").nth(3)).toHaveText(
 		coverage(u.difference),
 	);
 	// The regression metrics are all shown, recomputed by the comparison.
@@ -585,6 +604,7 @@ test("a unit holding most of the records withholds every interval and keeps the 
 	);
 	// No interval at all: no whisker, and the legend does not offer one.
 	await expect(whiskers(page)).toHaveCount(0);
+	await noLevelClaimed(page, "RMSE", 27);
 	await expect(page.locator("figcaption")).not.toContainText("Interval");
 	await expect(group(page, "Analysis unit")).toHaveText([
 		"group",
@@ -617,9 +637,10 @@ test("too few effective units, a record request on a grouped split and the fallb
 		"imported group label",
 	);
 	await expect(group(page, "Analysis unit").nth(4)).toHaveText("3");
-	await expect(group(page, "Score intervals").nth(2)).toHaveText(
+	await expect(group(page, "Score intervals").nth(1)).toHaveText(
 		"Not reported · few effective units",
 	);
+	await noLevelClaimed(page, "RMSE", 24);
 
 	await openJob(page, 37);
 	r = await result(page, 37);
@@ -645,6 +666,48 @@ test("too few effective units, a record request on a grouped split and the fallb
 	await expect(group(page, "Analysis unit").nth(1)).toHaveText(
 		"Fallback: the split recorded no units",
 	);
+	await noLevelClaimed(page, "RMSE", 29);
+	// 36 units differ by real-valued amounts, more than the 30 the test enumerates: its p-value is estimated from
+	// random sign patterns, and the smallest it can give is 1 / 10,001.
+	const p = r.candidates[1].primary;
+	expect([p.p_value_exact, p.differing_units]).toEqual([false, 36]);
+	const cells = row(differences(page, 29), 30);
+	await expect(cells.nth(3)).toHaveText(`${pv(p.p_value ?? NaN)}estimated`);
+	await expect(cells.nth(3).getByTitle(String(p.p_value))).toBeVisible();
+	await expect(cells.nth(4)).toHaveText(pv(1 / 10_001));
+	await expect(cells.nth(5)).toHaveText("36");
+	await expect(group(page, "Paired test").nth(4)).toHaveText("42");
+});
+
+test("reopening a comparison whose request named no unit or seed takes them from its result", async ({
+	page,
+}) => {
+	await open(page);
+	await expect(status(page, 40)).toContainText("succeeded");
+	// #31 as if requested from Studio 0.5 without bootstrap_unit or bootstrap_seed, which ran with that version's
+	// defaults and recorded them; #37 as if its request had not named the records it asked for.
+	await page.evaluate(() => {
+		const store = JSON.parse(localStorage.getItem("test-store") ?? "{}");
+		const older = store.jobs.find((j: { id: number }) => j.id === 31);
+		delete older.parameters.bootstrap_unit;
+		delete older.parameters.bootstrap_seed;
+		older.result.bootstrap.unit = "record";
+		older.result.bootstrap.seed = 9;
+		const current = store.jobs.find((j: { id: number }) => j.id === 37);
+		delete current.parameters.unit;
+		delete current.parameters.seed;
+		localStorage.setItem("test-store", JSON.stringify(store));
+	});
+	await page.reload();
+	await openJob(page, 31);
+	await expect(page.getByLabel("Unit of analysis")).toHaveValue("record");
+	await expect(page.getByLabel("Seed", { exact: true })).toHaveValue("9");
+	await openJob(page, 37);
+	await expect(page.getByLabel("Unit of analysis")).toHaveValue("record");
+	await expect(page.getByLabel("Seed", { exact: true })).toHaveValue("42");
+	// A result that followed the split reopens on the split.
+	await openJob(page, 36);
+	await expect(page.getByLabel("Unit of analysis")).toHaveValue("split");
 });
 
 test("a result stored before the uncertainty block is shown with its bootstrap block, as it was stored", async ({
@@ -749,9 +812,10 @@ test("levels, headers and methods come from the result, never from the page", as
 		// One head's interval withheld with the reason the runtime gives for it.
 		["candidates.1.primary.interval", null],
 		["candidates.1.primary.interval_withheld_because", "no squared error"],
-		// A labelled interval the runtime could not estimate for one head, without a reason.
+		// A head's interval left out without a reason: not reported either.
 		["candidates.2.primary.interval", null],
-		["warnings", ["First caveat.", "Second caveat."]],
+		// The runtime's list as given: a sentence it repeats is shown twice.
+		["warnings", ["First caveat.", "First caveat.", "Second caveat."]],
 	]);
 	await expect(scores(page, "accuracy").getByRole("columnheader")).toHaveText([
 		"Job",
@@ -764,7 +828,7 @@ test("levels, headers and methods come from the result, never from the page", as
 		"not reported",
 	);
 	await expect(row(scores(page, "accuracy"), 23).nth(3)).toHaveText(
-		"not estimable",
+		"not reported",
 	);
 	await expect(
 		differences(page, 21).getByRole("columnheader").nth(2),
@@ -773,10 +837,10 @@ test("levels, headers and methods come from the result, never from the page", as
 	await expect(group(page, "Score intervals").first()).toHaveText(
 		"fixture method",
 	);
-	await expect(group(page, "Score intervals").nth(2)).toHaveText(
+	await expect(group(page, "Score intervals").nth(1)).toHaveText(
 		"90% interval, conservative",
 	);
-	await expect(page.getByText("First caveat.", { exact: true })).toBeVisible();
+	await expect(page.getByText("First caveat.", { exact: true })).toHaveCount(2);
 	await expect(page.getByText("Second caveat.", { exact: true })).toBeVisible();
 	// One score and two differences keep their intervals; the two null ones are not drawn.
 	await expect(whiskers(page)).toHaveCount(9);

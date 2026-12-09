@@ -31,6 +31,7 @@ import {
 	metricName,
 	mismatches,
 	NOT_COMPARABLE,
+	type Uncertainty,
 	value,
 } from "./model";
 
@@ -68,6 +69,11 @@ const units: { value: Unit; label: string; hint: string }[] = [
 	},
 ];
 const isUnit = (v: unknown): v is Unit => units.some((u) => u.value === v);
+
+/** The unit a result was asked for: the one it used when requested, else the split's (the default). */
+function unitChoice(u: Uncertainty) {
+	return u.unit_source === "requested" ? u.unit : "split";
+}
 
 function primaryOf(head: Head) {
 	const key = head.task === "regression" ? "rmse" : "accuracy";
@@ -160,7 +166,8 @@ export function Compare({
 	// Jobs, or just submitted), take its jobs, reference, name, seed and unit. Edits stay until the next one. If some
 	// of its jobs are gone, select the rest, say which are missing, and drop its name: it is not the same comparison.
 	// A comparison requested before the unit followed the split named them bootstrap_seed and bootstrap_unit, which
-	// the runtime still reads with their old meaning: bootstrap_unit was an explicit choice of unit.
+	// the runtime still reads with their old meaning: bootstrap_unit was an explicit choice of unit. A request that
+	// named neither ran with that version's defaults, which its result records, so the result is the fallback.
 	const shown = useRef<number | null>(null);
 	useEffect(() => {
 		if (!job || shown.current === job.id) return;
@@ -174,8 +181,13 @@ export function Compare({
 		setSelected(available);
 		setReference(available[0] ?? null);
 		setName(typeof p.name === "string" && !missing.length ? p.name : "");
-		setSeed(String(p.seed ?? p.bootstrap_seed ?? 42));
-		const chosen = p.unit ?? p.bootstrap_unit;
+		const stored =
+			job.status === "succeeded" ? (job.result as Comparison) : null;
+		const recorded = stored?.uncertainty
+			? { unit: unitChoice(stored.uncertainty), seed: stored.uncertainty.seed }
+			: { unit: stored?.bootstrap?.unit, seed: stored?.bootstrap?.seed };
+		setSeed(String(p.seed ?? p.bootstrap_seed ?? recorded.seed ?? 42));
+		const chosen = p.unit ?? p.bootstrap_unit ?? recorded.unit;
 		setUnit(isUnit(chosen) ? chosen : "split");
 		setUnavailable(
 			missing.length ? { comparison: job.id, jobs: missing } : null,

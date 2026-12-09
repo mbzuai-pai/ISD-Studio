@@ -32,8 +32,9 @@ from isd_studio.jobs import JobContext
 OUTPUT = Path(__file__).resolve().parents[1] / "src" / "fixture" / "comparisons.json"
 COMMAND = "uv run --no-sync python apps/desktop/scripts/record_comparisons.py"
 CONTEXT = JobContext("cpu", None, lambda *_: None)
-# Every recorded comparison is computed with this seed. The fixture returns the requested seed in its place,
-# which changes nothing because every recorded p-value is exact (checked below), so no random sign pattern is drawn.
+# Every recorded comparison is computed with this seed. Where every p-value is exact, no random sign pattern is
+# drawn and the seed changes only the result's `seed`, so the fixture answers any seed with the recording. Where one is
+# estimated from random sign patterns, the comparison is recorded under its key with "@42" and answers only that seed.
 SEED = 42
 UNITS: tuple[reports.UnitChoice, ...] = ("split", "record", "group")
 IDENTITY = "aligned identity over the shorter sequence"
@@ -106,17 +107,17 @@ def _gc() -> list[list[Any]]:
 def _aptamers() -> tuple[list[list[Any]], list[list[str]]]:
     """Dataset 6: binding affinities without group labels, and its components at aligned identity >= 0.8.
 
-    One component of 7 records, two of 3, two of 2 and 23 single records.
+    One component of 7 records, two of 3, two of 2 and 63 single records.
     """
     rng = random.Random(6)
-    ids = [f"apt-{i + 1:03d}" for i in range(40)]
+    ids = [f"apt-{i + 1:03d}" for i in range(80)]
     rows = [
         [i, rng.randint(60, 110), None, f"{rng.uniform(5, 9):.2f}", None, None]
         for i in ids
     ]
     shuffled = ids[:]
     rng.shuffle(shuffled)
-    sizes = [7, 3, 3, 2, 2] + [1] * 23
+    sizes = [7, 3, 3, 2, 2] + [1] * 63
     components, start = [], 0
     for size in sizes:
         components.append(sorted(shuffled[start : start + size]))
@@ -160,10 +161,11 @@ def _project() -> tuple[dict[str, Any], dict[str, Any]]:
     }
     singles = [c for c in components if len(c) == 1]
     # The similarity split with seed 7 holds out the component of 7 and five single records; seed 5 holds out the
-    # two components of 3 and six other single records.
+    # two components of 3 and 30 other single records: 36 records, enough for a Monte Carlo p-value (more than 30
+    # units with real-valued differences).
     held = {
         7: components[0] + [r for c in singles[:5] for r in c],
-        5: components[1] + components[2] + [r for c in singles[5:11] for r in c],
+        5: components[1] + components[2] + [r for c in singles[5:35] for r in c],
     }
     rng = random.Random(46)
     shuffled = [r[0] for r in families]
@@ -296,9 +298,6 @@ def _compare(
         request, 4, candidates, ids, truth, predictions, chosen, CONTEXT
     )
     primaries = [c["primary"] for c in summary["candidates"]]
-    assert all(p["p_value_exact"] in (None, True) for p in primaries), (
-        "a recorded p-value depends on the seed"
-    )
     return {
         "uncertainty": summary["uncertainty"],
         "primaries": primaries,
@@ -316,8 +315,15 @@ def _groups(heads: dict[str, Any]) -> list[list[int]]:
     return [sorted(g) for g in groups.values() if len(g) > 1]
 
 
-def _key(unit: str, job_ids: list[int]) -> str:
-    return f"{unit}:{','.join(map(str, job_ids))}"
+def _key(unit: str, job_ids: list[int], seed: int | None = None) -> str:
+    """The fixture's key: unit and training jobs, and the seed when the result depends on it."""
+    key = f"{unit}:{','.join(map(str, job_ids))}"
+    return key if seed is None else f"{key}@{seed}"
+
+
+def _seeded(out: dict[str, Any]) -> bool:
+    """Whether a p-value was estimated from random sign patterns, so the result depends on the seed."""
+    return any(p["p_value_exact"] is False for p in out.get("primaries", []))
 
 
 def record() -> dict[str, Any]:
@@ -339,7 +345,7 @@ def record() -> dict[str, Any]:
             for ordered in permutations(group, size):
                 for unit in UNITS:
                     out = _compare(datasets, heads, list(ordered), unit)
-                    key = _key(unit, list(ordered))
+                    key = _key(unit, list(ordered), SEED if _seeded(out) else None)
                     if "error" in out:
                         comparisons[key] = {"error": out["error"]}
                         continue
@@ -374,7 +380,10 @@ def uncovered(recorded: dict[str, Any]) -> list[str]:
     for d in recorded["demo"]:
         if d["status"] != "succeeded":
             continue
-        result = recorded["comparisons"].get(_key(d["unit"], d["job_ids"]))
+        found = recorded["comparisons"]
+        result = found.get(_key(d["unit"], d["job_ids"])) or found.get(
+            _key(d["unit"], d["job_ids"], SEED)
+        )
         if result is None:
             out.append(f"demo comparison #{d['job']} is not recorded")
             continue
@@ -398,6 +407,9 @@ def uncovered(recorded: dict[str, Any]) -> list[str]:
             seen.add("record unit requested on a grouped split")
         if len(d["job_ids"]) > 2:
             seen.add("several candidates")
+        for k in result["primary"][1:]:
+            exact = recorded["primary"][k]["p_value_exact"]
+            seen.add("exact p-value" if exact else "estimated p-value")
     wanted = [
         "task classification",
         "task regression",
@@ -419,6 +431,8 @@ def uncovered(recorded: dict[str, Any]) -> list[str]:
         "unit from fallback",
         "record unit requested on a grouped split",
         "several candidates",
+        "exact p-value",
+        "estimated p-value",
     ]
     # The simulation gives no score interval either state: one head's RMSE is never reported, and no accuracy
     # interval's lowest coverage reaches the conservative limit. The differences show both, with the same headers

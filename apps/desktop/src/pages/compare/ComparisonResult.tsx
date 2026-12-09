@@ -29,7 +29,6 @@ import {
 	intervalHeader,
 	intervalNote,
 	level,
-	levelText,
 	metricKey,
 	metricName,
 	percent,
@@ -85,8 +84,6 @@ function names(keys: string[]) {
 /** How the uncertainty was computed, field by field as the result states it. */
 function UncertaintyMethod({ u }: { u: Uncertainty }) {
 	const test = u.difference?.test;
-	const lvl = levelText(u.nominal_level);
-	const nominal = lvl ? `${lvl} (nominal)` : "—";
 	const sign =
 		test?.exact_up_to_units != null
 			? `Exact for real-valued differences up to ${count(test.exact_up_to_units)} differing units${test.replicates != null ? `; beyond that, ${count(test.replicates)} random sign patterns` : ""}`
@@ -127,7 +124,6 @@ function UncertaintyMethod({ u }: { u: Uncertainty }) {
 			</Group>
 			<Group title="Score intervals">
 				<Property label="Method">{shown(u.estimate?.method)}</Property>
-				<Property label="Computed at">{nominal}</Property>
 				<Property label="Reported">{statusText(u.estimate)}</Property>
 				<Property label="Simulated coverage">
 					{coverageText(u.estimate)}
@@ -138,7 +134,6 @@ function UncertaintyMethod({ u }: { u: Uncertainty }) {
 					{shown(u.difference?.definition)}
 				</Property>
 				<Property label="Method">{shown(u.difference?.method)}</Property>
-				<Property label="Computed at">{nominal}</Property>
 				<Property label="Reported">{statusText(u.difference)}</Property>
 				<Property label="Simulated coverage">
 					{coverageText(u.difference)}
@@ -285,10 +280,10 @@ export function ComparisonResult({
 	const oldHeader = lvl ? `${lvl} interval` : "Interval";
 	const n = result.test_count;
 	const classification = result.task === "classification";
-	// Every warning the runtime returns, verbatim; an identical sentence twice is shown once. A result without the
+	// Every warning the runtime returns, verbatim and in its order, as the runtime lists them. A result without the
 	// field was stored by a runtime that did not return its caveats (null), which is not the same as none ([]).
 	const warnings = Array.isArray(result.warnings)
-		? [...new Set(result.warnings.filter((w) => typeof w === "string"))]
+		? result.warnings.filter((w) => typeof w === "string")
 		: null;
 	const isReference = (c: Candidate) => c.job_id === referenceId;
 
@@ -625,8 +620,9 @@ export function ComparisonResult({
 				</dl>
 			</Section>
 			{warnings ? (
-				warnings.map((w) => (
-					<Callout key={w} tone="warning" title="Warning">
+				warnings.map((w, i) => (
+					// biome-ignore lint/suspicious/noArrayIndexKey: the runtime's list, in order; a sentence may repeat
+					<Callout key={i} tone="warning" title="Warning">
 						{w}
 					</Callout>
 				))

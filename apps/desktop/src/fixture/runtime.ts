@@ -58,7 +58,10 @@ export type Recorded = {
 		unit: string;
 		status: string;
 	}[];
-	/** By `${unit}:${job_ids}`: indices into the tables below, or the runtime's refusal. */
+	/**
+	 * By `${unit}:${job_ids}`, with `@${seed}` where a p-value was estimated from random sign patterns: indices into
+	 * the tables below, or the runtime's refusal.
+	 */
 	comparisons: Record<
 		string,
 		| { error: string }
@@ -422,14 +425,17 @@ export function installFixture(options: FixtureOptions = {}) {
 		else {
 			if (!["split", "record", "group"].includes(unit))
 				throw Error("Input should be 'split', 'record' or 'group'");
-			const found = RECORDED?.comparisons[`${unit}:${ids.join(",")}`];
+			// Recorded with seed 42. A result whose p-values are all exact draws no random sign pattern, so it holds for
+			// any seed but its `seed` field; one with an estimated p-value is recorded for seed 42 only ("@42").
+			const key = `${unit}:${ids.join(",")}`;
+			const found =
+				RECORDED?.comparisons[key] ?? RECORDED?.comparisons[`${key}@${seed}`];
 			if (!RECORDED || !found)
 				throw Error(
-					`The development fixture has no recorded comparison of jobs ${ids.join(", ")} by unit "${unit}": add them to apps/desktop/scripts/record_comparisons.py and run it.`,
+					`The development fixture has no recorded comparison of jobs ${ids.join(", ")} by unit "${unit}" with seed ${seed}: add it to apps/desktop/scripts/record_comparisons.py and run it.`,
 				);
 			if ("error" in found) throw Error(found.error);
 			statistics = {
-				// Recorded with seed 42. Every recorded p-value is exact, so the seed changes nothing but this field.
 				uncertainty: { ...RECORDED.uncertainty[found.uncertainty], seed },
 				primary: found.primary.map((k) => RECORDED.primary[k]),
 				warnings: found.warnings.map((k) => RECORDED.sentences[k]),

@@ -351,8 +351,9 @@ export function intervalHeader(e: Evidence | undefined) {
 }
 
 /**
- * An interval cell: the interval, else "not reported" where the result withholds it (for every head, or for this
- * one with a reason) and "not estimable" where it could not be estimated.
+ * An interval cell: the interval, else "not reported" wherever the result gives no interval, whatever its reason
+ * (withheld for every head, withheld for this one with a reason, or left out without one). A result that says
+ * nothing about its intervals shows "—".
  */
 export function intervalCell(
 	v: unknown,
@@ -362,10 +363,7 @@ export function intervalCell(
 ) {
 	const shown = interval(v, format);
 	if (shown !== "—") return shown;
-	if (e?.status === "withheld" || withheldBecause) return "not reported";
-	return e?.status === "labelled" || e?.status === "approximate"
-		? "not estimable"
-		: "—";
+	return e?.status || withheldBecause ? "not reported" : "—";
 }
 
 /** The intervals of one panel of the chart, in the words of the runtime's figure. */
