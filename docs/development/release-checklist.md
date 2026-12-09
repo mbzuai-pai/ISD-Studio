@@ -15,6 +15,7 @@ This page tracks [issue #27](https://github.com/mbzuai-pai/ISD-Studio/issues/27)
 ## What stands between `main` and v1.0.0
 
 1. **The final validation run** on `main`, after [#78](https://github.com/mbzuai-pai/ISD-Studio/pull/78) merges. It refreshes the committed ledgers and must settle D13.
+   The manual offline packaging run must pass on `main` again. It has failed since #75; this pull request fixes the check ([blocker 6](#release-blockers-found-while-preparing-this-checklist)).
 2. **Documentation.** Merge [#79](https://github.com/mbzuai-pai/ISD-Studio/pull/79). Then rewrite the pre-release notes and the install guide's "Desktop app" section for installers that can be downloaded ([version places](#places-that-state-the-version)).
 3. **Signing.** The owner supplies the material and creates the protected environment and tag rule. Two defects found here must be fixed before a signed build can pass ([blockers 1 and 2](#release-blockers-found-while-preparing-this-checklist)). The first signed build must then be verified.
 4. **External beta.** There are no tester reports yet.
@@ -41,7 +42,7 @@ This page tracks [issue #27](https://github.com/mbzuai-pai/ISD-Studio/issues/27)
 | 10 | Installable desktop application on supported platforms | **Done** (unsigned); **Owner** (signed) | Every packaging run installs each package on a fresh hosted machine and tests it ([installed-app test](desktop-packaging.md#installed-app-test)); [rehearsal](#rehearsal-from-a-version-tag-to-installable-packages) on `main` | Signing ([owner actions 1–2](#1-signing-material), blockers 1–2); a signed build verified |
 | 11 | Functional Python SDK, CLI and local REST API | **Done** | [#44](https://github.com/mbzuai-pai/ISD-Studio/pull/44), service secret [#72](https://github.com/mbzuai-pai/ISD-Studio/pull/72), request validation [#73](https://github.com/mbzuai-pai/ISD-Studio/pull/73); [interface agreement](validation/README.md#agreement-across-interfaces) | — |
 | 12 | Working MCP server with permission controls | **Done** | [#46](https://github.com/mbzuai-pai/ISD-Studio/pull/46), [mcp.md](mcp.md), `tests/test_mcp_permissions.py`; MCP handshake with the installed package in every packaging run | — |
-| 13 | Validated offline execution | **Done** | Offline run on `main` `c049a59`, [rehearsal run](#rehearsal-from-a-version-tag-to-installable-packages): cold setup, then prediction and Atlas with networking isolated, on all three systems ([offline validation](desktop-packaging.md#offline-validation)). Air-gapped CUDA install on Linux in #78 | What a pass shows differs by system ([table](desktop-packaging.md#installed-app-test)); no Wi-Fi-off test by a person |
+| 13 | Validated offline execution | **Open PR** | On `main` `c049a59` the offline check fails at setup, because it answers only one of provider setup's two questions ([blocker 6](#release-blockers-found-while-preparing-this-checklist), [run 48398769332](https://github.com/mbzuai-pai/ISD-Studio/actions/runs/48398769332)). With this pull request's fix it passes on all three systems ([run 48404073423](https://github.com/mbzuai-pai/ISD-Studio/actions/runs/48404073423)): cold setup, then prediction and Atlas with networking isolated, compared with independent calculations ([offline validation](desktop-packaging.md#offline-validation)). The air-gapped CUDA install on Linux is in #78. | Merge this pull request; an offline run on the release commit. What a pass shows differs by system ([table](desktop-packaging.md#installed-app-test)); nobody has yet run it with the Wi-Fi switched off |
 | 14 | Scientific correctness and hardware benchmark reports | **Final run** | [Validation report](validation/README.md), [discrepancies](validation/discrepancies.md), [benchmark](validation/results/benchmark.md), [CUDA benchmark](validation/results/cuda/benchmark.md) | Final run; D13 investigated ("investigate before release") |
 | 15 | Public documentation and three example projects | **Open PR**, **Owner** | User guide and three self-checking examples ([#51](https://github.com/mbzuai-pai/ISD-Studio/pull/51)), checked in CI with a test double (workflow "Documentation"); desktop walkthroughs in [#79](https://github.com/mbzuai-pai/ISD-Studio/pull/79) | Merge #79; enable GitHub Pages ([owner action 3](#3-github-pages)); update the pre-release notes |
 | 16 | External beta testing and resolution of release blockers | **Not done** | Materials: [beta.md](../user/beta.md), [beta-triage.md](../user/beta-triage.md), the issue form. No report has been filed and the triage table is empty | [Owner action 4](#4-external-beta) |
@@ -56,7 +57,7 @@ This page tracks [issue #27](https://github.com/mbzuai-pai/ISD-Studio/issues/27)
 | A maintainer reviews the release checklist, licensing decision and all open blockers | **Owner** | This page | Review, and record the approval on #27 |
 | Publish the v1.0.0 tag, release notes and installable packages, and verify the public installation path | **Not done** | Draft notes: [CHANGELOG.md](../../CHANGELOG.md) | [Cut the release](#8-cut-the-release) |
 
-The milestone's other P0 issues are still open: [#24](https://github.com/mbzuai-pai/ISD-Studio/issues/24) (validation; waits on the final run), [#25](https://github.com/mbzuai-pai/ISD-Studio/issues/25) (installers; its criteria are met for unsigned packages and wait on the signed release candidate) and [#26](https://github.com/mbzuai-pai/ISD-Studio/issues/26) (documentation and beta; waits on #79 and the beta). Close each with its evidence.
+The milestone's other P0 issues are still open: [#24](https://github.com/mbzuai-pai/ISD-Studio/issues/24) (validation; waits on the final run), [#25](https://github.com/mbzuai-pai/ISD-Studio/issues/25) (installers; its criteria were met for unsigned packages at #50's head, its offline check needs this pull request's fix, and it waits on the signed release candidate) and [#26](https://github.com/mbzuai-pai/ISD-Studio/issues/26) (documentation and beta; waits on #79 and the beta). Close each with its evidence.
 
 ## Owner actions
 
@@ -167,19 +168,20 @@ A pushed `v*` tag runs **Desktop packaging** without path filters. Its jobs and 
 
 ### What ran
 
-No tag, release, environment or secret was created. Two manual runs, signing off:
+No tag, release, environment or secret was created. These manual runs had signing off:
 
 | Run | Commit | Version | Result |
 | --- | --- | --- | --- |
-| [48398769332](https://github.com/mbzuai-pai/ISD-Studio/actions/runs/48398769332) | `main` `c049a59`, with **offline** ticked | 0.5.0-dev.0 | Ubuntu and Windows: built and passed the installed-app test. GitHub dropped the macOS build for lack of a runner, which also skipped the offline job; the failed jobs were re-run (pending). |
-| [48400140757](https://github.com/mbzuai-pai/ISD-Studio/actions/runs/48400140757) | `c049a59` plus this pull request's script and version check, with the version set to 1.0.0 by `set_version.py` (throwaway branch `release/m4-v1-rehearsal`, deleted afterwards) | 1.0.0 | All three built from the script's output with `npm ci`, `uv --locked` and `cargo --locked`. The version check printed `1.0.0` on each. Ubuntu and Windows passed the installed-app test; macOS waited for a runner (pending). |
+| [48398769332](https://github.com/mbzuai-pai/ISD-Studio/actions/runs/48398769332) | `main` `c049a59`, with **offline** ticked | 0.5.0-dev.0 | GitHub dropped the first macOS build for lack of a runner, which also skipped the offline job; the failed jobs were re-run. In the end all three built and passed the installed-app test. The offline job failed at setup on all three ([blocker 6](#release-blockers-found-while-preparing-this-checklist)). |
+| [48400140757](https://github.com/mbzuai-pai/ISD-Studio/actions/runs/48400140757) | `c049a59` plus this pull request's script and version check, with the version set to 1.0.0 by `set_version.py` (throwaway branch `release/m4-v1-rehearsal`, deleted afterwards) | 1.0.0 | All three built from the script's output with `npm ci`, `uv --locked` and `cargo --locked`. The version check printed `1.0.0` on each. All three passed the installed-app test. GitHub dropped the first macOS test for lack of a runner, and it passed on re-run. |
+| [48404073423](https://github.com/mbzuai-pai/ISD-Studio/actions/runs/48404073423) | This pull request at `49df685`, which fixes the offline check, with **offline** ticked | 0.5.0-dev.0 | Everything passed on all three systems: build, installed-app test and offline validation. On each, the unconfigured window stayed up while the installed helper set up the provider, the SAE and the Atlas evidence. Then, with networking isolated, the window predicted the yeast tRNA example (top class tRNA, 0.999995351, at most 3.2e-12 from the independent calculation) and ran Atlas feature 296, and the exports matched the reference calculations. macOS repeated this under the packet capture, with no packet attributed. |
 
 The 1.0.0 run's packages, and what the installed-app test found in them (0.5.0-dev.0 differs only in the version in the file names):
 
 | System | Artifact | Package | Size (bytes) | Installed (bytes) | Notices cover |
 | --- | --- | --- | ---: | ---: | --- |
 | Ubuntu 24.04 x86-64 | `installer-ubuntu-24.04` | `ISD Studio_1.0.0_amd64.deb` | 29,940,262 | 43,983,562 | 539 components |
-| macOS 15 arm64 | `installer-macos-15` | `ISD Studio_1.0.0_aarch64.dmg` | 27,857,461 | pending | 476 components |
+| macOS 15 arm64 | `installer-macos-15` | `ISD Studio_1.0.0_aarch64.dmg` | 27,857,461 | 39,217,446 | 476 components |
 | Windows x86-64 | `installer-windows-2025` | `ISD Studio_1.0.0_x64-setup.exe` | 26,212,589 | 37,884,902 | 486 components |
 
 Each run also uploads `notices-<system>`, the notices folder on its own. Artifacts expire after the repository's retention period, so a release must attach the files ([Cut the release](#8-cut-the-release)).
@@ -198,7 +200,7 @@ Each run also uploads `notices-<system>`, the notices folder on its own. Artifac
 - every component is named in the notices text;
 - no weights or provider modules are installed.
 
-The MCP server answered over stdio with its three tools, and the isolation results matched [the table](desktop-packaging.md#installed-app-test): no attempt on Linux, no connection attempt by the listed programs on Windows.
+The MCP server answered over stdio with its three tools, and the isolation results matched [the table](desktop-packaging.md#installed-app-test): no attempt on Linux, works with the network denied plus no attempt observed by the packet capture on macOS, and no connection attempt by the listed programs on Windows.
 
 ### Installing an unsigned build
 
@@ -208,7 +210,7 @@ The MCP server answered over stdio with its three tools, and the isolation resul
 | Windows x86-64 | Run the setup program. SmartScreen shows **Windows protected your PC**: choose **More info → Run anyway**. It installs per user to `%LOCALAPPDATA%\ISD Studio` without an administrator prompt. It needs the WebView2 runtime, which Windows 11 includes. |
 | Ubuntu 24.04 x86-64 | `sudo apt install ./ISD.Studio_1.0.0_amd64.deb`, which also installs WebKitGTK. |
 
-The app then shows the setup command for the RiboLoop provider. That command needs [uv](https://docs.astral.sh/uv/) and an internet connection, and asks for consent to the noncommercial terms before it downloads.
+The app then shows the setup command for the RiboLoop provider. That command needs [uv](https://docs.astral.sh/uv/) and an internet connection. Before it downloads anything, it asks for consent to the noncommercial terms, then whether to install the PyTorch build it chose.
 
 ### What changes when signing is on
 
@@ -252,6 +254,11 @@ The app then shows the setup command for the RiboLoop provider. That command nee
    - The beta guide excludes the desktop app.
    - All of these must describe the release as it ships ([version places](#places-that-state-the-version)).
 5. **A tag of a different version would build mislabelled packages.** This pull request adds the check: packaging builds run `set_version.py --check`, with `--tag` on a tag build.
+6. **The offline validation has failed since #75; fixed in this pull request.**
+   - Provider setup now asks two questions: consent to the licences, then whether to install the PyTorch build it chose.
+   - `packaging/verify_offline.py` answered only the first and closed stdin, so setup stopped with `EOFError` on all three systems ([run 48398769332](https://github.com/mbzuai-pai/ISD-Studio/actions/runs/48398769332), attempt 2).
+   - The offline job runs only when started by hand, so #75's checks never ran it. The check now answers both questions, as `verify_airgapped_setup.py` already did.
+   - The fixed check passed on all three systems ([run 48404073423](https://github.com/mbzuai-pai/ISD-Studio/actions/runs/48404073423)). A user who pipes a single answer into setup gets the same traceback instead of a message; that is not a release blocker.
 
 ## Places that state the version
 
