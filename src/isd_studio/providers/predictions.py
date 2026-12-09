@@ -30,8 +30,13 @@ PRECISIONS = ("float32", "bfloat16", "float16")
 REQUESTABLE = ("float32", "bfloat16")
 # D8: the backbone precision used when a request names none. True: the precision the
 # head card declares (float32 when it declares none). False: float32 unless requested.
-# This is the only place that decides the default.
+# These two switches are the only place that decides the default.
+# On an accelerator (MPS, CUDA), follow the card: BF16 is as fast as FP32 or faster.
 FOLLOW_HEAD_CARD = True
+# On CPU, BF16 is 1.8 to 9 times slower than FP32 for the 160M-Beta heads, and BF16
+# results differ between CPU and GPU about as much as BF16 differs from FP32 (pending
+# the maintainer's confirmation of this default).
+FOLLOW_HEAD_CARD_ON_CPU = False
 
 
 def declared_precision(root: Path, head_path: str | None) -> str | None:
@@ -55,13 +60,14 @@ def declared_precision(root: Path, head_path: str | None) -> str | None:
     return None if declared is None else str(declared)
 
 
-def default_precision(declared: str | None) -> str:
-    """The backbone precision for a request that names none (see FOLLOW_HEAD_CARD)."""
-    return (declared or "float32") if FOLLOW_HEAD_CARD else "float32"
+def default_precision(declared: str | None, device: str) -> str:
+    """The backbone precision on this device for a request that names none."""
+    follow = FOLLOW_HEAD_CARD_ON_CPU if device == "cpu" else FOLLOW_HEAD_CARD
+    return (declared or "float32") if follow else "float32"
 
 
 def resolve_precision(
-    head_path: str | None, declared: str | None, requested: str | None
+    head_path: str | None, declared: str | None, requested: str | None, device: str
 ) -> tuple[str, str]:
     """The precision to run and whether it was the default or requested.
 
@@ -69,7 +75,7 @@ def resolve_precision(
     combinations were never validated against the released heads and are refused.
     """
     if requested is None:
-        return default_precision(declared), "default"
+        return default_precision(declared, device), "default"
     if requested not in REQUESTABLE:
         raise ValueError(f"Choose precision {' or '.join(REQUESTABLE)}.")
     allowed = {"float32", declared or "float32"}
@@ -84,6 +90,27 @@ def resolve_precision(
             f"this head runs at {' or '.join(sorted(allowed))} only."
         )
     return requested, "requested"
+
+
+def precision_warnings(
+    head_path: str | None, declared: str | None, used: str, source: str, device: str
+) -> list[str]:
+    """One sentence when the backbone ran at another precision than the card declares."""
+    if declared is None or used == declared:
+        return []
+    if source == "requested":
+        why = "as requested"
+    elif device == "cpu":
+        why = f"Studio's default on CPU, where {declared} is several times slower"
+    else:
+        why = f"Studio's default on {device.upper()}"
+    message = (
+        f"The head card of {head_path} declares {declared} input states, but this "
+        f"prediction ran the backbone at {used} ({why}), so its outputs can differ "
+        "from those at the card's precision by up to about 0.02; request precision "
+        f'"{declared}" to use the card\'s precision.'
+    )
+    return [message]
 
 
 def workflow_info(
@@ -177,7 +204,7 @@ def predict_batch(
     if workflow == "mutation_effect" and seed is not None:
         raise ValueError("Masked mutation scoring has no trained head or seed.")
     if workflow == "mutation_effect":
-        resolve_precision(None, None, precision)
+        resolve_precision(None, None, precision, device)
     info = workflow_info(root, model, workflow, seed)
     if "reason" in info:
         raise ValueError(info["reason"])
@@ -200,7 +227,7 @@ def predict_batch(
             f"{workflow} resources unavailable offline. Run the setup command shown for this workflow."
         )
     declared = declared_precision(root, info["head_path"])
-    used, source = resolve_precision(info["head_path"], declared, precision)
+    used, source = resolve_precision(info["head_path"], declared, precision, device)
     options = {
         "workflow": workflow,
         "task": info["task"],
@@ -220,6 +247,9 @@ def predict_batch(
         "precision": used,
         "precision_source": source,
         "declared_precision": declared,
+        "warnings": precision_warnings(
+            info["head_path"], declared, used, source, device
+        ),
     }
 
 

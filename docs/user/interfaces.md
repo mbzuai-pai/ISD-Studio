@@ -63,7 +63,7 @@ uv run --no-sync isd-studio wait "$JOB"
 uv run --no-sync isd-studio result "$JOB" --output result.json
 ```
 
-`result.json` has the same layout as the Predict example's result. `interpret` works like `predict`, with the parameters shown in `examples/interpret/input.json`.
+`result.json` has the same layout as the Predict example's result. Prediction parameters can also name a backbone `precision`; see [Backbone precision](tutorials/predict.md#backbone-precision). `interpret` works like `predict`, with the parameters shown in `examples/interpret/input.json`.
 
 ### Train a probe
 

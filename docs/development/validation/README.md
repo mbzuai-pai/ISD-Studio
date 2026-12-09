@@ -315,6 +315,20 @@ What the measurements show:
 - **BF16 is slow on this CPU.** PyTorch's CPU BF16 kernels are 9–13 times slower than FP32 here for 4 × 1,022 nt (100M-Alpha: 59 s against 4.4 s), and about twice as slow for the shortest inputs. Atlas runs its backbone at the released BF16, so Atlas on CPU is the slowest operation: 16.7 s for 100M at 1,022 nt and 11.8 s for 160M, against 3.4 s and 3.2 s on MPS. This is a further reason to allow MPS for Atlas (lead 1).
 - **Memory.** The largest CPU job used 1.82 GiB of worker RSS (160M-Beta secondary structure, 499 nt: the pair map is L × L × 64 channels). The largest forward measured used 2.90 GiB of RSS (100M-Alpha FP32, 4 × 1,022 nt). On MPS, `driver_allocated_memory` includes the allocator's cache and peaked at 3.56 GiB. Single-record jobs on every checkpoint should fit on an 8 GB machine; this was not measured there. Worker RSS on MPS excludes Metal allocations.
 
+### Cost of following the head cards' BF16 (D8)
+
+Since the fix for [D8](discrepancies.md#d8-160m-beta-heads-declare-bf16-inputs-studio-supplies-fp32), the three 160M-Beta heads whose cards declare `input.precision: bfloat16` run their backbone at BF16 on an accelerator. On CPU they stay at FP32 by default, because of the cost measured here; a request can ask for BF16. The 160M-Beta rows in the table above were measured at FP32. The table below was measured on 2026-12-09 on the same machine, with Studio's `predict_batch`: a fresh provider process, model load included, FP32 against BF16, median of three runs in seconds. Other sessions were running: the load average was 8–34 on 14 cores (about 29 during the CPU BF16 runs at 1,022 nt), so the CPU figures are pessimistic.
+
+| Head (160M-Beta) | Input | CPU FP32 → BF16 | MPS FP32 → BF16 |
+| --- | --- | ---: | ---: |
+| ncRNA classification | 4 × 256 nt | 2.9 → 8.0 (2.7×) | 3.0 → 2.7 |
+| ncRNA classification | 4 × 1,022 nt | 5.2 → 46.4 (8.9×) | 3.5 → 3.6 |
+| Secondary structure | 4 × 256 nt | 3.3 → 10.0 (3.0×) | 2.9 → 3.0 |
+| Secondary structure | 4 × 499 nt (the head's maximum) | 5.1 → 21.4 (4.2×) | 3.6 → 3.7 |
+| PUM2 binding | 4 × 100 nt (the only accepted length) | 2.7 → 4.8 (1.8×) | 2.8 → 2.8 |
+
+On the Apple GPU, following the cards costs nothing. On CPU, the cost grows with input length, as in the forward-pass table above. Unpadded, with one record per call, CPU and MPS agree at FP32 to at most 4.3e-6 for these heads. At BF16 they differ by up to 0.0099 (ncRNA), 0.020 (structure; 18 of 162,618 pair calls cross 0.5) and 0.0070 (PUM2). That is about the size of the BF16-against-FP32 effect itself.
+
 ## Determinism
 
 Two runs with the same inputs, device and precision, each in a fresh provider process, on one machine (a sample of four operations, not a guarantee for other hardware or library versions):

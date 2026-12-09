@@ -53,7 +53,7 @@ The results are in a new folder, `runs/predict-<date>-<time>`:
 
 | File | Contents |
 | --- | --- |
-| `result.json` | For every record: its ID, the sequence as Studio read it, and all 13 classes with their probabilities, highest first. Also the model, head and runtime revisions, seed, depth and device. |
+| `result.json` | For every record: its ID, the sequence as Studio read it, and all 13 classes with their probabilities, highest first. Also the model, head and runtime revisions, seed, depth, device, the backbone precision (see [below](#backbone-precision)) and a `warnings` list, empty here. |
 | `comparison.json` | Each check against the expected output, with the largest difference found. |
 | `run.json` | The project and job numbers, device, date and operating system of this run. |
 
@@ -92,3 +92,24 @@ A run matches when the model, head and settings are identical, every record keep
 Copy `examples/predict/input.fasta`, replace the records with your own and keep the format: a header line starting with `>` and a unique ID, then the sequence. Studio accepts A, C, G and U (upper or lower case), ignores spaces and line breaks, and rejects any other letter, including T. Convert DNA to RNA first. Each sequence must have 1 to 1,022 nucleotides.
 
 The example script always reads its own input file and compares the result with its own reference. To classify other files, use the [command line, Python library or REST API](../interfaces.md).
+
+## Backbone precision
+
+A head works best on hidden states computed at the precision it was trained on. Its released configuration (the *head card*) can declare that precision. Every prediction result records three fields: the precision Studio used (`precision`), whether that was Studio's default or your request (`precision_source`), and what the card declares (`declared_precision`).
+
+Three heads declare `bfloat16` (BF16, a 16-bit number format): the 160M-Beta ncRNA classification, secondary-structure and PUM2 binding heads. Every other head, including all heads of the other three models and every interface head, declares `float32` (FP32) or nothing, and runs at FP32, as does mutation scoring.
+
+| Heads | Apple GPU (MPS) or NVIDIA GPU (CUDA) | CPU |
+| --- | --- | --- |
+| 160M-Beta ncRNA classification, secondary structure, PUM2 binding | BF16, as the card declares | FP32 |
+| All others | FP32 | FP32 |
+
+Studio follows the card on a GPU, where BF16 costs nothing. On a CPU, BF16 made these three heads 1.8 to 9 times slower in Studio's measurements, depending on sequence length. In the same measurements, CPU and GPU results at BF16 differed from each other about as much as BF16 differs from FP32, so BF16 on a CPU does not reproduce a GPU's numbers anyway.
+
+How large the differences are, measured on the validation fixtures (tRNA-Phe, random RNAs of 42 to 1,022 nucleotides, and human NORAD windows for PUM2):
+
+- **BF16 against FP32, same device:** probabilities move by up to about 0.02. On five RNAs, 20 secondary-structure pairs crossed the 0.5 threshold; no top class changed.
+- **BF16 on CPU against BF16 on GPU:** up to 0.02 as well, with 18 structure pairs crossing the threshold.
+- **FP32 on CPU against FP32 on GPU:** at most 0.000004.
+
+To choose the precision yourself, add `"precision": "bfloat16"` or `"precision": "float32"` to the prediction parameters. This works the same way in the Python library, the command line, the REST API and MCP. A head runs only at FP32 or at the precision its card declares; mutation scoring runs at FP32 only. Studio refuses any other request with a message. Whenever the precision used differs from the one the card declares, the result's `warnings` list says so in one sentence and tells you how to request the card's precision.

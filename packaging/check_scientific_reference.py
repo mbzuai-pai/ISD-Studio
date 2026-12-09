@@ -207,14 +207,16 @@ def _activation(config: dict[str, Any], raw: Any) -> Any:
 def predict(request: dict[str, Any]) -> dict[str, Any]:
     torch = _torch()
     handle, workflow = request["model"], request["workflow"]
+    device = request.get("device", "cpu")
     model, tokenizer = load_backbone(
-        handle, request["checkpoint"], request.get("dtype", "float32")
+        handle, request["checkpoint"], request.get("dtype", "float32"), device
     )
     studio = json.loads(Path(request["studio_path"]).read_text())
     head = config = None
     head_info: dict[str, Any] = {}
     if request["head_path"]:
         head, config = _head(request["heads_dir"], request["head_path"])
+        head = head.to(device)
         head_info = {
             "training_seed": config["training"]["seed"],
             "input_model": config["input"]["model"],
@@ -236,7 +238,7 @@ def predict(request: dict[str, Any]) -> dict[str, Any]:
             if (got["id"], got["sequence"]) != (source["id"], source["sequence"]):
                 exact_mismatches.append(f"{source['id']}: ID or sequence")
             out = got["output"]
-            encoded = tokens(tokenizer, source["sequence"])
+            encoded = tokens(tokenizer, source["sequence"], device)
             if workflow == "mutation_effect":
                 expected = []
                 for variant in source["variants"]:
@@ -270,7 +272,7 @@ def predict(request: dict[str, Any]) -> dict[str, Any]:
             # Pool in the backbone's precision, as riboloop.extract_embeddings does.
             mean = (native.sum(0, keepdim=True) / native.shape[0]).float()
             raw = head(mean) if pooled else head(nt)
-            probs = _activation(config, raw)
+            probs = _activation(config, raw).cpu()
             if workflow in ("rna_classification", "rna_protein_binding"):
                 labels = config["output"]["labels"]
                 by_label = dict(zip(labels, probs[0].tolist(), strict=True))

@@ -749,6 +749,21 @@ def area_predictions(
             except Exception as error:  # noqa: BLE001 - recorded as a failed check
                 ledger.error("predictions", label, error)
                 continue
+            # The backbone precision the head card declares, read here from the card, not
+            # from Studio, and the precision Studio should use by default on this device.
+            # Reduced-precision references run on Studio's device: BF16 results
+            # legitimately differ between devices (lead 1).
+            card = (
+                json.loads(
+                    (
+                        root / riboloop.HEAD_REVISION / head_path / "config.json"
+                    ).read_text()
+                )["input"].get("precision")
+                if head_path
+                else None
+            )
+            declared = default_precision(card, device)
+            ref_device = device if declared != "float32" else "cpu"
             for name, result, used in (
                 ("single", single, records[:1]),
                 ("batch", batch, records),
@@ -756,28 +771,35 @@ def area_predictions(
                 path = write_json(
                     work, f"predict-{model}-{workflow}-{name}-{device}.json", result
                 )
+                request = {
+                    "op": "predict",
+                    "model": model,
+                    "workflow": workflow,
+                    "checkpoint": str(
+                        resources.checkpoint_path(root, model, pin[model])
+                    ),
+                    "heads_dir": str(root / riboloop.HEAD_REVISION),
+                    "head_path": head_path,
+                    "depth": result["depth"],
+                    "records": used,
+                    "studio_path": str(path),
+                    "dtype": declared,
+                    "device": ref_device,
+                }
                 try:
-                    ref = reference(
-                        {
-                            "op": "predict",
-                            "model": model,
-                            "workflow": workflow,
-                            "checkpoint": str(
-                                resources.checkpoint_path(root, model, pin[model])
-                            ),
-                            "heads_dir": str(root / riboloop.HEAD_REVISION),
-                            "head_path": head_path,
-                            "depth": result["depth"],
-                            "records": used,
-                            "studio_path": str(path),
-                        }
-                    )
+                    ref = reference(request)
                 except Exception as error:  # noqa: BLE001 - recorded as a failed check
                     ledger.error("predictions", f"{label} {name}", error)
                     continue
                 head = ref["head"]
                 settings_ok = (
                     result["model_revision"] == pin[model]
+                    and result.get("precision") == declared
+                    and result.get("precision_source") == "default"
+                    and result.get("declared_precision") == card
+                    and (not head or head["precision"] == card)
+                    and len(result.get("warnings", [None]))
+                    == (card is not None and card != declared)
                     and result["head"] == head_path
                     and result["depth"] == (12 if model.endswith("Alpha") else None)
                     and result["seed"] == info["seed"]
@@ -796,7 +818,12 @@ def area_predictions(
                 ledger.add(
                     "predictions",
                     f"{label} {name} ({device})",
-                    reference="Upstream backbone + released head network + config activation, one record per forward",
+                    reference="Upstream backbone + released head network + config activation, one record per forward"
+                    + (
+                        f"; backbone at {declared} on {ref_device}"
+                        if card is not None and card != "float32"
+                        else ""
+                    ),
                     fixture=f"{len(used)} record(s), {min(len(r['sequence']) for r in used)}–{max(len(r['sequence']) for r in used)} nt",
                     tolerance=f"max abs {PREDICTION_TOLERANCE:g} (FP32 batch vs single and CPU vs MPS; observed up to 1.9e-5); IDs, labels, pairs, variants exact",
                     measured={
@@ -814,50 +841,80 @@ def area_predictions(
                         else ""
                     ),
                 )
-                if head and head.get("precision") == "bfloat16":
-                    low = reference(
+                if card == "bfloat16":
+                    # The same output against the upstream result at the other precision.
+                    other = "float32" if declared == "bfloat16" else "bfloat16"
+                    alt = reference(
                         {
-                            "op": "predict",
-                            "model": model,
-                            "workflow": workflow,
-                            "checkpoint": str(
-                                resources.checkpoint_path(root, model, pin[model])
-                            ),
-                            "heads_dir": str(root / riboloop.HEAD_REVISION),
-                            "head_path": head_path,
-                            "depth": result["depth"],
-                            "records": used,
-                            "studio_path": str(path),
-                            "dtype": "bfloat16",
+                            **request,
+                            "dtype": other,
+                            "device": device if other == "bfloat16" else "cpu",
                         }
                     )
                     if name == "single":
-                        # Does Studio follow the declared precision? Closer to the BF16
-                        # reference than to the FP32 one on an unpadded record means yes.
-                        to_bf16, to_fp32 = low["max"]["max_abs"], ref["max"]["max_abs"]
+                        # Closer to the reference at the default precision than to the
+                        # other on an unpadded record: Studio used the default.
+                        near, far = ref["max"]["max_abs"], alt["max"]["max_abs"]
                         ledger.add(
                             "predictions",
-                            f"{label} follows the head card's BF16 input precision ({device})",
+                            f"{label} default precision: the card's BF16 on accelerators, FP32 on CPU ({device})",
                             reference="Head card input.precision = bfloat16; upstream backbone at BF16 and at FP32, one record",
                             fixture="tRNA-Phe",
-                            tolerance="Studio closer to the BF16 reference than to the FP32 reference",
-                            measured=f"max abs to BF16 reference {to_bf16:.3g}; to FP32 reference {to_fp32:.3g}",
-                            ok=to_bf16 < to_fp32,
-                            known="D8",
+                            tolerance=f"Studio closer to the {declared} reference than to the {other} one; precision, source and a warning when it is not the card's recorded (resolved D8)",
+                            measured=f"Studio {result.get('precision')} ({result.get('precision_source')}, {len(result.get('warnings', []))} warning); max abs to {declared} reference {near:.3g}; to {other} reference {far:.3g}",
+                            ok=near < far and settings_ok,
                         )
                     else:
                         ledger.add(
                             "predictions",
                             f"{label} size of the BF16 input effect ({device})",
-                            reference="Upstream backbone at BF16 with the released head",
+                            reference=f"Upstream backbone at {other} with the released head, against Studio at {declared}",
                             fixture=f"{len(used)} records",
                             tolerance="characterisation",
                             measured={
-                                **low["max"],
-                                "top-label changes": low["top_label_changes"],
-                                "pair changes": low["pair_changes"],
+                                **alt["max"],
+                                "top-label changes": alt["top_label_changes"],
+                                "pair changes": alt["pair_changes"],
                             },
                             ok=None,
+                        )
+                    if name == "batch" and device == "cpu":
+                        # A user can ask for the card's precision on CPU.
+                        asked = predictions.predict_batch(
+                            workflow,
+                            model,
+                            [dict(r) for r in used],
+                            device="cpu",
+                            precision="bfloat16",
+                        )
+                        asked_path = write_json(
+                            work, f"predict-{model}-{workflow}-bf16-cpu.json", asked
+                        )
+                        exact = reference(
+                            {
+                                **request,
+                                "studio_path": str(asked_path),
+                                "dtype": "bfloat16",
+                                "device": "cpu",
+                            }
+                        )
+                        ledger.add(
+                            "predictions",
+                            f"{label} requested bfloat16 on CPU equals upstream BF16 (cpu)",
+                            reference="Upstream backbone at BF16 on CPU + released head, one record per forward",
+                            fixture=f"{len(used)} records, request precision bfloat16",
+                            tolerance=f"max abs {PREDICTION_TOLERANCE:g}; labels, pairs exact; precision bfloat16 (requested), no warning",
+                            measured={
+                                **exact["max"],
+                                "mismatches": len(exact["mismatches"]),
+                                "precision": f"{asked.get('precision')} ({asked.get('precision_source')})",
+                                "warnings": len(asked.get("warnings", [None])),
+                            },
+                            ok=exact["max"]["max_abs"] <= PREDICTION_TOLERANCE
+                            and not exact["mismatches"]
+                            and asked.get("precision") == "bfloat16"
+                            and asked.get("precision_source") == "requested"
+                            and asked.get("warnings") == [],
                         )
                 if workflow == "secondary_structure" and name == "batch":
                     diagonal = sorted(
@@ -2757,6 +2814,16 @@ def environment() -> dict[str, Any]:
 
 # Head cards in the pinned catalog that declare BF16 input states (160M-Beta: ncRNA, bpRNA, PUM2).
 BF16_HEADS = {"160M-Beta": 3}
+# Studio's default backbone precision (D8, maintainer's decision of 2026-12-09): the card's
+# precision on accelerators; on CPU, FP32 unless the request asks for the card's.
+CARD_PRECISION_ON_CPU = False
+
+
+def default_precision(card: str | None, device: str) -> str:
+    follow = device != "cpu" or CARD_PRECISION_ON_CPU
+    return (card or "float32") if follow else "float32"
+
+
 LONG_ATLAS_CASES = ("RiboLoop-SAE-10M16X-Final", "RiboLoop-SAE-33M16X-T5")
 LEDGER_AREA = {"precision": "lead 1"}
 
@@ -2774,8 +2841,10 @@ def expected_rows(
     if area == "embeddings":
         return n * (9 * alpha + 3 * beta)
     if area == "predictions":
-        per_device = 17 * len(models) + 2 * sum(BF16_HEADS.get(m, 0) for m in models)
-        return n * per_device + ("160M-Beta" in models)
+        bf16 = sum(BF16_HEADS.get(m, 0) for m in models)
+        per_device = 17 * len(models) + 2 * bf16
+        # Plus, on CPU, one row per BF16 head for a requested bfloat16.
+        return n * per_device + ("160M-Beta" in models) + bf16 * ("cpu" in devices)
     if area == "atlas":
         cases = sum(3 if sae in LONG_ATLAS_CASES else 2 for sae in saes)
         return n * (4 * cases + 1)

@@ -1,6 +1,6 @@
 # Local RNA prediction workflows
 
-Select a model, workflow and a released training seed from the model workspace. Run its displayed setup command to obtain the required local resources. Studio submits a `models.predict` job against the same local engine for one or more inputs. Each input supplies a unique ID and RNA sequence. The JSON result preserves their order, IDs and normalized sequences, the checkpoint and head revisions, the provider runtime revision, device, training seed and applied depth.
+Select a model, workflow and a released training seed from the model workspace. Run its displayed setup command to obtain the required local resources. Studio submits a `models.predict` job against the same local engine for one or more inputs. Each input supplies a unique ID and RNA sequence. The JSON result preserves their order, IDs and normalized sequences, the checkpoint and head revisions, the provider runtime revision, device, training seed, applied depth, the backbone precision (`precision`, `precision_source`, `declared_precision`) and `warnings`.
 
 | Workflow | Released resource | Input and output |
 | --- | --- | --- |
@@ -11,6 +11,16 @@ Select a model, workflow and a released training seed from the model workspace. 
 | `molecular_interface` | `interaction/interface` | An RNA chain up to 1,022 nt; independent sigmoid contact probabilities for protein, nucleic acid, ion and ligand per nucleotide. |
 
 **Self-pairs.** Each diagonal entry of `pair_probabilities` is exactly 0. This is a structural zero, not a missing value: a nucleotide cannot pair with itself. The released head sets the self-pair logit to 0 instead of excluding it, so the head's sigmoid alone would report 0.5 there, which Studio returned before v1.0. Candidate pairs never included the diagonal and are unchanged. When summing a row to estimate how likely a nucleotide is to be paired, sum the off-diagonal entries; the diagonal adds nothing.
+
+**Backbone precision.** A head card can declare the precision of the hidden states its head was trained and evaluated on (`input.precision`). In the pinned head catalog, the 160M-Beta ncRNA classification, secondary-structure and PUM2 heads declare `bfloat16`. Every other head declares `float32` or nothing and runs at FP32, as does mutation scoring; their outputs did not change.
+
+- **Defaults.** Studio runs the three BF16 heads at BF16 on an accelerator (MPS or CUDA) and at FP32 on CPU. On CPU, BF16 is 1.8–9 times slower for these heads, and BF16 results differ between CPU and GPU about as much as BF16 differs from FP32. The two switches are `FOLLOW_HEAD_CARD` (accelerators) and `FOLLOW_HEAD_CARD_ON_CPU` in `providers/predictions.py`.
+- **Requests.** The optional `precision` parameter (`"float32"` or `"bfloat16"`) overrides the default. A head accepts FP32 or its card's precision; mutation scoring accepts FP32 only. Anything else is refused before inference, as is a device that cannot compute at the requested precision.
+- **Provenance.** Each result records `precision`, `precision_source` (`default` or `requested`) and `declared_precision`. When the precision used differs from the card's, `warnings` holds one sentence saying so and how to request the card's precision; otherwise it is empty.
+- **Batching.** At reduced precision, only records of equal length share a forward pass. Padding a record to a longer neighbour moved its BF16 probabilities by up to 0.04; without padding, each record's output equals the upstream BF16 result for that record alone on the same device.
+- **Effect sizes** on the validation fixtures. BF16 against FP32 on one device moves probabilities by up to about 0.02, and 20 candidate pairs cross 0.5. BF16 on CPU against MPS also differs by up to 0.02, with 18 pairs crossing. FP32 agrees across devices to 4e-6.
+
+The CPU timings are in the [validation report](validation/README.md#cost-of-following-the-head-cards-bf16-d8).
 
 Pretrained Alpha heads require K=12. Beta models use fixed T=5. Classification, secondary structure and PUM2 heads support seeds 42–46 and default here to 44. The interface heads use seeds 0–4 and default to 0. Mutation scoring uses no downloaded task head or training seed. The first-party app calls upstream inference in the isolated provider environment and exports model estimates. Binding classes and substitution scores require experimental validation for biological interpretation.
 

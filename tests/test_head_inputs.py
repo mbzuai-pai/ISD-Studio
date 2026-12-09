@@ -251,36 +251,71 @@ def predict(
     return run
 
 
+HEAD = "160M-Beta/function/ncrna_class/seed-44"
+
+
+def test_the_defaults_are_the_maintainers_choice() -> None:
+    # Accelerators follow the head card; CPU runs FP32 unless the request asks.
+    assert predictions.FOLLOW_HEAD_CARD is True
+    assert predictions.FOLLOW_HEAD_CARD_ON_CPU is False
+
+
+@pytest.mark.parametrize("device", ["cpu", "mps", "cuda"])
 @pytest.mark.parametrize("follow", [True, False])
 @pytest.mark.parametrize("declared", ["bfloat16", "float32", None])
-def test_default_precision_is_one_switch(
+def test_default_precision_is_one_switch_per_kind_of_device(
     predict: Callable[..., tuple[dict[str, Any], dict[str, Any]]],
     monkeypatch: pytest.MonkeyPatch,
+    device: str,
     follow: bool,
     declared: str | None,
 ) -> None:
-    monkeypatch.setattr(predictions, "FOLLOW_HEAD_CARD", follow)
-    sent, result = predict(declared)
+    switch = "FOLLOW_HEAD_CARD_ON_CPU" if device == "cpu" else "FOLLOW_HEAD_CARD"
+    monkeypatch.setattr(predictions, switch, follow)
+    # The other switch is set the other way, to show it does not apply on this device.
+    other = "FOLLOW_HEAD_CARD" if device == "cpu" else "FOLLOW_HEAD_CARD_ON_CPU"
+    monkeypatch.setattr(predictions, other, not follow)
+    sent, result = predict(declared, device=device)
     used = (declared or "float32") if follow else "float32"
     # The worker loads the backbone at this precision, and the result records it.
     assert sent["precision"] == result["precision"] == used
     assert result["precision_source"] == "default"
     assert result["declared_precision"] == declared
+    if declared in (None, used):
+        assert result["warnings"] == []
+    else:
+        where = (
+            "Studio's default on CPU, where bfloat16 is several times slower"
+            if device == "cpu"
+            else f"Studio's default on {device.upper()}"
+        )
+        assert result["warnings"] == [
+            (
+                f"The head card of {HEAD} declares {declared} input states, but this "
+                f"prediction ran the backbone at float32 ({where}), so its outputs can "
+                "differ from those at the card's precision by up to about 0.02; request "
+                f'precision "{declared}" to use the card\'s precision.'
+            )
+        ]
 
 
-@pytest.mark.parametrize("follow", [True, False])
+@pytest.mark.parametrize("device", ["cpu", "mps"])
 @pytest.mark.parametrize("requested", ["bfloat16", "float32"])
 def test_requested_precision_overrides_the_default(
     predict: Callable[..., tuple[dict[str, Any], dict[str, Any]]],
-    monkeypatch: pytest.MonkeyPatch,
-    follow: bool,
+    device: str,
     requested: str,
 ) -> None:
-    monkeypatch.setattr(predictions, "FOLLOW_HEAD_CARD", follow)
-    sent, result = predict("bfloat16", precision=requested)
+    sent, result = predict("bfloat16", precision=requested, device=device)
     assert sent["precision"] == result["precision"] == requested
     assert result["precision_source"] == "requested"
     assert result["declared_precision"] == "bfloat16"
+    if requested == "bfloat16":
+        assert result["warnings"] == []
+    else:
+        assert len(result["warnings"]) == 1
+        assert "ran the backbone at float32 (as requested)" in result["warnings"][0]
+        assert 'request precision "bfloat16"' in result["warnings"][0]
 
 
 def test_precisions_a_head_was_not_released_at_are_refused(
