@@ -683,17 +683,177 @@ export function installFixture(options: FixtureOptions = {}) {
 	}
 
 	// Probe training (the Train page). From v1.0 the runtime adds to a group or similarity split its units (what it
-	// kept together) and warnings, and refuses a similarity split whose largest component holds more than half the
-	// records or whose alignment would exceed the work limit, with the messages of src/isd_studio/bench.py and
-	// similarity.py. The similarity grouping here is a stand-in for the alignment: identical sequences link, and
+	// kept together) and warnings (a large group, a threshold that unrelated RNAs of these lengths reach by chance),
+	// and refuses a similarity split whose largest component holds more than half the records or whose alignment
+	// would exceed the work limit, with the messages of src/isd_studio/bench.py and similarity.py. The similarity grouping here is a stand-in for the alignment: identical sequences link, and
 	// otherwise runs of 1, 2 or 3 distinct sequences at thresholds from 0.95, 0.85 and 0.75; below 0.75 most of them link.
 	// A training result adds `warnings` (where the head is worse than its baseline), `calibration_slope` (regression)
 	// and its `selection_metric`. Project 3 holds a regression dataset and a head saved by an earlier runtime, which
 	// has none of these fields and was selected by Spearman correlation.
-	const SHORT_SEQUENCE = 30;
+	// similarity.CHANCE_IDENTITY: identity unrelated random RNAs reach in at least 1 pair in 1,000, by shorter
+	// length (outer key) and longer length (inner key).
+	const CHANCE_IDENTITY: Record<number, Record<number, number>> = {
+		10: {
+			10: 0.8,
+			12: 0.8,
+			15: 0.8,
+			20: 0.8333,
+			25: 0.8333,
+			30: 0.9,
+			40: 0.9,
+			50: 0.9,
+			60: 0.9,
+			80: 0.9,
+			100: 0.9,
+			150: 0.9,
+			200: 0.9,
+			300: 0.9167,
+			500: 0.9167,
+			1022: 1.0,
+		},
+		12: {
+			12: 0.75,
+			15: 0.75,
+			20: 0.8333,
+			25: 0.8333,
+			30: 0.8333,
+			40: 0.8333,
+			50: 0.8333,
+			60: 0.8333,
+			80: 0.8333,
+			100: 0.8333,
+			150: 0.8333,
+			200: 0.8333,
+			300: 0.9167,
+			500: 0.9167,
+			1022: 0.9167,
+		},
+		15: {
+			15: 0.7333,
+			20: 0.7333,
+			25: 0.8,
+			30: 0.8,
+			40: 0.8,
+			50: 0.8,
+			60: 0.8,
+			80: 0.8,
+			100: 0.8,
+			150: 0.8,
+			200: 0.8,
+			300: 0.8,
+			500: 0.8667,
+			1022: 0.8667,
+		},
+		20: {
+			20: 0.7,
+			25: 0.7,
+			30: 0.7,
+			40: 0.75,
+			50: 0.75,
+			60: 0.75,
+			80: 0.75,
+			100: 0.75,
+			150: 0.75,
+			200: 0.75,
+			300: 0.76,
+			500: 0.8,
+			1022: 0.8,
+		},
+		25: {
+			25: 0.68,
+			30: 0.68,
+			40: 0.68,
+			50: 0.72,
+			60: 0.72,
+			80: 0.72,
+			100: 0.72,
+			150: 0.72,
+			200: 0.72,
+			300: 0.76,
+			500: 0.76,
+			1022: 0.76,
+		},
+		30: {
+			30: 0.6667,
+			40: 0.6667,
+			50: 0.6667,
+			60: 0.7,
+			80: 0.7,
+			100: 0.7,
+			150: 0.7,
+			200: 0.7,
+			300: 0.7,
+			500: 0.7333,
+			1022: 0.7333,
+		},
+		40: {
+			40: 0.65,
+			50: 0.65,
+			60: 0.65,
+			80: 0.65,
+			100: 0.65,
+			150: 0.675,
+			200: 0.675,
+			300: 0.675,
+			500: 0.675,
+			1022: 0.7,
+		},
+		50: {
+			50: 0.62,
+			60: 0.62,
+			80: 0.64,
+			100: 0.64,
+			150: 0.64,
+			200: 0.66,
+			300: 0.66,
+			500: 0.66,
+			1022: 0.68,
+		},
+		60: {
+			60: 0.6167,
+			80: 0.6167,
+			100: 0.6167,
+			150: 0.6333,
+			200: 0.6333,
+			300: 0.6333,
+			500: 0.65,
+			1022: 0.65,
+		},
+		80: {
+			80: 0.6,
+			100: 0.6,
+			150: 0.6125,
+			200: 0.6125,
+			300: 0.6125,
+			500: 0.6125,
+			1022: 0.625,
+		},
+		100: { 100: 0.59, 150: 0.59, 200: 0.59, 300: 0.6, 500: 0.6, 1022: 0.61 },
+		150: { 150: 0.5667, 200: 0.5667, 300: 0.5733, 500: 0.58, 1022: 0.5867 },
+		200: { 200: 0.56, 300: 0.56, 500: 0.565, 1022: 0.575 },
+		300: { 300: 0.55, 500: 0.5533, 1022: 0.5533 },
+		500: { 500: 0.538, 1022: 0.54 },
+		1022: { 1022: 0.5274 },
+	};
 	const MAX_ALIGNMENT_WORK = 300_000_000_000;
 	const IDENTITY_RULE = "aligned identity over the shorter sequence";
 
+	/** Python's `repr(float(x))`, as the runtime writes thresholds: 1 is "1.0". */
+	function pyFloat(x: number) {
+		return Number.isInteger(x) ? x.toFixed(1) : String(x);
+	}
+	/** similarity.chance_identity: shorter length rounded down, longer rounded up to the measured grid. */
+	function chanceIdentity(a: number, b: number) {
+		const [shorter, longer] = a <= b ? [a, b] : [b, a];
+		const rows = Object.keys(CHANCE_IDENTITY)
+			.map(Number)
+			.filter((m) => m <= shorter);
+		if (!rows.length) return 1;
+		const row = CHANCE_IDENTITY[Math.max(...rows)];
+		const columns = Object.keys(row).map(Number);
+		const column = columns.find((n) => n >= longer) ?? Math.max(...columns);
+		return row[column];
+	}
 	/** Python's `f"{x:.4g}"` for the magnitudes the fixture produces. */
 	function g4(x: number) {
 		return String(Number(x.toPrecision(4)));
@@ -709,32 +869,40 @@ export function installFixture(options: FixtureOptions = {}) {
 			sizes: Object.fromEntries(ordered.map((k) => [String(k), tally.get(k)])),
 		};
 	}
-	/** Dynamic-programming cells the runtime's component search would align (similarity.alignment_work). */
+	/** Dynamic-programming cells the runtime's component search aligns (similarity.alignment_work). */
 	function alignmentWork(lengths: number[]) {
 		const ordered = [...lengths].sort((a, b) => b - a);
-		const prefix = [0];
-		for (const m of ordered) prefix.push(prefix[prefix.length - 1] + m);
 		let work = 0;
-		let end = 0;
-		for (const m of ordered) {
-			while (end < ordered.length && ordered[end] >= m) end++;
-			work += m * prefix[end] + 1000 * end;
+		let wider = 0;
+		let i = 0;
+		while (i < ordered.length) {
+			let j = i;
+			while (j < ordered.length && ordered[j] === ordered[i]) {
+				wider += Math.floor((ordered[j] + 8) / 8) * 8;
+				j++;
+			}
+			work += (j - i) * (ordered[i] * wider + 1000 * j);
+			i = j;
 		}
 		return work;
 	}
-	function shortSequenceWarning(records: Rec[]) {
-		const short = records.filter(
-			(r) => r.sequence.length < SHORT_SEQUENCE,
-		).length;
-		const longest = records.reduce((n, r) => Math.max(n, r.sequence.length), 0);
-		return short && longest >= 100
-			? [
-					`${short} records are shorter than ${SHORT_SEQUENCE} nt. A sequence this short can align to a stretch of an unrelated, much longer RNA by chance, which joins unrelated records into one component.`,
-				]
-			: [];
+	/** bench._chance_warning: records whose length makes chance links likely at this threshold. */
+	function chanceWarning(records: Rec[], threshold: number) {
+		const lengths = records.map((r) => r.sequence.length);
+		const longest = lengths.reduce((a, b) => Math.max(a, b), 0);
+		const risk = lengths.filter((n) => chanceIdentity(n, longest) >= threshold);
+		if (!risk.length) return [];
+		const low = risk.reduce((a, b) => Math.min(a, b));
+		const high = risk.reduce((a, b) => Math.max(a, b));
+		return [
+			`At aligned identity >= ${pyFloat(threshold)}, ${risk.length} of ${records.length} records (${low}-${high} nt) can be linked by chance to an unrelated RNA of up to ${longest} nt: among random RNAs of these lengths, at least 1 pair in 1,000 reaches this identity. Chance links can join unrelated records. Raise similarity_threshold, or use the group split with family or Rfam labels.`,
+		];
 	}
-	/** The `split` action and the split of a training result: counts, then units, warnings or a refusal. */
-	function heldOutSplit(records: Rec[], body: Row) {
+	/**
+	 * The `split` action (preview) and the split of a training job: counts, then units, warnings or a refusal. Only
+	 * the work-limit refusal differs between the two.
+	 */
+	function heldOutSplit(records: Rec[], body: Row, preview = false) {
 		const strategy = String(body.strategy ?? "predefined");
 		const n = records.length;
 		const trainFraction = Number(body.train_fraction ?? 0.7);
@@ -781,7 +949,11 @@ export function installFixture(options: FixtureOptions = {}) {
 					).toLocaleString("en-US", {
 						minimumFractionDigits: 1,
 						maximumFractionDigits: 1,
-					})} times the work limit (${work.toExponential(2)} of ${MAX_ALIGNMENT_WORK.toExponential(2)} alignment cells; the default limit takes about a minute and covers about 1,400 RNAs of mixed length up to 1,022 nt). Use the group split with family or Rfam labels, or with cluster IDs from CD-HIT-EST or MMseqs2 run at the same identity threshold and imported as the group column, or raise similarity_work_limit to accept a longer run.`,
+					})} times the work limit (${work.toExponential(2)} of ${MAX_ALIGNMENT_WORK.toExponential(2)} alignment cells; the default limit takes about a minute and covers about 1,400 RNAs of mixed length up to 1,022 nt). Use the group split with family or Rfam labels, or with cluster IDs from CD-HIT-EST or MMseqs2 run at the same identity threshold and imported as the group column. ${
+						preview
+							? "The split preview always uses the default limit; a models.train_probe job accepts a higher similarity_work_limit, reports its progress and can be cancelled."
+							: "Or raise similarity_work_limit to accept a longer run."
+					}`,
 				);
 			const run =
 				threshold >= 0.95
@@ -801,20 +973,20 @@ export function installFixture(options: FixtureOptions = {}) {
 			}
 			const u = unitsOf([...sizes.values()], IDENTITY_RULE);
 			units = { ...u, rule_version: 1, threshold };
-			const short = shortSequenceWarning(records);
+			const chance = chanceWarning(records, threshold);
 			if (u.largest > n / 2)
 				throw Error(
 					[
-						`${u.largest} of ${n} records form one component at aligned identity >= ${threshold}, so the held-out partitions could only come from the remaining minority. Use the group split with family or Rfam labels, or raise similarity_threshold.`,
-						...short,
+						`${u.largest} of ${n} records form one component at aligned identity >= ${pyFloat(threshold)}, so the held-out partitions could only come from the remaining minority. Use the group split with family or Rfam labels, or raise similarity_threshold.`,
+						...chance,
 					].join(" "),
 				);
-			warnings.push(...short);
+			warnings.push(...chance);
 			if (body.kmer_size != null)
 				warnings.push(
 					"kmer_size is ignored: the similarity split links records by aligned identity, not by shared k-mers.",
 				);
-			protocol = `Connected components of ${IDENTITY_RULE} >= ${threshold} (semi-global edit distance, rule version 1): ${u.count} components, largest ${u.largest} of ${n} records; ${fractions}`;
+			protocol = `Connected components of ${IDENTITY_RULE} >= ${pyFloat(threshold)} (semi-global edit distance, rule version 1): ${u.count} components, largest ${u.largest} of ${n} records; ${fractions}`;
 		}
 		if (units && Number(units.count) < 3)
 			throw Error(
@@ -977,13 +1149,13 @@ export function installFixture(options: FixtureOptions = {}) {
 		const rand = random(20261211);
 		const motif = "UGUAAAUA";
 		const rows: Rec[] = [];
-		// 40 records: 36 windows of 100 nt and 4 short motif oligos; 22 from UTRs; 26 train, 6 validation, 8 test.
+		// 40 records: 36 windows of 100 nt and 4 motif oligos of 14-16 nt; 22 from UTRs; 26 train, 6 validation, 8 test.
 		for (let i = 0; i < 40; i++) {
 			const short = i % 10 === 9;
-			let sequence = rna(short ? 24 + (i % 5) : 100, rand);
+			let sequence = rna(short ? 14 + (i % 3) : 100, rand);
 			const sites = short ? 1 : i % 4;
 			for (let k = 0; k < sites; k++) {
-				const at = short ? 8 : 10 + k * 28;
+				const at = short ? 3 : 10 + k * 28;
 				sequence =
 					sequence.slice(0, at) + motif + sequence.slice(at + motif.length);
 			}
@@ -1301,7 +1473,7 @@ export function installFixture(options: FixtureOptions = {}) {
 		// The specs' plain split, except for a group or similarity split, which depends on the records.
 		if (!rich && body.strategy !== "group" && body.strategy !== "similarity")
 			return split;
-		return heldOutSplit(datasetRecords(s, body.dataset_id), body);
+		return heldOutSplit(datasetRecords(s, body.dataset_id), body, true);
 	}
 	function scores(sequence: string, target: string | null) {
 		const rand = random(hash(sequence));
@@ -1380,10 +1552,7 @@ export function installFixture(options: FixtureOptions = {}) {
 				};
 			const records = datasetRecords(s, p.dataset_id);
 			// A split the runtime refuses fails the job with its message (see finish).
-			const heldOut = splitFor(s, {
-				...((p.split as Row) ?? {}),
-				dataset_id: p.dataset_id,
-			}) as ReturnType<typeof heldOutSplit>;
+			const heldOut = heldOutSplit(records, (p.split as Row) ?? {});
 			if (p.task === "regression")
 				return regressionRun(p, records, heldOut, id);
 			const names = [

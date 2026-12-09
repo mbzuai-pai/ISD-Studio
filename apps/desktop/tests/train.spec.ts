@@ -321,15 +321,15 @@ test("a group or similarity preview shows the runtime's warnings verbatim and wh
 			...[1, 2, 3, 4, 5, 6].map(
 				(k) => `r${k},${long(k)},${k % 2 ? "a" : "b"},${k < 6 ? "g1" : "g2"}`,
 			),
-			"r7,UGUAAAUAGCGCAUGCAUGCAUGC,a,g3",
-			"r8,UGUAUAUACGCGAUGCAUCGAUCG,b,g4",
+			"r7,UGUAAAUAGCGCAU,a,g3",
+			"r8,UGUAUAUACGCGAUG,b,g4",
 		].join("\n"),
 	);
 	const identity = page.getByLabel("Minimum aligned identity");
 	const preview = page.getByRole("button", { name: "Preview split" });
 	await page.getByLabel("Split strategy").selectOption("similarity");
 	await expect(identity).toHaveValue("0.8");
-	await expect(identity).toHaveAttribute("min", "0.7");
+	await expect(identity).toHaveAttribute("min", "0");
 	await expect(identity).toHaveAttribute("max", "1");
 	await expect(
 		page.getByText(
@@ -337,10 +337,9 @@ test("a group or similarity preview shows the runtime's warnings verbatim and wh
 		),
 	).toBeVisible();
 
-	// Below 0.7 unrelated RNAs link by chance: the field says so, and nothing can be previewed or trained.
-	const bound =
-		"Use 0.7 to 1. Unrelated RNAs reach about 0.65 by chance, so a lower value links every record and the split is refused.";
-	for (const value of ["0.65", "1.2"]) {
+	// The page accepts what the runtime accepts, above 0 and at most 1, and nothing else.
+	const bound = "Use an identity above 0 and at most 1.";
+	for (const value of ["0", "1.2", ""]) {
 		await identity.fill(value);
 		await expect(page.getByText(bound)).toBeVisible();
 		await expect(preview).toBeDisabled();
@@ -349,18 +348,23 @@ test("a group or similarity preview shows the runtime's warnings verbatim and wh
 		).toBeDisabled();
 	}
 
-	// A refusal (HTTP 422) is shown in full.
-	await identity.fill("0.7");
+	// A low identity is the runtime's to judge: it is sent, and the refusal (HTTP 422) is shown in full.
+	await identity.fill("0.5");
+	await expect(page.getByText(bound)).toHaveCount(0);
 	await preview.click();
-	const short =
-		"2 records are shorter than 30 nt. A sequence this short can align to a stretch of an unrelated, much longer RNA by chance, which joins unrelated records into one component.";
+	const chance = (threshold: string, risk: string) =>
+		`At aligned identity >= ${threshold}, ${risk} can be linked by chance to an unrelated RNA of up to 100 nt: among random RNAs of these lengths, at least 1 pair in 1,000 reaches this identity. Chance links can join unrelated records. Raise similarity_threshold, or use the group split with family or Rfam labels.`;
 	await expect(page.getByRole("alert")).toHaveText(
-		`Could not preview the split7 of 8 records form one component at aligned identity >= 0.7, so the held-out partitions could only come from the remaining minority. Use the group split with family or Rfam labels, or raise similarity_threshold. ${short}`,
+		`Could not preview the split7 of 8 records form one component at aligned identity >= 0.5, so the held-out partitions could only come from the remaining minority. Use the group split with family or Rfam labels, or raise similarity_threshold. ${chance("0.5", "8 of 8 records (14-100 nt)")}`,
 	);
 
 	await identity.fill("0.8");
 	await preview.click();
-	await expect(page.getByText(short, { exact: true })).toBeVisible();
+	await expect(
+		page.getByText(chance("0.8", "2 of 8 records (14-15 nt)"), {
+			exact: true,
+		}),
+	).toBeVisible();
 	await expect(page.getByText("Warning", { exact: true })).toHaveCount(1);
 	await expect(page.getByText(/^Kept together:/)).toHaveText(
 		"Kept together: 3 groups, the largest 3 records",
@@ -407,7 +411,7 @@ test("a group or similarity preview shows the runtime's warnings verbatim and wh
 	expect(errors).toEqual([]);
 });
 
-test("training warnings are shown verbatim above the metrics, and a result without them reads as not checked", async ({
+test("training warnings are shown verbatim above the metrics, and a result without them says the check is not reported", async ({
 	page,
 }) => {
 	test.setTimeout(60_000);
@@ -419,7 +423,7 @@ test("training warnings are shown verbatim above the metrics, and a result witho
 
 	// Job #5 was saved by an earlier runtime: no warnings field, no calibration slope, selected by Spearman.
 	await expect(page.getByText(/Job #5/)).toBeVisible();
-	await expect(page.getByText("Not checked by this version")).toBeVisible();
+	await expect(page.getByText("Baseline check not reported")).toBeVisible();
 	await expect(page.getByText("Warning", { exact: true })).toHaveCount(0);
 	await expect(metric(page, "calibration slope")).toHaveCount(0);
 	await expect(
@@ -436,16 +440,20 @@ test("training warnings are shown verbatim above the metrics, and a result witho
 	await expect(slope).toBeVisible({ timeout: 20_000 });
 	const linear = await latestTraining(page);
 	expect(linear.warnings).toEqual([]);
-	await expect(page.getByText("Not checked by this version")).toHaveCount(0);
+	await expect(page.getByText("Baseline check not reported")).toHaveCount(0);
 	await expect(page.getByText("Warning", { exact: true })).toHaveCount(0);
 	expect(linear.calibration_slope).toBeLessThan(1);
 	await expect(slope.locator("[title]")).toHaveAttribute(
 		"title",
 		String(linear.calibration_slope),
 	);
-	await expect(slope).toContainText("Too spread out");
-	await expect(slope).toContainText("1 is calibrated");
-	await expect(slope).not.toContainText(/Better|Worse|above|below baseline/);
+	// No verdict: the number and one fixed explanation, for any value.
+	await expect(slope.locator("dd").nth(1)).toHaveText(
+		"1 is calibrated; below 1 the predictions are too spread out; above 1 too compressed; 0 or below means the predictions do not follow the targets.",
+	);
+	await expect(slope).not.toContainText(
+		/Better|Worse|baseline|Too spread out|Too compressed|Calibrated/,
+	);
 	await expect(slope.locator("svg")).toHaveCount(0);
 	await expect(slope.locator("dt")).toHaveText("calibration slope");
 	await expect(

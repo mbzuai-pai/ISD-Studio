@@ -108,9 +108,6 @@ function Group({
 	);
 }
 
-/** The lowest minimum aligned identity a similarity split accepts. */
-const MIN_IDENTITY = 0.7;
-
 /** Why the runtime reports a metric as null. */
 const undefinedReasons: Record<string, string> = {
 	spearman: "Not defined: the test targets or the predictions are all equal.",
@@ -164,29 +161,13 @@ function Comparison({
 	);
 }
 
-/**
- * The calibration slope against its ideal of 1. It has no better direction, so it gets words instead of an arrow;
- * the paragraph under the tiles explains the scale.
- */
-function SlopeHint({ value }: { value: number }) {
-	const rounded = Number(value.toPrecision(3));
-	return (
-		<>
-			<span className="block text-chalk">
-				{rounded === 1
-					? "Calibrated"
-					: rounded < 1
-						? "Too spread out"
-						: "Too compressed"}
-			</span>
-			1 is calibrated
-		</>
-	);
-}
+/** The calibration slope has no better direction, so it gets no arrow and no verdict: one fixed explanation. */
+const slopeExplanation =
+	"1 is calibrated; below 1 the predictions are too spread out; above 1 too compressed; 0 or below means the predictions do not follow the targets.";
 
 /**
- * The runtime's checks of a finished head, verbatim. A result without the field was saved by a runtime that did not
- * check (before v1.0), which is not the same as a check that found nothing.
+ * The runtime's checks of a finished head, verbatim. A result without the field does not say whether the head was
+ * checked, which is not the same as a check that found nothing.
  */
 function ResultChecks({
 	warnings,
@@ -198,10 +179,9 @@ function ResultChecks({
 	return (
 		<>
 			{warnings === null && (
-				<Callout tone="info" title="Not checked by this version">
-					This head was saved by an earlier version of ISD Studio, which did not
-					check it against the baseline. The tiles below still compare each
-					metric with the baseline; train again to run the check.
+				<Callout tone="info" title="Baseline check not reported">
+					This result does not report whether the head was compared with its
+					baseline. Each tile below still compares its metric with the baseline.
 				</Callout>
 			)}
 			{warnings?.map((w) => (
@@ -351,11 +331,15 @@ export function ProbeTraining({
 			? { similarity_threshold: Number(threshold) }
 			: {}),
 	};
-	// Unrelated RNAs reach about 0.65 aligned identity by chance: below 0.7 everything links and the runtime refuses.
+	// The runtime accepts any identity above 0 and at most 1; its own warnings and refusals say when one is too low.
 	const thresholdError =
 		strategy === "similarity" &&
-		!(Number(threshold) >= MIN_IDENTITY && Number(threshold) <= 1)
-			? `Use ${MIN_IDENTITY} to 1. Unrelated RNAs reach about 0.65 by chance, so a lower value links every record and the split is refused.`
+		!(
+			threshold.trim() !== "" &&
+			Number(threshold) > 0 &&
+			Number(threshold) <= 1
+		)
+			? "Use an identity above 0 and at most 1."
 			: undefined;
 	const splitDisabled =
 		!project || !dataset || !labelled || busy || !!thresholdError;
@@ -465,7 +449,7 @@ export function ProbeTraining({
 					: !labelled
 						? "Every record needs a target value."
 						: thresholdError
-							? `Set the minimum aligned identity between ${MIN_IDENTITY} and 1.`
+							? "Set the minimum aligned identity above 0 and at most 1."
 							: !selected
 								? "No installed backbone can embed sequences."
 								: !selected.ready
@@ -765,9 +749,9 @@ export function ProbeTraining({
 										>
 											<Input
 												type="number"
-												min={MIN_IDENTITY}
+												min={0}
 												max={1}
-												step={0.01}
+												step="any"
 												required
 												value={threshold}
 												onChange={(e) => setThreshold(e.target.value)}
@@ -936,11 +920,9 @@ export function ProbeTraining({
 										value={typeof slope === "number" ? numberText(slope) : "—"}
 										exact={typeof slope === "number" ? slope : undefined}
 										hint={
-											typeof slope === "number" ? (
-												<SlopeHint value={slope} />
-											) : (
-												"Not defined: the predictions are all equal, or there are fewer than two test records."
-											)
+											typeof slope === "number"
+												? slopeExplanation
+												: "Not defined: the predictions are all equal, or there are fewer than two test records."
 										}
 									/>
 								)}
@@ -953,7 +935,7 @@ export function ProbeTraining({
 									only. Each metric tile says how far the head is from it and
 									whether that is better.
 									{showSlope &&
-										" The calibration slope is read against 1, not the baseline: 1 is calibrated, below 1 the predictions are too spread out, above 1 too compressed."}
+										" The calibration slope is read against 1, not the baseline."}
 								</p>
 							)}
 							<div className="grid gap-2.5 border-t border-line pt-4">
