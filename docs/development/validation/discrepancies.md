@@ -117,6 +117,8 @@ This is the selection criterion interacting with a small validation set. On this
 
 **Proposed fix.** Select regression epochs by validation MSE. If Spearman selection is kept as an option for reproducing RiboLoop-Bench rank-based tasks, label it so. In either mode, flag a result whose selected head is worse than the training-mean baseline, and report the calibration slope.
 
+**Resolved by [#63](https://github.com/mbzuai-pai/ISD-Studio/pull/63) (2026-12-09).** Regression probes select the epoch with the lowest validation MSE (`selection_metric: negative_validation_mse`), with no option for the old rule. Every training result carries `warnings`: one sentence for each partition (validation, test) where the saved head is worse than its baseline (training mean for regression, majority label for classification), and an empty list otherwise. It also reports `calibration_slope`: the slope of the test targets on the predictions, the reverse of the regression used in the analysis above. Results stored earlier still say `spearman`. The Train example now selects epoch 29 (test RMSE 0.149); random seeds 1 and 3 select epochs 30 and 37 (RMSE 0.054 and 0.072). The reproduction and the gate row pass.
+
 ## D4. Atlas evidence does not mark the selected fit
 
 **Reproduction.** `tests/scientific/test_atlas_conventions.py::test_evidence_distinguishes_the_selected_fit_from_other_candidates` (CI). Release gate rows "selected fit marked" (11 SAEs).
@@ -156,6 +158,8 @@ This is a characterised precision effect, not a defect; it has no expected-failu
 **Why it matters.** The exported matrix is described as base-pair probabilities. A downstream user summing row probabilities, or plotting the map, sees a 0.5 probability that each nucleotide pairs with itself.
 
 **Proposed fix.** Set the diagonal to 0 in the exported matrix (or document it as undefined) and say so in `prediction-workflows.md`.
+
+**Resolved by [#63](https://github.com/mbzuai-pai/ISD-Studio/pull/63) (2026-12-09).** The diagonal of `pair_probabilities` is 0 in results and exports, a structural zero documented in `prediction-workflows.md`. Off-diagonal values and candidate pairs are unchanged. The reproduction and the gate rows pass.
 
 ## D7. SAE backbones are downloaded twice
 

@@ -285,6 +285,10 @@ def predict(request: dict[str, Any]) -> dict[str, Any]:
                 top_label_changes += got_labels[0] != top
                 first = first or {"top": top, "probability": by_label[top]}
             elif workflow == "secondary_structure":
+                # A nucleotide cannot pair with itself: self-pairs are 0 by definition
+                # (D5 ruling). The released head zeroes the diagonal logit, so the raw
+                # sigmoid would be 0.5 there; the strict upper triangle is unaffected.
+                probs = probs.clone().fill_diagonal_(0.0)
                 cutoff = float(config["output"]["threshold"])
                 if out["threshold"] != cutoff:
                     exact_mismatches.append(f"{source['id']}: threshold")
@@ -304,12 +308,12 @@ def predict(request: dict[str, Any]) -> dict[str, Any]:
                 if any(not bool(near[i - 1, j - 1]) for i, j in changed):
                     exact_mismatches.append(f"{source['id']}: candidate pairs")
                 studio_map = torch.tensor(out["pair_probabilities"])
-                if (
-                    float((studio_map - studio_map.T).abs().max()) > 1e-6
-                    or float(studio_map.diagonal().abs().max())
-                    > float(torch.sigmoid(torch.tensor(0.0))) + 1e-6
-                ):
+                if float((studio_map - studio_map.T).abs().max()) > 1e-6:
                     exact_mismatches.append(f"{source['id']}: pair map not symmetric")
+                if float(studio_map.diagonal().abs().max()) != 0.0:
+                    exact_mismatches.append(
+                        f"{source['id']}: self-pair probability not 0"
+                    )
                 deltas.append(diff(out["pair_probabilities"], probs))
                 first = first or {
                     "shape": list(probs.shape),

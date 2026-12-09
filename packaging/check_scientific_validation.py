@@ -872,10 +872,9 @@ def area_predictions(
                         f"{model} secondary_structure self-pairs ({device})",
                         reference="A nucleotide cannot pair with itself; the head card zeroes the diagonal logit",
                         fixture=f"{len(used)} records",
-                        tolerance="diagonal probability 0 (or absent)",
+                        tolerance="diagonal probability exactly 0 (resolved D5)",
                         measured=f"diagonal values {diagonal}",
                         ok=diagonal == [0.0],
-                        known="D5",
                     )
                 if name == "single" and model == models[0]:
                     ledger.data.setdefault("prediction_first_records", {})[
@@ -1703,16 +1702,28 @@ def area_probes(ledger: Ledger, work: Path, device: str) -> None:
                     "spearman": float(stats.spearmanr(truth, predicted).statistic),
                 }
             delta = max(abs(result["metrics"][k] - v) for k, v in expected.items())
+            if task == "regression":
+                # Calibration slope: least-squares slope of the targets on the predictions.
+                slope = float(stats.linregress(predicted, truth).slope)
+                delta = max(delta, abs(result["calibration_slope"] - slope))
+                expected["calibration_slope"] = slope
+            elif result["calibration_slope"] is not None:
+                delta = math.inf
             test_ids = {
                 i for i, p in result["split"]["assignments"].items() if p == "test"
             }
             ledger.add(
                 "probes",
                 f"{name} held-out metrics",
-                reference="scikit-learn accuracy/macro-F1, MAE/RMSE/R²; SciPy Spearman",
+                reference="scikit-learn accuracy/macro-F1, MAE/RMSE/R²; SciPy Spearman and calibration slope (linregress of targets on predictions)",
                 fixture=f"{len(truth)} test records; {strategy} split, 10M-Alpha K=12",
                 tolerance="max abs 1e-12",
-                measured=f"max abs {delta:.3g}; {', '.join(f'{k} {v:.4g}' for k, v in result['metrics'].items() if v is not None)}",
+                measured=f"max abs {delta:.3g}; {', '.join(f'{k} {v:.4g}' for k, v in result['metrics'].items() if v is not None)}"
+                + (
+                    f", calibration slope {result['calibration_slope']:.4g}"
+                    if task == "regression"
+                    else ""
+                ),
                 ok=delta <= 1e-12
                 and {p["id"] for p in result["predictions"]} == test_ids,
             )
@@ -1802,6 +1813,27 @@ def area_probes(ledger: Ledger, work: Path, device: str) -> None:
         targets = {i: float(t) for i, _q, t, _s in gc_dataset()}
         violations: list[str] = []
         examined = 0
+        # Warnings of every training job against an independent baseline comparison.
+        flags: list[str] = []
+        for name, (_job, result) in jobs.items():
+            truth = [p["target"] for p in result["predictions"]]
+            predicted = [p["prediction"] for p in result["predictions"]]
+            constant = [result["baseline"]["value"]] * len(truth)
+            if result["task"] == "classification":
+                worse = sklearn_metrics.accuracy_score(
+                    truth, predicted
+                ) < sklearn_metrics.accuracy_score(truth, constant)
+            else:
+                worse = sklearn_metrics.mean_squared_error(
+                    truth, predicted
+                ) > sklearn_metrics.mean_squared_error(truth, constant) * (1 + 1e-9)
+            said = [
+                w for w in result.get("warnings", ["missing"]) if " test record" in w
+            ]
+            if not isinstance(result.get("warnings"), list) or bool(said) != worse:
+                flags.append(
+                    f"{name}: test worse than baseline {worse}, warnings {result.get('warnings')}"
+                )
         for strategy, seed in [("predefined", 42)] + [
             ("random", s) for s in range(1, 6)
         ]:
@@ -1852,20 +1884,43 @@ def area_probes(ledger: Ledger, work: Path, device: str) -> None:
                 violations.append(
                     f"seed {seed}: epoch {fitted['best_epoch']} kept with validation MSE {chosen:.3g} > baseline {baseline_val:.3g} (best epoch {losses.index(min(losses)) + 1}: {min(losses):.3g})"
                 )
+            # The validation warning must appear exactly when the kept epoch's validation
+            # MSE (job history) exceeds the training-mean baseline's (recomputed here).
+            said = [w for w in fitted.get("warnings", []) if "validation record" in w]
+            if bool(said) != (chosen > baseline_val * (1 + 1e-6)) or (
+                bool(said) and abs(chosen - baseline_val) < 1e-6 * baseline_val
+            ):
+                flags.append(
+                    f"GC {strategy} seed {seed}: validation MSE {chosen:.3g} vs baseline {baseline_val:.3g}, warnings {fitted.get('warnings')}"
+                )
+            worse_test = rmse > base * (1 + 1e-9)
+            if bool([w for w in fitted.get("warnings", []) if " test record" in w]) != (
+                worse_test
+            ):
+                flags.append(
+                    f"GC {strategy} seed {seed}: test RMSE {rmse:.3g} vs baseline {base:.3g}, warnings {fitted.get('warnings')}"
+                )
             text = (
                 f"selected epoch {fitted['best_epoch']} by {fitted['selection_metric']}; "
                 f"validation MSE {chosen:.3g} vs baseline {baseline_val:.3g}; "
-                f"test RMSE {rmse:.3f} vs baseline {base:.3f}; Spearman {fitted['metrics']['spearman']:.2f}"
+                f"test RMSE {rmse:.3f} vs baseline {base:.3f}; Spearman {fitted['metrics']['spearman']:.2f}; "
+                f"calibration slope {fitted['calibration_slope']:.2f}; warnings {len(fitted['warnings'])}"
             )
             if strategy == "predefined":
+                stored = json.loads(
+                    (
+                        Path(__file__).parents[1] / "examples/train/expected.json"
+                    ).read_text(encoding="utf-8")
+                )["result"]
                 ledger.add(
                     "probes",
                     "GC panel regression, predefined split (Train example)",
-                    reference="examples/train/expected.json: epoch 16, test RMSE 0.1407",
+                    reference=f"examples/train/expected.json: epoch {stored['best_epoch']}, test RMSE {stored['metrics']['rmse']:.4f}",
                     fixture="60 synthetic RNAs (fingerprint sha256:0860b7c0…), linear probe, 50 epochs",
                     tolerance="epoch exact; RMSE within 1e-3",
                     measured=text,
-                    ok=fitted["best_epoch"] == 16 and abs(rmse - 0.1407316) < 1e-3,
+                    ok=fitted["best_epoch"] == stored["best_epoch"]
+                    and abs(rmse - stored["metrics"]["rmse"]) < 1e-3,
                 )
             else:
                 ledger.add(
@@ -1882,10 +1937,18 @@ def area_probes(ledger: Ledger, work: Path, device: str) -> None:
             "regression epoch selection never keeps a head worse than the training mean on validation",
             reference="Validation MSE of every epoch (job history) against the training-mean baseline's validation MSE",
             fixture=f"Train example panel: predefined split and random seeds 1-5 ({examined} jobs)",
-            tolerance="when some epoch beats the baseline on validation, the selected epoch does too",
+            tolerance="when some epoch beats the baseline on validation, the selected epoch does too (resolved D6)",
             measured="; ".join(violations) or "no violation",
             ok=not violations and examined == 6,
-            known="D6",
+        )
+        ledger.add(
+            "probes",
+            "baseline warnings agree with the held-out and validation metrics",
+            reference="Test metrics of the head and the constant baseline (scikit-learn); validation MSE from the job history against the recomputed training-mean baseline",
+            fixture=f"{len(jobs)} family probes and {examined} GC panel probes",
+            tolerance="`warnings` is a list; a test (validation) warning exactly when the head is worse than its baseline there",
+            measured="; ".join(flags) or "all consistent",
+            ok=not flags and examined == 6 and len(jobs) == 4,
         )
         if "gc-similarity-linear" in jobs and "gc-similarity-mlp" in jobs:
             area_compare(
@@ -2719,7 +2782,7 @@ def expected_rows(
     if area == "evidence":
         return 2 + 2 * len(saes) + n * 4 * len(saes)
     if area == "probes":
-        return 4 + 12 + 6 + 1 + 4
+        return 4 + 12 + 6 + 2 + 4
     if area == "interfaces":
         try:
             __import__("mcp")
