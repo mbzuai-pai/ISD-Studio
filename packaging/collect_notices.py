@@ -496,6 +496,18 @@ def reviewed(component: str, found: str, where: str) -> str:
     return found
 
 
+def cli_package(target: str) -> str:
+    """The npm package of the Tauri CLI for a Rust host target."""
+    arch = {"x86_64": "x64", "aarch64": "arm64", "i686": "ia32"}[target.split("-")[0]]
+    if target.endswith("apple-darwin"):
+        return f"cli-darwin-{arch}"
+    if target.endswith("windows-msvc"):
+        return f"cli-win32-{arch}-msvc"
+    if target.endswith("linux-gnu"):
+        return f"cli-linux-{arch}-gnu"
+    raise NoticeError(f"No Tauri CLI package recorded for {target}")
+
+
 @dataclass
 class TauriCli:
     """The installed Tauri CLI. Its bundler adds downloaded tools to the packages."""
@@ -504,13 +516,17 @@ class TauriCli:
     binary: bytes
 
     @classmethod
-    def installed(cls) -> TauriCli:
+    def installed(cls, target: str) -> TauriCli:
+        """The CLI binary npm installed for this host (on Linux it installs both the
+        glibc and the musl one)."""
         lock = json.loads((DESKTOP / "package-lock.json").read_text(encoding="utf-8"))
         version = lock["packages"]["node_modules/@tauri-apps/cli"]["version"]
-        found = sorted((DESKTOP / "node_modules/@tauri-apps").glob("cli-*/*.node"))
+        name = cli_package(target)
+        found = sorted((DESKTOP / "node_modules/@tauri-apps" / name).glob("*.node"))
         if len(found) != 1:
             raise NoticeError(
-                f"Expected one installed Tauri CLI binary, found {len(found)}; run npm ci"
+                f"Expected one Tauri CLI binary in @tauri-apps/{name}, found "
+                f"{len(found)}; run npm ci"
             )
         package = json.loads((found[0].parent / "package.json").read_text("utf-8"))
         if package["version"] != version:
@@ -988,7 +1004,7 @@ def main() -> None:
     std, attribution = rust_standard_library()
     shutil.copyfile(attribution, OUTPUT / attribution.name)
     owners = {entry.rsplit("[", 1)[1].rstrip("]") for entry in native}
-    cli = TauriCli.installed()
+    cli = TauriCli.installed(target)
     crates, covered, shell_crates = rust_components(
         target, covered_dir, owners & RUST_EXTENSIONS, cli
     )

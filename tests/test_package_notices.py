@@ -172,3 +172,9 @@ def test_unrecorded_font_fails(
     font.write_bytes(b"wOF2")
     with pytest.raises(notices.NoticeError, match="has no recorded licence"):
         notices.vendored_fonts()
+
+
+def test_cli_package_for_each_target(notices: Any) -> None:
+    assert notices.cli_package("aarch64-apple-darwin") == "cli-darwin-arm64"
+    assert notices.cli_package("x86_64-unknown-linux-gnu") == "cli-linux-x64-gnu"
+    assert notices.cli_package("x86_64-pc-windows-msvc") == "cli-win32-x64-msvc"
