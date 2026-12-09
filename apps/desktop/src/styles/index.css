@@ -1,0 +1,251 @@
+/* Layer order: the legacy page styles sit below Tailwind's components and utilities, so a kit component placed
+   inside a legacy page keeps its own look. */
+@layer theme, base, legacy, components, utilities;
+
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "sonner/dist/styles.css";
+@import "./tokens.css";
+@import "./fonts.css";
+@import "./legacy.css" layer(legacy);
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Only ISD colours exist: Tailwind's default palette is removed, so `bg-red-500` and friends do not compile. */
+@theme {
+	--color-*: initial;
+	--color-white: #ffffff;
+	--color-black: #000000;
+
+	--font-sans: var(--font);
+	--font-mono: var(--font-code);
+
+	/* Type scale. Base 13px/1.45; captions 12px; eyebrows 11px; page titles 20px. */
+	--text-2xs: 11px;
+	--text-2xs--line-height: 16px;
+	--text-xs: 12px;
+	--text-xs--line-height: 16px;
+	--text-sm: 13px;
+	--text-sm--line-height: 1.45;
+	--text-base: 14px;
+	--text-base--line-height: 1.5;
+	--text-lg: 16px;
+	--text-lg--line-height: 1.4;
+	--text-xl: 20px;
+	--text-xl--line-height: 28px;
+	--text-2xl: 24px;
+	--text-2xl--line-height: 32px;
+
+	/* Shape: chips 6px, controls 8px, menus 10px, panels 14px. */
+	--radius-xs: 4px;
+	--radius-sm: 6px;
+	--radius-md: 8px;
+	--radius-lg: 10px;
+	--radius-xl: 14px;
+	--radius-2xl: 18px;
+
+	--shadow-popover:
+		0 0 0 1px rgb(0 0 0 / 0.2), 0 12px 32px -8px rgb(0 0 0 / 0.6);
+
+	--animate-indeterminate: indeterminate 1.4s ease-in-out infinite;
+	--animate-pulse-dot: pulse-dot 1.6s ease-in-out infinite;
+
+	@keyframes indeterminate {
+		0% {
+			transform: translateX(-100%);
+		}
+		100% {
+			transform: translateX(300%);
+		}
+	}
+	@keyframes pulse-dot {
+		0%,
+		100% {
+			opacity: 1;
+		}
+		50% {
+			opacity: 0.35;
+		}
+	}
+}
+
+/* Semantic colours (shadcn/ui names) and the ISD names, resolved where they are used so that a [data-project] block
+   can bring its own ramp. */
+@theme inline {
+	--color-background: var(--background);
+	--color-foreground: var(--foreground);
+	--color-card: var(--card);
+	--color-card-foreground: var(--card-foreground);
+	--color-popover: var(--popover);
+	--color-popover-foreground: var(--popover-foreground);
+	--color-primary: var(--primary);
+	--color-primary-foreground: var(--primary-foreground);
+	--color-secondary: var(--secondary);
+	--color-secondary-foreground: var(--secondary-foreground);
+	--color-muted: var(--muted);
+	--color-muted-foreground: var(--muted-foreground);
+	--color-accent: var(--ink-3);
+	--color-accent-foreground: var(--chalk);
+	--color-destructive: var(--destructive);
+	--color-border: var(--border);
+	--color-input: var(--input);
+	--color-ring: var(--ring);
+
+	--color-ink: var(--ink);
+	--color-ink-2: var(--ink-2);
+	--color-ink-3: var(--ink-3);
+	--color-ink-4: var(--ink-4);
+	--color-chalk: var(--chalk);
+	--color-paper: var(--paper);
+	--color-quiet: var(--quiet);
+	--color-line: var(--line);
+	--color-line-2: var(--line-2);
+	--color-ramp-1: var(--ramp-1);
+	--color-ramp-2: var(--ramp-2);
+	--color-ramp-3: var(--ramp-3);
+	--color-ramp-4: var(--ramp-4);
+	--color-ramp-5: var(--ramp-5);
+	--color-ramp-6: var(--ramp-6);
+	--color-brand: var(--accent);
+	--color-brand-2: var(--accent-2);
+
+	--color-success: var(--success);
+	--color-warning: var(--warning);
+	--color-danger: var(--danger);
+}
+
+@layer base {
+	html {
+		color-scheme: dark;
+		background: var(--background);
+	}
+	body {
+		margin: 0;
+		min-height: 100vh;
+		background: var(--background);
+		color: var(--foreground);
+		font-family: var(--font);
+		font-size: 13px;
+		line-height: 1.45;
+		font-weight: 400;
+		font-variant-numeric: tabular-nums;
+		-webkit-font-smoothing: antialiased;
+		-moz-osx-font-smoothing: grayscale;
+		text-rendering: optimizeLegibility;
+	}
+	*,
+	::before,
+	::after {
+		border-color: var(--border);
+	}
+	::selection {
+		background: color-mix(in oklab, var(--accent) 38%, transparent);
+		color: var(--chalk);
+	}
+	:focus-visible {
+		outline: 2px solid var(--ring);
+		outline-offset: 2px;
+	}
+	code,
+	kbd,
+	pre,
+	samp {
+		font-family: var(--font-code);
+	}
+	button:not(:disabled),
+	[role="button"]:not([aria-disabled="true"]),
+	summary {
+		cursor: pointer;
+	}
+	* {
+		scrollbar-width: thin;
+		scrollbar-color: var(--line-2) transparent;
+	}
+	/* biome-ignore-start lint/complexity/noImportantStyles: reduced motion must win over every component transition */
+	@media (prefers-reduced-motion: reduce) {
+		*,
+		::before,
+		::after {
+			animation-duration: 0.01ms !important;
+			animation-iteration-count: 1 !important;
+			transition-duration: 0.01ms !important;
+			scroll-behavior: auto !important;
+		}
+	}
+	/* biome-ignore-end lint/complexity/noImportantStyles: reduced motion must win over every component transition */
+}
+
+/* Eyebrow label: 11px, uppercase, +0.08em, quiet. */
+@utility eyebrow {
+	font-size: 11px;
+	line-height: 16px;
+	font-weight: 500;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+	color: var(--quiet);
+}
+
+/* Page title: 20px, weight 500, -0.02em. */
+@utility title-page {
+	font-size: 20px;
+	line-height: 28px;
+	font-weight: 500;
+	letter-spacing: -0.02em;
+	color: var(--chalk);
+}
+
+/* Section title: 13px, weight 500. */
+@utility title-section {
+	font-size: 13px;
+	line-height: 20px;
+	font-weight: 500;
+	color: var(--chalk);
+}
+
+/* The colour line as a fill, for data and active state. */
+@utility bg-ramp {
+	background-image: var(--ramp);
+}
+
+@utility sr-only-focusable {
+	&:not(:focus):not(:focus-within) {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
+}
+
+/* Sonner toasts in ISD colours. */
+[data-sonner-toaster][data-sonner-theme="dark"] {
+	--normal-bg: var(--ink-3);
+	--normal-bg-hover: var(--ink-4);
+	--normal-border: var(--line-2);
+	--normal-border-hover: var(--line-2);
+	--normal-text: var(--chalk);
+	--border-radius: 10px;
+	font-family: var(--font);
+}
+[data-sonner-toaster] [data-sonner-toast][data-styled="true"] {
+	box-shadow: var(--shadow-popover);
+	padding: 12px 14px;
+	gap: 10px;
+}
+/* Sonner sets the description colour inline per theme. */
+[data-sonner-toaster][data-sonner-theme="dark"]
+	[data-sonner-toast]
+	[data-description] {
+	color: var(--quiet);
+	font-size: 12px;
+}
+[data-sonner-toaster] [data-sonner-toast][data-type="success"] [data-icon] {
+	color: var(--success);
+}
+[data-sonner-toaster] [data-sonner-toast][data-type="error"] [data-icon] {
+	color: var(--danger);
+}
+[data-sonner-toaster] [data-sonner-toast][data-type="warning"] [data-icon] {
+	color: var(--warning);
+}

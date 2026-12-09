@@ -33,6 +33,10 @@ npm test
 
 `npm run check` checks formatting and lint rules. `npm test` type-checks the frontend, builds it and runs the Chromium startup test against the production bundle. On a fresh Linux machine, use `playwright install --with-deps chromium` through npx to install the browser's system dependencies. Use `npm run dev` for local development.
 
+To work on the interface in a browser, run `npm run dev` and open `http://localhost:5173/?fixture`. A fixture runtime (`src/fixture/runtime.ts`, the same one the Playwright specs use) stands in for the desktop app with a demo workspace; `?fixture=empty` starts with no project, `?fixture=reset` discards your changes to the demo, and `?kit` shows the component kit described in `src/components/README.md`. The fixture and the kit page are development-only and are not in the production bundle.
+
+`npm run shots` walks every page and state of that preview at 1440×900 and 1100×800 and writes PNG captures to `apps/desktop/shots/` (git-ignored). Attach before and after captures to pull requests that change the interface.
+
 ## Review and delivery
 
 Every PR to `main` and every push to `main` runs the Python, desktop and distribution checks. Download the built frontend, wheel and source distribution from a successful Actions run.

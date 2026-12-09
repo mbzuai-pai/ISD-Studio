@@ -1,8 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 import type { RunProps } from "./BatchPredict";
+import { RunStatus } from "./components/RunStatus";
 import { ExportResults } from "./ExportResults";
-import { JobView } from "./JobView";
 import { ScientificControls } from "./ScientificControls";
 import { api, errorText, numberText, type Params, running } from "./science";
 
@@ -552,11 +552,7 @@ export function ProbeTraining({
 				</ScientificControls>
 			</div>
 			<div className="outcomes-column">
-				{job && (
-					<div className="panel pad">
-						<JobView job={job} onUpdate={onUpdate} />
-					</div>
-				)}
+				{job && <RunStatus job={job} onUpdate={onUpdate} />}
 				{result && (
 					<section className="panel pad">
 						<h3>
