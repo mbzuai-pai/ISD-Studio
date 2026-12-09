@@ -13,9 +13,22 @@ use tauri::Manager;
 /// Menu item that opens the licences and third-party notices shipped in the package.
 const NOTICES_MENU_ID: &str = "third-party-notices";
 
+/// The service the shell started. `secret` authenticates the shell's requests to it; it
+/// stays in this process and never reaches the webview, arguments, environment or logs.
 struct Runtime {
     child: Child,
     port: u16,
+    secret: String,
+}
+
+/// A per-launch service secret: 32 bytes from the operating system's secure random
+/// source, as 64 lowercase hexadecimal characters.
+fn new_secret() -> Result<String, String> {
+    let mut bytes = [0u8; 32];
+    if let Err(error) = getrandom::fill(&mut bytes) {
+        return Err(format!("no secure random source: {error}"));
+    }
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 impl Drop for Runtime {
@@ -42,11 +55,21 @@ fn start_runtime() -> Result<Runtime, Box<dyn std::error::Error>> {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x08000000); // CREATE_NO_WINDOW
     }
+    let secret = new_secret()?;
     let child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;
-    let mut runtime = Runtime { child, port: 0 };
+    let mut runtime = Runtime {
+        child,
+        port: 0,
+        secret,
+    };
+    // The secret goes to the service over its private stdin pipe, which stays open
+    // afterwards: its end tells the service to stop.
+    let stdin = runtime.child.stdin.as_mut().expect("piped stdin");
+    writeln!(stdin, "{}", runtime.secret)?;
+    stdin.flush()?;
     let stdout = runtime.child.stdout.take().expect("piped stdout");
     let (sender, receiver) = mpsc::channel();
     std::thread::spawn(move || {
@@ -54,10 +77,16 @@ fn start_runtime() -> Result<Runtime, Box<dyn std::error::Error>> {
         let result = BufReader::new(stdout).read_line(&mut line).map(|_| line);
         let _ = sender.send(result);
     });
-    runtime.port = receiver
-        .recv_timeout(Duration::from_secs(120))??
-        .trim()
-        .parse()?;
+    let line = receiver.recv_timeout(Duration::from_secs(120))??;
+    let line = line.trim();
+    // A service that cannot start explains why on the line where its port would be.
+    runtime.port = match line.parse() {
+        Ok(port) => port,
+        Err(_) => match line.strip_prefix("ISD_RUNTIME_ERROR ") {
+            Some(reason) => return Err(reason.into()),
+            None => return Err("the local runtime did not start".into()),
+        },
+    };
     Ok(runtime)
 }
 
@@ -65,23 +94,39 @@ type RuntimeState = Mutex<Option<Runtime>>;
 
 fn connect(state: &RuntimeState) -> Result<(u16, u32), Box<dyn std::error::Error>> {
     let mut state = state.lock().map_err(|_| "runtime lock poisoned")?;
+    // A runtime that has exited may have left its port to another program: replace it
+    // before anything is sent. The new service removes the old one's record.
+    let exited = match state.as_mut() {
+        Some(runtime) => !matches!(runtime.child.try_wait(), Ok(None)),
+        None => false,
+    };
+    if exited {
+        state.take();
+    }
     let runtime = match state.as_mut() {
         Some(runtime) => runtime,
         None => state.insert(start_runtime()?),
     };
-    let url = format!("http://127.0.0.1:{}/health", runtime.port);
-    let health: serde_json::Value = reqwest::blocking::Client::builder()
+    let (port, child) = (runtime.port, runtime.child.id());
+    let url = format!("http://127.0.0.1:{port}/status");
+    let reply = reqwest::blocking::Client::builder()
         .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(15))
         .build()?
         .get(url)
-        .send()?
-        .error_for_status()?
-        .json()?;
+        .bearer_auth(&runtime.secret)
+        .send()?;
+    if reply.status() == reqwest::StatusCode::UNAUTHORIZED {
+        // Not this shell's service: stop using it; the next connection starts anew.
+        state.take();
+        return Err("the local runtime did not accept the shell's secret".into());
+    }
+    let health: serde_json::Value = reply.error_for_status()?.json()?;
     if health["status"] != "ok" {
         return Err("unexpected response from the local runtime".into());
     }
-    Ok((runtime.port, runtime.child.id()))
+    Ok((port, child))
 }
 
 #[tauri::command]
@@ -243,4 +288,22 @@ fn main() {
                 }
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::new_secret;
+
+    fn is_secret(value: &str) -> bool {
+        let digits = "0123456789abcdef";
+        value.len() == 64 && value.chars().all(|c| digits.contains(c))
+    }
+
+    #[test]
+    fn secrets_are_64_lowercase_hex_characters_and_differ() {
+        let first = new_secret().unwrap();
+        let second = new_secret().unwrap();
+        assert!(is_secret(&first) && is_secret(&second));
+        assert!(first != second);
+    }
 }

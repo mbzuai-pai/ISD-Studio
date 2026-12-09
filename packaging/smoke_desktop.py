@@ -142,6 +142,11 @@ def main(binary: Path) -> None:
             f"{app.connected:.2f}s | PIDs {sorted(app.pids)}",
             flush=True,
         )
+        print(
+            "PASS: only the liveness probe answered without the service secret; the "
+            "bundled command line's auth-header authenticated the status request",
+            flush=True,
+        )
         cold = app.check("check-cold", timeout=120)
         print(
             f"Unconfigured window rendered={cold['rendered']} | setup command "

@@ -18,12 +18,14 @@ interfaces, determinism.
 
 import argparse
 import asyncio
+import functools
 import hashlib
 import http.client
 import json
 import math
 import os
 import random
+import secrets
 import statistics
 import subprocess
 import sys
@@ -1706,6 +1708,9 @@ def runtime(data: Path) -> Iterator[str]:
     ) as process:
         assert process.stdout is not None and process.stdin is not None
         try:
+            # As the desktop shell does: a per-launch secret on the service's stdin.
+            process.stdin.write(secrets.token_hex(32) + "\n")
+            process.stdin.flush()
             port = int(process.stdout.readline())
             yield f"http://127.0.0.1:{port}"
         finally:
@@ -1716,8 +1721,18 @@ def runtime(data: Path) -> Iterator[str]:
                 process.kill()
 
 
-class AuthenticationRequired(RuntimeError):
-    """The local service refused an unauthenticated request (planned in #54)."""
+@functools.cache
+def documented_authorization(url: str) -> str:
+    """The Authorization header, obtained as the user guide does for curl."""
+    from typer.testing import CliRunner
+
+    from isd_studio.cli.app import app
+
+    printed = CliRunner().invoke(app, ["--url", url, "auth-header"])
+    name, _, value = printed.stdout.strip().partition(": ")
+    if printed.exit_code != 0 or name != "Authorization":
+        raise RuntimeError(f"`isd-studio auth-header` exited {printed.exit_code}")
+    return value
 
 
 def raw_http(url: str, method: str, path: str, body: object = None) -> Any:
@@ -1727,16 +1742,12 @@ def raw_http(url: str, method: str, path: str, body: object = None) -> Any:
     )
     try:
         data = None if body is None else json.dumps(body)
-        conn.request(
-            method,
-            path,
-            body=data,
-            headers={} if body is None else {"Content-Type": "application/json"},
-        )
+        headers = {"Authorization": documented_authorization(url)}
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+        conn.request(method, path, body=data, headers=headers)
         response = conn.getresponse()
         raw = response.read()
-        if response.status in (401, 403):
-            raise AuthenticationRequired(f"HTTP {response.status}")
         if not 200 <= response.status < 300:
             raise RuntimeError(f"HTTP {response.status}: {raw[:300]!r}")
         return json.loads(raw)
@@ -1746,18 +1757,15 @@ def raw_http(url: str, method: str, path: str, body: object = None) -> Any:
 
 def raw_http_submit(
     url: str, operation: str, params: dict[str, Any], project: int, device: str
-) -> tuple[int | None, str]:
-    """Submit through POST /jobs; once the service requires a secret, report it as unverified."""
+) -> int:
+    """Submit through POST /jobs with the documented Authorization header."""
     body = {
         "operation": operation,
         "parameters": params,
         "project_id": project,
         "device": device,
     }
-    try:
-        return int(raw_http(url, "POST", "/jobs", body)["id"]), ""
-    except AuthenticationRequired as error:
-        return None, f"the service requires authentication ({error})"
+    return int(raw_http(url, "POST", "/jobs", body)["id"])
 
 
 def _csv(rows: list[dict[str, str]], columns: list[str]) -> str:
@@ -2161,61 +2169,249 @@ def area_probes(ledger: Ledger, work: Path, device: str) -> None:
                 ledger,
                 work,
                 sdk,
-                url,
                 project,
                 [jobs["gc-similarity-linear"][0], jobs["gc-similarity-mlp"][0]],
                 [jobs["gc-similarity-linear"][1], jobs["gc-similarity-mlp"][1]],
                 {r["id"]: r["gc"] for r in family},
             )
         if "class-group-linear" in jobs and "class-group-mlp" in jobs:
+            heads = [jobs["class-group-linear"], jobs["class-group-mlp"]]
+            labels_by_id = {r["id"]: r["label"] for r in family}
             area_compare(
                 ledger,
                 work,
                 sdk,
-                url,
                 project,
-                [jobs["class-group-linear"][0], jobs["class-group-mlp"][0]],
-                [jobs["class-group-linear"][1], jobs["class-group-mlp"][1]],
-                {r["id"]: r["label"] for r in family},
-                unit="group",
+                [h[0] for h in heads],
+                [h[1] for h in heads],
+                labels_by_id,
+            )
+            area_compare(
+                ledger,
+                work,
+                sdk,
+                project,
+                [h[0] for h in heads],
+                [h[1] for h in heads],
+                labels_by_id,
+                unit="record",
             )
 
 
-def _percentile(values: list[float], p: float) -> float:
-    ordered = sorted(values)
-    index = p * (len(ordered) - 1)
-    lo, hi = math.floor(index), math.ceil(index)
-    return ordered[lo] + (index - lo) * (ordered[hi] - ordered[lo])
+COMPARISON_SIMULATION = (
+    Path(__file__).parents[1]
+    / "docs/development/validation/results/comparison_methods.json"
+)
+
+
+def reference_comparison(
+    task: str,
+    truth: list[Any],
+    predictions: list[list[Any]],
+    labels: list[str],
+    status: dict[str, str],
+) -> list[dict[str, Any]]:
+    """What bench.compare reports, recomputed with NumPy and SciPy from the definitions in
+    bench-probes.md: estimates, the intervals that are reported, and exact sign-flip p-values
+    (brute-force enumeration, or SciPy's binomial test for McNemar's case)."""
+    import itertools
+
+    np = __import__("numpy")
+    stats = __import__("scipy.stats", fromlist=["norm"])
+
+    names = sorted(set(labels), key=labels.index)
+    g = len(names)
+    unit = np.array([names.index(x) for x in labels])
+    m = np.bincount(unit, minlength=g).astype(float)
+    n = float(m.sum())
+    z = stats.norm.ppf(0.975)
+    simulation = json.loads(COMPARISON_SIMULATION.read_text(encoding="utf-8"))
+    effective = n * n / float((m * m).sum())
+    df = (
+        max(1.0, effective - 1)
+        if simulation["degrees_of_freedom"] == "effective"
+        else g - 1
+    )
+    t = stats.t.ppf(0.975, df) if g > 1 else math.nan
+    values = [
+        np.array(
+            [
+                float(y == p)
+                if task == "classification"
+                else (float(y) - float(p)) ** 2
+                for y, p in zip(truth, row, strict=True)
+            ]
+        )
+        for row in predictions
+    ]
+    sums = [np.bincount(unit, weights=v, minlength=g) for v in values]
+
+    def cp(x: float, trials: float) -> list[float]:
+        low = 0.0 if x <= 0 else float(stats.beta.ppf(0.025, x, trials - x + 1))
+        high = 1.0 if x >= trials else float(stats.beta.ppf(0.975, x + 1, trials - x))
+        return [low, high]
+
+    def newcombe(e: float, f: float, gg: float, h: float) -> list[float]:
+        total = e + f + gg + h
+
+        def wilson(x: float) -> tuple[float, float, float]:
+            p = x / total
+            centre = (p + z * z / (2 * total)) / (1 + z * z / total)
+            half = z * math.sqrt(p * (1 - p) / total + z * z / (4 * total * total))
+            return (
+                p,
+                centre - half / (1 + z * z / total),
+                centre + half / (1 + z * z / total),
+            )
+
+        p1, l1, u1 = wilson(e + f)
+        p2, l2, u2 = wilson(e + gg)
+        product = (e + f) * (gg + h) * (e + gg) * (f + h)
+        b = e * h - f * gg
+        phi = (
+            0.0
+            if product == 0
+            else (b - total / 2) / math.sqrt(product)
+            if b > total / 2
+            else b / math.sqrt(product)
+            if b < 0
+            else 0.0
+        )
+        d = math.sqrt(
+            max(0.0, (p1 - l1) ** 2 - 2 * phi * (p1 - l1) * (u2 - p2) + (u2 - p2) ** 2)
+        )
+        ep = math.sqrt(
+            max(0.0, (u1 - p1) ** 2 - 2 * phi * (u1 - p1) * (p2 - l2) + (p2 - l2) ** 2)
+        )
+        return [p1 - p2 - d, p1 - p2 + ep]
+
+    out = []
+    single = g == len(labels)
+    kind = "records" if single else "groups"
+    check = simulation["tail_check"]
+    edges = [
+        int(e) for e in check["thresholds"]["estimate"][kind] if int(e) <= effective
+    ]
+
+    def dominated(quantity: str, contributions: Any) -> bool:
+        # The data check, when the committed simulation says it withholds intervals.
+        if task != "regression" or not check["withholds"] or not edges:
+            return False
+        threshold = check["thresholds"][quantity][kind][str(max(edges))]
+        share = float(np.abs(contributions).max() / np.abs(contributions).sum())
+        return bool(share > threshold)
+
+    for j, v in enumerate(values):
+        mean = float(v.mean())
+        row: dict[str, Any] = {
+            "estimate": mean if task == "classification" else math.sqrt(mean),
+            "interval": None,
+            "difference_interval": None,
+            "p_value": None,
+        }
+        if status["estimate"] != "withheld" and not dominated("estimate", sums[j]):
+            if task == "classification":
+                # Groups: the records as Kish's effective number of Bernoulli trials.
+                trials = n if single else effective
+                row["interval"] = cp(mean * trials, trials)
+            else:
+                leave = (sums[j].sum() - sums[j]) / (n - m)
+                if sums[j].sum() > 0 and leave.min() > 0:
+                    logs = np.log(leave)
+                    se = math.sqrt(
+                        (g - 1) / g * float(((logs - logs.mean()) ** 2).sum())
+                    )
+                    centre = math.log(mean)
+                    row["interval"] = [
+                        math.exp((centre - t * se) / 2),
+                        math.exp((centre + t * se) / 2),
+                    ]
+        if j:
+            ref = values[0]
+            if status["difference"] != "withheld" and not dominated(
+                "difference", sums[j] - sums[0]
+            ):
+                if task == "classification":
+                    cells = [
+                        float(np.sum((v == 1) & (ref == 1))),
+                        float(np.sum((v == 1) & (ref == 0))),
+                        float(np.sum((v == 0) & (ref == 1))),
+                        float(np.sum((v == 0) & (ref == 0))),
+                    ]
+                    if not single:
+                        cells = [c * effective / n for c in cells]
+                    row["difference_interval"] = newcombe(*cells)
+                else:
+                    total_a, total_b = sums[0].sum(), sums[j].sum()
+                    theta = math.sqrt(total_b / n) - math.sqrt(total_a / n)
+                    leave = np.sqrt(
+                        np.maximum(0, (total_b - sums[j]) / (n - m))
+                    ) - np.sqrt(np.maximum(0, (total_a - sums[0]) / (n - m)))
+                    se = math.sqrt(
+                        (g - 1) / g * float(((leave - leave.mean()) ** 2).sum())
+                    )
+                    row["difference_interval"] = [theta - t * se, theta + t * se]
+            diffs = sums[j] - sums[0]
+            nonzero = diffs[diffs != 0]
+            if nonzero.size == 0:
+                row["p_value"] = 1.0
+            elif nonzero.size <= 20:
+                signs = np.array(list(itertools.product((1, -1), repeat=nonzero.size)))
+                observed = abs(nonzero.sum()) - 1e-9 * np.abs(nonzero).sum()
+                row["p_value"] = float(np.mean(np.abs(signs @ nonzero) >= observed))
+            elif task == "classification" and single:
+                f = int((nonzero > 0).sum())
+                row["p_value"] = float(stats.binomtest(f, nonzero.size, 0.5).pvalue)
+        out.append(row)
+    return out
+
+
+def comparison_policy(
+    task: str, quantity: str, kind: str, effective_units: float, largest_share: float
+) -> tuple[str, float | None]:
+    """The status and level the committed simulation allows for units of this shape.
+
+    Written from the rule in bench-probes.md, independently of isd_studio.comparison_stats:
+    no interval when one unit holds more than half of the records or there are fewer
+    effective units than simulated; otherwise the lowest coverage over every condition with
+    at least the applicable number of effective units must reach 0.925 beyond Monte Carlo
+    error (lower 95% bound) for the label, and 0.90 beyond it to be reported as approximate.
+    """
+    results = json.loads(COMPARISON_SIMULATION.read_text(encoding="utf-8"))
+    table = {int(k): v for k, v in results["coverage"][task][quantity][kind].items()}
+    sizes = [s for s in sorted(table) if s <= effective_units]
+    if largest_share > results["dominant_share"] or not sizes:
+        return "withheld", None
+    low = table[sizes[-1]][0]
+    error = 1.959963984540054 * math.sqrt(low * (1 - low) / results["sets"])
+    if low - error >= results["label_coverage"]:
+        return "labelled", 0.95
+    return (
+        "approximate" if low - error >= results["approximate_coverage"] else "withheld"
+    ), None
 
 
 def area_compare(
     ledger: Ledger,
     work: Path,
     sdk: Any,
-    url: str,
     project: int,
     job_ids: list[int],
     results: list[dict[str, Any]],
-    targets: dict[str, str],
-    unit: str = "record",
+    targets: dict[str, Any],
+    unit: str | None = None,
 ) -> None:
-    """Paired report: recompute pairing, metrics and the bootstrap from the exported files."""
-    job = sdk.submit(
-        "bench.compare",
-        {
-            "job_ids": job_ids,
-            "name": "validation",
-            "bootstrap_seed": 42,
-            "bootstrap_unit": unit,
-        },
-        project_id=project,
-        device="cpu",
-    )["id"]
+    """Paired report: recompute pairing, units and statistics from the exported files."""
+    request: dict[str, Any] = {"job_ids": job_ids, "name": "validation", "seed": 42}
+    if unit is not None:
+        request["unit"] = unit
+    job = sdk.submit("bench.compare", request, project_id=project, device="cpu")["id"]
     row = sdk.wait(job, timeout=600)
+    label = unit or "split"
     if row["status"] != "succeeded":
         ledger.add(
             "probes",
-            f"comparison ({unit})",
+            f"comparison ({label} unit)",
             reference="-",
             fixture="-",
             tolerance="-",
@@ -2229,6 +2425,8 @@ def area_compare(
     for key, artifact in summary["artifact_ids"].items():
         sdk.download_report(project, artifact, folder / key)
     metrics_json = json.loads((folder / "metrics").read_text())
+    report = (folder / "report").read_text(encoding="utf-8")
+    figure = (folder / "figure").read_text(encoding="utf-8")
     lines = (folder / "predictions").read_text().splitlines()
     header, body = lines[0].split(","), [line.split(",") for line in lines[1:]]
     task = summary["task"]
@@ -2237,7 +2435,7 @@ def area_compare(
         {p["id"]: p["prediction"] for p in r["predictions"]} for r in results
     ]
     csv_ok = (
-        header[:3] == ["id", "target", "bootstrap_unit"]
+        header[:3] == ["id", "target", "unit"]
         and all(
             (b[3 + j] == str(expected_preds[j][b[0]]))
             for b in body
@@ -2252,81 +2450,96 @@ def area_compare(
         and {b[0] for b in body}
         == {i for i, p in results[0]["split"]["assignments"].items() if p == "test"}
     )
+    u = metrics_json["uncertainty"]
+    # The unit the split kept together, from the training jobs' own results.
+    split_units = results[0]["split"].get("units", {}).get("record_unit")
+    if unit is None and split_units:
+        want = [str(split_units[i]) for i in ids]
+        want_kind, want_source = "group", "split"
+    else:
+        want, want_kind, want_source = ids, "record", "requested" if unit else "split"
+    labels = [b[2] for b in body]
+    unit_ok = (
+        labels == want
+        and (u["unit"], u["unit_source"]) == (want_kind, want_source)
+        and u["units"] == len(set(want))
+    )
     truth: list[Any] = [b[1] if task == "classification" else float(b[1]) for b in body]
-    units = [b[2] for b in body]
-    groups: dict[str, list[int]] = {}
-    for i, u in enumerate(units):
-        groups.setdefault(u, []).append(i)
-    order = list(groups.values())
-    rng = random.Random(42)
-    samples: list[list[float]] = [[] for _ in results]
-    per = []
-    for preds in expected_preds:
-        values = [preds[i] for i in ids]
-        per.append(
-            [
-                [
-                    float(truth[i] == values[i])
-                    if task == "classification"
-                    else (truth[i] - values[i]) ** 2
-                    for i in g
-                ]
-                for g in order
-            ]
-        )
-    if len(order) > 1:
-        for _ in range(1000):
-            chosen = rng.choices(range(len(order)), k=len(order))
-            for j, rows in enumerate(per):
-                total = sum(sum(rows[c]) for c in chosen)
-                count = sum(len(rows[c]) for c in chosen)
-                samples[j].append(
-                    total / count
-                    if task == "classification"
-                    else math.sqrt(total / count)
-                )
-    boot = metrics_json["bootstrap"]
-    claims_95 = (
-        boot.get("confidence") == 0.95
-        and boot.get("method") == "paired percentile bootstrap"
-        and boot.get("replicates", 0) > 0
+    status = {q: u[q]["status"] for q in ("estimate", "difference")}
+    recomputed = reference_comparison(
+        task,
+        truth,
+        [[preds[i] for i in ids] for preds in expected_preds],
+        labels,
+        status,
     )
     worst = 0.0
-    for j, candidate in enumerate(metrics_json["candidates"]):
-        primary = candidate["primary"]
-        if samples[0]:
-            interval = [_percentile(samples[j], 0.025), _percentile(samples[j], 0.975)]
-            diffs = [a - b for a, b in zip(samples[j], samples[0], strict=True)]
-            d_interval = [_percentile(diffs, 0.025), _percentile(diffs, 0.975)]
-            worst = max(
-                worst,
-                *(
-                    abs(a - b)
-                    for a, b in zip(
-                        interval + d_interval,
-                        primary["interval"] + primary["difference_interval"],
-                        strict=True,
-                    )
-                ),
-            )
+    checked = 0
+    for c, ref in zip(metrics_json["candidates"], recomputed, strict=True):
+        primary = c["primary"]
+        for key in ("estimate", "p_value"):
+            if ref[key] is not None:
+                worst = max(worst, abs(primary[key] - ref[key]))
+                checked += 1
+        for key in ("interval", "difference_interval"):
+            if (ref[key] is None) != (primary[key] is None):
+                worst = math.inf
+            elif ref[key] is not None:
+                worst = max(
+                    worst,
+                    *(abs(a - b) for a, b in zip(ref[key], primary[key], strict=True)),
+                )
+                checked += 2
     ledger.add(
         "probes",
-        f"paired comparison report ({task}, {unit} bootstrap)",
-        reference="Independent pairing from the exported CSV and a re-implemented paired percentile bootstrap (same seeded draws)",
-        fixture=f"jobs {job_ids}, {len(ids)} held-out records, {len(order)} units",
-        tolerance="CSV predictions exact; interval endpoints 1e-12",
-        measured=f"CSV {'matches' if csv_ok else 'DIFFERS'}; max endpoint difference {worst:.3g}; units {metrics_json['bootstrap']['units']}, label '{metrics_json['bootstrap']['confidence']:.0%} {metrics_json['bootstrap']['method']}'",
-        ok=csv_ok and worst <= 1e-12,
+        f"paired comparison report ({task}, {label} unit)",
+        reference="Independent pairing from the exported CSV and the training jobs' split units; estimates, reported intervals and exact sign-flip p-values recomputed with NumPy/SciPy from bench-probes.md",
+        fixture=f"jobs {job_ids}, {len(ids)} held-out records, {u['units']} {u['unit']} units",
+        tolerance="CSV predictions exact; units equal the split's; values 1e-9",
+        measured=f"CSV {'matches' if csv_ok else 'DIFFERS'}; units {'match' if unit_ok else 'DIFFER'} ({u['unit']}, {u['unit_source']}, {u['units']}); {checked} values, max difference {worst:.3g}",
+        ok=csv_ok and unit_ok and worst <= 1e-9,
+    )
+    if unit is not None:
+        warned = any(
+            "analysed as independent units, as requested" in w
+            for w in summary["warnings"]
+        )
+        ledger.add(
+            "probes",
+            f"record unit requested on a {results[0]['split']['strategy']} split",
+            reference="The request is honoured and warns (bench-probes.md, Compare completed heads)",
+            fixture=f"jobs {job_ids}, {u['units']} record units",
+            tolerance="record units; a warning in the result, metrics.json and report.md",
+            measured=f"unit {u['unit']} ({u['unit_source']}); warning {'present' if warned else 'MISSING'}",
+            ok=u["unit"] == "record"
+            and warned
+            and all(w in report for w in summary["warnings"]),
+        )
+        return
+    claims = []
+    for quantity in ("estimate", "difference"):
+        kind = "records" if u["units"] == u["records"] else "groups"
+        want_status, want_level = comparison_policy(
+            task, quantity, kind, u["effective_units"], u["largest_share"]
+        )
+        claims.append(
+            u[quantity]["status"] == want_status and u[quantity]["level"] == want_level
+        )
+    labelled = any(u[q]["status"] == "labelled" for q in ("estimate", "difference"))
+    consistent = (
+        summary["warnings"] == metrics_json["warnings"]
+        and all(w in report for w in summary["warnings"])
+        and ("95%" in report) == labelled
+        and ("95%" in figure) == labelled
     )
     ledger.add(
         "probes",
-        f"report uncertainty with {len(order)} units ({unit})",
-        reference="Lead 2: coverage of the exported method at this many units (analysis/bootstrap_methods.py)",
-        fixture=f"{len(order)} resampling units; metrics.json bootstrap block",
-        tolerance="a 95% claim only where the method reaches nominal coverage (percentile: 30 units or more)",
-        measured=f"method '{boot['method']}', confidence {boot['confidence']}, unit {boot['unit']}, {boot['units']} units; simulated percentile coverage at 5 units 0.82 (RMSE), 0.31 (accuracy)",
-        ok=not (claims_95 and boot["units"] < 30),
-        known="D2" if boot["units"] < 30 else None,
+        f"report uncertainty with {u['units']} units ({task})",
+        reference="Committed simulation (analysis/comparison_methods.py): a 95% label only where simulated coverage is at least 0.925 at this many units",
+        fixture=f"{u['units']} {u['unit']} units; metrics.json uncertainty block, report.md, figure.svg, job result",
+        tolerance="status and level as the simulation allows; the same warnings everywhere; '95%' only when labelled",
+        measured=f"estimate {u['estimate']['status']}, difference {u['difference']['status']}; {len(summary['warnings'])} warnings, identical: {consistent}",
+        ok=all(claims) and consistent,
     )
 
 
@@ -2427,9 +2640,7 @@ def area_interfaces(ledger: Ledger, work: Path, device: str) -> None:
             via_cli = (
                 json.loads(invoked.stdout)["id"] if invoked.exit_code == 0 else None
             )
-            via_http, http_note = raw_http_submit(
-                url, operation, params, project, device
-            )
+            via_http = raw_http_submit(url, operation, params, project, device)
             jobs = [j for j in (via_sdk, via_cli, via_http) if j is not None]
             rows = [sdk.wait(j, timeout=1800) for j in jobs]
             if via_cli is None or any(r["status"] != "succeeded" for r in rows):
@@ -2466,30 +2677,18 @@ def area_interfaces(ledger: Ledger, work: Path, device: str) -> None:
                 measured=f"results {'identical' if bitwise else ('identical apart from artifact IDs' if same else 'DIFFERENT')}; export {'byte-identical' if same_bytes else ('identical apart from artifact IDs' if same_export else 'DIFFERENT')}",
                 ok=same and same_export and (same_bytes or name == "train"),
             )
-            if via_http is not None:
-                http_result = raw_http(url, "GET", f"/jobs/{via_http}")["result"]
-                ledger.add(
-                    "interfaces",
-                    f"{operation} HTTP routes = SDK ({device})",
-                    reference="POST /jobs and GET /jobs/{id} without a client library",
-                    fixture="same request",
-                    tolerance="identical results apart from artifact IDs",
-                    measured="identical"
-                    if stable(http_result) == stable(sdk_result)
-                    else "DIFFERENT",
-                    ok=stable(http_result) == stable(sdk_result),
-                )
-            else:
-                ledger.add(
-                    "interfaces",
-                    f"{operation} HTTP routes = SDK ({device})",
-                    reference="POST /jobs and GET /jobs/{id} without a client library",
-                    fixture="same request",
-                    tolerance="identical results apart from artifact IDs",
-                    measured="",
-                    ok=None,
-                    not_verified=http_note,
-                )
+            http_result = raw_http(url, "GET", f"/jobs/{via_http}")["result"]
+            ledger.add(
+                "interfaces",
+                f"{operation} HTTP routes = SDK ({device})",
+                reference="POST /jobs and GET /jobs/{id} without a client library, with the Authorization header from `isd-studio auth-header`",
+                fixture="same request",
+                tolerance="identical results apart from artifact IDs",
+                measured="identical"
+                if stable(http_result) == stable(sdk_result)
+                else "DIFFERENT",
+                ok=stable(http_result) == stable(sdk_result),
+            )
             ledger.data.setdefault("interface_results", {})[name] = bitwise
             reference_rows[name] = (sdk_result, exported)
         # MCP tools (PR #46) for the three operations they expose.
@@ -2558,8 +2757,11 @@ async def mcp_session(
     for grant in ("predict", "interpret", "train", "export"):
         args += ["--allow", grant]
     out: dict[str, tuple[Any, str]] = {}
+    # MCP hosts pass a reduced environment: name the data folder whose service
+    # record the server reads, as a host configuration would.
+    env = {"ISD_STUDIO_DATA_DIR": os.environ["ISD_STUDIO_DATA_DIR"]}
     async with Client(
-        StdioServerParameters(command=sys.executable, args=args)
+        StdioServerParameters(command=sys.executable, args=args, env=env)
     ) as agent:
         for name, (_operation, params) in requests.items():
             launch = await agent.call_tool(
@@ -3002,7 +3204,7 @@ def expected_rows(
         # Per device and SAE: four published examples and one helper-rule control.
         return 2 + 2 * len(saes) + n * 5 * len(saes)
     if area == "probes":
-        return 4 + 12 + 6 + 2 + 4
+        return 4 + 12 + 6 + 2 + 6
     if area == "interfaces":
         try:
             __import__("mcp")

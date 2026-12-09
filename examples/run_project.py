@@ -23,12 +23,11 @@ import json
 import math
 import os
 import platform
+import secrets
 import subprocess
 import sys
 import tempfile
 import time
-import urllib.error
-import urllib.request
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -73,30 +72,28 @@ def write(path: Path, value: object) -> None:
 
 
 class Studio:
-    """Minimal loopback REST client that needs only the standard library."""
+    """Loopback REST calls through the Python library's transport.
+
+    The library connects only to 127.0.0.1, uses no proxy, follows no redirect and,
+    before each request, has the program on the port prove that it is the Studio
+    service whose secret it then sends."""
 
     def __init__(self, url: str) -> None:
+        from isd_studio.client import StudioClient
+
         self.url = url.rstrip("/")
+        try:
+            self.client = StudioClient(self.url, timeout=60)
+        except ValueError as exc:
+            raise RunError(str(exc)) from exc
 
     def call(self, method: str, path: str, body: object | None = None) -> Any:
-        data = None if body is None else json.dumps(body).encode()
-        request = urllib.request.Request(
-            self.url + path,
-            data=data,
-            method=method,
-            headers={"Content-Type": "application/json"} if data else {},
-        )
+        from isd_studio.client import StudioError
+
         try:
-            with urllib.request.urlopen(request, timeout=60) as response:
-                return json.loads(response.read())
-        except urllib.error.HTTPError as exc:
-            try:
-                detail = json.loads(exc.read())["detail"]
-            except (ValueError, KeyError, TypeError):
-                detail = exc.reason
-            raise RunError(f"{method} {path} returned HTTP {exc.code}: {detail}")
-        except urllib.error.URLError as exc:
-            raise RunError(f"Cannot reach ISD Studio at {self.url}: {exc.reason}")
+            return json.loads(self.client._request(method, path, body))
+        except StudioError as exc:
+            raise RunError(f"{method} {path}: {exc}") from None
 
     def run(
         self, operation: str, parameters: Json, project: int | None, device: str
@@ -139,11 +136,14 @@ class Studio:
 
 
 @contextmanager
-def private_service(data_dir: Path | None, log: Path) -> Iterator[str]:
+def private_service(data_dir: Path | None, log: Path) -> Iterator[Studio]:
     """Run ``python -m isd_studio.runtime`` on a free loopback port.
 
-    The service's own messages, including tracebacks of failed jobs, go to ``log``.
+    Like the desktop app, the script creates the service's secret and sends it on the
+    service's standard input. The service's own messages, including tracebacks of
+    failed jobs, go to ``log``.
     """
+    secret = secrets.token_hex(32)
     env = {**os.environ, "ISD_STUDIO_PORT": "0"}
     if data_dir is not None:
         env["ISD_STUDIO_DATA_DIR"] = str(data_dir)
@@ -158,6 +158,11 @@ def private_service(data_dir: Path | None, log: Path) -> Iterator[str]:
         )
     assert process.stdin is not None and process.stdout is not None
     try:
+        try:
+            process.stdin.write(secret + "\n")
+            process.stdin.flush()
+        except OSError:
+            pass  # reported below, as the service did not start
         port = process.stdout.readline().strip()
         if not port.isdigit():
             raise RunError(
@@ -165,7 +170,7 @@ def private_service(data_dir: Path | None, log: Path) -> Iterator[str]:
                 f"{log}). From the repository root, run "
                 "`uv sync --locked --extra runtime` and try again."
             )
-        yield f"http://127.0.0.1:{port}"
+        yield Studio(f"http://127.0.0.1:{port}")
     finally:
         process.stdin.close()  # The runtime stops when its input closes.
         try:
@@ -176,19 +181,20 @@ def private_service(data_dir: Path | None, log: Path) -> Iterator[str]:
 
 
 @contextmanager
-def service(url: str | None, test_double: bool, log: Path) -> Iterator[str]:
+def service(url: str | None, test_double: bool, log: Path) -> Iterator[Studio]:
     if url:
-        yield url
+        # A service the user started: the Python library finds its secret.
+        yield Studio(url)
     elif test_double:
         from provider_double import install_double
 
         with tempfile.TemporaryDirectory(prefix="isd-example-") as temp:
             install_double(Path(temp))
-            with private_service(Path(temp), log) as address:
-                yield address
+            with private_service(Path(temp), log) as studio:
+                yield studio
     else:
-        with private_service(None, log) as address:
-            yield address
+        with private_service(None, log) as studio:
+            yield studio
 
 
 def new_project(studio: Studio, title: str) -> int:
@@ -718,8 +724,8 @@ def update_expected(example: str, spec: Json, out: Path, url: str | None) -> Non
         cwd=HERE,
         check=False,
     ).stdout.strip()
-    with service(url, False, out / "service.log") as address:
-        torch = Studio(address).run("runtime.check_device", {}, None, "cpu")["result"]
+    with service(url, False, out / "service.log") as studio:
+        torch = studio.run("runtime.check_device", {}, None, "cpu")["result"]
     spec.update(EXAMPLE[example][1](spec, out))
     spec["reference_run"] = {
         "date": run["finished"][:10],
@@ -792,8 +798,8 @@ def main() -> int:
             parser.error(f"{out} already exists. Choose a new --out folder.")
         print(f"Running the {args.example} example. Results folder: {out}")
         try:
-            with service(args.url, args.test_double, out / "service.log") as url:
-                run = run_example(Studio(url), spec, out, args.device)
+            with service(args.url, args.test_double, out / "service.log") as studio:
+                run = run_example(studio, spec, out, args.device)
         except (KeyError, TypeError) as exc:
             print(
                 f"\nThe example did not finish: missing or invalid value {exc!r} "

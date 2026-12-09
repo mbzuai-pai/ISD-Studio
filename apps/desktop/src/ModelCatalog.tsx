@@ -40,6 +40,8 @@ type Head = {
 	ready: boolean;
 	revision: string;
 	setup_command: string;
+	/** The backbone precision the head card declares; null when none is declared or the card is not set up yet. */
+	declared_precision?: string | null;
 };
 
 const PAGE = 10;
@@ -126,6 +128,16 @@ const headColumns: DataTableColumn<Head>[] = [
 		cell: (h) => <ReadyBadge ready={h.ready} missing="Setup required" />,
 	},
 ];
+// Shown only when the runtime lists the card's precision (older runtimes do not).
+const precisionColumn: DataTableColumn<Head> = {
+	key: "precision",
+	header: "Card precision",
+	width: "128px",
+	cell: (h) =>
+		h.declared_precision ?? (
+			<span className="text-quiet">{h.ready ? "none" : "—"}</span>
+		),
+};
 
 function HeadSearch({ model }: { model: Model }) {
 	const [query, setQuery] = useState("");
@@ -187,7 +199,11 @@ function HeadSearch({ model }: { model: Model }) {
 				<div className="overflow-hidden rounded-lg border border-line">
 					<DataTable
 						aria-label="Released heads"
-						columns={headColumns}
+						columns={
+							page.heads.some((h) => "declared_precision" in h)
+								? [...headColumns, precisionColumn]
+								: headColumns
+						}
 						rows={page.heads}
 						rowKey={(h) => h.path}
 						selectedKey={selected}

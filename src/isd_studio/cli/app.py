@@ -34,18 +34,53 @@ def configure(
 def serve(port: Annotated[int, typer.Option(min=1, max=65535)] = 8765) -> None:
     """Start the shared FastAPI service on the local loopback interface."""
     try:
-        import uvicorn
-
+        from isd_studio import runtime, service_secret
         from isd_studio.providers import riboloop
-        from isd_studio.runtime import app as runtime
     except ModuleNotFoundError as exc:
         raise typer.BadParameter(
             "Install isd-studio[runtime,cli] to start the service."
         ) from exc
+
+    def ready(bound: int) -> None:
+        typer.echo(
+            f"ISD Studio is serving at http://127.0.0.1:{bound} (press CTRL+C to "
+            "stop). Clients you run find its secret; for curl, see "
+            "`isd-studio auth-header --help`.",
+            err=True,
+        )
+
     try:
-        uvicorn.run(runtime, host="127.0.0.1", port=port, timeout_graceful_shutdown=4)
+        runtime.serve(
+            runtime.server(timeout_graceful_shutdown=4),
+            port,
+            service_secret.new_secret(),
+            ready,
+        )
+    except (service_secret.UnsafeLocation, runtime.StartError) as exc:
+        raise SystemExit(str(exc)) from exc
     finally:
         riboloop.stop_predictions()
+
+
+@app.command("auth-header")
+def auth_header(ctx: typer.Context) -> None:
+    """Print the Authorization header that the service at --url requires.
+
+    For curl and other programs that call the service's HTTP routes.
+    It works only for a service that you started.
+    Anyone who can read this output can use the service until it stops,
+    so pipe it into the program instead of a command line or a file:
+    isd-studio auth-header | curl -H @- http://127.0.0.1:8765/operations
+    Only the header line is printed, to standard output.
+    """
+    studio = client(ctx)
+    if studio.host != "127.0.0.1":
+        # localhost can resolve to an address the service does not listen on.
+        raise typer.BadParameter(
+            "Use --url http://127.0.0.1:PORT, the address the service listens on, "
+            "so that the program you pass the header to connects there too."
+        )
+    typer.echo(f"Authorization: {studio.authorization()}")
 
 
 @app.command()
