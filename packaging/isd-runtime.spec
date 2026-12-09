@@ -18,6 +18,8 @@ workers = [
     *package.glob("providers/*_worker.py"),
     package / "probe_worker.py",
     package / "atlas" / "worker.py",
+    # Loaded by the workers by path: float32 without TF32 (validation finding D9).
+    package / "providers" / "strict_float32.py",
 ]
 
 # Build tooling that PyInstaller would otherwise follow from its own runtime hooks.

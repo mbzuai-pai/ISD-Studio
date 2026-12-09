@@ -33,10 +33,10 @@ Terms used in this guide, in plain language. Each tutorial also defines a term t
 : Before training, each record is assigned to one of three partitions. Training records fit the probe. Validation records choose when to stop (the best training epoch). Test records are *held out*: the probe never sees them until it is finished, and they are scored once. Only test-record metrics estimate how the probe does on new data.
 
 **Baseline**
-: The simplest possible predictor, computed from the training records only: the mean target value for regression, or the most common label for classification. A probe is only useful if it beats its baseline on the test records.
+: The simplest possible predictor, computed from the training records only: the mean target value for regression, or the most common label for classification. A probe is only useful if it beats its baseline on the test records. When a saved probe does worse than its baseline on the validation or the test records, its training result says so in `warnings`.
 
 **MAE, RMSE, R² and Spearman**
-: Regression metrics on the test records. MAE is the mean absolute error and RMSE the root mean squared error, both in the units of the target. R² is the fraction of the target's variance the predictions explain (1 is perfect; 0 is no better than predicting the mean). Spearman correlation measures whether the predictions rank the records in the right order (1 is a perfect ranking).
+: Regression metrics on the test records. MAE is the mean absolute error and RMSE the root mean squared error, both in the units of the target. R² is the fraction of the target's variance the predictions explain (1 is perfect; 0 is no better than predicting the mean). Spearman correlation measures whether the predictions rank the records in the right order (1 is a perfect ranking). The calibration slope is the slope of the true values regressed on the predictions: 1 means the predictions spread out as much as the true values, below 1 they are too spread out, above 1 too compressed.
 
 **Sparse autoencoder (SAE) and SAE feature**
 : An SAE is a separate network trained to rewrite the backbone's internal state at one location as a sum of a small number of active *features*. Each feature has an index number in its dictionary and an *activation* (0 when inactive, positive when active) at each nucleotide. RiboLoop publishes 11 SAE dictionaries. A feature number is only meaningful within its own dictionary.

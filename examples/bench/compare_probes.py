@@ -28,7 +28,7 @@ def main() -> None:
     params = {
         "name": "Held-out probe comparison",
         "job_ids": args.jobs,
-        "bootstrap_seed": 42,
+        "seed": 42,
     }
     report = job(args.url, args.project, "bench.compare", params)
     repeated = job(args.url, args.project, "bench.compare", params)

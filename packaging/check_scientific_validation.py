@@ -778,6 +778,21 @@ def area_predictions(
             except Exception as error:  # noqa: BLE001 - recorded as a failed check
                 ledger.error("predictions", label, error)
                 continue
+            # The backbone precision the head card declares, read here from the card, not
+            # from Studio, and the precision Studio should use by default on this device.
+            # Reduced-precision references run on Studio's device: BF16 results
+            # legitimately differ between devices (lead 1).
+            card = (
+                json.loads(
+                    (
+                        root / riboloop.HEAD_REVISION / head_path / "config.json"
+                    ).read_text()
+                )["input"].get("precision")
+                if head_path
+                else None
+            )
+            declared = default_precision(card, device)
+            ref_device = device if declared != "float32" else "cpu"
             for name, result, used in (
                 ("single", single, records[:1]),
                 ("batch", batch, records),
@@ -785,28 +800,35 @@ def area_predictions(
                 path = write_json(
                     work, f"predict-{model}-{workflow}-{name}-{device}.json", result
                 )
+                request = {
+                    "op": "predict",
+                    "model": model,
+                    "workflow": workflow,
+                    "checkpoint": str(
+                        resources.checkpoint_path(root, model, pin[model])
+                    ),
+                    "heads_dir": str(root / riboloop.HEAD_REVISION),
+                    "head_path": head_path,
+                    "depth": result["depth"],
+                    "records": used,
+                    "studio_path": str(path),
+                    "dtype": declared,
+                    "device": ref_device,
+                }
                 try:
-                    ref = reference(
-                        {
-                            "op": "predict",
-                            "model": model,
-                            "workflow": workflow,
-                            "checkpoint": str(
-                                resources.checkpoint_path(root, model, pin[model])
-                            ),
-                            "heads_dir": str(root / riboloop.HEAD_REVISION),
-                            "head_path": head_path,
-                            "depth": result["depth"],
-                            "records": used,
-                            "studio_path": str(path),
-                        }
-                    )
+                    ref = reference(request)
                 except Exception as error:  # noqa: BLE001 - recorded as a failed check
                     ledger.error("predictions", f"{label} {name}", error)
                     continue
                 head = ref["head"]
                 settings_ok = (
                     result["model_revision"] == pin[model]
+                    and result.get("precision") == declared
+                    and result.get("precision_source") == "default"
+                    and result.get("declared_precision") == card
+                    and (not head or head["precision"] == card)
+                    and len(result.get("warnings", [None]))
+                    == (card is not None and card != declared)
                     and result["head"] == head_path
                     and result["depth"] == (12 if model.endswith("Alpha") else None)
                     and result["seed"] == info["seed"]
@@ -825,7 +847,12 @@ def area_predictions(
                 ledger.add(
                     "predictions",
                     f"{label} {name} ({device})",
-                    reference="Upstream backbone + released head network + config activation, one record per forward",
+                    reference="Upstream backbone + released head network + config activation, one record per forward"
+                    + (
+                        f"; backbone at {declared} on {ref_device}"
+                        if card is not None and card != "float32"
+                        else ""
+                    ),
                     fixture=f"{len(used)} record(s), {min(len(r['sequence']) for r in used)}–{max(len(r['sequence']) for r in used)} nt",
                     tolerance=f"max abs {PREDICTION_TOLERANCE:g} (FP32 batch vs single and CPU vs MPS; observed up to 1.9e-5); IDs, labels, pairs, variants exact",
                     measured={
@@ -843,50 +870,86 @@ def area_predictions(
                         else ""
                     ),
                 )
-                if head and head.get("precision") == "bfloat16":
-                    low = reference(
+                if card == "bfloat16" and name == "batch":
+                    # The same output against the upstream result at the other precision.
+                    # On tRNA-Phe alone the ncRNA head's BF16 and FP32 probabilities differ
+                    # by only 6-7e-6, below the tolerance, so these rows use all records.
+                    other = "float32" if declared == "bfloat16" else "bfloat16"
+                    alt = reference(
                         {
-                            "op": "predict",
-                            "model": model,
-                            "workflow": workflow,
-                            "checkpoint": str(
-                                resources.checkpoint_path(root, model, pin[model])
-                            ),
-                            "heads_dir": str(root / riboloop.HEAD_REVISION),
-                            "head_path": head_path,
-                            "depth": result["depth"],
-                            "records": used,
-                            "studio_path": str(path),
-                            "dtype": "bfloat16",
+                            **request,
+                            "dtype": other,
+                            "device": device if other == "bfloat16" else "cpu",
                         }
                     )
-                    if name == "single":
-                        # Does Studio follow the declared precision? Closer to the BF16
-                        # reference than to the FP32 one on an unpadded record means yes.
-                        to_bf16, to_fp32 = low["max"]["max_abs"], ref["max"]["max_abs"]
-                        ledger.add(
-                            "predictions",
-                            f"{label} follows the head card's BF16 input precision ({device})",
-                            reference="Head card input.precision = bfloat16; upstream backbone at BF16 and at FP32, one record",
-                            fixture="tRNA-Phe",
-                            tolerance="Studio closer to the BF16 reference than to the FP32 reference",
-                            measured=f"max abs to BF16 reference {to_bf16:.3g}; to FP32 reference {to_fp32:.3g}",
-                            ok=to_bf16 < to_fp32,
-                            known="D8",
+                    # Closer to the reference at the default precision than to the other:
+                    # Studio used the default.
+                    near, far = ref["max"]["max_abs"], alt["max"]["max_abs"]
+                    ledger.add(
+                        "predictions",
+                        f"{label} default precision: the card's BF16 on accelerators, FP32 on CPU ({device})",
+                        reference="Head card input.precision = bfloat16; upstream backbone at BF16 and at FP32, one record per forward",
+                        fixture=f"{len(used)} records, {min(len(r['sequence']) for r in used)}–{max(len(r['sequence']) for r in used)} nt",
+                        tolerance=f"Studio closer to the {declared} reference than to the {other} one; precision, source and a warning when it is not the card's recorded (resolved D8)",
+                        measured=f"Studio {result.get('precision')} ({result.get('precision_source')}, {len(result.get('warnings', []))} warning); max abs to {declared} reference {near:.3g}; to {other} reference {far:.3g}",
+                        ok=near < far and settings_ok,
+                        note="The distances separate the two precisions only where the references differ by more than the 5e-5 tolerance."
+                        + (
+                            " On tRNA-Phe alone this head's BF16 and FP32 probabilities differ by only 6-7e-6, so the row uses all five records."
+                            if workflow == "rna_classification"
+                            else ""
+                        ),
+                    )
+                    ledger.add(
+                        "predictions",
+                        f"{label} size of the BF16 input effect ({device})",
+                        reference=f"Upstream backbone at {other} with the released head, against Studio at {declared}",
+                        fixture=f"{len(used)} records",
+                        tolerance="characterisation",
+                        measured={
+                            **alt["max"],
+                            "top-label changes": alt["top_label_changes"],
+                            "pair changes": alt["pair_changes"],
+                        },
+                        ok=None,
+                    )
+                    if name == "batch" and device == "cpu":
+                        # A user can ask for the card's precision on CPU.
+                        asked = predictions.predict_batch(
+                            workflow,
+                            model,
+                            [dict(r) for r in used],
+                            device="cpu",
+                            precision="bfloat16",
                         )
-                    else:
+                        asked_path = write_json(
+                            work, f"predict-{model}-{workflow}-bf16-cpu.json", asked
+                        )
+                        exact = reference(
+                            {
+                                **request,
+                                "studio_path": str(asked_path),
+                                "dtype": "bfloat16",
+                                "device": "cpu",
+                            }
+                        )
                         ledger.add(
                             "predictions",
-                            f"{label} size of the BF16 input effect ({device})",
-                            reference="Upstream backbone at BF16 with the released head",
-                            fixture=f"{len(used)} records",
-                            tolerance="characterisation",
+                            f"{label} requested bfloat16 on CPU equals upstream BF16 (cpu)",
+                            reference="Upstream backbone at BF16 on CPU + released head, one record per forward",
+                            fixture=f"{len(used)} records, request precision bfloat16",
+                            tolerance=f"max abs {PREDICTION_TOLERANCE:g}; labels, pairs exact; precision bfloat16 (requested), no warning",
                             measured={
-                                **low["max"],
-                                "top-label changes": low["top_label_changes"],
-                                "pair changes": low["pair_changes"],
+                                **exact["max"],
+                                "mismatches": len(exact["mismatches"]),
+                                "precision": f"{asked.get('precision')} ({asked.get('precision_source')})",
+                                "warnings": len(asked.get("warnings", [None])),
                             },
-                            ok=None,
+                            ok=exact["max"]["max_abs"] <= PREDICTION_TOLERANCE
+                            and not exact["mismatches"]
+                            and asked.get("precision") == "bfloat16"
+                            and asked.get("precision_source") == "requested"
+                            and asked.get("warnings") == [],
                         )
                 if workflow == "secondary_structure" and name == "batch":
                     diagonal = sorted(
@@ -901,10 +964,9 @@ def area_predictions(
                         f"{model} secondary_structure self-pairs ({device})",
                         reference="A nucleotide cannot pair with itself; the head card zeroes the diagonal logit",
                         fixture=f"{len(used)} records",
-                        tolerance="diagonal probability 0 (or absent)",
+                        tolerance="diagonal probability exactly 0 (resolved D5)",
                         measured=f"diagonal values {diagonal}",
                         ok=diagonal == [0.0],
-                        known="D5",
                     )
                 if name == "single" and model == models[0]:
                     ledger.data.setdefault("prediction_first_records", {})[
@@ -1745,16 +1807,28 @@ def area_probes(ledger: Ledger, work: Path, device: str) -> None:
                     "spearman": float(stats.spearmanr(truth, predicted).statistic),
                 }
             delta = max(abs(result["metrics"][k] - v) for k, v in expected.items())
+            if task == "regression":
+                # Calibration slope: least-squares slope of the targets on the predictions.
+                slope = float(stats.linregress(predicted, truth).slope)
+                delta = max(delta, abs(result["calibration_slope"] - slope))
+                expected["calibration_slope"] = slope
+            elif result["calibration_slope"] is not None:
+                delta = math.inf
             test_ids = {
                 i for i, p in result["split"]["assignments"].items() if p == "test"
             }
             ledger.add(
                 "probes",
                 f"{name} held-out metrics",
-                reference="scikit-learn accuracy/macro-F1, MAE/RMSE/R²; SciPy Spearman",
+                reference="scikit-learn accuracy/macro-F1, MAE/RMSE/R²; SciPy Spearman and calibration slope (linregress of targets on predictions)",
                 fixture=f"{len(truth)} test records; {strategy} split, 10M-Alpha K=12",
                 tolerance="max abs 1e-12",
-                measured=f"max abs {delta:.3g}; {', '.join(f'{k} {v:.4g}' for k, v in result['metrics'].items() if v is not None)}",
+                measured=f"max abs {delta:.3g}; {', '.join(f'{k} {v:.4g}' for k, v in result['metrics'].items() if v is not None)}"
+                + (
+                    f", calibration slope {result['calibration_slope']:.4g}"
+                    if task == "regression"
+                    else ""
+                ),
                 ok=delta <= 1e-12
                 and {p["id"] for p in result["predictions"]} == test_ids,
             )
@@ -1844,6 +1918,27 @@ def area_probes(ledger: Ledger, work: Path, device: str) -> None:
         targets = {i: float(t) for i, _q, t, _s in gc_dataset()}
         violations: list[str] = []
         examined = 0
+        # Warnings of every training job against an independent baseline comparison.
+        flags: list[str] = []
+        for name, (_job, result) in jobs.items():
+            truth = [p["target"] for p in result["predictions"]]
+            predicted = [p["prediction"] for p in result["predictions"]]
+            constant = [result["baseline"]["value"]] * len(truth)
+            if result["task"] == "classification":
+                worse = sklearn_metrics.accuracy_score(
+                    truth, predicted
+                ) < sklearn_metrics.accuracy_score(truth, constant)
+            else:
+                worse = sklearn_metrics.mean_squared_error(
+                    truth, predicted
+                ) > sklearn_metrics.mean_squared_error(truth, constant) * (1 + 1e-9)
+            said = [
+                w for w in result.get("warnings", ["missing"]) if " test record" in w
+            ]
+            if not isinstance(result.get("warnings"), list) or bool(said) != worse:
+                flags.append(
+                    f"{name}: test worse than baseline {worse}, warnings {result.get('warnings')}"
+                )
         for strategy, seed in [("predefined", 42)] + [
             ("random", s) for s in range(1, 6)
         ]:
@@ -1894,20 +1989,43 @@ def area_probes(ledger: Ledger, work: Path, device: str) -> None:
                 violations.append(
                     f"seed {seed}: epoch {fitted['best_epoch']} kept with validation MSE {chosen:.3g} > baseline {baseline_val:.3g} (best epoch {losses.index(min(losses)) + 1}: {min(losses):.3g})"
                 )
+            # The validation warning must appear exactly when the kept epoch's validation
+            # MSE (job history) exceeds the training-mean baseline's (recomputed here).
+            said = [w for w in fitted.get("warnings", []) if "validation record" in w]
+            if bool(said) != (chosen > baseline_val * (1 + 1e-6)) or (
+                bool(said) and abs(chosen - baseline_val) < 1e-6 * baseline_val
+            ):
+                flags.append(
+                    f"GC {strategy} seed {seed}: validation MSE {chosen:.3g} vs baseline {baseline_val:.3g}, warnings {fitted.get('warnings')}"
+                )
+            worse_test = rmse > base * (1 + 1e-9)
+            if bool([w for w in fitted.get("warnings", []) if " test record" in w]) != (
+                worse_test
+            ):
+                flags.append(
+                    f"GC {strategy} seed {seed}: test RMSE {rmse:.3g} vs baseline {base:.3g}, warnings {fitted.get('warnings')}"
+                )
             text = (
                 f"selected epoch {fitted['best_epoch']} by {fitted['selection_metric']}; "
                 f"validation MSE {chosen:.3g} vs baseline {baseline_val:.3g}; "
-                f"test RMSE {rmse:.3f} vs baseline {base:.3f}; Spearman {fitted['metrics']['spearman']:.2f}"
+                f"test RMSE {rmse:.3f} vs baseline {base:.3f}; Spearman {fitted['metrics']['spearman']:.2f}; "
+                f"calibration slope {fitted['calibration_slope']:.2f}; warnings {len(fitted['warnings'])}"
             )
             if strategy == "predefined":
+                stored = json.loads(
+                    (
+                        Path(__file__).parents[1] / "examples/train/expected.json"
+                    ).read_text(encoding="utf-8")
+                )["result"]
                 ledger.add(
                     "probes",
                     "GC panel regression, predefined split (Train example)",
-                    reference="examples/train/expected.json: epoch 16, test RMSE 0.1407",
+                    reference=f"examples/train/expected.json: epoch {stored['best_epoch']}, test RMSE {stored['metrics']['rmse']:.4f}",
                     fixture="60 synthetic RNAs (fingerprint sha256:0860b7c0…), linear probe, 50 epochs",
                     tolerance="epoch exact; RMSE within 1e-3",
                     measured=text,
-                    ok=fitted["best_epoch"] == 16 and abs(rmse - 0.1407316) < 1e-3,
+                    ok=fitted["best_epoch"] == stored["best_epoch"]
+                    and abs(rmse - stored["metrics"]["rmse"]) < 1e-3,
                 )
             else:
                 ledger.add(
@@ -1924,71 +2042,267 @@ def area_probes(ledger: Ledger, work: Path, device: str) -> None:
             "regression epoch selection never keeps a head worse than the training mean on validation",
             reference="Validation MSE of every epoch (job history) against the training-mean baseline's validation MSE",
             fixture=f"Train example panel: predefined split and random seeds 1-5 ({examined} jobs)",
-            tolerance="when some epoch beats the baseline on validation, the selected epoch does too",
+            tolerance="when some epoch beats the baseline on validation, the selected epoch does too (resolved D6)",
             measured="; ".join(violations) or "no violation",
             ok=not violations and examined == 6,
-            known="D6",
+        )
+        ledger.add(
+            "probes",
+            "baseline warnings agree with the held-out and validation metrics",
+            reference="Test metrics of the head and the constant baseline (scikit-learn); validation MSE from the job history against the recomputed training-mean baseline",
+            fixture=f"{len(jobs)} family probes and {examined} GC panel probes",
+            tolerance="`warnings` is a list; a test (validation) warning exactly when the head is worse than its baseline there",
+            measured="; ".join(flags) or "all consistent",
+            ok=not flags and examined == 6 and len(jobs) == 4,
         )
         if "gc-similarity-linear" in jobs and "gc-similarity-mlp" in jobs:
             area_compare(
                 ledger,
                 work,
                 sdk,
-                url,
                 project,
                 [jobs["gc-similarity-linear"][0], jobs["gc-similarity-mlp"][0]],
                 [jobs["gc-similarity-linear"][1], jobs["gc-similarity-mlp"][1]],
                 {r["id"]: r["gc"] for r in family},
             )
         if "class-group-linear" in jobs and "class-group-mlp" in jobs:
+            heads = [jobs["class-group-linear"], jobs["class-group-mlp"]]
+            labels_by_id = {r["id"]: r["label"] for r in family}
             area_compare(
                 ledger,
                 work,
                 sdk,
-                url,
                 project,
-                [jobs["class-group-linear"][0], jobs["class-group-mlp"][0]],
-                [jobs["class-group-linear"][1], jobs["class-group-mlp"][1]],
-                {r["id"]: r["label"] for r in family},
-                unit="group",
+                [h[0] for h in heads],
+                [h[1] for h in heads],
+                labels_by_id,
+            )
+            area_compare(
+                ledger,
+                work,
+                sdk,
+                project,
+                [h[0] for h in heads],
+                [h[1] for h in heads],
+                labels_by_id,
+                unit="record",
             )
 
 
-def _percentile(values: list[float], p: float) -> float:
-    ordered = sorted(values)
-    index = p * (len(ordered) - 1)
-    lo, hi = math.floor(index), math.ceil(index)
-    return ordered[lo] + (index - lo) * (ordered[hi] - ordered[lo])
+COMPARISON_SIMULATION = (
+    Path(__file__).parents[1]
+    / "docs/development/validation/results/comparison_methods.json"
+)
+
+
+def reference_comparison(
+    task: str,
+    truth: list[Any],
+    predictions: list[list[Any]],
+    labels: list[str],
+    status: dict[str, str],
+) -> list[dict[str, Any]]:
+    """What bench.compare reports, recomputed with NumPy and SciPy from the definitions in
+    bench-probes.md: estimates, the intervals that are reported, and exact sign-flip p-values
+    (brute-force enumeration, or SciPy's binomial test for McNemar's case)."""
+    import itertools
+
+    np = __import__("numpy")
+    stats = __import__("scipy.stats", fromlist=["norm"])
+
+    names = sorted(set(labels), key=labels.index)
+    g = len(names)
+    unit = np.array([names.index(x) for x in labels])
+    m = np.bincount(unit, minlength=g).astype(float)
+    n = float(m.sum())
+    z = stats.norm.ppf(0.975)
+    simulation = json.loads(COMPARISON_SIMULATION.read_text(encoding="utf-8"))
+    effective = n * n / float((m * m).sum())
+    df = (
+        max(1.0, effective - 1)
+        if simulation["degrees_of_freedom"] == "effective"
+        else g - 1
+    )
+    t = stats.t.ppf(0.975, df) if g > 1 else math.nan
+    values = [
+        np.array(
+            [
+                float(y == p)
+                if task == "classification"
+                else (float(y) - float(p)) ** 2
+                for y, p in zip(truth, row, strict=True)
+            ]
+        )
+        for row in predictions
+    ]
+    sums = [np.bincount(unit, weights=v, minlength=g) for v in values]
+
+    def cp(x: float, trials: float) -> list[float]:
+        low = 0.0 if x <= 0 else float(stats.beta.ppf(0.025, x, trials - x + 1))
+        high = 1.0 if x >= trials else float(stats.beta.ppf(0.975, x + 1, trials - x))
+        return [low, high]
+
+    def newcombe(e: float, f: float, gg: float, h: float) -> list[float]:
+        total = e + f + gg + h
+
+        def wilson(x: float) -> tuple[float, float, float]:
+            p = x / total
+            centre = (p + z * z / (2 * total)) / (1 + z * z / total)
+            half = z * math.sqrt(p * (1 - p) / total + z * z / (4 * total * total))
+            return (
+                p,
+                centre - half / (1 + z * z / total),
+                centre + half / (1 + z * z / total),
+            )
+
+        p1, l1, u1 = wilson(e + f)
+        p2, l2, u2 = wilson(e + gg)
+        product = (e + f) * (gg + h) * (e + gg) * (f + h)
+        b = e * h - f * gg
+        phi = (
+            0.0
+            if product == 0
+            else (b - total / 2) / math.sqrt(product)
+            if b > total / 2
+            else b / math.sqrt(product)
+            if b < 0
+            else 0.0
+        )
+        d = math.sqrt(
+            max(0.0, (p1 - l1) ** 2 - 2 * phi * (p1 - l1) * (u2 - p2) + (u2 - p2) ** 2)
+        )
+        ep = math.sqrt(
+            max(0.0, (u1 - p1) ** 2 - 2 * phi * (u1 - p1) * (p2 - l2) + (p2 - l2) ** 2)
+        )
+        return [p1 - p2 - d, p1 - p2 + ep]
+
+    out = []
+    single = g == len(labels)
+    kind = "records" if single else "groups"
+    check = simulation["tail_check"]
+    edges = [
+        int(e) for e in check["thresholds"]["estimate"][kind] if int(e) <= effective
+    ]
+
+    def dominated(quantity: str, contributions: Any) -> bool:
+        # The data check, when the committed simulation says it withholds intervals.
+        if task != "regression" or not check["withholds"] or not edges:
+            return False
+        threshold = check["thresholds"][quantity][kind][str(max(edges))]
+        share = float(np.abs(contributions).max() / np.abs(contributions).sum())
+        return bool(share > threshold)
+
+    for j, v in enumerate(values):
+        mean = float(v.mean())
+        row: dict[str, Any] = {
+            "estimate": mean if task == "classification" else math.sqrt(mean),
+            "interval": None,
+            "difference_interval": None,
+            "p_value": None,
+        }
+        if status["estimate"] != "withheld" and not dominated("estimate", sums[j]):
+            if task == "classification":
+                # Groups: the records as Kish's effective number of Bernoulli trials.
+                trials = n if single else effective
+                row["interval"] = cp(mean * trials, trials)
+            else:
+                leave = (sums[j].sum() - sums[j]) / (n - m)
+                if sums[j].sum() > 0 and leave.min() > 0:
+                    logs = np.log(leave)
+                    se = math.sqrt(
+                        (g - 1) / g * float(((logs - logs.mean()) ** 2).sum())
+                    )
+                    centre = math.log(mean)
+                    row["interval"] = [
+                        math.exp((centre - t * se) / 2),
+                        math.exp((centre + t * se) / 2),
+                    ]
+        if j:
+            ref = values[0]
+            if status["difference"] != "withheld" and not dominated(
+                "difference", sums[j] - sums[0]
+            ):
+                if task == "classification":
+                    cells = [
+                        float(np.sum((v == 1) & (ref == 1))),
+                        float(np.sum((v == 1) & (ref == 0))),
+                        float(np.sum((v == 0) & (ref == 1))),
+                        float(np.sum((v == 0) & (ref == 0))),
+                    ]
+                    if not single:
+                        cells = [c * effective / n for c in cells]
+                    row["difference_interval"] = newcombe(*cells)
+                else:
+                    total_a, total_b = sums[0].sum(), sums[j].sum()
+                    theta = math.sqrt(total_b / n) - math.sqrt(total_a / n)
+                    leave = np.sqrt(
+                        np.maximum(0, (total_b - sums[j]) / (n - m))
+                    ) - np.sqrt(np.maximum(0, (total_a - sums[0]) / (n - m)))
+                    se = math.sqrt(
+                        (g - 1) / g * float(((leave - leave.mean()) ** 2).sum())
+                    )
+                    row["difference_interval"] = [theta - t * se, theta + t * se]
+            diffs = sums[j] - sums[0]
+            nonzero = diffs[diffs != 0]
+            if nonzero.size == 0:
+                row["p_value"] = 1.0
+            elif nonzero.size <= 20:
+                signs = np.array(list(itertools.product((1, -1), repeat=nonzero.size)))
+                observed = abs(nonzero.sum()) - 1e-9 * np.abs(nonzero).sum()
+                row["p_value"] = float(np.mean(np.abs(signs @ nonzero) >= observed))
+            elif task == "classification" and single:
+                f = int((nonzero > 0).sum())
+                row["p_value"] = float(stats.binomtest(f, nonzero.size, 0.5).pvalue)
+        out.append(row)
+    return out
+
+
+def comparison_policy(
+    task: str, quantity: str, kind: str, effective_units: float, largest_share: float
+) -> tuple[str, float | None]:
+    """The status and level the committed simulation allows for units of this shape.
+
+    Written from the rule in bench-probes.md, independently of isd_studio.comparison_stats:
+    no interval when one unit holds more than half of the records or there are fewer
+    effective units than simulated; otherwise the lowest coverage over every condition with
+    at least the applicable number of effective units must reach 0.925 beyond Monte Carlo
+    error (lower 95% bound) for the label, and 0.90 beyond it to be reported as approximate.
+    """
+    results = json.loads(COMPARISON_SIMULATION.read_text(encoding="utf-8"))
+    table = {int(k): v for k, v in results["coverage"][task][quantity][kind].items()}
+    sizes = [s for s in sorted(table) if s <= effective_units]
+    if largest_share > results["dominant_share"] or not sizes:
+        return "withheld", None
+    low = table[sizes[-1]][0]
+    error = 1.959963984540054 * math.sqrt(low * (1 - low) / results["sets"])
+    if low - error >= results["label_coverage"]:
+        return "labelled", 0.95
+    return (
+        "approximate" if low - error >= results["approximate_coverage"] else "withheld"
+    ), None
 
 
 def area_compare(
     ledger: Ledger,
     work: Path,
     sdk: Any,
-    url: str,
     project: int,
     job_ids: list[int],
     results: list[dict[str, Any]],
-    targets: dict[str, str],
-    unit: str = "record",
+    targets: dict[str, Any],
+    unit: str | None = None,
 ) -> None:
-    """Paired report: recompute pairing, metrics and the bootstrap from the exported files."""
-    job = sdk.submit(
-        "bench.compare",
-        {
-            "job_ids": job_ids,
-            "name": "validation",
-            "bootstrap_seed": 42,
-            "bootstrap_unit": unit,
-        },
-        project_id=project,
-        device="cpu",
-    )["id"]
+    """Paired report: recompute pairing, units and statistics from the exported files."""
+    request: dict[str, Any] = {"job_ids": job_ids, "name": "validation", "seed": 42}
+    if unit is not None:
+        request["unit"] = unit
+    job = sdk.submit("bench.compare", request, project_id=project, device="cpu")["id"]
     row = sdk.wait(job, timeout=600)
+    label = unit or "split"
     if row["status"] != "succeeded":
         ledger.add(
             "probes",
-            f"comparison ({unit})",
+            f"comparison ({label} unit)",
             reference="-",
             fixture="-",
             tolerance="-",
@@ -2002,6 +2316,8 @@ def area_compare(
     for key, artifact in summary["artifact_ids"].items():
         sdk.download_report(project, artifact, folder / key)
     metrics_json = json.loads((folder / "metrics").read_text())
+    report = (folder / "report").read_text(encoding="utf-8")
+    figure = (folder / "figure").read_text(encoding="utf-8")
     lines = (folder / "predictions").read_text().splitlines()
     header, body = lines[0].split(","), [line.split(",") for line in lines[1:]]
     task = summary["task"]
@@ -2010,7 +2326,7 @@ def area_compare(
         {p["id"]: p["prediction"] for p in r["predictions"]} for r in results
     ]
     csv_ok = (
-        header[:3] == ["id", "target", "bootstrap_unit"]
+        header[:3] == ["id", "target", "unit"]
         and all(
             (b[3 + j] == str(expected_preds[j][b[0]]))
             for b in body
@@ -2025,81 +2341,96 @@ def area_compare(
         and {b[0] for b in body}
         == {i for i, p in results[0]["split"]["assignments"].items() if p == "test"}
     )
+    u = metrics_json["uncertainty"]
+    # The unit the split kept together, from the training jobs' own results.
+    split_units = results[0]["split"].get("units", {}).get("record_unit")
+    if unit is None and split_units:
+        want = [str(split_units[i]) for i in ids]
+        want_kind, want_source = "group", "split"
+    else:
+        want, want_kind, want_source = ids, "record", "requested" if unit else "split"
+    labels = [b[2] for b in body]
+    unit_ok = (
+        labels == want
+        and (u["unit"], u["unit_source"]) == (want_kind, want_source)
+        and u["units"] == len(set(want))
+    )
     truth: list[Any] = [b[1] if task == "classification" else float(b[1]) for b in body]
-    units = [b[2] for b in body]
-    groups: dict[str, list[int]] = {}
-    for i, u in enumerate(units):
-        groups.setdefault(u, []).append(i)
-    order = list(groups.values())
-    rng = random.Random(42)
-    samples: list[list[float]] = [[] for _ in results]
-    per = []
-    for preds in expected_preds:
-        values = [preds[i] for i in ids]
-        per.append(
-            [
-                [
-                    float(truth[i] == values[i])
-                    if task == "classification"
-                    else (truth[i] - values[i]) ** 2
-                    for i in g
-                ]
-                for g in order
-            ]
-        )
-    if len(order) > 1:
-        for _ in range(1000):
-            chosen = rng.choices(range(len(order)), k=len(order))
-            for j, rows in enumerate(per):
-                total = sum(sum(rows[c]) for c in chosen)
-                count = sum(len(rows[c]) for c in chosen)
-                samples[j].append(
-                    total / count
-                    if task == "classification"
-                    else math.sqrt(total / count)
-                )
-    boot = metrics_json["bootstrap"]
-    claims_95 = (
-        boot.get("confidence") == 0.95
-        and boot.get("method") == "paired percentile bootstrap"
-        and boot.get("replicates", 0) > 0
+    status = {q: u[q]["status"] for q in ("estimate", "difference")}
+    recomputed = reference_comparison(
+        task,
+        truth,
+        [[preds[i] for i in ids] for preds in expected_preds],
+        labels,
+        status,
     )
     worst = 0.0
-    for j, candidate in enumerate(metrics_json["candidates"]):
-        primary = candidate["primary"]
-        if samples[0]:
-            interval = [_percentile(samples[j], 0.025), _percentile(samples[j], 0.975)]
-            diffs = [a - b for a, b in zip(samples[j], samples[0], strict=True)]
-            d_interval = [_percentile(diffs, 0.025), _percentile(diffs, 0.975)]
-            worst = max(
-                worst,
-                *(
-                    abs(a - b)
-                    for a, b in zip(
-                        interval + d_interval,
-                        primary["interval"] + primary["difference_interval"],
-                        strict=True,
-                    )
-                ),
-            )
+    checked = 0
+    for c, ref in zip(metrics_json["candidates"], recomputed, strict=True):
+        primary = c["primary"]
+        for key in ("estimate", "p_value"):
+            if ref[key] is not None:
+                worst = max(worst, abs(primary[key] - ref[key]))
+                checked += 1
+        for key in ("interval", "difference_interval"):
+            if (ref[key] is None) != (primary[key] is None):
+                worst = math.inf
+            elif ref[key] is not None:
+                worst = max(
+                    worst,
+                    *(abs(a - b) for a, b in zip(ref[key], primary[key], strict=True)),
+                )
+                checked += 2
     ledger.add(
         "probes",
-        f"paired comparison report ({task}, {unit} bootstrap)",
-        reference="Independent pairing from the exported CSV and a re-implemented paired percentile bootstrap (same seeded draws)",
-        fixture=f"jobs {job_ids}, {len(ids)} held-out records, {len(order)} units",
-        tolerance="CSV predictions exact; interval endpoints 1e-12",
-        measured=f"CSV {'matches' if csv_ok else 'DIFFERS'}; max endpoint difference {worst:.3g}; units {metrics_json['bootstrap']['units']}, label '{metrics_json['bootstrap']['confidence']:.0%} {metrics_json['bootstrap']['method']}'",
-        ok=csv_ok and worst <= 1e-12,
+        f"paired comparison report ({task}, {label} unit)",
+        reference="Independent pairing from the exported CSV and the training jobs' split units; estimates, reported intervals and exact sign-flip p-values recomputed with NumPy/SciPy from bench-probes.md",
+        fixture=f"jobs {job_ids}, {len(ids)} held-out records, {u['units']} {u['unit']} units",
+        tolerance="CSV predictions exact; units equal the split's; values 1e-9",
+        measured=f"CSV {'matches' if csv_ok else 'DIFFERS'}; units {'match' if unit_ok else 'DIFFER'} ({u['unit']}, {u['unit_source']}, {u['units']}); {checked} values, max difference {worst:.3g}",
+        ok=csv_ok and unit_ok and worst <= 1e-9,
+    )
+    if unit is not None:
+        warned = any(
+            "analysed as independent units, as requested" in w
+            for w in summary["warnings"]
+        )
+        ledger.add(
+            "probes",
+            f"record unit requested on a {results[0]['split']['strategy']} split",
+            reference="The request is honoured and warns (bench-probes.md, Compare completed heads)",
+            fixture=f"jobs {job_ids}, {u['units']} record units",
+            tolerance="record units; a warning in the result, metrics.json and report.md",
+            measured=f"unit {u['unit']} ({u['unit_source']}); warning {'present' if warned else 'MISSING'}",
+            ok=u["unit"] == "record"
+            and warned
+            and all(w in report for w in summary["warnings"]),
+        )
+        return
+    claims = []
+    for quantity in ("estimate", "difference"):
+        kind = "records" if u["units"] == u["records"] else "groups"
+        want_status, want_level = comparison_policy(
+            task, quantity, kind, u["effective_units"], u["largest_share"]
+        )
+        claims.append(
+            u[quantity]["status"] == want_status and u[quantity]["level"] == want_level
+        )
+    labelled = any(u[q]["status"] == "labelled" for q in ("estimate", "difference"))
+    consistent = (
+        summary["warnings"] == metrics_json["warnings"]
+        and all(w in report for w in summary["warnings"])
+        and ("95%" in report) == labelled
+        and ("95%" in figure) == labelled
     )
     ledger.add(
         "probes",
-        f"report uncertainty with {len(order)} units ({unit})",
-        reference="Lead 2: coverage of the exported method at this many units (analysis/bootstrap_methods.py)",
-        fixture=f"{len(order)} resampling units; metrics.json bootstrap block",
-        tolerance="a 95% claim only where the method reaches nominal coverage (percentile: 30 units or more)",
-        measured=f"method '{boot['method']}', confidence {boot['confidence']}, unit {boot['unit']}, {boot['units']} units; simulated percentile coverage at 5 units 0.82 (RMSE), 0.31 (accuracy)",
-        ok=not (claims_95 and boot["units"] < 30),
-        known="D2" if boot["units"] < 30 else None,
+        f"report uncertainty with {u['units']} units ({task})",
+        reference="Committed simulation (analysis/comparison_methods.py): a 95% label only where simulated coverage is at least 0.925 at this many units",
+        fixture=f"{u['units']} {u['unit']} units; metrics.json uncertainty block, report.md, figure.svg, job result",
+        tolerance="status and level as the simulation allows; the same warnings everywhere; '95%' only when labelled",
+        measured=f"estimate {u['estimate']['status']}, difference {u['difference']['status']}; {len(summary['warnings'])} warnings, identical: {consistent}",
+        ok=all(claims) and consistent,
     )
 
 
@@ -2736,6 +3067,17 @@ def environment() -> dict[str, Any]:
 
 # Head cards in the pinned catalog that declare BF16 input states (160M-Beta: ncRNA, bpRNA, PUM2).
 BF16_HEADS = {"160M-Beta": 3}
+# Studio's default backbone precision (D8, maintainer's decision of 2026-12-09, confirmed by
+# the checkpoints' author): the card's precision on accelerators; on CPU, FP32 unless the
+# request asks for the card's.
+CARD_PRECISION_ON_CPU = False
+
+
+def default_precision(card: str | None, device: str) -> str:
+    follow = device != "cpu" or CARD_PRECISION_ON_CPU
+    return (card or "float32") if follow else "float32"
+
+
 LONG_ATLAS_CASES = ("RiboLoop-SAE-10M16X-Final", "RiboLoop-SAE-33M16X-T5")
 LEDGER_AREA = {"precision": "lead 1"}
 
@@ -2753,15 +3095,17 @@ def expected_rows(
     if area == "embeddings":
         return n * (9 * alpha + 3 * beta)
     if area == "predictions":
-        per_device = 17 * len(models) + 2 * sum(BF16_HEADS.get(m, 0) for m in models)
-        return n * per_device + ("160M-Beta" in models)
+        bf16 = sum(BF16_HEADS.get(m, 0) for m in models)
+        per_device = 17 * len(models) + 2 * bf16
+        # Plus, on CPU, one row per BF16 head for a requested bfloat16.
+        return n * per_device + ("160M-Beta" in models) + bf16 * ("cpu" in devices)
     if area == "atlas":
         cases = sum(3 if sae in LONG_ATLAS_CASES else 2 for sae in saes)
         return n * (4 * cases + 1)
     if area == "evidence":
         return 2 + 2 * len(saes) + n * 4 * len(saes)
     if area == "probes":
-        return 4 + 12 + 6 + 1 + 4
+        return 4 + 12 + 6 + 2 + 6
     if area == "interfaces":
         try:
             __import__("mcp")

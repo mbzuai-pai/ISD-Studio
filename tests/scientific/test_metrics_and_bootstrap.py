@@ -1,5 +1,6 @@
-"""Held-out metrics against independent formulas; the bootstrap against a re-implementation."""
+"""Held-out metrics against independent formulas; comparison statistics against re-implementations."""
 
+import itertools
 import math
 import random
 
@@ -113,74 +114,84 @@ def test_metrics_match_scikit_learn_when_available() -> None:
         )
 
 
-def reimplemented_bootstrap(
-    task: str,
-    truth: list[float],
-    predictions: list[list[float]],
-    units: list[str],
-    seed: int,
-) -> list[tuple[float, list[float]]]:
-    """The documented paired percentile bootstrap, re-implemented on the same seeded draws.
+def reimplemented_rmse_difference(
+    truth: list[float], reference: list[float], candidate: list[float], units: list[str]
+) -> tuple[float, list[float], float]:
+    """RMSE difference, its leave-one-unit-out jackknife t interval and the sign-flip p-value.
 
-    A re-implementation check of the same algorithm, not an independent method.
+    Written from the definitions in bench-probes.md, independently of Studio's implementation:
+    plain loops, a tabulated t quantile and brute-force enumeration of the sign patterns.
     """
-    groups: dict[str, list[int]] = {}
+    blocks: dict[str, list[int]] = {}
     for i, u in enumerate(units):
-        groups.setdefault(u, []).append(i)
-    blocks = list(groups.values())
-    rng = random.Random(seed)
-    draws = [rng.choices(range(len(blocks)), k=len(blocks)) for _ in range(1000)]
+        blocks.setdefault(u, []).append(i)
 
-    def score(rows: list[int], values: list[float]) -> float:
-        errors = [(truth[i] - values[i]) ** 2 for i in rows]
-        return math.sqrt(sum(errors) / len(errors))
+    def rmse(values: list[float], rows: list[int]) -> float:
+        return math.sqrt(sum((truth[i] - values[i]) ** 2 for i in rows) / len(rows))
 
-    samples = [
-        [score([i for b in draw for i in blocks[b]], values) for draw in draws]
-        for values in predictions
-    ]
-
-    def interval(values: list[float]) -> list[float]:
-        ordered = sorted(values)
-        out = []
-        for q in (0.025, 0.975):
-            pos = q * (len(ordered) - 1)
-            lo = math.floor(pos)
-            out.append(
-                ordered[lo] + (pos - lo) * (ordered[math.ceil(pos)] - ordered[lo])
-            )
-        return out
-
-    return [
-        (
-            score(list(range(len(truth))), values),
-            interval([a - b for a, b in zip(sample, samples[0], strict=True)]),
+    every = list(range(len(truth)))
+    theta = rmse(candidate, every) - rmse(reference, every)
+    names = list(blocks)
+    leave = []
+    for name in names:
+        rows = [i for i in every if units[i] != name]
+        leave.append(rmse(candidate, rows) - rmse(reference, rows))
+    g = len(names)
+    mean = sum(leave) / g
+    se = math.sqrt((g - 1) / g * sum((v - mean) ** 2 for v in leave))
+    t = {5: 2.7764451051977987, 7: 2.4469118511449692}[g]  # t_{0.975, g - 1}
+    diffs = [
+        sum(
+            (truth[i] - candidate[i]) ** 2 - (truth[i] - reference[i]) ** 2
+            for i in blocks[n]
         )
-        for values, sample in zip(predictions, samples, strict=True)
+        for n in names
     ]
+    observed = abs(sum(diffs))
+    extreme = sum(
+        abs(sum(s * d for s, d in zip(signs, diffs, strict=True)))
+        >= observed - 1e-9 * sum(abs(d) for d in diffs)
+        for signs in itertools.product((1, -1), repeat=g)
+    )
+    return theta, [theta - t * se, theta + t * se], extreme / 2**g
 
 
 @pytest.mark.parametrize("unit", ["record", "group"])
-def test_paired_bootstrap_matches_a_reimplementation(unit: str) -> None:
+def test_comparison_statistics_match_a_reimplementation(unit: str) -> None:
     rng = random.Random(4)
-    truth = [rng.gauss(0, 1) for _ in range(24)]
-    predictions = [[t + rng.gauss(0, s) for t in truth] for s in (0.5, 0.8, 1.1)]
-    units = [str(i) if unit == "record" else str(i // 4) for i in range(24)]
-    ctx = JobContext("cpu", None, lambda *_: None)
-    got = reports._bootstrap(
-        "regression", list(truth), [list(p) for p in predictions], units, 9, ctx
+    n = 7 if unit == "record" else 20
+    truth = [rng.gauss(0, 1) for _ in range(n)]
+    predictions = [[t + rng.gauss(0, s) for t in truth] for s in (0.5, 0.8)]
+    labels = [str(i) if unit == "record" else str(i // 4) for i in range(n)]
+    analysis = reports.AnalysisUnit(
+        "record" if unit == "record" else "group", labels, None, "requested", []
     )
-    want = reimplemented_bootstrap("regression", truth, predictions, units, 9)
-    for g, (estimate, difference) in zip(got, want, strict=True):
-        assert g["estimate"] == pytest.approx(estimate, abs=1e-12)
-        assert g["difference_interval"] == pytest.approx(difference, abs=1e-12)
+    ctx = JobContext("cpu", None, lambda *_: None)
+    primaries, _ = reports._analyse(
+        "regression", list(truth), [list(p) for p in predictions], analysis, 9, ctx
+    )
+    theta, interval, p = reimplemented_rmse_difference(
+        truth, predictions[0], predictions[1], labels
+    )
+    got = primaries[1]
+    assert got["difference"] == pytest.approx(theta, abs=1e-12)
+    assert got["p_value"] == pytest.approx(p, abs=1e-12) and got["p_value_exact"]
+    if got["difference_interval"] is not None:
+        assert got["difference_interval"] == pytest.approx(interval, abs=1e-9)
 
 
-def coverage(units: int, sets: int, seed: int) -> float:
-    """Share of simulated test sets whose Studio 95% interval contains the true RMSE difference."""
+def coverage(units: int, sets: int, seed: int) -> tuple[str, float | None]:
+    """How Studio reports the RMSE difference at this many units, and how often it covers.
+
+    Returns the interval's status and the share of simulated test sets whose reported
+    interval contains the true RMSE difference (None when no interval is reported).
+    """
     rng = random.Random(seed)
     ctx = JobContext("cpu", None, lambda *_: None)
-    hits = 0
+    hits = reported = 0
+    status = ""
+    labels = [str(i) for i in range(units)]
+    analysis = reports.AnalysisUnit("record", labels, None, "split", [])
     for s in range(sets):
         z1 = [rng.gauss(0, 1) for _ in range(units)]
         z2 = [rng.gauss(0, 1) for _ in range(units)]
@@ -190,28 +201,27 @@ def coverage(units: int, sets: int, seed: int) -> float:
             -1.2 * (0.7 * x + math.sqrt(1 - 0.49) * y)
             for x, y in zip(z1, z2, strict=True)
         ]
-        out = reports._bootstrap(
-            "regression",
-            list(truth),
-            [list(a), list(b)],
-            [str(i) for i in range(units)],
-            s,
-            ctx,
+        primaries, u = reports._analyse(
+            "regression", list(truth), [list(a), list(b)], analysis, s, ctx
         )
-        low, high = out[1]["difference_interval"]
-        hits += low <= 0.2 <= high
-    return hits / sets
+        status = u["difference"]["status"]
+        interval = primaries[1]["difference_interval"]
+        if interval is not None:
+            reported += 1
+            hits += interval[0] <= 0.2 <= interval[1]
+    return status, hits / reported if reported else None
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="D2: Studio's 95% paired percentile interval covers the true RMSE difference ~82% of the time at 5 units",
-)
 def test_report_interval_has_nominal_coverage_at_five_units() -> None:
-    # 300 simulated sets; nominal 95% coverage would give about 0.95 (binomial s.e. 0.013).
-    assert coverage(5, 300, 1) >= 0.90
+    # D2: Studio 0.5 labelled its percentile interval 95% here and it covered about 0.82.
+    # Whatever interval Studio reports now must cover; 300 sets, binomial s.e. about 0.013.
+    status, covered = coverage(5, 300, 1)
+    if status == "withheld":
+        assert covered is None
+    else:
+        assert covered is not None and covered >= 0.90
 
 
 def test_report_interval_is_close_to_nominal_at_one_hundred_units() -> None:
-    assert coverage(100, 150, 2) >= 0.88
+    status, covered = coverage(100, 150, 2)
+    assert status != "withheld" and covered is not None and covered >= 0.88

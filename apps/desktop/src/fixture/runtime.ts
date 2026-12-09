@@ -1494,6 +1494,126 @@ export function installFixture(options: FixtureOptions = {}) {
 			.sort((a, b) => b.probability - a.probability);
 	}
 
+	// Prediction (the Predict page). The released workflows of each model, as the runtime lists them with the
+	// precision each head card declares: bfloat16 for 160M-Beta's ncRNA classification, secondary structure and PUM2
+	// heads, float32 for its interface head, none for 10M-Alpha's. Every workflow answers with class scores. With
+	// sessionStorage "test-older-runtime" set, listings and results carry no precision fields, as from a runtime
+	// before they were reported.
+	const olderRuntime = () => !!sessionStorage.getItem("test-older-runtime");
+	function releasedWorkflows(model: string): Row[] {
+		const beta = model === "160M-Beta";
+		const listed: Row[] = [
+			{
+				id: "rna_classification",
+				task: "function/ncrna_class",
+				head_path: `${beta ? "160M-Beta" : "10M-Alpha"}/function/ncrna_class/seed-44`,
+				ready: true,
+				seed: 44,
+				depth: beta ? 5 : 12,
+				available_seeds: rich ? [42, 43, 44] : [44],
+				min_length: 1,
+				max_length: 1022,
+				declared_precision: beta ? "bfloat16" : null,
+			},
+			{
+				id: "rna_protein_binding",
+				task: "PUM2_K562",
+				ready: true,
+				head_path: beta
+					? "160M-Beta/interaction/PUM2_K562/seed-44"
+					: "PUM2_K562",
+				min_length: 100,
+				max_length: 100,
+				seed: 44,
+				available_seeds: [44],
+				declared_precision: beta ? "bfloat16" : null,
+			},
+			...(beta
+				? [
+						{
+							id: "secondary_structure",
+							task: "structure/bprna_pairs",
+							head_path: "160M-Beta/structure/bprna_pairs/seed-44",
+							ready: true,
+							seed: 44,
+							depth: 5,
+							available_seeds: [44],
+							min_length: 1,
+							max_length: 499,
+							declared_precision: "bfloat16",
+						},
+						{
+							id: "molecular_interface",
+							task: "interaction/binding_interface",
+							head_path: "160M-Beta/interaction/binding_interface/seed-44",
+							ready: true,
+							seed: 44,
+							depth: 5,
+							available_seeds: [44],
+							min_length: 1,
+							max_length: 1022,
+							declared_precision: "float32",
+						},
+					]
+				: []),
+		];
+		return olderRuntime()
+			? listed.map(({ declared_precision, ...w }) => w)
+			: listed;
+	}
+	// The backbone precision, as predictions.py and models_worker.py in src/isd_studio/providers/ resolve and report
+	// it: by default the card's precision on a GPU and float32 on CPU, float32 when a GPU cannot compute the card's
+	// (fallback), and a request refused when the head or the device cannot run it. Every message and warning is
+	// copied word for word from there. Here cuda:1 is a GPU without bfloat16.
+	function precisionOf(j: Job, workflow: Row | undefined): Row {
+		if (olderRuntime()) return {};
+		const head = (workflow?.head_path ?? null) as string | null;
+		const declared = (workflow?.declared_precision ?? null) as string | null;
+		const requested = j.parameters.precision as string | undefined;
+		const problem =
+			j.device === "cuda:1" ? "this GPU has no bfloat16 support" : null;
+		let used = j.device === "cpu" ? "float32" : (declared ?? "float32");
+		let source = "default";
+		if (requested != null) {
+			if (requested !== "float32" && requested !== "bfloat16")
+				throw Error("Choose precision float32 or bfloat16.");
+			if (requested !== "float32" && requested !== declared)
+				throw Error(
+					head == null
+						? "Mutation scoring has no head card and runs the backbone at float32 only."
+						: `A head can run at float32 or at the precision its card declares; the head card of ${head} declares ${declared ?? "no precision"}, so request float32.`,
+				);
+			if (requested !== "float32" && problem)
+				throw Error(
+					`The ${j.device} device cannot run the backbone at ${requested} (${problem}). Request float32 or choose another device.`,
+				);
+			used = requested;
+			source = "requested";
+		} else if (used !== "float32" && problem) {
+			used = "float32";
+			source = "fallback";
+		}
+		const why =
+			source === "requested"
+				? "as requested"
+				: `Studio's default on ${j.device.toUpperCase()}`;
+		return {
+			precision: used,
+			precision_source: source,
+			declared_precision: declared,
+			warnings:
+				declared == null || used === declared
+					? []
+					: source === "fallback"
+						? [
+								`The head card of ${head} declares ${declared} input states, but the ${j.device} device cannot run the backbone at ${declared} (${problem}), so this prediction ran it at ${used} and its outputs can differ from those at the card's precision by up to about 0.02.`,
+							]
+						: [
+								`The head card of ${head} declares ${declared} input states, but this prediction ran the backbone at ${used} (${why}), so its outputs can differ from those at the card's precision by up to about 0.02; request precision "${declared}" to use the card's precision.`,
+							],
+		};
+	}
+
 	function jobResult(j: Job, s: Store): Row {
 		const p = j.parameters;
 		if (j.operation === "bench.compare") return compareResult(j, s);
@@ -1504,12 +1624,18 @@ export function installFixture(options: FixtureOptions = {}) {
 					.flat()
 					.map((r) => [r.id, r.target]),
 			);
+			const model = String(p.model ?? "10M-Alpha");
+			const workflow = releasedWorkflows(model).find(
+				(w) => w.id === p.workflow,
+			);
 			return {
-				model: "10M-Alpha",
+				model,
 				model_revision: "fixture-model",
 				head: "seed-44/fixture",
 				seed: 44,
 				workflow: "rna_classification",
+				device: j.device,
+				...precisionOf(j, workflow),
 				records: records.map((r) => ({
 					...r,
 					output: {
@@ -1849,18 +1975,20 @@ export function installFixture(options: FixtureOptions = {}) {
 			});
 	}
 
-	// Completes a job. A comparison or training split the runtime would refuse fails with the runtime's message instead.
+	// Completes a job. A comparison, training split or prediction the runtime would refuse fails with the runtime's message instead.
 	function finish(j: Job, s: Store) {
 		try {
 			j.result = jobResult(j, s);
 		} catch (e) {
-			const training = j.operation === "models.train_probe";
-			if (j.operation !== "bench.compare" && !training) throw e;
+			const messages: Record<string, [number, string]> = {
+				"bench.compare": [0.1, "Pairing held-out IDs and targets"],
+				"models.train_probe": [0.05, "Grouping records by aligned identity"],
+				"models.predict": [0.1, "Loading the backbone"],
+			};
+			const failed = messages[j.operation];
+			if (!failed) throw e;
 			j.status = "failed";
-			j.progress = training ? 0.05 : 0.1;
-			j.message = training
-				? "Grouping records by aligned identity"
-				: "Pairing held-out IDs and targets";
+			[j.progress, j.message] = failed;
 			j.error = e instanceof Error ? e.message : String(e);
 			return;
 		}
@@ -2068,33 +2196,32 @@ export function installFixture(options: FixtureOptions = {}) {
 							width: 640,
 							capabilities: ["predict", "embed"],
 						},
+						{
+							id: "160M-Beta",
+							ready: true,
+							source: rich ? "riboloop/RiboLoop-Beta-160M" : "fixture",
+							revision: rich ? "c4e8d10" : "fixture-model",
+							license: "CC-BY-NC-4.0",
+							max_length: 1022,
+							width: 768,
+							// Predict only, so Train and Compare keep their single model.
+							capabilities: ["predict"],
+						},
 					],
+					// The released heads of the workflows below, searchable in the Predict page's head catalog.
+					catalog: {
+						ready: true,
+						count: 6,
+						expected_count: 6,
+						source: "riboloop/RiboLoop-Heads",
+						revision: "fixture-head",
+						license: "CC-BY-NC-4.0",
+						setup_command: "",
+					},
 				};
 			case "workflows":
 				return {
-					workflows: [
-						{
-							id: "rna_classification",
-							task: "function/ncrna_class",
-							head_path: "10M-Alpha/function/ncrna_class/seed-44",
-							ready: true,
-							seed: 44,
-							depth: 12,
-							available_seeds: rich ? [42, 43, 44] : [44],
-							min_length: 1,
-							max_length: 1022,
-						},
-						{
-							id: "rna_protein_binding",
-							task: "PUM2_K562",
-							ready: true,
-							head_path: "PUM2_K562",
-							min_length: 100,
-							max_length: 100,
-							seed: 44,
-							available_seeds: [44],
-						},
-					],
+					workflows: releasedWorkflows(String(query.model ?? "10M-Alpha")),
 				};
 			case "devices":
 				return rich
@@ -2102,6 +2229,8 @@ export function installFixture(options: FixtureOptions = {}) {
 							devices: [
 								{ id: "cpu", name: "CPU" },
 								{ id: "cuda:0", name: "NVIDIA RTX A5000 (24 GB)" },
+								// No bfloat16 (Turing): a bfloat16 head falls back to float32 here.
+								{ id: "cuda:1", name: "NVIDIA Tesla T4 (16 GB)" },
 							],
 							default: "cuda:0",
 						}
@@ -2149,7 +2278,7 @@ export function installFixture(options: FixtureOptions = {}) {
 					j.message =
 						j.operation === "bench.compare"
 							? "Pairing held-out IDs and targets"
-							: "Loading 10M-Alpha";
+							: `Loading ${String(j.parameters.model ?? "10M-Alpha")}`;
 				} else if (j.status === "running" && j.progress < 0.8) {
 					j.progress = Number((j.progress + 0.3).toFixed(2));
 					j.message =
@@ -2200,6 +2329,27 @@ export function installFixture(options: FixtureOptions = {}) {
 				return {
 					total: found.length,
 					features: found.slice(offset, offset + Number(query.limit ?? 12)),
+				};
+			}
+			case "heads": {
+				// The released heads of the model's workflows, for the head catalog.
+				const task = String(query.task ?? "");
+				const heads = releasedWorkflows(String(query.model))
+					.filter((w) => w.head_path && String(w.task).includes(task))
+					.map(({ task, head_path, seed, ready, declared_precision }) => ({
+						model: query.model,
+						task,
+						path: head_path,
+						seed,
+						ready,
+						revision: "fixture-head",
+						setup_command: "",
+						...(declared_precision !== undefined ? { declared_precision } : {}),
+					}));
+				const offset = Number(query.offset ?? 0);
+				return {
+					total: heads.length,
+					heads: heads.slice(offset, offset + Number(query.limit ?? 10)),
 				};
 			}
 			case "probe":

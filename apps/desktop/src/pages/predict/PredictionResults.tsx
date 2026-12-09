@@ -1,6 +1,7 @@
 import { CircleSlash } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
+	Callout,
 	CollapsibleSection,
 	DataTable,
 	EmptyState,
@@ -13,13 +14,20 @@ import { isPageShortcut } from "@/lib/shortcuts";
 import { type Job, type Model, running, workflowNames } from "@/science";
 import { kindOf, type OutputRecord } from "./outputs";
 import { type Property, PropertyList, resultProperties } from "./PropertyList";
+import {
+	precisionKeys,
+	precisionProperties,
+	reportsPrecision,
+	resultWarnings,
+} from "./precision";
 import { RecordInspector } from "./RecordInspector";
 import { resultColumns } from "./resultColumns";
 
 /**
- * The results of the page's latest prediction job: the records table with the selected record's inspector, the
- * provenance and export, or the running, cancelled and failed states. Kept apart from the setup column (and
- * memoised) so that moving the selection re-renders only this, and editing the setup does not re-render the table.
+ * The results of the page's latest prediction job: the runtime's warnings, the records table with the selected
+ * record's inspector, the provenance and export, or the running, cancelled and failed states. Kept apart from the
+ * setup column (and memoised) so that moving the selection re-renders only this, and editing the setup does not
+ * re-render the table.
  */
 export const PredictionResults = memo(function PredictionResults({
 	job,
@@ -140,81 +148,100 @@ export const PredictionResults = memo(function PredictionResults({
 				String(result?.workflow ?? "Released head"));
 	const properties: Property[] = [
 		{ label: "Job", value: `#${job.id}` },
-		...resultProperties(provenance),
+		...resultProperties(
+			Object.fromEntries(
+				Object.entries(provenance).filter(
+					([key]) => !precisionKeys.includes(key),
+				),
+			),
+		),
 		{ label: "Device", value: device, mono: true },
 		...(requested
 			? [{ label: "Requested device", value: requested, mono: true }]
 			: []),
+		// Always for a released head ("Unknown" from older runtimes); for a trained head only if its result reports them.
+		...(result &&
+		(job.operation === "models.predict" || reportsPrecision(result))
+			? precisionProperties(result)
+			: []),
 	];
+	const warnings = resultWarnings(result);
 
 	return (
-		<Section
-			title="Prediction results"
-			description={`${output.length.toLocaleString("en-US")} records · ${source} · ${String(result?.model ?? model ?? "")}`}
-			actions={
-				<ExportResults
-					key={job.id}
-					records={output}
-					selected={selectedKey}
-					provenance={{
-						...provenance,
-						job_id: job.id,
-						device,
-						...(requested ? { requested_device: requested } : {}),
-						project_id: job.project_id,
-						backbone_license:
-							models.find(
-								(m) => m.id === result?.model || m.source === result?.model,
-							)?.license ?? "See provider terms",
-					}}
-				/>
-			}
-			flush
-		>
-			<div ref={results} className="@container/results border-line border-t">
-				<div className="grid [--results-height:360px] min-[1200px]:@[44rem]/results:grid-cols-[minmax(0,1fr)_320px] min-[1200px]:@[44rem]/results:[--results-height:600px]">
-					<DataTable
-						aria-label="Prediction results"
-						columns={columns}
-						rows={output}
-						rowKey={(r) => String(r.id)}
-						selectedKey={selectedKey}
-						onRowClick={(r) => setSelectedId(String(r.id))}
-						maxHeight="var(--results-height)"
-						className="min-w-0"
-						footer={
-							<>
-								<span className="tabular-nums">
-									{output.length.toLocaleString("en-US")} records
-								</span>
-								<span className="flex items-center gap-1">
-									<Kbd>J</Kbd>
-									<Kbd>K</Kbd>
-									<span className="ml-1">next and previous record</span>
-								</span>
-							</>
-						}
+		<>
+			{warnings.map((warning) => (
+				<Callout key={warning} tone="warning" title="Warning">
+					{warning}
+				</Callout>
+			))}
+			<Section
+				title="Prediction results"
+				description={`${output.length.toLocaleString("en-US")} records · ${source} · ${String(result?.model ?? model ?? "")}`}
+				actions={
+					<ExportResults
+						key={job.id}
+						records={output}
+						selected={selectedKey}
+						provenance={{
+							...provenance,
+							job_id: job.id,
+							device,
+							...(requested ? { requested_device: requested } : {}),
+							project_id: job.project_id,
+							backbone_license:
+								models.find(
+									(m) => m.id === result?.model || m.source === result?.model,
+								)?.license ?? "See provider terms",
+						}}
 					/>
-					{selected && (
-						<div className="min-w-0 border-line border-t min-[1200px]:@[44rem]/results:border-t-0 min-[1200px]:@[44rem]/results:border-l">
-							<RecordInspector
-								key={String(selected.id)}
-								record={selected}
-								kind={kind}
-								onAtlas={onAtlas}
-							/>
-						</div>
-					)}
+				}
+				flush
+			>
+				<div ref={results} className="@container/results border-line border-t">
+					<div className="grid [--results-height:360px] min-[1200px]:@[44rem]/results:grid-cols-[minmax(0,1fr)_320px] min-[1200px]:@[44rem]/results:[--results-height:600px]">
+						<DataTable
+							aria-label="Prediction results"
+							columns={columns}
+							rows={output}
+							rowKey={(r) => String(r.id)}
+							selectedKey={selectedKey}
+							onRowClick={(r) => setSelectedId(String(r.id))}
+							maxHeight="var(--results-height)"
+							className="min-w-0"
+							footer={
+								<>
+									<span className="tabular-nums">
+										{output.length.toLocaleString("en-US")} records
+									</span>
+									<span className="flex items-center gap-1">
+										<Kbd>J</Kbd>
+										<Kbd>K</Kbd>
+										<span className="ml-1">next and previous record</span>
+									</span>
+								</>
+							}
+						/>
+						{selected && (
+							<div className="min-w-0 border-line border-t min-[1200px]:@[44rem]/results:border-t-0 min-[1200px]:@[44rem]/results:border-l">
+								<RecordInspector
+									key={String(selected.id)}
+									record={selected}
+									kind={kind}
+									onAtlas={onAtlas}
+								/>
+							</div>
+						)}
+					</div>
+					<CollapsibleSection
+						bare
+						defaultOpen={false}
+						title="Provenance"
+						className="border-line border-t px-4 py-2"
+					>
+						<PropertyList items={properties} />
+					</CollapsibleSection>
 				</div>
-				<CollapsibleSection
-					bare
-					defaultOpen={false}
-					title="Provenance"
-					className="border-line border-t px-4 py-2"
-				>
-					<PropertyList items={properties} />
-				</CollapsibleSection>
-			</div>
-		</Section>
+			</Section>
+		</>
 	);
 });

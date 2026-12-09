@@ -15,7 +15,7 @@ Studio's scientific behaviour was not changed by this validation. Each defect ha
 | [D2](#d2-comparison-intervals-labelled-95-under-cover-at-small-held-out-sizes) | Comparison intervals labelled 95% under-cover in simulation at small held-out sizes; resampling ignores the split's grouping | High | Yes, for the "95%" label | Fix for v1.0, release blocker for the label. The resampling unit follows the split's unit, and the interval is not labelled 95% where it does not cover. |
 | [D6](#d6-regression-probe-selection-can-keep-a-head-worse-than-the-training-mean) | Regression probes selected by validation Spearman can keep an epoch that is worse than the training mean on validation and test | Medium | No, if the default changes or a warning is shown before release | Fix for v1.0. Regression probes select the epoch by validation loss, and a result worse than its baseline is flagged. |
 | [D4](#d4-atlas-evidence-does-not-mark-the-selected-fit) | Atlas evidence shows four non-selected candidate features per concept with their test AUPRC and no rank | Medium | No; small fix recommended before release | Fix for v1.0 as a labelling change on the Atlas evidence (candidate fits shown as candidates, ordered, with the ordering stated). |
-| [D8](#d8-160m-beta-heads-declare-bf16-inputs-studio-supplies-fp32) | Three 160M-Beta head cards declare BF16 input states; Studio supplies FP32 states | Low–Medium | No | Fix for v1.0: Studio follows the precision the head card declares. |
+| [D8](#d8-160m-beta-heads-declare-bf16-inputs-studio-supplies-fp32) | Three 160M-Beta head cards declare BF16 input states; Studio supplies FP32 states | Low–Medium | No | Fix for v1.0: Studio follows the precision the head card declares. Superseded on 2026-12-09: the card's precision on accelerators, FP32 on CPU ([D8](#d8-160m-beta-heads-declare-bf16-inputs-studio-supplies-fp32)). |
 | [D1](#d1-atlas-results-at-bf16-depend-on-the-device) | Atlas results at the released BF16 precision differ between CPU and Apple GPU (a precision effect, not a defect) | Medium | No, with labelling | Accept for v1.0 with labelling: precision and device recorded in provenance and explained in the user guide. |
 | [D5](#d5-the-secondary-structure-map-reports-05-for-self-pairs) | The secondary-structure probability map reports 0.5 for self-pairs | Low | No | Fix for v1.0 (self-pairs carry no probability). |
 | [D7](#d7-sae-backbones-are-downloaded-twice) | SAE backbones are downloaded a second time, although their weights are byte-identical to the model pins | Low (storage) | No | Fix if time allows in v1.0, otherwise v1.1; not a blocker. |
@@ -85,6 +85,28 @@ With families in the held-out set (4 records per family, intra-class correlation
 - Resample the split's unit by default (`group` for group splits; similarity components once they are exposed as units), record the unit used, and report how many units there are.
 - Below about 10 units, show the exact test result instead of interval endpoints.
 
+**Resolved by** the pull request for [#60](https://github.com/mbzuai-pai/ISD-Studio/issues/60) (2026-12-10). The analysis unit now follows the split: a comparison of heads trained on a group or similarity split analyses the groups the split kept together (`split.units.record_unit`), and records otherwise. A request for records on a grouped split is honoured with a warning, and a split saved without its units falls back to records with a warning. Every difference carries an exact paired sign-flip test (McNemar's exact test for classification with one record per unit). It relies only on exchangeability in sign under the null, not on tail weight; when it cannot reach 0.05, the result says so.
+
+The percentile bootstrap is replaced:
+- **Accuracy:** Clopper–Pearson and Newcombe intervals. With groups, the records count as Kish's effective number of trials, which bounds the variance for any within-unit correlation.
+- **RMSE difference:** a leave-one-unit-out jackknife t interval.
+- **One RMSE:** a jackknife interval on log MSE.
+
+A [simulation](analysis/comparison_methods.py) runs Studio's own implementation ([results](results/comparison_methods.json); 1,125 cells of 2,000 test sets). It covers:
+- 5 to 1,501 units of 1 to 418 records, of equal or very unequal sizes, including a few large units among many single records (up to 223 effective units);
+- intra-class correlation 0.05–0.9;
+- Gaussian, t5 and t3 errors per record and per unit;
+- accuracies 0.5–0.99.
+
+Whether an interval keeps its 95% label, is approximate or is not reported depends on the task, the unit kind and Kish's effective number of units. The 95% label and the 0.90 floor for "approximate" are both judged beyond Monte Carlo error, by the minimum over an envelope: every classification condition, and for regression, errors whose squared values have finite variance. There is no interval when one unit holds more than half of the records or there are fewer than 5 effective units.
+
+Outcome:
+- Accuracy and accuracy differences: 95% from 5 effective units (lowest coverage 0.948; grouped differences conservative).
+- RMSE difference: approximate for records from 5 (lowest 0.922) and 95% from 100; for groups, not reported below 50 effective units and approximate from 50 (lowest 0.928).
+- One head's RMSE: not reported at any size (as low as 0.830 inside the envelope, and 0.872 with very unequal units at 100 or more effective units).
+
+With t3 errors, outside the envelope, the RMSE intervals covered 0.71–0.96, and report.md states the assumption. A data check on the largest unit's share of the squared error or of the difference warns but does not withhold, because withholding lowered t3 coverage instead of raising it. The sign-flip test rejected a true null in 3.8–6.2% of test sets for regression (cells with 10 or more units tested on all null sets; the range Monte Carlo noise gives over several hundred cells) and at most 5.6% for classification. Analysing grouped records as independent records rejected it in up to 45%. The reproductions above pass without their markers: the five-unit test now checks whatever interval Studio reports, and the unit test also covers the similarity split. The release gate's report rows are ordinary checks that recompute the statistics independently. Decision rule, schema and full tables: [bench-probes.md](../bench-probes.md#what-is-reported).
+
 ## D6. Regression probe selection can keep a head worse than the training mean
 
 **Reproduction.**
@@ -118,6 +140,8 @@ This is the selection criterion interacting with a small validation set. On this
 **Why it matters.** Studio's comparison reports use RMSE as the primary regression metric, while the head was chosen by a scale-free criterion. A user can receive a saved, reusable head whose predictions are systematically miscalibrated and worse than predicting the training mean, with nothing flagging it.
 
 **Proposed fix.** Select regression epochs by validation MSE. If Spearman selection is kept as an option for reproducing RiboLoop-Bench rank-based tasks, label it so. In either mode, flag a result whose selected head is worse than the training-mean baseline, and report the calibration slope.
+
+**Resolved by [#63](https://github.com/mbzuai-pai/ISD-Studio/pull/63) (2026-12-09).** Regression probes select the epoch with the lowest validation MSE (`selection_metric: negative_validation_mse`), with no option for the old rule. Every training result carries `warnings`: one sentence for each partition (validation, test) where the saved head is worse than its baseline (training mean for regression, majority label for classification), and an empty list otherwise. It also reports `calibration_slope`: the slope of the test targets on the predictions, the reverse of the regression used in the analysis above. Results stored earlier still say `spearman`. The Train example now selects epoch 29 (test RMSE 0.149); random seeds 1 and 3 select epochs 30 and 37 (RMSE 0.054 and 0.072). The reproduction and the gate row pass.
 
 ## D4. Atlas evidence does not mark the selected fit
 
@@ -161,6 +185,8 @@ This is a characterised precision effect, not a defect; it has no expected-failu
 
 **Proposed fix.** Set the diagonal to 0 in the exported matrix (or document it as undefined) and say so in `prediction-workflows.md`.
 
+**Resolved by [#63](https://github.com/mbzuai-pai/ISD-Studio/pull/63) (2026-12-09).** The diagonal of `pair_probabilities` is 0 in results and exports, a structural zero documented in `prediction-workflows.md`. Off-diagonal values and candidate pairs are unchanged. The reproduction and the gate rows pass.
+
 ## D7. SAE backbones are downloaded twice
 
 **Reproduction.** Release gate rows "SAE backbone … vs model pin".
@@ -185,3 +211,21 @@ No top class changed.
 **Why it matters.** If these heads were trained and evaluated on BF16 states, Studio's FP32 inputs are slightly out of distribution, and its outputs differ from the published evaluation by about 0.02 in probability. Near the structure threshold, that changes which pairs are reported. The effect is small for confident predictions.
 
 **Proposed fix.** Run the backbone at the precision the head card declares, and record the precision in the result, as Atlas already does.
+
+**Resolved by [#63](https://github.com/mbzuai-pai/ISD-Studio/pull/63) (2026-12-09).** The maintainer set this rule, confirmed by the checkpoints' author. It replaces the earlier disposition, "follow the card on every device":
+
+- On an accelerator (CUDA or MPS), Studio runs the backbone at the precision the head card declares: BF16 for these three heads.
+- On CPU, it runs them at FP32 by default.
+
+Two measurements led to the CPU default:
+
+- **CPU cost.** On the Apple M4 Max CPU, BF16 made these heads 1.8–9 times slower (wall time, 4 × 100 to 4 × 1,022 nt), the opposite of BF16's purpose of reducing computation. On MPS it costs nothing. This depends on the processor: a later run on an Intel Xeon w7-2495X found the backbone 2.0–2.7 times faster at BF16 than at FP32 on CPU. The CPU default stays FP32.
+- **Device effect.** With one record per call, BF16 results differ between CPU and MPS by up to 0.020, and 18 of 162,618 pair calls cross 0.5. That is about as much as BF16 differs from FP32 (up to 0.02 and 20 pairs). At FP32, CPU and MPS agree to at most 4.3e-6.
+
+Other changes:
+
+- A head can run at float32 or at the precision its card declares, and a `precision` request field chooses between the two. A default BF16 that the device cannot compute falls back to float32, recorded as `precision_source: fallback`, with a warning. A requested precision is never replaced.
+- The BF16 default on CUDA has not been run on any CUDA device; only CPU and MPS were measured.
+- Every prediction result records `precision`, `precision_source` and `declared_precision`. Its `warnings` say when the precision used is not the card's, and how to request the card's.
+- At BF16, each record runs in its own forward pass, so each output equals upstream BF16 for that record on the same device. Padding had moved BF16 outputs by up to 0.04. Batching only records of equal length, as first done here, was not enough: on Linux CPU and CUDA, equal-length records still moved each other's BF16 outputs by up to 0.009.
+- The gate rows check this rule: BF16 on MPS, FP32 on CPU, and a requested BF16 on CPU equal to upstream BF16.

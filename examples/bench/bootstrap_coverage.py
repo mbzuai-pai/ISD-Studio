@@ -1,11 +1,15 @@
-"""Simulate the coverage of the paired percentile bootstrap used for comparison reports.
+"""Simulate the coverage of the paired percentile bootstrap that comparison reports used to give.
+
+Studio 0.5 labelled these intervals 95%. They have been replaced (validation finding D2); the
+intervals and test Studio reports now, and their measured coverage, are in
+docs/development/validation/analysis/comparison_methods.py.
 
 Each simulated test set has n records. Regression errors of the two heads are correlated
 Gaussians (sigma 1.0 and 1.2, correlation 0.7), so the true RMSE difference is 0.2.
 Classification outcomes are correlated correct/incorrect indicators with accuracies 0.80 and
 0.85, so the true accuracy difference is 0.05. Each set gets 1,000 paired resamples of
 record indices, the 2.5th and 97.5th percentiles of the resampled difference form the
-interval, as in `isd_studio.reports._bootstrap`, and the script counts how often that
+interval, as Studio 0.5's `isd_studio.reports._bootstrap` did, and the script counts how often that
 interval contains the true difference.
 
     uv run --no-project --with numpy python examples/bench/bootstrap_coverage.py

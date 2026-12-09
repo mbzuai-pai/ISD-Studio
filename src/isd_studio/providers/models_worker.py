@@ -4,18 +4,77 @@ import json
 import sys
 from importlib import import_module
 from pathlib import Path
+from runpy import run_path
 from typing import Any
 
+PRECISIONS = ("float32", "bfloat16", "float16")
 
-def load_backbone(handle: str, checkpoint: Path, device: str) -> tuple[Any, Any]:
-    rb = import_module("riboloop")
+
+def device_problem(torch: Any, device: str, precision: str) -> str | None:
+    """Why this device cannot compute at this precision, or None if it can."""
+    if precision == "float32":
+        return None
+    if (
+        device == "cuda"
+        and precision == "bfloat16"
+        and not torch.cuda.is_bf16_supported()
+    ):
+        return "this GPU has no bfloat16 support"
+    try:
+        probe = torch.ones((2, 2), dtype=getattr(torch, precision), device=device)
+        float((probe @ probe).sum())
+    except (RuntimeError, TypeError) as exc:
+        return str(exc).splitlines()[0] if str(exc) else type(exc).__name__
+    return None
+
+
+def check_device(torch: Any, device: str, precision: str) -> None:
+    """Refuse, before loading weights, a device that cannot compute at this precision."""
+    reason = device_problem(torch, device, precision)
+    if reason is not None:
+        raise ValueError(
+            f"The {device} device cannot run the backbone at {precision} ({reason}). "
+            "Request float32 or choose another device."
+        )
+
+
+def choose_precision(
+    torch: Any, device: str, precision: str, fallback: str | None
+) -> tuple[str, str | None]:
+    """The precision to run, and why the fallback replaced it (None if it did not).
+
+    Studio offers a fallback only for a default it chose, never for a precision the
+    request named: a requested precision the device cannot run is refused.
+    """
+    if fallback is None or precision == fallback:
+        return precision, None
+    reason = device_problem(torch, device, precision)
+    return (precision, None) if reason is None else (fallback, reason)
+
+
+def load_backbone(
+    handle: str, checkpoint: Path, device: str, precision: str = "float32"
+) -> tuple[Any, Any]:
+    """Load the backbone at the requested precision (FP32 unless the request says)."""
+    torch, rb = import_module("torch"), import_module("riboloop")
+    if precision not in PRECISIONS:
+        raise ValueError(f"Unrecognized backbone precision: {precision}")
+    check_device(torch, device, precision)
+    dtype = getattr(torch, precision)
     cls = (
         rb.RiboLoopForMaskedLM
         if handle.endswith("Alpha")
         else rb.FixedSandwichForMaskedLM
     )
+    model = (
+        cls.from_pretrained(checkpoint, local_files_only=True, dtype=dtype)
+        .to(device)
+        .eval()
+    )
+    if next(model.parameters()).dtype != dtype:
+        raise RuntimeError(f"The backbone did not load at {precision} precision")
     return (
-        cls.from_pretrained(checkpoint, local_files_only=True).to(device).eval(),
+        model,
         rb.RiboLoopTokenizer.from_pretrained(checkpoint, local_files_only=True),
     )
 
@@ -24,9 +83,10 @@ def embeddings(
     model: Any, tokenizer: Any, request: dict[str, Any]
 ) -> list[dict[str, Any]]:
     rb = import_module("riboloop")
+    records = request["records"]
     result = []
-    for start in range(0, len(request["records"]), 4):
-        batch = request["records"][start : start + 4]
+    for indices in batches(len(records), request.get("precision", "float32")):
+        batch = [records[index] for index in indices]
         encoded = rb.extract_embeddings(
             model,
             tokenizer,
@@ -76,6 +136,20 @@ def mutation_scores(
     return {"variants": scored}
 
 
+def batches(count: int, precision: str, size: int = 4) -> list[list[int]]:
+    """Record indices for each forward pass, in input order.
+
+    At float32, up to ``size`` records share a pass: the records sharing it (and the
+    padding they bring) move a record's outputs by about 2e-5 at most. At reduced
+    precision (BF16) every record runs alone. Padding to a neighbour's length moves BF16
+    outputs by up to a few hundredths (validation finding D8), and on Linux CPU and CUDA
+    even records of equal length move each other's outputs by up to 0.009 (D10), so only
+    one record per pass gives each record the output it gives on its own.
+    """
+    step = size if precision == "float32" else 1
+    return [list(range(i, min(i + step, count))) for i in range(0, count, step)]
+
+
 def predict(
     model: Any,
     tokenizer: Any,
@@ -97,9 +171,10 @@ def predict(
             local_dir=head_directory,
             device=device,
         )
+    records = request["records"]
     result = []
-    for start in range(0, len(request["records"]), 4):
-        batch = request["records"][start : start + 4]
+    for indices in batches(len(records), request.get("precision", "float32")):
+        batch = [records[index] for index in indices]
         if workflow != "mutation_effect":
             encoded = rb.extract_embeddings(
                 model,
@@ -136,6 +211,10 @@ def predict(
                 states = encoded.token_embeddings[i][encoded.nucleotide_mask[i]]
                 probs = head.predict(states).float().cpu()
                 if workflow == "secondary_structure":
+                    # A nucleotide cannot pair with itself: self-pairs are 0 by
+                    # definition. The head zeroes the diagonal logit, so sigmoid
+                    # would otherwise report 0.5 there.
+                    probs.fill_diagonal_(0.0)
                     cutoff = float(head.config["output"]["threshold"])
                     pairs = (
                         import_module("torch")
@@ -159,14 +238,29 @@ def predict(
 def main() -> None:
     operation, handle, checkpoint, heads_path = sys.argv[1:]
     request = json.load(sys.stdin)
-    model, tokenizer = load_backbone(handle, Path(checkpoint), request["device"])
-    with import_module("torch").inference_mode():
+    # Float32 without TF32 on NVIDIA GPUs; the one definition is shared by the workers.
+    strict = run_path(str(Path(__file__).with_name("strict_float32.py")))
+    torch = strict["strict_float32"](import_module("torch"))
+    precision, problem = choose_precision(
+        torch,
+        request["device"],
+        request.get("precision", "float32"),
+        request.get("fallback_precision"),
+    )
+    model, tokenizer = load_backbone(
+        handle, Path(checkpoint), request["device"], precision
+    )
+    request = {**request, "precision": precision}
+    with torch.inference_mode():
         if operation == "embed":
-            result = embeddings(model, tokenizer, request)
+            result: Any = embeddings(model, tokenizer, request)
         elif operation == "predict":
             result = predict(model, tokenizer, handle, Path(heads_path), request)
         else:
             raise ValueError("Unknown model operation")
+    if "fallback_precision" in request:
+        # Report the precision that ran, so Studio can record a fallback.
+        result = {"records": result, "precision": precision, "fallback_reason": problem}
     print(json.dumps(result, allow_nan=False))
 
 
