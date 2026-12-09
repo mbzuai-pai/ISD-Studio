@@ -1,4 +1,4 @@
-use crate::prediction::{downloads_dir, request, response, write_export};
+use crate::prediction::{downloads_dir, refused, request, response, write_export};
 use reqwest::Method;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -70,7 +70,7 @@ pub async fn scientific_request(
     if let Some(body) = body {
         r = r.json(&body);
     }
-    response(r).await
+    response(&app, r).await
 }
 
 #[tauri::command]
@@ -123,6 +123,9 @@ pub async fn export_comparison_report(
         let builder = request(&app, Method::GET, &route)?;
         let mut reply = builder.send().await.map_err(|error| error.to_string())?;
         let status = reply.status();
+        if let Some(message) = refused(&app, status) {
+            return Err(message);
+        }
         if !status.is_success() {
             let body: Value = reply.json().await.unwrap_or(Value::Null);
             let detail = body["detail"].as_str().map(str::to_owned);

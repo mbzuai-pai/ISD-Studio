@@ -1,15 +1,31 @@
 """Synchronous client for a local ISD Studio runtime."""
 
+import hmac
 import http.client
 import json
+import socket
+import threading
 import time
 from pathlib import Path
 from typing import Any, cast
 from urllib.parse import urlencode, urlsplit
 
+from isd_studio import service_secret
 from isd_studio.core.provider import JsonValue
 
 DEFAULT_URL = "http://127.0.0.1:8765"
+_HEALTH_LIMIT = 4096  # bytes of a /health answer a client reads
+_PROOF_DEADLINE = 10.0  # seconds for the whole proof exchange, however it arrives
+
+
+def _proves(raw: bytes, secret: str, challenge: str) -> bool:
+    try:
+        answer = json.loads(raw)["proof"]
+    except (ValueError, KeyError, TypeError):
+        return False
+    if not isinstance(answer, str) or not answer.isascii():
+        return False
+    return hmac.compare_digest(answer, service_secret.proof(secret, challenge))
 
 
 class StudioError(RuntimeError):
@@ -38,34 +54,124 @@ class StudioClient:
                 "Choose a listening port and a positive connection timeout."
             )
         self.port = location.port or 80
+        self.host = location.hostname
         self.timeout = timeout
 
-    def _request(self, method: str, path: str, payload: object | None = None) -> bytes:
-        # A direct loopback connection uses neither HTTP proxies nor redirects.
-        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=self.timeout)
+    def _unreachable(self, exc: Exception) -> StudioError:
+        return StudioError(f"Cannot reach Studio at 127.0.0.1:{self.port}: {exc}")
+
+    def _proven(self) -> tuple[http.client.HTTPConnection, str]:
+        """A connection on which the program at the port has proved that it knows the
+        secret recorded for that port, and the secret.
+
+        The record is read again for every request, so a restarted service is found,
+        and one whose process has stopped is not used. The proof and the request that
+        follows share this one connection, which is never reopened: the secret goes
+        only to the program that answered the proof. Any failure refuses, with no
+        fallback: no proof, a malformed or wrong one, an error status, a redirect, a
+        closed connection or a timeout. The connection goes directly to 127.0.0.1,
+        with no proxy, and redirects are never followed.
+        """
         try:
-            data = (
-                None
-                if payload is None
-                else json.dumps(payload, allow_nan=False).encode()
+            secret = service_secret.read_secret(self.port)
+        except service_secret.RecordError as exc:
+            raise StudioError(str(exc)) from exc
+        # One deadline covers the whole exchange: an answer dripped a byte at a time
+        # cannot hold the client, because the socket is shut when the deadline passes.
+        deadline = min(self.timeout, _PROOF_DEADLINE)
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=deadline)
+        guard = threading.Lock()
+        expired = False
+
+        def expire() -> None:
+            nonlocal expired
+            with guard:
+                expired = True
+                if conn.sock is not None:
+                    try:
+                        conn.sock.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+
+        timer = threading.Timer(deadline, expire)
+        timer.daemon = True
+        timer.start()
+        late = StudioError(
+            f"The program at 127.0.0.1:{self.port} did not prove within "
+            f"{deadline:g} seconds that it is the ISD Studio service, so nothing was "
+            "sent to it."
+        )
+        challenge = service_secret.new_challenge()
+        try:
+            conn.connect()
+            conn.auto_open = 0  # never reconnect silently after this point
+            conn.request(
+                "GET", "/health", headers={service_secret.CHALLENGE_HEADER: challenge}
             )
-            headers = {} if data is None else {"Content-Type": "application/json"}
+            reply = conn.getresponse()
+            raw = reply.read(_HEALTH_LIMIT + 1)
+            proven = (
+                reply.status == 200
+                and len(raw) <= _HEALTH_LIMIT
+                and not reply.will_close
+                and _proves(raw, secret, challenge)
+            )
+        except (OSError, http.client.HTTPException) as exc:
+            timer.cancel()
+            conn.close()
+            with guard:
+                if expired:
+                    raise late from exc
+            raise self._unreachable(exc) from exc
+        with guard:  # the deadline either passed before this point or never will
+            timer.cancel()
+            in_time = not expired
+        if not in_time:
+            conn.close()
+            raise late
+        if not proven:
+            conn.close()
+            raise StudioError(
+                f"The program at 127.0.0.1:{self.port} is not the ISD Studio service "
+                "recorded for that port, so nothing was sent to it. The record may be "
+                "left over from a service that stopped: start Studio again."
+            )
+        assert conn.sock is not None
+        conn.sock.settimeout(self.timeout)  # the request itself may take longer
+        return conn, secret
+
+    def authorization(self) -> str:
+        """The Authorization header value for this service, for tools that build
+        their own requests. Anyone who can read it can use the service until it
+        stops: do not log it. It is returned only after the program on the port has
+        proved that it knows the secret."""
+        conn, secret = self._proven()
+        conn.close()
+        return f"Bearer {secret}"
+
+    def _request(self, method: str, path: str, payload: object | None = None) -> bytes:
+        data = (
+            None if payload is None else json.dumps(payload, allow_nan=False).encode()
+        )
+        headers = {} if data is None else {"Content-Type": "application/json"}
+        conn, secret = self._proven()
+        try:
+            headers["Authorization"] = f"Bearer {secret}"
             conn.request(method, path, body=data, headers=headers)
             response = conn.getresponse()
-            raw = response.read()
-            if not 200 <= response.status < 300:
-                try:
-                    detail = json.loads(raw)["detail"]
-                except (ValueError, KeyError, TypeError):
-                    detail = response.reason
-                raise StudioError(f"HTTP {response.status}: {detail}", response.status)
-            return raw
+            status, reason, raw = response.status, response.reason, response.read()
         except (OSError, http.client.HTTPException) as exc:
-            raise StudioError(
-                f"Cannot reach Studio at 127.0.0.1:{self.port}: {exc}"
-            ) from exc
+            raise self._unreachable(exc) from exc
         finally:
             conn.close()
+        # Redirects are answers like any other: they are reported, never followed.
+        if not 200 <= status < 300:
+            try:
+                detail = json.loads(raw)["detail"]
+            except (ValueError, KeyError, TypeError):
+                detail = reason
+            raise StudioError(f"HTTP {status}: {detail}", status)
+        return raw
 
     def _object(
         self, method: str, path: str, payload: object | None = None

@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import secrets
 import sys
 from pathlib import Path
 
@@ -28,7 +29,6 @@ async def exercise(tmp: Path) -> None:
         code,
         env={
             **os.environ,
-            "ISD_STUDIO_DATA_DIR": str(tmp / "data"),
             "ISD_STUDIO_PORT": "0",
         },
         stdin=asyncio.subprocess.PIPE,
@@ -36,6 +36,8 @@ async def exercise(tmp: Path) -> None:
     )
     assert service.stdout is not None and service.stdin is not None
     try:
+        service.stdin.write(secrets.token_hex(32).encode() + b"\n")
+        await service.stdin.drain()
         port = int(await asyncio.wait_for(service.stdout.readline(), 10))
         url = f"http://127.0.0.1:{port}"
         sdk = StudioClient(url)
@@ -75,10 +77,14 @@ async def exercise(tmp: Path) -> None:
             "--project-id",
             str(project),
         ]
+        # MCP hosts start the server with a reduced environment. A service that uses
+        # its own data folder is named in the host's configuration, as here.
+        data = {"ISD_STUDIO_DATA_DIR": os.environ["ISD_STUDIO_DATA_DIR"]}
         async with Client(
             StdioServerParameters(
                 command=sys.executable,
                 args=args + ["--allow", "predict", "--allow", "export"],
+                env=data,
             )
         ) as agent:
             tools = await agent.list_tools()
@@ -149,7 +155,7 @@ async def exercise(tmp: Path) -> None:
             )
             assert duplicate.is_error
         async with Client(
-            StdioServerParameters(command=sys.executable, args=args)
+            StdioServerParameters(command=sys.executable, args=args, env=data)
         ) as readonly:
             assert {t.name for t in (await readonly.list_tools()).tools} == {
                 "capabilities",
