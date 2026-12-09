@@ -1,0 +1,94 @@
+# Predict: classify RNAs of known class
+
+**Question.** Given an RNA sequence, which of 13 non-coding RNA (ncRNA) classes does RiboLoop's released classifier choose, and how sure is it?
+
+**What you will do.** Run a released prediction head on seven structured RNAs whose class is already known, then compare the model's answers with that knowledge. Knowing the right answers in advance is the point: it shows you how to read the output before you trust it on your own sequences.
+
+**Time.** About 15 seconds of computing on a laptop CPU, after [installation](../install.md).
+
+## The example data
+
+[`examples/predict/input.fasta`](https://github.com/mbzuai-pai/ISD-Studio/blob/main/examples/predict/input.fasta) holds seven RNA chains from the [Protein Data Bank](https://www.rcsb.org/) (PDB), whose data are free of copyright restrictions ([CC0](https://www.rcsb.org/pages/usage-policy)). The text after each ID in the FASTA header describes the molecule; Studio uses only the first word as the record ID.
+
+| Record ID | Molecule | Length (nt) | Known class |
+| --- | --- | ---: | --- |
+| `1EHZ_1` | tRNA-Phe, baker's yeast | 76 | tRNA |
+| `2ZZN_2` | tRNA-Cys, the archaeon *Methanocaldococcus jannaschii* | 75 | tRNA |
+| `1Y26_1` | adenine-sensing riboswitch, aptamer domain only, *Vibrio vulnificus* | 71 | Riboswitch |
+| `4YBB_23` | 5S ribosomal RNA, *Escherichia coli* | 120 | 5S rRNA |
+| `4OJI_1` | twister ribozyme | 54 | Ribozyme |
+| `1DRZ_1` | hepatitis delta virus ribozyme, with an engineered loop | 72 | Ribozyme |
+| `1U6B_1` | group I self-splicing intron from *Azoarcus* | 197 | Group I intron |
+
+"Known class" is what each PDB entry says the molecule is. It is not a model output.
+
+## The model
+
+A **backbone** (foundation model) turns each sequence into an **embedding**, a list of numbers that summarises it. Here the backbone is RiboLoop **10M-Alpha**, run at depth **K = 12**. A **prediction head** is a small network trained on top of those embeddings for one task. This example uses the released ncRNA classification head, trained with **seed 44** on Rfam families from the RNA-Scope benchmark. The head chooses among 13 classes: 5S rRNA, 5.8S rRNA, tRNA, microRNA, C/D-box snoRNA, H/ACA-box snoRNA, Riboswitch, Ribozyme, Leader, Group I intron, Group II intron, Y RNA and Y RNA-like. Neither network changes when you run it. See the [glossary](../glossary.md) for these terms.
+
+## Run the example
+
+From the `ISD-Studio` folder, in the terminal where you completed the installation:
+
+```sh
+uv run --no-sync python examples/run_project.py predict
+```
+
+The script starts Studio's local service, creates a project named "Example: Predict ncRNA class", imports the FASTA file, runs one prediction job on the CPU and saves the result. It then prints a summary and compares every number with the stored expected output. The end of the output looks like this:
+
+```text
+  Record    Top class (probability)        Second class (probability)
+  1EHZ_1    tRNA              (1.0000)   microRNA          (0.0000)
+  2ZZN_2    tRNA              (1.0000)   Y RNA-like        (0.0000)
+  1Y26_1    Ribozyme          (0.6939)   H/ACA-box snoRNA  (0.2318)
+  4YBB_23   5S rRNA           (0.9942)   Riboswitch        (0.0053)
+  4OJI_1    Ribozyme          (0.4616)   Riboswitch        (0.3018)
+  1DRZ_1    Ribozyme          (0.6861)   H/ACA-box snoRNA  (0.2622)
+  1U6B_1    Group I intron    (0.9999)   Group II intron   (0.0001)
+  ...
+Result: the predict example matches the expected output.
+```
+
+The results are in a new folder, `runs/predict-<date>-<time>`:
+
+| File | Contents |
+| --- | --- |
+| `result.json` | For every record: its ID, the sequence as Studio read it, and all 13 classes with their probabilities, highest first. Also the model, head and runtime revisions, seed, depth and device. |
+| `comparison.json` | Each check against the expected output, with the largest difference found. |
+| `run.json` | The project and job numbers, device, date and operating system of this run. |
+
+## What the numbers mean
+
+Each probability is a **softmax probability**: the head's scores rescaled to lie between 0 and 1 and add up to 1 across the 13 classes. It tells you how strongly the head prefers one class over the others. It is not the chance that the answer is correct.
+
+**What you can conclude.**
+
+- The head recovers the documented class of six of the seven RNAs as its top choice.
+- For the two tRNAs, the 5S rRNA and the group I intron, almost all probability falls on one class (0.994 or more).
+- For the two ribozymes the head is less decided (0.46 and 0.69), and its second choices are other structured classes.
+- For the adenine riboswitch the top class is wrong: Ribozyme (0.69), with Riboswitch only third (0.03). This sequence is the 71-nt ligand-binding aptamer alone, not a complete riboswitch with its downstream expression platform. That difference may explain the error, but this example cannot show it.
+- Re-running gives the same numbers. The stored reference was produced on a CPU and checks pass within ±0.0001 for each probability.
+
+**What you should not conclude.**
+
+- Seven sequences do not measure accuracy. The head's published configuration file reports a test accuracy of 0.970 on 13,646 held-out RNA-Scope sequences. Measuring how well it works on your kind of RNA needs your own labelled evaluation set, as in the [Train](train.md) tutorial.
+- These RNAs are among the most studied molecules in structural biology. Similar sequences are likely to occur in Rfam and therefore in the head's training data, so correct answers here say little about new families.
+- The head can only answer with one of its 13 classes. An RNA from any other class, an mRNA fragment or a random sequence still receives 13 probabilities that add up to 1. For example, the 12-nt test string `ACGUACGUGGCC` receives H/ACA-box snoRNA with probability 0.58. A high probability does not mean the input belongs to any of the classes.
+- The head was trained on whole ncRNAs of 42 to 500 nucleotides. Domains, fragments and engineered constructs, such as `1Y26_1` and `1DRZ_1`, lie outside that training range.
+
+## Expected output and tolerance
+
+The reference result is [`examples/predict/expected.json`](https://github.com/mbzuai-pai/ISD-Studio/blob/main/examples/predict/expected.json). It records:
+
+- the model (`mbzuai-pai-lab/RiboLoop-FM-10M-Alpha-Base`, revision `f45fbee7d60a139f7f0a608054e63feb89fb1727`);
+- the head (`10M-Alpha/function/ncrna_class/seed-44` in `mbzuai-pai-lab/RiboLoop-Heads`, revision `f3be8025793b921be24a522f036cdd4b0e88faf9`);
+- the RiboLoop runtime revision (`bd1ad93d4de5a097b64aa46cebdc2d6a2283153c`), depth 12, seed 44, CPU, float32 weights and PyTorch 2.9.1;
+- all 13 probabilities for each record.
+
+A run matches when the model, head and settings are identical, every record keeps its ID and order, the top class is the same, and every probability is within 0.0001 of the reference. As an independent check, the probability of tRNA for `1EHZ_1`, 0.9999953508377075, equals the value obtained by calling the upstream RiboLoop code directly (see [prediction workflows](https://github.com/mbzuai-pai/ISD-Studio/blob/main/docs/development/prediction-workflows.md)).
+
+## Use your own sequences
+
+Copy `examples/predict/input.fasta`, replace the records with your own and keep the format: a header line starting with `>` and a unique ID, then the sequence. Studio accepts A, C, G and U (upper or lower case), ignores spaces and line breaks, and rejects any other letter, including T. Convert DNA to RNA first. Each sequence must have 1 to 1,022 nucleotides.
+
+The example script always reads its own input file and compares the result with its own reference. To classify other files, use the desktop app or Studio's programmatic interfaces.

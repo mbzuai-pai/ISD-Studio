@@ -1,0 +1,68 @@
+site_name: ISD Studio
+site_description: Local, inspectable scientific AI for RNA. Installation, tutorials and example projects.
+site_url: https://mbzuai-pai.github.io/ISD-Studio/
+repo_url: https://github.com/mbzuai-pai/ISD-Studio
+repo_name: mbzuai-pai/ISD-Studio
+edit_uri: edit/main/docs/user/
+copyright: Documentation CC BY 4.0. Code Apache-2.0. RiboLoop is licensed separately.
+docs_dir: docs/user
+strict: true
+
+theme:
+  name: material
+  # Use system fonts: the published site makes no requests to font services.
+  font: false
+  features:
+    - content.code.copy
+    - content.tabs.link
+    - navigation.footer
+    - navigation.sections
+    - search.highlight
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - def_list
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true
+
+validation:
+  nav:
+    omitted_files: warn
+    not_found: warn
+  links:
+    not_found: warn
+    anchors: warn
+    absolute_links: warn
+    unrecognized_links: warn
+
+nav:
+  - Home: index.md
+  - Install: install.md
+  - Tutorials:
+      - Predict: tutorials/predict.md
+      - Interpret: tutorials/interpret.md
+      - Train: tutorials/train.md
+  - Reference:
+      - Glossary: glossary.md
+      - Troubleshooting: troubleshooting.md
+      - Licences: licensing.md
+  - Beta testing:
+      - Testing guide: beta.md
+      - Triage record: beta-triage.md
