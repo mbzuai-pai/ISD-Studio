@@ -1,10 +1,14 @@
 import { expect, type Page, test } from "@playwright/test";
-import { type FixtureOptions, installFixture } from "../src/fixture/runtime";
+import {
+	type FixtureOptions,
+	fixtureOptions,
+	installFixture,
+} from "../src/fixture/runtime";
 
 async function open(page: Page, hash: string, options: FixtureOptions = {}) {
 	const errors: string[] = [];
 	page.on("pageerror", (e) => errors.push(e.message));
-	await page.addInitScript(installFixture, options);
+	await page.addInitScript(installFixture, fixtureOptions(options));
 	await page.goto(`/#${hash}`);
 	return errors;
 }
