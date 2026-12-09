@@ -129,6 +129,7 @@ export function Atlas({
 	const [layer, setLayer] = useState(0);
 	const [head, setHead] = useState(0);
 	const [device, setDevice] = useState("auto");
+	const [searching, setSearching] = useState(false);
 	const [error, setError] = useState("");
 	const [submitting, setSubmitting] = useState(false);
 
@@ -175,6 +176,7 @@ export function Atlas({
 		setFeatures([]);
 		setFeature(null);
 		setTotal(0);
+		setSearching(!!sae);
 		if (!sae) return;
 		const timer = setTimeout(() => {
 			api<{ total: number; features: Feature[] }>("features", {
@@ -185,10 +187,14 @@ export function Atlas({
 						setFeatures(r.features);
 						setTotal(r.total);
 						setFeature(r.features[0]?.index ?? null);
+						setSearching(false);
 					}
 				})
 				.catch((e) => {
-					if (current) setError(errorText(e));
+					if (current) {
+						setError(errorText(e));
+						setSearching(false);
+					}
 				});
 		}, 150);
 		return () => {
@@ -209,7 +215,9 @@ export function Atlas({
 		: !sae.ready
 			? "Set up this SAE release to inspect features."
 			: feature === null
-				? "Choose a feature."
+				? searching
+					? "Searching features…"
+					: "Choose a feature."
 				: !seq
 					? "Enter an RNA sequence."
 					: invalid
@@ -372,7 +380,11 @@ export function Atlas({
 						disabled={!features.length}
 						onChange={(e) => setFeature(Number(e.target.value))}
 					>
-						{!features.length && <option value="">No matching feature</option>}
+						{!features.length && (
+							<option value="">
+								{searching ? "Searching…" : "No matching feature"}
+							</option>
+						)}
 						{features.map((f) => (
 							<option value={f.index} key={f.index}>
 								#{f.index}
@@ -385,9 +397,15 @@ export function Atlas({
 				</Field>
 				<div className="flex items-center gap-1">
 					<span className="mr-auto text-xs tabular-nums text-quiet">
-						{total.toLocaleString("en-US")} matching features
-						{total > PAGE &&
-							` · ${offset + 1}–${Math.min(offset + PAGE, total)}`}
+						{searching ? (
+							"Searching…"
+						) : (
+							<>
+								{total.toLocaleString("en-US")} matching features
+								{total > PAGE &&
+									` · ${offset + 1}–${Math.min(offset + PAGE, total)}`}
+							</>
+						)}
 					</span>
 					<Button
 						size="sm"
