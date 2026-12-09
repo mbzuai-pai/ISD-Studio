@@ -2,6 +2,8 @@
 
 Thank you for testing ISD Studio before its first release. This page tells you what to test, how long it takes and how to report what you find.
 
+This beta covers Studio installed from source, with its command line, Python library, REST API and MCP server. The desktop app will arrive with the version 1.0 installers and is not part of this beta.
+
 ## What we want to learn
 
 1. Can someone who has not seen Studio before install it and complete the three tutorials using only this guide?
@@ -12,9 +14,9 @@ Problems with any of these are valuable, including steps that worked but confuse
 
 ## What you need
 
-- A computer running macOS, Linux or Windows, with about 1 GB of free disk space. No GPU is needed.
+- A computer running macOS, Linux or Windows, with about 1 GB of free disk space. No GPU is needed. So far Studio and this guide have been tested only on macOS 15 on Apple Silicon. Reports from Linux and Windows are especially welcome, but expect problems there that we have not seen. The optional check with Studio's built-in stand-in for the model (`--test-double`) needs macOS or Linux.
 - An internet connection during installation.
-- About 1 to 1½ hours: 15–30 minutes to install, 10–15 minutes for each tutorial and time to write your report.
+- About 1 to 1½ hours: about 10 minutes to install on a fast connection (longer on a slower one), 10–15 minutes for each tutorial and time to write your report.
 - A GitHub account, to submit the report.
 - The Studio version named in your invitation. If it names a version, run `git checkout <version>` after step 1 of the installation.
 
@@ -30,8 +32,9 @@ Note the time when you start each step, and keep the terminal output until you h
 | 2 | Work through [Predict](tutorials/predict.md). | The `Result:` line and any `FAIL` or `note` rows. Whether the section "What the numbers mean" was clear. |
 | 3 | Work through [Interpret](tutorials/interpret.md). | As for Predict. This example is the most sensitive to differences between computers, so the size of any difference is especially useful. |
 | 4 | Work through [Train](tutorials/train.md). | As for Predict. |
-| 5 | Disconnect from the network (turn off Wi-Fi) and run `uv run --no-sync python examples/run_project.py predict` again. | Whether it still matches. Any message about the network. |
-| 6 | Optional: try Studio on a small set of your own published or synthetic sequences. | What you tried, what worked and what you missed. |
+| 5 | Disconnect from the network (turn off Wi-Fi) and run `uv run --no-sync python examples/run_project.py predict` again. Studio is designed to work offline after setup, but this has been checked only on macOS, and not by switching the network off (see [Working offline](install.md#working-offline)). | Whether it still matches. Any message about the network, even if the example matched. |
+| 6 | Optional: follow [Scripts and AI agents](interfaces.md) to run a prediction and train a probe from the command line, Python, REST or MCP. | Which interfaces you tried. Any command whose output differed from the page or that you could not follow. |
+| 7 | Optional: try Studio on a small set of your own published or synthetic sequences. | What you tried, what worked and what you missed. |
 
 If a step fails and [Troubleshooting](troubleshooting.md) does not help, record it and move on to the next tutorial where possible.
 
@@ -41,7 +44,7 @@ Submit one report per tester using the [beta test report form](https://github.co
 
 For each problem, give:
 
-- the exact command you ran, or the screen and button you used;
+- the exact command you ran;
 - what you expected to happen;
 - what happened, with the full message;
 - whether you found a workaround.

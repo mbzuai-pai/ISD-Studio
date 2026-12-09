@@ -71,7 +71,7 @@ Each probability is a **softmax probability**: the head's scores rescaled to lie
 
 **What you should not conclude.**
 
-- Seven sequences do not measure accuracy. The head's published configuration file reports a test accuracy of 0.970 on 13,646 held-out RNA-Scope sequences. Measuring how well it works on your kind of RNA needs your own labelled evaluation set, as in the [Train](train.md) tutorial.
+- Seven sequences do not measure accuracy. The head's published [configuration file](https://huggingface.co/mbzuai-pai-lab/RiboLoop-Heads/blob/f3be8025793b921be24a522f036cdd4b0e88faf9/10M-Alpha/function/ncrna_class/seed-44/config.json) reports a test accuracy of 0.970 on 13,646 held-out RNA-Scope sequences (`training.test.accuracy` and `training.test.n`). Measuring how well it works on your kind of RNA needs your own labelled evaluation set, as in the [Train](train.md) tutorial.
 - These RNAs are among the most studied molecules in structural biology. Similar sequences are likely to occur in Rfam and therefore in the head's training data, so correct answers here say little about new families.
 - The head can only answer with one of its 13 classes. An RNA from any other class, an mRNA fragment or a random sequence still receives 13 probabilities that add up to 1. For example, the 12-nt test string `ACGUACGUGGCC` receives H/ACA-box snoRNA with probability 0.58. A high probability does not mean the input belongs to any of the classes.
 - The head was trained on whole ncRNAs of 42 to 500 nucleotides. Domains, fragments and engineered constructs, such as `1Y26_1` and `1DRZ_1`, lie outside that training range.
@@ -91,4 +91,4 @@ A run matches when the model, head and settings are identical, every record keep
 
 Copy `examples/predict/input.fasta`, replace the records with your own and keep the format: a header line starting with `>` and a unique ID, then the sequence. Studio accepts A, C, G and U (upper or lower case), ignores spaces and line breaks, and rejects any other letter, including T. Convert DNA to RNA first. Each sequence must have 1 to 1,022 nucleotides.
 
-The example script always reads its own input file and compares the result with its own reference. To classify other files, use the desktop app or the [Python library, command line or REST API](../interfaces.md).
+The example script always reads its own input file and compares the result with its own reference. To classify other files, use the [command line, Python library or REST API](../interfaces.md).

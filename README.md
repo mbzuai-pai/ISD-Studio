@@ -1,6 +1,6 @@
 # ISD Studio
 
-ISD Studio is a local workspace for scientific AI that you can inspect. It runs foundation models on your own computer to **predict** properties of biological sequences, **interpret** what the model has learned, and **train** small predictors on your own labelled data with held-out evaluation. Every result records the model revision, settings and data it came from. Studio has a desktop app, and a local service that scripts and AI agents can call.
+ISD Studio is a local workspace for scientific AI that you can inspect. It runs foundation models on your own computer to **predict** properties of biological sequences, **interpret** what the model has learned, and **train** small predictors on your own labelled data with held-out evaluation. Every result records the model revision, settings and data it came from. Studio runs as a local service that you use from the command line, from Python, through its REST API or from an AI agent; a desktop app will arrive with version 1.0.
 
 The first supported models are [RiboLoop](https://github.com/mbzuai-pai/RiboLoop) RNA foundation models, an optional provider obtained separately under noncommercial licences.
 
@@ -31,4 +31,4 @@ The last command classifies seven RNAs of known class and checks the result agai
 
 ## License
 
-Original Studio code is available under [Apache-2.0](LICENSE). Original documentation and README prose are available under [CC BY 4.0](LICENSE-DOCS). RiboLoop is an optional, separately obtained provider with its own code, model and data terms. See the [licensing and distribution decision](docs/development/licensing.md).
+Original Studio code is available under [Apache-2.0](LICENSE). Original documentation and README prose are available under [CC BY 4.0](LICENSE-DOCS). RiboLoop is an optional, separately obtained provider with its own code, model and data terms. The stored reference outputs of the example projects are computed with the RiboLoop checkpoints and follow their CC BY-NC 4.0 terms. See the [licensing and distribution decision](docs/development/licensing.md).

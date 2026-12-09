@@ -1,6 +1,6 @@
 # Scripts and AI agents
 
-Studio's desktop app, the Python library, the command line, the REST API and the MCP server all talk to the same local service. A job submitted from one appears in all the others, with the same project, ID and stored result. This page shows how to run the [Predict](tutorials/predict.md) example from each interface, and how to give an AI agent limited access through MCP.
+The Python library, the command line, the REST API and the MCP server all talk to the same local service, as will the desktop app when it arrives with version 1.0. A job submitted from one appears in all the others, with the same project, ID and stored result. This page shows how to run the [Predict](tutorials/predict.md) example from each interface, and how to give an AI agent limited access through MCP.
 
 !!! note "Added after version 0.5"
     The Python library, command line and MCP server are on the `main` branch but not yet in a released version of Studio. Names and options can still change before version 1.0.
@@ -53,16 +53,57 @@ Predictions take their parameters from a JSON file. Save this as `predict.json`:
 }
 ```
 
-Then create a project, submit the job, wait for it and save its result. Every command prints JSON, so the shell can capture the IDs (macOS and Linux shells):
+Then create a project, submit the job, wait for it and save its result. Every command prints JSON, so the shell can capture the IDs. The first line defines a small `json_id` helper that prints the `id` field (macOS and Linux shells):
 
 ```sh
-PROJECT=$(uv run --no-sync isd-studio create-project "CLI example" | python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])')
-JOB=$(uv run --no-sync isd-studio predict predict.json --project "$PROJECT" --device cpu | python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])')
+json_id() { python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])'; }
+PROJECT=$(uv run --no-sync isd-studio create-project "CLI example" | json_id)
+JOB=$(uv run --no-sync isd-studio predict predict.json --project "$PROJECT" --device cpu | json_id)
 uv run --no-sync isd-studio wait "$JOB"
 uv run --no-sync isd-studio result "$JOB" --output result.json
 ```
 
-`result.json` has the same layout as the Predict example's result. Other useful commands: `isd-studio jobs --project ID` lists a project's jobs, `isd-studio job ID` shows one, `isd-studio cancel ID` stops one, `isd-studio models` and `isd-studio atlas` show which model files are installed, and `isd-studio --help` lists everything. `interpret` and `train` work like `predict`, with the parameters shown in `examples/interpret/input.json` and the `request` section of `examples/train/expected.json`.
+`result.json` has the same layout as the Predict example's result. `interpret` works like `predict`, with the parameters shown in `examples/interpret/input.json`.
+
+### Train a probe
+
+Training needs a dataset in the project first. In the same terminal, import the [Train](tutorials/train.md) example's CSV with its target and partition columns, write the training parameters with the new dataset's ID, and submit the job. `train` always needs `--project`:
+
+```sh
+DATASET=$(uv run --no-sync isd-studio import-dataset "$PROJECT" examples/train/gc-content.csv --target-column gc_fraction --split-column split | json_id)
+cat > train.json <<EOF
+{
+  "dataset_id": $DATASET,
+  "name": "GC fraction, linear probe",
+  "model": "10M-Alpha",
+  "depth": 12,
+  "task": "regression",
+  "architecture": "linear",
+  "split": {"strategy": "predefined", "seed": 42},
+  "epochs": 50,
+  "learning_rate": 0.01
+}
+EOF
+JOB=$(uv run --no-sync isd-studio train train.json --project "$PROJECT" --device cpu | json_id)
+uv run --no-sync isd-studio wait "$JOB"
+uv run --no-sync isd-studio result "$JOB" --output probe-result.json
+```
+
+These are the Train example's settings, so `probe-result.json` matches that example's `result.json`. To check, print the selected epoch and the test metrics:
+
+```sh
+python3 -c 'import json; r = json.load(open("probe-result.json")); print(r["best_epoch"], r["metrics"])'
+```
+
+```text
+16 {'mae': 0.12712990327625273, 'rmse': 0.1407315927395631, 'r2': 0.7953534332362088, 'spearman': 0.9393939393939394}
+```
+
+The saved probe is an artifact of the project; `isd-studio probe PROJECT ARTIFACT` prints it, with `ARTIFACT` from the result's `artifact_id`. The [Train tutorial](tutorials/train.md#compare-two-probes) shows how to compare two probes on the same test records.
+
+### Other commands
+
+`isd-studio jobs --project ID` lists a project's jobs, `isd-studio job ID` shows one, `isd-studio cancel ID` stops one, `isd-studio models` and `isd-studio atlas` show which model files are installed, and `isd-studio --help` lists everything.
 
 ## Python
 

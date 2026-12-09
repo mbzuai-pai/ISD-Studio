@@ -2,7 +2,7 @@
 
 **Question.** Do RiboLoop's sequence embeddings contain enough information to read off a simple property of an RNA, its GC content, with a small trained probe?
 
-**What you will do.** Import a labelled dataset, train a linear **probe** on the frozen backbone's embeddings, score it once on **held-out** test records, compare it with a **baseline** and reuse the saved probe on the same records. GC content is a deliberately easy target that you could compute directly. Because the right answer is known exactly, the example is a positive control: it shows how to read every number before you train on a property you cannot compute.
+**What you will do.** Import a labelled dataset, train a linear **probe** on the frozen backbone's embeddings, score it once on **held-out** test records, compare it with a **baseline** and reuse the saved probe on the same records. An optional last step compares it with a second probe on the same test records. GC content is a deliberately easy target that you could compute directly. Because the right answer is known exactly, the example is a positive control: it shows how to read every number before you train on a property you cannot compute.
 
 **Time.** About 10 seconds of computing on a laptop CPU, after [installation](../install.md).
 
@@ -63,7 +63,7 @@ The results folder `runs/train-<date>-<time>` contains:
 | `probe.json` | The saved probe: its weights, the scaling learned from the training records, the training settings and the identity of the backbone it needs. This file is all you need to reuse the probe. |
 | `reloaded.json` | The saved probe's predictions for the 10 test records, from the separate reuse job. |
 
-The project in Studio also lists the probe as a saved artifact, so the desktop app and the programmatic interfaces can find and reuse it.
+The project in Studio also lists the probe as a saved artifact, so the [command line, Python library and REST API](../interfaces.md) can find and reuse it.
 
 ## What the numbers mean
 
@@ -113,8 +113,90 @@ A run matches when:
 
 The reference was produced on an Apple Silicon Mac. Training repeats many small calculations, so a different processor could change the last digits. Please report differences during the [beta](../beta.md).
 
+## Compare two probes
+
+One probe's test score does not tell you whether a different probe would do better. Studio's comparison report puts two or more trained probes side by side on exactly the same test records, with paired uncertainty intervals. Here it compares the linear probe with an **MLP** probe, which adds one hidden layer of 32 units (Studio's default) and so can fit curved relationships. Both are trained on the same split with the same settings.
+
+This step uses the Python library. Install the interfaces and start the service as described in [Scripts and AI agents](../interfaces.md). Then save this script as `compare.py` in the `ISD-Studio` folder and run `uv run --no-sync python compare.py` in a second terminal:
+
+```python
+from isd_studio.client import StudioClient
+
+studio = StudioClient("http://127.0.0.1:8765")
+project = studio.create_project("Compare GC probes")["id"]
+dataset = studio.import_dataset(
+    project,
+    "examples/train/gc-content.csv",
+    target_column="gc_fraction",
+    split_column="split",
+)["id"]
+settings = {
+    "dataset_id": dataset,
+    "model": "10M-Alpha",
+    "depth": 12,
+    "task": "regression",
+    "split": {"strategy": "predefined", "seed": 42},
+    "epochs": 50,
+    "learning_rate": 0.01,
+}
+jobs = []
+for architecture in ("linear", "mlp"):
+    job = studio.train(
+        {**settings, "architecture": architecture, "name": f"{architecture} probe"},
+        project_id=project,
+        device="cpu",
+    )
+    studio.wait(job["id"])
+    jobs.append(job["id"])
+comparison = studio.submit(
+    "bench.compare",
+    {"job_ids": jobs, "name": "Linear and MLP probes for GC fraction"},
+    project_id=project,
+    device="cpu",
+)
+studio.wait(comparison["id"])
+result = studio.result(comparison["id"])
+
+
+def span(values):
+    return f"{values[0]:.3f} to {values[1]:.3f}"
+
+
+for candidate in result["candidates"]:
+    rmse = candidate["primary"]
+    print(
+        f"{candidate['name']}: RMSE {rmse['estimate']:.3f}, 95% interval {span(rmse['interval'])}"
+    )
+mlp = result["candidates"][1]["primary"]
+print(
+    f"MLP minus linear: {mlp['difference']:+.3f}, 95% interval {span(mlp['difference_interval'])}"
+)
+print("Report:", result["paths"]["report"])
+```
+
+It takes about 15 seconds and prints:
+
+```text
+linear probe: RMSE 0.141, 95% interval 0.099 to 0.179
+mlp probe: RMSE 0.091, 95% interval 0.048 to 0.126
+MLP minus linear: -0.050, 95% interval -0.109 to 0.009
+Report: <data folder>/artifacts/<project>/comparison-<random>/report.md
+```
+
+The last line shows the report's full path on your computer. The first job in `job_ids`, here the linear probe, is the **reference**. Studio first checks that both jobs used the same dataset, task, test records and targets, and refuses to compare them otherwise. The report folder in your data folder holds four files: `report.md`, readable in any Markdown viewer; `figure.svg`, which plots each RMSE and the difference with their intervals; `predictions.csv`, both probes' prediction for every test record; and `metrics.json`, every metric with the settings, split, seeds and software versions. The [held-out evaluation guide](https://github.com/mbzuai-pai/ISD-Studio/blob/main/docs/development/bench-probes.md#compare-completed-heads) describes them in full.
+
+**How the intervals are made.** Studio draws 10 records at random, with replacement, from the 10 test records, scores both probes on the same draw, and repeats this 1,000 times. The 95% interval spans the middle 95% of those scores. The difference interval does the same for the MLP's RMSE minus the linear probe's, so it accounts for both probes being scored on the same records.
+
+**What you can conclude.** On these 10 test records the MLP's predictions were closer to the true GC fraction: RMSE 0.091 against 0.141, and R² 0.91 against 0.80 (in the report's second table). Its ranking was slightly worse (Spearman 0.92 against 0.94). The difference interval, −0.109 to 0.009, includes 0: even taken at face value, these records do not show that one probe has the lower error.
+
+**What you should not conclude.**
+
+- That the MLP is the better architecture for this task. With fewer than 30 test records Studio labels the intervals as indicative only, because they are too narrow: in Studio's simulation, nominal 95% intervals from 10 records contained the true RMSE difference only about 87% of the time.
+- That the intervals cover retraining. They treat both trained probes as fixed and vary only which test records are drawn. Training on another split can move a probe's RMSE far more, as the table of random splits above shows for the linear probe.
+- That the result would hold with more data or other settings. The MLP has about 20,000 weights fitted to 40 training records. To compare architectures, repeat the comparison over several splits, or use a larger dataset.
+
 ## Train on your own data
 
 Prepare a CSV or TSV file with one row per RNA and at least `id`, `sequence` and a target column. The target can be a number (regression) or a text label (classification). Add a `split` column with `train`, `validation` or `test` to fix the partitions yourself, or a `group` column so that related sequences stay in the same partition. The [held-out evaluation guide](https://github.com/mbzuai-pai/ISD-Studio/blob/main/docs/development/bench-probes.md) describes every split strategy and option, and a larger example with real yeast RNA annotations.
 
-The example script always uses its own dataset. To train on your own file, use the desktop app or the [Python library, command line or REST API](../interfaces.md).
+The example script always uses its own dataset. To train on your own file, use the [command line, Python library or REST API](../interfaces.md#train-a-probe): import the file with its target column, then submit a training job with the new dataset's ID.

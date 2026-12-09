@@ -19,7 +19,7 @@ Each tutorial is built around an example project in the repository's [`examples`
 
 ## How to read this guide
 
-1. [Install](install.md) Studio and the model files. This takes about 10 minutes.
+1. [Install](install.md) Studio and the model files. This takes about 10 minutes on a fast connection, longer on a slower one.
 2. Work through the three tutorials in order. Each takes a few minutes.
 3. Use the [glossary](glossary.md) when a term is new to you.
 4. To drive Studio from Python, the command line or an AI agent, see [Scripts and AI agents](interfaces.md).

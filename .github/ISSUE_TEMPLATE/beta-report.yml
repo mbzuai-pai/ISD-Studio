@@ -12,7 +12,7 @@ body:
     id: version
     attributes:
       label: Studio version
-      description: Run `git rev-parse --short HEAD` in your ISD-Studio folder and paste the result, or give the installer file name.
+      description: Run `git rev-parse --short HEAD` in your ISD-Studio folder and paste the result.
       placeholder: "e.g. 8ad0337"
     validations:
       required: true
@@ -30,7 +30,6 @@ body:
       label: How did you install Studio?
       options:
         - From source, following the installation guide
-        - With a desktop installer
         - Other (describe below)
     validations:
       required: true
@@ -45,6 +44,7 @@ body:
         - label: Interpret tutorial
         - label: Train tutorial
         - label: Re-ran an example with the network disconnected
+        - label: Used the command line, Python library, REST API or MCP server
         - label: Tried my own data
   - type: textarea
     id: comparisons
@@ -63,7 +63,7 @@ body:
     attributes:
       label: Findings
       description: |
-        For each problem or confusing step: what you did (the exact command or the button you used), what you expected, what happened, and the full error message. Number them 1, 2, 3 so we can refer to them.
+        For each problem or confusing step: what you did (the exact command), what you expected, what happened, and the full error message. Number them 1, 2, 3 so we can refer to them.
     validations:
       required: true
   - type: dropdown
