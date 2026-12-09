@@ -139,9 +139,19 @@ jobs:
           $pfx = Join-Path $env:RUNNER_TEMP certificate.pfx
           [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
           $password = ConvertTo-SecureString $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
+          # The import puts the signing certificate in the user's personal store (My) and
+          # any CA certificate in the file in the intermediate store (CA). Every such path
+          # not already there is recorded before the import, so that the clean-up step
+          # removes what this step adds even if it fails.
+          $pfxData = Get-PfxData -FilePath $pfx -Password $password
+          $inFile = @($pfxData.EndEntityCertificates) + @($pfxData.OtherCertificates) | Where-Object { $_ }
+          $added = foreach ($thumbprint in $inFile.Thumbprint) {
+            foreach ($store in 'My', 'CA') {
+              if (-not (Test-Path "Cert:\CurrentUser\$store\$thumbprint")) { "Cert:\CurrentUser\$store\$thumbprint" }
+            }
+          }
+          "SIGNING_CERTIFICATES=$($added -join ';')" >> $env:GITHUB_ENV
           $imported = @(Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $password)
-          # Recorded first, so that the clean-up step can remove them even if this step fails.
-          "SIGNING_THUMBPRINTS=$($imported.Thumbprint -join ' ')" >> $env:GITHUB_ENV
           Remove-Item $pfx
           $certificate = @($imported | Where-Object HasPrivateKey)
           if ($certificate.Count -ne 1) { throw "WINDOWS_CERTIFICATE must hold one certificate with a private key; it holds $($certificate.Count)." }
@@ -182,11 +192,12 @@ jobs:
         if: always() && env.SIGNING == 'true' && runner.os == 'Windows'
         shell: pwsh
         run: |
-          foreach ($thumbprint in "$env:SIGNING_THUMBPRINTS".Split(' ', [StringSplitOptions]::RemoveEmptyEntries)) {
-            Remove-Item -Path "Cert:\CurrentUser\My\$thumbprint" -DeleteKey -ErrorAction SilentlyContinue
-            if (Test-Path "Cert:\CurrentUser\My\$thumbprint") { throw "The signing certificate $thumbprint is still installed" }
+          $left = foreach ($path in "$env:SIGNING_CERTIFICATES".Split(';', [StringSplitOptions]::RemoveEmptyEntries)) {
+            if (Test-Path $path) { Remove-Item -Path $path -DeleteKey:((Get-Item $path).HasPrivateKey) -ErrorAction Continue }
+            if (Test-Path $path) { $path }
           }
           Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $env:RUNNER_TEMP certificate.pfx), (Join-Path $env:RUNNER_TEMP signing.json)
+          if ($left) { throw "Still installed: $($left -join ', ')" }
       - name: Test native JSON export
         run: cargo test --release --locked --features tauri/custom-protocol --manifest-path apps/desktop/src-tauri/Cargo.toml --bin isd-studio
       - uses: actions/upload-artifact@v7
