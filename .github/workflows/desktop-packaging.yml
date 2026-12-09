@@ -170,6 +170,7 @@ jobs:
           Remove-Item $pfx
           $certificate = @($imported | Where-Object HasPrivateKey)
           if ($certificate.Count -ne 1) { throw "WINDOWS_CERTIFICATE must hold one certificate with a private key; it holds $($certificate.Count)." }
+          "WINDOWS_SIGNER=$($certificate[0].Subject)" >> $env:GITHUB_ENV
           $config = @{ bundle = @{ windows = @{ certificateThumbprint = $certificate[0].Thumbprint; digestAlgorithm = 'sha256'; timestampUrl = 'http://timestamp.digicert.com' } } }
           $config | ConvertTo-Json -Depth 4 -Compress | Set-Content -Path (Join-Path $env:RUNNER_TEMP signing.json) -Encoding utf8
           "TAURI_SIGNING_CONFIG=$(Join-Path $env:RUNNER_TEMP signing.json)" >> $env:GITHUB_ENV
@@ -225,6 +226,22 @@ jobs:
           name: notices-${{ matrix.os }}
           path: apps/desktop/src-tauri/notices/
           if-no-files-found: error
+      # What the installed-app test must find (check_signature.py): on a release build of
+      # macOS or Windows, a signature by this signer; otherwise none.
+      - name: Record the expected signature
+        shell: bash
+        env:
+          APPLE_SIGNER: ${{ env.SIGNING == 'true' && runner.os == 'macOS' && secrets.APPLE_SIGNING_IDENTITY || '' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/signing"
+          uv run --no-project python -c 'import json, os, sys; json.dump({"signed": os.environ["SIGNING"] == "true", "signer": sys.argv[1] or None}, open(sys.argv[2], "w"))' \
+            "${APPLE_SIGNER:-${WINDOWS_SIGNER:-}}" "$RUNNER_TEMP/signing/signing.json"
+          cat "$RUNNER_TEMP/signing/signing.json"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: signing-${{ matrix.os }}
+          path: ${{ runner.temp }}/signing/signing.json
+          if-no-files-found: error
 
   smoke:
     name: Installed app (${{ matrix.os }})
@@ -242,6 +259,8 @@ jobs:
             packaging/installed_app.py
             packaging/smoke_desktop.py
             packaging/inspect_package.py
+            packaging/service_digest.py
+            packaging/check_signature.py
             packaging/offline/
             packaging/install_ubuntu_dependencies.sh
           sparse-checkout-cone-mode: false
@@ -249,6 +268,10 @@ jobs:
         with:
           name: installer-${{ matrix.os }}
           path: installer
+      - uses: actions/download-artifact@v8
+        with:
+          name: signing-${{ matrix.os }}
+          path: signing
       - name: Install DEB and Linux display dependencies
         if: runner.os == 'Linux'
         timeout-minutes: 10
@@ -260,6 +283,7 @@ jobs:
           notices=$(dirname "$(dpkg -L isd-studio | grep '/notices/THIRD-PARTY-NOTICES.txt$')")
           mapfile -t files < <(dpkg -L isd-studio | while IFS= read -r f; do [ -f "$f" ] && printf '%s\n' "$f"; done)
           python3 packaging/inspect_package.py "$notices" /usr/bin/isd-runtime "${files[@]}"
+          python3 packaging/check_signature.py signing/signing.json
       - name: Run the installed native shell under Xvfb with no network
         if: runner.os == 'Linux'
         env:
@@ -278,6 +302,8 @@ jobs:
         if: runner.os == 'macOS'
         env:
           ISD_SANDBOX_STATE: ${{ runner.temp }}/sandbox-recording
+          # The release condition of the build job, decided here from the event alone.
+          ISD_SIGNING_EXPECTED: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.sign) }}
         run: |
           sw_vers
           sysctl -n machdep.cpu.brand_string
@@ -288,12 +314,12 @@ jobs:
           ditto "$mount/ISD Studio.app" "$app"
           hdiutil detach "$mount"
           python3 packaging/inspect_package.py "$app/Contents/Resources/notices" "$app/Contents/MacOS/isd-runtime" "$app"
-          # Every build must carry a valid signature that seals the whole bundle. Only a
-          # Developer ID build can also pass Gatekeeper's distribution check; without the
-          # signing secrets the build is ad-hoc signed and that check is expected to
-          # report the missing notarisation.
-          codesign --display --verbose=2 "$app" 2>&1 | grep -E '^(Identifier|Format|Signature|Authority|TeamIdentifier)' || true
-          codesign --verify --deep --strict --verbose=2 "$app"
+          # Every build must carry a valid signature that seals the whole bundle: the
+          # recorded signer's on a release build, ad hoc otherwise. Only a Developer ID
+          # build can also pass Gatekeeper's distribution check; an ad hoc one is
+          # expected to report the missing notarisation.
+          codesign --display --verbose=2 "$app" 2>&1 | grep -E '^(Identifier|Format|CodeDirectory|Signature|Authority|TeamIdentifier)' || true
+          python3 packaging/check_signature.py signing/signing.json "$app" "$app/Contents/MacOS/isd-runtime"
           if codesign --display --verbose=2 "$app" 2>&1 | grep -Eq '^TeamIdentifier=[A-Z0-9]{10}$'; then
             syspolicy_check distribution "$app"
           else
@@ -317,6 +343,9 @@ jobs:
       - name: Run the per-user NSIS installer and launch the installed executable with no network
         if: runner.os == 'Windows'
         shell: pwsh
+        env:
+          # The release condition of the build job, decided here from the event alone.
+          ISD_SIGNING_EXPECTED: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.sign) }}
         run: |
           (Get-CimInstance Win32_Processor).Name
           $installer = (Get-ChildItem installer/*.exe -ErrorAction Stop).FullName
@@ -326,6 +355,8 @@ jobs:
           if ($install.ExitCode -ne 0) { throw "NSIS exited with $($install.ExitCode)" }
           python packaging/inspect_package.py "$destination/notices" "$destination/isd-runtime.exe" "$destination"
           if ($LASTEXITCODE) { throw "Package inspection failed" }
+          python packaging/check_signature.py signing/signing.json $installer "$destination/isd-studio.exe" "$destination/isd-runtime.exe" "$destination/uninstall.exe"
+          if ($LASTEXITCODE) { throw "Signature check failed" }
           $webview = (Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application\*\msedgewebview2.exe").FullName
           $python = (Get-Command python).Source
           # Positive control (the address is reachable), negative control (the firewall

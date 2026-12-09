@@ -27,6 +27,8 @@ from importlib import import_module, metadata
 from pathlib import Path
 from typing import Any
 
+from service_digest import service_digest
+
 ROOT = Path(__file__).resolve().parents[1]
 DESKTOP = ROOT / "apps/desktop"
 SIDECAR = ROOT / "build/sidecar"
@@ -1002,9 +1004,16 @@ def write_notices(
         body, encoding="utf-8", newline="\n"
     )
 
+    method, value = service_digest(sidecar)
     inventory = {
         "target": target,
-        "service": {"file": sidecar.name, "sha256": sha256(sidecar)},
+        # A digest that signing does not change: Tauri signs the service after this
+        # (service_digest.py), and inspect_package.py compares the installed copy.
+        "service": {
+            "file": sidecar.name,
+            "digest_method": method,
+            "digest": value,
+        },
         "covered_source": covered,
         # Files the bundler adds from a download, with the hashes it accepts for them.
         "bundled_files": bundled,
@@ -1066,8 +1075,8 @@ def main() -> None:
     write_notices(target, sidecar, components, covered, attribution, bundled)
     print(
         f"Notices for {target}: {len(components)} components, "
-        f"{len(covered)} covered-source archives, service sha256 "
-        f"{sha256(sidecar)[:16]}"
+        f"{len(covered)} covered-source archives, service "
+        f"{' '.join(service_digest(sidecar))[:64]}"
     )
 
 
