@@ -192,10 +192,10 @@ print("Report:", result["paths"]["report"])
 The script reads the interval's level from the result instead of assuming one: Studio states a confidence level only where its simulations show that the interval earns it. It takes about 15 seconds and prints:
 
 ```text
-linear probe: RMSE 0.141, no interval reported
-mlp probe: RMSE 0.091, no interval reported
-MLP minus linear: -0.050, approximate interval -0.125 to 0.026
-Sign-flip test: p = 0.176
+linear probe: RMSE 0.149, no interval reported
+mlp probe: RMSE 0.093, no interval reported
+MLP minus linear: -0.056, approximate interval -0.173 to 0.061
+Sign-flip test: p = 0.367
 Warning: RMSE intervals for each head are not reported: in that simulation, the leave-one-unit-out jackknife t interval for the log mean squared error contained the true value in as few as 86.7% of test sets with 10 or more effective units; the paired sign-flip test still applies to the differences.
 Warning: Intervals for the differences are approximate: in that simulation, the leave-one-unit-out jackknife t interval contained the true value in 92.1–95.6% of test sets with 10 or more effective units, so no confidence level is claimed.
 Report: <data folder>/artifacts/<project>/comparison-<random>/report.md
@@ -207,7 +207,7 @@ The last line shows the report's full path on your computer. The first job in `j
 
 Studio also computes 95% intervals, but reports them only as far as its simulations show that they contain the true value about that often. For 10 records, an interval for one probe's RMSE did not (as little as 87% of the time), so none is reported. The interval for the difference came close (92–96%), so it is reported as approximate, and the warnings give the measured coverage. Both rest on an assumption the report states: that no small set of records dominates the squared error. With heavier-tailed errors they cover less.
 
-**What you can conclude.** On these 10 test records the MLP's predictions were closer to the true GC fraction: RMSE 0.091 against 0.141, and R² 0.91 against 0.80 (in the report's second table). Its ranking was slightly worse (Spearman 0.92 against 0.94). The test gives p = 0.18: if the two probes were interchangeable, a total difference at least this large would arise by chance about one time in six. The approximate interval for the difference, −0.125 to 0.026, includes 0. These records do not show that one probe has the lower error.
+**What you can conclude.** On these 10 test records the MLP's predictions were closer to the true GC fraction: RMSE 0.093 against 0.149, and R² 0.91 against 0.77 (in the report's second table). Its ranking was slightly worse (Spearman 0.92 against 0.95). The test gives p = 0.37: if the two probes were interchangeable, a total difference at least this large would arise by chance more than one time in three. The approximate interval for the difference, −0.173 to 0.061, includes 0. These records do not show that one probe has the lower error.
 
 **What you should not conclude.**
 
