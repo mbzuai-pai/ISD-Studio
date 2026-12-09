@@ -269,6 +269,8 @@ def frozen_python(
             elif path in owners:
                 dist = owners[path]
                 owner = canonical(dist.metadata["Name"])
+                if owner == "isd-studio":
+                    continue  # Studio's own metadata, under LICENSE and LICENSE-DOCS
                 used[owner] = dist
             else:
                 raise NoticeError(f"No distribution owns {name} ({source})")
