@@ -9,9 +9,11 @@ requires-python = ">=3.11"
 
 [project.scripts]
 isd-studio = "isd_studio.cli:main"
+isd-studio-mcp = "isd_studio.mcp:main"
 
 [project.optional-dependencies]
 cli = ["typer>=0.29,<1"]
+mcp = ["mcp>=2.3,<3"]
 runtime = ["fastapi", "uvicorn"]
 
 [build-system]
@@ -19,7 +21,7 @@ requires = ["uv_build>=0.11.2,<0.12"]
 build-backend = "uv_build"
 
 [dependency-groups]
-dev = ["mypy", "pytest", "ruff", "typer>=0.29,<1"]
+dev = ["mypy", "pytest", "ruff", "typer>=0.29,<1", "mcp>=2.3,<3"]
 desktop-build = ["pyinstaller>=6.16,<7; python_version == '3.11'"]
 
 [tool.mypy]

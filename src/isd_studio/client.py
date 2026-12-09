@@ -15,6 +15,10 @@ DEFAULT_URL = "http://127.0.0.1:8765"
 class StudioError(RuntimeError):
     """The local service could not complete the requested operation."""
 
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+
 
 class StudioClient:
     def __init__(self, url: str = DEFAULT_URL, *, timeout: float = 30) -> None:
@@ -54,7 +58,7 @@ class StudioClient:
                     detail = json.loads(raw)["detail"]
                 except (ValueError, KeyError, TypeError):
                     detail = response.reason
-                raise StudioError(f"HTTP {response.status}: {detail}")
+                raise StudioError(f"HTTP {response.status}: {detail}", response.status)
             return raw
         except (OSError, http.client.HTTPException) as exc:
             raise StudioError(
