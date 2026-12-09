@@ -8,7 +8,7 @@ import { type FixtureOptions, installFixture } from "../src/fixture/runtime";
 // runtime before they were reported.
 
 const head = "160M-Beta/function/ncrna_class/seed-44";
-const cpuWarning = `The head card of ${head} declares bfloat16 input states, but this prediction ran the backbone at float32 (Studio's default on CPU, where bfloat16 is several times slower), so its outputs can differ from those at the card's precision by up to about 0.02; request precision "bfloat16" to use the card's precision.`;
+const cpuWarning = `The head card of ${head} declares bfloat16 input states, but this prediction ran the backbone at float32 (Studio's default on CPU), so its outputs can differ from those at the card's precision by up to about 0.02; request precision "bfloat16" to use the card's precision.`;
 const requestedWarning = `The head card of ${head} declares bfloat16 input states, but this prediction ran the backbone at float32 (as requested), so its outputs can differ from those at the card's precision by up to about 0.02; request precision "bfloat16" to use the card's precision.`;
 const fallbackWarning = `The head card of ${head} declares bfloat16 input states, but the cuda:1 device cannot run the backbone at bfloat16 (this GPU has no bfloat16 support), so this prediction ran it at float32 and its outputs can differ from those at the card's precision by up to about 0.02.`;
 const refusal =

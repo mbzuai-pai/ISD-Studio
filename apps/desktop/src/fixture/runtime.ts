@@ -1556,10 +1556,10 @@ export function installFixture(options: FixtureOptions = {}) {
 			? listed.map(({ declared_precision, ...w }) => w)
 			: listed;
 	}
-	// The backbone precision, as src/isd_studio/providers/predictions.py resolves and reports it: by default the
-	// card's precision on a GPU and float32 on CPU, float32 when a GPU cannot compute the card's (fallback), and a
-	// request refused, with the runtime's message, when the head or the device cannot run it. Here cuda:1 is a GPU
-	// without bfloat16.
+	// The backbone precision, as predictions.py and models_worker.py in src/isd_studio/providers/ resolve and report
+	// it: by default the card's precision on a GPU and float32 on CPU, float32 when a GPU cannot compute the card's
+	// (fallback), and a request refused when the head or the device cannot run it. Every message and warning is
+	// copied word for word from there. Here cuda:1 is a GPU without bfloat16.
 	function precisionOf(j: Job, workflow: Row | undefined): Row {
 		if (olderRuntime()) return {};
 		const head = (workflow?.head_path ?? null) as string | null;
@@ -1591,7 +1591,7 @@ export function installFixture(options: FixtureOptions = {}) {
 		const why =
 			source === "requested"
 				? "as requested"
-				: `Studio's default on CPU, where ${declared} is several times slower`;
+				: `Studio's default on ${j.device.toUpperCase()}`;
 		return {
 			precision: used,
 			precision_source: source,
