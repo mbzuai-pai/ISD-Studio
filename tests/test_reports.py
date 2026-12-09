@@ -681,20 +681,19 @@ def test_result_warnings_are_the_caveats_report_and_figure_state(
         assert f">{' · '.join(rest)}</text>" in figure
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="The desktop development fixture still copies the Studio 0.5 interval caveats; "
-    "apps/desktop is updated in a separate pull request.",
-)
 def test_desktop_fixture_states_the_runtime_warnings() -> None:
-    # The desktop app's development fixture copies these sentences; fail when they drift apart.
+    # The desktop development fixture answers comparisons from apps/desktop/src/fixture/comparisons.json, which
+    # apps/desktop/scripts/record_comparisons.py records from this module on the fixture's own synthetic heads. Fail
+    # when the two drift apart (sentences, statuses, numbers or field names), when a demo comparison is not
+    # recorded, or when the demo stops showing a state the Compare page shows.
     root = Path(__file__).resolve().parents[1]
-    fixture = (root / "apps/desktop/src/fixture/runtime.ts").read_text(encoding="utf-8")
-    for task in ("classification", "regression"):
-        for units in (3, 12):
-            for warning in _build(task, units)["warnings"]:
-                assert json.dumps(warning) in fixture, warning
+    spec = importlib.util.spec_from_file_location(
+        "record_comparisons", root / "apps/desktop/scripts/record_comparisons.py"
+    )
+    assert spec is not None and spec.loader is not None
+    recorder = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(recorder)
+    assert recorder.problems() == []
 
 
 # What report.md and figure.svg say about uncertainty, written out here rather than taken from
