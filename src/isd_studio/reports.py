@@ -32,9 +32,15 @@ FILES = {
 }
 UnitChoice = Literal["split", "record", "group"]
 # What the simulation was run on, named in the sentences about measured coverage.
-CONDITIONS = {
-    "regression": "Gaussian and heavy-tailed errors, independent and grouped records",
-    "classification": "accuracies near 0.8 and 0.95, independent and grouped records",
+ENVELOPE = {
+    "regression": (
+        "Gaussian and t5 errors, per record and per unit; units of 1 to 100 records with "
+        "intra-class correlation 0.05 to 0.9, of equal or very unequal sizes"
+    ),
+    "classification": (
+        "accuracies from 0.5 to 0.99; units of 1 to 100 records with intra-class correlation "
+        "0.05 to 0.9 on the latent scale, of equal or very unequal sizes"
+    ),
 }
 
 
@@ -263,45 +269,65 @@ def _analyse(
         mean = math.fsum(v) / len(v)
         return mean if task == "classification" else math.sqrt(mean)
 
-    reported = {
-        q: stats.evidence(kind, q, units.count) for q in ("estimate", "difference")
-    }
+    reported = {q: stats.evidence(kind, q, units) for q in ("estimate", "difference")}
     shown = {q: e.status != "withheld" for q, e in reported.items()}
+    # Regression: the data check on the largest unit's share (see comparison_stats).
+    thresholds = (
+        {q: stats.tail_threshold(q, units) for q in ("estimate", "difference")}
+        if task == "regression"
+        else {}
+    )
+
+    def flagged(quantity: stats.Quantity, share: float) -> bool:
+        threshold = thresholds.get(quantity)
+        return threshold is not None and share > threshold
+
     reference = values[0]
     primaries = []
     for j, v in enumerate(values):
         context.checkpoint()
-        estimate: tuple[float, float] | None = None
-        if shown["estimate"]:
-            estimate = (
-                stats.accuracy_interval(v, units)
-                if task == "classification"
-                else stats.rmse_interval(v, units)
-            )
+        sums = units.sums(v)
         primary: dict[str, Any] = {
             "estimate": score(v),
-            "interval": list(estimate) if estimate else None,
+            "interval": None,
             "difference": score(v) - score(reference),
             "difference_interval": None,
             "p_value": None,
             "p_value_exact": None,
             "smallest_p": None,
             "differing_units": None,
+            "squared_error_share": None,
+            "difference_share": None,
         }
+        if task == "regression":
+            primary["squared_error_share"] = stats.largest_contribution(sums)
+        withhold = stats.CHECK_WITHHOLDS and flagged(
+            "estimate", primary["squared_error_share"] or 0.0
+        )
+        if shown["estimate"] and not withhold:
+            estimate = (
+                stats.accuracy_interval(v, units)
+                if task == "classification"
+                else stats.rmse_interval(v, units)
+            )
+            primary["interval"] = list(estimate) if estimate else None
         if j:
-            if shown["difference"]:
+            differences = [
+                c - r for r, c in zip(units.sums(reference), sums, strict=True)
+            ]
+            if task == "regression":
+                primary["difference_share"] = stats.largest_contribution(differences)
+            withhold = stats.CHECK_WITHHOLDS and flagged(
+                "difference", primary["difference_share"] or 0.0
+            )
+            if shown["difference"] and not withhold:
                 primary["difference_interval"] = list(
                     stats.accuracy_difference_interval(reference, v, units)
                     if task == "classification"
                     else stats.rmse_difference_interval(reference, v, units)
                 )
             test = stats.sign_flip_test(
-                [
-                    c - r
-                    for r, c in zip(units.sums(reference), units.sums(v), strict=True)
-                ],
-                seed,
-                checkpoint=context.checkpoint,
+                differences, seed, checkpoint=context.checkpoint
             )
             primary |= {
                 "p_value": test.p_value,
@@ -313,11 +339,19 @@ def _analyse(
 
     def block(quantity: stats.Quantity) -> dict[str, Any]:
         e = reported[quantity]
+        reason = None
+        if units.count > 1 and units.largest_share > stats.DOMINANT_SHARE:
+            reason = "dominant unit"
+        elif e.coverage is None:
+            reason = "few effective units"
+        elif e.status == "withheld":
+            reason = "low simulated coverage"
         return {
             "method": stats.METHODS[(kind, quantity)][0 if units.singletons else 1],
             "status": e.status,
             "level": e.level,
-            "simulated_units": e.simulated_units,
+            "withheld_because": reason,
+            "simulated_effective_units": e.simulated_units,
             "simulated_coverage": list(e.coverage) if e.coverage else None,
         }
 
@@ -328,8 +362,22 @@ def _analyse(
         "unit_source": unit.source,
         "units": units.count,
         "records": len(truth),
+        "effective_units": units.effective,
+        "largest_share": units.largest_share,
+        "degrees_of_freedom": stats.degrees_of_freedom(units),
         "seed": seed,
         "nominal_level": stats.LEVEL,
+        "tail_check": (
+            {
+                "statistic": "largest unit's share of the squared error, and of the "
+                "absolute unit-level difference",
+                "estimate_threshold": thresholds["estimate"],
+                "difference_threshold": thresholds["difference"],
+                "withholds": stats.CHECK_WITHHOLDS,
+            }
+            if task == "regression"
+            else None
+        ),
         "estimate": block("estimate"),
         "difference": {
             "definition": "candidate minus reference",
@@ -353,74 +401,122 @@ def _percent(value: float, sign: str = "%") -> str:
     return f"{rounded}{sign}"
 
 
+TEST_STILL = "the paired sign-flip test still applies to the differences"
+
+
+def _tail_warnings(summary: dict[str, Any]) -> list[str]:
+    """Regression data check: a unit that dominates the squared error or the difference."""
+    u = summary["uncertainty"]
+    check = u.get("tail_check")
+    if not check:
+        return []
+    noun = "units" if u["unit"] == "group" else "records"
+    out = []
+    for quantity, share_key, what, interval in (
+        ("estimate", "squared_error_share", "its squared error", "its RMSE interval"),
+        (
+            "difference",
+            "difference_share",
+            "the absolute difference from the reference",
+            "its difference interval",
+        ),
+    ):
+        threshold = check[f"{quantity}_threshold"]
+        if threshold is None or u[quantity]["status"] == "withheld":
+            continue
+        for c in summary["candidates"]:
+            share = c["primary"][share_key]
+            if share is None or share <= threshold:
+                continue
+            outcome = (
+                f"so {interval} is not reported"
+                if check["withholds"]
+                else f"so {interval} may cover less than stated"
+            )
+            out.append(
+                f"For job {c['job_id']}, the largest of the {u['units']} {noun} contributes "
+                f"{_percent(share)} of {what}, more than in 99% of simulated test sets whose "
+                f"squared errors have finite variance ({_percent(threshold)}): {outcome}; "
+                f"{TEST_STILL}."
+            )
+    return out
+
+
+def _effective(value: float) -> str:
+    """An effective number of units, truncated to one decimal (4.96 is shown as 4.9)."""
+    return f"{math.floor(value * 10) / 10:g}"
+
+
 def _interval_sentence(
     summary: dict[str, Any], quantity: stats.Quantity
-) -> tuple[str, bool]:
-    """The sentence about one kind of interval, and whether it is a warning."""
+) -> tuple[str, bool] | None:
+    """The sentence about one kind of interval and whether it is a warning, or None when a
+    sentence about all intervals covers it."""
     u = summary["uncertainty"]
     b = u[quantity]
+    if b["withheld_because"] in {"dominant unit", "few effective units"}:
+        return None
     metric = summary["primary_metric"]
     name = (
         f"{metric[0].upper()}{metric[1:]} intervals for each head"
         if quantity == "estimate"
         else "Intervals for the differences"
     )
-    evidence = (
-        f"in simulation ({CONDITIONS[summary['task']]}), the {b['method']} contained the "
-        "true value in "
-    )
+    low, high = b["simulated_coverage"]
+    band = f"test sets with {b['simulated_effective_units']} or more effective units"
     if b["status"] == "withheld":
-        if b["simulated_coverage"] is None:
-            count = u["units"]
-            return (
-                (
-                    f"{name} are not reported: {count} unit{'s' if count != 1 else ''} "
-                    f"{'are' if count != 1 else 'is'} fewer than the "
-                    f"{min(stats.SIMULATED_UNITS)} that were simulated."
-                ),
-                True,
-            )
-        low = _percent(b["simulated_coverage"][0])
         return (
             (
-                f"{name} are not reported: {evidence}as few as {low} of test sets with "
-                f"{b['simulated_units']} or more units."
+                f"{name} are not reported: in that simulation, the {b['method']} contained the "
+                f"true value in as few as {_percent(low)} of {band}; {TEST_STILL}."
             ),
             True,
         )
-    low, high = b["simulated_coverage"]
-    span = (
-        f"{_percent(low, '')}–{_percent(high)} of test sets with {b['simulated_units']} or more "
-        "units"
-    )
+    span = f"{_percent(low, '')}–{_percent(high)} of {band}"
     if b["status"] == "approximate":
         return (
-            f"{name} are approximate: {evidence}{span}, so no confidence level is claimed.",
+            (
+                f"{name} are approximate: in that simulation, the {b['method']} contained the "
+                f"true value in {span}, so no confidence level is claimed."
+            ),
             True,
         )
-    measured = f"in simulation ({CONDITIONS[summary['task']]}), they contained the true value in "
     return (
         (
-            f"{name} are computed at {b['level']:.0%} with the {b['method']}; "
-            f"{measured}{span}."
+            f"{name} are computed at {b['level']:.0%} with the {b['method']}; in that "
+            f"simulation they contained the true value in {span}."
         ),
         False,
     )
+
+
+def _interval_sentences(summary: dict[str, Any], warning: bool) -> list[str]:
+    out = []
+    for quantity in ("estimate", "difference"):
+        sentence = _interval_sentence(summary, quantity)
+        if sentence is not None and sentence[1] == warning:
+            out.append(sentence[0])
+    return out
 
 
 def _descriptions(summary: dict[str, Any]) -> list[str]:
     """How the uncertainty was computed: the sentences of report.md that are not warnings."""
     u = summary["uncertainty"]
     records = u["records"]
+    worth = (
+        f", worth {_effective(u['effective_units'])} equal units (Kish's effective number)"
+        if u["unit"] == "group"
+        else ""
+    )
     if u["unit"] == "group" and u["unit_source"] == "split":
         unit = (
             f"The analysis unit is the group the split kept together ({u['unit_rule']}): "
-            f"{u['units']} units, {records} held-out records."
+            f"{u['units']} units, {records} held-out records{worth}."
         )
     elif u["unit"] == "group":
         unit = (
             "The analysis unit is the imported group label, as requested: "
-            f"{u['units']} units, {records} held-out records."
+            f"{u['units']} units, {records} held-out records{worth}."
         )
     else:
         why = {
@@ -447,6 +543,9 @@ def _descriptions(summary: dict[str, Any]) -> list[str]:
             if summary["task"] == "classification"
             else "squared error"
         )
+        weight = (
+            " (a unit with more records weighs more)" if u["unit"] == "group" else ""
+        )
         test = u["difference"]["test"]
         exact = all(p["p_value_exact"] for p in tested)
         how = (
@@ -461,30 +560,55 @@ def _descriptions(summary: dict[str, Any]) -> list[str]:
         )
         sentences.append(
             "Each difference is tested with a two-sided paired sign-flip test of the summed "
-            f"per-unit difference in {measure}: under the null hypothesis that the two heads "
-            "are exchangeable within each unit, each unit's difference is equally likely to "
-            f"be positive or negative. {how}"
+            f"per-unit difference in {measure}{weight}: under the null hypothesis that the "
+            "two heads are exchangeable within each unit, each unit's difference is equally "
+            f"likely to be positive or negative. {how} The test relies only on that "
+            "exchangeability, not on how heavy the tails of the errors are."
         )
-    sentences += [
-        text
-        for text, warning in (
-            _interval_sentence(summary, q) for q in ("estimate", "difference")
+    sentences.append(
+        "Intervals are reported, and labelled with a confidence level, only as far as a "
+        "simulation of Studio's own methods supports, by the effective number of units: "
+        f"{ENVELOPE[summary['task']]}. Outside these conditions their coverage is unknown."
+    )
+    if summary["task"] == "regression":
+        sentences.append(
+            "The RMSE intervals assume that no small set of records or units dominates the "
+            "squared error, as when squared errors have finite variance; with heavier tails "
+            "they cover less, and no interval for a mean can guarantee its coverage without "
+            "such an assumption (Bahadur and Savage, 1956)."
         )
-        if not warning
-    ]
-    return sentences
+    return sentences + _interval_sentences(summary, warning=False)
 
 
 def _warnings(summary: dict[str, Any], unit_notes: list[str]) -> list[str]:
     """The caveats report.md states, figure.svg labels and the job result lists."""
+    u = summary["uncertainty"]
     notes = list(unit_notes)
-    notes += [
-        text
-        for text, warning in (
-            _interval_sentence(summary, q) for q in ("estimate", "difference")
+    reasons = {u[q]["withheld_because"] for q in ("estimate", "difference")}
+    if "dominant unit" in reasons:
+        largest = round(u["largest_share"] * u["records"])
+        notes.append(
+            f"One unit holds {largest} of the {u['records']} held-out records "
+            f"({_percent(u['largest_share'])}), so the comparison rests mostly on that unit "
+            f"and no interval is reported; {TEST_STILL}."
         )
-        if warning
-    ]
+    elif "few effective units" in reasons:
+        smallest = min(stats.SIMULATED_UNITS)
+        if u["unit"] == "group":
+            shape = (
+                f"the {u['units']} units are worth {_effective(u['effective_units'])} equal "
+                f"units (Kish's effective number), fewer than the {smallest} that were "
+                "simulated"
+            )
+        else:
+            n = u["records"]
+            shape = (
+                f"{n} record{'s are' if n != 1 else ' is'} fewer than the {smallest} that "
+                "were simulated"
+            )
+        notes.append(f"No interval is reported: {shape}; {TEST_STILL}.")
+    notes += _interval_sentences(summary, warning=True)
+    notes += _tail_warnings(summary)
     tested = summary["candidates"][1:]
     unreachable = [c for c in tested if c["primary"]["smallest_p"] > 0.05]
     if unreachable:
@@ -510,6 +634,8 @@ def _labels(summary: dict[str, Any]) -> list[str]:
     """Short forms for figure.svg."""
     u = summary["uncertainty"]
     labels = [f"{u['units']} {u['unit']} unit{'s' if u['units'] != 1 else ''}"]
+    if u["unit"] == "group":
+        labels[0] += f" ({_effective(u['effective_units'])} effective)"
     if u["unit_source"] != "split":
         labels[0] += f" ({u['unit_source']})"
     names = {"estimate": "head", "difference": "difference"}

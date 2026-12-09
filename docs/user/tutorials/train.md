@@ -185,24 +185,26 @@ print("Report:", result["paths"]["report"])
 The script reads the interval's level from the result instead of assuming one: Studio states a confidence level only where its simulations show that the interval earns it. It takes about 15 seconds and prints:
 
 ```text
-linear probe: RMSE 0.141, approximate interval 0.102 to 0.242
-mlp probe: RMSE 0.091, approximate interval 0.055 to 0.187
+linear probe: RMSE 0.141, no interval reported
+mlp probe: RMSE 0.091, no interval reported
 MLP minus linear: -0.050, approximate interval -0.125 to 0.026
 Sign-flip test: p = 0.176
-Warning: RMSE intervals for each head are approximate: in simulation (Gaussian and heavy-tailed errors, independent and grouped records), the Bonett-type log interval for the mean squared error contained the true value in 90.3–95.7% of test sets with 10 or more units, so no confidence level is claimed.
-Warning: Intervals for the differences are approximate: in simulation (Gaussian and heavy-tailed errors, independent and grouped records), the leave-one-unit-out jackknife t interval contained the true value in 92.7–95.2% of test sets with 10 or more units, so no confidence level is claimed.
+Warning: RMSE intervals for each head are not reported: in that simulation, the leave-one-unit-out jackknife t interval for the log mean squared error contained the true value in as few as 86.8% of test sets with 10 or more effective units; the paired sign-flip test still applies to the differences.
+Warning: Intervals for the differences are approximate: in that simulation, the leave-one-unit-out jackknife t interval contained the true value in 92.2–95.6% of test sets with 10 or more effective units, so no confidence level is claimed.
 Report: <data folder>/artifacts/<project>/comparison-<random>/report.md
 ```
 
 The last line shows the report's full path on your computer. The first job in `job_ids`, here the linear probe, is the **reference**. Studio first checks that both jobs used the same dataset, task, test records and targets, and refuses to compare them otherwise. The report folder in your data folder holds four files: `report.md`, readable in any Markdown viewer, which states how the uncertainty was computed and repeats the warnings; `figure.svg`, which plots each RMSE and the difference with their intervals and the p-value; `predictions.csv`, both probes' prediction for every test record; and `metrics.json`, every metric with the settings, split, seeds, test results and software versions. The [held-out evaluation guide](https://github.com/mbzuai-pai/ISD-Studio/blob/main/docs/development/bench-probes.md#compare-completed-heads) describes them in full.
 
-**How the uncertainty is computed.** The `split` column of this dataset keeps no groups of related records together, so Studio treats each of the 10 test records as an independent unit. (After a group or similarity split it would treat each group of related records as one unit.) To test the difference, it takes each record's squared error under the MLP minus its squared error under the linear probe. If the two probes were interchangeable, each of these 10 differences would be equally likely to favour either probe. The p-value is the share of all 1,024 ways of giving them signs that produce a total at least as large as the one observed. Studio also computes 95% intervals, but it labels them 95% only where its simulations show that they contain the true value at least about that often. With 10 records they do not quite, so the result calls them approximate and the warnings give the coverage that was measured.
+**How the uncertainty is computed.** The `split` column of this dataset keeps no groups of related records together, so Studio treats each of the 10 test records as an independent unit. (After a group or similarity split it would treat each group of related records as one unit.) To test the difference, it takes each record's squared error under the MLP minus its squared error under the linear probe. If the two probes were interchangeable, each of these 10 differences would be equally likely to favour either probe. The p-value is the share of all 1,024 ways of giving them signs that produce a total at least as large as the one observed. The test relies on nothing else, so it holds however unevenly the errors are spread.
+
+Studio also computes 95% intervals, but reports them only as far as its simulations show that they contain the true value about that often. For 10 records, an interval for one probe's RMSE did not (as little as 87% of the time), so none is reported. The interval for the difference came close (92–96%), so it is reported as approximate, and the warnings give the measured coverage. Both rest on an assumption the report states: that no small set of records dominates the squared error. With heavier-tailed errors they cover less.
 
 **What you can conclude.** On these 10 test records the MLP's predictions were closer to the true GC fraction: RMSE 0.091 against 0.141, and R² 0.91 against 0.80 (in the report's second table). Its ranking was slightly worse (Spearman 0.92 against 0.94). The test gives p = 0.18: if the two probes were interchangeable, a total difference at least this large would arise by chance about one time in six. The approximate interval for the difference, −0.125 to 0.026, includes 0. These records do not show that one probe has the lower error.
 
 **What you should not conclude.**
 
-- That the MLP is the better architecture for this task, or that the two are equally good. Ten records give the test little power: in Studio's simulation, it detected a real RMSE difference of 0.2 between heads with errors of size 1 and 1.2 only 9% of the time with 10 records, and 70% of the time with 100.
+- That the MLP is the better architecture for this task, or that the two are equally good. Ten records give the test little power: in Studio's simulation, it detected a real RMSE difference of 0.2 between heads with errors of size 1 and 1.2 only 9% of the time with 10 records, and 69% of the time with 100.
 - That the intervals cover retraining. They treat both trained probes as fixed and vary only which test records are drawn. Training on another split can move a probe's RMSE far more, as the table of random splits above shows for the linear probe.
 - That the result would hold with more data or other settings. The MLP has about 20,000 weights fitted to 40 training records. To compare architectures, repeat the comparison over several splits, or use a larger dataset.
 

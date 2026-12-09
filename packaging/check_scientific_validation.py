@@ -1990,7 +1990,14 @@ def reference_comparison(
     m = np.bincount(unit, minlength=g).astype(float)
     n = float(m.sum())
     z = stats.norm.ppf(0.975)
-    t = stats.t.ppf(0.975, g - 1) if g > 1 else math.nan
+    simulation = json.loads(COMPARISON_SIMULATION.read_text(encoding="utf-8"))
+    effective = n * n / float((m * m).sum())
+    df = (
+        max(1.0, effective - 1)
+        if simulation["degrees_of_freedom"] == "effective"
+        else g - 1
+    )
+    t = stats.t.ppf(0.975, df) if g > 1 else math.nan
     values = [
         np.array(
             [
@@ -2003,11 +2010,6 @@ def reference_comparison(
         for row in predictions
     ]
     sums = [np.bincount(unit, weights=v, minlength=g) for v in values]
-
-    def ratio_variance(s: Any) -> float:
-        r = s.sum() / n
-        zz = (s - r * m) / m.mean()
-        return float((zz**2).sum() / (g * (g - 1)))
 
     def cp(x: float, trials: float) -> list[float]:
         low = 0.0 if x <= 0 else float(stats.beta.ppf(0.025, x, trials - x + 1))
@@ -2050,6 +2052,20 @@ def reference_comparison(
 
     out = []
     single = g == len(labels)
+    kind = "records" if single else "groups"
+    check = simulation["tail_check"]
+    edges = [
+        int(e) for e in check["thresholds"]["estimate"][kind] if int(e) <= effective
+    ]
+
+    def dominated(quantity: str, contributions: Any) -> bool:
+        # The data check, when the committed simulation says it withholds intervals.
+        if task != "regression" or not check["withholds"] or not edges:
+            return False
+        threshold = check["thresholds"][quantity][kind][str(max(edges))]
+        share = float(np.abs(contributions).max() / np.abs(contributions).sum())
+        return bool(share > threshold)
+
     for j, v in enumerate(values):
         mean = float(v.mean())
         row: dict[str, Any] = {
@@ -2058,29 +2074,28 @@ def reference_comparison(
             "difference_interval": None,
             "p_value": None,
         }
-        if status["estimate"] != "withheld":
+        if status["estimate"] != "withheld" and not dominated("estimate", sums[j]):
             if task == "classification":
-                if single:
-                    row["interval"] = cp(float(v.sum()), n)
-                else:
-                    var = ratio_variance(sums[j])
-                    eff = (
-                        min(n, mean * (1 - mean) / var)
-                        if 0 < mean < 1 and var > 0
-                        else n
+                # Groups: the records as Kish's effective number of Bernoulli trials.
+                trials = n if single else effective
+                row["interval"] = cp(mean * trials, trials)
+            else:
+                leave = (sums[j].sum() - sums[j]) / (n - m)
+                if sums[j].sum() > 0 and leave.min() > 0:
+                    logs = np.log(leave)
+                    se = math.sqrt(
+                        (g - 1) / g * float(((logs - logs.mean()) ** 2).sum())
                     )
-                    eff *= (z / t) ** 2
-                    row["interval"] = cp(mean * eff, eff)
-            elif mean > 0:
-                c = g / (g - z)
-                se = math.sqrt(ratio_variance(sums[j])) / mean
-                row["interval"] = [
-                    math.sqrt(c * mean * math.exp(-t * c * se)),
-                    math.sqrt(c * mean * math.exp(t * c * se)),
-                ]
+                    centre = math.log(mean)
+                    row["interval"] = [
+                        math.exp((centre - t * se) / 2),
+                        math.exp((centre + t * se) / 2),
+                    ]
         if j:
             ref = values[0]
-            if status["difference"] != "withheld":
+            if status["difference"] != "withheld" and not dominated(
+                "difference", sums[j] - sums[0]
+            ):
                 if task == "classification":
                     cells = [
                         float(np.sum((v == 1) & (ref == 1))),
@@ -2089,12 +2104,7 @@ def reference_comparison(
                         float(np.sum((v == 0) & (ref == 0))),
                     ]
                     if not single:
-                        d = v - ref
-                        theta = d.mean()
-                        naive = float(((d - theta) ** 2).sum() / (n * (n - 1)))
-                        clustered = ratio_variance(sums[j] - sums[0])
-                        deff = max(1.0, clustered / naive) if naive > 0 else 1.0
-                        cells = [c * (z / t) ** 2 / deff for c in cells]
+                        cells = [c * effective / n for c in cells]
                     row["difference_interval"] = newcombe(*cells)
                 else:
                     total_a, total_b = sums[0].sum(), sums[j].sum()
@@ -2121,19 +2131,23 @@ def reference_comparison(
     return out
 
 
-def comparison_policy(task: str, quantity: str, units: int) -> tuple[str, float | None]:
-    """The status and level the committed simulation allows at this many units.
+def comparison_policy(
+    task: str, quantity: str, kind: str, effective_units: float, largest_share: float
+) -> tuple[str, float | None]:
+    """The status and level the committed simulation allows for units of this shape.
 
     Written from the rule in bench-probes.md, independently of isd_studio.comparison_stats:
-    the lowest coverage at this simulated size and above must reach 0.925 beyond Monte Carlo
+    no interval when one unit holds more than half of the records or there are fewer
+    effective units than simulated; otherwise the lowest coverage over every condition with
+    at least the applicable number of effective units must reach 0.925 beyond Monte Carlo
     error (lower 95% bound) for the label, and 0.90 to be reported as approximate.
     """
     results = json.loads(COMPARISON_SIMULATION.read_text(encoding="utf-8"))
-    table = {int(k): v for k, v in results["coverage"][task][quantity].items()}
-    sizes = [s for s in sorted(table) if s <= units]
-    if not sizes:
+    table = {int(k): v for k, v in results["coverage"][task][quantity][kind].items()}
+    sizes = [s for s in sorted(table) if s <= effective_units]
+    if largest_share > results["dominant_share"] or not sizes:
         return "withheld", None
-    low = min(table[s][0] for s in table if s >= sizes[-1])
+    low = table[sizes[-1]][0]
     error = 1.959963984540054 * math.sqrt(low * (1 - low) / results["sets"])
     if low - error >= results["label_coverage"]:
         return "labelled", 0.95
@@ -2269,7 +2283,10 @@ def area_compare(
         return
     claims = []
     for quantity in ("estimate", "difference"):
-        want_status, want_level = comparison_policy(task, quantity, u["units"])
+        kind = "records" if u["units"] == u["records"] else "groups"
+        want_status, want_level = comparison_policy(
+            task, quantity, kind, u["effective_units"], u["largest_share"]
+        )
         claims.append(
             u[quantity]["status"] == want_status and u[quantity]["level"] == want_level
         )

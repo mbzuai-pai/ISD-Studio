@@ -135,7 +135,15 @@ def test_export_joins_ids_in_reversed_order(stored: tuple[Jobs, int, int]) -> No
     assert "Excluded: 0" in text
     assert "| -0.333333 | not reported | 1 | 3 |" in text
     assert "Each trained head is treated as fixed" in text
-    assert "imported group label, as requested: 2 units, 3 held-out records" in text
+    assert (
+        "imported group label, as requested: 2 units, 3 held-out records, worth 1.8 equal "
+        "units (Kish's effective number)" in text
+    )
+    assert (
+        "One unit holds 2 of the 3 held-out records (66.7%), so the comparison rests mostly "
+        "on that unit and no interval is reported; the paired sign-flip test still applies "
+        "to the differences." in report["warnings"]
+    )
     assert "95%" not in text
     metrics = json.loads(Path(report["paths"]["metrics"]).read_text())
     assert metrics["candidates"][0]["split"]["assignments"]["r1"] == "validation"
@@ -148,13 +156,22 @@ def test_export_joins_ids_in_reversed_order(stored: tuple[Jobs, int, int]) -> No
         "exact_up_to_units": cs.EXACT_LIMIT,
         "replicates": cs.REPLICATES,
     }
-    withheld = {"status": "withheld", "level": None, "simulated_units": None}
+    withheld = {
+        "status": "withheld",
+        "level": None,
+        "withheld_because": "dominant unit",
+        "simulated_effective_units": None,
+    }
     assert metrics["uncertainty"] == {
         "unit": "group",
         "unit_rule": "imported group label",
         "unit_source": "requested",
         "units": 2,
         "records": 3,
+        "effective_units": pytest.approx(9 / 5),
+        "largest_share": pytest.approx(2 / 3),
+        "degrees_of_freedom": 1.0,
+        "tail_check": None,
         "seed": 42,
         "nominal_level": 0.95,
         "estimate": {
@@ -172,7 +189,7 @@ def test_export_joins_ids_in_reversed_order(stored: tuple[Jobs, int, int]) -> No
     }
     assert "bootstrap" not in metrics
     # metrics.json, the job result and report.md state the same warnings.
-    assert metrics["warnings"] == report["warnings"] and len(report["warnings"]) == 3
+    assert metrics["warnings"] == report["warnings"] and len(report["warnings"]) == 2
     assert all(w in text for w in report["warnings"])
     assert metrics["software"]["python"] == platform.python_version()
     assert metrics["software"]["isd_studio"]
@@ -445,12 +462,21 @@ def _candidates(task: str, k: int = 2) -> list[dict[str, Any]]:
 
 
 def _build(
-    task: str, units: int, records_per_unit: int = 1, heads: int = 2, seed: int = 3
+    task: str,
+    units: int,
+    records_per_unit: int = 1,
+    heads: int = 2,
+    seed: int = 3,
+    sizes: list[int] | None = None,
 ) -> dict[str, Any]:
-    """A summary from simulated heads, as compare_job builds it (without jobs or files)."""
+    """A summary from simulated heads, as compare_job builds it (without jobs or files).
+
+    ``sizes`` gives each unit's number of records instead of ``records_per_unit``.
+    """
     rng = random.Random(seed)
-    n = units * records_per_unit
-    labels = [str(i // records_per_unit) for i in range(n)]
+    sizes = sizes or [records_per_unit] * units
+    labels = [str(g) for g, m in enumerate(sizes) for _ in range(m)]
+    n = len(labels)
     if task == "classification":
         truth: list[str | float] = [rng.choice("AB") for _ in range(n)]
         preds: list[list[str | float]] = [
@@ -462,7 +488,7 @@ def _build(
         preds = [
             [float(t) + rng.gauss(0, 0.5 + h / 4) for t in truth] for h in range(heads)
         ]
-    kind: Literal["record", "group"] = "record" if records_per_unit == 1 else "group"
+    kind: Literal["record", "group"] = "record" if max(sizes) == 1 else "group"
     unit = reports.AnalysisUnit(
         kind,
         labels if kind == "group" else [f"r{i}" for i in range(n)],
@@ -499,16 +525,42 @@ def test_analysis_handles_a_single_unit() -> None:
     assert primaries[0]["p_value"] is None and primaries[0]["difference"] == 0
 
 
+SHAPES: list[tuple[int, int, list[int] | None]] = [
+    (1, 1, None),
+    (4, 1, None),
+    (5, 1, None),
+    (9, 1, None),
+    (10, 1, None),
+    (29, 1, None),
+    (30, 1, None),
+    (100, 1, None),
+    (5, 100, None),  # few large units
+    (30, 20, None),
+    (10, 0, [100] + [4] * 9),  # one unit holds most of the records
+    (30, 0, [60] + [3] * 29),  # one large unit, 11 effective units
+    (40, 0, [1, 2, 3, 4, 5, 6, 7, 30] * 5),
+]
+
+
+def _evidence(summary: dict[str, Any], quantity: cs.Quantity) -> cs.Evidence:
+    u = summary["uncertainty"]
+    kind: cs.Kind = "records" if u["units"] == u["records"] else "groups"
+    table = cs.COVERAGE[(cast(cs.Task, summary["task"]), quantity, kind)]
+    return cs.decide(table, u["effective_units"], u["largest_share"])
+
+
 @pytest.mark.parametrize("task", ["classification", "regression"])
-@pytest.mark.parametrize("units", [1, 4, 5, 9, 10, 29, 30, 31, 100])
-def test_intervals_are_null_exactly_where_not_reported(task: str, units: int) -> None:
-    summary = _build(task, units)
+@pytest.mark.parametrize(("units", "per", "sizes"), SHAPES)
+def test_intervals_are_null_exactly_where_not_reported(
+    task: str, units: int, per: int, sizes: list[int] | None
+) -> None:
+    summary = _build(task, units, per, sizes=sizes)
     u = summary["uncertainty"]
     for quantity, key in (
         ("estimate", "interval"),
         ("difference", "difference_interval"),
     ):
-        e = cs.evidence(cast(cs.Task, task), cast(cs.Quantity, quantity), units)
+        e = _evidence(summary, cast(cs.Quantity, quantity))
         assert u[quantity]["status"] == e.status and u[quantity]["level"] == e.level
         for i, c in enumerate(summary["candidates"]):
             value = c["primary"][key]
@@ -523,18 +575,18 @@ def test_intervals_are_null_exactly_where_not_reported(task: str, units: int) ->
 
 
 @pytest.mark.parametrize("task", ["classification", "regression"])
-@pytest.mark.parametrize("units", [3, 5, 10, 20, 30, 50, 100])
+@pytest.mark.parametrize(("units", "per", "sizes"), SHAPES)
 def test_no_output_states_95_percent_unless_the_simulation_earns_it(
-    tmp_path: Path, task: str, units: int
+    tmp_path: Path, task: str, units: int, per: int, sizes: list[int] | None
 ) -> None:
-    summary = _build(task, units)
+    summary = _build(task, units, per, sizes=sizes)
     report = reports._markdown(summary)
     reports._figure(tmp_path / "figure.svg", summary)
     figure = (tmp_path / "figure.svg").read_text(encoding="utf-8")
     labelled = [
         q
         for q in ("estimate", "difference")
-        if cs.evidence(cast(cs.Task, task), q, units).status == "labelled"
+        if _evidence(summary, q).status == "labelled"
     ]
     for quantity in ("estimate", "difference"):
         b = summary["uncertainty"][quantity]
@@ -551,12 +603,47 @@ def test_report_does_not_claim_an_interval_from_one_unit(tmp_path: Path) -> None
     text = reports._markdown(summary)
     assert "Interval" in text and "not reported" in text and "95%" not in text
     assert (
-        "RMSE intervals for each head are not reported: 1 unit is fewer than the 5 that "
-        "were simulated." in text
+        "No interval is reported: 1 record is fewer than the 5 that were simulated; the "
+        "paired sign-flip test still applies to the differences." in text
     )
     reports._figure(tmp_path / "figure.svg", summary)
     figure = (tmp_path / "figure.svg").read_text()
     assert "no head intervals" in figure and "95%" not in figure
+
+
+def test_a_dominant_unit_rules_out_every_interval_and_says_why(tmp_path: Path) -> None:
+    summary = _build("classification", 10, sizes=[100] + [4] * 9)
+    u = summary["uncertainty"]
+    assert u["largest_share"] == pytest.approx(100 / 136)
+    assert u["effective_units"] == pytest.approx(136**2 / (10_000 + 9 * 16))
+    for quantity in ("estimate", "difference"):
+        assert u[quantity]["status"] == "withheld"
+        assert u[quantity]["withheld_because"] == "dominant unit"
+    assert summary["warnings"][0] == (
+        "One unit holds 100 of the 136 held-out records (73.5%), so the comparison rests "
+        "mostly on that unit and no interval is reported; the paired sign-flip test still "
+        "applies to the differences."
+    )
+    assert all(
+        c["primary"]["interval"] is None and c["primary"]["difference_interval"] is None
+        for c in summary["candidates"]
+    )
+    assert "95%" not in reports._markdown(summary)
+
+
+def test_unequal_units_are_judged_by_their_effective_number() -> None:
+    # 30 units, one holding 80 of 167 records: under half, but worth 4.19 equal units.
+    summary = _build("regression", 30, sizes=[80] + [3] * 29)
+    u = summary["uncertainty"]
+    assert u["effective_units"] == pytest.approx(167**2 / (6400 + 29 * 9))
+    assert u["largest_share"] < cs.DOMINANT_SHARE
+    for quantity in ("estimate", "difference"):
+        assert u[quantity]["withheld_because"] == "few effective units"
+    assert summary["warnings"][0] == (
+        "No interval is reported: the 30 units are worth 4.1 equal units (Kish's effective "
+        "number), fewer than the 5 that were simulated; the paired sign-flip test still "
+        "applies to the differences."
+    )
 
 
 def test_p_values_are_adjusted_for_nothing_and_say_so() -> None:
@@ -615,10 +702,35 @@ FIXED = (
     "Each trained head is treated as fixed: the intervals and tests reflect which records "
     "happened to be held out, not variation from retraining with other seeds or training data."
 )
+ENVELOPE = {
+    "regression": (
+        "Intervals are reported, and labelled with a confidence level, only as far as a "
+        "simulation of Studio's own methods supports, by the effective number of units: "
+        "Gaussian and t5 errors, per record and per unit; units of 1 to 100 records with "
+        "intra-class correlation 0.05 to 0.9, of equal or very unequal sizes. Outside these "
+        "conditions their coverage is unknown."
+    ),
+    "classification": (
+        "Intervals are reported, and labelled with a confidence level, only as far as a "
+        "simulation of Studio's own methods supports, by the effective number of units: "
+        "accuracies from 0.5 to 0.99; units of 1 to 100 records with intra-class correlation "
+        "0.05 to 0.9 on the latent scale, of equal or very unequal sizes. Outside these "
+        "conditions their coverage is unknown."
+    ),
+}
+RMSE_HEAD = "leave-one-unit-out jackknife t interval for the log mean squared error"
+ASSUMPTION = (
+    "The RMSE intervals assume that no small set of records or units dominates the squared "
+    "error, as when squared errors have finite variance; with heavier tails they cover less, "
+    "and no interval for a mean can guarantee its coverage without such an assumption "
+    "(Bahadur and Savage, 1956)."
+)
+STILL = "the paired sign-flip test still applies to the differences"
 
 
-def _test_sentence(task: str, exact: bool) -> str:
+def _test_sentence(task: str, exact: bool, groups: bool = False) -> str:
     measure = "correct records" if task == "classification" else "squared error"
+    weight = " (a unit with more records weighs more)" if groups else ""
     how = (
         "Its p-values count every sign pattern of the units that differ (exact)."
         if exact
@@ -628,144 +740,172 @@ def _test_sentence(task: str, exact: bool) -> str:
     )
     return (
         "Each difference is tested with a two-sided paired sign-flip test of the summed "
-        f"per-unit difference in {measure}: under the null hypothesis that the two heads are "
-        f"exchangeable within each unit, each unit's difference is equally likely to be "
-        f"positive or negative. {how}"
+        f"per-unit difference in {measure}{weight}: under the null hypothesis that the two "
+        "heads are exchangeable within each unit, each unit's difference is equally likely "
+        f"to be positive or negative. {how} The test relies only on that exchangeability, "
+        "not on how heavy the tails of the errors are."
     )
 
 
-@pytest.mark.parametrize(
-    ("task", "units", "sentences", "label"),
-    [
-        (
-            "regression",
-            4,
-            [
-                (
-                    "The analysis unit is the record: the split kept no groups together, so the 4 "
-                    "held-out records are treated as independent."
-                ),
-                FIXED,
-                _test_sentence("regression", True),
-                (
-                    "RMSE intervals for each head are not reported: 4 units are fewer than the 5 "
-                    "that were simulated."
-                ),
-                (
-                    "Intervals for the differences are not reported: 4 units are fewer than the 5 "
-                    "that were simulated."
-                ),
-                (
-                    "The sign-flip test cannot give a p-value below 0.05 for job 2 (4 units differ, "
-                    "smallest possible p 0.125)."
-                ),
-            ],
+def _records(n: int) -> str:
+    return (
+        f"The analysis unit is the record: the split kept no groups together, so the {n} "
+        "held-out records are treated as independent."
+    )
+
+
+PINNED_CASES: list[tuple[str, int, int, list[str], str]] = [
+    (
+        "regression",
+        4,
+        1,
+        [
+            _records(4),
+            FIXED,
+            _test_sentence("regression", True),
+            ENVELOPE["regression"],
+            ASSUMPTION,
+            f"No interval is reported: 4 records are fewer than the 5 that were simulated; {STILL}.",
             (
-                "4 record units · no head intervals · no difference intervals · p: paired sign-flip "
-                "test · see warnings in report.md"
+                "The sign-flip test cannot give a p-value below 0.05 for job 2 (4 units differ, "
+                "smallest possible p 0.125)."
             ),
-        ),
+        ],
         (
-            "regression",
-            7,
-            [
-                (
-                    "The analysis unit is the record: the split kept no groups together, so the 7 "
-                    "held-out records are treated as independent."
-                ),
-                FIXED,
-                _test_sentence("regression", True),
-                (
-                    "RMSE intervals for each head are not reported: in simulation (Gaussian and "
-                    "heavy-tailed errors, independent and grouped records), the Bonett-type log "
-                    "interval for the mean squared error contained the true value in as few as "
-                    "85.0% of test sets with 5 or more units."
-                ),
-                (
-                    "Intervals for the differences are not reported: in simulation (Gaussian and "
-                    "heavy-tailed errors, independent and grouped records), the leave-one-unit-out "
-                    "jackknife t interval contained the true value in as few as 85.0% of test sets "
-                    "with 5 or more units."
-                ),
-            ],
-            (
-                "7 record units · no head intervals · no difference intervals · p: paired sign-flip "
-                "test · see warnings in report.md"
-            ),
+            "4 record units · no head intervals · no difference intervals · p: paired sign-flip "
+            "test · see warnings in report.md"
         ),
+    ),
+    (
+        "regression",
+        7,
+        1,
+        [
+            _records(7),
+            FIXED,
+            _test_sentence("regression", True),
+            ENVELOPE["regression"],
+            ASSUMPTION,
+            (
+                f"RMSE intervals for each head are not reported: in that simulation, the {RMSE_HEAD} "
+                "contained the true value in as few as 85.0% of test sets with 5 or more "
+                f"effective units; {STILL}."
+            ),
+            (
+                "Intervals for the differences are not reported: in that simulation, the "
+                "leave-one-unit-out jackknife t interval contained the true value in as few as "
+                f"85.0% of test sets with 5 or more effective units; {STILL}."
+            ),
+        ],
         (
-            "classification",
-            12,
-            [
-                (
-                    "The analysis unit is the record: the split kept no groups together, so the 12 "
-                    "held-out records are treated as independent."
-                ),
-                FIXED,
-                _test_sentence("classification", True),
-                (
-                    "Accuracy intervals for each head are approximate: in simulation (accuracies near "
-                    "0.8 and 0.95, independent and grouped records), the Clopper-Pearson exact "
-                    "interval contained the true value in 91.0–97.0% of test sets with 10 or more "
-                    "units, so no confidence level is claimed."
-                ),
-                (
-                    "Intervals for the differences are approximate: in simulation (accuracies near "
-                    "0.8 and 0.95, independent and grouped records), the Newcombe hybrid score "
-                    "interval for paired proportions contained the true value in 91.0–97.0% of test "
-                    "sets with 10 or more units, so no confidence level is claimed."
-                ),
-                (
-                    "The sign-flip test cannot give a p-value below 0.05 for job 2 (4 units "
-                    "differ, smallest possible p 0.125)."
-                ),
-            ],
-            (
-                "12 record units · approximate head intervals · approximate difference intervals · "
-                "p: paired sign-flip test · see warnings in report.md"
-            ),
+            "7 record units · no head intervals · no difference intervals · p: paired sign-flip "
+            "test · see warnings in report.md"
         ),
+    ),
+    (
+        "classification",
+        12,
+        1,
+        [
+            _records(12),
+            FIXED,
+            _test_sentence("classification", True),
+            ENVELOPE["classification"],
+            (
+                "Accuracy intervals for each head are approximate: in that simulation, the "
+                "Clopper-Pearson exact interval contained the true value in 91.0–97.0% of test "
+                "sets with 10 or more effective units, so no confidence level is claimed."
+            ),
+            (
+                "Intervals for the differences are approximate: in that simulation, the Newcombe "
+                "hybrid score interval for paired proportions contained the true value in "
+                "91.0–97.0% of test sets with 10 or more effective units, so no confidence level "
+                "is claimed."
+            ),
+            (
+                "The sign-flip test cannot give a p-value below 0.05 for job 2 (4 units differ, "
+                "smallest possible p 0.125)."
+            ),
+        ],
         (
-            "regression",
-            40,
-            [
-                (
-                    "The analysis unit is the record: the split kept no groups together, so the 40 "
-                    "held-out records are treated as independent."
-                ),
-                FIXED,
-                _test_sentence("regression", False),
-                (
-                    "RMSE intervals for each head are computed at 95% with the Bonett-type log "
-                    "interval for the mean squared error; in simulation (Gaussian and heavy-tailed "
-                    "errors, independent and grouped records), they contained the true value in "
-                    "95.0–97.0% of test sets with 30 or more units."
-                ),
-                (
-                    "Intervals for the differences are computed at 95% with the leave-one-unit-out "
-                    "jackknife t interval; in simulation (Gaussian and heavy-tailed errors, "
-                    "independent and grouped records), they contained the true value in 95.0–97.0% "
-                    "of test sets with 30 or more units."
-                ),
-            ],
-            (
-                "40 record units · 95% head intervals · 95% difference intervals · p: paired "
-                "sign-flip test"
-            ),
+            "12 record units · approximate head intervals · approximate difference intervals · "
+            "p: paired sign-flip test · see warnings in report.md"
         ),
-    ],
-)
+    ),
+    (
+        "regression",
+        12,
+        3,
+        [
+            (
+                "The analysis unit is the imported group label, as requested: 12 units, 36 "
+                "held-out records, worth 12 equal units (Kish's effective number)."
+            ),
+            FIXED,
+            _test_sentence("regression", True, groups=True),
+            ENVELOPE["regression"],
+            ASSUMPTION,
+            (
+                f"RMSE intervals for each head are approximate: in that simulation, the {RMSE_HEAD} "
+                "contained the true value in 91.0–97.0% of test sets with 10 or more effective "
+                "units, so no confidence level is claimed."
+            ),
+            (
+                "Intervals for the differences are approximate: in that simulation, the "
+                "leave-one-unit-out jackknife t interval contained the true value in 91.0–97.0% "
+                "of test sets with 10 or more effective units, so no confidence level is claimed."
+            ),
+        ],
+        (
+            "12 group units (12 effective) (requested) · approximate head intervals · approximate "
+            "difference intervals · p: paired sign-flip test · see warnings in report.md"
+        ),
+    ),
+    (
+        "regression",
+        40,
+        1,
+        [
+            _records(40),
+            FIXED,
+            _test_sentence("regression", False),
+            ENVELOPE["regression"],
+            ASSUMPTION,
+            (
+                f"RMSE intervals for each head are computed at 95% with the {RMSE_HEAD}; in that "
+                "simulation they contained the true value in 95.0–97.0% of test sets with 30 or "
+                "more effective units."
+            ),
+            (
+                "Intervals for the differences are computed at 95% with the leave-one-unit-out "
+                "jackknife t interval; in that simulation they contained the true value in "
+                "95.0–97.0% of test sets with 30 or more effective units."
+            ),
+        ],
+        (
+            "40 record units · 95% head intervals · 95% difference intervals · p: paired "
+            "sign-flip test"
+        ),
+    ),
+]
+
+
+@pytest.mark.parametrize(("task", "units", "per", "sentences", "label"), PINNED_CASES)
 def test_report_and_figure_text_about_uncertainty_is_pinned(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     task: str,
     units: int,
+    per: int,
     sentences: list[str],
     label: str,
 ) -> None:
     for quantity in ("estimate", "difference"):
-        monkeypatch.setitem(cs.COVERAGE, (cast(cs.Task, task), quantity), PINNED)
-    summary = _build(task, units)
+        for kind in ("records", "groups"):
+            monkeypatch.setitem(
+                cs.COVERAGE, (cast(cs.Task, task), quantity, kind), PINNED
+            )
+    summary = _build(task, units, per)
     metric = "accuracy: higher" if task == "classification" else "RMSE: lower"
     paragraph = (
         f"{metric} is better. Differences are candidate minus reference. "
@@ -775,7 +915,7 @@ def test_report_and_figure_text_about_uncertainty_is_pinned(
     reports._figure(tmp_path / "figure.svg", summary)
     figure = (tmp_path / "figure.svg").read_text(encoding="utf-8")
     first, rest = label.split(" · ", 1)
-    assert f">n = {units} / {units} · 0 excluded · {first}</text>" in figure
+    assert f">n = {units * per} / {units * per} · 0 excluded · {first}</text>" in figure
     assert f">{rest}</text>" in figure
 
 

@@ -16,21 +16,40 @@ GATE = load()
 
 @pytest.mark.parametrize("task", ["classification", "regression"])
 @pytest.mark.parametrize("quantity", ["estimate", "difference"])
-def test_gate_policy_is_studio_policy(task: cs.Task, quantity: cs.Quantity) -> None:
-    for units in range(1, 130):
-        e = cs.evidence(task, quantity, units)
-        assert GATE.comparison_policy(task, quantity, units) == (e.status, e.level)
+@pytest.mark.parametrize("kind", ["records", "groups"])
+def test_gate_policy_is_studio_policy(
+    task: cs.Task, quantity: cs.Quantity, kind: cs.Kind
+) -> None:
+    table = cs.COVERAGE[(task, quantity, kind)]
+    for tenths in range(10, 1300, 3):
+        for share in (0.01, 0.3, 0.5, 0.51, 0.9):
+            e = cs.decide(table, tenths / 10, share)
+            got = GATE.comparison_policy(task, quantity, kind, tenths / 10, share)
+            assert got == (e.status, e.level)
+
+
+SHAPES: list[list[int]] = [
+    [1] * 4,
+    [1] * 12,
+    [1] * 40,
+    [3] * 8,
+    [2] * 35,
+    [100] * 5,
+    [1, 2, 3, 4, 5, 6, 7] * 4,
+    [40] + [2] * 30,
+]
 
 
 @pytest.mark.parametrize("task", ["classification", "regression"])
-@pytest.mark.parametrize(("units", "size"), [(4, 1), (12, 1), (40, 1), (8, 3), (35, 2)])
-def test_gate_recomputes_what_studio_reports(task: str, units: int, size: int) -> None:
+@pytest.mark.parametrize("sizes", SHAPES)
+def test_gate_recomputes_what_studio_reports(task: str, sizes: list[int]) -> None:
     # The gate's independent recomputation uses NumPy and SciPy, which CI does not install.
     pytest.importorskip("numpy")
     pytest.importorskip("scipy")
-    rng = random.Random(units * 7 + size)
-    n = units * size
-    labels = [str(i // size) for i in range(n)]
+    rng = random.Random(len(sizes) * 7 + sizes[0])
+    labels = [str(g) for g, m in enumerate(sizes) for _ in range(m)]
+    n = len(labels)
+    size = max(sizes)
     truth: list[Any]
     if task == "classification":
         truth = [rng.choice("AB") for _ in range(n)]

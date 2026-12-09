@@ -14,16 +14,26 @@
     "unit_source": "fallback",
     "units": 5,
     "records": 5,
+    "effective_units": 5.0,
+    "largest_share": 0.2,
+    "degrees_of_freedom": 4.0,
     "seed": 42,
     "nominal_level": 0.95,
+    "tail_check": {
+      "statistic": "largest unit's share of the squared error, and of the absolute unit-level difference",
+      "estimate_threshold": 0.967,
+      "difference_threshold": 0.937,
+      "withholds": false
+    },
     "estimate": {
-      "method": "Bonett-type log interval for the mean squared error",
-      "status": "approximate",
+      "method": "leave-one-unit-out jackknife t interval for the log mean squared error",
+      "status": "withheld",
       "level": null,
-      "simulated_units": 5,
+      "withheld_because": "low simulated coverage",
+      "simulated_effective_units": 5,
       "simulated_coverage": [
-        0.903,
-        0.982
+        0.8675,
+        0.949
       ]
     },
     "difference": {
@@ -31,10 +41,11 @@
       "method": "leave-one-unit-out jackknife t interval",
       "status": "approximate",
       "level": null,
-      "simulated_units": 5,
+      "withheld_because": null,
+      "simulated_effective_units": 5,
       "simulated_coverage": [
-        0.9265,
-        0.9515
+        0.9215,
+        0.956
       ],
       "test": {
         "method": "paired sign-flip test",
@@ -145,16 +156,15 @@
       },
       "primary": {
         "estimate": 0.06363339534435992,
-        "interval": [
-          0.017354594349954802,
-          0.3837487753638138
-        ],
+        "interval": null,
         "difference": 0.0,
         "difference_interval": null,
         "p_value": null,
         "p_value_exact": null,
         "smallest_p": null,
-        "differing_units": null
+        "differing_units": null,
+        "squared_error_share": 0.7114245638524389,
+        "difference_share": null
       }
     },
     {
@@ -251,10 +261,7 @@
       },
       "primary": {
         "estimate": 0.07519352218489998,
-        "interval": [
-          0.02050173943396188,
-          0.45358786031790044
-        ],
+        "interval": null,
         "difference": 0.011560126840540058,
         "difference_interval": [
           -0.11891247580023673,
@@ -263,14 +270,16 @@
         "p_value": 0.75,
         "p_value_exact": true,
         "smallest_p": 0.0625,
-        "differing_units": 5
+        "differing_units": 5,
+        "squared_error_share": 0.7222096091945356,
+        "difference_share": 0.4584184179803266
       }
     }
   ],
   "warnings": [
     "Jobs 5 and 7 used a similarity split saved without the unit of each record, so the held-out records are analysed as independent units: when held-out records are related, the intervals are too narrow and the test finds differences too often.",
-    "RMSE intervals for each head are approximate: in simulation (Gaussian and heavy-tailed errors, independent and grouped records), the Bonett-type log interval for the mean squared error contained the true value in 90.3\u201398.2% of test sets with 5 or more units, so no confidence level is claimed.",
-    "Intervals for the differences are approximate: in simulation (Gaussian and heavy-tailed errors, independent and grouped records), the leave-one-unit-out jackknife t interval contained the true value in 92.7\u201395.2% of test sets with 5 or more units, so no confidence level is claimed.",
+    "RMSE intervals for each head are not reported: in that simulation, the leave-one-unit-out jackknife t interval for the log mean squared error contained the true value in as few as 86.8% of test sets with 5 or more effective units; the paired sign-flip test still applies to the differences.",
+    "Intervals for the differences are approximate: in that simulation, the leave-one-unit-out jackknife t interval contained the true value in 92.2\u201395.6% of test sets with 5 or more effective units, so no confidence level is claimed.",
     "The sign-flip test cannot give a p-value below 0.05 for job 7 (5 units differ, smallest possible p 0.0625)."
   ]
 }

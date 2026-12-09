@@ -24,6 +24,8 @@ LEVEL = 0.95
 SIMULATED_UNITS = (5, 10, 20, 30, 50, 100)
 Task = Literal["classification", "regression"]
 Quantity = Literal["estimate", "difference"]
+# Records as units (independent records) or groups of records: separate methods and evidence.
+Kind = Literal["records", "groups"]
 Status = Literal["labelled", "approximate", "withheld"]
 
 # An interval keeps its nominal 95% label only where its simulated coverage is at least
@@ -35,60 +37,139 @@ Status = Literal["labelled", "approximate", "withheld"]
 # reported.
 LABEL_COVERAGE = 0.925
 APPROXIMATE_COVERAGE = 0.90
-SIMULATED_SETS = 4000
+SIMULATED_SETS = 2000
+# No interval is reported when one unit holds more than this share of the held-out records.
+DOMINANT_SHARE = 0.5
 
-# Lowest and highest coverage of each shipped interval over the simulated conditions, by
-# number of units: results/comparison_methods.json, "policy" (tests/test_comparison_stats.py
-# checks that the two agree).
-COVERAGE: dict[tuple[Task, Quantity], dict[int, tuple[float, float]]] = {
-    ("classification", "estimate"): {
-        5: (0.9762, 0.9988),
-        10: (0.9647, 0.997),
-        20: (0.9607, 0.9832),
-        30: (0.9595, 0.9828),
-        50: (0.9545, 0.9898),
-        100: (0.9525, 0.984),
+# Lowest and highest coverage of each shipped interval over the simulated conditions with
+# at least this many effective units, for records and for groups as units:
+# results/comparison_methods.json, "coverage" (tests/test_comparison_stats.py checks that the
+# two agree). Filled from the committed simulation.
+COVERAGE: dict[tuple[Task, Quantity, Kind], dict[int, tuple[float, float]]] = {
+    ("classification", "estimate", "records"): {
+        5: (0.952, 1.0),
+        10: (0.952, 0.997),
+        20: (0.952, 0.997),
+        30: (0.952, 0.997),
+        50: (0.967, 0.9845),
+        100: (0.967, 0.9845),
     },
-    ("classification", "difference"): {
-        5: (1.0, 1.0),
-        10: (0.997, 0.9998),
-        20: (0.9818, 1.0),
-        30: (0.97, 1.0),
-        50: (0.958, 0.999),
-        100: (0.959, 0.9968),
+    ("classification", "estimate", "groups"): {
+        5: (0.9705, 1.0),
+        10: (0.9705, 1.0),
+        20: (0.9705, 1.0),
+        30: (0.975, 1.0),
+        50: (0.975, 1.0),
+        100: (0.9855, 1.0),
     },
-    ("regression", "estimate"): {
-        5: (0.964, 0.982),
-        10: (0.9343, 0.957),
-        20: (0.9143, 0.9507),
-        30: (0.9085, 0.9473),
-        50: (0.903, 0.9455),
-        100: (0.912, 0.9515),
+    ("classification", "difference", "records"): {
+        5: (0.948, 1.0),
+        10: (0.948, 1.0),
+        20: (0.948, 1.0),
+        30: (0.948, 1.0),
+        50: (0.948, 1.0),
+        100: (0.948, 1.0),
     },
-    ("regression", "difference"): {
-        5: (0.9267, 0.9377),
-        10: (0.9285, 0.9403),
-        20: (0.9265, 0.9445),
-        30: (0.9383, 0.9515),
-        50: (0.938, 0.9473),
-        100: (0.9387, 0.9493),
+    ("classification", "difference", "groups"): {
+        5: (0.999, 1.0),
+        10: (0.999, 1.0),
+        20: (0.999, 1.0),
+        30: (0.999, 1.0),
+        50: (0.9995, 1.0),
+        100: (1.0, 1.0),
+    },
+    ("regression", "estimate", "records"): {
+        5: (0.8675, 0.949),
+        10: (0.8675, 0.949),
+        20: (0.8835, 0.949),
+        30: (0.889, 0.949),
+        50: (0.889, 0.949),
+        100: (0.911, 0.9435),
+    },
+    ("regression", "estimate", "groups"): {
+        5: (0.857, 0.9695),
+        10: (0.857, 0.9635),
+        20: (0.858, 0.9555),
+        30: (0.8715, 0.9555),
+        50: (0.8865, 0.9555),
+        100: (0.903, 0.9515),
+    },
+    ("regression", "difference", "records"): {
+        5: (0.9215, 0.956),
+        10: (0.9215, 0.956),
+        20: (0.9215, 0.956),
+        30: (0.9285, 0.956),
+        50: (0.9355, 0.956),
+        100: (0.948, 0.956),
+    },
+    ("regression", "difference", "groups"): {
+        5: (0.8815, 0.972),
+        10: (0.882, 0.9615),
+        20: (0.885, 0.9615),
+        30: (0.9, 0.9565),
+        50: (0.932, 0.9565),
+        100: (0.932, 0.9565),
     },
 }
+
+# Regression data check: the share of the total squared error (one head) or of the total
+# absolute unit-level difference (a paired difference) that the largest unit contributes.
+# Thresholds, by quantity, unit kind and effective-units band, are the 99th percentile of
+# that share inside the simulated envelope (results/comparison_methods.json, "tail_check").
+# Above the threshold the result warns. The interval would also be withheld only if the
+# committed simulation showed that this raises coverage under t3 errors by at least 0.02 in
+# every band; it lowered it slightly instead (by 0.005 to 0.017), so the check only warns
+# (CHECK_WITHHOLDS, recorded in the same file).
+TAIL_CHECK: dict[tuple[Quantity, Kind], dict[int, float]] = {
+    ("estimate", "records"): {
+        5: 0.967,
+        10: 0.858,
+        20: 0.754,
+        30: 0.669,
+        50: 0.581,
+        100: 0.457,
+    },
+    ("estimate", "groups"): {
+        5: 0.934,
+        10: 0.837,
+        20: 0.748,
+        30: 0.672,
+        50: 0.554,
+        100: 0.451,
+    },
+    ("difference", "records"): {
+        5: 0.937,
+        10: 0.832,
+        20: 0.72,
+        30: 0.662,
+        50: 0.569,
+        100: 0.437,
+    },
+    ("difference", "groups"): {
+        5: 0.932,
+        10: 0.835,
+        20: 0.722,
+        30: 0.634,
+        50: 0.553,
+        100: 0.418,
+    },
+}
+CHECK_WITHHOLDS = False
 
 # Names of the shipped methods, as metrics.json and the job result state them.
 METHODS: dict[tuple[Task, Quantity], tuple[str, str]] = {
     # (method with record units, method with group units)
     ("classification", "estimate"): (
         "Clopper-Pearson exact interval",
-        "Clopper-Pearson interval on the Korn-Graubard effective sample size",
+        "Clopper-Pearson interval on Kish's effective number of units",
     ),
     ("classification", "difference"): (
         "Newcombe hybrid score interval for paired proportions",
-        "Newcombe hybrid score interval on design-effect-adjusted counts",
+        "Newcombe hybrid score interval on counts scaled to Kish's effective number of units",
     ),
     ("regression", "estimate"): (
-        "Bonett-type log interval for the mean squared error",
-        "Bonett-type log interval for the mean squared error, cluster-robust",
+        "leave-one-unit-out jackknife t interval for the log mean squared error",
+        "leave-one-unit-out jackknife t interval for the log mean squared error",
     ),
     ("regression", "difference"): (
         "leave-one-unit-out jackknife t interval",
@@ -199,20 +280,26 @@ class Units:
     def singletons(self) -> bool:
         return self.count == len(self.index)
 
+    @property
+    def effective(self) -> float:
+        """Kish's effective number of units, (sum of sizes)^2 / sum of squared sizes.
+
+        It equals the number of units when they are the same size, and falls towards 1 as
+        one unit holds more of the records.
+        """
+        sizes = self.sizes
+        return math.fsum(sizes) ** 2 / math.fsum(m * m for m in sizes)
+
+    @property
+    def largest_share(self) -> float:
+        """The share of the records held by the largest unit."""
+        return max(self.sizes) / len(self.index)
+
     def sums(self, values: Sequence[float]) -> list[float]:
         parts: list[list[float]] = [[] for _ in range(self.count)]
         for unit, value in zip(self.index, values, strict=True):
             parts[unit].append(value)
         return [math.fsum(part) for part in parts]
-
-
-def _ratio_variance(sums: Sequence[float], sizes: Sequence[int]) -> float:
-    """Cluster-robust variance of sum(sums) / sum(sizes): linearised, with G / (G - 1)."""
-    groups, total = len(sizes), math.fsum(sizes)
-    ratio = math.fsum(sums) / total
-    mean_size = total / groups
-    z = [(s - ratio * m) / mean_size for s, m in zip(sums, sizes, strict=True)]
-    return math.fsum(v * v for v in z) / (groups * (groups - 1))
 
 
 # --- Intervals -----------------------------------------------------------------------------
@@ -283,25 +370,34 @@ def newcombe(
     return p1 - p2 - below, p1 - p2 + above
 
 
-def _df_factor(units: Units, level: float) -> float:
-    """Korn and Graubard's (1998) degrees-of-freedom adjustment, (z / t_{G-1})^2."""
-    p = 1.0 - (1.0 - level) / 2.0
-    return (normal_quantile(p) / t_quantile(p, units.count - 1)) ** 2
+# Degrees of freedom of the t quantiles: "units" (G - 1) or "effective" (Kish's G_eff - 1).
+DEGREES = "effective"
+
+
+def degrees_of_freedom(units: Units) -> float:
+    """G - 1, or Kish's effective number of units minus 1 (at least 1)."""
+    if DEGREES == "units":
+        return float(units.count - 1)
+    return max(1.0, units.effective - 1.0)
 
 
 def accuracy_interval(
     correct: Sequence[float], units: Units, level: float = LEVEL
 ) -> tuple[float, float]:
-    """Clopper-Pearson; with groups, on the Korn-Graubard effective sample size."""
+    """Clopper-Pearson; with groups, on Kish's effective number of units.
+
+    With groups, each unit's accuracy lies in [0, 1], so by the Bhatia-Davis inequality its
+    variance is at most p(1 - p) whatever the correlation within the unit, and the variance
+    of the record-weighted accuracy is at most p(1 - p) / G_eff. The interval treats the
+    records as G_eff Bernoulli trials: the worst case, so it stays valid for any
+    within-unit correlation and is conservative when the correlation is low.
+    """
     n = len(correct)
     successes = math.fsum(correct)
     if units.singletons:
         return clopper_pearson(successes, n, level)
-    p = successes / n
-    variance = _ratio_variance(units.sums(correct), units.sizes)
-    effective = min(n, p * (1 - p) / variance) if 0 < p < 1 and variance > 0 else n
-    effective *= _df_factor(units, level)
-    return clopper_pearson(p * effective, effective, level)
+    effective = units.effective
+    return clopper_pearson(successes / n * effective, effective, level)
 
 
 def accuracy_difference_interval(
@@ -310,7 +406,9 @@ def accuracy_difference_interval(
     units: Units,
     level: float = LEVEL,
 ) -> tuple[float, float]:
-    """Newcombe's interval; with groups, on counts divided by the design effect (Korn-Graubard df)."""
+    """Newcombe's interval; with groups, on counts scaled to Kish's effective number of units
+    (each unit counted as one pair at most, the worst case for any within-unit correlation).
+    """
     counts = Counter(zip(candidate, reference, strict=True))
     cells = [
         counts[(1.0, 1.0)],
@@ -320,13 +418,7 @@ def accuracy_difference_interval(
     ]
     if units.singletons:
         return newcombe(cells[0], cells[1], cells[2], cells[3], level)
-    n = len(reference)
-    differences = [c - r for c, r in zip(candidate, reference, strict=True)]
-    theta = math.fsum(differences) / n
-    naive = math.fsum((d - theta) ** 2 for d in differences) / (n * (n - 1))
-    clustered = _ratio_variance(units.sums(differences), units.sizes)
-    design_effect = max(1.0, clustered / naive) if naive > 0 else 1.0
-    scale = _df_factor(units, level) / design_effect
+    scale = units.effective / len(reference)
     return newcombe(
         cells[0] * scale, cells[1] * scale, cells[2] * scale, cells[3] * scale, level
     )
@@ -335,24 +427,26 @@ def accuracy_difference_interval(
 def rmse_interval(
     squared_errors: Sequence[float], units: Units, level: float = LEVEL
 ) -> tuple[float, float] | None:
-    """Bonett-type interval: log(c * MSE) +- t c SE(MSE) / MSE, with c = G / (G - z).
+    """exp(log MSE +- t_df SE) ** 0.5, SE the leave-one-unit-out jackknife SE of log MSE.
 
-    Bonett (2006) proposed this form for a standard deviation; here it is applied to the
-    mean squared error about zero with a cluster-robust standard error and t_{G-1}. None when
-    every prediction is exact (MSE 0).
+    The same unit-level jackknife as the difference interval, on the log scale so that the
+    interval stays positive. None when some unit holds every error (a log of zero).
     """
-    n = len(squared_errors)
-    mse = math.fsum(squared_errors) / n
-    if mse <= 0:
+    sizes = units.sizes
+    total = math.fsum(sizes)
+    sums = units.sums(squared_errors)
+    grand = math.fsum(sums)
+    leave_out = [(grand - s) / (total - m) for s, m in zip(sums, sizes, strict=True)]
+    if grand <= 0 or min(leave_out) <= 0:
         return None
-    p = 1.0 - (1.0 - level) / 2.0
-    c = units.count / (units.count - normal_quantile(p))
-    spread = t_quantile(p, units.count - 1) * c
-    se = math.sqrt(_ratio_variance(units.sums(squared_errors), units.sizes)) / mse
-    return (
-        math.sqrt(c * mse * math.exp(-spread * se)),
-        math.sqrt(c * mse * math.exp(spread * se)),
+    logs = [math.log(v) for v in leave_out]
+    mean = math.fsum(logs) / units.count
+    se = math.sqrt(
+        (units.count - 1) / units.count * math.fsum((v - mean) ** 2 for v in logs)
     )
+    half = t_quantile(1.0 - (1.0 - level) / 2.0, degrees_of_freedom(units)) * se
+    centre = math.log(grand / total)
+    return math.exp((centre - half) / 2), math.exp((centre + half) / 2)
 
 
 def rmse_difference_interval(
@@ -380,7 +474,7 @@ def rmse_difference_interval(
     se = math.sqrt(
         (units.count - 1) / units.count * math.fsum((v - mean) ** 2 for v in leave_out)
     )
-    half = t_quantile(1.0 - (1.0 - level) / 2.0, units.count - 1) * se
+    half = t_quantile(1.0 - (1.0 - level) / 2.0, degrees_of_freedom(units)) * se
     return theta - half, theta + half
 
 
@@ -517,12 +611,13 @@ def sign_flip_test(
 
 @dataclass(frozen=True)
 class Evidence:
-    """What the simulation supports for an interval at this many units."""
+    """What the simulation supports for an interval on these units."""
 
     status: Status
-    # The simulated size whose evidence applies (the largest at or below the units), or None.
+    # The simulated band that applies: the largest effective number of units in the table
+    # at or below the comparison's, or None.
     simulated_units: int | None
-    # Lowest and highest simulated coverage at that size and every larger one, or None.
+    # Lowest and highest simulated coverage over the conditions in that band, or None.
     coverage: tuple[float, float] | None
 
     @property
@@ -538,18 +633,21 @@ def label_supported(coverage: float) -> bool:
     return coverage - error >= LABEL_COVERAGE
 
 
-def decide(table: dict[int, tuple[float, float]], units: int) -> Evidence:
-    """The status an interval earns at this many units from a coverage table.
+def decide(
+    table: dict[int, tuple[float, float]], effective_units: float, largest_share: float
+) -> Evidence:
+    """The status an interval earns from a coverage table, the units' effective number and
+    the share of the records in the largest unit.
 
-    The evidence for n units is the lowest coverage at the largest simulated size at or
-    below n and at every larger simulated size, so that more units never earn a weaker
-    status than fewer.
+    ``table[e]`` holds the lowest and highest coverage over every simulated condition with
+    at least e effective units, so more effective units never earn a weaker status. When
+    one unit holds more than DOMINANT_SHARE of the records, or there are fewer effective
+    units than were simulated, the interval is not reported.
     """
-    sizes = [s for s in sorted(table) if s <= units]
-    if not sizes:
+    sizes = [s for s in sorted(table) if s <= effective_units]
+    if largest_share > DOMINANT_SHARE or not sizes:
         return Evidence("withheld", None, None)
-    tail = [table[s] for s in sorted(table) if s >= sizes[-1]]
-    low, high = min(c[0] for c in tail), max(c[1] for c in tail)
+    low, high = table[sizes[-1]]
     if label_supported(low):
         status: Status = "labelled"
     elif low >= APPROXIMATE_COVERAGE:
@@ -559,6 +657,24 @@ def decide(table: dict[int, tuple[float, float]], units: int) -> Evidence:
     return Evidence(status, sizes[-1], (low, high))
 
 
-def evidence(task: Task, quantity: Quantity, units: int) -> Evidence:
-    """The status of Studio's interval for this task and quantity at this many units."""
-    return decide(COVERAGE[(task, quantity)], units)
+def kind(units: Units) -> Kind:
+    return "records" if units.singletons else "groups"
+
+
+def largest_contribution(contributions: Sequence[float]) -> float:
+    """The share of sum(|c|) contributed by the largest |c| (0 when everything is 0)."""
+    total = math.fsum(abs(c) for c in contributions)
+    return max(abs(c) for c in contributions) / total if total > 0 else 0.0
+
+
+def tail_threshold(quantity: Quantity, units: Units) -> float | None:
+    """The data check's threshold for these units, or None below the simulated sizes."""
+    table = TAIL_CHECK.get((quantity, kind(units)), {})
+    sizes = [s for s in sorted(table) if s <= units.effective]
+    return table[sizes[-1]] if sizes else None
+
+
+def evidence(task: Task, quantity: Quantity, units: Units) -> Evidence:
+    """The status of Studio's interval for this task and quantity on these units."""
+    table = COVERAGE[(task, quantity, kind(units))]
+    return decide(table, units.effective, units.largest_share)

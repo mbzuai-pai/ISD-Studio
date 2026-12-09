@@ -198,133 +198,179 @@ Uncertainty is computed over *units*. A unit is a group of held-out records that
 
 `unit: "record"` treats every held-out record as independent. It is honoured on any split, but on a group or similarity split it adds a warning: with related records, the intervals are too narrow and the test finds differences too often. `unit: "group"` uses the imported group labels and requires one for every held-out record; when they differ from the units the split kept together, a warning says so.
 
+**Effective number of units.** Units of very different sizes carry less information than their count suggests. Studio summarises the sizes by Kish's effective number of units, (Σ *m*<sub>*g*</sub>)² / Σ *m*<sub>*g*</sub>², where *m*<sub>*g*</sub> is the number of held-out records in unit *g*. It equals the number of units when they are the same size, and falls towards 1 as one unit holds more of the records: one unit of 100 records among nine of 4 is worth 1.8 equal units. Whether an interval is reported, and with which status, depends on this effective number, not on the count of units. When one unit holds more than half of the held-out records, no interval is reported and a warning names the unit's share. Records as units (independent records) and groups as units use different interval methods, so their evidence is kept apart.
+
 ### What is reported
 
-For each candidate, the comparison reports the score (accuracy or RMSE), and for each candidate except the reference its difference from the reference, an exact paired test of that difference, and intervals for the score and the difference where the evidence below supports them.
+For each candidate, the comparison reports the score (accuracy or RMSE), and for each candidate except the reference its difference from the reference and an exact paired test of that difference. Intervals for the score and the difference are added where the evidence below supports them.
 
-**The test.** Each difference is tested with a two-sided paired sign-flip test of the sum over units of the candidate's minus the reference's squared errors (regression) or correct records (classification). Under the null hypothesis that the two heads are exchangeable within each unit, each unit's difference is equally likely to be positive or negative, and the p-value is the share of sign patterns whose total is at least as extreme as the observed one. With one record per unit and classification, this is McNemar's exact test. The p-value counts every sign pattern of the units that differ (exact) for integer differences, and for real differences up to 30 differing units; beyond that it uses 10,000 random sign patterns from the request's seed, as (1 + b) / 10,001. Limits:
+**The test.** Each difference is tested with a two-sided paired sign-flip test of the sum over units of the candidate's minus the reference's squared errors (regression) or correct records (classification). Under the null hypothesis that the two heads are exchangeable within each unit, each unit's difference is equally likely to be positive or negative, and the p-value is the share of sign patterns whose total is at least as extreme as the observed one. It relies only on that exchangeability, not on how heavy the tails of the errors are. With one record per unit and classification, it is McNemar's exact test. The p-value counts every sign pattern of the units that differ (exact) for integer differences, and for real differences up to 30 differing units; beyond that it uses 10,000 random sign patterns from the request's seed, as (1 + b) / 10,001. Limits:
 
-- With *k* units that differ, the smallest possible p-value is 2 / 2<sup>*k*</sup>: with 5 or fewer, the test cannot give p < 0.05, and the result says so in `warnings`. For classification, only units where the heads disagree count, so two accurate heads often leave too few (see the power table below).
-- The test is exact for exchangeable heads. Two heads with the same mean squared error but differently shaped errors are not exchangeable; in the simulation such a null was rejected at 4.4–5.2% at the 5% level, but this is not guaranteed in general.
+- The statistic sums each unit's difference, so a unit with more records, or with larger errors, weighs more. One large unit can decide the sign of the total, and the test then has the power of a test on few units: with *k* units that differ, the smallest possible p-value is 2 / 2<sup>*k*</sup>, whatever their sizes. With 5 or fewer differing units, the test cannot give p < 0.05, and the result says so in `warnings`. For classification, only units where the heads disagree count, so two accurate heads often leave too few (see the power table below).
+- The test is exact for exchangeable heads. Two heads with the same mean squared error but differently shaped errors are not exchangeable; in the simulation such a null was rejected at 4.2–6.0% (10 records or more) at the 5% level, but this is not guaranteed in general.
 - p-values are not adjusted for testing several candidates against one reference; the result says so when there are more than two candidates.
 
-**The intervals.** All are computed at a nominal 95%; whether that level is claimed is decided below.
+**The intervals.** All are computed at a nominal 95%; whether that level is claimed is decided below. *G*<sub>eff</sub> is Kish's effective number of units, and t quantiles use *G*<sub>eff</sub> − 1 degrees of freedom (at least 1).
 
 | Task | Each head's score | Difference from the reference |
 | --- | --- | --- |
 | Classification, one record per unit | Clopper–Pearson exact interval | Newcombe's (1998) hybrid score interval for paired proportions (method 10) |
-| Classification, groups | Clopper–Pearson on the Korn–Graubard (1998) effective sample size (cluster-robust variance, degrees of freedom adjusted by (z / t<sub>G−1</sub>)²) | Newcombe's interval on counts divided by the estimated design effect (at least 1), with the same degrees-of-freedom adjustment |
-| Regression (RMSE) | Bonett-type log interval: log(c × MSE) ± t<sub>G−1</sub> × c × SE(MSE) / MSE, with c = G / (G − z) and a cluster-robust SE (Bonett 2006 proposed this form for a standard deviation) | Leave-one-unit-out jackknife standard error of the RMSE difference ("CR3"), t interval with G − 1 degrees of freedom |
+| Classification, groups | Clopper–Pearson with the records counted as *G*<sub>eff</sub> Bernoulli trials | Newcombe's interval on the counts scaled to *G*<sub>eff</sub> pairs |
+| Regression (RMSE), records or groups | exp(log MSE ± t × SE)<sup>1/2</sup>, with SE the leave-one-unit-out jackknife standard error of log MSE | Leave-one-unit-out jackknife standard error of the RMSE difference ("CR3"), t interval |
 
-G is the number of units. These choices come from [`comparison_methods.py`](validation/analysis/comparison_methods.py), which runs Studio's own implementation (`isd_studio.comparison_stats`) on simulated test sets ([results](validation/results/comparison_methods.json)). The same results record the alternatives that were not shipped: the percentile bootstrap of Studio 0.5 (in the tables below); for the RMSE difference, the delta-method t interval with a linearised standard error, which the validation proposed (coverage 0.910–0.949, against 0.926–0.952 for the jackknife); for one RMSE, the log-scale t interval without Bonett's adjustment (0.831–0.907 with heavy-tailed errors, 0.897–0.943 with Gaussian ones); and for one accuracy, the Wilson interval, which ignores groups (0.811–0.909 with grouped records).
+The grouped accuracy intervals assume nothing about how records in a unit are related. A unit's accuracy lies between 0 and 1, so by the Bhatia–Davis inequality its variance is at most *p*(1 − *p*) for mean accuracy *p*, and the variance of the record-weighted accuracy is at most *p*(1 − *p*) / *G*<sub>eff</sub>. Counting the records as *G*<sub>eff</sub> trials is therefore the worst case for any within-unit correlation, and the intervals are conservative when the correlation is low. An earlier version estimated the design effect from the units (Korn and Graubard 1998). With intra-class correlation 0.9 and accuracy near 0.99, units without errors hide the clustering, and its coverage fell to 0.34.
 
-**Decision rule.** For each task, quantity and number of units, Studio takes the lowest coverage of the shipped interval over every simulated condition in which the analysis unit matches how the records are related (Gaussian and heavy-tailed errors, independent records and records in groups, two accuracy levels, and for regression a null with differently shaped errors), at the largest simulated size at or below the number of units and at every larger size. The interval keeps its 95% label only if that coverage is at least 0.925 beyond Monte Carlo error: its lower 95% bound over 4,000 test sets must reach Bradley's (1978) liberal criterion, a miss rate of at most 1.5 times the nominal 5%. Otherwise, if the coverage is at least 0.90, the interval is reported as approximate: `level` is null, the report heads it "Approximate interval", and a warning states the measured coverage under the simulated conditions. Below 0.90, or with fewer than 5 units (the smallest size simulated), the interval is not reported: its fields are null and a warning says why. The exact test is reported at every size. Outcome:
+These choices come from [`comparison_methods.py`](validation/analysis/comparison_methods.py), which runs Studio's own implementation (`isd_studio.comparison_stats`) on simulated test sets ([results](validation/results/comparison_methods.json)):
 
-| Units | Accuracy of each head | Accuracy difference | RMSE of each head | RMSE difference |
+- 2,000 sets per cell, at 5, 10, 20, 30, 50 and 100 units.
+- Unit sizes: one record per unit; 1–7 records; 20 or 100 records; log-normal sizes with a few large units; one unit of 100 records among small ones.
+- Intra-class correlation 0.05, 0.5 or 0.9.
+- Regression errors: Gaussian; t5 per record or per unit; t3 per record or per unit; and a null with equal mean squared error but differently shaped errors.
+- Accuracies near 0.5, 0.8, 0.95 and 0.99.
+
+The percentile bootstrap of Studio 0.5 is measured alongside.
+
+**The envelope.** Labels rest on the conditions in which intervals for these quantities can be expected to hold:
+
+- **Classification:** every simulated condition.
+- **Regression:** errors whose squared values have finite variance. This covers Gaussian errors, and t5 errors with a scale per record or per unit.
+
+No interval for a mean can guarantee its coverage without such a moment condition (Bahadur and Savage 1956). The regression intervals therefore assume that no small set of records or units dominates the squared error, and report.md says so. With t3 errors (an infinite fourth moment), they cover less. Those conditions are simulated and shown below, outside the envelope, with their measured coverage.
+
+**The data check (regression).** To check that assumption on the user's own records, Studio computes, for each head, the share of its total squared error contributed by the largest unit. For each difference, it computes the share of the total absolute unit-level difference contributed by the largest unit. The threshold for each unit kind and effective-units band is the 99th percentile of that share inside the envelope, so inside the envelope it fires in at most about 1% of test sets. Above it, a warning names the job, the number of units and the share.
+
+The rule for whether the check also withholds the interval was fixed before the simulation ran. It withholds only if, under t3 errors, it raises the lowest coverage among the intervals still reported by at least 0.02 in every band, for both quantities and both unit kinds. Under t3 errors the check lowered the lowest coverage among the intervals it left, by 0.005 to 0.017, instead of raising it: the intervals that miss under heavy tails are mostly those whose sample happens to contain no extreme unit, which no check on the sample can see. The check therefore only warns, and report.md says that the interval may cover less than stated.
+
+**Decision rule.** For each task, quantity, unit kind (records or groups) and effective-units band (5, 10, 20, 30, 50 or 100 and more), Studio takes the lowest coverage of the shipped interval over every in-envelope condition with at least that many effective units.
+
+- **95% label:** that coverage reaches 0.925 beyond Monte Carlo error, meaning its lower 95% bound over 2,000 test sets reaches the lower limit of Bradley's (1978) liberal criterion. Studio applies only that lower limit. Conservative intervals, which cover more than 95%, keep the label, and the report states their measured coverage.
+- **Approximate:** the coverage is at least 0.90. `level` is null, the report heads the interval "Approximate interval", and a warning states the measured coverage.
+- **Not reported:** the coverage is below 0.90, there are fewer than 5 effective units, or one unit holds more than half of the held-out records. The fields are null and a warning says why, pointing to the test.
+
+The exact test is reported in every case. Outcome, with the lowest in-envelope coverage of each band:
+
+| Effective units | Accuracy, records | Accuracy, groups | Accuracy difference, records | Accuracy difference, groups | RMSE, records | RMSE, groups | RMSE difference, records | RMSE difference, groups |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 5–9.9 | 95% (0.952) | 95% (0.971) | 95% (0.948) | 95% (0.999) | not reported (0.868) | not reported (0.857) | approximate (0.922) | not reported (0.882) |
+| 10–19.9 | 95% (0.952) | 95% (0.971) | 95% (0.948) | 95% (0.999) | not reported (0.868) | not reported (0.857) | approximate (0.922) | not reported (0.882) |
+| 20–29.9 | 95% (0.952) | 95% (0.971) | 95% (0.948) | 95% (0.999) | not reported (0.884) | not reported (0.858) | approximate (0.922) | not reported (0.885) |
+| 30–49.9 | 95% (0.952) | 95% (0.975) | 95% (0.948) | 95% (0.999) | not reported (0.889) | not reported (0.872) | approximate (0.929) | approximate (0.900) |
+| 50–99.9 | 95% (0.967) | 95% (0.975) | 95% (0.948) | 95% (1.000) | not reported (0.889) | not reported (0.887) | approximate (0.936) | approximate (0.932) |
+| 100 or more | 95% (0.967) | 95% (0.986) | 95% (0.948) | 95% (1.000) | approximate (0.911) | approximate (0.903) | 95% (0.948) | approximate (0.932) |
+| below 5, or largest unit > 50% of records | not reported | not reported | not reported | not reported | not reported | not reported | not reported | not reported |
+
+The grouped accuracy intervals are conservative (lowest 0.971 and 0.999); for records the head's interval is conservative and the difference's close to nominal (lowest 0.948). A single RMSE is not reported below 100 effective units: with t5 errors, and especially with one t5 scale per unit, its coverage stayed at 0.857–0.889; from 100 effective units it is approximate (lowest 0.903 for groups, 0.911 for records). The RMSE difference is approximate from 5 records (lowest 0.922) and labelled 95% from 100 (lowest 0.948); with groups it is not reported below 30 effective units (lowest 0.882, with one t5 scale per unit) and approximate from 30 (lowest 0.900–0.932).
+
+**Outside the envelope** (t3 errors, per record and per unit), lowest and highest coverage of the shipped intervals:
+
+| Effective units | RMSE, records | RMSE, groups | RMSE difference, records | RMSE difference, groups |
 | --- | --- | --- | --- | --- |
-| 1–4 | not reported | not reported | not reported | not reported |
-| 5–29 | 95% (lowest coverage 0.953) | 95% (lowest 0.958) | approximate (lowest 0.903) | approximate (lowest 0.927) |
-| 30 or more | 95% (lowest 0.953) | 95% (lowest 0.958) | approximate (lowest 0.903) | 95% (lowest 0.938) |
+| 5 | 0.767–0.807 | 0.710–0.923 | 0.909–0.929 | 0.727–0.960 |
+| 10 | 0.767–0.788 | 0.710–0.923 | 0.909–0.929 | 0.727–0.957 |
+| 20 | 0.771–0.788 | 0.734–0.923 | 0.918–0.929 | 0.747–0.957 |
+| 30 | 0.771–0.782 | 0.735–0.923 | 0.918–0.929 | 0.761–0.957 |
+| 50 | 0.771–0.773 | 0.749–0.900 | 0.918–0.927 | 0.836–0.957 |
+| 100 | 0.773–0.773 | 0.759–0.900 | 0.927–0.927 | 0.844–0.951 |
 
-The accuracy intervals are conservative at small sizes. The RMSE intervals are not: no method reached 95% coverage with heavy-tailed errors in the simulation. For the RMSE difference, the jackknife t interval came within the 0.925 criterion at every size (0.9265 at its lowest), but only from 30 units with enough margin to claim the label. For one RMSE, coverage with heavy-tailed errors stayed at 0.90–0.92 from 30 to 100 units. There is no interval for a mean squared error whose coverage can be guaranteed without assumptions about the tails of the errors (Bahadur and Savage 1956), which is why these sentences name the conditions they were measured under.
+**The data check** (99th percentile thresholds inside the envelope):
 
-**Measured coverage** (4,000 simulated test sets per cell; "grouped" conditions have units of 1–7 records with intra-class correlation 0.5, analysed by group):
+| Effective units | Squared error, records | Squared error, groups | Difference, records | Difference, groups |
+| --- | --- | --- | --- | --- |
+| 5 | 96.7% | 93.4% | 93.7% | 93.2% |
+| 10 | 85.8% | 83.7% | 83.2% | 83.5% |
+| 20 | 75.4% | 74.8% | 72.0% | 72.2% |
+| 30 | 66.9% | 67.2% | 66.2% | 63.4% |
+| 50 | 58.1% | 55.4% | 56.9% | 55.3% |
+| 100 | 45.7% | 45.1% | 43.7% | 41.8% |
 
-RMSE difference:
+How often the check fires, and the lowest coverage of all intervals and of the intervals it would leave (regression, 5 or more effective units, largest unit at most half of the records):
 
-| Units | Studio 0.5 percentile, Gaussian | Jackknife t: Gaussian | heavy-tailed | grouped Gaussian | grouped heavy-tailed | unequal shapes (true difference 0) | Lowest | Studio reports |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| 5 | 0.822 | 0.938 | 0.927 | 0.938 | 0.930 | 0.936 | 0.927 | approximate |
-| 10 | 0.878 | 0.930 | 0.933 | 0.940 | 0.929 | 0.936 | 0.929 | approximate |
-| 20 | 0.917 | 0.942 | 0.927 | 0.942 | 0.937 | 0.945 | 0.927 | approximate |
-| 30 | 0.917 | 0.939 | 0.938 | 0.942 | 0.944 | 0.952 | 0.938 | 95% |
-| 50 | 0.933 | 0.945 | 0.938 | 0.942 | 0.941 | 0.947 | 0.938 | 95% |
-| 100 | 0.943 | 0.949 | 0.939 | 0.949 | 0.946 | 0.949 | 0.939 | 95% |
+| Condition | Envelope | Fires (head): median, max | Fires (difference): median, max | Head coverage: all, kept (lowest) | Difference coverage: all, kept (lowest) |
+| --- | --- | --- | --- | --- | --- |
+| gaussian | inside | 0.000, 0.003 | 0.000, 0.002 | 0.874, 0.874 | 0.926, 0.925 |
+| t5 | inside | 0.000, 0.010 | 0.000, 0.010 | 0.868, 0.866 | 0.922, 0.920 |
+| t5_group | inside | 0.002, 0.010 | 0.004, 0.010 | 0.857, 0.857 | 0.882, 0.881 |
+| unequal_shape | inside | 0.000, 0.003 | 0.000, 0.001 | 0.929, 0.929 | 0.928, 0.928 |
+| t3 | outside | 0.005, 0.079 | 0.009, 0.080 | 0.767, 0.755 | 0.909, 0.904 |
+| t3_group | outside | 0.021, 0.073 | 0.030, 0.094 | 0.710, 0.705 | 0.727, 0.721 |
 
-Accuracy difference (the heads disagree on about 7% of records):
+**Measured coverage by condition.** Lowest coverage of the accuracy intervals by accuracy level, 5 or more effective units: for records, 0.952 (head) and 0.948 (difference) near 0.5, 0.968 and 0.962 near 0.8, 0.979 and 0.995 near 0.95, 0.984 and 1.000 near 0.99; for groups, 0.971 to 0.989 (head) and 0.999 to 1.000 (difference). The per-cell numbers, with interval widths, are in the results file.
 
-| Units | Studio 0.5 percentile, accuracy near 0.8 | Newcombe: near 0.8 | near 0.95 | grouped, near 0.8 | grouped, near 0.95 | Lowest | Studio reports |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| 5 | 0.315 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 95% |
-| 10 | 0.529 | 0.999 | 1.000 | 0.997 | 1.000 | 0.997 | 95% |
-| 20 | 0.769 | 0.996 | 1.000 | 0.982 | 1.000 | 0.982 | 95% |
-| 30 | 0.865 | 0.990 | 1.000 | 0.970 | 0.997 | 0.970 | 95% |
-| 50 | 0.916 | 0.974 | 0.999 | 0.958 | 0.982 | 0.958 | 95% |
-| 100 | 0.946 | 0.959 | 0.997 | 0.960 | 0.972 | 0.959 | 95% |
+**False positives of the test:**
 
-Each head's score:
+| Effective units | Regression, inside envelope | Regression, t3 | Classification | Grouped records analysed as records (contrast), regression |
+| --- | --- | --- | --- | --- |
+| 5 | 0.060 | 0.062 | 0.056 | 0.454 |
+| 10 | 0.060 | 0.062 | 0.056 | 0.454 |
+| 20 | 0.060 | 0.062 | 0.056 | 0.454 |
+| 30 | 0.060 | 0.062 | 0.055 | 0.454 |
+| 50 | 0.060 | 0.060 | 0.050 | 0.454 |
+| 100 | 0.055 | 0.058 | 0.050 | 0.443 |
 
-| Units | RMSE, Studio 0.5 percentile, Gaussian | RMSE, Bonett-type: Gaussian | heavy-tailed | grouped Gaussian | grouped heavy-tailed | Studio reports | Accuracy, Studio 0.5 percentile, near 0.8 | Accuracy, Clopper–Pearson: near 0.8 | near 0.95 | grouped, near 0.8 | grouped, near 0.95 | Studio reports |
-| ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| 5 | 0.747 | 0.982 | 0.980 | 0.964 | 0.974 | approximate | 0.660 | 0.992 | 0.976 | 0.996 | 0.999 | 95% |
-| 10 | 0.833 | 0.956 | 0.934 | 0.952 | 0.942 | approximate | 0.883 | 0.993 | 0.989 | 0.965 | 0.997 | 95% |
-| 20 | 0.875 | 0.948 | 0.920 | 0.944 | 0.914 | approximate | 0.925 | 0.978 | 0.983 | 0.961 | 0.976 | 95% |
-| 30 | 0.900 | 0.941 | 0.909 | 0.944 | 0.909 | approximate | 0.949 | 0.980 | 0.983 | 0.960 | 0.961 | 95% |
-| 50 | 0.916 | 0.946 | 0.903 | 0.944 | 0.910 | approximate | 0.954 | 0.970 | 0.990 | 0.960 | 0.955 | 95% |
-| 100 | 0.933 | 0.948 | 0.922 | 0.952 | 0.912 | approximate | 0.956 | 0.967 | 0.984 | 0.958 | 0.953 | 95% |
+The highest rates are what Monte Carlo noise gives over several hundred cells of 2,000 test sets (standard error 0.005 at 5%). Analysing grouped records as independent records (the last column; groups of 20 records with intra-class correlation 0.5) rejects a true null in 44–45% of test sets: this is what the record-unit warnings are about.
 
-**False positives.** How often a true null difference is rejected by the sign-flip test at the 5% level, and how often the difference interval excludes 0 (highest over the conditions):
+**The review's cases** (each cell 2,000 test sets):
 
-| Units | RMSE test: Gaussian | heavy-tailed | grouped Gaussian | grouped heavy-tailed | unequal shapes | RMSE interval excludes 0, highest | Studio 0.5 percentile excludes 0, Gaussian | Accuracy test: near 0.8 | near 0.95 | grouped, near 0.8 | grouped, near 0.95 | Accuracy interval excludes 0, highest |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 5 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.070 | 0.185 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 |
-| 10 | 0.043 | 0.051 | 0.047 | 0.049 | 0.052 | 0.072 | 0.118 | 0.000 | 0.000 | 0.000 | 0.000 | 0.001 |
-| 20 | 0.048 | 0.052 | 0.045 | 0.058 | 0.049 | 0.062 | 0.084 | 0.000 | 0.000 | 0.005 | 0.000 | 0.007 |
-| 30 | 0.051 | 0.050 | 0.054 | 0.052 | 0.044 | 0.061 | 0.076 | 0.000 | 0.000 | 0.011 | 0.001 | 0.015 |
-| 50 | 0.044 | 0.051 | 0.043 | 0.054 | 0.050 | 0.058 | 0.062 | 0.001 | 0.000 | 0.024 | 0.003 | 0.031 |
-| 100 | 0.049 | 0.051 | 0.048 | 0.052 | 0.049 | 0.056 | 0.061 | 0.016 | 0.001 | 0.034 | 0.018 | 0.043 |
+| Case | Effective units | Largest unit | Head coverage (shipped) | Difference coverage (shipped) | Studio 0.5 percentile: head, difference | What Studio reports |
+| --- | ---: | ---: | ---: | ---: | --- | --- |
+| 5 units × 100 records, ICC 0.05, Gaussian (RMSE) | 5.0 | 20.0% | 0.944 | 0.946 | 0.835, 0.833 | head not reported; difference not reported |
+| 10 units × 20 records, ICC 0.05, Gaussian (RMSE) | 10.0 | 10.0% | 0.951 | 0.959 | 0.895, 0.910 | head not reported; difference not reported |
+| 30 units × 20 records, ICC 0.05, Gaussian (RMSE) | 30.0 | 3.3% | 0.946 | 0.946 | 0.934, 0.932 | head not reported; difference approximate |
+| one unit of 100 among 10, ICC 0.5 (RMSE) | 1.7 | 76.3% | 0.997 | 0.998 | 0.824, 0.862 | head not reported; difference not reported |
+| one unit of 100 among 30, ICC 0.5 (RMSE) | 4.3 | 46.9% | 0.958 | 0.977 | 0.884, 0.916 | head not reported; difference not reported |
+| one unit of 100 among 10, ICC 0.5, accuracy 0.8 | 1.7 | 76.3% | 1.000 | 1.000 | 0.849, 0.860 | head not reported; difference not reported |
+| one unit of 100 among 30, ICC 0.5, accuracy 0.8 | 4.3 | 46.9% | 1.000 | 1.000 | 0.911, 0.913 | head not reported; difference not reported |
+| 10 units × 100 records, ICC 0.9, accuracy 0.8 | 10.0 | 10.0% | 0.994 | 1.000 | 0.843, 0.876 | head 95%; difference 95% |
+| 10 units × 100 records, ICC 0.9, accuracy 0.99 | 10.0 | 10.0% | 0.998 | 1.000 | 0.303, 0.348 | head 95%; difference 95% |
+| 30 records, t3 errors (RMSE) | 30.0 | 3.3% | 0.782 | 0.929 | 0.669, 0.883 | head not reported; difference approximate |
+| 30 units × 20 records, ICC 0.05, t3 per unit (RMSE) | 30.0 | 3.3% | 0.745 | 0.844 | 0.673, 0.806 | head not reported; difference approximate |
 
-**Power.** How often the test finds the simulated difference at the 5% level, and the share of test sets in which it cannot reach p < 0.05 at all:
-
-| Units | RMSE, Gaussian: power | cannot reach 0.05 | Accuracy near 0.8: power | cannot reach 0.05 | Accuracy near 0.95: power | cannot reach 0.05 |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 5 | 0.000 | 1.000 | 0.000 | 1.000 | 0.000 | 1.000 |
-| 10 | 0.088 | 0.000 | 0.000 | 1.000 | 0.000 | 1.000 |
-| 20 | 0.177 | 0.000 | 0.002 | 0.995 | 0.000 | 1.000 |
-| 30 | 0.258 | 0.000 | 0.009 | 0.962 | 0.000 | 1.000 |
-| 50 | 0.396 | 0.000 | 0.070 | 0.771 | 0.001 | 0.998 |
-| 100 | 0.701 | 0.000 | 0.242 | 0.215 | 0.027 | 0.947 |
-
-**Grouped records analysed as independent records.** This is what the record-unit warnings are about: with groups of related records, analysing records misses the grouping whatever the number of units.
-
-| Units (groups) | RMSE difference coverage | RMSE test rejects a true null | Accuracy difference coverage, near 0.8 | Accuracy test rejects a true null, near 0.8 |
-| ---: | ---: | ---: | ---: | ---: |
-| 5 | 0.814 | 0.163 | 0.988 | 0.000 |
-| 10 | 0.815 | 0.180 | 0.976 | 0.002 |
-| 20 | 0.816 | 0.185 | 0.951 | 0.013 |
-| 30 | 0.821 | 0.182 | 0.943 | 0.024 |
-| 50 | 0.814 | 0.186 | 0.935 | 0.039 |
-| 100 | 0.812 | 0.197 | 0.929 | 0.049 |
-
-These numbers hold for the simulated conditions; a real held-out set can differ, which is why the report quotes the measured range and the conditions rather than promising a level.
+These numbers hold for the simulated conditions; a real held-out set can differ, which is why the report quotes the envelope and the measured range rather than promising a level beyond it.
 
 ### Result schema
 
-The job result and `metrics.json` carry the same fields; report.md and figure.svg state them in words. Top-level `uncertainty` replaces the `bootstrap` block of earlier results:
+The job result and `metrics.json` carry the same fields; report.md and figure.svg state them in words. Top-level `uncertainty` replaces the `bootstrap` block of earlier results. Example: a regression comparison on a similarity split with 40 held-out components of 3 records each.
 
 ```json
 {
   "unit": "group",
   "unit_rule": "aligned identity over the shorter sequence ≥ 0.8",
   "unit_source": "split",
-  "units": 12,
-  "records": 40,
+  "units": 40,
+  "records": 120,
+  "effective_units": 40.0,
+  "largest_share": 0.025,
+  "degrees_of_freedom": 39.0,
   "seed": 42,
   "nominal_level": 0.95,
+  "tail_check": {
+    "statistic": "largest unit's share of the squared error, and of the absolute unit-level difference",
+    "estimate_threshold": 0.672,
+    "difference_threshold": 0.634,
+    "withholds": false
+  },
   "estimate": {
-    "method": "Bonett-type log interval for the mean squared error, cluster-robust",
-    "status": "approximate",
+    "method": "leave-one-unit-out jackknife t interval for the log mean squared error",
+    "status": "withheld",
     "level": null,
-    "simulated_units": 10,
-    "simulated_coverage": [0.903, 0.957]
+    "withheld_because": "low simulated coverage",
+    "simulated_effective_units": 30,
+    "simulated_coverage": [
+      0.8715,
+      0.9555
+    ]
   },
   "difference": {
     "definition": "candidate minus reference",
     "method": "leave-one-unit-out jackknife t interval",
     "status": "approximate",
     "level": null,
-    "simulated_units": 10,
-    "simulated_coverage": [0.9265, 0.9515],
+    "withheld_because": null,
+    "simulated_effective_units": 30,
+    "simulated_coverage": [
+      0.9,
+      0.9565
+    ],
     "test": {
       "method": "paired sign-flip test",
       "statistic": "sum over units of candidate minus reference squared errors",
@@ -343,11 +389,44 @@ The job result and `metrics.json` carry the same fields; report.md and figure.sv
 | `unit_rule` | The grouping rule with its threshold (`imported group label`, `aligned identity over the shorter sequence ≥ 0.8`), or null for records |
 | `unit_source` | `split` (the default followed the split), `requested` (the request named the unit) or `fallback` (the split recorded no units; records used) |
 | `units`, `records` | Number of distinct units and of held-out records |
+| `effective_units` | Kish's effective number of units, (Σ *m*)² / Σ *m*² over the units' sizes; equal to `units` for equal sizes and to `records` for records |
+| `largest_share` | The share of the held-out records in the largest unit; above 0.5 no interval is reported |
+| `degrees_of_freedom` | Of the t quantiles: `effective_units` − 1, at least 1 |
 | `nominal_level` | The level every interval is computed at |
-| `estimate`, `difference` | For each head's score and for the differences: `method`; `status` (`labelled`, `approximate` or `withheld`); `level`, 0.95 only when labelled; `simulated_units`, the simulated size whose evidence applies (null below 5); `simulated_coverage`, the lowest and highest coverage at that size and above |
+| `tail_check` | Regression only (null for classification): the data check's thresholds for this comparison's band (null below 5 effective units) and whether it withholds intervals (`false`: it only warns) |
+| `estimate`, `difference` | For each head's score and for the differences: `method`; `status` (`labelled`, `approximate` or `withheld`); `level`, 0.95 only when labelled; `withheld_because` (`dominant unit`, `few effective units`, `low simulated coverage`, or null); `simulated_effective_units`, the band whose evidence applies (null when there is none); `simulated_coverage`, the lowest and highest in-envelope coverage in that band |
 | `difference.test` | The test's method, statistic, alternative and null hypothesis, the number of differing units up to which p-values are exact for real differences, and the random sign patterns used beyond that |
 
-Each candidate's `primary` keeps `estimate`, `interval`, `difference` and `difference_interval`, and adds `p_value`, `p_value_exact`, `smallest_p` (the smallest p-value the test could give for these units) and `differing_units`. An interval that is not reported is null, never a range; the reference's difference is 0 and its difference interval and test fields are null. `warnings` lists the sentences of report.md that qualify the result, one each, in the same words: the unit fallback or a record request on a grouped split, intervals that are approximate or not reported with the measured coverage, a test that cannot reach p < 0.05, and unadjusted p-values. It is now also in `metrics.json`, and is empty when there is nothing to say.
+Each candidate's `primary` keeps `estimate`, `interval`, `difference` and `difference_interval`, and adds the test's `p_value`, `p_value_exact`, `smallest_p` (the smallest p-value the test could give for these units) and `differing_units`, and for regression the data check's `squared_error_share` (the largest unit's share of this head's squared error) and `difference_share` (its share of the absolute unit-level difference from the reference). The second head of the example:
+
+```json
+{
+  "estimate": 0.680379641714236,
+  "interval": null,
+  "difference": 0.20040845061063844,
+  "difference_interval": [
+    0.0981556539280814,
+    0.3026612472931955
+  ],
+  "p_value": 0.00039996000399960006,
+  "p_value_exact": false,
+  "smallest_p": 9.999000099990002e-05,
+  "differing_units": 40,
+  "squared_error_share": 0.06204285835357655,
+  "difference_share": 0.07393970566877166
+}
+```
+
+An interval that is not reported is null, never a range; the reference's difference is 0 and its difference interval, test fields and `difference_share` are null; classification has null shares. `warnings` lists the sentences of report.md that qualify the result, one each, in the same words, and is also in `metrics.json` (empty when there is nothing to say). For the example:
+
+```json
+[
+  "RMSE intervals for each head are not reported: in that simulation, the leave-one-unit-out jackknife t interval for the log mean squared error contained the true value in as few as 87.2% of test sets with 30 or more effective units; the paired sign-flip test still applies to the differences.",
+  "Intervals for the differences are approximate: in that simulation, the leave-one-unit-out jackknife t interval contained the true value in 90.0–95.7% of test sets with 30 or more effective units, so no confidence level is claimed."
+]
+```
+
+The warnings cover the unit fallback, a record request on a grouped split, held-out records sharing imported labels after an ungrouped split, a dominant unit or too few effective units, intervals that are approximate or not reported with their measured coverage, the data check, a test that cannot reach p < 0.05, and unadjusted p-values.
 
 Results recorded before this change keep their `bootstrap` block (`method: "paired percentile bootstrap"`, `confidence: 0.95`, `unit`, `units`, `seed`, `replicates`) and their stored intervals: they still load and say which method produced them, and are not recomputed. Their fields map to the new ones as `bootstrap.unit` → `uncertainty.unit`, `bootstrap.units` → `uncertainty.units`, `bootstrap.seed` → `uncertainty.seed`, `bootstrap.difference` → `uncertainty.difference.definition`, `bootstrap.method` → `uncertainty.estimate.method` and `uncertainty.difference.method`, and `bootstrap.confidence` → `uncertainty.estimate.level` and `uncertainty.difference.level` (now per quantity, and null where not claimed). `predictions.csv` names its unit column `unit` instead of `bootstrap_unit`.
 
