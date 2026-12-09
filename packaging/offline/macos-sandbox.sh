@@ -42,6 +42,27 @@ as_admin() {
 }
 have_admin() { [[ $EUID -eq 0 ]] || sudo -n true 2>/dev/null; }
 
+# Background observers (tcpdump, log stream) record their own PID, because signalling
+# the wrapping shell or sudo does not reach them: a background job ignores SIGINT, and
+# a killed wrapper leaves the observer running.
+start_observer() { # PIDFILE OUTPUT COMMAND [ARG...]
+  local pidfile=$1 output=$2
+  shift 2
+  # shellcheck disable=SC2016  # $$, $0 and $@ belong to the inner shell
+  as_admin /bin/sh -c 'echo $$ >"$0" && exec "$@"' "$pidfile" "$@" >"$output" 2>&1 &
+}
+stop_observer() { # PIDFILE
+  local pid
+  pid=$(cat "$1" 2>/dev/null || true)
+  [[ $pid =~ ^[0-9]+$ ]] || return 0
+  as_admin kill -TERM "$pid" 2>/dev/null || return 0
+  for _ in $(seq 50); do
+    as_admin kill -0 "$pid" 2>/dev/null || return 0
+    sleep 0.2
+  done
+  as_admin kill -KILL "$pid" 2>/dev/null || true
+}
+
 if [[ $mode == observe-* ]]; then
   if [[ $mode == observe-none && $(cat "$state-capture" 2>/dev/null) != available ]]; then
     echo "NOTE: the packet capture does not work on this machine (see observe-attempt);" \
@@ -49,12 +70,12 @@ if [[ $mode == observe-* ]]; then
     exit 0
   fi
   capture=$(mktemp -t isd-capture)
+  capturer=$(mktemp -t isd-capture-pid)
   started=0
   if have_admin; then
     # Without -i, tcpdump captures on the kernel's pktap interface set, which excludes
     # loopback and tunnels and stores the sending process with each packet.
-    as_admin tcpdump -n -U -w "$capture" >"$capture.log" 2>&1 &
-    capturer=$!
+    start_observer "$capturer" "$capture.log" tcpdump -n -U -w "$capture"
     for _ in $(seq 100); do
       if grep -q "listening on" "$capture.log"; then started=1; break; fi
       sleep 0.1
@@ -62,18 +83,19 @@ if [[ $mode == observe-* ]]; then
   fi
   status=0
   "$@" || status=$?
+  if [[ $started -eq 1 ]]; then sleep 2; fi
+  stop_observer "$capturer"
   attributed=""
   lookups=0
   if [[ $started -eq 1 ]]; then
-    sleep 2
-    as_admin kill -INT "$capturer" 2>/dev/null || true
-    wait "$capturer" 2>/dev/null || true
     packets=$(as_admin tcpdump -n -k NP -r "$capture" 2>/dev/null || true)
     attributed=$(printf '%s\n' "$packets" |
       grep -Ei 'isd-studio|isd-runtime|python|com\.apple\.webki' || true)
     lookups=$(printf '%s\n' "$packets" | grep -Ec '\.53[: ]' || true)
   elif [[ -s $capture.log ]]; then
     echo "Packet capture unavailable: $(cat "$capture.log")"
+  elif have_admin; then
+    echo "Packet capture unavailable: tcpdump did not start within 10 s"
   else
     echo "Packet capture unavailable: no administrator rights"
   fi
@@ -121,16 +143,15 @@ SB
 predicate='eventMessage CONTAINS "deny(1) network-outbound"'
 pattern='Sandbox: (isd-studio|isd-runtime|[Pp]ython[0-9.]*)\([0-9]+\) deny\(1\) network-outbound'
 live=$(mktemp -t isd-sandbox-log)
-as_admin log stream --style compact --level debug --predicate "$predicate" >"$live" 2>&1 &
-streamer=$!
+streamer=$(mktemp -t isd-sandbox-pid)
+start_observer "$streamer" "$live" log stream --style compact --level debug --predicate "$predicate"
 sleep 3
 
 start=$(date '+%Y-%m-%d %H:%M:%S')
 status=0
 sandbox-exec -f "$profile" "$@" || status=$?
 sleep 5
-as_admin kill "$streamer" 2>/dev/null || true
-wait "$streamer" 2>/dev/null || true
+stop_observer "$streamer"
 
 stored=$(as_admin log show --style compact --start "$start" --predicate "$predicate" 2>/dev/null || true)
 denials=$(printf '%s\n%s\n' "$(cat "$live")" "$stored" | grep -E "$pattern" |
