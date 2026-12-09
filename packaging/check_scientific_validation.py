@@ -1,0 +1,2537 @@
+"""Scientific release gate: compare ISD Studio with named upstream references on real resources.
+
+This is a manual release check. It needs the separately installed RiboLoop provider, the four
+foundation checkpoints, the default-seed heads of the five workflows and the 11 released SAEs
+with their concept reports, all in one Studio data directory. Run from a checkout:
+
+    ISD_STUDIO_DATA_DIR=/path/to/data uv run --no-sync --with scikit-learn --with scipy \
+        --with pyarrow python packaging/check_scientific_validation.py --output OUT
+
+Each check is recorded with its reference, fixture, tolerance, measured value and status in
+``OUT/results.json`` and ``OUT/results.md``. Status ``known`` marks an expected failure that is
+listed in docs/development/validation/discrepancies.md; a known failure that unexpectedly passes is
+reported as ``unexpected-pass``. The exit status is nonzero when any check fails.
+
+``--areas`` selects a subset: models, embeddings, predictions, atlas, evidence, probes,
+interfaces, determinism.
+"""
+
+import argparse
+import asyncio
+import hashlib
+import http.client
+import json
+import math
+import os
+import random
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass, field
+from functools import partial
+from pathlib import Path
+from typing import Any
+
+REFERENCE = Path(__file__).with_name("check_scientific_reference.py")
+MODELS = ["10M-Alpha", "100M-Alpha", "33M-Beta", "160M-Beta"]
+WORKFLOWS = [
+    "rna_classification",
+    "secondary_structure",
+    "mutation_effect",
+    "rna_protein_binding",
+    "molecular_interface",
+]
+# Yeast tRNA-Phe (PDB 1EHZ), as on the upstream head card.
+TRNA = "GCGGAUUUAGCUCAGUUGGGAGAGCGCCAGACUGAAGAUCUGGAGGUCCUGUGUUCGAUCCACAGAAUUCGCACCA"
+# NCBI RefSeq NR_027451.2 (human NORAD), 1-based windows 2601-2700 and 2701-2800.
+NORAD = [
+    "AUUGUGUAUAUGUUACAUGCAUUUCAUUUAACUUUGCUAUACUGUAUAUAUUGUAUAUAUAACGGACAAAUUAGUCCCGAUUUUAUAAUAUCUAGUCUCU",
+    "AGAUAUUAAAGAGGUUGCCAAUGUAUGACAGAAGUAGAGUUAGUAAACUAACACAUUUUGUACACUUUGUUAAAAUUUGUAGAAAGGCUGUCUUCUGAAA",
+]
+# Pinned public fixtures fetched at validation time (never committed: CC BY-NC 4.0).
+CONCEPTS_DATASET = "mbzuai-pai-lab/RiboLoop-SAE-Concepts"
+CONCEPTS_REVISION = "fb569579817795c4470fe3339a8a19073a792074"
+EXAMPLE_CONCEPTS = ["function_gene_tRNA_anticodon", "function_gene_ARE_AUUUA_3UTR"]
+FLOAT32_TOLERANCE = 2e-4
+ATLAS_TOLERANCE = 1e-5
+PUBLISHED_PEAK_TOLERANCE = 0.03
+
+
+def random_rna(length: int, seed: int) -> str:
+    rng = random.Random(seed)
+    return "".join(rng.choice("ACGU") for _ in range(length))
+
+
+R64, R256, R499, R1022 = (random_rna(n, n) for n in (64, 256, 499, 1022))
+
+
+def gc_dataset(count: int = 60, seed: int = 2026) -> list[tuple[str, str, str, str]]:
+    """The synthetic GC-fraction panel of the Train example (identical generator)."""
+    rng = random.Random(seed)
+    rows = []
+    for i in range(count):
+        length = rng.randint(20, 40)
+        p = rng.uniform(0.1, 0.9)
+        sequence = "".join(
+            rng.choice("GC") if rng.random() < p else rng.choice("AU")
+            for _ in range(length)
+        )
+        gc = sum(base in "GC" for base in sequence) / length
+        rows.append((f"syn-{i + 1:02d}", sequence, f"{gc:.6f}"))
+    splits = ["train"] * int(count * 2 / 3) + ["validation"] * (count // 6)
+    splits += ["test"] * (count - len(splits))
+    rng.shuffle(splits)
+    return [(*row, split) for row, split in zip(rows, splits, strict=True)]
+
+
+def family_dataset(
+    families: int = 12, members: int = 5, length: int = 60, seed: int = 7
+) -> list[dict[str, str]]:
+    """Synthetic families: each member is its family's root with 5% substitutions."""
+    rng = random.Random(seed)
+    rows = []
+    for f in range(families):
+        root = [rng.choice("ACGU") for _ in range(length)]
+        for m in range(members):
+            seq = [
+                rng.choice([b for b in "ACGU" if b != base])
+                if rng.random() < 0.05
+                else base
+                for base in root
+            ]
+            sequence = "".join(seq)
+            gc = sum(b in "GC" for b in sequence) / length
+            rows.append(
+                {
+                    "id": f"fam{f:02d}-m{m}",
+                    "sequence": sequence,
+                    "label": "even" if f % 2 == 0 else "odd",
+                    "gc": f"{gc:.6f}",
+                    "group": f"fam{f:02d}",
+                    "split": "train"
+                    if f < families - 4
+                    else ("validation" if f < families - 2 else "test"),
+                }
+            )
+    return rows
+
+
+def kmer_jaccard(a: str, b: str, k: int = 3) -> float:
+    sa = {a[i : i + k] for i in range(max(1, len(a) - k + 1))}
+    sb = {b[i : i + k] for i in range(max(1, len(b) - k + 1))}
+    return len(sa & sb) / len(sa | sb)
+
+
+def leakage(
+    rows: list[dict[str, str]], assignments: dict[str, str], threshold: float = 0.8
+) -> dict[str, int]:
+    """Independent brute-force leakage counts across train/validation/test."""
+    by_id = {r["id"]: r for r in rows}
+    ids = sorted(assignments)
+    group_cross = similar_cross = 0
+    for i, a in enumerate(ids):
+        for b in ids[i + 1 :]:
+            if assignments[a] == assignments[b]:
+                continue
+            if by_id[a].get("group") and by_id[a]["group"] == by_id[b].get("group"):
+                group_cross += 1
+            if (
+                kmer_jaccard(by_id[a]["sequence"].upper(), by_id[b]["sequence"].upper())
+                >= threshold
+            ):
+                similar_cross += 1
+    return {
+        "cross_partition_group_pairs": group_cross,
+        "cross_partition_similar_pairs": similar_cross,
+    }
+
+
+@dataclass
+class Row:
+    area: str
+    check: str
+    reference: str
+    fixture: str
+    tolerance: str
+    measured: str
+    status: str
+    note: str = ""
+
+
+@dataclass
+class Ledger:
+    rows: list[Row] = field(default_factory=list)
+    data: dict[str, Any] = field(default_factory=dict)
+
+    def add(
+        self,
+        area: str,
+        check: str,
+        *,
+        reference: str,
+        fixture: str,
+        tolerance: str,
+        measured: object,
+        ok: bool | None,
+        known: str | None = None,
+        note: str = "",
+    ) -> bool:
+        if ok is None:
+            status = "info"
+        elif known:
+            status = f"known ({known})" if not ok else f"unexpected-pass ({known})"
+        else:
+            status = "pass" if ok else "fail"
+        text = measured if isinstance(measured, str) else _fmt(measured)
+        row = Row(area, check, reference, fixture, tolerance, text, status, note)
+        self.rows.append(row)
+        print(f"[{status:>12}] {area} · {check}: {text}", flush=True)
+        return bool(ok)
+
+    def error(self, area: str, check: str, exc: BaseException) -> None:
+        self.add(
+            area,
+            check,
+            reference="-",
+            fixture="-",
+            tolerance="-",
+            measured=f"error: {type(exc).__name__}: {str(exc).splitlines()[-1][:300] if str(exc) else ''}",
+            ok=False,
+        )
+
+
+def _fmt(value: object) -> str:
+    if isinstance(value, float):
+        return "0" if value == 0 else f"{value:.3g}"
+    if isinstance(value, dict):
+        return ", ".join(f"{k} {_fmt(v)}" for k, v in value.items())
+    if isinstance(value, list | tuple):
+        return "[" + ", ".join(_fmt(v) for v in value) + "]"
+    return str(value)
+
+
+def render(ledger: Ledger, environment: dict[str, Any]) -> str:
+    areas: dict[str, list[Row]] = {}
+    for row in ledger.rows:
+        areas.setdefault(row.area, []).append(row)
+    lines = ["# Scientific validation results", ""]
+    lines += [f"- {k}: {v}" for k, v in environment.items()]
+    lines += [
+        "",
+        "| Area | Pass | Fail | Known | Info |",
+        "| --- | ---: | ---: | ---: | ---: |",
+    ]
+    for area, rows in areas.items():
+        count = {
+            s: sum(r.status.startswith(s) for r in rows)
+            for s in ("pass", "fail", "known", "info", "unexpected")
+        }
+        lines.append(
+            f"| {area} | {count['pass']} | {count['fail'] + count['unexpected']} | {count['known']} | {count['info']} |"
+        )
+    for area, rows in areas.items():
+        lines += [
+            "",
+            f"## {area}",
+            "",
+            "| Check | Reference | Fixture | Tolerance | Measured | Status |",
+            "| --- | --- | --- | --- | --- | --- |",
+        ]
+        for r in rows:
+            cells = [r.check, r.reference, r.fixture, r.tolerance, r.measured, r.status]
+            lines.append(
+                "| "
+                + " | ".join(c.replace("|", "\\|").replace("\n", " ") for c in cells)
+                + " |"
+            )
+    return "\n".join(lines) + "\n"
+
+
+# --- Studio and provider plumbing -------------------------------------------------------
+
+
+def provider_python() -> Path:
+    from isd_studio.providers import riboloop
+
+    return riboloop.python_path(riboloop.data_root())
+
+
+def reference(request: dict[str, Any], timeout: float = 3600) -> Any:
+    env = {**os.environ, "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"}
+    env.pop("PYTHONPATH", None)
+    result = subprocess.run(
+        [str(provider_python()), "-I", str(REFERENCE)],
+        input=json.dumps(request),
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+        timeout=timeout,
+    )
+    if result.returncode:
+        raise RuntimeError(
+            result.stderr.strip().splitlines()[-1]
+            if result.stderr
+            else "reference failed"
+        )
+    return json.loads(result.stdout)
+
+
+def write_json(folder: Path, name: str, value: Any) -> Path:
+    path = folder / name
+    path.write_text(json.dumps(value, allow_nan=False), encoding="utf-8")
+    return path
+
+
+def sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def hub_lfs_sha(
+    repo: str, revision: str, filename: str, kind: str = "models"
+) -> str | None:
+    """SHA-256 the Hub records for a pinned file, or None offline."""
+    url = f"https://huggingface.co/api/{kind}/{repo}/tree/{revision}"
+    try:
+        with urllib.request.urlopen(url, timeout=30) as response:
+            entries = json.load(response)
+    except OSError:
+        return None
+    for entry in entries:
+        if entry.get("path") == filename and entry.get("lfs"):
+            return str(entry["lfs"]["oid"])
+    return None
+
+
+def fetch_fixture(relative: str, destination: Path, kind: str = "datasets") -> Path:
+    """A small pinned public file, cached in the data directory's validation folder."""
+    target = destination / relative.replace("/", "__")
+    if not target.is_file():
+        repo, revision, path = relative.split("@", 2)
+        prefix = "" if kind == "models" else f"{kind}/"
+        url = f"https://huggingface.co/{prefix}{repo}/resolve/{revision}/{path}"
+        with urllib.request.urlopen(url, timeout=60) as response:
+            data = response.read()
+        destination.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+    return target
+
+
+def expect_refusal(call: Callable[[], object]) -> str:
+    try:
+        call()
+    except (ValueError, TypeError, FileNotFoundError) as error:
+        return f"refused: {str(error)[:90]}"
+    return "accepted"
+
+
+# --- Areas ------------------------------------------------------------------------------
+
+
+def area_models(ledger: Ledger, work: Path, models: list[str]) -> None:
+    from isd_studio.providers import models as studio_models
+    from isd_studio.providers import resources, riboloop
+
+    root = riboloop.data_root()
+    info = reference(
+        {
+            "op": "checkpoint_info",
+            "checkpoints": {
+                m: str(
+                    resources.checkpoint_path(
+                        root, m, resources.active_revision(root, m)
+                    )
+                )
+                for m in models
+            },
+        }
+    )
+    ledger.data["checkpoints"] = info
+    for model in models:
+        revision, width, kmax = resources.MODELS[model]
+        row = info[model]
+        config = row["config"]
+        ledger.add(
+            "models",
+            f"{model} revision",
+            reference="Registry pin = active local revision",
+            fixture="Studio data directory",
+            tolerance="exact",
+            measured=resources.active_revision(root, model)[:12],
+            ok=resources.active_revision(root, model) == revision,
+        )
+        hub = hub_lfs_sha(resources.model_id(model), revision, "model.safetensors")
+        ledger.add(
+            "models",
+            f"{model} weights checksum",
+            reference=f"Hub LFS SHA-256 at {revision[:8]}",
+            fixture="model.safetensors",
+            tolerance="exact",
+            measured=row["weights_sha256"][:16] + ("" if hub else " (Hub unreachable)"),
+            ok=None if hub is None else hub == row["weights_sha256"],
+        )
+        ledger.add(
+            "models",
+            f"{model} embedding width",
+            reference="Upstream config.json hidden_size and a 1,022-nt forward",
+            fixture="ACGU repeat, 1,022 nt",
+            tolerance="exact",
+            measured=f"registry {width}, config {config['hidden_size']}, states {row['state_shape_1022']}",
+            ok=width == config["hidden_size"] == row["state_shape_1022"][1]
+            and row["state_shape_1022"][0] == 1022,
+        )
+        ledger.add(
+            "models",
+            f"{model} native length",
+            reference="Upstream max_position_embeddings (tokens incl. CLS/EOS)",
+            fixture="1,022 and 1,023 nt",
+            tolerance="exact",
+            measured=f"max positions {config['max_position_embeddings']}, 1,022 nt → {row['tokens_for_1022_nt']} tokens, upstream 1,023 nt {row['upstream_1023_nt']}, Studio 1,023 nt {expect_refusal(partial(studio_models.mapped_records, [{'id': 'x', 'sequence': 'A' * 1023}])).split(':')[0]}",
+            ok=config["max_position_embeddings"] == 1024
+            and row["tokens_for_1022_nt"] == 1024
+            and row["upstream_1023_nt"].startswith("refused"),
+        )
+        if model.endswith("Alpha"):
+            accepted = [
+                d
+                for d in range(1, 30)
+                if expect_refusal(partial(studio_models.model_depth, model, d))
+                == "accepted"
+            ]
+            ledger.add(
+                "models",
+                f"{model} Alpha depth range",
+                reference="Upstream config k_min/k_max (training range)",
+                fixture="K = 1..29",
+                tolerance="exact",
+                measured=f"config K {config['k_min']}–{config['k_max']} (default {config['inference_k']}); Studio accepts {accepted[0]}–{accepted[-1]}",
+                ok=accepted == list(range(config["k_min"], config["k_max"] + 1))
+                and kmax == config["k_max"],
+            )
+            head = expect_refusal(
+                partial(studio_models.model_depth, model, 8, pretrained_head=True)
+            )
+            ledger.add(
+                "models",
+                f"{model} released heads need K=12",
+                reference="Head config input.depth = 'K = 12'",
+                fixture="K = 8 with a released head",
+                tolerance="refused",
+                measured=head,
+                ok=head.startswith("refused"),
+            )
+        else:
+            refused = expect_refusal(partial(studio_models.model_depth, model, 6))
+            ledger.add(
+                "models",
+                f"{model} fixed depth T=5",
+                reference="Upstream FixedSandwichConfig requires inference_k = 5",
+                fixture="depth 6, depth 5",
+                tolerance="6 refused, 5 accepted",
+                measured=f"config layout P{config['num_prelude_layers']}/R{config['num_recurrent_layers']}/C{config['num_coda_layers']}, T={config['inference_k']}; depth 6 {refused.split(':')[0]}; depth 5 {expect_refusal(partial(studio_models.model_depth, model, 5))}",
+                ok=refused.startswith("refused") and config["inference_k"] == 5,
+            )
+    for bad, label in (
+        ("ACGT", "T"),
+        ("ACGN", "N"),
+        ("", "empty"),
+        ("A" * 1023, "1,023 nt"),
+    ):
+        result = expect_refusal(
+            partial(studio_models.mapped_records, [{"id": "x", "sequence": bad}])
+        )
+        ledger.add(
+            "models",
+            f"input refused: {label}",
+            reference="Documented alphabet ACGU and 1–1,022 nt",
+            fixture=label,
+            tolerance="refused before inference",
+            measured=result,
+            ok=result.startswith("refused"),
+        )
+    dup = expect_refusal(
+        partial(
+            studio_models.mapped_records,
+            [{"id": "a", "sequence": "ACGU"}, {"id": "a", "sequence": "ACGU"}],
+        )
+    )
+    ledger.add(
+        "models",
+        "input refused: duplicate IDs",
+        reference="Documented unique record IDs",
+        fixture="two records with ID a",
+        tolerance="refused",
+        measured=dup,
+        ok=dup.startswith("refused"),
+    )
+    # The SAE backbones are separate pinned revisions of the same checkpoints.
+    from isd_studio.atlas.release import DICTIONARIES
+
+    seen = set()
+    for spec in DICTIONARIES.values():
+        if (spec.model, spec.backbone_revision) in seen:
+            continue
+        seen.add((spec.model, spec.backbone_revision))
+        path = (
+            resources.checkpoint_path(root, spec.model, spec.backbone_revision)
+            / "model.safetensors"
+        )
+        if not path.is_file():
+            continue
+        same = sha256(path) == sha256(
+            resources.checkpoint_path(root, spec.model, resources.MODELS[spec.model][0])
+            / "model.safetensors"
+        )
+        ledger.add(
+            "models",
+            f"{spec.model} SAE backbone {spec.backbone_revision[:8]} vs model pin",
+            reference="SHA-256 of both pinned weight files",
+            fixture="model.safetensors",
+            tolerance="informational",
+            measured="identical weights" if same else "different weights",
+            ok=None,
+        )
+
+
+EMBED_RECORDS = [
+    {"id": "short", "sequence": "ac guacgu"},
+    {"id": "trna", "sequence": TRNA},
+    {"id": "r64", "sequence": R64},
+    {"id": "r256", "sequence": R256},
+    {"id": "r1022", "sequence": R1022},
+    {"id": "one", "sequence": "G"},
+]
+
+
+def area_embeddings(ledger: Ledger, work: Path, models: list[str], device: str) -> None:
+    from isd_studio.providers import models as studio_models
+    from isd_studio.providers import resources, riboloop
+
+    root = riboloop.data_root()
+    for model in models:
+        depths: list[int | None] = [None]
+        if model.endswith("Alpha"):
+            depths += [4, resources.MODELS[model][2]]
+        for depth in depths:
+            records = (
+                EMBED_RECORDS
+                if depth is None
+                else EMBED_RECORDS[:2] + EMBED_RECORDS[4:5]
+            )
+            try:
+                studio = studio_models.embed_batch(
+                    model,
+                    [dict(r) for r in records],
+                    device=device,
+                    depth=depth,
+                    level="both",
+                )
+                path = write_json(work, f"embed-{model}-{depth}-{device}.json", studio)
+                applied = studio["depth"]
+                result = reference(
+                    {
+                        "op": "embed",
+                        "model": model,
+                        "checkpoint": str(
+                            resources.checkpoint_path(
+                                root, model, studio["model_revision"]
+                            )
+                        ),
+                        "depth": applied,
+                        "records": records,
+                        "studio_path": str(path),
+                    }
+                )
+            except Exception as error:  # noqa: BLE001 - recorded as a failed check
+                ledger.error("embeddings", f"{model} K={depth} {device}", error)
+                continue
+            label = f"{model} K={applied if applied is not None else 'T5'}"
+            lengths = [len("".join(r["sequence"].split())) for r in records]
+            fixture = f"{len(records)} records, {min(lengths)}–{max(lengths)} nt, Studio batches of 4"
+            ledger.add(
+                "embeddings",
+                f"{label} nucleotide rows ({device})",
+                reference="Upstream single-record forward, states 1..L (no CLS/EOS)",
+                fixture=fixture,
+                tolerance=f"max abs {FLOAT32_TOLERANCE:g} (FP32)",
+                measured=result["nucleotide"],
+                ok=result["rows_per_record"] == lengths
+                and result["nucleotide"]["max_abs"] <= FLOAT32_TOLERANCE
+                and studio["width"] == result["width"],
+            )
+            ledger.add(
+                "embeddings",
+                f"{label} sequence mean ({device})",
+                reference="Mean of upstream single-record nucleotide states",
+                fixture=fixture,
+                tolerance=f"max abs {FLOAT32_TOLERANCE:g}",
+                measured=result["sequence"],
+                ok=result["sequence"]["max_abs"] <= FLOAT32_TOLERANCE,
+            )
+            ledger.add(
+                "embeddings",
+                f"{label} pooling consistency ({device})",
+                reference="Studio sequence vector = mean of Studio nucleotide rows",
+                fixture=fixture,
+                tolerance="max abs 1e-5",
+                measured=result["pooling_consistency"],
+                ok=result["pooling_consistency"]["max_abs"] <= 1e-5,
+            )
+
+
+def prediction_records(workflow: str) -> list[dict[str, Any]]:
+    if workflow == "rna_protein_binding":
+        return [
+            {"id": "NORAD-2601", "sequence": NORAD[0]},
+            {"id": "NORAD-2701", "sequence": NORAD[1]},
+            {"id": "r100a", "sequence": random_rna(100, 1)},
+            {"id": "r100b", "sequence": random_rna(100, 2)},
+            {"id": "r100c", "sequence": random_rna(100, 3)},
+        ]
+    base = [
+        {"id": "trna", "sequence": TRNA},
+        {"id": "trna-42", "sequence": TRNA[:42]},
+        {"id": "r64", "sequence": R64},
+        {"id": "r256", "sequence": R256},
+        {
+            "id": "r-long",
+            "sequence": R499 if workflow == "secondary_structure" else R1022,
+        },
+    ]
+    if workflow == "mutation_effect":
+        variants = []
+        for r in base:
+            s = r["sequence"]
+            chosen = [(1, s[0]), (len(s), s[-1]), (len(s) // 2, s[len(s) // 2 - 1])]
+            variants.append(
+                {
+                    **r,
+                    "variants": [
+                        {
+                            "position": p,
+                            "ref": ref,
+                            "alt": next(b for b in "ACGU" if b != ref),
+                        }
+                        for p, ref in chosen
+                    ]
+                    + [
+                        {
+                            "position": 1,
+                            "ref": s[0],
+                            "alt": [b for b in "ACGU" if b != s[0]][-1],
+                        }
+                    ],
+                }
+            )
+        return variants
+    return base
+
+
+def area_predictions(
+    ledger: Ledger, work: Path, models: list[str], device: str
+) -> None:
+    from isd_studio.providers import predictions, resources, riboloop
+
+    root = riboloop.data_root()
+    manifest = {
+        row["path"]: row
+        for row in json.loads(resources.catalog_path(root).read_text())["heads"]
+    }
+    for model in models:
+        for workflow in WORKFLOWS:
+            info = predictions.workflow_info(root, model, workflow)
+            records = prediction_records(workflow)
+            label = f"{model} {workflow}"
+            if info["head_path"]:
+                row = manifest.get(info["head_path"])
+                files = {f["name"]: f["sha256"] for f in row["files"]} if row else {}
+                local = (
+                    root
+                    / riboloop.HEAD_REVISION
+                    / info["head_path"]
+                    / "model.safetensors"
+                )
+                ledger.add(
+                    "predictions",
+                    f"{label} head identity",
+                    reference="Pinned head manifest: path, training seed, SHA-256",
+                    fixture=info["head_path"],
+                    tolerance="exact",
+                    measured=f"seed {row['seed'] if row else '?'} (Studio {info['seed']}), sha256 {'match' if local.is_file() and files.get('model.safetensors') == sha256(local) else 'MISMATCH'}",
+                    ok=row is not None
+                    and row["seed"] == info["seed"]
+                    and files.get("model.safetensors") == sha256(local),
+                )
+            try:
+                single = predictions.predict_batch(
+                    workflow, model, [dict(r) for r in records[:1]], device=device
+                )
+                batch = predictions.predict_batch(
+                    workflow, model, [dict(r) for r in records], device=device
+                )
+            except Exception as error:  # noqa: BLE001 - recorded as a failed check
+                ledger.error("predictions", label, error)
+                continue
+            for name, result, used in (
+                ("single", single, records[:1]),
+                ("batch", batch, records),
+            ):
+                path = write_json(
+                    work, f"predict-{model}-{workflow}-{name}-{device}.json", result
+                )
+                try:
+                    ref = reference(
+                        {
+                            "op": "predict",
+                            "model": model,
+                            "workflow": workflow,
+                            "checkpoint": str(
+                                resources.checkpoint_path(
+                                    root, model, result["model_revision"]
+                                )
+                            ),
+                            "heads_dir": str(root / riboloop.HEAD_REVISION),
+                            "head_path": info["head_path"],
+                            "depth": result["depth"],
+                            "records": used,
+                            "studio_path": str(path),
+                        }
+                    )
+                except Exception as error:  # noqa: BLE001 - recorded as a failed check
+                    ledger.error("predictions", f"{label} {name}", error)
+                    continue
+                head = ref["head"]
+                settings_ok = (
+                    result["depth"] == (12 if model.endswith("Alpha") else None)
+                    and result["seed"] == info["seed"]
+                    and (not head or head["training_seed"] == info["seed"])
+                    and (
+                        not head
+                        or head["input_model"]
+                        == resources.model_id(model).split("/")[1]
+                    )
+                    and (
+                        not head
+                        or head["input_depth"] in ("K = 12", "T = 5", None)
+                        or not model.endswith("Alpha")
+                    )
+                )
+                ledger.add(
+                    "predictions",
+                    f"{label} {name} ({device})",
+                    reference="Upstream backbone + released head network + config activation, one record per forward",
+                    fixture=f"{len(used)} record(s), {min(len(r['sequence']) for r in used)}–{max(len(r['sequence']) for r in used)} nt",
+                    tolerance=f"max abs {FLOAT32_TOLERANCE:g}; IDs, labels, pairs, variants exact",
+                    measured={
+                        **ref["max"],
+                        "mismatches": len(ref["mismatches"]),
+                        "borderline pairs": ref["borderline_pairs"],
+                    },
+                    ok=ref["max"]["max_abs"] <= FLOAT32_TOLERANCE
+                    and not ref["mismatches"]
+                    and settings_ok,
+                    note="; ".join(ref["mismatches"])
+                    + (
+                        f" first record {ref['first_record']}"
+                        if name == "single"
+                        else ""
+                    ),
+                )
+                if workflow == "secondary_structure" and name == "batch":
+                    diagonal = sorted(
+                        {
+                            row["output"]["pair_probabilities"][i][i]
+                            for row in result["records"]
+                            for i in range(len(row["sequence"]))
+                        }
+                    )
+                    ledger.add(
+                        "predictions",
+                        f"{model} secondary_structure self-pairs ({device})",
+                        reference="A nucleotide cannot pair with itself; the head card zeroes the diagonal logit",
+                        fixture=f"{len(used)} records",
+                        tolerance="diagonal probability 0 (or absent)",
+                        measured=f"diagonal values {diagonal}",
+                        ok=diagonal == [0.0],
+                        known="D5",
+                    )
+                if name == "single" and model == models[0]:
+                    ledger.data.setdefault("prediction_first_records", {})[
+                        f"{model} {workflow}"
+                    ] = ref["first_record"]
+                    ledger.data.setdefault("head_cards", {})[f"{model} {workflow}"] = (
+                        head
+                    )
+        # Input constraints for this model.
+        constraints = [
+            (
+                "secondary_structure 500 nt",
+                lambda m=model: predictions.predict_batch(
+                    "secondary_structure", m, [{"id": "a", "sequence": "A" * 500}]
+                ),
+            ),
+            (
+                "rna_protein_binding 99 nt",
+                lambda m=model: predictions.predict_batch(
+                    "rna_protein_binding", m, [{"id": "a", "sequence": "A" * 99}]
+                ),
+            ),
+            (
+                "rna_protein_binding 101 nt",
+                lambda m=model: predictions.predict_batch(
+                    "rna_protein_binding", m, [{"id": "a", "sequence": "A" * 101}]
+                ),
+            ),
+            (
+                "classification seed 41",
+                lambda m=model: predictions.predict_batch(
+                    "rna_classification", m, [{"id": "a", "sequence": TRNA}], seed=41
+                ),
+            ),
+            (
+                "interface seed 44",
+                lambda m=model: predictions.predict_batch(
+                    "molecular_interface", m, [{"id": "a", "sequence": TRNA}], seed=44
+                ),
+            ),
+            (
+                "mutation with a seed",
+                lambda m=model: predictions.predict_batch(
+                    "mutation_effect",
+                    m,
+                    [
+                        {
+                            "id": "a",
+                            "sequence": TRNA,
+                            "variants": [{"position": 1, "ref": "G", "alt": "A"}],
+                        }
+                    ],
+                    seed=44,
+                ),
+            ),
+            (
+                "mutation ref mismatch",
+                lambda m=model: predictions.predict_batch(
+                    "mutation_effect",
+                    m,
+                    [
+                        {
+                            "id": "a",
+                            "sequence": TRNA,
+                            "variants": [{"position": 1, "ref": "C", "alt": "A"}],
+                        }
+                    ],
+                ),
+            ),
+            (
+                "mutation position 0",
+                lambda m=model: predictions.predict_batch(
+                    "mutation_effect",
+                    m,
+                    [
+                        {
+                            "id": "a",
+                            "sequence": TRNA,
+                            "variants": [{"position": 0, "ref": "G", "alt": "A"}],
+                        }
+                    ],
+                ),
+            ),
+            (
+                "variants on a non-mutation workflow",
+                lambda m=model: predictions.predict_batch(
+                    "rna_classification",
+                    m,
+                    [
+                        {
+                            "id": "a",
+                            "sequence": TRNA,
+                            "variants": [{"position": 1, "ref": "G", "alt": "A"}],
+                        }
+                    ],
+                ),
+            ),
+        ]
+        if model.endswith("Alpha"):
+            constraints.append(
+                (
+                    "head with K=8",
+                    lambda m=model: predictions.predict_batch(
+                        "rna_classification",
+                        m,
+                        [{"id": "a", "sequence": TRNA}],
+                        depth=8,
+                    ),
+                )
+            )
+        refused = {name: expect_refusal(call) for name, call in constraints}
+        ledger.add(
+            "predictions",
+            f"{model} input constraints",
+            reference="Head card max_nt (499 bpRNA, 100 PUM2), released seeds, K=12, 1-based matching variants",
+            fixture=", ".join(refused),
+            tolerance="all refused before inference",
+            measured=f"{sum(v.startswith('refused') for v in refused.values())}/{len(refused)} refused",
+            ok=all(v.startswith("refused") for v in refused.values()),
+            note="; ".join(
+                f"{k}: {v}" for k, v in refused.items() if not v.startswith("refused")
+            ),
+        )
+        # Seed folders in the manifest for every released seed Studio offers.
+        missing = []
+        for workflow in WORKFLOWS:
+            info = predictions.workflow_info(root, model, workflow)
+            for seed in info["available_seeds"]:
+                path = predictions.workflow_info(root, model, workflow, seed)[
+                    "head_path"
+                ]
+                if path not in manifest or manifest[path]["seed"] != seed:
+                    missing.append(f"{workflow}/{seed}")
+        ledger.add(
+            "predictions",
+            f"{model} seed paths",
+            reference="Head manifest path and training seed",
+            fixture="every seed Studio offers for four head workflows",
+            tolerance="exact",
+            measured="all resolve" if not missing else f"missing {missing}",
+            ok=not missing,
+        )
+
+
+def area_published_ncrna(ledger: Ledger, work: Path, device: str) -> None:
+    """Studio's 160M-Beta ncRNA head on the head card's published test examples."""
+    from isd_studio.providers import predictions, riboloop
+
+    root = riboloop.data_root()
+    rel = f"mbzuai-pai-lab/RiboLoop-Heads@{riboloop.HEAD_REVISION}@160M-Beta/function/ncrna_class/test_examples.json"
+    path = fetch_fixture(rel, root.parent.parent / "validation-fixtures", kind="models")
+    manifest = {
+        row["path"]: row
+        for row in json.loads(
+            (root / riboloop.HEAD_REVISION / "manifest.json").read_text()
+        )["heads"]
+    }
+    expected = {
+        f["name"]: f["sha256"]
+        for f in manifest["160M-Beta/function/ncrna_class"]["files"]
+    }
+    if sha256(path) != expected.get("test_examples.json"):
+        raise ValueError("Published test examples checksum mismatch")
+    rows = json.loads(path.read_text())["rows"]
+    records = [
+        {"id": r["id"], "sequence": r["sequence"]}
+        for r in rows
+        if len(r["sequence"]) <= 1022
+    ]
+    result = predictions.predict_batch(
+        "rna_classification", "160M-Beta", records, seed=44, device=device
+    )
+    truth = {r["id"]: r["measured"] for r in rows}
+    correct = sum(
+        r["output"]["scores"][0]["label"] == truth[r["id"]] for r in result["records"]
+    )
+    n = len(records)
+    head = json.loads(
+        (
+            root
+            / riboloop.HEAD_REVISION
+            / "160M-Beta/function/ncrna_class/seed-44/config.json"
+        ).read_text()
+    )
+    published = head["training"]["test"]["accuracy"]
+    # Exact binomial lower tail: probability of this few correct at the published accuracy.
+    tail = sum(
+        math.comb(n, k) * published**k * (1 - published) ** (n - k)
+        for k in range(correct + 1)
+    )
+    ledger.add(
+        "predictions",
+        "160M-Beta ncRNA head on published test examples",
+        reference=f"Head card test accuracy {published:.4f} (n = {head['training']['test']['n']:,})",
+        fixture=f"{n} published test RNAs (test_examples.json, SHA-256 checked)",
+        tolerance="binomial P(X ≤ observed) ≥ 0.01",
+        measured=f"{correct}/{n} correct ({correct / n:.3f}); P = {tail:.3g}",
+        ok=tail >= 0.01,
+        note="Biological sanity check of the end-to-end path, not a re-estimate of accuracy.",
+    )
+
+
+def _studio_inspect(params: dict[str, Any], device: str) -> dict[str, Any]:
+    from isd_studio.atlas import api
+    from isd_studio.jobs import JobContext
+
+    result = api.inspect_job(params, JobContext(device, None, lambda _f, _m: None))
+    assert isinstance(result, dict)
+    return result
+
+
+def area_atlas(ledger: Ledger, work: Path, device: str, saes: list[str]) -> None:
+    from isd_studio.atlas import library
+    from isd_studio.atlas.release import DICTIONARIES
+
+    index = json.loads((library.root() / "index.json").read_text())
+    for sae in saes:
+        spec = DICTIONARIES[sae]
+        if not library.ready(sae):
+            ledger.add(
+                "atlas",
+                sae,
+                reference="-",
+                fixture="-",
+                tolerance="-",
+                measured="resources missing",
+                ok=False,
+            )
+            continue
+        fit = index["fits"][sae].get("function_gene_tRNA_anticodon")
+        feature = int(fit[0]) if fit else 0
+        stages = list(range(1, 13)) if "Alpha" in spec.model else list(range(7))
+        cases = [
+            ("trna", TRNA, 0, 0),
+            ("trna last call/head", TRNA, spec.calls - 1, spec.heads - 1),
+        ]
+        if sae in ("RiboLoop-SAE-10M16X-Final", "RiboLoop-SAE-33M16X-T5"):
+            cases.append(("1,022 nt", R1022, spec.calls // 2, spec.heads // 2))
+        # A densely firing published feature, so that long random inputs exercise nonzero values.
+        dense = max(
+            (
+                entry
+                for report in (library.root() / "concepts" / sae).glob("*.json")
+                for entry in json.loads(report.read_text())["features"][:1]
+            ),
+            key=lambda entry: entry.get("density", 0.0),
+        )["feature"]
+        for name, sequence, call, head in cases:
+            params = {
+                "sae": sae,
+                "feature": dense if name == "1,022 nt" else feature,
+                "sequence": sequence,
+                "stages": stages,
+                "attention_layer": call,
+                "attention_head": head,
+                "structure": None,
+            }
+            try:
+                studio = _studio_inspect(params, device)
+                path = write_json(
+                    work,
+                    f"atlas-{sae}-{name.replace(' ', '_').replace('/', '-')}-{device}.json",
+                    studio,
+                )
+                ref = reference(
+                    {
+                        "op": "atlas",
+                        "sae_dir": str(library.weights(sae)),
+                        "backbone": str(library.checkpoint(sae)),
+                        "studio_path": str(path),
+                        "device": "cpu",
+                        "dtype": "bfloat16",
+                    }
+                )
+            except Exception as error:  # noqa: BLE001 - recorded as a failed check
+                ledger.error("atlas", f"{sae} {name}", error)
+                continue
+            fixture = f"{name} ({len(sequence)} nt), feature {params['feature']}, call {call}, head {head}"
+            ledger.add(
+                "atlas",
+                f"{sae} activations · {name} ({device})",
+                reference="Published infer_sae.py site_activations + encode (CPU, BF16 backbone)",
+                fixture=fixture,
+                tolerance=f"max abs {ATLAS_TOLERANCE:g}",
+                measured=ref["activations"],
+                ok=ref["activations"]["max_abs"] <= ATLAS_TOLERANCE
+                and studio["backbone_dtype"] == ref["backbone_dtype"],
+                known="D1"
+                if device == "mps" and ref["activations"]["max_abs"] > ATLAS_TOLERANCE
+                else None,
+            )
+            ledger.add(
+                "atlas",
+                f"{sae} attention · {name} ({device})",
+                reference="Hooked Q/K projections (+ split-half RoPE for Beta), scaled softmax over all tokens",
+                fixture=fixture,
+                tolerance=f"max abs {ATLAS_TOLERANCE:g}; call count = registry",
+                measured={
+                    **ref["attention"],
+                    "calls": ref["attention_calls"],
+                    "min row sum": ref["attention_row_sum_min"],
+                },
+                ok=ref["attention"]["max_abs"] <= ATLAS_TOLERANCE
+                and ref["attention_calls"]
+                == spec.calls
+                == studio["attention_calls_observed"],
+                known="D1"
+                if device == "mps" and ref["attention"]["max_abs"] > ATLAS_TOLERANCE
+                else None,
+            )
+            ledger.add(
+                "atlas",
+                f"{sae} stage RMS · {name} ({device})",
+                reference="Forward hooks on the recurrent block / Prelude, Core and final norm",
+                fixture=f"{fixture}, stages {stages[0]}–{stages[-1]}",
+                tolerance=f"max abs {ATLAS_TOLERANCE:g}",
+                measured=ref["stages"],
+                ok=ref["stages"]["max_abs"] <= ATLAS_TOLERANCE,
+                known="D1"
+                if device == "mps" and ref["stages"]["max_abs"] > ATLAS_TOLERANCE
+                else None,
+            )
+            ledger.add(
+                "atlas",
+                f"{sae} coordinates · {name}",
+                reference="1-based nucleotide positions; 0-based call/head as requested",
+                fixture=fixture,
+                tolerance="exact",
+                measured=f"positions 1..{len(studio['positions'])}, call {studio['attention_layer']}, head {studio['attention_head']}, attention {len(studio['attention'])}×{len(studio['attention'][0])}",
+                ok=ref["positions_ok"]
+                and studio["attention_layer"] == call
+                and studio["attention_head"] == head
+                and len(studio["attention"]) == len(sequence),
+            )
+    # Refusals of out-of-range indices.
+    spec = DICTIONARIES["RiboLoop-SAE-10M16X-Final"]
+    bad: dict[str, dict[str, Any]] = {
+        "feature = d_sae": {"feature": spec.features},
+        "call = calls": {"attention_layer": spec.calls},
+        "head = heads": {"attention_head": spec.heads},
+        "stage 13": {"stages": [13]},
+        "structure length": {"structure": "((..))"},
+    }
+    outcome = {}
+    for name, change in bad.items():
+        params = {
+            "sae": "RiboLoop-SAE-10M16X-Final",
+            "feature": 0,
+            "sequence": TRNA,
+            **change,
+        }
+        outcome[name] = expect_refusal(partial(_studio_inspect, params, "cpu"))
+    ledger.add(
+        "atlas",
+        "index ranges refused",
+        reference="Registry dimensions (10M16X: 10,240 features, 12 calls, 20 heads, stages 1–12)",
+        fixture=", ".join(bad),
+        tolerance="refused before inference",
+        measured=f"{sum(v.startswith('refused') for v in outcome.values())}/{len(outcome)} refused",
+        ok=all(v.startswith("refused") for v in outcome.values()),
+    )
+
+
+def area_evidence(ledger: Ledger, work: Path, device: str, saes: list[str]) -> None:
+    from isd_studio.atlas import library
+    from isd_studio.atlas.release import DICTIONARIES
+
+    index = json.loads((library.root() / "index.json").read_text())
+    columns = index["fit_columns"]
+    binary = [c["concept_id"] for c in index["concepts"] if c.get("kind") == "binary"]
+    ledger.add(
+        "evidence",
+        "binary concept library",
+        reference="Atlas v2.1 index.json (72 binary + 11 scalar concepts)",
+        fixture="index.json",
+        tolerance="exact",
+        measured=f"{len(library.concepts())} binary concepts in Studio, {len(binary)} in index, {len(index['concepts'])} total",
+        ok=len(library.concepts()) == len(binary) == 72,
+    )
+    registry = {s["id"]: s["d_sae"] for s in index["saes"]}
+    ledger.add(
+        "evidence",
+        "SAE registry dimensions",
+        reference="Atlas index d_sae per SAE + published config.json",
+        fixture="11 SAEs",
+        tolerance="exact",
+        measured=f"{sum(registry.get(k) == v.features for k, v in DICTIONARIES.items())}/11 match index; {sum(json.loads((library.weights(k) / 'config.json').read_text())['sae']['d_sae'] == v.features for k, v in DICTIONARIES.items() if library.ready(k))}/{sum(library.ready(k) for k in DICTIONARIES)} match config",
+        ok=all(registry.get(k) == v.features for k, v in DICTIONARIES.items())
+        and all(
+            json.loads((library.weights(k) / "config.json").read_text())["sae"]["d_sae"]
+            == v.features
+            for k, v in DICTIONARIES.items()
+            if library.ready(k)
+        ),
+    )
+    selected_rank: dict[int, int] = {}
+    for sae in saes:
+        associations = library.associations(sae)
+        status = library.evidence_status(sae)
+        mismatches = 0
+        compared = 0
+        flagged_selected = 0
+        for concept in binary:
+            report_path = library.root() / "concepts" / sae / f"{concept}.json"
+            if not report_path.is_file():
+                continue
+            report = json.loads(report_path.read_text())
+            fit = index["fits"].get(sae, {}).get(concept)
+            fitted = dict(zip(columns, fit, strict=True)) if fit else None
+            for entry in report["features"]:
+                rows = [
+                    r
+                    for r in associations.get(entry["feature"], [])
+                    if r["concept_id"] == concept
+                ]
+                compared += 1
+                if len(rows) != 1:
+                    mismatches += 1
+                    continue
+                row = rows[0]
+                expected_examples = [
+                    (e["key"], e["split"], e["argmax"] + 1, e["peak"])
+                    for e in entry.get("examples", [])
+                ]
+                got = [
+                    (e["id"], e["split"], e["position"], e["peak"])
+                    for e in row["examples"]
+                ]
+                if (
+                    row["value"] != entry["test_auprc"]
+                    or row["test_auroc"] != entry.get("test_auroc")
+                    or got != expected_examples
+                ):
+                    mismatches += 1
+                if "selected" in row or "rank" in row:
+                    flagged_selected += 1
+            if fitted:
+                ranks = [
+                    e["rank"]
+                    for e in report["features"]
+                    if e["feature"] == int(fitted["feature"])
+                ]
+                if ranks:
+                    selected_rank[ranks[0]] = selected_rank.get(ranks[0], 0) + 1
+                    match = next(
+                        e
+                        for e in report["features"]
+                        if e["feature"] == int(fitted["feature"])
+                    )
+                    # The index rounds the report's values to four decimals.
+                    if any(
+                        abs(match[k] - fitted[k]) > 5.0001e-5
+                        for k in (
+                            "train_auprc",
+                            "validation_auprc",
+                            "test_auprc",
+                            "test_auroc",
+                        )
+                    ):
+                        mismatches += 1
+                else:
+                    mismatches += 1
+        ledger.add(
+            "evidence",
+            f"{sae} concept evidence",
+            reference="Published per-concept reports and index fits (Atlas v2.1)",
+            fixture=f"{status['evidence_reports']}/{status['evidence_expected']} reports, {compared} feature fits",
+            tolerance="report values exact; example position = argmax + 1; index fit = report rank 1 within 4-decimal rounding",
+            measured=f"{mismatches} mismatches",
+            ok=mismatches == 0 and bool(status["evidence_complete"]),
+        )
+        ledger.add(
+            "evidence",
+            f"{sae} selected fit marked",
+            reference="Index protocol: one aligned feature per concept (best of top 20 by validation AUPRC)",
+            fixture=f"{compared} candidate fits shown as evidence",
+            tolerance="each evidence row says whether it is the selected fit",
+            measured=f"{flagged_selected} rows carry a rank or selected flag",
+            ok=flagged_selected == compared,
+            known="D4",
+        )
+    ledger.data["index_fit_rank_in_reports"] = selected_rank
+
+
+def published_items(saes: list[str], per_concept: int = 2) -> list[dict[str, Any]]:
+    """Published report examples whose full sequence is recovered from the concept dataset."""
+    from isd_studio.atlas import library
+
+    pyarrow = __import__("pyarrow.parquet", fromlist=["read_table"])
+    fixtures = library.root().parent / "validation-fixtures"
+    sequences: dict[str, list[dict[str, Any]]] = {}
+    for concept in EXAMPLE_CONCEPTS:
+        rows: list[dict[str, Any]] = []
+        for split in ("test", "validation", "train"):
+            rel = (
+                f"{CONCEPTS_DATASET}@{CONCEPTS_REVISION}@data/{concept}/{split}.parquet"
+            )
+            rows += pyarrow.read_table(str(fetch_fixture(rel, fixtures))).to_pylist()
+        sequences[concept] = rows
+    items = []
+    for sae in saes:
+        for concept in EXAMPLE_CONCEPTS:
+            report = json.loads(
+                (library.root() / "concepts" / sae / f"{concept}.json").read_text()
+            )
+            entry = report["features"][0]
+            used = 0
+            for example in entry["examples"]:
+                hits = [
+                    r
+                    for r in sequences[concept]
+                    if example["snip"] in r["sequence"]
+                    and len(r["sequence"]) == example["length"]
+                    and r["sequence"].find(example["snip"]) == example["s0"]
+                    and r["split"] == example["split"]
+                ]
+                if len(hits) != 1 or len(hits[0]["sequence"]) > 1022:
+                    continue
+                items.append(
+                    {
+                        "sae": sae,
+                        "concept": concept,
+                        "feature": entry["feature"],
+                        "key": example["key"],
+                        "sequence": hits[0]["sequence"],
+                        "peak": example["peak"],
+                        "argmax": example["argmax"],
+                        "sae_dir": str(library.weights(sae)),
+                        "backbone": str(library.checkpoint(sae)),
+                    }
+                )
+                used += 1
+                if used == per_concept:
+                    break
+    return items
+
+
+def area_published_examples(
+    ledger: Ledger, work: Path, device: str, saes: list[str]
+) -> None:
+    """Recompute published example peaks and positions through Studio and the released helper."""
+    items = published_items(saes)
+    ref = reference({"op": "published_examples", "items": items})
+    upstream = {
+        f"{item['sae']}/{row['key']}": row
+        for item, row in zip(items, ref["rows"], strict=True)
+    }
+    for item in items:
+        try:
+            studio = _studio_inspect(
+                {
+                    "sae": item["sae"],
+                    "feature": item["feature"],
+                    "sequence": item["sequence"],
+                },
+                device,
+            )
+        except Exception as error:  # noqa: BLE001 - recorded as a failed check
+            ledger.error("evidence", f"{item['sae']} {item['key']}", error)
+            continue
+        track = studio["activations"]
+        peak = max(track)
+        position = track.index(peak) + 1
+        up = upstream[f"{item['sae']}/{item['key']}"]
+        shown = [
+            e
+            for r in studio["evidence"]
+            if r["concept_id"] == item["concept"]
+            for e in r["examples"]
+            if e["id"] == item["key"]
+        ]
+        ok = (
+            abs(peak - item["peak"])
+            <= PUBLISHED_PEAK_TOLERANCE * max(1.0, item["peak"])
+            and position == item["argmax"] + 1
+            and bool(shown)
+            and shown[0]["position"] == item["argmax"] + 1
+        )
+        ledger.add(
+            "evidence",
+            f"{item['sae']} published example {item['key']} ({device})",
+            reference=f"Atlas v2.1 report: feature {item['feature']} peak {item['peak']} at 0-based {item['argmax']}",
+            fixture=f"{item['concept']} {len(item['sequence'])}-nt sequence from {CONCEPTS_DATASET}@{CONCEPTS_REVISION[:8]}",
+            tolerance=f"peak within {PUBLISHED_PEAK_TOLERANCE:.0%}; position exact (1-based = argmax + 1)",
+            measured=f"Studio peak {peak:.4f} at {position}; released helper {up['peak']:.4f} at {up['argmax_zero_based'] + 1}; shown position {shown[0]['position'] if shown else 'none'}",
+            ok=ok,
+            known="D1" if device == "mps" and not ok else None,
+        )
+
+
+@contextmanager
+def runtime(data: Path) -> Iterator[str]:
+    env = {**os.environ, "ISD_STUDIO_DATA_DIR": str(data), "ISD_STUDIO_PORT": "0"}
+    with subprocess.Popen(
+        [sys.executable, "-m", "isd_studio.runtime"],
+        env=env,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    ) as process:
+        assert process.stdout is not None and process.stdin is not None
+        try:
+            port = int(process.stdout.readline())
+            yield f"http://127.0.0.1:{port}"
+        finally:
+            process.stdin.close()
+            try:
+                process.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                process.kill()
+
+
+def rest(url: str, method: str, path: str, body: object = None) -> Any:
+    conn = http.client.HTTPConnection(
+        "127.0.0.1", int(url.rsplit(":", 1)[1]), timeout=600
+    )
+    try:
+        data = None if body is None else json.dumps(body)
+        conn.request(
+            method,
+            path,
+            body=data,
+            headers={} if body is None else {"Content-Type": "application/json"},
+        )
+        response = conn.getresponse()
+        raw = response.read()
+        if not 200 <= response.status < 300:
+            raise RuntimeError(f"HTTP {response.status}: {raw[:300]!r}")
+        return json.loads(raw)
+    finally:
+        conn.close()
+
+
+def _csv(rows: list[dict[str, str]], columns: list[str]) -> str:
+    return (
+        "\n".join([",".join(columns)] + [",".join(r[c] for c in columns) for r in rows])
+        + "\n"
+    )
+
+
+def area_probes(ledger: Ledger, work: Path, device: str) -> None:
+    from isd_studio.client import StudioClient
+
+    sklearn_metrics = __import__("sklearn.metrics", fromlist=["accuracy_score"])
+    stats = __import__("scipy.stats", fromlist=["spearmanr"])
+    data = Path(os.environ["ISD_STUDIO_DATA_DIR"])
+    family = family_dataset()
+    with runtime(data) as url:
+        sdk = StudioClient(url, timeout=600)
+        project = sdk.create_project("Validation probes")["id"]
+        datasets = {}
+        for name, target in (("family-class", "label"), ("family-gc", "gc")):
+            file = work / f"{name}.csv"
+            file.write_text(
+                _csv(
+                    [{**r, "target": r[target]} for r in family],
+                    ["id", "sequence", "target", "group", "split"],
+                )
+            )
+            datasets[name] = sdk.import_dataset(
+                project,
+                file,
+                target_column="target",
+                group_column="group",
+                split_column="split",
+            )["id"]
+        for strategy in ("random", "group", "similarity", "predefined"):
+            split = rest(
+                url,
+                "POST",
+                "/bench/splits",
+                {
+                    "project_id": project,
+                    "dataset_id": datasets["family-class"],
+                    "strategy": strategy,
+                    "seed": 42,
+                },
+            )
+            counts = leakage(family, split["assignments"])
+            again = rest(
+                url,
+                "POST",
+                "/bench/splits",
+                {
+                    "project_id": project,
+                    "dataset_id": datasets["family-class"],
+                    "strategy": strategy,
+                    "seed": 42,
+                },
+            )
+            honoured = strategy != "predefined" or all(
+                split["assignments"][r["id"]] == r["split"] for r in family
+            )
+            clean = {
+                "random": True,
+                "group": counts["cross_partition_group_pairs"] == 0,
+                "similarity": counts["cross_partition_similar_pairs"] == 0,
+                "predefined": counts["cross_partition_group_pairs"] == 0,
+            }[strategy]
+            ledger.add(
+                "probes",
+                f"{strategy} split leakage",
+                reference="Independent brute force: shared family and 3-mer Jaccard ≥ 0.8 across partitions",
+                fixture="60 synthetic RNAs, 12 families × 5 (5% substitutions)",
+                tolerance={
+                    "random": "reproducible with the seed (leakage expected)",
+                    "group": "0 cross-partition family pairs",
+                    "similarity": "0 cross-partition pairs at Jaccard ≥ 0.8",
+                    "predefined": "assignments as imported",
+                }[strategy],
+                measured={
+                    **counts,
+                    "counts": "/".join(
+                        str(split["counts"][k]) for k in ("train", "validation", "test")
+                    ),
+                },
+                ok=clean and split == again and honoured,
+                note={
+                    "random": "Random splits leak family members; shown for contrast.",
+                    "similarity": "The rule holds, but 95%-identity relatives are not linked at the default k = 3 (see lead analysis of the similarity metric).",
+                }.get(strategy, ""),
+            )
+        jobs = {}
+        for name, task, strategy, arch in (
+            ("class-group-linear", "classification", "group", "linear"),
+            ("class-group-mlp", "classification", "group", "mlp"),
+            ("gc-similarity-linear", "regression", "similarity", "linear"),
+            ("gc-similarity-mlp", "regression", "similarity", "mlp"),
+        ):
+            params = {
+                "dataset_id": datasets[
+                    "family-class" if task == "classification" else "family-gc"
+                ],
+                "model": "10M-Alpha",
+                "task": task,
+                "architecture": arch,
+                "split": {"strategy": strategy, "seed": 42},
+                "epochs": 40,
+                "learning_rate": 0.01,
+                "hidden_size": 16,
+                "name": name,
+            }
+            job = sdk.train(params, project_id=project, device=device)["id"]
+            row = sdk.wait(job, timeout=1800)
+            if row["status"] != "succeeded":
+                ledger.add(
+                    "probes",
+                    f"{name} training",
+                    reference="-",
+                    fixture="-",
+                    tolerance="-",
+                    measured=f"{row['status']}: {row.get('error')}",
+                    ok=False,
+                )
+                continue
+            result = row["result"]
+            jobs[name] = (job, result)
+            truth = [p["target"] for p in result["predictions"]]
+            predicted = [p["prediction"] for p in result["predictions"]]
+            if task == "classification":
+                labels = sorted(set(truth) | set(predicted))
+                expected = {
+                    "accuracy": sklearn_metrics.accuracy_score(truth, predicted),
+                    "macro_f1": sklearn_metrics.f1_score(
+                        truth,
+                        predicted,
+                        labels=labels,
+                        average="macro",
+                        zero_division=0,
+                    ),
+                }
+            else:
+                expected = {
+                    "mae": sklearn_metrics.mean_absolute_error(truth, predicted),
+                    "rmse": math.sqrt(
+                        sklearn_metrics.mean_squared_error(truth, predicted)
+                    ),
+                    "r2": sklearn_metrics.r2_score(truth, predicted),
+                    "spearman": float(stats.spearmanr(truth, predicted).statistic),
+                }
+            delta = max(abs(result["metrics"][k] - v) for k, v in expected.items())
+            test_ids = {
+                i for i, p in result["split"]["assignments"].items() if p == "test"
+            }
+            ledger.add(
+                "probes",
+                f"{name} held-out metrics",
+                reference="scikit-learn accuracy/macro-F1, MAE/RMSE/R²; SciPy Spearman",
+                fixture=f"{len(truth)} test records; {strategy} split, 10M-Alpha K=12",
+                tolerance="max abs 1e-12",
+                measured=f"max abs {delta:.3g}; {', '.join(f'{k} {v:.4g}' for k, v in result['metrics'].items() if v is not None)}",
+                ok=delta <= 1e-12
+                and {p["id"] for p in result["predictions"]} == test_ids,
+            )
+            baseline = result["baseline"]
+            constant = [baseline["value"]] * len(truth)
+            if task == "classification":
+                train_labels = [
+                    r["label"]
+                    for r in family
+                    if result["split"]["assignments"][r["id"]] == "train"
+                ]
+                expected_value: Any = max(
+                    sorted(set(train_labels)), key=train_labels.count
+                )
+            else:
+                train_values = [
+                    float(r["gc"])
+                    for r in family
+                    if result["split"]["assignments"][r["id"]] == "train"
+                ]
+                expected_value = sum(train_values) / len(train_values)
+            ledger.add(
+                "probes",
+                f"{name} baseline",
+                reference="Training majority label / training mean recomputed from the CSV",
+                fixture=f"{len(truth)} test records",
+                tolerance="label exact; mean 1e-6",
+                measured=f"{baseline['predictor']} {baseline['value']}",
+                ok=(
+                    baseline["value"] == expected_value
+                    if task == "classification"
+                    else abs(baseline["value"] - expected_value) < 1e-6
+                )
+                and (
+                    task != "regression"
+                    or abs(
+                        baseline["metrics"]["rmse"]
+                        - math.sqrt(sklearn_metrics.mean_squared_error(truth, constant))
+                    )
+                    < 1e-12
+                ),
+            )
+            applied = sdk.apply_probe(
+                project,
+                result["artifact_id"],
+                [
+                    {"id": r["id"], "sequence": r["sequence"]}
+                    for r in family
+                    if r["id"] in test_ids
+                ],
+                device=device,
+            )["id"]
+            row = sdk.wait(applied, timeout=1800)
+            reapplied = (
+                {p["id"]: p["prediction"] for p in row["result"]["predictions"]}
+                if row["status"] == "succeeded"
+                else {}
+            )
+            stored = {p["id"]: p["prediction"] for p in result["predictions"]}
+            if task == "classification":
+                gap: float = float(
+                    sum(reapplied.get(k) != v for k, v in stored.items())
+                )
+            else:
+                gap = (
+                    max(abs(reapplied[k] - v) for k, v in stored.items())
+                    if reapplied
+                    else math.inf
+                )
+            ledger.add(
+                "probes",
+                f"{name} reload reproduces predictions",
+                reference="Stored held-out predictions of the training job",
+                fixture="models.apply_probe on the saved head, same test sequences",
+                tolerance="labels exact; regression max abs 1e-5",
+                measured=f"{'label differences' if task == 'classification' else 'max abs'} {gap:.3g}",
+                ok=gap == 0 if task == "classification" else gap <= 1e-5,
+            )
+        gc_file = work / "gc-panel.csv"
+        gc_file.write_text(
+            "id,sequence,target,split\n"
+            + "".join(f"{i},{q},{t},{sp}\n" for i, q, t, sp in gc_dataset())
+        )
+        gc_set = sdk.import_dataset(
+            project, gc_file, target_column="target", split_column="split"
+        )["id"]
+        for strategy, seed in (("predefined", 42), ("random", 1), ("random", 3)):
+            job = sdk.train(
+                {
+                    "dataset_id": gc_set,
+                    "task": "regression",
+                    "architecture": "linear",
+                    "split": {
+                        "strategy": strategy,
+                        "seed": seed,
+                        "train_fraction": 2 / 3,
+                        "validation_fraction": 1 / 6,
+                    },
+                    "epochs": 50,
+                    "learning_rate": 0.01,
+                },
+                project_id=project,
+                device=device,
+            )["id"]
+            row = sdk.wait(job, timeout=1800)
+            if row["status"] != "succeeded":
+                ledger.add(
+                    "probes",
+                    f"GC panel {strategy} {seed}",
+                    reference="-",
+                    fixture="-",
+                    tolerance="-",
+                    measured=str(row.get("error")),
+                    ok=False,
+                )
+                continue
+            fitted = row["result"]
+            rmse, base = (
+                fitted["metrics"]["rmse"],
+                fitted["baseline"]["metrics"]["rmse"],
+            )
+            is_reference = strategy == "predefined"
+            ledger.add(
+                "probes",
+                f"GC panel regression, {strategy} split seed {seed}",
+                reference="Train example (examples/train/expected.json: epoch 16, RMSE 0.1407) and the training-mean baseline",
+                fixture="60 synthetic RNAs (fingerprint sha256:0860b7c0…), linear probe, 50 epochs",
+                tolerance="selected head beats the training-mean baseline on test RMSE",
+                measured=f"selected epoch {fitted['best_epoch']} by {fitted['selection_metric']}; test RMSE {rmse:.3f} vs baseline {base:.3f}; Spearman {fitted['metrics']['spearman']:.2f}",
+                ok=rmse < base
+                and (
+                    not expected
+                    or (fitted["best_epoch"] == 16 and abs(rmse - 0.1407316) < 1e-3)
+                ),
+                known=None if is_reference else "D6",
+            )
+        if "gc-similarity-linear" in jobs and "gc-similarity-mlp" in jobs:
+            area_compare(
+                ledger,
+                work,
+                sdk,
+                url,
+                project,
+                [jobs["gc-similarity-linear"][0], jobs["gc-similarity-mlp"][0]],
+                [jobs["gc-similarity-linear"][1], jobs["gc-similarity-mlp"][1]],
+            )
+        if "class-group-linear" in jobs and "class-group-mlp" in jobs:
+            area_compare(
+                ledger,
+                work,
+                sdk,
+                url,
+                project,
+                [jobs["class-group-linear"][0], jobs["class-group-mlp"][0]],
+                [jobs["class-group-linear"][1], jobs["class-group-mlp"][1]],
+                unit="group",
+            )
+
+
+def _percentile(values: list[float], p: float) -> float:
+    ordered = sorted(values)
+    index = p * (len(ordered) - 1)
+    lo, hi = math.floor(index), math.ceil(index)
+    return ordered[lo] + (index - lo) * (ordered[hi] - ordered[lo])
+
+
+def area_compare(
+    ledger: Ledger,
+    work: Path,
+    sdk: Any,
+    url: str,
+    project: int,
+    job_ids: list[int],
+    results: list[dict[str, Any]],
+    unit: str = "record",
+) -> None:
+    """Paired report: recompute pairing, metrics and the bootstrap from the exported files."""
+    job = sdk.submit(
+        "bench.compare",
+        {
+            "job_ids": job_ids,
+            "name": "validation",
+            "bootstrap_seed": 42,
+            "bootstrap_unit": unit,
+        },
+        project_id=project,
+        device="cpu",
+    )["id"]
+    row = sdk.wait(job, timeout=600)
+    if row["status"] != "succeeded":
+        ledger.add(
+            "probes",
+            f"comparison ({unit})",
+            reference="-",
+            fixture="-",
+            tolerance="-",
+            measured=f"{row['status']}: {row.get('error')}",
+            ok=False,
+        )
+        return
+    summary = row["result"]
+    folder = work / f"compare-{job}"
+    folder.mkdir(exist_ok=True)
+    for key, artifact in summary["artifact_ids"].items():
+        sdk.download_report(project, artifact, folder / key)
+    metrics_json = json.loads((folder / "metrics").read_text())
+    lines = (folder / "predictions").read_text().splitlines()
+    header, body = lines[0].split(","), [line.split(",") for line in lines[1:]]
+    task = summary["task"]
+    ids = [b[0] for b in body]
+    expected_preds = [
+        {p["id"]: p["prediction"] for p in r["predictions"]} for r in results
+    ]
+    csv_ok = header[:3] == ["id", "target", "bootstrap_unit"] and all(
+        (b[3 + j] == str(expected_preds[j][b[0]]))
+        for b in body
+        for j in range(len(results))
+    )
+    truth: list[Any] = [b[1] if task == "classification" else float(b[1]) for b in body]
+    units = [b[2] for b in body]
+    groups: dict[str, list[int]] = {}
+    for i, u in enumerate(units):
+        groups.setdefault(u, []).append(i)
+    order = list(groups.values())
+    rng = random.Random(42)
+    samples: list[list[float]] = [[] for _ in results]
+    per = []
+    for preds in expected_preds:
+        values = [preds[i] for i in ids]
+        per.append(
+            [
+                [
+                    float(truth[i] == values[i])
+                    if task == "classification"
+                    else (truth[i] - values[i]) ** 2
+                    for i in g
+                ]
+                for g in order
+            ]
+        )
+    if len(order) > 1:
+        for _ in range(1000):
+            chosen = rng.choices(range(len(order)), k=len(order))
+            for j, rows in enumerate(per):
+                total = sum(sum(rows[c]) for c in chosen)
+                count = sum(len(rows[c]) for c in chosen)
+                samples[j].append(
+                    total / count
+                    if task == "classification"
+                    else math.sqrt(total / count)
+                )
+    worst = 0.0
+    for j, candidate in enumerate(metrics_json["candidates"]):
+        primary = candidate["primary"]
+        if samples[0]:
+            interval = [_percentile(samples[j], 0.025), _percentile(samples[j], 0.975)]
+            diffs = [a - b for a, b in zip(samples[j], samples[0], strict=True)]
+            d_interval = [_percentile(diffs, 0.025), _percentile(diffs, 0.975)]
+            worst = max(
+                worst,
+                *(
+                    abs(a - b)
+                    for a, b in zip(
+                        interval + d_interval,
+                        primary["interval"] + primary["difference_interval"],
+                        strict=True,
+                    )
+                ),
+            )
+    ledger.add(
+        "probes",
+        f"paired comparison report ({task}, {unit} bootstrap)",
+        reference="Independent pairing from the exported CSV and a re-implemented paired percentile bootstrap (same seeded draws)",
+        fixture=f"jobs {job_ids}, {len(ids)} held-out records, {len(order)} units",
+        tolerance="CSV predictions exact; interval endpoints 1e-12",
+        measured=f"CSV {'matches' if csv_ok else 'DIFFERS'}; max endpoint difference {worst:.3g}; units {metrics_json['bootstrap']['units']}, label '{metrics_json['bootstrap']['confidence']:.0%} {metrics_json['bootstrap']['method']}'",
+        ok=csv_ok and worst <= 1e-12,
+    )
+    ledger.add(
+        "probes",
+        f"report uncertainty with {len(order)} units ({unit})",
+        reference="Lead 2: coverage simulation (docs/development/validation/analysis/bootstrap_methods.py)",
+        fixture=f"{len(order)} resampling units",
+        tolerance="nominal 95% coverage",
+        measured="labelled 95%; simulated coverage at 5 units: 0.82 (RMSE), 0.31 (accuracy)",
+        ok=len(order) >= 30,
+        known="D2" if len(order) < 30 else None,
+    )
+
+
+def area_interfaces(ledger: Ledger, work: Path, device: str) -> None:
+    from typer.testing import CliRunner
+
+    from isd_studio.cli.app import app
+    from isd_studio.client import StudioClient
+
+    data = Path(os.environ["ISD_STUDIO_DATA_DIR"])
+    family = family_dataset()
+    cli = CliRunner()
+    volatile = {
+        "artifact_id",
+        "artifact_path",
+        "experiment_id",
+        "artifact_ids",
+        "paths",
+        "date",
+    }
+
+    def stable(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {k: stable(v) for k, v in value.items() if k not in volatile}
+        if isinstance(value, list):
+            return [stable(v) for v in value]
+        return value
+
+    with runtime(data) as url:
+        sdk = StudioClient(url, timeout=600)
+        project = sdk.create_project("Validation interfaces")["id"]
+        file = work / "interfaces.csv"
+        file.write_text(
+            _csv(
+                [{**r, "target": r["label"]} for r in family],
+                ["id", "sequence", "target", "group", "split"],
+            )
+        )
+        dataset = sdk.import_dataset(
+            project,
+            file,
+            target_column="target",
+            group_column="group",
+            split_column="split",
+        )["id"]
+        requests: dict[str, tuple[str, dict[str, Any]]] = {
+            "predict": (
+                "models.predict",
+                {
+                    "model": "10M-Alpha",
+                    "workflow": "secondary_structure",
+                    "records": [
+                        {"id": "trna", "sequence": TRNA},
+                        {"id": "r64", "sequence": R64},
+                    ],
+                },
+            ),
+            "embed": (
+                "models.embed",
+                {
+                    "model": "33M-Beta",
+                    "records": [{"id": "trna", "sequence": TRNA}],
+                    "level": "both",
+                },
+            ),
+            "interpret": (
+                "atlas.inspect",
+                {
+                    "sae": "RiboLoop-SAE-10M16X-Final",
+                    "feature": 6608,
+                    "sequence": TRNA,
+                    "stages": [1, 6, 12],
+                    "attention_layer": 3,
+                    "attention_head": 5,
+                },
+            ),
+            "train": (
+                "models.train_probe",
+                {
+                    "dataset_id": dataset,
+                    "task": "classification",
+                    "architecture": "linear",
+                    "split": {"strategy": "predefined", "seed": 42},
+                    "epochs": 10,
+                },
+            ),
+        }
+        reference_rows: dict[str, tuple[Any, Path]] = {}
+        for name, (operation, params) in requests.items():
+            path = work / f"iface-{name}.json"
+            path.write_text(json.dumps(params))
+            via_rest = rest(
+                url,
+                "POST",
+                "/jobs",
+                {
+                    "operation": operation,
+                    "parameters": params,
+                    "project_id": project,
+                    "device": device,
+                },
+            )["id"]
+            via_sdk = sdk.submit(operation, params, project_id=project, device=device)[
+                "id"
+            ]
+            command = [
+                "--url",
+                url,
+                "submit",
+                operation,
+                str(path),
+                "--project",
+                str(project),
+                "--device",
+                device,
+            ]
+            invoked = cli.invoke(app, command)
+            via_cli = (
+                json.loads(invoked.stdout)["id"] if invoked.exit_code == 0 else None
+            )
+            rows = [
+                sdk.wait(j, timeout=1800)
+                for j in (via_rest, via_sdk) + ((via_cli,) if via_cli else ())
+            ]
+            if any(r["status"] != "succeeded" for r in rows) or via_cli is None:
+                ledger.add(
+                    "interfaces",
+                    name,
+                    reference="-",
+                    fixture="-",
+                    tolerance="-",
+                    measured=f"{[r['status'] for r in rows]} {[r.get('error') for r in rows]} cli {invoked.exit_code}",
+                    ok=False,
+                )
+                continue
+            shown = cli.invoke(app, ["--url", url, "result", str(via_cli)])
+            results = [
+                rest(url, "GET", f"/jobs/{via_rest}")["result"],
+                sdk.result(via_sdk),
+                json.loads(shown.stdout),
+            ]
+            same = stable(results[0]) == stable(results[1]) == stable(results[2])
+            bitwise = results[0] == results[1] == results[2]
+            exported = sdk.export(via_sdk, work / f"iface-{name}-sdk.json")
+            cli_out = work / f"iface-{name}-cli.json"
+            cli.invoke(
+                app, ["--url", url, "result", str(via_sdk), "--output", str(cli_out)]
+            )
+            ledger.add(
+                "interfaces",
+                f"{operation} REST = SDK = CLI ({device})",
+                reference="Same request through the three clients, one runtime",
+                fixture=json.dumps(params)[:80] + "…",
+                tolerance="identical results except job-specific artifact IDs/paths; identical export bytes",
+                measured=f"results {'identical' if bitwise else ('identical after removing artifact IDs' if same else 'DIFFERENT')}; export bytes {'identical' if exported.read_bytes() == cli_out.read_bytes() else 'DIFFERENT'}",
+                ok=same and exported.read_bytes() == cli_out.read_bytes(),
+            )
+            ledger.data.setdefault("interface_results", {})[name] = bitwise
+            reference_rows[name] = (results[0], exported)
+        # MCP tools (PR #46) for the three operations they expose.
+        try:
+            __import__("mcp")
+            __import__("isd_studio.mcp")
+        except ImportError:
+            ledger.add(
+                "interfaces",
+                "MCP tools",
+                reference="isd_studio.mcp with the mcp extra",
+                fixture="-",
+                tolerance="-",
+                measured="not verified: MCP server or SDK not installed",
+                ok=None,
+            )
+            return
+        exports = work / "mcp-exports"
+        exports.mkdir(exist_ok=True)
+        try:
+            via_mcp = asyncio.run(
+                mcp_session(
+                    url,
+                    project,
+                    exports,
+                    {k: requests[k] for k in ("predict", "interpret", "train")},
+                    device,
+                )
+            )
+        except Exception as error:  # noqa: BLE001 - recorded as a failed check
+            ledger.error("interfaces", "MCP tools", error)
+            return
+        for name, (result, filename) in via_mcp.items():
+            expected, exported = reference_rows[name]
+            same = stable(result) == stable(expected)
+            identical = (exports / filename).read_bytes() == exported.read_bytes()
+            ledger.add(
+                "interfaces",
+                f"{requests[name][0]} MCP = REST ({device})",
+                reference="REST result and SDK export of the same request in the same project",
+                fixture="MCP stdio server (official SDK client), grants predict, interpret, train, export",
+                tolerance="identical results except job-specific artifact IDs/paths; identical export bytes"
+                if name == "train"
+                else "identical results and export bytes",
+                measured=f"results {'identical' if same else 'DIFFERENT'}; export bytes {'identical' if identical else 'DIFFERENT'}",
+                ok=same and (identical or name == "train"),
+                note="Train exports differ only by artifact IDs/paths."
+                if name == "train" and not identical
+                else "",
+            )
+
+
+async def mcp_session(
+    url: str,
+    project: int,
+    exports: Path,
+    requests: dict[str, tuple[str, dict[str, Any]]],
+    device: str,
+) -> dict[str, tuple[Any, str]]:
+    """Submit each request through the MCP tools, poll, read and export the result."""
+    from mcp import Client, StdioServerParameters
+
+    args = ["-m", "isd_studio.mcp", "--url", url, "--workspace", str(exports)]
+    args += ["--project-id", str(project)]
+    for grant in ("predict", "interpret", "train", "export"):
+        args += ["--allow", grant]
+    out: dict[str, tuple[Any, str]] = {}
+    async with Client(
+        StdioServerParameters(command=sys.executable, args=args)
+    ) as agent:
+        for name, (_operation, params) in requests.items():
+            launch = await agent.call_tool(
+                name, {"parameters": params, "device": device}
+            )
+            if launch.is_error:
+                raise RuntimeError(str(launch.content))
+            job = launch.structured_content["id"]
+            while True:
+                state = (
+                    await agent.call_tool("job_status", {"job_id": job})
+                ).structured_content
+                if state["status"] in {"succeeded", "failed", "cancelled"}:
+                    break
+                await asyncio.sleep(0.5)
+            if state["status"] != "succeeded":
+                raise RuntimeError(
+                    f"MCP {name}: {state['status']} {state.get('error')}"
+                )
+            result = (
+                await agent.call_tool("job_result", {"job_id": job})
+            ).structured_content["result"]
+            filename = f"mcp-{name}-{job}.json"
+            saved = await agent.call_tool(
+                "export_result", {"job_id": job, "filename": filename}
+            )
+            if saved.is_error:
+                raise RuntimeError(str(saved.content))
+            out[name] = (result, filename)
+    return out
+
+
+def area_determinism(ledger: Ledger, work: Path, devices: list[str]) -> None:
+    from isd_studio.providers import models as studio_models
+    from isd_studio.providers import predictions
+
+    records = [{"id": "trna", "sequence": TRNA}, {"id": "r256", "sequence": R256}]
+    outputs: dict[str, Any] = {}
+    for device in devices:
+        for run in (1, 2):
+            outputs[f"predict-{device}-{run}"] = predictions.predict_batch(
+                "molecular_interface",
+                "10M-Alpha",
+                [dict(r) for r in records],
+                device=device,
+            )
+            outputs[f"embed-{device}-{run}"] = studio_models.embed_batch(
+                "33M-Beta", [dict(r) for r in records], device=device, level="sequence"
+            )
+            outputs[f"atlas-{device}-{run}"] = _studio_inspect(
+                {"sae": "RiboLoop-SAE-10M16X-Final", "feature": 6608, "sequence": TRNA},
+                device,
+            )
+        for kind in ("predict", "embed", "atlas"):
+            a, b = outputs[f"{kind}-{device}-1"], outputs[f"{kind}-{device}-2"]
+            ledger.add(
+                "determinism",
+                f"{kind} repeat on {device}",
+                reference="Same inputs, device and dtype, fresh worker process",
+                fixture="tRNA-Phe and a 256-nt RNA"
+                if kind != "atlas"
+                else "tRNA-Phe, 10M16X feature 6608",
+                tolerance="bitwise identical JSON",
+                measured="identical" if a == b else "DIFFERENT",
+                ok=a == b,
+            )
+    # Probe fitting: the same vectors, partitions and seed, fitted twice per device.
+    from isd_studio.providers import riboloop
+
+    panel = gc_dataset()
+    vectors = [
+        r["sequence_embedding"]
+        for r in studio_models.embed_batch(
+            "10M-Alpha",
+            [{"id": i, "sequence": q} for i, q, _t, _s in panel],
+            level="sequence",
+        )["records"]
+    ]
+    worker = Path(__file__).parents[1] / "src" / "isd_studio" / "probe_worker.py"
+    fits: dict[str, Any] = {}
+    for device in devices:
+        for run in (1, 2):
+            payload = {
+                "vectors": vectors,
+                "ids": [row[0] for row in panel],
+                "targets": [row[2] for row in panel],
+                "partitions": [row[3] for row in panel],
+                "seed": 42,
+                "device": device,
+                "task": "regression",
+                "architecture": "mlp",
+                "epochs": 50,
+                "learning_rate": 0.01,
+                "hidden_size": 32,
+            }
+            completed = subprocess.run(
+                [
+                    str(riboloop.python_path(riboloop.data_root())),
+                    "-I",
+                    str(worker),
+                    "train",
+                ],
+                input=json.dumps(payload),
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            fits[f"{device}-{run}"] = json.loads(completed.stdout)
+        a, b = fits[f"{device}-1"], fits[f"{device}-2"]
+        ledger.add(
+            "determinism",
+            f"probe training repeat on {device}",
+            reference="Same vectors, partitions, seed 42 and device; Studio's probe worker",
+            fixture="Train example panel, 10M-Alpha K=12, MLP, 50 epochs",
+            tolerance="bitwise identical head and predictions",
+            measured="identical"
+            if a == b
+            else f"DIFFERENT (selected epochs {a['best_epoch']} vs {b['best_epoch']})",
+            ok=a == b,
+        )
+    if "cpu" in devices and "mps" in devices:
+        a, b = fits["cpu-1"], fits["mps-1"]
+        gap = max(
+            abs(x["prediction"] - y["prediction"])
+            for x, y in zip(a["predictions"], b["predictions"], strict=True)
+        )
+        ledger.add(
+            "determinism",
+            "probe training CPU vs MPS",
+            reference="Same fit on CPU and Apple GPU",
+            fixture="Train example panel, MLP",
+            tolerance="characterisation",
+            measured=f"selected epoch {a['best_epoch']} vs {b['best_epoch']}; max abs prediction difference {gap:.3g}",
+            ok=None,
+            note="Optimisation on different kernels diverges slowly; the selected epoch can differ.",
+        )
+    if "cpu" in devices and "mps" in devices:
+
+        def flat(value: Any) -> list[float]:
+            if isinstance(value, float):
+                return [value]
+            if isinstance(value, dict):
+                return [
+                    x
+                    for k, v in sorted(value.items())
+                    if k not in ("device",)
+                    for x in flat(v)
+                ]
+            if isinstance(value, list):
+                return [x for v in value for x in flat(v)]
+            return []
+
+        for kind in ("predict", "embed", "atlas"):
+            a, b = flat(outputs[f"{kind}-cpu-1"]), flat(outputs[f"{kind}-mps-1"])
+            gap = max(abs(x - y) for x, y in zip(a, b, strict=True))
+            ledger.add(
+                "determinism",
+                f"{kind} CPU vs MPS",
+                reference="Same inputs on CPU and Apple GPU",
+                fixture="as above",
+                tolerance="FP32 paths ≤ 2e-4; Atlas see lead 1",
+                measured=f"max abs {gap:.3g}",
+                ok=gap <= FLOAT32_TOLERANCE if kind != "atlas" else None,
+                note="Different kernels legitimately change the last bits; Atlas BF16 is characterised separately.",
+            )
+
+
+PRECISION_SAES = [
+    "RiboLoop-SAE-10M16X-Final",
+    "RiboLoop-SAE-100M16X-Final",
+    "RiboLoop-SAE-33M16X-T5",
+    "RiboLoop-SAE-33M16X-Coda",
+    "RiboLoop-SAE-160M16X-T3",
+    "RiboLoop-SAE-160M16X-Coda",
+]
+
+
+def area_precision(ledger: Ledger, work: Path, accelerator: str) -> None:
+    """Lead 1: Atlas on CPU and an accelerator, at the released BF16 and at FP32."""
+    from isd_studio.atlas import library
+
+    pyarrow = __import__("pyarrow.parquet", fromlist=["read_table"])
+    fixtures = library.root().parent / "validation-fixtures"
+    examples: list[tuple[str, str]] = [
+        ("yeast tRNA-Phe", TRNA),
+        ("random 256 nt", R256),
+    ]
+    for concept in EXAMPLE_CONCEPTS:
+        rel = f"{CONCEPTS_DATASET}@{CONCEPTS_REVISION}@data/{concept}/test.parquet"
+        rows = pyarrow.read_table(str(fetch_fixture(rel, fixtures))).to_pylist()
+        examples.append(
+            (f"{concept} test[0] ({len(rows[0]['sequence'])} nt)", rows[0]["sequence"])
+        )
+    configs = [
+        ["cpu", "bfloat16"],
+        [accelerator, "bfloat16"],
+        ["cpu", "float32"],
+        [accelerator, "float32"],
+    ]
+    pairs = [
+        [[accelerator, "bfloat16"], ["cpu", "bfloat16"]],
+        [[accelerator, "float32"], ["cpu", "float32"]],
+        [["cpu", "bfloat16"], ["cpu", "float32"]],
+    ]
+    summary: dict[str, Any] = {}
+    for sae in PRECISION_SAES:
+        if not library.ready(sae):
+            continue
+        thresholds: dict[str, float] = {}
+        for report in sorted((library.root() / "concepts" / sae).glob("*.json")):
+            entry = json.loads(report.read_text())["features"][0]
+            if entry.get("pred", {}).get("threshold") is not None:
+                thresholds[str(entry["feature"])] = float(entry["pred"]["threshold"])
+        features = sorted({int(k) for k in thresholds})
+        totals: dict[str, dict[str, float]] = {}
+        for name, sequence in examples:
+            try:
+                out = reference(
+                    {
+                        "op": "atlas_precision",
+                        "sae_dir": str(library.weights(sae)),
+                        "backbone": str(library.checkpoint(sae)),
+                        "sequence": sequence,
+                        "features": features,
+                        "report_features": 0,
+                        "thresholds": thresholds,
+                        "calls": [0],
+                        "head": 0,
+                        "stages": [],
+                        "configs": configs,
+                        "pairs": pairs,
+                    }
+                )
+            except Exception as error:  # noqa: BLE001 - recorded as a failed check
+                ledger.error("lead 1", f"{sae} {name}", error)
+                continue
+            summary.setdefault(sae, {})[name] = out
+            for label, c in out["comparisons"].items():
+                t = totals.setdefault(
+                    label,
+                    {
+                        "flips": 0,
+                        "calls": 0,
+                        "positions": 0,
+                        "rel_l2": 0.0,
+                        "jaccard_min": 1.0,
+                        "jaccard_mean": 0.0,
+                        "n": 0,
+                        "attention": 0.0,
+                    },
+                )
+                t["flips"] += c["threshold_flips"]
+                t["calls"] += c["threshold_calls"]
+                t["positions"] += c["threshold_positions"]
+                t["rel_l2"] = max(t["rel_l2"], c["site_hidden_rel_l2"])
+                t["jaccard_min"] = min(t["jaccard_min"], c["topk_jaccard_min"])
+                t["jaccard_mean"] += c["topk_jaccard_mean"]
+                t["attention"] = max(t["attention"], c["attention"]["0"]["max_abs"])
+                t["n"] += 1
+        for label, t in totals.items():
+            fp32 = "float32 vs" in label and accelerator in label
+            ledger.add(
+                "lead 1",
+                f"{sae}: {label}",
+                reference="Same released SAE and backbone, published helper; thresholds from the concept reports",
+                fixture=f"{t['n']} inputs ({', '.join(n for n, _ in examples)}); {len(features)} rank-1 concept features",
+                tolerance="FP32 accelerator vs CPU: no threshold flips"
+                if fp32
+                else "characterisation",
+                measured=f"SAE-site hidden rel. L2 ≤ {t['rel_l2']:.2g}; TopK overlap mean {t['jaccard_mean'] / max(1, t['n']):.3f} (min {t['jaccard_min']:.3f}); published-threshold calls flipped {int(t['flips'])}/{int(t['calls'])} ({t['flips'] / max(1, t['calls']):.2%}); attention max abs {t['attention']:.2g}",
+                ok=(t["flips"] == 0) if fp32 else None,
+            )
+    peaks: dict[str, list[float]] = {
+        "cpu/bfloat16": [],
+        f"{accelerator}/bfloat16": [],
+        "cpu/float32": [],
+        f"{accelerator}/float32": [],
+    }
+    positions: dict[str, int] = dict.fromkeys(peaks, 0)
+    items = published_items([s for s in PRECISION_SAES if library.ready(s)])
+    for item in items:
+        out = reference(
+            {
+                "op": "atlas_precision",
+                "sae_dir": item["sae_dir"],
+                "backbone": item["backbone"],
+                "sequence": item["sequence"],
+                "features": [item["feature"]],
+                "calls": [0],
+                "head": 0,
+                "stages": [],
+                "configs": configs,
+                "pairs": pairs,
+            }
+        )
+        rows = [
+            c["features"][str(item["feature"])] for c in out["comparisons"].values()
+        ]
+        observed = {
+            f"{accelerator}/bfloat16": (rows[0]["peak"][0], rows[0]["argmax"][0]),
+            "cpu/bfloat16": (rows[0]["peak"][1], rows[0]["argmax"][1]),
+            f"{accelerator}/float32": (rows[1]["peak"][0], rows[1]["argmax"][0]),
+            "cpu/float32": (rows[1]["peak"][1], rows[1]["argmax"][1]),
+        }
+        for config, (peak, argmax) in observed.items():
+            peaks[config].append(
+                abs(peak - item["peak"]) / max(abs(item["peak"]), 1e-9)
+            )
+            positions[config] += argmax == item["argmax"] + 1
+    for config, errors in peaks.items():
+        if not errors:
+            continue
+        errors.sort()
+        ledger.add(
+            "lead 1",
+            f"published example peaks at {config}",
+            reference="Atlas v2.1 report peak and 0-based argmax",
+            fixture=f"{len(errors)} published examples, {len({i['sae'] for i in items})} SAEs",
+            tolerance="characterisation",
+            measured=f"median rel. error {errors[len(errors) // 2]:.2%}, max {errors[-1]:.2%}; argmax + 1 matches {positions[config]}/{len(errors)}",
+            ok=None,
+        )
+    ledger.data["precision"] = summary
+
+
+AREAS = [
+    "models",
+    "embeddings",
+    "predictions",
+    "atlas",
+    "evidence",
+    "probes",
+    "interfaces",
+    "determinism",
+    "precision",
+]
+
+
+def environment() -> dict[str, Any]:
+    import platform
+
+    from isd_studio.providers import riboloop
+
+    versions = subprocess.run(
+        [
+            str(provider_python()),
+            "-I",
+            "-c",
+            "import torch, transformers, platform; print(torch.__version__, transformers.__version__, platform.python_version(), torch.backends.mps.is_available(), torch.cuda.is_available())",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.split()
+    chip = (
+        subprocess.run(
+            ["sysctl", "-n", "machdep.cpu.brand_string"],
+            capture_output=True,
+            text=True,
+            check=False,
+        ).stdout.strip()
+        if sys.platform == "darwin"
+        else platform.processor()
+    )
+    return {
+        "date": time.strftime("%Y-%m-%d"),
+        "hardware": f"{chip}, {os.cpu_count()} cores, {platform.system()} {platform.mac_ver()[0] or platform.release()}",
+        "studio": subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=False,
+            cwd=Path(__file__).parent,
+        ).stdout.strip(),
+        "studio python": platform.python_version(),
+        "provider": f"RiboLoop {riboloop.RUNTIME_REVISION[:8]}, torch {versions[0] if versions else '?'}, transformers {versions[1] if len(versions) > 1 else '?'}, Python {versions[2] if len(versions) > 2 else '?'}",
+        "accelerators": f"MPS {versions[3] if len(versions) > 3 else '?'}, CUDA {versions[4] if len(versions) > 4 else '?'}",
+        "load average at start": " ".join(f"{x:.1f}" for x in os.getloadavg()),
+    }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--areas", nargs="+", choices=AREAS, default=AREAS)
+    parser.add_argument("--models", nargs="+", choices=MODELS, default=MODELS)
+    parser.add_argument(
+        "--devices",
+        nargs="+",
+        default=["cpu"],
+        help="cpu, and mps or cuda where present",
+    )
+    parser.add_argument("--saes", nargs="+", help="default: all 11 released SAEs")
+    args = parser.parse_args()
+    if "ISD_STUDIO_DATA_DIR" not in os.environ:
+        parser.error("Set ISD_STUDIO_DATA_DIR to the validation data directory")
+    from isd_studio.atlas.release import DICTIONARIES
+
+    saes = args.saes or list(DICTIONARIES)
+    args.output.mkdir(parents=True, exist_ok=True)
+    ledger = Ledger()
+    env = environment()
+    started = time.perf_counter()
+    with tempfile.TemporaryDirectory() as scratch:
+        work = Path(scratch)
+        for area in args.areas:
+            for device in (
+                args.devices
+                if area in ("embeddings", "predictions", "atlas")
+                else args.devices[:1]
+            ):
+                try:
+                    if area == "models":
+                        area_models(ledger, work, args.models)
+                    elif area == "embeddings":
+                        area_embeddings(ledger, work, args.models, device)
+                    elif area == "predictions":
+                        area_predictions(ledger, work, args.models, device)
+                        if device == args.devices[0] and "160M-Beta" in args.models:
+                            area_published_ncrna(ledger, work, device)
+                    elif area == "atlas":
+                        area_atlas(ledger, work, device, saes)
+                    elif area == "evidence":
+                        area_evidence(ledger, work, device, saes)
+                        for d in args.devices:
+                            area_published_examples(ledger, work, d, saes)
+                    elif area == "probes":
+                        area_probes(ledger, work, device)
+                    elif area == "interfaces":
+                        area_interfaces(ledger, work, device)
+                    elif area == "determinism":
+                        area_determinism(ledger, work, args.devices)
+                    elif area == "precision":
+                        accelerators = [d for d in args.devices if d != "cpu"]
+                        if accelerators:
+                            area_precision(ledger, work, accelerators[0])
+                except Exception as error:  # noqa: BLE001 - record and continue with the next area
+                    ledger.error(area, f"area aborted ({device})", error)
+    env["duration"] = f"{(time.perf_counter() - started) / 60:.1f} min"
+    env["load average at end"] = " ".join(f"{x:.1f}" for x in os.getloadavg())
+    (args.output / "results.json").write_text(
+        json.dumps(
+            {
+                "environment": env,
+                "rows": [asdict(r) for r in ledger.rows],
+                "data": ledger.data,
+            },
+            indent=2,
+            allow_nan=False,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (args.output / "results.md").write_text(render(ledger, env), encoding="utf-8")
+    failed = [
+        r
+        for r in ledger.rows
+        if r.status == "fail" or r.status.startswith("unexpected")
+    ]
+    print(
+        f"{len(ledger.rows)} checks, {len(failed)} failed. Results: {args.output / 'results.md'}"
+    )
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()
