@@ -2,7 +2,7 @@
 
 Thank you for testing ISD Studio before its first release. This page tells you what to test, how long it takes and how to report what you find.
 
-This beta covers Studio installed from source, with its command line, Python library, REST API and MCP server. The desktop app will arrive with the version 1.0 installers and is not part of this beta.
+This beta covers Studio installed from source, with its command line, Python library, REST API and MCP server, and the desktop app.
 
 ## What we want to learn
 
@@ -33,8 +33,9 @@ Note the time when you start each step, and keep the terminal output until you h
 | 3 | Work through [Interpret](tutorials/interpret.md). | As for Predict. This example is the most sensitive to differences between computers, so the size of any difference is especially useful. |
 | 4 | Work through [Train](tutorials/train.md). | As for Predict. |
 | 5 | Disconnect from the network (turn off Wi-Fi) and run `uv run --no-sync python examples/run_project.py predict` again. Studio is designed to work offline after setup, but this has been checked only on macOS, and not by switching the network off (see [Working offline](install.md#working-offline)). | Whether it still matches. Any message about the network, even if the example matched. |
-| 6 | Optional: follow [Scripts and AI agents](interfaces.md) to run a prediction and train a probe from the command line, Python, REST or MCP. | Which interfaces you tried. Any command whose output differed from the page or that you could not follow. |
-| 7 | Optional: try Studio on a small set of your own published or synthetic sequences. | What you tried, what worked and what you missed. |
+| 6 | Optional: install the desktop app and repeat one tutorial in it, following [The desktop app](desktop/index.md). | Your installer and system. Which tutorial you repeated, and whether the app showed the tutorial's numbers. Any control you could not find or that behaved differently from the page. |
+| 7 | Optional: follow [Scripts and AI agents](interfaces.md) to run a prediction and train a probe from the command line, Python, REST or MCP. | Which interfaces you tried. Any command whose output differed from the page or that you could not follow. |
+| 8 | Optional: try Studio on a small set of your own published or synthetic sequences. | What you tried, what worked and what you missed. |
 
 If a step fails and [Troubleshooting](troubleshooting.md) does not help, record it and move on to the next tutorial where possible.
 
@@ -44,7 +45,7 @@ Submit one report per tester using the [beta test report form](https://github.co
 
 For each problem, give:
 
-- the exact command you ran;
+- the exact command you ran, or the desktop page and the controls you used;
 - what you expected to happen;
 - what happened, with the full message;
 - whether you found a workaround.
@@ -55,4 +56,4 @@ When an example's comparison fails, attach its `comparison.json` and `run.json` 
 
 ## What happens to your report
 
-The maintainers read every report, try to reproduce each finding and record a decision for it in a [triage table](beta-triage.md): fix before the release, fix later, change the documentation, or no change, with the reason. Findings that would stop users from completing a tutorial, or that produce wrong or misleading results, block the 1.0 release until they are fixed and checked.
+The maintainers read every report, try to reproduce each finding and record a decision for it in a [triage table](beta-triage.md): fix before the release, fix later, change the documentation, or no change, with the reason. Findings that would stop users from completing a tutorial, or that produce wrong or misleading results, block the release until they are fixed and checked.
