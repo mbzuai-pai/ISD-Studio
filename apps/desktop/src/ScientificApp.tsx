@@ -1,7 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { Monitor, RotateCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Atlas } from "./Atlas";
 import { CommandPalette } from "./app/CommandPalette";
 import { NewProjectDialog } from "./app/NewProjectDialog";
 import { jobPage, slug } from "./app/nav";
@@ -23,6 +22,8 @@ import {
 import { isPageShortcut } from "./lib/shortcuts";
 import type { HeadCatalog } from "./ModelCatalog";
 import { ProbeTraining } from "./ProbeTraining";
+import { Atlas } from "./pages/atlas/Atlas";
+import { Compare } from "./pages/compare/Compare";
 import { Jobs } from "./pages/Jobs";
 import { Projects } from "./pages/Projects";
 import { SingleSequence } from "./SingleSequence";
@@ -168,7 +169,7 @@ export function ScientificApp() {
 					return;
 				}
 			}
-			if (/^[1-6]$/.test(e.key)) {
+			if (/^[1-7]$/.test(e.key)) {
 				e.preventDefault();
 				go(pages[Number(e.key) - 1]);
 			}
@@ -335,7 +336,12 @@ export function ScientificApp() {
 				(a, b) => b.id - a.id,
 			);
 		});
-		if (job.operation === "models.train_probe" && job.status === "succeeded")
+		// A finished training or comparison registers an experiment: reload the project to list it.
+		if (
+			(job.operation === "models.train_probe" ||
+				job.operation === "bench.compare") &&
+			job.status === "succeeded"
+		)
 			setScope((previous) => ({ ...previous }));
 	}, []);
 	useEffect(() => {
@@ -481,6 +487,17 @@ export function ScientificApp() {
 				onNavigate={go}
 			/>
 		);
+	else if (page === "Compare")
+		content = (
+			<Compare
+				project={detail}
+				jobs={jobs}
+				job={latest("Compare")}
+				submit={submit}
+				onUpdate={updateJob}
+				onNavigate={go}
+			/>
+		);
 	else if (page === "Jobs")
 		content = (
 			<Jobs
@@ -518,21 +535,17 @@ export function ScientificApp() {
 				}}
 			/>
 		);
-	else
+	else if (page === "Atlas")
 		content = (
-			<div className="legacy">
-				{page === "Atlas" && (
-					<Atlas
-						initialSequence={atlasSequence || singleSequence}
-						initialQuery={atlasQuery}
-						rows={rows}
-						devices={devices}
-						job={latest("Atlas")}
-						submit={submit}
-						onUpdate={updateJob}
-					/>
-				)}
-			</div>
+			<Atlas
+				initialSequence={atlasSequence || singleSequence}
+				initialQuery={atlasQuery}
+				rows={rows}
+				devices={devices}
+				job={latest("Atlas")}
+				submit={submit}
+				onUpdate={updateJob}
+			/>
 		);
 	return (
 		<TooltipProvider delayDuration={350} skipDelayDuration={150}>

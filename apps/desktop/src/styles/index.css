@@ -1,13 +1,10 @@
-/* Layer order: the legacy page styles sit below Tailwind's components and utilities, so a kit component placed
-   inside a legacy page keeps its own look. */
-@layer theme, base, legacy, components, utilities;
+@layer theme, base, components, utilities;
 
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "sonner/dist/styles.css";
 @import "./tokens.css";
 @import "./fonts.css";
-@import "./legacy.css" layer(legacy);
 
 @custom-variant dark (&:where(.dark, .dark *));
 

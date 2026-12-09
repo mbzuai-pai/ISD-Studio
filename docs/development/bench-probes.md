@@ -79,7 +79,7 @@ Select two or more successful `models.train_probe` jobs in the same project. The
 }
 ```
 
-Jobs can use different backbones or probe configurations. Comparison requires the same task, content fingerprint, complete held-out IDs and targets. Studio rechecks the source snapshot and pairs records by ID. An incomplete pair or modified target fails the comparison before any report is registered. The job result gives the denominator, all candidate metrics and the file IDs and paths. The project experiment links four files:
+Jobs can use different backbones or probe configurations. Comparison requires the same task, content fingerprint, complete held-out IDs and targets. Studio rechecks the source snapshot and pairs records by ID. An incomplete pair or modified target fails the comparison before any report is registered. The job result gives the denominator, all candidate metrics, the file IDs and paths, and `warnings`: the caveats about the intervals that the report states, one sentence each, in the same words. The list is empty when the report states none; results from earlier Studio versions lack the key. The project experiment links four files:
 
 | File | Contents |
 | --- | --- |
@@ -99,7 +99,7 @@ The intervals hold each trained head fixed. They describe how the held-out score
 | 30 | 0.918 | 0.888 |
 | 100 | 0.944 | 0.945 |
 
-With fewer than 30 units, the report and figure label the intervals as indicative only. An accuracy difference interval of [0, 0] then means both heads scored the same on every resample of those few records, not that they perform equally.
+With fewer than 30 units, the report and figure label the intervals as indicative only, and the job result lists that caveat in `warnings`. An accuracy difference interval of [0, 0] then means both heads scored the same on every resample of those few records, not that they perform equally.
 
 After running the [yeast probe example](../../examples/bench/yeast_probes.py), substitute the project ID and two regression training job IDs into:
 

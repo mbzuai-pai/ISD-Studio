@@ -207,7 +207,8 @@ fn main() {
             prediction::predict_sequence,
             prediction::export_prediction,
             science::scientific_request,
-            science::export_scientific_result
+            science::export_scientific_result,
+            science::export_comparison_report
         ]);
     #[cfg(target_os = "macos")]
     let builder = builder.menu(menu_with_notices);
