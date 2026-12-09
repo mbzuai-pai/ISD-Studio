@@ -7,9 +7,10 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 from fastapi import APIRouter
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from isd_studio import workspace
+from isd_studio import reports, workspace
 from isd_studio.bench import Split, Strategy, split_records
 from isd_studio.core.provider import JsonValue
 from isd_studio.external import external_env
@@ -286,7 +287,26 @@ def apply_job(params: dict[str, JsonValue], context: JobContext) -> JsonValue:
     )
 
 
+@router.get("/projects/{project_id}/reports/{artifact_id}", response_class=FileResponse)
+def download_report(project_id: int, artifact_id: int) -> FileResponse:
+    with request_errors():
+        artifact = workspace.artifact(project_id, artifact_id)
+        path = Path(str(artifact["path"]))
+        media_type = next(
+            (
+                media
+                for _, media, kind in reports.FILES.values()
+                if kind == artifact["kind"]
+            ),
+            None,
+        )
+        if media_type is None or not path.is_file():
+            raise workspace.NotFound("Report artifact unavailable in this project")
+        return FileResponse(path, filename=path.name, media_type=media_type)
+
+
 JOB_HANDLERS: dict[str, JobHandler] = {
+    "bench.compare": reports.compare_job,
     "models.train_probe": train_job,
     "models.apply_probe": apply_job,
 }

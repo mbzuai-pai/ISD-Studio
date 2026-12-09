@@ -35,6 +35,20 @@ export type FixtureOptions = {
 	storeKey?: string;
 	/** Start from the seed even if a workspace is stored. */
 	reset?: boolean;
+	/**
+	 * Answer only the commands Single sequence uses (connect_runtime, riboloop_status, predict_sequence,
+	 * export_prediction); any other native call throws "Unexpected invocation", so a spec notices when a page reaches
+	 * for the project runtime.
+	 */
+	strict?: boolean;
+	/** Extra milliseconds before particular scientific_request actions answer, e.g. { projects: 800 }. */
+	delay?: Record<string, number>;
+	/** scientific_request actions that fail, e.g. ["projects"]. */
+	fail?: string[];
+	/** Add a dataset with this many generated records to the first project. Records are generated, never stored. */
+	largeDataset?: number;
+	/** Serve records without sequences, to exercise the page error boundary. */
+	malformedRecords?: boolean;
 };
 
 export function installFixture(options: FixtureOptions = {}) {
@@ -81,6 +95,8 @@ export function installFixture(options: FixtureOptions = {}) {
 		artifacts: Artifact[];
 	};
 	const rich = !!options.rich;
+	// Id of the generated dataset added by options.largeDataset.
+	const LARGE = 9999;
 	const key = options.storeKey ?? "test-store";
 
 	// A small seeded generator, so the demo looks the same on every load.
@@ -749,6 +765,11 @@ export function installFixture(options: FixtureOptions = {}) {
 		}
 		if (command !== "scientific_request")
 			throw Error(`Unexpected native call ${command}`);
+		const action = String(args.action);
+		if (options.delay?.[action])
+			await new Promise((r) => setTimeout(r, options.delay?.[action]));
+		if (options.fail?.includes(action))
+			throw Error(`The local runtime did not answer (${action}).`);
 		const s = read();
 		const b = (args.body ?? {}) as Row;
 		const query = (args.query ?? {}) as Row;
@@ -770,11 +791,25 @@ export function installFixture(options: FixtureOptions = {}) {
 				const artifacts = s.artifacts.filter(
 					(a) => a.project_id === p.id || a.project_id == null,
 				);
+				const large =
+					options.largeDataset && p.id === s.projects[0]?.id
+						? [
+								{
+									id: LARGE,
+									name: "large.csv",
+									source: "large.csv",
+									record_count: options.largeDataset,
+								},
+							]
+						: [];
 				return {
 					...p,
-					datasets: s.datasets
-						.filter((d) => d.project_id === p.id || d.project_id == null)
-						.map(({ project_id, ...d }) => d),
+					datasets: [
+						...large,
+						...s.datasets
+							.filter((d) => d.project_id === p.id || d.project_id == null)
+							.map(({ project_id, ...d }) => d),
+					],
 					experiments: artifacts.length
 						? [
 								{
@@ -812,10 +847,31 @@ export function installFixture(options: FixtureOptions = {}) {
 			}
 			case "records": {
 				const offset = Number(query.offset ?? 0);
-				return datasetRecords(s, args.datasetId).slice(
-					offset,
-					offset + Number(query.limit ?? 100),
-				);
+				const end = offset + Number(query.limit ?? 100);
+				const rows: Rec[] =
+					args.datasetId === LARGE
+						? Array.from(
+								{
+									length: Math.max(
+										0,
+										Math.min(end, options.largeDataset ?? 0) - offset,
+									),
+								},
+								(_, k) => {
+									const i = offset + k;
+									return {
+										id: `large-${i}`,
+										sequence: "ACGU".repeat(1 + (i % 30)),
+										target: ["a", "b", "c"][i % 3],
+										split: ["train", "train", "validation", "test"][i % 4],
+										group: null,
+									};
+								},
+							)
+						: datasetRecords(s, args.datasetId).slice(offset, end);
+				return options.malformedRecords
+					? rows.map((r) => ({ ...r, sequence: null }))
+					: rows;
 			}
 			case "models":
 				return {
@@ -978,6 +1034,16 @@ export function installFixture(options: FixtureOptions = {}) {
 		isTauri: true,
 		__TAURI_INTERNALS__: {
 			async invoke(command: string, args: Row = {}) {
+				if (
+					options.strict &&
+					![
+						"connect_runtime",
+						"riboloop_status",
+						"predict_sequence",
+						"export_prediction",
+					].includes(command)
+				)
+					throw Error("Unexpected invocation");
 				if (options.latency)
 					await new Promise((r) => setTimeout(r, options.latency));
 				return handle(command, args);
