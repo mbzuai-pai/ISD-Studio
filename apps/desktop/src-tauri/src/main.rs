@@ -172,10 +172,18 @@ fn menu_with_notices(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<
 }
 
 /// Runs a fixed packaging check in the webview for each phase the test driver writes
-/// to stdin. Any other line, or the driver closing stdin, closes the window.
+/// to stdin. Any other line, or the driver closing stdin, closes the window. A closed
+/// stdin is reported, because the shell then exits with code 0 as if asked to.
 fn serve_package_checks(window: tauri::WebviewWindow) {
     let script = include_str!("package_check.js");
-    for input in io::stdin().lock().lines().map_while(Result::ok) {
+    let mut stdin = io::stdin().lock();
+    let mut input = String::new();
+    loop {
+        input.clear();
+        if !matches!(stdin.read_line(&mut input), Ok(read) if read > 0) {
+            eprintln!("--smoke-test: the test driver closed stdin; closing the window");
+            break;
+        }
         let phase = match input.trim() {
             phase @ ("check-cold" | "check-installed" | "check-offline") => phase,
             _ => break,

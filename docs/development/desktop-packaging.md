@@ -85,7 +85,7 @@ The logs record OS, architecture, Python version and launch-to-connection time. 
 
 ### When the window seemed to exit during setup
 
-In the first M0 test, the unconfigured window exited with code 0 while the separate setup was running. The M0 record does not say how the window was launched. One mechanism produces exactly that result: with `--smoke-test`, the shell closes its window when the test driver writes a line other than a check name or closes stdin, and then exits with code 0. That is how the tests end a run, so a driver that drops the shell's stdin while setup runs elsewhere closes the window without a fault in the app. Without `--smoke-test` the shell does not read stdin. The installed-app test now holds stdin open, runs the installed helper concurrently and fails if the window or service exits.
+In the first M0 test, the unconfigured window exited with code 0 while the separate setup was running. The M0 record does not say how the window was launched. One mechanism reproduces exactly that result: with `--smoke-test`, the shell closes its window when the test driver writes a line other than a check name or closes stdin, and then exits with code 0. That is how the tests end a run, so a driver that drops the shell's stdin while setup runs elsewhere closes the window without a fault in the app; the shell now says so on stderr. Launched normally, the shell does not read stdin: with stdin closed and the installed helper running beside it, the window stays open. The installed-app test holds stdin open, runs the installed helper concurrently and fails if the window or service exits; the offline validation does the same through the real setup.
 
 ## Command line and MCP
 
