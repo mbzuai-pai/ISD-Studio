@@ -28,15 +28,18 @@ Quantity = Literal["estimate", "difference"]
 Kind = Literal["records", "groups"]
 Status = Literal["labelled", "approximate", "withheld"]
 
-# An interval keeps its nominal 95% label only where its simulated coverage is at least
-# 0.925 in every simulated condition, beyond Monte Carlo error: the lower 95% bound of the
-# measured coverage (SIMULATED_SETS test sets per condition) must reach Bradley's (1978)
-# liberal criterion, a miss rate of at most 1.5 times the nominal 5%. Otherwise, where the
-# measured coverage is at least 0.90, the interval is reported as approximate, with that
-# coverage and no level. Below 0.90, or with fewer units than were simulated, it is not
-# reported.
+# An interval keeps its nominal 95% label only where its lowest simulated coverage in the
+# envelope is at least 0.925 beyond Monte Carlo error: the lower 95% bound of the measured
+# coverage (SIMULATED_SETS test sets per condition) must reach the lower limit of Bradley's
+# (1978) liberal criterion, a miss rate of at most 1.5 times the nominal 5%. Otherwise,
+# where that bound reaches 0.90, the interval is reported as approximate, with the measured
+# coverage and no level. Below that, with fewer effective units than were simulated, or
+# with one unit holding most of the records, it is not reported.
 LABEL_COVERAGE = 0.925
 APPROXIMATE_COVERAGE = 0.90
+# Bradley's upper limit: a labelled interval whose lowest coverage is above it is described
+# as conservative (wider than a 95% interval needs to be).
+CONSERVATIVE_COVERAGE = 0.975
 SIMULATED_SETS = 2000
 # No interval is reported when one unit holds more than this share of the held-out records.
 DOMINANT_SHARE = 0.5
@@ -55,12 +58,12 @@ COVERAGE: dict[tuple[Task, Quantity, Kind], dict[int, tuple[float, float]]] = {
         100: (0.967, 0.9845),
     },
     ("classification", "estimate", "groups"): {
-        5: (0.9705, 1.0),
-        10: (0.9705, 1.0),
-        20: (0.9705, 1.0),
-        30: (0.975, 1.0),
-        50: (0.975, 1.0),
-        100: (0.9855, 1.0),
+        5: (0.9645, 1.0),
+        10: (0.9645, 1.0),
+        20: (0.9645, 1.0),
+        30: (0.9645, 1.0),
+        50: (0.9645, 1.0),
+        100: (0.9645, 1.0),
     },
     ("classification", "difference", "records"): {
         5: (0.948, 1.0),
@@ -71,12 +74,12 @@ COVERAGE: dict[tuple[Task, Quantity, Kind], dict[int, tuple[float, float]]] = {
         100: (0.948, 1.0),
     },
     ("classification", "difference", "groups"): {
-        5: (0.999, 1.0),
-        10: (0.999, 1.0),
-        20: (0.999, 1.0),
-        30: (0.999, 1.0),
-        50: (0.9995, 1.0),
-        100: (1.0, 1.0),
+        5: (0.997, 1.0),
+        10: (0.997, 1.0),
+        20: (0.997, 1.0),
+        30: (0.997, 1.0),
+        50: (0.997, 1.0),
+        100: (0.997, 1.0),
     },
     ("regression", "estimate", "records"): {
         5: (0.8675, 0.949),
@@ -87,12 +90,12 @@ COVERAGE: dict[tuple[Task, Quantity, Kind], dict[int, tuple[float, float]]] = {
         100: (0.911, 0.9435),
     },
     ("regression", "estimate", "groups"): {
-        5: (0.857, 0.9695),
-        10: (0.857, 0.9635),
-        20: (0.858, 0.9555),
-        30: (0.8715, 0.9555),
-        50: (0.8865, 0.9555),
-        100: (0.903, 0.9515),
+        5: (0.8295, 0.9775),
+        10: (0.8295, 0.9775),
+        20: (0.858, 0.9775),
+        30: (0.865, 0.973),
+        50: (0.872, 0.973),
+        100: (0.872, 0.973),
     },
     ("regression", "difference", "records"): {
         5: (0.9215, 0.956),
@@ -104,11 +107,11 @@ COVERAGE: dict[tuple[Task, Quantity, Kind], dict[int, tuple[float, float]]] = {
     },
     ("regression", "difference", "groups"): {
         5: (0.8815, 0.972),
-        10: (0.882, 0.9615),
-        20: (0.885, 0.9615),
-        30: (0.9, 0.9565),
-        50: (0.932, 0.9565),
-        100: (0.932, 0.9565),
+        10: (0.882, 0.9665),
+        20: (0.885, 0.9665),
+        30: (0.9, 0.9595),
+        50: (0.928, 0.9595),
+        100: (0.928, 0.9595),
     },
 }
 
@@ -151,7 +154,7 @@ TAIL_CHECK: dict[tuple[Quantity, Kind], dict[int, float]] = {
         20: 0.722,
         30: 0.634,
         50: 0.553,
-        100: 0.418,
+        100: 0.422,
     },
 }
 CHECK_WITHHOLDS = False
@@ -624,13 +627,28 @@ class Evidence:
     def level(self) -> float | None:
         return LEVEL if self.status == "labelled" else None
 
+    @property
+    def conservative(self) -> bool:
+        """Labelled, and even the lowest simulated coverage is above Bradley's upper limit:
+        the interval is wider than a 95% interval needs to be."""
+        return (
+            self.status == "labelled"
+            and self.coverage is not None
+            and self.coverage[0] >= CONSERVATIVE_COVERAGE
+        )
 
-def label_supported(coverage: float) -> bool:
-    """Whether coverage reaches LABEL_COVERAGE beyond Monte Carlo error (lower 95% bound)."""
+
+def supported(coverage: float, threshold: float) -> bool:
+    """Whether a simulated coverage reaches threshold beyond Monte Carlo error: its lower
+    95% bound over SIMULATED_SETS test sets."""
     error = normal_quantile(0.975) * math.sqrt(
         coverage * (1 - coverage) / SIMULATED_SETS
     )
-    return coverage - error >= LABEL_COVERAGE
+    return coverage - error >= threshold
+
+
+def label_supported(coverage: float) -> bool:
+    return supported(coverage, LABEL_COVERAGE)
 
 
 def decide(
@@ -642,15 +660,16 @@ def decide(
     ``table[e]`` holds the lowest and highest coverage over every simulated condition with
     at least e effective units, so more effective units never earn a weaker status. When
     one unit holds more than DOMINANT_SHARE of the records, or there are fewer effective
-    units than were simulated, the interval is not reported.
+    units than were simulated, the interval is not reported. Both thresholds allow for
+    Monte Carlo error.
     """
     sizes = [s for s in sorted(table) if s <= effective_units]
     if largest_share > DOMINANT_SHARE or not sizes:
         return Evidence("withheld", None, None)
     low, high = table[sizes[-1]]
-    if label_supported(low):
+    if supported(low, LABEL_COVERAGE):
         status: Status = "labelled"
-    elif low >= APPROXIMATE_COVERAGE:
+    elif supported(low, APPROXIMATE_COVERAGE):
         status = "approximate"
     else:
         status = "withheld"

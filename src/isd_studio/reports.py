@@ -9,7 +9,7 @@ import shutil
 import tempfile
 import xml.etree.ElementTree as ET
 from datetime import UTC, datetime
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal
 from importlib import metadata
 from pathlib import Path
 from typing import Any, Literal, NamedTuple, Self, cast
@@ -32,14 +32,17 @@ FILES = {
 }
 UnitChoice = Literal["split", "record", "group"]
 # What the simulation was run on, named in the sentences about measured coverage.
+# What the simulation behind the interval statuses covered (comparison_methods.py).
+SIMULATED_SHAPES = (
+    "5 to 1,501 units of 1 to 418 records, with intra-class correlation 0.05 to 0.9: units "
+    "of equal size, of 1 to 7 records, of log-normal sizes, one unit of 100 records among "
+    "small ones, or a few units of 10 to 100 records among single records"
+)
 ENVELOPE = {
-    "regression": (
-        "Gaussian and t5 errors, per record and per unit; units of 1 to 100 records with "
-        "intra-class correlation 0.05 to 0.9, of equal or very unequal sizes"
-    ),
+    "regression": f"Gaussian and t5 errors, per record and per unit; {SIMULATED_SHAPES}",
     "classification": (
-        "accuracies from 0.5 to 0.99; units of 1 to 100 records with intra-class correlation "
-        "0.05 to 0.9 on the latent scale, of equal or very unequal sizes"
+        "accuracies from 0.5 to 0.99, with the intra-class correlation on the latent "
+        f"scale; {SIMULATED_SHAPES}"
     ),
 }
 
@@ -298,6 +301,7 @@ def _analyse(
             "differing_units": None,
             "squared_error_share": None,
             "difference_share": None,
+            "interval_withheld_because": None,
         }
         if task == "regression":
             primary["squared_error_share"] = stats.largest_contribution(sums)
@@ -311,6 +315,13 @@ def _analyse(
                 else stats.rmse_interval(v, units)
             )
             primary["interval"] = list(estimate) if estimate else None
+            if estimate is None:
+                # The jackknife on log MSE needs error left after removing any one unit.
+                primary["interval_withheld_because"] = (
+                    "no squared error"
+                    if math.fsum(sums) == 0
+                    else "squared error in one unit"
+                )
         if j:
             differences = [
                 c - r for r, c in zip(units.sums(reference), sums, strict=True)
@@ -350,6 +361,7 @@ def _analyse(
             "method": stats.METHODS[(kind, quantity)][0 if units.singletons else 1],
             "status": e.status,
             "level": e.level,
+            "conservative": e.conservative,
             "withheld_because": reason,
             "simulated_effective_units": e.simulated_units,
             "simulated_coverage": list(e.coverage) if e.coverage else None,
@@ -395,9 +407,11 @@ def _analyse(
     return primaries, uncertainty
 
 
-def _percent(value: float, sign: str = "%") -> str:
-    """A coverage as a percentage with one decimal, rounding the stored decimal half up."""
-    rounded = (Decimal(repr(value)) * 100).quantize(Decimal("0.1"), ROUND_HALF_UP)
+def _percent(value: float, sign: str = "%", floor: bool = False) -> str:
+    """A share as a percentage with one decimal: half up, or down for the lower end of a
+    coverage range, so that a measured coverage is never shown higher than it was."""
+    rounding = ROUND_FLOOR if floor else ROUND_HALF_UP
+    rounded = (Decimal(repr(value)) * 100).quantize(Decimal("0.1"), rounding)
     return f"{rounded}{sign}"
 
 
@@ -435,9 +449,9 @@ def _tail_warnings(summary: dict[str, Any]) -> list[str]:
             )
             out.append(
                 f"For job {c['job_id']}, the largest of the {u['units']} {noun} contributes "
-                f"{_percent(share)} of {what}, more than in 99% of simulated test sets whose "
-                f"squared errors have finite variance ({_percent(threshold)}): {outcome}; "
-                f"{TEST_STILL}."
+                f"{_percent(share)} of {what}, more than the largest unit contributed in 99% "
+                "of the test sets of each simulated condition whose squared errors have "
+                f"finite variance ({_percent(threshold)}): {outcome}; {TEST_STILL}."
             )
     return out
 
@@ -468,11 +482,11 @@ def _interval_sentence(
         return (
             (
                 f"{name} are not reported: in that simulation, the {b['method']} contained the "
-                f"true value in as few as {_percent(low)} of {band}; {TEST_STILL}."
+                f"true value in as few as {_percent(low, floor=True)} of {band}; {TEST_STILL}."
             ),
             True,
         )
-    span = f"{_percent(low, '')}–{_percent(high)} of {band}"
+    span = f"{_percent(low, '', floor=True)}–{_percent(high)} of {band}"
     if b["status"] == "approximate":
         return (
             (
@@ -480,6 +494,15 @@ def _interval_sentence(
                 f"true value in {span}, so no confidence level is claimed."
             ),
             True,
+        )
+    if b["conservative"]:
+        return (
+            (
+                f"{name} are computed at {b['level']:.0%} with the {b['method']} and are "
+                "conservative, wider than a 95% interval needs to be: in that simulation "
+                f"they contained the true value in {span}."
+            ),
+            False,
         )
     return (
         (
@@ -608,6 +631,18 @@ def _warnings(summary: dict[str, Any], unit_notes: list[str]) -> list[str]:
             )
         notes.append(f"No interval is reported: {shape}; {TEST_STILL}.")
     notes += _interval_sentences(summary, warning=True)
+    for c in summary["candidates"]:
+        reason = c["primary"].get("interval_withheld_because")
+        if reason == "no squared error":
+            notes.append(
+                f"Job {c['job_id']} predicts every held-out record exactly, so its RMSE "
+                "interval cannot be computed."
+            )
+        elif reason == "squared error in one unit":
+            notes.append(
+                f"For job {c['job_id']}, one unit holds all of the squared error, so its "
+                "RMSE interval cannot be computed: without that unit no error is left."
+            )
     notes += _tail_warnings(summary)
     tested = summary["candidates"][1:]
     unreachable = [c for c in tested if c["primary"]["smallest_p"] > 0.05]
@@ -624,8 +659,8 @@ def _warnings(summary: dict[str, Any], unit_notes: list[str]) -> list[str]:
         )
     if len(tested) > 1:
         notes.append(
-            f"The {len(tested)} p-values are not adjusted for testing {len(tested)} "
-            "candidates against one reference."
+            f"The {len(tested)} p-values and difference intervals are not adjusted for "
+            f"comparing {len(tested)} candidates with one reference."
         )
     return notes
 

@@ -22,6 +22,13 @@ which fall into G units (G = 5, 10, 20, 30, 50 and 100). Unit sizes ("shapes"):
 * giant: one unit of 100 records, the others 1, 2, ..., 7 (the largest unit holds 74% of the
   records at 10 units and 20% at 100).
 
+Beyond 5 to 100 units, mixed shapes put a few medium or large units among many single
+records, from 8 to 223 effective units ("mixed:k*m+s" is k units of m records and s
+singletons): 3*60+120, 5*20+50, 5*40+200, 1*100+400, 10*10+100, 20*15+400, 10*10+300,
+20*20+800 and 1*100+1500; and the skewed shape is also simulated with 300 and 1,000 units.
+In cells with more than 100 units the exact test, whose Monte Carlo cost grows with the
+units, is run on the first 200 test sets of each kind; every interval is run on all of them.
+
 Records in a unit are related: intra-class correlation 0.05, 0.5 or 0.9 on the error (or the
 latent) scale. Kish's effective number of units, (sum of sizes)^2 / sum of squared sizes, is
 recorded for every cell.
@@ -67,7 +74,29 @@ ENVELOPE = {"gaussian", "t5", "t5_group", "unequal_shape"}
 ACCURACIES = [(0.50, 0.55), (0.80, 0.85), (0.95, 0.97), (0.99, 0.995)]
 
 
+MIXED = [
+    "mixed:3*60+120",
+    "mixed:5*20+50",
+    "mixed:5*40+200",
+    "mixed:1*100+400",
+    "mixed:10*10+100",
+    "mixed:20*15+400",
+    "mixed:10*10+300",
+    "mixed:20*20+800",
+    "mixed:1*100+1500",
+]
+TEST_SETS = 200  # sets on which the test runs in cells with more than 100 units
+
+
+def mixed_sizes(shape: str) -> np.ndarray:
+    large, singles = shape[6:].split("+")
+    count, size = large.split("*")
+    return np.array([int(size)] * int(count) + [1] * int(singles))
+
+
 def unit_sizes(shape: str, units: int) -> np.ndarray:
+    if shape.startswith("mixed:"):
+        return mixed_sizes(shape)
     if shape == "records":
         return np.ones(units, dtype=int)
     if shape == "small":
@@ -179,8 +208,8 @@ def percentile(
 
 
 def shipped(
-    task: str, s: TestSet, units: np.ndarray, seed: int
-) -> tuple[tuple[float, float] | None, tuple[float, float], cs.SignFlip]:
+    task: str, s: TestSet, units: np.ndarray, seed: int, tested: bool = True
+) -> tuple[tuple[float, float] | None, tuple[float, float], cs.SignFlip | None]:
     """Studio's own intervals and test, on Python floats."""
     a, b = s.a.tolist(), s.b.tolist()
     u = cs.Units(tuple(int(x) for x in units), int(units.max()) + 1)
@@ -190,8 +219,12 @@ def shipped(
     else:
         estimate = cs.accuracy_interval(a, u)
         difference = cs.accuracy_difference_interval(a, b, u)
-    test = cs.sign_flip_test(
-        [y - x for x, y in zip(u.sums(a), u.sums(b), strict=True)], seed
+    test = (
+        cs.sign_flip_test(
+            [y - x for x, y in zip(u.sums(a), u.sums(b), strict=True)], seed
+        )
+        if tested
+        else None
     )
     return estimate, difference, test
 
@@ -224,6 +257,7 @@ def cell(job: tuple[Cell, int, int]) -> tuple[Cell, dict[str, Any]]:
         )
     }
     rejected = powered = unreachable = 0
+    tested_null = tested_alternative = 0
     nulls = (True,) if condition == "unequal_shape" else (False, True)
     for null in nulls:
         for i in range(sets):
@@ -232,7 +266,10 @@ def cell(job: tuple[Cell, int, int]) -> tuple[Cell, dict[str, Any]]:
             else:
                 s = classification(rng, group, icc, accuracy[condition], null)
             analysed = group if analysis == "units" else np.arange(group.size)
-            estimate, difference, test = shipped(task, s, analysed, seed * 100_003 + i)
+            tested = units <= 100 or i < TEST_SETS
+            estimate, difference, test = shipped(
+                task, s, analysed, seed * 100_003 + i, tested
+            )
             intervals = percentile(task, s, analysed, rng)
             intervals["estimate_shipped"] = estimate or (math.nan, math.nan)
             intervals["difference_shipped"] = difference
@@ -264,11 +301,14 @@ def cell(job: tuple[Cell, int, int]) -> tuple[Cell, dict[str, Any]]:
                         widths[name] = widths.get(name, 0.0) + (high - low)
                 if null and name.startswith("difference"):
                     excludes[name] = excludes.get(name, 0) + (not low <= 0 <= high)
-            if null:
-                rejected += test.p_value <= 0.05
-            else:
-                powered += test.p_value <= 0.05
-            unreachable += test.smallest_p > 0.05
+            if test is not None:
+                if null:
+                    rejected += test.p_value <= 0.05
+                    tested_null += 1
+                else:
+                    powered += test.p_value <= 0.05
+                    tested_alternative += 1
+                unreachable += test.smallest_p > 0.05
     row: dict[str, Any] = {
         "records": int(sizes.sum()),
         "effective_units": round(kish(sizes), 3),
@@ -281,9 +321,12 @@ def cell(job: tuple[Cell, int, int]) -> tuple[Cell, dict[str, Any]]:
     row.update({f"width_{k}": v / sets for k, v in widths.items()})
     row.update({f"excludes_zero_under_null_{k}": v / sets for k, v in excludes.items()})
     row["estimate_not_estimable"] = unreported / (sets * len(nulls))
-    row["test_rejects_null"] = rejected / sets
-    row["test_power"] = None if condition == "unequal_shape" else powered / sets
-    row["test_cannot_reach_005"] = unreachable / (sets * len(nulls))
+    row["test_sets"] = tested_null
+    row["test_rejects_null"] = rejected / tested_null
+    row["test_power"] = (
+        None if condition == "unequal_shape" else powered / tested_alternative
+    )
+    row["test_cannot_reach_005"] = unreachable / (tested_null + tested_alternative)
     if task == "regression":
         row["_raw"] = {k: np.array(v) for k, v in raw.items()}
     return (task, shape, icc, condition, units, analysis), row
@@ -311,6 +354,18 @@ def cells() -> list[Cell]:
         for shape in ("small", "equal20"):
             out.append(("regression", shape, 0.5, "gaussian", units, "records"))
             out.append(("classification", shape, 0.5, "0.8/0.85", units, "records"))
+    # Very unequal sizes up to many effective units, added after the grid above so that
+    # its cells keep their seeds.
+    extra = [(shape, int(mixed_sizes(shape).size)) for shape in MIXED]
+    extra += [("skewed", 300), ("skewed", 1000)]
+    for shape, units in extra:
+        for icc in ICCS:
+            for condition in ERRORS:
+                out.append(("regression", shape, icc, condition, units, "units"))
+            for a, b in ACCURACIES:
+                out.append(
+                    ("classification", shape, icc, f"{a:g}/{b:g}", units, "units")
+                )
     return out
 
 
@@ -478,7 +533,7 @@ def main() -> None:
         "sign_flip_replicates": cs.REPLICATES,
         "exact_limit": cs.EXACT_LIMIT,
         "sizes": SIZES,
-        "shapes": SHAPES,
+        "shapes": SHAPES + MIXED,
         "iccs": ICCS,
         "errors": ERRORS,
         "accuracies": [list(a) for a in ACCURACIES],

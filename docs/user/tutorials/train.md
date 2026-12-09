@@ -189,8 +189,8 @@ linear probe: RMSE 0.141, no interval reported
 mlp probe: RMSE 0.091, no interval reported
 MLP minus linear: -0.050, approximate interval -0.125 to 0.026
 Sign-flip test: p = 0.176
-Warning: RMSE intervals for each head are not reported: in that simulation, the leave-one-unit-out jackknife t interval for the log mean squared error contained the true value in as few as 86.8% of test sets with 10 or more effective units; the paired sign-flip test still applies to the differences.
-Warning: Intervals for the differences are approximate: in that simulation, the leave-one-unit-out jackknife t interval contained the true value in 92.2–95.6% of test sets with 10 or more effective units, so no confidence level is claimed.
+Warning: RMSE intervals for each head are not reported: in that simulation, the leave-one-unit-out jackknife t interval for the log mean squared error contained the true value in as few as 86.7% of test sets with 10 or more effective units; the paired sign-flip test still applies to the differences.
+Warning: Intervals for the differences are approximate: in that simulation, the leave-one-unit-out jackknife t interval contained the true value in 92.1–95.6% of test sets with 10 or more effective units, so no confidence level is claimed.
 Report: <data folder>/artifacts/<project>/comparison-<random>/report.md
 ```
 

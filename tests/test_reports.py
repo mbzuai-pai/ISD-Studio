@@ -21,7 +21,7 @@ from isd_studio.jobs import JobContext, Jobs
 CONTEXT = JobContext("cpu", None, lambda *_: None)
 # A fixed coverage table for tests that pin wording, so that they do not change with the
 # committed simulation: labelled from 30 units, approximate from 10, withheld below.
-PINNED = {5: (0.85, 0.99), 10: (0.91, 0.97), 30: (0.95, 0.97)}
+PINNED = {5: (0.85, 0.99), 10: (0.92, 0.97), 30: (0.95, 0.97)}
 
 
 @pytest.fixture
@@ -159,6 +159,7 @@ def test_export_joins_ids_in_reversed_order(stored: tuple[Jobs, int, int]) -> No
     withheld = {
         "status": "withheld",
         "level": None,
+        "conservative": False,
         "withheld_because": "dominant unit",
         "simulated_effective_units": None,
     }
@@ -649,8 +650,8 @@ def test_unequal_units_are_judged_by_their_effective_number() -> None:
 def test_p_values_are_adjusted_for_nothing_and_say_so() -> None:
     summary = _build("regression", 12, heads=3)
     assert (
-        "The 2 p-values are not adjusted for testing 2 candidates against one reference."
-        in summary["warnings"]
+        "The 2 p-values and difference intervals are not adjusted for comparing 2 "
+        "candidates with one reference." in summary["warnings"]
     )
     assert all(c["primary"]["p_value"] is not None for c in summary["candidates"][1:])
 
@@ -702,20 +703,23 @@ FIXED = (
     "Each trained head is treated as fixed: the intervals and tests reflect which records "
     "happened to be held out, not variation from retraining with other seeds or training data."
 )
+SHAPES_TEXT = (
+    "5 to 1,501 units of 1 to 418 records, with intra-class correlation 0.05 to 0.9: units "
+    "of equal size, of 1 to 7 records, of log-normal sizes, one unit of 100 records among "
+    "small ones, or a few units of 10 to 100 records among single records"
+)
 ENVELOPE = {
     "regression": (
         "Intervals are reported, and labelled with a confidence level, only as far as a "
         "simulation of Studio's own methods supports, by the effective number of units: "
-        "Gaussian and t5 errors, per record and per unit; units of 1 to 100 records with "
-        "intra-class correlation 0.05 to 0.9, of equal or very unequal sizes. Outside these "
+        f"Gaussian and t5 errors, per record and per unit; {SHAPES_TEXT}. Outside these "
         "conditions their coverage is unknown."
     ),
     "classification": (
         "Intervals are reported, and labelled with a confidence level, only as far as a "
         "simulation of Studio's own methods supports, by the effective number of units: "
-        "accuracies from 0.5 to 0.99; units of 1 to 100 records with intra-class correlation "
-        "0.05 to 0.9 on the latent scale, of equal or very unequal sizes. Outside these "
-        "conditions their coverage is unknown."
+        "accuracies from 0.5 to 0.99, with the intra-class correlation on the latent "
+        f"scale; {SHAPES_TEXT}. Outside these conditions their coverage is unknown."
     ),
 }
 RMSE_HEAD = "leave-one-unit-out jackknife t interval for the log mean squared error"
@@ -813,13 +817,13 @@ PINNED_CASES: list[tuple[str, int, int, list[str], str]] = [
             ENVELOPE["classification"],
             (
                 "Accuracy intervals for each head are approximate: in that simulation, the "
-                "Clopper-Pearson exact interval contained the true value in 91.0–97.0% of test "
+                "Clopper-Pearson exact interval contained the true value in 92.0–97.0% of test "
                 "sets with 10 or more effective units, so no confidence level is claimed."
             ),
             (
                 "Intervals for the differences are approximate: in that simulation, the Newcombe "
                 "hybrid score interval for paired proportions contained the true value in "
-                "91.0–97.0% of test sets with 10 or more effective units, so no confidence level "
+                "92.0–97.0% of test sets with 10 or more effective units, so no confidence level "
                 "is claimed."
             ),
             (
@@ -847,12 +851,12 @@ PINNED_CASES: list[tuple[str, int, int, list[str], str]] = [
             ASSUMPTION,
             (
                 f"RMSE intervals for each head are approximate: in that simulation, the {RMSE_HEAD} "
-                "contained the true value in 91.0–97.0% of test sets with 10 or more effective "
+                "contained the true value in 92.0–97.0% of test sets with 10 or more effective "
                 "units, so no confidence level is claimed."
             ),
             (
                 "Intervals for the differences are approximate: in that simulation, the "
-                "leave-one-unit-out jackknife t interval contained the true value in 91.0–97.0% "
+                "leave-one-unit-out jackknife t interval contained the true value in 92.0–97.0% "
                 "of test sets with 10 or more effective units, so no confidence level is claimed."
             ),
         ],
@@ -990,3 +994,96 @@ def test_committed_sample_is_regenerated_from_its_own_inputs(tmp_path: Path) -> 
     ).read_bytes()
     # The sample was recorded before splits stored their units: records, with a warning.
     assert saved["uncertainty"]["unit_source"] == "fallback"
+
+
+def test_conservative_intervals_say_so(monkeypatch: pytest.MonkeyPatch) -> None:
+    table = {5: (0.98, 1.0)}
+    for quantity in ("estimate", "difference"):
+        monkeypatch.setitem(cs.COVERAGE, ("classification", quantity, "records"), table)
+    summary = _build("classification", 12)
+    assert summary["uncertainty"]["difference"]["conservative"] is True
+    assert (
+        "Intervals for the differences are computed at 95% with the Newcombe hybrid score "
+        "interval for paired proportions and are conservative, wider than a 95% interval "
+        "needs to be: in that simulation they contained the true value in 98.0–100.0% of "
+        "test sets with 5 or more effective units." in reports._markdown(summary)
+    )
+
+
+def test_rmse_intervals_that_cannot_be_computed_say_why(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(cs.COVERAGE, ("regression", "estimate", "groups"), PINNED)
+    labels = [str(i // 3) for i in range(30)]
+    truth: list[str | float] = [float(i) for i in range(30)]
+    exact: list[str | float] = list(truth)
+    one_unit: list[str | float] = [
+        float(i) + (1.0 if i < 3 else 0.0) for i in range(30)
+    ]
+    unit = reports.AnalysisUnit(
+        "group", labels, "imported group label", "requested", []
+    )
+    request = reports.CompareRequest(job_ids=[1, 2], name="Exact")
+    summary = reports._summary(
+        request,
+        1,
+        _candidates("regression"),
+        [str(i) for i in range(30)],
+        truth,
+        [exact, one_unit],
+        unit,
+        CONTEXT,
+    )
+    reasons = [c["primary"]["interval_withheld_because"] for c in summary["candidates"]]
+    assert reasons == ["no squared error", "squared error in one unit"]
+    assert (
+        "Job 1 predicts every held-out record exactly, so its RMSE interval cannot be "
+        "computed." in summary["warnings"]
+    )
+    assert (
+        "For job 2, one unit holds all of the squared error, so its RMSE interval cannot "
+        "be computed: without that unit no error is left." in summary["warnings"]
+    )
+
+
+def test_the_data_check_warns_when_one_unit_dominates_the_squared_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for quantity in ("estimate", "difference"):
+        monkeypatch.setitem(cs.COVERAGE, ("regression", quantity, "records"), PINNED)
+    truth: list[str | float] = [0.0] * 40
+    reference: list[str | float] = [0.1] * 40
+    candidate: list[str | float] = [*([0.1] * 39), 10.0]
+    unit = reports.AnalysisUnit(
+        "record", [str(i) for i in range(40)], None, "split", []
+    )
+    request = reports.CompareRequest(job_ids=[1, 2], name="Tail")
+    summary = reports._summary(
+        request,
+        1,
+        _candidates("regression"),
+        [str(i) for i in range(40)],
+        truth,
+        [reference, candidate],
+        unit,
+        CONTEXT,
+    )
+    share = summary["candidates"][1]["primary"]["squared_error_share"]
+    threshold = summary["uncertainty"]["tail_check"]["estimate_threshold"]
+    assert share > threshold
+    expected = (
+        f"For job 2, the largest of the 40 records contributes {reports._percent(share)} "
+        "of its squared error, more than the largest unit contributed in 99% of the test "
+        "sets of each simulated condition whose squared errors have finite variance "
+        f"({reports._percent(threshold)}): so its RMSE interval may cover less than "
+        "stated; the paired sign-flip test still applies to the differences."
+    )
+    assert expected in summary["warnings"]
+    # The check only warns: the interval is still there.
+    assert summary["candidates"][1]["primary"]["interval"] is not None
+
+
+def test_the_lower_end_of_a_coverage_range_is_rounded_down() -> None:
+    assert reports._percent(0.8675, floor=True) == "86.7%"
+    assert reports._percent(0.9215, floor=True) == "92.1%"
+    assert reports._percent(0.9215) == "92.2%"

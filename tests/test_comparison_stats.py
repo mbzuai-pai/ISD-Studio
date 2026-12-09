@@ -256,6 +256,16 @@ def test_coverage_table_is_the_committed_simulation() -> None:
     assert results["sets"] == cs.SIMULATED_SETS
     assert tuple(results["sizes"]) == cs.SIMULATED_UNITS
     assert results["tail_check"]["withholds"] == cs.CHECK_WITHHOLDS
+    # The shapes the envelope sentence names were simulated, up to many effective units.
+    assert any(s.startswith("mixed:") for s in results["shapes"])
+    units = [row["units"] for row in results["cells"]]
+    assert (min(units), max(units)) == (5, 1501)
+    grouped = [
+        row["effective_units"]
+        for row in results["cells"]
+        if row["shape"].startswith("mixed:") and row["largest_share"] <= 0.5
+    ]
+    assert min(grouped) < 10 and max(grouped) > 200
     assert len(cs.COVERAGE) == 8
     for (task, quantity, kind), table in cs.COVERAGE.items():
         stored = results["coverage"][task][quantity][kind]
@@ -312,7 +322,10 @@ def test_no_nominal_label_below_the_threshold(
         # The label is claimed exactly where the measured coverage earns it.
         assert (e.level == cs.LEVEL) == cs.label_supported(low)
         assert (e.level == cs.LEVEL) <= (low >= cs.LABEL_COVERAGE)
-        assert (e.status == "withheld") == (low < cs.APPROXIMATE_COVERAGE)
+        assert (e.status == "withheld") == (
+            not cs.supported(low, cs.APPROXIMATE_COVERAGE)
+        )
+        assert e.conservative == (e.status == "labelled" and low >= 0.975)
         assert e.coverage == table[e.simulated_units]
         # More effective units never give a weaker status.
         assert order[e.status] >= previous
@@ -349,7 +362,7 @@ def test_tail_threshold_reads_the_band() -> None:
 
 
 def test_evidence_follows_the_thresholds() -> None:
-    table = {5: (0.80, 0.99), 10: (0.91, 0.97), 20: (0.945, 0.96), 30: (0.95, 0.97)}
+    table = {5: (0.80, 0.99), 10: (0.92, 0.97), 20: (0.945, 0.96), 30: (0.95, 0.97)}
     status = {n: cs.decide(table, n, 0.1).status for n in (4.9, 5, 9.9, 10, 25, 99)}
     assert status == {
         4.9: "withheld",
@@ -359,7 +372,12 @@ def test_evidence_follows_the_thresholds() -> None:
         25: "labelled",
         99: "labelled",
     }
-    assert cs.decide(table, 12, 0.1).coverage == (0.91, 0.97)
+    assert cs.decide(table, 12, 0.1).coverage == (0.92, 0.97)
     assert cs.decide(table, 25, 0.6).status == "withheld"
     # Just above 0.925, but within Monte Carlo error: approximate.
     assert cs.decide({5: (0.928, 0.95)}, 8, 0.1).status == "approximate"
+    # Exactly 0.90 is within Monte Carlo error of the floor: not reported.
+    assert cs.decide({5: (0.900, 0.95)}, 8, 0.1).status == "withheld"
+    # Conservative: labelled, and even the lowest coverage is above 0.975.
+    assert cs.decide({5: (0.98, 1.0)}, 8, 0.1).conservative
+    assert not cs.decide({5: (0.96, 1.0)}, 8, 0.1).conservative

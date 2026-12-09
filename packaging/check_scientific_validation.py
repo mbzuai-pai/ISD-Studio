@@ -2140,7 +2140,7 @@ def comparison_policy(
     no interval when one unit holds more than half of the records or there are fewer
     effective units than simulated; otherwise the lowest coverage over every condition with
     at least the applicable number of effective units must reach 0.925 beyond Monte Carlo
-    error (lower 95% bound) for the label, and 0.90 to be reported as approximate.
+    error (lower 95% bound) for the label, and 0.90 beyond it to be reported as approximate.
     """
     results = json.loads(COMPARISON_SIMULATION.read_text(encoding="utf-8"))
     table = {int(k): v for k, v in results["coverage"][task][quantity][kind].items()}
@@ -2152,7 +2152,7 @@ def comparison_policy(
     if low - error >= results["label_coverage"]:
         return "labelled", 0.95
     return (
-        "approximate" if low >= results["approximate_coverage"] else "withheld"
+        "approximate" if low - error >= results["approximate_coverage"] else "withheld"
     ), None
 
 

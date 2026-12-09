@@ -29,6 +29,7 @@
       "method": "leave-one-unit-out jackknife t interval for the log mean squared error",
       "status": "withheld",
       "level": null,
+      "conservative": false,
       "withheld_because": "low simulated coverage",
       "simulated_effective_units": 5,
       "simulated_coverage": [
@@ -41,6 +42,7 @@
       "method": "leave-one-unit-out jackknife t interval",
       "status": "approximate",
       "level": null,
+      "conservative": false,
       "withheld_because": null,
       "simulated_effective_units": 5,
       "simulated_coverage": [
@@ -164,7 +166,8 @@
         "smallest_p": null,
         "differing_units": null,
         "squared_error_share": 0.7114245638524389,
-        "difference_share": null
+        "difference_share": null,
+        "interval_withheld_because": null
       }
     },
     {
@@ -272,14 +275,15 @@
         "smallest_p": 0.0625,
         "differing_units": 5,
         "squared_error_share": 0.7222096091945356,
-        "difference_share": 0.4584184179803266
+        "difference_share": 0.4584184179803266,
+        "interval_withheld_because": null
       }
     }
   ],
   "warnings": [
     "Jobs 5 and 7 used a similarity split saved without the unit of each record, so the held-out records are analysed as independent units: when held-out records are related, the intervals are too narrow and the test finds differences too often.",
-    "RMSE intervals for each head are not reported: in that simulation, the leave-one-unit-out jackknife t interval for the log mean squared error contained the true value in as few as 86.8% of test sets with 5 or more effective units; the paired sign-flip test still applies to the differences.",
-    "Intervals for the differences are approximate: in that simulation, the leave-one-unit-out jackknife t interval contained the true value in 92.2\u201395.6% of test sets with 5 or more effective units, so no confidence level is claimed.",
+    "RMSE intervals for each head are not reported: in that simulation, the leave-one-unit-out jackknife t interval for the log mean squared error contained the true value in as few as 86.7% of test sets with 5 or more effective units; the paired sign-flip test still applies to the differences.",
+    "Intervals for the differences are approximate: in that simulation, the leave-one-unit-out jackknife t interval contained the true value in 92.1\u201395.6% of test sets with 5 or more effective units, so no confidence level is claimed.",
     "The sign-flip test cannot give a p-value below 0.05 for job 7 (5 units differ, smallest possible p 0.0625)."
   ]
 }
