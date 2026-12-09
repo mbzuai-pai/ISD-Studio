@@ -496,3 +496,55 @@ test("exports the four report files of the shown comparison by their artifact ID
 		/figure\.svg.*artifact \d+/,
 	]);
 });
+
+test("reopening a comparison whose heads are gone says so and does not pass the rest off as the same comparison", async ({
+	page,
+}) => {
+	await open(page);
+	await expect(status(page, 31)).toContainText("succeeded");
+	// As if #27's reference were no longer a finished training job of this project.
+	await page.evaluate(() => {
+		const store = JSON.parse(localStorage.getItem("test-store") ?? "{}");
+		const job = store.jobs.find((j: { id: number }) => j.id === 27);
+		job.parameters.job_ids = [99, 21, 22];
+		localStorage.setItem("test-store", JSON.stringify(store));
+	});
+	await page.reload();
+	await openJob(page, 27);
+	const notice = page
+		.getByRole("status")
+		.filter({ hasText: "Not every head of job #27 is available" });
+	await expect(notice).toContainText(
+		"#99 is no longer a finished training job in this project",
+	);
+	await expect(head(page, 21)).toBeChecked();
+	await expect(head(page, 22)).toBeChecked();
+	await expect(head(page, 23)).not.toBeChecked();
+	await expect(page.getByLabel("Reference job", { exact: true })).toHaveValue(
+		"21",
+	);
+	// Its name is not reused for what would be a different comparison.
+	await expect(page.getByLabel("Report name")).toHaveValue("");
+	await expect(
+		page.getByText(
+			"Compares 2 heads against job #21. Not the same heads as job #27.",
+		),
+	).toBeVisible();
+	await page.getByRole("button", { name: "Compare heads" }).click();
+	await expect(status(page, 32)).toBeVisible();
+	const submits = await calls(page, "scientific_request", "submit");
+	expect(submits.map((c) => c.args.body)).toEqual([
+		{
+			project_id: 4,
+			operation: "bench.compare",
+			device: "cpu",
+			parameters: {
+				job_ids: [21, 22],
+				bootstrap_seed: 42,
+				bootstrap_unit: "record",
+			},
+		},
+	]);
+	// The new comparison has all its heads: no notice.
+	await expect(notice).toHaveCount(0);
+});

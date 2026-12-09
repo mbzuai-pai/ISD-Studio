@@ -130,8 +130,14 @@ export function Compare({
 	const [unit, setUnit] = useState<"record" | "group">("record");
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState("");
+	// Jobs of the comparison on screen that are no longer finished training jobs here, so not selected.
+	const [unavailable, setUnavailable] = useState<{
+		comparison: number;
+		jobs: number[];
+	} | null>(null);
 	// The setup shows how the comparison on screen was made: whenever another comparison is shown (opened from
-	// Jobs, or just submitted), take its jobs, reference, name, seed and unit. Edits stay until the next one.
+	// Jobs, or just submitted), take its jobs, reference, name, seed and unit. Edits stay until the next one. If some
+	// of its jobs are gone, select the rest, say which are missing, and drop its name: it is not the same comparison.
 	const shown = useRef<number | null>(null);
 	useEffect(() => {
 		if (!job || shown.current === job.id) return;
@@ -140,12 +146,17 @@ export function Compare({
 		const ids = Array.isArray(p.job_ids)
 			? p.job_ids.filter((id): id is number => typeof id === "number")
 			: [];
-		setSelected(ids);
-		setReference(ids[0] ?? null);
-		setName(typeof p.name === "string" ? p.name : "");
+		const available = ids.filter((id) => heads.some((h) => h.job.id === id));
+		const missing = ids.filter((id) => !available.includes(id));
+		setSelected(available);
+		setReference(available[0] ?? null);
+		setName(typeof p.name === "string" && !missing.length ? p.name : "");
 		setSeed(String(p.bootstrap_seed ?? 42));
 		setUnit(p.bootstrap_unit === "group" ? "group" : "record");
-	}, [job]);
+		setUnavailable(
+			missing.length ? { comparison: job.id, jobs: missing } : null,
+		);
+	}, [job, heads]);
 
 	const chosen = selected
 		.map((id) => heads.find((h) => h.job.id === id))
@@ -221,7 +232,7 @@ export function Compare({
 				? "These jobs cannot be compared."
 				: !seedValid
 					? "Enter a whole-number bootstrap seed."
-					: `Compares ${chosen.length} heads against job #${ref?.job.id}.`;
+					: `Compares ${chosen.length} heads against job #${ref?.job.id}.${unavailable ? ` Not the same heads as job #${unavailable.comparison}.` : ""}`;
 	const result =
 		job?.status === "succeeded" ? (job.result as Comparison | null) : null;
 
@@ -258,6 +269,18 @@ export function Compare({
 									</p>
 								)}
 							</fieldset>
+							{unavailable && (
+								<Callout
+									tone="warning"
+									title={`Not every head of job #${unavailable.comparison} is available`}
+								>
+									{unavailable.jobs.map((id) => `#${id}`).join(", ")}{" "}
+									{unavailable.jobs.length === 1 ? "is" : "are"} no longer a
+									finished training job in this project, so{" "}
+									{unavailable.jobs.length === 1 ? "it is" : "they are"} not
+									selected. A new comparison uses only the heads selected here.
+								</Callout>
+							)}
 							{problems.length > 0 && (
 								<Callout tone="warning" title={NOT_COMPARABLE}>
 									<ul className="grid gap-0.5">
