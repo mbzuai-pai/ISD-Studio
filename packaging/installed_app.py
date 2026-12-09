@@ -5,9 +5,13 @@ that it runs with the target's system Python after installation.
 """
 
 import csv
+import hashlib
+import hmac
+import http.client
 import json
 import os
 import queue
+import secrets
 import signal
 import socket
 import subprocess
@@ -43,22 +47,58 @@ class _NoRedirects(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def fetch(port: int, path: str, authorization: str | None = None) -> dict[str, Any]:
-    """GET a JSON object from the service; HTTP errors raise urllib.error.HTTPError."""
+def fetch(port: int, path: str) -> dict[str, Any]:
+    """GET a JSON object without the secret; HTTP errors raise HTTPError."""
     client = urllib.request.build_opener(
         urllib.request.ProxyHandler({}), _NoRedirects()
     )
-    headers = {} if authorization is None else {"Authorization": authorization}
-    request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", headers=headers)
-    with client.open(request, timeout=5) as response:
+    with client.open(f"http://127.0.0.1:{port}{path}", timeout=5) as response:
         if response.status != 200:
             raise RuntimeError(f"Unexpected status for {path}: {response.status}")
         return dict(json.load(response))
 
 
+# The proof's context, as in src/isd_studio/service_secret.py (a test checks they
+# agree): this harness runs with the system Python and cannot import Studio.
+PROOF_CONTEXT = b"isd-studio service proof v1\x00"
+
+
 def read_health(port: int, authorization: str) -> dict[str, Any]:
-    """The service's own PID and Python version, which need its secret."""
-    return fetch(port, "/status", authorization)
+    """The service's own PID and Python version, which need its secret.
+
+    As Studio's own clients do, the harness sends the secret only after the program
+    on the port has proved, on the same connection, that it knows it."""
+    secret = authorization.removeprefix("Bearer ").encode("ascii")
+    challenge = secrets.token_hex(16)
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        conn.connect()
+        conn.auto_open = 0  # never reconnect between the proof and the request
+        conn.request("GET", "/health", headers={"X-ISD-Studio-Challenge": challenge})
+        reply = conn.getresponse()
+        raw = reply.read(4097)
+        expected = hmac.new(
+            secret, PROOF_CONTEXT + challenge.encode("ascii"), hashlib.sha256
+        ).hexdigest()
+        try:
+            proof = json.loads(raw).get("proof")
+        except (ValueError, AttributeError):
+            proof = None
+        if (
+            reply.status != 200
+            or reply.will_close
+            or not isinstance(proof, str)
+            or not proof.isascii()
+            or not hmac.compare_digest(proof, expected)
+        ):
+            raise RuntimeError("The program on the port did not prove its secret")
+        conn.request("GET", "/status", headers={"Authorization": authorization})
+        reply = conn.getresponse()
+        if reply.status != 200:
+            raise RuntimeError(f"Unexpected status for /status: {reply.status}")
+        return dict(json.load(reply))
+    finally:
+        conn.close()
 
 
 def read_authorization(helper: Path, port: int, env: dict[str, str]) -> str:
@@ -211,7 +251,7 @@ class InstalledApp:
             return False
         try:
             return int(read_health(self.port, self.authorization)["pid"]) in self.pids
-        except OSError:
+        except (OSError, RuntimeError, ValueError, http.client.HTTPException):
             return False
 
     def close(self) -> None:

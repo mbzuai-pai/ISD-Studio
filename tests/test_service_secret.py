@@ -302,7 +302,9 @@ def test_the_service_will_not_start_without_a_strong_secret(tmp_path: Path) -> N
             text=True,
             timeout=60,
         )
-        assert result.returncode != 0 and result.stdout == ""
+        assert result.returncode != 0
+        assert result.stdout.startswith("ISD_RUNTIME_ERROR ")
+        assert result.stdout.count("\n") == 1 and "isd-studio serve" in result.stdout
         assert "isd-studio serve" in result.stderr
         assert not line or line not in result.stderr
     assert not (tmp_path / "run").exists() or not list((tmp_path / "run").iterdir())
@@ -1004,7 +1006,8 @@ def test_a_service_that_cannot_keep_its_secret_private_does_not_start(
         timeout=60,
         check=False,
     )
-    assert result.returncode != 0 and result.stdout == ""
+    assert result.returncode != 0 and result.stdout.count("\n") == 1
+    assert result.stdout.startswith("ISD_RUNTIME_ERROR ISD Studio cannot keep")
     message = " ".join(result.stderr.split())
     assert f"cannot keep its service secret private in the data folder {data}" in (
         message
@@ -1082,9 +1085,192 @@ def test_the_desktop_shell_uses_the_secret_only_to_send_it_to_its_service() -> N
             found.add(code)
             assert not re.search(r"\b(e?print(ln)?|format|panic|json)!", code), line
     assert found == SHELL_USES
-    # connect() replaces a runtime that has exited before it sends anything to it.
-    main = (SHELL / "main.rs").read_text(encoding="utf-8")
-    connect = main[main.index("fn connect(") : main.index("#[tauri::command]")]
-    assert connect.index("try_wait") < connect.index(".bearer_auth(")
-    request = (SHELL / "prediction.rs").read_text(encoding="utf-8")
-    assert request.index("try_wait") < request.index(".bearer_auth(")
+    # The secret is attached in exactly two functions, connect() and request(), and
+    # in each the check that the shell's own runtime is still running comes first.
+    attached = []
+    for source in sorted(SHELL.glob("*.rs")):
+        text = source.read_text(encoding="utf-8")
+        for match in re.finditer(r"\.bearer_auth\(", text):
+            start = max(
+                m.start() for m in re.finditer(r"\bfn \w+", text[: match.start()])
+            )
+            name = re.match(r"fn (\w+)", text[start:])
+            assert name is not None
+            body = text[start : match.start()]
+            assert "try_wait" in body, f"{source.name}: {name[1]} sends before checking"
+            attached.append((source.name, name[1]))
+    assert sorted(attached) == [("main.rs", "connect"), ("prediction.rs", "request")]
+    # A service that refuses to start is explained to the page, not as a parse error.
+    assert 'strip_prefix("ISD_RUNTIME_ERROR ")' in (SHELL / "main.rs").read_text()
+
+
+# Review round three -------------------------------------------------------------
+
+
+@pytest.mark.skipif(not POSIX, reason="umask and modes are POSIX")
+def test_a_data_folder_the_service_creates_is_owner_only(tmp_path: Path) -> None:
+    data = tmp_path / "new" / "data"
+    old = os.umask(0o002)
+    try:
+        with sidecar(data, secrets.token_hex(32)) as running:
+            assert stat.S_IMODE(data.stat().st_mode) == 0o700
+            _, _, body = call(running.port, "GET", "/status", bearer(running.secret))
+            assert json.loads(body)["warnings"] == []
+    finally:
+        os.umask(old)
+
+
+@pytest.mark.skipif(not POSIX, reason="group permissions are POSIX")
+def test_a_group_writable_data_folder_is_used_with_a_warning(tmp_path: Path) -> None:
+    import grp
+
+    data = tmp_path / "shared"
+    data.mkdir()
+    data.chmod(0o775)  # as an existing Ubuntu install under umask 002 has it
+    log = tmp_path / "service.log"
+    env = {**os.environ, "ISD_STUDIO_DATA_DIR": str(data), "ISD_STUDIO_PORT": "0"}
+    with (
+        log.open("w") as errors,
+        subprocess.Popen(
+            [sys.executable, "-m", "isd_studio.runtime"],
+            env=env,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=errors,
+            text=True,
+        ) as process,
+    ):
+        assert process.stdin is not None and process.stdout is not None
+        secret = secrets.token_hex(32)
+        process.stdin.write(secret + "\n")
+        process.stdin.flush()
+        port = int(process.stdout.readline())
+        _, _, body = call(port, "GET", "/status", bearer(secret))
+        warnings = json.loads(body)["warnings"]
+        process.stdin.close()
+        assert process.wait(timeout=10) == 0
+    group = grp.getgrgid(data.stat().st_gid).gr_name
+    assert len(warnings) == 1
+    assert f"{data} can be changed by members of the group {group}" in warnings[0]
+    assert "cannot read the service's secret" in warnings[0]
+    assert warnings[0] in log.read_text()
+    assert stat.S_IMODE((data / "run").stat().st_mode) == 0o700
+    assert stat.S_IMODE(data.stat().st_mode) == 0o775  # left as the user set it
+
+
+def test_a_listener_that_drips_its_answer_is_refused_at_the_deadline(
+    private_data_directory: Path,
+) -> None:
+    secret = secrets.token_hex(32)
+    received: list[bytes] = []
+    with socket.socket() as server:
+        server.bind(("127.0.0.1", 0))
+        server.listen()
+        port = int(server.getsockname()[1])
+
+        def drip() -> None:
+            connection, _ = server.accept()
+            with connection:
+                connection.settimeout(0.2)
+                for byte in b"HTTP/1.1 200 OK\r\nContent-Length: 5000\r\n\r\n" * 20:
+                    try:
+                        received.append(connection.recv(65536))
+                    except OSError:
+                        pass
+                    try:
+                        connection.sendall(bytes([byte]))
+                    except OSError:
+                        return
+
+        worker = threading.Thread(target=drip, daemon=True)
+        worker.start()
+        with service_secret.service_record(port, secret):
+            started = time.monotonic()
+            with pytest.raises(StudioError, match="did not prove within 0.5 seconds"):
+                StudioClient(f"http://127.0.0.1:{port}", timeout=0.5).jobs()
+            assert time.monotonic() - started < 3
+        worker.join(timeout=30)
+    sent = b"".join(received)
+    assert sent.startswith(b"GET /health ")
+    assert secret.encode() not in sent and b"Authorization" not in sent
+
+
+@pytest.mark.skipif(not POSIX, reason="records are compared by inode on POSIX")
+def test_a_record_replaced_during_removal_is_kept(
+    private_data_directory: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with service_secret.service_record(43000, secrets.token_hex(32)):
+        pass  # creates the run folder
+    run = private_data_directory / "run"
+    content = b'{"port": 43000, "pid": 1, "secret": "' + b"0" * 64 + b'"}'
+    folder = service_secret._PosixFolder()
+    try:
+        (run / "service-43000.json").write_bytes(content)
+        real_stat = os.stat
+
+        def replaced(name: Any, *args: Any, **kwargs: Any) -> Any:
+            # Another service writes its own record under the same name meanwhile.
+            (run / ".fresh").write_bytes(content)
+            os.replace(run / ".fresh", run / "service-43000.json")
+            return real_stat(name, *args, **kwargs)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(os, "stat", replaced)
+            folder.remove_if("service-43000.json", content)
+        assert (run / "service-43000.json").exists()  # the new record is kept
+        folder.remove_if("service-43000.json", content, lambda: False)
+        assert (run / "service-43000.json").exists()  # its service is running again
+        folder.remove_if("service-43000.json", content)
+        assert not (run / "service-43000.json").exists()
+    finally:
+        folder.close()
+
+
+def test_a_port_the_service_cannot_bind_is_explained_on_its_first_line(
+    tmp_path: Path,
+) -> None:
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))
+        taken.listen()
+        port = int(taken.getsockname()[1])
+        env = {
+            **os.environ,
+            "ISD_STUDIO_DATA_DIR": str(tmp_path / "data"),
+            "ISD_STUDIO_PORT": str(port),
+        }
+        result = subprocess.run(
+            [sys.executable, "-m", "isd_studio.runtime"],
+            input=secrets.token_hex(32) + "\n",
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+    assert result.returncode != 0
+    assert result.stdout.startswith(
+        f"ISD_RUNTIME_ERROR The local Studio service could not listen on "
+        f"127.0.0.1:{port} ("
+    )
+    assert result.stdout.count("\n") == 1
+    assert not list((tmp_path / "data" / "run").glob("service-*.json"))
+
+
+def test_the_installed_app_harness_proves_before_each_request(
+    private_data_directory: Path,
+) -> None:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "packaging"))
+    try:
+        installed = importlib.import_module("installed_app")
+    finally:
+        sys.path.pop(0)
+    assert installed.PROOF_CONTEXT == service_secret._PROOF_CONTEXT
+    with sidecar(private_data_directory, secrets.token_hex(32)) as running:
+        status = installed.read_health(running.port, f"Bearer {running.secret}")
+        assert status["status"] == "ok" and status["warnings"] == []
+    with (
+        listener(lambda request: health(None, request)) as program,
+        pytest.raises(RuntimeError, match="did not prove"),
+    ):
+        installed.read_health(program.port, "Bearer " + "0" * 64)
+    assert program.requests == [("/health", None)]
