@@ -17,10 +17,12 @@ const images = fileURLToPath(
 );
 const aria = fileURLToPath(new URL("../../shots/docs/aria/", import.meta.url));
 
-const tRNA =
-	"GCGGAUUUAGCUCAGUUGGGAGAGCGCCAGACUGAAGAUCUGGAGGUCCUGUGUUCGAUCCACAGAAUUCGCACCA";
-const tRNAStructure =
-	"(((((((..((((........)))).(((((.......))))).....(((((.......))))))))))))....";
+// Synthetic inputs, so that no image pairs a real RNA with the preview's invented numbers: a random sequence for
+// Single sequence, and a two-hairpin construct with its dot-bracket structure for Atlas.
+const singleSequence =
+	"ACCGCAUGGGGGAGUUGUACCCAGGUCUUAUCCCCAGCAAUCUGGCGCCCUUCAUUGGAUUGCCCUGCAGAGUAGCACGACUUUGC";
+const hairpins = "GGACUCGAUCCGAAAGAACGGAUCGAGUCCAUAUGCAUGCUUCGGCAUGC";
+const hairpinStructure = "((((((((((((......))))))))))))....((((((....))))))";
 const importCsv = [
 	"id,sequence,target,split",
 	"lnc-0001,GGCUAGCUAGCUAGGCAUCGAUCGGAUCCGAUCGAUCGGCUAGCUAGCAUCGAUCGAUCGGAUC,tRNA,train",
@@ -178,7 +180,7 @@ test("capture the desktop screenshots of the user guide", async ({ page }) => {
 
 	// One sequence.
 	await nav(page, "Single sequence");
-	await page.getByRole("button", { name: "Load example" }).click();
+	await page.getByPlaceholder("Paste one RNA sequence").fill(singleSequence);
 	await page.getByRole("button", { name: "Run locally" }).click();
 	await expect(
 		page.getByRole("table", { name: "Ranked probabilities" }),
@@ -241,8 +243,8 @@ test("capture the desktop screenshots of the user guide", async ({ page }) => {
 	await page.evaluate(() => localStorage.setItem("isd-project", "1"));
 	await page.goto("/?fixture=reset#atlas");
 	await page.getByLabel("Search features").fill("hairpin");
-	await page.getByLabel("Atlas RNA sequence").fill(tRNA);
-	await page.getByLabel("Known structure").fill(tRNAStructure);
+	await page.getByLabel("Atlas RNA sequence").fill(hairpins);
+	await page.getByLabel("Known structure").fill(hairpinStructure);
 	await page.getByRole("button", { name: "Inspect feature" }).click();
 	await expect(
 		page.getByRole("heading", { name: "Concept evidence" }),

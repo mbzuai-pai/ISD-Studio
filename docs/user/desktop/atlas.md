@@ -6,14 +6,14 @@ The screenshots show the app's demonstration workspace, with an invented diction
 
 ## Set up the inspection
 
-Open **Atlas**. The **Feature explorer** column has four groups.
+Open **Atlas** and fill in the **Feature explorer** column, group by group.
 
 1. **Dictionary.** Choose **SAE release** `10M-Alpha · Final`. The line under it names the dictionary, its number of features, how many concept evidence reports are cached and its licence. A release that is not set up is marked "setup required", and the column shows the command to run in a terminal; then choose **Refresh Atlas resources**.
 2. **Feature.** Type `6608` (a feature number) or a concept name such as `anticodon` into **Search features**, then choose the feature under **Feature**. **Previous** and **Next** page through the matches. Feature numbers count from 0, as in the release.
 3. **Sequence.** Paste yeast tRNA-Phe into **Atlas RNA sequence**, or, if `examples/predict/input.fasta` is the dataset in use, choose record `1EHZ_1` under **Use dataset record**. Paste the cloverleaf annotation from `examples/interpret/input.json` into **Known structure**, as dot-bracket text with one character per nucleotide. Studio only draws these pairs; it does not use them to compute anything.
 4. **Comparison.** Under **Compare computational stages**, tick 1, 6 and 12. Set **Attention call (0-based)** to 11 and **Attention head (0-based)** to 0.
 
-Under **Compute**, choose **Device** **CPU** to reproduce the tutorial's reference: the dictionary runs its backbone at bfloat16, as published, and the tutorial explains how much a different device can change the numbers. Then choose **Inspect feature**.
+5. **Compute.** Choose **Device** **CPU** to reproduce the tutorial's reference: the dictionary runs its backbone at bfloat16, as published, and the tutorial explains how much a different device can change the numbers. Then choose **Inspect feature**.
 
 ![The Feature explorer column: the SAE release, feature search and choice, the RNA sequence with its known structure, the stage, attention call and head choices, the device, and the Inspect feature button.](img/atlas-setup.png){ width="384" }
 

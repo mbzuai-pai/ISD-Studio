@@ -6,11 +6,11 @@ The screenshots show the app's demonstration workspace, not real data (see [the 
 
 ## Create a project
 
-Choose **New project** on the Projects page, or in the project switcher at the top of the sidebar. Type a **Project name**, for example "Tutorials", and choose **Create project**. The new project becomes the active one.
+The first time you open Studio, the Projects page says **Start your first project**: type a name under **New project name** and choose **Create project**. Later, choose **New project** on the Projects page, or in the project switcher at the top of the sidebar, type a **Project name**, for example "Tutorials", and choose **Create project**. The new project becomes the active one.
 
 ![The New project dialog, with a Project name field and the buttons Cancel and Create project.](img/new-project.png){ width="464" }
 
-The Projects page lists **All projects** on the left; choose one to make it active. The card beside it counts the active project's datasets, records, trained heads and runs, and **Go to Predict** and **Go to Train** open those pages.
+The Projects page lists **All projects** on the left; choose one to make it active. The card beside it summarises the active project, and **Go to Predict** and **Go to Train** open those pages.
 
 ![The Projects page of a demonstration project: the list of all projects, the active project with its counts, and its datasets with the one in use marked.](img/projects.png)
 
@@ -18,9 +18,9 @@ The Projects page lists **All projects** on the left; choose one to make it acti
 
 Studio imports FASTA, CSV and TSV files. A FASTA file gives each record's ID (the first word of its header line) and sequence. A CSV or TSV file has one row per record and can also give a target to predict, a group and a partition.
 
-1. Under **Import dataset**, drop the file on **Dataset file**, or choose **browse**. Studio shows the first lines of the file.
+1. Under **Import dataset** (**Import your first dataset** in a new project), drop the file on **Dataset file**, or choose **browse**. Studio shows the first lines of the file.
 2. For a CSV or TSV file, open **Column mapping**. Studio matches the columns named `id`, `sequence`, `target`, `group` and `split` by name; type another header into **Id column**, **Sequence column**, **Target column**, **Group column** or **Split column** if yours differs. Leave a field empty to keep the match by name.
-3. Choose **Import dataset**. The line above the button names the project it goes into.
+3. Choose **Import dataset**. The text beside the button names the project it goes into.
 
 ![The Import dataset card after choosing a CSV file: the file name with Replace and Remove, a preview of its first lines, and the opened Column mapping with five column fields.](img/import-dataset.png)
 
@@ -35,11 +35,11 @@ When the import succeeds, the dataset appears under **Datasets** and its records
 
 ## Choose the dataset in use
 
-The row marked **In use** under **Datasets** is the dataset that Predict, Train and Atlas work on. Choose another row, or use **Active dataset** in the top bar, to switch.
+The row marked **In use** under **Datasets** is the dataset that Predict, Train and Atlas work on. Choose another row, or choose the dataset's name in the top bar, to switch.
 
 ## Follow jobs
 
-Every run is a **job** of the active project. A page that starts a job shows its progress at the top of its results; the Jobs page lists them all.
+Every run on Predict, Train, Compare and Atlas is a **job** of the active project. (A Single sequence prediction is not a job: it runs at once and does not appear on the Jobs page.) A page that starts a job shows its progress at the top of its results; the Jobs page lists them all.
 
 ![The Jobs page of a demonstration project: filters by status, and a table of jobs with their status, number, operation, details, device and progress, and links to open each result.](img/jobs.png)
 

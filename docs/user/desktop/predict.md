@@ -12,7 +12,7 @@ The screenshots show the app's demonstration workspace, not real data or results
     - **Foundation model:** `10M-Alpha`;
     - **Workflow / head:** **RNA classification**, under **Released workflows**;
     - **Head seed:** `44`;
-    - **Device:** **CPU**, to reproduce the tutorial's reference exactly. **Automatic** uses the best device this computer has.
+    - **Device:** **CPU**, the device of the tutorial's reference. **Automatic** uses the best device this computer has.
 
     The box under the choices names the head that will run, `10M-Alpha/function/ncrna_class/seed-44`, and its depth, 12.
 4. Choose **Run prediction**.
@@ -27,7 +27,7 @@ When the job has finished, **Prediction results** lists every record with its le
 
 ![Prediction results for a demonstration dataset: a table of records with their top class and probability, and the selected record's class probabilities.](img/predict-results.png){ width="799" }
 
-With the tutorial's settings on the CPU, the app runs the same job as the example script, so it should show the tutorial's numbers: tRNA for `1EHZ_1` and `2ZZN_2`, Ribozyme (0.69) for the adenine riboswitch `1Y26_1`, and so on. The table shows three decimals, so tRNA's 0.9999953 appears as 1.000.
+With the tutorial's settings on the CPU, the app runs the same job as the example script, so it should show the tutorial's numbers: tRNA for `1EHZ_1` and `2ZZN_2`, Ribozyme (0.69) for the adenine riboswitch `1Y26_1`, and so on. The table shows three decimals, and probabilities between 0.9995 and 1, such as tRNA's 0.9999953, as `>0.999`.
 
 **Provenance**, at the foot of the results, records how the result was made: the job, the model and its revision, the workflow, the head, the seed, the device and the backbone precision with its source and the precision the head card declares (see [Backbone precision](../tutorials/predict.md#backbone-precision)).
 

@@ -2,7 +2,7 @@
 
 This page repeats the [Train tutorial](../tutorials/train.md) in the app: train a linear probe that predicts the GC fraction of 60 synthetic RNAs from the frozen 10M-Alpha embeddings, score it on held-out records, then train an MLP probe and compare the two on the same test records. Read the tutorial for what the numbers mean and what they do not show.
 
-The screenshots show the app's demonstration workspace, not real data or results (see [the desktop app](index.md)). In particular, the demonstration comparison below is not the tutorial's: its heads, records and numbers are invented.
+The screenshots show the app's demonstration workspace, not real data or results (see [the desktop app](index.md)). In particular, the demonstration training result and comparison below are not the tutorial's, even where a setting matches: their datasets, records and numbers are invented.
 
 ## Train a probe
 
@@ -19,11 +19,11 @@ The screenshots show the app's demonstration workspace, not real data or results
 
 ![The Training setup column for a demonstration regression dataset: predictor name, frozen backbone, device, task and head type; the dataset with its numeric target; split strategy and seed; the previewed split; training parameters; and the Train head button.](img/train-setup.png){ width="384" }
 
-Only the head is trained; the backbone stays frozen. The other split strategies are **Random**, **Group-based**, which keeps records with the same imported group label in one partition, and **Similarity-aware**, which keeps records together when their aligned identity reaches **Minimum aligned identity** (0.8 by default). For the first two, set **Train fraction** and **Validation fraction**. The Train tutorial explains [when each split is appropriate](../tutorials/train.md#what-the-numbers-mean), and [What Studio checks](../checks.md#held-out-splits) what the similarity split does not control.
+Only the head is trained; the backbone stays frozen. The other split strategies are **Random**, **Group-based**, which keeps records with the same imported group label in one partition, and **Similarity-aware**, which keeps records together when their aligned identity reaches **Minimum aligned identity** (0.8 by default). For every strategy except **Predefined column**, set **Train fraction** and **Validation fraction**. The Train tutorial explains [when each split is appropriate](../tutorials/train.md#what-the-numbers-mean), and [What Studio checks](../checks.md#held-out-splits) what the similarity split does not control.
 
 ### Read the result
 
-**Held-out test metrics** gives one tile per metric, scored once on the test records. Each tile says how far the probe is from the training-mean baseline and whether that is better. For a regression probe the tiles are MAE, RMSE, R², Spearman correlation and the calibration slope; for a classifier they are accuracy, macro F1 and balanced accuracy. Warnings, for example a probe that does worse than its baseline, appear above the tiles.
+**Held-out test metrics** gives one tile per metric, scored once on the test records. Each tile says how far the probe is from the baseline, the training mean for regression or the most common training label for classification, and whether that is better. For a regression probe the tiles are MAE, RMSE, R², Spearman correlation and the calibration slope; for a classifier, accuracy and macro F1. Warnings, for example a probe that does worse than its baseline, appear above the tiles.
 
 ![Held-out test metrics of a demonstration regression head: MAE, RMSE, R² and Spearman tiles compared with the baseline, the calibration slope, and the head's provenance and export.](img/train-metrics.png){ width="799" }
 
@@ -44,7 +44,7 @@ The trained head is saved in the project and listed under **Saved project heads*
 
 ![The Comparison setup column with two demonstration regression heads selected, the reference job, report name, unit of analysis and seed, and the Compare heads button.](img/compare-setup.png){ width="384" }
 
-Studio compares heads only when they were trained for the same task on the same dataset and held out the same test records with the same targets; otherwise the job fails and the setup says why.
+Studio compares heads only when they were trained for the same task on the same dataset and held out the same test records with the same targets. Otherwise the setup says why and **Compare heads** stays unavailable.
 
 ### Read the comparison
 

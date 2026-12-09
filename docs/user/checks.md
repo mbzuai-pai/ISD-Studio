@@ -4,7 +4,7 @@ Studio runs RiboLoop's published models and shows the Atlas's published evidence
 
 ## What was compared, and how closely
 
-A release check ran Studio and an independent implementation of each upstream RiboLoop calculation on the same inputs, with the real models, and compared every number with a stated tolerance. The largest differences on an Apple M4 Max, on its CPU and its GPU:
+A release check ran Studio and a separate reference program, which calls the upstream RiboLoop code without going through Studio, on the same inputs with the real models, and compared every number with a stated tolerance. The largest differences on an Apple M4 Max, on its CPU and its GPU:
 
 | What | Compared with | Tolerance | Largest difference |
 | --- | --- | --- | --- |
@@ -20,17 +20,17 @@ The Python library, command line, MCP server and REST API returned the same resu
 
 The same check ran on two computers:
 
-- **Apple M4 Max, macOS 15**, CPU and Apple GPU. In the last full run, none of the 619 checks failed. The others either reproduced two listed problems that were fixed afterwards or characterise behaviour without a pass criterion.
-- **Linux with an Intel Xeon w7-2495X CPU and an NVIDIA RTX 5000 Ada GPU** (CUDA 12.8). The first run failed 40 checks, from two problems in Studio and one in the check itself. After the fixes, all 40 passed on this machine. The final run passed 601 of 641 checks and failed five others, described [below](#an-unexplained-change-on-linux-cpu).
+- **Apple M4 Max, macOS 15**, CPU and Apple GPU. In the last full run, 573 of 619 checks passed and none failed. The other 46 reproduced two listed problems that were fixed afterwards (13) or characterise behaviour without a pass criterion (33). That run predates the fixes found on Linux (below); afterwards, the Atlas and evidence checks were run again on this Mac and all 330 passed.
+- **Linux GPU nodes of a university cluster, with an Intel Xeon w7-2495X CPU and an NVIDIA RTX 5000 Ada GPU** (CUDA 12.8). The first run failed 40 checks, from two problems in Studio and one in the check itself. After the fixes, all 40 passed. The final run passed 601 of 641 checks and failed five, described [below](#an-unexplained-change-on-linux-cpu); the other 35 reproduced a problem fixed since (2) or characterise behaviour (33).
 
 Studio was not run with the real models on Windows.
 
 ## Precision and device
 
-Most heads run in 32-bit floating point (float32, FP32). Three 160M-Beta heads (ncRNA classification, secondary structure and PUM2 binding) declare 16-bit bfloat16 (BF16): Studio runs them at BF16 on a GPU and at FP32 on a CPU. Atlas runs each dictionary's backbone at BF16, as published. Every result records its device and precision. The Predict tutorial's [Backbone precision](tutorials/predict.md#backbone-precision) section explains the choice.
+Most heads run in 32-bit floating point (float32, FP32). Three 160M-Beta heads (ncRNA classification, secondary structure and PUM2 binding) declare 16-bit bfloat16 (BF16); by default, Studio runs them at BF16 on a GPU and at FP32 on a CPU. Atlas runs each dictionary's backbone at BF16, as published. Prediction and Atlas results record their device and precision. The Predict tutorial's [Backbone precision](tutorials/predict.md#backbone-precision) section explains the choice.
 
 - **At FP32, devices agree closely.** Between CPU and Apple GPU, prediction probabilities differed by at most 0.00002 and embeddings by 0.00007. Between CPU and the NVIDIA GPU, the structure and interface heads agreed to 0.000012, once Studio switched off a faster, less precise number format (TF32) that the GPU otherwise uses.
-- **At BF16, results depend on the device.** For the three BF16 heads, CPU and GPU differed by up to about 0.02 in a probability, and 18 to 23 of 162,618 base-pair probabilities crossed the 0.5 threshold; no top class changed. In Atlas, 0.6% to 2.8% of the published-threshold calls of each dictionary's selected concept features changed between CPU and a GPU, and one activation changed by 0.21: feature 6608 at G37 of yeast tRNA-Phe is 0 on the CPU and 0.21 on the Apple GPU.
+- **At BF16, results depend on the device.** For the three BF16 heads, CPU and GPU differed by up to about 0.02 in a probability, and 18 to 23 of 162,618 base-pair probabilities crossed the 0.5 threshold; no top class changed. In Atlas, in a sample of six dictionaries and four RNAs, 0.6% to 2.8% of the published-threshold calls of the selected concept features changed between CPU and a GPU, and one activation changed by 0.21: feature 6608 at G37 of yeast tRNA-Phe is 0 on the CPU and 0.21 on the Apple GPU.
 - **BF16 against FP32 on the same device** differs by about as much again. BF16 on a CPU does not reproduce a GPU's BF16 numbers.
 
 In a sample of four operations, two runs with the same inputs, device and precision gave bitwise identical results on every device tested, with one exception on Linux, [below](#an-unexplained-change-on-linux-cpu). Compare results computed with the same device and precision, and treat an Atlas call close to its threshold as uncertain across devices. The tutorials' reference results were computed on a CPU.
@@ -39,19 +39,19 @@ Details: [Atlas on the Apple GPU](https://github.com/mbzuai-pai/ISD-Studio/blob/
 
 ## Comparison intervals
 
-A comparison of trained heads reports each head's score, each difference from the reference head, and an exact paired **sign-flip test** of that difference. The test assumes only that, if the two heads were interchangeable, each held-out unit's difference would be equally likely to favour either; it holds however unevenly the errors are spread. With five or fewer units that differ it cannot reach p < 0.05, and the result says so.
+A comparison of trained heads reports each head's score, each difference from the reference head, and an exact paired **sign-flip test** of that difference. The test assumes only that, if the two heads were interchangeable, each held-out unit's difference would be equally likely to favour either; it does not depend on how heavy-tailed the errors are. It has limits: a unit with more records or larger errors weighs more, so one large unit can decide the result, and with five or fewer units that differ the test cannot reach p < 0.05, which the result then says.
 
 Studio computes each interval at a nominal 95%, but labels it by how often it contained the true value in a simulation of Studio's own methods on test sets of many sizes and shapes:
 
 | Label | Meaning | When, in the simulation |
 | --- | --- | --- |
 | **95%** | Coverage close enough to 95% to claim it | Accuracy and accuracy differences, from 5 effective units. RMSE differences between records, from 100. |
-| **Approximate** | Coverage at least 90%, not enough for the label; no level is claimed | RMSE differences between records, from 5 to 100 effective units; between groups, from 50. |
+| **Approximate** | Coverage at least 90%, not enough for the label; no level is claimed | RMSE differences between records, from 5 up to 100 effective units; between groups, from 50. |
 | **Not reported** | Withheld, with a warning that says why | One head's RMSE, at any size. RMSE differences between groups, below 50 effective units. Any interval with fewer than 5 effective units, or when one unit holds more than half of the records. |
 
 What the labels cannot promise:
 
-- **They hold within the simulated conditions.** For RMSE, these assume that no small set of records dominates the squared error. With heavier-tailed errors, the RMSE intervals covered as little as 71% in the simulation, and every report states the assumption.
+- **They hold within the simulated conditions.** For RMSE, these assume that no small set of records dominates the squared error. With heavier-tailed errors, the RMSE difference intervals that Studio reports covered as little as 84% in the simulation, and every report states the assumption.
 - **They do not cover retraining.** Each trained head is treated as fixed: an interval reflects which records happened to be held out, not what training on another split or seed would give. The [Train tutorial](tutorials/train.md#what-the-numbers-mean) shows how far that can move a probe's score.
 - **The unit follows the split.** Records that a group or similarity split kept together count as one unit. In the simulation, treating them as independent records made a test at the 5% level reject a true null hypothesis in up to 45% of test sets.
 
@@ -59,26 +59,26 @@ Details: [what a comparison reports](https://github.com/mbzuai-pai/ISD-Studio/bl
 
 ## Held-out splits
 
-The **similarity split** keeps close relatives by sequence out of each other's partitions. It links two records when their aligned identity over the shorter sequence reaches a threshold (0.8 by default), keeps every linked set of records in one partition, refuses a split whose largest set holds more than half of the records, and warns when the threshold is close to the identity that unrelated RNAs of your lengths reach by chance. In the validation, it linked no pair of unrelated random RNAs at any length from 40 to 1,022 nucleotides, and every pair of relatives at 90% or 95% identity.
+The **similarity split** keeps close relatives by sequence out of each other's partitions. It links two records when their aligned identity over the shorter sequence reaches a threshold (0.8 by default), keeps every linked set of records in one partition, refuses a split whose largest set holds more than half of the records, and warns when the threshold is at or below the identity that unrelated RNAs of your lengths reach by chance. In the validation, at six lengths from 40 to 1,022 nucleotides with 200 pairs each, it linked no pair of unrelated random RNAs and every pair of relatives at 90% or 95% identity.
 
 What it does not control:
 
 - **Sequence identity is not family membership.** Members of one RNA family often share well under 80% identity, so relatives below the threshold can land in different partitions. Relatives made by random substitution at a nominal 80% identity were linked in only 57% to 65% of pairs, because about half of them fall just under 0.8.
 - **It compares sequences only.** RNAs that share a structure or a function but little sequence are not linked.
 
-With family labels, such as Rfam families, the **group split** is the stronger control: it keeps records with the same label together whatever their sequences. The similarity split compares every pair of sequences, so by default it is limited to about 1,400 RNAs of mixed length up to 1,022 nucleotides.
+With family labels, such as Rfam families, the **group split** is the stronger control: it keeps records with the same label together whatever their sequences. The similarity split aligns every pair of sequences, so its work grows with the square of the number of records, and it refuses a dataset above a default work limit: 1,000 RNAs of 20 to 1,022 nucleotides used about half of that limit and took 24 seconds on one core.
 
 Details: [similarity split](https://github.com/mbzuai-pai/ISD-Studio/blob/main/docs/development/bench-probes.md#similarity-split) and [D3](https://github.com/mbzuai-pai/ISD-Studio/blob/main/docs/development/validation/discrepancies.md#d3-the-similarity-split-is-not-a-homology-control).
 
 ## An unexplained change on Linux CPU
 
-In one of three full runs on the Linux computer, five CPU checks gave different numbers from the other runs: 160M-Beta embeddings at its deepest setting moved by up to 0.00095 (tolerance 0.0002), and an Atlas inspection of the 33M16X-T5 dictionary on a 1,022-nucleotide RNA moved by up to 0.19 in an activation. The same checks gave identical, passing values in the other two runs and again in a repeat on the same machine. The cause was not found; one candidate is CPU code whose order of additions depends on how many threads it gets. Studio and the independent reference use the same PyTorch, so Studio's results on Linux CPU may vary in the same way. The maintainers plan to investigate before the release. If a result changes between identical runs on your computer, please [report it](https://github.com/mbzuai-pai/ISD-Studio/issues).
+In one of three full runs on the Linux cluster, five CPU checks failed that passed in the other two: the 160M-Beta embeddings at its deepest setting, and the activations, attention and stage values of an Atlas inspection with the 33M16X-T5 dictionary on a 1,022-nucleotide RNA. In that run Studio and the reference differed by up to 0.00095 in the embeddings (tolerance 0.0002) and 0.19 in an activation, where the other runs gave 0.000023 and 0. In the Atlas checks, the reference's own value had moved. A repeat of these checks on the same machine passed with the earlier values. The cause was not found; one candidate is CPU code whose order of additions depends on how many threads it gets. Studio and the reference program use the same PyTorch, so Studio's results on Linux CPU may vary in the same way. The maintainers plan to investigate before the release. If a result changes between identical runs on your computer, please [report it](https://github.com/mbzuai-pai/ISD-Studio/issues).
 
 Details: [D13](https://github.com/mbzuai-pai/ISD-Studio/blob/main/docs/development/validation/discrepancies.md#d13-a-linux-cpu-result-changed-once-between-identical-runs).
 
 ## What was not verified
 
-- **NVIDIA GPUs in general.** One GPU model was measured, with a provider environment built by hand, because Studio's setup then installed PyTorch for the CPU only. The run has not been repeated on the current `main`, on other GPU generations or through Studio's own setup.
+- **NVIDIA GPUs in general.** One GPU model was measured, with a provider environment built by hand, because Studio's setup installs PyTorch for the CPU only ([D12](https://github.com/mbzuai-pai/ISD-Studio/blob/main/docs/development/validation/discrepancies.md#d12-provider-setup-installs-cpu-only-pytorch), to be fixed before the release). The run has not been repeated on the current `main`, on other GPU generations or through Studio's own setup.
 - **Windows** with the real models.
 - **Released heads other than each workflow's default training seed.**
 - **Biological accuracy.** These checks show that Studio computes what the upstream code computes. They do not re-estimate the published benchmark scores, and they cannot tell you whether a model is right about your RNAs.

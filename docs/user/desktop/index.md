@@ -28,11 +28,11 @@ Follow [Install](../install.md#desktop-app). The app needs the same optional Rib
 - **Models:** Single sequence, Predict, Train and Compare.
 - **Atlas:** Atlas.
 
-At the bottom, **Local runtime** says whether the window is connected to its service, the RiboLoop badge shows whether the optional provider is set up, and the version of Studio is shown beside it.
+At the bottom, **Local runtime** says whether the window is connected to its service, and the version of Studio is shown under it.
 
-**Top bar.** The breadcrumb names the active project and the **Active dataset**, the dataset that Predict, Train and Atlas use. Choose another dataset there or on the Projects page. **Search…** opens the command palette, which finds pages, projects, records and Atlas features.
+**Top bar.** The breadcrumb names the active project and the dataset in use, the dataset that Predict, Train and Atlas work on. Choose the dataset's name there to switch to another, or switch on the Projects page. **Search…** opens the command palette, which finds pages, projects, records and Atlas features.
 
-**Keyboard.** ⌘1 to ⌘7 open Projects, Single sequence, Predict, Train, Atlas, Jobs and Compare. ⌘K opens the command palette. ⌘↵ starts the page's main action, such as **Run prediction** or **Train head**; ⌘. asks whether to stop the running job, and ⌘E exports the result. On Windows and Linux, use Ctrl instead of ⌘. In prediction results, J and K move to the next and previous record.
+**Keyboard.** ⌘1 to ⌘7 open Projects, Single sequence, Predict, Train, Atlas, Jobs and Compare. ⌘K opens the command palette. ⌘↵ starts the page's main action, such as **Run prediction** or **Train head**; ⌘. asks whether to stop the running job, and ⌘E exports the result. On the Single sequence page, ⌘↵ runs the prediction and ⌘S exports it. On Windows and Linux, use Ctrl instead of ⌘. In prediction results, J and K move to the next and previous record.
 
 ## Where results go
 
