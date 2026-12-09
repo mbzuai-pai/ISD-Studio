@@ -6,16 +6,57 @@ from importlib import import_module
 from pathlib import Path
 from typing import Any
 
+PRECISIONS = ("float32", "bfloat16", "float16")
 
-def load_backbone(handle: str, checkpoint: Path, device: str) -> tuple[Any, Any]:
-    rb = import_module("riboloop")
+
+def check_device(torch: Any, device: str, precision: str) -> None:
+    """Refuse, before loading weights, a device that cannot compute at this precision."""
+    if precision == "float32":
+        return
+    dtype = getattr(torch, precision)
+    reason = None
+    if (
+        device == "cuda"
+        and precision == "bfloat16"
+        and not torch.cuda.is_bf16_supported()
+    ):
+        reason = "this GPU has no bfloat16 support"
+    else:
+        try:
+            probe = torch.ones((2, 2), dtype=dtype, device=device)
+            float((probe @ probe).sum())
+        except (RuntimeError, TypeError) as exc:
+            reason = str(exc).splitlines()[0] if str(exc) else type(exc).__name__
+    if reason is not None:
+        raise ValueError(
+            f"The {device} device cannot run the backbone at {precision} ({reason}). "
+            "Request float32 or choose another device."
+        )
+
+
+def load_backbone(
+    handle: str, checkpoint: Path, device: str, precision: str = "float32"
+) -> tuple[Any, Any]:
+    """Load the backbone at the requested precision (FP32 unless the request says)."""
+    torch, rb = import_module("torch"), import_module("riboloop")
+    if precision not in PRECISIONS:
+        raise ValueError(f"Unrecognized backbone precision: {precision}")
+    check_device(torch, device, precision)
+    dtype = getattr(torch, precision)
     cls = (
         rb.RiboLoopForMaskedLM
         if handle.endswith("Alpha")
         else rb.FixedSandwichForMaskedLM
     )
+    model = (
+        cls.from_pretrained(checkpoint, local_files_only=True, dtype=dtype)
+        .to(device)
+        .eval()
+    )
+    if next(model.parameters()).dtype != dtype:
+        raise RuntimeError(f"The backbone did not load at {precision} precision")
     return (
-        cls.from_pretrained(checkpoint, local_files_only=True).to(device).eval(),
+        model,
         rb.RiboLoopTokenizer.from_pretrained(checkpoint, local_files_only=True),
     )
 
@@ -76,6 +117,29 @@ def mutation_scores(
     return {"variants": scored}
 
 
+def batches(lengths: list[int], unpadded: bool, size: int = 4) -> list[list[int]]:
+    """Record indices for each forward pass, at most ``size`` records each.
+
+    FP32 batches records in input order; padding changes outputs only in the last bits.
+    At reduced precision (BF16), padding a record to its neighbours' length changes its
+    outputs by up to a few hundredths, so only records of equal length share a pass and
+    each output is what the record gives on its own.
+    """
+    if not unpadded:
+        return [
+            list(range(start, min(start + size, len(lengths))))
+            for start in range(0, len(lengths), size)
+        ]
+    by_length: dict[int, list[int]] = {}
+    for index, length in enumerate(lengths):
+        by_length.setdefault(length, []).append(index)
+    return [
+        group[start : start + size]
+        for group in by_length.values()
+        for start in range(0, len(group), size)
+    ]
+
+
 def predict(
     model: Any,
     tokenizer: Any,
@@ -97,9 +161,13 @@ def predict(
             local_dir=head_directory,
             device=device,
         )
-    result = []
-    for start in range(0, len(request["records"]), 4):
-        batch = request["records"][start : start + 4]
+    records = request["records"]
+    outputs: dict[int, dict[str, Any]] = {}
+    for indices in batches(
+        [len(r["sequence"]) for r in records],
+        request.get("precision", "float32") != "float32",
+    ):
+        batch = [records[index] for index in indices]
         if workflow != "mutation_effect":
             encoded = rb.extract_embeddings(
                 model,
@@ -136,6 +204,10 @@ def predict(
                 states = encoded.token_embeddings[i][encoded.nucleotide_mask[i]]
                 probs = head.predict(states).float().cpu()
                 if workflow == "secondary_structure":
+                    # A nucleotide cannot pair with itself: self-pairs are 0 by
+                    # definition. The head zeroes the diagonal logit, so sigmoid
+                    # would otherwise report 0.5 there.
+                    probs.fill_diagonal_(0.0)
                     cutoff = float(head.config["output"]["threshold"])
                     pairs = (
                         import_module("torch")
@@ -152,14 +224,23 @@ def predict(
                     output = {"labels": head.labels, "probabilities": probs.tolist()}
                 else:
                     raise ValueError("Unknown prediction workflow")
-            result.append({"id": r["id"], "sequence": r["sequence"], "output": output})
-    return result
+            outputs[indices[i]] = {
+                "id": r["id"],
+                "sequence": r["sequence"],
+                "output": output,
+            }
+    return [outputs[index] for index in range(len(records))]
 
 
 def main() -> None:
     operation, handle, checkpoint, heads_path = sys.argv[1:]
     request = json.load(sys.stdin)
-    model, tokenizer = load_backbone(handle, Path(checkpoint), request["device"])
+    model, tokenizer = load_backbone(
+        handle,
+        Path(checkpoint),
+        request["device"],
+        request.get("precision", "float32"),
+    )
     with import_module("torch").inference_mode():
         if operation == "embed":
             result = embeddings(model, tokenizer, request)

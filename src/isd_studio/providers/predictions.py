@@ -1,5 +1,6 @@
 """Five named prediction tasks with published head and input contracts."""
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +22,68 @@ WORKFLOWS: dict[str, tuple[str | None, tuple[int, ...], int | None, int, int]] =
     ),
     "molecular_interface": ("interaction/interface", (0, 1, 2, 3, 4), 0, 1, 1022),
 }
+
+
+# Backbone precisions a head card may declare in ``input.precision``.
+PRECISIONS = ("float32", "bfloat16", "float16")
+# Precisions a prediction request may ask for.
+REQUESTABLE = ("float32", "bfloat16")
+# D8: the backbone precision used when a request names none. True: the precision the
+# head card declares (float32 when it declares none). False: float32 unless requested.
+# This is the only place that decides the default.
+FOLLOW_HEAD_CARD = True
+
+
+def declared_precision(root: Path, head_path: str | None) -> str | None:
+    """The backbone precision a released head card declares for its input states, if any.
+
+    Heads were trained and evaluated on hidden states at this precision. Mutation
+    scoring has no head card.
+    """
+    if head_path is None:
+        return None
+    card = json.loads(
+        (root / rl.HEAD_REVISION / head_path / "config.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    declared = (card.get("input") or {}).get("precision")
+    if declared is not None and declared not in PRECISIONS:
+        raise ValueError(
+            f"The head card of {head_path} declares an unrecognized input precision: {declared}"
+        )
+    return None if declared is None else str(declared)
+
+
+def default_precision(declared: str | None) -> str:
+    """The backbone precision for a request that names none (see FOLLOW_HEAD_CARD)."""
+    return (declared or "float32") if FOLLOW_HEAD_CARD else "float32"
+
+
+def resolve_precision(
+    head_path: str | None, declared: str | None, requested: str | None
+) -> tuple[str, str]:
+    """The precision to run and whether it was the default or requested.
+
+    A request may name float32, or the precision the head card declares. Other
+    combinations were never validated against the released heads and are refused.
+    """
+    if requested is None:
+        return default_precision(declared), "default"
+    if requested not in REQUESTABLE:
+        raise ValueError(f"Choose precision {' or '.join(REQUESTABLE)}.")
+    allowed = {"float32", declared or "float32"}
+    if requested not in allowed:
+        if head_path is None:
+            raise ValueError(
+                "Mutation scoring has no head card and runs the backbone at float32 only."
+            )
+        raise ValueError(
+            f"The head card of {head_path} declares "
+            f"{declared + ' input states' if declared else 'no input precision'}; "
+            f"this head runs at {' or '.join(sorted(allowed))} only."
+        )
+    return requested, "requested"
 
 
 def workflow_info(
@@ -107,11 +170,14 @@ def predict_batch(
     seed: int | None = None,
     depth: int | None = None,
     device: str = "cpu",
+    precision: str | None = None,
     context: models.ExecutionContext | None = None,
 ) -> dict[str, Any]:
     root = rl.data_root()
     if workflow == "mutation_effect" and seed is not None:
         raise ValueError("Masked mutation scoring has no trained head or seed.")
+    if workflow == "mutation_effect":
+        resolve_precision(None, None, precision)
     info = workflow_info(root, model, workflow, seed)
     if "reason" in info:
         raise ValueError(info["reason"])
@@ -133,7 +199,14 @@ def predict_batch(
         raise FileNotFoundError(
             f"{workflow} resources unavailable offline. Run the setup command shown for this workflow."
         )
-    options = {"workflow": workflow, "task": info["task"], "seed": info["seed"]}
+    declared = declared_precision(root, info["head_path"])
+    used, source = resolve_precision(info["head_path"], declared, precision)
+    options = {
+        "workflow": workflow,
+        "task": info["task"],
+        "seed": info["seed"],
+        "precision": used,
+    }
     result = models.run_model(
         "predict", model, checked, device, selected, options, context
     )
@@ -144,6 +217,9 @@ def predict_batch(
         "head_repository": rl.HEADS if info["head_path"] else None,
         "head_revision": rl.HEAD_REVISION if info["head_path"] else None,
         "seed": info["seed"],
+        "precision": used,
+        "precision_source": source,
+        "declared_precision": declared,
     }
 
 
@@ -161,6 +237,7 @@ def predict_job(
         seed=req.seed,
         depth=req.depth,
         device=context.device,
+        precision=req.precision,
         context=context,
     )
     context.progress(1.0, "Predictions ready")
