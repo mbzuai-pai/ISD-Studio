@@ -110,7 +110,8 @@ fn main() {
             prediction::predict_sequence,
             prediction::export_prediction,
             science::scientific_request,
-            science::export_scientific_result
+            science::export_scientific_result,
+            science::export_comparison_report
         ])
         .setup(|app| {
             if smoke_test() {
