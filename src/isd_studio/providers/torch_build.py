@@ -86,27 +86,28 @@ LOCK_LINE = re.compile(
     r"--hash=sha256:(?P<sha256>[0-9a-f]{64})$"
 )
 # Everything setup downloads for each build (RiboLoop, PyTorch, Transformers and their
-# dependencies), in bytes, measured with packaging/measure_torch_downloads.py on 2026-12-09.
+# dependencies), in bytes, measured from the committed locks with
+# packaging/measure_torch_downloads.py on 2026-12-10.
 DOWNLOAD_BYTES: dict[tuple[str, str, Build], int] = {
-    ("Darwin", "arm64", "cpu"): 122464761,
-    ("Linux", "x86_64", "cpu"): 236350027,
-    ("Linux", "aarch64", "cpu"): 154907122,
-    ("Windows", "AMD64", "cpu"): 156283223,
-    ("Linux", "x86_64", "cuda"): 4110833702,
-    ("Windows", "AMD64", "cuda"): 2907448105,
-    ("Linux", "aarch64", "cuda"): 3690730912,
+    ("Darwin", "arm64", "cpu"): 122719050,
+    ("Linux", "x86_64", "cpu"): 236597495,
+    ("Linux", "aarch64", "cpu"): 155161411,
+    ("Windows", "AMD64", "cpu"): 156537512,
+    ("Linux", "x86_64", "cuda"): 4111081170,
+    ("Windows", "AMD64", "cuda"): 2907702394,
+    ("Linux", "aarch64", "cuda"): 3690985201,
 }
 # The licences of the NVIDIA libraries the CUDA build downloads (the nvidia-* wheels and
 # the CUDA libraries inside the Windows torch wheel): the CUDA EULA, and cuDNN's own.
 # The space the same packages take once installed (their wheels' uncompressed contents).
 INSTALLED_BYTES: dict[tuple[str, str, Build], int] = {
-    ("Darwin", "arm64", "cpu"): 497739119,
-    ("Linux", "x86_64", "cpu"): 867939781,
-    ("Linux", "aarch64", "cpu"): 604501366,
-    ("Windows", "AMD64", "cpu"): 576697493,
-    ("Linux", "x86_64", "cuda"): 7101113829,
-    ("Windows", "AMD64", "cuda"): 4673137747,
-    ("Linux", "aarch64", "cuda"): 6237250515,
+    ("Darwin", "arm64", "cpu"): 498592305,
+    ("Linux", "x86_64", "cpu"): 868726566,
+    ("Linux", "aarch64", "cpu"): 605354552,
+    ("Windows", "AMD64", "cpu"): 577550679,
+    ("Linux", "x86_64", "cuda"): 7101900614,
+    ("Windows", "AMD64", "cuda"): 4673990933,
+    ("Linux", "aarch64", "cuda"): 6238103701,
 }
 NVIDIA_TERMS = "https://docs.nvidia.com/cuda/eula/index.html"
 CUDNN_TERMS = "https://docs.nvidia.com/deeplearning/cudnn/latest/reference/eula.html"

@@ -98,7 +98,7 @@ Type `y` and press Enter to continue, or press Enter alone to cancel. Setup then
 ```text
 PyTorch build: PyTorch 2.9.1 for macOS (CPU and Apple GPU).
 Why: On macOS, Studio installs PyTorch's standard build, which runs on the CPU and the Apple GPU (MPS).
-Size: about 122 MB to download, about 498 MB once installed (PyTorch, Transformers, the RiboLoop runtime and their dependencies).
+Size: about 123 MB to download, about 499 MB once installed (PyTorch, Transformers, the RiboLoop runtime and their dependencies).
 Install PyTorch 2.9.1 for macOS (CPU and Apple GPU)? [y/N]
 ```
 
@@ -108,7 +108,7 @@ On Linux or Windows with a supported NVIDIA GPU it offers the CUDA build, and th
 PyTorch build: PyTorch 2.9.1 with CUDA 12.8.
 Why: Found the NVIDIA RTX 5000 Ada Generation with NVIDIA driver 570.195.03, which supports Studio's CUDA build (CUDA 12.8).
 Size: about 4.1 GB to download, about 7.1 GB once installed (PyTorch, Transformers, the RiboLoop runtime and their dependencies).
-The CPU build instead: about 236 MB to download, about 868 MB once installed.
+The CPU build instead: about 237 MB to download, about 869 MB once installed.
 The CUDA build includes NVIDIA's CUDA libraries (CUDA runtime, cuBLAS, cuDNN, NCCL and others), which NVIDIA licenses under its own terms: ...
 Install the CUDA build? [y = yes / c = the CPU build instead / N = cancel]
 ```
@@ -129,10 +129,10 @@ Studio chooses the PyTorch build from what your computer has, and always shows t
 
 | System | CPU build: download (installed) | CUDA build: download (installed) |
 | --- | --- | --- |
-| macOS (Apple Silicon) | 122 MB (498 MB installed) | – |
-| Linux x86_64 | 236 MB (868 MB installed) | 4.1 GB (7.1 GB installed) |
+| macOS (Apple Silicon) | 123 MB (499 MB installed) | – |
+| Linux x86_64 | 237 MB (869 MB installed) | 4.1 GB (7.1 GB installed) |
 | Linux ARM (aarch64) | 155 MB (605 MB installed) | 3.7 GB (6.2 GB installed) |
-| Windows x86_64 | 156 MB (577 MB installed) | 2.9 GB (4.7 GB installed) |
+| Windows x86_64 | 157 MB (578 MB installed) | 2.9 GB (4.7 GB installed) |
 
 Each size is the download and, in brackets, the disk space once installed, measured for everything setup installs in the provider environment: PyTorch, Transformers, the RiboLoop runtime and their dependencies. Setup also shows them before it downloads anything. They do not include the checkpoint and head (about 40 MB). The CUDA build is larger because it brings NVIDIA's CUDA libraries, which NVIDIA licenses under its own terms; Studio does not include them in anything it distributes. Setting up the CUDA build has not yet been tried on a real NVIDIA GPU, on Linux or Windows; if you try it, please report what you see during the [beta](beta.md).
 

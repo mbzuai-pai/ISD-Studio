@@ -68,10 +68,10 @@ Download sizes (and installed sizes) of everything setup installs in the provide
 
 | System | CPU build | CUDA build |
 | --- | --- | --- |
-| macOS (Apple Silicon) | 122 MB (498 MB installed) | – |
-| Linux x86_64 | 236 MB (868 MB installed) | 4.1 GB (7.1 GB installed) |
+| macOS (Apple Silicon) | 123 MB (499 MB installed) | – |
+| Linux x86_64 | 237 MB (869 MB installed) | 4.1 GB (7.1 GB installed) |
 | Linux ARM (aarch64) | 155 MB (605 MB installed) | 3.7 GB (6.2 GB installed) |
-| Windows x86_64 | 156 MB (577 MB installed) | 2.9 GB (4.7 GB installed) |
+| Windows x86_64 | 157 MB (578 MB installed) | 2.9 GB (4.7 GB installed) |
 
 The CUDA build on Linux brings 15 `nvidia-*` wheels and Triton; the largest are cuDNN (0.71 GB), cuBLAS (0.59 GB), NCCL (0.32 GB) and cuSPARSELt (0.29 GB). The Windows CUDA wheel carries its CUDA libraries inside the PyTorch wheel.
 
