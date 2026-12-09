@@ -1,7 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { Monitor, RotateCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Atlas } from "./Atlas";
 import { CommandPalette } from "./app/CommandPalette";
 import { NewProjectDialog } from "./app/NewProjectDialog";
 import { jobPage, slug } from "./app/nav";
@@ -23,6 +22,8 @@ import {
 import { isPageShortcut } from "./lib/shortcuts";
 import type { HeadCatalog } from "./ModelCatalog";
 import { ProbeTraining } from "./ProbeTraining";
+import { Atlas } from "./pages/atlas/Atlas";
+import { Compare } from "./pages/compare/Compare";
 import { Jobs } from "./pages/Jobs";
 import { Projects } from "./pages/Projects";
 import { SingleSequence } from "./SingleSequence";
@@ -99,6 +100,7 @@ export function ScientificApp() {
 	const [detail, setDetail] = useState<Detail | null>(null);
 	const [datasetId, setDatasetId] = useState<number | null>(null);
 	const [rows, setRows] = useState<Row[]>([]);
+	const [rowsFailed, setRowsFailed] = useState(false);
 	const [models, setModels] = useState<Model[]>([]);
 	const [catalog, setCatalog] = useState<HeadCatalog | null>(null);
 	const [devices, setDevices] = useState<Device[]>([]);
@@ -167,7 +169,7 @@ export function ScientificApp() {
 					return;
 				}
 			}
-			if (/^[1-6]$/.test(e.key)) {
+			if (/^[1-7]$/.test(e.key)) {
 				e.preventDefault();
 				go(pages[Number(e.key) - 1]);
 			}
@@ -282,13 +284,17 @@ export function ScientificApp() {
 	useEffect(() => {
 		let active = true;
 		setRows([]);
+		setRowsFailed(false);
 		if (!detail || !dataset) return;
 		readRecords(detail, dataset, () => active)
 			.then((records) => {
 				if (active) setRows(records);
 			})
 			.catch((e) => {
-				if (active) setError(errorText(e));
+				if (active) {
+					setError(errorText(e));
+					setRowsFailed(true);
+				}
 			});
 		return () => {
 			active = false;
@@ -330,7 +336,12 @@ export function ScientificApp() {
 				(a, b) => b.id - a.id,
 			);
 		});
-		if (job.operation === "models.train_probe" && job.status === "succeeded")
+		// A finished training or comparison registers an experiment: reload the project to list it.
+		if (
+			(job.operation === "models.train_probe" ||
+				job.operation === "bench.compare") &&
+			job.status === "succeeded"
+		)
 			setScope((previous) => ({ ...previous }));
 	}, []);
 	useEffect(() => {
@@ -438,14 +449,12 @@ export function ScientificApp() {
 	let content: React.ReactNode;
 	if (page === "Single sequence")
 		content = (
-			<div className="legacy">
-				<SingleSequence
-					initialSequence={singleSequence}
-					onSequence={setSingleSequence}
-					onRuntime={setSingleRuntime}
-					onProvider={setProviderReady}
-				/>
-			</div>
+			<SingleSequence
+				initialSequence={singleSequence}
+				onSequence={setSingleSequence}
+				onRuntime={setSingleRuntime}
+				onProvider={setProviderReady}
+			/>
 		);
 	else if (!native)
 		content = (
@@ -478,6 +487,17 @@ export function ScientificApp() {
 				onNavigate={go}
 			/>
 		);
+	else if (page === "Compare")
+		content = (
+			<Compare
+				project={detail}
+				jobs={jobs}
+				job={latest("Compare")}
+				submit={submit}
+				onUpdate={updateJob}
+				onNavigate={go}
+			/>
+		);
 	else if (page === "Jobs")
 		content = (
 			<Jobs
@@ -492,41 +512,40 @@ export function ScientificApp() {
 				}}
 			/>
 		);
-	else
+	else if (page === "Predict")
 		content = (
-			<div className="legacy">
-				{page === "Predict" && (
-					<BatchPredict
-						{...runProps}
-						job={latest("Predict")}
-						presetHead={presetHead}
-						catalog={catalog}
-						onRefresh={refreshModels}
-						onAtlas={openAtlas}
-					/>
-				)}
-				{page === "Train" && (
-					<ProbeTraining
-						{...runProps}
-						job={latest("Train")}
-						onReuse={(id) => {
-							setPresetHead(id);
-							go("Predict");
-						}}
-					/>
-				)}
-				{page === "Atlas" && (
-					<Atlas
-						initialSequence={atlasSequence || singleSequence}
-						initialQuery={atlasQuery}
-						rows={rows}
-						devices={devices}
-						job={latest("Atlas")}
-						submit={submit}
-						onUpdate={updateJob}
-					/>
-				)}
-			</div>
+			<BatchPredict
+				{...runProps}
+				job={latest("Predict")}
+				presetHead={presetHead}
+				catalog={catalog}
+				onRefresh={refreshModels}
+				onAtlas={openAtlas}
+				recordsFailed={rowsFailed}
+			/>
+		);
+	else if (page === "Train")
+		content = (
+			<ProbeTraining
+				{...runProps}
+				job={latest("Train")}
+				onReuse={(id) => {
+					setPresetHead(id);
+					go("Predict");
+				}}
+			/>
+		);
+	else if (page === "Atlas")
+		content = (
+			<Atlas
+				initialSequence={atlasSequence || singleSequence}
+				initialQuery={atlasQuery}
+				rows={rows}
+				devices={devices}
+				job={latest("Atlas")}
+				submit={submit}
+				onUpdate={updateJob}
+			/>
 		);
 	return (
 		<TooltipProvider delayDuration={350} skipDelayDuration={150}>

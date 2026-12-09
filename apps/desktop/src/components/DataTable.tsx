@@ -180,7 +180,7 @@ export function DataTable<T>({
 												)}
 												onClick={(e) => e.stopPropagation()}
 												onKeyDown={(e) => {
-													// Enter and Space belong to the action; app shortcuts (⌘K, ⌘1–6, ⌘O) still reach the window.
+													// Enter and Space belong to the action; app shortcuts (⌘K, ⌘1–7, ⌘O) still reach the window.
 													if (e.key === "Enter" || e.key === " ")
 														e.stopPropagation();
 												}}

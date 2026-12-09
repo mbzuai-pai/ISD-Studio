@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 
 export type WorkbenchProps = {
@@ -30,6 +30,37 @@ export function Workbench({
 	children,
 	className,
 }: WorkbenchProps) {
+	const aside = useRef<HTMLElement>(null);
+	// A hairline under the title while the configuration is scrolled, so clipped fields read as scrolled, not cut.
+	const [scrolled, setScrolled] = useState(false);
+	// The column's height cap assumes it sits at its sticky top. Above that point, at the top of the page, it starts
+	// lower, so the cap would push its foot (and the run action) below the window. Track where it really starts.
+	useLayoutEffect(() => {
+		const el = aside.current;
+		if (!el) return;
+		let frame = 0;
+		const measure = () => {
+			frame = 0;
+			el.style.setProperty(
+				"--workbench-top",
+				`${Math.round(el.getBoundingClientRect().top)}px`,
+			);
+		};
+		const schedule = () => {
+			if (!frame) frame = requestAnimationFrame(measure);
+		};
+		measure();
+		document.addEventListener("scroll", schedule, {
+			capture: true,
+			passive: true,
+		});
+		window.addEventListener("resize", schedule);
+		return () => {
+			cancelAnimationFrame(frame);
+			document.removeEventListener("scroll", schedule, { capture: true });
+			window.removeEventListener("resize", schedule);
+		};
+	}, []);
 	return (
 		<div
 			data-slot="workbench"
@@ -37,20 +68,30 @@ export function Workbench({
 		>
 			<div className="grid items-start gap-6 @[60rem]/workbench:grid-cols-[360px_minmax(0,1fr)]">
 				<aside
+					ref={aside}
 					aria-label={configTitle}
 					className={cn(
 						"flex min-w-0 flex-col rounded-xl border border-line bg-card",
 						"@[60rem]/workbench:sticky @[60rem]/workbench:top-[calc(var(--topbar-height)+24px)]",
-						"@[60rem]/workbench:max-h-[calc(100vh-var(--topbar-height)-48px)]",
+						// Fits between where the column starts (never above its sticky top) and 24px above the window's foot.
+						"@[60rem]/workbench:max-h-[min(calc(100vh-var(--topbar-height)-48px),calc(100vh-var(--workbench-top,0px)-24px))]",
 					)}
 				>
-					<header className="px-4 pb-1 pt-3.5">
+					<header
+						className={cn(
+							"border-b px-4 pb-1 pt-3.5",
+							scrolled ? "border-line" : "border-transparent",
+						)}
+					>
 						<h3 className="title-section">{configTitle}</h3>
 						{configDescription && (
 							<p className="mt-0.5 text-xs text-quiet">{configDescription}</p>
 						)}
 					</header>
-					<div className="grid min-h-0 flex-1 content-start gap-4 overflow-y-auto px-4 pb-4 pt-3">
+					<div
+						onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 0)}
+						className="grid min-h-0 flex-1 content-start gap-4 overflow-y-auto px-4 pb-4 pt-3"
+					>
 						{config}
 					</div>
 					{action && (

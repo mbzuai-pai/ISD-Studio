@@ -43,8 +43,8 @@ test("a missing provider shows the separately licensed setup and can be rechecke
 }) => {
 	await openWorkspace(page, false);
 	await expect(
-		page.getByRole("textbox", { name: "Setup command" }),
-	).toHaveValue(status.setup_command);
+		page.getByRole("figure", { name: "Setup command" }).locator("pre"),
+	).toHaveText(status.setup_command);
 	await expect(page.getByText(/PolyForm Noncommercial 1.0.0/)).toBeVisible();
 	await page.getByRole("button", { name: "Load example" }).click();
 	await expect(
@@ -102,4 +102,63 @@ test("extreme probabilities retain a nonzero signal without presenting certainty
 	await expect(
 		table.getByRole("cell", { name: "4.65e-6", exact: true }),
 	).toHaveAttribute("title", "0.00000465");
+});
+
+test("the run shortcut ignores open dialogs and the shell around the page", async ({
+	page,
+}) => {
+	await page.addInitScript(installFixture, {
+		provider: status,
+		prediction,
+	});
+	// Count native prediction calls, so a run that fails still shows up.
+	await page.addInitScript(() => {
+		const w = window as unknown as {
+			predictCalls: number;
+			__TAURI_INTERNALS__: {
+				invoke: (command: string, args?: unknown) => Promise<unknown>;
+			};
+		};
+		w.predictCalls = 0;
+		const bridge = w.__TAURI_INTERNALS__;
+		const invoke = bridge.invoke.bind(bridge);
+		bridge.invoke = (command, args) => {
+			if (command === "predict_sequence") w.predictCalls++;
+			return invoke(command, args);
+		};
+	});
+	const calls = () =>
+		page.evaluate(
+			() => (window as unknown as { predictCalls: number }).predictCalls,
+		);
+	// Visit Projects first so the runtime is connected and the switcher offers New project.
+	await page.goto("/#projects");
+	await expect(page.getByLabel("New project name")).toBeVisible();
+	await page
+		.getByRole("button", { name: "Single sequence", exact: true })
+		.click();
+	const input = page.getByRole("textbox", { name: "RNA sequence" });
+	await input.fill("ACGU");
+	await expect(page.getByRole("button", { name: "Run locally" })).toBeEnabled();
+
+	await page.getByRole("button", { name: /Switch project/ }).click();
+	await page.getByRole("option", { name: "New project" }).click();
+	await expect(page.getByRole("dialog", { name: "New project" })).toBeVisible();
+	await page.getByLabel("Project name").press("ControlOrMeta+Enter");
+	await page.waitForTimeout(300);
+	expect(await calls()).toBe(0);
+	await page.keyboard.press("Escape");
+	await expect(page.getByRole("dialog")).toHaveCount(0);
+
+	await page.getByRole("button", { name: "Predict", exact: true }).focus();
+	await page.keyboard.press("ControlOrMeta+Enter");
+	await page.waitForTimeout(300);
+	expect(await calls()).toBe(0);
+	await expect(page.getByText("No result yet")).toBeVisible();
+
+	await input.press("ControlOrMeta+Enter");
+	await expect(
+		page.getByRole("table", { name: "Ranked probabilities" }),
+	).toBeVisible();
+	expect(await calls()).toBe(1);
 });

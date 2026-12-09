@@ -193,9 +193,3 @@ The primitives in `ui/` are shadcn/ui components (Radix + `class-variance-author
 `cn()` in `src/lib/utils.ts` merges classes and knows the ISD type scale. To add another shadcn component, copy it
 into `ui/`, replace its colours with the names above (it will not compile with default palette names) and export it
 from `index.ts` if pages should use it.
-
-## Legacy styles
-
-Single sequence, Predict, Train and Atlas still use their original markup, styled by `src/styles/legacy.css` under a
-`.legacy` wrapper. When a page is rebuilt on the kit, drop its `className="legacy"` wrapper in `ScientificApp.tsx`
-and delete the rules only it used; the file goes when the last page is rebuilt.

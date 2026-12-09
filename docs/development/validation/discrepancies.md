@@ -43,6 +43,8 @@ The code does what its documentation says: it measures shared k-mers, not aligne
 
 Even an identity threshold is not a family definition. RNA family members often share well under 80% sequence identity, so family or Rfam labels with the group split remain the better control when they are available.
 
+**Resolved by** [#64](https://github.com/mbzuai-pai/ISD-Studio/pull/64) (2026-12-09). The similarity split now links two records when their aligned identity over the shorter sequence is at least the threshold (semi-global alignment, every substitution, insertion and deletion counted; default 0.8), keeps connected components together, and refuses a split whose largest component holds more than half of the records. The k-mer rule is removed, and results recorded with it still name it. Both reproductions above pass without their markers. Unrelated random RNAs are now linked in 0 of 200 pairs at every length from 40 to 1,022 nt, and relatives made by random substitution at 95% and 90% in 200 of 200 ([analysis](analysis/similarity_split.py), [results](results/similarity_split.json)). Relatives with an edit budget of exactly 20% (substitutions and indels) are all linked, but that is true by construction. Relatives made by random substitution at a nominal 80% are linked in only 57–65% of pairs, because about half of them fall just under 0.8: to keep relatives of about 80% identity together, a lower threshold is needed. The split warns when its threshold is near the identity that unrelated RNAs of the dataset's lengths reach by chance. The 26 natural test RNAs above form 26 components; their closest pair, two members of one class, has identity 0.64. Definition, size limit and measurements: [bench-probes.md](../bench-probes.md#similarity-split).
+
 ## D2. Comparison intervals labelled 95% under-cover at small held-out sizes
 
 **Reproduction.**
@@ -130,6 +132,8 @@ This is the selection criterion interacting with a small validation set. On this
 **Why it matters.** A user who compares features by the displayed test AUPRC is selecting on the test set, and may report a candidate that the published protocol rejected on validation. The numbers are copied correctly (0 mismatches against the reports); the problem is the missing context.
 
 **Proposed fix.** Carry `rank` and `selected = (rank == 1)` from the report, and show the training and validation AUPRC alongside test. Label non-selected candidates as candidates, ordered by rank, with the ordering rule stated.
+
+**Resolved by** [#65](https://github.com/mbzuai-pai/ISD-Studio/pull/65) (2026-12-09). Evidence rows carry `rank`, `selected` (rank 1), the report's number of `candidates`, the `selected_feature` and the training and validation AUPRC, and list selected fits first; rows stored earlier load with these fields unknown. The desktop cards mark the selected fit, label the others as candidates with their rank and state the ordering rule. The reproduction passes without its expected-failure marker, and the release gate's 11 "selected fit marked" rows are ordinary checks.
 
 ## D1. Atlas results at BF16 depend on the device
 
