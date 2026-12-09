@@ -21,7 +21,7 @@ import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -42,8 +42,8 @@ REFUSAL = json.dumps({"detail": REFUSED}, separators=(",", ":")).encode()
 class Service:
     process: "subprocess.Popen[str]"
     port: int
-    secret: str
-    data: Path
+    secret: str = field(repr=False)  # test secrets stay out of failure reports too
+    data: Path = field(default=Path())
 
     @property
     def url(self) -> str:
@@ -275,7 +275,10 @@ def test_health_says_only_that_a_service_is_here_and_proves_the_secret(
     # Process details need the secret.
     assert call(service.port, "GET", "/status")[0] == 401
     status, _, body = call(service.port, "GET", "/status", bearer(service.secret))
-    assert status == 200 and json.loads(body)["pid"] == service.process.pid
+    record = service.data / "run" / f"service-{service.port}.json"
+    recorded = json.loads(record.read_text())
+    # On Windows a virtual environment's python.exe starts the service as its child.
+    assert status == 200 and json.loads(body)["pid"] == recorded["pid"]
 
 
 def test_cross_origin_requests_stay_refused_with_the_secret(service: Service) -> None:
@@ -325,11 +328,13 @@ def test_the_record_is_private_to_its_owner_and_removed_on_stop(
     with sidecar(data, secrets.token_hex(32)) as running:
         record = service_secret.record_path(running.port)
         assert record.parent == data / "run"
-        assert json.loads(record.read_text()) == {
-            "port": running.port,
-            "pid": running.process.pid,
-            "secret": running.secret,
-        }
+        recorded = json.loads(record.read_text())
+        _, _, status = call(running.port, "GET", "/status", bearer(running.secret))
+        assert sorted(recorded) == ["pid", "port", "secret"]
+        assert recorded["port"] == running.port
+        assert recorded["pid"] == json.loads(status)["pid"]
+        same_secret = recorded["secret"] == running.secret
+        assert same_secret
         if POSIX:
             assert stat.S_IMODE(record.stat().st_mode) == 0o600
             assert stat.S_IMODE(record.parent.stat().st_mode) == 0o700
