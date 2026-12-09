@@ -130,8 +130,27 @@ def inventory() -> dict[str, object]:
     }
 
 
+def _rank(fit: dict[str, Any]) -> int | None:
+    rank = fit.get("rank")
+    return rank if isinstance(rank, int) and not isinstance(rank, bool) else None
+
+
+def _feature_number(value: Any) -> int | None:
+    return (
+        int(value) if isinstance(value, int | float) and value == int(value) else None
+    )
+
+
 def associations(sae: str) -> dict[int, list[dict[str, Any]]]:
-    """The catalog includes each best fit. Per-concept reports add the other candidates and examples."""
+    """Published concept evidence per feature, selected fits first.
+
+    The Atlas protocol ranks all features by training AUPRC, picks the best of the top 20 on
+    validation AUPRC as the concept's selected (aligned) fit, and reads the test set once. A
+    per-concept report lists the selected fit as rank 1 and further candidates in rank order; the
+    catalog's index holds the selected fit only. Each row carries ``rank``, ``selected`` (rank 1),
+    the number of ``candidates`` in the report, the ``selected_feature`` and the training and
+    validation AUPRC next to the test value. A field the source lacks is ``None`` (unknown).
+    """
     dictionary(sae)
     index = root() / "index.json"
     annotated: dict[int, list[dict[str, Any]]] = {}
@@ -144,13 +163,22 @@ def associations(sae: str) -> dict[int, list[dict[str, Any]]]:
         file = root() / "concepts" / sae / (key + ".json")
         if file.is_file():
             features = read(file)["features"]
+            ranks = [_rank(f) for f in features]
+            candidates: int | None = len(features)
         else:
             values = data.get("fits", {}).get(sae, {}).get(key)
             features = (
                 [dict(zip(data["fit_columns"], values, strict=True))] if values else []
             )
             source = SOURCE + "/index.json"
-        for fit in features:
+            # The index keeps one fit per concept, the protocol's aligned feature: rank 1.
+            ranks = [1] * len(features)
+            candidates = None
+        chosen = next(
+            (_feature_number(f["feature"]) for f, r in zip(features, ranks) if r == 1),
+            None,
+        )
+        for fit, rank in zip(features, ranks, strict=True):
             examples = [
                 {
                     "id": e["key"],
@@ -172,8 +200,16 @@ def associations(sae: str) -> dict[int, list[dict[str, Any]]]:
                     "test_auroc": fit.get("test_auroc"),
                     "source": source,
                     "examples": examples,
+                    "rank": rank,
+                    "selected": None if rank is None else rank == 1,
+                    "candidates": candidates,
+                    "selected_feature": chosen,
+                    "train_auprc": fit.get("train_auprc"),
+                    "validation_auprc": fit.get("validation_auprc"),
                 }
             )
+    for rows in annotated.values():
+        rows.sort(key=lambda r: (r["rank"] is None, r["rank"] or 0))
     return annotated
 
 

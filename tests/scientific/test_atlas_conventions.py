@@ -67,6 +67,8 @@ def evidence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
             {
                 "feature": 7,
                 "rank": 1,
+                "train_auprc": 0.9,
+                "validation_auprc": 1.0,
                 "test_auprc": 0.94289,
                 "test_auroc": 0.9999,
                 "examples": [
@@ -77,6 +79,8 @@ def evidence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
             {
                 "feature": 11,
                 "rank": 2,
+                "train_auprc": 0.95,
+                "validation_auprc": 0.97,
                 "test_auprc": 1.0,
                 "test_auroc": 1.0,
                 "examples": [],
@@ -136,11 +140,6 @@ def test_out_of_range_indices_are_refused_before_the_worker(
     assert worker.request == {}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="D4: evidence rows do not say which candidate is the protocol-selected fit",
-)
 def test_evidence_distinguishes_the_selected_fit_from_other_candidates(
     evidence: Path,
 ) -> None:
@@ -149,3 +148,66 @@ def test_evidence_distinguishes_the_selected_fit_from_other_candidates(
     assert (
         rows["anticodon"].get("selected") is False or rows["anticodon"].get("rank") == 2
     )
+
+
+def test_candidate_rows_carry_rank_selection_and_all_three_auprc_values(
+    evidence: Path,
+) -> None:
+    shown = library.associations(SAE)
+    selected, candidate = shown[7][0], shown[11][0]
+    assert [
+        (r["rank"], r["selected"], r["candidates"], r["selected_feature"])
+        for r in (selected, candidate)
+    ] == [(1, True, 2, 7), (2, False, 2, 7)]
+    assert [
+        (r["train_auprc"], r["validation_auprc"], r["value"])
+        for r in (selected, candidate)
+    ] == [(0.9, 1.0, 0.94289), (0.95, 0.97, 1.0)]
+    # The existing keys keep their meaning and values.
+    assert (candidate["metric"], candidate["test_auroc"]) == ("test_auprc", 1.0)
+
+
+def _add_concept(root: Path, concept: str, report: dict[str, Any] | None) -> None:
+    index = json.loads((root / "index.json").read_text())
+    index["concepts"].append(
+        {
+            "concept_id": concept,
+            "kind": "binary",
+            "name": concept.title(),
+            "definition": f"{concept} nucleotides",
+            "unit": "nucleotide",
+        }
+    )
+    if report is None:
+        index["fits"][SAE][concept] = [11, 0.5]
+    (root / "index.json").write_text(json.dumps(index))
+    if report is not None:
+        (root / "concepts" / SAE / f"{concept}.json").write_text(json.dumps(report))
+
+
+def test_rows_are_ordered_by_rank_and_an_unknown_rank_is_never_selected(
+    evidence: Path,
+) -> None:
+    # Feature 11: a rank-2 candidate for "anticodon" (listed first in the index), the selected fit for
+    # "stem", and in a report without ranks for "loop".
+    _add_concept(evidence, "loop", {"features": [{"feature": 11, "test_auprc": 0.3}]})
+    _add_concept(
+        evidence,
+        "stem",
+        {"features": [{"feature": 11, "rank": 1, "test_auprc": 0.4}]},
+    )
+    rows = library.associations(SAE)[11]
+    assert [(r["concept_id"], r["rank"], r["selected"]) for r in rows] == [
+        ("stem", 1, True),
+        ("anticodon", 2, False),
+        ("loop", None, None),
+    ]
+    assert rows[2]["selected_feature"] is None
+    assert rows[2]["train_auprc"] is None and rows[2]["validation_auprc"] is None
+
+
+def test_an_index_fit_without_its_report_is_the_selected_fit(evidence: Path) -> None:
+    _add_concept(evidence, "loop", None)
+    row = next(r for r in library.associations(SAE)[11] if r["concept_id"] == "loop")
+    assert (row["rank"], row["selected"], row["candidates"]) == (1, True, None)
+    assert row["selected_feature"] == 11 and row["source"].endswith("/index.json")

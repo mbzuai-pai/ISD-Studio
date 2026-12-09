@@ -50,6 +50,18 @@ export type Evidence = {
 	value: number | null;
 	source: string;
 	examples: EvidenceExample[];
+	/**
+	 * The feature's rank among the concept's published candidates; rank 1 is the selected fit. Results saved
+	 * before Studio recorded it lack these fields, and null means the source does not say: unknown, never selected.
+	 */
+	rank?: number | null;
+	selected?: boolean | null;
+	/** How many candidates the concept's report lists. */
+	candidates?: number | null;
+	/** The concept's selected feature. */
+	selected_feature?: number | null;
+	train_auprc?: number | null;
+	validation_auprc?: number | null;
 };
 
 export type Inspection = {

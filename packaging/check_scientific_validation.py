@@ -1279,7 +1279,7 @@ def area_evidence(ledger: Ledger, work: Path, device: str, saes: list[str]) -> N
         status = library.evidence_status(sae)
         mismatches = 0
         compared = 0
-        flagged_selected = 0
+        marked = 0
         for concept in binary:
             report_path = library.root() / "concepts" / sae / f"{concept}.json"
             if not report_path.is_file():
@@ -1287,6 +1287,7 @@ def area_evidence(ledger: Ledger, work: Path, device: str, saes: list[str]) -> N
             report = json.loads(report_path.read_text())
             fit = index["fits"].get(sae, {}).get(concept)
             fitted = dict(zip(columns, fit, strict=True)) if fit else None
+            chosen = [e["feature"] for e in report["features"] if e.get("rank") == 1]
             for entry in report["features"]:
                 rows = [
                     r
@@ -1312,8 +1313,15 @@ def area_evidence(ledger: Ledger, work: Path, device: str, saes: list[str]) -> N
                     or got != expected_examples
                 ):
                     mismatches += 1
-                if "selected" in row or "rank" in row:
-                    flagged_selected += 1
+                if (
+                    row.get("rank") == entry["rank"]
+                    and row.get("selected") is (entry["rank"] == 1)
+                    and row.get("candidates") == len(report["features"])
+                    and [row.get("selected_feature")] == chosen
+                    and row.get("train_auprc") == entry["train_auprc"]
+                    and row.get("validation_auprc") == entry["validation_auprc"]
+                ):
+                    marked += 1
             if fitted:
                 ranks = [
                     e["rank"]
@@ -1351,15 +1359,19 @@ def area_evidence(ledger: Ledger, work: Path, device: str, saes: list[str]) -> N
             measured=f"{mismatches} mismatches",
             ok=mismatches == 0 and bool(status["evidence_complete"]),
         )
+        # Each feature's rows list selected fits first, then candidates by rank.
+        unordered = 0
+        for rows in associations.values():
+            ranks = [r["rank"] for r in rows if isinstance(r.get("rank"), int)]
+            unordered += len(ranks) != len(rows) or ranks != sorted(ranks)
         ledger.add(
             "evidence",
             f"{sae} selected fit marked",
             reference="Index protocol: one aligned feature per concept (best of top 20 by validation AUPRC)",
             fixture=f"{compared} candidate fits shown as evidence",
-            tolerance="each evidence row says whether it is the selected fit",
-            measured=f"{flagged_selected} rows carry a rank or selected flag",
-            ok=flagged_selected == compared,
-            known="D4",
+            tolerance="each row carries the report's rank, selected = rank 1, candidate count, selected feature, training and validation AUPRC; rows in rank order",
+            measured=f"{marked}/{compared} rows marked; {unordered} features with rows out of rank order or without a rank",
+            ok=marked == compared and unordered == 0,
         )
     ledger.data["index_fit_rank_in_reports"] = selected_rank
 
