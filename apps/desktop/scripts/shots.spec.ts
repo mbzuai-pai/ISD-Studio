@@ -125,6 +125,18 @@ test("capture every page and state", async ({ page }) => {
 	await shot(page, "15-sidebar-rail", false);
 	await page.getByRole("button", { name: "Expand sidebar" }).click();
 
+	// The licences and third-party notices: the palette entry, then the preview's answer (the desktop app opens the
+	// file in the system's viewer instead). The sidebar footer link shows in every full-page capture.
+	await page.keyboard.press("ControlOrMeta+k");
+	await page.keyboard.type("licences");
+	await expect(
+		page.getByRole("option", { name: "Licences and third-party notices" }),
+	).toBeVisible();
+	await shot(page, "17-notices-command", false);
+	await page.keyboard.press("Enter");
+	await expect(page.getByText(/open in the desktop app/)).toBeVisible();
+	await shot(page, "18-notices-preview", false);
+
 	await page.goto("/?kit");
 	await expect(
 		page.getByRole("heading", { name: "Component kit" }),

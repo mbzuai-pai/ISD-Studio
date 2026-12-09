@@ -64,6 +64,7 @@ def check_predict(parameters: Parameters, project_id: int | None) -> None:
         [r.model_dump() for r in request.records],
         seed=request.seed,
         depth=request.depth,
+        precision=request.precision,
     )
 
 

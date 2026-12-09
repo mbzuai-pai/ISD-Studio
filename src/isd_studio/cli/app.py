@@ -105,6 +105,37 @@ def models(ctx: typer.Context) -> None:
 
 
 @app.command()
+def workflows(
+    ctx: typer.Context,
+    model: Annotated[
+        str, typer.Option(help="Checkpoint, e.g. 160M-Beta.")
+    ] = "10M-Alpha",
+    seed: Annotated[
+        int | None, typer.Option(help="Training seed of the heads.")
+    ] = None,
+) -> None:
+    """Show a model's prediction workflows: head, seeds, limits, readiness, precision."""
+    emit(client(ctx).workflows(model, seed))
+
+
+@app.command()
+def heads(
+    ctx: typer.Context,
+    model: Annotated[str | None, typer.Option(help="Only this checkpoint.")] = None,
+    task: Annotated[
+        str | None, typer.Option(help="Tasks containing this text.")
+    ] = None,
+    seed: Annotated[int | None, typer.Option(help="Only this training seed.")] = None,
+    offset: Annotated[int, typer.Option(min=0)] = 0,
+    limit: Annotated[int, typer.Option(min=1, max=1300)] = 50,
+) -> None:
+    """List released prediction heads with their readiness and declared precision."""
+    emit(
+        client(ctx).heads(model=model, task=task, seed=seed, offset=offset, limit=limit)
+    )
+
+
+@app.command()
 def atlas(ctx: typer.Context) -> None:
     """Show local SAE dictionaries and evidence availability."""
     emit(client(ctx).atlas())
