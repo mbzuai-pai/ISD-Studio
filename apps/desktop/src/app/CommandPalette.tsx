@@ -57,7 +57,7 @@ export function CommandPalette({
 			commandProps={{
 				shouldFilter: false,
 				loop: true,
-				label: "Search workspace",
+				label: "Search pages, records or Atlas features",
 			}}
 		>
 			<CommandInput

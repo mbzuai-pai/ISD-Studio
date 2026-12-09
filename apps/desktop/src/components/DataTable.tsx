@@ -179,7 +179,11 @@ export function DataTable<T>({
 													"w-px whitespace-nowrap border-b border-line/70 pl-2 pr-3 text-right group-last/row:border-b-0",
 												)}
 												onClick={(e) => e.stopPropagation()}
-												onKeyDown={(e) => e.stopPropagation()}
+												onKeyDown={(e) => {
+													// Enter and Space belong to the action; app shortcuts (⌘K, ⌘1–6, ⌘O) still reach the window.
+													if (e.key === "Enter" || e.key === " ")
+														e.stopPropagation();
+												}}
 											>
 												{rowAction(row)}
 											</td>

@@ -5,6 +5,7 @@ import { Atlas } from "./Atlas";
 import { CommandPalette } from "./app/CommandPalette";
 import { NewProjectDialog } from "./app/NewProjectDialog";
 import { jobPage, slug } from "./app/nav";
+import { PageErrorBoundary } from "./app/PageErrorBoundary";
 import { type RuntimeState, Sidebar } from "./app/Sidebar";
 import { TopBar } from "./app/TopBar";
 import { useMediaQuery } from "./app/useMediaQuery";
@@ -47,6 +48,21 @@ function pageFromHash(): PageName {
 	);
 }
 
+/** Whether a page-level shortcut (run, cancel, export) may act on the event's target. */
+function pageShortcutAllowed(target: EventTarget | null) {
+	if (document.querySelector('[role="dialog"], [role="alertdialog"]'))
+		return false;
+	if (
+		target === document.body ||
+		target === document.documentElement ||
+		target === null
+	)
+		return true;
+	return (
+		target instanceof Node && !!document.querySelector("main")?.contains(target)
+	);
+}
+
 function readSidebarPreference() {
 	try {
 		return localStorage.getItem("isd-sidebar") === "collapsed";
@@ -86,6 +102,10 @@ export function ScientificApp() {
 	const [providerReady, setProviderReady] = useState<boolean | null>(null);
 	const [error, setError] = useState("");
 	const [projectList, setProjectList] = useState<Project[]>([]);
+	// Whether the project list has arrived, so that "no projects yet" is never confused with "not loaded yet".
+	const [projectsState, setProjectsState] = useState<
+		"loading" | "ready" | "failed"
+	>("loading");
 	const [scope, setScope] = useState<{ id: number | null }>(() => ({
 		id: Number(localStorage.getItem("isd-project")) || null,
 	}));
@@ -148,6 +168,9 @@ export function ScientificApp() {
 					e.key === "Enter" ? e.key : e.key.toLowerCase()
 				];
 				if (target) {
+					// Run, cancel and export act on the page: never while a dialog, popover or the palette is open,
+					// and never from focus in the sidebar or top bar. Focus on the page body still counts.
+					if (!pageShortcutAllowed(e.target)) return;
 					const button = document.querySelector<HTMLButtonElement>(
 						`main [data-shortcut="${target}"]`,
 					);
@@ -205,11 +228,13 @@ export function ScientificApp() {
 	}, []);
 	useEffect(() => {
 		let active = true;
+		setProjectsState("loading");
 		if (!connected) return;
 		api<Project[]>("projects")
 			.then((items) => {
 				if (active) {
 					setProjectList(items);
+					setProjectsState("ready");
 					setScope((current) =>
 						items.some((p) => p.id === current.id)
 							? current
@@ -218,7 +243,10 @@ export function ScientificApp() {
 				}
 			})
 			.catch((e) => {
-				if (active) setError(errorText(e));
+				if (active) {
+					setError(errorText(e));
+					setProjectsState("failed");
+				}
 			});
 		void refreshModels();
 		api<{ devices: Device[] }>("devices")
@@ -451,6 +479,7 @@ export function ScientificApp() {
 		content = (
 			<Projects
 				projects={projectList}
+				projectsState={projectsState}
 				detail={detail}
 				dataset={dataset}
 				rows={rows}
@@ -572,7 +601,13 @@ export function ScientificApp() {
 								{error}
 							</Callout>
 						)}
-						{content}
+						<PageErrorBoundary
+							resetKey={`${page}:${projectId}:${datasetId}`}
+							leaveLabel={page === "Projects" ? "Go to Jobs" : "Go to Projects"}
+							onLeave={() => go(page === "Projects" ? "Jobs" : "Projects")}
+						>
+							{content}
+						</PageErrorBoundary>
 					</main>
 				</div>
 				<CommandPalette

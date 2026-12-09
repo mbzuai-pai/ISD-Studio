@@ -34,6 +34,8 @@ import {
 
 type Props = {
 	projects: Project[];
+	/** The project list is loading, has arrived, or could not be read (the shell shows that error). */
+	projectsState: "loading" | "ready" | "failed";
 	detail: Detail | null;
 	dataset: Dataset | null;
 	rows: Row[];
@@ -323,18 +325,24 @@ function ImportDataset({
 	);
 }
 
+// One pass over the records. Never spread per-record values into a call (Math.min(...lengths)): WebKit rejects more
+// than 65,536 arguments and V8 overflows its stack a little above 100,000.
 function summary(rows: Row[]) {
-	const lengths = rows.map((r) => r.sequence.length);
+	let min = Number.POSITIVE_INFINITY;
+	let max = 0;
 	const classes = new Map<string, number>();
 	const splits = new Map<string, number>();
 	for (const r of rows) {
+		const length = r.sequence.length;
+		if (length < min) min = length;
+		if (length > max) max = length;
 		if (r.target != null && r.target !== "")
 			classes.set(String(r.target), (classes.get(String(r.target)) ?? 0) + 1);
 		if (r.split) splits.set(r.split, (splits.get(r.split) ?? 0) + 1);
 	}
 	return {
-		min: lengths.length ? Math.min(...lengths) : 0,
-		max: lengths.length ? Math.max(...lengths) : 0,
+		min: rows.length ? min : 0,
+		max,
 		classes: [...classes.entries()].sort((a, b) => b[1] - a[1]),
 		splits: [...splits.entries()],
 	};
@@ -512,8 +520,28 @@ function RecordPreview({ dataset, rows }: { dataset: Dataset; rows: Row[] }) {
 	);
 }
 
+function LoadingProjects() {
+	return (
+		<div className="grid gap-6" aria-busy="true">
+			<p role="status" className="sr-only">
+				Loading projects…
+			</p>
+			<div className="grid gap-2">
+				<Skeleton className="h-3 w-20" />
+				<Skeleton className="h-7 w-40" />
+				<Skeleton className="h-4 w-80 max-w-full" />
+			</div>
+			<div className="grid items-start gap-6 @[48rem]/main:grid-cols-[208px_minmax(0,1fr)]">
+				<Skeleton className="h-40 rounded-xl" />
+				<Skeleton className="h-64 rounded-xl" />
+			</div>
+		</div>
+	);
+}
+
 export function Projects({
 	projects,
+	projectsState,
 	detail,
 	dataset,
 	rows,
@@ -525,6 +553,10 @@ export function Projects({
 	onImport,
 	onNavigate,
 }: Props) {
+	// Never show the first-run form before the list has arrived, or when it could not be read: the shell shows that
+	// error with Retry above the page.
+	if (projectsState === "loading") return <LoadingProjects />;
+	if (projectsState === "failed" && !projects.length) return null;
 	if (!projects.length)
 		return <FirstRun onCreate={onCreate} onNavigate={onNavigate} />;
 	const datasetColumns: DataTableColumn<Dataset>[] = [
