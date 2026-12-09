@@ -40,6 +40,21 @@ def test_regression_warning_names_partition_and_both_errors() -> None:
     assert baseline_warnings("regression", 1.5, [("test", 4, base, base)]) == []
 
 
+def test_a_target_without_variance_gets_one_accurate_sentence() -> None:
+    truth: list[str | float] = [0.5, 0.5, 0.5]
+    base = metrics("regression", truth, [0.5] * 3)
+    head = metrics("regression", truth, [0.49, 0.5, 0.52])
+    assert baseline_warnings(
+        "regression", 0.5, [("validation", 3, head, base), ("test", 3, head, base)]
+    ) == [
+        (
+            "On the 3 validation and 3 test records the target has no variance and "
+            "equals the training mean, which the baseline predicts, so comparing the "
+            "saved head with the baseline is not meaningful there."
+        )
+    ]
+
+
 def test_classification_warning_uses_accuracy_against_the_majority_label() -> None:
     truth: list[str | float] = ["A", "A", "B"]
     head = metrics("classification", truth, ["B", "B", "B"])

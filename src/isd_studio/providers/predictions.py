@@ -28,6 +28,9 @@ WORKFLOWS: dict[str, tuple[str | None, tuple[int, ...], int | None, int, int]] =
 PRECISIONS = ("float32", "bfloat16", "float16")
 # Precisions a prediction request may ask for.
 REQUESTABLE = ("float32", "bfloat16")
+# Values of a prediction result's ``precision_source``: Studio's default, the request's
+# own precision, or float32 because the device cannot run the default.
+SOURCES = ("default", "requested", "fallback")
 # D8: the backbone precision used when a request names none. True: the precision the
 # head card declares (float32 when it declares none). False: float32 unless requested.
 # These two switches are the only place that decides the default.
@@ -71,33 +74,47 @@ def resolve_precision(
 ) -> tuple[str, str]:
     """The precision to run and whether it was the default or requested.
 
-    A request may name float32, or the precision the head card declares. Other
-    combinations were never validated against the released heads and are refused.
+    A head can run at float32 or at the precision its card declares; mutation scoring,
+    which has no head card, at float32. Other combinations were never validated
+    against the released heads and are refused.
     """
     if requested is None:
         return default_precision(declared, device), "default"
     if requested not in REQUESTABLE:
         raise ValueError(f"Choose precision {' or '.join(REQUESTABLE)}.")
-    allowed = {"float32", declared or "float32"}
-    if requested not in allowed:
+    if requested not in {"float32", declared or "float32"}:
         if head_path is None:
             raise ValueError(
                 "Mutation scoring has no head card and runs the backbone at float32 only."
             )
         raise ValueError(
-            f"The head card of {head_path} declares "
-            f"{declared + ' input states' if declared else 'no input precision'}; "
-            f"this head runs at {' or '.join(sorted(allowed))} only."
+            "A head can run at float32 or at the precision its card declares; the "
+            f"head card of {head_path} declares "
+            f"{declared if declared else 'no precision'}, so request float32."
         )
     return requested, "requested"
 
 
 def precision_warnings(
-    head_path: str | None, declared: str | None, used: str, source: str, device: str
+    head_path: str | None,
+    declared: str | None,
+    used: str,
+    source: str,
+    device: str,
+    reason: str | None = None,
 ) -> list[str]:
     """One sentence when the backbone ran at another precision than the card declares."""
     if declared is None or used == declared:
         return []
+    if source == "fallback":
+        return [
+            (
+                f"The head card of {head_path} declares {declared} input states, but the "
+                f"{device} device cannot run the backbone at {declared} ({reason}), so "
+                f"this prediction ran it at {used} and its outputs can differ from those "
+                "at the card's precision by up to about 0.02."
+            )
+        ]
     if source == "requested":
         why = "as requested"
     elif device == "cpu":
@@ -234,9 +251,17 @@ def predict_batch(
         "seed": info["seed"],
         "precision": used,
     }
+    if source == "default" and used != "float32":
+        # A default Studio chose falls back to float32 on a device that cannot run
+        # it; a precision the request named is refused there instead.
+        options["fallback_precision"] = "float32"
     result = models.run_model(
         "predict", model, checked, device, selected, options, context
     )
+    ran = result.pop("worker", {})
+    reason = ran.get("fallback_reason")
+    if reason is not None:
+        used, source = str(ran["precision"]), "fallback"
     return {
         **result,
         "workflow": workflow,
@@ -248,7 +273,7 @@ def predict_batch(
         "precision_source": source,
         "declared_precision": declared,
         "warnings": precision_warnings(
-            info["head_path"], declared, used, source, device
+            info["head_path"], declared, used, source, device, reason
         ),
     }
 

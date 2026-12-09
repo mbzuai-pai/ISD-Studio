@@ -95,7 +95,7 @@ The example script always reads its own input file and compares the result with 
 
 ## Backbone precision
 
-A head works best on hidden states computed at the precision it was trained on. Its released configuration (the *head card*) can declare that precision. Every prediction result records three fields: the precision Studio used (`precision`), whether that was Studio's default or your request (`precision_source`), and what the card declares (`declared_precision`).
+A head works best on hidden states computed at the precision it was trained on. Its released configuration (the *head card*) can declare that precision. Every prediction result records three fields: the precision Studio used (`precision`), where that choice came from (`precision_source`: `default`, `requested` or `fallback`, explained below), and what the card declares (`declared_precision`, or `null` if it declares none).
 
 Three heads declare `bfloat16` (BF16, a 16-bit number format): the 160M-Beta ncRNA classification, secondary-structure and PUM2 binding heads. Every other head, including all heads of the other three models and every interface head, declares `float32` (FP32) or nothing, and runs at FP32, as does mutation scoring.
 
@@ -104,7 +104,7 @@ Three heads declare `bfloat16` (BF16, a 16-bit number format): the 160M-Beta ncR
 | 160M-Beta ncRNA classification, secondary structure, PUM2 binding | BF16, as the card declares | FP32 |
 | All others | FP32 | FP32 |
 
-Studio follows the card on a GPU, where BF16 costs nothing. On a CPU, BF16 made these three heads 1.8 to 9 times slower in Studio's measurements, depending on sequence length. In the same measurements, CPU and GPU results at BF16 differed from each other about as much as BF16 differs from FP32, so BF16 on a CPU does not reproduce a GPU's numbers anyway.
+Studio follows the card on a GPU, where BF16 costs nothing on an Apple GPU. The BF16 default on NVIDIA GPUs (CUDA) has not been run on any CUDA device; only CPU and Apple GPU were measured. On a CPU, BF16 made these three heads 1.8 to 9 times slower in Studio's measurements, depending on sequence length. In the same measurements, CPU and GPU results at BF16 differed from each other about as much as BF16 differs from FP32, so BF16 on a CPU does not reproduce a GPU's numbers anyway.
 
 How large the differences are, measured on the validation fixtures (tRNA-Phe, random RNAs of 42 to 1,022 nucleotides, and human NORAD windows for PUM2):
 
@@ -112,4 +112,8 @@ How large the differences are, measured on the validation fixtures (tRNA-Phe, ra
 - **BF16 on CPU against BF16 on GPU:** up to 0.02 as well, with 18 structure pairs crossing the threshold.
 - **FP32 on CPU against FP32 on GPU:** at most 0.000004.
 
-To choose the precision yourself, add `"precision": "bfloat16"` or `"precision": "float32"` to the prediction parameters. This works the same way in the Python library, the command line, the REST API and MCP. A head runs only at FP32 or at the precision its card declares; mutation scoring runs at FP32 only. Studio refuses any other request with a message. Whenever the precision used differs from the one the card declares, the result's `warnings` list says so in one sentence and tells you how to request the card's precision.
+A head can run at float32 or at the precision its card declares. To choose between the two, add `"precision": "float32"` or, for the three BF16 heads, `"precision": "bfloat16"` to the prediction parameters. This works the same way in the Python library, the command line, the REST API and MCP. Mutation scoring has no head card and runs at float32 only. Studio refuses any other combination with a message, for example `bfloat16` for a head whose card declares `float32` or nothing. It also refuses a requested precision that the device cannot compute.
+
+If Studio's default is BF16 but the GPU cannot compute in BF16 (for example an Apple GPU on an older macOS), Studio does not fail. It runs the head at float32 and records `precision_source: "fallback"`.
+
+Whenever the precision used differs from the one the card declares, the result's `warnings` list says so in one sentence: on CPU by default, at your request, or after a fallback. Otherwise the list is empty.

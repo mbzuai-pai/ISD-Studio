@@ -87,7 +87,22 @@ def baseline_warnings(
     baseline everywhere it was evaluated.
     """
     warnings = []
+    exact = [
+        (partition, n)
+        for partition, n, _, base in evaluations
+        if task == "regression" and not base["rmse"]
+    ]
+    if exact:
+        # Every target equals the training mean: no head can beat a perfect baseline.
+        where = " and ".join(f"{n} {partition}" for partition, n in exact)
+        warnings.append(
+            f"On the {where} records the target has no variance and equals the "
+            "training mean, which the baseline predicts, so comparing the saved head "
+            "with the baseline is not meaningful there."
+        )
     for partition, n, head, base in evaluations:
+        if (partition, n) in exact:
+            continue
         if task == "regression":
             ours, theirs = float(head["rmse"] or 0.0), float(base["rmse"] or 0.0)
             if ours > theirs * (1 + 1e-9):

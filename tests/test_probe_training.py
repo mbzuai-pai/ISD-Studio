@@ -188,3 +188,23 @@ def test_warnings_are_present_and_empty_for_a_head_that_beats_its_baseline(
     )
     if task == "regression":
         assert result["calibration_slope"] == pytest.approx(1, abs=0.2)
+
+
+def test_a_constant_regression_target_is_not_flagged_as_worse() -> None:
+    values = [[float(v)] for v in range(10)]
+    result = _fit(
+        "regression",
+        values,
+        ["0.5"] * 10,
+        ["train"] * 6 + ["validation"] * 2 + ["test"] * 2,
+        seed=0,
+        epochs=5,
+        learning_rate=0.1,
+    )
+    assert result["warnings"] == [
+        (
+            "On the 2 validation and 2 test records the target has no variance and equals "
+            "the training mean, which the baseline predicts, so comparing the saved head "
+            "with the baseline is not meaningful there."
+        )
+    ]

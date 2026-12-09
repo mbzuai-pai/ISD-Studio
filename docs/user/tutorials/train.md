@@ -81,7 +81,7 @@ Validation records chose epoch 29 of 50. For regression, Studio keeps the epoch 
 
 **Warnings: none** means the saved probe did better than the baseline on both the validation and the test records. When it does worse on either, the result's `warnings` list says so in a sentence that gives both errors, and the saved probe keeps the same sentences. Treat such a probe as not useful: its predictions are further from the truth than the training mean.
 
-Results saved before version 1.0 record `selection_metric: "spearman"`: regression probes were then chosen by validation Spearman correlation, which looks only at the order of the predictions. With 10 validation records, that rule kept probes that were worse than the baseline on two of the five random splits below (test RMSE 0.329 and 0.520).
+Results saved before version 1.0 record `selection_metric: "spearman"`: regression probes were then chosen by validation Spearman correlation, which looks only at the order of the predictions. With only 10 validation records, that rule sometimes kept a probe that was worse than the baseline. The [validation findings](https://github.com/mbzuai-pai/ISD-Studio/blob/main/docs/development/validation/discrepancies.md#d6-regression-probe-selection-can-keep-a-head-worse-than-the-training-mean) give examples on this dataset.
 
 The reuse job reproduces the stored test predictions to within 0.000001. The tiny difference arises because the embeddings are recomputed in a different batch.
 

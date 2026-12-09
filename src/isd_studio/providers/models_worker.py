@@ -9,29 +9,46 @@ from typing import Any
 PRECISIONS = ("float32", "bfloat16", "float16")
 
 
-def check_device(torch: Any, device: str, precision: str) -> None:
-    """Refuse, before loading weights, a device that cannot compute at this precision."""
+def device_problem(torch: Any, device: str, precision: str) -> str | None:
+    """Why this device cannot compute at this precision, or None if it can."""
     if precision == "float32":
-        return
-    dtype = getattr(torch, precision)
-    reason = None
+        return None
     if (
         device == "cuda"
         and precision == "bfloat16"
         and not torch.cuda.is_bf16_supported()
     ):
-        reason = "this GPU has no bfloat16 support"
-    else:
-        try:
-            probe = torch.ones((2, 2), dtype=dtype, device=device)
-            float((probe @ probe).sum())
-        except (RuntimeError, TypeError) as exc:
-            reason = str(exc).splitlines()[0] if str(exc) else type(exc).__name__
+        return "this GPU has no bfloat16 support"
+    try:
+        probe = torch.ones((2, 2), dtype=getattr(torch, precision), device=device)
+        float((probe @ probe).sum())
+    except (RuntimeError, TypeError) as exc:
+        return str(exc).splitlines()[0] if str(exc) else type(exc).__name__
+    return None
+
+
+def check_device(torch: Any, device: str, precision: str) -> None:
+    """Refuse, before loading weights, a device that cannot compute at this precision."""
+    reason = device_problem(torch, device, precision)
     if reason is not None:
         raise ValueError(
             f"The {device} device cannot run the backbone at {precision} ({reason}). "
             "Request float32 or choose another device."
         )
+
+
+def choose_precision(
+    torch: Any, device: str, precision: str, fallback: str | None
+) -> tuple[str, str | None]:
+    """The precision to run, and why the fallback replaced it (None if it did not).
+
+    Studio offers a fallback only for a default it chose, never for a precision the
+    request named: a requested precision the device cannot run is refused.
+    """
+    if fallback is None or precision == fallback:
+        return precision, None
+    reason = device_problem(torch, device, precision)
+    return (precision, None) if reason is None else (fallback, reason)
 
 
 def load_backbone(
@@ -235,19 +252,27 @@ def predict(
 def main() -> None:
     operation, handle, checkpoint, heads_path = sys.argv[1:]
     request = json.load(sys.stdin)
-    model, tokenizer = load_backbone(
-        handle,
-        Path(checkpoint),
+    torch = import_module("torch")
+    precision, problem = choose_precision(
+        torch,
         request["device"],
         request.get("precision", "float32"),
+        request.get("fallback_precision"),
     )
-    with import_module("torch").inference_mode():
+    model, tokenizer = load_backbone(
+        handle, Path(checkpoint), request["device"], precision
+    )
+    request = {**request, "precision": precision}
+    with torch.inference_mode():
         if operation == "embed":
-            result = embeddings(model, tokenizer, request)
+            result: Any = embeddings(model, tokenizer, request)
         elif operation == "predict":
             result = predict(model, tokenizer, handle, Path(heads_path), request)
         else:
             raise ValueError("Unknown model operation")
+    if "fallback_precision" in request:
+        # Report the precision that ran, so Studio can record a fallback.
+        result = {"records": result, "precision": precision, "fallback_reason": problem}
     print(json.dumps(result, allow_nan=False))
 
 

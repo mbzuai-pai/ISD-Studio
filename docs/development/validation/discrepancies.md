@@ -198,7 +198,8 @@ Two measurements led to the CPU default:
 
 Other changes:
 
-- A `precision` request field selects either precision.
+- A head can run at float32 or at the precision its card declares, and a `precision` request field chooses between the two. A default BF16 that the device cannot compute falls back to float32, recorded as `precision_source: fallback`, with a warning. A requested precision is never replaced.
+- The BF16 default on CUDA has not been run on any CUDA device; only CPU and MPS were measured.
 - Every prediction result records `precision`, `precision_source` and `declared_precision`. Its `warnings` say when the precision used is not the card's, and how to request the card's.
 - At BF16, only records of equal length share a forward pass. Padding had moved BF16 outputs by up to 0.04; now each output equals upstream BF16 on the same device exactly.
 - The gate rows check this rule: BF16 on MPS, FP32 on CPU, and a requested BF16 on CPU equal to upstream BF16.

@@ -841,8 +841,10 @@ def area_predictions(
                         else ""
                     ),
                 )
-                if card == "bfloat16":
+                if card == "bfloat16" and name == "batch":
                     # The same output against the upstream result at the other precision.
+                    # On tRNA-Phe alone the ncRNA head's BF16 and FP32 probabilities differ
+                    # by only 6-7e-6, below the tolerance, so these rows use all records.
                     other = "float32" if declared == "bfloat16" else "bfloat16"
                     alt = reference(
                         {
@@ -851,33 +853,37 @@ def area_predictions(
                             "device": device if other == "bfloat16" else "cpu",
                         }
                     )
-                    if name == "single":
-                        # Closer to the reference at the default precision than to the
-                        # other on an unpadded record: Studio used the default.
-                        near, far = ref["max"]["max_abs"], alt["max"]["max_abs"]
-                        ledger.add(
-                            "predictions",
-                            f"{label} default precision: the card's BF16 on accelerators, FP32 on CPU ({device})",
-                            reference="Head card input.precision = bfloat16; upstream backbone at BF16 and at FP32, one record",
-                            fixture="tRNA-Phe",
-                            tolerance=f"Studio closer to the {declared} reference than to the {other} one; precision, source and a warning when it is not the card's recorded (resolved D8)",
-                            measured=f"Studio {result.get('precision')} ({result.get('precision_source')}, {len(result.get('warnings', []))} warning); max abs to {declared} reference {near:.3g}; to {other} reference {far:.3g}",
-                            ok=near < far and settings_ok,
-                        )
-                    else:
-                        ledger.add(
-                            "predictions",
-                            f"{label} size of the BF16 input effect ({device})",
-                            reference=f"Upstream backbone at {other} with the released head, against Studio at {declared}",
-                            fixture=f"{len(used)} records",
-                            tolerance="characterisation",
-                            measured={
-                                **alt["max"],
-                                "top-label changes": alt["top_label_changes"],
-                                "pair changes": alt["pair_changes"],
-                            },
-                            ok=None,
-                        )
+                    # Closer to the reference at the default precision than to the other:
+                    # Studio used the default.
+                    near, far = ref["max"]["max_abs"], alt["max"]["max_abs"]
+                    ledger.add(
+                        "predictions",
+                        f"{label} default precision: the card's BF16 on accelerators, FP32 on CPU ({device})",
+                        reference="Head card input.precision = bfloat16; upstream backbone at BF16 and at FP32, one record per forward",
+                        fixture=f"{len(used)} records, {min(len(r['sequence']) for r in used)}–{max(len(r['sequence']) for r in used)} nt",
+                        tolerance=f"Studio closer to the {declared} reference than to the {other} one; precision, source and a warning when it is not the card's recorded (resolved D8)",
+                        measured=f"Studio {result.get('precision')} ({result.get('precision_source')}, {len(result.get('warnings', []))} warning); max abs to {declared} reference {near:.3g}; to {other} reference {far:.3g}",
+                        ok=near < far and settings_ok,
+                        note="The distances separate the two precisions only where the references differ by more than the 5e-5 tolerance."
+                        + (
+                            " On tRNA-Phe alone this head's BF16 and FP32 probabilities differ by only 6-7e-6, so the row uses all five records."
+                            if workflow == "rna_classification"
+                            else ""
+                        ),
+                    )
+                    ledger.add(
+                        "predictions",
+                        f"{label} size of the BF16 input effect ({device})",
+                        reference=f"Upstream backbone at {other} with the released head, against Studio at {declared}",
+                        fixture=f"{len(used)} records",
+                        tolerance="characterisation",
+                        measured={
+                            **alt["max"],
+                            "top-label changes": alt["top_label_changes"],
+                            "pair changes": alt["pair_changes"],
+                        },
+                        ok=None,
+                    )
                     if name == "batch" and device == "cpu":
                         # A user can ask for the card's precision on CPU.
                         asked = predictions.predict_batch(

@@ -222,8 +222,9 @@ def predict(
     )
 
     def run(
-        declared: str | None, **options: Any
+        declared: str | None, ran: dict[str, Any] | None = None, **options: Any
     ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """``ran`` stands for what the worker reports about the run (a fallback)."""
         card(rl.data_root(), path, declared)
         sent: dict[str, Any] = {}
 
@@ -237,7 +238,7 @@ def predict(
             context: Any,
         ) -> dict[str, Any]:
             sent.update(worker)
-            return {"model": model, "records": []}
+            return {"model": model, "records": [], **({"worker": ran} if ran else {})}
 
         monkeypatch.setattr(models, "run_model", run_model)
         result = predictions.predict_batch(
@@ -321,13 +322,13 @@ def test_requested_precision_overrides_the_default(
 def test_precisions_a_head_was_not_released_at_are_refused(
     predict: Callable[..., tuple[dict[str, Any], dict[str, Any]]],
 ) -> None:
+    rule = "A head can run at float32 or at the precision its card declares"
     with pytest.raises(
-        ValueError,
-        match="declares float32 input states; this head runs at float32 only",
+        ValueError, match=f"{rule}; .* declares float32, so request float32"
     ):
         predict("float32", precision="bfloat16")
     with pytest.raises(
-        ValueError, match="declares no input precision; this head runs at float32 only"
+        ValueError, match=f"{rule}; .* declares no precision, so request float32"
     ):
         predict(None, precision="bfloat16")
     with pytest.raises(ValueError, match="Choose precision float32 or bfloat16"):
@@ -345,6 +346,115 @@ def test_precisions_a_head_was_not_released_at_are_refused(
             ],
             precision="bfloat16",
         )
+
+
+def test_a_default_the_device_cannot_run_falls_back_to_float32(
+    predict: Callable[..., tuple[dict[str, Any], dict[str, Any]]],
+) -> None:
+    reason = "bfloat16 is not supported on MPS before macOS 14"
+    sent, result = predict(
+        "bfloat16",
+        ran={"precision": "float32", "fallback_reason": reason},
+        device="mps",
+    )
+    # Studio offers the fallback for its own default, and records that it was used.
+    assert sent["precision"] == "bfloat16"
+    assert sent["fallback_precision"] == "float32"
+    assert result["precision"] == "float32"
+    assert result["precision_source"] == "fallback"
+    assert result["declared_precision"] == "bfloat16"
+    assert result["warnings"] == [
+        (
+            f"The head card of {HEAD} declares bfloat16 input states, but the mps device "
+            f"cannot run the backbone at bfloat16 ({reason}), so this prediction ran it at "
+            "float32 and its outputs can differ from those at the card's precision by up "
+            "to about 0.02."
+        )
+    ]
+    # When the device can run the default, the worker says so and nothing changes.
+    _, normal = predict(
+        "bfloat16", ran={"precision": "bfloat16", "fallback_reason": None}, device="mps"
+    )
+    assert (normal["precision"], normal["precision_source"]) == ("bfloat16", "default")
+    assert normal["warnings"] == []
+
+
+def test_a_requested_precision_is_never_replaced(
+    predict: Callable[..., tuple[dict[str, Any], dict[str, Any]]],
+) -> None:
+    # No fallback is offered: the worker's device check refuses it instead.
+    for device in ("mps", "cpu"):
+        sent, _ = predict("bfloat16", precision="bfloat16", device=device)
+        assert "fallback_precision" not in sent
+    # Nor for an FP32 default.
+    sent, _ = predict("bfloat16", device="cpu")
+    assert "fallback_precision" not in sent
+
+
+def test_the_worker_falls_back_only_when_offered_and_needed() -> None:
+    def unsupported(*_a: object, **_k: object) -> None:
+        raise RuntimeError("bfloat16 is not supported on this device")
+
+    old = SimpleNamespace(bfloat16="bfloat16", ones=unsupported)
+    able = SimpleNamespace(bfloat16="bfloat16", ones=lambda *a, **k: Probe())
+    assert models_worker.choose_precision(old, "mps", "bfloat16", "float32") == (
+        "float32",
+        "bfloat16 is not supported on this device",
+    )
+    assert models_worker.choose_precision(able, "mps", "bfloat16", "float32") == (
+        "bfloat16",
+        None,
+    )
+    # A requested precision has no fallback: the device check refuses it.
+    assert models_worker.choose_precision(old, "mps", "bfloat16", None) == (
+        "bfloat16",
+        None,
+    )
+    with pytest.raises(ValueError, match="Request float32 or choose another device"):
+        models_worker.check_device(old, "mps", "bfloat16")
+
+
+def test_run_model_passes_on_what_the_worker_reports(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from isd_studio.providers import resources
+
+    monkeypatch.setenv("ISD_STUDIO_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(rl, "runtime_ready", lambda _: True)
+    monkeypatch.setattr(resources, "has_files", lambda *a: True)
+    rows = [{"id": "t", "sequence": "ACGU", "output": {}}]
+
+    class Context:
+        device = "mps"
+
+        def __init__(self, stdout: str) -> None:
+            self.stdout = stdout
+
+        def progress(self, fraction: float, message: str = "") -> None:
+            pass
+
+        def run_process(self, argv: list[str], **_: Any) -> str:
+            return self.stdout
+
+    plain = models.run_model(
+        "predict", "160M-Beta", [], "mps", None, {}, Context(json.dumps(rows))
+    )
+    assert plain["records"] == rows and "worker" not in plain
+    reported = models.run_model(
+        "predict",
+        "160M-Beta",
+        [],
+        "mps",
+        None,
+        {},
+        Context(
+            json.dumps(
+                {"records": rows, "precision": "float32", "fallback_reason": "old"}
+            )
+        ),
+    )
+    assert reported["records"] == rows
+    assert reported["worker"] == {"precision": "float32", "fallback_reason": "old"}
 
 
 def test_the_request_field_is_validated_for_every_interface() -> None:
