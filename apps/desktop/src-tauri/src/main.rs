@@ -88,6 +88,15 @@ type RuntimeState = Mutex<Option<Runtime>>;
 
 fn connect(state: &RuntimeState) -> Result<(u16, u32), Box<dyn std::error::Error>> {
     let mut state = state.lock().map_err(|_| "runtime lock poisoned")?;
+    // A runtime that has exited may have left its port to another program: replace it
+    // before anything is sent. The new service removes the old one's record.
+    let exited = match state.as_mut() {
+        Some(runtime) => !matches!(runtime.child.try_wait(), Ok(None)),
+        None => false,
+    };
+    if exited {
+        state.take();
+    }
     let runtime = match state.as_mut() {
         Some(runtime) => runtime,
         None => state.insert(start_runtime()?),

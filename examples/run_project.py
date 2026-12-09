@@ -28,8 +28,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import urllib.error
-import urllib.request
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -74,31 +72,28 @@ def write(path: Path, value: object) -> None:
 
 
 class Studio:
-    """Minimal loopback REST client that needs only the standard library."""
+    """Loopback REST calls through the Python library's transport.
 
-    def __init__(self, url: str, authorization: str) -> None:
+    The library connects only to 127.0.0.1, uses no proxy, follows no redirect and,
+    before each request, has the program on the port prove that it is the Studio
+    service whose secret it then sends."""
+
+    def __init__(self, url: str) -> None:
+        from isd_studio.client import StudioClient
+
         self.url = url.rstrip("/")
-        self.authorization = authorization
+        try:
+            self.client = StudioClient(self.url, timeout=60)
+        except ValueError as exc:
+            raise RunError(str(exc)) from exc
 
     def call(self, method: str, path: str, body: object | None = None) -> Any:
-        data = None if body is None else json.dumps(body).encode()
-        headers = {"Authorization": self.authorization}
-        if data:
-            headers["Content-Type"] = "application/json"
-        request = urllib.request.Request(
-            self.url + path, data=data, method=method, headers=headers
-        )
+        from isd_studio.client import StudioError
+
         try:
-            with urllib.request.urlopen(request, timeout=60) as response:
-                return json.loads(response.read())
-        except urllib.error.HTTPError as exc:
-            try:
-                detail = json.loads(exc.read())["detail"]
-            except (ValueError, KeyError, TypeError):
-                detail = exc.reason
-            raise RunError(f"{method} {path} returned HTTP {exc.code}: {detail}")
-        except urllib.error.URLError as exc:
-            raise RunError(f"Cannot reach ISD Studio at {self.url}: {exc.reason}")
+            return json.loads(self.client._request(method, path, body))
+        except StudioError as exc:
+            raise RunError(f"{method} {path}: {exc}") from None
 
     def run(
         self, operation: str, parameters: Json, project: int | None, device: str
@@ -175,7 +170,7 @@ def private_service(data_dir: Path | None, log: Path) -> Iterator[Studio]:
                 f"{log}). From the repository root, run "
                 "`uv sync --locked --extra runtime` and try again."
             )
-        yield Studio(f"http://127.0.0.1:{port}", f"Bearer {secret}")
+        yield Studio(f"http://127.0.0.1:{port}")
     finally:
         process.stdin.close()  # The runtime stops when its input closes.
         try:
@@ -188,14 +183,8 @@ def private_service(data_dir: Path | None, log: Path) -> Iterator[Studio]:
 @contextmanager
 def service(url: str | None, test_double: bool, log: Path) -> Iterator[Studio]:
     if url:
-        # A service the user started: its secret is found as by the Python library.
-        from isd_studio.client import StudioClient, StudioError
-
-        try:
-            authorization = StudioClient(url).authorization()
-        except (StudioError, ValueError) as exc:
-            raise RunError(str(exc)) from exc
-        yield Studio(url, authorization)
+        # A service the user started: the Python library finds its secret.
+        yield Studio(url)
     elif test_double:
         from provider_double import install_double
 

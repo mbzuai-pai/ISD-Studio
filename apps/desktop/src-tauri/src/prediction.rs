@@ -16,6 +16,8 @@ pub(super) fn request(
     let mut state = state.lock().map_err(|_| "Runtime lock unavailable")?;
     let runtime = state.as_mut().ok_or("Local runtime is disconnected")?;
     // Once the service has exited, another program may hold its port: send it nothing.
+    // Callers send the request as soon as it is built, so the check precedes the send
+    // by moments; a 401 on that send also ends the use of this runtime (`refused`).
     if !matches!(runtime.child.try_wait(), Ok(None)) {
         return Err("The local runtime has stopped. Restart ISD Studio.".into());
     }

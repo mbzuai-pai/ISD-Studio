@@ -362,7 +362,8 @@ def test_the_record_is_owner_only_before_the_secret_is_written(
     real = os.fdopen
 
     def watched(fd: int, *args: Any, **kwargs: Any) -> Any:
-        modes.append(stat.S_IMODE(os.fstat(fd).st_mode))
+        if args[:1] == ("wb",):  # the record is about to be written
+            modes.append(stat.S_IMODE(os.fstat(fd).st_mode))
         return real(fd, *args, **kwargs)
 
     monkeypatch.setattr(os, "fdopen", watched)
@@ -376,56 +377,90 @@ def test_the_record_is_owner_only_before_the_secret_is_written(
     assert modes == [0o600, 0o600, 0o600]
 
 
-def test_a_stale_record_is_never_sent_to_another_program(
+def stop_abruptly(service: Service) -> int:
+    """End a service without letting it remove its record; return the recorded PID."""
+    record = service.data / "run" / f"service-{service.port}.json"
+    pid = int(json.loads(record.read_text())["pid"])
+    # On Windows a virtual environment's python.exe runs the service as a child.
+    os.kill(pid, signal.SIGKILL if POSIX else signal.SIGTERM)
+    service.process.kill()
+    service.process.wait()
+    deadline = time.monotonic() + 20
+    while service_secret.process_alive(pid):
+        assert time.monotonic() < deadline, "the service process did not stop"
+        time.sleep(0.05)
+    return pid
+
+
+def test_a_record_whose_service_has_stopped_is_never_used(
     private_data_directory: Path,
 ) -> None:
     data = private_data_directory
-    stale = secrets.token_hex(32)
-    with sidecar(data, stale) as crashed:
+    with sidecar(data, secrets.token_hex(32)) as crashed:
         port = crashed.port
-        crashed.process.kill()  # no chance to remove the record
-        crashed.process.wait()
-    record = service_secret.record_path(port)
-    assert stale in record.read_text()
+        stop_abruptly(crashed)
+    record = data / "run" / f"service-{port}.json"
+    assert record.exists()  # left behind
 
-    received: list[str] = []
-
-    class Impostor(http.server.BaseHTTPRequestHandler):
-        def do_GET(self) -> None:
-            received.append(f"{self.requestline}\n{self.headers}")
-            body = json.dumps(
-                {"status": "ok", "service": "isd-studio", "proof": "0" * 64}
-            ).encode()
-            self.send_response(200)
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-        do_POST = do_GET
-
-        def log_message(self, *args: object) -> None:
-            pass
-
-    impostor = http.server.ThreadingHTTPServer(("127.0.0.1", port), Impostor)
-    threading.Thread(target=impostor.serve_forever, daemon=True).start()
-    try:
-        with pytest.raises(StudioError, match="not the ISD Studio service recorded"):
+    def refused() -> None:
+        with pytest.raises(StudioError, match="no longer running, so nothing was sent"):
             StudioClient(f"http://127.0.0.1:{port}").create_project("Private")
-        refused = CliRunner().invoke(
-            cli_app, ["--url", f"http://127.0.0.1:{port}", "operations"]
-        )
-        assert refused.exit_code != 0
-    finally:
-        impostor.shutdown()
-        impostor.server_close()
-    assert received, "the client should have asked the program for its proof"
-    assert all(line.startswith("GET /health ") for line in received)
-    assert not any(stale in line or "Authorization" in line for line in received)
+        assert CliRunner().invoke(cli_app, ["--url", sdk_url(port), "jobs"]).exit_code
 
-    if POSIX:  # a new service on the same port replaces the stale record
-        with sidecar(data, secrets.token_hex(32), port=port) as restarted:
-            assert StudioClient(restarted.url).create_project("Restarted")["id"] == 1
-            assert stale not in record.read_text()
+    if POSIX:  # another program takes the port at once; it receives nothing
+        with listener(lambda request: health(None, request), port) as other:
+            refused()
+        assert other.requests == []
+    else:
+        refused()
+    # The next service to start, on any port, removes the leftover record.
+    with sidecar(data, secrets.token_hex(32)) as restarted:
+        assert not record.exists()
+        assert StudioClient(restarted.url).create_project("Restarted")["id"] == 1
+
+
+def test_a_starting_service_removes_leftover_records_and_temporary_files(
+    private_data_directory: Path,
+) -> None:
+    run = private_data_directory / "run"
+    with sidecar(private_data_directory, secrets.token_hex(32)) as first:
+        dead = stop_abruptly(first)
+    with service_secret.service_record(42000, secrets.token_hex(32)):
+        pass  # creates the folder with its protection, then removes its own record
+    old = run / ".service-42001-0123456789abcdef.tmp"
+    young = run / ".service-42002-0123456789abcdef.tmp"
+    for leftover in (old, young):
+        leftover.write_text("{}")
+    os.utime(old, (time.time() - 3600, time.time() - 3600))
+    live = secrets.token_hex(32)
+    with (
+        service_secret.service_record(42003, live),  # this test process: running
+        sidecar(private_data_directory, secrets.token_hex(32)) as second,
+    ):
+        names = {path.name for path in run.iterdir()}
+        assert f"service-{first.port}.json" not in names, f"PID {dead} has stopped"
+        assert old.name not in names  # a crash's leftover
+        assert young.name in names  # may belong to a service starting right now
+        assert {"service-42003.json", f"service-{second.port}.json"} <= names
+
+
+def test_no_other_socket_can_bind_the_service_port(tmp_path: Path) -> None:
+    with (
+        sidecar(tmp_path / "data", secrets.token_hex(32)) as running,
+        socket.socket() as other,
+    ):
+        # Windows would let a second socket share the port without exclusive use.
+        other.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        with pytest.raises(OSError):
+            other.bind(("127.0.0.1", running.port))
+
+
+def test_auth_header_accepts_only_the_address_the_service_listens_on() -> None:
+    refused = CliRunner().invoke(
+        cli_app, ["--url", "http://localhost:8765", "auth-header"]
+    )
+    assert refused.exit_code != 0 and "Authorization" not in refused.stdout
+    assert "127.0.0.1" in " ".join(refused.output.replace("│", " ").split())
 
 
 @pytest.mark.skipif(not POSIX, reason="ownership and modes are POSIX")
@@ -697,11 +732,17 @@ class Listener:
     It records every request it receives, with its Authorization header, so a test can
     show what a client sent to it."""
 
-    def __init__(self, answer: Callable[[http.server.BaseHTTPRequestHandler], Reply]):
+    def __init__(
+        self,
+        answer: Callable[[http.server.BaseHTTPRequestHandler], Reply],
+        port: int = 0,
+    ):
         self.requests: list[tuple[str, str | None]] = []
         received = self.requests
 
         class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
             def do_GET(self) -> None:
                 received.append(
                     (self.path.split("?")[0], self.headers.get("Authorization"))
@@ -719,7 +760,7 @@ class Listener:
             def log_message(self, *args: object) -> None:
                 pass
 
-        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
         self.server.daemon_threads = True
         self.server.block_on_close = False
         self.port = int(self.server.server_address[1])
@@ -733,9 +774,9 @@ class Listener:
 
 @contextmanager
 def listener(
-    answer: Callable[[http.server.BaseHTTPRequestHandler], Reply],
+    answer: Callable[[http.server.BaseHTTPRequestHandler], Reply], port: int = 0
 ) -> Iterator[Listener]:
-    running = Listener(answer)
+    running = Listener(answer, port)
     try:
         yield running
     finally:
@@ -754,7 +795,17 @@ def refusal(request: http.server.BaseHTTPRequestHandler) -> Reply:
     return 401, {}, REFUSAL
 
 
-ANSWERS = ["no proof", "malformed proof", "wrong proof", "redirect", "error", "timeout"]
+ANSWERS = [
+    "no proof",
+    "malformed proof",
+    "non-ASCII proof",
+    "wrong proof",
+    "oversized answer",
+    "closes the connection",
+    "redirect",
+    "error",
+    "timeout",
+]
 
 
 @pytest.mark.parametrize("answer", ANSWERS)
@@ -773,9 +824,18 @@ def test_the_secret_is_sent_only_after_a_valid_proof(answer: str) -> None:
                 return 500, {}, b"{}"
             if answer == "no proof":  # also how a service without a secret answers
                 return health(None, request)
-            status, headers, body = health(secrets.token_hex(32), request)
+            right = answer in ("oversized answer", "closes the connection")
+            status, headers, body = health(
+                secret if right else secrets.token_hex(32), request
+            )
             if answer == "malformed proof":
                 body = body.replace(b'"proof": "', b'"proof": "zz')
+            if answer == "non-ASCII proof":
+                body = body.replace(b'"proof": "', '"proof": "é'.encode())
+            if answer == "oversized answer":  # a valid proof in too long an answer
+                body = body[:-1] + b', "padding": "' + b"x" * 5000 + b'"}'
+            if answer == "closes the connection":  # proves, then would reconnect
+                headers = {"Connection": "close"}
             return status, headers, body
 
         with (
@@ -790,20 +850,23 @@ def test_the_secret_is_sent_only_after_a_valid_proof(answer: str) -> None:
     assert elsewhere.requests == []
 
 
-def test_after_a_refusal_the_client_proves_again_before_sending_a_new_secret() -> None:
+def test_every_request_is_proved_on_its_own_connection_before_the_secret() -> None:
     first, second, third = (secrets.token_hex(32) for _ in range(3))
     proves, accepts = [first], [first]
+    connections: list[int] = []
 
     def answer(request: http.server.BaseHTTPRequestHandler) -> Reply:
-        if request.path == "/health" or request.path.startswith("/health?"):
+        connections.append(request.client_address[1])  # the client's own port
+        if request.path.split("?")[0] == "/health":
             return health(proves[0], request)
         if request.headers.get("Authorization") == f"Bearer {accepts[0]}":
             return 200, {}, b"[]"
         return refusal(request)
 
     with listener(answer) as program:
-        client = StudioClient(program.url)
+        client = StudioClient(program.url)  # long-lived, like an MCP server's
         with service_secret.service_record(program.port, first):
+            assert client.jobs() == []
             assert client.jobs() == []
         # The service restarts on the same port with a new secret.
         proves[0] = accepts[0] = second
@@ -812,19 +875,23 @@ def test_after_a_refusal_the_client_proves_again_before_sending_a_new_secret() -
         assert program.requests == [
             ("/health", None),
             ("/jobs", f"Bearer {first}"),
+            ("/health", None),
             ("/jobs", f"Bearer {first}"),
             ("/health", None),
             ("/jobs", f"Bearer {second}"),
         ]
-        # A new record whose secret the program cannot prove is never sent.
+        # Each proof and the request after it share one connection, three in all.
+        assert connections[0::2] == connections[1::2]
+        assert len(set(connections)) == 3
+        # The program on the port changes but the record does not: nothing is sent.
         program.requests.clear()
-        accepts[0] = third
+        proves[0] = third
         with (
-            service_secret.service_record(program.port, third),
+            service_secret.service_record(program.port, second),
             pytest.raises(StudioError, match="not the ISD Studio service"),
         ):
             client.jobs()
-        assert program.requests == [("/jobs", f"Bearer {second}"), ("/health", None)]
+        assert program.requests == [("/health", None)]
 
 
 def test_an_authenticated_request_never_follows_a_redirect() -> None:
@@ -884,9 +951,16 @@ def test_the_service_will_not_record_its_secret_where_it_cannot_stay_private(
     run.mkdir(mode=0o777)
     run.chmod(0o777)
     with monkeypatch.context() as patch:
-        patch.setattr(os, "chmod", lambda *args, **kwargs: None)
+        patch.setattr(os, "fchmod", lambda *args, **kwargs: None)
         with unsafe, service_secret.service_record(41000, secret):
             pass
+    assert list(run.iterdir()) == []
+
+    # A data folder that other accounts can change.
+    private_data_directory.chmod(0o777)
+    with unsafe, service_secret.service_record(41000, secret):
+        pass
+    private_data_directory.chmod(0o700)
     assert list(run.iterdir()) == []
 
     # A file system that does not keep a new file private.
@@ -895,6 +969,8 @@ def test_the_service_will_not_record_its_secret_where_it_cannot_stay_private(
 
     def widened(fd: int) -> os.stat_result:
         info = real_fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            return info
         return os.stat_result((info.st_mode | 0o044, *tuple(info)[1:]))
 
     with monkeypatch.context() as patch:
@@ -905,7 +981,7 @@ def test_the_service_will_not_record_its_secret_where_it_cannot_stay_private(
     assert str(private_data_directory) == os.environ["ISD_STUDIO_DATA_DIR"]
 
 
-@pytest.mark.skipif(not POSIX, reason="the file system is simulated with os.chmod")
+@pytest.mark.skipif(not POSIX, reason="the file system is simulated with os.fchmod")
 def test_a_service_that_cannot_keep_its_secret_private_does_not_start(
     tmp_path: Path,
 ) -> None:
@@ -917,7 +993,7 @@ def test_a_service_that_cannot_keep_its_secret_private_does_not_start(
             sys.executable,
             "-c",
             (
-                "import os\nos.chmod = lambda *a, **k: None\n"
+                "import os\nos.fchmod = lambda *a, **k: None\n"
                 "from isd_studio import runtime\nruntime.main()"
             ),
         ],
@@ -1006,3 +1082,9 @@ def test_the_desktop_shell_uses_the_secret_only_to_send_it_to_its_service() -> N
             found.add(code)
             assert not re.search(r"\b(e?print(ln)?|format|panic|json)!", code), line
     assert found == SHELL_USES
+    # connect() replaces a runtime that has exited before it sends anything to it.
+    main = (SHELL / "main.rs").read_text(encoding="utf-8")
+    connect = main[main.index("fn connect(") : main.index("#[tauri::command]")]
+    assert connect.index("try_wait") < connect.index(".bearer_auth(")
+    request = (SHELL / "prediction.rs").read_text(encoding="utf-8")
+    assert request.index("try_wait") < request.index(".bearer_auth(")

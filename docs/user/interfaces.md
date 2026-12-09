@@ -142,11 +142,11 @@ Save it as `classify.py` and run `uv run --no-sync python classify.py`. `wait` r
 
 ## REST
 
-Every request needs the service's secret in an `Authorization` header. `isd-studio auth-header` prints that header, and `curl -H @-` reads it from the pipe, so the secret never appears on a command line, where other accounts could see it. Jobs are submitted to `POST /jobs` with the operation, project, device and parameters:
+Every request needs the service's secret in an `Authorization` header. `isd-studio auth-header` prints that header, and `curl -H @-` reads it from the pipe, so the secret never appears on a command line, where other accounts could see it. `--noproxy '*'` stops curl from passing the header to a proxy set in your environment, and the address `127.0.0.1`, not `localhost`, is where the service listens (`auth-header` accepts only that address). Jobs are submitted to `POST /jobs` with the operation, project, device and parameters:
 
 ```sh
-uv run --no-sync isd-studio auth-header | curl -s -H @- "http://127.0.0.1:8765/operations"
-uv run --no-sync isd-studio auth-header | curl -s -H @- -H 'Content-Type: application/json' -d '{"operation": "runtime.check_device", "device": "cpu", "parameters": {}}' "http://127.0.0.1:8765/jobs"
+uv run --no-sync isd-studio auth-header | curl -s --noproxy '*' -H @- "http://127.0.0.1:8765/operations"
+uv run --no-sync isd-studio auth-header | curl -s --noproxy '*' -H @- -H 'Content-Type: application/json' -d '{"operation": "runtime.check_device", "device": "cpu", "parameters": {}}' "http://127.0.0.1:8765/jobs"
 ```
 
 The response contains the job's `id`. Poll `GET /jobs/ID` until `status` is `succeeded`, `failed` or `cancelled`; a succeeded job has a `result`, a failed one an `error`. Put URLs in quotes: some shells treat `?` in an unquoted URL as a wildcard. Without the header, or with an old one, every route except `GET /health` answers `401`. The secret changes each time the service starts, and it stops working when the service stops.
@@ -154,7 +154,7 @@ The response contains the job's `id`. Poll `GET /jobs/ID` until `status` is `suc
 Every route and schema is described in OpenAPI format at `/openapi.json`:
 
 ```sh
-uv run --no-sync isd-studio auth-header | curl -s -H @- "http://127.0.0.1:8765/openapi.json" > openapi.json
+uv run --no-sync isd-studio auth-header | curl -s --noproxy '*' -H @- "http://127.0.0.1:8765/openapi.json" > openapi.json
 ```
 
 ## MCP for AI agents
