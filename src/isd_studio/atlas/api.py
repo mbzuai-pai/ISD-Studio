@@ -8,9 +8,11 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from isd_studio.atlas import library
+from isd_studio.atlas.release import Dictionary
 from isd_studio.core.provider import JsonValue
 from isd_studio.external import external_env
 from isd_studio.jobs import JobContext
+from isd_studio.messages import setup_message
 from isd_studio.providers import riboloop
 
 router = APIRouter(prefix="/atlas")
@@ -49,8 +51,10 @@ def base_pairs(structure: str | None, length: int) -> list[list[int]]:
     return sorted(pairs)
 
 
-def inspect_job(params: dict[str, JsonValue], context: JobContext) -> JsonValue:
-    request = InspectInput.model_validate(params)
+def checked_inspection(
+    request: InspectInput,
+) -> tuple[Dictionary, str, list[int], list[list[int]]]:
+    """Check an inspection request without running a model."""
     spec = library.dictionary(request.sae)
     seq = riboloop.normalize_sequence(request.sequence)
     available = list(range(1, 13)) if "Alpha" in spec.model else list(range(7))
@@ -67,10 +71,19 @@ def inspect_job(params: dict[str, JsonValue], context: JobContext) -> JsonValue:
         raise ValueError(
             "Feature index, attention call or head is outside the dictionary's range"
         )
-    pairs = base_pairs(request.structure, len(seq))
+    return spec, seq, stages, base_pairs(request.structure, len(seq))
+
+
+def inspect_job(params: dict[str, JsonValue], context: JobContext) -> JsonValue:
+    request = InspectInput.model_validate(params)
+    spec, seq, stages, pairs = checked_inspection(request)
     if not library.ready(request.sae):
         raise FileNotFoundError(
-            "Install the selected dictionary and its pinned backbone using Atlas setup."
+            setup_message(
+                f"{request.sae} and its pinned backbone are not set up.",
+                f"the setup command for {request.sae} on the Atlas page",
+                [library.setup_command("install", request.sae)],
+            )
         )
     context.progress(0.1, "Loading the released SAE and its compatible backbone")
     env = external_env()

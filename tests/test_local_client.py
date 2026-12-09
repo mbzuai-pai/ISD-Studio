@@ -90,7 +90,7 @@ def test_local_interfaces_share_projects_operations_and_jobs(
     assert sdk.wait(key, timeout=10)["status"] == "failed"
     assert sdk.job(key)["project_id"] == project
     assert sdk.jobs(project)[0]["id"] == key
-    with pytest.raises(StudioError, match="unavailable offline"):
+    with pytest.raises(StudioError, match="is failed: rna_classification needs files"):
         sdk.result(key)
     with pytest.raises(StudioError, match="422"):
         sdk.submit("missing.operation", {}, device="cpu")

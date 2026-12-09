@@ -11,6 +11,15 @@ app = typer.Typer(
 )
 ProjectOption = Annotated[int | None, typer.Option("--project", min=1)]
 DeviceOption = Annotated[str, typer.Option("--device")]
+DatasetOption = Annotated[
+    int | None,
+    typer.Option(
+        "--dataset",
+        min=1,
+        help="Use the ID and sequence of every record of this imported dataset as "
+        "the job's records. Needs --project.",
+    ),
+]
 FileArg = Annotated[Path, typer.Argument(exists=True, dir_okay=False, readable=True)]
 
 
@@ -137,6 +146,24 @@ def create_project(ctx: typer.Context, name: str) -> None:
     emit(client(ctx).create_project(name))
 
 
+@app.command()
+def project(ctx: typer.Context, project: int) -> None:
+    """Show a project with its imported datasets and their record counts."""
+    emit(client(ctx).project(project))
+
+
+@app.command()
+def records(
+    ctx: typer.Context,
+    project: int,
+    dataset: int,
+    offset: Annotated[int, typer.Option(min=0)] = 0,
+    limit: Annotated[int | None, typer.Option(min=1)] = None,
+) -> None:
+    """Print the records of an imported dataset: ID, sequence, target, group, split."""
+    emit(client(ctx).records(project, dataset, offset=offset, limit=limit))
+
+
 @app.command("import-dataset")
 def import_dataset(
     ctx: typer.Context,
@@ -161,13 +188,39 @@ def import_dataset(
     )
 
 
-def parameters(path: Path) -> dict[str, Any]:
+# Operations whose parameters take a list of records, which --dataset can fill.
+RECORD_OPERATIONS = ("models.predict", "models.embed", "models.apply_probe")
+
+
+def parameters(
+    path: Path,
+    ctx: typer.Context | None = None,
+    project: int | None = None,
+    dataset: int | None = None,
+    operation: str = "models.predict",
+) -> dict[str, Any]:
     try:
         value = json.loads(path.read_text(encoding="utf-8-sig"))
     except (UnicodeError, json.JSONDecodeError) as exc:
         raise typer.BadParameter(f"Invalid JSON in {path.name}: {exc}") from exc
     if not isinstance(value, dict):
         raise typer.BadParameter("The parameters file must contain a JSON object.")
+    if dataset is not None:
+        if operation not in RECORD_OPERATIONS:
+            raise typer.BadParameter(
+                f"--dataset does not apply to {operation}, which takes no list of "
+                f"records. It applies to {', '.join(RECORD_OPERATIONS)}."
+            )
+        if project is None or ctx is None:
+            raise typer.BadParameter(
+                f"Name the project that holds dataset {dataset} with --project."
+            )
+        if "records" in value:
+            raise typer.BadParameter(
+                f"{path.name} already lists records. Remove them to use --dataset."
+            )
+        rows = client(ctx).records(project, dataset)
+        value["records"] = [{"id": r["id"], "sequence": r["sequence"]} for r in rows]
     return value
 
 
@@ -178,13 +231,11 @@ def submit(
     path: FileArg,
     project: ProjectOption = None,
     device: DeviceOption = "auto",
+    dataset: DatasetOption = None,
 ) -> None:
     """Submit a registered operation and print its durable job ID and state."""
-    emit(
-        client(ctx).submit(
-            operation, parameters(path), project_id=project, device=device
-        )
-    )
+    params = parameters(path, ctx, project, dataset, operation)
+    emit(client(ctx).submit(operation, params, project_id=project, device=device))
 
 
 @app.command()
@@ -193,8 +244,11 @@ def predict(
     path: FileArg,
     project: ProjectOption = None,
     device: DeviceOption = "auto",
+    dataset: DatasetOption = None,
 ) -> None:
-    emit(client(ctx).predict(parameters(path), project_id=project, device=device))
+    """Submit a prediction; --dataset takes its records from an imported dataset."""
+    params = parameters(path, ctx, project, dataset)
+    emit(client(ctx).predict(params, project_id=project, device=device))
 
 
 @app.command()

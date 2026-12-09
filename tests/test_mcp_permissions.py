@@ -21,6 +21,7 @@ async def exercise(tmp: Path) -> None:
     code = (
         "from isd_studio import runtime\n"
         "runtime.JOB_HANDLERS['models.predict']=lambda p,c: {'fixture_record':p['id']}\n"
+        "runtime.JOB_CHECKS.pop('models.predict')\n"
         "runtime.main()"
     )
     service = await asyncio.create_subprocess_exec(

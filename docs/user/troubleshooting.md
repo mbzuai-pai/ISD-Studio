@@ -7,8 +7,11 @@ Find the message you see in the left column. Messages from the example script st
 | Message or symptom | What it means and what to do |
 | --- | --- |
 | `the local Studio service did not start` | Studio's Python environment is missing or incomplete. Run `uv sync --locked --extra runtime` from the `ISD-Studio` folder, then run the example again with `uv run --no-sync`. |
-| `... resources unavailable offline. Run the setup command shown for this workflow.` or `10M-Alpha (f45fbee7) is unavailable offline` | The RiboLoop provider is not set up in the data folder that Studio is using. Run step 4 of [Install](install.md). If you set `ISD_STUDIO_DATA_DIR` during setup, set the same value in this terminal too. |
-| `Install the selected dictionary and its pinned backbone using Atlas setup.` | The SAE for the Interpret tutorial is not set up. Run step 5 of [Install](install.md). |
+| `rna_classification needs files that are not set up: the 10M-Alpha checkpoint and its prediction head 10M-Alpha/function/ncrna_class/seed-44. Copy the commands under Download 10M-Alpha and Set up this head on the Predict page in the desktop app, or in a terminal run` followed by two commands | The checkpoint, the RiboLoop environment or the workflow's prediction head is not set up in the data folder that Studio is using. The message lists only what is missing. In the desktop app, copy the commands from the Predict page; otherwise run the commands in the message, one after the other, in a terminal (in PowerShell on Windows, where the message says so). They are made for the Studio installation that is serving, which is where the files must go. Step 4 of [Install](install.md) explains them. If you set `ISD_STUDIO_DATA_DIR` during setup, set the same value in that terminal too. |
+| `10M-Alpha (f45fbee7) is not set up. Copy the command under Download 10M-Alpha on the Predict page in the desktop app, or in a terminal run` followed by a command | The same, for an embedding, a probe or another job that needs only the checkpoint. |
+| `RiboLoop-SAE-10M16X-Final and its pinned backbone are not set up. Copy the setup command for RiboLoop-SAE-10M16X-Final on the Atlas page in the desktop app, or in a terminal run` followed by a command | The SAE for the Interpret tutorial is not set up. Copy the command from the Atlas page, or run the one in the message; step 5 of [Install](install.md) explains it. |
+| `The head catalog is not downloaded. Copy the command under Download the head catalog on the Predict page in the desktop app, or in a terminal run` followed by a command | The list of released prediction heads is not downloaded yet. Copy or run the command. |
+| `The PyTorch device check needs the optional RiboLoop environment, which is not set up. Copy the setup command on the Single sequence page in the desktop app, or in a terminal run` followed by a command | The RiboLoop environment is not installed, so Studio cannot test a GPU yet. Copy the command from the Single sequence page, or run the one in the message. |
 | `Evidence reports cached:` shows fewer than 72 | The Atlas setup was interrupted. Run the step 5 command again; it resumes. |
 | `... already exists. Choose a new --out folder.` | The example never overwrites earlier results. Choose another folder or leave out `--out` to get a new time-stamped one. |
 | A setup command stops before its final `ready` line | Usually a network interruption. Run the same command again; completed downloads are kept. |
@@ -40,10 +43,21 @@ The comparison table at the end of each run lists every check as `pass`, `FAIL`,
 
 ## Input errors
 
+Studio checks a job's parameters and sequences when you submit it. A request that cannot run is refused at once, with `HTTP 422` and one of these messages, and no job is created. The REST API, the Python library, the command line and the MCP server give the same message.
+
 | Message | What to do |
 | --- | --- |
-| `Enter one RNA sequence using A, C, G and U.` | The sequence contains another letter, such as T, N or a gap symbol. Convert DNA to RNA (T to U) and remove ambiguous bases. Lower-case letters, spaces and line breaks are accepted. |
-| `Enter a sequence between 1 and 1,022 nucleotides.` | RiboLoop's context length is 1,022 nucleotides. Split longer RNAs into windows. Some heads accept less: secondary structure up to 499 nucleotides, PUM2 binding exactly 100. |
+| `Record 1 ('r1'): Enter one RNA sequence using A, C, G and U.` | The record at that position (counted from 1), with that ID, contains another letter, such as T, N or a gap symbol. Convert DNA to RNA (T to U) and remove ambiguous bases. Lower-case letters, spaces and line breaks are accepted. For a training job, the record is in the imported dataset: correct the file and import it again. Long IDs are shortened in messages, and sequences are never repeated. |
+| `Enter one RNA sequence using A, C, G and U.` | The same, for the single sequence of an Interpret job. |
+| `Record 1 ('r1'): Enter a sequence between 1 and 1,022 nucleotides.` | RiboLoop's context length is 1,022 nucleotides. Split longer RNAs into windows. |
+| `Record 1 ('r1'): It has 99 nucleotides; rna_protein_binding accepts exactly 100 nucleotides per record.` | The workflow's head accepts a narrower range than the backbone: secondary structure 1–499 nucleotides, PUM2 binding exactly 100. Choose another workflow for this record, or trim or extend it. |
+| `Record 2 ('r1'): Its ID is also used by record 1. Each record needs a unique, nonempty ID.` | Give every record in the request a different ID. |
+| `Record 3: Each record needs a unique, nonempty ID.` | The record at that position has no ID, an empty one, or one that is not text. |
+| `4 of 120 records cannot be used.` followed by up to five records and their problems, and, when there are more, `2 more records have problems.` | Studio checks every record of a batch and names the first five problems. Correct them all, then submit again. |
+| `Invalid parameters for models.predict: records: Field required` | A parameter is missing, misspelled or of the wrong type. The message names up to five, then counts the rest, as in `; and 49,995 more.` A field such as `records.0.sequence` is the sequence of the first record (counted from 0). Compare your parameters file with the examples in [Scripts and AI agents](interfaces.md). |
+| `Select a project for a saved probe` | Training a probe and applying a saved one work inside a project. Pass `--project` on the command line, `project_id` to the Python library or REST API, or choose a project in the desktop app. |
+| `Studio could not check this request because it could not read FILE (REASON). Check that the Studio data folder is readable, then submit the request again.` (HTTP 503) | Studio itself could not read one of its files while checking the request, for example because of file permissions or a disk error. The request may be fine. Check the data folder named in the message, then submit it again. |
+| `--dataset does not apply to runtime.check_device, which takes no list of records. It applies to models.predict, models.embed, models.apply_probe.` | A command-line message: `--dataset` fills the parameters' list of records, so it works only with those operations. |
 
 ## Reporting a problem
 

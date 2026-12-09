@@ -103,9 +103,25 @@ The `split` object chooses how records are partitioned: `predefined` (the import
 
 The saved probe is an artifact of the project; `isd-studio probe PROJECT ARTIFACT` prints it, with `ARTIFACT` from the result's `artifact_id`. The [Train tutorial](tutorials/train.md#compare-two-probes) shows how to compare two probes on the same test records.
 
+### Predict the records of a dataset
+
+`import-dataset` stores a FASTA, CSV or TSV file in a project. `project` lists the project's datasets with their IDs and record counts, `records` prints a dataset's records, and `--dataset` makes `predict` (or `submit`) use the ID and sequence of every record as the job's `records`; the parameters file then leaves `records` out. In the same terminal as above, with the Predict example's FASTA file:
+
+```sh
+DATASET=$(uv run --no-sync isd-studio import-dataset "$PROJECT" examples/predict/input.fasta | json_id)
+uv run --no-sync isd-studio project "$PROJECT"
+uv run --no-sync isd-studio records "$PROJECT" "$DATASET" --limit 2
+echo '{"model": "10M-Alpha", "workflow": "rna_classification", "seed": 44, "depth": 12}' > classify.json
+JOB=$(uv run --no-sync isd-studio predict classify.json --project "$PROJECT" --dataset "$DATASET" --device cpu | json_id)
+uv run --no-sync isd-studio wait "$JOB"
+uv run --no-sync isd-studio result "$JOB" --output classes.json
+```
+
+Studio checks the records when the job is submitted: a sequence it cannot use, or one outside the workflow's length range, is refused at once with a message that names the record (see [Troubleshooting](troubleshooting.md#input-errors)).
+
 ### Other commands
 
-`isd-studio jobs --project ID` lists a project's jobs, `isd-studio job ID` shows one, `isd-studio cancel ID` stops one, `isd-studio models` and `isd-studio atlas` show which model files are installed, `isd-studio workflows --model 160M-Beta` and `isd-studio heads --model 160M-Beta` list a model's prediction workflows and released heads (also `studio.workflows()` and `studio.heads()` in Python), and `isd-studio --help` lists everything.
+`isd-studio jobs --project ID` lists a project's jobs, `isd-studio job ID` shows one, `isd-studio cancel ID` stops one, `isd-studio models` and `isd-studio atlas` show which model files are installed and the commands that set up missing ones, `isd-studio workflows --model 160M-Beta` and `isd-studio heads --model 160M-Beta` list a model's prediction workflows and released heads (also `studio.workflows()` and `studio.heads()` in Python), and `isd-studio --help` lists everything.
 
 ## Python
 
