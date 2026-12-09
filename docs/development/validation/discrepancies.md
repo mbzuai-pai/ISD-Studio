@@ -397,24 +397,12 @@ The same rows gave identical, passing values in the first two runs (at `9cb6e6c`
 
 **Machines and threads.**
 - **Machines.** Every job ran in one cluster partition whose machines report the same topology: one socket, 24 cores, 2 threads per core, and one RTX 5000 Ada.
-- **CPU model.** Two jobs recorded it: the first run and the re-run of these rows. Both report an Intel Xeon w7-2495X with AMX-BF16 and AVX-512 BF16.
-- **Which machine.** The third run and that re-run used the same machine. The second run used a machine in another node group of the partition, whose CPU model was not recorded.
+- **Which machine.** The first and second runs used one machine. The third run and the re-run of these rows used a second machine, in another node group of the partition.
+- **CPU model.** Two jobs recorded it, one on each machine: the first run and the re-run. Both report an Intel Xeon w7-2495X. The re-run also recorded the flags AMX-BF16 and AVX-512 BF16.
 - **Threads.** Each job had 16 CPUs allocated and set `OMP_NUM_THREADS=16`, which Studio's provider worker and the gate's reference both inherit. PyTorch reported 16 threads in the first run; the later jobs did not record a per-process thread count. `MKL_NUM_THREADS`, `OMP_DYNAMIC` and `MKL_DYNAMIC` were not set in any job.
 - **Load.** Load averages were 0.8–0.9 at the start of each gate run and 2.3–7.7 at the end.
 
 **Why it matters.** On Linux CPU, a result can differ between two runs of the same code and input. Studio's provider and the gate's reference use the same PyTorch, so Studio's results may vary in the same way. The cause was not isolated. One candidate is CPU kernels whose summation order depends on how many threads they actually get.
-
-**Plan (final run).** Run the gate's embeddings and Atlas areas repeatedly on Linux CPU (five runs or more per series), on at least two node types where the cluster has them. In every job, record:
-- the CPU model and flags;
-- `torch.get_num_threads()` in Studio's provider and in the reference;
-- `OMP_NUM_THREADS`, `MKL_NUM_THREADS`, `OMP_DYNAMIC` and `MKL_DYNAMIC`.
-
-Run three series:
-- threads fixed at the allocation with dynamic threading off;
-- a different fixed thread count;
-- the defaults used here.
-
-The series separate the processor type, the thread count and run-to-run variation. No tolerance was changed for D13.
 
 **A fourth run (2026-12-10).** The gate ran again, at #75's `ec04f1f` with the same gate code, on the machine of runs 1 and 2, with the same allocation (16 CPUs, `OMP_NUM_THREADS=16`) ([ledger](results/cuda-setup/results.md)).
 - **The five rows.** They passed, with the values of runs 1 and 2.
@@ -423,6 +411,29 @@ The series separate the processor type, the thread count and run-to-run variatio
     - Two Lead 1 characterisation rows of `RiboLoop-SAE-160M16X-T3` that involve CPU BF16: 461 against 462 threshold calls in one, and a minimum TopK overlap of 0.910 against 0.882 in the other.
 
   Runs 1 and 4 agree on all three. So run 3 moved eight CPU rows, all from Beta checkpoints at loop depth T3 or T5.
-- **By machine.** Three runs on one machine gave identical values. On the other machine, the rows moved in run 3 and not in the re-run there.
+- **By machine.** Runs 1, 2 and 4 ran on one machine and gave identical values. Run 3 and the re-run of its five rows ran on a second machine. There the rows moved in run 3 and not in the re-run.
+
+**Leading hypothesis (unconfirmed).** The machine, not the code: the same code and inputs gave different CPU results in one run on one machine. Three facts limit what "the machine" can mean here:
+- **Processor model.** Both machines report the same model, an Intel Xeon w7-2495X; AMX-BF16 and AVX-512 BF16 are recorded on the second. So the model name alone does not separate them.
+- **Repeatability.** On the second machine the rows did not move when they were re-run.
+- **Precision.** Three of the eight rows are FP32 (the 160M-Beta embeddings), so BF16 arithmetic alone does not explain them.
+
+If the cause is the machine, it is something the model name does not show: microcode, firmware or kernel settings, a hardware fault, or a condition of that run, such as other jobs on the node or the number of threads the kernels actually obtained.
+
+**Plan (final run).** Run the gate's embeddings and Atlas areas, and the Lead 1 rows, repeatedly on Linux CPU: five runs or more per series.
+- **Machines.** Use both machines of the earlier runs, and a second node type. Besides these RTX 5000 Ada nodes, the cluster has a GPU partition with 128 CPUs per node, if this account may use it.
+- **What each job records:**
+    - the CPU model, stepping and microcode version;
+    - the instruction-set flags that bear on BF16 (`amx_bf16`, `amx_tile`, `avx512_bf16`, `avx512_fp16`);
+    - the kernel version;
+    - other jobs on the node during the run;
+    - `torch.get_num_threads()` in Studio's provider and in the reference;
+    - `OMP_NUM_THREADS`, `MKL_NUM_THREADS`, `OMP_DYNAMIC` and `MKL_DYNAMIC`.
+- **Three series:**
+    - threads fixed at the allocation, with dynamic threading off;
+    - a different fixed thread count;
+    - the defaults used here.
+
+The series separate the machine and processor type, the thread count and run-to-run variation. Suppose CPU results, at BF16 or FP32, turn out to differ reproducibly between processor types or machines. Then this is a characterisation like [D1](#d1-atlas-results-at-bf16-depend-on-the-device), stated in the validation report and the user guide, not a defect to tolerate silently. No tolerance was changed for D13.
 
 **Disposition (2026-12-10).** Investigate before release; not attributed to any change.
