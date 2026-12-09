@@ -1,3 +1,4 @@
+import http.client
 import json
 import os
 import subprocess
@@ -99,3 +100,26 @@ def test_local_interfaces_share_projects_operations_and_jobs(
 def test_only_loopback_origins(url: str) -> None:
     with pytest.raises(ValueError):
         StudioClient(url)
+
+
+def _status(url: str, method: str, path: str, origin: str | None) -> int:
+    conn = http.client.HTTPConnection("127.0.0.1", int(url.rsplit(":", 1)[1]))
+    try:
+        headers = {} if origin is None else {"Origin": origin}
+        conn.request(method, path, headers=headers)
+        return conn.getresponse().status
+    finally:
+        conn.close()
+
+
+def test_runtime_refuses_requests_from_other_web_origins(runtime: str) -> None:
+    sdk = StudioClient(runtime)
+    job = sdk.submit("runtime.check_device", {}, device="cpu")["id"]
+    sdk.wait(job, timeout=10)
+    # A page on another site can send a bodyless form post without a preflight.
+    assert _status(runtime, "POST", f"/jobs/{job}/cancel", "https://example.com") == 403
+    assert _status(runtime, "GET", "/jobs", "null") == 403
+    assert _status(runtime, "GET", "/jobs", "http://127.0.0.1:1") == 403
+    # The service's own /docs page and clients without an Origin keep working.
+    assert _status(runtime, "GET", "/jobs", runtime) == 200
+    assert _status(runtime, "POST", f"/jobs/{job}/cancel", None) == 200
