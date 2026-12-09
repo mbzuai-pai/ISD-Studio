@@ -13,6 +13,13 @@ Find the message you see in the left column. Messages from the example script st
 | `... already exists. Choose a new --out folder.` | The example never overwrites earlier results. Choose another folder or leave out `--out` to get a new time-stamped one. |
 | A setup command stops before its final `ready` line | Usually a network interruption. Run the same command again; completed downloads are kept. |
 | The setup prompt `[y/N]` does nothing | Type `y` and press Enter. Pressing Enter alone means no, and the command exits without downloading. |
+| Studio uses the CPU although the computer has an NVIDIA GPU | Setup chose the CPU build. Run step 4 of [Install](install.md) again: it prints why, for example a driver that is too old. To install the CUDA build once the reason is fixed, run setup with `--torch cuda`; see [PyTorch builds](install.md#pytorch-builds). AMD and Intel GPUs are not used in this version. |
+| `... needs driver 570.124.06 or newer, so Studio installs the CPU build` (572.61 on Windows) | The NVIDIA driver is older than the one NVIDIA lists for CUDA 12.8, which Studio's CUDA build uses. Update the driver from NVIDIA or your system's packages, check that `nvidia-smi` shows the new version, then run `uv run --no-sync python -m isd_studio.runtime --install-riboloop --torch cuda`. |
+| `nvidia-smi could not read the NVIDIA driver` | An NVIDIA driver is installed but not working, often after a system update until the computer restarts. Restart, check that `nvidia-smi` lists the GPU, then run setup with `--torch cuda`. |
+| `... is older than Studio's CUDA build supports (7.0 and newer)` | The GPU predates the Volta generation (for example a GeForce GTX 1080, compute capability 6.1). Studio's CUDA build has no code for it, so Studio uses the CPU. |
+| `Setup of the CUDA build failed: ...` | The CUDA build was installed but could not compute on the GPU. Setup removed it and kept the build that was there before, if any. The message ends with the command that installs the CPU build instead. Check that `nvidia-smi` works; if it does, report the message during the [beta](beta.md). |
+| `The wheelhouse was prepared for ...` or `... this Studio needs ...` | The wheelhouse is for another system or another Studio version. Prepare it again with this Studio and `--target` for the offline computer; see [Installing without network access](install.md#installing-without-network-access). |
+| `No interpreter found for Python 3.11` during an offline setup | Without network access, uv cannot download Python. Install Python 3.11 on that computer first, for example from python.org or the system's packages. |
 
 ## Results that differ from the expected output
 

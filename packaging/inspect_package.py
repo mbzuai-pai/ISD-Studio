@@ -8,13 +8,21 @@ installed sidecar. Every file below each ROOT is listed with its size and checke
 
 import hashlib
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
 
 REQUIRED = ("LICENSE", "LICENSE-DOCS", "THIRD-PARTY-NOTICES.txt", "inventory.json")
 WEIGHT_SUFFIXES = (".safetensors", ".pt", ".pth", ".ckpt", ".onnx", ".gguf", ".h5")
-PROVIDER_NAMES = ("riboloop", "saeflow", "torch", "transformers")
+# Optional provider code and NVIDIA's CUDA libraries reach a user's computer only through
+# provider setup (issues #7 and #69); none of them may ship in Studio's installers.
+PROVIDER_NAMES = ("riboloop", "saeflow", "torch", "transformers", "nvidia", "triton")
+CUDA_LIBRARY = re.compile(
+    r"^(lib)?(cuda|cudart|cublas|cublaslt|cudnn|cufft|cufile|curand|cusolver|cusparse"
+    r"|cusparselt|cupti|nccl|nvrtc|nvjitlink|nvshmem|nvtx|nvtoolsext)[^/]*"
+    r"\.(so(\.[0-9.]+)?|dll|dylib)$"
+)
 BINARY_MAGIC = (b"\x7fELF", b"MZ", b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe")
 # NSIS writes this signature into every installer and uninstaller it builds.
 NSIS_SIGNATURE = b"NullsoftInst"
@@ -48,6 +56,18 @@ def native_code_problem(
     return "is not covered by the notices"
 
 
+def excluded(relative: str) -> str | None:
+    """What an installed file is, if it must not ship (``relative`` in lower case)."""
+    if relative.endswith(WEIGHT_SUFFIXES):
+        return "Model weights"
+    if CUDA_LIBRARY.match(relative.rsplit("/", 1)[-1]):
+        return "NVIDIA CUDA library"
+    parts = relative.replace(".", "/").split("/")
+    if any(part in PROVIDER_NAMES for part in parts):
+        return "Optional provider content"
+    return None
+
+
 def main(notices: Path, service: Path, roots: list[Path]) -> None:
     missing = [name for name in REQUIRED if not (notices / name).is_file()]
     if missing:
@@ -73,11 +93,8 @@ def main(notices: Path, service: Path, roots: list[Path]) -> None:
             relative = (
                 path.name if path == root else path.relative_to(root).as_posix()
             ).lower()
-            if relative.endswith(WEIGHT_SUFFIXES):
-                raise SystemExit(f"Model weights in the package: {path}")
-            parts = relative.replace(".", "/").split("/")
-            if any(part in PROVIDER_NAMES for part in parts):
-                raise SystemExit(f"Optional provider content in the package: {path}")
+            if problem := excluded(relative):
+                raise SystemExit(f"{problem} in the package: {path}")
             with path.open("rb") as stream:
                 native = stream.read(4).startswith(BINARY_MAGIC)
             if native and (

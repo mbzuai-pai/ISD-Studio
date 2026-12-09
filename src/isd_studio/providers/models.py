@@ -7,7 +7,7 @@ from typing import Any, Protocol
 
 from isd_studio.core.provider import JsonValue
 from isd_studio.external import external_dll_search, external_env
-from isd_studio.providers import resources
+from isd_studio.providers import resources, torch_build
 from isd_studio.providers import riboloop as rl
 
 resource_cli = resources.resource_cli
@@ -129,6 +129,9 @@ def run_model(
         "model_revision": rev,
         "runtime_revision": rl.RUNTIME_REVISION,
         "device": device,
+        # The device and PyTorch build that computed this result.
+        "device_name": "CPU" if device == "cpu" else rl.device_options().get(device),
+        "torch": torch_build.installed_version(root / rl.RUNTIME_REVISION),
         "depth": depth,
         "fixed_depth": None if model.endswith("Alpha") else 5,
         "records": json.loads(stdout),

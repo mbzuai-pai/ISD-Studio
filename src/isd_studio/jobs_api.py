@@ -1,9 +1,6 @@
 """HTTP entry points for the local job queue and compute devices."""
 
 import json
-import subprocess
-from functools import lru_cache
-from pathlib import Path
 from typing import Literal, cast
 
 from fastapi import APIRouter, HTTPException, Request
@@ -11,53 +8,11 @@ from pydantic import BaseModel, ConfigDict, Field
 from pydantic import JsonValue as InputValue
 
 from isd_studio.core.provider import JsonValue
-from isd_studio.external import external_dll_search, external_env
 from isd_studio.jobs import JobContext, Jobs
-from isd_studio.providers import riboloop
+from isd_studio.providers import riboloop, torch_build
+from isd_studio.providers.riboloop import device_options
 
 router = APIRouter()
-
-
-@lru_cache(maxsize=2)
-def _probe_devices(python: Path, exists: bool) -> tuple[tuple[str, str], ...]:
-    devices = [("cpu", "CPU")]
-    if not exists:
-        return tuple(devices)
-    script = (
-        "import json, torch\n"
-        "devices = []\n"
-        "if torch.cuda.is_available(): devices.append(('cuda', torch.cuda.get_device_name(0)))\n"
-        "if torch.backends.mps.is_available(): devices.append(('mps', 'Apple Metal (MPS)'))\n"
-        "print(json.dumps(devices))"
-    )
-    with external_dll_search():
-        process = subprocess.Popen(
-            [str(python), "-I", "-c", script],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            env=external_env(),
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-    try:
-        output, stderr = process.communicate(timeout=60)
-    except subprocess.TimeoutExpired:
-        process.kill()
-        process.communicate()
-        raise
-    if process.returncode:
-        raise RuntimeError(stderr.strip())
-    devices.extend((key, name) for key, name in json.loads(output))
-    return tuple(devices)
-
-
-def device_options() -> dict[str, str]:
-    python = riboloop.python_path(riboloop.data_root())
-    try:
-        return dict(_probe_devices(python, python.is_file()))
-    except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired):
-        # Retry discovery on the next request if a provider is still being installed.
-        return {"cpu": "CPU"}
 
 
 def select_device(requested: str) -> str:
@@ -108,9 +63,13 @@ class JobInput(BaseModel):
 def devices() -> dict[str, object]:
     options = device_options()
     preferred = next((key for key in ("cuda", "mps") if key in options), "cpu")
+    root = riboloop.data_root()
+    version = torch_build.installed_version(root / riboloop.RUNTIME_REVISION)
     return {
         "devices": [{"id": k, "name": v} for k, v in options.items()],
         "default": preferred,
+        # The PyTorch build these devices come from (null until setup has run).
+        "torch": version,
     }
 
 

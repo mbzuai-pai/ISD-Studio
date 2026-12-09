@@ -8,7 +8,7 @@ The first supported models are [RiboLoop](https://github.com/mbzuai-pai/RiboLoop
 
 ## Try it
 
-You need [git](https://git-scm.com/downloads) and [uv](https://docs.astral.sh/uv/getting-started/installation/). Each RiboLoop setup command shows its licences and asks before downloading (about 700 MB in total).
+You need [git](https://git-scm.com/downloads) and [uv](https://docs.astral.sh/uv/getting-started/installation/). Each RiboLoop setup command shows its licences and asks before downloading (about 700 MB in total on a Mac). On Linux and Windows, setup installs the CUDA build of PyTorch when it finds a supported NVIDIA GPU, which adds about 2.7 GB (Windows) to 3.9 GB (Linux) to the download, and shows that choice and its size first; add `--torch cpu` to `--install-riboloop` for the CPU build.
 
 ```sh
 git clone https://github.com/mbzuai-pai/ISD-Studio.git
