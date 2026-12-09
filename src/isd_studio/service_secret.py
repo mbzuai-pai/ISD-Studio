@@ -11,14 +11,16 @@ send it with every request. Standard library only, like the SDK that uses it.
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import secrets
 import stat
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
 from typing import BinaryIO
 
@@ -99,19 +101,27 @@ def _unsafe(reason: str) -> UnsafeLocation:
 
 
 @contextmanager
-def service_record(port: int, secret: str) -> Iterator[Path]:
+def service_record(
+    port: int, secret: str, warnings: list[str] | None = None
+) -> Iterator[Path]:
     """Record a bound service for local clients until the block ends.
 
     The record is written only where it can be kept private to the current user; if
     the folder or the file cannot be made owner-only, UnsafeLocation is raised and
     nothing is written. There is no weaker fallback. Records of services that are no
-    longer running, and temporary files left by a crash, are removed first.
+    longer running, and temporary files left by a crash, are removed first. Concerns
+    that do not prevent the record, such as a group-writable data folder, are logged
+    and appended to `warnings`.
     """
     if not is_secret(secret):
         raise ValueError("A service secret has 64 lowercase hexadecimal characters.")
     content = json.dumps({"port": port, "pid": os.getpid(), "secret": secret}).encode()
     name = f"service-{port}.json"
     folder = _WindowsFolder() if os.name == "nt" else _PosixFolder()
+    for warning in folder.warnings:
+        logging.getLogger(__name__).warning(warning)
+    if warnings is not None:
+        warnings.extend(folder.warnings)
     try:
         _remove_leftovers(folder)
         temporary = f".service-{port}-{secrets.token_hex(8)}.tmp"
@@ -146,7 +156,9 @@ def _remove_leftovers(folder: "_PosixFolder | _WindowsFolder") -> None:
             raw = folder.read(name)
             pid = _recorded_pid(raw)
             if raw is not None and pid is not None and not process_alive(pid):
-                folder.remove_if(name, raw)
+                # Checked again just before removal: the record must still be this
+                # one, of a process that is still gone.
+                folder.remove_if(name, raw, partial(_stopped, pid))
 
 
 def _recorded_pid(raw: bytes | None) -> int | None:
@@ -155,6 +167,10 @@ def _recorded_pid(raw: bytes | None) -> int | None:
     except (ValueError, KeyError, TypeError):
         return None
     return pid if type(pid) is int else None
+
+
+def _stopped(pid: int) -> bool:
+    return not process_alive(pid)
 
 
 def process_alive(pid: int) -> bool:
@@ -177,17 +193,25 @@ class _PosixFolder:
     that was checked is the one written to even if a path is swapped meanwhile."""
 
     def __init__(self) -> None:
+        self.warnings: list[str] = []
         data = data_directory()
-        data.mkdir(parents=True, exist_ok=True)
+        if not data.is_dir():
+            data.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                os.mkdir(data, 0o700)  # a data folder this service creates is private
+            except FileExistsError:
+                pass
         data_fd = os.open(data, os.O_RDONLY | os.O_DIRECTORY | _CLOEXEC)
         try:
             info = os.fstat(data_fd)
             if info.st_uid != os.geteuid():
                 raise _unsafe("the folder belongs to another account.")
-            if info.st_mode & 0o002 or (
-                info.st_mode & 0o020 and not _private_group(info.st_gid)
-            ):
-                raise _unsafe("other accounts can change the folder.")
+            if info.st_mode & 0o002:
+                raise _unsafe("every account on this computer can change the folder.")
+            if info.st_mode & 0o020:
+                # The secret stays safe in the owner-only run folder, checked below
+                # through its handle; group members can only interfere with files.
+                self.warnings.append(_group_writable(data, info.st_gid))
             try:
                 os.mkdir("run", 0o700, dir_fd=data_fd)
             except FileExistsError:
@@ -255,8 +279,27 @@ class _PosixFolder:
         except FileNotFoundError:
             pass
 
-    def remove_if(self, name: str, content: bytes) -> None:
-        if self.read(name) == content:
+    def remove_if(
+        self, name: str, content: bytes, still: Callable[[], bool] = lambda: True
+    ) -> None:
+        """Remove `name` only while it is the same file, with this content, and
+        `still()` holds. The file is identified by its inode, so a record that another
+        service writes meanwhile is kept, except in the instant between the last
+        check and the removal (a start-up race that fails closed: see the docs)."""
+        try:
+            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | _CLOEXEC, dir_fd=self.fd)
+        except OSError:
+            return
+        with os.fdopen(fd, "rb") as stream:
+            opened = os.fstat(stream.fileno())
+            if stream.read(_RECORD_LIMIT + 1) != content:
+                return
+        try:
+            current = os.stat(name, dir_fd=self.fd, follow_symlinks=False)
+        except FileNotFoundError:
+            return
+        same = (current.st_dev, current.st_ino) == (opened.st_dev, opened.st_ino)
+        if same and still():
             self.remove(name)
 
     def close(self) -> None:
@@ -267,6 +310,7 @@ class _WindowsFolder:
     """The record folder on Windows, where every file is checked through its handle."""
 
     def __init__(self) -> None:
+        self.warnings: list[str] = []
         self.path = run_directory()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         _windows_private_directory(self.path)
@@ -306,8 +350,10 @@ class _WindowsFolder:
     def remove(self, name: str) -> None:
         (self.path / name).unlink(missing_ok=True)
 
-    def remove_if(self, name: str, content: bytes) -> None:
-        if self.read(name) == content:
+    def remove_if(
+        self, name: str, content: bytes, still: Callable[[], bool] = lambda: True
+    ) -> None:
+        if self.read(name) == content and still():
             self.remove(name)
 
     def close(self) -> None:
@@ -323,20 +369,18 @@ _DIRECTORY_NO_LINK = (
 )
 
 
-def _private_group(gid: int) -> bool:
-    """A user-private group: the user's own primary group, with no other members."""
-    import grp
-    import pwd
-
+def _group_writable(folder: Path, gid: int) -> str:
     try:
-        group = grp.getgrgid(gid)
-        user = pwd.getpwuid(os.geteuid())
-    except KeyError:
-        return False
+        import grp
+
+        group = grp.getgrgid(gid).gr_name
+    except (ImportError, KeyError):
+        group = str(gid)
     return (
-        gid == user.pw_gid
-        and group.gr_name == user.pw_name
-        and not set(group.gr_mem) - {user.pw_name}
+        f"The Studio data folder {folder} can be changed by members of the group "
+        f"{group}. They cannot read the service's secret, but they can interfere "
+        "with the service's files. Unless you are the only member, remove the "
+        "group's write permission from the folder (chmod g-w)."
     )
 
 

@@ -9,7 +9,7 @@ import sys
 import threading
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Any, NoReturn
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -146,8 +146,15 @@ def health(request: Request) -> dict[str, str]:
 
 
 @app.get("/status")
-def status() -> dict[str, str | int]:
-    return {"status": "ok", "pid": os.getpid(), "python": platform.python_version()}
+def status(request: Request) -> dict[str, str | int | list[str]]:
+    return {
+        "status": "ok",
+        "pid": os.getpid(),
+        "python": platform.python_version(),
+        # Concerns about where the service keeps its record, such as a data folder
+        # that a group can change. Also written to the service log at start.
+        "warnings": list(getattr(request.app.state, "location_warnings", [])),
+    }
 
 
 class PredictionInput(BaseModel):
@@ -215,6 +222,10 @@ def server(**options: Any) -> uvicorn.Server:
     return uvicorn.Server(config)
 
 
+class StartError(RuntimeError):
+    """The service could not start; the message says why and what to do."""
+
+
 def serve(
     service: uvicorn.Server, port: int, secret: str, ready: Callable[[int], None]
 ) -> None:
@@ -232,12 +243,26 @@ def serve(
             listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         else:
             listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        listener.bind(("127.0.0.1", port))
+        try:
+            listener.bind(("127.0.0.1", port))
+        except OSError as exc:
+            raise StartError(
+                f"The local Studio service could not listen on 127.0.0.1:{port} "
+                f"({exc.strerror or exc}). Another program may be using that port."
+            ) from exc
         listener.listen()
         bound = int(listener.getsockname()[1])
-        with service_secret.service_record(bound, secret):
+        app.state.location_warnings = []
+        with service_secret.service_record(bound, secret, app.state.location_warnings):
             ready(bound)
             service.run(sockets=[listener])
+
+
+def refuse_to_start(reason: str) -> NoReturn:
+    """Explain on the line where the port would be, which the desktop shell reads and
+    shows, then exit. The reason never contains the secret."""
+    print("ISD_RUNTIME_ERROR " + " ".join(reason.split()), flush=True)
+    raise SystemExit(reason)
 
 
 def main() -> None:
@@ -245,7 +270,7 @@ def main() -> None:
     try:
         secret = service_secret.read_launch_secret(sys.stdin.buffer)
     except ValueError as exc:
-        raise SystemExit(str(exc)) from exc
+        refuse_to_start(str(exc))
     service = server(log_config=None, timeout_graceful_shutdown=2)
 
     def stop_when_owner_exits() -> None:
@@ -262,8 +287,8 @@ def main() -> None:
 
     try:
         serve(service, int(os.environ.get("ISD_STUDIO_PORT", "0")), secret, ready)
-    except service_secret.UnsafeLocation as exc:
-        raise SystemExit(str(exc)) from exc
+    except (service_secret.UnsafeLocation, StartError) as exc:
+        refuse_to_start(str(exc))
 
 
 if __name__ == "__main__":

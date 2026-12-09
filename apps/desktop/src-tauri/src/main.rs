@@ -77,10 +77,16 @@ fn start_runtime() -> Result<Runtime, Box<dyn std::error::Error>> {
         let result = BufReader::new(stdout).read_line(&mut line).map(|_| line);
         let _ = sender.send(result);
     });
-    runtime.port = receiver
-        .recv_timeout(Duration::from_secs(120))??
-        .trim()
-        .parse()?;
+    let line = receiver.recv_timeout(Duration::from_secs(120))??;
+    let line = line.trim();
+    // A service that cannot start explains why on the line where its port would be.
+    runtime.port = match line.parse() {
+        Ok(port) => port,
+        Err(_) => match line.strip_prefix("ISD_RUNTIME_ERROR ") {
+            Some(reason) => return Err(reason.into()),
+            None => return Err("the local runtime did not start".into()),
+        },
+    };
     Ok(runtime)
 }
 

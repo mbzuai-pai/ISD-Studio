@@ -3,6 +3,8 @@
 import hmac
 import http.client
 import json
+import socket
+import threading
 import time
 from pathlib import Path
 from typing import Any, cast
@@ -13,6 +15,7 @@ from isd_studio.core.provider import JsonValue
 
 DEFAULT_URL = "http://127.0.0.1:8765"
 _HEALTH_LIMIT = 4096  # bytes of a /health answer a client reads
+_PROOF_DEADLINE = 10.0  # seconds for the whole proof exchange, however it arrives
 
 
 def _proves(raw: bytes, secret: str, challenge: str) -> bool:
@@ -73,7 +76,31 @@ class StudioClient:
             secret = service_secret.read_secret(self.port)
         except service_secret.RecordError as exc:
             raise StudioError(str(exc)) from exc
-        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=self.timeout)
+        # One deadline covers the whole exchange: an answer dripped a byte at a time
+        # cannot hold the client, because the socket is shut when the deadline passes.
+        deadline = min(self.timeout, _PROOF_DEADLINE)
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=deadline)
+        guard = threading.Lock()
+        expired = False
+
+        def expire() -> None:
+            nonlocal expired
+            with guard:
+                expired = True
+                if conn.sock is not None:
+                    try:
+                        conn.sock.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+
+        timer = threading.Timer(deadline, expire)
+        timer.daemon = True
+        timer.start()
+        late = StudioError(
+            f"The program at 127.0.0.1:{self.port} did not prove within "
+            f"{deadline:g} seconds that it is the ISD Studio service, so nothing was "
+            "sent to it."
+        )
         challenge = service_secret.new_challenge()
         try:
             conn.connect()
@@ -90,8 +117,18 @@ class StudioClient:
                 and _proves(raw, secret, challenge)
             )
         except (OSError, http.client.HTTPException) as exc:
+            timer.cancel()
             conn.close()
+            with guard:
+                if expired:
+                    raise late from exc
             raise self._unreachable(exc) from exc
+        with guard:  # the deadline either passed before this point or never will
+            timer.cancel()
+            in_time = not expired
+        if not in_time:
+            conn.close()
+            raise late
         if not proven:
             conn.close()
             raise StudioError(
@@ -99,6 +136,8 @@ class StudioClient:
                 "recorded for that port, so nothing was sent to it. The record may be "
                 "left over from a service that stopped: start Studio again."
             )
+        assert conn.sock is not None
+        conn.sock.settimeout(self.timeout)  # the request itself may take longer
         return conn, secret
 
     def authorization(self) -> str:
