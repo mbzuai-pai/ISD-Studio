@@ -63,6 +63,68 @@
       "type1_sign_flip": 0.052
     }
   },
+  "regression_heavy_tailed": {
+    "5": {
+      "coverage_percentile": 0.8085,
+      "coverage_bca": 0.783,
+      "coverage_bootstrap_t": 0.906,
+      "coverage_delta_t": 0.9155,
+      "width_percentile": 1.3129578756278197,
+      "width_bca": 1.3469988810760394,
+      "width_bootstrap_t": 5.0504824834820115,
+      "width_delta_t": 2.0022511135222087,
+      "type1_percentile": 0.18,
+      "type1_bca": 0.21,
+      "type1_bootstrap_t": 0.0975,
+      "type1_delta_t": 0.0655,
+      "type1_sign_flip": 0.0
+    },
+    "10": {
+      "coverage_percentile": 0.867,
+      "coverage_bca": 0.8285,
+      "coverage_bootstrap_t": 0.896,
+      "coverage_delta_t": 0.913,
+      "width_percentile": 1.128902540214728,
+      "width_bca": 1.1715511972481194,
+      "width_bootstrap_t": 2.1426314028149505,
+      "width_delta_t": 1.3698053157555197,
+      "type1_percentile": 0.1195,
+      "type1_bca": 0.1665,
+      "type1_bootstrap_t": 0.0925,
+      "type1_delta_t": 0.081,
+      "type1_sign_flip": 0.0455
+    },
+    "30": {
+      "coverage_percentile": 0.9125,
+      "coverage_bca": 0.8705,
+      "coverage_bootstrap_t": 0.915,
+      "coverage_delta_t": 0.928,
+      "width_percentile": 0.8073296734275875,
+      "width_bca": 0.8401661839995557,
+      "width_bootstrap_t": 1.131655629047715,
+      "width_delta_t": 0.872030722019003,
+      "type1_percentile": 0.0895,
+      "type1_bca": 0.129,
+      "type1_bootstrap_t": 0.091,
+      "type1_delta_t": 0.072,
+      "type1_sign_flip": 0.054
+    },
+    "100": {
+      "coverage_percentile": 0.909,
+      "coverage_bca": 0.877,
+      "coverage_bootstrap_t": 0.899,
+      "coverage_delta_t": 0.923,
+      "width_percentile": 0.5090658789520457,
+      "width_bca": 0.526952326019642,
+      "width_bootstrap_t": 0.6076122412952915,
+      "width_delta_t": 0.528557633114412,
+      "type1_percentile": 0.0665,
+      "type1_bca": 0.103,
+      "type1_bootstrap_t": 0.0795,
+      "type1_delta_t": 0.0545,
+      "type1_sign_flip": 0.045
+    }
+  },
   "classification": {
     "5": {
       "coverage_percentile": 0.311,

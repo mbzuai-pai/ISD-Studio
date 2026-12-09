@@ -1,25 +1,30 @@
 # Discrepancies found in the v1.0 scientific validation
 
-Each entry names its reproduction, the size of the effect as measured on 2026-12-09, why it matters scientifically, whether the validator considers it a release blocker, and a proposed fix. Studio's scientific behaviour was not changed by this validation. Every reproduction is an expected-failure test (`xfail(strict=True)`), so a fix makes that test fail until the marker is removed. Tests under `tests/scientific/` without real resources run in CI. The ones in `test_real_resources.py` and the `known (Dn)` rows of the release gate need the real models.
+Each entry gives:
+- its reproduction;
+- the size of the effect measured on 2026-12-09 (one machine, an Apple M4 Max);
+- why it matters scientifically, and whether the validator considers it a release blocker;
+- a proposed fix;
+- the maintainer's disposition, recorded on 2026-12-09.
 
-The maintainer disposition column is for the owner.
+Studio's scientific behaviour was not changed by this validation. Each defect has a strict expected-failure reproduction (`xfail(strict=True, raises=AssertionError)` in `tests/scientific/`, or a `known (Dn)` row of the release gate). A fix turns the reproduction into a failure until its marker is removed. Tests under `tests/scientific/` that need no real resources run in CI. The ones in `test_real_resources.py`, and the release gate, need the real models. D1 is a characterised precision effect, not a defect, so it has no expected failure.
 
 | ID | Discrepancy | Severity | Release blocker (validator's view) | Maintainer disposition |
 | --- | --- | --- | --- | --- |
-| [D3](#d3-the-similarity-split-does-not-measure-homology) | The similarity-aware split links unrelated RNAs of 150 nt or more and misses close relatives of tRNA length | High | Yes, for the similarity-aware split claim | |
-| [D2](#d2-comparison-intervals-labelled-95-under-cover-at-small-held-out-sizes) | Comparison intervals labelled 95% cover the truth 31–82% of the time with 5 held-out units; resampling ignores the split's grouping | High | Yes, for the "95%" label below 30 units | |
-| [D6](#d6-regression-probes-can-select-an-untrained-epoch) | Regression probes selected by validation Spearman can keep an almost untrained epoch that is worse than the training mean | Medium | No, if the default changes or a warning is shown before release | |
-| [D4](#d4-atlas-evidence-does-not-mark-the-selected-fit) | Atlas evidence shows four non-selected candidate features per concept with their test AUPRC and no rank | Medium | No; small fix recommended before release | |
-| [D1](#d1-atlas-results-at-bf16-depend-on-the-device) | Atlas results at the released BF16 precision differ between CPU and Apple GPU | Medium | No, with the recommended labelling | |
-| [D8](#d8-160m-beta-heads-declare-bf16-inputs-studio-supplies-fp32) | Three 160M-Beta head cards declare BF16 input states; Studio supplies FP32 states | Low–Medium | No; needs a decision with the RiboLoop authors | |
-| [D5](#d5-the-secondary-structure-map-reports-05-for-self-pairs) | The secondary-structure probability map reports 0.5 for self-pairs | Low | No | |
-| [D7](#d7-sae-backbones-are-downloaded-twice) | SAE backbones are downloaded a second time, although their weights are byte-identical to the model pins | Low (storage) | No | |
+| [D3](#d3-the-similarity-split-is-not-a-homology-control) | The similarity-aware split links unrelated RNAs of 150 nt or more and misses close relatives of tRNA length | High | Yes, for the similarity-aware split claim | Fix for v1.0, release blocker. The similarity split must group by sequence identity under alignment, with a guard when one component holds most records; the k-mer set method is removed or renamed for what it is. |
+| [D2](#d2-comparison-intervals-labelled-95-under-cover-at-small-held-out-sizes) | Comparison intervals labelled 95% under-cover in simulation at small held-out sizes; resampling ignores the split's grouping | High | Yes, for the "95%" label | Fix for v1.0, release blocker for the label. The resampling unit follows the split's unit, and the interval is not labelled 95% where it does not cover. |
+| [D6](#d6-regression-probe-selection-can-keep-a-head-worse-than-the-training-mean) | Regression probes selected by validation Spearman can keep an epoch that is worse than the training mean on validation and test | Medium | No, if the default changes or a warning is shown before release | Fix for v1.0. Regression probes select the epoch by validation loss, and a result worse than its baseline is flagged. |
+| [D4](#d4-atlas-evidence-does-not-mark-the-selected-fit) | Atlas evidence shows four non-selected candidate features per concept with their test AUPRC and no rank | Medium | No; small fix recommended before release | Fix for v1.0 as a labelling change on the Atlas evidence (candidate fits shown as candidates, ordered, with the ordering stated). |
+| [D8](#d8-160m-beta-heads-declare-bf16-inputs-studio-supplies-fp32) | Three 160M-Beta head cards declare BF16 input states; Studio supplies FP32 states | Low–Medium | No | Fix for v1.0: Studio follows the precision the head card declares. |
+| [D1](#d1-atlas-results-at-bf16-depend-on-the-device) | Atlas results at the released BF16 precision differ between CPU and Apple GPU (a precision effect, not a defect) | Medium | No, with labelling | Accept for v1.0 with labelling: precision and device recorded in provenance and explained in the user guide. |
+| [D5](#d5-the-secondary-structure-map-reports-05-for-self-pairs) | The secondary-structure probability map reports 0.5 for self-pairs | Low | No | Fix for v1.0 (self-pairs carry no probability). |
+| [D7](#d7-sae-backbones-are-downloaded-twice) | SAE backbones are downloaded a second time, although their weights are byte-identical to the model pins | Low (storage) | No | Fix if time allows in v1.0, otherwise v1.1; not a blocker. |
 
-## D3. The similarity split does not measure homology
+## D3. The similarity split is not a homology control
 
-**Reproduction.** `tests/scientific/test_split_leakage.py::test_default_similarity_rule_does_not_link_unrelated_long_rnas` and `::test_default_similarity_rule_links_close_relatives_of_trna_length` (CI). Rule under test: `isd_studio/bench.py::_similarity_groups` with the defaults k = 3 and Jaccard ≥ 0.8.
+**Reproduction.** `tests/scientific/test_split_leakage.py::test_default_similarity_rule_does_not_link_unrelated_long_rnas` and `::test_default_similarity_split_keeps_close_relatives_of_trna_length_together` (CI). Rule under test: `isd_studio/bench.py::_similarity_groups` with the defaults k = 3 and Jaccard ≥ 0.8.
 
-**Measured.** Share of sequence pairs linked by the default rule (200 random pairs per cell):
+**Measured.** Share of sequence pairs linked by the default rule (200 random pairs per cell; relatives made by random substitution):
 
 | Length (nt) | Unrelated random RNAs | 95% identity | 90% identity | 80% identity |
 | ---: | ---: | ---: | ---: | ---: |
@@ -28,17 +33,25 @@ The maintainer disposition column is for the owner.
 | 150 | 0.69 | 1.00 | 1.00 | 0.95 |
 | ≥ 300 | 1.00 | 1.00 | 1.00 | 1.00 |
 
-A sequence of length L has at most 64 distinct 3-mers. Beyond about 150 nt nearly all are present, so the Jaccard index of any two RNAs tends to 1. On the 26 natural test RNAs published with the 160M-Beta ncRNA head (13 Rfam classes, 67–477 nt), the default rule merges 17 RNAs from 10 different classes into one component. The split then follows length rather than relatedness. Longer k does not rescue a Jaccard threshold of 0.8: at k = 5 or 7, only 0–34% of 95%-identity pairs are linked.
+There are only 64 possible 3-mers. Beyond about 150 nt nearly all of them are present in any RNA, so the Jaccard index of any two RNAs tends to 1. On the 26 natural test RNAs published with the 160M-Beta ncRNA head (13 Rfam classes, 67–477 nt), the default rule merges 17 RNAs from 10 different classes into one component, so the split follows length rather than relatedness. A longer k does not rescue a Jaccard threshold of 0.8: at k = 5 or 7, only 0–34% of 95%-identity pairs are linked.
 
-**Why it matters.** The similarity split is Studio's protection against homology leakage, the main way held-out RNA metrics become optimistic. For short RNAs it lets close relatives sit in train and test. For long RNAs it collapses the data into one component, which can make a split impossible or assign most records to one partition for reasons unrelated to homology. Reports then attribute the result to a "similarity-aware" protocol.
+The code does what its documentation says: it measures shared k-mers, not aligned nucleotide identity (`bench-probes.md`). The defect is offering this method as the similarity-aware leakage control.
 
-**Proposed fix.** Link records by pairwise alignment identity (for example a banded global alignment with identity ≥ 80% over the shorter sequence, the convention of CD-HIT-EST and RNA benchmark papers), optionally through an external clusterer (MMseqs2 or CD-HIT-EST). Report the number and size of components, and refuse or warn when the largest component holds more than half of the records. Until then, document the rule as a 3-mer composition filter and limit its use to short sequences.
+**Why it matters.** Homology leakage is the main way held-out RNA metrics become optimistic. For short RNAs, the rule lets close relatives sit in train and test. For long RNAs it collapses the data into one component, which can make a split impossible or put most records in one partition for reasons unrelated to homology. Reports then attribute the result to a "similarity-aware" protocol.
+
+**Proposed fix.** Link records by pairwise alignment identity: for example, a banded global alignment with identity ≥ 80% over the shorter sequence, as used by CD-HIT-EST, optionally through an external clusterer (MMseqs2 or CD-HIT-EST). Report the number and size of the components, and refuse or warn when the largest component holds more than half of the records.
+
+Even an identity threshold is not a family definition. RNA family members often share well under 80% sequence identity, so family or Rfam labels with the group split remain the better control when they are available.
 
 ## D2. Comparison intervals labelled 95% under-cover at small held-out sizes
 
-**Reproduction.** `tests/scientific/test_metrics_and_bootstrap.py::test_report_interval_has_nominal_coverage_at_five_units` and `::test_comparison_resamples_the_split_unit_by_default` (CI). Simulation: `docs/development/validation/analysis/bootstrap_methods.py` (2,000 test sets per size, 1,000 resamples each). It reproduces `examples/bench/bootstrap_coverage.py` exactly (0.806/0.323, 0.867/0.516, 0.918/0.888, 0.944/0.945). The release gate's two comparisons had 9 and 2 units.
+**Reproduction.**
+- `tests/scientific/test_metrics_and_bootstrap.py::test_report_interval_has_nominal_coverage_at_five_units` (CI) runs Studio's own `_bootstrap` in a reduced simulation.
+- `tests/scientific/test_comparison_unit.py::test_comparison_resamples_the_unit_the_split_kept_together[group]` (CI) asserts that a comparison of heads trained on a group split resamples groups.
+- The release gate's report rows, with 9 and 2 units.
+- Simulation: `docs/development/validation/analysis/bootstrap_methods.py`, with 2,000 test sets per size and 1,000 resamples each. It reproduces `examples/bench/bootstrap_coverage.py` exactly (0.806/0.323, 0.867/0.516, 0.918/0.888, 0.944/0.945).
 
-**Measured.** Coverage of nominal 95% intervals for the paired difference, and how often a true null is rejected at the 5% level:
+**Measured, under the simulation's assumptions.** In the main case, the per-record errors of two regression heads are correlated Gaussians, and two classification heads disagree on about 10% of records. Coverage of nominal 95% intervals for the paired difference, and how often a true null is rejected at the 5% level:
 
 | Units | RMSE: percentile (Studio) | RMSE: delta-method t | RMSE: bootstrap-t | RMSE null rejected: percentile / delta-t / exact sign-flip | Accuracy: percentile (Studio) | Accuracy: Newcombe | Accuracy: Bonett–Price |
 | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: |
@@ -47,19 +60,38 @@ A sequence of length L has at most 64 distinct 3-mers. Beyond about 150 nt nearl
 | 30 | 0.924 | 0.945 | 0.940 | 0.077 / 0.058 / 0.045 | 0.877 | 0.990 | 0.991 |
 | 100 | 0.937 | 0.944 | 0.945 | 0.060 / 0.059 / 0.052 | 0.958 | 0.968 | 0.968 |
 
-BCa intervals do no better than percentile ones (0.813 and 0.311 at 5 units). Bootstrap-t reaches 0.92 at 5 units but its intervals are three times wider (3.26 vs 1.02). For accuracy, the percentile interval at 5 units usually collapses to [0, 0] whenever both heads agree on every record, hence 31% coverage of a true difference of 0.05. With families in the held-out set (4 records per family, intra-class correlation 0.5), record-level resampling covers 80–83% at 20–120 records and does not improve with more records. Group resampling covers 83%, 88% and 92% with 5, 10 and 30 groups.
+Heavy-tailed case: the same design, with each record's errors multiplied by a scale shared by both heads (Student t errors with 5 degrees of freedom, as when some records are hard for every head):
 
-**Why it matters.** Studio exports these intervals as 95% confidence statements in `report.md`, `figure.svg` and `metrics.json`. Below 30 units the report now says "indicative only", but the label, the figure and the JSON `confidence: 0.95` still claim nominal coverage. With RMSE at 5 units, the percentile test would declare a difference between two equally good heads one time in five. Resampling records after a group or similarity split ignores the clustering the split was designed to respect.
+| Units | RMSE: percentile (Studio) | RMSE: BCa | RMSE: bootstrap-t | RMSE: delta-method t | Null rejected: percentile / delta-t / exact sign-flip |
+| ---: | ---: | ---: | ---: | ---: | --- |
+| 5 | 0.808 | 0.783 | 0.906 | 0.915 | 0.180 / 0.066 / 0.000 |
+| 10 | 0.867 | 0.829 | 0.896 | 0.913 | 0.119 / 0.081 / 0.045 |
+| 30 | 0.912 | 0.871 | 0.915 | 0.928 | 0.089 / 0.072 / 0.054 |
+| 100 | 0.909 | 0.877 | 0.899 | 0.923 | 0.067 / 0.054 / 0.045 |
 
-**Proposed fix.**
-- Accuracy difference: report the exact McNemar test on discordant pairs and a Newcombe (method 10) or Bonett–Price interval. Both are conservative at small n and near nominal at 100.
-- RMSE difference: report a delta-method t interval on per-record influence values (0.92 at 5 units, 0.945 at 30, same width scale as now), plus an exact paired sign-flip test on squared-error differences. The sign-flip test cannot reach p < 0.05 two-sided with 5 or fewer non-tied records, and should say so.
-- Default the bootstrap unit to the split's unit (`group` for group splits; similarity components once they are exposed as units), and record the unit used.
-- Below about 10 units, omit interval endpoints from the figure and state the exact test result instead.
+With heavy tails, no interval reaches 95% even at 100 units: the delta-method t interval comes closest (0.91–0.93), and BCa is worst. Only the exact sign-flip test keeps its error rate near 5%.
 
-## D6. Regression probes can select an untrained epoch
+The 31–82% coverage figures at 5 units are specific to this simulation; real held-out sets will differ. The pattern is general: percentile intervals are too narrow when units are few, and for accuracy the interval collapses to [0, 0] whenever both heads agree on every resampled record. BCa does no better than percentile (0.813 and 0.311 at 5 units). Bootstrap-t reaches 0.92 at 5 units, but its intervals are three times wider (3.26 against 1.02).
 
-**Reproduction.** `tests/scientific/test_real_resources.py::test_regression_probe_beats_the_training_mean_on_the_train_example` (real resources). Release gate rows "GC panel regression, random split seed 1/3". Analysis: `docs/development/validation/analysis/probe_selection.py`. It runs Studio's `probe_worker.fit` and a re-implementation that differs only in the selection rule; the re-implementation reproduced Studio's selected epoch and predictions exactly in all 36 configurations.
+With families in the held-out set (4 records per family, intra-class correlation 0.5), record-level resampling covers 80–83% at 20–120 records and does not improve with more records. Group resampling alone reaches only 83% at 5 groups, 88% at 10 and 92% at 30. Following the split's unit is necessary but not sufficient with few groups.
+
+**Why it matters.** Studio exports these intervals as 95% confidence statements in `report.md`, `figure.svg` and `metrics.json`. Below 30 units the report says "indicative only", but the label, the figure and the JSON `confidence: 0.95` still claim nominal coverage. In the simulation, with RMSE at 5 units, the percentile test declared a difference between two equally good heads one time in five. Resampling records after a group or similarity split ignores the clustering the split was designed to respect.
+
+**Proposed fix (for the follow-up to choose from, with the evidence above).**
+- Accuracy difference: the exact McNemar test on discordant pairs, with a Newcombe (method 10) or Bonett–Price interval. Both are conservative at small n and near nominal at 100 in the simulation.
+- RMSE difference: a delta-method t interval on per-record influence values, plus an exact paired sign-flip test on squared-error differences. The delta-method interval reached 0.92 at 5 units on Gaussian errors, but only 0.91–0.93 at every size with t(5) errors. Label it with the coverage it can claim, and prefer the exact test for the decision. The sign-flip test cannot reach p < 0.05 two-sided with 5 or fewer non-tied records, and should say so.
+- Resample the split's unit by default (`group` for group splits; similarity components once they are exposed as units), record the unit used, and report how many units there are.
+- Below about 10 units, show the exact test result instead of interval endpoints.
+
+## D6. Regression probe selection can keep a head worse than the training mean
+
+**Reproduction.**
+- `tests/scientific/test_real_resources.py::test_regression_selection_never_keeps_a_head_worse_than_the_mean` (real resources).
+- Release gate row "regression epoch selection never keeps a head worse than the training mean on validation".
+
+Both assert the rule itself, over the Train example's predefined split and random seeds 1–5: whenever some epoch beats the training-mean baseline on validation MSE, the selected epoch must too.
+
+Analysis: `docs/development/validation/analysis/probe_selection.py` runs Studio's `probe_worker.fit` and a re-implementation that differs only in the selection rule. The re-implementation reproduced Studio's selected epoch and predictions exactly in all 36 configurations.
 
 **Measured.** Train example panel (60 synthetic RNAs, 40/10/10), 10M-Alpha K = 12, linear probe, 50 epochs, learning rate 0.01:
 
@@ -72,37 +104,54 @@ BCa intervals do no better than percentile ones (0.813 and 0.311 at 5 units). Bo
 | Random, seed 4 | epoch 44, 0.069 | epoch 44, 0.069 | 0.077 | 0.214 | 0.025 |
 | Random, seed 5 | epoch 39, 0.072 | epoch 50, 0.074 | 0.074 | 0.176 | 0.026 |
 
-At epoch 1 the probe is an almost random projection. Because GC content dominates the embedding's variance, such a projection already ranks the 9–10 validation records with Spearman 0.95–0.98. No later epoch strictly exceeds that value, and the tie-break on validation loss applies only to equal Spearman values, so the first epoch is kept. The same happened with 240 records (random seed 3: epoch 1, RMSE 0.512) and not with 960. The MLP probe showed it once at 60 records (seed 4: epoch 1, RMSE 0.661). This is the selection criterion interacting with a small validation set, not a code defect. Studio's scaling and reuse are correct (later epochs have calibration slope near 1), and the embeddings carry the signal (ridge RMSE 0.009–0.027).
+How the failure happens:
+- "Epoch 1" is the probe after a single optimiser step from its random initialisation.
+- Because GC content dominates the embedding's variance, that probe already ranks the 9–10 validation records with Spearman 0.95–0.98.
+- No later epoch strictly exceeds that value, and the tie-break on validation loss applies only to equal Spearman values, so the first epoch is kept.
+
+The same happened with 240 records (random seed 3: epoch 1, RMSE 0.512) but not with 960. The MLP probe showed it once at 60 records (seed 4: epoch 1, RMSE 0.661).
+
+This is the selection criterion interacting with a small validation set. On this one synthetic panel, later epochs are well calibrated (slope near 1) and closed-form ridge regression on the same embeddings reaches RMSE 0.009–0.027. That is evidence that Studio's scaling and reuse behave correctly and that the embeddings carry the signal; it was not tested on other targets.
 
 **Why it matters.** Studio's comparison reports use RMSE as the primary regression metric, while the head was chosen by a scale-free criterion. A user can receive a saved, reusable head whose predictions are systematically miscalibrated and worse than predicting the training mean, with nothing flagging it.
 
-**Proposed fix.** Select regression epochs by validation MSE by default; keep Spearman selection as an option labelled as the RiboLoop-Bench rule for rank-based benchmarks. In either mode, warn in the result and report when the selected head is worse than the training-mean baseline on validation, and report the calibration slope.
+**Proposed fix.** Select regression epochs by validation MSE. If Spearman selection is kept as an option for reproducing RiboLoop-Bench rank-based tasks, label it so. In either mode, flag a result whose selected head is worse than the training-mean baseline, and report the calibration slope.
 
 ## D4. Atlas evidence does not mark the selected fit
 
 **Reproduction.** `tests/scientific/test_atlas_conventions.py::test_evidence_distinguishes_the_selected_fit_from_other_candidates` (CI). Release gate rows "selected fit marked" (11 SAEs).
 
-**Measured.** Each published concept report lists 5 candidate features. Rank 1 is the aligned feature chosen by the Atlas protocol (top 20 by training AUPRC, best on validation AUPRC, test read once); the index's fit equals rank 1 for all 792 concept–dictionary pairs, within the index's 4-decimal rounding. `isd_studio/atlas/library.py::associations` returns all five as evidence rows with `metric: test_auprc`, but without `rank`, a selected flag or the validation AUPRC. For example, the 10M16X-Final tRNA-anticodon concept selects feature 6608 (test AUPRC 0.943), while the non-selected candidate 9202 shows test AUPRC 1.0.
+**Measured.** Each published concept report lists 5 candidate features. Rank 1 is the aligned feature chosen by the Atlas protocol: the top 20 by training AUPRC, the best of those on validation AUPRC, and test read once. The index's fit equals rank 1 for all 792 concept–dictionary pairs, within the index's 4-decimal rounding.
+
+`isd_studio/atlas/library.py::associations` returns all five candidates as evidence rows with `metric: test_auprc`, but without `rank`, a selected flag or the validation AUPRC. For example, the 10M16X-Final tRNA-anticodon concept selects feature 6608 (test AUPRC 0.943), while the non-selected candidate 9202 shows test AUPRC 1.0.
 
 **Why it matters.** A user who compares features by the displayed test AUPRC is selecting on the test set, and may report a candidate that the published protocol rejected on validation. The numbers are copied correctly (0 mismatches against the reports); the problem is the missing context.
 
-**Proposed fix.** Carry `rank` and `selected = (rank == 1)` from the report, and show the training and validation AUPRC alongside test. Label non-selected candidates as such in the evidence viewer and exports.
+**Proposed fix.** Carry `rank` and `selected = (rank == 1)` from the report, and show the training and validation AUPRC alongside test. Label non-selected candidates as candidates, ordered by rank, with the ordering rule stated.
 
 ## D1. Atlas results at BF16 depend on the device
 
-**Reproduction.** `tests/scientific/test_real_resources.py::test_atlas_feature_track_agrees_between_cpu_and_accelerator` (real resources, Apple GPU). Release gate row `determinism · atlas CPU vs MPS` and area `lead 1`. Studio's own MPS path is correct: on MPS it equals the released helper on MPS (gate rows `atlas … (mps)`).
+This is a characterised precision effect, not a defect; it has no expected-failure test.
 
-**Measured.** See [lead 1 in the report](README.md#lead-1-atlas-on-apple-gpu). At FP32, MPS and CPU agree to a relative L2 of 3e-6 in the SAE-site activations, and no published-threshold call changes. At the released BF16 precision, 0.9–2.8% of the published-threshold calls of the 72 selected concept features change between CPU and MPS, over six dictionaries and four inputs. The mean TopK overlap per nucleotide is 0.96–0.98. BF16 versus FP32 on the CPU alone changes 0.6–3.6% of calls. Feature 6608 of 10M16X-Final at G37 of yeast tRNA-Phe is 0 on CPU and 0.21 on MPS.
+**Evidence.**
+- Release gate rows `determinism · atlas CPU vs mps` and area `lead 1`.
+- `tests/scientific/test_real_resources.py::test_atlas_on_the_accelerator_matches_upstream_on_the_same_device` shows that Studio's own MPS path is correct: on MPS it equals the released helper on MPS. The gate's `atlas … (mps)` rows show the same.
+
+**Measured.** See [lead 1 in the report](README.md#lead-1-atlas-on-apple-gpu). The sample is six dictionaries and four inputs on one machine:
+- At FP32, MPS and CPU agree to a relative L2 of at most 3.4e-6 in the SAE-site activations, and no published-threshold call changes.
+- At the released BF16 precision, 0.9–2.8% of published-threshold calls of the selected concept features change between CPU and MPS. The mean TopK overlap per nucleotide is 0.96–0.98.
+- BF16 against FP32 on the CPU alone changes 0.6–3.6% of calls.
+- Feature 6608 of 10M16X-Final at G37 of yeast tRNA-Phe is 0 on CPU and 0.21 on MPS.
 
 **Why it matters.** Without a precision notice, two users running the same inspection on different machines can see a feature fire or not at a position, and attribute the difference to biology.
 
-**Proposed fix.** Keep BF16 as the published default, record device and precision with every Atlas result (already done), and show a notice that BF16 calls within a few percent of a threshold can change between devices. Offer an FP32 mode for cross-device reproducibility. Do not refuse MPS: at BF16 it is no less faithful to the FP32 computation than the CPU is.
+**Proposed handling.** Keep BF16 as the published default, record device and precision with every Atlas result (already done), and explain in the user guide that BF16 calls within a few percent of a threshold can change between devices. An FP32 mode would give cross-device reproducibility. Refusing MPS would not help: BF16 on CPU differs from the FP32 computation as much as BF16 on MPS does.
 
 ## D5. The secondary-structure map reports 0.5 for self-pairs
 
 **Reproduction.** `tests/scientific/test_real_resources.py::test_secondary_structure_map_has_no_self_pair_probability` (real resources); release gate rows "secondary_structure self-pairs".
 
-**Measured.** Every diagonal entry of `pair_probabilities` is exactly 0.5 for all four checkpoints. The released head zeroes the diagonal logit, and sigmoid(0) = 0.5. Candidate pairs are unaffected (strict upper triangle).
+**Measured.** Every diagonal entry of `pair_probabilities` is exactly 0.5 for all four checkpoints. The released head zeroes the diagonal logit, and sigmoid(0) = 0.5. Candidate pairs are unaffected, because they come from the strict upper triangle.
 
 **Why it matters.** The exported matrix is described as base-pair probabilities. A downstream user summing row probabilities, or plotting the map, sees a 0.5 probability that each nucleotide pairs with itself.
 
@@ -120,9 +169,9 @@ At epoch 1 the probe is an almost random projection. Because GC content dominate
 
 ## D8. 160M-Beta heads declare BF16 inputs; Studio supplies FP32
 
-**Reproduction.** Release gate rows "160M-Beta … at the head card's BF16 input precision". The reference reruns the released head on upstream states computed with the backbone at BF16 and compares the result with Studio's export.
+**Reproduction.** Release gate rows "160M-Beta … follows the head card's BF16 input precision". On one unpadded record, the row asks whether Studio's output is closer to the upstream result with the backbone at BF16 or at FP32. A simulated Studio that runs these heads through upstream's BF16 path matches the BF16 reference exactly, so a fix flips the row. The rows "size of the BF16 input effect" characterise the difference on five records.
 
-**Measured.** The head cards of the 160M-Beta ncRNA classification, secondary-structure and PUM2 heads set `input.precision: bfloat16`; the 10M, 100M and 33M heads set none, and every interface head sets `float32`. Studio, like the upstream `riboloop.heads` usage example, runs the backbone at FP32 for all heads. On the gate's fixtures, BF16 states change:
+**Measured.** The head cards of the 160M-Beta ncRNA classification, secondary-structure and PUM2 heads set `input.precision: bfloat16`. The 10M, 100M and 33M heads set none, and every interface head sets `float32`. Studio, like the upstream `riboloop.heads` usage example, runs the backbone at FP32 for all heads. On the gate's fixtures, BF16 states change:
 - class probabilities by up to 0.016;
 - PUM2 probabilities by up to 0.019;
 - base-pair probabilities by up to 0.020, enough to move 20 candidate pairs across the 0.5 threshold over five RNAs.
@@ -131,5 +180,4 @@ No top class changed.
 
 **Why it matters.** If these heads were trained and evaluated on BF16 states, Studio's FP32 inputs are slightly out of distribution, and its outputs differ from the published evaluation by about 0.02 in probability. Near the structure threshold, that changes which pairs are reported. The effect is small for confident predictions.
 
-**Proposed fix.** Confirm with the RiboLoop authors which precision the 160M-Beta heads expect. If BF16, run the backbone at the precision the head card declares, and record the precision in the result, as Atlas already does. Otherwise correct the head cards.
-
+**Proposed fix.** Run the backbone at the precision the head card declares, and record the precision in the result, as Atlas already does.

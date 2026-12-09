@@ -1,53 +1,59 @@
 # Scientific validation and hardware benchmarks (v1.0)
 
-This report records how ISD Studio's scientific results were checked against named upstream references with the real RiboLoop models, and how Studio performs on the hardware that was available. It covers [issue #24](https://github.com/mbzuai-pai/ISD-Studio/issues/24) (S19). Every number below can be regenerated with the commands in [Rerun the validation](#rerun-the-validation). Where Studio and a reference disagree, the entry links to [the discrepancy list](discrepancies.md), which has an empty column for the maintainer's disposition.
+This report records how ISD Studio's scientific results were checked against named upstream references with the real RiboLoop models, and how Studio performs on the hardware that was available. It covers [issue #24](https://github.com/mbzuai-pai/ISD-Studio/issues/24) (S19). Every number below can be regenerated with the commands in [Rerun the validation](#rerun-the-validation). Where Studio and a reference disagree, the entry links to [the discrepancy list](discrepancies.md), which records the maintainer's disposition of each.
 
-Validated: Studio at commit `d67e7d9` (main `014601c`, which includes MCP from #46, plus the validation code), on 2026-12-09. Hardware measured at `146e0da` (no Studio change between them).
+Validated: Studio at commit `72e07d9` (main `014601c`, which includes MCP from #46, plus the validation code), on 2026-12-09. Hardware measured at `146e0da` (no Studio change between them).
 
 ## Summary
 
-The release gate ran 596 checks on CPU and the Apple GPU (Apple M4 Max) in 28 minutes. None failed unexpectedly. 30 rows are expected failures that reproduce a listed discrepancy, and 21 rows characterise behaviour without a pass criterion.
+The release gate ran 615 checks on CPU and the Apple GPU (Apple M4 Max) in 35 minutes and exited 0. That count includes one row-manifest check per area. Results by status:
 
-| Area | Checks | Pass | Fail | Known discrepancy | Characterisation |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Foundation checkpoints | 31 | 27 | 0 | 0 | 4 (D7) |
-| Embeddings | 48 | 48 | 0 | 0 | 0 |
-| Prediction workflows | 143 | 129 | 0 | 14 (D5, D8) | 0 |
-| Atlas activations, attention, stages | 194 | 194 | 0 | 0 | 0 |
-| Concept evidence and published examples | 112 | 101 | 0 | 11 (D4) | 0 |
-| Probes, splits, metrics, reports | 23 | 19 | 0 | 4 (D2, D6) | 0 |
-| SDK, CLI, MCP and HTTP-route agreement | 11 | 11 | 0 | 0 | 0 |
-| Determinism | 12 | 10 | 0 | 1 (D1) | 1 |
-| Lead 1 (precision across devices) | 22 | 6 | 0 | 0 | 16 |
+- 554 passed and none failed;
+- 28 are expected failures that reproduce a listed defect (D2, D4, D5, D6, D8);
+- 33 characterise behaviour without a pass criterion;
+- none was "not run" or "not verified".
 
-| Discrepancy | Severity | Validator's blocker view |
-| --- | --- | --- |
-| [D3](discrepancies.md#d3-the-similarity-split-does-not-measure-homology) Similarity split links unrelated RNAs ≥ 150 nt, misses close tRNA-length relatives | High | Yes |
-| [D2](discrepancies.md#d2-comparison-intervals-labelled-95-under-cover-at-small-held-out-sizes) "95%" comparison intervals cover 31–82% at 5 units; record resampling ignores groups | High | Yes, for the label |
-| [D6](discrepancies.md#d6-regression-probes-can-select-an-untrained-epoch) Regression probes can keep an untrained epoch worse than the training mean | Medium | No, if the default changes or a warning is shown |
-| [D4](discrepancies.md#d4-atlas-evidence-does-not-mark-the-selected-fit) Atlas evidence does not mark the protocol-selected fit | Medium | No |
-| [D1](discrepancies.md#d1-atlas-results-at-bf16-depend-on-the-device) Atlas BF16 results depend on the device | Medium | No, with labelling |
-| [D8](discrepancies.md#d8-160m-beta-heads-declare-bf16-inputs-studio-supplies-fp32) 160M-Beta head cards declare BF16 inputs; Studio supplies FP32 | Low–Medium | No; decide with upstream |
-| [D5](discrepancies.md#d5-the-secondary-structure-map-reports-05-for-self-pairs) Secondary-structure map reports 0.5 for self-pairs | Low | No |
-| [D7](discrepancies.md#d7-sae-backbones-are-downloaded-twice) SAE backbones downloaded twice (identical weights) | Low | No |
+| Area | Checks | Pass | Fail | Known discrepancy | Characterisation | Not run |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Foundation checkpoints | 32 | 28 | 0 | 0 | 4 (D7) | 0 |
+| Embeddings | 49 | 49 | 0 | 0 | 0 | 0 |
+| Prediction workflows | 150 | 130 | 0 | 14 (D5, D8) | 6 (D8 size) | 0 |
+| Atlas activations, attention, stages | 195 | 195 | 0 | 0 | 0 | 0 |
+| Concept evidence and published examples | 113 | 102 | 0 | 11 (D4) | 0 | 0 |
+| Probes, splits, metrics, reports | 28 | 20 | 0 | 3 (D2, D6) | 5 | 0 |
+| SDK, CLI, MCP and HTTP-route agreement | 12 | 12 | 0 | 0 | 0 | 0 |
+| Determinism | 13 | 11 | 0 | 0 | 2 (incl. D1) | 0 |
+| Lead 1 (precision across devices) | 23 | 7 | 0 | 0 | 16 | 0 |
 
-Studio reproduces the upstream RiboLoop calculations wherever it reimplements or wraps them, on CPU and on the Apple GPU:
+| Discrepancy | Severity | Validator's blocker view | Maintainer disposition |
+| --- | --- | --- | --- |
+| [D3](discrepancies.md#d3-the-similarity-split-is-not-a-homology-control) Similarity split links unrelated RNAs ≥ 150 nt, misses close tRNA-length relatives | High | Yes | Fix for v1.0; release blocker |
+| [D2](discrepancies.md#d2-comparison-intervals-labelled-95-under-cover-at-small-held-out-sizes) "95%" comparison intervals under-cover in simulation (31–82% at 5 units); record resampling ignores groups | High | Yes, for the label | Fix for v1.0; blocker for the label |
+| [D6](discrepancies.md#d6-regression-probe-selection-can-keep-a-head-worse-than-the-training-mean) Regression probe selection can keep an epoch worse than the training mean | Medium | No, if the default changes or a warning is shown | Fix for v1.0 |
+| [D4](discrepancies.md#d4-atlas-evidence-does-not-mark-the-selected-fit) Atlas evidence does not mark the protocol-selected fit | Medium | No | Fix for v1.0 (labelling) |
+| [D1](discrepancies.md#d1-atlas-results-at-bf16-depend-on-the-device) Atlas BF16 results depend on the device (precision effect, not a defect) | Medium | No, with labelling | Accept for v1.0 with labelling |
+| [D8](discrepancies.md#d8-160m-beta-heads-declare-bf16-inputs-studio-supplies-fp32) 160M-Beta head cards declare BF16 inputs; Studio supplies FP32 | Low–Medium | No | Fix for v1.0 |
+| [D5](discrepancies.md#d5-the-secondary-structure-map-reports-05-for-self-pairs) Secondary-structure map reports 0.5 for self-pairs | Low | No | Fix for v1.0 |
+| [D7](discrepancies.md#d7-sae-backbones-are-downloaded-twice) SAE backbones downloaded twice (identical weights) | Low | No | v1.0 if time allows, else v1.1 |
+
+**Scope.** One machine (Apple M4 Max), CPU and Apple GPU; at most six records per check; the default training seed of each head; the pinned revisions below. Within that scope, Studio agrees with the upstream RiboLoop calculations it wraps:
 
 - embeddings of all four checkpoints;
 - the five prediction workflows on all four checkpoints;
-- the Atlas activations, attention and stage metrics of all 11 SAEs;
+- attention and stage metrics of all 11 SAEs, recomputed independently;
+- SAE activations, through the same published helper Studio uses, so this part checks wiring rather than an independent recomputation;
 - the published Atlas concept evidence, including 44 published example peaks at their published positions.
 
-The same results come back through the Python SDK, the CLI, MCP and the HTTP routes, and repeated runs are bitwise identical.
+The SDK, the CLI, MCP and the HTTP routes return the same results. Two repeated runs on this machine were bitwise identical on each device.
 
 The open problems are in the statistics around the models, not in the model calls:
 
-- the similarity-aware split does not measure homology ([D3](discrepancies.md#d3-the-similarity-split-does-not-measure-homology));
-- comparison intervals labelled 95% under-cover at the held-out sizes Studio's own examples use ([D2](discrepancies.md#d2-comparison-intervals-labelled-95-under-cover-at-small-held-out-sizes));
-- regression probe selection can keep an untrained epoch ([D6](discrepancies.md#d6-regression-probes-can-select-an-untrained-epoch));
+- the similarity-aware split uses shared 3-mers, as documented, which does not control homology ([D3](discrepancies.md#d3-the-similarity-split-is-not-a-homology-control));
+- comparison intervals labelled 95% under-cover, in simulation, at the held-out sizes Studio's own examples use ([D2](discrepancies.md#d2-comparison-intervals-labelled-95-under-cover-at-small-held-out-sizes));
+- regression probe selection can keep an epoch (even epoch 1, after one optimiser step) that is worse than the training mean ([D6](discrepancies.md#d6-regression-probe-selection-can-keep-a-head-worse-than-the-training-mean));
 - Atlas evidence omits which candidate fit the published protocol selected ([D4](discrepancies.md#d4-atlas-evidence-does-not-mark-the-selected-fit)).
 
-Atlas results at the released BF16 precision depend on the device ([D1](discrepancies.md#d1-atlas-results-at-bf16-depend-on-the-device)); the cause is the precision, not the Apple GPU.
+Atlas results at the released BF16 precision depend on the device ([D1](discrepancies.md#d1-atlas-results-at-bf16-depend-on-the-device)). This is a characterised precision effect, not a defect, and is accepted with labelling.
 
 ## References, revisions and fixtures
 
@@ -71,15 +77,23 @@ Downloaded for this validation, through Studio's own resource manager into a scr
 
 ## Tolerances
 
-- **FP32 model outputs, 2e-4 absolute.** Studio runs records in padded batches of four on the provider's kernels; the reference runs one record per forward. Padding changes matrix shapes and therefore floating-point summation order, so agreement is to rounding, not bitwise. Hidden states reach ±80 (160M-Beta), so 2e-4 is a relative bound of about 3e-6 at the largest values. It is the tolerance already documented in `model-resources.md` and `prediction-workflows.md`. Class labels, pair indices, variant mappings and IDs must match exactly; a candidate pair may differ only if its reference probability is within 2e-4 of the threshold.
-- **Atlas, 1e-5 absolute.** Studio and the reference run the same BF16 backbone and released helper on the same device (CPU or MPS), one sequence each, so only the attention reconstruction (FP32 from BF16 queries and keys) can differ. Differences between devices are characterised separately (lead 1).
+- **Embeddings, 2e-4 absolute (FP32).** Studio runs records in padded batches of four on the provider's kernels; the reference runs one record per forward. Padding changes matrix shapes and therefore floating-point summation order, so agreement is to rounding, not bitwise. Hidden states reach ±80 (160M-Beta), so 2e-4 is a relative bound of about 3e-6 at the largest values. It is the tolerance documented in `model-resources.md`. Observed: at most 6.8e-5.
+- **Prediction outputs, 5e-5 absolute.** These are probabilities and log-odds. The observed batch-against-single and CPU-against-MPS gaps reach 1.9e-5, and 5e-5 leaves room for kernel variation without admitting a real error. This is tighter than the 2e-4 documented in `prediction-workflows.md`. Class labels, pair indices, variant mappings and IDs must match exactly; a candidate pair may differ only if its reference probability is within 5e-5 of the threshold.
+- **Atlas, 1e-5 absolute.** Studio and the reference run the same BF16 backbone on the same device (CPU or MPS), one sequence each. SAE activations come from the same published `infer_sae.py` helper in both, so they confirm wiring: hook site, loop depth, valid positions and feature index. Attention, recomputed from hooked queries and keys with a separately written RoPE, and the stage RMS values from separate hooks are the independent checks. Differences between devices are characterised separately (lead 1).
 - **Published Atlas peaks, 3% relative; position exact.** The Atlas v2.1 reports round peaks to four decimals and were computed at BF16 on other hardware. Lead 1 shows BF16 itself moves values by about 1–2%.
 - **Metrics, 1e-12 absolute.** Both sides compute exactly from the same predictions in double precision.
 - **Reloaded regression heads, 1e-5 absolute.** Embeddings are recomputed in a different batch (see the FP32 tolerance above), and the head is applied in FP32.
 
 ## Results by area
 
-The release gate records one row per check with its reference, fixture, tolerance, measured value and status. The complete ledger for the run on CPU and Apple GPU is [results/results.md](results/results.md) (machine-readable: [results/results.json](results/results.json)). The tables below summarise it. `known (Dn)` rows are expected failures tied to a discrepancy.
+The release gate records one row per check with its reference, fixture, tolerance, measured value and status:
+
+- `known (Dn)` is an expected failure tied to a discrepancy;
+- `info` is a characterisation without a pass criterion;
+- `not run` marks a check that could not run, which fails the gate unless the caller allows that check by name (`--allow-not-run`);
+- `not verified (allowed)` is reserved for the optional raw-HTTP leg once the service requires a secret.
+
+Each area must also write exactly the number of rows its pinned resources imply (the `row manifest` rows), so an area that returns early fails. The complete ledger for the run on CPU and Apple GPU is [results/results.md](results/results.md) (machine-readable: [results/results.json](results/results.json)). The tables below summarise it. `known (Dn)` rows are expected failures tied to a discrepancy.
 
 ### Foundation checkpoints
 
@@ -120,7 +134,7 @@ Reference: the upstream backbone with one record per forward pass and the releas
 - PUM2: two NORAD windows and three random 100-mers;
 - mutation: four substitutions per record, at the first, middle and last position, and a second alternative at position 1.
 
-Each fixture ran single and as one batch. Tolerance: 2e-4 absolute; labels, ranking, pair indices, IDs and variant mapping exact.
+Each fixture ran single and as one batch. Tolerance: 5e-5 absolute (see Tolerances); labels, ranking, pair indices, IDs and variant mapping exact.
 
 | Workflow | 10M-Alpha CPU / MPS | 100M-Alpha CPU / MPS | 33M-Beta CPU / MPS | 160M-Beta CPU / MPS |
 | --- | --- | --- | --- | --- |
@@ -136,7 +150,7 @@ All 40 cells pass: maximum absolute difference over single and batch runs, with 
 - **Seed paths.** Every seed Studio offers resolves to a manifest entry with that seed.
 - **Input constraints (all refused before inference).** Secondary structure above 499 nt, PUM2 at 99 or 101 nt, seeds outside the released set, a seed for mutation scoring, a mismatched reference base, position 0, variants on another workflow, and K ≠ 12 with an Alpha head.
 - **Published test examples.** The 160M-Beta ncRNA head classifies all 26 of its published test examples correctly; the head card reports test accuracy 0.970 on 13,646 RNAs.
-- **Discrepancies.** The self-pair diagonal is 0.5 for every checkpoint and device (D5). BF16 inputs to the three 160M-Beta heads that declare them change probabilities by up to 0.02 (D8).
+- **Discrepancies.** The self-pair diagonal is 0.5 for every checkpoint and device (D5). For the three 160M-Beta heads whose cards declare BF16 inputs, Studio's output is closer to the FP32 than to the BF16 upstream result (D8). On five records, BF16 inputs change probabilities by up to 0.02 and move 20 candidate pairs.
 
 ### Atlas
 
@@ -178,11 +192,12 @@ This is the published-number reference for Atlas: Studio finds the published pea
 | Baselines | training majority / mean from the CSV | same | exact / 1e-6 | equal | pass |
 | Saved head reload | stored held-out predictions | `models.apply_probe` on the same sequences | labels exact; 1e-5 | labels identical; max abs 1.2e-7 | pass |
 | Train example (predefined) | `examples/train/expected.json` | GC panel, 60 RNAs | epoch 16, RMSE 0.1407 ± 1e-3 | epoch 16, RMSE 0.141 vs baseline 0.311 | pass |
-| Train example, random seeds 1 and 3 | training-mean baseline | same panel | beat the baseline | epoch 1; RMSE 0.329 and 0.520 vs 0.250 and 0.265 | known (D6) |
-| Comparison report (record and group units) | independent pairing from the exported CSV against the dataset; re-derived percentile bootstrap from the same seeded draws | jobs above; 9 and 2 units | CSV exact; endpoints 1e-12 | identical; endpoint difference 0 | pass |
+| Train example, random seeds 1–5 | training-mean baseline | same panel | characterisation | seeds 1 and 3 select epoch 1: test RMSE 0.329 and 0.520 against baselines 0.250 and 0.265 | info |
+| Epoch selection rule | validation MSE of every epoch against the training-mean baseline's | predefined split and seeds 1–5 | whenever an epoch beats the baseline on validation, the selected one does too | violated on seeds 1 and 3: epoch 1 kept with validation MSE 3.08 and 3.00 against baselines 1.54 and 0.64, while epochs 30 and 37 reach 0.038 and 0.071 | known (D6) |
+| Comparison report (record and group units) | independent pairing from the exported CSV against the dataset; re-implementation of the percentile bootstrap on the same seeded draws (same algorithm, so this checks the implementation, not the method) | jobs above; 9 and 2 units | CSV exact; endpoints 1e-12 | identical; endpoint difference 0 | pass |
 | Report uncertainty label | lead 2 simulation | 9 and 2 units | a 95% claim only where coverage is nominal | "95% paired percentile bootstrap" | known (D2) |
 
-The CI subset adds 14 seeds of group splits and 28 seeded similarity splits with planted chains of relatives, 60 random metric cases against independent formulas, and the bootstrap against an independent derivation from the same seeded draws.
+The CI subset adds 14 seeds of group splits and 28 seeded similarity splits with planted chains of relatives, 60 random metric cases against independent formulas, and a re-implementation check of the bootstrap on the same seeded draws.
 
 ### Agreement across interfaces
 
@@ -214,7 +229,7 @@ The head catalog lists 1,300 unique heads: 325 per checkpoint, 65 tasks with 5 t
 
 ### Lead 1: Atlas on Apple GPU
 
-**Confirmed, and characterised as a precision effect.** The gate ran the released helper for six dictionaries (10M16X-Final, 100M16X-Final, 33M16X-T5, 33M16X-Coda, 160M16X-T3, 160M16X-Coda) on four inputs: yeast tRNA-Phe, a 256-nt random RNA, a 278-nt tRNA window and a 600-nt mRNA window (the first test records of the tRNA-anticodon and ARE concepts). Each ran on CPU and MPS, at the released BF16 and at FP32. "Calls" are (nucleotide, feature) pairs where one of the dictionary's protocol-selected concept features (the distinct rank-1 features of the 72 concepts, for example 63 for 10M16X-Final) exceeds the decision threshold published in its concept report; the count is of pairs above threshold on either side.
+**Confirmed, and characterised as a precision effect (accepted for v1.0 with labelling).** The gate ran the released helper for six dictionaries (10M16X-Final, 100M16X-Final, 33M16X-T5, 33M16X-Coda, 160M16X-T3, 160M16X-Coda) on four inputs: yeast tRNA-Phe, a 256-nt random RNA, a 278-nt tRNA window and a 600-nt mRNA window (the first test records of the tRNA-anticodon and ARE concepts). Each ran on CPU and MPS, at the released BF16 and at FP32. "Calls" are (nucleotide, feature) pairs where one of the dictionary's protocol-selected concept features (the distinct rank-1 features of the 72 concepts, for example 63 for 10M16X-Final) exceeds the decision threshold published in its concept report; the count is of pairs above threshold on either side.
 
 | SAE | MPS vs CPU at BF16: hidden rel. L2, TopK overlap, calls changed | MPS vs CPU at FP32: same | BF16 vs FP32 on CPU: same |
 | --- | --- | --- | --- |
@@ -226,7 +241,7 @@ The head catalog lists 1,300 unique heads: 325 per checkpoint, 65 tasks with 5 t
 | 160M16X-Coda | 0.005, 0.964, 30/2325 (1.29%) | 6.3e-07, 1.000, 0/2325 (0.00%) | 0.0052, 0.963, 31/2334 (1.33%) |
 
 - **Studio against upstream on the same device.** On MPS, Studio's Atlas results equal the released helper's on MPS: activations and stage values exactly, attention to 1.2e-7. Studio's wiring is device-independent; the differences below come from the device.
-- **FP32 MPS against FP32 CPU.** The SAE-site activations agree to a relative L2 of at most 3.4e-6, attention to 2e-6, and no published-threshold call changes. The Apple GPU kernels compute the same function as the CPU kernels.
+- **FP32 MPS against FP32 CPU.** In this sample (six dictionaries × four inputs, one machine), the SAE-site activations agree to a relative L2 of at most 3.4e-6, attention to 2e-6, and no published-threshold call changes. Within it, the Apple GPU kernels compute the same function as the CPU kernels.
 - **BF16 MPS against BF16 CPU.** The activations differ by 0.5–1.1% (relative L2). Between 0.9% and 2.8% of calls change, and the per-nucleotide TopK sets overlap by 0.96–0.98 on average. This reproduces the reported case: feature 6608 of 10M16X-Final at G37 of tRNA-Phe is 0 on CPU and 0.21 on MPS.
 - **BF16 against FP32, both on CPU.** The changes are of the same size (0.6–3.6% of calls). A single BF16 matrix product is identical on both devices (relative error 2.87e-3 against FP64 on each). The device differences therefore come from how each backend rounds the BF16 steps between products (normalisation, activation, attention), accumulated over 12 recurrent steps or Core passes. That is a property of BF16 arithmetic, not an MPS operator error.
 - **Published peaks.** Against the 24 published example peaks of these six dictionaries, BF16 on CPU is closest (median relative difference 0.12%, maximum 0.46%), then BF16 on MPS (0.22%, 0.81%) and FP32 on either device (0.24%, 1.05%). Every configuration finds the published position 24/24.
@@ -244,13 +259,13 @@ The head catalog lists 1,300 unique heads: 325 per checkpoint, 65 tasks with 5 t
 | 30 | 0.924 | 0.945 | 0.877 | 0.990 | 0.828 (30 groups) | 0.916 |
 | 100 | 0.937 | 0.944 | 0.958 | 0.968 | | |
 
-At the 5% level, the percentile interval rejects a true null RMSE difference 19.8% of the time at 5 units. The delta-method t interval rejects it 8.2% of the time, and the exact sign-flip test never does (it cannot reach p < 0.05 with five records). For accuracy, the exact McNemar test rejects a true null at most 1.7% of the time at every size. The accuracy collapse comes from intervals of [0, 0] whenever two heads agree on every resampled record. Clustering matters independently of size: record-level resampling stays near 80% coverage however many records are held out, while group-level resampling approaches nominal as groups are added.
+These figures hold for the simulation's assumptions: Gaussian errors, and two classification heads that disagree on about 10% of records. They show the direction and rough size of the problem, not the coverage of any particular real report. A heavy-tailed case is in [D2](discrepancies.md#d2-comparison-intervals-labelled-95-under-cover-at-small-held-out-sizes). At the 5% level, the percentile interval rejects a true null RMSE difference 19.8% of the time at 5 units. The delta-method t interval rejects it 8.2% of the time, and the exact sign-flip test never does (it cannot reach p < 0.05 with five records). For accuracy, the exact McNemar test rejects a true null at most 1.7% of the time at every size. The accuracy collapse comes from intervals of [0, 0] whenever two heads agree on every resampled record. Clustering matters independently of size: record-level resampling stays near 80% coverage however many records are held out. Group resampling alone reaches only 83% at 5 groups, rising to 92% at 30.
 
-**Recommendation.** For accuracy, report the exact McNemar test with a Newcombe interval. For RMSE, report the delta-method t interval (or a paired t interval on squared-error differences, for MSE) with an exact sign-flip test. Resample the split's unit by default. Below about 10 units, show the exact test instead of interval endpoints. See [D2](discrepancies.md#d2-comparison-intervals-labelled-95-under-cover-at-small-held-out-sizes).
+**Recommendation.** For accuracy, report the exact McNemar test with a Newcombe interval. For RMSE, report an exact sign-flip test, with the delta-method t interval as the candidate interval; it was tested on Gaussian and t(5) errors only (see D2). Resample the split's unit by default, and say how many units there are. Below about 10 units, show the exact test instead of interval endpoints. See [D2](discrepancies.md#d2-comparison-intervals-labelled-95-under-cover-at-small-held-out-sizes).
 
 ### Lead 3: regression probe variability
 
-**Cause: the selection criterion, made worse by small validation sets. Not a code defect.** [analysis/probe_selection.py](analysis/probe_selection.py) trains Studio's own probe worker on frozen 10M-Alpha embeddings of the Train example panel. It also runs a line-for-line re-implementation whose only change is the epoch criterion. The re-implementation reproduced Studio's selected epoch and every prediction exactly in all 36 configurations, and the predefined split reproduces the published example (epoch 16, RMSE 0.1407). Test RMSE over five random 40/10/10 splits (seeds 1–5), with the training-mean baseline at 0.18–0.27:
+**Cause: the selection criterion, made worse by small validation sets.** The code does what it documents; the rule is unsuitable. [analysis/probe_selection.py](analysis/probe_selection.py) trains Studio's own probe worker on frozen 10M-Alpha embeddings of the Train example panel. It also runs a line-for-line re-implementation whose only change is the epoch criterion. The re-implementation reproduced Studio's selected epoch and every prediction exactly in all 36 configurations, and the predefined split reproduces the published example (epoch 16, RMSE 0.1407). Test RMSE over five random 40/10/10 splits (seeds 1–5), with the training-mean baseline at 0.18–0.27:
 
 | Records | Probe | Validation Spearman (Studio): median, worst | Worse than baseline | Validation MSE: median, worst | Worse than baseline |
 | ---: | --- | --- | ---: | --- | ---: |
@@ -261,9 +276,9 @@ At the 5% level, the percentile interval rejects a true null RMSE difference 19.
 | 960 | linear | 0.046, 0.054 | 0/5 | 0.044, 0.050 | 0/5 |
 | 960 | MLP | 0.028, 0.032 | 0/5 | 0.028, 0.032 | 0/5 |
 
-Every failure is the same event. The first epoch's almost random projection already ranks the 9–10 validation records with Spearman 0.95–0.98, because GC content dominates the embedding's variance. No later epoch strictly exceeds that value, and the validation-loss tie-break only separates equal Spearman values, so epoch 1 is kept. Its predictions are badly scaled (calibration slope 2.3–3.6 against the true values, where 1 is ideal). Closed-form ridge regression on the same embeddings reaches RMSE 0.009–0.027, so the signal is present, and later epochs are well calibrated (slope near 1), so Studio's scaling and reuse are correct. Sample size matters only through the validation set: the failure persists at 240 records (40 validation records) and is gone at 960.
+Every failure is the same event. "Epoch 1" is the probe after one optimiser step from its random initialisation. Because GC content dominates the embedding's variance, that probe already ranks the 9–10 validation records with Spearman 0.95–0.98. No later epoch strictly exceeds that value, and the validation-loss tie-break only separates equal Spearman values, so epoch 1 is kept. Its predictions are badly scaled (calibration slope 2.3–3.6 against the true values, where 1 is ideal). On this one synthetic panel, later epochs are well calibrated (slope near 1) and closed-form ridge regression on the same embeddings reaches RMSE 0.009–0.027. So the embeddings carry the signal, and Studio's scaling and reuse behaved correctly here; that was not tested on other targets. Sample size matters through the validation set: the failure persists at 240 records (40 validation records) and is gone at 960.
 
-**Recommendation.** Select regression epochs by validation MSE by default, and keep Spearman as a labelled option for reproducing RiboLoop-Bench rank-based tasks. Warn when the selected head is worse than the training mean on validation. See [D6](discrepancies.md#d6-regression-probes-can-select-an-untrained-epoch).
+**Recommendation** (adopted by the maintainer for v1.0). Select regression epochs by validation loss, and flag a result worse than its baseline. See [D6](discrepancies.md#d6-regression-probe-selection-can-keep-a-head-worse-than-the-training-mean).
 
 ## Hardware measurements
 
@@ -302,13 +317,13 @@ What the measurements show:
 
 ## Determinism
 
-Repeated runs with the same inputs, device and precision, each in a fresh provider process:
+Two runs with the same inputs, device and precision, each in a fresh provider process, on one machine (a sample of four operations, not a guarantee for other hardware or library versions):
 
 | Operation | CPU, run 1 vs run 2 | MPS, run 1 vs run 2 | CPU vs MPS |
 | --- | --- | --- | --- |
 | Prediction (10M-Alpha interface, 2 records) | bitwise identical | bitwise identical | max abs 1.5e-5 (FP32 kernels) |
 | Embedding (33M-Beta) | bitwise identical | bitwise identical | max abs 7.6e-6 |
-| Atlas (10M16X-Final, feature 6608, BF16) | bitwise identical | bitwise identical | max abs 0.21 (D1) |
+| Atlas (10M16X-Final, feature 6608, BF16) | bitwise identical | bitwise identical | max abs 0.21 (characterisation, D1) |
 | Probe training (Train example, MLP, seed 42) | bitwise identical head and predictions | bitwise identical | same selected epoch (45); predictions within 1.2e-7 |
 
 Where results legitimately differ:
@@ -356,7 +371,7 @@ This is a manual release gate. It needs about 5 GB of resources; on an Apple M4 
      python packaging/check_scientific_validation.py --output validation-results --devices cpu mps
    ```
 
-   It writes `results.json` and `results.md` and exits nonzero if any check fails or a known discrepancy unexpectedly passes. Use `--areas`, `--models` and `--saes` for a subset.
+   It writes `results.json` and `results.md`. It exits nonzero if any check fails, if a known discrepancy unexpectedly passes, if an area writes a different number of rows than its manifest expects, or if a check could not run. On purpose, a run without an accelerator or without network access fails. To accept a check that cannot run on your machine, name it: for example `--allow-not-run "CPU vs accelerator" "CPU vs accelerator precision"` on a CPU-only machine. Use `--areas`, `--models` and `--saes` for a subset.
 
 3. Run the real-resource reproductions and the CI subset:
 
@@ -386,12 +401,12 @@ This is a manual release gate. It needs about 5 GB of resources; on an Apple M4 
 
 - split strategies against brute-force leakage counts over many seeds;
 - metrics against independent formulas (and against scikit-learn and SciPy where they are installed);
-- the paired bootstrap against an independent derivation from the same seeded draws;
+- the paired bootstrap against a re-implementation of the same algorithm on the same seeded draws;
 - Atlas coordinate and evidence mapping through a stub worker;
 - the Train example's dataset fingerprint;
 - strict expected-failure reproductions of D2, D3 and D4.
 
-No existing test was changed. The scikit-learn cross-check is skipped in CI because the CI environment has no scikit-learn.
+No existing test was changed. The scikit-learn and SciPy cross-check of the metrics runs only in the manual release gate (and in the CI test file wherever scikit-learn happens to be installed). CI has no scikit-learn, and this PR adds no dependency, so in CI the metrics are checked against independent formulas only.
 
 ## Files
 
