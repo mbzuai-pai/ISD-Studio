@@ -164,10 +164,12 @@ class PredictionInput(BaseModel):
 
 
 @app.get("/providers/riboloop")
-def riboloop_status() -> dict[str, str | int | bool]:
+def riboloop_status() -> dict[str, object]:
+    root = riboloop.data_root()
     return {
-        "ready": riboloop.ready(riboloop.data_root()),
+        "ready": riboloop.ready(root),
         "setup_command": riboloop.setup_command(),
+        "torch": riboloop.torch_status(root),
         "model": riboloop.MODEL,
         "head": riboloop.HEAD,
         "depth": 12,
@@ -292,8 +294,10 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--install-riboloop"]:
-        riboloop.install()
+    if sys.argv[1:2] == ["--install-riboloop"]:
+        riboloop.install(sys.argv[2:])
+    elif sys.argv[1:2] == ["--riboloop-wheelhouse"]:
+        riboloop.prepare_wheelhouse(sys.argv[2:])
     elif sys.argv[1:2] == ["--model-resources"]:
         resources.resource_cli(sys.argv[2:])
     elif sys.argv[1:2] == ["--atlas-resources"]:
