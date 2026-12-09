@@ -22,7 +22,7 @@ D9–D12 come from the [CUDA run on Linux](README.md#cuda-run-nvidia-rtx-5000-ad
 | [D5](#d5-the-secondary-structure-map-reports-05-for-self-pairs) | The secondary-structure probability map reports 0.5 for self-pairs | Low | No | Fix for v1.0 (self-pairs carry no probability). |
 | [D7](#d7-sae-backbones-are-downloaded-twice) | SAE backbones are downloaded a second time, although their weights are byte-identical to the model pins | Low (storage) | No | Fix if time allows in v1.0, otherwise v1.1; not a blocker. |
 | [D10](#d10-at-bf16-a-records-output-depends-on-the-records-that-share-its-forward-pass) | At BF16, a record's output depends on the records that share its forward pass, on Linux CPU and CUDA (not on Apple) | Medium | Yes, for #63's claim that each BF16 output is what the record gives on its own | Fixed in #63 (one record per forward pass at reduced precision); verified on Linux CPU and CUDA at `c60eca7`. |
-| [D12](#d12-provider-setup-installs-cpu-only-pytorch) | Provider setup installs CPU-only PyTorch, so Studio cannot use an NVIDIA GPU as shipped | Medium (platform) | Only if v1.0 claims CUDA support | Fix for v1.0, as a separate change after #63. |
+| [D12](#d12-provider-setup-installs-cpu-only-pytorch) | Provider setup installs CPU-only PyTorch, so Studio cannot use an NVIDIA GPU as shipped | Medium (platform) | Only if v1.0 claims CUDA support | Fix for v1.0, as a separate change after #63. The fix, [#75](https://github.com/mbzuai-pai/ISD-Studio/pull/75), was verified on an RTX 5000 Ada at `ec04f1f` (2026-12-10). |
 | [D9](#d9-on-cuda-fp32-structure-and-interface-heads-run-with-tf32) | On CUDA, FP32 structure and interface heads run their cuDNN layers at TF32 and differ from CPU beyond the FP32 tolerance | Low–Medium | No; fix or label before claiming FP32 agreement on CUDA | Fixed in #63 (TF32 off for cuDNN and CUDA matrix products in the provider workers); verified on CUDA at `c60eca7`. The gate's reference also switches TF32 off (#68). |
 | [D11](#d11-the-gates-helper-tolerance-is-below-fp32-rounding-for-large-activations) | The release gate's Studio-against-helper tolerance for SAE tracks (1e-5 absolute) is below FP32 rounding for large activations; fails on Linux | Low (validation tooling) | No | Gate rule corrected in #68: the FP32 rounding bound of the helper's encode, with wrong-answer controls. |
 | [D13](#d13-a-linux-cpu-result-changed-once-between-identical-runs) | In one of three full Linux gate runs, five CPU rows (160M-Beta K=T5 embeddings; 33M16X-T5 Atlas at 1,022 nt) gave different results; not reproduced on the same machine | Low–Medium (reproducibility) | No, unless it recurs | Investigate before release; not attributed to any change. |
@@ -291,6 +291,14 @@ Found while preparing the CUDA run.
 
 **Disposition (2026-12-09).** Fix for v1.0, as a separate change after #63 (its own issue and PR).
 
+**Verification of the fix (2026-12-10).** [#75](https://github.com/mbzuai-pai/ISD-Studio/pull/75) at `ec04f1f` ran on an RTX 5000 Ada (driver 570.195.03), in a new data folder with nothing built by hand ([measurements, consent text and logs](results/cuda-setup/setup.md)):
+- Setup chose and installed the CUDA build by itself (PyTorch 2.9.1+cu128) in 123 s, and its check computed on the GPU.
+- The release gate passed with the environment setup made: exit 0, 643 checks, with the same status for every CUDA row as the environment built by hand.
+- Switching to the CPU build and back worked with a service running, whose device list followed each switch.
+- Setup from a CUDA wheelhouse passed without network access, in an unprivileged network namespace, with no IP connection attempt.
+
+The older-driver path could not be tested on these nodes.
+
 ## D9. On CUDA, FP32 structure and interface heads run with TF32
 
 Found in the CUDA run on Linux at `9cb6e6c`.
@@ -407,5 +415,14 @@ Run three series:
 - the defaults used here.
 
 The series separate the processor type, the thread count and run-to-run variation. No tolerance was changed for D13.
+
+**A fourth run (2026-12-10).** The gate ran again, at #75's `ec04f1f` with the same gate code, on the machine of runs 1 and 2, with the same allocation (16 CPUs, `OMP_NUM_THREADS=16`) ([ledger](results/cuda-setup/results.md)).
+- **The five rows.** They passed, with the values of runs 1 and 2.
+- **Three more rows.** Comparing every row shows that run 3 also differed in three CPU rows that did not fail:
+    - `160M-Beta K=T5 sequence mean (cpu)`: 9.87e-5 in run 3, against 7.63e-6 in runs 1 and 4. The limit is 2e-4.
+    - Two Lead 1 characterisation rows of `RiboLoop-SAE-160M16X-T3` that involve CPU BF16: 461 against 462 threshold calls in one, and a minimum TopK overlap of 0.910 against 0.882 in the other.
+
+  Runs 1 and 4 agree on all three. So run 3 moved eight CPU rows, all from Beta checkpoints at loop depth T3 or T5.
+- **By machine.** Three runs on one machine gave identical values. On the other machine, the rows moved in run 3 and not in the re-run there.
 
 **Disposition (2026-12-10).** Investigate before release; not attributed to any change.

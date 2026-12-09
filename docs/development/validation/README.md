@@ -13,7 +13,7 @@ The D5, D6 and D8 rows are now ordinary checks. The D8 rows check the default ch
 
 After that rerun, the CUDA run ([#68](https://github.com/mbzuai-pai/ISD-Studio/pull/68)) found two defects in this change, which #63 then fixed: BF16 records of equal length that shared a forward pass changed each other's outputs on Linux CPU and CUDA (D10; each BF16 record now runs alone), and FP32 heads ran cuDNN layers in TF32 on CUDA (D9; the workers now turn TF32 off). The ledger here predates both fixes.
 
-**CUDA on Linux.** The gate, the real-resource tests and the benchmark also ran on an NVIDIA RTX 5000 Ada under Linux, at `9cb6e6c`, then the head of [#63](https://github.com/mbzuai-pai/ISD-Studio/pull/63). That run found D9–D12. A re-run at #63's final head `c60eca7` verified the D9 and D10 fixes. It did not pass cleanly: its final gate run failed 5 of 641 checks, Linux CPU rows that passed in the two earlier runs and again on a re-run ([D13](discrepancies.md#d13-a-linux-cpu-result-changed-once-between-identical-runs)). See [CUDA run](#cuda-run-nvidia-rtx-5000-ada-linux). These ledgers are kept apart from the Apple one: [results/cuda/](results/cuda/results.md) (first run) and [results/cuda-rerun/](results/cuda-rerun/results.md) (final run).
+**CUDA on Linux.** The gate, the real-resource tests and the benchmark also ran on an NVIDIA RTX 5000 Ada under Linux, at `9cb6e6c`, then the head of [#63](https://github.com/mbzuai-pai/ISD-Studio/pull/63). That run found D9–D12. A re-run at #63's final head `c60eca7` verified the D9 and D10 fixes. It did not pass cleanly: its final gate run failed 5 of 641 checks, Linux CPU rows that passed in the two earlier runs and again on a re-run ([D13](discrepancies.md#d13-a-linux-cpu-result-changed-once-between-identical-runs)). Studio's own CUDA install ([#75](https://github.com/mbzuai-pai/ISD-Studio/pull/75), the fix for D12) then passed the gate: exit 0, 643 checks, with those five rows passing. See [CUDA run](#cuda-run-nvidia-rtx-5000-ada-linux). These ledgers are kept apart from the Apple one: [results/cuda/](results/cuda/results.md) (first run) and [results/cuda-rerun/](results/cuda-rerun/results.md) (re-run) and [results/cuda-setup/](results/cuda-setup/results.md) (Studio's own install).
 
 ## Summary
 
@@ -571,9 +571,23 @@ The per-record time excludes the fixed cost of a job, about 3.5 s, measured with
 - All 44 published-example rows pass on CPU and all 44 on CUDA. The largest gap uses 0.085% (CPU) and 0.25% (CUDA) of its FP32 bound.
 - The 22 control rows pass; the FP32-backbone control is rejected at 2 to 30 times its bound.
 
+### Studio's own CUDA install (#75)
+
+On 2026-12-10, [#75](https://github.com/mbzuai-pai/ISD-Studio/pull/75) at `ec04f1f`, the fix for [D12](discrepancies.md#d12-provider-setup-installs-cpu-only-pytorch). The gate files were #68's, which #75 does not change. It ran on the same GPU model, driver and CPU model as above, in a new data folder with nothing built by hand. Measurements, consent text, records and logs: [results/cuda-setup/setup.md](results/cuda-setup/setup.md).
+
+| Step | Result |
+| --- | --- |
+| Clean setup on the GPU node | Chose the CUDA build by itself (driver 570.195.03, compute capability 8.9). Showed the build, the reason, 4.1 GB to download and 7.1 GB installed, the CPU build's size and NVIDIA's two licences, before fetching anything. Took 123 s. The post-install check computed on the GPU (4.8e-7 from the CPU) |
+| Installed size | 7.12 GB apparent, as stated |
+| Release gate, CPU and CUDA ([ledger](results/cuda-setup/results.md)) | **exit 0**: 643 checks, 610 passed, 0 failed, 33 characterisations, none not run. Every CUDA row has the status it had in the hand-built environment |
+| `--torch cpu`, then `--torch cuda`, with a service running | The provider status showed `gpu_unused: true` and the switch command while the CPU build was installed. The service's `GET /devices` dropped `cuda` after the switch, refused a `cuda` job (HTTP 422), and offered `cuda` again after the switch back. Its jobs ran on the GPU before and after |
+| Without network, from a CUDA wheelhouse made by Studio's command (in the job, and on a login node) | Both passed inside an unprivileged network namespace (loopback only; an outbound probe got `ENETUNREACH`). strace recorded no IP connection attempt. Prediction 5.1e-13 from upstream; GPU embedding 1.5e-6 from the CPU |
+
+The older-driver path (driver branch below 525) could not be tested: these nodes have driver 570.
+
 ## What was not verified
 
-- **CUDA on `main`.** The CUDA run measured #63's head (`9cb6e6c`), one GPU model (RTX 5000 Ada, compute capability 8.9) and a provider environment built by hand ([D12](discrepancies.md#d12-provider-setup-installs-cpu-only-pytorch)). It has not been repeated on `main`, on other GPU generations, or through Studio's own setup.
+- **CUDA on `main`.** The CUDA runs measured #63's heads (`9cb6e6c`, `c60eca7`) with a provider environment built by hand, and #75 (`ec04f1f`) with the environment Studio's setup installs ([Studio's own CUDA install](#studios-own-cuda-install-75)). All used one GPU model (RTX 5000 Ada, compute capability 8.9) and driver 570. They have not been repeated on `main`, on other GPU generations or with older drivers.
 - **Windows.** The real-model checks ran on macOS (Apple silicon) and on Linux (x86, the CUDA run). Studio's provider paths for Windows are exercised only by CI on test doubles.
 - **Seeds other than the defaults.** Only the default training seed of each head workflow was downloaded (44, and 0 for the interface heads). The gate checks that every seed Studio offers resolves to a manifest entry with that seed, but does not run the other heads.
 - **Biological accuracy.** These are numerical agreement checks against upstream calculations. The one biological sanity check is the 160M-Beta ncRNA head on its own 26 published test examples. It does not re-estimate published benchmark scores.
@@ -656,4 +670,5 @@ No existing test was changed. The scikit-learn and SciPy cross-check of the metr
 | `docs/development/validation/analysis/` | Lead 2 and lead 3 analyses; `precision_devices.py` (CPU against an accelerator for the 160M-Beta BF16 heads), `diagnose_linux.py` (D9, D10) and `throughput_single_pass.py` (cost of one record per pass at BF16) |
 | `docs/development/validation/results/` | Results of the Apple run reported here |
 | `docs/development/validation/results/cuda/` | Results of the CUDA run on Linux: gate ledger, benchmark, precision table, diagnostics |
+| `docs/development/validation/results/cuda-setup/` | The CUDA install by Studio's setup (#75): gate ledger, measurements and consent text (`setup.md`), job logs and scripts |
 | `docs/development/validation/discrepancies.md` | Discrepancies with reproduction, size, impact, blocker view, proposed fix and maintainer disposition |
