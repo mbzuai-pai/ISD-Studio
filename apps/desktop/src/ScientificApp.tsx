@@ -477,6 +477,17 @@ export function ScientificApp() {
 				}}
 			/>
 		);
+	else if (page === "Train")
+		content = (
+			<ProbeTraining
+				{...runProps}
+				job={latest("Train")}
+				onReuse={(id) => {
+					setPresetHead(id);
+					go("Predict");
+				}}
+			/>
+		);
 	else
 		content = (
 			<div className="legacy">
@@ -488,16 +499,6 @@ export function ScientificApp() {
 						catalog={catalog}
 						onRefresh={refreshModels}
 						onAtlas={openAtlas}
-					/>
-				)}
-				{page === "Train" && (
-					<ProbeTraining
-						{...runProps}
-						job={latest("Train")}
-						onReuse={(id) => {
-							setPresetHead(id);
-							go("Predict");
-						}}
 					/>
 				)}
 				{page === "Atlas" && (
