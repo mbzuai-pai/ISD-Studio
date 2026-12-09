@@ -3,8 +3,8 @@
 While the window is open and unconfigured, the installed setup helper is started as
 a separate process and left at its confirmation prompt, as when a user runs the
 displayed setup command in a terminal. The window and its service must survive it.
-The helper is then declined, so nothing is downloaded. The command line bundled in
-the same executable must reach the open window's service.
+The helper is then declined, so nothing is downloaded. The command line and MCP
+server bundled in the same executable must reach the open window's service.
 """
 
 import json
@@ -12,6 +12,7 @@ import platform
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -64,6 +65,66 @@ def run_packaged_cli(app: InstalledApp, helper: Path, env: dict[str, str]) -> li
     return operations
 
 
+def run_packaged_mcp(app: InstalledApp, helper: Path, env: dict[str, str]) -> list[str]:
+    """Create a project with the bundled CLI and list the bundled MCP server's tools."""
+    url = f"http://127.0.0.1:{app.port}"
+    created = subprocess.run(
+        [str(helper), "cli", "--url", url, "create-project", "Package check"],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=True,
+    )
+    project = str(json.loads(created.stdout)["id"])
+    with tempfile.TemporaryDirectory() as workspace:
+        server = subprocess.Popen(
+            [str(helper), "mcp", "--url", url, "--project-id", project]
+            + ["--workspace", workspace],
+            env=env,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        assert server.stdin is not None and server.stdout is not None
+        watchdog = threading.Timer(120, server.kill)
+        watchdog.start()
+        try:
+            messages = [
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "initialize",
+                    "params": {
+                        "protocolVersion": "2025-06-18",
+                        "capabilities": {},
+                        "clientInfo": {"name": "isd-package-check", "version": "1"},
+                    },
+                },
+                {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+            ]
+            server.stdin.write(json.dumps(messages[0]) + "\n")
+            server.stdin.flush()
+            if "result" not in json.loads(server.stdout.readline()):
+                raise RuntimeError("The bundled MCP server did not initialize")
+            for message in messages[1:]:
+                server.stdin.write(json.dumps(message) + "\n")
+            server.stdin.flush()
+            reply = json.loads(server.stdout.readline())
+            server.stdin.close()
+            if server.wait(timeout=30) != 0:
+                raise RuntimeError(f"The bundled MCP server exited {server.returncode}")
+        finally:
+            watchdog.cancel()
+            if server.poll() is None:
+                server.kill()
+    tools = [tool["name"] for tool in reply["result"]["tools"]]
+    if "capabilities" not in tools:
+        raise RuntimeError(f"Unexpected tools from the bundled MCP server: {tools}")
+    return tools
+
+
 def main(binary: Path) -> None:
     binary = binary.resolve(strict=True)
     helper = binary.with_name(
@@ -91,6 +152,11 @@ def main(binary: Path) -> None:
         print(
             f"PASS: the bundled command line reached the window's service and listed "
             f"{len(operations)} operations",
+            flush=True,
+        )
+        tools = run_packaged_mcp(app, helper, env)
+        print(
+            f"PASS: the bundled MCP server answered over stdio with tools {tools}",
             flush=True,
         )
         held = run_declined_helper(app, helper, env)

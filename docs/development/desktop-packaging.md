@@ -2,7 +2,7 @@
 
 Studio bundles a Tauri 2 webview and a CPython 3.11 FastAPI service. On startup the webview asks the shell to connect to the service. The runtime binds an available loopback port, and the shell checks its health before reporting the connection. The runtime watches its parent's stdin pipe and shuts down on EOF when the window closes or the shell exits.
 
-A package contains the native shell, the built frontend, the frozen service and a `notices` folder. The frozen service executable, `isd-runtime`, is also the setup helper for optional resources and provides the command line and, once included, the MCP server ([below](#command-line-and-mcp)). It contains no RiboLoop code, PyTorch, model weights, heads, SAEs, datasets or Atlas evidence. Users acquire those separately under their own terms ([licensing](licensing.md)), and the build fails if any of them reaches the frozen service.
+A package contains the native shell, the built frontend, the frozen service and a `notices` folder. The frozen service executable, `isd-runtime`, is also the setup helper for optional resources and provides the command line and the MCP server ([below](#command-line-and-mcp)). It contains no RiboLoop code, PyTorch, model weights, heads, SAEs, datasets or Atlas evidence. Users acquire those separately under their own terms ([licensing](licensing.md)), and the build fails if any of them reaches the frozen service.
 
 | Target | Package | Installs to | Webview |
 | --- | --- | --- | --- |
@@ -15,7 +15,7 @@ A package contains the native shell, the built frontend, the frozen service and 
 Install the [Tauri platform prerequisites](https://v2.tauri.app/start/prerequisites/), stable Rust, Node.js 24 and uv 0.11.2. From the repository root:
 
 ```sh
-uv run --locked --managed-python --python 3.11.15 --no-dev --extra runtime --extra cli --group desktop-build python packaging/build_sidecar.py
+uv run --locked --managed-python --python 3.11.15 --no-dev --extra runtime --extra cli --extra mcp --group desktop-build python packaging/build_sidecar.py
 cd apps/desktop
 npm ci
 npm exec -- tauri build --bundles deb -- --locked
@@ -41,14 +41,14 @@ The inputs are the locked environment, never a hand-kept list:
 
 | Layer | What is listed | How it is resolved |
 | --- | --- | --- |
-| Python service | CPython and the libraries linked into it; every Python distribution with a file in the archive; the PyInstaller bootloader | The PyInstaller archive is compared with the analysis manifest. Each archived file is attributed by its source path to the interpreter, to Studio or to the installed distribution whose `RECORD` lists it. |
-| Native code in the service | Rust crates compiled into pydantic-core | The pydantic-core sdist pinned in `uv.lock` is downloaded, its hash checked, and its `Cargo.lock` resolved for the target. |
+| Python service | CPython and the libraries linked into it; every Python distribution with a file in the archive; the PyInstaller bootloader; OpenSSL linked into cryptography and libffi linked into cffi (both required by the MCP SDK) | The PyInstaller archive is compared with the analysis manifest. Each archived file is attributed by its source path to the interpreter, to Studio or to the installed distribution whose `RECORD` lists it. |
+| Native code in the service | Rust crates compiled into pydantic-core, rpds-py and cryptography | Each sdist pinned in `uv.lock` is downloaded, its hash checked, and its `Cargo.lock` resolved for the target. |
 | Native shell | The Rust standard library and every registry crate reached through normal or build dependencies | `cargo metadata --locked --filter-platform` for the target. Build-only crates are included conservatively. |
 | Frontend | Production npm packages, plus Vite and Rolldown, whose runtime helpers are bundled | `package-lock.json` and the installed packages. |
 | Linux only | Tauri's prebuilt GStreamer plugin for `asset://` media, which the bundler adds to every DEB | Its tagged source is downloaded, its `Cargo.lock` hash checked, and its crates resolved for the target. Upstream did not update the plugin's own version in that lock; the unpacked manifest is given the locked version so that `--locked` resolution needs no change. |
 | Windows only | The WebView2 loader statically linked by webview2-com-sys; NSIS 3.13 and nsis_tauri_utils 0.6.1 in the setup program | Supplemental texts in `packaging/licenses/`, with the NSIS source location for its CPL-1.0 LZMA module. |
 
-The build fails when the archive differs from its manifest, a file belongs to no distribution, a component has no licence text or declared licence, a site-packages distribution brings native code that has not been reviewed (only pydantic-core is), the archive contains Windows system DLLs, or it contains RiboLoop, PyTorch, Transformers, Hugging Face Hub, mypy, pytest, ruff, setuptools or PyInstaller modules or a model weight file. `tests/test_package_notices.py` covers these refusals.
+The build fails when the archive differs from its manifest, a file belongs to no distribution, a component has no licence text or declared licence, a site-packages distribution brings native code that has not been reviewed (`RUST_EXTENSIONS` and `OWN_NATIVE_CODE` in the script), the archive contains Windows system DLLs, or it contains RiboLoop, PyTorch, Transformers, Hugging Face Hub, mypy, pytest, ruff, setuptools or PyInstaller modules or a model weight file. `tests/test_package_notices.py` covers these refusals.
 
 On Windows the frozen service includes `vcruntime140.dll` and `vcruntime140_1.dll` from the Python distribution, so it does not depend on the Visual C++ Redistributable. CPython's Windows licence text, which is included, sets the conditions for redistributing them.
 
@@ -69,7 +69,7 @@ Update a supplemental text when the Tauri CLI, uv or the pinned Python changes; 
 Every packaging run builds each package on its target OS. A second hosted VM then installs only that package, as a user would: it installs the DEB, copies the app from the mounted DMG, or runs the per-user NSIS installer. It then:
 
 1. Lists every installed file with its size. It checks that the notices are present, that `inventory.json` describes the installed service byte for byte, that every native program or library is one the notices cover, and that no weight files or provider modules are installed. On macOS it also verifies that the signature seals the whole bundle.
-2. Launches the installed executable from an empty working directory with a fresh data directory and confirms a real webview-to-service connection. In the unconfigured window it checks that the setup command is shown. The bundled command line (`isd-runtime cli operations`) must reach that window's service.
+2. Launches the installed executable from an empty working directory with a fresh data directory and confirms a real webview-to-service connection. In the unconfigured window it checks that the setup command is shown. The bundled command line (`isd-runtime cli operations`) must reach that window's service, and the bundled MCP server must complete an MCP handshake over stdio for a project created with that command line.
 3. Starts the installed setup helper (`isd-runtime --install-riboloop`) as a separate process and leaves it at its confirmation prompt for 15 seconds. The window and its service must stay up throughout. The helper is then declined, so nothing is downloaded.
 4. Requests a native window close. Success requires exit code zero, both runtime processes gone and the port closed.
 
@@ -94,7 +94,7 @@ The service executable provides the interfaces that the wheel installs as consol
 | Command | Equivalent |
 | --- | --- |
 | `isd-runtime cli ARGS...` | `isd-studio ARGS...` from `isd-studio[cli]` ([local interfaces](local-interfaces.md)) |
-| `isd-runtime mcp ARGS...` | `isd-studio-mcp ARGS...`, once the MCP server is on `main` and the build includes the `mcp` extra |
+| `isd-runtime mcp ARGS...` | `isd-studio-mcp ARGS...` from `isd-studio[mcp]` ([MCP](mcp.md)); in an MCP host's configuration, use the `isd-runtime` path as the command and `mcp` as its first argument |
 
 `isd-runtime` is in `ISD Studio.app/Contents/MacOS/`, `/usr/bin/` and the Windows installation folder. Both interfaces connect to a running service: start the desktop with `ISD_STUDIO_PORT` set and pass that port with `--url`, or run `isd-runtime cli serve`. Without a subcommand the executable remains the desktop's service and setup helper. On Linux, `/usr/bin/isd-studio` is the desktop shell, so the wheel's `isd-studio` command and the DEB's shell share a name; install the wheel in a virtual environment or call the packaged CLI as `isd-runtime cli`.
 

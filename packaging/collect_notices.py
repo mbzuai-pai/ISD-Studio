@@ -62,8 +62,12 @@ WINDOWS_SYSTEM_DLL = re.compile(
 )
 
 # Native code from site-packages is accepted only after its embedded components are
-# accounted for. pydantic-core embeds the Rust crates resolved from its locked sdist.
-REVIEWED_NATIVE = {"pydantic-core"}
+# accounted for. A Rust extension embeds the crates resolved from its locked sdist;
+# cryptography's wheel also links OpenSSL statically. cffi links libffi. pywin32
+# (Windows, required by the MCP SDK) compiles only its own sources.
+RUST_EXTENSIONS = {"pydantic-core", "rpds-py", "cryptography"}
+OWN_NATIVE_CODE = {"pywin32", "cffi"}
+REVIEWED_NATIVE = RUST_EXTENSIONS | OWN_NATIVE_CODE
 
 # Upstream texts for packages that publish no licence file of their own.
 CRATE_FALLBACK = {
@@ -371,7 +375,9 @@ def shipped_crates(manifest: Path, target: str) -> list[dict[str, Any]]:
     )
     nodes = {n["id"]: n for n in data["resolve"]["nodes"]}
     keep: set[str] = set()
-    pending = [data["resolve"]["root"]]
+    # A virtual workspace (cryptography) has no root package; start from its members.
+    root = data["resolve"]["root"]
+    pending = [root] if root else list(data["workspace_members"])
     while pending:
         key = pending.pop()
         if key in keep:
@@ -476,18 +482,21 @@ def gstreamer_plugin(manifest: Path) -> Component:
 
 
 def rust_components(
-    target: str, covered_dir: Path
+    target: str, covered_dir: Path, extensions: set[str]
 ) -> tuple[list[Component], list[str], list[str]]:
     shell = DESKTOP / "src-tauri/Cargo.toml"
-    core = pydantic_core_manifest()
     graphs = [
-        ("Native shell", shell, cargo_lock_checksums(shell.with_name("Cargo.lock"))),
-        (
-            "Python service (pydantic-core)",
-            core,
-            cargo_lock_checksums(core.with_name("Cargo.lock")),
-        ),
+        ("Native shell", shell, cargo_lock_checksums(shell.with_name("Cargo.lock")))
     ]
+    for name in sorted(extensions):
+        manifest = rust_sdist_manifest(name)
+        graphs.append(
+            (
+                f"Python service ({name})",
+                manifest,
+                cargo_lock_checksums(manifest.with_name("Cargo.lock")),
+            )
+        )
     extra = []
     if "linux" in target:
         plugin = gstreamer_plugin_manifest()
@@ -542,12 +551,12 @@ def rust_components(
     )
 
 
-def pydantic_core_manifest() -> Path:
-    """Unpack the locked pydantic-core sdist to resolve the crates in its wheel."""
+def rust_sdist_manifest(name: str) -> Path:
+    """Unpack the locked sdist of a Rust extension to resolve the crates in its wheel."""
     lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
-    pkg = next(p for p in lock["package"] if p["name"] == "pydantic-core")
-    if pkg["version"] != metadata.version("pydantic-core"):
-        raise NoticeError("Installed pydantic-core differs from uv.lock")
+    pkg = next(p for p in lock["package"] if p["name"] == name)
+    if pkg["version"] != metadata.version(name):
+        raise NoticeError(f"Installed {name} differs from uv.lock")
     sdist = pkg["sdist"]
     SOURCES.mkdir(parents=True, exist_ok=True)
     archive = SOURCES / Path(sdist["url"]).name
@@ -555,8 +564,8 @@ def pydantic_core_manifest() -> Path:
         urllib.request.urlretrieve(sdist["url"], archive)
     if "sha256:" + sha256(archive) != sdist["hash"]:
         archive.unlink()
-        raise NoticeError("pydantic-core sdist does not match uv.lock")
-    folder = SOURCES / f"pydantic_core-{pkg['version']}"
+        raise NoticeError(f"{name} sdist does not match uv.lock")
+    folder = SOURCES / f"{name.replace('-', '_')}-{pkg['version']}"
     if not folder.is_dir():
         with tarfile.open(archive) as source:
             source.extractall(SOURCES, filter="data")
@@ -620,6 +629,37 @@ def frontend_components() -> list[Component]:
             )
         )
     return components
+
+
+def embedded_libraries(owners: set[str]) -> list[Component]:
+    """C libraries that native Python packages link statically or carry with them."""
+    found = []
+    if "cryptography" in owners:
+        backend = import_module("cryptography.hazmat.backends.openssl.backend")
+        version = str(backend.backend.openssl_version_text()).split()[1]
+        found.append(
+            Component(
+                "Python service",
+                "OpenSSL (linked into cryptography)",
+                version,
+                "Apache-2.0",
+                "https://github.com/openssl/openssl",
+                [SUPPLEMENT / "python-standalone/LICENSE.openssl-3.txt"],
+                "Statically linked into the cryptography wheel used by the MCP SDK.",
+            )
+        )
+    if "cffi" in owners:
+        found.append(
+            Component(
+                "Python service",
+                "libffi (linked into cffi)",
+                "bundled with cffi " + metadata.version("cffi"),
+                "MIT",
+                "https://github.com/libffi/libffi",
+                [SUPPLEMENT / "python-standalone/LICENSE.libffi.txt"],
+            )
+        )
+    return found
 
 
 def windows_components(crates: list[str]) -> list[Component]:
@@ -771,13 +811,17 @@ def main() -> None:
     python, native = frozen_python(manifest, groups)
     std, attribution = rust_standard_library()
     shutil.copyfile(attribution, OUTPUT / attribution.name)
-    crates, covered, crate_names = rust_components(target, covered_dir)
+    owners = {entry.rsplit("[", 1)[1].rstrip("]") for entry in native}
+    crates, covered, crate_names = rust_components(
+        target, covered_dir, owners & RUST_EXTENSIONS
+    )
     components = [
         python_distribution(native),
         *python,
         std,
         *crates,
         *frontend_components(),
+        *embedded_libraries(owners),
         *windows_components(crate_names),
     ]
     write_notices(target, sidecar, components, covered, attribution)

@@ -99,7 +99,7 @@ jobs:
       - name: Freeze the service and generate third-party notices
         env:
           APPLE_SIGNING_IDENTITY: ${{ env.APPLE_SIGNING == 'true' && secrets.APPLE_SIGNING_IDENTITY || '' }}
-        run: uv run --locked --managed-python --python 3.11.15 --no-dev --extra runtime --extra cli --group desktop-build python packaging/build_sidecar.py
+        run: uv run --locked --managed-python --python 3.11.15 --no-dev --extra runtime --extra cli --extra mcp --group desktop-build python packaging/build_sidecar.py
       - name: Prepare Windows code signing
         if: env.WINDOWS_SIGNING == 'true'
         shell: pwsh
