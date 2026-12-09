@@ -118,3 +118,14 @@ export function attentionUpper(
 	if (scale === "row") return bounds.rows[row] ?? 0;
 	return 1;
 }
+
+/**
+ * A position typed into a field: rounded to a whole nucleotide and kept within first..last. Null for anything that
+ * is not a number, so the field can ignore it.
+ */
+export function parsePosition(text: string, first: number, last: number) {
+	if (!text.trim()) return null;
+	const value = Number(text);
+	if (!Number.isFinite(value)) return null;
+	return Math.max(first, Math.min(last, Math.round(value)));
+}

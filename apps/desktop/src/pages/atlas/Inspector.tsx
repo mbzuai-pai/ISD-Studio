@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { type ReactNode, useMemo, useRef, useState } from "react";
 import {
 	Badge,
 	Checkbox,
@@ -21,6 +21,7 @@ import {
 	attentionUpper,
 	type Concept,
 	type Inspection,
+	parsePosition,
 	type Sae,
 	stageLabel,
 } from "./types";
@@ -79,8 +80,52 @@ function Provenance({ data }: { data: Inspection }) {
 const SIDE_BY_SIDE =
 	"min-[1200px]:@[44rem]/inspector:w-[calc(var(--map)+20px)] min-[1200px]:@[44rem]/inspector:[--map:clamp(240px,100vh_-_610px,440px)]";
 
-function clampPosition(value: string, n: number) {
-	return Math.max(1, Math.min(n, Number(value)));
+/**
+ * A 1-based position field. It takes whole positions only: a fraction is rounded, a number outside the sequence is
+ * clamped to it, and anything else is ignored until it is a number, then reset when the field loses focus.
+ */
+function PositionField({
+	label,
+	value,
+	first,
+	last,
+	onChange,
+}: {
+	label: string;
+	value: number;
+	first: number;
+	last: number;
+	onChange: (position: number) => void;
+}) {
+	const [draft, setDraft] = useState<string | null>(null);
+	return (
+		<Field label={label}>
+			<Input
+				type="number"
+				inputMode="numeric"
+				min={first}
+				max={last}
+				step={1}
+				value={draft ?? value}
+				className="tabular-nums"
+				onChange={(e) => {
+					const position = parsePosition(e.target.value, first, last);
+					setDraft(position == null ? e.target.value : null);
+					if (position != null) onChange(position);
+				}}
+				onBlur={() => setDraft(null)}
+			/>
+		</Field>
+	);
+}
+
+/** A readout value, or "No value" when the cell has none. */
+function reading(value: number | null | undefined): ReactNode {
+	return value == null || !Number.isFinite(value) ? (
+		<span className="text-sm font-normal text-quiet">No value</span>
+	) : (
+		numberText(value)
+	);
 }
 
 export type InspectorProps = {
@@ -100,6 +145,7 @@ export function Inspector({ data, concepts, resource }: InspectorProps) {
 	const [target, setTarget] = useState(data.positions[0] ?? 1);
 	const [scale, setScale] = useState<AttentionScale>("matrix");
 	const [overlay, setOverlay] = useState(false);
+	const [pool, setPool] = useState(1);
 	const root = useRef<HTMLDivElement>(null);
 	const palette = usePalette(root);
 	const bounds = useMemo(
@@ -126,7 +172,9 @@ export function Inspector({ data, concepts, resource }: InspectorProps) {
 		.map(([a, b]) => (a === cursor ? b : a));
 	const activation = data.activations[i];
 	const attention = data.attention[i]?.[j];
-	const range = n ? `${data.positions[0]}–${data.positions[n - 1]}` : "";
+	const first = data.positions[0] ?? 1;
+	const last = data.positions[n - 1] ?? 1;
+	const range = n ? `${first}–${last}` : "";
 	return (
 		<div ref={root} className="@container/inspector grid min-w-0 gap-4">
 			<Section
@@ -146,7 +194,12 @@ export function Inspector({ data, concepts, resource }: InspectorProps) {
 				<Section
 					title="Attention map"
 					actions={
-						<span className="text-xs tabular-nums text-quiet">
+						<span className="flex items-center gap-2 text-xs tabular-nums text-quiet">
+							{pool > 1 && (
+								<Badge title="Each pixel shows the strongest cell of its block">
+									Max-pooled {pool} × {pool}
+								</Badge>
+							)}
 							{n} × {n} nt
 						</span>
 					}
@@ -177,10 +230,13 @@ export function Inspector({ data, concepts, resource }: InspectorProps) {
 								setCursor(a);
 								setTarget(b);
 							}}
+							onPool={setPool}
 						/>
 						<span aria-hidden="true" />
 						<figcaption className="pt-1 text-xs text-quiet">
-							Click a cell or use the arrow keys to select a query and key.
+							{pool > 1
+								? `Each pixel shows the strongest of up to ${pool * pool} cells, and a click picks that cell. Arrow keys move one nucleotide.`
+								: "Click a cell or use the arrow keys to select a query and key."}
 						</figcaption>
 					</figure>
 				</Section>
@@ -190,26 +246,20 @@ export function Inspector({ data, concepts, resource }: InspectorProps) {
 				>
 					<div className="grid gap-4">
 						<div className="grid grid-cols-2 gap-3">
-							<Field label="Nucleotide cursor">
-								<Input
-									type="number"
-									min={1}
-									max={n}
-									value={cursor}
-									className="tabular-nums"
-									onChange={(e) => setCursor(clampPosition(e.target.value, n))}
-								/>
-							</Field>
-							<Field label="Attention target">
-								<Input
-									type="number"
-									min={1}
-									max={n}
-									value={target}
-									className="tabular-nums"
-									onChange={(e) => setTarget(clampPosition(e.target.value, n))}
-								/>
-							</Field>
+							<PositionField
+								label="Nucleotide cursor"
+								value={cursor}
+								first={first}
+								last={last}
+								onChange={setCursor}
+							/>
+							<PositionField
+								label="Attention target"
+								value={target}
+								first={first}
+								last={last}
+								onChange={setTarget}
+							/>
 						</div>
 						<MetricGroup className="grid-cols-[repeat(auto-fill,minmax(104px,1fr))] gap-x-4 [&_dt]:overflow-visible [&_dt]:whitespace-normal">
 							<Metric
@@ -220,19 +270,19 @@ export function Inspector({ data, concepts, resource }: InspectorProps) {
 							/>
 							<Metric
 								label="Activation"
-								value={numberText(activation)}
+								value={reading(activation)}
 								exact={activation ?? undefined}
 							/>
 							<Metric
 								label={`Attention ${cursor} → ${target}`}
-								value={numberText(attention)}
+								value={reading(attention)}
 								exact={attention ?? undefined}
 							/>
 							{data.stages.map((s) => (
 								<Metric
 									key={s.stage}
 									label={`${stageLabel(data.model, s.stage)} · ${data.stage_metric}`}
-									value={numberText(s.values[i])}
+									value={reading(s.values[i])}
 									exact={s.values[i] ?? undefined}
 								/>
 							))}
@@ -268,8 +318,9 @@ export function Inspector({ data, concepts, resource }: InspectorProps) {
 									</span>
 								</div>
 								<p>
-									{scale === "row" ? `Row ${cursor} maximum. ` : ""}Zero is ink;
-									a grey checker marks a missing value.
+									{scale === "row" &&
+										`Each query row is scaled to its own maximum; this key shows row ${cursor} only. `}
+									Ink is 0 or near 0; hatching marks a missing value.
 								</p>
 							</div>
 							{data.base_pair_source && data.base_pairs.length > 0 && (

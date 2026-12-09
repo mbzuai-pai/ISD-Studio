@@ -23,8 +23,6 @@ export type Rgb = [number, number, number];
 export type Palette = {
 	/** Stops of the heat scale, zero first. */
 	heat: Rgb[];
-	/** The two alternating shades of a missing cell in the attention map. */
-	missing: [Rgb, Rgb];
 };
 
 let probe: CanvasRenderingContext2D | null | undefined;
@@ -47,10 +45,7 @@ function toRgb(value: string): Rgb {
 export function readPalette(element: Element): Palette {
 	const style = getComputedStyle(element);
 	const token = (name: string) => toRgb(style.getPropertyValue(name));
-	return {
-		heat: heatTokens.map(token),
-		missing: [token("--line-2"), token("--line")],
-	};
+	return { heat: heatTokens.map(token) };
 }
 
 /** The colour at a fraction (0–1) of the scale. */
@@ -68,7 +63,11 @@ export function rgbText([r, g, b]: Rgb) {
 	return `rgb(${r} ${g} ${b})`;
 }
 
-/** The palette at an element, read once it is in the document. */
+/**
+ * The palette at an element, read once when it mounts. Known limit: if the tokens change while the figure is shown
+ * (another `data-project` ramp around it, a theme switch), the canvas and heat cells keep the old colours until the
+ * result is opened again. The app sets one ramp and one theme today, so nothing triggers this yet.
+ */
 export function usePalette(ref: RefObject<Element | null>) {
 	const [palette, setPalette] = useState<Palette | null>(null);
 	useLayoutEffect(() => {
