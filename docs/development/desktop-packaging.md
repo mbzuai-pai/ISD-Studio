@@ -162,7 +162,7 @@ On Windows the workflow imports the certificate into the runner's user store and
 
 ### What runs beside the keys
 
-A release build restores and saves no npm, uv or cargo cache. A cache entry written by another run, for example of a pull request merged into `main`, would otherwise bring that run's files into the job that holds the keys, so release builds start from an empty cache and take longer. Right after `tauri build`, before any later step, the build job deletes the temporary keychain, the imported Windows certificate, the notarisation key file and the generated signing configuration, and fails if any of them is still there. These steps also run after a failed step or a cancellation.
+A release build restores and saves no npm, uv or cargo cache. A cache entry written by another run, for example of a pull request merged into `main`, would otherwise bring that run's files into the job that holds the keys, so release builds start from an empty cache and take longer. Right after `tauri build`, before any later step, the build job deletes the temporary keychain, the notarisation key file, the generated signing configuration and, on Windows, every certificate the import added: the signing certificate with its private key, and any CA certificate from the same `.pfx`, which Windows puts in the user's intermediate store. It fails if any of them is still there. These steps also run after a failed step or a cancellation.
 
 Every third-party action in the repository's workflows is pinned to a full commit SHA, with its version in a trailing comment. GitHub's own `actions/*` stay on their major version tags. `tests/test_workflow_actions.py` fails on a third-party action without a full SHA. To move a pin:
 
