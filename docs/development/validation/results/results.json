@@ -2,13 +2,13 @@
   "environment": {
     "date": "2026-12-09",
     "hardware": "Apple M4 Max, 14 cores, Darwin 15.7.3",
-    "studio": "146e0da",
+    "studio": "d67e7d9",
     "studio python": "3.11.15",
     "provider": "RiboLoop bd1ad93d, torch 2.9.1, transformers 4.57.6, Python 3.11.15",
     "accelerators": "MPS True, CUDA False",
-    "load average at start": "5.1 7.1 7.0",
-    "duration": "28.3 min",
-    "load average at end": "7.7 7.1 7.3"
+    "load average at start": "6.9 6.8 8.3",
+    "duration": "27.9 min",
+    "load average at end": "9.6 8.1 8.0"
   },
   "rows": [
     {
@@ -5485,7 +5485,7 @@
       "area": "probes",
       "check": "paired comparison report (regression, record bootstrap)",
       "reference": "Independent pairing from the exported CSV and a re-implemented paired percentile bootstrap (same seeded draws)",
-      "fixture": "jobs [5, 7], 9 held-out records, 9 units",
+      "fixture": "jobs [33, 35], 9 held-out records, 9 units",
       "tolerance": "CSV predictions exact; interval endpoints 1e-12",
       "measured": "CSV matches; max endpoint difference 0; units 9, label '95% paired percentile bootstrap'",
       "status": "pass",
@@ -5505,7 +5505,7 @@
       "area": "probes",
       "check": "paired comparison report (classification, group bootstrap)",
       "reference": "Independent pairing from the exported CSV and a re-implemented paired percentile bootstrap (same seeded draws)",
-      "fixture": "jobs [1, 3], 10 held-out records, 2 units",
+      "fixture": "jobs [29, 31], 10 held-out records, 2 units",
       "tolerance": "CSV predictions exact; interval endpoints 1e-12",
       "measured": "CSV matches; max endpoint difference 0; units 2, label '95% paired percentile bootstrap'",
       "status": "pass",
@@ -5523,48 +5523,88 @@
     },
     {
       "area": "interfaces",
-      "check": "models.predict REST = SDK = CLI (cpu)",
-      "reference": "Same request through the three clients, one runtime",
+      "check": "models.predict SDK = CLI (cpu)",
+      "reference": "The same request submitted, read and exported through the Python SDK and the CLI",
       "fixture": "{\"model\": \"10M-Alpha\", \"workflow\": \"secondary_structure\", \"records\": [{\"id\": \"tr\u2026",
-      "tolerance": "identical results except job-specific artifact IDs/paths; identical export bytes",
-      "measured": "results identical; export bytes identical",
+      "tolerance": "identical results and export bytes; for training, identical apart from each job's own artifact ID and path",
+      "measured": "results identical; export byte-identical",
       "status": "pass",
       "note": ""
     },
     {
       "area": "interfaces",
-      "check": "models.embed REST = SDK = CLI (cpu)",
-      "reference": "Same request through the three clients, one runtime",
+      "check": "models.predict HTTP routes = SDK (cpu)",
+      "reference": "POST /jobs and GET /jobs/{id} without a client library",
+      "fixture": "same request",
+      "tolerance": "identical results apart from artifact IDs",
+      "measured": "identical",
+      "status": "pass",
+      "note": ""
+    },
+    {
+      "area": "interfaces",
+      "check": "models.embed SDK = CLI (cpu)",
+      "reference": "The same request submitted, read and exported through the Python SDK and the CLI",
       "fixture": "{\"model\": \"33M-Beta\", \"records\": [{\"id\": \"trna\", \"sequence\": \"GCGGAUUUAGCUCAGUUG\u2026",
-      "tolerance": "identical results except job-specific artifact IDs/paths; identical export bytes",
-      "measured": "results identical; export bytes identical",
+      "tolerance": "identical results and export bytes; for training, identical apart from each job's own artifact ID and path",
+      "measured": "results identical; export byte-identical",
       "status": "pass",
       "note": ""
     },
     {
       "area": "interfaces",
-      "check": "atlas.inspect REST = SDK = CLI (cpu)",
-      "reference": "Same request through the three clients, one runtime",
+      "check": "models.embed HTTP routes = SDK (cpu)",
+      "reference": "POST /jobs and GET /jobs/{id} without a client library",
+      "fixture": "same request",
+      "tolerance": "identical results apart from artifact IDs",
+      "measured": "identical",
+      "status": "pass",
+      "note": ""
+    },
+    {
+      "area": "interfaces",
+      "check": "atlas.inspect SDK = CLI (cpu)",
+      "reference": "The same request submitted, read and exported through the Python SDK and the CLI",
       "fixture": "{\"sae\": \"RiboLoop-SAE-10M16X-Final\", \"feature\": 6608, \"sequence\": \"GCGGAUUUAGCUC\u2026",
-      "tolerance": "identical results except job-specific artifact IDs/paths; identical export bytes",
-      "measured": "results identical; export bytes identical",
+      "tolerance": "identical results and export bytes; for training, identical apart from each job's own artifact ID and path",
+      "measured": "results identical; export byte-identical",
       "status": "pass",
       "note": ""
     },
     {
       "area": "interfaces",
-      "check": "models.train_probe REST = SDK = CLI (cpu)",
-      "reference": "Same request through the three clients, one runtime",
-      "fixture": "{\"dataset_id\": 4, \"task\": \"classification\", \"architecture\": \"linear\", \"split\": {\u2026",
-      "tolerance": "identical results except job-specific artifact IDs/paths; identical export bytes",
-      "measured": "results identical after removing artifact IDs; export bytes identical",
+      "check": "atlas.inspect HTTP routes = SDK (cpu)",
+      "reference": "POST /jobs and GET /jobs/{id} without a client library",
+      "fixture": "same request",
+      "tolerance": "identical results apart from artifact IDs",
+      "measured": "identical",
       "status": "pass",
       "note": ""
     },
     {
       "area": "interfaces",
-      "check": "models.predict MCP = REST (cpu)",
-      "reference": "REST result and SDK export of the same request in the same project",
+      "check": "models.train_probe SDK = CLI (cpu)",
+      "reference": "The same request submitted, read and exported through the Python SDK and the CLI",
+      "fixture": "{\"dataset_id\": 8, \"task\": \"classification\", \"architecture\": \"linear\", \"split\": {\u2026",
+      "tolerance": "identical results and export bytes; for training, identical apart from each job's own artifact ID and path",
+      "measured": "results identical apart from artifact IDs; export identical apart from artifact IDs",
+      "status": "pass",
+      "note": ""
+    },
+    {
+      "area": "interfaces",
+      "check": "models.train_probe HTTP routes = SDK (cpu)",
+      "reference": "POST /jobs and GET /jobs/{id} without a client library",
+      "fixture": "same request",
+      "tolerance": "identical results apart from artifact IDs",
+      "measured": "identical",
+      "status": "pass",
+      "note": ""
+    },
+    {
+      "area": "interfaces",
+      "check": "models.predict MCP = SDK (cpu)",
+      "reference": "SDK result and SDK export of the same request in the same project",
       "fixture": "MCP stdio server (official SDK client), grants predict, interpret, train, export",
       "tolerance": "identical results and export bytes",
       "measured": "results identical; export bytes identical",
@@ -5573,8 +5613,8 @@
     },
     {
       "area": "interfaces",
-      "check": "atlas.inspect MCP = REST (cpu)",
-      "reference": "REST result and SDK export of the same request in the same project",
+      "check": "atlas.inspect MCP = SDK (cpu)",
+      "reference": "SDK result and SDK export of the same request in the same project",
       "fixture": "MCP stdio server (official SDK client), grants predict, interpret, train, export",
       "tolerance": "identical results and export bytes",
       "measured": "results identical; export bytes identical",
@@ -5583,8 +5623,8 @@
     },
     {
       "area": "interfaces",
-      "check": "models.train_probe MCP = REST (cpu)",
-      "reference": "REST result and SDK export of the same request in the same project",
+      "check": "models.train_probe MCP = SDK (cpu)",
+      "reference": "SDK result and SDK export of the same request in the same project",
       "fixture": "MCP stdio server (official SDK client), grants predict, interpret, train, export",
       "tolerance": "identical results except job-specific artifact IDs/paths; identical export bytes",
       "measured": "results identical; export bytes DIFFERENT",
@@ -6132,10 +6172,10 @@
       "RiboLoop-SAE-10M16X-Final": {
         "yeast tRNA-Phe": {
           "timings_s": {
-            "cpu/bfloat16": 1.2354986250284128,
-            "mps/bfloat16": 0.317171957984101,
-            "cpu/float32": 0.06779570796061307,
-            "mps/float32": 0.11356125003658235
+            "cpu/bfloat16": 1.2401629170053639,
+            "mps/bfloat16": 0.32407037500524893,
+            "cpu/float32": 0.050712416996248066,
+            "mps/float32": 0.10500812501413748
           },
           "comparisons": {
             "mps/bfloat16 vs cpu/bfloat16": {
@@ -6229,10 +6269,10 @@
         },
         "random 256 nt": {
           "timings_s": {
-            "cpu/bfloat16": 1.4589235829771496,
-            "mps/bfloat16": 0.4789069580147043,
-            "cpu/float32": 0.09274845803156495,
-            "mps/float32": 0.08748495898908004
+            "cpu/bfloat16": 1.4925000839866698,
+            "mps/bfloat16": 0.364833457977511,
+            "cpu/float32": 0.08787958300672472,
+            "mps/float32": 0.08700837497599423
           },
           "comparisons": {
             "mps/bfloat16 vs cpu/bfloat16": {
@@ -6326,10 +6366,10 @@
         },
         "function_gene_tRNA_anticodon test[0] (278 nt)": {
           "timings_s": {
-            "cpu/bfloat16": 1.4785455409437418,
-            "mps/bfloat16": 0.41328620800049976,
-            "cpu/float32": 0.09318554098717868,
-            "mps/float32": 0.08725899999262765
+            "cpu/bfloat16": 1.4492212909972295,
+            "mps/bfloat16": 0.37586704100249335,
+            "cpu/float32": 0.09535379201406613,
+            "mps/float32": 0.09091116697527468
           },
           "comparisons": {
             "mps/bfloat16 vs cpu/bfloat16": {
@@ -6423,10 +6463,10 @@
         },
         "function_gene_ARE_AUUUA_3UTR test[0] (600 nt)": {
           "timings_s": {
-            "cpu/bfloat16": 1.935421750007663,
-            "mps/bfloat16": 0.522680957976263,
-            "cpu/float32": 0.14891858398914337,
-            "mps/float32": 0.10826995800016448
+            "cpu/bfloat16": 1.909420375013724,
+            "mps/bfloat16": 0.33973570802481845,
+            "cpu/float32": 0.1388807920156978,
+            "mps/float32": 0.10519887501141056
           },
           "comparisons": {
             "mps/bfloat16 vs cpu/bfloat16": {
@@ -6522,10 +6562,10 @@
       "RiboLoop-SAE-100M16X-Final": {
         "yeast tRNA-Phe": {
           "timings_s": {
-            "cpu/bfloat16": 2.364719875040464,
-            "mps/bfloat16": 0.9347567500080913,
-            "cpu/float32": 0.22284837497863919,
-            "mps/float32": 0.27102554199518636
+            "cpu/bfloat16": 2.304912541003432,
+            "mps/bfloat16": 0.818644332990516,
+            "cpu/float32": 0.21596583403879777,
+            "mps/float32": 0.21547387505415827
           },
           "comparisons": {
             "mps/bfloat16 vs cpu/bfloat16": {
@@ -6619,10 +6659,10 @@
         },
         "random 256 nt": {
           "timings_s": {
-            "cpu/bfloat16": 3.7683545000036247,
-            "mps/bfloat16": 0.5037961249472573,
-            "cpu/float32": 0.4663245840347372,
-            "mps/float32": 0.31375879200641066
+            "cpu/bfloat16": 3.69838208303554,
+            "mps/bfloat16": 0.4912539590150118,
+            "cpu/float32": 0.46225491602672264,
+            "mps/float32": 0.2786150840111077
           },
           "comparisons": {
             "mps/bfloat16 vs cpu/bfloat16": {
@@ -6716,10 +6756,10 @@
         },
         "function_gene_tRNA_anticodon test[0] (278 nt)": {
           "timings_s": {
-            "cpu/bfloat16": 4.154184458020609,
-            "mps/bfloat16": 0.5344106249976903,
-            "cpu/float32": 0.4761333329952322,
-            "mps/float32": 0.29557520896196365
+            "cpu/bfloat16": 4.0048274580040015,
+            "mps/bfloat16": 0.49414908298058435,
+            "cpu/float32": 0.4597985409782268,
+            "mps/float32": 0.2836313750012778
           },
           "comparisons": {
             "mps/bfloat16 vs cpu/bfloat16": {
@@ -6813,10 +6853,10 @@
         },
         "function_gene_ARE_AUUUA_3UTR test[0] (600 nt)": {
           "timings_s": {
-            "cpu/bfloat16": 8.242267041991,
-            "mps/bfloat16": 0.6010890000034124,
-            "cpu/float32": 0.8614447500440292,
-            "mps/float32": 0.7573046669713221
+            "cpu/bfloat16": 8.08279620797839,
+            "mps/bfloat16": 0.5874457079917192,
+            "cpu/float32": 0.8671706250170246,
+            "mps/float32": 0.6344428340089507
           },
           "comparisons": {
             "mps/bfloat16 vs cpu/bfloat16": {
@@ -6912,10 +6952,10 @@
       "RiboLoop-SAE-33M16X-T5": {
         "yeast tRNA-Phe": {
           "timings_s": {
-            "cpu/bfloat16": 1.4771169999730773,
-            "mps/bfloat16": 0.3584957080311142,
-            "cpu/float32": 0.05108150001615286,
-            "mps/float32": 0.10877145902486518
+            "cpu/bfloat16": 1.409603292006068,
+            "mps/bfloat16": 0.4381277920329012,
+            "cpu/float32": 0.051379916025325656,
+            "mps/float32": 0.110325500019826
           },
           "comparisons": {
             "mps/bfloat16 vs cpu/bfloat16": {
@@ -7009,10 +7049,10 @@
         },
         "random 256 nt": {
           "timings_s": {
-            "cpu/bfloat16": 1.4133952090051025,
-            "mps/bfloat16": 0.3255185839952901,
-            "cpu/float32": 0.08852591598406434,
-            "mps/float32": 0.11540312494616956
+            "cpu/bfloat16": 1.439149208017625,
+            "mps/bfloat16": 0.3228704580105841,
+            "cpu/float32": 0.08895058301277459,
+            "mps/float32": 0.11922200000844896
           },
           "comparisons": {
             "mps/bfloat16 vs cpu/bfloat16": {
@@ -7106,10 +7146,10 @@
         },
         "function_gene_tRNA_anticodon test[0] (278 nt)": {
           "timings_s": {
-            "cpu/bfloat16": 1.5115482090041041,
-            "mps/bfloat16": 0.3483868329785764,
-            "cpu/float32": 0.09093045798363164,
-            "mps/float32": 0.09951158397598192
+            "cpu/bfloat16": 1.4496204170281999,
+            "mps/bfloat16": 0.35286141705000773,
+            "cpu/float32": 0.08901408297242597,
+            "mps/float32": 0.091518959030509
           },
           "comparisons": {
             "mps/bfloat16 vs cpu/bfloat16": {
@@ -7203,10 +7243,10 @@
         },
         "function_gene_ARE_AUUUA_3UTR test[0] (600 nt)": {
           "timings_s": {
-            "cpu/bfloat16": 1.9794729580171406,
-            "mps/bfloat16": 0.35684925003442913,
-            "cpu/float32": 0.14629566599614918,
-            "mps/float32": 0.11651337496004999
+            "cpu/bfloat16": 2.078659249993507,
+            "mps/bfloat16": 0.4034215830033645,
+            "cpu/float32": 0.1516723750391975,
+            "mps/float32": 0.109654291998595
           },
           "comparisons": {
             "mps/bfloat16 vs cpu/bfloat16": {
@@ -7302,10 +7342,10 @@
       "RiboLoop-SAE-33M16X-Coda": {
         "yeast tRNA-Phe": {
           "timings_s": {
-            "cpu/bfloat16": 1.2983229999663308,
-            "mps/bfloat16": 0.38207808299921453,
-            "cpu/float32": 0.0525716669508256,
-            "mps/float32": 0.1141840839991346
+            "cpu/bfloat16": 1.3156288749887608,
+            "mps/bfloat16": 0.35663979197852314,
+            "cpu/float32": 0.048975707963109016,
+            "mps/float32": 0.11249579099239781
           },
           "comparisons": {
             "mps/bfloat16 vs cpu/bfloat16": {
@@ -7399,10 +7439,10 @@
         },
         "random 256 nt": {
           "timings_s": {
-            "cpu/bfloat16": 1.4834213340072893,
-            "mps/bfloat16": 0.37332499999320135,
-            "cpu/float32": 0.08688583300681785,
-            "mps/float32": 0.11981920799007639
+            "cpu/bfloat16": 1.4159685000195168,
+            "mps/bfloat16": 0.32872016698820516,
+            "cpu/float32": 0.09875179099617526,
+            "mps/float32": 0.12514441699022427
           },
           "comparisons": {
             "mps/bfloat16 vs cpu/bfloat16": {
@@ -7496,10 +7536,10 @@
         },
         "function_gene_tRNA_anticodon test[0] (278 nt)": {
           "timings_s": {
-            "cpu/bfloat16": 1.4794387079891749,
-            "mps/bfloat16": 0.3555278749554418,
-            "cpu/float32": 0.09192425000946969,
-            "mps/float32": 0.09992762497859076
+            "cpu/bfloat16": 1.4617944589699619,
+            "mps/bfloat16": 0.3569560830364935,
+            "cpu/float32": 0.0909442090196535,
+            "mps/float32": 0.10086966602830216
           },
           "comparisons": {
             "mps/bfloat16 vs cpu/bfloat16": {
@@ -7593,10 +7633,10 @@
         },
         "function_gene_ARE_AUUUA_3UTR test[0] (600 nt)": {
           "timings_s": {
-            "cpu/bfloat16": 2.0270466250367463,
-            "mps/bfloat16": 0.42336895799962804,
-            "cpu/float32": 0.14866754203103483,
-            "mps/float32": 0.11564145801821724
+            "cpu/bfloat16": 1.987811416038312,
+            "mps/bfloat16": 0.3662815830321051,
+            "cpu/float32": 0.143097874999512,
+            "mps/float32": 0.11665012501180172
           },
           "comparisons": {
             "mps/bfloat16 vs cpu/bfloat16": {
@@ -7692,10 +7732,10 @@
       "RiboLoop-SAE-160M16X-T3": {
         "yeast tRNA-Phe": {
           "timings_s": {
-            "cpu/bfloat16": 2.06622012500884,
-            "mps/bfloat16": 0.710504791000858,
-            "cpu/float32": 0.17919475003145635,
-            "mps/float32": 0.20183120801812038
+            "cpu/bfloat16": 1.9864610829972662,
+            "mps/bfloat16": 0.5714385830215178,
+            "cpu/float32": 0.1821993330377154,
+            "mps/float32": 0.20550962502602488
           },
           "comparisons": {
             "mps/bfloat16 vs cpu/bfloat16": {
@@ -7789,10 +7829,10 @@
         },
         "random 256 nt": {
           "timings_s": {
-            "cpu/bfloat16": 2.894657291006297,
-            "mps/bfloat16": 0.4734095830353908,
-            "cpu/float32": 0.33381666598143056,
-            "mps/float32": 0.237118583987467
+            "cpu/bfloat16": 2.7074016249971464,
+            "mps/bfloat16": 0.5628751249751076,
+            "cpu/float32": 0.34150541602866724,
+            "mps/float32": 0.23877754202112556
           },
           "comparisons": {
             "mps/bfloat16 vs cpu/bfloat16": {
@@ -7886,10 +7926,10 @@
         },
         "function_gene_tRNA_anticodon test[0] (278 nt)": {
           "timings_s": {
-            "cpu/bfloat16": 2.947923958010506,
-            "mps/bfloat16": 0.4459872080478817,
-            "cpu/float32": 0.33521562500391155,
-            "mps/float32": 0.24486270901979879
+            "cpu/bfloat16": 2.89975358301308,
+            "mps/bfloat16": 0.47940841695526615,
+            "cpu/float32": 0.3370186249958351,
+            "mps/float32": 0.2379744999925606
           },
           "comparisons": {
             "mps/bfloat16 vs cpu/bfloat16": {
@@ -7983,10 +8023,10 @@
         },
         "function_gene_ARE_AUUUA_3UTR test[0] (600 nt)": {
           "timings_s": {
-            "cpu/bfloat16": 5.6930746249854565,
-            "mps/bfloat16": 0.5539296250208281,
-            "cpu/float32": 0.6304522079881281,
-            "mps/float32": 0.3363164169713855
+            "cpu/bfloat16": 5.589528916985728,
+            "mps/bfloat16": 0.5209729170310311,
+            "cpu/float32": 0.6253739590174519,
+            "mps/float32": 0.3477232909644954
           },
           "comparisons": {
             "mps/bfloat16 vs cpu/bfloat16": {
@@ -8082,10 +8122,10 @@
       "RiboLoop-SAE-160M16X-Coda": {
         "yeast tRNA-Phe": {
           "timings_s": {
-            "cpu/bfloat16": 1.9093213329906575,
-            "mps/bfloat16": 0.5517883330467157,
-            "cpu/float32": 0.17826270899968222,
-            "mps/float32": 0.1995879999594763
+            "cpu/bfloat16": 1.8253695830353536,
+            "mps/bfloat16": 0.550709041999653,
+            "cpu/float32": 0.17715191701427102,
+            "mps/float32": 0.2147399170207791
           },
           "comparisons": {
             "mps/bfloat16 vs cpu/bfloat16": {
@@ -8179,10 +8219,10 @@
         },
         "random 256 nt": {
           "timings_s": {
-            "cpu/bfloat16": 2.8075647079967894,
-            "mps/bfloat16": 0.46152675000485033,
-            "cpu/float32": 0.32581324997590855,
-            "mps/float32": 0.2401405000127852
+            "cpu/bfloat16": 2.7709409579983912,
+            "mps/bfloat16": 0.6250354590010829,
+            "cpu/float32": 0.33277804200770333,
+            "mps/float32": 0.22295183298410848
           },
           "comparisons": {
             "mps/bfloat16 vs cpu/bfloat16": {
@@ -8276,10 +8316,10 @@
         },
         "function_gene_tRNA_anticodon test[0] (278 nt)": {
           "timings_s": {
-            "cpu/bfloat16": 2.933637792011723,
-            "mps/bfloat16": 0.6177656669751741,
-            "cpu/float32": 0.3525870000012219,
-            "mps/float32": 0.24454358301591128
+            "cpu/bfloat16": 2.9410047919955105,
+            "mps/bfloat16": 0.521800875023473,
+            "cpu/float32": 0.3370049580116756,
+            "mps/float32": 0.24198429100215435
           },
           "comparisons": {
             "mps/bfloat16 vs cpu/bfloat16": {
@@ -8373,10 +8413,10 @@
         },
         "function_gene_ARE_AUUUA_3UTR test[0] (600 nt)": {
           "timings_s": {
-            "cpu/bfloat16": 5.8591781250434,
-            "mps/bfloat16": 0.5257117499713786,
-            "cpu/float32": 0.6566342089790851,
-            "mps/float32": 0.3427057499648072
+            "cpu/bfloat16": 5.662122540990822,
+            "mps/bfloat16": 0.5495319159817882,
+            "cpu/float32": 0.6188508330378681,
+            "mps/float32": 0.3443064159946516
           },
           "comparisons": {
             "mps/bfloat16 vs cpu/bfloat16": {

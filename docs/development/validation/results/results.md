@@ -2,13 +2,13 @@
 
 - date: 2026-12-09
 - hardware: Apple M4 Max, 14 cores, Darwin 15.7.3
-- studio: 146e0da
+- studio: d67e7d9
 - studio python: 3.11.15
 - provider: RiboLoop bd1ad93d, torch 2.9.1, transformers 4.57.6, Python 3.11.15
 - accelerators: MPS True, CUDA False
-- load average at start: 5.1 7.1 7.0
-- duration: 28.3 min
-- load average at end: 7.7 7.1 7.3
+- load average at start: 6.9 6.8 8.3
+- duration: 27.9 min
+- load average at end: 9.6 8.1 8.0
 
 | Area | Pass | Fail | Known | Info |
 | --- | ---: | ---: | ---: | ---: |
@@ -18,7 +18,7 @@
 | atlas | 194 | 0 | 0 | 0 |
 | evidence | 101 | 0 | 11 | 0 |
 | probes | 19 | 0 | 4 | 0 |
-| interfaces | 7 | 0 | 0 | 0 |
+| interfaces | 11 | 0 | 0 | 0 |
 | determinism | 10 | 0 | 1 | 1 |
 | lead 1 | 6 | 0 | 0 | 16 |
 
@@ -598,22 +598,26 @@
 | GC panel regression, predefined split seed 42 | Train example (examples/train/expected.json: epoch 16, RMSE 0.1407) and the training-mean baseline | 60 synthetic RNAs (fingerprint sha256:0860b7c0…), linear probe, 50 epochs | selected head beats the training-mean baseline on test RMSE | selected epoch 16 by spearman; test RMSE 0.141 vs baseline 0.311; Spearman 0.94 | pass |
 | GC panel regression, random split seed 1 | Train example (examples/train/expected.json: epoch 16, RMSE 0.1407) and the training-mean baseline | 60 synthetic RNAs (fingerprint sha256:0860b7c0…), linear probe, 50 epochs | selected head beats the training-mean baseline on test RMSE | selected epoch 1 by spearman; test RMSE 0.329 vs baseline 0.250; Spearman 0.98 | known (D6) |
 | GC panel regression, random split seed 3 | Train example (examples/train/expected.json: epoch 16, RMSE 0.1407) and the training-mean baseline | 60 synthetic RNAs (fingerprint sha256:0860b7c0…), linear probe, 50 epochs | selected head beats the training-mean baseline on test RMSE | selected epoch 1 by spearman; test RMSE 0.520 vs baseline 0.265; Spearman 0.95 | known (D6) |
-| paired comparison report (regression, record bootstrap) | Independent pairing from the exported CSV and a re-implemented paired percentile bootstrap (same seeded draws) | jobs [5, 7], 9 held-out records, 9 units | CSV predictions exact; interval endpoints 1e-12 | CSV matches; max endpoint difference 0; units 9, label '95% paired percentile bootstrap' | pass |
+| paired comparison report (regression, record bootstrap) | Independent pairing from the exported CSV and a re-implemented paired percentile bootstrap (same seeded draws) | jobs [33, 35], 9 held-out records, 9 units | CSV predictions exact; interval endpoints 1e-12 | CSV matches; max endpoint difference 0; units 9, label '95% paired percentile bootstrap' | pass |
 | report uncertainty with 9 units (record) | Lead 2: coverage of the exported method at this many units (analysis/bootstrap_methods.py) | 9 resampling units; metrics.json bootstrap block | a 95% claim only where the method reaches nominal coverage (percentile: 30 units or more) | method 'paired percentile bootstrap', confidence 0.95, unit record, 9 units; simulated percentile coverage at 5 units 0.82 (RMSE), 0.31 (accuracy) | known (D2) |
-| paired comparison report (classification, group bootstrap) | Independent pairing from the exported CSV and a re-implemented paired percentile bootstrap (same seeded draws) | jobs [1, 3], 10 held-out records, 2 units | CSV predictions exact; interval endpoints 1e-12 | CSV matches; max endpoint difference 0; units 2, label '95% paired percentile bootstrap' | pass |
+| paired comparison report (classification, group bootstrap) | Independent pairing from the exported CSV and a re-implemented paired percentile bootstrap (same seeded draws) | jobs [29, 31], 10 held-out records, 2 units | CSV predictions exact; interval endpoints 1e-12 | CSV matches; max endpoint difference 0; units 2, label '95% paired percentile bootstrap' | pass |
 | report uncertainty with 2 units (group) | Lead 2: coverage of the exported method at this many units (analysis/bootstrap_methods.py) | 2 resampling units; metrics.json bootstrap block | a 95% claim only where the method reaches nominal coverage (percentile: 30 units or more) | method 'paired percentile bootstrap', confidence 0.95, unit group, 2 units; simulated percentile coverage at 5 units 0.82 (RMSE), 0.31 (accuracy) | known (D2) |
 
 ## interfaces
 
 | Check | Reference | Fixture | Tolerance | Measured | Status |
 | --- | --- | --- | --- | --- | --- |
-| models.predict REST = SDK = CLI (cpu) | Same request through the three clients, one runtime | {"model": "10M-Alpha", "workflow": "secondary_structure", "records": [{"id": "tr… | identical results except job-specific artifact IDs/paths; identical export bytes | results identical; export bytes identical | pass |
-| models.embed REST = SDK = CLI (cpu) | Same request through the three clients, one runtime | {"model": "33M-Beta", "records": [{"id": "trna", "sequence": "GCGGAUUUAGCUCAGUUG… | identical results except job-specific artifact IDs/paths; identical export bytes | results identical; export bytes identical | pass |
-| atlas.inspect REST = SDK = CLI (cpu) | Same request through the three clients, one runtime | {"sae": "RiboLoop-SAE-10M16X-Final", "feature": 6608, "sequence": "GCGGAUUUAGCUC… | identical results except job-specific artifact IDs/paths; identical export bytes | results identical; export bytes identical | pass |
-| models.train_probe REST = SDK = CLI (cpu) | Same request through the three clients, one runtime | {"dataset_id": 4, "task": "classification", "architecture": "linear", "split": {… | identical results except job-specific artifact IDs/paths; identical export bytes | results identical after removing artifact IDs; export bytes identical | pass |
-| models.predict MCP = REST (cpu) | REST result and SDK export of the same request in the same project | MCP stdio server (official SDK client), grants predict, interpret, train, export | identical results and export bytes | results identical; export bytes identical | pass |
-| atlas.inspect MCP = REST (cpu) | REST result and SDK export of the same request in the same project | MCP stdio server (official SDK client), grants predict, interpret, train, export | identical results and export bytes | results identical; export bytes identical | pass |
-| models.train_probe MCP = REST (cpu) | REST result and SDK export of the same request in the same project | MCP stdio server (official SDK client), grants predict, interpret, train, export | identical results except job-specific artifact IDs/paths; identical export bytes | results identical; export bytes DIFFERENT | pass |
+| models.predict SDK = CLI (cpu) | The same request submitted, read and exported through the Python SDK and the CLI | {"model": "10M-Alpha", "workflow": "secondary_structure", "records": [{"id": "tr… | identical results and export bytes; for training, identical apart from each job's own artifact ID and path | results identical; export byte-identical | pass |
+| models.predict HTTP routes = SDK (cpu) | POST /jobs and GET /jobs/{id} without a client library | same request | identical results apart from artifact IDs | identical | pass |
+| models.embed SDK = CLI (cpu) | The same request submitted, read and exported through the Python SDK and the CLI | {"model": "33M-Beta", "records": [{"id": "trna", "sequence": "GCGGAUUUAGCUCAGUUG… | identical results and export bytes; for training, identical apart from each job's own artifact ID and path | results identical; export byte-identical | pass |
+| models.embed HTTP routes = SDK (cpu) | POST /jobs and GET /jobs/{id} without a client library | same request | identical results apart from artifact IDs | identical | pass |
+| atlas.inspect SDK = CLI (cpu) | The same request submitted, read and exported through the Python SDK and the CLI | {"sae": "RiboLoop-SAE-10M16X-Final", "feature": 6608, "sequence": "GCGGAUUUAGCUC… | identical results and export bytes; for training, identical apart from each job's own artifact ID and path | results identical; export byte-identical | pass |
+| atlas.inspect HTTP routes = SDK (cpu) | POST /jobs and GET /jobs/{id} without a client library | same request | identical results apart from artifact IDs | identical | pass |
+| models.train_probe SDK = CLI (cpu) | The same request submitted, read and exported through the Python SDK and the CLI | {"dataset_id": 8, "task": "classification", "architecture": "linear", "split": {… | identical results and export bytes; for training, identical apart from each job's own artifact ID and path | results identical apart from artifact IDs; export identical apart from artifact IDs | pass |
+| models.train_probe HTTP routes = SDK (cpu) | POST /jobs and GET /jobs/{id} without a client library | same request | identical results apart from artifact IDs | identical | pass |
+| models.predict MCP = SDK (cpu) | SDK result and SDK export of the same request in the same project | MCP stdio server (official SDK client), grants predict, interpret, train, export | identical results and export bytes | results identical; export bytes identical | pass |
+| atlas.inspect MCP = SDK (cpu) | SDK result and SDK export of the same request in the same project | MCP stdio server (official SDK client), grants predict, interpret, train, export | identical results and export bytes | results identical; export bytes identical | pass |
+| models.train_probe MCP = SDK (cpu) | SDK result and SDK export of the same request in the same project | MCP stdio server (official SDK client), grants predict, interpret, train, export | identical results except job-specific artifact IDs/paths; identical export bytes | results identical; export bytes DIFFERENT | pass |
 
 ## determinism
 

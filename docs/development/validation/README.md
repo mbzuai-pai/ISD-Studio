@@ -2,11 +2,11 @@
 
 This report records how ISD Studio's scientific results were checked against named upstream references with the real RiboLoop models, and how Studio performs on the hardware that was available. It covers [issue #24](https://github.com/mbzuai-pai/ISD-Studio/issues/24) (S19). Every number below can be regenerated with the commands in [Rerun the validation](#rerun-the-validation). Where Studio and a reference disagree, the entry links to [the discrepancy list](discrepancies.md), which has an empty column for the maintainer's disposition.
 
-Validated: Studio at commit `146e0da` (main `014601c`, which includes MCP from #46, plus the validation code), on 2026-12-09.
+Validated: Studio at commit `d67e7d9` (main `014601c`, which includes MCP from #46, plus the validation code), on 2026-12-09. Hardware measured at `146e0da` (no Studio change between them).
 
 ## Summary
 
-The release gate ran 592 checks on CPU and the Apple GPU (Apple M4 Max) in 28 minutes. None failed unexpectedly. 30 rows are expected failures that reproduce a listed discrepancy, and 21 rows characterise behaviour without a pass criterion.
+The release gate ran 596 checks on CPU and the Apple GPU (Apple M4 Max) in 28 minutes. None failed unexpectedly. 30 rows are expected failures that reproduce a listed discrepancy, and 21 rows characterise behaviour without a pass criterion.
 
 | Area | Checks | Pass | Fail | Known discrepancy | Characterisation |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -16,7 +16,7 @@ The release gate ran 592 checks on CPU and the Apple GPU (Apple M4 Max) in 28 mi
 | Atlas activations, attention, stages | 194 | 194 | 0 | 0 | 0 |
 | Concept evidence and published examples | 112 | 101 | 0 | 11 (D4) | 0 |
 | Probes, splits, metrics, reports | 23 | 19 | 0 | 4 (D2, D6) | 0 |
-| REST, SDK, CLI and MCP agreement | 7 | 7 | 0 | 0 | 0 |
+| SDK, CLI, MCP and HTTP-route agreement | 11 | 11 | 0 | 0 | 0 |
 | Determinism | 12 | 10 | 0 | 1 (D1) | 1 |
 | Lead 1 (precision across devices) | 22 | 6 | 0 | 0 | 16 |
 
@@ -38,7 +38,7 @@ Studio reproduces the upstream RiboLoop calculations wherever it reimplements or
 - the Atlas activations, attention and stage metrics of all 11 SAEs;
 - the published Atlas concept evidence, including 44 published example peaks at their published positions.
 
-The same results come back through REST, the Python SDK, the CLI and MCP, and repeated runs are bitwise identical.
+The same results come back through the Python SDK, the CLI, MCP and the HTTP routes, and repeated runs are bitwise identical.
 
 The open problems are in the statistics around the models, not in the model calls:
 
@@ -186,13 +186,16 @@ The CI subset adds 14 seeds of group splits and 28 seeded similarity splits with
 
 ### Agreement across interfaces
 
-One runtime and one project, each request sent through REST, the Python SDK and the CLI, and the three MCP tools through the official MCP client (stdio, grants predict/interpret/train/export):
+All four requests went to one runtime and one project. Each was submitted, read and exported through the Python SDK and the CLI (the `submit`, `result` and `result --output` commands). The three MCP tools were driven with the official MCP client over stdio, with grants for predict, interpret, train and export. The SDK result is the baseline. The HTTP routes were also called directly, as one optional leg: once the service requires a secret ([#54](https://github.com/mbzuai-pai/ISD-Studio/issues/54)), that leg records itself as not verified, and the SDK, CLI and MCP comparisons keep working.
 
-- `models.predict` (secondary structure, two records): REST, SDK, CLI and MCP give identical results and byte-identical exports;
-- `models.embed` (33M-Beta): REST, SDK and CLI identical (the MCP server exposes no embed tool);
-- `atlas.inspect` (10M16X-Final, feature 6608, call 3, head 5): REST, SDK, CLI and MCP identical, exports byte-identical;
-- `models.train_probe`: identical results apart from the job's own artifact ID and path, which also make the exported files differ.
+| Operation | SDK = CLI | MCP = SDK | HTTP routes = SDK |
+| --- | --- | --- | --- |
+| `models.predict` (secondary structure, two records) | identical results, byte-identical exports | identical results, byte-identical exports | identical |
+| `models.embed` (33M-Beta) | identical results, byte-identical exports | no MCP embed tool | identical |
+| `atlas.inspect` (10M16X-Final, feature 6608, call 3, head 5) | identical results, byte-identical exports | identical results, byte-identical exports | identical |
+| `models.train_probe` (predefined split, linear) | identical apart from each job's own artifact ID and path | identical apart from artifact IDs | identical |
 
+The SDK has no split-preview method; the gate previews splits through the SDK's transport.
 
 ### The repository's existing real-model checks
 
