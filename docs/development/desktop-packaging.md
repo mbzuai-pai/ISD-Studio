@@ -44,7 +44,7 @@ The inputs are the locked environment, never a hand-kept list:
 | Python service | CPython and the libraries linked into it; every Python distribution with a file in the archive; the PyInstaller bootloader; OpenSSL linked into cryptography and libffi linked into cffi (both required by the MCP SDK) | The PyInstaller archive is compared with the analysis manifest. Each archived file is attributed by its source path to the interpreter, to Studio or to the installed distribution whose `RECORD` lists it. |
 | Native code in the service | Rust crates compiled into pydantic-core, rpds-py and cryptography | Each sdist pinned in `uv.lock` is downloaded, its hash checked, and its `Cargo.lock` resolved for the target. |
 | Native shell | The Rust standard library and every registry crate reached through normal or build dependencies | `cargo metadata --locked --filter-platform` for the target. Build-only crates are included conservatively. |
-| Frontend | Production npm packages; the dev dependencies whose output is bundled (Vite and Rolldown runtime helpers, Tailwind's generated CSS, tw-animate-css); the Inter font files committed with the interface | `package-lock.json` and the installed packages. A font file in the frontend source must be recorded with its licence text (`VENDORED_FONTS`). |
+| Frontend | Production npm packages; the dev dependencies whose output is bundled (Vite and Rolldown runtime helpers, Tailwind's generated CSS, tw-animate-css); modern-normalize 2.0.0, whose rules Tailwind's preflight reproduces in that CSS; the Inter font files committed with the interface | `package-lock.json` and the installed packages. Code a package carries from another publisher is recorded in `EMBEDDED_NPM`; the build fails when the carrying file no longer contains it. A font file in the frontend source must be recorded with its licence text (`VENDORED_FONTS`). |
 | Linux only | Tauri's prebuilt GStreamer plugin for `asset://` media, which the bundler adds to every DEB | The release and the plugin hashes the bundler accepts are read from the installed Tauri CLI. The release's tagged source is downloaded, its `Cargo.lock` hash checked, and its crates resolved for the target. Upstream did not update the plugin's own version in that lock; the unpacked manifest is given the locked version so that `--locked` resolution needs no change. |
 | Windows only | The WebView2 loader statically linked by webview2-com-sys; NSIS and nsis_tauri_utils in the setup program | The WebView2 SDK release is read from the version resource of the loader in the locked webview2-com-sys crate; the NSIS and nsis_tauri_utils releases from the download addresses in the installed Tauri CLI. Supplemental texts in `packaging/licenses/`, with the NSIS source location for its CPL-1.0 LZMA module. |
 
@@ -83,7 +83,9 @@ Steps 2 to 4 run with networking isolated at the process level, after two contro
 | macOS | `sandbox-exec` denying outbound IP connections and mDNSResponder lookups, except loopback | Sandbox denials in the unified log for the shell, the service and Python processes. The hosted runners enforce the profile but keep no denial log; a Mac that keeps it, such as a developer machine, records them. | **Works with the network denied.** Not that no attempt was made: a process that tried, was refused and carried on would still pass on the runners. | WebKit's networking and content processes are XPC services outside the sandbox; the content security policy restricts the webview to the app's own resources and the IPC channel. See the second run below. |
 | Windows | Windows Firewall outbound block rules for the shell, the service and the WebView2 processes; Windows does not filter loopback | Filtering Platform audit events (5157) for those programs | **No connection attempt by those programs.** | Name lookups, which the DNS Client service makes for them; other processes. |
 
-On macOS the app runs a second time without the sandbox, with the network available, under a packet capture that records the sending process of each packet (pktap, `macos-sandbox.sh observe-none`). The capture covers WebKit's processes too and must attribute no packet outside loopback to the shell, the service, Python or WebKit. It counts only where the positive control showed the capture attributing the probe's own packets. Name lookups are sent by mDNSResponder for the asking process and are not attributed. Each wrapper ends with a `RESULT:` line that states which of these was shown.
+On macOS the app runs a second time without the sandbox, with the network available, under a packet capture that records the sending process of each packet (pktap, `macos-sandbox.sh observe-none`). The capture covers WebKit's processes too and must attribute no packet outside loopback to the shell, the service, Python or WebKit. It counts only where the positive control showed the capture attributing the probe's own packets; in GitHub Actions the step fails if it did not, so the evidence cannot disappear unnoticed. Name lookups are sent by mDNSResponder for the asking process and are not attributed. Each wrapper ends with a `RESULT:` line that states which of these was shown.
+
+The wrappers leave the machine as they found it. The macOS and Linux scripts stop their observers (`tcpdump`, `log stream`) by process ID and remove their temporary files on every exit, an interrupt included (`tests/test_offline_isolation.py`). The Windows script saves the firewall profiles and the audit policy, and restores them and removes its block rules on every exit, an error or Ctrl-C included; only a forced kill leaves its rules, in a group named `ISD offline <id>`. The CI steps fail if an observer or rule is left behind.
 
 The logs record OS, architecture, Python version and launch-to-connection time. Cold-start times include one-file extraction.
 
@@ -114,9 +116,10 @@ Run the **Desktop packaging** workflow manually with **offline** selected. Each 
 
 The checks inside the window call the same native commands as the interface, with fixed inputs, so they do not depend on the interface's markup. They run only with `--smoke-test`.
 
-To repeat the offline run on a Mac from a CI-built DMG, copy the app out of the image into a scratch folder, set `ISD_STUDIO_DATA_DIR` to an empty scratch folder and run, from the repository root:
+To repeat the offline run on a Mac from a CI-built DMG, copy the app out of the image into a scratch folder, set `ISD_STUDIO_DATA_DIR` to an empty scratch folder and run, from the repository root. Each control passes what it found to the run after it through files named after `ISD_SANDBOX_STATE`; without it nothing is carried over.
 
 ```sh
+export ISD_SANDBOX_STATE="<scratch>/sandbox-state"
 python3 packaging/verify_offline.py setup "<scratch>/ISD Studio.app/Contents/MacOS/isd-studio"
 bash packaging/offline/macos-sandbox.sh expect-attempt python3 packaging/verify_offline.py control "<scratch>/ISD Studio.app/Contents/MacOS/isd-studio"
 bash packaging/offline/macos-sandbox.sh expect-none python3 packaging/verify_offline.py offline "<scratch>/ISD Studio.app/Contents/MacOS/isd-studio"
@@ -124,7 +127,7 @@ bash packaging/offline/macos-sandbox.sh observe-attempt python3 packaging/offlin
 bash packaging/offline/macos-sandbox.sh observe-none python3 packaging/verify_offline.py offline "<scratch>/ISD Studio.app/Contents/MacOS/isd-studio"
 ```
 
-The packet capture needs administrator rights, so without them `observe-attempt` reports it unavailable and `observe-none` is skipped.
+The packet capture needs administrator rights. Without them, outside GitHub Actions, `observe-attempt` prints a NOTE that the capture is unavailable and `observe-none` is skipped with a NOTE.
 
 Exports go to the Downloads folder of `HOME`.
 
@@ -132,12 +135,13 @@ Exports go to the Downloads folder of `HOME`.
 
 Only release builds are signed: a pushed `v*` tag, or a manual run of **Desktop packaging** with **sign** selected. Their macOS and Windows build jobs run in a GitHub environment named `release`, and the signing and notarisation steps run only there. Pull requests, pushes to `main` and other manual runs use no environment and build unsigned packages, exactly as without secrets: cargo build scripts, npm packages and PyInstaller hooks of an unreviewed change never run beside an unlocked signing keychain. A release build fails at once if any signing secret for its platform is missing.
 
-The repository owner sets this up once in **Settings → Environments** (the workflow does not create it):
+The repository owner sets this up once (the workflow creates none of it):
 
-1. Create the environment `release`.
-2. Under **Deployment branches and tags**, choose **Selected branches and tags** and add the tag rule `v*`, plus `main` if manual signed runs from `main` are wanted.
-3. Add **Required reviewers**, so that every release job waits for approval.
-4. Add the secrets below as **environment secrets** of `release`. Do not add them as repository or organisation secrets, which every workflow run could read.
+1. Protect the release tags: **Settings → Rules → Rulesets → New ruleset → New tag ruleset**, targeting tags that match `v*`, enforcement **Active**, with **Restrict creations**, **Restrict updates** and **Restrict deletions**. Leave the bypass list empty or list only the people who cut releases; do not add the repository administrator role. Without this, anyone with write access can push a `v*` tag on any commit, and the environment's tag rule would let it through.
+2. In **Settings → Environments**, create the environment `release`.
+3. Under **Deployment branches and tags**, choose **Selected branches and tags** and add the tag rule `v*`, plus `main` if manual signed runs from `main` are wanted.
+4. Add **Required reviewers**, so that every release job waits for approval. Tick **Prevent self-review**, so the person who pushed the tag or started the run cannot approve it, and untick **Allow administrators to bypass configured protection rules**.
+5. Add the secrets below as **environment secrets** of `release`. Do not add them as repository or organisation secrets, which every workflow run could read.
 
 | Secret | Content |
 | --- | --- |
