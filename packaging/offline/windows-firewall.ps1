@@ -32,6 +32,14 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Could not enable the Filtering Platform Connection audit' }
     foreach ($program in $Programs) {
         $resolved = (Resolve-Path -LiteralPath $program).Path
+        # Rules the machine already has for the program (an installer's allow rule, for
+        # example) are listed; block rules take precedence over them.
+        $file = [IO.Path]::GetFileName($resolved)
+        $existing = @(Get-NetFirewallApplicationFilter -Program $resolved -ErrorAction SilentlyContinue |
+            Get-NetFirewallRule -ErrorAction SilentlyContinue)
+        foreach ($rule in $existing) {
+            Write-Host "Existing rule for ${file}: $($rule.DisplayName) ($($rule.Direction), $($rule.Action), enabled $($rule.Enabled))"
+        }
         New-NetFirewallRule -DisplayName "${group}: $resolved" -Group $group `
             -Direction Outbound -Action Block -Program $resolved -Profile Any | Out-Null
     }
@@ -48,8 +56,14 @@ try {
     $blocked = @(Get-WinEvent -FilterHashtable @{ LogName = 'Security'; Id = 5157; StartTime = $start } -ErrorAction SilentlyContinue |
         Where-Object { $names -contains [IO.Path]::GetFileName($_.Properties[1].Value).ToLowerInvariant() })
     Write-Host ("Firewall ({0}): {1} blocked connection attempts from {2:HH:mm:ss.fff} to {3:HH:mm:ss.fff}" -f $Mode, $blocked.Count, $start, (Get-Date))
-    $blocked | Select-Object -First 50 | ForEach-Object {
-        Write-Host ("  {0:HH:mm:ss.fff} PID {1} {2} -> {3}:{4}" -f $_.TimeCreated, $_.Properties[0].Value, $_.Properties[1].Value, $_.Properties[5].Value, $_.Properties[6].Value)
+    # Name each blocked address from the DNS Client cache where the system resolved it.
+    $hostnames = @{}
+    Get-DnsClientCache -ErrorAction SilentlyContinue | Where-Object { $_.Data } |
+        ForEach-Object { $hostnames[[string]$_.Data] = $_.Entry }
+    foreach ($record in @($blocked | Select-Object -First 50)) {
+        $address = [string]$record.Properties[5].Value
+        $line = "  {0:HH:mm:ss.fff} PID {1} {2} -> {3}:{4} {5}" -f $record.TimeCreated, $record.Properties[0].Value, $record.Properties[1].Value, $address, $record.Properties[6].Value, $hostnames[$address]
+        Write-Host $line
     }
 
     if ($Mode -eq 'expect-none' -and $blocked.Count -ne 0) { throw 'Network attempts while offline' }

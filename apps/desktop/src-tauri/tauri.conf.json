@@ -16,7 +16,8 @@
         "width": 900,
         "height": 640,
         "minWidth": 560,
-        "minHeight": 480
+        "minHeight": 480,
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-background-networking --disable-component-update"
       }
     ],
     "security": {
