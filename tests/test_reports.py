@@ -1,5 +1,6 @@
 import csv
 import json
+import platform
 import time
 import xml.etree.ElementTree as ET
 from collections.abc import Iterator
@@ -125,6 +126,19 @@ def test_export_joins_ids_in_reversed_order(stored: tuple[Jobs, int, int]) -> No
     assert "intervals indicative only" in Path(report["paths"]["figure"]).read_text()
     metrics = json.loads(Path(report["paths"]["metrics"]).read_text())
     assert metrics["candidates"][0]["split"]["assignments"]["r1"] == "validation"
+    # The JSON defines its own intervals and records the software that produced them.
+    assert metrics["reference_job_id"] == a["id"]
+    assert metrics["bootstrap"] == {
+        "method": "paired percentile bootstrap",
+        "confidence": 0.95,
+        "difference": "candidate minus reference",
+        "unit": "group",
+        "units": 2,
+        "seed": 42,
+        "replicates": 1000,
+    }
+    assert metrics["software"]["python"] == platform.python_version()
+    assert metrics["software"]["isd_studio"]
     reopened = workspace.project(project)
     experiments = reopened["experiments"]
     assert isinstance(experiments, list)

@@ -4,11 +4,13 @@ import csv
 import html
 import json
 import math
+import platform
 import random
 import shutil
 import tempfile
 import xml.etree.ElementTree as ET
 from datetime import UTC, datetime
+from importlib import metadata
 from pathlib import Path
 from typing import Any, Literal, cast
 
@@ -39,6 +41,15 @@ class CompareRequest(BaseModel):
     name: str = Field(default="Held-out comparison", min_length=1)
     bootstrap_seed: int = 42
     bootstrap_unit: Literal["record", "group"] = "record"
+
+
+def _software() -> dict[str, str | None]:
+    # Bootstrap sums can differ in the last bit between Python 3.11 and 3.12+.
+    try:
+        version: str | None = metadata.version("isd-studio")
+    except metadata.PackageNotFoundError:
+        version = None
+    return {"isd_studio": version, "python": platform.python_version()}
 
 
 def _interval(values: list[float]) -> list[float]:
@@ -459,12 +470,17 @@ def compare_job(params: dict[str, JsonValue], context: JobContext) -> JsonValue:
         "project_id": context.project_id,
         "dataset_fingerprint": cs[0]["split"]["dataset_fingerprint"],
         "primary_metric": "accuracy" if task == "classification" else "RMSE",
+        "reference_job_id": request.job_ids[0],
         "bootstrap": {
+            "method": "paired percentile bootstrap",
+            "confidence": 0.95,
+            "difference": "candidate minus reference",
             "unit": request.bootstrap_unit,
             "units": len(set(units)),
             "seed": request.bootstrap_seed,
             "replicates": 1000 if len(set(units)) > 1 else 0,
         },
+        "software": _software(),
         "candidates": cs,
     }
     context.progress(0.8, "Writing the paired predictions, figure and report")
