@@ -42,8 +42,8 @@ test("a missing provider shows the separately licensed setup and can be rechecke
 }) => {
 	await openWorkspace(page, false);
 	await expect(
-		page.getByRole("textbox", { name: "Setup command" }),
-	).toHaveValue(status.setup_command);
+		page.getByRole("figure", { name: "Setup command" }).locator("pre"),
+	).toHaveText(status.setup_command);
 	await expect(page.getByText(/PolyForm Noncommercial 1.0.0/)).toBeVisible();
 	await page.getByRole("button", { name: "Load example" }).click();
 	await expect(

@@ -68,9 +68,9 @@ test("capture every page and state", async ({ page }) => {
 		page.getByRole("heading", { name: "Prediction results" }),
 	).toBeVisible({ timeout: 15_000 });
 	await page
-		.locator(".record-table tbody tr")
-		.nth(2)
-		.getByRole("button")
+		.getByRole("table", { name: "Prediction results" })
+		.getByRole("row")
+		.nth(3)
 		.click();
 	await shot(page, "05-predict-result");
 

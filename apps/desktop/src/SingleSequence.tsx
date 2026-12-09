@@ -1,7 +1,16 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { PageHeader } from "./components/PageHeader";
-import { Badge } from "./components/ui/badge";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+	Badge,
+	Button,
+	Field,
+	Kbd,
+	PageHeader,
+	Textarea,
+	toast,
+	Workbench,
+} from "./components";
+import { cn } from "./lib/utils";
 import { ProviderPanel } from "./ProviderPanel";
 import {
 	exampleSequence,
@@ -11,6 +20,8 @@ import {
 	sequenceError,
 } from "./prediction";
 import { ResultPanel } from "./ResultPanel";
+
+const LIMIT = 1022;
 
 export function SingleSequence({
 	initialSequence,
@@ -25,6 +36,7 @@ export function SingleSequence({
 	/** Reports whether the RiboLoop provider is set up. */
 	onProvider?: (ready: boolean | null) => void;
 }) {
+	const formId = useId();
 	const [provider, setProvider] = useState<ProviderStatus | null>(null);
 	const [checking, setChecking] = useState(true);
 	const [statusError, setStatusError] = useState("");
@@ -123,9 +135,11 @@ export function SingleSequence({
 		setSavedPath("");
 		setExporting(true);
 		try {
-			setSavedPath(
-				await invoke<string>("export_prediction", { prediction: result }),
-			);
+			const path = await invoke<string>("export_prediction", {
+				prediction: result,
+			});
+			setSavedPath(path);
+			toast.success("Prediction exported", { description: path });
 		} catch (error) {
 			setSaveError(String(error));
 		} finally {
@@ -133,45 +147,34 @@ export function SingleSequence({
 		}
 	}
 
-	const state = !native
-		? "Desktop app required"
-		: checking
-			? "Checking…"
-			: statusError
-				? "Unavailable"
-				: provider?.ready
-					? "Ready"
-					: "Not set up";
-	const hint = !native
-		? "Open the desktop app to run locally."
-		: checking
-			? "Checking the local runtime."
-			: !provider?.ready
-				? "Set up RiboLoop to run."
-				: !sequence
-					? "Paste a sequence to run."
-					: "Runs on this computer.";
+	const hint = !native ? (
+		"Open the desktop app to run locally."
+	) : checking ? (
+		"Checking the local runtime."
+	) : !provider?.ready ? (
+		"Set up RiboLoop to run."
+	) : !sequence ? (
+		"Paste a sequence to run."
+	) : invalidInput ? (
+		"Fix the sequence to run."
+	) : (
+		<>
+			<Kbd mod>↵</Kbd> runs on this computer
+		</>
+	);
+	const isExample = input === exampleSequence;
 	return (
 		<>
 			<PageHeader
 				eyebrow="Models"
 				title="ncRNA class prediction"
 				description="Classify one RNA sequence with RiboLoop Alpha 10M, on this computer."
-				actions={
-					<Badge
-						role="status"
-						variant={
-							provider?.ready ? "success" : statusError ? "danger" : "neutral"
-						}
-						className="h-6 px-2 text-xs"
-					>
-						RiboLoop · {state}
-					</Badge>
-				}
 			/>
-			<div>
-				<div className="workspace-grid">
-					<div className="input-column">
+			<Workbench
+				configTitle="Prediction setup"
+				configDescription="One sequence, classified on this computer."
+				config={
+					<>
 						<ProviderPanel
 							provider={provider}
 							open={setupOpen}
@@ -184,80 +187,86 @@ export function SingleSequence({
 						/>
 						<form
 							ref={form}
-							className="panel sequence"
+							id={formId}
 							onSubmit={predict}
 							aria-label="Prediction input"
 						>
-							<div className="sequence-heading">
-								<label htmlFor="sequence">RNA sequence</label>
-								{input === exampleSequence && (
-									<span className="example-tag">Example</span>
-								)}
-							</div>
-							<textarea
+							<Field
 								id="sequence"
-								rows={6}
-								placeholder="Paste one RNA sequence"
-								spellCheck={false}
-								autoCapitalize="characters"
-								value={input}
-								onChange={(e) => changeInput(e.target.value)}
-								readOnly={running || exporting}
-								aria-invalid={!!invalidInput}
-								aria-describedby={
-									invalidInput
-										? "sequence-hint sequence-error"
-										: "sequence-hint"
+								label="RNA sequence"
+								aside={
+									<span className="flex items-center gap-2">
+										{isExample && <Badge>Example</Badge>}
+										<Button
+											variant="ghost"
+											size="sm"
+											className="-my-1.5 h-6 px-1.5"
+											disabled={running || exporting}
+											onClick={() => changeInput(exampleSequence)}
+										>
+											Load example
+										</Button>
+									</span>
 								}
-							/>
-							<div className="input-meta">
-								<span id="sequence-hint">
-									{sequence.length.toLocaleString("en-US")} / 1,022 nt
-								</span>
-								<button
-									className="text-button"
-									type="button"
-									disabled={running || exporting}
-									onClick={() => changeInput(exampleSequence)}
-								>
-									Load example
-								</button>
-							</div>
-							{invalidInput && (
-								<p id="sequence-error" role="alert" className="error">
-									<strong>Error:</strong> {invalidInput}
-								</p>
-							)}
-							<button
-								className="primary"
-								type="submit"
-								title="Run locally (⌘/Ctrl+Enter)"
-								disabled={!canRun}
+								hint={
+									<span
+										className={cn(
+											"tabular-nums",
+											sequence.length > LIMIT && "text-chalk",
+										)}
+									>
+										{sequence.length.toLocaleString("en-US")} /{" "}
+										{LIMIT.toLocaleString("en-US")} nt
+									</span>
+								}
+								error={invalidInput || undefined}
 							>
-								{running ? "Running…" : runError ? "Run again" : "Run locally"}
-							</button>
-							<p className="run-note">{hint}</p>
+								<Textarea
+									mono
+									rows={7}
+									placeholder="Paste one RNA sequence"
+									spellCheck={false}
+									autoCapitalize="characters"
+									value={input}
+									onChange={(e) => changeInput(e.target.value)}
+									readOnly={running || exporting}
+									className="h-auto break-all"
+								/>
+							</Field>
 						</form>
-					</div>
-					<ResultPanel
-						result={result}
-						running={running}
-						error={runError}
-						exporting={exporting}
-						savedPath={savedPath}
-						saveError={saveError}
-						exportRef={exportRef}
-						onSave={save}
-					/>
-				</div>
-				<output className="sr-only">
-					{running
-						? "Running."
-						: result
-							? `Done. Top class ${result.scores[0].label}, ${probabilityText(result.scores[0].probability)}.`
-							: ""}
-				</output>
-			</div>
+					</>
+				}
+				action={
+					<Button
+						variant="primary"
+						type="submit"
+						form={formId}
+						loading={running}
+						disabled={!canRun}
+					>
+						{running ? "Running…" : runError ? "Run again" : "Run locally"}
+					</Button>
+				}
+				actionNote={hint}
+			>
+				<ResultPanel
+					result={result}
+					running={running}
+					error={runError}
+					exporting={exporting}
+					savedPath={savedPath}
+					saveError={saveError}
+					exportRef={exportRef}
+					onSave={save}
+				/>
+			</Workbench>
+			<output className="sr-only">
+				{running
+					? "Running."
+					: result
+						? `Done. Top class ${result.scores[0].label}, ${probabilityText(result.scores[0].probability)}.`
+						: ""}
+			</output>
 		</>
 	);
 }

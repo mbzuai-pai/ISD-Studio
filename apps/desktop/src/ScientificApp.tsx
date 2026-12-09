@@ -424,14 +424,12 @@ export function ScientificApp() {
 	let content: React.ReactNode;
 	if (page === "Single sequence")
 		content = (
-			<div className="legacy">
-				<SingleSequence
-					initialSequence={singleSequence}
-					onSequence={setSingleSequence}
-					onRuntime={setSingleRuntime}
-					onProvider={setProviderReady}
-				/>
-			</div>
+			<SingleSequence
+				initialSequence={singleSequence}
+				onSequence={setSingleSequence}
+				onRuntime={setSingleRuntime}
+				onProvider={setProviderReady}
+			/>
 		);
 	else if (!native)
 		content = (
@@ -477,19 +475,20 @@ export function ScientificApp() {
 				}}
 			/>
 		);
+	else if (page === "Predict")
+		content = (
+			<BatchPredict
+				{...runProps}
+				job={latest("Predict")}
+				presetHead={presetHead}
+				catalog={catalog}
+				onRefresh={refreshModels}
+				onAtlas={openAtlas}
+			/>
+		);
 	else
 		content = (
 			<div className="legacy">
-				{page === "Predict" && (
-					<BatchPredict
-						{...runProps}
-						job={latest("Predict")}
-						presetHead={presetHead}
-						catalog={catalog}
-						onRefresh={refreshModels}
-						onAtlas={openAtlas}
-					/>
-				)}
 				{page === "Train" && (
 					<ProbeTraining
 						{...runProps}

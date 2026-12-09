@@ -1,4 +1,19 @@
+import { Check, Dna, Download } from "lucide-react";
 import { useEffect, useRef } from "react";
+import {
+	Button,
+	Callout,
+	CollapsibleSection,
+	EmptyState,
+	Kbd,
+	Progress,
+	Section,
+	Skeleton,
+	Tooltip,
+} from "./components";
+import { Headline, HeadlineItem } from "./pages/predict/Headline";
+import { ProbabilityTable } from "./pages/predict/Probability";
+import { PropertyList } from "./pages/predict/PropertyList";
 import { type Prediction, probabilityText } from "./prediction";
 
 type Props = {
@@ -12,6 +27,7 @@ type Props = {
 	exportRef: React.RefObject<HTMLButtonElement | null>;
 };
 
+/** The Single sequence result: empty, running, failed and ready, with the export. */
 export function ResultPanel({
 	result,
 	running,
@@ -22,141 +38,162 @@ export function ResultPanel({
 	onSave,
 	exportRef,
 }: Props) {
-	const title = useRef<HTMLHeadingElement>(null);
+	const title = useRef<HTMLSpanElement>(null);
 	useEffect(() => {
 		if (result && window.matchMedia("(max-width: 759px)").matches)
 			title.current?.focus();
 	}, [result]);
 	const scores = result?.scores;
 	const top = scores?.[0];
+	const heading = (
+		<span ref={title} tabIndex={-1} className="outline-none">
+			Result
+		</span>
+	);
+	if (running)
+		return (
+			<Section title={heading} aria-label="Result">
+				<div className="grid gap-4" aria-busy="true">
+					<div className="grid gap-2">
+						<p role="status" className="text-sm text-quiet">
+							Running RiboLoop locally…
+						</p>
+						<Progress value={null} aria-label="Prediction progress" />
+					</div>
+					<div className="flex items-end justify-between gap-6">
+						<div className="grid gap-2">
+							<Skeleton className="h-3 w-16" />
+							<Skeleton className="h-7 w-36" />
+						</div>
+						<div className="grid justify-items-end gap-2">
+							<Skeleton className="h-3 w-24" />
+							<Skeleton className="h-7 w-20" />
+						</div>
+					</div>
+					<div className="grid gap-2">
+						{[0, 1, 2, 3, 4].map((i) => (
+							<Skeleton key={i} className="h-6" />
+						))}
+					</div>
+				</div>
+			</Section>
+		);
+	if (error)
+		return (
+			<Section title={heading} aria-label="Result">
+				<Callout tone="danger" title="Run failed">
+					{error}
+				</Callout>
+			</Section>
+		);
+	if (!result || !top || !scores)
+		return (
+			<Section title={heading} aria-label="Result">
+				<EmptyState
+					icon={<Dna />}
+					title="No result yet"
+					description="Class probabilities will appear here after a run."
+				/>
+			</Section>
+		);
 	return (
-		<section
-			className={`panel result${running ? " running" : ""}`}
-			data-project="riboloop"
-			aria-labelledby="result-title"
-			aria-busy={running}
-		>
-			<div className="result-heading">
-				<h2 ref={title} id="result-title" tabIndex={-1}>
-					Result
-				</h2>
-				{result && (
-					<button
+		<Section
+			title={heading}
+			aria-label="Result"
+			description={`${result.sequence.length.toLocaleString("en-US")} nt · ${result.model}`}
+			actions={
+				<Tooltip content="Export prediction JSON" shortcut={<Kbd mod>S</Kbd>}>
+					<Button
 						ref={exportRef}
-						type="button"
-						className="secondary"
-						title="Export prediction JSON (⌘/Ctrl+S)"
-						disabled={exporting}
+						size="sm"
+						loading={exporting}
 						onClick={onSave}
 					>
+						{!exporting && <Download />}
 						{exporting ? "Saving…" : "Export JSON"}
-					</button>
+					</Button>
+				</Tooltip>
+			}
+		>
+			<div className="grid gap-5">
+				<Headline className="border-line border-b pb-4">
+					<HeadlineItem label="Top class" value={top.label} size="lg" />
+					<HeadlineItem
+						label="Model probability"
+						value={probabilityText(top.probability)}
+						exact={String(top.probability)}
+						align="end"
+						size="lg"
+					/>
+				</Headline>
+				<div className="grid gap-2">
+					<div className="flex items-baseline justify-between gap-3">
+						<h4 className="title-section">Ranked probabilities</h4>
+						<span className="text-xs tabular-nums text-quiet">
+							{scores.length} classes
+						</span>
+					</div>
+					<ProbabilityTable
+						rows={scores}
+						label="Ranked probabilities"
+						maxHeight={392}
+					/>
+				</div>
+				<Callout>
+					Scores are model predictions. Experimental validation is a separate
+					step.
+				</Callout>
+				<CollapsibleSection
+					bare
+					defaultOpen={false}
+					title="Provenance"
+					className="-mb-2 border-line border-t pt-2"
+				>
+					<PropertyList
+						items={[
+							{ label: "Model", value: result.model, mono: true },
+							{
+								label: "Model revision",
+								value: result.model_revision,
+								mono: true,
+							},
+							{ label: "Head", value: result.head, mono: true },
+							{
+								label: "Head revision",
+								value: result.head_revision,
+								mono: true,
+							},
+							{
+								label: "Runtime revision",
+								value: result.runtime_revision,
+								mono: true,
+							},
+							{
+								label: "Depth / seed",
+								value: `${result.depth} / ${result.seed}`,
+							},
+							{ label: "Device", value: result.device, mono: true },
+							{
+								label: "Input",
+								value: `${result.sequence.length} nt · ${result.data_source}`,
+							},
+						]}
+					/>
+				</CollapsibleSection>
+				{savedPath && (
+					<output className="flex min-w-0 items-center gap-1.5 text-xs text-quiet">
+						<Check aria-hidden className="size-3.5 shrink-0 text-success" />
+						<span className="min-w-0 break-all">
+							Saved to <code className="font-mono text-chalk">{savedPath}</code>
+						</span>
+					</output>
+				)}
+				{saveError && (
+					<Callout tone="danger" title="Export failed">
+						{saveError}
+					</Callout>
 				)}
 			</div>
-			{error ? (
-				<p role="alert" className="error">
-					<strong>Run failed:</strong> {error}
-				</p>
-			) : result && top && scores ? (
-				<>
-					<div className="top-result">
-						<div>
-							<p className="field-caption">Top class</p>
-							<h3>{top.label}</h3>
-						</div>
-						<div className="top-score">
-							<p className="field-caption">Model probability</p>
-							<strong title={String(top.probability)}>
-								{probabilityText(top.probability)}
-							</strong>
-						</div>
-					</div>
-					<div className="score-heading">
-						<h3>Ranked probabilities</h3>
-						<span>{scores.length} classes</span>
-					</div>
-					<div className="score-scroll">
-						<table aria-label="Ranked probabilities">
-							<thead>
-								<tr>
-									<th scope="col">Rank</th>
-									<th scope="col">Class</th>
-									<th scope="col" colSpan={2}>
-										Probability
-									</th>
-								</tr>
-							</thead>
-							<tbody>
-								{scores.map(({ label, probability }, index) => (
-									<tr key={label}>
-										<td>{index + 1}</td>
-										<th scope="row" title={label}>
-											{label}
-										</th>
-										<td className="bar-cell" aria-hidden="true">
-											<span className="track">
-												<span
-													className="bar"
-													style={{ width: `${100 * probability}%` }}
-												/>
-											</span>
-										</td>
-										<td className="number" title={String(probability)}>
-											{probabilityText(probability)}
-										</td>
-									</tr>
-								))}
-							</tbody>
-						</table>
-					</div>
-					<p className="scientific-note">
-						Scores are model predictions. Experimental validation is a separate
-						step.
-					</p>
-					<details className="provenance">
-						<summary>Provenance</summary>
-						<dl>
-							<dt>Model</dt>
-							<dd>{result.model}</dd>
-							<dt>Model revision</dt>
-							<dd>{result.model_revision}</dd>
-							<dt>Head</dt>
-							<dd>{result.head}</dd>
-							<dt>Head revision</dt>
-							<dd>{result.head_revision}</dd>
-							<dt>Runtime revision</dt>
-							<dd>{result.runtime_revision}</dd>
-							<dt>Depth / seed</dt>
-							<dd>
-								{result.depth} / {result.seed}
-							</dd>
-							<dt>Device</dt>
-							<dd>{result.device}</dd>
-							<dt>Input</dt>
-							<dd>
-								{result.sequence.length} nt · {result.data_source}
-							</dd>
-						</dl>
-					</details>
-					{savedPath && (
-						<output className="saved">
-							Saved to <code>{savedPath}</code>
-						</output>
-					)}
-					{saveError && (
-						<p className="error" role="alert">
-							<strong>Export failed:</strong> {saveError}
-						</p>
-					)}
-				</>
-			) : (
-				<div className="empty-result">
-					<p>{running ? "Running RiboLoop locally…" : "No result yet."}</p>
-					{!running && (
-						<span>Class probabilities will appear here after a run.</span>
-					)}
-				</div>
-			)}
-		</section>
+		</Section>
 	);
 }

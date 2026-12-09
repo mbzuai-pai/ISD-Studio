@@ -37,7 +37,7 @@ test("imports chosen RNA, checks workflow limits, runs compatible head and expor
 		page.getByText(/Head: 10M-Alpha\/function\/ncrna_class\/seed-44/),
 	).toBeVisible();
 	await page.getByRole("button", { name: "Run prediction" }).click();
-	await page.getByRole("button", { name: "second", exact: true }).click();
+	await page.getByRole("cell", { name: "second", exact: true }).click();
 	await expect(
 		page.getByRole("heading", { name: "Record · second" }),
 	).toBeVisible();
@@ -149,16 +149,9 @@ test("cancel a queued prediction and rerun the same dataset", async ({
 	await page.getByRole("button", { name: "Cancel job" }).click();
 	await page.getByRole("button", { name: "Stop job" }).click();
 	await expect(page.getByText(/Job #1 · cancelled/)).toBeVisible();
-	const controls = page.locator("details.controls");
-	if (
-		!(await controls
-			.getByRole("button", { name: "Run prediction" })
-			.isVisible())
-	)
-		await controls.locator("summary").first().click();
 	await page.getByRole("button", { name: "Run prediction" }).click();
 	await expect(
-		page.getByRole("button", { name: "f2", exact: true }),
+		page.getByRole("cell", { name: "f2", exact: true }),
 	).toBeVisible();
 });
 
