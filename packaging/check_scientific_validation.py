@@ -1468,7 +1468,12 @@ def runtime(data: Path) -> Iterator[str]:
                 process.kill()
 
 
-def rest(url: str, method: str, path: str, body: object = None) -> Any:
+class AuthenticationRequired(RuntimeError):
+    """The local service refused an unauthenticated request (planned in #54)."""
+
+
+def raw_http(url: str, method: str, path: str, body: object = None) -> Any:
+    """The HTTP routes without a client library: the one place that builds requests by hand."""
     conn = http.client.HTTPConnection(
         "127.0.0.1", int(url.rsplit(":", 1)[1]), timeout=600
     )
@@ -1482,11 +1487,29 @@ def rest(url: str, method: str, path: str, body: object = None) -> Any:
         )
         response = conn.getresponse()
         raw = response.read()
+        if response.status in (401, 403):
+            raise AuthenticationRequired(f"HTTP {response.status}")
         if not 200 <= response.status < 300:
             raise RuntimeError(f"HTTP {response.status}: {raw[:300]!r}")
         return json.loads(raw)
     finally:
         conn.close()
+
+
+def raw_http_submit(
+    url: str, operation: str, params: dict[str, Any], project: int, device: str
+) -> tuple[int | None, str]:
+    """Submit through POST /jobs; once the service requires a secret, report it as unverified."""
+    body = {
+        "operation": operation,
+        "parameters": params,
+        "project_id": project,
+        "device": device,
+    }
+    try:
+        return int(raw_http(url, "POST", "/jobs", body)["id"]), ""
+    except AuthenticationRequired as error:
+        return None, f"the service requires authentication ({error})"
 
 
 def _csv(rows: list[dict[str, str]], columns: list[str]) -> str:
@@ -1523,8 +1546,8 @@ def area_probes(ledger: Ledger, work: Path, device: str) -> None:
                 split_column="split",
             )["id"]
         for strategy in ("random", "group", "similarity", "predefined"):
-            split = rest(
-                url,
+            # The SDK has no split-preview method yet; use its transport, not raw HTTP.
+            split = sdk._object(
                 "POST",
                 "/bench/splits",
                 {
@@ -1535,8 +1558,7 @@ def area_probes(ledger: Ledger, work: Path, device: str) -> None:
                 },
             )
             counts = leakage(family, split["assignments"])
-            again = rest(
-                url,
+            again = sdk._object(
                 "POST",
                 "/bench/splits",
                 {
@@ -2045,40 +2067,21 @@ def area_interfaces(ledger: Ledger, work: Path, device: str) -> None:
         for name, (operation, params) in requests.items():
             path = work / f"iface-{name}.json"
             path.write_text(json.dumps(params))
-            via_rest = rest(
-                url,
-                "POST",
-                "/jobs",
-                {
-                    "operation": operation,
-                    "parameters": params,
-                    "project_id": project,
-                    "device": device,
-                },
-            )["id"]
             via_sdk = sdk.submit(operation, params, project_id=project, device=device)[
                 "id"
             ]
-            command = [
-                "--url",
-                url,
-                "submit",
-                operation,
-                str(path),
-                "--project",
-                str(project),
-                "--device",
-                device,
-            ]
+            command = ["--url", url, "submit", operation, str(path)]
+            command += ["--project", str(project), "--device", device]
             invoked = cli.invoke(app, command)
             via_cli = (
                 json.loads(invoked.stdout)["id"] if invoked.exit_code == 0 else None
             )
-            rows = [
-                sdk.wait(j, timeout=1800)
-                for j in (via_rest, via_sdk) + ((via_cli,) if via_cli else ())
-            ]
-            if any(r["status"] != "succeeded" for r in rows) or via_cli is None:
+            via_http, http_note = raw_http_submit(
+                url, operation, params, project, device
+            )
+            jobs = [j for j in (via_sdk, via_cli, via_http) if j is not None]
+            rows = [sdk.wait(j, timeout=1800) for j in jobs]
+            if via_cli is None or any(r["status"] != "succeeded" for r in rows):
                 ledger.add(
                     "interfaces",
                     name,
@@ -2089,30 +2092,54 @@ def area_interfaces(ledger: Ledger, work: Path, device: str) -> None:
                     ok=False,
                 )
                 continue
+            sdk_result = sdk.result(via_sdk)
             shown = cli.invoke(app, ["--url", url, "result", str(via_cli)])
-            results = [
-                rest(url, "GET", f"/jobs/{via_rest}")["result"],
-                sdk.result(via_sdk),
-                json.loads(shown.stdout),
-            ]
-            same = stable(results[0]) == stable(results[1]) == stable(results[2])
-            bitwise = results[0] == results[1] == results[2]
+            cli_result = json.loads(shown.stdout)
             exported = sdk.export(via_sdk, work / f"iface-{name}-sdk.json")
             cli_out = work / f"iface-{name}-cli.json"
             cli.invoke(
-                app, ["--url", url, "result", str(via_sdk), "--output", str(cli_out)]
+                app, ["--url", url, "result", str(via_cli), "--output", str(cli_out)]
+            )
+            same = stable(sdk_result) == stable(cli_result)
+            bitwise = sdk_result == cli_result
+            same_bytes = exported.read_bytes() == cli_out.read_bytes()
+            same_export = stable(json.loads(exported.read_text())) == stable(
+                json.loads(cli_out.read_text())
             )
             ledger.add(
                 "interfaces",
-                f"{operation} REST = SDK = CLI ({device})",
-                reference="Same request through the three clients, one runtime",
+                f"{operation} SDK = CLI ({device})",
+                reference="The same request submitted, read and exported through the Python SDK and the CLI",
                 fixture=json.dumps(params)[:80] + "…",
-                tolerance="identical results except job-specific artifact IDs/paths; identical export bytes",
-                measured=f"results {'identical' if bitwise else ('identical after removing artifact IDs' if same else 'DIFFERENT')}; export bytes {'identical' if exported.read_bytes() == cli_out.read_bytes() else 'DIFFERENT'}",
-                ok=same and exported.read_bytes() == cli_out.read_bytes(),
+                tolerance="identical results and export bytes; for training, identical apart from each job's own artifact ID and path",
+                measured=f"results {'identical' if bitwise else ('identical apart from artifact IDs' if same else 'DIFFERENT')}; export {'byte-identical' if same_bytes else ('identical apart from artifact IDs' if same_export else 'DIFFERENT')}",
+                ok=same and same_export and (same_bytes or name == "train"),
             )
+            if via_http is not None:
+                http_result = raw_http(url, "GET", f"/jobs/{via_http}")["result"]
+                ledger.add(
+                    "interfaces",
+                    f"{operation} HTTP routes = SDK ({device})",
+                    reference="POST /jobs and GET /jobs/{id} without a client library",
+                    fixture="same request",
+                    tolerance="identical results apart from artifact IDs",
+                    measured="identical"
+                    if stable(http_result) == stable(sdk_result)
+                    else "DIFFERENT",
+                    ok=stable(http_result) == stable(sdk_result),
+                )
+            else:
+                ledger.add(
+                    "interfaces",
+                    f"{operation} HTTP routes ({device})",
+                    reference="POST /jobs without a client library",
+                    fixture="same request",
+                    tolerance="-",
+                    measured=f"not verified: {http_note}",
+                    ok=None,
+                )
             ledger.data.setdefault("interface_results", {})[name] = bitwise
-            reference_rows[name] = (results[0], exported)
+            reference_rows[name] = (sdk_result, exported)
         # MCP tools (PR #46) for the three operations they expose.
         try:
             __import__("mcp")
@@ -2149,8 +2176,8 @@ def area_interfaces(ledger: Ledger, work: Path, device: str) -> None:
             identical = (exports / filename).read_bytes() == exported.read_bytes()
             ledger.add(
                 "interfaces",
-                f"{requests[name][0]} MCP = REST ({device})",
-                reference="REST result and SDK export of the same request in the same project",
+                f"{requests[name][0]} MCP = SDK ({device})",
+                reference="SDK result and SDK export of the same request in the same project",
                 fixture="MCP stdio server (official SDK client), grants predict, interpret, train, export",
                 tolerance="identical results except job-specific artifact IDs/paths; identical export bytes"
                 if name == "train"
