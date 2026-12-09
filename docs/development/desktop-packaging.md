@@ -158,7 +158,7 @@ Without the secrets, macOS builds are ad-hoc signed (`signingIdentity: "-"` in `
 
 On macOS the workflow imports the certificate into a temporary keychain and switches Tauri to the Developer ID and the hardened runtime through a generated configuration. PyInstaller then signs every library it embeds in the service with that identity, because the hardened runtime required for notarisation only loads libraries with the same Team ID. Tauri signs the app and the service with the hardened runtime, notarises and staples. Verify the first signed build with `codesign --verify --deep --strict`, `spctl --assess --type execute` and `xcrun stapler validate`. If the service then fails to start, its Python may need the `com.apple.security.cs.allow-unsigned-executable-memory` entitlement.
 
-On Windows the workflow imports the certificate into the runner's user store and passes its thumbprint, SHA-256 and a timestamp server to Tauri. A certificate kept in a hardware module or a cloud signing service needs Tauri's `signCommand` instead.
+On Windows the workflow imports the certificate into the runner's user store and passes its thumbprint, SHA-256 and a timestamp server to Tauri. A certificate kept in a hardware module or a cloud signing service needs Tauri's `signCommand` instead. Publicly trusted code-signing certificates issued since 1 June 2023 keep their private key in hardware and cannot be exported as a `.pfx`, so a new certificate needs that path ([release checklist](release-checklist.md#1-signing-material)).
 
 ### What runs beside the keys
 
@@ -183,5 +183,7 @@ The build tools of the tagged commit still run in the job that signs: npm packag
 ## Not yet covered
 
 macOS Intel, Windows on Arm, Windows client editions, other Linux distributions and GPU execution need separate release validation. The provider setup needs uv and an internet connection; only later use is offline.
+
+A signed build does not yet pass the installed-app test: Tauri signs the service after `collect_notices.py` has recorded its hash, so `inventory.json` no longer matches the installed service. This was observed on Windows with a throwaway certificate ([release checklist](release-checklist.md#release-blockers-found-while-preparing-this-checklist), blocker 1).
 
 Signing still happens in the build job. A separate signing job, with no third-party code and no cache, would take the unsigned build and sign it. On macOS, PyInstaller signs the libraries inside the one-file service as it assembles it, so a later job cannot reach them. That job would have to assemble the service again, or the service would have to become a folder of files. On Windows, the two executables and the uninstaller inside the NSIS installer are signed before NSIS packs them, so that job would have to run Tauri's bundling step (`tauri bundle`) or NSIS itself.
