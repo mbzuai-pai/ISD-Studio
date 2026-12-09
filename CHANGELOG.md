@@ -4,7 +4,7 @@ All notable changes to ISD Studio are recorded here. Versions follow [Semantic V
 
 ## 1.0.0 (draft, not released)
 
-> **Before release.** This entry is a draft. It describes `main` at `c9f12a2` and must be checked against the [release checklist](docs/development/release-checklist.md) when the release commit is chosen. In particular: replace "Installers" below with what the release actually ships (signed or not), add the final validation run, and add the date.
+> **Before release.** This entry is a draft. It describes `main` at `ee6ff7f` and must be checked against the [release checklist](docs/development/release-checklist.md) when the release commit is chosen. In particular: replace "Installers" below with what the release actually ships (signed or not), add the final validation run, and add the date.
 
 ISD Studio is a local workspace for scientific AI that you can inspect. It runs the RiboLoop RNA foundation models on your own computer to **predict** properties of RNA sequences, to **interpret** what a model has learned through its sparse autoencoder (SAE) features and concepts, and to **train** small predictors on your own labelled data with a held-out evaluation. Every result records the model revision, settings and data it came from. You can use Studio from the desktop app, the command line, Python, its local REST API, or an AI agent through MCP.
 
@@ -87,7 +87,7 @@ Not tested: Intel Macs (no installer is built for them), Windows 11 and other cl
 
 ### Known limits
 
-[What Studio checks, and what it cannot promise](docs/user/checks.md) summarises the validation for users. The [validation report](docs/development/validation/README.md) and its [list of discrepancies](docs/development/validation/discrepancies.md) give the evidence and the maintainer's decision for each finding. Those still open at `c9f12a2`:
+[What Studio checks, and what it cannot promise](docs/user/checks.md) summarises the validation for users. The [validation report](docs/development/validation/README.md) and its [list of discrepancies](docs/development/validation/discrepancies.md) give the evidence and the maintainer's decision for each finding. Those still open at `ee6ff7f`:
 
 - Atlas results at the released BF16 precision depend on the device (CPU and GPU differ); reproduce on CPU for exact agreement (D1).
 - Atlas setup downloads each SAE's backbone again, although its weights are identical to the foundation checkpoint's: about 1.2 GB extra for all four (D7).
