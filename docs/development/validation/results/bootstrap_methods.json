@@ -1,0 +1,145 @@
+{
+  "sets": 2000,
+  "replicates": 1000,
+  "regression": {
+    "5": {
+      "coverage_percentile": 0.8175,
+      "coverage_bca": 0.813,
+      "coverage_bootstrap_t": 0.918,
+      "coverage_delta_t": 0.9245,
+      "width_percentile": 1.0185042890910028,
+      "width_bca": 1.0451814688425132,
+      "width_bootstrap_t": 3.2603065184694486,
+      "width_delta_t": 1.5620190580413096,
+      "type1_percentile": 0.1975,
+      "type1_bca": 0.2085,
+      "type1_bootstrap_t": 0.0915,
+      "type1_delta_t": 0.082,
+      "type1_sign_flip": 0.0
+    },
+    "10": {
+      "coverage_percentile": 0.88,
+      "coverage_bca": 0.864,
+      "coverage_bootstrap_t": 0.926,
+      "coverage_delta_t": 0.924,
+      "width_percentile": 0.8342864998979216,
+      "width_bca": 0.8526843361894159,
+      "width_bootstrap_t": 1.3098749545642296,
+      "width_delta_t": 1.0047348683120414,
+      "type1_percentile": 0.11,
+      "type1_bca": 0.1255,
+      "type1_bootstrap_t": 0.0695,
+      "type1_delta_t": 0.066,
+      "type1_sign_flip": 0.043
+    },
+    "30": {
+      "coverage_percentile": 0.9245,
+      "coverage_bca": 0.912,
+      "coverage_bootstrap_t": 0.9395,
+      "coverage_delta_t": 0.9445,
+      "width_percentile": 0.5289285517700613,
+      "width_bca": 0.5351341687258692,
+      "width_bootstrap_t": 0.6102878944123098,
+      "width_delta_t": 0.5631668509947623,
+      "type1_percentile": 0.077,
+      "type1_bca": 0.0895,
+      "type1_bootstrap_t": 0.0625,
+      "type1_delta_t": 0.058,
+      "type1_sign_flip": 0.0455
+    },
+    "100": {
+      "coverage_percentile": 0.937,
+      "coverage_bca": 0.933,
+      "coverage_bootstrap_t": 0.9445,
+      "coverage_delta_t": 0.944,
+      "width_percentile": 0.3037121177328437,
+      "width_bca": 0.3045605696655001,
+      "width_bootstrap_t": 0.3166711225445456,
+      "width_delta_t": 0.31026132513303556,
+      "type1_percentile": 0.0605,
+      "type1_bca": 0.0695,
+      "type1_bootstrap_t": 0.0645,
+      "type1_delta_t": 0.0585,
+      "type1_sign_flip": 0.052
+    }
+  },
+  "classification": {
+    "5": {
+      "coverage_percentile": 0.311,
+      "coverage_bca": 0.311,
+      "coverage_newcombe": 1.0,
+      "coverage_bonett_price": 1.0,
+      "width_percentile": 0.264500000000003,
+      "width_bca": 0.3217114244724176,
+      "width_newcombe": 0.8336115090122094,
+      "width_bonett_price": 0.8630202135350581,
+      "type1_percentile": 0.0015,
+      "type1_bca": 0.0015,
+      "type1_newcombe": 0.0005,
+      "type1_bonett_price": 0.0,
+      "type1_mcnemar_exact": 0.0
+    },
+    "10": {
+      "coverage_percentile": 0.5415,
+      "coverage_bca": 0.525,
+      "coverage_newcombe": 0.9995,
+      "coverage_bonett_price": 1.0,
+      "width_percentile": 0.26667250000000337,
+      "width_bca": 0.3271522802493814,
+      "width_newcombe": 0.5673009568219344,
+      "width_bonett_price": 0.5522046071827473,
+      "type1_percentile": 0.001,
+      "type1_bca": 0.0045,
+      "type1_newcombe": 0.0,
+      "type1_bonett_price": 0.0,
+      "type1_mcnemar_exact": 0.0
+    },
+    "30": {
+      "coverage_percentile": 0.8775,
+      "coverage_bca": 0.855,
+      "coverage_newcombe": 0.99,
+      "coverage_bonett_price": 0.991,
+      "width_percentile": 0.1991529166666667,
+      "width_bca": 0.22040961811250237,
+      "width_newcombe": 0.2788275871379262,
+      "width_bonett_price": 0.26408095243979945,
+      "type1_percentile": 0.012,
+      "type1_bca": 0.052,
+      "type1_newcombe": 0.0025,
+      "type1_bonett_price": 0.0025,
+      "type1_mcnemar_exact": 0.0
+    },
+    "100": {
+      "coverage_percentile": 0.9575,
+      "coverage_bca": 0.9475,
+      "coverage_newcombe": 0.9675,
+      "coverage_bonett_price": 0.968,
+      "width_percentile": 0.11857900000000003,
+      "width_bca": 0.12017934520020931,
+      "width_newcombe": 0.13295742555692142,
+      "width_bonett_price": 0.1296573981750198,
+      "type1_percentile": 0.054,
+      "type1_bca": 0.085,
+      "type1_newcombe": 0.037,
+      "type1_bonett_price": 0.019,
+      "type1_mcnemar_exact": 0.017
+    }
+  },
+  "clustered": {
+    "5": {
+      "records": 20,
+      "coverage_record_bootstrap": 0.8,
+      "coverage_group_bootstrap": 0.8325
+    },
+    "10": {
+      "records": 40,
+      "coverage_record_bootstrap": 0.8165,
+      "coverage_group_bootstrap": 0.8795
+    },
+    "30": {
+      "records": 120,
+      "coverage_record_bootstrap": 0.8275,
+      "coverage_group_bootstrap": 0.916
+    }
+  }
+}
