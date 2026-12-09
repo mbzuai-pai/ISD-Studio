@@ -3,9 +3,11 @@
 While the window is open and unconfigured, the installed setup helper is started as
 a separate process and left at its confirmation prompt, as when a user runs the
 displayed setup command in a terminal. The window and its service must survive it.
-The helper is then declined, so nothing is downloaded.
+The helper is then declined, so nothing is downloaded. The command line bundled in
+the same executable must reach the open window's service.
 """
 
+import json
 import platform
 import subprocess
 import sys
@@ -43,6 +45,25 @@ def run_declined_helper(app: InstalledApp, helper: Path, env: dict[str, str]) ->
     return time.monotonic() - started
 
 
+def run_packaged_cli(app: InstalledApp, helper: Path, env: dict[str, str]) -> list[str]:
+    result = subprocess.run(
+        [str(helper), "cli", "--url", f"http://127.0.0.1:{app.port}", "operations"],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"Packaged CLI failed ({result.returncode}): {result.stderr}"
+        )
+    operations = list(json.loads(result.stdout))
+    if not {"models.predict", "atlas.inspect"} <= set(operations):
+        raise RuntimeError(f"Unexpected operations from the packaged CLI: {operations}")
+    return operations
+
+
 def main(binary: Path) -> None:
     binary = binary.resolve(strict=True)
     helper = binary.with_name(
@@ -64,6 +85,12 @@ def main(binary: Path) -> None:
         print(
             f"Unconfigured window rendered={cold['rendered']} | setup command "
             f"{cold['setup_command']}",
+            flush=True,
+        )
+        operations = run_packaged_cli(app, helper, env)
+        print(
+            f"PASS: the bundled command line reached the window's service and listed "
+            f"{len(operations)} operations",
             flush=True,
         )
         held = run_declined_helper(app, helper, env)

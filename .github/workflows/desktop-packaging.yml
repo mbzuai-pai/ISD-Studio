@@ -99,7 +99,7 @@ jobs:
       - name: Freeze the service and generate third-party notices
         env:
           APPLE_SIGNING_IDENTITY: ${{ env.APPLE_SIGNING == 'true' && secrets.APPLE_SIGNING_IDENTITY || '' }}
-        run: uv run --locked --managed-python --python 3.11.15 --no-dev --extra runtime --group desktop-build python packaging/build_sidecar.py
+        run: uv run --locked --managed-python --python 3.11.15 --no-dev --extra runtime --extra cli --group desktop-build python packaging/build_sidecar.py
       - name: Prepare Windows code signing
         if: env.WINDOWS_SIGNING == 'true'
         shell: pwsh
@@ -192,6 +192,8 @@ jobs:
             xvfb-run -a dbus-run-session -- python3 packaging/smoke_desktop.py /usr/bin/isd-studio
       - name: Install app from DMG and run its native executable with no network
         if: runner.os == 'macOS'
+        env:
+          ISD_SANDBOX_STATE: ${{ runner.temp }}/sandbox-recording
         run: |
           sw_vers
           sysctl -n machdep.cpu.brand_string
@@ -202,9 +204,18 @@ jobs:
           ditto "$mount/ISD Studio.app" "$app"
           hdiutil detach "$mount"
           python3 packaging/inspect_package.py "$app/Contents/Resources/notices" "$app/Contents/MacOS/isd-runtime" "$app"
+          # Every build must carry a valid signature that seals the whole bundle. Only a
+          # Developer ID build can also pass Gatekeeper's distribution check; without the
+          # signing secrets the build is ad-hoc signed and that check is expected to
+          # report the missing notarisation.
           codesign --display --verbose=2 "$app" 2>&1 | grep -E '^(Identifier|Format|Signature|Authority|TeamIdentifier)' || true
           codesign --verify --deep --strict --verbose=2 "$app"
-          syspolicy_check distribution "$app" || true
+          if codesign --display --verbose=2 "$app" 2>&1 | grep -Eq '^TeamIdentifier=[A-Z0-9]{10}$'; then
+            syspolicy_check distribution "$app"
+          else
+            echo "Ad-hoc signed build: Gatekeeper's distribution check is expected to fail (no notarisation)."
+            syspolicy_check distribution "$app" || true
+          fi
           bash packaging/offline/macos-sandbox.sh expect-attempt python3 packaging/offline/probe.py
           bash packaging/offline/macos-sandbox.sh expect-none python3 packaging/smoke_desktop.py "$app/Contents/MacOS/isd-studio"
       - name: Run the per-user NSIS installer and launch the installed executable with no network
@@ -227,7 +238,7 @@ jobs:
             -Command $python, packaging/smoke_desktop.py, "$destination/isd-studio.exe"
 
   offline:
-    name: Offline workflows (${{ matrix.os }})
+    name: Offline workflows
     needs: build
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.offline }}
     runs-on: ${{ matrix.os }}
@@ -274,6 +285,7 @@ jobs:
         timeout-minutes: 50
         env:
           ISD_STUDIO_DATA_DIR: ${{ runner.temp }}/isd/data
+          ISD_SANDBOX_STATE: ${{ runner.temp }}/sandbox-recording
         run: |
           mount="$RUNNER_TEMP/isd-dmg"
           app="$RUNNER_TEMP/Installed Apps/ISD Studio.app"

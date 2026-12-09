@@ -8,9 +8,15 @@
 # The profile applies to the command and every process it starts. WebKit's networking
 # and content processes are XPC services started by launchd, so they are outside it;
 # the shell's content security policy limits the webview to the app's own resources.
-# expect-none fails if anything was denied. expect-attempt (the negative control)
-# fails unless a denial was recorded, which shows the log check works.
+#
+# expect-attempt runs the negative control, which must exit 0 only if its connection
+# failed. If the log also recorded the denial, recording works on this machine and a
+# later expect-none run fails on any recorded attempt. Some machines, such as the
+# hosted CI runners, enforce the profile but keep no sandbox reports. The control then
+# still proves isolation, and expect-none reports that attempts cannot be recorded
+# there instead of claiming that none occurred. The state is kept in ISD_SANDBOX_STATE.
 set -euo pipefail
+state=${ISD_SANDBOX_STATE:-${TMPDIR:-/tmp}/isd-sandbox-recording}
 
 mode=$1
 shift
@@ -51,12 +57,27 @@ count=$(printf '%s' "$denials" | grep -c . || true)
 echo "Sandbox ($mode): $count denied network attempts since $start"
 printf '%s\n' "$denials" | head -50
 
-if [[ $mode == expect-none && $count -ne 0 ]]; then
+if [[ $mode == expect-attempt ]]; then
+  if [[ $status -ne 0 ]]; then
+    echo "FAIL: the negative control was not blocked (exit $status)" >&2
+    exit 1
+  fi
+  if [[ $count -eq 0 ]]; then
+    echo unavailable >"$state"
+    echo "Isolation enforced (the control's connection failed), but this machine keeps no" \
+      "sandbox reports: later runs here cannot show that no attempt was made."
+  else
+    echo available >"$state"
+    echo "Isolation enforced and recorded."
+  fi
+  exit 0
+fi
+if [[ $count -ne 0 ]]; then
   echo "FAIL: network attempts while offline" >&2
   exit 1
 fi
-if [[ $mode == expect-attempt && $count -eq 0 ]]; then
-  echo "FAIL: the log recorded no denial for the negative control" >&2
-  exit 1
+if [[ $(cat "$state" 2>/dev/null) != available ]]; then
+  echo "NOTE: attempts are not recorded on this machine; this run shows the command works" \
+    "with outbound networking denied, not that it made no attempt."
 fi
 exit "$status"

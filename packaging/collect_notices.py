@@ -243,6 +243,7 @@ def frozen_python(
 ) -> tuple[list[Component], list[str]]:
     base = Path(manifest["base_prefix"]).resolve()
     studio = (ROOT / "src/isd_studio").resolve()
+    entry = (ROOT / "packaging/service_entry.py").resolve()
     work = (SIDECAR / "work").resolve()
     owners = distribution_files()
     used: dict[str, metadata.Distribution] = {}
@@ -256,7 +257,7 @@ def frozen_python(
             if key == "pure" and source in ("-", "") and name in packages:
                 continue
             path = Path(source).resolve()
-            if path.is_relative_to(studio):
+            if path.is_relative_to(studio) or path == entry:
                 continue
             if path.is_relative_to(base):
                 owner = "CPython"
@@ -437,9 +438,24 @@ def gstreamer_plugin_manifest() -> Path:
         )
         with tarfile.open(archive) as source:
             source.extractall(SOURCES, filter="data")
-    if sha256(folder / "Cargo.lock") != GSTREAMER_PLUGIN["lock_sha256"]:
+    lock = folder / "Cargo.lock"
+    if sha256(lock) != GSTREAMER_PLUGIN["lock_sha256"]:
         raise NoticeError("The GStreamer plugin source differs from the reviewed one")
-    return folder / "Cargo.toml"
+    # The tagged Cargo.toml says 0.0.2 while its Cargo.lock still records the plugin
+    # itself as 0.0.1, so `cargo metadata --locked` would have to rewrite the lock.
+    # Only that root version differs; give the unpacked manifest the locked one.
+    root = next(
+        p
+        for p in tomllib.loads(lock.read_text(encoding="utf-8"))["package"]
+        if "source" not in p
+    )
+    manifest = folder / "Cargo.toml"
+    text = manifest.read_text(encoding="utf-8")
+    declared = f'version = "{GSTREAMER_PLUGIN["version"]}"'
+    locked = f'version = "{root["version"]}"'
+    if declared in text and declared != locked:
+        manifest.write_text(text.replace(declared, locked, 1), encoding="utf-8")
+    return manifest
 
 
 def gstreamer_plugin(manifest: Path) -> Component:

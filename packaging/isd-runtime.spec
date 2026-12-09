@@ -7,6 +7,7 @@
 import json
 import os
 import sys
+from importlib.util import find_spec
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_submodules
@@ -36,12 +37,19 @@ BUILD_ONLY = [
     "_tkinter",
 ]
 
+# packaging/service_entry.py runs the runtime module, the command line or the MCP
+# server. It reaches them dynamically, so they are named here. The MCP server is
+# included once the build environment has it (the ``mcp`` extra).
+interfaces = ["isd_studio.runtime", "isd_studio.cli", "isd_studio.cli.app"]
+if find_spec("isd_studio.mcp") is not None and find_spec("mcp") is not None:
+    interfaces += collect_submodules("isd_studio.mcp")
+
 analysis = Analysis(
-    [str(package / "runtime.py")],
+    [str(root / "packaging" / "service_entry.py")],
     pathex=[str(root / "src")],
     binaries=[],
     datas=[(str(p), str(p.relative_to(root / "src").parent)) for p in workers],
-    hiddenimports=collect_submodules("uvicorn"),
+    hiddenimports=[*interfaces, *collect_submodules("uvicorn")],
     excludes=BUILD_ONLY,
 )
 
