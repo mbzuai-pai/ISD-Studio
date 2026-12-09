@@ -1,5 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { isPageShortcut } from "@/lib/shortcuts";
 import {
 	Badge,
 	Button,
@@ -12,7 +13,6 @@ import {
 } from "./components";
 import { cn } from "./lib/utils";
 import { ProviderPanel } from "./ProviderPanel";
-import { isPageShortcut } from "./pages/predict/shortcuts";
 import {
 	exampleSequence,
 	type Prediction,
