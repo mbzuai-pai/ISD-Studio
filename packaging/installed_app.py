@@ -5,15 +5,20 @@ that it runs with the target's system Python after installation.
 """
 
 import csv
+import hashlib
+import hmac
+import http.client
 import json
 import os
 import queue
+import secrets
 import signal
 import socket
 import subprocess
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 from types import TracebackType
@@ -35,12 +40,104 @@ def process_exists(pid: int) -> bool:
     return True
 
 
-def read_health(port: int) -> dict[str, Any]:
-    client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    with client.open(f"http://127.0.0.1:{port}/health", timeout=5) as response:
+class _NoRedirects(urllib.request.HTTPRedirectHandler):
+    """A redirect is reported as an error, never followed with the header attached."""
+
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+def fetch(port: int, path: str) -> dict[str, Any]:
+    """GET a JSON object without the secret; HTTP errors raise HTTPError."""
+    client = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}), _NoRedirects()
+    )
+    with client.open(f"http://127.0.0.1:{port}{path}", timeout=5) as response:
         if response.status != 200:
-            raise RuntimeError(f"Unexpected health status: {response.status}")
+            raise RuntimeError(f"Unexpected status for {path}: {response.status}")
         return dict(json.load(response))
+
+
+# The proof's context, as in src/isd_studio/service_secret.py (a test checks they
+# agree): this harness runs with the system Python and cannot import Studio.
+PROOF_CONTEXT = b"isd-studio service proof v1\x00"
+
+
+def read_health(port: int, authorization: str) -> dict[str, Any]:
+    """The service's own PID and Python version, which need its secret.
+
+    As Studio's own clients do, the harness sends the secret only after the program
+    on the port has proved, on the same connection, that it knows it."""
+    secret = authorization.removeprefix("Bearer ").encode("ascii")
+    challenge = secrets.token_hex(16)
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        conn.connect()
+        conn.auto_open = 0  # never reconnect between the proof and the request
+        conn.request("GET", "/health", headers={"X-ISD-Studio-Challenge": challenge})
+        reply = conn.getresponse()
+        raw = reply.read(4097)
+        expected = hmac.new(
+            secret, PROOF_CONTEXT + challenge.encode("ascii"), hashlib.sha256
+        ).hexdigest()
+        try:
+            proof = json.loads(raw).get("proof")
+        except (ValueError, AttributeError):
+            proof = None
+        if (
+            reply.status != 200
+            or reply.will_close
+            or not isinstance(proof, str)
+            or not proof.isascii()
+            or not hmac.compare_digest(proof, expected)
+        ):
+            raise RuntimeError("The program on the port did not prove its secret")
+        conn.request("GET", "/status", headers={"Authorization": authorization})
+        reply = conn.getresponse()
+        if reply.status != 200:
+            raise RuntimeError(f"Unexpected status for /status: {reply.status}")
+        return dict(json.load(reply))
+    finally:
+        conn.close()
+
+
+def read_authorization(helper: Path, port: int, env: dict[str, str]) -> str:
+    """The service's Authorization header, obtained the way the user guide documents
+    for curl: `auth-header` from the command line bundled in the same installation."""
+    result = subprocess.run(
+        [str(helper), "cli", "--url", f"http://127.0.0.1:{port}", "auth-header"],
+        env=env,
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+        check=False,
+    )
+    name, _, value = result.stdout.strip().partition(": ")
+    if (
+        result.returncode != 0
+        or name != "Authorization"
+        or not value.startswith("Bearer ")
+    ):
+        # Never print stdout here: on success it holds the secret.
+        raise RuntimeError(
+            f"The packaged CLI gave no Authorization header (exit "
+            f"{result.returncode}): {result.stderr.strip()}"
+        )
+    return value
+
+
+def check_refused_without_secret(port: int) -> None:
+    """Only the liveness probe answers without the secret, and it reveals nothing."""
+    if fetch(port, "/health") != {"status": "ok", "service": "isd-studio"}:
+        raise RuntimeError("Unexpected answer from the open liveness probe")
+    try:
+        fetch(port, "/status")
+    except urllib.error.HTTPError as refused:
+        if refused.code == 401:
+            return
+        raise
+    raise RuntimeError("The packaged service answered /status without its secret")
 
 
 def isolated_env(extra: dict[str, str] | None = None) -> dict[str, str]:
@@ -89,7 +186,12 @@ class InstalledApp:
             self.pids.add(int(child))
             self.connected = time.monotonic() - self.started
             self.port = int(port)
-            self.health = read_health(self.port)
+            check_refused_without_secret(self.port)
+            self.helper = self.binary.with_name(
+                "isd-runtime" + (".exe" if os.name == "nt" else "")
+            )
+            self.authorization = read_authorization(self.helper, self.port, env)
+            self.health = read_health(self.port, self.authorization)
             self.pids.add(int(self.health["pid"]))
             if self.health["status"] != "ok" or not str(
                 self.health["python"]
@@ -148,8 +250,8 @@ class InstalledApp:
         if self.process.poll() is not None:
             return False
         try:
-            return int(read_health(self.port)["pid"]) in self.pids
-        except OSError:
+            return int(read_health(self.port, self.authorization)["pid"]) in self.pids
+        except (OSError, RuntimeError, ValueError, http.client.HTTPException):
             return False
 
     def close(self) -> None:

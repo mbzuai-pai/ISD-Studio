@@ -31,6 +31,8 @@ In another terminal, create a project with `isd-studio create-project "Agent exp
 
 On Windows the console script is in the environment's `Scripts` directory. Restart the MCP server after changing permissions. The service URL must be a local loopback origin. This MCP server communicates with its client over stdin/stdout.
 
+The server finds the service's secret in the record that the service keeps in the Studio data folder ([Local interfaces](local-interfaces.md#service-secret-and-threat-model)), so it must run under the same user account as the service. MCP hosts usually start servers with a reduced environment. If the service uses `ISD_STUDIO_DATA_DIR`, add the same value to the server's entry, for example `"env": {"ISD_STUDIO_DATA_DIR": "/absolute/path/to/data"}`.
+
 | Tool | Access |
 | --- | --- |
 | `capabilities` | Lists the configured project and the scientific operations granted to this session. |
@@ -104,4 +106,10 @@ async def run():
 asyncio.run(run())
 ```
 
-With these grants, `train` is absent from tool discovery and a direct call is denied. An export such as `../outside.json` is denied even though the session has export permission. These grants bind only what the agent does through this MCP server. The Studio REST service does not authenticate local programs, so an agent that also has a shell, code execution or an HTTP tool can reach every project directly. Do not give such tools to an agent whose Studio access must stay within these grants.
+With these grants, `train` is absent from tool discovery and a direct call is denied. An export such as `../outside.json` is denied even though the session has export permission. If the service uses `ISD_STUDIO_DATA_DIR`, pass `env={"ISD_STUDIO_DATA_DIR": ...}` to `StdioServerParameters` as well.
+
+## What the grants rest on
+
+The grants bind what the agent does through this MCP server. They hold because the agent has no other way to use the service. The Studio service refuses every request that does not carry its per-launch secret. The MCP server reads that secret from the service's record and sends it only to the service, after checking that the service knows it. No tool returns it, and tool results and errors never contain it. An agent whose tools are these MCP tools, or these and general HTTP requests, therefore cannot reach other projects or other routes.
+
+The grants do not hold against an agent that can run commands, execute code or read files under your account. Such an agent can read the service's record, or run `isd-studio auth-header`, and call every route directly, as any program running as you can (see the [threat model](local-interfaces.md#service-secret-and-threat-model)). Do not give such tools to an agent whose Studio access must stay within these grants, or run that agent under another account or in a sandbox that cannot read your Studio data folder.

@@ -7,6 +7,7 @@ The real-model checks are in tests/scientific/test_real_resources.py and the rel
 
 import io
 import json
+import secrets
 import subprocess
 import sys
 from collections.abc import Callable
@@ -681,6 +682,9 @@ def test_rest_sdk_and_cli_list_the_declared_precision(
     ) as process:
         assert process.stdout is not None and process.stdin is not None
         try:
+            # As the desktop shell does: the service's per-launch secret on stdin.
+            process.stdin.write(secrets.token_hex(32) + "\n")
+            process.stdin.flush()
             url = f"http://127.0.0.1:{int(process.stdout.readline())}"
             sdk = StudioClient(url)
             workflows = sdk.workflows("160M-Beta")["workflows"]

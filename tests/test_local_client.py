@@ -1,6 +1,7 @@
 import http.client
 import json
 import os
+import secrets
 import subprocess
 import sys
 from collections.abc import Callable, Iterator
@@ -16,8 +17,9 @@ from isd_studio.client import StudioClient, StudioError
 
 
 @contextmanager
-def serve(data: Path, argv: list[str]) -> Iterator[str]:
-    env = {**os.environ, "ISD_STUDIO_DATA_DIR": str(data), "ISD_STUDIO_PORT": "0"}
+def serve(argv: list[str]) -> Iterator[str]:
+    """Start the desktop's service as the shell does, in the test's data folder."""
+    env = {**os.environ, "ISD_STUDIO_PORT": "0"}
     with subprocess.Popen(
         [sys.executable, *argv],
         env=env,
@@ -27,6 +29,8 @@ def serve(data: Path, argv: list[str]) -> Iterator[str]:
     ) as process:
         assert process.stdout is not None and process.stdin is not None
         try:
+            process.stdin.write(secrets.token_hex(32) + "\n")
+            process.stdin.flush()
             port = int(process.stdout.readline())
             yield f"http://127.0.0.1:{port}"
         finally:
@@ -39,8 +43,8 @@ def serve(data: Path, argv: list[str]) -> Iterator[str]:
 
 
 @pytest.fixture
-def runtime(tmp_path: Path) -> Iterator[str]:
-    with serve(tmp_path / "data", ["-m", "isd_studio.runtime"]) as url:
+def runtime() -> Iterator[str]:
+    with serve(["-m", "isd_studio.runtime"]) as url:
         yield url
 
 
@@ -106,10 +110,19 @@ def test_only_loopback_origins(url: str) -> None:
         StudioClient(url)
 
 
+def auth_header(url: str) -> dict[str, str]:
+    """The header the user guide tells curl users to send: `isd-studio auth-header`."""
+    printed = CliRunner().invoke(app, ["--url", url, "auth-header"])
+    assert printed.exit_code == 0, printed.output
+    name, _, value = printed.stdout.strip().partition(": ")
+    assert name == "Authorization"
+    return {name: value}
+
+
 def _status(url: str, method: str, path: str, origin: str | None) -> int:
     conn = http.client.HTTPConnection("127.0.0.1", int(url.rsplit(":", 1)[1]))
     try:
-        headers = {} if origin is None else {"Origin": origin}
+        headers = auth_header(url) | ({} if origin is None else {"Origin": origin})
         conn.request(method, path, headers=headers)
         return conn.getresponse().status
     finally:
@@ -120,11 +133,12 @@ def test_runtime_refuses_requests_from_other_web_origins(runtime: str) -> None:
     sdk = StudioClient(runtime)
     job = sdk.submit("runtime.check_device", {}, device="cpu")["id"]
     sdk.wait(job, timeout=10)
-    # A page on another site can send a bodyless form post without a preflight.
+    # A page on another site can send a bodyless form post without a preflight. The
+    # Origin check refuses it even if the request were to carry the secret.
     assert _status(runtime, "POST", f"/jobs/{job}/cancel", "https://example.com") == 403
     assert _status(runtime, "GET", "/jobs", "null") == 403
     assert _status(runtime, "GET", "/jobs", "http://127.0.0.1:1") == 403
-    # The service's own /docs page and clients without an Origin keep working.
+    # Same-origin requests and clients without an Origin keep working.
     assert _status(runtime, "GET", "/jobs", runtime) == 200
     assert _status(runtime, "POST", f"/jobs/{job}/cancel", None) == 200
 
@@ -159,7 +173,9 @@ def _rest(url: str, method: str, path: str, body: object = None) -> Any:
     conn = http.client.HTTPConnection("127.0.0.1", int(url.rsplit(":", 1)[1]))
     try:
         data = None if body is None else json.dumps(body)
-        headers = {} if body is None else {"Content-Type": "application/json"}
+        headers = auth_header(url)
+        if body is not None:
+            headers["Content-Type"] = "application/json"
         conn.request(method, path, body=data, headers=headers)
         response = conn.getresponse()
         assert 200 <= response.status < 300
@@ -171,7 +187,7 @@ def _rest(url: str, method: str, path: str, body: object = None) -> Any:
 def test_rest_sdk_and_cli_return_the_same_results_for_three_workflows(
     tmp_path: Path,
 ) -> None:
-    with serve(tmp_path / "data", ["-c", FIXTURE_RUNTIME]) as url:
+    with serve(["-c", FIXTURE_RUNTIME]) as url:
         sdk = StudioClient(url)
         cli = CliRunner()
         project = sdk.create_project("Equivalence")["id"]

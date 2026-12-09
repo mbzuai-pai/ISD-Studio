@@ -1,5 +1,5 @@
 use crate::RuntimeState;
-use reqwest::{Method, RequestBuilder};
+use reqwest::{Method, RequestBuilder, StatusCode};
 use serde_json::{json, Value};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -13,19 +13,46 @@ pub(super) fn request(
     route: &str,
 ) -> Result<RequestBuilder, String> {
     let state = app.state::<RuntimeState>();
-    let state = state.lock().map_err(|_| "Runtime lock unavailable")?;
-    let port = state.as_ref().ok_or("Local runtime is disconnected")?.port;
+    let mut state = state.lock().map_err(|_| "Runtime lock unavailable")?;
+    let runtime = state.as_mut().ok_or("Local runtime is disconnected")?;
+    // Once the service has exited, another program may hold its port: send it nothing.
+    // Callers send the request as soon as it is built, so the check precedes the send
+    // by moments; a 401 on that send also ends the use of this runtime (`refused`).
+    if !matches!(runtime.child.try_wait(), Ok(None)) {
+        return Err("The local runtime has stopped. Restart ISD Studio.".into());
+    }
     let client = reqwest::Client::builder()
         .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(180))
         .build()
         .map_err(|error| error.to_string())?;
-    Ok(client.request(method, format!("http://127.0.0.1:{port}{route}")))
+    let url = format!("http://127.0.0.1:{}{route}", runtime.port);
+    Ok(client.request(method, url).bearer_auth(&runtime.secret))
 }
 
-pub(super) async fn response(request: RequestBuilder) -> Result<Value, String> {
+/// A 401 means the program on the runtime's port did not accept the shell's secret.
+/// The shell then stops using that runtime, so no second request reaches the port,
+/// and the next connection starts a new one.
+pub(super) fn refused(app: &AppHandle, status: StatusCode) -> Option<String> {
+    if status != StatusCode::UNAUTHORIZED {
+        return None;
+    }
+    let state = app.state::<RuntimeState>();
+    let stale = state.lock().ok().and_then(|mut runtime| runtime.take());
+    if let Some(runtime) = stale {
+        std::thread::spawn(move || drop(runtime));
+    }
+    let message = "The local runtime refused this window. Restart ISD Studio.";
+    Some(message.into())
+}
+
+pub(super) async fn response(app: &AppHandle, request: RequestBuilder) -> Result<Value, String> {
     let response = request.send().await.map_err(|error| error.to_string())?;
     let status = response.status();
+    if let Some(message) = refused(app, status) {
+        return Err(message);
+    }
     let body: Value = response.json().await.map_err(|error| error.to_string())?;
     if status.is_success() {
         Ok(body)
@@ -39,14 +66,14 @@ pub(super) async fn response(request: RequestBuilder) -> Result<Value, String> {
 
 #[tauri::command]
 pub async fn riboloop_status(app: AppHandle) -> Result<Value, String> {
-    response(request(&app, Method::GET, "/providers/riboloop")?).await
+    response(&app, request(&app, Method::GET, "/providers/riboloop")?).await
 }
 
 #[tauri::command]
 pub async fn predict_sequence(app: AppHandle, sequence: String) -> Result<Value, String> {
     let request =
         request(&app, Method::POST, "/predictions")?.json(&json!({ "sequence": sequence }));
-    response(request).await
+    response(&app, request).await
 }
 
 pub(super) fn write_export(
