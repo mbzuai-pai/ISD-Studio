@@ -1,0 +1,158 @@
+# Scripts and AI agents
+
+Studio's desktop app, the Python library, the command line, the REST API and the MCP server all talk to the same local service. A job submitted from one appears in all the others, with the same project, ID and stored result. This page shows how to run the [Predict](tutorials/predict.md) example from each interface, and how to give an AI agent limited access through MCP.
+
+!!! note "New in the next release"
+    The Python library, command line and MCP server are not yet in a released version of Studio. The commands below were run against their pull requests; names and options can still change.
+
+## Install the interfaces
+
+From the `ISD-Studio` folder, after [installation](install.md):
+
+```sh
+uv sync --locked --extra runtime --extra cli --extra mcp
+```
+
+`cli` adds the `isd-studio` command and `mcp` the MCP server. The Python library itself needs nothing beyond Studio.
+
+## Start the service
+
+The examples on this page connect to a service at `http://127.0.0.1:8765`. Start it in its own terminal and leave it running:
+
+```sh
+uv run --no-sync isd-studio serve --port 8765
+```
+
+Use the same `ISD_STUDIO_DATA_DIR` as during setup, if you set one. Run one service per data folder.
+
+The service listens only on your own computer (the loopback address 127.0.0.1) and refuses requests that a web browser marks as coming from another website. It does not check which local program is calling: any program running on this computer can use it. Do not run it on a computer that you share with people you do not trust.
+
+## Command line
+
+In a second terminal, in the same folder, list what the service can do:
+
+```sh
+uv run --no-sync isd-studio operations
+```
+
+```text
+["atlas.inspect", "models.apply_probe", "models.embed", "models.predict", "models.train_probe", "runtime.check_device"]
+```
+
+Predictions take their parameters from a JSON file. Save this as `predict.json`:
+
+```json
+{
+  "model": "10M-Alpha",
+  "workflow": "rna_classification",
+  "seed": 44,
+  "depth": 12,
+  "records": [
+    {"id": "yeast-tRNA-Phe", "sequence": "GCGGAUUUAGCUCAGUUGGGAGAGCGCCAGACUGAAGAUCUGGAGGUCCUGUGUUCGAUCCACAGAAUUCGCACCA"}
+  ]
+}
+```
+
+Then create a project, submit the job, wait for it and save its result. Every command prints JSON, so the shell can capture the IDs (macOS and Linux shells):
+
+```sh
+PROJECT=$(uv run --no-sync isd-studio create-project "CLI example" | python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])')
+JOB=$(uv run --no-sync isd-studio predict predict.json --project "$PROJECT" --device cpu | python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])')
+uv run --no-sync isd-studio wait "$JOB"
+uv run --no-sync isd-studio result "$JOB" --output result.json
+```
+
+`result.json` has the same layout as the Predict example's result. Other useful commands: `isd-studio jobs --project ID` lists a project's jobs, `isd-studio job ID` shows one, `isd-studio cancel ID` stops one, `isd-studio models` and `isd-studio atlas` show which model files are installed, and `isd-studio --help` lists everything. `interpret` and `train` work like `predict`, with the parameters shown in `examples/interpret/input.json` and the `request` section of `examples/train/expected.json`.
+
+## Python
+
+The `StudioClient` class wraps the same calls. This script runs the Predict example's input and prints each record's top class:
+
+```python
+from isd_studio.client import StudioClient
+
+studio = StudioClient("http://127.0.0.1:8765")
+project = studio.create_project("Agent example")["id"]
+dataset = studio.import_dataset(project, "examples/predict/input.fasta")["id"]
+records = [
+    {"id": r["id"], "sequence": r["sequence"]} for r in studio.records(project, dataset)
+]
+job = studio.predict(
+    {
+        "model": "10M-Alpha",
+        "workflow": "rna_classification",
+        "seed": 44,
+        "depth": 12,
+        "records": records,
+    },
+    project_id=project,
+    device="cpu",
+)
+print("job", job["id"], studio.wait(job["id"])["status"])
+studio.export(job["id"], "classes.json")
+for record in studio.result(job["id"])["records"]:
+    top = record["output"]["scores"][0]
+    print(record["id"], top["label"], round(top["probability"], 4))
+```
+
+Save it as `classify.py` and run `uv run --no-sync python classify.py`. `wait` raises `TimeoutError` after 10 minutes by default but leaves the job running; call it again with the same ID. `result` raises `StudioError` if the job failed or was cancelled. `studio.train(...)` and `studio.apply_probe(...)` cover the Train workflow.
+
+## REST
+
+The service's own interactive reference, with every route and schema, is at [http://127.0.0.1:8765/docs](http://127.0.0.1:8765/docs) while it runs. Jobs are submitted to `POST /jobs` with the operation, project, device and parameters:
+
+```sh
+curl -s "http://127.0.0.1:8765/operations"
+curl -s -H 'Content-Type: application/json' -d '{"operation": "runtime.check_device", "device": "cpu", "parameters": {}}' "http://127.0.0.1:8765/jobs"
+```
+
+The response contains the job's `id`. Poll `GET /jobs/ID` until `status` is `succeeded`, `failed` or `cancelled`; a succeeded job has a `result`, a failed one an `error`. Put URLs in quotes: some shells treat `?` in an unquoted URL as a wildcard.
+
+## MCP for AI agents
+
+The [Model Context Protocol](https://modelcontextprotocol.io/) (MCP) lets an AI agent call tools. Studio's MCP server gives an agent a fixed set of scientific tools in **one project**, with only the operations you grant. It runs as a subprocess of the agent's host program and talks to it over standard input and output.
+
+1. Create a project for the agent, and note its `id`:
+
+    ```sh
+    uv run --no-sync isd-studio create-project "Agent experiment"
+    ```
+
+2. Create an empty folder where the agent may save results, for example `agent-exports`.
+
+3. Add the server to your MCP host's configuration. Use absolute paths; on Windows the program is in `.venv\Scripts`.
+
+    ```json
+    {
+      "mcpServers": {
+        "isd-studio": {
+          "command": "/absolute/path/to/ISD-Studio/.venv/bin/isd-studio-mcp",
+          "args": [
+            "--url", "http://127.0.0.1:8765",
+            "--project-id", "1",
+            "--workspace", "/absolute/path/to/agent-exports",
+            "--allow", "predict",
+            "--allow", "export"
+          ]
+        }
+      }
+    }
+    ```
+
+Each `--allow` grants one permission. Restart the MCP server after changing them.
+
+| Tool | Available when | What it does |
+| --- | --- | --- |
+| `capabilities` | always | Lists the project, the granted operations and whether export is allowed. |
+| `job_status`, `job_result` | always | Read Predict, Interpret and Train jobs of this project, including earlier ones. |
+| `predict`, `interpret`, `train` | `--allow predict`, `--allow interpret`, `--allow train` | Submit that job in this project. The agent then polls `job_status`. |
+| `export_result` | `--allow export` | Write a job result as a new JSON file directly inside the export folder. Subfolders, `..`, absolute paths, existing files and links are refused. |
+
+With no `--allow`, the agent can only read results in its project. Train uses datasets already imported into the project: import them yourself first.
+
+We tested this configuration with the official MCP Python client. With `--allow predict --allow export` the server offered exactly `capabilities`, `export_result`, `job_result`, `job_status` and `predict`. A prediction of yeast tRNA-Phe returned tRNA with probability 0.9999953508377075, identical to the command line. A call to `train` failed with `Unknown tool: train`, and an export named `../outside.json` was refused.
+
+!!! warning "What the grants do not restrict"
+    The grants limit only what the agent does through this MCP server. The Studio service does not authenticate local programs, so an agent that also has a shell, can run code or can make HTTP requests can reach every project directly. Do not give such tools to an agent whose access to Studio must stay within these grants.
+
+The MCP server has no tool for reading files, running commands, installing model files or calling arbitrary REST routes. Its developer guide has a complete Python example: [MCP server](https://github.com/mbzuai-pai/ISD-Studio/blob/main/docs/development/mcp.md).

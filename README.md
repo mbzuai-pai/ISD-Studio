@@ -25,6 +25,7 @@ The last command classifies seven RNAs of known class and checks the result agai
 
 - [User guide](docs/user/index.md): [installation](docs/user/install.md), and tutorials for [Predict](docs/user/tutorials/predict.md), [Interpret](docs/user/tutorials/interpret.md) and [Train](docs/user/tutorials/train.md) that explain what the results mean and what they do not show.
 - [Example projects](examples/README.md): three projects that run with one command each and compare their output with expected results.
+- [Scripts and AI agents](docs/user/interfaces.md): the Python library, command line, REST API and MCP server for agents.
 - [Beta testing guide](docs/user/beta.md) for pre-release testers.
 - [Development documentation](docs/development/v1.0-plan.md): the v1.0 plan, architecture and validation notes. To contribute, see [CONTRIBUTING.md](CONTRIBUTING.md).
 

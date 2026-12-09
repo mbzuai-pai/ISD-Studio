@@ -117,4 +117,4 @@ The reference was produced on an Apple Silicon Mac. Training repeats many small 
 
 Prepare a CSV or TSV file with one row per RNA and at least `id`, `sequence` and a target column. The target can be a number (regression) or a text label (classification). Add a `split` column with `train`, `validation` or `test` to fix the partitions yourself, or a `group` column so that related sequences stay in the same partition. The [held-out evaluation guide](https://github.com/mbzuai-pai/ISD-Studio/blob/main/docs/development/bench-probes.md) describes every split strategy and option, and a larger example with real yeast RNA annotations.
 
-The example script always uses its own dataset. To train on your own file, use the desktop app or Studio's programmatic interfaces.
+The example script always uses its own dataset. To train on your own file, use the desktop app or the [Python library, command line or REST API](../interfaces.md).

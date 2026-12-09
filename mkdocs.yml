@@ -59,6 +59,7 @@ nav:
       - Predict: tutorials/predict.md
       - Interpret: tutorials/interpret.md
       - Train: tutorials/train.md
+  - Scripts and AI agents: interfaces.md
   - Reference:
       - Glossary: glossary.md
       - Troubleshooting: troubleshooting.md

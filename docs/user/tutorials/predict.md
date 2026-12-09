@@ -91,4 +91,4 @@ A run matches when the model, head and settings are identical, every record keep
 
 Copy `examples/predict/input.fasta`, replace the records with your own and keep the format: a header line starting with `>` and a unique ID, then the sequence. Studio accepts A, C, G and U (upper or lower case), ignores spaces and line breaks, and rejects any other letter, including T. Convert DNA to RNA first. Each sequence must have 1 to 1,022 nucleotides.
 
-The example script always reads its own input file and compares the result with its own reference. To classify other files, use the desktop app or Studio's programmatic interfaces.
+The example script always reads its own input file and compares the result with its own reference. To classify other files, use the desktop app or the [Python library, command line or REST API](../interfaces.md).
