@@ -127,7 +127,9 @@ pub async fn export_comparison_report(
         let served = reply.headers().get(reqwest::header::CONTENT_TYPE);
         let served = served.and_then(|kind| kind.to_str().ok()).unwrap_or("");
         if !served.starts_with(media) {
-            return Err(format!("Artifact {artifact_id} is not this report's {name}"));
+            return Err(format!(
+                "Artifact {artifact_id} is not this report's {name}"
+            ));
         }
         let content = reply.bytes().await.map_err(|error| error.to_string())?;
         files.push((name, content.to_vec()));
