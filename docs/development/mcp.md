@@ -104,4 +104,4 @@ async def run():
 asyncio.run(run())
 ```
 
-With these grants, `train` is absent from tool discovery and a direct call is denied. An export such as `../outside.json` is denied even though the session has export permission. Keep the host's own permissions for other tools separate when configuring an agent.
+With these grants, `train` is absent from tool discovery and a direct call is denied. An export such as `../outside.json` is denied even though the session has export permission. These grants bind only what the agent does through this MCP server. The Studio REST service does not authenticate local programs, so an agent that also has a shell, code execution or an HTTP tool can reach every project directly. Do not give such tools to an agent whose Studio access must stay within these grants.
