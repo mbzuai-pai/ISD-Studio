@@ -135,3 +135,83 @@ test("a 1,022-nt attention map is max-pooled, and a click picks the strongest ce
 	await grid.press("ArrowDown");
 	await expect(page.getByLabel("Nucleotide cursor")).toHaveValue("122");
 });
+
+const tRNA =
+	"GCGGAUUUAGCUCAGUUGGGAGAGCGCCAGACUGAAGAUCUGGAGGUCCUGUGUUCGAUCCACAGAAUUCGCACCA";
+
+function evidenceCards(page: Page) {
+	return page
+		.locator("section", {
+			has: page.getByRole("heading", { name: "Concept evidence" }),
+		})
+		.locator("article");
+}
+
+test("evidence marks the selected fit and labels the other candidates by rank", async ({
+	page,
+}) => {
+	await inspect(page, tRNA, "", { rich: true });
+	await expect(
+		page.getByText(
+			/Cards follow the Atlas's published rank order, and rank 1 is its published selection, which the Atlas reports choosing/,
+		),
+	).toBeVisible();
+	const cards = evidenceCards(page);
+	await expect(cards).toHaveCount(2);
+	// The fixture's Internal loop candidate has the higher test AUPRC; the selected fit still comes first.
+	await expect(cards.nth(0).getByRole("heading")).toHaveText("Hairpin");
+	await expect(cards.nth(0)).toContainText("Selected fit · rank 1 of 5");
+	await expect(cards.nth(1).getByRole("heading")).toHaveText("Internal loop");
+	await expect(cards.nth(1)).toContainText("Candidate · rank 3 of 5");
+	await expect(cards.nth(1)).toContainText(
+		"Not the selected fit for Internal loop: the Atlas selected feature #1187.",
+	);
+	await expect(cards.nth(1)).not.toContainText("Selected fit");
+	for (const i of [0, 1])
+		for (const label of ["Training AUPRC", "Validation AUPRC", "Test AUPRC"])
+			await expect(
+				cards.nth(i).getByText(label, { exact: true }),
+			).toBeVisible();
+	await expect(cards.nth(1).getByTitle("0.6418")).toBeVisible();
+	await expect(cards.nth(1).getByTitle("0.9306")).toBeVisible();
+});
+
+test("evidence is shown in rank order whatever order it arrives in", async ({
+	page,
+}) => {
+	await page.addInitScript(installFixture, { rich: true });
+	await page.goto("/#atlas");
+	await expect(
+		page.getByRole("combobox", { name: "Feature", exact: true }),
+	).not.toHaveValue("");
+	await page.evaluate(() => {
+		type Invoke = (c: string, a?: Record<string, unknown>) => Promise<unknown>;
+		const internals = (
+			window as unknown as { __TAURI_INTERNALS__: { invoke: Invoke } }
+		).__TAURI_INTERNALS__;
+		const invoke = internals.invoke;
+		internals.invoke = async (command, args) => {
+			const out = (await invoke(command, args)) as {
+				result?: { evidence?: unknown[] };
+			} | null;
+			out?.result?.evidence?.reverse();
+			return out;
+		};
+	});
+	await page.getByLabel("Atlas RNA sequence").fill(tRNA);
+	await page.getByRole("button", { name: "Inspect feature" }).click();
+	const cards = evidenceCards(page);
+	await expect(cards).toHaveCount(2, { timeout: 20_000 });
+	await expect(cards.nth(0)).toContainText("Selected fit · rank 1 of 5");
+	await expect(cards.nth(1)).toContainText("Candidate · rank 3 of 5");
+});
+
+test("evidence without a rank says its rank is unknown", async ({ page }) => {
+	// The plain fixture answers like a result saved before ranks were recorded.
+	await inspect(page, "ACGU");
+	const card = evidenceCards(page).first();
+	await expect(card).toContainText("Rank unknown");
+	await expect(card).toContainText("This evidence does not record its rank.");
+	await expect(card).not.toContainText("Selected fit");
+	await expect(card.getByText("Unknown", { exact: true })).toHaveCount(2);
+});

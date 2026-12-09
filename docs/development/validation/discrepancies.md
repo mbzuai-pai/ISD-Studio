@@ -129,6 +129,8 @@ This is the selection criterion interacting with a small validation set. On this
 
 **Proposed fix.** Carry `rank` and `selected = (rank == 1)` from the report, and show the training and validation AUPRC alongside test. Label non-selected candidates as candidates, ordered by rank, with the ordering rule stated.
 
+**Resolved by** [#65](https://github.com/mbzuai-pai/ISD-Studio/pull/65) (2026-12-09). Evidence rows carry `rank`, `selected` (rank 1), the report's number of `candidates`, the `selected_feature` and the training and validation AUPRC, and list selected fits first; rows stored earlier load with these fields unknown. The desktop cards mark the selected fit, label the others as candidates with their rank and state the ordering rule. The reproduction passes without its expected-failure marker, and the release gate's 11 "selected fit marked" rows are ordinary checks.
+
 ## D1. Atlas results at BF16 depend on the device
 
 This is a characterised precision effect, not a defect; it has no expected-failure test.

@@ -10,7 +10,7 @@
 
 A **sparse autoencoder (SAE)** is a separate network trained to rewrite the backbone's internal state at each nucleotide as a combination of a few active **features** out of many. The dictionary used here, **10M16X-Final**, reads the last layer of the RiboLoop 10M-Alpha backbone and has 10,240 features, of which at most 64 are active at any nucleotide. Both numbers are in the dictionary's published [configuration file](https://huggingface.co/mbzuai-pai-lab/RiboLoop-SAE-10M16X-Final/blob/a5e8ac85416e2a18168418c4c8e9246c138b73de/config.json) (`sae.d_sae` and the top-k setting `sae.k`). Studio reads the top-k setting from that file each time it runs the dictionary. The RiboLoop SAE Concept Atlas measured, on held-out test RNAs, how well each feature's **activation** identifies each of 72 biological **concepts**; Studio shows that published evidence next to your measurement. See the [glossary](../glossary.md) for these terms.
 
-This example uses **feature 6608**. The Atlas lists its strongest association as "tRNA anticodon (positions 34–36)", with a test **AUPRC** (area under the precision-recall curve) of 0.943 and a test AUROC of 0.9999. Feature numbers have no meaning outside their own dictionary.
+This example uses **feature 6608**. The Atlas selected it as the fit for "tRNA anticodon (positions 34–36)", with a test **AUPRC** (area under the precision-recall curve) of 0.943 and a test AUROC of 0.9999. Feature numbers have no meaning outside their own dictionary.
 
 ## The example data
 
@@ -38,9 +38,9 @@ The script starts the local service, creates a project named "Example: Interpret
     position  35 (A)  0.3960
     position   1 (G)  0.0000
     ...
-  Evidence reports cached: 72 of 72. Linked concepts:
-    tRNA anticodon (positions 34-36): test AUPRC 0.94289
-    tRNA anticodon loop: test AUPRC 0.00676
+  Evidence reports cached: 72 of 72. Linked concepts, selected fits first:
+    tRNA anticodon (positions 34-36): selected fit (rank 1 of 5); AUPRC training 0.91833, validation 1.0, test 0.94289
+    tRNA anticodon loop: candidate, rank 4 of 5; AUPRC training 0.01848, validation 0.02977, test 0.00676
   ...
 Result: the interpret example matches the expected output.
 ```
@@ -52,7 +52,7 @@ If the evidence line reports fewer than 72 reports, the Atlas setup was interrup
 | Field | Meaning |
 | --- | --- |
 | `activations` | 76 numbers: feature 6608's activation at each nucleotide. 0 means inactive. |
-| `evidence` | The Atlas's published associations for this feature, with test AUPRC, test AUROC and example RNAs from the Atlas. |
+| `evidence` | The Atlas's published associations for this feature, selected fits first. Each gives the feature's `rank` among the concept's `candidates` (rank 1, `selected`, is the fit the Atlas chose; `selected_feature` names it), training, validation and test AUPRC (`train_auprc`, `validation_auprc`, `value`), test AUROC and example RNAs from the Atlas. The Atlas reports choosing rank 1 as the best on validation AUPRC among the 20 features with the highest training AUPRC, with the test set read once, so do not pick a candidate over the selected fit for its test AUPRC. A field the source does not give is `null`; results saved by earlier versions lack these fields. |
 | `attention` | A 76 × 76 table: how much each nucleotide (row) draws on each other nucleotide (column) in the chosen attention head. |
 | `base_pairs` | The 21 pairs from the dot-bracket annotation you supplied. |
 | `stages` | For stages 1, 6 and 12, the size of each nucleotide's internal state (root mean square of its 640 numbers). |
@@ -82,7 +82,7 @@ In the second tRNA the strongest activation again falls on the third anticodon n
 - The feature is not a detector you can rely on. In the second tRNA it is active outside the anticodon, and it fires on only two of the three anticodon nucleotides in the first.
 - Well-studied tRNAs may be similar to sequences the backbone and the SAE saw during training.
 
-**The published evidence.** The second association, "tRNA anticodon loop" (test AUPRC 0.0068, AUROC 0.52), is close to chance: the feature marks the anticodon itself, not the whole seven-nucleotide loop. Read every AUPRC together with how common the concept is; the Atlas reports this as the concept's prevalence. The evidence values are quoted from the [RiboLoop SAE Concept Atlas v2.1](https://riboloop-sae-atlas.hf.space/) and the [concept dataset](https://huggingface.co/datasets/mbzuai-pai-lab/RiboLoop-SAE-Concepts) (CC BY-NC 4.0).
+**The published evidence.** The second association, "tRNA anticodon loop" (test AUPRC 0.0068, AUROC 0.52), is not the selected fit for that concept, only its rank-4 candidate, and it is close to chance: the feature marks the anticodon itself, not the whole seven-nucleotide loop. Read every AUPRC together with how common the concept is; the Atlas reports this as the concept's prevalence. The evidence values are quoted from the [RiboLoop SAE Concept Atlas v2.1](https://riboloop-sae-atlas.hf.space/) and the [concept dataset](https://huggingface.co/datasets/mbzuai-pai-lab/RiboLoop-SAE-Concepts) (CC BY-NC 4.0).
 
 **Attention is not base pairing.** In attention call 11, head 0, every nucleotide from position 2 onwards puts most of its attention (0.84 to 1.00) on the nucleotide immediately before it: for position 36, 0.9998 of its attention goes to position 35. The 21 cloverleaf partners receive on average 0.000007 of their partner's attention, far below the 0.013 of an average cell. This head tracks sequence neighbours and ignores pairing. The example looks at this one head only; whatever another head shows, high attention between two nucleotides is not on its own evidence that they pair. A row can add up to less than 1 because Studio removes the start and end tokens the model also attends to; here only position 1 does so noticeably (0.08).
 

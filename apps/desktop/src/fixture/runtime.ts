@@ -1146,6 +1146,27 @@ export function installFixture(options: FixtureOptions = {}) {
 								},
 							],
 				};
+			// The feature's published fits, as Atlas reports rank them (5 candidates per concept). For
+			// Hairpin it is the selected fit. For Internal loop it is only the rank-3 candidate, yet its
+			// test AUPRC (0.9306) is higher than that of the concept's selected fit, feature 1187 (0.8790).
+			const fits = [
+				{
+					rank: 1,
+					selectedFeature: Number(p.feature),
+					train: 0.7712,
+					validation: 0.8046,
+					test: 0.8125,
+					auroc: 0.9874,
+				},
+				{
+					rank: 3,
+					selectedFeature: 1187,
+					train: 0.6934,
+					validation: 0.6418,
+					test: 0.9306,
+					auroc: 0.9911,
+				},
+			];
 			const sequence = String(p.sequence);
 			const n = sequence.length;
 			const rand = random(hash(sequence) + Number(p.feature));
@@ -1215,7 +1236,14 @@ export function installFixture(options: FixtureOptions = {}) {
 							concept_id: c.id,
 							concept: c.name,
 							metric: "test_auprc",
-							value: [0.8125, 0.6431][i],
+							value: fits[i].test,
+							test_auroc: fits[i].auroc,
+							rank: fits[i].rank,
+							selected: fits[i].rank === 1,
+							candidates: 5,
+							selected_feature: fits[i].selectedFeature,
+							train_auprc: fits[i].train,
+							validation_auprc: fits[i].validation,
 							source: "riboloop-atlas-2026.11",
 							examples: [0, 1, 2].map((k) => ({
 								id: `RF0000${5 + k + i}_${100 + k * 17}`,
