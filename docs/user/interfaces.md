@@ -2,8 +2,8 @@
 
 Studio's desktop app, the Python library, the command line, the REST API and the MCP server all talk to the same local service. A job submitted from one appears in all the others, with the same project, ID and stored result. This page shows how to run the [Predict](tutorials/predict.md) example from each interface, and how to give an AI agent limited access through MCP.
 
-!!! note "New in the next release"
-    The Python library, command line and MCP server are not yet in a released version of Studio. The commands below were run against their pull requests; names and options can still change.
+!!! note "Added after version 0.5"
+    The Python library, command line and MCP server are on the `main` branch but not yet in a released version of Studio. Names and options can still change before version 1.0.
 
 ## Install the interfaces
 
@@ -36,7 +36,7 @@ uv run --no-sync isd-studio operations
 ```
 
 ```text
-["atlas.inspect", "models.apply_probe", "models.embed", "models.predict", "models.train_probe", "runtime.check_device"]
+["atlas.inspect", "bench.compare", "models.apply_probe", "models.embed", "models.predict", "models.train_probe", "runtime.check_device"]
 ```
 
 Predictions take their parameters from a JSON file. Save this as `predict.json`:

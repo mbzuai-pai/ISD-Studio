@@ -1,6 +1,6 @@
 # Contributing to ISD Studio
 
-Choose an issue on the [delivery board](https://github.com/orgs/mbzuai-pai/projects/2/views/1). Open a branch from `main` and reference the issue in your pull request.
+Choose an [open issue](https://github.com/mbzuai-pai/ISD-Studio/issues) and check which [milestone](https://github.com/mbzuai-pai/ISD-Studio/milestones) it belongs to. Open a branch from `main` and reference the issue in your pull request.
 
 ## Python package
 
