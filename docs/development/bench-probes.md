@@ -65,3 +65,46 @@ uv run --no-project --with biopython python examples/bench/yeast_probes.py http:
 ```
 
 The example imports tRNA product or ncRNA-class group labels. It previews all four split strategies twice, checks group separation, checks every cross-partition pair against an independent k-mer Jaccard calculation, and confirms the supplied assignments. It fits linear and MLP heads, reuses the saved heads and compares their predictions to the recorded test predictions (exact class agreement, absolute regression tolerance 1e-5). The reference run used 24 unique records, partitioned into 14 train, 5 validation and 5 test records using the similarity split (k = 3, Jaccard ≥ 0.8). Seed 47 was the first from 42 upward with both annotation labels present in all three partitions; only label coverage was used to select the seed. All 21 qualifying pairs remained in one partition per pair. The small held-out results exercise the pipeline and do not estimate performance on the full RNA populations.
+
+## Compare completed heads
+
+Select two or more successful `models.train_probe` jobs in the same project. The first job is the comparison reference. Submit a `bench.compare` job:
+
+```json
+{
+  "project_id": 1,
+  "device": "cpu",
+  "operation": "bench.compare",
+  "parameters": {"job_ids":[5,7], "name":"Held-out GC comparison", "bootstrap_seed":42}
+}
+```
+
+Jobs can use different backbones or probe configurations. Comparison requires the same task, content fingerprint, complete held-out IDs and targets. Studio rechecks the source snapshot and pairs records by ID. An incomplete pair or modified target fails the comparison before any report is registered. The job result gives the denominator, all candidate metrics and the file IDs and paths. The project experiment links four files:
+
+| File | Contents |
+| --- | --- |
+| `predictions.csv` | One row per test ID with target, bootstrap unit and a column per candidate |
+| `metrics.json` | Recomputed metrics, model and head settings, data source, fingerprint, full split assignments, training seed, protocols, uncertainty estimates with their method, level and direction, the reference job, and the Studio and Python versions |
+| `figure.svg` | Point estimates with paired intervals; candidate minus reference differences on a separate axis |
+| `report.md` | Human-readable comparison with links to the accompanying files |
+
+Download a file using `GET /bench/projects/{project_id}/reports/{artifact_id}`. Keep all four files in the same folder when sharing the Markdown report. Resubmitting a comparison with the same Studio and Python versions gives byte-identical files, apart from the UTC date. Between Python 3.11 and 3.12 or later, interval endpoints can differ in the last floating-point bit. The primary figure and the first report table show accuracy for classification and RMSE in target units for regression, with each candidate's paired difference from the reference. Its 95% percentile intervals use 1,000 paired resamples, with identical Record IDs drawn for every candidate in a replicate. Set `bootstrap_unit: "group"` to resample whole imported groups when records are clustered; a single distinct unit cannot produce an interval. A record-level interval does not adjust for related samples.
+
+The intervals hold each trained head fixed. They describe how the held-out score varies with the records that happen to be held out, not how it varies with retraining on other seeds or training data. Percentile intervals are too narrow with few units. In a [simulation](../../examples/bench/bootstrap_coverage.py) with correlated Gaussian errors and correlated correct/incorrect outcomes, nominal 95% intervals for the paired difference contained the true difference in this share of 2,000 test sets:
+
+| Units | RMSE difference | Accuracy difference |
+| ---: | ---: | ---: |
+| 5 | 0.806 | 0.323 |
+| 10 | 0.867 | 0.516 |
+| 30 | 0.918 | 0.888 |
+| 100 | 0.944 | 0.945 |
+
+With fewer than 30 units, the report and figure label the intervals as indicative only. An accuracy difference interval of [0, 0] then means both heads scored the same on every resample of those few records, not that they perform equally.
+
+After running the [yeast probe example](../../examples/bench/yeast_probes.py), substitute the project ID and two regression training job IDs into:
+
+```sh
+uv run --no-project --with scikit-learn --with scipy python examples/bench/compare_probes.py http://127.0.0.1:PORT PROJECT comparison-dir JOB_A JOB_B
+```
+
+The script submits the report twice, downloads all four files, runs both exported heads again on the held-out sequences and recomputes the metrics with scikit-learn and SciPy. Tolerances are exact for class labels, 1e-5 for reapplying regression heads and 1e-12 for recomputing metrics from the exported predictions. A [sample report](../../examples/bench/reports/yeast-gc/report.md) compares two real heads on five similarity-separated yeast RNAs.
