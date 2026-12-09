@@ -69,6 +69,7 @@ class InstalledApp:
         self._workdir = tempfile.TemporaryDirectory()
         self.started = time.monotonic()
         self.pids: set[int] = set()
+        self._exited: set[int] = set()  # service PIDs seen gone; not signalled again
         self._reader_error: Exception | None = None
         self.process = subprocess.Popen(
             [str(self.binary), "--smoke-test"],
@@ -161,26 +162,33 @@ class InstalledApp:
         for pid in self.pids:
             if process_exists(pid):
                 raise RuntimeError(f"Runtime process {pid} survived window close")
+            self._exited.add(pid)
         with socket.socket() as probe:
             probe.settimeout(2)
             if probe.connect_ex(("127.0.0.1", self.port)) == 0:
                 raise RuntimeError("Runtime port still accepts connections")
 
     def kill(self) -> None:
-        """Stop the shell and every service process it started, without waiting."""
+        """Stop the shell and every service process it started.
+
+        Processes known to have exited (the reaped shell, services seen gone) are not
+        signalled, so a reused process id is not reached."""
+        shell_running = self.process.poll() is None
+        services = sorted(self.pids - self._exited)
         if os.name == "nt":
-            for pid in (self.process.pid, *self.pids):
+            for pid in ([self.process.pid] if shell_running else []) + services:
                 subprocess.run(
                     ["taskkill", "/F", "/T", "/PID", str(pid)],
                     capture_output=True,
                     check=False,
                 )
         else:
-            try:
-                os.killpg(self.process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            for pid in self.pids:  # in case a service process left the group
+            if shell_running or services:  # the group outlives the shell while in use
+                try:
+                    os.killpg(self.process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            for pid in services:  # in case a service process left the group
                 try:
                     os.kill(pid, signal.SIGKILL)
                 except ProcessLookupError:

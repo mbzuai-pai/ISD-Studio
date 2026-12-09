@@ -9,7 +9,9 @@
 # rather than systemd-resolved's socket outside the namespace, so they are packets too.
 # expect-none fails if any packet left loopback or any DNS query was made, so a pass
 # shows that NO ATTEMPT was made. expect-attempt (the negative control, probe.py
-# blocked) fails unless an outbound attempt was recorded.
+# blocked) fails unless an outbound attempt was recorded. Both fail if the capture does
+# not start. The capture process and scratch files are removed on every exit, including
+# an interrupt; the namespace and its mounts end with the last process in them.
 set -euo pipefail
 
 mode=$1
@@ -33,21 +35,48 @@ ip link set isd0 up
 ip route add default dev isd0
 
 scratch=$(mktemp -d)
+dump=""
+stop_capture() {
+  if [[ -n $dump ]] && kill -0 "$dump" 2>/dev/null; then
+    kill -TERM "$dump" 2>/dev/null || true
+    for _ in $(seq 50); do
+      kill -0 "$dump" 2>/dev/null || break
+      sleep 0.2
+    done
+    kill -KILL "$dump" 2>/dev/null || true
+    wait "$dump" 2>/dev/null || true
+  fi
+  dump=""
+}
+cleanup() {
+  stop_capture
+  umount /etc/nsswitch.conf 2>/dev/null || true
+  rm -rf "$scratch"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 printf 'passwd: files\ngroup: files\nshadow: files\nhosts: files dns\n' >"$scratch/nsswitch.conf"
 mount --bind "$scratch/nsswitch.conf" /etc/nsswitch.conf
 
 tcpdump -i any -n -U -Z root -w "$capture" 2>"$scratch/tcpdump.log" &
 dump=$!
+listening=0
 for _ in $(seq 100); do
-  grep -q "listening on" "$scratch/tcpdump.log" && break
+  if grep -q "listening on" "$scratch/tcpdump.log"; then listening=1; break; fi
+  kill -0 "$dump" 2>/dev/null || break
   sleep 0.1
 done
+if [[ $listening -ne 1 ]] || ! kill -0 "$dump" 2>/dev/null; then
+  echo "FAIL: the packet capture did not start: $(cat "$scratch/tcpdump.log")" >&2
+  exit 1
+fi
 
 status=0
 setpriv --reuid="$SUDO_UID" --regid="$SUDO_GID" --init-groups -- "$@" || status=$?
 sleep 1
-kill -INT "$dump"
-wait "$dump" || true
+stop_capture
 
 loopback='(ip and src net 127.0.0.0/8 and dst net 127.0.0.0/8) or (ip6 and src host ::1 and dst host ::1)'
 count() { tcpdump -n -r "$capture" "$1" 2>/dev/null | wc -l; }

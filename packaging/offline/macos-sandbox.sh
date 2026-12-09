@@ -26,16 +26,26 @@
 #   observe-none    the capture must attribute no packet to the shell, its service, a
 #                   Python process or WebKit. Where the capture works, this shows that
 #                   no connection was attempted.
+# In GitHub Actions the capture must work: observe-attempt fails if it attributes
+# nothing, and observe-none fails without a working capture. Elsewhere both say so and
+# observe-none skips the run.
 #
-# Recorder states are kept in files named after ISD_SANDBOX_STATE.
+# What a control found is passed to the following run in files named after
+# ISD_SANDBOX_STATE; set it to the same path for a control and the run it checks.
+# Without it nothing is carried over. Observers and temporary files are removed on
+# every exit, including an interrupt.
 set -euo pipefail
-state=${ISD_SANDBOX_STATE:-${TMPDIR:-/tmp}/isd-sandbox-recording}
 
 mode=$1
 shift
 case $mode in expect-none | expect-attempt | observe-none | observe-attempt) ;;
 *) echo "Unknown mode $mode" >&2; exit 2 ;;
 esac
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/isd-sandbox.XXXXXX")
+state=${ISD_SANDBOX_STATE:-$work/state}
+in_ci=false
+[[ ${GITHUB_ACTIONS:-} == true ]] && in_ci=true
 
 as_admin() {
   if [[ $EUID -ne 0 ]] && sudo -n true 2>/dev/null; then sudo -n "$@"; else "$@"; fi
@@ -45,15 +55,17 @@ have_admin() { [[ $EUID -eq 0 ]] || sudo -n true 2>/dev/null; }
 # Background observers (tcpdump, log stream) record their own PID, because signalling
 # the wrapping shell or sudo does not reach them: a background job ignores SIGINT, and
 # a killed wrapper leaves the observer running.
-start_observer() { # PIDFILE OUTPUT COMMAND [ARG...]
-  local pidfile=$1 output=$2
-  shift 2
+start_observer() { # NAME COMMAND [ARG...]; output goes to $work/NAME.log
+  local name=$1
+  shift
   # shellcheck disable=SC2016  # $$, $0 and $@ belong to the inner shell
-  as_admin /bin/sh -c 'echo $$ >"$0" && exec "$@"' "$pidfile" "$@" >"$output" 2>&1 &
+  as_admin /bin/sh -c 'echo $$ >"$0" && exec "$@"' "$work/$name.pid" "$@" \
+    >"$work/$name.log" 2>&1 &
 }
 stop_observer() { # PIDFILE
   local pid
   pid=$(cat "$1" 2>/dev/null || true)
+  rm -f "$1"
   [[ $pid =~ ^[0-9]+$ ]] || return 0
   as_admin kill -TERM "$pid" 2>/dev/null || return 0
   for _ in $(seq 50); do
@@ -62,29 +74,43 @@ stop_observer() { # PIDFILE
   done
   as_admin kill -KILL "$pid" 2>/dev/null || true
 }
+cleanup() {
+  local pidfile
+  for pidfile in "$work"/*.pid; do
+    if [[ -e $pidfile ]]; then stop_observer "$pidfile"; fi
+  done
+  rm -rf "$work" 2>/dev/null || as_admin rm -rf "$work" || true
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 if [[ $mode == observe-* ]]; then
   if [[ $mode == observe-none && $(cat "$state-capture" 2>/dev/null) != available ]]; then
-    echo "NOTE: the packet capture does not work on this machine (see observe-attempt);" \
-      "the command was not run without the sandbox."
+    if $in_ci; then
+      echo "FAIL: no working packet capture (observe-attempt must pass first with the" \
+        "same ISD_SANDBOX_STATE)" >&2
+      exit 1
+    fi
+    echo "NOTE: the packet capture is not known to work here (run observe-attempt first" \
+      "with the same ISD_SANDBOX_STATE); the command was not run without the sandbox."
     exit 0
   fi
-  capture=$(mktemp -t isd-capture)
-  capturer=$(mktemp -t isd-capture-pid)
+  capture=$work/capture.pcap
   started=0
   if have_admin; then
     # Without -i, tcpdump captures on the kernel's pktap interface set, which excludes
     # loopback and tunnels and stores the sending process with each packet.
-    start_observer "$capturer" "$capture.log" tcpdump -n -U -w "$capture"
+    start_observer capture tcpdump -n -U -w "$capture"
     for _ in $(seq 100); do
-      if grep -q "listening on" "$capture.log"; then started=1; break; fi
+      if grep -q "listening on" "$work/capture.log"; then started=1; break; fi
       sleep 0.1
     done
   fi
   status=0
   "$@" || status=$?
   if [[ $started -eq 1 ]]; then sleep 2; fi
-  stop_observer "$capturer"
+  stop_observer "$work/capture.pid"
   attributed=""
   lookups=0
   if [[ $started -eq 1 ]]; then
@@ -92,8 +118,8 @@ if [[ $mode == observe-* ]]; then
     attributed=$(printf '%s\n' "$packets" |
       grep -Ei 'isd-studio|isd-runtime|python|com\.apple\.webki' || true)
     lookups=$(printf '%s\n' "$packets" | grep -Ec '\.53[: ]' || true)
-  elif [[ -s $capture.log ]]; then
-    echo "Packet capture unavailable: $(cat "$capture.log")"
+  elif [[ -s $work/capture.log ]]; then
+    echo "Packet capture unavailable: $(cat "$work/capture.log")"
   elif have_admin; then
     echo "Packet capture unavailable: tcpdump did not start within 10 s"
   else
@@ -110,7 +136,12 @@ if [[ $mode == observe-* ]]; then
   if [[ $mode == observe-attempt ]]; then
     if [[ $count -eq 0 ]]; then
       echo unavailable >"$state-capture"
-      echo "RESULT (positive control): the network is reachable, but the packet capture" \
+      if $in_ci; then
+        echo "FAIL (positive control): the network is reachable, but the packet capture" \
+          "attributed nothing to the probe" >&2
+        exit 1
+      fi
+      echo "NOTE (positive control): the network is reachable, but the packet capture" \
         "attributed nothing to the probe, so observe-none cannot be used here."
     else
       echo available >"$state-capture"
@@ -129,7 +160,7 @@ if [[ $mode == observe-* ]]; then
   exit 0
 fi
 
-profile=$(mktemp -t isd-offline)
+profile=$work/offline.sb
 cat >"$profile" <<'SB'
 (version 1)
 (allow default)
@@ -142,19 +173,17 @@ SB
 # machines do not keep them in the log store, so they are also streamed live.
 predicate='eventMessage CONTAINS "deny(1) network-outbound"'
 pattern='Sandbox: (isd-studio|isd-runtime|[Pp]ython[0-9.]*)\([0-9]+\) deny\(1\) network-outbound'
-live=$(mktemp -t isd-sandbox-log)
-streamer=$(mktemp -t isd-sandbox-pid)
-start_observer "$streamer" "$live" log stream --style compact --level debug --predicate "$predicate"
+start_observer stream log stream --style compact --level debug --predicate "$predicate"
 sleep 3
 
 start=$(date '+%Y-%m-%d %H:%M:%S')
 status=0
 sandbox-exec -f "$profile" "$@" || status=$?
 sleep 5
-stop_observer "$streamer"
+stop_observer "$work/stream.pid"
 
 stored=$(as_admin log show --style compact --start "$start" --predicate "$predicate" 2>/dev/null || true)
-denials=$(printf '%s\n%s\n' "$(cat "$live")" "$stored" | grep -E "$pattern" |
+denials=$(printf '%s\n%s\n' "$(cat "$work/stream.log")" "$stored" | grep -E "$pattern" |
   sed -E 's/^.*(Sandbox: .*)$/\1/' | sort -u || true)
 count=$(printf '%s' "$denials" | grep -c . || true)
 echo "Sandbox ($mode): $count denied network attempts in the denial log since $start"

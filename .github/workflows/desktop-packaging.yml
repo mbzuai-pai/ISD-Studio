@@ -216,6 +216,7 @@ jobs:
           "${isolate[@]}" expect-attempt "$RUNNER_TEMP/control.pcap" python3 packaging/offline/probe.py blocked
           "${isolate[@]}" expect-none "$RUNNER_TEMP/smoke.pcap" env "PATH=$PATH" "HOME=$HOME" \
             xvfb-run -a dbus-run-session -- python3 packaging/smoke_desktop.py /usr/bin/isd-studio
+          if pgrep -a -x tcpdump; then echo "::error::A packet capture was left running"; exit 1; fi
       - name: Install app from DMG and run its native executable with no network
         if: runner.os == 'macOS'
         env:
@@ -252,6 +253,10 @@ jobs:
           "${sandbox[@]}" expect-attempt python3 packaging/offline/probe.py denied
           "${sandbox[@]}" expect-none python3 packaging/smoke_desktop.py "$app/Contents/MacOS/isd-studio"
           "${sandbox[@]}" observe-none python3 packaging/smoke_desktop.py "$app/Contents/MacOS/isd-studio"
+          if pgrep -l -x tcpdump || pgrep -l -f 'log stream --style compact --level debug'; then
+            echo "::error::An observer was left running"
+            exit 1
+          fi
       - name: Run the per-user NSIS installer and launch the installed executable with no network
         if: runner.os == 'Windows'
         shell: pwsh
@@ -274,6 +279,8 @@ jobs:
           ./packaging/offline/windows-firewall.ps1 -Mode expect-none `
             -Programs (@("$destination/isd-studio.exe", "$destination/isd-runtime.exe") + $webview) `
             -Command $python, packaging/smoke_desktop.py, "$destination/isd-studio.exe"
+          $left = @(Get-NetFirewallRule | Where-Object Group -like 'ISD offline*')
+          if ($left) { throw "Firewall rules left behind: $($left.DisplayName -join ', ')" }
 
   offline:
     name: Offline workflows
@@ -318,6 +325,7 @@ jobs:
             python3 packaging/verify_offline.py control /usr/bin/isd-studio
           "${isolate[@]}" expect-none "$RUNNER_TEMP/offline.pcap" env "PATH=$PATH" "HOME=$HOME" \
             xvfb-run -a dbus-run-session -- python3 packaging/verify_offline.py offline /usr/bin/isd-studio
+          if pgrep -a -x tcpdump; then echo "::error::A packet capture was left running"; exit 1; fi
       - name: macOS cold setup, then offline use in a network-denying sandbox
         if: runner.os == 'macOS'
         timeout-minutes: 50
@@ -338,6 +346,10 @@ jobs:
           "${sandbox[@]}" expect-attempt python3 packaging/verify_offline.py control "$binary"
           "${sandbox[@]}" expect-none python3 packaging/verify_offline.py offline "$binary"
           "${sandbox[@]}" observe-none python3 packaging/verify_offline.py offline "$binary"
+          if pgrep -l -x tcpdump || pgrep -l -f 'log stream --style compact --level debug'; then
+            echo "::error::An observer was left running"
+            exit 1
+          fi
       - name: Windows cold setup, then offline use behind outbound firewall rules
         if: runner.os == 'Windows'
         timeout-minutes: 50
@@ -359,3 +371,5 @@ jobs:
           $python = (Get-Command python).Source
           ./packaging/offline/windows-firewall.ps1 -Mode expect-attempt -Programs $programs -Command $python, packaging/verify_offline.py, control, $binary
           ./packaging/offline/windows-firewall.ps1 -Mode expect-none -Programs $programs -Command $python, packaging/verify_offline.py, offline, $binary
+          $left = @(Get-NetFirewallRule | Where-Object Group -like 'ISD offline*')
+          if ($left) { throw "Firewall rules left behind: $($left.DisplayName -join ', ')" }
