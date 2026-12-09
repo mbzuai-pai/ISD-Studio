@@ -12,6 +12,8 @@ on:
       - '.github/workflows/desktop-packaging.yml'
   push:
     branches: [main]
+    # Path filters do not apply to tag pushes: every v* tag builds a release.
+    tags: ['v*']
     paths:
       - 'apps/desktop/**'
       - 'src/**'
@@ -20,6 +22,20 @@ on:
       - 'uv.lock'
       - '.github/workflows/desktop-packaging.yml'
   workflow_dispatch:
+    inputs:
+      offline:
+        description: >-
+          Also download the separately licensed RiboLoop runtime, one checkpoint, one head
+          and one SAE on each runner and test cold setup and offline use. Only for uses
+          that the PolyForm Noncommercial and CC BY-NC terms permit.
+        type: boolean
+        default: false
+      sign:
+        description: >-
+          Release build: sign (and on macOS notarise) the macOS and Windows installers
+          with the secrets of the protected "release" environment.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -38,9 +54,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-24.04, bundle: deb, extension: deb }
-          - { os: macos-15, bundle: dmg, extension: dmg }
-          - { os: windows-2025, bundle: nsis, extension: exe }
+          - { os: ubuntu-24.04, bundle: deb, extension: deb, signed: false }
+          - { os: macos-15, bundle: dmg, extension: dmg, signed: true }
+          - { os: windows-2025, bundle: nsis, extension: exe, signed: true }
+    # Only a release build (a pushed v* tag, or a manual run with "sign" ticked) of a
+    # signed platform runs in the "release" environment, which alone holds the signing
+    # secrets and can require approval. Pull requests, pushes to main and other manual
+    # runs get no environment, no signing secret and an unsigned build. See
+    # docs/development/desktop-packaging.md for the secrets and the environment's rules.
+    environment: ${{ matrix.signed && ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.sign)) && 'release' || '' }}
+    env:
+      SIGNING: ${{ matrix.signed && ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.sign)) }}
     steps:
       - uses: actions/checkout@v7
       - name: Install Ubuntu build dependencies
@@ -55,21 +79,94 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.2
         with:
           version: '0.11.2'
-          python-version: '3.11'
+          python-version: '3.11.15'
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: apps/desktop/src-tauri -> target
       - run: npm ci
         working-directory: apps/desktop
-      - run: uv run --locked --no-dev --extra runtime --group desktop-build python packaging/build_sidecar.py
-      - run: npm exec -- tauri build --ci --bundles ${{ matrix.bundle }} -- --locked
+      - name: Require the release signing secrets
+        if: env.SIGNING == 'true'
+        shell: bash
+        env:
+          MISSING: >-
+            ${{ runner.os == 'macOS' && (secrets.APPLE_CERTIFICATE == '' || secrets.APPLE_CERTIFICATE_PASSWORD == '' || secrets.APPLE_SIGNING_IDENTITY == '' || secrets.APPLE_API_ISSUER == '' || secrets.APPLE_API_KEY_ID == '' || secrets.APPLE_API_KEY == '') ||
+            runner.os == 'Windows' && (secrets.WINDOWS_CERTIFICATE == '' || secrets.WINDOWS_CERTIFICATE_PASSWORD == '') }}
+        run: |
+          if [ "$MISSING" = true ]; then
+            echo "::error::A release build needs every ${{ runner.os }} signing secret in the release environment (docs/development/desktop-packaging.md)."
+            exit 1
+          fi
+      - name: Import the Developer ID certificate
+        if: env.SIGNING == 'true' && runner.os == 'macOS'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password=$(uuidgen)
+          printf '%s' "$APPLE_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain"
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/certificate.p12"
+          # Unsigned builds use an ad-hoc signature without the hardened runtime (see
+          # tauri.conf.json). Notarisation needs the Developer ID and the hardened runtime.
+          jq -n --arg identity "$APPLE_SIGNING_IDENTITY" \
+            '{bundle: {macOS: {signingIdentity: $identity, hardenedRuntime: true}}}' > "$RUNNER_TEMP/signing.json"
+          echo "TAURI_SIGNING_CONFIG=$RUNNER_TEMP/signing.json" >> "$GITHUB_ENV"
+      - name: Freeze the service and generate third-party notices
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ env.SIGNING == 'true' && runner.os == 'macOS' && secrets.APPLE_SIGNING_IDENTITY || '' }}
+        run: uv run --locked --managed-python --python 3.11.15 --no-dev --extra runtime --extra cli --extra mcp --group desktop-build python packaging/build_sidecar.py
+      - name: Prepare Windows code signing
+        if: env.SIGNING == 'true' && runner.os == 'Windows'
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP certificate.pfx
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+          $password = ConvertTo-SecureString $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
+          $certificate = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $password
+          Remove-Item $pfx
+          $config = @{ bundle = @{ windows = @{ certificateThumbprint = $certificate.Thumbprint; digestAlgorithm = 'sha256'; timestampUrl = 'http://timestamp.digicert.com' } } }
+          $config | ConvertTo-Json -Depth 4 -Compress | Set-Content -Path (Join-Path $env:RUNNER_TEMP signing.json) -Encoding utf8
+          "TAURI_SIGNING_CONFIG=$(Join-Path $env:RUNNER_TEMP signing.json)" >> $env:GITHUB_ENV
+      - name: Build the installer
+        shell: bash
         working-directory: apps/desktop
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ env.SIGNING == 'true' && runner.os == 'macOS' && secrets.APPLE_SIGNING_IDENTITY || '' }}
+          APPLE_API_ISSUER: ${{ env.SIGNING == 'true' && runner.os == 'macOS' && secrets.APPLE_API_ISSUER || '' }}
+          APPLE_API_KEY: ${{ env.SIGNING == 'true' && runner.os == 'macOS' && secrets.APPLE_API_KEY_ID || '' }}
+          APPLE_API_KEY_CONTENT: ${{ env.SIGNING == 'true' && runner.os == 'macOS' && secrets.APPLE_API_KEY || '' }}
+        run: |
+          if [ -n "$APPLE_API_KEY_CONTENT" ]; then
+            export APPLE_API_KEY_PATH="$RUNNER_TEMP/notarization.p8"
+            printf '%s' "$APPLE_API_KEY_CONTENT" > "$APPLE_API_KEY_PATH"
+          fi
+          unset APPLE_API_KEY_CONTENT
+          [ -n "$APPLE_SIGNING_IDENTITY" ] || unset APPLE_SIGNING_IDENTITY APPLE_API_ISSUER APPLE_API_KEY
+          config=()
+          [ -z "${TAURI_SIGNING_CONFIG:-}" ] || config=(--config "$TAURI_SIGNING_CONFIG")
+          npm exec -- tauri build --ci --bundles ${{ matrix.bundle }} "${config[@]}" -- --locked
       - name: Test native JSON export
         run: cargo test --release --locked --features tauri/custom-protocol --manifest-path apps/desktop/src-tauri/Cargo.toml --bin isd-studio
       - uses: actions/upload-artifact@v7
         with:
           name: installer-${{ matrix.os }}
           path: apps/desktop/src-tauri/target/release/bundle/${{ matrix.bundle }}/*.${{ matrix.extension }}
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: notices-${{ matrix.os }}
+          path: apps/desktop/src-tauri/notices/
           if-no-files-found: error
 
   smoke:
@@ -85,7 +182,10 @@ jobs:
       - uses: actions/checkout@v7
         with:
           sparse-checkout: |
+            packaging/installed_app.py
             packaging/smoke_desktop.py
+            packaging/inspect_package.py
+            packaging/offline/
             packaging/install_ubuntu_dependencies.sh
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v8
@@ -95,32 +195,181 @@ jobs:
       - name: Install DEB and Linux display dependencies
         if: runner.os == 'Linux'
         timeout-minutes: 10
-        run: bash packaging/install_ubuntu_dependencies.sh ./installer/*.deb xvfb xauth dbus-x11
-      - name: Run the installed native shell under Xvfb
+        run: bash packaging/install_ubuntu_dependencies.sh ./installer/*.deb xvfb xauth dbus-x11 tcpdump
+      - name: Inspect the installed DEB
+        if: runner.os == 'Linux'
+        run: |
+          dpkg-deb --info installer/*.deb
+          notices=$(dirname "$(dpkg -L isd-studio | grep '/notices/THIRD-PARTY-NOTICES.txt$')")
+          mapfile -t files < <(dpkg -L isd-studio | while IFS= read -r f; do [ -f "$f" ] && printf '%s\n' "$f"; done)
+          python3 packaging/inspect_package.py "$notices" /usr/bin/isd-runtime "${files[@]}"
+      - name: Run the installed native shell under Xvfb with no network
         if: runner.os == 'Linux'
         env:
           WEBKIT_DISABLE_DMABUF_RENDERER: '1'
         run: |
           lscpu | grep -E '^(Architecture|Model name):'
-          xvfb-run -a dbus-run-session -- python3 packaging/smoke_desktop.py /usr/bin/isd-studio
-      - name: Install app from DMG and run its native executable
+          # Positive control (the address is reachable), negative control (the capture
+          # records an attempt from inside the namespace), then the app: no attempt.
+          python3 packaging/offline/probe.py connect
+          isolate=(sudo -E bash packaging/offline/linux-netns.sh)
+          "${isolate[@]}" expect-attempt "$RUNNER_TEMP/control.pcap" python3 packaging/offline/probe.py blocked
+          "${isolate[@]}" expect-none "$RUNNER_TEMP/smoke.pcap" env "PATH=$PATH" "HOME=$HOME" \
+            xvfb-run -a dbus-run-session -- python3 packaging/smoke_desktop.py /usr/bin/isd-studio
+          if pgrep -a -x tcpdump; then echo "::error::A packet capture was left running"; exit 1; fi
+      - name: Install app from DMG and run its native executable with no network
         if: runner.os == 'macOS'
+        env:
+          ISD_SANDBOX_STATE: ${{ runner.temp }}/sandbox-recording
         run: |
           sw_vers
           sysctl -n machdep.cpu.brand_string
           mount="$RUNNER_TEMP/isd-dmg"
+          app="$RUNNER_TEMP/Installed Apps/ISD Studio.app"
           mkdir -p "$mount" "$RUNNER_TEMP/Installed Apps"
           hdiutil attach installer/*.dmg -readonly -nobrowse -mountpoint "$mount"
-          ditto "$mount/ISD Studio.app" "$RUNNER_TEMP/Installed Apps/ISD Studio.app"
+          ditto "$mount/ISD Studio.app" "$app"
           hdiutil detach "$mount"
-          python3 packaging/smoke_desktop.py "$RUNNER_TEMP/Installed Apps/ISD Studio.app/Contents/MacOS/isd-studio"
-      - name: Run the per-user NSIS installer and launch the installed executable
+          python3 packaging/inspect_package.py "$app/Contents/Resources/notices" "$app/Contents/MacOS/isd-runtime" "$app"
+          # Every build must carry a valid signature that seals the whole bundle. Only a
+          # Developer ID build can also pass Gatekeeper's distribution check; without the
+          # signing secrets the build is ad-hoc signed and that check is expected to
+          # report the missing notarisation.
+          codesign --display --verbose=2 "$app" 2>&1 | grep -E '^(Identifier|Format|Signature|Authority|TeamIdentifier)' || true
+          codesign --verify --deep --strict --verbose=2 "$app"
+          if codesign --display --verbose=2 "$app" 2>&1 | grep -Eq '^TeamIdentifier=[A-Z0-9]{10}$'; then
+            syspolicy_check distribution "$app"
+          else
+            echo "Ad-hoc signed build: Gatekeeper's distribution check is expected to fail (no notarisation)."
+            syspolicy_check distribution "$app" || true
+          fi
+          # Positive control (the address is reachable; the capture attributes packets),
+          # negative control (the sandbox refuses the connection), then the app twice:
+          # it works with the network denied, and with the network available the
+          # capture attributes no packet to it. macOS shows no attempt only in the
+          # second run, and only if the positive control showed the capture working.
+          sandbox=(bash packaging/offline/macos-sandbox.sh)
+          "${sandbox[@]}" observe-attempt python3 packaging/offline/probe.py connect
+          "${sandbox[@]}" expect-attempt python3 packaging/offline/probe.py denied
+          "${sandbox[@]}" expect-none python3 packaging/smoke_desktop.py "$app/Contents/MacOS/isd-studio"
+          "${sandbox[@]}" observe-none python3 packaging/smoke_desktop.py "$app/Contents/MacOS/isd-studio"
+          if pgrep -l -x tcpdump || pgrep -l -f 'log stream --style compact --level debug'; then
+            echo "::error::An observer was left running"
+            exit 1
+          fi
+      - name: Run the per-user NSIS installer and launch the installed executable with no network
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           (Get-CimInstance Win32_Processor).Name
           $installer = (Get-ChildItem installer/*.exe -ErrorAction Stop).FullName
+          (Get-AuthenticodeSignature $installer).Status
           $destination = Join-Path $env:LOCALAPPDATA "ISD Studio Smoke"
           $install = Start-Process $installer -ArgumentList "/S", "/D=$destination" -Wait -PassThru
           if ($install.ExitCode -ne 0) { throw "NSIS exited with $($install.ExitCode)" }
-          python packaging/smoke_desktop.py "$destination/isd-studio.exe"
+          python packaging/inspect_package.py "$destination/notices" "$destination/isd-runtime.exe" "$destination"
+          if ($LASTEXITCODE) { throw "Package inspection failed" }
+          $webview = (Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application\*\msedgewebview2.exe").FullName
+          $python = (Get-Command python).Source
+          # Positive control (the address is reachable), negative control (the firewall
+          # refuses the connection and the audit records it), then the app.
+          & $python packaging/offline/probe.py connect
+          if ($LASTEXITCODE) { throw "The positive network control could not connect" }
+          ./packaging/offline/windows-firewall.ps1 -Mode expect-attempt -Programs $python -Command $python, packaging/offline/probe.py, denied
+          ./packaging/offline/windows-firewall.ps1 -Mode expect-none `
+            -Programs (@("$destination/isd-studio.exe", "$destination/isd-runtime.exe") + $webview) `
+            -Command $python, packaging/smoke_desktop.py, "$destination/isd-studio.exe"
+          $left = @(Get-NetFirewallRule | Where-Object Group -like 'ISD offline*')
+          if ($left) { throw "Firewall rules left behind: $($left.DisplayName -join ', ')" }
+
+  offline:
+    name: Offline workflows
+    needs: build
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.offline }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            packaging/installed_app.py
+            packaging/verify_offline.py
+            packaging/check_riboloop_reference.py
+            packaging/check_atlas.py
+            packaging/offline/
+            packaging/install_ubuntu_dependencies.sh
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: installer-${{ matrix.os }}
+          path: installer
+      # The provider setup creates its environment with uv, as a user would.
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: '0.11.2'
+      - name: Linux cold setup, then offline use in a network namespace
+        if: runner.os == 'Linux'
+        timeout-minutes: 50
+        env:
+          WEBKIT_DISABLE_DMABUF_RENDERER: '1'
+          ISD_STUDIO_DATA_DIR: ${{ runner.temp }}/isd/data
+        run: |
+          bash packaging/install_ubuntu_dependencies.sh ./installer/*.deb xvfb xauth dbus-x11 tcpdump
+          xvfb-run -a dbus-run-session -- python3 packaging/verify_offline.py setup /usr/bin/isd-studio
+          isolate=(sudo -E bash packaging/offline/linux-netns.sh)
+          "${isolate[@]}" expect-attempt "$RUNNER_TEMP/control.pcap" env "PATH=$PATH" "HOME=$HOME" \
+            python3 packaging/verify_offline.py control /usr/bin/isd-studio
+          "${isolate[@]}" expect-none "$RUNNER_TEMP/offline.pcap" env "PATH=$PATH" "HOME=$HOME" \
+            xvfb-run -a dbus-run-session -- python3 packaging/verify_offline.py offline /usr/bin/isd-studio
+          if pgrep -a -x tcpdump; then echo "::error::A packet capture was left running"; exit 1; fi
+      - name: macOS cold setup, then offline use in a network-denying sandbox
+        if: runner.os == 'macOS'
+        timeout-minutes: 50
+        env:
+          ISD_STUDIO_DATA_DIR: ${{ runner.temp }}/isd/data
+          ISD_SANDBOX_STATE: ${{ runner.temp }}/sandbox-recording
+        run: |
+          mount="$RUNNER_TEMP/isd-dmg"
+          app="$RUNNER_TEMP/Installed Apps/ISD Studio.app"
+          mkdir -p "$mount" "$RUNNER_TEMP/Installed Apps"
+          hdiutil attach installer/*.dmg -readonly -nobrowse -mountpoint "$mount"
+          ditto "$mount/ISD Studio.app" "$app"
+          hdiutil detach "$mount"
+          binary="$app/Contents/MacOS/isd-studio"
+          python3 packaging/verify_offline.py setup "$binary"
+          sandbox=(bash packaging/offline/macos-sandbox.sh)
+          "${sandbox[@]}" observe-attempt python3 packaging/offline/probe.py connect
+          "${sandbox[@]}" expect-attempt python3 packaging/verify_offline.py control "$binary"
+          "${sandbox[@]}" expect-none python3 packaging/verify_offline.py offline "$binary"
+          "${sandbox[@]}" observe-none python3 packaging/verify_offline.py offline "$binary"
+          if pgrep -l -x tcpdump || pgrep -l -f 'log stream --style compact --level debug'; then
+            echo "::error::An observer was left running"
+            exit 1
+          fi
+      - name: Windows cold setup, then offline use behind outbound firewall rules
+        if: runner.os == 'Windows'
+        timeout-minutes: 50
+        shell: pwsh
+        env:
+          ISD_STUDIO_DATA_DIR: ${{ runner.temp }}\isd\data
+        run: |
+          $installer = (Get-ChildItem installer/*.exe -ErrorAction Stop).FullName
+          $destination = Join-Path $env:LOCALAPPDATA "ISD Studio Offline"
+          $install = Start-Process $installer -ArgumentList "/S", "/D=$destination" -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "NSIS exited with $($install.ExitCode)" }
+          $binary = "$destination/isd-studio.exe"
+          python packaging/verify_offline.py setup $binary
+          if ($LASTEXITCODE) { throw "Cold setup failed" }
+          $provider = (Get-ChildItem "$env:ISD_STUDIO_DATA_DIR/providers/riboloop/*/Scripts/python.exe").FullName
+          $base = & $provider -I -c "import sys; print(sys._base_executable)"
+          $webview = (Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application\*\msedgewebview2.exe").FullName
+          $programs = @($binary, "$destination/isd-runtime.exe", $provider, $base) + $webview
+          $python = (Get-Command python).Source
+          ./packaging/offline/windows-firewall.ps1 -Mode expect-attempt -Programs $programs -Command $python, packaging/verify_offline.py, control, $binary
+          ./packaging/offline/windows-firewall.ps1 -Mode expect-none -Programs $programs -Command $python, packaging/verify_offline.py, offline, $binary
+          $left = @(Get-NetFirewallRule | Where-Object Group -like 'ISD offline*')
+          if ($left) { throw "Firewall rules left behind: $($left.DisplayName -join ', ')" }

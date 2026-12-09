@@ -16,7 +16,8 @@
         "width": 900,
         "height": 640,
         "minWidth": 560,
-        "minHeight": 480
+        "minHeight": 480,
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-background-networking --disable-component-update"
       }
     ],
     "security": {
@@ -36,6 +37,9 @@
   },
   "bundle": {
     "active": true,
+    "resources": {
+      "notices/": "notices/"
+    },
     "externalBin": [
       "binaries/isd-runtime"
     ],
@@ -46,6 +50,19 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "macOS": {
+      "signingIdentity": "-",
+      "hardenedRuntime": false
+    },
+    "linux": {
+      "deb": {
+        "files": {
+          "/usr/share/doc/isd-studio/LICENSE": "notices/LICENSE",
+          "/usr/share/doc/isd-studio/LICENSE-DOCS": "notices/LICENSE-DOCS",
+          "/usr/share/doc/isd-studio/THIRD-PARTY-NOTICES.txt": "notices/THIRD-PARTY-NOTICES.txt"
+        }
+      }
+    },
     "windows": {
       "nsis": {
         "installMode": "currentUser"
