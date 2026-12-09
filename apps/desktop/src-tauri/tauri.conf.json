@@ -36,6 +36,9 @@
   },
   "bundle": {
     "active": true,
+    "resources": {
+      "notices/": "notices/"
+    },
     "externalBin": [
       "binaries/isd-runtime"
     ],
@@ -46,6 +49,15 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "linux": {
+      "deb": {
+        "files": {
+          "/usr/share/doc/isd-studio/LICENSE": "notices/LICENSE",
+          "/usr/share/doc/isd-studio/LICENSE-DOCS": "notices/LICENSE-DOCS",
+          "/usr/share/doc/isd-studio/THIRD-PARTY-NOTICES.txt": "notices/THIRD-PARTY-NOTICES.txt"
+        }
+      }
+    },
     "windows": {
       "nsis": {
         "installMode": "currentUser"

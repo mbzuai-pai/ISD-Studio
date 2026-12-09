@@ -1,0 +1,718 @@
+"""Generate the licence texts and third-party notices shipped in a desktop package.
+
+Run by build_sidecar.py in the locked build environment, after PyInstaller has frozen
+the service and before ``tauri build`` bundles ``apps/desktop/src-tauri/notices``.
+Inputs are the frozen service and its analysis manifest, the interpreter, uv.lock,
+the frontend package-lock.json and the target-resolved Cargo graphs. Every file in
+the frozen service must belong to a distribution with a recorded licence, otherwise
+the build fails. Provider code, model weights and development tools must be absent.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import shutil
+import subprocess
+import sys
+import sysconfig
+import tarfile
+import tomllib
+import urllib.request
+import zipfile
+from dataclasses import dataclass, field
+from importlib import import_module, metadata
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[1]
+DESKTOP = ROOT / "apps/desktop"
+SIDECAR = ROOT / "build/sidecar"
+SOURCES = ROOT / "build/notice-sources"
+SUPPLEMENT = ROOT / "packaging/licenses"
+OUTPUT = DESKTOP / "src-tauri/notices"
+
+NOTICE_PREFIXES = ("license", "licence", "copying", "notice", "copyright", "unlicense")
+CODE_SUFFIXES = {".rs", ".py", ".pyi", ".json", ".js", ".ts", ".c", ".h", ".toml"}
+SKIPPED_DIRS = {"tests", "test", "benches", "examples", "target", ".github", "docs"}
+
+# Optional provider code and resources are acquired separately (issue #7), and
+# development or build tooling must not ship. Matches fail the build.
+FORBIDDEN_MODULES = {
+    "riboloop",
+    "riboloop_bench",
+    "riboloop_sae",
+    "saeflow",
+    "torch",
+    "transformers",
+    "huggingface_hub",
+    "mypy",
+    "pytest",
+    "_pytest",
+    "ruff",
+    "setuptools",
+    "pkg_resources",
+    "_distutils_hack",
+    "PyInstaller",
+}
+WEIGHT_SUFFIXES = (".safetensors", ".pt", ".pth", ".ckpt", ".onnx", ".gguf", ".h5")
+WINDOWS_SYSTEM_DLL = re.compile(
+    r"^(ucrtbase\.dll|api-ms-win-.*|ext-ms-win-.*)$", re.IGNORECASE
+)
+
+# Native code from site-packages is accepted only after its embedded components are
+# accounted for. pydantic-core embeds the Rust crates resolved from its locked sdist.
+REVIEWED_NATIVE = {"pydantic-core"}
+
+# Upstream texts for packages that publish no licence file of their own.
+CRATE_FALLBACK = {
+    "alloc-stdlib": ["alloc-stdlib.txt"],
+    "dlopen2": ["dlopen2.txt"],
+    "dlopen2_derive": ["dlopen2.txt"],
+    "jni-sys-macros": ["jni-sys-macros.txt"],
+    "libappindicator-sys": ["libappindicator-sys.txt"],
+    "selectors": ["MPL-2.0.txt"],
+}
+CRATE_FAMILY_FALLBACK = {
+    ("objc2", "block2", "dispatch2"): ["objc2.txt", "objc2-upstream.md"],
+    ("webview2-com",): ["webview2-rs.txt"],
+}
+# Code that bundlers place in the built frontend although the package is a dev dependency.
+BUNDLER_RUNTIME = {"node_modules/vite", "node_modules/rolldown"}
+
+
+@dataclass
+class Component:
+    layer: str
+    name: str
+    version: str
+    license: str
+    source: str
+    texts: list[Path]
+    note: str = ""
+    refs: list[int] = field(default_factory=list)
+
+
+class NoticeError(RuntimeError):
+    """A shipped component lacks a recorded licence, or forbidden content was found."""
+
+
+def is_notice_file(path: Path) -> bool:
+    name = path.name.lower()
+    return (
+        name.startswith(NOTICE_PREFIXES)
+        and path.suffix.lower() not in CODE_SUFFIXES
+        and path.is_file()
+    )
+
+
+def read_text(path: Path) -> str:
+    data = path.read_bytes()
+    try:
+        return data.decode("utf-8-sig").strip()
+    except UnicodeDecodeError:
+        return data.decode("latin-1").strip()
+
+
+def host_target() -> str:
+    info = subprocess.check_output(["rustc", "-vV"], text=True)
+    return next(
+        line.split()[1] for line in info.splitlines() if line.startswith("host:")
+    )
+
+
+def sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+# --- Frozen Python service -------------------------------------------------------
+
+
+def archive_contents(binary: Path) -> dict[str, set[str]]:
+    """Entries of the PyInstaller archive, grouped by type code; PYZ modules under "pyz"."""
+    readers = import_module("PyInstaller.archive.readers")
+    archive = readers.CArchiveReader(str(binary))
+    groups: dict[str, set[str]] = {"pyz": set()}
+    for name, entry in archive.toc.items():
+        kind = str(entry[-1])
+        groups.setdefault(kind, set()).add(name.replace("\\", "/"))
+        if kind == "z":
+            groups["pyz"].update(archive.open_embedded_archive(name).toc)
+    return groups
+
+
+def check_frozen_contents(
+    groups: dict[str, set[str]], manifest: dict[str, Any]
+) -> None:
+    def names(key: str) -> set[str]:
+        return {str(n).replace("\\", "/") for n, _ in manifest[key]}
+
+    bootstrap = {n for n in groups.get("m", set()) if n.startswith("pyimod")} | {
+        "struct"
+    }
+    expected = {
+        "b": names("binaries"),
+        "x": names("datas"),
+        "s": names("scripts") | {"pyiboot01_bootstrap"},
+        "m": bootstrap,
+    }
+    for kind, wanted in expected.items():
+        if groups.get(kind, set()) != wanted:
+            raise NoticeError(
+                f"Frozen archive entries of type {kind!r} differ from the analysis "
+                "manifest. Rebuild the sidecar before collecting notices."
+            )
+    if not groups["pyz"] <= names("pure"):
+        raise NoticeError("Frozen modules differ from the analysis manifest")
+
+    everything = set().union(*groups.values())
+    top = {re.split(r"[/.]", n, maxsplit=1)[0] for n in everything}
+    if blocked := sorted(top & FORBIDDEN_MODULES):
+        raise NoticeError(f"Provider or development modules in the service: {blocked}")
+    if weights := sorted(
+        n
+        for n in everything
+        if n.lower().endswith(WEIGHT_SUFFIXES) or "pytorch_model" in n.lower()
+    ):
+        raise NoticeError(f"Model weights in the frozen service: {weights}")
+    if system := sorted(
+        n for n in groups.get("b", set()) if WINDOWS_SYSTEM_DLL.match(Path(n).name)
+    ):
+        raise NoticeError(f"Operating-system DLLs in the frozen service: {system}")
+
+
+def distribution_files() -> dict[Path, metadata.Distribution]:
+    owners: dict[Path, metadata.Distribution] = {}
+    for dist in metadata.distributions():
+        for item in dist.files or []:
+            owners[Path(str(dist.locate_file(item))).resolve()] = dist
+    return owners
+
+
+def canonical(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def declared_license(dist: metadata.Distribution) -> str:
+    meta = dist.metadata
+    if canonical(meta["Name"]) == "pyinstaller":
+        return "GPL-2.0-or-later WITH Bootloader-exception"
+    if expression := meta.get_all("License-Expression"):
+        return str(expression[0])
+    classifiers = [
+        c.removeprefix("License :: ").removeprefix("OSI Approved :: ")
+        for c in meta.get_all("Classifier") or []
+        if c.startswith("License ::")
+    ]
+    if classifiers:
+        return " / ".join(classifiers)
+    raw = str((meta.get_all("License") or [""])[0]).strip()
+    return raw.splitlines()[0][:80] if raw else ""
+
+
+def python_license_files(dist: metadata.Distribution) -> list[Path]:
+    files = [
+        Path(str(dist.locate_file(f)))
+        for f in dist.files or []
+        if Path(str(f)).name.lower().startswith(NOTICE_PREFIXES)
+    ]
+    return sorted({f for f in files if is_notice_file(f)})
+
+
+def frozen_python(
+    manifest: dict[str, Any], groups: dict[str, set[str]]
+) -> tuple[list[Component], list[str]]:
+    base = Path(manifest["base_prefix"]).resolve()
+    studio = (ROOT / "src/isd_studio").resolve()
+    work = (SIDECAR / "work").resolve()
+    owners = distribution_files()
+    used: dict[str, metadata.Distribution] = {}
+    native: list[str] = []
+    stdlib = set(sys.stdlib_module_names)
+    # Namespace packages have no file of their own; their modules are attributed.
+    packages = {n.rsplit(".", 1)[0] for n, s in manifest["pure"] if s not in ("-", "")}
+
+    for key in ("pure", "binaries", "datas", "scripts"):
+        for name, source in manifest[key]:
+            if key == "pure" and source in ("-", "") and name in packages:
+                continue
+            path = Path(source).resolve()
+            if path.is_relative_to(studio):
+                continue
+            if path.is_relative_to(base):
+                owner = "CPython"
+            elif path.is_relative_to(work) and name == "base_library.zip":
+                members = zipfile.ZipFile(path).namelist()
+                if any(m.split("/")[0].split(".")[0] not in stdlib for m in members):
+                    raise NoticeError("base_library.zip contains non-standard modules")
+                owner = "CPython"
+            elif path in owners:
+                dist = owners[path]
+                owner = canonical(dist.metadata["Name"])
+                used[owner] = dist
+            else:
+                raise NoticeError(f"No distribution owns {name} ({source})")
+            if key == "binaries":
+                native.append(f"{name} [{owner}]")
+                if owner != "CPython" and owner not in REVIEWED_NATIVE:
+                    raise NoticeError(
+                        f"Unreviewed native library {name} from {owner}. Record the "
+                        "components it embeds before shipping it."
+                    )
+    used["pyinstaller"] = metadata.distribution("pyinstaller")  # bootloader
+
+    components = []
+    for owner, dist in sorted(used.items()):
+        version = dist.version
+        name = dist.metadata["Name"]
+        texts = python_license_files(dist)
+        license_name = declared_license(dist)
+        if not texts or not license_name:
+            raise NoticeError(
+                f"No recorded licence for Python package {name} {version}"
+            )
+        note = (
+            "Bootloader embedded in the service executable; the bootloader exception "
+            "permits distribution under other terms."
+            if owner == "pyinstaller"
+            else ""
+        )
+        components.append(
+            Component(
+                "Python service",
+                name,
+                version,
+                license_name,
+                f"https://pypi.org/project/{name}/{version}/",
+                texts,
+                note,
+            )
+        )
+    return components, sorted(native)
+
+
+def python_distribution(native: list[str]) -> Component:
+    build_file = Path(sys.base_prefix) / "BUILD"
+    reviewed = read_text(SUPPLEMENT / "python-standalone/BUILD")
+    actual = read_text(build_file) if build_file.is_file() else "unknown"
+    if actual != reviewed:
+        raise NoticeError(
+            f"Python distribution build {actual} has no reviewed notice set "
+            f"(reviewed: {reviewed}). Freeze with the uv-managed CPython pinned in the "
+            "workflow, or review and update packaging/licenses/python-standalone."
+        )
+    stdlib_license = Path(sysconfig.get_path("stdlib")) / "LICENSE.txt"
+    if not stdlib_license.is_file():
+        stdlib_license = Path(sys.base_prefix) / "LICENSE.txt"
+    components = sorted((SUPPLEMENT / "python-standalone").glob("LICENSE.*.txt"))
+    return Component(
+        "Python service",
+        "CPython (python-build-standalone)",
+        f"{sys.version.split()[0]}+{actual}",
+        "PSF-2.0 and component licences",
+        f"https://github.com/astral-sh/python-build-standalone/releases/tag/{actual}",
+        [stdlib_license, *components],
+        "Interpreter, standard library and the native libraries linked into it. "
+        "Native libraries in the frozen service: " + ", ".join(native),
+    )
+
+
+# --- Rust ------------------------------------------------------------------------
+
+
+def cargo_lock_checksums(lock: Path) -> dict[tuple[str, str], str]:
+    data = tomllib.loads(lock.read_text(encoding="utf-8"))
+    return {
+        (p["name"], p["version"]): p["checksum"]
+        for p in data.get("package", [])
+        if "checksum" in p
+    }
+
+
+def shipped_crates(manifest: Path, target: str) -> list[dict[str, Any]]:
+    """Registry crates reachable through normal and build dependencies for target."""
+    data = json.loads(
+        subprocess.check_output(
+            [
+                "cargo",
+                "metadata",
+                "--locked",
+                "--format-version",
+                "1",
+                "--filter-platform",
+                target,
+                "--manifest-path",
+                str(manifest),
+            ],
+            cwd=manifest.parent,
+        )
+    )
+    nodes = {n["id"]: n for n in data["resolve"]["nodes"]}
+    keep: set[str] = set()
+    pending = [data["resolve"]["root"]]
+    while pending:
+        key = pending.pop()
+        if key in keep:
+            continue
+        keep.add(key)
+        pending.extend(
+            d["pkg"]
+            for d in nodes[key]["deps"]
+            if any(k["kind"] != "dev" for k in d["dep_kinds"])
+        )
+    return [p for p in data["packages"] if p["id"] in keep and p["source"]]
+
+
+def crate_license_files(folder: Path, name: str) -> list[Path]:
+    files = sorted(
+        f
+        for f in folder.rglob("*")
+        if is_notice_file(f)
+        and len(f.relative_to(folder).parts) <= 3
+        and not SKIPPED_DIRS & set(f.relative_to(folder).parts[:-1])
+    )
+    if files:
+        return files
+    fallback = CRATE_FALLBACK.get(name)
+    if fallback is None:
+        fallback = next(
+            (
+                texts
+                for prefixes, texts in CRATE_FAMILY_FALLBACK.items()
+                if name.startswith(prefixes)
+            ),
+            [],
+        )
+    return [SUPPLEMENT / f for f in fallback]
+
+
+def covered_source(pkg: dict[str, Any], checksum: str, destination: Path) -> Path:
+    """Copy the original .crate archive, verified against the Cargo.lock checksum."""
+    name, version = pkg["name"], pkg["version"]
+    crate = f"{name}-{version}.crate"
+    folder = Path(pkg["manifest_path"]).parent
+    cached = folder.parents[2] / "cache" / folder.parent.name / crate
+    target = destination / crate
+    if cached.is_file():
+        shutil.copyfile(cached, target)
+    else:
+        urllib.request.urlretrieve(
+            f"https://static.crates.io/crates/{name}/{crate}", target
+        )
+    if sha256(target) != checksum:
+        raise NoticeError(f"{crate} does not match its Cargo.lock checksum")
+    return target
+
+
+def rust_components(
+    target: str, covered_dir: Path
+) -> tuple[list[Component], list[str], list[str]]:
+    shell = DESKTOP / "src-tauri/Cargo.toml"
+    core = pydantic_core_manifest()
+    graphs = [
+        ("Native shell", shell, cargo_lock_checksums(shell.with_name("Cargo.lock"))),
+        (
+            "Python service (pydantic-core)",
+            core,
+            cargo_lock_checksums(core.with_name("Cargo.lock")),
+        ),
+    ]
+    seen: dict[tuple[str, str], Component] = {}
+    covered: list[str] = []
+    for layer, manifest, checksums in graphs:
+        for pkg in shipped_crates(manifest, target):
+            key = (pkg["name"], pkg["version"])
+            if key in seen:
+                if layer not in seen[key].layer:
+                    seen[key].layer += f"; {layer}"
+                continue
+            license_name = pkg["license"] or (
+                f"See {pkg['license_file']}" if pkg.get("license_file") else ""
+            )
+            folder = Path(pkg["manifest_path"]).parent
+            texts = crate_license_files(folder, pkg["name"])
+            if not texts or not license_name:
+                raise NoticeError(
+                    f"No recorded licence for Rust crate {key[0]} {key[1]}"
+                )
+            crate = f"{key[0]}-{key[1]}.crate"
+            note = ""
+            if "MPL-2.0" in license_name:
+                if key not in checksums:
+                    raise NoticeError(f"No Cargo.lock checksum for {crate}")
+                covered_source(pkg, checksums[key], covered_dir)
+                covered.append(crate)
+                note = f"Unmodified covered source: covered-source/{crate}"
+            seen[key] = Component(
+                layer,
+                key[0],
+                key[1],
+                license_name,
+                f"https://static.crates.io/crates/{key[0]}/{crate}",
+                texts,
+                note,
+            )
+    names = {name for name, _ in seen}
+    return (
+        sorted(seen.values(), key=lambda c: (c.name, c.version)),
+        covered,
+        sorted(names),
+    )
+
+
+def pydantic_core_manifest() -> Path:
+    """Unpack the locked pydantic-core sdist to resolve the crates in its wheel."""
+    lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
+    pkg = next(p for p in lock["package"] if p["name"] == "pydantic-core")
+    if pkg["version"] != metadata.version("pydantic-core"):
+        raise NoticeError("Installed pydantic-core differs from uv.lock")
+    sdist = pkg["sdist"]
+    SOURCES.mkdir(parents=True, exist_ok=True)
+    archive = SOURCES / Path(sdist["url"]).name
+    if not archive.is_file():
+        urllib.request.urlretrieve(sdist["url"], archive)
+    if "sha256:" + sha256(archive) != sdist["hash"]:
+        archive.unlink()
+        raise NoticeError("pydantic-core sdist does not match uv.lock")
+    folder = SOURCES / f"pydantic_core-{pkg['version']}"
+    if not folder.is_dir():
+        with tarfile.open(archive) as source:
+            source.extractall(SOURCES, filter="data")
+    return folder / "Cargo.toml"
+
+
+def rust_standard_library() -> tuple[Component, Path]:
+    sysroot = Path(
+        subprocess.check_output(["rustc", "--print", "sysroot"], text=True).strip()
+    )
+    docs = sysroot / "share/doc/rust"
+    attribution = next(
+        docs / n
+        for n in ("COPYRIGHT-library.html", "COPYRIGHT", "COPYRIGHT.html")
+        if (docs / n).is_file()
+    )
+    version = subprocess.check_output(["rustc", "-V"], text=True).split()[1]
+    texts = sorted(f for f in (docs / "licenses").glob("*") if f.is_file())
+    return (
+        Component(
+            "Native shell",
+            "Rust standard library",
+            version,
+            "MIT OR Apache-2.0",
+            "https://github.com/rust-lang/rust",
+            texts or [docs / "LICENSE-MIT", docs / "LICENSE-APACHE"],
+            f"Full attribution for the toolchain: {attribution.name}",
+        ),
+        attribution,
+    )
+
+
+# --- Frontend and platform components -----------------------------------------------
+
+
+def frontend_components() -> list[Component]:
+    packages = json.loads((DESKTOP / "package-lock.json").read_text(encoding="utf-8"))
+    components = []
+    for path, pkg in sorted(packages["packages"].items()):
+        if not path or (pkg.get("dev") and path not in BUNDLER_RUNTIME):
+            continue
+        name = path.split("node_modules/")[-1]
+        folder = DESKTOP / path
+        if not folder.is_dir():
+            if pkg.get("optional"):
+                continue
+            raise NoticeError(f"npm package {name} is not installed; run npm ci")
+        texts = sorted(f for f in folder.iterdir() if is_notice_file(f))
+        if not texts or not pkg.get("license"):
+            raise NoticeError(f"No recorded licence for npm package {name}")
+        note = "Bundler runtime code in the built frontend" if pkg.get("dev") else ""
+        components.append(
+            Component(
+                "Frontend",
+                name,
+                pkg["version"],
+                pkg["license"],
+                f"https://www.npmjs.com/package/{name}/v/{pkg['version']}",
+                texts,
+                note,
+            )
+        )
+    return components
+
+
+def windows_components(crates: list[str]) -> list[Component]:
+    if sys.platform != "win32":
+        return []
+    found = []
+    if any(c.startswith("webview2-com-sys") for c in crates):
+        found.append(
+            Component(
+                "Native shell",
+                "Microsoft WebView2 SDK loader (static, via webview2-com-sys)",
+                "1.0.3800.47",
+                "BSD-3-Clause-style Microsoft licence",
+                "https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.3800.47",
+                [
+                    SUPPLEMENT / "WebView2-LICENSE.txt",
+                    SUPPLEMENT / "WebView2-NOTICE.txt",
+                ],
+                "The WebView2 runtime itself is not bundled; it is installed with Windows.",
+            )
+        )
+    found += [
+        Component(
+            "Installer",
+            "NSIS installer stub and plug-ins",
+            "3.13",
+            "Zlib AND bzip2-1.0.6 AND CPL-1.0 (LZMA module)",
+            "https://github.com/kichik/nsis/tree/v313",
+            [SUPPLEMENT / "NSIS-COPYING.txt"],
+            "Corresponding source of the LZMA decompressor in the setup program is "
+            "available from the source link.",
+        ),
+        Component(
+            "Installer",
+            "nsis_tauri_utils plug-in",
+            "0.6.1",
+            "MIT OR Apache-2.0",
+            "https://github.com/tauri-apps/nsis-tauri-utils/tree/nsis_tauri_utils-v0.6.1",
+            [
+                SUPPLEMENT / "nsis-tauri-utils-MIT.txt",
+                SUPPLEMENT / "nsis-tauri-utils-Apache-2.0.txt",
+            ],
+        ),
+    ]
+    return found
+
+
+# --- Output ------------------------------------------------------------------------
+
+
+def write_notices(
+    target: str,
+    sidecar: Path,
+    components: list[Component],
+    covered: list[str],
+    attribution: Path,
+) -> None:
+    texts: dict[str, int] = {}
+    for component in components:
+        for path in component.texts:
+            if not path.is_file():
+                raise NoticeError(f"Missing licence text {path} for {component.name}")
+            body = read_text(path)
+            if not body:
+                raise NoticeError(f"Empty licence text {path} for {component.name}")
+            number = texts.setdefault(body, len(texts) + 1)
+            if number not in component.refs:
+                component.refs.append(number)
+
+    lines = [
+        "ISD Studio: licences and third-party notices",
+        "=" * 44,
+        "",
+        f"Build target: {target}",
+        (
+            "ISD Studio's own code is licensed under Apache-2.0 (LICENSE). Its "
+            "documentation is licensed under CC BY 4.0 (LICENSE-DOCS)."
+        ),
+        (
+            "The components below are distributed in this package under their own "
+            "terms. Each entry names its declared licence, its source and the numbered "
+            "licence and notice texts that follow the list."
+        ),
+        (
+            "Optional RiboLoop code, model weights and datasets are not included. Users "
+            "acquire them separately from their publishers under their own terms."
+        ),
+        (
+            "MPL-2.0 covered source: the original Cargo packages are in covered-source/ "
+            "next to this file."
+        ),
+        f"The Rust toolchain attribution file is {attribution.name}.",
+        "",
+    ]
+    for layer in dict.fromkeys(c.layer.split(";")[0] for c in components):
+        group = [c for c in components if c.layer.split(";")[0] == layer]
+        lines += [f"{layer} ({len(group)} components)", "-" * 40]
+        for c in group:
+            refs = ", ".join(f"[{n}]" for n in c.refs)
+            lines.append(f"{c.name} {c.version} | {c.license} | {c.source} | {refs}")
+            if c.note:
+                lines.append(f"    {c.note}")
+            if ";" in c.layer:
+                lines.append(f"    Also used by: {c.layer.split('; ', 1)[1]}")
+        lines.append("")
+    body = "\n".join(lines)
+    for text, number in texts.items():
+        body += f"\n\n========== [{number}] ==========\n{text}\n"
+    (OUTPUT / "THIRD-PARTY-NOTICES.txt").write_text(
+        body, encoding="utf-8", newline="\n"
+    )
+
+    inventory = {
+        "target": target,
+        "service": {"file": sidecar.name, "sha256": sha256(sidecar)},
+        "covered_source": covered,
+        "components": [
+            {
+                "layer": c.layer,
+                "name": c.name,
+                "version": c.version,
+                "license": c.license,
+                "source": c.source,
+                "texts": c.refs,
+            }
+            for c in components
+        ],
+    }
+    (OUTPUT / "inventory.json").write_text(
+        json.dumps(inventory, indent=1) + "\n", encoding="utf-8", newline="\n"
+    )
+
+
+def main() -> None:
+    target = host_target()
+    suffix = ".exe" if sys.platform == "win32" else ""
+    sidecar = DESKTOP / "src-tauri/binaries" / f"isd-runtime-{target}{suffix}"
+    manifest = json.loads((SIDECAR / "manifest.json").read_text(encoding="utf-8"))
+    groups = archive_contents(sidecar)
+    check_frozen_contents(groups, manifest)
+
+    if OUTPUT.exists():
+        shutil.rmtree(OUTPUT)
+    covered_dir = OUTPUT / "covered-source"
+    covered_dir.mkdir(parents=True)
+    for name in ("LICENSE", "LICENSE-DOCS"):
+        shutil.copyfile(ROOT / name, OUTPUT / name)
+
+    python, native = frozen_python(manifest, groups)
+    std, attribution = rust_standard_library()
+    shutil.copyfile(attribution, OUTPUT / attribution.name)
+    crates, covered, crate_names = rust_components(target, covered_dir)
+    components = [
+        python_distribution(native),
+        *python,
+        std,
+        *crates,
+        *frontend_components(),
+        *windows_components(crate_names),
+    ]
+    write_notices(target, sidecar, components, covered, attribution)
+    print(
+        f"Notices for {target}: {len(components)} components, "
+        f"{len(covered)} covered-source archives, service sha256 "
+        f"{sha256(sidecar)[:16]}"
+    )
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except NoticeError as error:
+        sys.exit(f"Third-party notice check failed: {error}")

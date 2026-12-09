@@ -1,0 +1,89 @@
+# PyInstaller specification for the frozen Studio service (the desktop sidecar).
+#
+# Build it through packaging/build_sidecar.py. Besides the executable, this writes
+# build/sidecar/manifest.json, which records the source file of every module, data
+# file and native library in the archive. packaging/collect_notices.py attributes
+# each of them to a distribution with a recorded licence and fails otherwise.
+import json
+import os
+import sys
+from pathlib import Path
+
+from PyInstaller.utils.hooks import collect_submodules
+
+root = Path(SPECPATH).parent
+package = root / "src" / "isd_studio"
+workers = [
+    *package.glob("providers/*_worker.py"),
+    package / "probe_worker.py",
+    package / "atlas" / "worker.py",
+]
+
+# Build tooling that PyInstaller would otherwise follow from its own runtime hooks.
+# None of it is imported by the service. Test and type-checking tools are listed
+# so that a future dependency change cannot pull them in silently.
+BUILD_ONLY = [
+    "setuptools",
+    "pkg_resources",
+    "_distutils_hack",
+    "distutils",
+    "PyInstaller",
+    "mypy",
+    "pytest",
+    "_pytest",
+    "ruff",
+    "tkinter",
+    "_tkinter",
+]
+
+analysis = Analysis(
+    [str(package / "runtime.py")],
+    pathex=[str(root / "src")],
+    binaries=[],
+    datas=[(str(p), str(p.relative_to(root / "src").parent)) for p in workers],
+    hiddenimports=collect_submodules("uvicorn"),
+    excludes=BUILD_ONLY,
+)
+
+if sys.platform == "win32":
+    # These are operating-system components on every supported Windows release.
+    # Never redistribute copies harvested from the build machine.
+    def operating_system_dll(name):
+        n = Path(name).name.lower()
+        return n == "ucrtbase.dll" or n.startswith(("api-ms-win-", "ext-ms-win-"))
+
+    analysis.binaries = [e for e in analysis.binaries if not operating_system_dll(e[0])]
+
+manifest = root / "build" / "sidecar" / "manifest.json"
+manifest.parent.mkdir(parents=True, exist_ok=True)
+manifest.write_text(
+    json.dumps(
+        {
+            "python": sys.version.split()[0],
+            "base_prefix": sys.base_prefix,
+            "pure": [[name, src] for name, src, _ in analysis.pure],
+            "binaries": [[name, src] for name, src, _ in analysis.binaries],
+            "datas": [[name, src] for name, src, _ in analysis.datas],
+            "scripts": [[name, src] for name, src, _ in analysis.scripts],
+        },
+        indent=1,
+    )
+)
+
+# With a Developer ID in the environment, PyInstaller signs every library it embeds
+# with that identity. The hardened runtime that notarisation requires only loads the
+# libraries the one-file executable extracts at start-up if they carry the same Team ID.
+identity = os.environ.get("APPLE_SIGNING_IDENTITY") if sys.platform == "darwin" else None
+
+pyz = PYZ(analysis.pure)
+exe = EXE(
+    pyz,
+    analysis.scripts,
+    analysis.binaries,
+    analysis.datas,
+    [],
+    name="isd-runtime",
+    console=True,
+    upx=False,
+    codesign_identity=identity or None,
+)

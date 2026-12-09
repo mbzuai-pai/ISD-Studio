@@ -1,4 +1,9 @@
-"""Freeze the Python runtime under the filename Tauri expects for this host."""
+"""Freeze the Python service for this host and generate the package notices.
+
+PyInstaller writes the executable under the filename Tauri expects for the host
+target. collect_notices.py then inspects that executable and writes the licence
+texts and notices that ``tauri build`` bundles with it.
+"""
 
 import shutil
 import subprocess
@@ -23,26 +28,11 @@ def main() -> None:
             "-m",
             "PyInstaller",
             "--noconfirm",
-            "--onefile",
-            "--name",
-            "isd-runtime",
-            "--add-data",
-            f"{ROOT / 'src/isd_studio/providers/models_worker.py'}:isd_studio/providers",
-            "--add-data",
-            f"{ROOT / 'src/isd_studio/providers/riboloop_worker.py'}:isd_studio/providers",
-            "--add-data",
-            f"{ROOT / 'src/isd_studio/probe_worker.py'}:isd_studio",
-            "--add-data",
-            f"{ROOT / 'src/isd_studio/atlas/worker.py'}:isd_studio/atlas",
-            "--collect-submodules",
-            "uvicorn",
             "--workpath",
             str(build / "work"),
-            "--specpath",
-            str(build),
             "--distpath",
             str(build / "dist"),
-            str(ROOT / "src/isd_studio/runtime.py"),
+            str(ROOT / "packaging/isd-runtime.spec"),
         ],
         check=True,
     )
@@ -52,6 +42,9 @@ def main() -> None:
     shutil.copy2(
         build / "dist" / f"isd-runtime{suffix}",
         binaries / f"isd-runtime-{host}{suffix}",
+    )
+    subprocess.run(
+        [sys.executable, str(ROOT / "packaging/collect_notices.py")], check=True
     )
 
 
