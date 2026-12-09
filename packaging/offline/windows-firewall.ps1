@@ -26,17 +26,20 @@ foreach ($program in $Programs) {
     }
 }
 
+# Audit events reach the Security log a few seconds after the attempt. Let events of
+# an earlier run (such as the negative control) arrive before the window opens.
+Start-Sleep -Seconds 10
 $start = Get-Date
 & $Command[0] @($Command | Select-Object -Skip 1)
 $status = $LASTEXITCODE
-Start-Sleep -Seconds 3
+Start-Sleep -Seconds 10
 
 $names = $Programs | ForEach-Object { [IO.Path]::GetFileName($_).ToLowerInvariant() }
 $blocked = @(Get-WinEvent -FilterHashtable @{ LogName = 'Security'; Id = 5157; StartTime = $start } -ErrorAction SilentlyContinue |
     Where-Object { $names -contains [IO.Path]::GetFileName($_.Properties[1].Value).ToLowerInvariant() })
-Write-Host "Firewall ($Mode): $($blocked.Count) blocked connection attempts since $start"
+Write-Host ("Firewall ({0}): {1} blocked connection attempts from {2:HH:mm:ss.fff} to {3:HH:mm:ss.fff}" -f $Mode, $blocked.Count, $start, (Get-Date))
 $blocked | Select-Object -First 50 | ForEach-Object {
-    Write-Host ("  {0} -> {1}:{2}" -f $_.Properties[1].Value, $_.Properties[5].Value, $_.Properties[6].Value)
+    Write-Host ("  {0:HH:mm:ss.fff} PID {1} {2} -> {3}:{4}" -f $_.TimeCreated, $_.Properties[0].Value, $_.Properties[1].Value, $_.Properties[5].Value, $_.Properties[6].Value)
 }
 
 if ($Mode -eq 'expect-none' -and $blocked.Count -ne 0) { throw 'Network attempts while offline' }
