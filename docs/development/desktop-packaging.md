@@ -160,6 +160,18 @@ On macOS the workflow imports the certificate into a temporary keychain and swit
 
 On Windows the workflow imports the certificate into the runner's user store and passes its thumbprint, SHA-256 and a timestamp server to Tauri. A certificate kept in a hardware module or a cloud signing service needs Tauri's `signCommand` instead.
 
+### What runs beside the keys
+
+A release build restores and saves no npm, uv or cargo cache. A cache entry written by another run, for example of a pull request merged into `main`, would otherwise bring that run's files into the job that holds the keys, so release builds start from an empty cache and take longer. Right after `tauri build`, before any later step, the build job deletes the temporary keychain, the notarisation key file, the generated signing configuration and, on Windows, every certificate the import added: the signing certificate with its private key, and any CA certificate from the same `.pfx`, which Windows puts in the user's intermediate store. It fails if any of them is still there. These steps also run after a failed step or a cancellation.
+
+Every third-party action in the repository's workflows is pinned to a full commit SHA, with its version in a trailing comment. GitHub's own `actions/*` stay on their major version tags. `tests/test_workflow_actions.py` fails on a third-party action without a full SHA. To move a pin:
+
+1. List the tag in the action's own repository, with `git ls-remote --tags https://github.com/<owner>/<action>.git '<tag>*'`. For an annotated tag, use the line ending in `^{}`: that is the commit, while the other line is the tag object.
+2. Check that the commit is on the action's default branch. `gh api repos/<owner>/<action>/compare/<sha>...<default-branch>` must report `ahead` or `identical`.
+3. Read the changes since the old commit, then replace the SHA and the comment together.
+
+The build tools of the tagged commit still run in the job that signs: npm packages, cargo build scripts and PyInstaller hooks. Signing is part of the PyInstaller and Tauri steps, so taking it into a job of its own needs more than moving steps (see **Not yet covered**).
+
 ### Unsigned packages
 
 | Target | What the user sees | What to do |
@@ -171,3 +183,5 @@ On Windows the workflow imports the certificate into the runner's user store and
 ## Not yet covered
 
 macOS Intel, Windows on Arm, Windows client editions, other Linux distributions and GPU execution need separate release validation. The provider setup needs uv and an internet connection; only later use is offline.
+
+Signing still happens in the build job. A separate signing job, with no third-party code and no cache, would take the unsigned build and sign it. On macOS, PyInstaller signs the libraries inside the one-file service as it assembles it, so a later job cannot reach them. That job would have to assemble the service again, or the service would have to become a folder of files. On Windows, the two executables and the uninstaller inside the NSIS installer are signed before NSIS packs them, so that job would have to run Tauri's bundling step (`tauri bundle`) or NSIS itself.
