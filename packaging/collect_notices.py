@@ -253,12 +253,12 @@ def frozen_python(
     used: dict[str, metadata.Distribution] = {}
     native: list[str] = []
     stdlib = set(sys.stdlib_module_names)
-    # Namespace packages have no file of their own; their modules are attributed.
-    packages = {n.rsplit(".", 1)[0] for n, s in manifest["pure"] if s not in ("-", "")}
+    # A module entry without a source is a namespace package: a name with no file.
+    # Its modules and data files, if any, are attributed separately.
 
     for key in ("pure", "binaries", "datas", "scripts"):
         for name, source in manifest[key]:
-            if key == "pure" and source in ("-", "") and name in packages:
+            if key == "pure" and source in ("-", ""):
                 continue
             path = Path(source).resolve()
             if path.is_relative_to(studio) or path == entry:
