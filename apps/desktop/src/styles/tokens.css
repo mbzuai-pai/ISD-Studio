@@ -1,0 +1,98 @@
+/* ISD design tokens.
+   Source: mbzuai-pai/ISD-Design, tokens/isd.css and tokens/riboloop.css at ecffe8d. The ISD names are the source of
+   truth; components use the semantic variables below or the Tailwind colours mapped from them in index.css, never a
+   hex value. */
+
+:root {
+	/* Ground */
+	--ink: #111013; /* the dark ground */
+	--ink-2: #18161b; /* a card on ink */
+	--ink-3: #201e24; /* a control, a hovered row, a well inside a card */
+	--ink-4: #29262e; /* Studio: hover and pressed on ink-3 */
+	--chalk: #f3f1ee; /* words on ink */
+	--paper: #ffffff;
+	--line: #34313a; /* hairlines on ink */
+	--line-2: #4a4651; /* input outlines, popover edges */
+	--quiet: #aba6b0; /* quieter words on ink */
+
+	/* The colour line: one ramp, from pale to deep. Each project sets its own (see [data-project] below).
+	   Reserved for data, for selection and active state, and for the single primary action of a view. */
+	--ramp-1: #fed0d3;
+	--ramp-2: #f79097;
+	--ramp-3: #e26976;
+	--ramp-4: #ca4a5d;
+	--ramp-5: #ad3448;
+	--ramp-6: #8c2b3b;
+	--accent: #d8606c; /* the ramp's middle, for a filled chip or the primary action */
+	--accent-2: #f8858d; /* lighter, for small words on ink */
+	--pale: var(--ramp-1);
+	--deep: var(--ramp-6);
+
+	/* Status (Studio). At least 4.5:1 on ink-2, distinct from the ramp, and always shown with an icon or a label. */
+	--success: #6fbf8f; /* 8.1:1 on ink-2 */
+	--warning: #e2ad5a; /* 9.0:1 on ink-2 */
+	--danger: #f07a4f; /* 6.5:1 on ink-2 */
+
+	/* Type: Inter. A name is medium; the word after a name, and running text, are regular. */
+	--font:
+		"Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+	--font-code:
+		ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas,
+		"Liberation Mono", monospace;
+	--weight-name: 500;
+	--weight-word: 400;
+
+	/* Shape */
+	--radius: 14px; /* panels */
+	--radius-control: 8px;
+	--radius-chip: 6px;
+
+	/* Shell */
+	--sidebar-width: 232px;
+	--sidebar-rail: 56px;
+	--topbar-height: 48px;
+}
+
+/* A project's own colour line. A provider can add a block like this one for its own data-project value. */
+[data-project="riboloop"] {
+	--ramp-1: #fed0d3;
+	--ramp-2: #f79097;
+	--ramp-3: #e26976;
+	--ramp-4: #ca4a5d;
+	--ramp-5: #ad3448;
+	--ramp-6: #8c2b3b;
+	--accent: #d8606c;
+	--accent-2: #f8858d;
+}
+
+/* The ramp as a gradient, and the shadcn/ui semantic variables. They are declared again on every [data-project]
+   element so that they resolve against that project's ramp. shadcn's own --accent (a hover surface) is not declared,
+   because ISD owns that name: the Tailwind colour `accent` maps to ink-3 instead (see index.css). */
+:root,
+[data-project] {
+	--ramp: linear-gradient(
+		90deg,
+		var(--ramp-1),
+		var(--ramp-2),
+		var(--ramp-3),
+		var(--ramp-4),
+		var(--ramp-5),
+		var(--ramp-6)
+	);
+	--background: var(--ink);
+	--foreground: var(--chalk);
+	--card: var(--ink-2);
+	--card-foreground: var(--chalk);
+	--popover: var(--ink-2);
+	--popover-foreground: var(--chalk);
+	--primary: var(--accent);
+	--primary-foreground: var(--ink);
+	--secondary: var(--ink-3);
+	--secondary-foreground: var(--chalk);
+	--muted: var(--ink-3);
+	--muted-foreground: var(--quiet);
+	--destructive: var(--danger);
+	--border: var(--line);
+	--input: var(--line-2);
+	--ring: var(--ramp-1);
+}

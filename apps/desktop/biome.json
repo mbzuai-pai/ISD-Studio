@@ -1,0 +1,12 @@
+{
+	"$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+	"css": { "parser": { "tailwindDirectives": true } },
+	"overrides": [
+		{
+			"includes": ["src/styles/legacy.css"],
+			"linter": {
+				"rules": { "style": { "noDescendingSpecificity": "off" } }
+			}
+		}
+	]
+}

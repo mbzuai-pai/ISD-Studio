@@ -1,11 +1,30 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { Monitor, RotateCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Atlas } from "./Atlas";
+import { CommandPalette } from "./app/CommandPalette";
+import { NewProjectDialog } from "./app/NewProjectDialog";
+import { jobPage, slug } from "./app/nav";
+import { PageErrorBoundary } from "./app/PageErrorBoundary";
+import { type RuntimeState, Sidebar } from "./app/Sidebar";
+import { TopBar } from "./app/TopBar";
+import { useMediaQuery } from "./app/useMediaQuery";
 import { BatchPredict } from "./BatchPredict";
-import { JobView } from "./JobView";
+import {
+	Button,
+	Callout,
+	EmptyState,
+	Section,
+	Skeleton,
+	Toaster,
+	TooltipProvider,
+	toast,
+} from "./components";
+import { isPageShortcut } from "./lib/shortcuts";
 import type { HeadCatalog } from "./ModelCatalog";
 import { ProbeTraining } from "./ProbeTraining";
-import { Projects } from "./Projects";
+import { Jobs } from "./pages/Jobs";
+import { Projects } from "./pages/Projects";
 import { SingleSequence } from "./SingleSequence";
 import {
 	api,
@@ -24,36 +43,55 @@ import {
 	running,
 } from "./science";
 
-const navIcons: Record<PageName, string> = {
-	Projects: "M3 6h7l3 3h8v10H3z",
-	"Single sequence": "M4 8h16M4 12h12M4 16h16",
-	Predict: "M4 18l5-5 4 2 7-10",
-	Train: "M3 8l9-4 9 4-9 4zM6 10v6l6 3 6-3v-6",
-	Atlas: "M10 17a7 7 0 1 1 0-14 7 7 0 0 1 0 14M15 15l6 6",
-	Jobs: "M6 5h14v15H6zM3 9h6M3 14h6M11 10h6M11 15h6",
-};
 function pageFromHash(): PageName {
 	return (
-		pages.find(
-			(p) => p.toLowerCase().replaceAll(" ", "-") === location.hash.slice(1),
-		) ?? "Single sequence"
+		pages.find((p) => slug(p) === location.hash.slice(1)) ?? "Single sequence"
 	);
 }
-function jobPage(operation: string): PageName {
-	if (operation === "atlas.inspect") return "Atlas";
-	if (operation === "models.train_probe") return "Train";
-	if (["models.predict", "models.apply_probe"].includes(operation))
-		return "Predict";
-	return "Jobs";
+
+function readSidebarPreference() {
+	try {
+		return localStorage.getItem("isd-sidebar") === "collapsed";
+	} catch {
+		return false;
+	}
 }
+
+/** Shown while the shell connects to the local runtime. */
+function ConnectingPage() {
+	return (
+		<div className="grid gap-6" aria-busy="true">
+			<p role="status" className="sr-only">
+				Connecting to local runtime…
+			</p>
+			<div className="grid gap-2">
+				<Skeleton className="h-3 w-20" />
+				<Skeleton className="h-7 w-56" />
+				<Skeleton className="h-4 w-96 max-w-full" />
+			</div>
+			<div className="grid gap-4 @[62rem]/main:grid-cols-[360px_minmax(0,1fr)]">
+				<Skeleton className="h-72 rounded-xl" />
+				<Skeleton className="h-72 rounded-xl" />
+			</div>
+		</div>
+	);
+}
+
 export function ScientificApp() {
 	const [page, setPage] = useState<PageName>(pageFromHash);
 	const [engaged, setEngaged] = useState(() => ({
 		open: pageFromHash() !== "Single sequence",
 	}));
 	const [connected, setConnected] = useState(false);
+	const [connectError, setConnectError] = useState("");
+	const [singleRuntime, setSingleRuntime] = useState<RuntimeState>("idle");
+	const [providerReady, setProviderReady] = useState<boolean | null>(null);
 	const [error, setError] = useState("");
 	const [projectList, setProjectList] = useState<Project[]>([]);
+	// Whether the project list has arrived, so that "no projects yet" is never confused with "not loaded yet".
+	const [projectsState, setProjectsState] = useState<
+		"loading" | "ready" | "failed"
+	>("loading");
 	const [scope, setScope] = useState<{ id: number | null }>(() => ({
 		id: Number(localStorage.getItem("isd-project")) || null,
 	}));
@@ -73,17 +111,32 @@ export function ScientificApp() {
 	const [atlasSequence, setAtlasSequence] = useState("");
 	const [atlasQuery, setAtlasQuery] = useState("");
 	const [commands, setCommands] = useState(false);
-	const [query, setQuery] = useState("");
+	const [newProject, setNewProject] = useState(false);
+	const narrow = useMediaQuery("(max-width: 1099px)");
+	const [collapsedPreference, setCollapsedPreference] = useState(
+		readSidebarPreference,
+	);
+	const [railOpen, setRailOpen] = useState(false);
+	const collapsed = narrow ? !railOpen : collapsedPreference;
 	const currentProject = useRef(projectId);
 	currentProject.current = projectId;
 	const dataset = detail?.datasets.find((d) => d.id === datasetId) ?? null;
+	const activeProject =
+		projectList.find((p) => p.id === projectId) ??
+		(detail ? { id: detail.id, name: detail.name } : null);
+	const native = isTauri();
 	const go = useCallback((p: PageName) => {
 		setCommands(false);
+		setRailOpen(false);
 		if (p !== "Single sequence")
 			setEngaged((s) => (s.open ? s : { open: true }));
 		setPage(p);
-		location.hash = p.toLowerCase().replaceAll(" ", "-");
+		location.hash = slug(p);
 	}, []);
+	const engage = useCallback(
+		() => setEngaged((s) => (s.open ? s : { open: true })),
+		[],
+	);
 	useEffect(() => {
 		const handle = () => go(pageFromHash());
 		window.addEventListener("hashchange", handle);
@@ -101,6 +154,9 @@ export function ScientificApp() {
 					e.key === "Enter" ? e.key : e.key.toLowerCase()
 				];
 				if (target) {
+					// Run, cancel and export act on the page: never while a dialog, popover or the palette is open,
+					// and never from focus in the sidebar or top bar. Focus on the page body still counts.
+					if (!isPageShortcut(e)) return;
 					const button = document.querySelector<HTMLButtonElement>(
 						`main [data-shortcut="${target}"]`,
 					);
@@ -117,7 +173,6 @@ export function ScientificApp() {
 			}
 			if (e.key.toLowerCase() === "k") {
 				e.preventDefault();
-				setQuery("");
 				setCommands((x) => !x);
 			}
 			if (e.key.toLowerCase() === "o") {
@@ -132,13 +187,17 @@ export function ScientificApp() {
 		let active = true;
 		if (!engaged.open || !isTauri()) return;
 		setConnected(false);
+		setConnectError("");
 		setError("");
 		invoke("connect_runtime")
 			.then(() => {
 				if (active) setConnected(true);
 			})
 			.catch((e) => {
-				if (active) setError(errorText(e));
+				if (active) {
+					setConnectError(errorText(e));
+					setError(errorText(e));
+				}
 			});
 		return () => {
 			active = false;
@@ -155,11 +214,13 @@ export function ScientificApp() {
 	}, []);
 	useEffect(() => {
 		let active = true;
+		setProjectsState("loading");
 		if (!connected) return;
 		api<Project[]>("projects")
 			.then((items) => {
 				if (active) {
 					setProjectList(items);
+					setProjectsState("ready");
 					setScope((current) =>
 						items.some((p) => p.id === current.id)
 							? current
@@ -168,7 +229,10 @@ export function ScientificApp() {
 				}
 			})
 			.catch((e) => {
-				if (active) setError(errorText(e));
+				if (active) {
+					setError(errorText(e));
+					setProjectsState("failed");
+				}
 			});
 		void refreshModels();
 		api<{ devices: Device[] }>("devices")
@@ -305,6 +369,17 @@ export function ScientificApp() {
 		setScope((previous) => ({ ...previous }));
 		setPresetHead(null);
 	}
+	function switchProject(p: Project) {
+		if (p.id === projectId) return;
+		setDetail(null);
+		setScope({ id: p.id });
+		setPresetHead(null);
+	}
+	async function createProject(name: string) {
+		const p = await api<Project>("new_project", { body: { name } });
+		openProject(p);
+		toast.success(`Created ${p.name}`);
+	}
 	function chooseDataset(d: Dataset) {
 		if (projectId !== null)
 			localStorage.setItem(`isd-dataset-${projectId}`, String(d.id));
@@ -316,6 +391,26 @@ export function ScientificApp() {
 		setAtlasSequence(s);
 		setAtlasQuery("");
 		go("Atlas");
+	}
+	function retry() {
+		setError("");
+		setConnectError("");
+		setEngaged({ open: true });
+		setScope((previous) => ({ ...previous }));
+	}
+	function toggleSidebar() {
+		if (narrow) {
+			setRailOpen((v) => !v);
+			return;
+		}
+		setCollapsedPreference((v) => {
+			try {
+				localStorage.setItem("isd-sidebar", v ? "expanded" : "collapsed");
+			} catch {
+				// The preference is a convenience; ignore storage that is unavailable.
+			}
+			return !v;
+		});
 	}
 	const latest = (p: PageName) =>
 		jobs.find((j) => j.id === currentIds[p]) ??
@@ -331,244 +426,203 @@ export function ScientificApp() {
 		onUpdate: updateJob,
 	};
 	const runningCount = jobs.filter(running).length;
-	return (
-		<div className="science-shell" data-project="riboloop">
-			<nav className="science-nav" aria-label="Workspace navigation">
-				<div className="rail-name">ISD</div>
-				{pages.map((p, i) => (
-					<button
-						type="button"
-						key={p}
-						title={`${p} (⌘/Ctrl+${i + 1})`}
-						aria-label={p}
-						aria-current={p === page ? "page" : undefined}
-						onClick={() => go(p)}
-					>
-						<svg
-							viewBox="0 0 24 24"
-							fill="none"
-							stroke="currentColor"
-							strokeWidth="1.5"
-							aria-hidden="true"
-						>
-							<path d={navIcons[p]} />
-						</svg>
-						<span>
-							{p}
-							{p === "Jobs" && runningCount > 0 ? ` (${runningCount})` : ""}
-						</span>
-					</button>
-				))}
-			</nav>
-			<div className="science-body">
-				{page === "Single sequence" ? (
-					<SingleSequence
-						initialSequence={singleSequence}
-						onSequence={setSingleSequence}
+	const runtime: RuntimeState = !native
+		? "browser"
+		: engaged.open
+			? connectError
+				? "error"
+				: connected
+					? "connected"
+					: "connecting"
+			: singleRuntime;
+	let content: React.ReactNode;
+	if (page === "Single sequence")
+		content = (
+			<div className="legacy">
+				<SingleSequence
+					initialSequence={singleSequence}
+					onSequence={setSingleSequence}
+					onRuntime={setSingleRuntime}
+					onProvider={setProviderReady}
+				/>
+			</div>
+		);
+	else if (!native)
+		content = (
+			<Section className="mx-auto mt-10 max-w-xl">
+				<EmptyState
+					icon={<Monitor />}
+					title="Open the desktop app to use local projects."
+					description="Projects, datasets and runs live in the local runtime, which starts with ISD Studio on your computer."
+				/>
+				<p role="status" className="sr-only">
+					Open the desktop app to use local projects.
+				</p>
+			</Section>
+		);
+	else if (!connected) content = connectError ? null : <ConnectingPage />;
+	else if (page === "Projects")
+		content = (
+			<Projects
+				projects={projectList}
+				projectsState={projectsState}
+				detail={detail}
+				dataset={dataset}
+				rows={rows}
+				jobs={jobs}
+				loading={projectId !== null && detail === null}
+				onOpen={switchProject}
+				onCreate={createProject}
+				onNewProject={() => setNewProject(true)}
+				onImport={chooseDataset}
+				onNavigate={go}
+			/>
+		);
+	else if (page === "Jobs")
+		content = (
+			<Jobs
+				jobs={jobs}
+				projectName={activeProject?.name ?? null}
+				onUpdate={updateJob}
+				onNavigate={go}
+				onOpen={(j) => {
+					const dst = jobPage(j.operation);
+					setCurrentIds((ids) => ({ ...ids, [dst]: j.id }));
+					go(dst);
+				}}
+			/>
+		);
+	else
+		content = (
+			<div className="legacy">
+				{page === "Predict" && (
+					<BatchPredict
+						{...runProps}
+						job={latest("Predict")}
+						presetHead={presetHead}
+						catalog={catalog}
+						onRefresh={refreshModels}
+						onAtlas={openAtlas}
 					/>
-				) : (
-					<>
-						<header className="science-top">
-							<h1>
-								<b>ISD</b> Studio
-							</h1>
-							<label>
-								Project
-								<select
-									aria-label="Active project"
-									value={projectId ?? ""}
-									onChange={(e) => {
-										setDetail(null);
-										setScope({ id: Number(e.target.value) });
-										setPresetHead(null);
-									}}
-								>
-									{!projectList.length && <option value="">No projects</option>}
-									{projectList.map((p) => (
-										<option key={p.id} value={p.id}>
-											{p.name}
-										</option>
-									))}
-								</select>
-							</label>
-							<label>
-								Dataset
-								<select
-									aria-label="Active dataset"
-									value={datasetId ?? ""}
-									onChange={(e) => {
-										const d = detail?.datasets.find(
-											(d) => d.id === Number(e.target.value),
-										);
-										if (d) chooseDataset(d);
-									}}
-								>
-									{!detail?.datasets.length && (
-										<option value="">No datasets</option>
-									)}
-									{detail?.datasets.map((d) => (
-										<option key={d.id} value={d.id}>
-											{d.name}
-										</option>
-									))}
-								</select>
-							</label>
-							<button
-								type="button"
-								className="secondary"
-								onClick={() => {
-									setQuery("");
-									setCommands(true);
-								}}
-							>
-								Search
-							</button>
-						</header>
-						<main className="science-main">
-							{(!isTauri() || !connected) && (
-								<p role="status">
-									{isTauri()
-										? "Connecting to local runtime…"
-										: "Open the desktop app to use local projects."}
-								</p>
-							)}
-							{error && (
-								<div role="alert" className="error">
-									{error}{" "}
-									<button
-										type="button"
-										onClick={() => {
-											setError("");
-											setEngaged({ open: true });
-											setScope((previous) => ({ ...previous }));
-										}}
-									>
-										Retry
-									</button>
-								</div>
-							)}
-							{connected && (
-								<>
-									{page === "Projects" && (
-										<Projects
-											detail={detail}
-											dataset={dataset}
-											rows={rows}
-											onOpen={openProject}
-											onImport={chooseDataset}
-										/>
-									)}
-									{page === "Predict" && (
-										<BatchPredict
-											{...runProps}
-											job={latest("Predict")}
-											presetHead={presetHead}
-											catalog={catalog}
-											onRefresh={refreshModels}
-											onAtlas={openAtlas}
-										/>
-									)}
-									{page === "Train" && (
-										<ProbeTraining
-											{...runProps}
-											job={latest("Train")}
-											onReuse={(id) => {
-												setPresetHead(id);
-												go("Predict");
-											}}
-										/>
-									)}
-									{page === "Atlas" && (
-										<Atlas
-											initialSequence={atlasSequence || singleSequence}
-											initialQuery={atlasQuery}
-											rows={rows}
-											devices={devices}
-											job={latest("Atlas")}
-											submit={submit}
-											onUpdate={updateJob}
-										/>
-									)}
-									{page === "Jobs" && (
-										<div className="science-stack">
-											<h2>Jobs · {runningCount} running</h2>
-											{!jobs.length && (
-												<p>No recorded jobs in this workspace.</p>
-											)}
-											{jobs.map((j) => (
-												<section className="panel pad" key={j.id}>
-													<h3>{j.operation}</h3>
-													<JobView job={j} onUpdate={updateJob} />
-													{jobPage(j.operation) !== "Jobs" && (
-														<button
-															type="button"
-															className="text-button"
-															onClick={() => {
-																const dst = jobPage(j.operation);
-																setCurrentIds((ids) => ({
-																	...ids,
-																	[dst]: j.id,
-																}));
-																go(dst);
-															}}
-														>
-															Open in {jobPage(j.operation)}
-														</button>
-													)}
-												</section>
-											))}
-										</div>
-									)}
-								</>
-							)}
-						</main>
-					</>
+				)}
+				{page === "Train" && (
+					<ProbeTraining
+						{...runProps}
+						job={latest("Train")}
+						onReuse={(id) => {
+							setPresetHead(id);
+							go("Predict");
+						}}
+					/>
+				)}
+				{page === "Atlas" && (
+					<Atlas
+						initialSequence={atlasSequence || singleSequence}
+						initialQuery={atlasQuery}
+						rows={rows}
+						devices={devices}
+						job={latest("Atlas")}
+						submit={submit}
+						onUpdate={updateJob}
+					/>
 				)}
 			</div>
-			{commands && (
-				<dialog open className="command-dialog" aria-label="Search workspace">
-					<div className="row">
-						<label>
-							Search pages, records or Atlas features
-							<input value={query} onChange={(e) => setQuery(e.target.value)} />
-						</label>
-						<button type="button" onClick={() => setCommands(false)}>
-							Close
-						</button>
-					</div>
-					{pages
-						.filter((p) => p.toLowerCase().includes(query.toLowerCase()))
-						.map((p) => (
-							<button type="button" key={p} onClick={() => go(p)}>
-								{p}
-							</button>
-						))}
-					{query &&
-						rows
-							.filter((r) => r.id.toLowerCase().includes(query.toLowerCase()))
-							.slice(0, 8)
-							.map((r) => (
-								<button
-									type="button"
-									key={r.id}
-									onClick={() => openAtlas(r.sequence)}
-								>
-									Open {r.id} in Atlas
-								</button>
-							))}
-					{query && (
-						<button
-							type="button"
-							onClick={() => {
-								setAtlasQuery(query);
-								go("Atlas");
-							}}
+		);
+	return (
+		<TooltipProvider delayDuration={350} skipDelayDuration={150}>
+			<div
+				className="flex min-h-screen bg-background text-foreground"
+				data-project="riboloop"
+			>
+				<Sidebar
+					page={page}
+					onNavigate={go}
+					runningCount={runningCount}
+					collapsed={collapsed}
+					projects={projectList}
+					project={activeProject}
+					connected={connected}
+					onOpenProjects={engage}
+					onSelectProject={switchProject}
+					onNewProject={() => {
+						engage();
+						setNewProject(true);
+					}}
+					runtime={runtime}
+					runtimeMessage={connectError || undefined}
+					onRetry={retry}
+					providerReady={providerReady}
+				/>
+				{narrow && railOpen && (
+					<button
+						type="button"
+						aria-label="Close sidebar"
+						className="fixed inset-0 z-30 bg-black/40"
+						onClick={() => setRailOpen(false)}
+					/>
+				)}
+				<div className="@container/main flex min-w-0 flex-1 flex-col">
+					<TopBar
+						page={page}
+						project={activeProject}
+						datasets={detail?.datasets ?? []}
+						dataset={dataset}
+						onDataset={chooseDataset}
+						onSearch={() => setCommands(true)}
+						collapsed={collapsed}
+						onToggleSidebar={toggleSidebar}
+					/>
+					<main className="mx-auto w-full max-w-[1480px] flex-1 px-6 pb-16 pt-7 @[80rem]/main:px-10">
+						{error && page !== "Single sequence" && (
+							<Callout
+								tone="danger"
+								className="mb-6"
+								action={
+									<Button size="sm" variant="ghost" onClick={retry}>
+										<RotateCw />
+										Retry
+									</Button>
+								}
+							>
+								{error}
+							</Callout>
+						)}
+						<PageErrorBoundary
+							resetKey={`${page}:${projectId}:${datasetId}`}
+							leaveLabel={page === "Projects" ? "Go to Jobs" : "Go to Projects"}
+							onLeave={() => go(page === "Projects" ? "Jobs" : "Projects")}
 						>
-							Search Atlas features for “{query}”
-						</button>
-					)}
-				</dialog>
-			)}
-		</div>
+							{content}
+						</PageErrorBoundary>
+					</main>
+				</div>
+				<CommandPalette
+					open={commands}
+					onOpenChange={setCommands}
+					rows={rows}
+					projects={projectList}
+					activeProjectId={projectId}
+					onPage={go}
+					onRecord={(r) => openAtlas(r.sequence)}
+					onAtlasSearch={(q) => {
+						setAtlasQuery(q);
+						go("Atlas");
+					}}
+					onProject={(p) => {
+						setCommands(false);
+						switchProject(p);
+					}}
+				/>
+				<NewProjectDialog
+					open={newProject}
+					onOpenChange={setNewProject}
+					onCreate={async (name) => {
+						await createProject(name);
+						go("Projects");
+					}}
+				/>
+				<Toaster />
+			</div>
+		</TooltipProvider>
 	);
 }

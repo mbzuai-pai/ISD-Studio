@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import { installFixture } from "../src/fixture/runtime";
 import type { Prediction, ProviderStatus } from "../src/prediction";
 
 const status: ProviderStatus = {
@@ -29,39 +30,11 @@ const prediction: Prediction = {
 // The browser fixture exercises React and IPC arguments. Native installation
 // and numerical comparisons are exercised separately with the real provider.
 async function openWorkspace(page: Page, ready = true, output = prediction) {
-	await page.addInitScript(
-		({ status, prediction }) => {
-			let checks = 0;
-			Object.assign(window, {
-				isTauri: true,
-				__TAURI_INTERNALS__: {
-					async invoke(
-						command: string,
-						args: { sequence?: string; prediction?: Prediction },
-					) {
-						if (command === "connect_runtime") return;
-						if (command === "riboloop_status") {
-							return { ...status, ready: status.ready || checks++ > 0 };
-						}
-						if (
-							command === "predict_sequence" &&
-							args.sequence === prediction.sequence
-						)
-							return prediction;
-						if (command === "export_prediction" && args.prediction) {
-							if (
-								JSON.stringify(args.prediction) !== JSON.stringify(prediction)
-							)
-								throw Error("Export content mismatch");
-							return "/Downloads/isd-studio-prediction.json";
-						}
-						throw Error("Unexpected invocation");
-					},
-				},
-			});
-		},
-		{ status: { ...status, ready }, prediction: output },
-	);
+	await page.addInitScript(installFixture, {
+		strict: true,
+		provider: { ...status, ready, readyAfterCheck: true },
+		prediction: output,
+	});
 	await page.goto("/");
 }
 
