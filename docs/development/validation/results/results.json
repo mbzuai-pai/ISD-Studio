@@ -2,13 +2,13 @@
   "environment": {
     "date": "2026-12-09",
     "hardware": "Apple M4 Max, 14 cores, macOS 15.7.3",
-    "studio": "0e36757",
+    "studio": "9cb6e6c",
     "studio python": "3.11.15",
     "provider": "RiboLoop bd1ad93d, torch 2.9.1, transformers 4.57.6, Python 3.11.15",
     "accelerators": "MPS True, CUDA False",
-    "load average at start": "7.2 6.1 6.6",
-    "duration": "30.0 min",
-    "load average at end": "5.9 8.3 8.4"
+    "load average at start": "4.6 4.4 5.5",
+    "duration": "29.9 min",
+    "load average at end": "8.6 9.2 8.9"
   },
   "rows": [
     {
@@ -1333,16 +1333,6 @@
     },
     {
       "area": "predictions",
-      "check": "160M-Beta rna_classification default precision: the card's BF16 on accelerators, FP32 on CPU (cpu)",
-      "reference": "Head card input.precision = bfloat16; upstream backbone at BF16 and at FP32, one record",
-      "fixture": "tRNA-Phe",
-      "tolerance": "Studio closer to the float32 reference than to the bfloat16 one; precision, source and a warning when it is not the card's recorded (resolved D8)",
-      "measured": "Studio float32 (default, 1 warning); max abs to float32 reference 6.18e-11; to bfloat16 reference 5.84e-06",
-      "status": "pass",
-      "note": ""
-    },
-    {
-      "area": "predictions",
       "check": "160M-Beta rna_classification batch (cpu)",
       "reference": "Upstream backbone + released head network + config activation, one record per forward; backbone at float32 on cpu",
       "fixture": "5 record(s), 42\u20131022 nt",
@@ -1350,6 +1340,16 @@
       "measured": "max_abs 1.94e-06, max_rel 1.31e-05, max_value 1, mismatches 0, borderline pairs 0",
       "status": "pass",
       "note": ""
+    },
+    {
+      "area": "predictions",
+      "check": "160M-Beta rna_classification default precision: the card's BF16 on accelerators, FP32 on CPU (cpu)",
+      "reference": "Head card input.precision = bfloat16; upstream backbone at BF16 and at FP32, one record per forward",
+      "fixture": "5 records, 42\u20131022 nt",
+      "tolerance": "Studio closer to the float32 reference than to the bfloat16 one; precision, source and a warning when it is not the card's recorded (resolved D8)",
+      "measured": "Studio float32 (default, 1 warning); max abs to float32 reference 1.94e-06; to bfloat16 reference 0.0173",
+      "status": "pass",
+      "note": "The distances separate the two precisions only where the references differ by more than the 5e-5 tolerance. On tRNA-Phe alone this head's BF16 and FP32 probabilities differ by only 6-7e-6, so the row uses all five records."
     },
     {
       "area": "predictions",
@@ -1393,16 +1393,6 @@
     },
     {
       "area": "predictions",
-      "check": "160M-Beta secondary_structure default precision: the card's BF16 on accelerators, FP32 on CPU (cpu)",
-      "reference": "Head card input.precision = bfloat16; upstream backbone at BF16 and at FP32, one record",
-      "fixture": "tRNA-Phe",
-      "tolerance": "Studio closer to the float32 reference than to the bfloat16 one; precision, source and a warning when it is not the card's recorded (resolved D8)",
-      "measured": "Studio float32 (default, 1 warning); max abs to float32 reference 0; to bfloat16 reference 0.0125",
-      "status": "pass",
-      "note": ""
-    },
-    {
-      "area": "predictions",
       "check": "160M-Beta secondary_structure batch (cpu)",
       "reference": "Upstream backbone + released head network + config activation, one record per forward; backbone at float32 on cpu",
       "fixture": "5 record(s), 42\u2013499 nt",
@@ -1410,6 +1400,16 @@
       "measured": "max_abs 2.5e-06, max_rel 1.57e-05, max_value 0.987, mismatches 0, borderline pairs 1",
       "status": "pass",
       "note": ""
+    },
+    {
+      "area": "predictions",
+      "check": "160M-Beta secondary_structure default precision: the card's BF16 on accelerators, FP32 on CPU (cpu)",
+      "reference": "Head card input.precision = bfloat16; upstream backbone at BF16 and at FP32, one record per forward",
+      "fixture": "5 records, 42\u2013499 nt",
+      "tolerance": "Studio closer to the float32 reference than to the bfloat16 one; precision, source and a warning when it is not the card's recorded (resolved D8)",
+      "measured": "Studio float32 (default, 1 warning); max abs to float32 reference 2.5e-06; to bfloat16 reference 0.0195",
+      "status": "pass",
+      "note": "The distances separate the two precisions only where the references differ by more than the 5e-5 tolerance."
     },
     {
       "area": "predictions",
@@ -1483,16 +1483,6 @@
     },
     {
       "area": "predictions",
-      "check": "160M-Beta rna_protein_binding default precision: the card's BF16 on accelerators, FP32 on CPU (cpu)",
-      "reference": "Head card input.precision = bfloat16; upstream backbone at BF16 and at FP32, one record",
-      "fixture": "tRNA-Phe",
-      "tolerance": "Studio closer to the float32 reference than to the bfloat16 one; precision, source and a warning when it is not the card's recorded (resolved D8)",
-      "measured": "Studio float32 (default, 1 warning); max abs to float32 reference 9.31e-09; to bfloat16 reference 0.000179",
-      "status": "pass",
-      "note": ""
-    },
-    {
-      "area": "predictions",
       "check": "160M-Beta rna_protein_binding batch (cpu)",
       "reference": "Upstream backbone + released head network + config activation, one record per forward; backbone at float32 on cpu",
       "fixture": "5 record(s), 100\u2013100 nt",
@@ -1500,6 +1490,16 @@
       "measured": "max_abs 1.24e-06, max_rel 5.58e-06, max_value 0.981, mismatches 0, borderline pairs 0",
       "status": "pass",
       "note": ""
+    },
+    {
+      "area": "predictions",
+      "check": "160M-Beta rna_protein_binding default precision: the card's BF16 on accelerators, FP32 on CPU (cpu)",
+      "reference": "Head card input.precision = bfloat16; upstream backbone at BF16 and at FP32, one record per forward",
+      "fixture": "5 records, 100\u2013100 nt",
+      "tolerance": "Studio closer to the float32 reference than to the bfloat16 one; precision, source and a warning when it is not the card's recorded (resolved D8)",
+      "measured": "Studio float32 (default, 1 warning); max abs to float32 reference 1.24e-06; to bfloat16 reference 0.016",
+      "status": "pass",
+      "note": "The distances separate the two precisions only where the references differ by more than the 5e-5 tolerance."
     },
     {
       "area": "predictions",
@@ -2113,16 +2113,6 @@
     },
     {
       "area": "predictions",
-      "check": "160M-Beta rna_classification default precision: the card's BF16 on accelerators, FP32 on CPU (mps)",
-      "reference": "Head card input.precision = bfloat16; upstream backbone at BF16 and at FP32, one record",
-      "fixture": "tRNA-Phe",
-      "tolerance": "Studio closer to the bfloat16 reference than to the float32 one; precision, source and a warning when it is not the card's recorded (resolved D8)",
-      "measured": "Studio bfloat16 (default, 0 warning); max abs to bfloat16 reference 0; to float32 reference 7.03e-06",
-      "status": "pass",
-      "note": ""
-    },
-    {
-      "area": "predictions",
       "check": "160M-Beta rna_classification batch (mps)",
       "reference": "Upstream backbone + released head network + config activation, one record per forward; backbone at bfloat16 on mps",
       "fixture": "5 record(s), 42\u20131022 nt",
@@ -2130,6 +2120,16 @@
       "measured": "max_abs 0, max_rel 0, max_value 1, mismatches 0, borderline pairs 0",
       "status": "pass",
       "note": ""
+    },
+    {
+      "area": "predictions",
+      "check": "160M-Beta rna_classification default precision: the card's BF16 on accelerators, FP32 on CPU (mps)",
+      "reference": "Head card input.precision = bfloat16; upstream backbone at BF16 and at FP32, one record per forward",
+      "fixture": "5 records, 42\u20131022 nt",
+      "tolerance": "Studio closer to the bfloat16 reference than to the float32 one; precision, source and a warning when it is not the card's recorded (resolved D8)",
+      "measured": "Studio bfloat16 (default, 0 warning); max abs to bfloat16 reference 0; to float32 reference 0.0138",
+      "status": "pass",
+      "note": "The distances separate the two precisions only where the references differ by more than the 5e-5 tolerance. On tRNA-Phe alone this head's BF16 and FP32 probabilities differ by only 6-7e-6, so the row uses all five records."
     },
     {
       "area": "predictions",
@@ -2163,16 +2163,6 @@
     },
     {
       "area": "predictions",
-      "check": "160M-Beta secondary_structure default precision: the card's BF16 on accelerators, FP32 on CPU (mps)",
-      "reference": "Head card input.precision = bfloat16; upstream backbone at BF16 and at FP32, one record",
-      "fixture": "tRNA-Phe",
-      "tolerance": "Studio closer to the bfloat16 reference than to the float32 one; precision, source and a warning when it is not the card's recorded (resolved D8)",
-      "measured": "Studio bfloat16 (default, 0 warning); max abs to bfloat16 reference 0; to float32 reference 0.0191",
-      "status": "pass",
-      "note": ""
-    },
-    {
-      "area": "predictions",
       "check": "160M-Beta secondary_structure batch (mps)",
       "reference": "Upstream backbone + released head network + config activation, one record per forward; backbone at bfloat16 on mps",
       "fixture": "5 record(s), 42\u2013499 nt",
@@ -2180,6 +2170,16 @@
       "measured": "max_abs 0, max_rel 0, max_value 0.987, mismatches 0, borderline pairs 0",
       "status": "pass",
       "note": ""
+    },
+    {
+      "area": "predictions",
+      "check": "160M-Beta secondary_structure default precision: the card's BF16 on accelerators, FP32 on CPU (mps)",
+      "reference": "Head card input.precision = bfloat16; upstream backbone at BF16 and at FP32, one record per forward",
+      "fixture": "5 records, 42\u2013499 nt",
+      "tolerance": "Studio closer to the bfloat16 reference than to the float32 one; precision, source and a warning when it is not the card's recorded (resolved D8)",
+      "measured": "Studio bfloat16 (default, 0 warning); max abs to bfloat16 reference 0; to float32 reference 0.0209",
+      "status": "pass",
+      "note": "The distances separate the two precisions only where the references differ by more than the 5e-5 tolerance."
     },
     {
       "area": "predictions",
@@ -2243,16 +2243,6 @@
     },
     {
       "area": "predictions",
-      "check": "160M-Beta rna_protein_binding default precision: the card's BF16 on accelerators, FP32 on CPU (mps)",
-      "reference": "Head card input.precision = bfloat16; upstream backbone at BF16 and at FP32, one record",
-      "fixture": "tRNA-Phe",
-      "tolerance": "Studio closer to the bfloat16 reference than to the float32 one; precision, source and a warning when it is not the card's recorded (resolved D8)",
-      "measured": "Studio bfloat16 (default, 0 warning); max abs to bfloat16 reference 0; to float32 reference 0.000536",
-      "status": "pass",
-      "note": ""
-    },
-    {
-      "area": "predictions",
       "check": "160M-Beta rna_protein_binding batch (mps)",
       "reference": "Upstream backbone + released head network + config activation, one record per forward; backbone at bfloat16 on mps",
       "fixture": "5 record(s), 100\u2013100 nt",
@@ -2260,6 +2250,16 @@
       "measured": "max_abs 0, max_rel 0, max_value 0.98, mismatches 0, borderline pairs 0",
       "status": "pass",
       "note": ""
+    },
+    {
+      "area": "predictions",
+      "check": "160M-Beta rna_protein_binding default precision: the card's BF16 on accelerators, FP32 on CPU (mps)",
+      "reference": "Head card input.precision = bfloat16; upstream backbone at BF16 and at FP32, one record per forward",
+      "fixture": "5 records, 100\u2013100 nt",
+      "tolerance": "Studio closer to the bfloat16 reference than to the float32 one; precision, source and a warning when it is not the card's recorded (resolved D8)",
+      "measured": "Studio bfloat16 (default, 0 warning); max abs to bfloat16 reference 0; to float32 reference 0.0216",
+      "status": "pass",
+      "note": "The distances separate the two precisions only where the references differ by more than the 5e-5 tolerance."
     },
     {
       "area": "predictions",
@@ -5625,7 +5625,7 @@
       "area": "probes",
       "check": "paired comparison report (regression, record bootstrap)",
       "reference": "Independent pairing from the exported CSV and a re-implemented paired percentile bootstrap (same seeded draws)",
-      "fixture": "jobs [125, 127], 9 held-out records, 9 units",
+      "fixture": "jobs [156, 158], 9 held-out records, 9 units",
       "tolerance": "CSV predictions exact; interval endpoints 1e-12",
       "measured": "CSV matches; max endpoint difference 0; units 9, label '95% paired percentile bootstrap'",
       "status": "pass",
@@ -5645,7 +5645,7 @@
       "area": "probes",
       "check": "paired comparison report (classification, group bootstrap)",
       "reference": "Independent pairing from the exported CSV and a re-implemented paired percentile bootstrap (same seeded draws)",
-      "fixture": "jobs [121, 123], 10 held-out records, 2 units",
+      "fixture": "jobs [152, 154], 10 held-out records, 2 units",
       "tolerance": "CSV predictions exact; interval endpoints 1e-12",
       "measured": "CSV matches; max endpoint difference 0; units 2, label '95% paired percentile bootstrap'",
       "status": "pass",
@@ -5725,7 +5725,7 @@
       "area": "interfaces",
       "check": "models.train_probe SDK = CLI (cpu)",
       "reference": "The same request submitted, read and exported through the Python SDK and the CLI",
-      "fixture": "{\"dataset_id\": 25, \"task\": \"classification\", \"architecture\": \"linear\", \"split\": \u2026",
+      "fixture": "{\"dataset_id\": 29, \"task\": \"classification\", \"architecture\": \"linear\", \"split\": \u2026",
       "tolerance": "identical results and export bytes; for training, identical apart from each job's own artifact ID and path",
       "measured": "results identical apart from artifact IDs; export identical apart from artifact IDs",
       "status": "pass",
@@ -6402,10 +6402,10 @@
       "RiboLoop-SAE-10M16X-Final": {
         "yeast tRNA-Phe": {
           "timings_s": {
-            "cpu/bfloat16": 1.2228632499463856,
-            "mps/bfloat16": 0.21772004198282957,
-            "cpu/float32": 0.0500569170108065,
-            "mps/float32": 0.10576341603882611
+            "cpu/bfloat16": 1.2221342079574242,
+            "mps/bfloat16": 0.22080041596200317,
+            "cpu/float32": 0.04963745910208672,
+            "mps/float32": 0.10467429191339761
           },
           "comparisons": {
             "mps/bfloat16 vs cpu/bfloat16": {
@@ -6499,10 +6499,10 @@
         },
         "random 256 nt": {
           "timings_s": {
-            "cpu/bfloat16": 1.3800379589665681,
-            "mps/bfloat16": 0.24576554098166525,
-            "cpu/float32": 0.0872477910015732,
-            "mps/float32": 0.08562141703441739
+            "cpu/bfloat16": 1.3952278749784455,
+            "mps/bfloat16": 0.2545707090757787,
+            "cpu/float32": 0.08726420905441046,
+            "mps/float32": 0.0900462920544669
           },
           "comparisons": {
             "mps/bfloat16 vs cpu/bfloat16": {
@@ -6596,10 +6596,10 @@
         },
         "function_gene_tRNA_anticodon test[0] (278 nt)": {
           "timings_s": {
-            "cpu/bfloat16": 1.427721832995303,
-            "mps/bfloat16": 0.24700874998234212,
-            "cpu/float32": 0.09143108304124326,
-            "mps/float32": 0.08396666694898158
+            "cpu/bfloat16": 1.471665958990343,
+            "mps/bfloat16": 0.24728299991693348,
+            "cpu/float32": 0.08924858400132507,
+            "mps/float32": 0.09870333306025714
           },
           "comparisons": {
             "mps/bfloat16 vs cpu/bfloat16": {
@@ -6693,10 +6693,10 @@
         },
         "function_gene_ARE_AUUUA_3UTR test[0] (600 nt)": {
           "timings_s": {
-            "cpu/bfloat16": 1.8794083750108257,
-            "mps/bfloat16": 0.268872500048019,
-            "cpu/float32": 0.13680320791900158,
-            "mps/float32": 0.10692233394365758
+            "cpu/bfloat16": 2.0843763750744984,
+            "mps/bfloat16": 0.24804829200729728,
+            "cpu/float32": 0.1422037499723956,
+            "mps/float32": 0.11661683302372694
           },
           "comparisons": {
             "mps/bfloat16 vs cpu/bfloat16": {
@@ -6792,10 +6792,10 @@
       "RiboLoop-SAE-100M16X-Final": {
         "yeast tRNA-Phe": {
           "timings_s": {
-            "cpu/bfloat16": 2.969842458027415,
-            "mps/bfloat16": 0.9858428749721497,
-            "cpu/float32": 0.22449412499554455,
-            "mps/float32": 0.2859803750179708
+            "cpu/bfloat16": 2.5102393330307677,
+            "mps/bfloat16": 0.8356508329743519,
+            "cpu/float32": 0.21173487498890609,
+            "mps/float32": 0.29263466701377183
           },
           "comparisons": {
             "mps/bfloat16 vs cpu/bfloat16": {
@@ -6889,10 +6889,10 @@
         },
         "random 256 nt": {
           "timings_s": {
-            "cpu/bfloat16": 4.099692750023678,
-            "mps/bfloat16": 0.43069795798510313,
-            "cpu/float32": 0.48088204103987664,
-            "mps/float32": 0.313306541997008
+            "cpu/bfloat16": 4.242202749941498,
+            "mps/bfloat16": 0.41991691605653614,
+            "cpu/float32": 0.46144250000361353,
+            "mps/float32": 0.32875533401966095
           },
           "comparisons": {
             "mps/bfloat16 vs cpu/bfloat16": {
@@ -6986,10 +6986,10 @@
         },
         "function_gene_tRNA_anticodon test[0] (278 nt)": {
           "timings_s": {
-            "cpu/bfloat16": 4.1346284579485655,
-            "mps/bfloat16": 0.41854320804122835,
-            "cpu/float32": 0.4779817920643836,
-            "mps/float32": 0.2942326250486076
+            "cpu/bfloat16": 4.533629791112617,
+            "mps/bfloat16": 0.4415202910313383,
+            "cpu/float32": 0.4647207499947399,
+            "mps/float32": 0.28692266705911607
           },
           "comparisons": {
             "mps/bfloat16 vs cpu/bfloat16": {
@@ -7083,10 +7083,10 @@
         },
         "function_gene_ARE_AUUUA_3UTR test[0] (600 nt)": {
           "timings_s": {
-            "cpu/bfloat16": 7.925298874964938,
-            "mps/bfloat16": 0.5004993750480935,
-            "cpu/float32": 0.8316146669676527,
-            "mps/float32": 0.42461491597350687
+            "cpu/bfloat16": 9.073455124977045,
+            "mps/bfloat16": 0.51546695898287,
+            "cpu/float32": 0.8576699169352651,
+            "mps/float32": 0.543979458976537
           },
           "comparisons": {
             "mps/bfloat16 vs cpu/bfloat16": {
@@ -7182,10 +7182,10 @@
       "RiboLoop-SAE-33M16X-T5": {
         "yeast tRNA-Phe": {
           "timings_s": {
-            "cpu/bfloat16": 1.3068108749575913,
-            "mps/bfloat16": 0.2929192919982597,
-            "cpu/float32": 0.05420887493528426,
-            "mps/float32": 0.1129734159912914
+            "cpu/bfloat16": 1.755691249971278,
+            "mps/bfloat16": 0.2994960839860141,
+            "cpu/float32": 0.05334800004493445,
+            "mps/float32": 0.1171946250833571
           },
           "comparisons": {
             "mps/bfloat16 vs cpu/bfloat16": {
@@ -7279,10 +7279,10 @@
         },
         "random 256 nt": {
           "timings_s": {
-            "cpu/bfloat16": 1.3981395410373807,
-            "mps/bfloat16": 0.22608795808628201,
-            "cpu/float32": 0.08726937510073185,
-            "mps/float32": 0.11828062497079372
+            "cpu/bfloat16": 1.5198138339910656,
+            "mps/bfloat16": 0.23893937503453344,
+            "cpu/float32": 0.08671845798380673,
+            "mps/float32": 0.12534066708758473
           },
           "comparisons": {
             "mps/bfloat16 vs cpu/bfloat16": {
@@ -7376,10 +7376,10 @@
         },
         "function_gene_tRNA_anticodon test[0] (278 nt)": {
           "timings_s": {
-            "cpu/bfloat16": 1.4451778329676017,
-            "mps/bfloat16": 0.25227012508548796,
-            "cpu/float32": 0.0907178339548409,
-            "mps/float32": 0.09515595796983689
+            "cpu/bfloat16": 1.6179706250550225,
+            "mps/bfloat16": 0.25766216695774347,
+            "cpu/float32": 0.09147950005717576,
+            "mps/float32": 0.10448087495751679
           },
           "comparisons": {
             "mps/bfloat16 vs cpu/bfloat16": {
@@ -7473,10 +7473,10 @@
         },
         "function_gene_ARE_AUUUA_3UTR test[0] (600 nt)": {
           "timings_s": {
-            "cpu/bfloat16": 1.919941958039999,
-            "mps/bfloat16": 0.265697667025961,
-            "cpu/float32": 0.15695283305831254,
-            "mps/float32": 0.12321774999145418
+            "cpu/bfloat16": 2.153768290998414,
+            "mps/bfloat16": 0.2759604590246454,
+            "cpu/float32": 0.14837341697420925,
+            "mps/float32": 0.11898733302950859
           },
           "comparisons": {
             "mps/bfloat16 vs cpu/bfloat16": {
@@ -7572,10 +7572,10 @@
       "RiboLoop-SAE-33M16X-Coda": {
         "yeast tRNA-Phe": {
           "timings_s": {
-            "cpu/bfloat16": 1.3321677079657093,
-            "mps/bfloat16": 0.2793495840160176,
-            "cpu/float32": 0.05107420799322426,
-            "mps/float32": 0.12179491692222655
+            "cpu/bfloat16": 1.4395567500032485,
+            "mps/bfloat16": 0.2725090839667246,
+            "cpu/float32": 0.05057704204227775,
+            "mps/float32": 0.12018650001846254
           },
           "comparisons": {
             "mps/bfloat16 vs cpu/bfloat16": {
@@ -7669,10 +7669,10 @@
         },
         "random 256 nt": {
           "timings_s": {
-            "cpu/bfloat16": 1.4721098749432713,
-            "mps/bfloat16": 0.22874154208693653,
-            "cpu/float32": 0.08646379201672971,
-            "mps/float32": 0.12314025009982288
+            "cpu/bfloat16": 1.4628857499919832,
+            "mps/bfloat16": 0.2458501250948757,
+            "cpu/float32": 0.08793479099404067,
+            "mps/float32": 0.1283805420389399
           },
           "comparisons": {
             "mps/bfloat16 vs cpu/bfloat16": {
@@ -7766,10 +7766,10 @@
         },
         "function_gene_tRNA_anticodon test[0] (278 nt)": {
           "timings_s": {
-            "cpu/bfloat16": 1.4815978750120848,
-            "mps/bfloat16": 0.25612070807255805,
-            "cpu/float32": 0.0893619159469381,
-            "mps/float32": 0.09990900009870529
+            "cpu/bfloat16": 1.5017332079587504,
+            "mps/bfloat16": 0.24296454200521111,
+            "cpu/float32": 0.09231762506533414,
+            "mps/float32": 0.1063456250121817
           },
           "comparisons": {
             "mps/bfloat16 vs cpu/bfloat16": {
@@ -7863,10 +7863,10 @@
         },
         "function_gene_ARE_AUUUA_3UTR test[0] (600 nt)": {
           "timings_s": {
-            "cpu/bfloat16": 2.026264916989021,
-            "mps/bfloat16": 0.2678590000141412,
-            "cpu/float32": 0.14910875004716218,
-            "mps/float32": 0.11602437507826835
+            "cpu/bfloat16": 2.0254312090110034,
+            "mps/bfloat16": 0.26450162497349083,
+            "cpu/float32": 0.14638129097875208,
+            "mps/float32": 0.12085020809900016
           },
           "comparisons": {
             "mps/bfloat16 vs cpu/bfloat16": {
@@ -7962,10 +7962,10 @@
       "RiboLoop-SAE-160M16X-T3": {
         "yeast tRNA-Phe": {
           "timings_s": {
-            "cpu/bfloat16": 1.9604977919952944,
-            "mps/bfloat16": 0.46665879199281335,
-            "cpu/float32": 0.17151554208248854,
-            "mps/float32": 0.1940777919953689
+            "cpu/bfloat16": 2.0738889999920502,
+            "mps/bfloat16": 0.479474916937761,
+            "cpu/float32": 0.17746383300982416,
+            "mps/float32": 0.2462542080320418
           },
           "comparisons": {
             "mps/bfloat16 vs cpu/bfloat16": {
@@ -8059,10 +8059,10 @@
         },
         "random 256 nt": {
           "timings_s": {
-            "cpu/bfloat16": 2.6528277919860557,
-            "mps/bfloat16": 0.34591820801142603,
-            "cpu/float32": 0.32067270798143,
-            "mps/float32": 0.23548833292443305
+            "cpu/bfloat16": 2.846321790944785,
+            "mps/bfloat16": 0.38502966705709696,
+            "cpu/float32": 0.35028362495359033,
+            "mps/float32": 0.312026041909121
           },
           "comparisons": {
             "mps/bfloat16 vs cpu/bfloat16": {
@@ -8156,10 +8156,10 @@
         },
         "function_gene_tRNA_anticodon test[0] (278 nt)": {
           "timings_s": {
-            "cpu/bfloat16": 2.79666129196994,
-            "mps/bfloat16": 0.35294095799326897,
-            "cpu/float32": 0.33414333302062005,
-            "mps/float32": 0.24001108296215534
+            "cpu/bfloat16": 3.113610624917783,
+            "mps/bfloat16": 0.3603276659268886,
+            "cpu/float32": 0.3334512090077624,
+            "mps/float32": 0.24171504203695804
           },
           "comparisons": {
             "mps/bfloat16 vs cpu/bfloat16": {
@@ -8253,10 +8253,10 @@
         },
         "function_gene_ARE_AUUUA_3UTR test[0] (600 nt)": {
           "timings_s": {
-            "cpu/bfloat16": 5.222177915973589,
-            "mps/bfloat16": 0.4239068749593571,
-            "cpu/float32": 0.6246730419807136,
-            "mps/float32": 0.3363667089724913
+            "cpu/bfloat16": 5.723122208029963,
+            "mps/bfloat16": 0.43702320801094174,
+            "cpu/float32": 0.6199002088978887,
+            "mps/float32": 0.41544474998954684
           },
           "comparisons": {
             "mps/bfloat16 vs cpu/bfloat16": {
@@ -8352,10 +8352,10 @@
       "RiboLoop-SAE-160M16X-Coda": {
         "yeast tRNA-Phe": {
           "timings_s": {
-            "cpu/bfloat16": 1.765807707910426,
-            "mps/bfloat16": 0.45981608307920396,
-            "cpu/float32": 0.17334595799911767,
-            "mps/float32": 0.19919875008054078
+            "cpu/bfloat16": 1.8251605409896001,
+            "mps/bfloat16": 0.4622560830321163,
+            "cpu/float32": 0.17715583299286664,
+            "mps/float32": 0.2063368750968948
           },
           "comparisons": {
             "mps/bfloat16 vs cpu/bfloat16": {
@@ -8449,10 +8449,10 @@
         },
         "random 256 nt": {
           "timings_s": {
-            "cpu/bfloat16": 2.6614440840203315,
-            "mps/bfloat16": 0.37970070797018707,
-            "cpu/float32": 0.32182045793160796,
-            "mps/float32": 0.24241279193665832
+            "cpu/bfloat16": 2.894389250082895,
+            "mps/bfloat16": 0.3663377909688279,
+            "cpu/float32": 0.3705656670499593,
+            "mps/float32": 0.2433964159572497
           },
           "comparisons": {
             "mps/bfloat16 vs cpu/bfloat16": {
@@ -8546,10 +8546,10 @@
         },
         "function_gene_tRNA_anticodon test[0] (278 nt)": {
           "timings_s": {
-            "cpu/bfloat16": 2.8245452500414103,
-            "mps/bfloat16": 0.35965641704387963,
-            "cpu/float32": 0.32748695788905025,
-            "mps/float32": 0.24317370797507465
+            "cpu/bfloat16": 3.0258519999915734,
+            "mps/bfloat16": 0.3673546250211075,
+            "cpu/float32": 0.33422995801083744,
+            "mps/float32": 0.23781112500000745
           },
           "comparisons": {
             "mps/bfloat16 vs cpu/bfloat16": {
@@ -8643,10 +8643,10 @@
         },
         "function_gene_ARE_AUUUA_3UTR test[0] (600 nt)": {
           "timings_s": {
-            "cpu/bfloat16": 5.280502583016641,
-            "mps/bfloat16": 0.41581404209136963,
-            "cpu/float32": 0.6246312919538468,
-            "mps/float32": 0.33697808301076293
+            "cpu/bfloat16": 5.919789124978706,
+            "mps/bfloat16": 0.4423445420106873,
+            "cpu/float32": 0.7565789580112323,
+            "mps/float32": 0.7662511660018936
           },
           "comparisons": {
             "mps/bfloat16 vs cpu/bfloat16": {

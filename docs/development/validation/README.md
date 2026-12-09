@@ -4,7 +4,7 @@ This report records how ISD Studio's scientific results were checked against nam
 
 Validated: Studio at commit `72e07d9` (main `014601c`, which includes MCP from #46, plus the validation code), on 2026-12-09. Hardware measured at `146e0da` (no Studio change between them).
 
-**Rerun after the fixes for D5, D6 and D8 ([#63](https://github.com/mbzuai-pai/ISD-Studio/pull/63), 2026-12-09).** The ledger in [results/](results/results.md) now comes from a rerun at Studio commit `0e36757`, on CPU and the Apple GPU, in 30 minutes, exit 0:
+**Rerun after the fixes for D5, D6 and D8 ([#63](https://github.com/mbzuai-pai/ISD-Studio/pull/63), 2026-12-09).** The ledger in [results/](results/results.md) now comes from a rerun at Studio commit `9cb6e6c`, on CPU and the Apple GPU, in 30 minutes, exit 0:
 
 - 619 checks: 573 passed, none failed;
 - 13 known discrepancies (D2: 2, D4: 11), 33 characterisations, none not run.
