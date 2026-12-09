@@ -27,6 +27,10 @@ FILES = {
     "figure": ("figure.svg", "image/svg+xml", "report-figure"),
     "report": ("report.md", "text/markdown", "report-markdown"),
 }
+# Below this many resampling units, percentile intervals cover the true paired difference
+# well under 95% of the time (about 81% for RMSE and 32% for accuracy at 5 units in
+# simulation), so the report labels them as indicative only.
+FEW_UNITS = 30
 
 
 class CompareRequest(BaseModel):
@@ -152,17 +156,24 @@ def _figure(path: Path, summary: dict[str, Any]) -> None:
             },
         )
 
+    boot = summary["bootstrap"]
+    if boot["replicates"]:
+        uncertainty = f"95% paired {boot['unit']} bootstrap"
+        if boot["units"] < FEW_UNITS:
+            uncertainty += f" · {boot['units']} units: intervals indicative only"
+    else:
+        uncertainty = f"one {boot['unit']} unit: no interval"
     label(18, 25, f"Paired held-out {summary['primary_metric']}", 19)
     label(
         18,
         48,
-        f"n = {summary['test_count']} / {summary['test_count']} · 0 excluded · 95% paired {summary['bootstrap']['unit']} bootstrap",
+        f"n = {summary['test_count']} / {summary['test_count']} · 0 excluded · {uncertainty}",
         12,
     )
     label(
         18,
         67,
-        f"{summary['date']} UTC · split fingerprint {summary['dataset_fingerprint'][7:19]} · bootstrap seed {summary['bootstrap']['seed']}",
+        f"{summary['date']} UTC · dataset fingerprint {summary['dataset_fingerprint'][7:19]} · bootstrap seed {boot['seed']}",
         12,
     )
     label(200, 97, "Point estimate", 14)
@@ -354,6 +365,27 @@ def _markdown(summary: dict[str, Any]) -> str:
     def number(v: float | None) -> str:
         return "undefined" if v is None else f"{v:.6g}"
 
+    def interval(v: list[float] | None) -> str:
+        return "not estimable" if v is None else f"[{number(v[0])}, {number(v[1])}]"
+
+    boot = summary["bootstrap"]
+    units = f"{boot['units']} held-out {boot['unit']} unit{'s' if boot['units'] != 1 else ''}"
+    if boot["replicates"]:
+        uncertainty = (
+            f"Intervals are the 2.5th and 97.5th percentiles of {boot['replicates']:,} paired bootstrap replicates. "
+            f"Each replicate resamples the {units} with replacement and draws the same units for every candidate (seed {boot['seed']}). "
+            "The intervals treat each trained head as fixed: they reflect which records happened to be held out, "
+            "not variation from retraining with other seeds or training data."
+        )
+        if boot["unit"] == "record":
+            uncertainty += " Records are resampled independently, ignoring any shared group or sequence similarity among them."
+        if boot["units"] < FEW_UNITS:
+            uncertainty += (
+                f" With fewer than {FEW_UNITS} units, percentile intervals are too narrow and can collapse to a single value. "
+                "Treat them as indicative only, not as evidence that the candidates differ or agree."
+            )
+    else:
+        uncertainty = f"No interval can be estimated from {units}."
     rows = [
         f"# {clean(summary['name'])}",
         "",
@@ -363,10 +395,22 @@ def _markdown(summary: dict[str, Any]) -> str:
         "",
         "![Point estimates and paired differences](figure.svg)",
         "",
-        (
-            f"{metric}: {'higher' if task == 'classification' else 'lower'} is better. Differences are candidate minus reference. Intervals are the 2.5th and 97.5th percentiles of 1,000 paired bootstrap samples "
-            f"over {summary['bootstrap']['units']} {summary['bootstrap']['unit']} units (seed {summary['bootstrap']['seed']}). One unit cannot estimate uncertainty. These intervals describe the selected held-out sample."
-        ),
+        f"{metric}: {'higher' if task == 'classification' else 'lower'} is better. Differences are candidate minus reference. {uncertainty}",
+        "",
+        f"| Job | Candidate | {metric} | 95% interval | Difference | 95% interval | n |",
+        "| ---: | --- | ---: | --- | ---: | --- | ---: |",
+    ]
+    for i, c in enumerate(summary["candidates"]):
+        p = c["primary"]
+        delta, delta_interval = (
+            ("reference", "")
+            if i == 0
+            else (number(p["difference"]), interval(p["difference_interval"]))
+        )
+        rows.append(
+            f"| {c['job_id']} | {clean(c['name'])} | {number(p['estimate'])} | {interval(p['interval'])} | {delta} | {delta_interval} | {n} |"
+        )
+    rows += [
         "",
         "| Job | Candidate | Backbone revision | Split / seed | Metric | Value | n |",
         "| ---: | --- | --- | --- | --- | ---: | ---: |",

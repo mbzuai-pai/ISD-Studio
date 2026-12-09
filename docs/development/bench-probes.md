@@ -88,7 +88,18 @@ Jobs can use different backbones or probe configurations. Comparison requires th
 | `figure.svg` | Point estimates with paired intervals; candidate minus reference differences on a separate axis |
 | `report.md` | Human-readable comparison with links to the accompanying files |
 
-Download a file using `GET /bench/projects/{project_id}/reports/{artifact_id}`. Keep all four files in the same folder when sharing the Markdown report. The primary figure shows accuracy for classification and RMSE in target units for regression. Its 95% percentile intervals use 1,000 paired resamples, with identical Record IDs drawn for every candidate in a replicate. Set `bootstrap_unit: "group"` to resample whole imported groups when records are clustered; a single distinct unit cannot produce an interval. A record-level interval does not adjust for related samples.
+Download a file using `GET /bench/projects/{project_id}/reports/{artifact_id}`. Keep all four files in the same folder when sharing the Markdown report. The primary figure and the first report table show accuracy for classification and RMSE in target units for regression, with each candidate's paired difference from the reference. Its 95% percentile intervals use 1,000 paired resamples, with identical Record IDs drawn for every candidate in a replicate. Set `bootstrap_unit: "group"` to resample whole imported groups when records are clustered; a single distinct unit cannot produce an interval. A record-level interval does not adjust for related samples.
+
+The intervals hold each trained head fixed. They describe how the held-out score varies with the records that happen to be held out, not how it varies with retraining on other seeds or training data. Percentile intervals are too narrow with few units. In a [simulation](../../examples/bench/bootstrap_coverage.py) with correlated Gaussian errors and correlated correct/incorrect outcomes, nominal 95% intervals for the paired difference contained the true difference in this share of 2,000 test sets:
+
+| Units | RMSE difference | Accuracy difference |
+| ---: | ---: | ---: |
+| 5 | 0.806 | 0.323 |
+| 10 | 0.867 | 0.516 |
+| 30 | 0.918 | 0.888 |
+| 100 | 0.944 | 0.945 |
+
+With fewer than 30 units, the report and figure label the intervals as indicative only. An accuracy difference interval of [0, 0] then means both heads scored the same on every resample of those few records, not that they perform equally.
 
 After running the [yeast probe example](../../examples/bench/yeast_probes.py), substitute the project ID and two regression training job IDs into:
 

@@ -114,7 +114,15 @@ def test_export_joins_ids_in_reversed_order(stored: tuple[Jobs, int, int]) -> No
         ("r4", "B", "B"),
     ]
     ET.parse(report["paths"]["figure"])
-    assert "Excluded: 0" in Path(report["paths"]["report"]).read_text()
+    text = Path(report["paths"]["report"]).read_text()
+    assert "Excluded: 0" in text
+    # The paired difference and its interval are part of the human-readable report.
+    primary = report["candidates"][1]["primary"]
+    low, high = primary["difference_interval"]
+    assert f"| -0.333333 | [{low:.6g}, {high:.6g}] | 3 |" in text
+    assert "treat each trained head as fixed" in text
+    assert "indicative only" in text and "2 held-out group units" in text
+    assert "intervals indicative only" in Path(report["paths"]["figure"]).read_text()
     metrics = json.loads(Path(report["paths"]["metrics"]).read_text())
     assert metrics["candidates"][0]["split"]["assignments"]["r1"] == "validation"
     reopened = workspace.project(project)
@@ -156,3 +164,42 @@ def test_bootstrap_preserves_pairing_and_handles_a_single_cluster() -> None:
         "regression", truth, predictions, ["x", "x", "x"], 42, ctx
     )
     assert single[1]["estimate"] == 1 and single[1]["interval"] is None
+
+
+def test_report_does_not_claim_an_interval_from_one_unit(tmp_path: Path) -> None:
+    ctx = JobContext("cpu", None, lambda *_: None)
+    truth: list[str | float] = [0.0, 1.0, 2.0]
+    predictions: list[list[str | float]] = [[1.0, 2.0, 3.0], [0.0, 1.0, 1.0]]
+    primaries = reports._bootstrap(
+        "regression", truth, predictions, ["x", "x", "x"], 42, ctx
+    )
+    candidate = {
+        "model": "toy",
+        "model_revision": "r1",
+        "architecture": "linear",
+        "split": {"strategy": "group", "seed": 1},
+        "metrics": {"rmse": 1.0},
+    }
+    summary = {
+        "name": "One cluster",
+        "date": "2026-01-01",
+        "task": "regression",
+        "test_count": 3,
+        "dataset_fingerprint": "sha256:" + "0" * 64,
+        "primary_metric": "RMSE",
+        "bootstrap": {"unit": "group", "units": 1, "seed": 42, "replicates": 0},
+        "candidates": [
+            {**candidate, "job_id": k, "name": f"head {k}", "primary": p}
+            for k, p in enumerate(primaries, start=1)
+        ],
+    }
+    text = reports._markdown(summary)
+    assert "No interval can be estimated from 1 held-out group unit." in text
+    assert "1,000" not in text and "percentiles" not in text
+    assert (
+        "| 2 | head 2 | 0.57735 | not estimable | -0.42265 | not estimable | 3 |"
+        in text
+    )
+    reports._figure(tmp_path / "figure.svg", summary)
+    figure = (tmp_path / "figure.svg").read_text()
+    assert "one group unit: no interval" in figure and "95%" not in figure
