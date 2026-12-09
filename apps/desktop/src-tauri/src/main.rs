@@ -4,10 +4,14 @@ mod prediction;
 mod science;
 
 use std::io::{self, BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{mpsc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::Manager;
+
+/// Menu item that opens the licences and third-party notices shipped in the package.
+const NOTICES_MENU_ID: &str = "third-party-notices";
 
 struct Runtime {
     child: Child,
@@ -101,28 +105,127 @@ fn smoke_test() -> bool {
     std::env::args_os().any(|arg| arg == "--smoke-test")
 }
 
+/// Receives the result of a packaging check started through the --smoke-test protocol.
+#[tauri::command]
+fn report_package_check(report: serde_json::Value) -> Result<(), String> {
+    if !smoke_test() {
+        return Err("Package checks require --smoke-test".into());
+    }
+    println!("ISD_CHECK {report}");
+    io::stdout().flush().map_err(|e| e.to_string())
+}
+
+/// The licence texts, notices and covered source bundled as the `notices` resource.
+fn notices_file(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    let file = app
+        .path()
+        .resource_dir()
+        .map_err(|e| e.to_string())?
+        .join("notices")
+        .join("THIRD-PARTY-NOTICES.txt");
+    if file.is_file() {
+        Ok(file)
+    } else {
+        Err("The licence and notice files are missing from this installation.".into())
+    }
+}
+
+fn open_with_system(path: &Path) -> io::Result<()> {
+    #[cfg(target_os = "macos")]
+    let mut command = Command::new("/usr/bin/open");
+    #[cfg(windows)]
+    let mut command = Command::new("explorer.exe");
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut command = Command::new("xdg-open");
+    let mut child = command.arg(path).spawn()?;
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
+fn open_notices_file(app: &tauri::AppHandle) -> Result<(), String> {
+    open_with_system(&notices_file(app)?).map_err(|e| e.to_string())
+}
+
+/// Opens the licences and third-party notices in the system's default viewer.
+#[tauri::command]
+fn open_notices(app: tauri::AppHandle) -> Result<(), String> {
+    open_notices_file(&app)
+}
+
+/// The default macOS menu with a Help item for the licences and notices.
+#[cfg(target_os = "macos")]
+fn menu_with_notices(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::menu::{Menu, MenuItem, HELP_SUBMENU_ID};
+    let menu = Menu::default(app)?;
+    if let Some(help) = menu.get(HELP_SUBMENU_ID) {
+        if let Some(help) = help.as_submenu() {
+            help.append(&MenuItem::with_id(
+                app,
+                NOTICES_MENU_ID,
+                "Licences and Third-Party Notices",
+                true,
+                None::<&str>,
+            )?)?;
+        }
+    }
+    Ok(menu)
+}
+
+/// Runs a fixed packaging check in the webview for each phase the test driver writes
+/// to stdin. Any other line, or the driver closing stdin, closes the window. A closed
+/// stdin is reported, because the shell then exits with code 0 as if asked to.
+fn serve_package_checks(window: tauri::WebviewWindow) {
+    let script = include_str!("package_check.js");
+    let mut stdin = io::stdin().lock();
+    let mut input = String::new();
+    loop {
+        input.clear();
+        if !matches!(stdin.read_line(&mut input), Ok(read) if read > 0) {
+            eprintln!("--smoke-test: the test driver closed stdin; closing the window");
+            break;
+        }
+        let phase = match input.trim() {
+            phase @ ("check-cold" | "check-installed" | "check-offline") => phase,
+            _ => break,
+        };
+        if let Err(error) = window.eval(format!("{script}(\"{phase}\")")) {
+            eprintln!("Could not run the packaging check: {error}");
+            break;
+        }
+    }
+    let _ = window.close();
+}
+
 fn main() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .manage(RuntimeState::default())
         .invoke_handler(tauri::generate_handler![
             connect_runtime,
+            report_package_check,
+            open_notices,
             prediction::riboloop_status,
             prediction::predict_sequence,
             prediction::export_prediction,
             science::scientific_request,
             science::export_scientific_result,
             science::export_comparison_report
-        ])
+        ]);
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(menu_with_notices);
+    builder
+        .on_menu_event(|app, event| {
+            if event.id() == NOTICES_MENU_ID {
+                if let Err(error) = open_notices_file(app) {
+                    eprintln!("Could not open the notices: {error}");
+                }
+            }
+        })
         .setup(|app| {
             if smoke_test() {
                 let window = app
                     .get_webview_window("main")
                     .expect("configured main window");
-                std::thread::spawn(move || {
-                    let mut line = String::new();
-                    let _ = io::stdin().read_line(&mut line);
-                    let _ = window.close();
-                });
+                std::thread::spawn(move || serve_package_checks(window));
             }
             Ok(())
         })
