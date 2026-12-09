@@ -1,4 +1,10 @@
 {
 	"$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
-	"css": { "parser": { "tailwindDirectives": true } }
+	"css": { "parser": { "tailwindDirectives": true } },
+	"overrides": [
+		{
+			"includes": ["src/fixture/comparisons.json"],
+			"formatter": { "enabled": false }
+		}
+	]
 }

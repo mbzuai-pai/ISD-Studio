@@ -4,7 +4,10 @@
 // bundle: main.tsx imports it only behind import.meta.env.DEV.
 //
 // installFixture must stay self-contained (no imports, no module-level values), because Playwright serialises the
-// function's source into the page. Types may live outside it.
+// function's source into the page. Types may live outside it, and data it needs from a file comes in through its
+// options: fixtureOptions adds the demo's recorded comparisons (comparisons.json).
+
+import comparisons from "./comparisons.json" with { type: "json" };
 
 export type FixtureProvider = {
 	ready: boolean;
@@ -15,6 +18,58 @@ export type FixtureProvider = {
 	head?: string;
 	depth?: number;
 	seed?: number;
+};
+
+type RecordedRecord = [
+	id: string,
+	length: number,
+	/** G or C bases in the sequence, where the target is the GC fraction. */
+	gc: number | null,
+	target: string,
+	group: string | null,
+	split: string | null,
+];
+
+/**
+ * comparisons.json, written by scripts/record_comparisons.py from the runtime's comparison code: the synthetic
+ * inputs of the demo's comparison project (datasets, training jobs, comparison jobs) and every comparison's result.
+ */
+export type Recorded = {
+	datasets: Record<
+		string,
+		{ name: string; task: string; records: RecordedRecord[] }
+	>;
+	heads: Record<
+		string,
+		{
+			dataset: number;
+			name: string;
+			architecture: string;
+			depth: number;
+			split: Record<string, unknown>;
+			held_out: string[];
+			predictions: (string | number)[];
+		}
+	>;
+	demo: {
+		job: number;
+		job_ids: number[];
+		name: string;
+		unit: string;
+		status: string;
+	}[];
+	/**
+	 * By `${unit}:${job_ids}`, with `@${seed}` where a p-value was estimated from random sign patterns: indices into
+	 * the tables below, or the runtime's refusal.
+	 */
+	comparisons: Record<
+		string,
+		| { error: string }
+		| { uncertainty: number; primary: number[]; warnings: number[] }
+	>;
+	uncertainty: Record<string, unknown>[];
+	primary: Record<string, unknown>[];
+	sentences: string[];
 };
 
 export type FixtureOptions = {
@@ -49,7 +104,17 @@ export type FixtureOptions = {
 	largeDataset?: number;
 	/** Serve records without sequences, to exercise the page error boundary. */
 	malformedRecords?: boolean;
+	/** The demo's recorded comparisons; the demo seed needs them (fixtureOptions adds them). */
+	comparisons?: Recorded;
 };
+
+/** `options` with what the demo workspace needs from a file: its recorded comparisons, for the demo seed. */
+export function fixtureOptions(options: FixtureOptions = {}): FixtureOptions {
+	// The JSON's arrays are typed as arrays, not as the tuples Recorded names.
+	return options.seed === "demo"
+		? { ...options, comparisons: comparisons as unknown as Recorded }
+		: options;
+}
 
 export function installFixture(options: FixtureOptions = {}) {
 	type Row = Record<string, unknown>;
@@ -134,13 +199,54 @@ export function installFixture(options: FixtureOptions = {}) {
 		{ name: "riboswitch", prefix: "rbsw", length: [88, 118] },
 	];
 
-	// Probe comparison (the Compare page). Project 4 holds finished probe-training jobs on two datasets and
-	// comparisons of them. A `bench.compare` job pairs the held-out predictions of its training jobs and runs the
-	// paired percentile bootstrap of src/isd_studio/reports.py, with the same rules and refusals (JavaScript's
-	// generator, so other draws than Python's).
+	// Probe comparison (the Compare page). Project 4 holds finished probe-training jobs on three datasets and
+	// comparisons of them. Its datasets (record IDs, targets, groups and predefined splits), the splits and held-out
+	// predictions of its training jobs, its comparison jobs, and the result of every comparison of them the fixture can
+	// be asked for are recorded from src/isd_studio/reports.py by apps/desktop/scripts/record_comparisons.py, which
+	// writes comparisons.json, so the numbers and sentences are the runtime's own. The fixture adds the sequences,
+	// refuses what compare_job refuses before it computes anything, and returns the recorded result.
 	const NOT_COMPARABLE =
 		"Select jobs for the same task, dataset and complete held-out IDs and targets";
-	const FEW_UNITS = 30;
+	// The demo's comparison project, recorded from the runtime (comparisons.json, passed in by fixtureOptions).
+	const RECORDED = options.comparisons;
+	// HAND-WRITTEN, not generated: a comparison stored by Studio 0.5, before the uncertainty block, which the current
+	// runtime no longer produces. Paired percentile bootstrap over the six imported families of jobs 21, 22 and 23,
+	// as reports.py at that version computed it on the recorded held-out predictions; kept as it was written.
+	const STUDIO_05 = {
+		date: "2026-12-05",
+		bootstrap: {
+			method: "paired percentile bootstrap",
+			confidence: 0.95,
+			difference: "candidate minus reference",
+			unit: "group",
+			units: 6,
+			seed: 42,
+			replicates: 1000,
+		},
+		primary: [
+			{
+				estimate: 0.65625,
+				interval: [0.5294117647058824, 0.7741935483870968],
+				difference: 0.0,
+				difference_interval: [0.0, 0.0],
+			},
+			{
+				estimate: 0.84375,
+				interval: [0.7575757575757576, 0.9354838709677419],
+				difference: 0.1875,
+				difference_interval: [0.08823529411764708, 0.2814768145161288],
+			},
+			{
+				estimate: 0.8125,
+				interval: [0.7428571428571429, 0.9],
+				difference: 0.15625,
+				difference_interval: [0.030303030303030276, 0.29032258064516137],
+			},
+		],
+		warnings: [
+			"With fewer than 30 units, percentile intervals are too narrow and can collapse to a single value. Treat them as indicative only, not as evidence that the candidates differ or agree.",
+		],
+	};
 	function fingerprint(records: Rec[]) {
 		const text = records
 			.map((r) => [r.id, r.sequence, r.target, r.group, r.split].join("|"))
@@ -219,84 +325,34 @@ export function installFixture(options: FixtureOptions = {}) {
 					: null,
 		};
 	}
-	/** reports._bootstrap: the same resampled units for every head, the first head as reference. */
-	function pairedBootstrap(
-		task: string,
-		truth: unknown[],
-		predictions: unknown[][],
-		units: string[],
-		seed: number,
-	) {
-		const groups = new Map<string, number[]>();
-		units.forEach((u, i) => {
-			const members = groups.get(u);
-			if (members) members.push(i);
-			else groups.set(u, [i]);
-		});
-		const indices = [...groups.values()];
-		const sizes = indices.map((g) => g.length);
-		const contributions = predictions.map((values) => {
-			const each = values.map((p, i) =>
-				task === "classification"
-					? Number(truth[i] === p)
-					: (Number(truth[i]) - Number(p)) ** 2,
-			);
-			return indices.map((g) => g.reduce((a, i) => a + each[i], 0));
-		});
-		const score = (total: number, count: number) =>
-			task === "classification" ? total / count : Math.sqrt(total / count);
-		const points = contributions.map((row) =>
-			score(
-				row.reduce((a, b) => a + b, 0),
-				truth.length,
-			),
-		);
-		const samples = points.map(() => [] as number[]);
-		if (indices.length > 1) {
-			const rand = random(seed);
-			for (let r = 0; r < 1000; r++) {
-				const chosen = indices.map(() => Math.floor(rand() * indices.length));
-				const count = chosen.reduce((a, i) => a + sizes[i], 0);
-				contributions.forEach((row, k) => {
-					samples[k].push(
-						score(
-							chosen.reduce((a, i) => a + row[i], 0),
-							count,
-						),
-					);
-				});
-			}
-		}
-		const percentiles = (values: number[]) => {
-			const o = [...values].sort((a, b) => a - b);
-			const q = (p: number) => {
-				const x = p * (o.length - 1);
-				const lo = Math.floor(x);
-				return o[lo] + (x - lo) * (o[Math.ceil(x)] - o[lo]);
-			};
-			return [q(0.025), q(0.975)];
-		};
-		return points.map((point, k) => ({
-			estimate: point,
-			interval: samples[k].length ? percentiles(samples[k]) : null,
-			difference: point - points[0],
-			difference_interval: samples[k].length
-				? percentiles(samples[k].map((v, r) => v - samples[0][r]))
-				: null,
-		}));
-	}
-	/** reports.compare_job: refuses what the runtime refuses, registers the four report files, returns the result. */
-	function compareResult(j: Job, s: Store): Row {
+	/**
+	 * reports.compare_job: refuses what the runtime refuses, registers the four report files and returns the recorded
+	 * result, or for `stored` the result Studio 0.5 stored.
+	 */
+	function compareResult(j: Job, s: Store, stored?: typeof STUDIO_05): Row {
 		const p = j.parameters;
 		const ids = Array.isArray(p.job_ids) ? (p.job_ids as number[]) : [];
 		if (ids.length < 2) throw Error("Select at least two training jobs");
 		if (new Set(ids).size !== ids.length)
 			throw Error("Select distinct training jobs");
-		const unit = String(p.bootstrap_unit ?? "record");
-		const seed = Number(p.bootstrap_seed ?? 42);
+		// CompareRequest: bootstrap_unit and bootstrap_seed, the names of requests written before the unit followed
+		// the split, are still accepted with their old meaning.
+		if (
+			p.unit != null &&
+			p.bootstrap_unit != null &&
+			p.unit !== p.bootstrap_unit
+		)
+			throw Error("unit and bootstrap_unit disagree; send unit only");
+		if (
+			p.seed != null &&
+			p.bootstrap_seed != null &&
+			p.seed !== p.bootstrap_seed
+		)
+			throw Error("seed and bootstrap_seed disagree; send seed only");
+		const unit = String(p.unit ?? p.bootstrap_unit ?? "split");
+		const seed = Number(p.seed ?? p.bootstrap_seed ?? 42);
 		type Prediction = { id: string; target: unknown; prediction: unknown };
 		const candidates: Row[] = [];
-		const predictions: unknown[][] = [];
 		let order: string[] = [];
 		let truth: unknown[] = [];
 		let first: Row | null = null;
@@ -332,7 +388,6 @@ export function installFixture(options: FixtureOptions = {}) {
 				order = ids2;
 				truth = targets;
 			}
-			predictions.push(ids2.map((i) => byId.get(i)?.prediction));
 			candidates.push({
 				job_id: key,
 				name:
@@ -353,48 +408,39 @@ export function installFixture(options: FixtureOptions = {}) {
 				metrics: probeMetrics(
 					String(r.task),
 					targets,
-					predictions[predictions.length - 1],
+					ids2.map((i) => byId.get(i)?.prediction),
 				),
 				baseline: r.baseline ?? null,
 			});
 		}
 		const reference = first as Row;
 		const task = String(reference.task);
-		let units = order;
-		if (unit === "group") {
-			const dataset = (reference.dataset as Row | undefined)?.id;
-			const groups = new Map(
-				datasetRecords(s, dataset).map((r) => [r.id, r.group]),
-			);
-			if (order.some((i) => !groups.get(i)))
+		let statistics: Row;
+		if (stored)
+			statistics = {
+				bootstrap: stored.bootstrap,
+				primary: stored.primary,
+				warnings: stored.warnings,
+			};
+		else {
+			if (!["split", "record", "group"].includes(unit))
+				throw Error("Input should be 'split', 'record' or 'group'");
+			// Recorded with seed 42. A result whose p-values are all exact draws no random sign pattern, so it holds for
+			// any seed but its `seed` field; one with an estimated p-value is recorded for seed 42 only ("@42").
+			const key = `${unit}:${ids.join(",")}`;
+			const found =
+				RECORDED?.comparisons[key] ?? RECORDED?.comparisons[`${key}@${seed}`];
+			if (!RECORDED || !found)
 				throw Error(
-					"Group bootstrap requires a group label for every held-out record",
+					`The development fixture has no recorded comparison of jobs ${ids.join(", ")} by unit "${unit}" with seed ${seed}: add it to apps/desktop/scripts/record_comparisons.py and run it.`,
 				);
-			units = order.map((i) => String(groups.get(i)));
+			if ("error" in found) throw Error(found.error);
+			statistics = {
+				uncertainty: { ...RECORDED.uncertainty[found.uncertainty], seed },
+				primary: found.primary.map((k) => RECORDED.primary[k]),
+				warnings: found.warnings.map((k) => RECORDED.sentences[k]),
+			};
 		}
-		const primary = pairedBootstrap(task, truth, predictions, units, seed);
-		const count = new Set(units).size;
-		const replicates = count > 1 ? 1000 : 0;
-		// reports._caveats: the result's `warnings`, word for word. tests/test_reports.py fails when these sentences
-		// and the runtime's drift apart.
-		const warnings = !replicates
-			? [
-					unit === "group"
-						? "No interval can be estimated from 1 held-out group unit."
-						: "No interval can be estimated from 1 held-out record unit.",
-				]
-			: [
-					...(unit === "record"
-						? [
-								"Records are resampled independently, ignoring any shared group or sequence similarity among them.",
-							]
-						: []),
-					...(count < FEW_UNITS
-						? [
-								"With fewer than 30 units, percentile intervals are too narrow and can collapse to a single value. Treat them as indicative only, not as evidence that the candidates differ or agree.",
-							]
-						: []),
-				];
 		const base = s.artifacts.reduce((m, a) => Math.max(m, a.id), 0) + 1;
 		const files = [
 			["predictions", "predictions.csv", "report-predictions"],
@@ -413,9 +459,10 @@ export function installFixture(options: FixtureOptions = {}) {
 				path: `artifacts/${j.project_id}/comparison-${j.id}/${name}`,
 			});
 		});
+		const { primary, ...rest } = statistics;
 		return {
 			name: String(p.name ?? "Held-out comparison"),
-			date: "2026-12-09",
+			date: stored?.date ?? "2026-12-10",
 			task,
 			test_count: order.length,
 			eligible_count: order.length,
@@ -423,126 +470,99 @@ export function installFixture(options: FixtureOptions = {}) {
 			dataset_fingerprint: (reference.split as Row).dataset_fingerprint,
 			primary_metric: task === "classification" ? "accuracy" : "RMSE",
 			reference_job_id: ids[0],
-			bootstrap: {
-				method: "paired percentile bootstrap",
-				confidence: 0.95,
-				difference: "candidate minus reference",
-				unit,
-				units: count,
-				seed,
-				replicates,
-			},
+			...rest,
 			software: { isd_studio: "0.5.0.dev0", python: "3.11.15" },
-			candidates: candidates.map((c, i) => ({ ...c, primary: primary[i] })),
+			candidates: candidates.map((c, i) => ({
+				...c,
+				primary: (primary as Row[])[i],
+			})),
 			experiment_id: 100 + j.id,
 			artifact_ids: artifactIds,
-			warnings,
 		};
 	}
-	/** Project 4: two labelled datasets, six finished training jobs and five comparisons (see compareResult). */
+	/** A sequence of `length` bases, exactly `gc` of them G or C. */
+	function gcSequence(length: number, gc: number, rand: () => number) {
+		const bases = Array.from({ length }, (_, i) =>
+			i < gc ? "GC"[Math.floor(rand() * 2)] : "AU"[Math.floor(rand() * 2)],
+		);
+		for (let i = length - 1; i > 0; i--) {
+			const k = Math.floor(rand() * (i + 1));
+			[bases[i], bases[k]] = [bases[k], bases[i]];
+		}
+		return bases.join("");
+	}
+	/** Project 4: the recorded datasets, training jobs and comparisons, and the hand-written Studio 0.5 one. */
 	function benchmark(): Pick<
 		Store,
 		"datasets" | "records" | "jobs" | "artifacts"
-	> & { project: { id: number; name: string } } {
+	> & {
+		project: { id: number; name: string };
+		stored: Record<number, typeof STUDIO_05>;
+	} {
+		const recorded = RECORDED;
+		if (!recorded)
+			throw Error(
+				'The demo workspace needs its recorded comparisons: install the fixture with fixtureOptions({ seed: "demo" }).',
+			);
 		const rand = random(20261210);
-		const families: Rec[] = [];
-		// 120 records: 72 train, 16 validation and 32 test; the test records come from six families.
-		for (let i = 0; i < 120; i++) {
-			const c = classes[i % classes.length];
-			const length =
-				c.length[0] + Math.floor(rand() * (c.length[1] - c.length[0] + 1));
-			families.push({
-				id: `fam-${String(i + 1).padStart(3, "0")}`,
-				sequence: rna(length, rand),
-				target: c.name,
-				split: i < 72 ? "train" : i < 88 ? "validation" : "test",
-				group: `family-${1 + (i % 6)}`,
-			});
-		}
-		// 30 records with their GC fraction as a regression target: 20 train, 4 validation and 6 test.
-		const gc: Rec[] = [];
-		for (let i = 0; i < 30; i++) {
-			const sequence = rna(48 + Math.floor(rand() * 40), rand);
-			const strong = [...sequence].filter((b) => b === "G" || b === "C");
-			gc.push({
-				id: `gc-${String(i + 1).padStart(3, "0")}`,
-				sequence,
-				target: (strong.length / sequence.length).toFixed(4),
-				split: i < 20 ? "train" : i < 24 ? "validation" : "test",
-				group: `cluster-${1 + (i % 3)}`,
-			});
-		}
-		const datasets: Dataset[] = [
-			{
-				id: 4,
+		const datasets: Dataset[] = [];
+		const records: Record<string, Rec[]> = {};
+		for (const [id, d] of Object.entries(recorded.datasets)) {
+			datasets.push({
+				id: Number(id),
 				project_id: 4,
-				name: "rfam-families.csv",
-				source: "rfam-families.csv",
-				record_count: families.length,
-			},
-			{
-				id: 5,
-				project_id: 4,
-				name: "gc-fraction.csv",
-				source: "gc-fraction.csv",
-				record_count: gc.length,
-			},
-		];
-		const records: Record<string, Rec[]> = { 4: families, 5: gc };
+				name: d.name,
+				source: d.name,
+				record_count: d.records.length,
+			});
+			records[id] = d.records.map(
+				([rid, length, gc, target, group, split]) => ({
+					id: rid,
+					sequence:
+						gc == null ? rna(length, rand) : gcSequence(length, gc, rand),
+					target,
+					split,
+					group,
+				}),
+			);
+		}
 		const artifacts: Artifact[] = [];
-		const trained = (
-			id: number,
-			dataset: number,
-			name: string,
-			architecture: string,
-			depth: number,
-			strategy: string,
-			skill: number,
-		): Job => {
-			const rows = records[String(dataset)];
-			const task = dataset === 4 ? "classification" : "regression";
-			const r = random(hash(name) + id);
-			const pick = random(7);
-			const test =
-				strategy === "predefined"
-					? rows.filter((x) => x.split === "test")
-					: rows.filter(() => pick() < 32 / 120).slice(0, 32);
-			const train = rows.filter((x) => x.split === "train");
-			const names = [...new Set(rows.map((x) => String(x.target)))];
-			const predictions = test.map((x) => {
-				if (task === "classification") {
-					const k = names.indexOf(String(x.target));
-					const wrong = names[(k + 1 + Math.floor(r() * 4)) % names.length];
-					return {
-						id: x.id,
-						target: x.target,
-						prediction: r() < skill ? x.target : wrong,
-					};
-				}
-				const t = Number(x.target);
-				return {
-					id: x.id,
-					target: t,
-					prediction: Number((t + (r() - 0.5) * 2 * skill).toFixed(4)),
-				};
-			});
+		const trained = (id: number): Job => {
+			const h = recorded.heads[String(id)];
+			const rows = records[String(h.dataset)];
+			const task = recorded.datasets[String(h.dataset)].task;
+			const target = new Map(rows.map((x) => [x.id, x.target]));
+			const predictions = h.held_out.map((rid, i) => ({
+				id: rid,
+				target:
+					task === "classification" ? target.get(rid) : Number(target.get(rid)),
+				prediction: h.predictions[i],
+			}));
 			const truth = predictions.map((x) => x.target);
+			const held = new Set(h.held_out);
+			const train = rows.filter((x) => !held.has(x.id));
+			const names = [...new Set(rows.map((x) => String(x.target)))];
+			const majority = names.reduce((best, n) =>
+				train.filter((x) => x.target === n).length >
+				train.filter((x) => x.target === best).length
+					? n
+					: best,
+			);
 			const baselineValue =
 				task === "classification"
-					? names[0]
+					? majority
 					: Number(
 							(
 								train.reduce((a, x) => a + Number(x.target), 0) / train.length
 							).toFixed(4),
 						);
-			const counts = { train: 0, validation: 0, test: test.length };
-			for (const x of rows)
-				if (!test.includes(x))
-					counts[x.split === "validation" ? "validation" : "train"]++;
+			const strategy = String(h.split.strategy);
+			const seed = Number(h.split.seed);
+			const dataset = datasets.find((d) => d.id === h.dataset) as Dataset;
 			artifacts.push({
 				id: 100 + id,
 				project_id: 4,
-				name,
+				name: h.name,
 				kind: "probe",
 				path: `heads/probe-${100 + id}.json`,
 			});
@@ -556,13 +576,17 @@ export function installFixture(options: FixtureOptions = {}) {
 				message: "Finished",
 				error: null,
 				parameters: {
-					dataset_id: dataset,
-					name,
+					dataset_id: h.dataset,
+					name: h.name,
 					model: "10M-Alpha",
-					depth,
+					depth: h.depth,
 					task,
-					architecture,
-					split: { strategy, seed: strategy === "predefined" ? 42 : 7 },
+					architecture: h.architecture,
+					split: {
+						strategy,
+						seed,
+						...(strategy === "similarity" ? { similarity_threshold: 0.8 } : {}),
+					},
 					epochs: 12,
 				},
 				result: {
@@ -570,15 +594,15 @@ export function installFixture(options: FixtureOptions = {}) {
 					model_id: "riboloop/RiboLoop-Alpha-10M",
 					model_revision: "7f3c2a1",
 					runtime_revision: "fixture-runtime",
-					depth,
+					depth: h.depth,
 					fixed_depth: null,
-					architecture,
+					architecture: h.architecture,
 					task,
 					device: "cpu",
 					dataset: {
-						id: dataset,
-						name: datasets[dataset - 4].name,
-						source: datasets[dataset - 4].source,
+						id: h.dataset,
+						name: dataset.name,
+						source: dataset.source,
 					},
 					experiment_id: id,
 					artifact_id: 100 + id,
@@ -601,13 +625,7 @@ export function installFixture(options: FixtureOptions = {}) {
 						),
 					},
 					predictions,
-					split: {
-						strategy,
-						seed: strategy === "predefined" ? 42 : 7,
-						counts,
-						dataset_fingerprint: fingerprint(rows),
-						protocol: "held-out test split, fixed before training",
-					},
+					split: { ...h.split, dataset_fingerprint: fingerprint(rows) },
 					history: Array.from({ length: 12 }, (_, e) => ({
 						epoch: e + 1,
 						train_loss: Number((1.2 * Math.exp(-e / 4) + 0.1).toFixed(4)),
@@ -620,11 +638,14 @@ export function installFixture(options: FixtureOptions = {}) {
 			};
 		};
 		const compare = (
-			id: number,
-			jobIds: number[],
-			unit: string,
-			name: string,
-			status = "succeeded",
+			{
+				job: id,
+				job_ids: jobIds,
+				name,
+				unit,
+				status,
+			}: Recorded["demo"][number],
+			older = false,
 		): Job => ({
 			id,
 			operation: "bench.compare",
@@ -638,40 +659,29 @@ export function installFixture(options: FixtureOptions = {}) {
 					: "Pairing held-out IDs and targets",
 			error: status === "failed" ? NOT_COMPARABLE : null,
 			hold: status === "running",
-			parameters: {
-				job_ids: jobIds,
-				name,
-				bootstrap_seed: 42,
-				bootstrap_unit: unit,
-			},
+			// An older comparison was requested before the unit followed the split, with the names of that version.
+			parameters: older
+				? { job_ids: jobIds, name, bootstrap_seed: 42, bootstrap_unit: unit }
+				: { job_ids: jobIds, name, unit, seed: 42 },
 			result: null,
 		});
 		const jobs = [
-			compare(31, [21, 22, 23], "group", "Rfam families · group resampling"),
+			...recorded.demo.map((d) => compare(d)),
+			// HAND-WRITTEN: the comparison Studio 0.5 stored (STUDIO_05).
 			compare(
-				30,
-				[24, 25],
-				"group",
-				"GC fraction · group resampling",
-				"running",
+				{
+					job: 31,
+					job_ids: [21, 22, 23],
+					name: "Rfam families · group resampling",
+					unit: "group",
+					status: "succeeded",
+				},
+				true,
 			),
-			compare(29, [21, 26], "record", "Split check", "failed"),
-			compare(28, [24, 25], "record", "GC fraction heads"),
-			compare(27, [21, 22, 23], "record", "Rfam families · record resampling"),
-			trained(
-				26,
-				4,
-				"Linear probe · random split",
-				"linear",
-				12,
-				"random",
-				0.8,
-			),
-			trained(25, 5, "GC MLP", "mlp", 12, "predefined", 0.06),
-			trained(24, 5, "GC linear", "linear", 12, "predefined", 0.035),
-			trained(23, 4, "Linear probe · layer 6", "linear", 6, "predefined", 0.72),
-			trained(22, 4, "MLP probe", "mlp", 12, "predefined", 0.84),
-			trained(21, 4, "Linear probe", "linear", 12, "predefined", 0.78),
+			...Object.keys(recorded.heads)
+				.map(Number)
+				.sort((a, b) => b - a)
+				.map(trained),
 		];
 		return {
 			project: { id: 4, name: "Probe benchmark" },
@@ -679,6 +689,7 @@ export function installFixture(options: FixtureOptions = {}) {
 			records,
 			jobs,
 			artifacts,
+			stored: { 31: STUDIO_05 },
 		};
 	}
 
@@ -1366,10 +1377,10 @@ export function installFixture(options: FixtureOptions = {}) {
 			],
 			artifacts: [...bench.artifacts, ...binding.artifacts],
 		};
-		// The finished comparisons are computed from the training jobs above, as the runtime would.
+		// The finished comparisons: the recorded results for the training jobs above, and one stored by Studio 0.5.
 		for (const j of store.jobs)
 			if (j.operation === "bench.compare" && j.status === "succeeded")
-				j.result = compareResult(j, store);
+				j.result = compareResult(j, store, bench.stored[j.id]);
 		return store;
 	}
 	const empty = (): Store => ({

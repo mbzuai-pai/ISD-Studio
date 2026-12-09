@@ -8,14 +8,18 @@ import "./styles/index.css";
 if (import.meta.env.DEV) {
 	const mode = new URLSearchParams(location.search).get("fixture");
 	if (mode !== null) {
-		const { installFixture } = await import("./fixture/runtime");
-		installFixture({
-			seed: mode === "empty" ? "empty" : "demo",
-			rich: true,
-			latency: 80,
-			storeKey: mode === "empty" ? "isd-fixture-empty" : "isd-fixture-demo",
-			reset: mode === "reset" || mode === "empty",
-		});
+		const { fixtureOptions, installFixture } = await import(
+			"./fixture/runtime"
+		);
+		installFixture(
+			fixtureOptions({
+				seed: mode === "empty" ? "empty" : "demo",
+				rich: true,
+				latency: 80,
+				storeKey: mode === "empty" ? "isd-fixture-empty" : "isd-fixture-demo",
+				reset: mode === "reset" || mode === "empty",
+			}),
+		);
 	}
 }
 
