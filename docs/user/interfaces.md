@@ -103,7 +103,7 @@ The saved probe is an artifact of the project; `isd-studio probe PROJECT ARTIFAC
 
 ### Other commands
 
-`isd-studio jobs --project ID` lists a project's jobs, `isd-studio job ID` shows one, `isd-studio cancel ID` stops one, `isd-studio models` and `isd-studio atlas` show which model files are installed, and `isd-studio --help` lists everything.
+`isd-studio jobs --project ID` lists a project's jobs, `isd-studio job ID` shows one, `isd-studio cancel ID` stops one, `isd-studio models` and `isd-studio atlas` show which model files are installed, `isd-studio workflows --model 160M-Beta` and `isd-studio heads --model 160M-Beta` list a model's prediction workflows and released heads (also `studio.workflows()` and `studio.heads()` in Python), and `isd-studio --help` lists everything.
 
 ## Python
 

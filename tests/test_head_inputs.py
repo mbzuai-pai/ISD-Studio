@@ -5,6 +5,7 @@ The real-model checks are in tests/scientific/test_real_resources.py and the rel
 """
 
 import json
+import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -13,8 +14,17 @@ from typing import Any, ClassVar
 
 import pytest
 from pydantic import ValidationError
+from typer.testing import CliRunner
 
-from isd_studio.providers import models, models_api, models_worker, predictions
+from isd_studio.cli.app import app
+from isd_studio.client import StudioClient
+from isd_studio.providers import (
+    models,
+    models_api,
+    models_worker,
+    predictions,
+    resources,
+)
 from isd_studio.providers import riboloop as rl
 
 TRNA = "GCGGAUUUAGCUCAGUUGGGAGAGCGCCAGACUGAAGAUCUGGAGGUCCUGUGUUCGAUCCACAGAAUUCGCACCA"
@@ -526,3 +536,92 @@ def test_unpadded_batches_return_records_in_input_order(
     assert seen == [[3, 3], [2, 2], [4]]
     assert [r["id"] for r in rows] == ["r0", "r1", "r2", "r3", "r4"]
     assert [len(r["output"]["pair_probabilities"]) for r in rows] == [3, 2, 3, 2, 4]
+
+
+def catalog(root: Path) -> None:
+    """Three 160M-Beta heads: a BF16 card, a card declaring none, one not downloaded."""
+    rows: list[dict[str, Any]] = [
+        {
+            "model": "160M-Beta",
+            "path": f"160M-Beta/{task}/seed-44",
+            "seed": 44,
+            "title": task,
+            "output": "multiclass",
+        }
+        for task in (
+            "function/ncrna_class",
+            "structure/bprna",
+            "interaction/rbp/PUM2_K562",
+        )
+    ]
+    manifest = resources.catalog_path(root)
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    manifest.write_text(json.dumps({"heads": rows}))
+    card(root, rows[0]["path"], "bfloat16")
+    card(root, rows[1]["path"], None)
+
+
+def test_head_and_workflow_listings_carry_the_declared_precision(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ISD_STUDIO_DATA_DIR", str(tmp_path))
+    root = rl.data_root()
+    catalog(root)
+    heads = resources.list_heads(root, "160M-Beta", None, None, 0, 10)["heads"]
+    # None for a card that declares none, and for a head not downloaded (ready: false).
+    assert [h["declared_precision"] for h in heads] == ["bfloat16", None, None]
+    listed = {
+        w["id"]: w["declared_precision"]
+        for w in (
+            predictions.workflow_info(root, "160M-Beta", name)
+            for name in predictions.WORKFLOWS
+        )
+    }
+    assert listed == {
+        "rna_classification": "bfloat16",
+        "secondary_structure": None,
+        "mutation_effect": None,
+        "rna_protein_binding": None,
+        "molecular_interface": None,
+    }
+    refused_seed = predictions.workflow_info(root, "160M-Beta", "rna_classification", 7)
+    assert refused_seed["declared_precision"] is None
+
+
+def test_rest_sdk_and_cli_list_the_declared_precision(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ISD_STUDIO_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("ISD_STUDIO_PORT", "0")
+    catalog(rl.data_root())
+    with subprocess.Popen(
+        [sys.executable, "-m", "isd_studio.runtime"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    ) as process:
+        assert process.stdout is not None and process.stdin is not None
+        try:
+            url = f"http://127.0.0.1:{int(process.stdout.readline())}"
+            sdk = StudioClient(url)
+            workflows = sdk.workflows("160M-Beta")["workflows"]
+            assert workflows[0]["id"] == "rna_classification"
+            assert workflows[0]["declared_precision"] == "bfloat16"
+            heads = sdk.heads(model="160M-Beta", task="ncrna")["heads"]
+            assert [h["declared_precision"] for h in heads] == ["bfloat16"]
+            cli = CliRunner()
+            shown = cli.invoke(app, ["--url", url, "workflows", "--model", "160M-Beta"])
+            assert shown.exit_code == 0, shown.output
+            assert json.loads(shown.stdout) == sdk.workflows("160M-Beta")
+            listed = cli.invoke(
+                app, ["--url", url, "heads", "--model", "160M-Beta", "--limit", "2"]
+            )
+            assert listed.exit_code == 0, listed.output
+            assert json.loads(listed.stdout) == sdk.heads(model="160M-Beta", limit=2)
+        finally:
+            process.stdin.close()
+            try:
+                process.wait(timeout=8)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()

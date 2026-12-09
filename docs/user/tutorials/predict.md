@@ -114,6 +114,8 @@ How large the differences are, measured on the validation fixtures (tRNA-Phe, ra
 
 A head can run at float32 or at the precision its card declares. To choose between the two, add `"precision": "float32"` or, for the three BF16 heads, `"precision": "bfloat16"` to the prediction parameters. This works the same way in the Python library, the command line, the REST API and MCP. Mutation scoring has no head card and runs at float32 only. Studio refuses any other combination with a message, for example `bfloat16` for a head whose card declares `float32` or nothing. It also refuses a requested precision that the device cannot compute.
 
+To see which heads accept `bfloat16` before you run one, list them: each workflow from `isd-studio workflows` and each head from `isd-studio heads` has a `declared_precision` field. It is `null` when the card declares no precision, and also while the head is not yet downloaded (`ready` is false), because the head catalog does not record it.
+
 If Studio's default is BF16 but the GPU cannot compute in BF16 (for example an Apple GPU on an older macOS), Studio does not fail. It runs the head at float32 and records `precision_source: "fallback"`.
 
 Whenever the precision used differs from the one the card declares, the result's `warnings` list says so in one sentence: on CPU by default, at your request, or after a fallback. Otherwise the list is empty.

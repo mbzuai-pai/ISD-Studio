@@ -158,6 +158,7 @@ def workflow_info(
             **info,
             "head_path": None,
             "ready": False,
+            "declared_precision": None,
             "setup_command": None,
             "reason": f"This head supports training seeds {list(seeds)}.",
         }
@@ -177,6 +178,8 @@ def workflow_info(
         **info,
         "head_path": path,
         "ready": model_ready and head_ready,
+        # The card's input.precision; None if it declares none or is not downloaded.
+        "declared_precision": resources.card_precision(root, path) if path else None,
         "setup_command": command,
     }
 
