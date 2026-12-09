@@ -84,6 +84,8 @@ class JobContext:
 
 
 JobHandler = Callable[[dict[str, JsonValue], JobContext], JsonValue]
+# Checks a job's parameters and project before it is queued; raises ValueError.
+JobCheck = Callable[[dict[str, JsonValue], int | None], None]
 
 
 def _owner_alive(pid: int) -> bool:
@@ -115,10 +117,16 @@ def _owner_alive(pid: int) -> bool:
 
 
 class Jobs:
-    def __init__(self, path: Path, handlers: Mapping[str, JobHandler]) -> None:
+    def __init__(
+        self,
+        path: Path,
+        handlers: Mapping[str, JobHandler],
+        checks: Mapping[str, JobCheck] | None = None,
+    ) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         self.path = path
         self.handlers = handlers
+        self.checks = checks or {}
         self._lock = threading.RLock()
         self._contexts: dict[int, JobContext] = {}
         self._closed = False
@@ -191,6 +199,13 @@ class Jobs:
     ) -> dict[str, JsonValue]:
         if operation not in self.handlers:
             raise ValueError(f"Unknown job operation: {operation}")
+        check = self.checks.get(operation)
+        if check is not None:
+            # A request that cannot run is refused now, not queued to fail later.
+            try:
+                check(parameters, project_id)
+            except TypeError as exc:
+                raise ValueError(str(exc)) from exc
         with self._lock:
             if self._closed:
                 raise RuntimeError("The runtime is shutting down")

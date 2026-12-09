@@ -87,8 +87,9 @@ def catalog_path(root: Path) -> Path:
 def head_catalog(root: Path) -> list[dict[str, Any]]:
     manifest = catalog_path(root)
     if not manifest.is_file():
+        command = rl.setup_command("--model-resources", "catalog")
         raise FileNotFoundError(
-            "Head catalog unavailable offline. Run the catalog setup command."
+            f"Head catalog unavailable offline. Run in a terminal:\n  {command}"
         )
     return list(json.loads(manifest.read_text())["heads"])
 

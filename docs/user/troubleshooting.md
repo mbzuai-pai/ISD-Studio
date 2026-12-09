@@ -7,8 +7,9 @@ Find the message you see in the left column. Messages from the example script st
 | Message or symptom | What it means and what to do |
 | --- | --- |
 | `the local Studio service did not start` | Studio's Python environment is missing or incomplete. Run `uv sync --locked --extra runtime` from the `ISD-Studio` folder, then run the example again with `uv run --no-sync`. |
-| `... resources unavailable offline. Run the setup command shown for this workflow.` or `10M-Alpha (f45fbee7) is unavailable offline` | The RiboLoop provider is not set up in the data folder that Studio is using. Run step 4 of [Install](install.md). If you set `ISD_STUDIO_DATA_DIR` during setup, set the same value in this terminal too. |
-| `Install the selected dictionary and its pinned backbone using Atlas setup.` | The SAE for the Interpret tutorial is not set up. Run step 5 of [Install](install.md). |
+| `rna_classification resources are unavailable offline. Run in a terminal:` or `10M-Alpha (f45fbee7) is unavailable offline. Run in a terminal:`, followed by one or two commands | The RiboLoop provider, its checkpoint or the workflow's prediction head is not set up in the data folder that Studio is using. Run the commands shown, one after the other, or follow step 4 of [Install](install.md). If you set `ISD_STUDIO_DATA_DIR` during setup, set the same value in this terminal too. |
+| `RiboLoop-SAE-10M16X-Final and its pinned backbone are unavailable offline. Run in a terminal:`, followed by a command | The SAE for the Interpret tutorial is not set up. Run the command shown, or step 5 of [Install](install.md). |
+| `Head catalog unavailable offline. Run in a terminal:`, followed by a command | The list of released prediction heads is not downloaded yet. Run the command shown. |
 | `Evidence reports cached:` shows fewer than 72 | The Atlas setup was interrupted. Run the step 5 command again; it resumes. |
 | `... already exists. Choose a new --out folder.` | The example never overwrites earlier results. Choose another folder or leave out `--out` to get a new time-stamped one. |
 | A setup command stops before its final `ready` line | Usually a network interruption. Run the same command again; completed downloads are kept. |
@@ -37,10 +38,15 @@ The comparison table at the end of each run lists every check as `pass`, `FAIL`,
 
 ## Input errors
 
+Studio checks a job's parameters and sequences when you submit it. A request that cannot run is refused at once, with `HTTP 422` and one of these messages, and no job is created. The REST API, the Python library, the command line and the MCP server give the same message.
+
 | Message | What to do |
 | --- | --- |
-| `Enter one RNA sequence using A, C, G and U.` | The sequence contains another letter, such as T, N or a gap symbol. Convert DNA to RNA (T to U) and remove ambiguous bases. Lower-case letters, spaces and line breaks are accepted. |
-| `Enter a sequence between 1 and 1,022 nucleotides.` | RiboLoop's context length is 1,022 nucleotides. Split longer RNAs into windows. Some heads accept less: secondary structure up to 499 nucleotides, PUM2 binding exactly 100. |
+| `Enter one RNA sequence using A, C, G and U.`, or `Record 'ID': Enter one RNA sequence using A, C, G and U.` | The sequence, or the record with that ID, contains another letter, such as T, N or a gap symbol. Convert DNA to RNA (T to U) and remove ambiguous bases. Lower-case letters, spaces and line breaks are accepted. For a training job, the record is in the imported dataset: correct the file and import it again. |
+| `Enter a sequence between 1 and 1,022 nucleotides.` | RiboLoop's context length is 1,022 nucleotides. Split longer RNAs into windows. |
+| `Record 'ID' has 99 nucleotides; rna_protein_binding accepts exactly 100 nucleotides per record.` | The workflow's head accepts a narrower range than the backbone: secondary structure 1–499 nucleotides, PUM2 binding exactly 100. Choose another workflow for this record, or trim or extend it. |
+| `Record ID 'ID' is used more than once. Each record needs a unique, nonempty ID.` | Give every record in the request a different ID. |
+| `Invalid parameters for models.predict: records: Field required` | A parameter is missing, misspelled or of the wrong type. The message names each one (`records.0.sequence` is the sequence of the first record). Compare your parameters file with the examples in [Scripts and AI agents](interfaces.md). |
 
 ## Reporting a problem
 

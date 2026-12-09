@@ -99,16 +99,23 @@ def checked_variants(sequence: str, variants: Any) -> list[dict[str, Any]]:
     return mapped
 
 
-def predict_batch(
+def length_range(minimum: int, maximum: int) -> str:
+    """'exactly 100' or '1–1,022', for messages about accepted input lengths."""
+    if minimum == maximum:
+        return f"exactly {minimum:,}"
+    return f"{minimum:,}–{maximum:,}"
+
+
+def checked_request(
     workflow: str,
     model: str,
     records: list[dict[str, Any]],
     *,
     seed: int | None = None,
     depth: int | None = None,
-    device: str = "cpu",
-    context: models.ExecutionContext | None = None,
-) -> dict[str, Any]:
+) -> tuple[dict[str, Any], int | None, list[dict[str, Any]]]:
+    """Check a prediction request without running a model: the workflow's settings,
+    then each record's ID, sequence, length and substitutions."""
     root = rl.data_root()
     if workflow == "mutation_effect" and seed is not None:
         raise ValueError("Masked mutation scoring has no trained head or seed.")
@@ -122,17 +129,57 @@ def predict_batch(
     for r in checked:
         n = len(r["sequence"])
         if not info["min_length"] <= n <= info["max_length"]:
+            accepted = length_range(info["min_length"], info["max_length"])
             raise ValueError(
-                f"{workflow} accepts {info['min_length']}–{info['max_length']} nucleotides per record."
+                f"Record {r['id']!r} has {n:,} nucleotides; {workflow} accepts "
+                f"{accepted} nucleotides per record."
             )
         if workflow == "mutation_effect":
             r["variants"] = checked_variants(r["sequence"], r.get("variants"))
         elif r.get("variants"):
             raise ValueError("Substitutions apply only to mutation_effect.")
-    if not info["ready"]:
-        raise FileNotFoundError(
-            f"{workflow} resources unavailable offline. Run the setup command shown for this workflow."
+    return info, selected, checked
+
+
+def missing_resources(root: Path, model: str, info: dict[str, Any]) -> str:
+    """Name the terminal commands that set up a workflow's missing files."""
+    commands = []
+    revision = resources.active_revision(root, model)
+    if not rl.runtime_ready(root) or not resources.has_files(
+        resources.checkpoint_path(root, model, revision), rl.MODEL_FILES
+    ):
+        commands.append(
+            rl.setup_command("--model-resources", "download", model, revision)
         )
+    path = info["head_path"]
+    if path and not resources.has_files(
+        root / rl.HEAD_REVISION, resources.head_files(path, model)
+    ):
+        commands.append(rl.setup_command("--model-resources", "head", path))
+    return run_in_terminal(f"{info['id']} resources are unavailable offline.", commands)
+
+
+def run_in_terminal(problem: str, commands: list[str]) -> str:
+    """A message that ends with setup commands, one per line, ready to copy."""
+    return f"{problem} Run in a terminal:" + "".join(f"\n  {c}" for c in commands)
+
+
+def predict_batch(
+    workflow: str,
+    model: str,
+    records: list[dict[str, Any]],
+    *,
+    seed: int | None = None,
+    depth: int | None = None,
+    device: str = "cpu",
+    context: models.ExecutionContext | None = None,
+) -> dict[str, Any]:
+    root = rl.data_root()
+    info, selected, checked = checked_request(
+        workflow, model, records, seed=seed, depth=depth
+    )
+    if not info["ready"]:
+        raise FileNotFoundError(missing_resources(root, model, info))
     options = {"workflow": workflow, "task": info["task"], "seed": info["seed"]}
     result = models.run_model(
         "predict", model, checked, device, selected, options, context

@@ -78,7 +78,8 @@ def check_device(params: dict[str, JsonValue], context: JobContext) -> JsonValue
     python = riboloop.python_path(riboloop.data_root())
     if not python.is_file():
         raise FileNotFoundError(
-            "Install the optional RiboLoop environment to run the PyTorch device check."
+            "The PyTorch device check needs the optional RiboLoop environment, which is "
+            f"unavailable offline. Run in a terminal:\n  {riboloop.setup_command()}"
         )
     dtype = params.get("dtype", "float32")
     if dtype not in ("float32", "float64"):

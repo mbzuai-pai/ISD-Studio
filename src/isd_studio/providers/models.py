@@ -53,20 +53,19 @@ def mapped_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     seen = set()
     for record in records:
         identifier = record.get("id")
-        if (
-            not isinstance(identifier, str)
-            or not identifier.strip()
-            or identifier in seen
-        ):
+        if not isinstance(identifier, str) or not identifier.strip():
             raise ValueError("Each record needs a unique, nonempty ID.")
+        if identifier in seen:
+            raise ValueError(
+                f"Record ID {identifier!r} is used more than once. Each record "
+                "needs a unique, nonempty ID."
+            )
         seen.add(identifier)
-        result.append(
-            {
-                **record,
-                "id": identifier,
-                "sequence": rl.normalize_sequence(record.get("sequence")),
-            }
-        )
+        try:
+            sequence = rl.normalize_sequence(record.get("sequence"))
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Record {identifier!r}: {exc}") from exc
+        result.append({**record, "id": identifier, "sequence": sequence})
     return result
 
 
@@ -85,8 +84,10 @@ def run_model(
     if not rl.runtime_ready(root) or not resources.has_files(
         checkpoint, rl.MODEL_FILES
     ):
+        command = rl.setup_command("--model-resources", "download", model, rev)
         raise FileNotFoundError(
-            f"{model} ({rev[:8]}) is unavailable offline. Run the download command in Models."
+            f"{model} ({rev[:8]}) is unavailable offline. Run in a terminal:"
+            f"\n  {command}"
         )
     if device not in {"cpu", "mps", "cuda"}:
         raise ValueError("Select cpu, mps or cuda for local inference.")
