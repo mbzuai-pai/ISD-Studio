@@ -123,6 +123,13 @@ def run_model(
             raise RuntimeError(
                 f"RiboLoop failed: {error.splitlines()[-1] if error else process.returncode}"
             )
+    output = json.loads(stdout)
+    # A worker may return {"records": [...], ...} with facts about the run itself.
+    worker = (
+        {k: v for k, v in output.items() if k != "records"}
+        if isinstance(output, dict)
+        else {}
+    )
     return {
         "model": model,
         "model_id": resources.model_id(model),
@@ -134,7 +141,8 @@ def run_model(
         "torch": torch_build.installed_version(root / rl.RUNTIME_REVISION),
         "depth": depth,
         "fixed_depth": None if model.endswith("Alpha") else 5,
-        "records": json.loads(stdout),
+        "records": output["records"] if isinstance(output, dict) else output,
+        **({"worker": worker} if worker else {}),
     }
 
 

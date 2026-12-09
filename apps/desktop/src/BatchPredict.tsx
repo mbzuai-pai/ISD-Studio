@@ -17,6 +17,7 @@ import {
 import { type HeadCatalog, ModelCatalog } from "./ModelCatalog";
 import { PathText } from "./pages/predict/PathText";
 import { PredictionResults } from "./pages/predict/PredictionResults";
+import { declaredPrecision } from "./pages/predict/precision";
 import { commandWrap } from "./pages/predict/styles";
 import {
 	type Artifact,
@@ -119,6 +120,8 @@ export function BatchPredict({
 	const [choice, setChoice] = useState("");
 	const [seed, setSeed] = useState("");
 	const [device, setDevice] = useState("auto");
+	// "" is the runtime's default for the device; only another choice is sent.
+	const [precision, setPrecision] = useState("");
 	const [variantText, setVariantText] = useState("");
 	const [error, setError] = useState("");
 	const [pending, setPending] = useState(false);
@@ -164,6 +167,11 @@ export function BatchPredict({
 		: (workflows.find((w) => w.id === choice) ??
 			workflows.find((w) => w.ready) ??
 			workflows[0]);
+	// Offered only for a released head whose card declares bfloat16, which can run at bfloat16 or float32. Hidden
+	// when the listing does not say (older runtimes) and for every other head, which runs at float32.
+	const choosePrecision =
+		!artifact && declaredPrecision(workflow) === "bfloat16";
+	const chosenPrecision = choosePrecision ? precision : "";
 	const low = workflow?.min_length ?? 1;
 	const high = workflow?.max_length ?? selectedModel?.max_length ?? 1022;
 	const outside = (w: { min_length: number; max_length: number }) =>
@@ -275,6 +283,7 @@ export function BatchPredict({
 						records,
 						...(workflow.seed != null ? { seed: workflow.seed } : {}),
 						...(workflow.depth != null ? { depth: workflow.depth } : {}),
+						...(chosenPrecision ? { precision: chosenPrecision } : {}),
 					},
 					device,
 				);
@@ -339,6 +348,7 @@ export function BatchPredict({
 								setModel(e.target.value);
 								setChoice("");
 								setSeed("");
+								setPrecision("");
 							}}
 						>
 							{predictModels.map((m) => (
@@ -363,6 +373,7 @@ export function BatchPredict({
 							onChange={(e) => {
 								setChoice(e.target.value);
 								setSeed("");
+								setPrecision("");
 							}}
 						>
 							{/* Without workflows the select would show its first trained head as if it were chosen. */}
@@ -425,6 +436,22 @@ export function BatchPredict({
 							))}
 						</NativeSelect>
 					</Field>
+					{choosePrecision && (
+						<Field
+							label="Precision"
+							className="col-span-2"
+							hint="The head card declares bfloat16. Default: bfloat16 on a GPU that supports it, otherwise float32."
+						>
+							<NativeSelect
+								value={precision}
+								onChange={(e) => setPrecision(e.target.value)}
+							>
+								<option value="">Default for this device</option>
+								<option value="float32">float32</option>
+								<option value="bfloat16">bfloat16</option>
+							</NativeSelect>
+						</Field>
+					)}
 				</div>
 				{(workflow || artifact) && (
 					<div className="relative rounded-md bg-ink-3/50 px-3 py-2.5 text-xs text-quiet">
@@ -533,6 +560,7 @@ export function BatchPredict({
 						<>
 							<Kbd mod>↵</Kbd> runs {rows.length.toLocaleString("en-US")}{" "}
 							records on {deviceName}
+							{chosenPrecision && ` at ${chosenPrecision}`}
 						</>
 					)
 				}
