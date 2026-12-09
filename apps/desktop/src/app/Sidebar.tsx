@@ -21,6 +21,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import type { PageName, Project } from "@/science";
 import { navGroups } from "./nav";
+import { noticesLabel } from "./notices";
 
 export type RuntimeState =
 	| "browser"
@@ -44,6 +45,7 @@ export type SidebarProps = {
 	runtimeMessage?: string;
 	onRetry: () => void;
 	providerReady: boolean | null;
+	onNotices: () => void;
 };
 
 function initials(name: string) {
@@ -273,7 +275,10 @@ function RuntimeStatus({
 	);
 }
 
-/** The app's left column: brand, project switcher, grouped navigation, runtime status, provider and version. */
+/**
+ * The app's left column: brand, project switcher, grouped navigation, runtime status, provider, version and the
+ * licences and third-party notices.
+ */
 export function Sidebar(props: SidebarProps) {
 	const { page, onNavigate, runningCount, collapsed } = props;
 	return (
@@ -453,6 +458,15 @@ export function Sidebar(props: SidebarProps) {
 								v{__APP_VERSION__}
 							</span>
 						</div>
+					)}
+					{!collapsed && (
+						<button
+							type="button"
+							onClick={props.onNotices}
+							className="justify-self-start rounded-xs text-left text-2xs text-quiet underline decoration-transparent underline-offset-[3px] outline-none transition-colors duration-150 hover:text-chalk hover:decoration-line-2 focus-visible:ring-2 focus-visible:ring-ring/60"
+						>
+							{noticesLabel}
+						</button>
 					)}
 				</div>
 			</nav>
