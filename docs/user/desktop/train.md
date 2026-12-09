@@ -23,7 +23,7 @@ Only the head is trained; the backbone stays frozen. The other split strategies 
 
 ### Read the result
 
-**Held-out test metrics** gives one tile per metric, scored once on the test records. Each tile says how far the probe is from the baseline, the training mean for regression or the most common training label for classification, and whether that is better. For a regression probe the tiles are MAE, RMSE, R², Spearman correlation and the calibration slope; for a classifier, accuracy and macro F1. Warnings, for example a probe that does worse than its baseline, appear above the tiles.
+**Held-out test metrics** gives one tile per metric, scored once on the test records. Where the baseline has a value, a tile says how far the probe is from it and whether that is better; the baseline is the training mean for regression and the most common training label for classification. For a regression probe the tiles are MAE, RMSE, R2 (R²), Spearman, which is not defined for the baseline, and the calibration slope; for a classifier, accuracy and macro F1. Warnings, for example a probe that does worse than its baseline, appear above the tiles.
 
 ![Held-out test metrics of a demonstration regression head: MAE, RMSE, R² and Spearman tiles compared with the baseline, the calibration slope, and the head's provenance and export.](img/train-metrics.png){ width="799" }
 

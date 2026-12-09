@@ -1,10 +1,10 @@
 # ISD Studio
 
-ISD Studio is a local workspace for scientific AI that you can inspect. It runs foundation models on your own computer to **predict** properties of biological sequences, **interpret** what the model has learned, and **train** small predictors on your own labelled data with held-out evaluation. Every result records the model revision, settings and data it came from. You use it from a desktop app, or through a local service from the command line, Python, its REST API or an AI agent.
+ISD Studio is a local workspace for scientific AI that you can inspect. It runs foundation models on your own computer to **predict** properties of biological sequences, **interpret** what the model has learned, and **train** small predictors on your own labelled data with held-out evaluation. Every result records the model revision, settings and data it came from. Studio runs as a local service that you use from the command line, from Python, through its REST API or from an AI agent, and it has a desktop app.
 
 The first supported models are [RiboLoop](https://github.com/mbzuai-pai/RiboLoop) RNA foundation models, an optional provider obtained separately under noncommercial licences.
 
-> **Status: in development, before the first release.** Names, interfaces and numbers can still change. Track progress in [issues](https://github.com/mbzuai-pai/ISD-Studio/issues) and [milestones](https://github.com/mbzuai-pai/ISD-Studio/milestones).
+> **Status: in development, before the first release.** Desktop installers are not published yet, and names, interfaces and numbers can still change. Track progress in [issues](https://github.com/mbzuai-pai/ISD-Studio/issues) and [milestones](https://github.com/mbzuai-pai/ISD-Studio/milestones).
 
 ## Try it
 

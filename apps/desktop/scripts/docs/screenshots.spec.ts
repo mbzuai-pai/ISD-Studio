@@ -3,14 +3,19 @@ import { fileURLToPath } from "node:url";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 
 // Writes the screenshots of the user guide's "Desktop app" pages to docs/user/desktop/img/, with stable names, from
-// the development preview's demonstration workspace (/?fixture). Every name, number and file in them is made-up
-// demonstration data; the guide says so. Run from apps/desktop with
+// the development preview's demonstration workspace (/?fixture). Its data, devices, errors and Atlas evidence are
+// invented; the guide says so. Run from apps/desktop, with no `npm run dev` running in this folder (Vite refuses a
+// second dev server here), with
 //
 //     npx playwright test --config scripts/docs/playwright.config.ts
 //
 // and commit the changed images. Each image is a viewport or the box around one part of a page; the walk fails if a
-// page no longer reaches the state an image shows. The accessibility tree of each captured part goes to the
-// git-ignored shots/docs/aria/, to check the control names the guide quotes.
+// page no longer reaches the state an image shows. The walk also writes the accessibility tree of each captured part
+// to shots/docs/aria/, to check the control names the guide quotes, and Playwright's output to shots/docs/.results/;
+// both are git-ignored.
+//
+// Two runs on one computer give identical files, but fonts are rendered differently on each operating system, so a
+// run elsewhere can change images by a few pixels. The committed images were made on macOS 15 on Apple Silicon.
 
 const images = fileURLToPath(
 	new URL("../../../../docs/user/desktop/img/", import.meta.url),

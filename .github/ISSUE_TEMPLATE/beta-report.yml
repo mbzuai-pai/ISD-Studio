@@ -30,7 +30,7 @@ body:
       label: How did you install Studio?
       options:
         - From source, following the installation guide
-        - From source, and the desktop app from its installer
+        - From source, and the desktop app from a build provided with my invitation
         - Other (describe below)
     validations:
       required: true

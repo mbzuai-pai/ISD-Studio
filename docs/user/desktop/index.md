@@ -1,6 +1,6 @@
 # The desktop app
 
-The desktop app runs the same scientific workflows as the [tutorials](../tutorials/predict.md), in a window instead of a terminal. It starts Studio's local service itself when it opens and stops it when it closes, so you do not need `isd-studio serve`. It keeps projects, datasets, jobs and results in the same data folder as the command line (see step 3 of [Install](../install.md)).
+The desktop app runs the same scientific workflows as the [tutorials](../tutorials/predict.md), in a window instead of a terminal. It is on the `main` branch and described here, but its installers are not published yet: see [Get the app](#get-the-app). It starts Studio's local service itself when it opens and stops it when it closes, so you do not need `isd-studio serve`. It keeps projects, datasets, jobs and results in the same data folder as the command line (see step 3 of [Install](../install.md)).
 
 This part of the guide walks through the app page by page:
 
@@ -12,11 +12,13 @@ This part of the guide walks through the app page by page:
 | [Atlas](atlas.md) | Inspect where a learned feature fires, beside attention and published evidence. The story of the [Interpret tutorial](../tutorials/interpret.md). |
 
 !!! note "The screenshots show demonstration data"
-    The screenshots in this part come from the app's development preview, which runs on a made-up demonstration workspace instead of the model. Every project, file name, sequence, number and file path in them is invented to show the layout. They are not results of RiboLoop or of any experiment, and they do not match the tutorials. The tutorials give the real numbers, and the text on these pages says what you should see when you repeat a tutorial in the app.
+    The screenshots in this part come from the app's development preview, which runs on a made-up demonstration workspace instead of the model. Its projects, file names, sequences, records, numbers, file paths, devices (such as `cuda:0`), error messages and Atlas evidence are invented to show the layout. They are not results of RiboLoop or of any experiment, and they do not match the tutorials. The tutorials give the real numbers, and the text on these pages says what you should see when you repeat a tutorial in the app.
 
-## Install the app
+## Get the app
 
-Follow [Install](../install.md#desktop-app). The app needs the same optional RiboLoop files as the tutorials. When a file is missing, the page that needs it shows the command that sets it up; copy it and run it in a terminal (PowerShell on Windows). Each command shows the licences and asks for your consent before it downloads anything.
+Signed installers for macOS, Windows and Linux will be published with Studio's first release; they are not available yet. Until then, you can build the app from source, unsigned, as described in the developer guide's [Desktop packages](https://github.com/mbzuai-pai/ISD-Studio/blob/main/docs/development/desktop-packaging.md#build-on-the-target-platform), or follow the same workflows from the command line, Python or an AI agent ([Scripts and AI agents](../interfaces.md)).
+
+The app needs the same optional RiboLoop files as the tutorials ([Install](../install.md), steps 4 and 5). When a file is missing, the page that needs it shows the command that sets it up; copy it and run it in a terminal (PowerShell on Windows). Each command shows the licences and asks for your consent before it downloads anything.
 
 ## The window
 
@@ -36,7 +38,7 @@ At the bottom, **Local runtime** says whether the window is connected to its ser
 
 ## Where results go
 
-Every job and result is stored in the active project, in Studio's data folder, and stays there when you close the app. The export buttons write copies to your Downloads folder: results as `isd-studio-results.json` (or `.csv` or `.tsv`), a single-sequence prediction as `isd-studio-prediction.json`, and a comparison report as a new folder named `isd-studio-comparison`. An existing file or folder is never replaced: the next one is numbered, as in `isd-studio-results-2.json`. The page shows where each export went.
+Every job and result is stored in the active project, in Studio's data folder, and stays there when you close the app. The export buttons write copies to your Downloads folder: results and saved heads (**Export saved head**) as `isd-studio-results.json` (or `.csv` or `.tsv`), a single-sequence prediction as `isd-studio-prediction.json`, and a comparison report as a new folder named `isd-studio-comparison`. An existing file or folder is never replaced: the next one is numbered, as in `isd-studio-results-2.json`. The page shows where each export went.
 
 ## Licences and third-party notices
 

@@ -2,7 +2,7 @@
 
 Thank you for testing ISD Studio before its first release. This page tells you what to test, how long it takes and how to report what you find.
 
-This beta covers Studio installed from source, with its command line, Python library, REST API and MCP server, and the desktop app.
+This beta covers Studio installed from source, with its command line, Python library, REST API and MCP server. The desktop app is described in this guide, but its installers are not published yet: test it only if your invitation includes a build of it.
 
 ## What we want to learn
 
@@ -33,7 +33,7 @@ Note the time when you start each step, and keep the terminal output until you h
 | 3 | Work through [Interpret](tutorials/interpret.md). | As for Predict. This example is the most sensitive to differences between computers, so the size of any difference is especially useful. |
 | 4 | Work through [Train](tutorials/train.md). | As for Predict. |
 | 5 | Disconnect from the network (turn off Wi-Fi) and run `uv run --no-sync python examples/run_project.py predict` again. Studio is designed to work offline after setup, but this has been checked only on macOS, and not by switching the network off (see [Working offline](install.md#working-offline)). | Whether it still matches. Any message about the network, even if the example matched. |
-| 6 | Optional: install the desktop app and repeat one tutorial in it, following [The desktop app](desktop/index.md). | Your installer and system. Which tutorial you repeated, and whether the app showed the tutorial's numbers. Any control you could not find or that behaved differently from the page. |
+| 6 | Optional, if your invitation includes a build of the desktop app: repeat one tutorial in it, following [The desktop app](desktop/index.md). | The build's file name and your system. Which tutorial you repeated, and whether the app showed the tutorial's numbers. Any control you could not find or that behaved differently from the page. |
 | 7 | Optional: follow [Scripts and AI agents](interfaces.md) to run a prediction and train a probe from the command line, Python, REST or MCP. | Which interfaces you tried. Any command whose output differed from the page or that you could not follow. |
 | 8 | Optional: try Studio on a small set of your own published or synthetic sequences. | What you tried, what worked and what you missed. |
 

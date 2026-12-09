@@ -39,12 +39,12 @@ The row marked **In use** under **Datasets** is the dataset that Predict, Train 
 
 ## Follow jobs
 
-Every run on Predict, Train, Compare and Atlas is a **job** of the active project. (A Single sequence prediction is not a job: it runs at once and does not appear on the Jobs page.) A page that starts a job shows its progress at the top of its results; the Jobs page lists them all.
+Every run on Predict, Train, Compare and Atlas is a **job** of the active project. (A Single sequence prediction is not a job: it runs at once and does not appear on the Jobs page.) A page that starts a job shows its progress at the top of its results; the Jobs page lists them all, including jobs submitted from scripts through the Python library or the command line, such as embeddings, which no page starts.
 
 ![The Jobs page of a demonstration project: filters by status, and a table of jobs with their status, number, operation, details, device and progress, and links to open each result.](img/jobs.png)
 
 - The filters at the top show all jobs, or only those that are running, succeeded, failed or cancelled.
-- **Open in Predict**, **Open in Train**, **Open in Compare** and **Open in Atlas** show a finished job's result on its page.
+- **Open in Predict**, **Open in Train**, **Open in Compare** and **Open in Atlas** open a job on its page, whether it succeeded, failed or was cancelled.
 - **Cancel** stops a queued or running job after you confirm with **Stop job**.
 - A failed job shows Studio's message in its row. [Troubleshooting](../troubleshooting.md) explains the common ones.
 

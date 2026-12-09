@@ -43,7 +43,7 @@ For the three 160M-Beta heads whose head card declares bfloat16, a **Precision**
 
 ### Model files and the head catalog
 
-**Model resources and head catalog**, under the results, lists the foundation models with their status, revision and licence, and lets you search the catalog of released heads by task. When the chosen model or head is not set up, the setup column shows its command under **Download 10M-Alpha · run in your terminal** or **Set up this head · run in your terminal**. Copy it, run it in a terminal, then choose **Refresh**.
+**Model resources and head catalog**, under the results, lists the foundation models with their status, revision and licence, and lets you search the catalog of released heads by task. When the chosen model or head is not set up, the setup column shows its command under **Download 10M-Alpha · run in your terminal** or **Set up this head · run in your terminal**. Copy it, run it in a terminal, then choose **Refresh** at the right of the **Model resources and head catalog** header. That section sits under the results and is closed until you open it.
 
 ![Model resources and head catalog opened: a table of foundation models with their status, revision and licence, and a search box for the head catalog.](img/predict-resources.png){ width="799" }
 
