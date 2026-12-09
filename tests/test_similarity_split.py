@@ -467,3 +467,14 @@ def test_cluster_ids_from_external_tools_become_groups(
     (tmp_path / "partial.tsv").write_text("s0\ts0\n")
     with pytest.raises(ValueError, match="every record exactly once"):
         helper.main(["groups", str(table), str(tmp_path / "partial.tsv"), str(out)])
+
+
+def test_provenance_records_the_threshold_exactly() -> None:
+    rng = random.Random(10)
+    split = split_records(
+        rows(*(random_rna(60, rng) for _ in range(6))),
+        strategy="similarity",
+        similarity_threshold=0.8123456789,
+    )
+    assert split["units"]["threshold"] == 0.8123456789
+    assert ">= 0.8123456789 (semi-global edit distance" in split["protocol"]

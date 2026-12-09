@@ -178,7 +178,7 @@ def split_records(
                         [
                             (
                                 f"{units['largest']} of {len(rows)} records form one component "
-                                f"at aligned identity >= {similarity_threshold:g}, so the "
+                                f"at aligned identity >= {float(similarity_threshold)!r}, so the "
                                 "held-out partitions could only come from the remaining "
                                 "minority. Use the group split with family or Rfam labels, or "
                                 "raise similarity_threshold."
@@ -194,7 +194,7 @@ def split_records(
                     "identity, not by shared k-mers."
                 )
             detail = (
-                f"Connected components of {similarity.RULE} >= {similarity_threshold:g} "
+                f"Connected components of {similarity.RULE} >= {float(similarity_threshold)!r} "
                 f"(semi-global edit distance, rule version {similarity.RULE_VERSION}): "
                 f"{units['count']} components, largest {units['largest']} of {len(rows)} records"
             )
