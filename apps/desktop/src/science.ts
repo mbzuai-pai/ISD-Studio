@@ -126,6 +126,17 @@ export const workflowNames: Record<string, string> = {
 	rna_protein_binding: "RNA–protein binding",
 	molecular_interface: "Molecular binding interface",
 };
+/** Human names of runtime operations, for job lists and run strips. */
+export const operationLabels: Record<string, string> = {
+	"models.predict": "Batch prediction",
+	"models.apply_probe": "Trained-head prediction",
+	"models.train_probe": "Probe training",
+	"models.embed": "Embeddings",
+	"atlas.inspect": "Atlas inspection",
+};
+export function operationLabel(operation: string) {
+	return operationLabels[operation] ?? operation;
+}
 export function numberText(n: number | null | undefined) {
 	if (n == null || !Number.isFinite(n)) return "—";
 	if (n !== 0 && (Math.abs(n) < 0.001 || Math.abs(n) >= 10000))

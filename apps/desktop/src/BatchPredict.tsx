@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
+import { RunStatus } from "./components/RunStatus";
 import { ExportResults } from "./ExportResults";
-import { JobView } from "./JobView";
 import { type HeadCatalog, ModelCatalog } from "./ModelCatalog";
 import { probabilityText } from "./prediction";
 import { ScientificControls } from "./ScientificControls";
@@ -531,11 +531,7 @@ export function BatchPredict({
 				)}
 			</div>
 			<div className="outcomes-column">
-				{job && (
-					<div className="panel pad">
-						<JobView job={job} onUpdate={onUpdate} />
-					</div>
-				)}
+				{job && <RunStatus job={job} onUpdate={onUpdate} />}
 				{output.length > 0 && job && (
 					<section className="panel pad">
 						<h3>Prediction results</h3>

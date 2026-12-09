@@ -1,0 +1,1056 @@
+// A browser stand-in for the Tauri runtime: it answers every native command the frontend makes, keeps its workspace
+// in localStorage, and advances jobs on each poll. Used by the Playwright specs (page.addInitScript(installFixture,
+// options)) and by the development preview (npm run dev, then open /?fixture). It is not part of the production
+// bundle: main.tsx imports it only behind import.meta.env.DEV.
+//
+// installFixture must stay self-contained (no imports, no module-level values), because Playwright serialises the
+// function's source into the page. Types may live outside it.
+
+export type FixtureProvider = {
+	ready: boolean;
+	/** Become ready on the second status check (exercises "Check again"). */
+	readyAfterCheck?: boolean;
+	setup_command?: string;
+	model?: string;
+	head?: string;
+	depth?: number;
+	seed?: number;
+};
+
+export type FixtureOptions = {
+	/** The workspace to start from when the browser has none stored. */
+	seed?: "empty" | "demo";
+	/**
+	 * Realistic outputs: classes taken from the dataset, long loss histories, Atlas tracks over the whole sequence,
+	 * jobs that take several polls. Off for the specs, whose assertions use the plain outputs.
+	 */
+	rich?: boolean;
+	/** The RiboLoop provider reported to Single sequence. */
+	provider?: FixtureProvider;
+	/** A fixed Single sequence prediction. Only its sequence is accepted, and an export must match it exactly. */
+	prediction?: { sequence: string } & Record<string, unknown>;
+	/** Milliseconds every native call waits, so loading states show. */
+	latency?: number;
+	/** localStorage key of the workspace (default "test-store", which the specs read). */
+	storeKey?: string;
+	/** Start from the seed even if a workspace is stored. */
+	reset?: boolean;
+	/**
+	 * Answer only the commands Single sequence uses (connect_runtime, riboloop_status, predict_sequence,
+	 * export_prediction); any other native call throws "Unexpected invocation", so a spec notices when a page reaches
+	 * for the project runtime.
+	 */
+	strict?: boolean;
+	/** Extra milliseconds before particular scientific_request actions answer, e.g. { projects: 800 }. */
+	delay?: Record<string, number>;
+	/** scientific_request actions that fail, e.g. ["projects"]. */
+	fail?: string[];
+	/** Add a dataset with this many generated records to the first project. Records are generated, never stored. */
+	largeDataset?: number;
+	/** Serve records without sequences, to exercise the page error boundary. */
+	malformedRecords?: boolean;
+};
+
+export function installFixture(options: FixtureOptions = {}) {
+	type Row = Record<string, unknown>;
+	type Rec = {
+		id: string;
+		sequence: string;
+		target: string | null;
+		split: string | null;
+		group: string | null;
+	};
+	type Job = {
+		id: number;
+		operation: string;
+		parameters: Row;
+		project_id: number | null;
+		device: string;
+		progress: number;
+		message: string;
+		status: string;
+		error: string | null;
+		result: Row | null;
+		hold?: boolean;
+	};
+	type Dataset = {
+		id: number;
+		project_id: number;
+		name: string;
+		source: string;
+		record_count: number;
+	};
+	type Artifact = {
+		id: number;
+		project_id: number;
+		name: string;
+		kind: string;
+		path: string;
+	};
+	type Store = {
+		projects: { id: number; name: string }[];
+		datasets: Dataset[];
+		records: Record<string, Rec[]>;
+		jobs: Job[];
+		artifacts: Artifact[];
+	};
+	const rich = !!options.rich;
+	// Id of the generated dataset added by options.largeDataset.
+	const LARGE = 9999;
+	const key = options.storeKey ?? "test-store";
+
+	// A small seeded generator, so the demo looks the same on every load.
+	function random(seed: number) {
+		let a = seed >>> 0;
+		return () => {
+			a = (a + 0x6d2b79f5) >>> 0;
+			let t = a;
+			t = Math.imul(t ^ (t >>> 15), t | 1);
+			t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+			return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+		};
+	}
+	function hash(text: string) {
+		let h = 2166136261;
+		for (let i = 0; i < text.length; i++)
+			h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+		return h >>> 0;
+	}
+	function rna(length: number, rand: () => number) {
+		const gc = "GGCCGCAGCU";
+		let s = "";
+		for (let i = 0; i < length; i++)
+			s +=
+				rand() < 0.62
+					? gc[Math.floor(rand() * gc.length)]
+					: "AU"[Math.floor(rand() * 2)];
+		return s;
+	}
+	const classes = [
+		{ name: "tRNA", prefix: "trna", length: [72, 78] },
+		{ name: "5S rRNA", prefix: "rrn5", length: [110, 120] },
+		{ name: "snoRNA", prefix: "snord", length: [64, 98] },
+		{ name: "miRNA precursor", prefix: "mir", length: [60, 86] },
+		{ name: "riboswitch", prefix: "rbsw", length: [88, 118] },
+	];
+
+	function demoStore(): Store {
+		const rand = random(20261209);
+		const records: Rec[] = [];
+		const splits = ["train", "train", "train", "train", "validation", "test"];
+		for (let i = 0; i < 36; i++) {
+			const c = classes[i % classes.length];
+			const length =
+				c.length[0] + Math.floor(rand() * (c.length[1] - c.length[0] + 1));
+			records.push({
+				id: `${c.prefix}-${String(101 + Math.floor(rand() * 880)).padStart(4, "0")}`,
+				sequence:
+					i === 0
+						? "GCGGAUUUAGCUCAGUUGGGAGAGCGCCAGACUGAAGAUCUGGAGGUCCUGUGUUCGAUCCACAGAAUUCGCACCA"
+						: rna(length, rand),
+				target: c.name,
+				split: splits[Math.floor(i / 5) % splits.length],
+				group: `family-${1 + (i % 7)}`,
+			});
+		}
+		const holdout: Rec[] = [];
+		for (let i = 0; i < 12; i++)
+			holdout.push({
+				id: `ho26-${String(i + 1).padStart(3, "0")}`,
+				sequence: rna(64 + Math.floor(rand() * 52), rand),
+				target: null,
+				split: null,
+				group: null,
+			});
+		const screen: Rec[] = records
+			.slice(0, 24)
+			.map((r, i) => ({ ...r, id: `scr-${String(i + 1).padStart(3, "0")}` }));
+		const job = (
+			j: Partial<Job> & Pick<Job, "id" | "operation" | "status">,
+		): Job => ({
+			parameters: {},
+			project_id: 1,
+			device: "cuda:0",
+			progress: 1,
+			message: "",
+			error: null,
+			result: null,
+			...j,
+		});
+		return {
+			projects: [
+				{ id: 1, name: "ncRNA pilot" },
+				{ id: 2, name: "Riboswitch screen" },
+				{ id: 3, name: "PUM2 binding" },
+			],
+			datasets: [
+				{
+					id: 1,
+					project_id: 1,
+					name: "rfam-pilot.csv",
+					source: "rfam-pilot.csv",
+					record_count: records.length,
+				},
+				{
+					id: 2,
+					project_id: 1,
+					name: "holdout-2026.fasta",
+					source: "holdout-2026.fasta",
+					record_count: holdout.length,
+				},
+				{
+					id: 3,
+					project_id: 2,
+					name: "screen-plate-1.tsv",
+					source: "screen-plate-1.tsv",
+					record_count: screen.length,
+				},
+			],
+			records: { 1: records, 2: holdout, 3: screen },
+			jobs: [
+				job({
+					id: 4,
+					operation: "models.embed",
+					status: "running",
+					progress: 0.62,
+					message: "Embedding records · 22 / 36",
+					hold: true,
+					parameters: { dataset_id: 1, model: "10M-Alpha" },
+				}),
+				job({
+					id: 3,
+					operation: "atlas.inspect",
+					status: "cancelled",
+					progress: 0.4,
+					device: "cpu",
+					message: "Cancelled by request",
+					parameters: {
+						sae: "fixture-sae",
+						feature: 117,
+						sequence: records[0].sequence,
+						stages: [1, 3],
+					},
+				}),
+				job({
+					id: 2,
+					operation: "models.train_probe",
+					status: "failed",
+					progress: 0.35,
+					message: "Training stopped at epoch 7 of 20",
+					error:
+						"CUDA out of memory: tried to allocate 2.1 GiB on cuda:0 (1.6 GiB free of 24 GiB). Lower the batch size or run on CPU.",
+					parameters: {
+						dataset_id: 1,
+						name: "MLP probe",
+						model: "10M-Alpha",
+						task: "classification",
+						architecture: "mlp",
+					},
+				}),
+				job({
+					id: 1,
+					operation: "models.embed",
+					status: "succeeded",
+					message: "Embedded 12 records",
+					device: "cpu",
+					parameters: { dataset_id: 2, model: "10M-Alpha" },
+				}),
+			],
+			artifacts: [],
+		};
+	}
+	const empty = (): Store => ({
+		projects: [],
+		datasets: [],
+		records: {},
+		jobs: [],
+		artifacts: [],
+	});
+	const read = (): Store => {
+		const raw = localStorage.getItem(key);
+		if (!raw) return options.seed === "demo" ? demoStore() : empty();
+		const s = JSON.parse(raw) as Store;
+		return { ...empty(), ...s };
+	};
+	const persist = (s: Store) => localStorage.setItem(key, JSON.stringify(s));
+	try {
+		if (options.reset || !localStorage.getItem(key)) persist(read());
+	} catch {
+		// about:blank and other opaque documents have no storage; the fixture only matters on the app's own pages.
+	}
+
+	const sae = {
+		id: "fixture-sae",
+		model: "10M-Alpha",
+		stage: "Final",
+		revision: "fixture-sae-rev",
+		license: "CC-BY-NC-4.0",
+		source: "fixture source",
+		ready: true,
+		feature_count: rich ? 4096 : 128,
+		attention_calls: rich ? 12 : 2,
+		attention_heads: rich ? 20 : 2,
+		stages: [1, 2, 3],
+		setup_command: "",
+	};
+	const concepts = rich
+		? [
+				[
+					"hairpin",
+					"Hairpin",
+					"A stem closed by a loop of unpaired nucleotides.",
+				],
+				[
+					"internal_loop",
+					"Internal loop",
+					"Unpaired nucleotides on both strands of a stem.",
+				],
+				["bulge", "Bulge", "Unpaired nucleotides on one strand of a stem."],
+				[
+					"multiloop",
+					"Multibranch junction",
+					"Three or more stems meeting at one loop.",
+				],
+				[
+					"gnra",
+					"GNRA tetraloop",
+					"A four-nucleotide loop with the GNRA sequence.",
+				],
+				[
+					"pseudoknot",
+					"Pseudoknot",
+					"Loop nucleotides pairing outside their stem.",
+				],
+				["kink_turn", "Kink-turn", "A sharp bend at a three-nucleotide bulge."],
+				["t_loop", "T-loop", "The tRNA T-arm loop motif."],
+			].map(([id, name, definition]) => ({
+				id,
+				name,
+				definition,
+				source: "riboloop-atlas-2026.11",
+			}))
+		: [
+				{
+					id: "hairpin",
+					name: "Hairpin",
+					definition: "Fixture structural annotation",
+					source: "fixture-release",
+				},
+			];
+	const features = rich
+		? concepts.flatMap((c, i) =>
+				[23, 117, 305, 811, 1290].slice(0, 2 + (i % 4)).map((index, k) => ({
+					index: index + i * 37 + k,
+					concepts: [{ id: c.id, name: c.name }],
+				})),
+			)
+		: [{ index: 23, concepts: [{ id: "hairpin", name: "Hairpin" }] }];
+	const split = {
+		counts: { train: 4, validation: 2, test: 2 },
+		strategy: "predefined",
+		seed: 42,
+		dataset_fingerprint: "fixture-dataset",
+		protocol: "fixture protocol",
+	};
+
+	function datasetRecords(s: Store, datasetId: unknown) {
+		return s.records[String(datasetId)] ?? [];
+	}
+	function splitFor(s: Store, body: Row) {
+		if (!rich) return split;
+		const records = datasetRecords(s, body.dataset_id);
+		const counts: Record<string, number> = { train: 0, validation: 0, test: 0 };
+		if (body.strategy === "predefined")
+			for (const r of records)
+				counts[r.split ?? "train"] = (counts[r.split ?? "train"] ?? 0) + 1;
+		else {
+			const n = records.length;
+			counts.validation = Math.round(
+				n * Number(body.validation_fraction ?? 0.15),
+			);
+			counts.train = Math.round(n * Number(body.train_fraction ?? 0.7));
+			counts.test = n - counts.train - counts.validation;
+		}
+		return {
+			counts,
+			strategy: String(body.strategy ?? "predefined"),
+			seed: Number(body.seed ?? 42),
+			dataset_fingerprint: `sha256:${hash(
+				records.map((r) => r.id + r.sequence).join(),
+			)
+				.toString(16)
+				.padStart(8, "0")}9c41e07b`,
+			protocol: "held-out test split, fixed before training",
+		};
+	}
+	function scores(sequence: string, target: string | null) {
+		const rand = random(hash(sequence));
+		const raw = classes.map(
+			(c) => (c.name === target ? 3.2 : 0.4) + rand() * 1.6,
+		);
+		const total = raw.reduce((a, b) => a + b, 0);
+		return classes
+			.map((c, i) => ({
+				label: c.name,
+				probability: Number((raw[i] / total).toFixed(4)),
+			}))
+			.sort((a, b) => b.probability - a.probability);
+	}
+
+	function jobResult(j: Job, s: Store): Row {
+		const p = j.parameters;
+		if (j.operation === "models.predict") {
+			const records = p.records as { id: string; sequence: string }[];
+			const targets = new Map(
+				Object.values(s.records)
+					.flat()
+					.map((r) => [r.id, r.target]),
+			);
+			return {
+				model: "10M-Alpha",
+				model_revision: "fixture-model",
+				head: "seed-44/fixture",
+				seed: 44,
+				workflow: "rna_classification",
+				records: records.map((r) => ({
+					...r,
+					output: {
+						scores: rich
+							? scores(r.sequence, targets.get(r.id) ?? null)
+							: [
+									{ label: "class A", probability: 0.875 },
+									{ label: "class B", probability: 0.125 },
+								],
+					},
+				})),
+			};
+		}
+		if (j.operation === "models.train_probe") {
+			const id = rich ? Math.max(16, ...s.artifacts.map((a) => a.id)) + 1 : 17;
+			const artifact = {
+				id,
+				project_id: j.project_id ?? 1,
+				name: rich ? String(p.name || "Linear probe") : "Fixture probe",
+				kind: "probe",
+				path: rich ? `heads/probe-${id}.json` : "fixture-head.json",
+			};
+			s.artifacts = rich ? [...s.artifacts, artifact] : [artifact];
+			if (!rich)
+				return {
+					model: "10M-Alpha",
+					task: "classification",
+					architecture: "linear",
+					classes: ["a", "b"],
+					experiment_id: 3,
+					artifact_id: 17,
+					metrics: { accuracy: 1, macro_f1: 1 },
+					predictions: [
+						{ id: "r7", target: "a", prediction: "a" },
+						{ id: "r8", target: "b", prediction: "b" },
+					],
+					split,
+					history: [
+						{ epoch: 1, train_loss: 0.8, validation_loss: 0.7 },
+						{ epoch: 2, train_loss: 0.54, validation_loss: 0.6 },
+					],
+				};
+			const records = datasetRecords(s, p.dataset_id);
+			const names = [
+				...new Set(
+					records.map((r) => r.target).filter((t): t is string => !!t),
+				),
+			];
+			const strategy = String(
+				(p.split as Row | undefined)?.strategy ?? "predefined",
+			);
+			const test = (
+				strategy === "predefined"
+					? records.filter((r) => r.split === "test")
+					: records.slice(-Math.round(records.length * 0.15))
+			).slice(0, 12);
+			const rand = random(hash(String(p.architecture) + test.length));
+			const predictions = test.map((r, i) => ({
+				id: r.id,
+				target: r.target,
+				prediction:
+					i % 5 === 3
+						? names[(names.indexOf(String(r.target)) + 1) % names.length]
+						: r.target,
+				split: "test",
+			}));
+			const epochs = Number(p.epochs) || 20;
+			const history = Array.from({ length: epochs }, (_, e) => ({
+				epoch: e + 1,
+				train_loss: Number(
+					(1.55 * Math.exp(-e / 5.5) + 0.12 + rand() * 0.04).toFixed(4),
+				),
+				validation_loss: Number(
+					(
+						1.5 * Math.exp(-e / 6.5) +
+						0.28 +
+						rand() * 0.06 +
+						(e > epochs * 0.75 ? 0.02 * (e - epochs * 0.75) : 0)
+					).toFixed(4),
+				),
+			}));
+			const correct = predictions.filter(
+				(r) => r.prediction === r.target,
+			).length;
+			return {
+				model: String(p.model ?? "10M-Alpha"),
+				task: "classification",
+				architecture: String(p.architecture ?? "linear"),
+				classes: names,
+				experiment_id: 3,
+				artifact_id: id,
+				metrics: {
+					accuracy: Number(
+						(correct / Math.max(1, predictions.length)).toFixed(4),
+					),
+					macro_f1: Number(
+						(correct / Math.max(1, predictions.length) - 0.031).toFixed(4),
+					),
+					balanced_accuracy: Number(
+						(correct / Math.max(1, predictions.length) - 0.012).toFixed(4),
+					),
+				},
+				baseline: {
+					predictor: "majority class",
+					value: names[0],
+					metrics: { accuracy: 0.2, macro_f1: 0.0667 },
+				},
+				predictions,
+				split: splitFor(s, {
+					...((p.split as Row) ?? {}),
+					dataset_id: p.dataset_id,
+				}),
+				history,
+				best_epoch: Math.round(epochs * 0.7),
+			};
+		}
+		if (j.operation === "models.apply_probe")
+			return {
+				model: "10M-Alpha",
+				artifact_id: p.artifact_id,
+				predictions: (p.records as { id: string; sequence: string }[]).map(
+					(r) => ({
+						id: r.id,
+						prediction: rich ? scores(r.sequence, null)[0].label : "a",
+					}),
+				),
+			};
+		if (j.operation === "atlas.inspect") {
+			const stages = p.stages as number[];
+			const partial = !!sessionStorage.getItem("test-partial");
+			if (!rich)
+				return {
+					sae: sae.id,
+					model: sae.model,
+					feature: p.feature,
+					sequence: "ACGU",
+					positions: [1, 2, 3, 4],
+					activations: [0, 0.125, 1.75, 0],
+					attention: [
+						[0.1, 0.2, 0.3, 0.4],
+						[0.2, 0.1, 0.4, 0.3],
+						[0.05, 0.45, 0.4, 0.1],
+						[0.2, 0.2, 0.3, 0.3],
+					],
+					base_pairs: [[1, 4]],
+					base_pair_source: "user-supplied dot-bracket",
+					stage_metric: "hidden RMS",
+					backbone_dtype: "bfloat16",
+					attention_normalization: "per-query row normalization",
+					stages: stages.map((stage) => ({
+						stage,
+						values: [0, stage + 0.125, stage + 0.25, stage + 0.5],
+					})),
+					attention_layer: p.attention_layer,
+					attention_head: p.attention_head,
+					evidence: partial
+						? []
+						: [
+								{
+									concept_id: "hairpin",
+									concept: "Hairpin",
+									metric: "test_auprc",
+									value: 0.8125,
+									source: "fixture-release",
+									examples: [
+										{
+											id: "reference-42",
+											title: "Fixture example",
+											position: 3,
+											split: "held-out",
+											peak: 1.75,
+										},
+									],
+								},
+							],
+				};
+			const sequence = String(p.sequence);
+			const n = sequence.length;
+			const rand = random(hash(sequence) + Number(p.feature));
+			const centre = Math.floor(n * (0.3 + rand() * 0.4));
+			const activations = Array.from({ length: n }, (_, i) =>
+				Number(
+					Math.max(
+						0,
+						2.4 * Math.exp(-((i - centre) ** 2) / 18) + (rand() - 0.6) * 0.25,
+					).toFixed(3),
+				),
+			);
+			const pairs: number[][] = [];
+			const structure = typeof p.structure === "string" ? p.structure : "";
+			if (structure.length === n) {
+				const stack: number[] = [];
+				for (let i = 0; i < n; i++) {
+					if (structure[i] === "(") stack.push(i + 1);
+					else if (structure[i] === ")" && stack.length)
+						pairs.push([stack.pop() as number, i + 1]);
+				}
+			} else
+				for (let k = 0; k < 6 && centre - 6 - k > 0 && centre + 6 + k <= n; k++)
+					pairs.push([centre - 6 - k, centre + 6 + k]);
+			const attention = Array.from({ length: n }, (_, i) => {
+				const row = Array.from({ length: n }, (_, k) => {
+					const paired = pairs.some(
+						([a, b]) =>
+							(a === i + 1 && b === k + 1) || (b === i + 1 && a === k + 1),
+					);
+					return (
+						(paired ? 1.2 : 0) +
+						Math.exp(-Math.abs(i - k) / 3) * 0.5 +
+						rand() * 0.08
+					);
+				});
+				const total = row.reduce((a, b) => a + b, 0);
+				return row.map((v) => Number((v / total).toFixed(4)));
+			});
+			return {
+				sae: sae.id,
+				model: sae.model,
+				feature: p.feature,
+				sequence,
+				positions: Array.from({ length: n }, (_, i) => i + 1),
+				activations,
+				attention,
+				base_pairs: pairs,
+				base_pair_source:
+					structure.length === n
+						? "user-supplied dot-bracket"
+						: "predicted (fixture)",
+				stage_metric: "hidden RMS",
+				backbone_dtype: "bfloat16",
+				attention_normalization: "per-query row normalization",
+				stages: stages.map((stage) => ({
+					stage,
+					values: activations.map((a, i) =>
+						Number((stage * 0.8 + a * 0.6 + Math.sin(i / 4) * 0.2).toFixed(3)),
+					),
+				})),
+				attention_layer: p.attention_layer,
+				attention_head: p.attention_head,
+				evidence: partial
+					? []
+					: concepts.slice(0, 2).map((c, i) => ({
+							concept_id: c.id,
+							concept: c.name,
+							metric: "test_auprc",
+							value: [0.8125, 0.6431][i],
+							source: "riboloop-atlas-2026.11",
+							examples: [0, 1, 2].map((k) => ({
+								id: `RF0000${5 + k + i}_${100 + k * 17}`,
+								title: `${c.name} example ${k + 1}`,
+								position: 8 + k * 11,
+								split: "held-out",
+								peak: Number((2.2 - k * 0.31 - i * 0.2).toFixed(2)),
+							})),
+						})),
+			};
+		}
+		if (j.operation === "models.embed")
+			return { model: "10M-Alpha", records: 36, width: 640 };
+		throw Error("Unexpected fixture job");
+	}
+	function parseDataset(filename: string, text: string, body: Row): Rec[] {
+		if (text.trimStart().startsWith(">")) {
+			const out: Rec[] = [];
+			for (const block of text.split(">").slice(1)) {
+				const [header, ...lines] = block.split(/\r?\n/);
+				out.push({
+					id: header.trim().split(/\s+/)[0],
+					sequence: lines.join("").trim().toUpperCase(),
+					target: null,
+					split: null,
+					group: null,
+				});
+			}
+			return out;
+		}
+		const sep = filename.toLowerCase().endsWith(".tsv") ? "\t" : ",";
+		const [header, ...lines] = text.trim().split(/\r?\n/);
+		const keys = header.split(sep).map((k) => k.trim());
+		const column = (name: string) => String(body[`${name}_column`] ?? name);
+		return lines
+			.filter((line) => line.trim())
+			.map((line) => {
+				const values = Object.fromEntries(
+					line.split(sep).map((v, i) => [keys[i], v]),
+				);
+				return {
+					id: values[column("id")],
+					sequence: values[column("sequence")],
+					target: values[column("target")] ?? null,
+					split: values[column("split")] ?? null,
+					group: values[column("group")] ?? null,
+				};
+			});
+	}
+
+	let checks = 0;
+	async function handle(command: string, args: Row) {
+		if (command === "connect_runtime") return;
+		if (command === "riboloop_status") {
+			const provider = options.provider ?? {
+				ready: true,
+				model: "fixture",
+				head: "fixture",
+				depth: 12,
+				seed: 44,
+				setup_command: "",
+			};
+			return {
+				setup_command: "",
+				model: "fixture",
+				head: "fixture",
+				depth: 12,
+				seed: 44,
+				...provider,
+				ready: provider.ready || (!!provider.readyAfterCheck && checks++ > 0),
+			};
+		}
+		if (command === "predict_sequence") {
+			const sequence = String(args.sequence);
+			if (options.prediction) {
+				if (sequence === options.prediction.sequence) return options.prediction;
+				throw Error("Unexpected invocation");
+			}
+			return {
+				sequence,
+				model: "riboloop/RiboLoop-Alpha-10M",
+				model_revision: "7f3c2a1",
+				head: "function/ncrna_class/seed-44",
+				head_revision: "b91e04d",
+				runtime_revision: "isd-runtime 0.5.0",
+				depth: 12,
+				seed: 44,
+				device: "cpu",
+				data_source: "user input",
+				scores: scores(sequence, null),
+			};
+		}
+		if (command === "export_prediction") {
+			if (
+				options.prediction &&
+				JSON.stringify(args.prediction) !== JSON.stringify(options.prediction)
+			)
+				throw Error("Export content mismatch");
+			localStorage.setItem("test-export", JSON.stringify(args.prediction));
+			return "/Downloads/isd-studio-prediction.json";
+		}
+		if (command === "export_scientific_result") {
+			localStorage.setItem("test-export", String(args.content ?? ""));
+			return `Downloads/isd-studio-results.${args.format}`;
+		}
+		if (command !== "scientific_request")
+			throw Error(`Unexpected native call ${command}`);
+		const action = String(args.action);
+		if (options.delay?.[action])
+			await new Promise((r) => setTimeout(r, options.delay?.[action]));
+		if (options.fail?.includes(action))
+			throw Error(`The local runtime did not answer (${action}).`);
+		const s = read();
+		const b = (args.body ?? {}) as Row;
+		const query = (args.query ?? {}) as Row;
+		switch (args.action) {
+			case "projects":
+				return s.projects;
+			case "new_project": {
+				const p = {
+					id: Math.max(0, ...s.projects.map((x) => x.id)) + 1,
+					name: String(b.name),
+				};
+				s.projects.push(p);
+				persist(s);
+				return p;
+			}
+			case "project": {
+				const p =
+					s.projects.find((x) => x.id === args.projectId) ?? s.projects[0];
+				const artifacts = s.artifacts.filter(
+					(a) => a.project_id === p.id || a.project_id == null,
+				);
+				const large =
+					options.largeDataset && p.id === s.projects[0]?.id
+						? [
+								{
+									id: LARGE,
+									name: "large.csv",
+									source: "large.csv",
+									record_count: options.largeDataset,
+								},
+							]
+						: [];
+				return {
+					...p,
+					datasets: [
+						...large,
+						...s.datasets
+							.filter((d) => d.project_id === p.id || d.project_id == null)
+							.map(({ project_id, ...d }) => d),
+					],
+					experiments: artifacts.length
+						? [
+								{
+									id: 3,
+									name: "Fixture training",
+									dataset_id: null,
+									artifacts: artifacts.map(({ project_id, ...a }) => a),
+								},
+							]
+						: [],
+				};
+			}
+			case "import_dataset": {
+				if (
+					b.path ||
+					typeof b.text !== "string" ||
+					typeof b.filename !== "string"
+				)
+					throw Error("Fixture expects chosen file text");
+				const rows = parseDataset(b.filename, b.text, b);
+				if (rows.some((r) => !r.id || !r.sequence))
+					throw Error("Every record needs an ID and a sequence.");
+				const d = {
+					id: Math.max(0, ...s.datasets.map((x) => x.id)) + 1,
+					project_id: Number(args.projectId),
+					name: b.filename,
+					source: b.filename,
+					record_count: rows.length,
+				};
+				s.datasets.push(d);
+				s.records[String(d.id)] = rows;
+				persist(s);
+				const { project_id, ...dataset } = d;
+				return dataset;
+			}
+			case "records": {
+				const offset = Number(query.offset ?? 0);
+				const end = offset + Number(query.limit ?? 100);
+				const rows: Rec[] =
+					args.datasetId === LARGE
+						? Array.from(
+								{
+									length: Math.max(
+										0,
+										Math.min(end, options.largeDataset ?? 0) - offset,
+									),
+								},
+								(_, k) => {
+									const i = offset + k;
+									return {
+										id: `large-${i}`,
+										sequence: "ACGU".repeat(1 + (i % 30)),
+										target: ["a", "b", "c"][i % 3],
+										split: ["train", "train", "validation", "test"][i % 4],
+										group: null,
+									};
+								},
+							)
+						: datasetRecords(s, args.datasetId).slice(offset, end);
+				return options.malformedRecords
+					? rows.map((r) => ({ ...r, sequence: null }))
+					: rows;
+			}
+			case "models":
+				return {
+					models: [
+						{
+							id: "10M-Alpha",
+							ready: true,
+							source: rich ? "riboloop/RiboLoop-Alpha-10M" : "fixture",
+							revision: rich ? "7f3c2a1" : "fixture-model",
+							license: "CC-BY-NC-4.0",
+							max_length: 1022,
+							width: 640,
+							capabilities: ["predict", "embed"],
+						},
+					],
+				};
+			case "workflows":
+				return {
+					workflows: [
+						{
+							id: "rna_classification",
+							task: "function/ncrna_class",
+							head_path: "10M-Alpha/function/ncrna_class/seed-44",
+							ready: true,
+							seed: 44,
+							depth: 12,
+							available_seeds: rich ? [42, 43, 44] : [44],
+							min_length: 1,
+							max_length: 1022,
+						},
+						{
+							id: "rna_protein_binding",
+							task: "PUM2_K562",
+							ready: true,
+							head_path: "PUM2_K562",
+							min_length: 100,
+							max_length: 100,
+							seed: 44,
+							available_seeds: [44],
+						},
+					],
+				};
+			case "devices":
+				return rich
+					? {
+							devices: [
+								{ id: "cpu", name: "CPU" },
+								{ id: "cuda:0", name: "NVIDIA RTX A5000 (24 GB)" },
+							],
+							default: "cuda:0",
+						}
+					: { devices: [{ id: "cpu", name: "CPU" }], default: "cpu" };
+			case "jobs":
+				return query.project_id == null
+					? s.jobs
+					: s.jobs.filter((j) => j.project_id === query.project_id);
+			case "split":
+				return splitFor(s, b);
+			case "submit": {
+				const j: Job = {
+					id: Math.max(0, ...s.jobs.map((x) => x.id)) + 1,
+					operation: String(b.operation),
+					parameters: b.parameters as Row,
+					project_id: b.project_id as number | null,
+					device:
+						rich && b.device && b.device !== "auto"
+							? String(b.device)
+							: rich
+								? "cuda:0"
+								: "cpu",
+					progress: 0,
+					message: rich ? "Waiting for the device" : "fixture job",
+					status: "queued",
+					result: null,
+					error: null,
+				};
+				s.jobs.unshift(j);
+				persist(s);
+				return j;
+			}
+			case "job": {
+				const j = s.jobs.find((x) => x.id === args.jobId);
+				if (!j) throw Error("Missing job");
+				if (j.hold) return j;
+				if (!rich) {
+					if (j.status === "queued") {
+						j.status = "running";
+						j.progress = 0.5;
+					} else if (j.status === "running") {
+						j.result = jobResult(j, s);
+						j.progress = 1;
+						j.status = "succeeded";
+					}
+				} else if (j.status === "queued") {
+					j.status = "running";
+					j.progress = 0.15;
+					j.message = "Loading 10M-Alpha";
+				} else if (j.status === "running" && j.progress < 0.8) {
+					j.progress = Number((j.progress + 0.3).toFixed(2));
+					j.message =
+						j.operation === "atlas.inspect"
+							? "Reading activations"
+							: "Embedding records";
+				} else if (j.status === "running") {
+					j.result = jobResult(j, s);
+					j.progress = 1;
+					j.status = "succeeded";
+					j.message = "Finished";
+				}
+				persist(s);
+				return j;
+			}
+			case "cancel": {
+				const j = s.jobs.find((x) => x.id === args.jobId);
+				if (!j) throw Error("Missing job");
+				j.status = "cancelled";
+				if (rich) j.message = "Cancelled by request";
+				persist(s);
+				return j;
+			}
+			case "atlas":
+				return {
+					saes: [
+						{
+							...sae,
+							setup_command:
+								"isd-runtime --atlas-resources install fixture-sae",
+							evidence_complete: !sessionStorage.getItem("test-partial"),
+							evidence_reports: sessionStorage.getItem("test-partial")
+								? 0
+								: concepts.length,
+							evidence_expected: concepts.length,
+						},
+					],
+					concepts,
+					methods: ["sae"],
+				};
+			case "features": {
+				if (!rich) return { total: 1, features };
+				const q = String(query.q ?? "").toLowerCase();
+				const found = features.filter(
+					(f) =>
+						!q ||
+						f.concepts.some((c) => c.name.toLowerCase().includes(q)) ||
+						String(f.index) === q,
+				);
+				const offset = Number(query.offset ?? 0);
+				return {
+					total: found.length,
+					features: found.slice(offset, offset + Number(query.limit ?? 12)),
+				};
+			}
+			case "probe":
+				return { weights: [1, 2], task: "classification", model: "10M-Alpha" };
+			default:
+				throw Error(`Unexpected operation ${args.action}`);
+		}
+	}
+	Object.assign(window, {
+		isTauri: true,
+		__TAURI_INTERNALS__: {
+			async invoke(command: string, args: Row = {}) {
+				if (
+					options.strict &&
+					![
+						"connect_runtime",
+						"riboloop_status",
+						"predict_sequence",
+						"export_prediction",
+					].includes(command)
+				)
+					throw Error("Unexpected invocation");
+				if (options.latency)
+					await new Promise((r) => setTimeout(r, options.latency));
+				return handle(command, args);
+			},
+			transformCallback() {
+				return 0;
+			},
+		},
+	});
+}
