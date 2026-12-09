@@ -36,9 +36,18 @@ def process_exists(pid: int) -> bool:
     return True
 
 
+class _NoRedirects(urllib.request.HTTPRedirectHandler):
+    """A redirect is reported as an error, never followed with the header attached."""
+
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
 def fetch(port: int, path: str, authorization: str | None = None) -> dict[str, Any]:
     """GET a JSON object from the service; HTTP errors raise urllib.error.HTTPError."""
-    client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    client = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}), _NoRedirects()
+    )
     headers = {} if authorization is None else {"Authorization": authorization}
     request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", headers=headers)
     with client.open(request, timeout=5) as response:

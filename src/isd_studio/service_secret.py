@@ -80,6 +80,10 @@ def record_path(port: int) -> Path:
 
 # Service side -----------------------------------------------------------------
 
+_RECORD_NAME = re.compile(r"service-\d{1,5}\.json")
+_TEMPORARY_NAME = re.compile(r"\.service-\d{1,5}-[0-9a-f]{16}\.tmp")
+_TEMPORARY_AGE = 60  # seconds after which a temporary file is a crash's leftover
+
 
 class UnsafeLocation(RecordError):
     """The data folder cannot keep the record private, so the service does not start."""
@@ -100,98 +104,249 @@ def service_record(port: int, secret: str) -> Iterator[Path]:
 
     The record is written only where it can be kept private to the current user; if
     the folder or the file cannot be made owner-only, UnsafeLocation is raised and
-    nothing is written. There is no weaker fallback.
+    nothing is written. There is no weaker fallback. Records of services that are no
+    longer running, and temporary files left by a crash, are removed first.
     """
     if not is_secret(secret):
         raise ValueError("A service secret has 64 lowercase hexadecimal characters.")
-    directory = run_directory()
-    directory.parent.mkdir(parents=True, exist_ok=True)
-    _private_directory(directory)
-    path = directory / f"service-{port}.json"
     content = json.dumps({"port": port, "pid": os.getpid(), "secret": secret}).encode()
-    temporary = directory / f".service-{port}-{secrets.token_hex(8)}.tmp"
-    _create_private_file(temporary, content)
+    name = f"service-{port}.json"
+    folder = _WindowsFolder() if os.name == "nt" else _PosixFolder()
     try:
-        # A record left by a service that stopped without removing it is replaced.
-        # Windows refuses while a client has the old one open, so try a few times.
-        for attempt in range(20):
-            try:
-                os.replace(temporary, path)
-                break
-            except PermissionError:
-                if os.name != "nt" or attempt == 19:
-                    raise
-                time.sleep(0.05)
-    except BaseException:
-        temporary.unlink(missing_ok=True)
-        raise
-    try:
-        yield path
-    finally:
-        _remove_if_unchanged(path, content)
-
-
-def _remove_if_unchanged(path: Path, content: bytes) -> None:
-    # Once this service has let go of the port, another may have recorded itself.
-    try:
-        if path.read_bytes() == content:
-            path.unlink()
-    except FileNotFoundError:
-        pass
-
-
-def _private_directory(path: Path) -> None:
-    if os.name == "nt":
-        _windows_private_directory(path)
-        return
-    if os.stat(path.parent).st_uid != os.geteuid():
-        raise _unsafe("the folder belongs to another account.")
-    try:
-        os.mkdir(path, 0o700)
-    except FileExistsError:
-        pass
-    info = os.lstat(path)
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid():
-        raise _unsafe(f"{path} is not a folder that belongs to your account.")
-    if info.st_mode & 0o077:
-        os.chmod(path, 0o700)
-        if os.lstat(path).st_mode & 0o077:
-            raise _unsafe(
-                f"its file system does not keep {path} private to your account."
-            )
-
-
-def _create_private_file(path: Path, content: bytes) -> None:
-    """Create a new file that only the current user can open, then write to it."""
-    if os.name == "nt":
-        descriptor = _windows_create_private_file(path)
-    else:
-        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
-        descriptor = os.open(path, flags | getattr(os, "O_CLOEXEC", 0), 0o600)
+        _remove_leftovers(folder)
+        temporary = f".service-{port}-{secrets.token_hex(8)}.tmp"
+        folder.create(temporary, content)
         try:
-            os.fchmod(descriptor, 0o600)  # an unusual umask must not change it
-            info = os.fstat(descriptor)
+            # A record left by a service that stopped is replaced.
+            folder.replace(temporary, name)
+        except BaseException:
+            folder.remove(temporary)
+            raise
+        try:
+            yield run_directory() / name
+        finally:
+            # Once this service has let go of the port, another may have recorded
+            # itself under the same name: remove only this service's own record.
+            folder.remove_if(name, content)
+    finally:
+        folder.close()
+
+
+def _remove_leftovers(folder: "_PosixFolder | _WindowsFolder") -> None:
+    """Remove records whose service has stopped and old temporary files.
+
+    A process ID that is still in use, even by an unrelated program, keeps its record:
+    clients still require the program on the port to prove the secret."""
+    now = time.time()
+    for name in folder.names():
+        if _TEMPORARY_NAME.fullmatch(name):
+            if now - folder.modified(name) > _TEMPORARY_AGE:
+                folder.remove(name)
+        elif _RECORD_NAME.fullmatch(name):
+            raw = folder.read(name)
+            pid = _recorded_pid(raw)
+            if raw is not None and pid is not None and not process_alive(pid):
+                folder.remove_if(name, raw)
+
+
+def _recorded_pid(raw: bytes | None) -> int | None:
+    try:
+        pid = json.loads(raw or b"")["pid"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    return pid if type(pid) is int else None
+
+
+def process_alive(pid: int) -> bool:
+    """Whether a process with this ID exists. IDs are reused, so True proves little."""
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        return _windows_process_alive(pid)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True  # another account's process
+    return True
+
+
+class _PosixFolder:
+    """The record folder, opened once and used through its descriptor, so the folder
+    that was checked is the one written to even if a path is swapped meanwhile."""
+
+    def __init__(self) -> None:
+        data = data_directory()
+        data.mkdir(parents=True, exist_ok=True)
+        data_fd = os.open(data, os.O_RDONLY | os.O_DIRECTORY | _CLOEXEC)
+        try:
+            info = os.fstat(data_fd)
+            if info.st_uid != os.geteuid():
+                raise _unsafe("the folder belongs to another account.")
+            if info.st_mode & 0o002 or (
+                info.st_mode & 0o020 and not _private_group(info.st_gid)
+            ):
+                raise _unsafe("other accounts can change the folder.")
+            try:
+                os.mkdir("run", 0o700, dir_fd=data_fd)
+            except FileExistsError:
+                pass
+            try:
+                self.fd = os.open("run", _DIRECTORY_NO_LINK, dir_fd=data_fd)
+            except OSError as exc:
+                raise _unsafe("its run entry is not a folder.") from exc
+        finally:
+            os.close(data_fd)
+        try:
+            info = os.fstat(self.fd)
+            if info.st_uid != os.geteuid():
+                raise _unsafe("its run folder belongs to another account.")
+            if info.st_mode & 0o077:
+                os.fchmod(self.fd, 0o700)
+                if os.fstat(self.fd).st_mode & 0o077:
+                    raise _unsafe(
+                        "its file system does not keep the run folder private."
+                    )
+        except BaseException:
+            os.close(self.fd)
+            raise
+
+    def names(self) -> list[str]:
+        return os.listdir(self.fd)
+
+    def modified(self, name: str) -> float:
+        return os.stat(name, dir_fd=self.fd, follow_symlinks=False).st_mtime
+
+    def read(self, name: str) -> bytes | None:
+        try:
+            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | _CLOEXEC, dir_fd=self.fd)
+        except OSError:
+            return None
+        with os.fdopen(fd, "rb") as stream:
+            return stream.read(_RECORD_LIMIT)
+
+    def create(self, name: str, content: bytes) -> None:
+        """A new file that only the current user can open, checked before writing."""
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | _CLOEXEC
+        fd = os.open(name, flags, 0o600, dir_fd=self.fd)
+        try:
+            os.fchmod(fd, 0o600)  # an unusual umask must not change it
+            info = os.fstat(fd)
             if stat.S_IMODE(info.st_mode) != 0o600 or info.st_uid != os.geteuid():
                 raise _unsafe("its file system does not keep files private to you.")
         except BaseException:
-            os.close(descriptor)
-            path.unlink(missing_ok=True)
+            os.close(fd)
+            self.remove(name)
             raise
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(content)
+        except BaseException:
+            self.remove(name)
+            raise
+
+    def replace(self, source: str, target: str) -> None:
+        os.replace(source, target, src_dir_fd=self.fd, dst_dir_fd=self.fd)
+
+    def remove(self, name: str) -> None:
+        try:
+            os.unlink(name, dir_fd=self.fd)
+        except FileNotFoundError:
+            pass
+
+    def remove_if(self, name: str, content: bytes) -> None:
+        if self.read(name) == content:
+            self.remove(name)
+
+    def close(self) -> None:
+        os.close(self.fd)
+
+
+class _WindowsFolder:
+    """The record folder on Windows, where every file is checked through its handle."""
+
+    def __init__(self) -> None:
+        self.path = run_directory()
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        _windows_private_directory(self.path)
+
+    def names(self) -> list[str]:
+        return os.listdir(self.path)
+
+    def modified(self, name: str) -> float:
+        return os.lstat(self.path / name).st_mtime
+
+    def read(self, name: str) -> bytes | None:
+        try:
+            return _windows_read_private(self.path / name)
+        except OSError:
+            return None
+
+    def create(self, name: str, content: bytes) -> None:
+        fd = _windows_create_private_file(self.path / name)
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(content)
+        except BaseException:
+            self.remove(name)
+            raise
+
+    def replace(self, source: str, target: str) -> None:
+        # Windows refuses while a client has the old record open; try a few times.
+        for attempt in range(20):
+            try:
+                os.replace(self.path / source, self.path / target)
+                return
+            except PermissionError:
+                if attempt == 19:
+                    raise
+                time.sleep(0.05)
+
+    def remove(self, name: str) -> None:
+        (self.path / name).unlink(missing_ok=True)
+
+    def remove_if(self, name: str, content: bytes) -> None:
+        if self.read(name) == content:
+            self.remove(name)
+
+    def close(self) -> None:
+        pass
+
+
+_CLOEXEC = getattr(os, "O_CLOEXEC", 0)
+_DIRECTORY_NO_LINK = (
+    os.O_RDONLY
+    | getattr(os, "O_DIRECTORY", 0)
+    | getattr(os, "O_NOFOLLOW", 0)
+    | _CLOEXEC
+)
+
+
+def _private_group(gid: int) -> bool:
+    """A user-private group: the user's own primary group, with no other members."""
+    import grp
+    import pwd
+
     try:
-        with os.fdopen(descriptor, "wb") as stream:
-            stream.write(content)
-    except BaseException:
-        path.unlink(missing_ok=True)
-        raise
+        group = grp.getgrgid(gid)
+        user = pwd.getpwuid(os.geteuid())
+    except KeyError:
+        return False
+    return (
+        gid == user.pw_gid
+        and group.gr_name == user.pw_name
+        and not set(group.gr_mem) - {user.pw_name}
+    )
 
 
 # Client side ------------------------------------------------------------------
 
 
 def read_secret(port: int) -> str:
-    """The secret recorded by the current user's service on this loopback port."""
-    path = record_path(port)
-    # Nothing is sent to the port here, so the message cannot reveal what listens.
+    """The secret recorded by the current user's running service on this port."""
+    name = f"service-{port}.json"
+    # Nothing is sent to the port here, so the messages cannot reveal what listens.
     missing = RecordError(
         f"No ISD Studio service of yours is recorded for 127.0.0.1:{port} in the data "
         f"folder {data_directory()}. If a Studio service is running there, it was "
@@ -202,49 +357,71 @@ def read_secret(port: int) -> str:
     )
     unsafe = RecordError(
         f"The record of the ISD Studio service at 127.0.0.1:{port} is not private to "
-        f"you, so it was not used. Stop the service, delete {path} and start it again."
+        f"you, so it was not used. Stop the service, delete {run_directory() / name} "
+        "and start it again."
+    )
+    stopped = RecordError(
+        f"The ISD Studio service recorded for 127.0.0.1:{port} is no longer running, "
+        "so nothing was sent to that port. Start the service again."
     )
     try:
-        raw = _read_private_file(path)
+        raw = _read_private_file(name)
     except FileNotFoundError:
         raise missing from None
     except PermissionError:
         raise unsafe from None
     try:
         record = json.loads(raw)
-        secret = record["secret"]
-        recorded_port = record["port"]
+        secret, recorded_port, pid = record["secret"], record["port"], record["pid"]
     except (ValueError, KeyError, TypeError):
         raise unsafe from None
-    if recorded_port != port or not isinstance(secret, str) or not is_secret(secret):
+    if (
+        recorded_port != port
+        or type(pid) is not int
+        or not isinstance(secret, str)
+        or not is_secret(secret)
+    ):
         raise unsafe
+    if not process_alive(pid):
+        raise stopped
     return secret
 
 
-def _read_private_file(path: Path) -> bytes:
+def _read_private_file(name: str) -> bytes:
     if os.name == "nt":
-        return _windows_read_private(path)
-    folder = os.lstat(path.parent)
-    if (
-        not stat.S_ISDIR(folder.st_mode)
-        or folder.st_uid != os.geteuid()
-        or folder.st_mode & 0o022
-    ):
-        raise PermissionError(path)
+        return _windows_read_private(run_directory() / name)
     try:
-        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        data_fd = os.open(data_directory(), os.O_RDONLY | os.O_DIRECTORY | _CLOEXEC)
+    except NotADirectoryError as exc:
+        raise PermissionError(name) from exc
+    try:
+        run_fd = os.open("run", _DIRECTORY_NO_LINK, dir_fd=data_fd)
+    except FileNotFoundError:
+        raise
     except OSError as exc:
-        if isinstance(exc, FileNotFoundError):
+        raise PermissionError(name) from exc  # a link or a file in place of the folder
+    finally:
+        os.close(data_fd)
+    try:
+        folder = os.fstat(run_fd)
+        if folder.st_uid != os.geteuid() or folder.st_mode & 0o077:
+            raise PermissionError(name)
+        try:
+            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | _CLOEXEC, dir_fd=run_fd)
+        except FileNotFoundError:
             raise
-        raise PermissionError(path) from exc  # for example a symbolic link
-    with os.fdopen(descriptor, "rb") as stream:
+        except OSError as exc:
+            raise PermissionError(name) from exc  # for example a symbolic link
+    finally:
+        os.close(run_fd)
+    with os.fdopen(fd, "rb") as stream:
         info = os.fstat(stream.fileno())
         if (
             not stat.S_ISREG(info.st_mode)
             or info.st_uid != os.geteuid()
             or info.st_mode & 0o077
         ):
-            raise PermissionError(path)
+            raise PermissionError(name)
         return stream.read(_RECORD_LIMIT)
 
 
@@ -484,13 +661,19 @@ if sys.platform == "win32":
             )
         if handle in (None, _INVALID_HANDLE):
             raise ctypes.WinError(ctypes.get_last_error())
-        if not _windows_private(handle):
+        try:
+            if not _windows_private(handle):
+                raise _unsafe("its file system does not keep files private to you.")
+            return msvcrt.open_osfhandle(handle, os.O_WRONLY | os.O_BINARY)
+        except BaseException:
             _kernel32.CloseHandle(handle)
             path.unlink(missing_ok=True)
-            raise _unsafe("its file system does not keep files private to you.")
-        return msvcrt.open_osfhandle(handle, os.O_WRONLY | os.O_BINARY)
+            raise
 
     def _windows_read_private(path: Path) -> bytes:
+        # The open follows reparse points, but the check is made on the handle that
+        # was opened: whatever it reached must be owned by the user, with a protected
+        # DACL that grants only the user, or nothing is read.
         with path.open("rb") as stream:
             if not _windows_private(msvcrt.get_osfhandle(stream.fileno())):
                 raise PermissionError(path)
@@ -535,6 +718,20 @@ if sys.platform == "win32":
     def user_sid() -> str:
         return _user_sid()
 
+    _kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    _kernel32.OpenProcess.restype = wintypes.HANDLE
+    _kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    _kernel32.WaitForSingleObject.restype = wintypes.DWORD
+
+    def _windows_process_alive(pid: int) -> bool:
+        handle = _kernel32.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+        if not handle:
+            return ctypes.get_last_error() == 5  # access denied: it exists
+        try:
+            return bool(_kernel32.WaitForSingleObject(handle, 0) == 0x102)  # timeout
+        finally:
+            _kernel32.CloseHandle(handle)
+
     _advapi32.ConvertStringSidToSidW.argtypes = [
         wintypes.LPCWSTR,
         ctypes.POINTER(wintypes.LPVOID),
@@ -558,4 +755,7 @@ else:
         raise NotImplementedError
 
     def _windows_read_private(path: Path) -> bytes:
+        raise NotImplementedError
+
+    def _windows_process_alive(pid: int) -> bool:
         raise NotImplementedError

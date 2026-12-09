@@ -82,7 +82,14 @@ def auth_header(ctx: typer.Context) -> None:
     isd-studio auth-header | curl -H @- http://127.0.0.1:8765/operations
     Only the header line is printed, to standard output.
     """
-    typer.echo(f"Authorization: {client(ctx).authorization()}")
+    studio = client(ctx)
+    if studio.host != "127.0.0.1":
+        # localhost can resolve to an address the service does not listen on.
+        raise typer.BadParameter(
+            "Use --url http://127.0.0.1:PORT, the address the service listens on, "
+            "so that the program you pass the header to connects there too."
+        )
+    typer.echo(f"Authorization: {studio.authorization()}")
 
 
 @app.command()

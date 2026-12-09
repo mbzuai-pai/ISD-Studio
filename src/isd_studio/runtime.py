@@ -227,7 +227,10 @@ def serve(
         raise ValueError("A service secret has 64 lowercase hexadecimal characters.")
     app.state.service_secret = secret
     with socket.socket() as listener:
-        if os.name != "nt":
+        if sys.platform == "win32":
+            # No other socket, of any account, may bind this port beside the service.
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        else:
             listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         listener.bind(("127.0.0.1", port))
         listener.listen()
