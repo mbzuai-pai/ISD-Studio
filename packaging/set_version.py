@@ -158,6 +158,18 @@ PLACES = (
 )
 
 
+def _read(path: Path) -> tuple[str, str]:
+    """The file's text with ``\n`` line ends, and the line end it uses."""
+    raw = path.read_bytes().decode("utf-8")
+    newline = "\r\n" if "\r\n" in raw else "\n"
+    return raw.replace("\r\n", "\n"), newline
+
+
+def _write(path: Path, text: str, newline: str) -> None:
+    """Write ``text`` back with the file's own line ends, on any system."""
+    path.write_bytes(text.replace("\n", newline).encode("utf-8"))
+
+
 def read_versions(root: Path = ROOT) -> dict[str, str]:
     """Each place's version, read from its parsed file; ``?`` where none is found.
 
@@ -166,7 +178,7 @@ def read_versions(root: Path = ROOT) -> dict[str, str]:
     """
     found: dict[str, str] = {}
     for place in PLACES:
-        text = (root / place.path).read_text("utf-8")
+        text, _ = _read(root / place.path)
         match = place.pattern.search(text)
         value = place.read(place.parse(text))
         if isinstance(value, list):  # a lock file: exactly one entry for Studio
@@ -208,16 +220,19 @@ def problems(root: Path = ROOT, expected: str | None = None) -> list[str]:
 def set_version(version: str, root: Path = ROOT) -> None:
     """Write ``version`` (Semantic Versioning) to every place."""
     spelling = {False: version, True: pep440(version)}
-    texts: dict[str, str] = {}
+    texts: dict[str, tuple[str, str]] = {}
     for place in PLACES:
-        text = texts.get(place.path) or (root / place.path).read_text("utf-8")
+        text, newline = texts.get(place.path) or _read(root / place.path)
         match = place.pattern.search(text)
         if match is None:
             raise SystemExit(f"{place.path}: no version where one was expected")
         start, end = match.span("value")
-        texts[place.path] = text[:start] + spelling[place.python] + text[end:]
-    for path, text in texts.items():
-        (root / path).write_text(text, "utf-8")
+        texts[place.path] = (
+            text[:start] + spelling[place.python] + text[end:],
+            newline,
+        )
+    for path, (text, newline) in texts.items():
+        _write(root / path, text, newline)
     left = problems(root, version)
     if left:
         raise SystemExit("After writing, the files disagree:\n  " + "\n  ".join(left))

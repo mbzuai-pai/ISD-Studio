@@ -138,3 +138,15 @@ def test_the_command_line(copy: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         set_version.main([])
     with pytest.raises(SystemExit):
         set_version.main(["1.0.0", "--check"])
+
+
+def test_line_ends_are_kept(copy: Path) -> None:
+    # A Windows checkout can have CRLF line ends; the script must not change them.
+    cargo = copy / "apps/desktop/src-tauri/Cargo.toml"
+    cargo.write_bytes(cargo.read_bytes().replace(b"\n", b"\r\n"))
+    lf = copy / "pyproject.toml"
+    set_version.set_version("1.0.0", copy)
+    assert b"\r\n" not in lf.read_bytes()
+    data = cargo.read_bytes()
+    assert data.count(b"\n") == data.count(b"\r\n") > 0
+    assert set_version.problems(copy, "1.0.0") == []
