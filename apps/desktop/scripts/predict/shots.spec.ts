@@ -544,3 +544,89 @@ test("capture the Predict and Single sequence states", async ({ page }) => {
 	await page.evaluate(() => window.scrollTo(0, 0));
 	await shot(page, "37-predict-workflows-failed");
 });
+
+/** Single sequence from a runtime that reports the backbone precision. Self-contained: Playwright serialises it. */
+function reportPrecision() {
+	// biome-ignore lint/suspicious/noExplicitAny: the bridge's payloads are untyped JSON, shaped by the fixture.
+	type Any = Record<string, any>;
+	let internals: Any;
+	Object.defineProperty(window, "__TAURI_INTERNALS__", {
+		configurable: true,
+		get: () => internals,
+		set(value: Any) {
+			const original = value.invoke.bind(value);
+			internals = {
+				...value,
+				invoke: async (command: string, args?: Any) => {
+					const result = await original(command, args);
+					return command === "predict_sequence"
+						? { ...result, precision: "float32" }
+						: result;
+				},
+			};
+		},
+	});
+}
+
+// The fixture's own workflows (no extendFixture): 160M-Beta's heads declare bfloat16, and cuda:1 is a GPU without it.
+test("capture backbone precision on Predict and Single sequence", async ({
+	page,
+}) => {
+	test.setTimeout(180_000);
+	await page.addInitScript(reportPrecision);
+	await page.goto("/?fixture=reset#predict");
+	const model = page.getByLabel("Foundation model");
+	const device = page.getByLabel("Device", { exact: true });
+	const precision = page.getByLabel("Precision", { exact: true });
+	const provenance = page.getByRole("button", { name: "Provenance" });
+	// Full-page captures start at the top: a page left scrolled would show the sticky header mid-page.
+	const capture = async (name: string) => {
+		await page.evaluate(() => window.scrollTo(0, 0));
+		await shot(page, name);
+	};
+
+	// The choice, offered for a head whose card declares bfloat16; the default on CPU is float32, with a warning.
+	await model.selectOption("160M-Beta");
+	await device.selectOption("cpu");
+	await expect(precision).toBeVisible();
+	await capture("50-predict-precision-setup");
+	await run(page);
+	await provenance.click();
+	await capture("51-predict-precision-cpu");
+
+	// A GPU without bfloat16: float32 instead, with a warning; asking for bfloat16 there is refused.
+	await device.selectOption("cuda:1");
+	await run(page);
+	await provenance.click();
+	await capture("52-predict-precision-fallback");
+	await precision.selectOption("bfloat16");
+	await page.getByRole("button", { name: "Run prediction" }).click();
+	// The refusal's own sentence (the fallback warning above also says the device cannot run bfloat16).
+	await expect(
+		page.getByText(/Request float32 or choose another device\.$/),
+	).toBeVisible({ timeout: 15_000 });
+	await capture("53-predict-precision-refused");
+
+	// A runtime from before precision was reported: no choice, and unknown in provenance.
+	await page.evaluate(() => sessionStorage.setItem("test-older-runtime", "1"));
+	await model.selectOption("10M-Alpha");
+	await model.selectOption("160M-Beta");
+	await device.selectOption("cuda:0");
+	await expect(precision).toHaveCount(0);
+	await run(page);
+	await provenance.click();
+	await capture("54-predict-precision-older-runtime");
+	await page.evaluate(() => sessionStorage.removeItem("test-older-runtime"));
+
+	// Single sequence: the precision row when the result reports it.
+	await page
+		.getByRole("button", { name: "Single sequence", exact: true })
+		.click();
+	await page.getByRole("button", { name: "Load example" }).click();
+	await page.getByRole("button", { name: "Run locally" }).click();
+	await expect(
+		page.getByRole("table", { name: "Ranked probabilities" }),
+	).toBeVisible({ timeout: 10_000 });
+	await provenance.click();
+	await capture("55-single-precision");
+});

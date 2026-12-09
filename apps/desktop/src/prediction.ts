@@ -21,6 +21,8 @@ export type Prediction = {
 	depth: number;
 	seed: number;
 	device: string;
+	/** The backbone's precision (float32, bfloat16), when the runtime reports it. */
+	precision?: string;
 	data_source: string;
 	scores: { label: string; probability: number }[];
 };
