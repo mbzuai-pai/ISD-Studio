@@ -330,3 +330,132 @@ def test_desktop_fixture_states_the_runtime_caveats() -> None:
             boot = {"unit": unit, "units": units, "replicates": replicates}
             for caveat in reports._caveats(boot):
                 assert json.dumps(caveat.text) in fixture, caveat.text
+
+
+# What report.md and figure.svg say about the intervals, written out here rather than taken from
+# reports._caveats, so that any change to that text fails a test.
+RECORD = "Records are resampled independently, ignoring any shared group or sequence similarity among them."
+FEW = (
+    "With fewer than 30 units, percentile intervals are too narrow and can collapse to a single value. "
+    "Treat them as indicative only, not as evidence that the candidates differ or agree."
+)
+
+
+def _method(units: int, unit: str) -> str:
+    return (
+        "Intervals are the 2.5th and 97.5th percentiles of 1,000 paired bootstrap replicates. "
+        f"Each replicate resamples the {units} held-out {unit} units with replacement and draws the same "
+        "units for every candidate (seed 42). The intervals treat each trained head as fixed: they reflect "
+        "which records happened to be held out, not variation from retraining with other seeds or training data."
+    )
+
+
+def _summary(task: str, unit: str, units: int) -> dict[str, Any]:
+    replicates = 1000 if units > 1 else 0
+    key = "accuracy" if task == "classification" else "rmse"
+    return {
+        "name": "Caveats",
+        "date": "2026-01-01",
+        "task": task,
+        "test_count": 40,
+        "dataset_fingerprint": "sha256:" + "0" * 64,
+        "primary_metric": "accuracy" if task == "classification" else "RMSE",
+        "bootstrap": {
+            "unit": unit,
+            "units": units,
+            "seed": 42,
+            "replicates": replicates,
+        },
+        "candidates": [
+            {
+                "job_id": k,
+                "name": f"head {k}",
+                "model": "toy",
+                "model_revision": "r1",
+                "architecture": "linear",
+                "split": {"strategy": "group", "seed": 1},
+                "metrics": {key: 0.5},
+                "primary": {
+                    "estimate": 0.5,
+                    "interval": [0.4, 0.6] if replicates else None,
+                    "difference": 0.1 * (k - 1),
+                    "difference_interval": [-0.1, 0.1] if replicates else None,
+                },
+            }
+            for k in (1, 2)
+        ],
+    }
+
+
+@pytest.mark.parametrize(
+    ("task", "unit", "units", "caveats", "label"),
+    [
+        ("classification", "record", 1, [], "one record unit: no interval"),
+        ("regression", "group", 1, [], "one group unit: no interval"),
+        (
+            "classification",
+            "record",
+            5,
+            [RECORD, FEW],
+            "95% paired record bootstrap · 5 units: intervals indicative only",
+        ),
+        (
+            "regression",
+            "group",
+            5,
+            [FEW],
+            "95% paired group bootstrap · 5 units: intervals indicative only",
+        ),
+        (
+            "regression",
+            "record",
+            29,
+            [RECORD, FEW],
+            "95% paired record bootstrap · 29 units: intervals indicative only",
+        ),
+        (
+            "classification",
+            "group",
+            29,
+            [FEW],
+            "95% paired group bootstrap · 29 units: intervals indicative only",
+        ),
+        ("classification", "record", 30, [RECORD], "95% paired record bootstrap"),
+        ("regression", "group", 30, [], "95% paired group bootstrap"),
+        ("regression", "record", 31, [RECORD], "95% paired record bootstrap"),
+        ("classification", "group", 31, [], "95% paired group bootstrap"),
+    ],
+)
+def test_report_and_figure_text_about_intervals_is_pinned(
+    tmp_path: Path,
+    task: str,
+    unit: str,
+    units: int,
+    caveats: list[str],
+    label: str,
+) -> None:
+    summary = _summary(task, unit, units)
+    if units > 1:
+        sentences = [_method(units, unit), *caveats]
+    else:
+        sentences = [f"No interval can be estimated from 1 held-out {unit} unit."]
+    metric = "accuracy: higher" if task == "classification" else "RMSE: lower"
+    paragraph = (
+        f"{metric} is better. Differences are candidate minus reference. "
+        + " ".join(sentences)
+    )
+    assert paragraph in reports._markdown(summary).splitlines()
+    reports._figure(tmp_path / "figure.svg", summary)
+    figure = (tmp_path / "figure.svg").read_text(encoding="utf-8")
+    assert f">n = 40 / 40 · 0 excluded · {label}</text>" in figure
+
+
+def test_committed_sample_report_is_reproduced_exactly(tmp_path: Path) -> None:
+    sample = Path(__file__).resolve().parents[1] / "examples/bench/reports/yeast-gc"
+    summary = json.loads((sample / "metrics.json").read_text(encoding="utf-8"))
+    report = (sample / "report.md").read_text(encoding="utf-8")
+    assert reports._markdown(summary) == report
+    reports._figure(tmp_path / "figure.svg", summary)
+    assert (tmp_path / "figure.svg").read_bytes() == (
+        sample / "figure.svg"
+    ).read_bytes()
