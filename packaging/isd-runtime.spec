@@ -45,14 +45,19 @@ analysis = Analysis(
     excludes=BUILD_ONLY,
 )
 
-if sys.platform == "win32":
-    # These are operating-system components on every supported Windows release.
-    # Never redistribute copies harvested from the build machine.
-    def operating_system_dll(name):
-        n = Path(name).name.lower()
+# Operating-system libraries present on every supported release of the target. Never
+# redistribute copies harvested from the build machine: they belong to the OS vendor,
+# and libgcc_s is GPL-3.0 with an exception that covers compiled programs, not copies.
+def operating_system_library(name):
+    n = Path(name).name.lower()
+    if sys.platform == "win32":
         return n == "ucrtbase.dll" or n.startswith(("api-ms-win-", "ext-ms-win-"))
+    if sys.platform.startswith("linux"):
+        return n == "libgcc_s.so.1"
+    return False
 
-    analysis.binaries = [e for e in analysis.binaries if not operating_system_dll(e[0])]
+
+analysis.binaries = [e for e in analysis.binaries if not operating_system_library(e[0])]
 
 manifest = root / "build" / "sidecar" / "manifest.json"
 manifest.parent.mkdir(parents=True, exist_ok=True)

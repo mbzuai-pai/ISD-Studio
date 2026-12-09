@@ -30,7 +30,12 @@ status=0
 sandbox-exec -f "$profile" "$@" || status=$?
 sleep 5
 
-denials=$(log show --style compact --start "$start" \
+# Kernel sandbox reports need an administrator to read on some machines.
+show=(log show)
+if [[ $EUID -ne 0 ]] && sudo -n true 2>/dev/null; then
+  show=(sudo -n log show)
+fi
+denials=$("${show[@]}" --style compact --start "$start" \
   --predicate 'eventMessage CONTAINS "deny(1) network-outbound"' 2>/dev/null |
   grep -E 'Sandbox: (isd-studio|isd-runtime|[Pp]ython[0-9.]*)\([0-9]+\) deny\(1\) network-outbound' ||
   true)

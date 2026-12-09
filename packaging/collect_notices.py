@@ -162,10 +162,12 @@ def check_frozen_contents(
         "m": bootstrap,
     }
     for kind, wanted in expected.items():
-        if groups.get(kind, set()) != wanted:
+        found = groups.get(kind, set())
+        if found != wanted:
             raise NoticeError(
                 f"Frozen archive entries of type {kind!r} differ from the analysis "
-                "manifest. Rebuild the sidecar before collecting notices."
+                f"manifest (only in archive: {sorted(found - wanted)}; only in "
+                f"manifest: {sorted(wanted - found)}). Rebuild the sidecar first."
             )
     if not groups["pyz"] <= names("pure"):
         raise NoticeError("Frozen modules differ from the analysis manifest")
