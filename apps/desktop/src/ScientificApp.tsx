@@ -20,6 +20,7 @@ import {
 	TooltipProvider,
 	toast,
 } from "./components";
+import { isPageShortcut } from "./lib/shortcuts";
 import type { HeadCatalog } from "./ModelCatalog";
 import { ProbeTraining } from "./ProbeTraining";
 import { Jobs } from "./pages/Jobs";
@@ -45,21 +46,6 @@ import {
 function pageFromHash(): PageName {
 	return (
 		pages.find((p) => slug(p) === location.hash.slice(1)) ?? "Single sequence"
-	);
-}
-
-/** Whether a page-level shortcut (run, cancel, export) may act on the event's target. */
-function pageShortcutAllowed(target: EventTarget | null) {
-	if (document.querySelector('[role="dialog"], [role="alertdialog"]'))
-		return false;
-	if (
-		target === document.body ||
-		target === document.documentElement ||
-		target === null
-	)
-		return true;
-	return (
-		target instanceof Node && !!document.querySelector("main")?.contains(target)
 	);
 }
 
@@ -170,7 +156,7 @@ export function ScientificApp() {
 				if (target) {
 					// Run, cancel and export act on the page: never while a dialog, popover or the palette is open,
 					// and never from focus in the sidebar or top bar. Focus on the page body still counts.
-					if (!pageShortcutAllowed(e.target)) return;
+					if (!isPageShortcut(e)) return;
 					const button = document.querySelector<HTMLButtonElement>(
 						`main [data-shortcut="${target}"]`,
 					);

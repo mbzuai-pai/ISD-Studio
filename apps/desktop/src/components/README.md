@@ -63,7 +63,8 @@ resolve where they are used, so a `data-project="…"` block (see `src/styles/to
 ```
 
 Keyboard shortcuts reach a page through `data-shortcut` on a button inside `<main>`: `run` (⌘/Ctrl+↵), `cancel`
-(⌘/Ctrl+.), `export` (⌘/Ctrl+E). Every page shows real loading (Skeleton), empty (EmptyState), running (RunStatus) and
+(⌘/Ctrl+.), `export` (⌘/Ctrl+E). A page with its own key listener calls `isPageShortcut(e)` from `@/lib/shortcuts` first, so it ignores keys
+while a dialog or popover is open or when focus is in the sidebar or top bar, exactly as the shell does. Every page shows real loading (Skeleton), empty (EmptyState), running (RunStatus) and
 failed (RunStatus error or Callout `danger`) states.
 
 ## Components
