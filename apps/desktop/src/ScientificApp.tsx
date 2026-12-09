@@ -1,7 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { Monitor, RotateCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Atlas } from "./Atlas";
 import { CommandPalette } from "./app/CommandPalette";
 import { NewProjectDialog } from "./app/NewProjectDialog";
 import { jobPage, slug } from "./app/nav";
@@ -23,6 +22,7 @@ import {
 import { isPageShortcut } from "./lib/shortcuts";
 import type { HeadCatalog } from "./ModelCatalog";
 import { ProbeTraining } from "./ProbeTraining";
+import { Atlas } from "./pages/atlas/Atlas";
 import { Jobs } from "./pages/Jobs";
 import { Projects } from "./pages/Projects";
 import { SingleSequence } from "./SingleSequence";
@@ -518,21 +518,17 @@ export function ScientificApp() {
 				}}
 			/>
 		);
-	else
+	else if (page === "Atlas")
 		content = (
-			<div className="legacy">
-				{page === "Atlas" && (
-					<Atlas
-						initialSequence={atlasSequence || singleSequence}
-						initialQuery={atlasQuery}
-						rows={rows}
-						devices={devices}
-						job={latest("Atlas")}
-						submit={submit}
-						onUpdate={updateJob}
-					/>
-				)}
-			</div>
+			<Atlas
+				initialSequence={atlasSequence || singleSequence}
+				initialQuery={atlasQuery}
+				rows={rows}
+				devices={devices}
+				job={latest("Atlas")}
+				submit={submit}
+				onUpdate={updateJob}
+			/>
 		);
 	return (
 		<TooltipProvider delayDuration={350} skipDelayDuration={150}>

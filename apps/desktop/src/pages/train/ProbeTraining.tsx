@@ -885,9 +885,7 @@ export function ProbeTraining({
 								</div>
 							</div>
 							{testRows.length > 0 && (
-								// ExportResults belongs to the Predict page and still uses the legacy markup; the wrapper
-								// keeps its styles until it moves to the kit.
-								<div className="legacy border-t border-line pt-4 [&_.export-row]:m-0 [&_.export-row]:border-0 [&_.export-row]:p-0">
+								<div className="border-t border-line pt-4">
 									<ExportResults
 										key={job?.id}
 										records={testRows as unknown as Params[]}
