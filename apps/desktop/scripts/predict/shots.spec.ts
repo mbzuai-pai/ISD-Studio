@@ -118,6 +118,9 @@ function extendFixture() {
 						setup_command: ready
 							? ""
 							: `uv run isd-runtime --heads install ${path}`,
+						// As the runtime lists 10M-Alpha: float32 for the interface heads, none otherwise (or not set up).
+						declared_precision:
+							ready && name === "binding_interface" ? "float32" : null,
 					});
 				}
 
@@ -543,4 +546,68 @@ test("capture the Predict and Single sequence states", async ({ page }) => {
 	).toBeVisible();
 	await page.evaluate(() => window.scrollTo(0, 0));
 	await shot(page, "37-predict-workflows-failed");
+});
+
+// The fixture's own workflows (no extendFixture): 160M-Beta's heads declare bfloat16, and cuda:1 is a GPU without it.
+test("capture backbone precision on Predict", async ({ page }) => {
+	test.setTimeout(180_000);
+	await page.goto("/?fixture=reset#predict");
+	const model = page.getByLabel("Foundation model");
+	const device = page.getByLabel("Device", { exact: true });
+	const precision = page.getByLabel("Precision", { exact: true });
+	const provenance = page.getByRole("button", { name: "Provenance" });
+	// Full-page captures start at the top: a page left scrolled would show the sticky header mid-page.
+	const capture = async (name: string) => {
+		await page.evaluate(() => window.scrollTo(0, 0));
+		await shot(page, name);
+	};
+
+	// The choice, offered for a head whose card declares bfloat16; the default on CPU is float32, with a warning.
+	await model.selectOption("160M-Beta");
+	await device.selectOption("cpu");
+	await expect(precision).toBeVisible();
+	await capture("50-predict-precision-setup");
+	// The head catalog with each card's precision.
+	await page
+		.getByRole("button", { name: /Model resources and head catalog/ })
+		.click();
+	await page.getByRole("button", { name: "Search head catalog" }).click();
+	await expect(
+		page.getByRole("columnheader", { name: "Card precision" }),
+	).toBeVisible();
+	await page
+		.getByText(/heads$/)
+		.last()
+		.scrollIntoViewIfNeeded();
+	await shot(page, "56-predict-precision-catalog", false);
+	await page
+		.getByRole("button", { name: /Model resources and head catalog/ })
+		.click();
+	await run(page);
+	await provenance.click();
+	await capture("51-predict-precision-cpu");
+
+	// A GPU without bfloat16: float32 instead, with a warning; asking for bfloat16 there is refused.
+	await device.selectOption("cuda:1");
+	await run(page);
+	await provenance.click();
+	await capture("52-predict-precision-fallback");
+	await precision.selectOption("bfloat16");
+	await page.getByRole("button", { name: "Run prediction" }).click();
+	// The refusal's own sentence (the fallback warning above also says the device cannot run bfloat16).
+	await expect(
+		page.getByText(/Request float32 or choose another device\.$/),
+	).toBeVisible({ timeout: 15_000 });
+	await capture("53-predict-precision-refused");
+
+	// A runtime from before precision was reported: no choice, and unknown in provenance.
+	await page.evaluate(() => sessionStorage.setItem("test-older-runtime", "1"));
+	await model.selectOption("10M-Alpha");
+	await model.selectOption("160M-Beta");
+	await device.selectOption("cuda:0");
+	await expect(precision).toHaveCount(0);
+	await run(page);
+	await provenance.click();
+	await capture("54-predict-precision-older-runtime");
+	await page.evaluate(() => sessionStorage.removeItem("test-older-runtime"));
 });
