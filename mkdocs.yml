@@ -59,7 +59,14 @@ nav:
       - Predict: tutorials/predict.md
       - Interpret: tutorials/interpret.md
       - Train: tutorials/train.md
+  - Desktop app:
+      - Overview: desktop/index.md
+      - Projects, data and jobs: desktop/projects.md
+      - Predict: desktop/predict.md
+      - Train and compare: desktop/train.md
+      - Atlas: desktop/atlas.md
   - Scripts and AI agents: interfaces.md
+  - What Studio checks: checks.md
   - Reference:
       - Glossary: glossary.md
       - Troubleshooting: troubleshooting.md
