@@ -1915,6 +1915,8 @@ export function installFixture(options: FixtureOptions = {}) {
 			localStorage.setItem("test-export", JSON.stringify(args.prediction));
 			return "/Downloads/isd-studio-prediction.json";
 		}
+		// The desktop app hands THIRD-PARTY-NOTICES.txt to the system's default application and answers nothing.
+		if (command === "open_notices") return;
 		if (command === "export_scientific_result") {
 			localStorage.setItem("test-export", String(args.content ?? ""));
 			return `Downloads/isd-studio-results.${args.format}`;
