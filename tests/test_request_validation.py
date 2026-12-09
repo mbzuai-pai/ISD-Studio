@@ -11,6 +11,7 @@ import asyncio
 import http.client
 import json
 import os
+import re
 import secrets
 import subprocess
 import sys
@@ -99,8 +100,10 @@ async def mcp_call(url: str, project: int, tool: str, arguments: dict[str, Any])
 
 
 def unboxed(message: str) -> str:
-    """A command-line usage error as one line, without the box drawn around it."""
-    return " ".join(message.replace("│", " ").split())
+    """A command-line usage error as one line, without the box drawn around it or
+    the colours that the command line adds when it runs in GitHub Actions."""
+    plain = re.sub(r"\x1b\[[0-9;]*m", "", message)
+    return " ".join(plain.replace("│", " ").split())
 
 
 def text(reply: Any) -> str:
