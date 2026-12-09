@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { AttentionMap } from "./AttentionMap";
-import { JobView } from "./JobView";
+import { RunStatus } from "./components/RunStatus";
 import { sequenceError } from "./prediction";
 import { ScientificControls } from "./ScientificControls";
 import {
@@ -854,11 +854,7 @@ export function Atlas({
 						{error}
 					</p>
 				)}
-				{job && (
-					<div className="panel pad">
-						<JobView job={job} onUpdate={onUpdate} />
-					</div>
-				)}
+				{job && <RunStatus job={job} onUpdate={onUpdate} />}
 				{job?.result && (
 					<Inspector
 						key={job.id}

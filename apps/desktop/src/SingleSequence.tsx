@@ -1,6 +1,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
-
+import { PageHeader } from "./components/PageHeader";
+import { Badge } from "./components/ui/badge";
 import { ProviderPanel } from "./ProviderPanel";
 import {
 	exampleSequence,
@@ -10,14 +11,19 @@ import {
 	sequenceError,
 } from "./prediction";
 import { ResultPanel } from "./ResultPanel";
-import "./workspace.css";
 
 export function SingleSequence({
 	initialSequence,
 	onSequence,
+	onRuntime,
+	onProvider,
 }: {
 	initialSequence: string;
 	onSequence: (value: string) => void;
+	/** Reports the local runtime connection for the shell's status footer. */
+	onRuntime?: (state: "connecting" | "connected" | "error") => void;
+	/** Reports whether the RiboLoop provider is set up. */
+	onProvider?: (ready: boolean | null) => void;
 }) {
 	const [provider, setProvider] = useState<ProviderStatus | null>(null);
 	const [checking, setChecking] = useState(true);
@@ -39,19 +45,26 @@ export function SingleSequence({
 	const refresh = useCallback(async () => {
 		setChecking(true);
 		setStatusError("");
+		onRuntime?.("connecting");
+		let reached = false;
 		try {
 			await invoke("connect_runtime");
+			reached = true;
+			onRuntime?.("connected");
 			const current = await invoke<ProviderStatus>("riboloop_status");
 			setProvider(current);
+			onProvider?.(current.ready);
 			setSetupOpen(!current.ready);
 		} catch (error) {
 			setProvider(null);
+			onProvider?.(null);
+			if (!reached) onRuntime?.("error");
 			setSetupOpen(true);
 			setStatusError(String(error));
 		} finally {
 			setChecking(false);
 		}
-	}, []);
+	}, [onRuntime, onProvider]);
 	useEffect(() => {
 		if (native) void refresh();
 		else setChecking(false);
@@ -140,23 +153,23 @@ export function SingleSequence({
 					: "Runs on this computer.";
 	return (
 		<>
-			<header className="app-header">
-				<div className="header-inner">
-					<h1>
-						<b>ISD</b> Studio
-					</h1>
-					<span
-						className={`provider-chip${provider?.ready ? " ready" : ""}`}
+			<PageHeader
+				eyebrow="Models"
+				title="ncRNA class prediction"
+				description="Classify one RNA sequence with RiboLoop Alpha 10M, on this computer."
+				actions={
+					<Badge
 						role="status"
+						variant={
+							provider?.ready ? "success" : statusError ? "danger" : "neutral"
+						}
+						className="h-6 px-2 text-xs"
 					>
 						RiboLoop · {state}
-					</span>
-				</div>
-			</header>
-			<main>
-				<div className="page-title">
-					<h2>ncRNA class prediction</h2>
-				</div>
+					</Badge>
+				}
+			/>
+			<div>
 				<div className="workspace-grid">
 					<div className="input-column">
 						<ProviderPanel
@@ -244,7 +257,7 @@ export function SingleSequence({
 							? `Done. Top class ${result.scores[0].label}, ${probabilityText(result.scores[0].probability)}.`
 							: ""}
 				</output>
-			</main>
+			</div>
 		</>
 	);
 }
