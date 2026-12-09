@@ -79,6 +79,7 @@ jobs:
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
         run: |
           keychain="$RUNNER_TEMP/signing.keychain-db"
           password=$(uuidgen)
@@ -90,6 +91,11 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain"
           security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
           rm "$RUNNER_TEMP/certificate.p12"
+          # Unsigned builds use an ad-hoc signature without the hardened runtime (see
+          # tauri.conf.json). Notarisation needs the Developer ID and the hardened runtime.
+          jq -n --arg identity "$APPLE_SIGNING_IDENTITY" \
+            '{bundle: {macOS: {signingIdentity: $identity, hardenedRuntime: true}}}' > "$RUNNER_TEMP/signing.json"
+          echo "TAURI_SIGNING_CONFIG=$RUNNER_TEMP/signing.json" >> "$GITHUB_ENV"
       - name: Freeze the service and generate third-party notices
         env:
           APPLE_SIGNING_IDENTITY: ${{ env.APPLE_SIGNING == 'true' && secrets.APPLE_SIGNING_IDENTITY || '' }}
@@ -197,7 +203,8 @@ jobs:
           hdiutil detach "$mount"
           python3 packaging/inspect_package.py "$app/Contents/Resources/notices" "$app/Contents/MacOS/isd-runtime" "$app"
           codesign --display --verbose=2 "$app" 2>&1 | grep -E '^(Identifier|Format|Signature|Authority|TeamIdentifier)' || true
-          spctl --assess --type execute --verbose=2 "$app" 2>&1 || true
+          codesign --verify --deep --strict --verbose=2 "$app"
+          syspolicy_check distribution "$app" || true
           bash packaging/offline/macos-sandbox.sh expect-attempt python3 packaging/offline/probe.py
           bash packaging/offline/macos-sandbox.sh expect-none python3 packaging/smoke_desktop.py "$app/Contents/MacOS/isd-studio"
       - name: Run the per-user NSIS installer and launch the installed executable with no network

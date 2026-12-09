@@ -74,7 +74,7 @@ class InstalledApp:
         self._lines: queue.Queue[str] = queue.Queue()
         threading.Thread(target=self._consume, daemon=True).start()
         try:
-            _, port, child = self.marker("ISD_READY ", ready_timeout).split()
+            port, child = self.marker("ISD_READY ", ready_timeout).split()
         except BaseException:
             self.kill()
             raise

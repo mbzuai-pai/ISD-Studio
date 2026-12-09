@@ -25,20 +25,28 @@ cat >"$profile" <<'SB'
 (deny network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))
 SB
 
+# Kernel sandbox reports need an administrator to read on some machines, and some
+# machines do not keep them in the log store, so they are also streamed live.
+as_admin() {
+  if [[ $EUID -ne 0 ]] && sudo -n true 2>/dev/null; then sudo -n "$@"; else "$@"; fi
+}
+predicate='eventMessage CONTAINS "deny(1) network-outbound"'
+pattern='Sandbox: (isd-studio|isd-runtime|[Pp]ython[0-9.]*)\([0-9]+\) deny\(1\) network-outbound'
+live=$(mktemp -t isd-sandbox-log)
+as_admin log stream --style compact --level debug --predicate "$predicate" >"$live" 2>&1 &
+streamer=$!
+sleep 3
+
 start=$(date '+%Y-%m-%d %H:%M:%S')
 status=0
 sandbox-exec -f "$profile" "$@" || status=$?
 sleep 5
+as_admin kill "$streamer" 2>/dev/null || true
+wait "$streamer" 2>/dev/null || true
 
-# Kernel sandbox reports need an administrator to read on some machines.
-show=(log show)
-if [[ $EUID -ne 0 ]] && sudo -n true 2>/dev/null; then
-  show=(sudo -n log show)
-fi
-denials=$("${show[@]}" --style compact --start "$start" \
-  --predicate 'eventMessage CONTAINS "deny(1) network-outbound"' 2>/dev/null |
-  grep -E 'Sandbox: (isd-studio|isd-runtime|[Pp]ython[0-9.]*)\([0-9]+\) deny\(1\) network-outbound' ||
-  true)
+stored=$(as_admin log show --style compact --start "$start" --predicate "$predicate" 2>/dev/null || true)
+denials=$(printf '%s\n%s\n' "$(cat "$live")" "$stored" | grep -E "$pattern" |
+  sed -E 's/^.*(Sandbox: .*)$/\1/' | sort -u || true)
 count=$(printf '%s' "$denials" | grep -c . || true)
 echo "Sandbox ($mode): $count denied network attempts since $start"
 printf '%s\n' "$denials" | head -50

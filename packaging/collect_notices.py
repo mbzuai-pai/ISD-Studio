@@ -80,6 +80,13 @@ CRATE_FAMILY_FALLBACK = {
 }
 # Code that bundlers place in the built frontend although the package is a dev dependency.
 BUNDLER_RUNTIME = {"node_modules/vite", "node_modules/rolldown"}
+# The Tauri bundler adds this prebuilt GStreamer plugin to every Linux package. Its
+# crates are resolved from the tagged source, whose Cargo.lock must match this hash.
+GSTREAMER_PLUGIN = {
+    "version": "0.0.2",
+    "commit": "17eb91d8402ed0286ed0be6a086acad8e10e6c15",
+    "lock_sha256": "550165167cf55d722d8aaac7aa56a9c3ea666ff987dc1f54c2b610d6801c32fe",
+}
 
 
 @dataclass
@@ -155,14 +162,19 @@ def check_frozen_contents(
     bootstrap = {n for n in groups.get("m", set()) if n.startswith("pyimod")} | {
         "struct"
     }
+    # PyInstaller files data under the binary type code on some platforms, so data
+    # files and libraries are compared together.
     expected = {
-        "b": names("binaries"),
-        "x": names("datas"),
+        "files": names("binaries") | names("datas"),
         "s": names("scripts") | {"pyiboot01_bootstrap"},
         "m": bootstrap,
     }
     for kind, wanted in expected.items():
-        found = groups.get(kind, set())
+        found = (
+            groups.get("b", set()) | groups.get("x", set())
+            if kind == "files"
+            else groups.get(kind, set())
+        )
         if found != wanted:
             raise NoticeError(
                 f"Frozen archive entries of type {kind!r} differ from the analysis "
@@ -183,7 +195,7 @@ def check_frozen_contents(
     ):
         raise NoticeError(f"Model weights in the frozen service: {weights}")
     if system := sorted(
-        n for n in groups.get("b", set()) if WINDOWS_SYSTEM_DLL.match(Path(n).name)
+        n for n in everything if WINDOWS_SYSTEM_DLL.match(Path(n).name)
     ):
         raise NoticeError(f"Operating-system DLLs in the frozen service: {system}")
 
@@ -411,6 +423,40 @@ def covered_source(pkg: dict[str, Any], checksum: str, destination: Path) -> Pat
     return target
 
 
+def gstreamer_plugin_manifest() -> Path:
+    """Unpack the source of the GStreamer plugin the Tauri bundler adds on Linux."""
+    commit = GSTREAMER_PLUGIN["commit"]
+    folder = SOURCES / f"tauri-gstreamer-plugin-{commit}"
+    if not (folder / "Cargo.lock").is_file():
+        SOURCES.mkdir(parents=True, exist_ok=True)
+        archive = SOURCES / f"tauri-gstreamer-plugin-{commit}.tar.gz"
+        urllib.request.urlretrieve(
+            "https://codeload.github.com/tauri-apps/tauri-gstreamer-plugin/tar.gz/"
+            + commit,
+            archive,
+        )
+        with tarfile.open(archive) as source:
+            source.extractall(SOURCES, filter="data")
+    if sha256(folder / "Cargo.lock") != GSTREAMER_PLUGIN["lock_sha256"]:
+        raise NoticeError("The GStreamer plugin source differs from the reviewed one")
+    return folder / "Cargo.toml"
+
+
+def gstreamer_plugin(manifest: Path) -> Component:
+    folder = manifest.parent
+    return Component(
+        "Native shell",
+        "gst-plugin-tauri (libgsttauriasset.so)",
+        GSTREAMER_PLUGIN["version"],
+        "MIT OR Apache-2.0",
+        "https://github.com/tauri-apps/tauri-gstreamer-plugin/tree/"
+        + GSTREAMER_PLUGIN["commit"],
+        [folder / "LICENSE-MIT", folder / "LICENSE-APACHE-2.0"],
+        "Prebuilt by Tauri and added to the Linux package for asset:// media. It "
+        "loads the system GStreamer, which is not bundled.",
+    )
+
+
 def rust_components(
     target: str, covered_dir: Path
 ) -> tuple[list[Component], list[str], list[str]]:
@@ -424,6 +470,17 @@ def rust_components(
             cargo_lock_checksums(core.with_name("Cargo.lock")),
         ),
     ]
+    extra = []
+    if "linux" in target:
+        plugin = gstreamer_plugin_manifest()
+        extra.append(gstreamer_plugin(plugin))
+        graphs.append(
+            (
+                "Linux GStreamer plugin",
+                plugin,
+                cargo_lock_checksums(plugin.with_name("Cargo.lock")),
+            )
+        )
     seen: dict[tuple[str, str], Component] = {}
     covered: list[str] = []
     for layer, manifest, checksums in graphs:
@@ -461,7 +518,7 @@ def rust_components(
             )
     names = {name for name, _ in seen}
     return (
-        sorted(seen.values(), key=lambda c: (c.name, c.version)),
+        extra + sorted(seen.values(), key=lambda c: (c.name, c.version)),
         covered,
         sorted(names),
     )

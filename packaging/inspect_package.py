@@ -14,6 +14,17 @@ from pathlib import Path
 REQUIRED = ("LICENSE", "LICENSE-DOCS", "THIRD-PARTY-NOTICES.txt", "inventory.json")
 WEIGHT_SUFFIXES = (".safetensors", ".pt", ".pth", ".ckpt", ".onnx", ".gguf", ".h5")
 PROVIDER_NAMES = ("riboloop", "saeflow", "torch", "transformers")
+# Every native program or library a package may install. Any other one has no entry
+# in the notices, so it fails the inspection until it is accounted for.
+EXPECTED_BINARIES = {
+    "isd-studio",
+    "isd-studio.exe",
+    "isd-runtime",
+    "isd-runtime.exe",
+    "libgsttauriasset.so",
+    "uninstall.exe",
+}
+BINARY_MAGIC = (b"\x7fELF", b"MZ", b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe")
 
 
 def sha256(path: Path) -> str:
@@ -53,6 +64,10 @@ def main(notices: Path, service: Path, roots: list[Path]) -> None:
             parts = relative.replace(".", "/").split("/")
             if any(part in PROVIDER_NAMES for part in parts):
                 raise SystemExit(f"Optional provider content in the package: {path}")
+            with path.open("rb") as stream:
+                native = stream.read(4).startswith(BINARY_MAGIC)
+            if native and path.name.lower() not in EXPECTED_BINARIES:
+                raise SystemExit(f"Native code not covered by the notices: {path}")
             size = path.stat().st_size
             total += size
             print(f"{size:>12,}  {path}")
