@@ -26,9 +26,20 @@ export type ReportFile = (typeof reportFiles)[number]["key"];
 
 export type Primary = {
 	estimate?: number | null;
+	/** Null where the interval is not reported or could not be estimated. */
 	interval?: number[] | null;
 	difference?: number | null;
 	difference_interval?: number[] | null;
+	/** The paired sign-flip test of the difference (results with `uncertainty`); null for the reference. */
+	p_value?: number | null;
+	p_value_exact?: boolean | null;
+	/** The smallest p-value the test could give for these units. */
+	smallest_p?: number | null;
+	differing_units?: number | null;
+	/** Regression only: the largest unit's share of this head's squared error. */
+	squared_error_share?: number | null;
+	/** Regression only: the largest unit's share of the absolute unit-level difference from the reference. */
+	difference_share?: number | null;
 };
 
 export type Candidate = {
@@ -52,6 +63,7 @@ export type Candidate = {
 	primary?: Primary;
 };
 
+/** The block of a result recorded before the `uncertainty` block replaced it (Studio 0.5). */
 export type Bootstrap = {
 	method?: string;
 	confidence?: number;
@@ -60,6 +72,49 @@ export type Bootstrap = {
 	units?: number;
 	seed?: number;
 	replicates?: number;
+};
+
+/** What a simulation of the runtime's own methods supports for one kind of interval (comparison_stats.evidence). */
+export type Evidence = {
+	method?: string;
+	/** "labelled" (a level is claimed), "approximate" (no level) or "withheld" (not reported). */
+	status?: string;
+	/** The confidence level, only when labelled. */
+	level?: number | null;
+	/** "dominant unit", "few effective units" or "low simulated coverage"; null when reported. */
+	withheld_because?: string | null;
+	/** The effective-units band whose evidence applies, e.g. 30 for "30 or more effective units". */
+	simulated_effective_units?: number | null;
+	/** The lowest and highest coverage simulated in that band. */
+	simulated_coverage?: number[] | null;
+};
+
+export type SignFlipTest = {
+	method?: string;
+	statistic?: string;
+	alternative?: string;
+	null_hypothesis?: string;
+	/** p-values are exact up to this many differing units, for real-valued differences. */
+	exact_up_to_units?: number;
+	/** Random sign patterns used beyond that. */
+	replicates?: number;
+};
+
+/** How a comparison's uncertainty was computed (reports._analyse; docs/development/bench-probes.md, Result schema). */
+export type Uncertainty = {
+	unit?: string;
+	unit_rule?: string | null;
+	/** "split" (followed the split), "requested" or "fallback" (the split recorded no units; records used). */
+	unit_source?: string;
+	units?: number;
+	records?: number;
+	effective_units?: number;
+	largest_share?: number;
+	degrees_of_freedom?: number;
+	seed?: number;
+	nominal_level?: number;
+	estimate?: Evidence;
+	difference?: Evidence & { definition?: string; test?: SignFlipTest };
 };
 
 export type Comparison = {
@@ -71,6 +126,8 @@ export type Comparison = {
 	dataset_fingerprint?: string;
 	primary_metric?: string;
 	reference_job_id?: number;
+	uncertainty?: Uncertainty;
+	/** Only in results recorded before `uncertainty`; the page shows them as they were stored. */
 	bootstrap?: Bootstrap;
 	software?: { isd_studio?: string | null; python?: string | null };
 	candidates?: Candidate[];
@@ -227,11 +284,103 @@ export function exact(v: unknown) {
 	return undefined;
 }
 
-/** The confidence level as the result states it (0.95 → "95%"), or null when it does not. */
-export function level(b: Bootstrap | undefined) {
-	const c = b?.confidence;
-	return finite(c) ? `${Number((c * 100).toPrecision(4))}%` : null;
+/** A level as a percentage (0.95 → "95%"), or null when the result states none. */
+export function levelText(n: unknown) {
+	return finite(n) ? `${Number((n * 100).toPrecision(4))}%` : null;
 }
+
+/** The confidence level of an older result (0.95 → "95%"), or null when it states none. */
+export function level(b: Bootstrap | undefined) {
+	return levelText(b?.confidence);
+}
+
+/**
+ * A share or coverage with one decimal, as reports._percent writes it (0.8715 → "87.2%"): rounded half up. The
+ * small offset keeps a stored decimal such as 0.8715, which is a hair below it in binary, rounding up as it does there.
+ */
+export function percent(n: unknown, sign = "%") {
+	return finite(n)
+		? `${(Math.round(n * 1000 + 1e-9) / 10).toFixed(1)}${sign}`
+		: "—";
+}
+
+/** An effective number of units, truncated to one decimal as the report shows it (4.96 → "4.9"). */
+export function effective(n: unknown) {
+	return finite(n) ? String(Math.floor(n * 10) / 10) : "—";
+}
+
+/** A p-value with three significant digits, as report.md writes it (Python's "{:.3g}"). */
+export function pValue(n: unknown) {
+	if (!finite(n)) return "—";
+	const rounded = Number(n.toPrecision(3));
+	const exponent =
+		rounded === 0 ? 0 : Math.floor(Math.log10(Math.abs(rounded)));
+	if (exponent < -4 || exponent >= 3) {
+		const [mantissa, power] = n.toExponential(2).split("e");
+		const digits = power.slice(1).padStart(2, "0");
+		return `${Number(mantissa)}e${power[0]}${digits}`.replaceAll("-", "−");
+	}
+	return String(rounded).replaceAll("-", "−");
+}
+
+/**
+ * The header of an interval column, from what the result says about that kind of interval: the level only when it
+ * is labelled, "Approximate interval" when approximate, and "Interval" (its cells read "not reported") when withheld.
+ */
+export function intervalHeader(e: Evidence | undefined) {
+	const lvl = e?.status === "labelled" ? levelText(e.level) : null;
+	if (lvl) return `${lvl} interval`;
+	return e?.status === "approximate" ? "Approximate interval" : "Interval";
+}
+
+/** An interval cell: the interval, else "not reported" where withheld and "not estimable" where it could not be. */
+export function intervalCell(
+	v: unknown,
+	e: Evidence | undefined,
+	format = value,
+) {
+	const shown = interval(v, format);
+	if (shown !== "—") return shown;
+	if (e?.status === "withheld") return "not reported";
+	return e?.status === "labelled" || e?.status === "approximate"
+		? "not estimable"
+		: "—";
+}
+
+/** The intervals of one panel of the chart, in the words of the runtime's figure. */
+export function intervalNote(e: Evidence | undefined) {
+	const lvl = e?.status === "labelled" ? levelText(e.level) : null;
+	if (lvl) return `${lvl} intervals`;
+	if (e?.status === "approximate") return "approximate intervals";
+	return e?.status === "withheld" ? "intervals not reported" : null;
+}
+
+/** What the result says about one kind of interval, with the reason it gives when it reports none. */
+export function statusText(e: Evidence | undefined) {
+	const lvl = e?.status === "labelled" ? levelText(e.level) : null;
+	if (lvl) return `${lvl} interval`;
+	if (e?.status === "approximate") return "Approximate, no level claimed";
+	if (e?.status === "withheld")
+		return e.withheld_because
+			? `Not reported · ${e.withheld_because}`
+			: "Not reported";
+	return e?.status ?? "—";
+}
+
+/** The simulated coverage in the runtime's words: "90.0–95.7% of test sets with 30 or more effective units". */
+export function coverageText(e: Evidence | undefined) {
+	const c = e?.simulated_coverage;
+	if (!Array.isArray(c) || c.length !== 2 || !c.every(finite)) return "—";
+	const band = e?.simulated_effective_units;
+	return `${percent(c[0], "")}–${percent(c[1])} of test sets${finite(band) ? ` with ${band} or more effective units` : ""}`;
+}
+
+/** How the analysis unit was chosen (`unit_source`). */
+export const unitSources: Record<string, string> = {
+	split: "Followed the split",
+	requested: "Requested",
+	fallback: "Fallback: the split recorded no units",
+};
 
 export function count(n: unknown) {
 	return finite(n) ? n.toLocaleString("en-US") : "—";

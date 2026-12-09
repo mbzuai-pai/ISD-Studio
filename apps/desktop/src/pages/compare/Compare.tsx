@@ -48,6 +48,27 @@ export type CompareProps = {
 /** The runtime's default name (CompareRequest.name), used when the field is left empty. */
 const DEFAULT_NAME = "Held-out comparison";
 
+type Unit = "split" | "record" | "group";
+/** The analysis units a comparison accepts, with what docs/development/bench-probes.md says each one does. */
+const units: { value: Unit; label: string; hint: string }[] = [
+	{
+		value: "split",
+		label: "Follow the split",
+		hint: "A unit is a group of held-out records that the split kept together, or a single record.",
+	},
+	{
+		value: "record",
+		label: "Records",
+		hint: "Treats every held-out record as independent.",
+	},
+	{
+		value: "group",
+		label: "Groups",
+		hint: "Uses the imported group labels and requires one for every held-out record.",
+	},
+];
+const isUnit = (v: unknown): v is Unit => units.some((u) => u.value === v);
+
 function primaryOf(head: Head) {
 	const key = head.task === "regression" ? "rmse" : "accuracy";
 	return key in head.metrics
@@ -110,9 +131,9 @@ function HeadOption({
 }
 
 /**
- * Compare finished probe heads on their shared held-out records (`bench.compare`): pick the jobs and the reference,
- * run the comparison as a job, read the paired estimates and intervals exactly as the runtime reports them, and save
- * the four report files.
+ * Compare finished probe heads on their shared held-out records (`bench.compare`): pick the jobs, the reference and
+ * the unit of analysis, run the comparison as a job, read the paired estimates, tests and intervals exactly as the
+ * runtime reports them, and save the four report files.
  */
 export function Compare({
 	project,
@@ -127,7 +148,7 @@ export function Compare({
 	const [reference, setReference] = useState<number | null>(null);
 	const [name, setName] = useState("");
 	const [seed, setSeed] = useState("42");
-	const [unit, setUnit] = useState<"record" | "group">("record");
+	const [unit, setUnit] = useState<Unit>("split");
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState("");
 	// Jobs of the comparison on screen that are no longer finished training jobs here, so not selected.
@@ -138,6 +159,8 @@ export function Compare({
 	// The setup shows how the comparison on screen was made: whenever another comparison is shown (opened from
 	// Jobs, or just submitted), take its jobs, reference, name, seed and unit. Edits stay until the next one. If some
 	// of its jobs are gone, select the rest, say which are missing, and drop its name: it is not the same comparison.
+	// A comparison requested before the unit followed the split named them bootstrap_seed and bootstrap_unit, which
+	// the runtime still reads with their old meaning: bootstrap_unit was an explicit choice of unit.
 	const shown = useRef<number | null>(null);
 	useEffect(() => {
 		if (!job || shown.current === job.id) return;
@@ -151,8 +174,9 @@ export function Compare({
 		setSelected(available);
 		setReference(available[0] ?? null);
 		setName(typeof p.name === "string" && !missing.length ? p.name : "");
-		setSeed(String(p.bootstrap_seed ?? 42));
-		setUnit(p.bootstrap_unit === "group" ? "group" : "record");
+		setSeed(String(p.seed ?? p.bootstrap_seed ?? 42));
+		const chosen = p.unit ?? p.bootstrap_unit;
+		setUnit(isUnit(chosen) ? chosen : "split");
 		setUnavailable(
 			missing.length ? { comparison: job.id, jobs: missing } : null,
 		);
@@ -185,8 +209,8 @@ export function Compare({
 				{
 					job_ids: [ref.job.id, ...others.map((h) => h.job.id)],
 					...(name.trim() ? { name: name.trim() } : {}),
-					bootstrap_seed: Number(seed.trim()),
-					bootstrap_unit: unit,
+					unit,
+					seed: Number(seed.trim()),
 				},
 				"cpu",
 			);
@@ -231,7 +255,7 @@ export function Compare({
 			: problems.length
 				? "These jobs cannot be compared."
 				: !seedValid
-					? "Enter a whole-number bootstrap seed."
+					? "Enter a whole-number seed."
 					: `Compares ${chosen.length} heads against job #${ref?.job.id}.${unavailable ? ` Not the same heads as job #${unavailable.comparison}.` : ""}`;
 	const result =
 		job?.status === "succeeded" ? (job.result as Comparison | null) : null;
@@ -317,34 +341,35 @@ export function Compare({
 									onChange={(e) => setName(e.target.value)}
 								/>
 							</Field>
-							<div className="grid grid-cols-2 gap-3">
-								<Field
-									label="Bootstrap seed"
-									error={seedValid ? undefined : "Use a whole number."}
+							<Field
+								label="Unit of analysis"
+								hint={units.find((u) => u.value === unit)?.hint}
+							>
+								<NativeSelect
+									value={unit}
+									onChange={(e) => {
+										if (isUnit(e.target.value)) setUnit(e.target.value);
+									}}
 								>
-									<Input
-										value={seed}
-										inputMode="numeric"
-										mono
-										onChange={(e) => setSeed(e.target.value)}
-									/>
-								</Field>
-								<Field label="Resampling unit">
-									<NativeSelect
-										value={unit}
-										onChange={(e) =>
-											setUnit(e.target.value as "record" | "group")
-										}
-									>
-										<option value="record">Record</option>
-										<option value="group">Group</option>
-									</NativeSelect>
-								</Field>
-							</div>
-							<p className="-mt-2 text-xs text-quiet">
-								Group resamples whole imported groups and needs a group label on
-								every held-out record.
-							</p>
+									{units.map((u) => (
+										<option key={u.value} value={u.value}>
+											{u.label}
+										</option>
+									))}
+								</NativeSelect>
+							</Field>
+							<Field
+								label="Seed"
+								hint="Seeds the random sign patterns of the test when it is not exact."
+								error={seedValid ? undefined : "Use a whole number."}
+							>
+								<Input
+									value={seed}
+									inputMode="numeric"
+									mono
+									onChange={(e) => setSeed(e.target.value)}
+								/>
+							</Field>
 						</>
 					}
 					action={
@@ -373,7 +398,7 @@ export function Compare({
 							<EmptyState
 								icon={<Scale />}
 								title="Comparing heads"
-								description="The paired estimates, intervals and report files appear here when the job finishes."
+								description="The paired estimates, tests, intervals and report files appear here when the job finishes."
 							/>
 						</Section>
 					)}

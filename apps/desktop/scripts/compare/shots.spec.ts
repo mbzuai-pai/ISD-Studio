@@ -1,8 +1,9 @@
 import { writeFileSync } from "node:fs";
 import { expect, type Page, test } from "@playwright/test";
 
-// The Compare page in every state of the development preview, written to shots/<viewport>/ as 40–47. Runs with
-// `npm run shots` (testMatch picks up this folder). The demo's "Probe benchmark" project holds the comparisons.
+// The Compare page in every state of the development preview, written to shots/<viewport>/ as 40–52. Runs with
+// `npm run shots` (testMatch picks up this folder). The demo's "Probe benchmark" project holds the comparisons, whose
+// results the fixture recorded from the runtime (scripts/record_comparisons.py).
 
 async function shot(page: Page, name: string, fullPage = true) {
 	// Filling fields can scroll the window; start every capture at the top.
@@ -38,52 +39,61 @@ test("capture the Compare page", async ({ page }) => {
 	await expect(page.getByText("Nothing to compare yet")).toBeVisible();
 	await shot(page, "40-compare-empty");
 
+	// The newest comparison: three heads by record, 95% intervals, two unadjusted p-values.
 	await page.evaluate(() => localStorage.setItem("isd-project", "4"));
 	await page.goto("/?fixture#compare");
 	await expect(
 		page.getByRole("table", { name: "Held-out accuracy by job" }),
 	).toBeVisible();
-	await shot(page, "41-compare-warning");
+	await shot(page, "41-compare-labelled");
 
-	await openJob(page, 27);
-	await expect(
-		page.getByText("Rfam families · record resampling"),
-	).toBeVisible();
-	await shot(page, "42-compare-record-units");
+	const states: [number, string][] = [
+		[34, "42-compare-approximate"],
+		[35, "43-compare-few-units"],
+		[36, "44-compare-dominant-unit"],
+		[37, "45-compare-record-request"],
+		[38, "46-compare-fallback"],
+		[31, "47-compare-older-result"],
+	];
+	for (const [id, name] of states) {
+		await openJob(page, id);
+		await expect(page.getByRole("table").first()).toBeVisible();
+		await shot(page, name);
+	}
 
-	await openJob(page, 28);
-	await expect(
-		page.getByRole("table", { name: "Held-out RMSE by job" }),
-	).toBeVisible();
-	await shot(page, "43-compare-regression");
-
-	await openJob(page, 30);
+	await openJob(page, 33);
 	await expect(
 		page.getByText("Pairing held-out IDs and targets"),
 	).toBeVisible();
-	await shot(page, "44-compare-running");
+	await shot(page, "48-compare-running");
 
 	// The failed comparison selects its own heads again, so the setup says why they cannot be compared.
-	await openJob(page, 29);
+	await openJob(page, 32);
 	await expect(page.getByRole("alert")).toBeVisible();
 	await expect(page.getByText(/differs from reference job #21/)).toBeVisible();
-	await shot(page, "45-compare-failed-not-comparable");
+	await shot(page, "49-compare-failed-not-comparable");
 
-	// A new comparison of the heads of #31, by record this time. (A hash-only goto would not reload the app.)
+	// A new comparison of the heads of #39, by their imported groups this time. (A hash-only goto would not reload.)
 	await page.reload();
 	await page.getByRole("button", { name: "Compare", exact: true }).click();
 	await expect(page.getByRole("checkbox", { name: /^#23 / })).toBeChecked();
-	await page.getByLabel("Resampling unit").selectOption("record");
-	await page.getByLabel("Report name").fill("Rfam families · rerun");
+	await page.getByLabel("Unit of analysis").selectOption("group");
+	await page.getByLabel("Report name").fill("Rfam families · by family");
+	await page.getByLabel("Seed", { exact: true }).scrollIntoViewIfNeeded();
+	await page.waitForTimeout(250);
+	await page.screenshot({
+		path: `shots/${test.info().project.name}/50-compare-setup-unit.png`,
+		animations: "disabled",
+	});
 	await page.getByRole("button", { name: "Compare heads" }).click();
 	await expect(page.getByText(/· running/)).toBeVisible();
 	await expect(
-		page.getByRole("table", { name: "Held-out accuracy by job" }),
+		page.getByRole("heading", { name: "Rfam families · by family" }),
 	).toBeVisible({ timeout: 15_000 });
 	await page.getByRole("button", { name: "Export report files" }).click();
 	await expect(page.getByText("Saved to")).toBeVisible();
-	await shot(page, "46-compare-submitted-exported");
-	await shot(page, "47-compare-viewport", false);
+	await shot(page, "51-compare-submitted-exported");
+	await shot(page, "52-compare-viewport", false);
 
 	writeFileSync(
 		`shots/${test.info().project.name}/console-compare.txt`,

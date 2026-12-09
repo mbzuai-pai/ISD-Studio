@@ -54,7 +54,7 @@ const bounds = (v: number[] | null) =>
 	v && v.length === 2 && v.every(finite) ? v : null;
 
 const ROW = 40;
-/** Room for the panel titles, and for the line under them that says which way is better. */
+/** Room for the panel titles, and for the line under them: which way is better, and which intervals are drawn. */
 const TITLE = 30;
 const DIRECTION = 14;
 const BOTTOM = 46;
@@ -64,7 +64,8 @@ const INSET = 10;
 /**
  * Point estimates with their intervals on one axis shared by every job, and each job's difference from the
  * reference on a second axis centred on zero. The estimate axis starts at 0 (accuracy spans 0–1), so nothing is
- * truncated. Exact values are in the table beside it.
+ * truncated. An interval the result does not report is not drawn: that row shows its point alone. Exact values are
+ * in the table beside it.
  */
 export function IntervalChart({
 	rows,
@@ -72,6 +73,8 @@ export function IntervalChart({
 	classification,
 	differenceLabel,
 	intervalLabel,
+	estimateNote,
+	differenceNote,
 	direction,
 }: {
 	rows: ChartRow[];
@@ -80,8 +83,11 @@ export function IntervalChart({
 	classification: boolean;
 	/** How the result defines the difference, e.g. "candidate minus reference". */
 	differenceLabel: string | null;
-	/** What the whiskers are, from the result, e.g. "95% paired percentile bootstrap interval". */
-	intervalLabel: string;
+	/** The legend for the whiskers, e.g. "95% paired percentile bootstrap"; null when none is drawn. */
+	intervalLabel: string | null;
+	/** Which intervals a panel draws, from the result: "95% intervals", "approximate intervals", "intervals not reported". */
+	estimateNote: string | null;
+	differenceNote: string | null;
 	/** Which way the metric improves ("lower is better"), or null when the result does not name its metric. */
 	direction: string | null;
 }) {
@@ -110,16 +116,25 @@ export function IntervalChart({
 	const compact = width < 640;
 	const labelW = compact ? 64 : 184;
 	const plotW = Math.max(80, (width - labelW - GAP - INSET) / 2);
+	const subtitle = (note: string | null) =>
+		[direction, note].filter(Boolean).join(" · ");
 	const panels = [
-		{ key: "estimate", axis: left, x: labelW, title: metric },
+		{
+			key: "estimate",
+			axis: left,
+			x: labelW,
+			title: metric,
+			subtitle: subtitle(estimateNote),
+		},
 		{
 			key: "difference",
 			axis: right,
 			x: labelW + plotW + GAP,
 			title: "Difference from reference",
+			subtitle: subtitle(differenceNote),
 		},
 	] as const;
-	const plotTop = TITLE + (direction ? DIRECTION : 0);
+	const plotTop = TITLE + (panels.some((p) => p.subtitle) ? DIRECTION : 0);
 	const height = plotTop + rows.length * ROW + BOTTOM;
 	const bottom = plotTop + rows.length * ROW;
 	const px = (a: Axis, x0: number, v: number) =>
@@ -141,7 +156,7 @@ export function IntervalChart({
 							{`${metric} by job, with intervals, and difference from the reference job`}
 						</title>
 						<desc id={descId}>
-							{`${rows.length} jobs on one ${metric} axis from ${value(left.min)} to ${value(left.max)}, and their differences from the reference on an axis from ${value(right.min)} to ${value(right.max)}.${direction ? ` For ${metric}, ${direction}.` : ""} Exact values are in the results table.`}
+							{`${rows.length} jobs on one ${metric} axis from ${value(left.min)} to ${value(left.max)}, and their differences from the reference on an axis from ${value(right.min)} to ${value(right.max)}.${direction ? ` For ${metric}, ${direction}.` : ""}${estimateNote ? ` Scores: ${estimateNote}.` : ""}${differenceNote ? ` Differences: ${differenceNote}.` : ""} Exact values are in the results table.`}
 						</desc>
 						{panels.map((p) => (
 							<g key={p.key}>
@@ -154,14 +169,14 @@ export function IntervalChart({
 								>
 									{p.title}
 								</text>
-								{direction && (
+								{p.subtitle && (
 									<text
 										x={p.x}
 										y={14 + DIRECTION}
 										fill="var(--quiet)"
 										fontSize={11}
 									>
-										{direction}
+										{p.subtitle}
 									</text>
 								)}
 								{p.axis.ticks.map((t) => {
@@ -308,21 +323,23 @@ export function IntervalChart({
 					</svg>
 					Other job
 				</span>
-				<span className="flex items-center gap-1.5">
-					<svg aria-hidden width="18" height="10" className="shrink-0">
-						<line
-							x1="1"
-							x2="17"
-							y1="5"
-							y2="5"
-							stroke="var(--ramp-4)"
-							strokeWidth="2"
-						/>
-						<line x1="1" x2="1" y1="1" y2="9" stroke="var(--ramp-4)" />
-						<line x1="17" x2="17" y1="1" y2="9" stroke="var(--ramp-4)" />
-					</svg>
-					{intervalLabel}
-				</span>
+				{intervalLabel && (
+					<span className="flex items-center gap-1.5">
+						<svg aria-hidden width="18" height="10" className="shrink-0">
+							<line
+								x1="1"
+								x2="17"
+								y1="5"
+								y2="5"
+								stroke="var(--ramp-4)"
+								strokeWidth="2"
+							/>
+							<line x1="1" x2="1" y1="1" y2="9" stroke="var(--ramp-4)" />
+							<line x1="17" x2="17" y1="1" y2="9" stroke="var(--ramp-4)" />
+						</svg>
+						{intervalLabel}
+					</span>
+				)}
 			</figcaption>
 		</figure>
 	);
