@@ -64,7 +64,13 @@ function CancelJob({
 	return (
 		<Popover>
 			<PopoverTrigger asChild>
-				<Button size="sm" variant="ghost" aria-label={`Cancel job ${job.id}`}>
+				<Button
+					size="sm"
+					variant="ghost"
+					aria-label={`Cancel job ${job.id}`}
+					// ⌘/Ctrl+. opens the confirmation for the newest running job, as on main.
+					data-shortcut="cancel"
+				>
 					Cancel
 				</Button>
 			</PopoverTrigger>

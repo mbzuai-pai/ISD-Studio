@@ -31,6 +31,7 @@ const prediction: Prediction = {
 // and numerical comparisons are exercised separately with the real provider.
 async function openWorkspace(page: Page, ready = true, output = prediction) {
 	await page.addInitScript(installFixture, {
+		strict: true,
 		provider: { ...status, ready, readyAfterCheck: true },
 		prediction: output,
 	});
