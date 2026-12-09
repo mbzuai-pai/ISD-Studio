@@ -26,7 +26,7 @@ You need:
 - [uv](https://docs.astral.sh/uv/getting-started/installation/), which installs Python and Studio's dependencies for you. You do not need to install Python yourself;
 - an internet connection for setup, and about 1 GB of free disk space. On Linux or Windows with an NVIDIA GPU, allow up to about 6.2 GB more for the CUDA build of PyTorch (see [PyTorch builds](#pytorch-builds)).
 
-Check that git and uv work by running `git --version` and `uv --version`. Each should print a version number.
+Check that git and uv work by running `git --version` and `uv --version`. Each should print a version number; RiboLoop setup needs uv 0.11.2 or newer (`uv self update` updates it).
 
 ## 1. Download ISD Studio
 
@@ -106,7 +106,7 @@ On Linux or Windows with a supported NVIDIA GPU it offers the CUDA build, and th
 
 ```text
 PyTorch build: PyTorch 2.9.1 with CUDA 12.8.
-Why: Found the NVIDIA RTX 5000 Ada Generation with NVIDIA driver 570.195.03, which Studio's CUDA build (CUDA 12.8) supports.
+Why: Found the NVIDIA RTX 5000 Ada Generation with NVIDIA driver 570.195.03, which supports Studio's CUDA build (CUDA 12.8).
 Size: about 4.1 GB to download, about 7.1 GB once installed (PyTorch, Transformers, the RiboLoop runtime and their dependencies).
 The CPU build instead: about 236 MB to download, about 868 MB once installed.
 The CUDA build includes NVIDIA's CUDA libraries (CUDA runtime, cuBLAS, cuDNN, NCCL and others), which NVIDIA licenses under its own terms: ...
@@ -124,8 +124,8 @@ RiboLoop is ready for offline prediction. Resources: <your data folder>/provider
 Studio chooses the PyTorch build from what your computer has, and always shows the choice before downloading:
 
 - **macOS:** PyTorch's standard build, which runs on the CPU and the Apple GPU.
-- **Linux and Windows with a supported NVIDIA GPU:** the CUDA build (PyTorch 2.9.1 with CUDA 12.8). Supported means an NVIDIA driver of version 570.124.06 or newer on Linux, or 572.61 or newer on Windows (as `nvidia-smi` reports it), and a GPU of compute capability 7.0 or newer (Volta and later; 8.0 or newer on ARM Linux).
-- **Otherwise:** the CPU build. Setup says why, for example which driver version is needed. This version of Studio uses only NVIDIA GPUs and Apple GPUs; AMD and Intel GPUs are not used.
+- **Linux and Windows with a supported NVIDIA GPU:** the CUDA build (PyTorch 2.9.1 with CUDA 12.8). Supported means a GPU of compute capability 7.0 or newer (Volta and later; 8.0 or newer on ARM Linux) and an NVIDIA driver of branch 525 or newer, NVIDIA's minimum for CUDA 12, as `nvidia-smi` reports it. In WSL 2 that is the Windows driver. After installing, setup checks that PyTorch computes on the GPU and keeps the CUDA build only if it does.
+- **Otherwise:** the CPU build. Setup says why, for example which driver branch is needed. With an older driver, `--torch cuda` still tries the CUDA build, with a warning, and keeps it only if the check passes. This version of Studio uses only NVIDIA GPUs and Apple GPUs; AMD and Intel GPUs are not used.
 
 | System | CPU build: download (installed) | CUDA build: download (installed) |
 | --- | --- | --- |
@@ -178,15 +178,15 @@ We checked this on macOS 15 by running all three examples inside a macOS sandbox
 
 ### Installing without network access
 
-To set up the RiboLoop provider on a computer without network access, download its packages on a computer that has one, then copy them across. Studio itself (steps 1 to 3), uv and Python 3.11 must already be on the offline computer: setup cannot download them there.
+To set up the RiboLoop provider on a computer without network access, download its packages on a computer that has one, then copy them across. Studio itself (steps 1 to 3), uv 0.11.2 or newer and Python 3.11 must already be on the offline computer: setup cannot download them there.
 
-1. On the connected computer, with the same version of Studio, prepare a *wheelhouse*, a folder holding the provider's packages for one build and one system:
+1. On the connected computer, with the same version of Studio, prepare a *wheelhouse*, a new folder holding exactly the files setup would install for one build and one system:
 
     ```sh
     uv run --no-sync python -m isd_studio.runtime --riboloop-wheelhouse wheelhouse --torch cpu --target linux-x86_64
     ```
 
-    `--torch` is `cpu` or `cuda`. `--target` names the offline computer's system: `macos-arm64`, `linux-x86_64`, `linux-aarch64` or `windows-amd64`; leave it out when both computers are the same kind. The command shows the build and its size and asks before downloading. The folder is about as large as the download in the [table above](#pytorch-builds).
+    `--torch` is `cpu` or `cuda`. `--target` names the offline computer's system: `macos-arm64`, `linux-x86_64`, `linux-aarch64` or `windows-amd64`; leave it out when both computers are the same kind. The folder must be new or empty. The command shows the build, its size and, for the CUDA build, NVIDIA's terms, and asks before downloading. It checks every file against the SHA-256 that Studio's lock records. The folder is about as large as the download in the [table above](#pytorch-builds).
 
 2. Copy to the offline computer:
     - the `wheelhouse` folder;
@@ -198,7 +198,7 @@ To set up the RiboLoop provider on a computer without network access, download i
     uv run --no-sync python -m isd_studio.runtime --install-riboloop --wheelhouse wheelhouse
     ```
 
-    Setup checks that the wheelhouse was prepared by this version of Studio for this kind of computer, shows the build it holds, installs it without connecting to the network and keeps the copied checkpoint and head.
+    Setup checks that the wheelhouse was prepared by this version of Studio for this kind of computer, and that every file still has the SHA-256 its lock records. It then shows the build it holds, with NVIDIA's terms for the CUDA build, and asks. It installs exactly those files without connecting to the network, and keeps the copied checkpoint and head.
 
 The wheelhouse holds the same separately licensed packages that setup would otherwise download, including NVIDIA's libraries in the CUDA build. Copy it only to computers where you may use them under their licences; see [Licences](licensing.md).
 

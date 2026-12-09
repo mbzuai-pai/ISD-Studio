@@ -1,30 +1,68 @@
 # PyTorch builds for the RiboLoop provider
 
-Provider setup chooses the PyTorch build for the machine ([issue #69](https://github.com/mbzuai-pai/ISD-Studio/issues/69), validation finding D12). Before this, setup installed the CPU-only build on every system (`uv pip install --torch-backend cpu`), so on Linux and Windows Studio could never use an NVIDIA GPU. `providers/torch_build.py` decides and describes; `providers/riboloop.py` installs, verifies, records and reports.
+Provider setup chooses the PyTorch build for the machine ([issue #69](https://github.com/mbzuai-pai/ISD-Studio/issues/69), validation finding D12). Before this, setup installed the CPU-only build on every system (`uv pip install --torch-backend cpu`), so on Linux and Windows Studio could never use an NVIDIA GPU. `providers/torch_build.py` decides, describes and checks; `providers/riboloop.py` installs, verifies, records and reports.
 
 ## The choice
 
 | System | Build | Condition |
 | --- | --- | --- |
 | macOS (Apple Silicon) | PyTorch's standard build (CPU and MPS) | always; `--torch cuda` is refused |
-| Linux x86_64, Windows x86_64 | CUDA: PyTorch 2.9.1 `+cu128` | an NVIDIA GPU of compute capability 7.0 or newer and a driver of 570.124.06 or newer (Linux) or 572.61 or newer (Windows) |
+| Linux x86_64, Windows x86_64 | CUDA: PyTorch 2.9.1 `+cu128` | an NVIDIA GPU of compute capability 7.0 or newer, with a driver of branch 525 or newer |
 | Linux aarch64 | CUDA: PyTorch 2.9.1 `+cu128` | as above, compute capability 8.0 or newer |
 | any of these | CPU: PyTorch 2.9.1 `+cpu` | otherwise, or when the user chooses it |
 
-- **Explicit backend.** Setup passes `--torch-backend cu128` or `--torch-backend cpu` to uv. It never uses `--torch-backend auto`: uv's automatic choice can also pick ROCm or XPU builds, which Studio does not use, and it cannot be shown to the user before it installs. AMD and Intel GPUs get the CPU build. The reason text and the status `note` say that this version uses only NVIDIA GPUs (CUDA) and Apple GPUs.
+- **Studio chooses.** Setup reads `nvidia-smi` and installs the lock of the build it chose; it never lets uv choose (`--torch-backend auto` can also pick ROCm or XPU builds, which Studio does not use, and cannot be shown before it installs). AMD and Intel GPUs get the CPU build, and the reason and the status `note` say that this version uses only NVIDIA GPUs (CUDA) and Apple GPUs.
 - **One CUDA build.** cu128 is the build the CUDA validation run used ([#68](https://github.com/mbzuai-pai/ISD-Studio/pull/68)). Pascal GPUs (compute capability 6.x), which only PyTorch's cu126 build supports, get the CPU build.
-- **Driver.** The cu128 wheels depend on the CUDA 12.8 Update 1 runtime (`nvidia-cuda-runtime-cu12==12.8.90`). The minimums are the drivers NVIDIA lists for that release in the [CUDA Toolkit release notes](https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/index.html), table "Corresponding Driver Versions": 570.124.06 for Linux, 572.61 for Windows. NVIDIA's minor version compatibility would let CUDA 12.x run on drivers from 525. Studio does not rely on that, because no CUDA run has used such a driver. When the driver is older, the reason names the version needed and setup installs the CPU build.
+- **Driver.** The minimum is NVIDIA's minimum for CUDA 12 minor version compatibility: driver branch 525 or newer, from [Table 1 of NVIDIA's minor version compatibility page](https://docs.nvidia.com/deploy/cuda-compatibility/minor-version-compatibility.html) (last updated 2026-11-11, read 2026-12-10). It is one branch for Linux, Windows and WSL 2.
+    - The cu128 wheels need the CUDA 12.8 Update 1 runtime (`nvidia-cuda-runtime-cu12==12.8.90`). Minor version compatibility runs that on older 12.x drivers, except for code the driver must compile from PTX.
+    - PyTorch's cu128 wheels carry machine code for every architecture they list and no PTX.
+    - The check after installation, that PyTorch computes on the GPU, is what decides.
+    - With an older driver, the reason names the branch needed and setup installs the CPU build. An explicit `--torch cuda` still proceeds, with a warning in the consent text and the record, and keeps the CUDA build only if the check passes.
+- **WSL 2.** WSL uses the Windows driver; `nvidia-smi` there (`/usr/lib/wsl/lib/nvidia-smi`) reports the Windows driver number. The reason says so, and the same branch applies.
 - **Compute capability.** These are the architectures PyTorch v2.9.1 builds cu128 for:
     - Linux x86_64 (`.ci/manywheel/build_cuda.sh`) and Windows (`.ci/pytorch/windows/cuda128.bat`): 7.0, 7.5, 8.0, 8.6, 9.0, 10.0 and 12.0;
     - Linux aarch64 (`.ci/aarch64_linux/aarch64_ci_build.sh`): 8.0, 9.0, 10.0 and 12.0.
 
-    A GPU runs machine code built for its own major version and an equal or lower minor version, so 8.6 covers 8.9 (Ada) and 12.0 covers 12.1.
-- **Detection.** Setup runs `nvidia-smi --query-gpu=name,driver_version,compute_cap --format=csv,noheader`. Drivers older than about 510 do not know `compute_cap`, so setup asks again without it; an unknown capability is then left to the check after installation. Without `nvidia-smi` there is no NVIDIA driver. When `nvidia-smi` fails, for example because the driver is not loaded, setup installs the CPU build and says how to repair the driver.
-- **Several GPUs.** The CUDA build is chosen if any listed GPU qualifies, and the reason names that GPU. Studio's `cuda` device is CUDA device 0, which is not always the first GPU in `nvidia-smi`'s list.
+    A GPU runs machine code built for its own major version and an equal or lower minor version, so 8.6 covers 8.9 (Ada) and 12.0 covers 12.1. An unsupported GPU is refused even for `--torch cuda`: the build has no code for it.
+- **Detection.** Setup runs `nvidia-smi --query-gpu=index,pci.bus_id,name,driver_version,compute_cap --format=csv,noheader`.
+    - **Old drivers:** drivers older than about 510 do not know `compute_cap`, so setup asks again without it, and the check after installation decides.
+    - **No `nvidia-smi`:** there is no NVIDIA driver.
+    - **Failure:** when `nvidia-smi` fails, setup installs the CPU build and says how to repair the driver.
+    - **Lookup:** setup looks for `nvidia-smi` in the driver's own folders first: `System32` and `NVSMI` on Windows, `/usr/bin` and `/usr/lib/wsl/lib` on Linux. It falls back to absolute `PATH` entries other than the working folder, and never runs a match from the working folder (Windows searches it first).
+- **Several GPUs.** The CUDA build is chosen if any listed GPU qualifies, and the reason, the record and the check name that GPU. The check runs on that GPU, with CUDA devices numbered in PCI bus order as `nvidia-smi` numbers them. Studio's jobs use CUDA device 0 in CUDA's default order, so on a machine with mixed GPUs, set `CUDA_VISIBLE_DEVICES` to the GPU you want.
+
+## Locks
+
+Each system and build has a committed lock, `src/isd_studio/providers/locks/<system>-<machine>-<build>.txt`, with one line per file:
+
+```text
+torch @ https://download-r2.pytorch.org/whl/cu128/torch-2.9.1%2Bcu128-cp311-cp311-manylinux_2_28_x86_64.whl --hash=sha256:2a1da940…
+```
+
+`packaging/lock_provider.py` writes them:
+
+- **Resolution.** It resolves the pinned requirements (RiboLoop at its revision, `torch==2.9.1`, `transformers==4.57.6`) plus `hatchling`, which builds RiboLoop, with `uv pip compile` for each platform and PyTorch backend.
+- **One file per package.** It keeps the most specific wheel the platform accepts.
+- **Hashes.** It fails on any file without an https URL and a SHA-256. A test does the same for every committed lock, so a lock cannot lose a hash unnoticed.
+
+Rerun it, then `packaging/measure_torch_downloads.py`, whenever a pin, the CUDA build or the RiboLoop revision changes, and commit the result.
+
+Setup never resolves anything. It installs a lock in three steps, each with `--no-config`, which ignores `uv.toml` and `[tool.uv]` tables:
+
+1. `uv pip install --no-index --no-deps --require-hashes -r wheels.txt` installs every wheel by its URL and hash.
+2. The same command with `--no-build-isolation -r source.txt` builds RiboLoop from its hash-checked source archive with the locked hatchling already in the environment, so nothing else is fetched.
+3. `uv pip check` checks the result.
+
+Setup also removes `UV_*` variables from uv's environment, except `UV_CACHE_DIR`, `UV_PYTHON_INSTALL_DIR`, `UV_NATIVE_TLS` and `UV_HTTP_TIMEOUT`. So `UV_INDEX_URL`, `UV_NO_VERIFY_HASHES` or `UV_CONSTRAINT` cannot change what is installed. These are long-standing, stable uv options; installing from `pylock.toml` directly would need a preview feature. Setup requires uv 0.11.2 or newer, the version CI pins, and refuses an older one with the command that updates it.
 
 ## Sizes
 
-`packaging/measure_torch_downloads.py` measures every system and build. It resolves the provider's pinned requirements with uv for that platform, exactly as setup installs them, and adds up the file sizes the indexes record, or the `Content-Length` where they record none. It reads each wheel's zip index with HTTP range requests for the space the wheel takes once installed, so nothing large is downloaded. The results are `DOWNLOAD_BYTES` and `INSTALLED_BYTES` in `torch_build.py`. Setup shows them before downloading, and a test requires an entry for every supported system and build. Rerun the script whenever a pin, the CUDA build or the RiboLoop revision changes.
+`packaging/measure_torch_downloads.py` reads each committed lock and adds up its files:
+
+- **Download:** each file's `Content-Length`. GitHub's generated source archive has none, so it is counted by downloading it.
+- **Installed:** each wheel's uncompressed contents, from its zip index read with HTTP range requests, so nothing large is downloaded.
+
+The results are `DOWNLOAD_BYTES` and `INSTALLED_BYTES` in `torch_build.py`. Setup shows them before it installs anything, and a test requires an entry for every supported system and build.
 
 Download sizes (and installed sizes) of everything setup installs in the provider environment:
 
@@ -41,19 +79,31 @@ The CUDA build on Linux brings 15 `nvidia-*` wheels and Triton; the largest are 
 
 `--install-riboloop` takes `--torch auto|cpu|cuda` (default `auto`) and `--wheelhouse FOLDER`. `--model-resources` and `--atlas-resources` create the environment when it is missing, with the same choice and consent and the default `auto`.
 
-1. **New environment.** After the licence question, setup prints the build, the reason, the download and installed size, and for the CUDA build the CPU build's size and NVIDIA's licence terms, then asks `Install the CUDA build? [y = yes / c = the CPU build instead / N = cancel]`, or `[y/N]` for the CPU or macOS build. It creates the environment (`uv venv --python 3.11`), installs with the explicit backend, and runs the installed PyTorch once. For the CUDA build, that run must see the GPU and compute a 2 × 2 product on it. Otherwise setup removes the environment and fails with the reason and the command that installs the CPU build.
-2. **Existing environment.** Setup keeps the installed build and asks nothing, unless `--torch` names the other build. When a usable NVIDIA GPU sits next to an installed CPU build, it prints the command that switches. It never switches on its own.
-3. **Switch.** `--torch cuda` or `--torch cpu` against the other installed build shows the same information and asks first. It moves the old environment aside (`<revision>.previous`), builds the new one, and deletes the old one only after the new one passed its check. On any failure or interrupt it puts the old one back.
-4. **Record.** After the check, setup writes `torch-build.json` in the environment folder. Environments from earlier Studio versions have no record. The status then says they were installed when Studio used the CPU build everywhere, or, on macOS, that the build is the same as now.
+1. **New environment.** After the licence question, setup prints the consent text and asks: `Install the CUDA build? [y = yes / c = the CPU build instead / N = cancel]`, or `[y/N]` for the CPU or macOS build and for an explicit `--torch`. The same full text appears for a new environment, a switch and a wheelhouse:
+    - the build and the reason;
+    - any warning;
+    - the download and installed size, or the wheelhouse and its installed size;
+    - for the CUDA build, the CPU build's size and NVIDIA's CUDA Toolkit and cuDNN licences.
+
+    Setup then creates the environment (`uv venv --no-config --python 3.11`), installs the lock as above, and runs the installed PyTorch once. For the CUDA build, the run computes a small product with an activation on the CPU and on the selected GPU, and the two must agree within 1e-4. If the check fails or times out (300 s), setup removes the environment and fails with the reason and the command that installs the CPU build.
+2. **Working environment.** Setup keeps the installed build, asks nothing and installs nothing, unless `--torch` names the other build. When a usable NVIDIA GPU sits next to an installed CPU build, it prints the command that switches. It never switches on its own. An environment that lacks packages is set up again, with the same consent.
+3. **Switch.** `--torch cuda` or `--torch cpu` against the other installed build shows the same information and asks first.
+    - It moves the old environment aside (`<revision>.previous`), builds the new one, and deletes the old one only after the new one passed its check.
+    - On any failure or interrupt it puts the old one back. An interrupted switch is resolved on the next run: the new environment is kept only if its record exists.
+    - If the environment is in use (Windows refuses to rename it while a job runs), setup says to close Studio and its jobs, and changes nothing.
+4. **Record.** After the check, setup writes `torch-build.json` in the environment folder, as in the example below. Environments from earlier Studio versions have no record. The status then says they were installed when Studio used the CPU build everywhere, or, on macOS, that the build is the same as now.
 
 ```json
 {
  "build": "cuda",
  "torch": "2.9.1+cu128",
  "cuda": "12.8",
- "reason": "Found the NVIDIA RTX 5000 Ada Generation with NVIDIA driver 570.195.03, which Studio's CUDA build (CUDA 12.8) supports.",
- "gpu": {"name": "NVIDIA RTX 5000 Ada Generation", "driver": "570.195.03", "compute_capability": "8.9"},
- "verified": {"torch": "2.9.1+cu128", "cuda": "12.8", "cuda_available": true, "check": 8.0, "device": "NVIDIA RTX 5000 Ada Generation", "compute_capability": "8.9"},
+ "reason": "Found the NVIDIA RTX 5000 Ada Generation with NVIDIA driver 570.195.03, which supports Studio's CUDA build (CUDA 12.8).",
+ "warning": null,
+ "gpu": {"name": "NVIDIA RTX 5000 Ada Generation", "driver": "570.195.03", "compute_capability": "8.9", "index": 0, "bus_id": "00000000:01:00.0"},
+ "verified": {"torch": "2.9.1+cu128", "cuda": "12.8", "cuda_available": true, "difference": 0.0, "device": "NVIDIA RTX 5000 Ada Generation", "device_index": 0, "compute_capability": "8.9"},
+ "lock": "linux-x86_64-cuda.txt",
+ "lock_sha256": "…",
  "source": "package indexes"
 }
 ```
@@ -70,7 +120,7 @@ The CUDA build on Linux brings 15 `nvidia-*` wheels and Triton; the largest are 
 | `label` | for display, for example `"PyTorch 2.9.1 with CUDA 12.8"`, `"PyTorch 2.9.1, CPU only"`, `"PyTorch 2.9.1 for macOS (CPU and Apple GPU)"` |
 | `reason` | why the installed build was chosen: setup's sentence, or, for an environment from an earlier Studio, that Studio then installed the CPU build everywhere (on macOS: that it is the same standard build) |
 | `recommended_build`, `recommended_reason` | what setup would choose on this machine now |
-| `nvidia_gpu` | null, or `{"name", "driver", "compute_capability", "usable", "problem"}` for the GPU the CUDA build would use, or else the first one listed. `problem` says why it cannot be used, for example the driver version needed. |
+| `nvidia_gpu` | null, or `{"name", "driver", "compute_capability", "index", "bus_id", "usable", "problem"}` for the GPU the CUDA build would use, or else the first one listed. `problem` says why it cannot be used, for example the driver branch needed. |
 | `gpu_unused` | true when a usable NVIDIA GPU is present and the CPU build is installed |
 | `switch_to`, `switch_command`, `switch_download` | the other build when switching is possible (CPU to CUDA only with a usable GPU; CUDA to CPU always), the exact command (`… --install-riboloop --torch cuda`), and its size |
 | `cpu_setup_command` | before setup, when it would choose CUDA: the command that installs the CPU build instead |
@@ -83,8 +133,8 @@ Example, a Linux machine whose CPU build predates its GPU:
  "installed": true, "build": "cpu", "version": "2.9.1+cpu", "label": "PyTorch 2.9.1, CPU only",
  "reason": "Installed by an earlier version of Studio, which installed the CPU build on every system.",
  "recommended_build": "cuda",
- "recommended_reason": "Found the NVIDIA RTX 5000 Ada Generation with NVIDIA driver 570.195.03, which Studio's CUDA build (CUDA 12.8) supports.",
- "nvidia_gpu": {"name": "NVIDIA RTX 5000 Ada Generation", "driver": "570.195.03", "compute_capability": "8.9", "usable": true, "problem": null},
+ "recommended_reason": "Found the NVIDIA RTX 5000 Ada Generation with NVIDIA driver 570.195.03, which supports Studio's CUDA build (CUDA 12.8).",
+ "nvidia_gpu": {"name": "NVIDIA RTX 5000 Ada Generation", "driver": "570.195.03", "compute_capability": "8.9", "index": 0, "bus_id": "00000000:01:00.0", "usable": true, "problem": null},
  "gpu_unused": true, "switch_to": "cuda",
  "switch_command": "'/path/to/python' -m isd_studio.runtime --install-riboloop --torch cuda",
  "switch_download": "about 4.1 GB to download, about 7.1 GB once installed",
@@ -92,29 +142,40 @@ Example, a Linux machine whose CPU build predates its GPU:
 }
 ```
 
-`GET /devices` adds `torch`, the installed version. Embedding and prediction results, and probe training results (which include their embedding metadata), add `device_name` (the GPU's name for `cuda`, `Apple Metal (MPS)`, or `CPU`) and `torch` (the installed version) next to `device` and `runtime_revision`. Atlas runs its own worker and is unchanged.
+`GET /devices` adds `torch`, the installed version. The device list is cached per process, keyed on the installed version and the record's time, so a build switch gives a fresh list (a running service stops offering `cuda` after a switch to CPU). Embedding and prediction results, and probe training results (which include their embedding metadata), add `device_name` (the GPU's name for `cuda`, `Apple Metal (MPS)`, or `CPU`) and `torch` (the installed version) next to `device` and `runtime_revision`. Atlas runs its own worker and is unchanged.
 
 ## Without network access
 
-`--riboloop-wheelhouse FOLDER --torch cpu|cuda [--target macos-arm64|linux-x86_64|linux-aarch64|windows-amd64]` prepares an installation for a computer without network access:
+`--riboloop-wheelhouse FOLDER --torch cpu|cuda [--target macos-arm64|linux-x86_64|linux-aarch64|windows-amd64]` prepares an installation for a computer without network access.
 
-- It resolves the pinned requirements for the target with uv (`pylock.toml`).
-- It downloads every wheel and checks the SHA-256 that the lock records. It resumes an interrupted download when the server states the file's size, downloads GitHub's generated source archive whole each time, and keeps complete files across runs.
-- It builds the RiboLoop wheel from the pinned source archive.
-- It writes `riboloop-wheelhouse.json` with the RiboLoop revision, the target, the build and every file's SHA-256.
+- **Folder.** `FOLDER` must be new or empty, so files of two builds cannot mix.
+- **Consent.** It shows the same consent text as setup, NVIDIA's terms included for the CUDA build, and asks.
+- **Download.** It downloads exactly the files of the committed lock for that target and build, and checks each one's SHA-256. It downloads a file a second time, whole, if the first copy does not match, and stops if the second does not either. Within one run it resumes an interrupted download when the server stated the file's size; GitHub's generated source archive, which has none, starts again. It builds nothing: the RiboLoop source archive goes into the folder as it is.
+- **Lock and manifest.** It copies the lock into the folder as `riboloop-lock.txt` and writes `riboloop-wheelhouse.json`: the RiboLoop revision, the target, the build and the lock's SHA-256.
 
-`--install-riboloop --wheelhouse FOLDER` refuses a wheelhouse made for another RiboLoop revision or another kind of computer, and any file whose hash differs. It then installs offline: `uv venv --offline`, then `uv pip install --offline --no-index --find-links FOLDER`. The CUDA build still needs a usable GPU there. The checkpoint and head are copied into the data folder by hand. Setup skips any resource whose files are all present, and without network access it names the folder that is missing. uv and Python 3.11 must already be on that computer.
+`--install-riboloop --wheelhouse FOLDER` installs strictly from the folder's lock. It refuses the wheelhouse unless all of these hold:
 
-`packaging/verify_airgapped_setup.py` tests this inside the network isolation of `packaging/offline/`. `prepare` makes a wheelhouse with Studio's own command and copies the pinned checkpoint and head. `install`, run inside the isolation with a new data folder, runs setup from the wheelhouse and one prediction, and compares the prediction with the independent upstream calculation (`check_riboloop_reference.py`).
+- the manifest names this RiboLoop revision and this kind of computer;
+- the folder's lock has the SHA-256 the manifest records;
+- that lock is byte for byte this Studio's committed lock for the build;
+- every file in the lock is present with its SHA-256.
 
-Run on 2026-12-10 on macOS 15.7 (Apple M4 Max) with the CPU build:
+It then shows the full consent text and installs with the three locked steps above, from `file://` URLs of the folder's files, with `--offline` added. A CUDA wheelhouse still needs a usable GPU there. The checkpoint and head are copied into the data folder by hand. Setup skips any resource whose files are all present, and without network access it names the folder that is missing. uv 0.11.2 or newer and Python 3.11 must already be on that computer.
 
-- The wheelhouse held 28 packages (0.12 GB, as measured above), plus the checkpoint and head.
+`packaging/verify_airgapped_setup.py` tests this inside the network isolation of `packaging/offline/`:
+
+- `prepare` makes a wheelhouse with Studio's own command and copies the pinned checkpoint and head.
+- `install`, run inside the isolation with a new data folder, runs setup from the wheelhouse and one prediction, and compares the prediction with the independent upstream calculation (`check_riboloop_reference.py`).
+- For a CUDA wheelhouse, `install` also embeds the example on the GPU and on the CPU, which must agree within 2e-4.
+
+Run on 2026-12-10 on macOS 15.7 (Apple M4 Max), with the CPU build and the locked installation:
+
+- The wheelhouse held the 30 files of `darwin-arm64-cpu.txt` and the checkpoint and head.
 - The negative control (`probe.py denied`) was refused with `EPERM`, and the denial log recorded it, so this Mac keeps the log.
-- In `expect-none`, setup from the wheelhouse and the prediction passed: top label tRNA at 0.999995351, 3.4e-12 from the upstream calculation.
-- The denial log recorded no attempt by Python: with the log working, that shows that no connection was attempted, not only that none was needed.
+- In `expect-none`, setup installed the 29 wheels by hash, built RiboLoop from its hash-checked archive with the locked hatchling, and passed `uv pip check`. The prediction matched: top label tRNA at 0.999995351, 3.4e-12 from the upstream calculation.
+- The denial log recorded no attempt by Python. With the log working, that shows that no connection was attempted, not only that none was needed.
 
-The RiboLoop source archive in that wheelhouse was a copy fetched earlier with `curl`, identical to the lock's SHA-256. The download itself was exercised before the resume fix, against GitHub archives that broke off about 1 MB in. Not run: Linux (`linux-netns.sh` needs sudo), Windows, and a CUDA wheelhouse.
+That wheelhouse was assembled from earlier downloads checked against the lock's hashes, not by one `--riboloop-wheelhouse` run: PyPI ran at about 10 KB/s here. The preparation itself is tested in CI, with downloads replaced by local files. Not run: Linux (see the cluster job below), Windows, and a CUDA wheelhouse.
 
 ## Package checks
 

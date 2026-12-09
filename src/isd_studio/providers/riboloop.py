@@ -111,16 +111,23 @@ def stop_predictions() -> None:
 
 
 def uv_program() -> str:
+    """uv, at least version MIN_UV; setup's only installer."""
     uv = shutil.which("uv")
     if uv is None:
         raise SystemExit(
             "Install uv from https://docs.astral.sh/uv/ and run this command again."
         )
+    tb.check_uv(uv)
     return uv
 
 
-def wheelhouse_manifest(wheelhouse: Path) -> dict[str, Any]:
-    """The manifest ``--riboloop-wheelhouse`` wrote, checked against this Studio and machine."""
+def uv_env() -> dict[str, str]:
+    """The environment for uv: external_env() without uv settings that could change it."""
+    return tb.uv_environment(external_env())
+
+
+def wheelhouse_lock(wheelhouse: Path) -> tuple[dict[str, Any], dict[str, Path]]:
+    """A wheelhouse's manifest and files, all checked; SystemExit if anything differs."""
     try:
         manifest: dict[str, Any] = json.loads(
             (wheelhouse / tb.WHEELHOUSE_MANIFEST).read_text("utf-8")
@@ -128,7 +135,7 @@ def wheelhouse_manifest(wheelhouse: Path) -> dict[str, Any]:
     except (OSError, ValueError) as exc:
         raise SystemExit(
             f"{wheelhouse} is not a RiboLoop wheelhouse ({exc}). Prepare one with: "
-            + setup_command("--riboloop-wheelhouse", "DIRECTORY")
+            + setup_command("--riboloop-wheelhouse", "FOLDER")
         ) from exc
     here = tb.system()
     if manifest.get("riboloop_revision") != RUNTIME_REVISION:
@@ -141,59 +148,88 @@ def wheelhouse_manifest(wheelhouse: Path) -> dict[str, Any]:
             f"The wheelhouse was prepared for {manifest.get('system')} on "
             f"{manifest.get('machine')}, not for {here[0]} on {here[1]}."
         )
-    import hashlib
-
-    for entry in manifest.get("files", []):
-        path = wheelhouse / entry["name"]
-        digest = hashlib.sha256()
+    build = manifest.get("build")
+    if build not in ("cpu", "cuda"):
+        raise SystemExit(f"The wheelhouse names no known build ({build!r}).")
+    lock = wheelhouse / tb.WHEELHOUSE_LOCK
+    committed = tb.lock_path(here[0], here[1], build)
+    try:
+        lock_hash = tb.file_sha256(lock)
+    except OSError as exc:
+        raise SystemExit(f"The wheelhouse has no lock: {exc}") from exc
+    if lock_hash != manifest.get("lock_sha256"):
+        raise SystemExit(
+            "The wheelhouse's lock differs from the one its manifest records."
+        )
+    if lock_hash != tb.file_sha256(committed):
+        raise SystemExit(
+            "The wheelhouse was prepared by another version of Studio, whose lock "
+            "differs from this one's. Prepare it again with this Studio."
+        )
+    files = {}
+    for entry in tb.read_lock(lock, build):
+        path = wheelhouse / entry.filename
         try:
-            with path.open("rb") as stream:
-                for block in iter(lambda: stream.read(1 << 20), b""):
-                    digest.update(block)
+            matches = tb.file_sha256(path) == entry.sha256
         except OSError as exc:
             raise SystemExit(f"The wheelhouse is incomplete: {exc}") from exc
-        if digest.hexdigest() != entry["sha256"]:
+        if not matches:
             raise SystemExit(
-                f"{entry['name']} in the wheelhouse differs from the file that was "
-                "downloaded; copy the wheelhouse again."
+                f"{entry.filename} in the wheelhouse differs from the file its lock "
+                "records; copy the wheelhouse again."
             )
-    return manifest
+        files[entry.filename] = path
+    return manifest, files
 
 
-def verify_runtime(root: Path, build: tb.Build) -> dict[str, Any]:
-    """Run the installed PyTorch once; for the CUDA build, on the GPU."""
+def verify_runtime(root: Path, build: tb.Build, gpu: tb.Gpu | None) -> dict[str, Any]:
+    """Run the installed PyTorch once; for the CUDA build, on the selected GPU.
+
+    The check computes a small product with an activation on the CPU and, for the CUDA
+    build, on the GPU that passed selection (CUDA devices numbered in PCI bus order, as
+    nvidia-smi numbers them), and requires them to agree.
+    """
     script = (
-        "import json, torch\n"
+        "import json, sys, torch\n"
         "r = {'torch': torch.__version__, 'cuda': torch.version.cuda,"
         " 'cuda_available': torch.cuda.is_available()}\n"
-        "if r['cuda_available']:\n"
-        "    x = torch.ones((2, 2), device='cuda')\n"
-        "    r['check'] = float((x @ x).sum().cpu())\n"
-        "    r['device'] = torch.cuda.get_device_name(0)\n"
-        "    r['compute_capability'] = '%d.%d' % torch.cuda.get_device_capability(0)\n"
+        "x = torch.arange(16, dtype=torch.float32).reshape(4, 4) / 16\n"
+        "expected = float((torch.sigmoid(x @ x) * x).sum())\n"
+        "if r['cuda_available'] and sys.argv[1] == 'cuda':\n"
+        "    d = torch.device('cuda', int(sys.argv[2]))\n"
+        "    y = x.to(d)\n"
+        "    r['difference'] = abs(float((torch.sigmoid(y @ y) * y).sum().cpu()) - expected)\n"
+        "    r['device'] = torch.cuda.get_device_name(d)\n"
+        "    r['device_index'] = d.index\n"
+        "    r['compute_capability'] = '%d.%d' % torch.cuda.get_device_capability(d)\n"
         "print(json.dumps(r))\n"
     )
-    with external_dll_search():
-        done = subprocess.run(
-            [str(python_path(root)), "-I", "-c", script],
-            capture_output=True,
-            text=True,
-            env=external_env(),
-            timeout=300,
-            check=False,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
+    index = gpu.index if gpu is not None and gpu.index is not None else 0
+    env = {**external_env(), "CUDA_DEVICE_ORDER": "PCI_BUS_ID"}
+    try:
+        with external_dll_search():
+            done = subprocess.run(
+                [str(python_path(root)), "-I", "-c", script, build, str(index)],
+                capture_output=True,
+                text=True,
+                env=env,
+                timeout=300,
+                check=False,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(
+            "the installed PyTorch did not finish its check within 300 s"
+        ) from exc
     if done.returncode:
         lines = done.stderr.strip().splitlines()
         raise RuntimeError(lines[-1] if lines else f"exit {done.returncode}")
     result: dict[str, Any] = json.loads(done.stdout)
     if build == "cuda" and not (
-        result["cuda_available"] and result.get("check") == 8.0
+        result["cuda_available"] and result.get("difference", 1.0) < 1e-4
     ):
         raise RuntimeError(
-            "PyTorch "
-            + str(result["torch"])
-            + " is installed, but it cannot compute on the GPU"
+            f"PyTorch {result['torch']} is installed, but it cannot compute on the GPU"
             + (
                 ""
                 if result["cuda_available"]
@@ -203,56 +239,85 @@ def verify_runtime(root: Path, build: tb.Build) -> dict[str, Any]:
     return result
 
 
+def install_commands(
+    uv: str,
+    python: Path,
+    entries: list[tb.LockEntry],
+    files: dict[str, Path] | None,
+    folder: Path,
+) -> list[list[str]]:
+    """uv commands that install exactly the locked files, verified by their hashes.
+
+    Wheels first; then the RiboLoop source, built by the locked hatchling already in the
+    environment (no isolated build environment, so nothing else is fetched); then a
+    dependency check. ``files`` maps file names to a wheelhouse's copies.
+    """
+
+    def requirements(name: str, subset: list[tb.LockEntry]) -> Path:
+        path = folder / name
+        path.write_text(
+            "".join(
+                f"{e.name} @ {files[e.filename].resolve().as_uri() if files else e.url}"
+                f" --hash=sha256:{e.sha256}\n"
+                for e in subset
+            ),
+            encoding="utf-8",
+        )
+        return path
+
+    wheels = requirements("wheels.txt", [e for e in entries if not e.is_source])
+    source = requirements("source.txt", [e for e in entries if e.is_source])
+    common = [uv, "pip", "install", "--no-config", "--python", str(python)]
+    strict = ["--no-index", "--no-deps", "--require-hashes"]
+    offline = ["--offline"] if files else []
+    return [
+        [*common, *strict, *offline, "-r", str(wheels)],
+        [*common, *strict, *offline, "--no-build-isolation", "-r", str(source)],
+        [uv, "pip", "check", "--no-config", "--python", str(python)],
+    ]
+
+
 def create_runtime(
-    uv: str, root: Path, choice: tb.Choice, wheelhouse: Path | None
+    uv: str,
+    root: Path,
+    choice: tb.Choice,
+    wheelhouse: Path | None,
+    files: dict[str, Path] | None,
 ) -> dict[str, Any]:
-    """Create the provider environment with this build, check it and record it."""
+    """Create the provider environment from the locked files, check it and record it."""
+    import tempfile
+
+    os_name, machine = tb.system()
+    lock = tb.lock_path(os_name, machine, choice.build)
+    entries = tb.read_lock(lock, choice.build)
     venv = root / RUNTIME_REVISION
-    env = external_env()
+    env = uv_env()
     offline = ["--offline"] if wheelhouse else []
-    with external_dll_search():
+    with tempfile.TemporaryDirectory() as work, external_dll_search():
         subprocess.run(
-            [uv, "venv", "--python", tb.PYTHON, *offline, str(venv)],
+            [uv, "venv", "--no-config", "--python", tb.PYTHON, *offline, str(venv)],
             check=True,
             env=env,
         )
-        subprocess.run(
-            install_arguments(uv, python_path(root), choice.build, wheelhouse),
-            check=True,
-            env=env,
-        )
-    result = verify_runtime(root, choice.build)
+        for command in install_commands(
+            uv, python_path(root), entries, files, Path(work)
+        ):
+            subprocess.run(command, check=True, env=env)
+    result = verify_runtime(root, choice.build, choice.gpu)
     record = {
         "build": choice.build,
         "torch": result["torch"],
         "cuda": result["cuda"],
         "reason": choice.reason,
+        "warning": choice.warning,
         "gpu": tb.gpu_json(choice.gpu),
         "verified": result,
+        "lock": lock.name,
+        "lock_sha256": tb.file_sha256(lock),
         "source": "wheelhouse" if wheelhouse else "package indexes",
     }
     tb.write_record(venv, record)
     return record
-
-
-def install_arguments(
-    uv: str, python: Path, build: tb.Build, wheelhouse: Path | None
-) -> list[str]:
-    """The ``uv pip install`` command for a build, from the indexes or a wheelhouse."""
-    source = (
-        ["--offline", "--no-index", "--find-links", str(wheelhouse)]
-        if wheelhouse
-        else ["--torch-backend", tb.backend(build)]
-    )
-    return [
-        uv,
-        "pip",
-        "install",
-        "--python",
-        str(python),
-        *source,
-        *tb.requirements(RUNTIME_REVISION, wheelhouse=wheelhouse is not None),
-    ]
 
 
 def ensure_runtime(
@@ -261,22 +326,24 @@ def ensure_runtime(
     wheelhouse: Path | None = None,
     ask: Callable[[str], str] = input,
 ) -> None:
-    """Create or update the provider environment with the PyTorch build for this machine.
+    """Create the provider environment with the PyTorch build for this machine.
 
     A new environment, or a switch to another build that ``requested`` names, shows the
-    build, the reason and the download size and asks first. An installed environment
-    keeps its build unless ``requested`` names the other one: setup never switches on
-    its own.
+    build, the reason, the size and, for the CUDA build, NVIDIA's terms, and asks first.
+    A working environment keeps its build unless ``requested`` names the other one:
+    setup never switches on its own and then installs nothing.
     """
     uv = uv_program()
     os_name, machine = tb.system()
+    files = None
     if wheelhouse is not None:
-        built = wheelhouse_manifest(wheelhouse)["build"]
-        if requested not in ("auto", built):
+        manifest, files = wheelhouse_lock(wheelhouse)
+        if requested not in ("auto", manifest["build"]):
             raise SystemExit(
-                f"The wheelhouse holds the {built} build, not the {requested} build."
+                f"The wheelhouse holds the {manifest['build']} build, not the "
+                f"{requested} build."
             )
-        requested = built
+        requested = manifest["build"]
     report = None if os_name == "Darwin" else tb.nvidia_smi()
     try:
         choice = tb.choose(os_name, machine, report, requested)
@@ -293,27 +360,27 @@ def ensure_runtime(
         else:
             shutil.rmtree(venv, ignore_errors=True)
             previous.rename(venv)
-    current = tb.installed_version(venv) if python_path(root).is_file() else None
+    current = tb.installed_version(venv) if runtime_ready(root) else None
     if current is not None and (
         requested == "auto" or tb.build_of(current) == choice.build
     ):
-        keep = tb.build_of(current)
-        print(f"PyTorch {current} is installed; setup keeps it.")
-        if requested == "auto" and keep == "cpu" and choice.build == "cuda":
+        print(f"PyTorch {current} is installed; setup keeps it and installs nothing.")
+        if (
+            requested == "auto"
+            and tb.build_of(current) == "cpu"
+            and choice.build == "cuda"
+        ):
             print(
                 f"The {choice.gpu.name if choice.gpu else 'NVIDIA GPU'} could use the "
                 "CUDA build. To switch, run: "
                 + setup_command("--install-riboloop", "--torch", "cuda")
             )
-        with external_dll_search():
-            subprocess.run(
-                install_arguments(uv, python_path(root), keep, wheelhouse),
-                check=True,
-                env=external_env(),
-            )
         return
     if wheelhouse is not None:
-        reason = f"The wheelhouse holds the {choice.build.upper()} build."
+        held = f"The wheelhouse holds the {choice.build.upper()} build."
+        reason = (
+            held if choice.reason.startswith("You chose") else f"{held} {choice.reason}"
+        )
         choice = replace(choice, reason=reason)
     print(tb.consent_text(os_name, machine, choice, wheelhouse))
     if current is not None:
@@ -321,7 +388,7 @@ def ensure_runtime(
             f"Installed now: PyTorch {current}. Setup builds the new environment "
             "first and removes the old one only once the new one works."
         )
-    other = choice.build == "cuda" and wheelhouse is None
+    other = choice.build == "cuda" and wheelhouse is None and requested == "auto"
     prompt = (
         "Install the CUDA build? [y = yes / c = the CPU build instead / N = cancel] "
         if other
@@ -330,13 +397,20 @@ def ensure_runtime(
     answer = ask(prompt).strip().lower()
     if other and answer in {"c", "cpu"}:
         choice = tb.choose(os_name, machine, report, "cpu")
-        print(f"Installing the CPU build ({tb.size_text(os_name, machine, 'cpu')}).")
+        print(tb.consent_text(os_name, machine, choice))
     elif answer not in {"y", "yes"}:
         raise SystemExit("Setup cancelled; nothing was downloaded or changed.")
     if venv.exists():
-        venv.rename(previous)
+        try:
+            venv.rename(previous)
+        except OSError as exc:
+            raise SystemExit(
+                f"Setup cannot replace the RiboLoop environment ({exc}). It is probably "
+                "in use: close Studio and any job using RiboLoop, then run setup again. "
+                "Nothing was changed."
+            ) from exc
     try:
-        create_runtime(uv, root, choice, wheelhouse)
+        create_runtime(uv, root, choice, wheelhouse, files)
     except BaseException as exc:
         shutil.rmtree(venv, ignore_errors=True)
         if previous.exists():
@@ -442,21 +516,55 @@ TARGET_NAMES = {
 }
 
 
-def prepare_wheelhouse(argv: Sequence[str] = ()) -> None:
-    """Download the provider packages for one build, to install where there is no network."""
-    import hashlib
+def download(url: str, target: Path, attempts: int = 6) -> None:
+    """Fetch url into target. Within this call, an interrupted file of stated length is
+    resumed; one without a stated length (GitHub's generated archives) starts again."""
     import http.client
     import time
-    import tomllib
     import urllib.error
-    import urllib.parse
     import urllib.request
 
+    have, length = 0, None
+    for attempt in range(attempts):
+        headers: dict[str, str] = (
+            {"Range": f"bytes={have}-"} if have and length is not None else {}
+        )
+        if not headers:
+            have = 0
+        try:
+            request = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(request, timeout=60) as response:
+                if headers and response.status != 206:
+                    have = 0  # the server sent the whole file again
+                if not have:
+                    stated = response.headers.get("Content-Length")
+                    length = int(stated) if stated is not None else None
+                with target.open("ab" if have else "wb") as out:
+                    while block := response.read(1 << 20):
+                        out.write(block)
+                        have += len(block)
+            if length is None or have == length:
+                return
+        except urllib.error.HTTPError as exc:
+            have = 0  # including 416: start again rather than trust the partial file
+            if attempt == attempts - 1:
+                raise SystemExit(f"Could not download {target.name}: {exc}") from exc
+        except (OSError, http.client.HTTPException) as exc:
+            if attempt == attempts - 1:
+                raise SystemExit(f"Could not download {target.name}: {exc}") from exc
+        time.sleep(2**attempt)
+    raise SystemExit(
+        f"Could not download {target.name}: incomplete after {attempts} tries"
+    )
+
+
+def prepare_wheelhouse(argv: Sequence[str] = ()) -> None:
+    """Download one build's locked files, to install where there is no network."""
     parser = argparse.ArgumentParser(
         prog="--riboloop-wheelhouse",
-        description="Download the RiboLoop provider's packages for one PyTorch build "
-        "into a folder, for --install-riboloop --wheelhouse on a computer without "
-        "network access.",
+        description="Download the RiboLoop provider's locked files for one PyTorch "
+        "build into a new folder, for --install-riboloop --wheelhouse on a computer "
+        "without network access.",
     )
     parser.add_argument("directory", type=Path)
     parser.add_argument("--torch", choices=("auto", "cpu", "cuda"), default="auto")
@@ -466,153 +574,67 @@ def prepare_wheelhouse(argv: Sequence[str] = ()) -> None:
         help="the computer that will install from the folder (default: this one)",
     )
     args = parser.parse_args(list(argv))
+    folder: Path = args.directory
+    if folder.exists() and (not folder.is_dir() or any(folder.iterdir())):
+        raise SystemExit(f"{folder} is not an empty folder; name a new one.")
     os_name, machine = TARGET_NAMES[args.target] if args.target else tb.system()
     if args.torch != "auto":
         where = "this computer" if args.target is None else args.target
-        choice = tb.Choice(
-            args.torch,
-            f"You chose the {args.torch.upper()} build for {where}.",
-            None,
-            None,
-        )
+        reason = f"You chose the {args.torch.upper()} build for {where}."
+        choice = tb.Choice(args.torch, reason, None, None)
     elif args.target is None:
         report = None if os_name == "Darwin" else tb.nvidia_smi()
         choice = tb.choose(os_name, machine, report)
     else:
         raise SystemExit("For another computer, name the build: --torch cpu or cuda.")
-    build = choice.build
-    if (os_name, machine, build) not in tb.TARGETS:
-        raise SystemExit(f"Studio has no {build} build for {os_name} on {machine}.")
+    if (os_name, machine, choice.build) not in tb.TARGETS:
+        raise SystemExit(
+            f"Studio has no {choice.build} build for {os_name} on {machine}."
+        )
+    lock = tb.lock_path(os_name, machine, choice.build)
+    entries = tb.read_lock(lock, choice.build)
     print(tb.consent_text(os_name, machine, choice))
-    if input("Download these packages? [y/N] ").strip().lower() not in {"y", "yes"}:
+    if input("Download these files? [y/N] ").strip().lower() not in {"y", "yes"}:
         return
-    uv = uv_program()
-    folder: Path = args.directory
     folder.mkdir(parents=True, exist_ok=True)
-    requirements = folder / "requirements.in"
-    requirements.write_text("\n".join(tb.requirements(RUNTIME_REVISION)) + "\n")
-    lock = folder / "pylock.toml"
-    subprocess.run(
-        [
-            uv,
-            "pip",
-            "compile",
-            str(requirements),
-            "--python-version",
-            tb.PYTHON,
-            "--python-platform",
-            tb.UV_PLATFORMS[(os_name, machine)],
-            "--torch-backend",
-            tb.backend(build),
-            "--format",
-            "pylock.toml",
-            "-o",
-            str(lock),
-            "-q",
-        ],
-        check=True,
-        env=external_env(),
-    )
-    files: list[dict[str, str]] = []
-
-    def sha256_of(path: Path) -> str:
-        digest = hashlib.sha256()
-        with path.open("rb") as stream:
-            for block in iter(lambda: stream.read(1 << 20), b""):
-                digest.update(block)
-        return digest.hexdigest()
-
-    def download(url: str, target: Path, resume: bool) -> None:
-        """Fetch url into target, resuming a partial copy where the server allows."""
-        for attempt in range(6):
-            have = target.stat().st_size if resume and target.is_file() else 0
-            headers = {"Range": f"bytes={have}-"} if have else {}
-            try:
-                request = urllib.request.Request(url, headers=headers)
-                with urllib.request.urlopen(request, timeout=60) as response:
-                    mode = "ab" if have and response.status == 206 else "wb"
-                    # Only a file of known length is resumed: GitHub generates
-                    # source archives on request, and a range of a new one need not
-                    # continue the old.
-                    resume = response.headers.get("Content-Length") is not None
-                    with target.open(mode) as out:
-                        while block := response.read(1 << 20):
-                            out.write(block)
-                return
-            except urllib.error.HTTPError as exc:
-                if exc.code == 416 and have:  # nothing left to fetch
-                    return
-                if attempt == 5:
-                    raise SystemExit(
-                        f"Could not download {target.name}: {exc}"
-                    ) from exc
-            except (OSError, http.client.HTTPException) as exc:
-                if attempt == 5:
-                    raise SystemExit(
-                        f"Could not download {target.name}: {exc}. Run the same "
-                        "command again; it keeps what it has and resumes."
-                    ) from exc
-            time.sleep(2**attempt)
-
-    def fetch(url: str, sha256: str | None, name: str) -> Path:
-        """A verified copy of url: kept from an earlier run, resumed, or fetched anew."""
-        target = folder / name
-        if sha256 is not None and target.is_file() and sha256_of(target) == sha256:
-            return target  # complete from an earlier, interrupted run of this command
-        download(url, target, resume=True)
-        if sha256 is not None and sha256_of(target) != sha256:
-            download(url, target, resume=False)  # a resumed copy can be inconsistent
-            if sha256_of(target) != sha256:
-                target.unlink()
-                raise SystemExit(f"{name} does not match the hash its index records.")
-        return target
-
-    for package in tomllib.loads(lock.read_text(encoding="utf-8"))["packages"]:
-        if "archive" in package:  # the RiboLoop runtime at its pinned revision
-            archive = package["archive"]
-            source = fetch(
-                archive["url"],
-                archive.get("hashes", {}).get("sha256"),
-                f"riboloop-{RUNTIME_REVISION}.tar.gz",
-            )
-            subprocess.run(
-                [uv, "build", "--wheel", "--out-dir", str(folder), str(source)],
-                check=True,
-                env=external_env(),
-            )
-            source.unlink()
-            continue
-        for wheel in package.get("wheels", []):
-            name = wheel.get("name") or urllib.parse.unquote(
-                wheel["url"].split("#")[0].rsplit("/", 1)[-1]
-            )
-            fetch(wheel["url"], wheel.get("hashes", {}).get("sha256"), name)
-            print(f"  {name}", flush=True)
     total = 0
-    for path in sorted(folder.glob("*.whl")):
-        files.append({"name": path.name, "sha256": sha256_of(path)})
-        total += path.stat().st_size
+    for entry in entries:
+        target = folder / entry.filename
+        for _ in range(2):  # a second, whole download if the first does not match
+            download(entry.url, target)
+            if tb.file_sha256(target) == entry.sha256:
+                break
+        else:
+            target.unlink()
+            raise SystemExit(
+                f"{entry.filename} does not match the hash its lock records."
+            )
+        total += target.stat().st_size
+        print(f"  {entry.filename}", flush=True)
+    shutil.copyfile(lock, folder / tb.WHEELHOUSE_LOCK)
     manifest = {
         "riboloop_revision": RUNTIME_REVISION,
         "system": os_name,
         "machine": machine,
-        "build": build,
-        "python": tb.PYTHON,
-        "torch": tb.TORCH,
-        "files": files,
+        "build": choice.build,
+        "lock": tb.WHEELHOUSE_LOCK,
+        "lock_sha256": tb.file_sha256(folder / tb.WHEELHOUSE_LOCK),
     }
     (folder / tb.WHEELHOUSE_MANIFEST).write_text(
         json.dumps(manifest, indent=1) + "\n", encoding="utf-8"
     )
     print(
-        f"Wheelhouse ready: {len(files)} packages, {total / 1e9:.2f} GB, in {folder}. "
+        f"Wheelhouse ready: {len(entries)} files, {total / 1e9:.2f} GB, in {folder}. "
         "Copy this folder to the other computer and run setup there with "
         "--wheelhouse FOLDER."
     )
 
 
-@lru_cache(maxsize=2)
-def _probe_devices(python: Path, exists: bool) -> tuple[tuple[str, str], ...]:
+@lru_cache(maxsize=4)
+def _probe_devices(
+    python: Path, exists: bool, build: tuple[str | None, int | None]
+) -> tuple[tuple[str, str], ...]:
+    """The devices PyTorch sees; ``build`` (version, record time) keys a switch apart."""
     devices = [("cpu", "CPU")]
     if not exists:
         return tuple(devices)
@@ -646,9 +668,16 @@ def _probe_devices(python: Path, exists: bool) -> tuple[tuple[str, str], ...]:
 
 def device_options() -> dict[str, str]:
     """The devices the installed PyTorch can use, with their names."""
-    python = python_path(data_root())
+    root = data_root()
+    python = python_path(root)
+    venv = root / RUNTIME_REVISION
     try:
-        return dict(_probe_devices(python, python.is_file()))
+        record = (venv / tb.RECORD).stat().st_mtime_ns
+    except OSError:
+        record = None
+    build = (tb.installed_version(venv), record)
+    try:
+        return dict(_probe_devices(python, python.is_file(), build))
     except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired):
         # Retry discovery on the next request if a provider is still being installed.
         return {"cpu": "CPU"}
