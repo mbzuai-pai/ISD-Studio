@@ -9,7 +9,7 @@ Each entry gives:
 
 Studio's scientific behaviour was not changed by this validation. Each defect has a strict expected-failure reproduction (`xfail(strict=True, raises=AssertionError)` in `tests/scientific/`, or a `known (Dn)` row of the release gate). A fix turns the reproduction into a failure until its marker is removed. Tests under `tests/scientific/` that need no real resources run in CI. The ones in `test_real_resources.py`, and the release gate, need the real models. D1 is a characterised precision effect, not a defect, so it has no expected failure.
 
-D9–D12 come from the [CUDA run on Linux](README.md#cuda-run-nvidia-rtx-5000-ada-linux) at commit `9cb6e6c`, the head of [#63](https://github.com/mbzuai-pai/ISD-Studio/pull/63), on an NVIDIA RTX 5000 Ada. Their reproductions are failing rows of that run's ledger ([results/cuda/](results/cuda/results.md)) and the diagnostic [analysis/diagnose_linux.py](analysis/diagnose_linux.py). No gate row, tolerance or status rule was changed for them, so the rows keep failing until Studio or the gate changes. Their maintainer dispositions were recorded on 2026-12-09.
+D9–D12 come from the [CUDA run on Linux](README.md#cuda-run-nvidia-rtx-5000-ada-linux) at commit `9cb6e6c`, then the head of [#63](https://github.com/mbzuai-pai/ISD-Studio/pull/63), on an NVIDIA RTX 5000 Ada. D13 comes from the re-run at #63's later head `c60eca7`. Their reproductions are failing rows of that run's ledger ([results/cuda/](results/cuda/results.md)) and the diagnostic [analysis/diagnose_linux.py](analysis/diagnose_linux.py). No gate row, tolerance or status rule was changed for them, so the rows keep failing until Studio or the gate changes. Their maintainer dispositions were recorded on 2026-12-09.
 
 | ID | Discrepancy | Severity | Release blocker (validator's view) | Maintainer disposition |
 | --- | --- | --- | --- | --- |
@@ -17,15 +17,15 @@ D9–D12 come from the [CUDA run on Linux](README.md#cuda-run-nvidia-rtx-5000-ad
 | [D2](#d2-comparison-intervals-labelled-95-under-cover-at-small-held-out-sizes) | Comparison intervals labelled 95% under-cover in simulation at small held-out sizes; resampling ignores the split's grouping | High | Yes, for the "95%" label | Fix for v1.0, release blocker for the label. The resampling unit follows the split's unit, and the interval is not labelled 95% where it does not cover. |
 | [D6](#d6-regression-probe-selection-can-keep-a-head-worse-than-the-training-mean) | Regression probes selected by validation Spearman can keep an epoch that is worse than the training mean on validation and test | Medium | No, if the default changes or a warning is shown before release | Fix for v1.0. Regression probes select the epoch by validation loss, and a result worse than its baseline is flagged. |
 | [D4](#d4-atlas-evidence-does-not-mark-the-selected-fit) | Atlas evidence shows four non-selected candidate features per concept with their test AUPRC and no rank | Medium | No; small fix recommended before release | Fix for v1.0 as a labelling change on the Atlas evidence (candidate fits shown as candidates, ordered, with the ordering stated). |
-| [D8](#d8-160m-beta-heads-declare-bf16-inputs-studio-supplies-fp32) | Three 160M-Beta head cards declare BF16 input states; Studio supplies FP32 states | Low–Medium | No | Fix for v1.0: Studio follows the precision the head card declares. |
+| [D8](#d8-160m-beta-heads-declare-bf16-inputs-studio-supplies-fp32) | Three 160M-Beta head cards declare BF16 input states; Studio supplies FP32 states | Low–Medium | No | Fix for v1.0: Studio follows the precision the head card declares. Superseded on 2026-12-09: the card's precision on accelerators, FP32 on CPU ([D8](#d8-160m-beta-heads-declare-bf16-inputs-studio-supplies-fp32)). |
 | [D1](#d1-atlas-results-at-bf16-depend-on-the-device) | Atlas results at the released BF16 precision differ between CPU and Apple GPU (a precision effect, not a defect) | Medium | No, with labelling | Accept for v1.0 with labelling: precision and device recorded in provenance and explained in the user guide. |
 | [D5](#d5-the-secondary-structure-map-reports-05-for-self-pairs) | The secondary-structure probability map reports 0.5 for self-pairs | Low | No | Fix for v1.0 (self-pairs carry no probability). |
 | [D7](#d7-sae-backbones-are-downloaded-twice) | SAE backbones are downloaded a second time, although their weights are byte-identical to the model pins | Low (storage) | No | Fix if time allows in v1.0, otherwise v1.1; not a blocker. |
-| [D10](#d10-at-bf16-a-records-output-depends-on-the-records-that-share-its-forward-pass) | At BF16, a record's output depends on the records that share its forward pass, on Linux CPU and CUDA (not on Apple) | Medium | Yes, for #63's claim that each BF16 output is what the record gives on its own | Fix before #63 merges: one record per forward pass at reduced precision. |
+| [D10](#d10-at-bf16-a-records-output-depends-on-the-records-that-share-its-forward-pass) | At BF16, a record's output depends on the records that share its forward pass, on Linux CPU and CUDA (not on Apple) | Medium | Yes, for #63's claim that each BF16 output is what the record gives on its own | Fixed in #63 (one record per forward pass at reduced precision); verified on Linux CPU and CUDA at `c60eca7`. |
 | [D12](#d12-provider-setup-installs-cpu-only-pytorch) | Provider setup installs CPU-only PyTorch, so Studio cannot use an NVIDIA GPU as shipped | Medium (platform) | Only if v1.0 claims CUDA support | Fix for v1.0, as a separate change after #63. |
-| [D9](#d9-on-cuda-fp32-structure-and-interface-heads-run-with-tf32) | On CUDA, FP32 structure and interface heads run their cuDNN layers at TF32 and differ from CPU beyond the FP32 tolerance | Low–Medium | No; fix or label before claiming FP32 agreement on CUDA | Fix for v1.0 in #63: TF32 off for cuDNN and CUDA matrix products in the provider workers. |
+| [D9](#d9-on-cuda-fp32-structure-and-interface-heads-run-with-tf32) | On CUDA, FP32 structure and interface heads run their cuDNN layers at TF32 and differ from CPU beyond the FP32 tolerance | Low–Medium | No; fix or label before claiming FP32 agreement on CUDA | Fixed in #63 (TF32 off for cuDNN and CUDA matrix products in the provider workers); verified on CUDA at `c60eca7`. The gate's reference also switches TF32 off (#68). |
 | [D11](#d11-the-gates-helper-tolerance-is-below-fp32-rounding-for-large-activations) | The release gate's Studio-against-helper tolerance for SAE tracks (1e-5 absolute) is below FP32 rounding for large activations; fails on Linux | Low (validation tooling) | No | Gate rule corrected in #68: the FP32 rounding bound of the helper's encode, with wrong-answer controls. |
-| [D13](#d13-a-linux-cpu-result-changed-once-between-identical-runs) | In one of four Linux runs of these rows, five CPU rows (160M-Beta K=T5 embeddings; 33M16X-T5 Atlas at 1,022 nt) gave different results; not reproduced on the same node | Low–Medium (reproducibility) | No, unless it recurs | Pending |
+| [D13](#d13-a-linux-cpu-result-changed-once-between-identical-runs) | In one of three full Linux gate runs, five CPU rows (160M-Beta K=T5 embeddings; 33M16X-T5 Atlas at 1,022 nt) gave different results; not reproduced on the same machine | Low–Medium (reproducibility) | No, unless it recurs | Investigate before release; not attributed to any change. |
 
 ## D3. The similarity split is not a homology control
 
@@ -126,6 +126,8 @@ This is the selection criterion interacting with a small validation set. On this
 
 **Proposed fix.** Select regression epochs by validation MSE. If Spearman selection is kept as an option for reproducing RiboLoop-Bench rank-based tasks, label it so. In either mode, flag a result whose selected head is worse than the training-mean baseline, and report the calibration slope.
 
+**Resolved by [#63](https://github.com/mbzuai-pai/ISD-Studio/pull/63) (2026-12-09).** Regression probes select the epoch with the lowest validation MSE (`selection_metric: negative_validation_mse`), with no option for the old rule. Every training result carries `warnings`: one sentence for each partition (validation, test) where the saved head is worse than its baseline (training mean for regression, majority label for classification), and an empty list otherwise. It also reports `calibration_slope`: the slope of the test targets on the predictions, the reverse of the regression used in the analysis above. Results stored earlier still say `spearman`. The Train example now selects epoch 29 (test RMSE 0.149); random seeds 1 and 3 select epochs 30 and 37 (RMSE 0.054 and 0.072). The reproduction and the gate row pass.
+
 ## D4. Atlas evidence does not mark the selected fit
 
 **Reproduction.** `tests/scientific/test_atlas_conventions.py::test_evidence_distinguishes_the_selected_fit_from_other_candidates` (CI). Release gate rows "selected fit marked" (11 SAEs).
@@ -168,6 +170,8 @@ This is a characterised precision effect, not a defect; it has no expected-failu
 
 **Proposed fix.** Set the diagonal to 0 in the exported matrix (or document it as undefined) and say so in `prediction-workflows.md`.
 
+**Resolved by [#63](https://github.com/mbzuai-pai/ISD-Studio/pull/63) (2026-12-09).** The diagonal of `pair_probabilities` is 0 in results and exports, a structural zero documented in `prediction-workflows.md`. Off-diagonal values and candidate pairs are unchanged. The reproduction and the gate rows pass.
+
 ## D7. SAE backbones are downloaded twice
 
 **Reproduction.** Release gate rows "SAE backbone … vs model pin".
@@ -193,7 +197,27 @@ No top class changed.
 
 **Proposed fix.** Run the backbone at the precision the head card declares, and record the precision in the result, as Atlas already does.
 
-**Measured on Linux (CUDA run, 2026-12-09).** The cost of BF16 on CPU depends on the CPU. On an Intel Xeon w7-2495X (16 threads), the backbone forward pass for 4 × 1,022 nt is 2.0–2.7 times faster at BF16 than at FP32 (160M-Beta: 2.21 s against 5.31 s; [benchmark](results/cuda/benchmark.md)). On the Apple M4 Max CPU it is 9–13 times slower. The CPU default for these heads stays float32 (maintainer's decision); a request can ask for the card's BF16.
+**Resolved by [#63](https://github.com/mbzuai-pai/ISD-Studio/pull/63) (2026-12-09).** The maintainer set this rule, confirmed by the checkpoints' author. It replaces the earlier disposition, "follow the card on every device":
+
+- On an accelerator (CUDA or MPS), Studio runs the backbone at the precision the head card declares: BF16 for these three heads.
+- On CPU, it runs them at FP32 by default.
+
+Two measurements led to the CPU default:
+
+- **CPU cost.** On the Apple M4 Max CPU, BF16 made these heads 1.8–9 times slower (wall time, 4 × 100 to 4 × 1,022 nt), the opposite of BF16's purpose of reducing computation. On MPS it costs nothing. This depends on the processor: on an Intel Xeon w7-2495X (16 threads), the backbone forward pass for 4 × 1,022 nt was 2.0–2.7 times faster at BF16 than at FP32 (160M-Beta: 2.21 s against 5.31 s; [benchmark](results/cuda/benchmark.md)). The CPU default stays FP32.
+- **Device effect.** With one record per call, BF16 results differ between CPU and MPS by up to 0.020, and 18 of 162,618 pair calls cross 0.5. That is about as much as BF16 differs from FP32 (up to 0.02 and 20 pairs). At FP32, CPU and MPS agree to at most 4.3e-6.
+
+Other changes:
+
+- A head can run at float32 or at the precision its card declares, and a `precision` request field chooses between the two. A default BF16 that the device cannot compute falls back to float32, recorded as `precision_source: fallback`, with a warning. A requested precision is never replaced.
+- On CUDA, measured on one GPU model (NVIDIA RTX 5000 Ada, [re-run](README.md#re-run-at-63s-head-c60eca7) at `c60eca7`):
+  - the three heads' default BF16 outputs equal upstream BF16 on the same device exactly (max abs 0);
+  - with one record per call, CPU and CUDA agree at FP32 to at most 2.8e-6;
+  - at BF16 they differ by up to 0.0086 (ncRNA), 0.020 (structure; 23 of 162,618 pair calls cross the threshold) and 0.0083 (PUM2);
+  - over 300 records, the per-record time at BF16 with one record per pass is 1.03 times that of FP32 in fours for PUM2, and 0.30 times for ncRNA.
+- Every prediction result records `precision`, `precision_source` and `declared_precision`. Its `warnings` say when the precision used is not the card's, and how to request the card's.
+- At BF16, each record runs in its own forward pass, so each output equals upstream BF16 for that record on the same device. Padding had moved BF16 outputs by up to 0.04. Batching only records of equal length, as first done here, was not enough: on Linux CPU and CUDA, equal-length records still moved each other's BF16 outputs by up to 0.009.
+- The gate rows check this rule: BF16 on MPS, FP32 on CPU, and a requested BF16 on CPU equal to upstream BF16.
 
 ## D10. At BF16, a record's output depends on the records that share its forward pass
 
@@ -221,9 +245,9 @@ On the Apple M4 Max at the same commit, the same gate rows measured exactly 0 on
 
 **Proposed fix.** At reduced precision, run one record per forward pass, as the reference does. The cost should be small but was not measured: on CUDA, a 160M-Beta forward pass of 64–256 nt takes about 0.01 s at BF16 ([benchmark](results/cuda/benchmark.md)), against 3–4 s to start a job. The alternative is to batch only after showing that batched and single outputs agree on the platform.
 
-**Disposition (2026-12-09).** Fix before #63 merges: at reduced precision, one record per forward pass. #63 is held until a re-run of the gate on CUDA and Linux CPU confirms it, with the throughput cost of one record per pass at BF16 measured against batched FP32.
+**Disposition (2026-12-09).** Fix before #63 merges: at reduced precision, one record per forward pass, confirmed by a re-run of the gate on CUDA and Linux CPU, with the throughput cost of one record per pass at BF16 measured against batched FP32.
 
-**Fix verified at #63's head `c60eca7` (2026-12-10, [re-run](README.md#re-run-at-63s-head-c60eca7)).** Studio now runs one record per forward pass at BF16 and still batches four at FP32.
+**Resolved by [#63](https://github.com/mbzuai-pai/ISD-Studio/pull/63), merged 2026-12-10; verified at its head `c60eca7` ([re-run](README.md#re-run-at-63s-head-c60eca7)).** Studio now runs one record per forward pass at BF16 and still batches four at FP32.
 - **Batch dependence.** One request holding the five PUM2 records against one request per record: 0 difference at BF16, on Linux CPU and on CUDA. At FP32 the difference is at most 7.7e-7.
 - **Gate rows.** The three D10 rows pass at 0. Studio's CUDA default for PUM2 now equals upstream BF16 exactly; it is 0.0105 from FP32.
 - **Throughput** on CUDA, 160M-Beta, 300 records, process start and model load included ([results](results/cuda-rerun/throughput_single_pass.json)):
@@ -276,7 +300,7 @@ The gate's FP32 tolerance is 5e-5; on the Apple GPU the same rows measured at mo
 
 **Disposition (2026-12-09).** Fix for v1.0 in #63: the provider workers switch TF32 off for cuDNN and for CUDA matrix products. The gate's FP32 tolerance is unchanged; the re-run on CUDA must pass it.
 
-**Fix verified at #63's head `c60eca7` (2026-12-10, [re-run](README.md#re-run-at-63s-head-c60eca7)).** The checks ran with no TF32 override in the environment, so the flags Studio sets were what was tested.
+**Resolved by [#63](https://github.com/mbzuai-pai/ISD-Studio/pull/63), merged 2026-12-10; verified at its head `c60eca7` ([re-run](README.md#re-run-at-63s-head-c60eca7)).** The checks ran with no TF32 override in the environment, so the flags Studio sets were what was tested.
 - **Studio's worker.** On CUDA, the FP32 structure and interface heads are within 2.4e-6 to 1.2e-5 of CPU, the same values as with `NVIDIA_TF32_OVERRIDE=0`. All 15 D9 rows pass, including `determinism · predict CPU vs cuda` (5.6e-6).
 - **The gate's reference had the same issue.** For the 160M-Beta structure head, whose card declares BF16, the reference runs on CUDA, and it still used cuDNN's TF32. The first re-run therefore failed `160M-Beta secondary_structure single (cuda)` and `batch (cuda)`, by 6.2e-4 and 7.3e-4, against a Studio that had stopped using TF32.
 - **Reference fixed.** The reference, and `analysis/precision_devices.py`, now switch TF32 off as well (#68). Those rows then pass at 0, and the 160M-Beta structure head at FP32 agrees between CUDA and CPU to 2.8e-6, with no pair call changed (9.3e-4 and one call before).
@@ -316,26 +340,50 @@ On the Apple M4 Max, both tracks were bitwise identical on CPU and MPS (gap 0), 
 
 ## D13. A Linux CPU result changed once between identical runs
 
-Found in the re-run at #63's head `c60eca7` (2026-12-10).
+Found in the re-run at `c60eca7` (2026-12-10). Not attributed to any change.
 
-**Reproduction.** The third Linux gate run ([ledger](results/cuda-rerun/results.md)) failed five CPU rows:
+**Reproduction.** In the third of three full Linux gate runs ([ledger](results/cuda-rerun/results.md): 641 checks, 5 failed), five CPU rows failed:
 - `embeddings · 160M-Beta K=T5 nucleotide rows (cpu)` and `· pooling consistency (cpu)`;
 - `atlas · RiboLoop-SAE-33M16X-T5 activations`, `attention` and `stage RMS · 1,022 nt (cpu)`.
 
-The same rows passed with identical values in the first two runs, at `9cb6e6c` and at `c60eca7`. They passed again, with identical values, in a re-run of just these rows on the node where they failed (same CPU model, same code, same gate; [ledger](results/cuda-rerun/d13-node-rerun/results.md)). A second re-run, pinned to the node of the first two runs, could not start while that node was busy and was cancelled. The CPU-side code was the same in the second and third runs: the only change was TF32 flags, which affect CUDA alone.
+The same rows gave identical, passing values in the first two runs (at `9cb6e6c` and `c60eca7`). They did so again in a re-run of only these areas, on the same machine as the third run ([ledger](results/cuda-rerun/d13-node-rerun/results.md): 18 checks, all passed). That re-run used the same code as the third run. A second re-run, pinned to the second run's machine, could not start while that machine was busy, and was cancelled.
 
 **Measured.**
 
-| Row | Runs 1, 2 and the node re-run | Run 3 |
-| --- | --- | --- |
-| 160M-Beta K=T5 nucleotide rows | max abs 2.29e-5 | 9.46e-4 (limit 2e-4) |
-| 160M-Beta K=T5 pooling consistency | 7.63e-6 | 1.53e-5 (limit 1e-5) |
-| 33M16X-T5 activations, 1,022 nt | 0 | 0.194, 18 times the FP32 bound |
-| 33M16X-T5 attention, 1,022 nt | 0 | 1.4e-3 |
-| 33M16X-T5 stage RMS, 1,022 nt | 0 | 0.091 |
+| Row | Runs 1 and 2, and the re-run | Run 3 | Limit |
+| --- | --- | --- | --- |
+| 160M-Beta K=T5 nucleotide rows | max abs 2.29e-5 | 9.46e-4 | 2e-4 |
+| 160M-Beta K=T5 pooling consistency | 7.63e-6 | 1.53e-5 | 1e-5 |
+| 33M16X-T5 activations, 1,022 nt | 0 | 0.194 (18 times the FP32 bound at 4 positions) | FP32 rounding bound (D11) |
+| 33M16X-T5 attention, 1,022 nt | 0 | 1.4e-3 | 1e-5 |
+| 33M16X-T5 stage RMS, 1,022 nt | 0 | 0.091 | 1e-5 |
 
-In run 3, the reference's own value moved (the activation peak was 7.20 instead of 7.17), so at least the reference process computed differently. The Atlas run is at BF16, where one rounding difference grows to these sizes. The determinism rows of run 3 (each operation run twice on CPU, on smaller inputs) were bitwise identical.
+**What the failing rows share.**
+- **Common.** Both come from a Beta checkpoint at its deepest recurrence (T5, five passes of the core), on CPU, with inputs up to 1,022 nt. The embeddings fixture holds six records of 1–1,022 nt; the Atlas input is 1,022 nt.
+- **Not common.** Model size and precision differ: 160M-Beta at FP32 for the embeddings, 33M-Beta at BF16 for Atlas.
+- **What passed in the same run.** The same rows on CUDA, 33M-Beta's K=T5 embeddings on CPU, and 10M16X-Final's 1,022-nt Atlas rows on CPU all passed.
+- **Which side moved.** In the Atlas rows the reference's own value moved (activation peak 7.20 instead of 7.17), so at least the reference process computed differently. For the embeddings rows, the ledger does not show which side moved.
+- **Repeat checks.** The same run's determinism rows were bitwise identical. Each repeats an operation on CPU, on shorter inputs.
 
-**Why it matters.** On Linux CPU, a result can occasionally differ between two runs of the same code and input. Studio's provider and the gate's reference run on the same PyTorch, so a Studio result may vary in the same way. The cause was not isolated. One candidate is CPU kernels whose summation order depends on how many threads they get, for example under other load on a shared node.
+**Machines and threads.**
+- **Machines.** Every job ran in one cluster partition whose machines report the same topology: one socket, 24 cores, 2 threads per core, and one RTX 5000 Ada.
+- **CPU model.** Two jobs recorded it: the first run and the re-run of these rows. Both report an Intel Xeon w7-2495X with AMX-BF16 and AVX-512 BF16.
+- **Which machine.** The third run and that re-run used the same machine. The second run used a machine in another node group of the partition, whose CPU model was not recorded.
+- **Threads.** Each job had 16 CPUs allocated and set `OMP_NUM_THREADS=16`, which Studio's provider worker and the gate's reference both inherit. PyTorch reported 16 threads in the first run; the later jobs did not record a per-process thread count. `MKL_NUM_THREADS`, `OMP_DYNAMIC` and `MKL_DYNAMIC` were not set in any job.
+- **Load.** Load averages were 0.8–0.9 at the start of each gate run and 2.3–7.7 at the end.
 
-**Proposed handling.** Repeat the Linux CPU gate several times to measure how often this happens. Then test whether fixing the thread behaviour removes it, for example a fixed thread count with dynamic threading off in both Studio's provider and the reference. Until the rate is known, a single failure of these rows on Linux CPU should be re-run before being read as a regression. #63 did not change these code paths: FP32 embeddings still run in fours, and Atlas has its own worker. The D11 rule changes only how the activation row is compared.
+**Why it matters.** On Linux CPU, a result can differ between two runs of the same code and input. Studio's provider and the gate's reference use the same PyTorch, so Studio's results may vary in the same way. The cause was not isolated. One candidate is CPU kernels whose summation order depends on how many threads they actually get.
+
+**Plan (final run).** Run the gate's embeddings and Atlas areas repeatedly on Linux CPU (five runs or more per series), on at least two node types where the cluster has them. In every job, record:
+- the CPU model and flags;
+- `torch.get_num_threads()` in Studio's provider and in the reference;
+- `OMP_NUM_THREADS`, `MKL_NUM_THREADS`, `OMP_DYNAMIC` and `MKL_DYNAMIC`.
+
+Run three series:
+- threads fixed at the allocation with dynamic threading off;
+- a different fixed thread count;
+- the defaults used here.
+
+The series separate the processor type, the thread count and run-to-run variation. No tolerance was changed for D13.
+
+**Disposition (2026-12-10).** Investigate before release; not attributed to any change.

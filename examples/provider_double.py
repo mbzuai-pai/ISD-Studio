@@ -71,6 +71,10 @@ def install_double(data_dir: Path) -> None:
     head = "10M-Alpha/function/ncrna_class/seed-44"
     for name in resources.head_files(head, "10M-Alpha"):
         touch(root / rl.HEAD_REVISION / name)
+        if name.endswith("config.json"):
+            # Studio reads the head card's input precision; the 10M-Alpha card declares none.
+            card = {"input": {"model": "RiboLoop-FM-10M-Alpha-Base", "depth": "K = 12"}}
+            (root / rl.HEAD_REVISION / name).write_text(json.dumps(card))
     for sae in DICTIONARIES:
         for name in ("config.json", "model.safetensors", "infer_sae.py"):
             touch(library.weights(sae) / name)

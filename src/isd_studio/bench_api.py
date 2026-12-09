@@ -262,6 +262,7 @@ def train_job(params: dict[str, JsonValue], context: JobContext) -> JsonValue:
             "learning_rate": req.learning_rate,
             "best_epoch": result["best_epoch"],
             "selection_metric": result["selection_metric"],
+            "warnings": result["warnings"],
         },
     )
     context.progress(0.95, "Saving the selected head and configuration")

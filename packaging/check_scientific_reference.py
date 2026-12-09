@@ -207,14 +207,16 @@ def _activation(config: dict[str, Any], raw: Any) -> Any:
 def predict(request: dict[str, Any]) -> dict[str, Any]:
     torch = _torch()
     handle, workflow = request["model"], request["workflow"]
+    device = request.get("device", "cpu")
     model, tokenizer = load_backbone(
-        handle, request["checkpoint"], request.get("dtype", "float32")
+        handle, request["checkpoint"], request.get("dtype", "float32"), device
     )
     studio = json.loads(Path(request["studio_path"]).read_text())
     head = config = None
     head_info: dict[str, Any] = {}
     if request["head_path"]:
         head, config = _head(request["heads_dir"], request["head_path"])
+        head = head.to(device)
         head_info = {
             "training_seed": config["training"]["seed"],
             "input_model": config["input"]["model"],
@@ -236,7 +238,7 @@ def predict(request: dict[str, Any]) -> dict[str, Any]:
             if (got["id"], got["sequence"]) != (source["id"], source["sequence"]):
                 exact_mismatches.append(f"{source['id']}: ID or sequence")
             out = got["output"]
-            encoded = tokens(tokenizer, source["sequence"])
+            encoded = tokens(tokenizer, source["sequence"], device)
             if workflow == "mutation_effect":
                 expected = []
                 for variant in source["variants"]:
@@ -270,7 +272,7 @@ def predict(request: dict[str, Any]) -> dict[str, Any]:
             # Pool in the backbone's precision, as riboloop.extract_embeddings does.
             mean = (native.sum(0, keepdim=True) / native.shape[0]).float()
             raw = head(mean) if pooled else head(nt)
-            probs = _activation(config, raw)
+            probs = _activation(config, raw).cpu()
             if workflow in ("rna_classification", "rna_protein_binding"):
                 labels = config["output"]["labels"]
                 by_label = dict(zip(labels, probs[0].tolist(), strict=True))
@@ -285,6 +287,10 @@ def predict(request: dict[str, Any]) -> dict[str, Any]:
                 top_label_changes += got_labels[0] != top
                 first = first or {"top": top, "probability": by_label[top]}
             elif workflow == "secondary_structure":
+                # A nucleotide cannot pair with itself: self-pairs are 0 by definition
+                # (D5 ruling). The released head zeroes the diagonal logit, so the raw
+                # sigmoid would be 0.5 there; the strict upper triangle is unaffected.
+                probs = probs.clone().fill_diagonal_(0.0)
                 cutoff = float(config["output"]["threshold"])
                 if out["threshold"] != cutoff:
                     exact_mismatches.append(f"{source['id']}: threshold")
@@ -304,12 +310,12 @@ def predict(request: dict[str, Any]) -> dict[str, Any]:
                 if any(not bool(near[i - 1, j - 1]) for i, j in changed):
                     exact_mismatches.append(f"{source['id']}: candidate pairs")
                 studio_map = torch.tensor(out["pair_probabilities"])
-                if (
-                    float((studio_map - studio_map.T).abs().max()) > 1e-6
-                    or float(studio_map.diagonal().abs().max())
-                    > float(torch.sigmoid(torch.tensor(0.0))) + 1e-6
-                ):
+                if float((studio_map - studio_map.T).abs().max()) > 1e-6:
                     exact_mismatches.append(f"{source['id']}: pair map not symmetric")
+                if float(studio_map.diagonal().abs().max()) != 0.0:
+                    exact_mismatches.append(
+                        f"{source['id']}: self-pair probability not 0"
+                    )
                 deltas.append(diff(out["pair_probabilities"], probs))
                 first = first or {
                     "shape": list(probs.shape),

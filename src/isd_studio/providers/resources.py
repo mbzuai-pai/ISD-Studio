@@ -115,6 +115,22 @@ def head_files(path: str, model: str) -> list[str]:
     )
 
 
+def card_precision(root: Path, path: str) -> str | None:
+    """The backbone precision a downloaded head card declares (``input.precision``).
+
+    None when the card declares none, or when the head is not downloaded yet (its
+    listing then says ``ready: false``): the catalog does not carry the precision.
+    """
+    try:
+        card = json.loads(
+            (root / rl.HEAD_REVISION / path / "config.json").read_text(encoding="utf-8")
+        )
+        value = card["input"].get("precision")
+    except (OSError, ValueError, KeyError, AttributeError, TypeError):
+        return None
+    return value if isinstance(value, str) else None
+
+
 def model_list(root: Path) -> dict[str, Any]:
     rows = []
     for model, (_, width, max_depth) in MODELS.items():
@@ -199,6 +215,7 @@ def list_heads(
                 "output": row["output"],
                 "revision": rl.HEAD_REVISION,
                 "ready": has_files(root / rl.HEAD_REVISION, head_files(path, name)),
+                "declared_precision": card_precision(root, path),
                 "setup_command": rl.setup_command("--model-resources", "head", path),
             }
         )
