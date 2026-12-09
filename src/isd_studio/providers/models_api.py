@@ -65,6 +65,8 @@ class PredictionRequest(BaseModel):
     records: list[PredictionRecord] = Field(min_length=1)
     seed: int | None = None
     depth: int | None = None
+    # Backbone precision; omitted means the default (see predictions.FOLLOW_HEAD_CARD).
+    precision: Literal["float32", "bfloat16"] | None = None
 
 
 @router.get("/workflows", response_model=None)

@@ -7,6 +7,8 @@ import sys
 from collections import Counter
 from importlib import import_module
 from itertools import groupby
+from pathlib import Path
+from runpy import run_path
 from typing import Any
 
 
@@ -59,6 +61,89 @@ def metrics(
         "r2": 1 - mse / variance if variance else None,
         "spearman": spearman,
     }
+
+
+# How the saved epoch is chosen, recorded in every training result as ``selection_metric``.
+# Classification: highest validation accuracy, lower validation loss breaking ties.
+# Regression: lowest validation mean squared error. Results stored before v1.0 may say
+# "spearman": those regression heads were selected by validation Spearman correlation.
+SELECTION = {"classification": "accuracy", "regression": "negative_validation_mse"}
+
+
+def _records(n: int, partition: str) -> str:
+    return f"{n} {partition} record" if n == 1 else f"{n} {partition} records"
+
+
+def baseline_warnings(
+    task: str,
+    baseline_value: str | float,
+    evaluations: list[
+        tuple[str, int, dict[str, float | None], dict[str, float | None]]
+    ],
+) -> list[str]:
+    """Plain sentences for every partition where the saved head is worse than its baseline.
+
+    ``evaluations`` holds (partition, record count, head metrics, baseline metrics). The
+    baseline predicts the training mean (regression) or the training majority label
+    (classification) for every record. An empty list means the head beat or matched the
+    baseline everywhere it was evaluated.
+    """
+    warnings = []
+    exact = [
+        (partition, n)
+        for partition, n, _, base in evaluations
+        if task == "regression" and not base["rmse"]
+    ]
+    if exact:
+        # Every target equals the training mean: no head can beat a perfect baseline.
+        where = " and ".join(f"{n} {partition}" for partition, n in exact)
+        warnings.append(
+            f"On the {where} records the target has no variance and equals the "
+            "training mean, which the baseline predicts, so comparing the saved head "
+            "with the baseline is not meaningful there."
+        )
+    for partition, n, head, base in evaluations:
+        if (partition, n) in exact:
+            continue
+        if task == "regression":
+            ours, theirs = float(head["rmse"] or 0.0), float(base["rmse"] or 0.0)
+            if ours > theirs * (1 + 1e-9):
+                warnings.append(
+                    f"On the {_records(n, partition)}, the saved head is worse than "
+                    f"the baseline, which predicts the training mean {float(baseline_value):.4g} for every record: "
+                    f"RMSE {ours:.4g} against {theirs:.4g}."
+                )
+        else:
+            ours, theirs = (
+                float(head["accuracy"] or 0.0),
+                float(base["accuracy"] or 0.0),
+            )
+            if ours < theirs:
+                warnings.append(
+                    f"On the {_records(n, partition)}, the saved head is less accurate "
+                    f"than the baseline, which predicts the training majority label \u201c{baseline_value}\u201d "
+                    f"for every record: accuracy {ours:.4g} against {theirs:.4g}."
+                )
+    return warnings
+
+
+def calibration_slope(truth: list[float], predictions: list[float]) -> float | None:
+    """Least-squares slope of the true targets on the predictions.
+
+    1 means the predictions spread as much as the targets do; below 1 they are too
+    spread out, above 1 too compressed. Undefined (None) for constant predictions or
+    fewer than two records.
+    """
+    if len(truth) < 2 or len(set(predictions)) < 2:
+        return None
+    mean_p, mean_t = statistics.fmean(predictions), statistics.fmean(truth)
+    spread = sum((p - mean_p) ** 2 for p in predictions)
+    return (
+        sum(
+            (p - mean_p) * (t - mean_t) for p, t in zip(predictions, truth, strict=True)
+        )
+        / spread
+    )
 
 
 def _network(
@@ -128,9 +213,7 @@ def fit(data: dict[str, Any]) -> dict[str, Any]:
     history = []
     best_weights = {}
     best_epoch = 0
-    criterion_name = "accuracy" if classes else "spearman"
-    if not classes and len({float(targets[i]) for i in val}) < 2:
-        criterion_name = "negative_validation_mse"
+    criterion_name = SELECTION[task]
     for epoch in range(1, data["epochs"] + 1):
         net.train()
         optimizer.zero_grad()
@@ -145,17 +228,13 @@ def fit(data: dict[str, Any]) -> dict[str, Any]:
                 raise ValueError(
                     "Probe loss is nonfinite; use a lower learning rate or check the embeddings/targets"
                 )
-            if classes:
-                primary = float((out.argmax(1) == y[val]).float().mean())
-            elif criterion_name == "negative_validation_mse":
-                primary = -val_loss
-            else:
-                rho = metrics(
-                    "regression",
-                    [float(targets[i]) for i in val],
-                    out.flatten().tolist(),
-                )["spearman"]
-                primary = rho if rho is not None else -2.0
+            # Regression keeps the epoch with the lowest validation MSE: a scale-free
+            # criterion such as Spearman can keep a head worse than the training mean.
+            primary = (
+                float((out.argmax(1) == y[val]).float().mean())
+                if classes
+                else -val_loss
+            )
             history.append(
                 {
                     "epoch": epoch,
@@ -184,6 +263,8 @@ def fit(data: dict[str, Any]) -> dict[str, Any]:
     }
     predictions = apply(config, [data["vectors"][i] for i in test], device)
     truth = [str(targets[i]) if classes else float(targets[i]) for i in test]
+    val_truth = [str(targets[i]) if classes else float(targets[i]) for i in val]
+    val_predictions = apply(config, [data["vectors"][i] for i in val], device)
     if classes:
         frequencies = Counter(targets[i] for i in train)
         baseline_value: str | float = max(classes, key=lambda label: frequencies[label])
@@ -191,17 +272,42 @@ def fit(data: dict[str, Any]) -> dict[str, Any]:
     else:
         baseline_value = ymean
         baseline_name = "training mean target"
+    scores = {
+        "validation": (
+            metrics(task, val_truth, val_predictions),
+            metrics(task, val_truth, [baseline_value] * len(val)),
+        ),
+        "test": (
+            metrics(task, truth, predictions),
+            metrics(task, truth, [baseline_value] * len(test)),
+        ),
+    }
     return {
         "head": config,
         "best_epoch": best_epoch,
         "selection_metric": criterion_name,
         "history": history,
-        "metrics": metrics(task, truth, predictions),
+        "metrics": scores["test"][0],
+        "validation_metrics": scores["validation"][0],
+        "calibration_slope": None
+        if classes
+        else calibration_slope(
+            [float(t) for t in truth], [float(p) for p in predictions]
+        ),
         "baseline": {
             "predictor": baseline_name,
             "value": baseline_value,
-            "metrics": metrics(task, truth, [baseline_value] * len(truth)),
+            "metrics": scores["test"][1],
+            "validation_metrics": scores["validation"][1],
         },
+        "warnings": baseline_warnings(
+            task,
+            baseline_value,
+            [
+                (partition, len(val if partition == "validation" else test), *pair)
+                for partition, pair in scores.items()
+            ],
+        ),
         "predictions": [
             {"id": data["ids"][i], "target": t, "prediction": p}
             for i, t, p in zip(test, truth, predictions, strict=True)
@@ -240,11 +346,18 @@ def apply(
         ]
 
 
-if __name__ == "__main__":
+def main() -> None:
     request = json.load(sys.stdin)
+    # Float32 without TF32 on NVIDIA GPUs; the one definition is shared by the workers.
+    strict = Path(__file__).parent / "providers" / "strict_float32.py"
+    run_path(str(strict))["strict_float32"](import_module("torch"))
     result = (
         fit(request)
         if sys.argv[1] == "train"
         else apply(request["head"], request["vectors"], request["device"])
     )
     print(json.dumps(result, allow_nan=False))
+
+
+if __name__ == "__main__":
+    main()

@@ -65,6 +65,9 @@ jobs:
     environment: ${{ matrix.signed && ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.sign)) && 'release' || '' }}
     env:
       SIGNING: ${{ matrix.signed && ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.sign)) }}
+    # A release build restores and saves no cache: a cache can carry code from other
+    # runs into the job that holds the signing keys. Third-party actions are pinned to
+    # a commit (tests/test_workflow_actions.py).
     steps:
       - uses: actions/checkout@v7
       - name: Install Ubuntu build dependencies
@@ -74,13 +77,16 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
-          cache: npm
+          cache: ${{ env.SIGNING != 'true' && 'npm' || '' }}
+          package-manager-cache: ${{ env.SIGNING != 'true' }}
           cache-dependency-path: apps/desktop/package-lock.json
-      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: '0.11.2'
           python-version: '3.11.15'
-      - uses: Swatinem/rust-cache@v2
+          enable-cache: ${{ env.SIGNING == 'true' && 'false' || 'auto' }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: env.SIGNING != 'true'
         with:
           workspaces: apps/desktop/src-tauri -> target
       - run: npm ci
@@ -133,9 +139,23 @@ jobs:
           $pfx = Join-Path $env:RUNNER_TEMP certificate.pfx
           [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
           $password = ConvertTo-SecureString $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
-          $certificate = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $password
+          # The import puts the signing certificate in the user's personal store (My) and
+          # any CA certificate in the file in the intermediate store (CA). Every such path
+          # not already there is recorded before the import, so that the clean-up step
+          # removes what this step adds even if it fails.
+          $pfxData = Get-PfxData -FilePath $pfx -Password $password
+          $inFile = @($pfxData.EndEntityCertificates) + @($pfxData.OtherCertificates) | Where-Object { $_ }
+          $added = foreach ($thumbprint in $inFile.Thumbprint) {
+            foreach ($store in 'My', 'CA') {
+              if (-not (Test-Path "Cert:\CurrentUser\$store\$thumbprint")) { "Cert:\CurrentUser\$store\$thumbprint" }
+            }
+          }
+          "SIGNING_CERTIFICATES=$($added -join ';')" >> $env:GITHUB_ENV
+          $imported = @(Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $password)
           Remove-Item $pfx
-          $config = @{ bundle = @{ windows = @{ certificateThumbprint = $certificate.Thumbprint; digestAlgorithm = 'sha256'; timestampUrl = 'http://timestamp.digicert.com' } } }
+          $certificate = @($imported | Where-Object HasPrivateKey)
+          if ($certificate.Count -ne 1) { throw "WINDOWS_CERTIFICATE must hold one certificate with a private key; it holds $($certificate.Count)." }
+          $config = @{ bundle = @{ windows = @{ certificateThumbprint = $certificate[0].Thumbprint; digestAlgorithm = 'sha256'; timestampUrl = 'http://timestamp.digicert.com' } } }
           $config | ConvertTo-Json -Depth 4 -Compress | Set-Content -Path (Join-Path $env:RUNNER_TEMP signing.json) -Encoding utf8
           "TAURI_SIGNING_CONFIG=$(Join-Path $env:RUNNER_TEMP signing.json)" >> $env:GITHUB_ENV
       - name: Build the installer
@@ -156,6 +176,28 @@ jobs:
           config=()
           [ -z "${TAURI_SIGNING_CONFIG:-}" ] || config=(--config "$TAURI_SIGNING_CONFIG")
           npm exec -- tauri build --ci --bundles ${{ matrix.bundle }} "${config[@]}" -- --locked
+      # The signing material exists only from the import steps above to here. These steps
+      # remove it before any later step, and also after a failure or a cancellation.
+      - name: Remove the macOS signing material
+        if: always() && env.SIGNING == 'true' && runner.os == 'macOS'
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          if [ -e "$keychain" ]; then security delete-keychain "$keychain"; fi
+          rm -f "$RUNNER_TEMP/certificate.p12" "$RUNNER_TEMP/notarization.p8" "$RUNNER_TEMP/signing.json"
+          if [ -e "$keychain" ] || security list-keychains -d user | grep -q 'signing\.keychain-db'; then
+            echo "::error::The temporary signing keychain is still present"
+            exit 1
+          fi
+      - name: Remove the Windows signing certificate
+        if: always() && env.SIGNING == 'true' && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $left = foreach ($path in "$env:SIGNING_CERTIFICATES".Split(';', [StringSplitOptions]::RemoveEmptyEntries)) {
+            if (Test-Path $path) { Remove-Item -Path $path -DeleteKey:((Get-Item $path).HasPrivateKey) -ErrorAction Continue }
+            if (Test-Path $path) { $path }
+          }
+          Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $env:RUNNER_TEMP certificate.pfx), (Join-Path $env:RUNNER_TEMP signing.json)
+          if ($left) { throw "Still installed: $($left -join ', ')" }
       - name: Test native JSON export
         run: cargo test --release --locked --features tauri/custom-protocol --manifest-path apps/desktop/src-tauri/Cargo.toml --bin isd-studio
       - uses: actions/upload-artifact@v7
@@ -308,7 +350,7 @@ jobs:
           name: installer-${{ matrix.os }}
           path: installer
       # The provider setup creates its environment with uv, as a user would.
-      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: '0.11.2'
       - name: Linux cold setup, then offline use in a network namespace

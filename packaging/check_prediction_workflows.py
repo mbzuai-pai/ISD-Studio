@@ -95,7 +95,9 @@ def reference(checkpoint: Path, heads: Path) -> None:
                         {"scores": [{"label": k, "probability": v} for k, v in by_prob]}
                     )
                 elif workflow == "secondary_structure":
-                    probs = head.net(states).sigmoid()
+                    # Self-pairs are 0 by definition; the head zeroes their logit, so
+                    # sigmoid alone would report 0.5 on the diagonal.
+                    probs = head.net(states).sigmoid().fill_diagonal_(0.0)
                     cutoff = head.config["output"]["threshold"]
                     pairs = [
                         [a + 1, b + 1]
