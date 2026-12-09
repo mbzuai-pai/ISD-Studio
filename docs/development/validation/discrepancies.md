@@ -22,7 +22,7 @@ D9–D12 come from the [CUDA run on Linux](README.md#cuda-run-nvidia-rtx-5000-ad
 | [D5](#d5-the-secondary-structure-map-reports-05-for-self-pairs) | The secondary-structure probability map reports 0.5 for self-pairs | Low | No | Fix for v1.0 (self-pairs carry no probability). |
 | [D7](#d7-sae-backbones-are-downloaded-twice) | SAE backbones are downloaded a second time, although their weights are byte-identical to the model pins | Low (storage) | No | Fix if time allows in v1.0, otherwise v1.1; not a blocker. |
 | [D10](#d10-at-bf16-a-records-output-depends-on-the-records-that-share-its-forward-pass) | At BF16, a record's output depends on the records that share its forward pass, on Linux CPU and CUDA (not on Apple) | Medium | Yes, for #63's claim that each BF16 output is what the record gives on its own | Fixed in #63 (one record per forward pass at reduced precision); verified on Linux CPU and CUDA at `c60eca7`. |
-| [D12](#d12-provider-setup-installs-cpu-only-pytorch) | Provider setup installs CPU-only PyTorch, so Studio cannot use an NVIDIA GPU as shipped | Medium (platform) | Only if v1.0 claims CUDA support | Fix for v1.0, as a separate change after #63. The fix, [#75](https://github.com/mbzuai-pai/ISD-Studio/pull/75), was verified on an RTX 5000 Ada at `ec04f1f` (2026-12-10). |
+| [D12](#d12-provider-setup-installs-cpu-only-pytorch) | Provider setup installs CPU-only PyTorch, so Studio cannot use an NVIDIA GPU as shipped | Medium (platform) | Only if v1.0 claims CUDA support | Fix for v1.0, as a separate change after #63. Resolved by [#75](https://github.com/mbzuai-pai/ISD-Studio/pull/75) (2026-12-10): setup installs the CUDA build for a supported NVIDIA GPU, verified on an RTX 5000 Ada. |
 | [D9](#d9-on-cuda-fp32-structure-and-interface-heads-run-with-tf32) | On CUDA, FP32 structure and interface heads run their cuDNN layers at TF32 and differ from CPU beyond the FP32 tolerance | Low–Medium | No; fix or label before claiming FP32 agreement on CUDA | Fixed in #63 (TF32 off for cuDNN and CUDA matrix products in the provider workers); verified on CUDA at `c60eca7`. The gate's reference also switches TF32 off (#68). |
 | [D11](#d11-the-gates-helper-tolerance-is-below-fp32-rounding-for-large-activations) | The release gate's Studio-against-helper tolerance for SAE tracks (1e-5 absolute) is below FP32 rounding for large activations; fails on Linux | Low (validation tooling) | No | Gate rule corrected in #68: the FP32 rounding bound of the helper's encode, with wrong-answer controls. |
 | [D13](#d13-a-linux-cpu-result-changed-once-between-identical-runs) | In one of three full Linux gate runs, five CPU rows (160M-Beta K=T5 embeddings; 33M16X-T5 Atlas at 1,022 nt) gave different results; not reproduced on the same machine | Low–Medium (reproducibility) | No, unless it recurs | Investigate before release; not attributed to any change. |
@@ -291,13 +291,20 @@ Found while preparing the CUDA run.
 
 **Disposition (2026-12-09).** Fix for v1.0, as a separate change after #63 (its own issue and PR).
 
-**Verification of the fix (2026-12-10).** [#75](https://github.com/mbzuai-pai/ISD-Studio/pull/75) at `ec04f1f` ran on an RTX 5000 Ada (driver 570.195.03), in a new data folder with nothing built by hand ([measurements, consent text and logs](results/cuda-setup/setup.md)):
-- Setup chose and installed the CUDA build by itself (PyTorch 2.9.1+cu128) in 123 s, and its check computed on the GPU.
-- The release gate passed with the environment setup made: exit 0, 643 checks, with the same status for every CUDA row as the environment built by hand.
-- Switching to the CPU build and back worked with a service running, whose device list followed each switch.
-- Setup from a CUDA wheelhouse passed without network access, in an unprivileged network namespace, with no IP connection attempt.
+**Resolved by** [#75](https://github.com/mbzuai-pai/ISD-Studio/pull/75) (2026-12-10). Setup now chooses PyTorch's CUDA build (2.9.1+cu128) or CPU build from what `nvidia-smi` reports, and installs it from a committed lock with a hash for every file. It shows the build, the reason, the sizes and NVIDIA's licences first, and checks afterwards that PyTorch computes on the GPU.
 
-The older-driver path could not be tested on these nodes.
+It was verified at `ec04f1f` on an NVIDIA RTX 5000 Ada Generation (compute capability 8.9, driver 570.195.03) with an Intel Xeon w7-2495X, 16 CPUs and Linux. It used a new data folder, with nothing built by hand ([measurements, consent text and logs](results/cuda-setup/setup.md)):
+- **Clean setup.** It chose the CUDA build by itself and showed 4.1 GB to download and 7.1 GB installed before fetching anything. It installed in 123 s. The installed environment measured 7.12 GB, and its check computed on the GPU (4.8e-7 from the CPU).
+- **Release gate** on CPU and CUDA, with the environment setup made: exit 0, 643 checks, 610 passed, 0 failed, 33 characterisations, none not run, in 35.1 min. Every CUDA row has the status it had with the environment built by hand.
+- **Switching builds** (54 s to the CPU build, 25 s back) with a service running:
+    - Its `GET /devices` dropped `cuda`, and it refused a `cuda` job with HTTP 422, until the switch back.
+    - While the CPU build was installed, the provider status showed `gpu_unused: true` and the switch command.
+- **Without network.** Two CUDA wheelhouses were made by Studio's `--riboloop-wheelhouse`, one in the job and one on a login node; each is 46 files, 4.11 GB. Both installed and passed.
+    - **How the network was withheld.** Each install ran in an unprivileged network namespace (`unshare -rn`) with only a loopback interface. An outbound probe failed with `ENETUNREACH`.
+    - **What was recorded.** `strace` recorded no IP connection attempt, only three local connections to NVIDIA's MPS socket.
+    - **Results.** The prediction was 5.1e-13 from the upstream calculation, and the GPU embedding 1.5e-6 from the CPU's. The install from the login-node wheelhouse took 73 s, with an empty uv cache.
+
+Not tested: drivers older than branch 570, other GPUs, Linux on ARM and Windows.
 
 ## D9. On CUDA, FP32 structure and interface heads run with TF32
 

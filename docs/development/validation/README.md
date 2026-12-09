@@ -49,7 +49,7 @@ The release gate ran 615 checks on CPU and the Apple GPU (Apple M4 Max) in 35 mi
 | [D5](discrepancies.md#d5-the-secondary-structure-map-reports-05-for-self-pairs) Secondary-structure map reports 0.5 for self-pairs | Low | No | Fix for v1.0 |
 | [D7](discrepancies.md#d7-sae-backbones-are-downloaded-twice) SAE backbones downloaded twice (identical weights) | Low | No | v1.0 if time allows, else v1.1 |
 | [D10](discrepancies.md#d10-at-bf16-a-records-output-depends-on-the-records-that-share-its-forward-pass) At BF16, a record's output depends on its batch-mates on Linux CPU and CUDA (CUDA run) | Medium | Yes, for #63's batching claim | Fixed in #63, verified at `c60eca7` |
-| [D12](discrepancies.md#d12-provider-setup-installs-cpu-only-pytorch) Provider setup installs CPU-only PyTorch; no CUDA as shipped (CUDA run) | Medium | If v1.0 claims CUDA | Fix for v1.0, separate change after #63 |
+| [D12](discrepancies.md#d12-provider-setup-installs-cpu-only-pytorch) Provider setup installs CPU-only PyTorch; no CUDA as shipped (CUDA run) | Medium | If v1.0 claims CUDA | Fix for v1.0, separate change after #63. Resolved by [#75](https://github.com/mbzuai-pai/ISD-Studio/pull/75) |
 | [D9](discrepancies.md#d9-on-cuda-fp32-structure-and-interface-heads-run-with-tf32) FP32 structure and interface heads use TF32 on CUDA (CUDA run) | Low–Medium | No | Fixed in #63 (TF32 off), verified at `c60eca7` |
 | [D11](discrepancies.md#d11-the-gates-helper-tolerance-is-below-fp32-rounding-for-large-activations) Gate's SAE helper tolerance is below FP32 rounding on Linux (CUDA run) | Low (tooling) | No | Gate rule corrected in #68 |
 | [D13](discrepancies.md#d13-a-linux-cpu-result-changed-once-between-identical-runs) A Linux CPU result changed once between identical runs (re-run) | Low–Medium | No, unless it recurs | Investigate before release; not attributed to any change |
@@ -389,7 +389,7 @@ Where results legitimately differ:
 
 - **GPU.** NVIDIA RTX 5000 Ada Generation, 32 GB, compute capability 8.9; driver 570.195.03, CUDA 12.8.
 - **CPU.** Intel Xeon w7-2495X, with 16 of its 48 logical CPUs allocated to the job (PyTorch used 16 threads). Ubuntu 24.04.5, Linux 6.12.
-- **Software.** Studio Python 3.11.18. The provider ran PyTorch 2.9.1+cu128 (cuDNN 9.10.2), transformers 4.57.6 and Python 3.11.18, with RiboLoop runtime `bd1ad93d`. The provider environment used Studio's pins with the CUDA 12.8 build of PyTorch. Studio's own setup installs the CPU build ([D12](discrepancies.md#d12-provider-setup-installs-cpu-only-pytorch)), so this environment was built by hand.
+- **Software.** Studio Python 3.11.18. The provider ran PyTorch 2.9.1+cu128 (cuDNN 9.10.2), transformers 4.57.6 and Python 3.11.18, with RiboLoop runtime `bd1ad93d`. The provider environment used Studio's pins with the CUDA 12.8 build of PyTorch. Studio's own setup then installed the CPU build ([D12](discrepancies.md#d12-provider-setup-installs-cpu-only-pytorch), since resolved by [#75](https://github.com/mbzuai-pai/ISD-Studio/pull/75)), so this environment was built by hand.
 - **Resources.** The same as the Apple run (four checkpoints, heads `f3be8025`, 11 SAEs, Atlas v2.1), downloaded through Studio's resource manager.
 
 | Step | Result |
