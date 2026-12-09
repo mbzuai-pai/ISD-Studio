@@ -29,6 +29,14 @@ On Linux, with packaging/offline/linux-netns.sh in place of the macOS wrapper:
   sudo ISD_STUDIO_DATA_DIR=NEW bash packaging/offline/linux-netns.sh expect-none \\
     run.pcap .venv/bin/python packaging/verify_airgapped_setup.py install WHEELHOUSE
 
+On Linux without sudo, an unprivileged network namespace (unshare -rn) has no
+interface but loopback, so no connection can leave it; packaging/verify_cuda_setup.sh
+runs both commands that way, and records any IP connection attempt with strace where
+strace is installed.
+
+For a CUDA wheelhouse, install also embeds the example on the GPU and on the CPU and
+requires them to agree within 2e-4, the gate's FP32 embedding tolerance.
+
 uv and Python 3.11 must already be on the computer; setup does not download them.
 """
 
@@ -42,6 +50,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from isd_studio.providers import models
 from isd_studio.providers import riboloop as rl
 from isd_studio.providers import torch_build as tb
 
@@ -109,10 +118,34 @@ def install(wheelhouse: Path) -> None:
             ],
             check=True,
         )
+    gpu = ""
+    if record["build"] == "cuda":
+        # The prediction above runs on the CPU; the CUDA build must also compute on
+        # the GPU without network access, as Studio's GPU jobs do.
+        one = [{"id": "trna", "sequence": EXAMPLE}]
+        on_gpu = models.embed_batch("10M-Alpha", one, device="cuda", level="sequence")
+        on_cpu = models.embed_batch("10M-Alpha", one, device="cpu", level="sequence")
+        difference = max(
+            abs(a - b)
+            for a, b in zip(
+                on_gpu["records"][0]["sequence_embedding"],
+                on_cpu["records"][0]["sequence_embedding"],
+                strict=True,
+            )
+        )
+        if on_gpu["device_name"] in (None, "CPU") or difference > 2e-4:
+            raise SystemExit(
+                f"GPU embedding failed: device {on_gpu['device_name']}, "
+                f"{difference:.3g} from the CPU (limit 2e-4)"
+            )
+        gpu = (
+            f" On the {on_gpu['device_name']}, the example's embedding is within "
+            f"{difference:.2g} of the CPU's (limit 2e-4)."
+        )
     print(
         f"PASS: PyTorch {record['torch']} ({record['build']} build) was installed from "
         f"the wheelhouse without network access, and a prediction (top "
-        f"{top}) matches the upstream calculation.",
+        f"{top}) matches the upstream calculation.{gpu}",
         flush=True,
     )
 

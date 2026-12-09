@@ -551,6 +551,17 @@ def test_status_of_an_environment_from_an_earlier_studio(
     assert status["nvidia_gpu"] is None and status["switch_command"] is None
 
 
+def test_status_of_an_earlier_macos_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    status_with(tmp_path, monkeypatch, "2.9.1", None)
+    monkeypatch.setattr(tb, "system", lambda: ("Darwin", "arm64"))
+    status = rl.torch_status(tmp_path)
+    assert status["reason"] == tb.EARLIER_MACOS
+    assert status["label"] == "PyTorch 2.9.1 for macOS (CPU and Apple GPU)"
+    assert status["note"] is None and status["switch_command"] is None
+
+
 def test_status_before_setup_offers_the_cpu_command_next_to_the_cuda_default(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

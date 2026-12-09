@@ -44,7 +44,7 @@ The CUDA build on Linux brings 15 `nvidia-*` wheels and Triton; the largest are 
 1. **New environment.** After the licence question, setup prints the build, the reason, the download and installed size, and for the CUDA build the CPU build's size and NVIDIA's licence terms, then asks `Install the CUDA build? [y = yes / c = the CPU build instead / N = cancel]`, or `[y/N]` for the CPU or macOS build. It creates the environment (`uv venv --python 3.11`), installs with the explicit backend, and runs the installed PyTorch once. For the CUDA build, that run must see the GPU and compute a 2 × 2 product on it. Otherwise setup removes the environment and fails with the reason and the command that installs the CPU build.
 2. **Existing environment.** Setup keeps the installed build and asks nothing, unless `--torch` names the other build. When a usable NVIDIA GPU sits next to an installed CPU build, it prints the command that switches. It never switches on its own.
 3. **Switch.** `--torch cuda` or `--torch cpu` against the other installed build shows the same information and asks first. It moves the old environment aside (`<revision>.previous`), builds the new one, and deletes the old one only after the new one passed its check. On any failure or interrupt it puts the old one back.
-4. **Record.** After the check, setup writes `torch-build.json` in the environment folder. Environments from earlier Studio versions have no record; the status then says they were installed when Studio used the CPU build everywhere.
+4. **Record.** After the check, setup writes `torch-build.json` in the environment folder. Environments from earlier Studio versions have no record. The status then says they were installed when Studio used the CPU build everywhere, or, on macOS, that the build is the same as now.
 
 ```json
 {
@@ -68,7 +68,7 @@ The CUDA build on Linux brings 15 `nvidia-*` wheels and Triton; the largest are 
 | `build` | `"cuda"`, `"cpu"` or null (not installed). On macOS the standard build is `"cpu"`; `label` says it also uses the Apple GPU. |
 | `version` | the installed version with its local label, for example `"2.9.1+cu128"`, `"2.9.1+cpu"` or `"2.9.1"` (macOS) |
 | `label` | for display, for example `"PyTorch 2.9.1 with CUDA 12.8"`, `"PyTorch 2.9.1, CPU only"`, `"PyTorch 2.9.1 for macOS (CPU and Apple GPU)"` |
-| `reason` | why the installed build was chosen: setup's sentence, or, for an environment from an earlier Studio, that Studio then installed the CPU build everywhere |
+| `reason` | why the installed build was chosen: setup's sentence, or, for an environment from an earlier Studio, that Studio then installed the CPU build everywhere (on macOS: that it is the same standard build) |
 | `recommended_build`, `recommended_reason` | what setup would choose on this machine now |
 | `nvidia_gpu` | null, or `{"name", "driver", "compute_capability", "usable", "problem"}` for the GPU the CUDA build would use, or else the first one listed. `problem` says why it cannot be used, for example the driver version needed. |
 | `gpu_unused` | true when a usable NVIDIA GPU is present and the CPU build is installed |
@@ -122,58 +122,33 @@ PyTorch and NVIDIA's libraries reach a user's computer only through provider set
 
 ## Verifying a real CUDA install
 
-CI has no GPU. A Linux machine with an NVIDIA GPU should run these steps with a new data folder, from a checkout of this branch:
+CI has no GPU. `packaging/verify_cuda_setup.sh` runs the whole check as one Slurm job on a Linux node with an NVIDIA GPU. It needs only SSH and Slurm: no sudo, no `python3-venv` (uv installs Python 3.11 itself), and internet access on the compute node. Answering yes to its prompts accepts the RiboLoop, CC BY-NC 4.0 and NVIDIA terms that setup shows.
 
-1. Record the GPU:
+Once, on the login node:
 
-    ```sh
-    nvidia-smi --query-gpu=name,driver_version,compute_cap --format=csv,noheader
-    ```
+```sh
+curl -LsSf https://astral.sh/uv/install.sh | sh
+git clone https://github.com/mbzuai-pai/ISD-Studio.git isd-d12
+cd isd-d12
+git checkout COMMIT
+```
 
-2. Before setup, check what Studio would choose:
+Then submit from the checkout, with your cluster's partition and account options. `WORK` must be a new folder with about 40 GB free:
 
-    ```sh
-    export ISD_STUDIO_DATA_DIR=$PWD/d12-data
-    uv sync --locked --extra runtime --extra cli
-    uv run --no-sync python -c "import json; from isd_studio.providers import riboloop as r; print(json.dumps(r.torch_status(r.data_root()), indent=1))"
-    ```
+```sh
+WORK=/scratch/path/isd-d12-work sbatch --partition=PARTITION packaging/verify_cuda_setup.sh
+```
 
-    Expect `recommended_build: "cuda"`, `nvidia_gpu.usable: true` and a `cpu_setup_command`.
+The job asks for one GPU, 8 CPUs, 48 GB and 4 hours; override any of them on the `sbatch` line. Its log is `slurm-JOBID.out`, with one `== ` heading per step:
 
-3. Set up with the default choice:
+1. **GPU and driver**, as `nvidia-smi` reports them, and the Studio commit.
+2. **Studio's environment** (`uv sync`; uv fetches Python 3.11 if needed).
+3. **Provider status before setup.** Expect `recommended_build: "cuda"`, `nvidia_gpu.usable: true` and a `cpu_setup_command`.
+4. **Clean setup**, which chooses the build itself (`--install-riboloop`, answering yes). The job prints the time it took, `torch-build.json` and the environment's size, and stops unless the record says `"build": "cuda"`. The record's `verified` part is the post-install check: the installed PyTorch computed on the GPU.
+5. **The gate's resources**, the same commands as in the [validation report](validation/README.md#rerun-the-validation).
+6. **The device list and a prediction on the GPU.** The prediction must report device `cuda`, the GPU's name as `device_name` and `torch` ending in `+cu128`.
+7. **The release gate on CPU and CUDA**, using the environment setup made; nothing is built by hand. The ledger is in `WORK/gate/results.md`. A failing gate does not stop the job.
+8. **Keeping and switching.** Setup again keeps the CUDA build and downloads nothing new. `--torch cpu` switches, after which the status shows `gpu_unused: true` and a `switch_command`. Setup again keeps the CPU build and prints that command, and `--torch cuda` switches back.
+9. **Air-gapped setup from a CUDA wheelhouse.** `verify_airgapped_setup.py prepare` makes the wheelhouse. Then `install` runs in an unprivileged network namespace (`unshare -rn`), whose only interface is loopback, after a negative control (`probe.py blocked`) shows that a connection from inside fails. `install` runs setup from the wheelhouse, a prediction compared with the upstream calculation, and an embedding on the GPU within 2e-4 of the CPU's. Where `strace` is installed, the job records every `connect` call and fails on any IP connection attempt. Where the node does not allow unprivileged namespaces, the step says it was not run; it then needs `packaging/offline/linux-netns.sh` and sudo.
 
-    ```sh
-    printf 'y\ny\n' | uv run --no-sync python -m isd_studio.runtime --install-riboloop
-    ```
-
-    Expect the consent block to name the CUDA build, about 4.1 GB to download, and both NVIDIA licences. `torch-build.json` in `d12-data/providers/riboloop/<runtime revision>/` should say `"build": "cuda"`, `"cuda_available": true` and the GPU's name. Record how long setup took and how much disk the environment takes (`du -sh`).
-
-4. Check the device list and a prediction's provenance:
-
-    ```sh
-    uv run --no-sync python -c "from isd_studio.providers import riboloop, predictions; print(riboloop.device_options()); r = predictions.predict_batch('rna_classification', '10M-Alpha', [{'id': 't', 'sequence': 'GCGGAUUUAGCUCAGUUGGGAGAGCGCCAGACUGAAGAUCUGGAGGUCCUGUGUUCGAUCCACAGAAUUCGCACCA'}], device='cuda'); print(r['device'], r['device_name'], r['torch'])"
-    ```
-
-    Expect `cuda`, the GPU's name and `2.9.1+cu128`.
-
-5. Run the release gate's CUDA rows, as in the [validation report](validation/README.md#rerun-the-validation):
-
-    ```sh
-    uv run --no-sync --with scikit-learn --with scipy --with pyarrow python packaging/check_scientific_validation.py --output d12-gate --devices cpu cuda --models 10M-Alpha
-    ```
-
-    This shows that a clean setup runs on the GPU. The prediction rows' numbers on CUDA depend on the D9 and D10 fixes in [#63](https://github.com/mbzuai-pai/ISD-Studio/pull/63), so check this branch's rows against #68's ledger rather than against a pass.
-
-6. Switch to the CPU build and back. Each switch asks first, and the old environment stays until the new one works:
-
-    ```sh
-    printf 'y\n' | uv run --no-sync python -m isd_studio.runtime --install-riboloop --torch cpu
-    uv run --no-sync python -c "import json; from isd_studio.providers import riboloop as r; print(json.dumps(r.torch_status(r.data_root()), indent=1))"
-    printf 'y\n' | uv run --no-sync python -m isd_studio.runtime --install-riboloop --torch cuda
-    ```
-
-    After the first command, expect `build: "cpu"`, `gpu_unused: true` and a `switch_command` ending in `--torch cuda`.
-
-7. Optionally, where unprivileged network namespaces are allowed, repeat the air-gapped test on Linux. First run `verify_airgapped_setup.py prepare` with `--torch cuda`, then `install` inside `unshare -rn` or `packaging/offline/linux-netns.sh`.
-
-Windows with the CUDA build has not been run anywhere yet.
+Report steps 1, 4 (time, size and record), 6 and 9, and the gate ledger. Delete `WORK` afterwards. Windows with the CUDA build has not been run anywhere yet.

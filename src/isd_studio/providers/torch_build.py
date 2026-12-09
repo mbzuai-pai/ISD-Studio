@@ -99,6 +99,10 @@ EARLIER = (
     "Installed by an earlier version of Studio, which installed the CPU build on every "
     "system."
 )
+EARLIER_MACOS = (
+    "Installed by an earlier version of Studio; on macOS that is the same standard "
+    "build Studio installs now."
+)
 
 
 @dataclass(frozen=True)

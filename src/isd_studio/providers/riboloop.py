@@ -673,7 +673,10 @@ def torch_status(root: Path) -> dict[str, Any]:
         "build": build,
         "version": version,
         "label": tb.label(os_name, build) if build else None,
-        "reason": (tb.read_record(venv).get("reason") or tb.EARLIER)
+        "reason": (
+            tb.read_record(venv).get("reason")
+            or (tb.EARLIER_MACOS if os_name == "Darwin" else tb.EARLIER)
+        )
         if version
         else None,
         "recommended_build": choice.build,
