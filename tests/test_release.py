@@ -303,6 +303,24 @@ def test_the_notes_say_unsigned_and_link_at_the_tag() -> None:
     assert "### What 1.0 includes" in rest and "## 1.0.0" not in rest
 
 
+def test_only_a_pre_release_asks_for_feedback() -> None:
+    assert files.is_prerelease("1.0.0-rc.1") and files.is_prerelease("1.0.0-beta.2")
+    assert not files.is_prerelease("1.0.0")
+    release = files.notes(
+        CHANGELOG, "1.0.0", "v1.0.0", "example/repo", mode.UNSIGNED_RELEASE
+    )
+    assert "feedback" not in release.lower()
+    candidate = files.notes(
+        CHANGELOG, "1.0.0-rc.1", "v1.0.0-rc.1", "example/repo", mode.UNSIGNED_RELEASE
+    )
+    paragraphs = candidate.split("\n\n")
+    assert "not code-signed" in paragraphs[0]
+    assert paragraphs[1] == files.FEEDBACK
+    assert files.FEEDBACK_MARK in paragraphs[1]
+    assert "_to be filled in before publishing_" in paragraphs[1]
+    assert paragraphs[2].startswith("[CHANGELOG.md](")
+
+
 def test_a_signed_release_does_not_say_unsigned() -> None:
     text = files.notes(CHANGELOG, "1.0.0", "v1.0.0", "example/repo", mode.SIGNED)
     assert "not code-signed" not in text and "are signed" in text

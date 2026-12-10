@@ -22,7 +22,7 @@ This page tracks [issue #27](https://github.com/mbzuai-pai/ISD-Studio/issues/27)
    - the brand assets;
    - whether pull requests need a human review, which #27 asks for;
    - the outdated section of the licensing decision.
-5. **The release itself:** set the version to 1.0.0, push the tag, look at the draft release that the tag build creates, and publish it ([Cut the release](#1-cut-the-release)).
+5. **The release itself, in two passes:** the release candidate `v1.0.0-rc.1` first, published as a GitHub pre-release for the first real tag run, a real first launch on macOS and Windows and the external beta; then `v1.0.0` after the feedback window. Each pass: set the version by pull request, tag that commit, see the tag run pass, look at the draft it creates, publish it ([Cut the release](#1-cut-the-release)).
 
 **No longer in the way of v1.0**, because it ships unsigned: the signing material, the `release` environment, the pinned signers, Windows signing ([blocker 2](#release-blockers-found-while-preparing-this-checklist)) and Gatekeeper's check on the hosted runner ([risk 8](#release-blockers-found-while-preparing-this-checklist)). Their instructions and evidence stay under [If you sign later](#if-you-sign-later) and in the blockers below. Tag rules and GitHub Pages are [optional](#optional-tag-rules-and-github-pages).
 
@@ -46,7 +46,7 @@ This page tracks [issue #27](https://github.com/mbzuai-pai/ISD-Studio/issues/27)
 | 14 | Scientific correctness and hardware benchmark reports | **Final run** | [Validation report](validation/README.md), [discrepancies](validation/discrepancies.md), [benchmark](validation/results/benchmark.md), [CUDA benchmark](validation/results/cuda/benchmark.md) | Final run; D13 investigated ("investigate before release") |
 | 15 | Public documentation and three example projects | **Done** (content); **Owner** (publication) | On `main`: the user guide and three self-checking examples ([#51](https://github.com/mbzuai-pai/ISD-Studio/pull/51)), checked in CI with a test double (workflow "Documentation"); desktop walkthroughs and the validation summary for users, [checks.md](../user/checks.md) ([#79](https://github.com/mbzuai-pai/ISD-Studio/pull/79)) | Describe the unsigned installers ([#84](https://github.com/mbzuai-pai/ISD-Studio/pull/84)); optionally, publish the guide on GitHub Pages ([optional](#github-pages-optional)) |
 | 16 | External beta testing and resolution of release blockers | **Not done** | Materials: [beta.md](../user/beta.md), [beta-triage.md](../user/beta-triage.md), the issue form. No report has been filed and the triage table is empty | [Owner action 2](#2-external-beta) |
-| 17 | Published v1.0.0 release and installation packages | **Owner** | A `v*` tag drafts the release once every build and installed-app test has passed: the three tested installers, `SHA256SUMS.txt` and notes from `CHANGELOG.md` ([#85](https://github.com/mbzuai-pai/ISD-Studio/pull/85), [The draft release](desktop-packaging.md#the-draft-release)). Rehearsed with throwaway tags ([What ran](#what-ran)) | [Cut the release](#1-cut-the-release): push the tag, look at the draft, publish it |
+| 17 | Published v1.0.0 release and installation packages | **Owner** | A `v*` tag drafts the release once every build and installed-app test has passed: the three tested installers, `SHA256SUMS.txt` and notes from `CHANGELOG.md` ([#85](https://github.com/mbzuai-pai/ISD-Studio/pull/85), [The draft release](desktop-packaging.md#the-draft-release)). Rehearsed with throwaway tags ([What ran](#what-ran)) | [Cut the release](#1-cut-the-release): `v1.0.0-rc.1`, then `v1.0.0` |
 
 ## Acceptance criteria of #27
 
@@ -55,7 +55,7 @@ This page tracks [issue #27](https://github.com/mbzuai-pai/ISD-Studio/issues/27)
 | The final shipped packages include the licence texts, notices and covered-source information validated in #25, and respect the provider decision of #7 | **Done** | Every packaging run checks the installed notices, that `inventory.json` describes the installed service, and that no provider code, PyTorch, CUDA library or weight is installed ([#50](https://github.com/mbzuai-pai/ISD-Studio/pull/50)); [rehearsal](#rehearsal-from-a-version-tag-to-installable-packages). The draft release attaches only the packages that passed that check in the same run, and checks the uploaded files against them ([#85](https://github.com/mbzuai-pai/ISD-Studio/pull/85)). With [#82](https://github.com/mbzuai-pai/ISD-Studio/pull/82) the same check also passes on signed builds ([blocker 1](#release-blockers-found-while-preparing-this-checklist)) | The tag run of v1.0.0 |
 | Branch protection for `main`; verify that a pull request requires passing CI and human review | **Owner** | `main` requires the Python (3.11, 3.14), desktop frontend and distribution checks; force pushes and deletion are blocked; administrators included. Required approvals: **0**, the owner's decision | [Owner action 4](#4-human-review-of-pull-requests) |
 | A maintainer reviews the release checklist, licensing decision and all open blockers | **Owner** | This page | Review, and record the approval on #27 |
-| Publish the v1.0.0 tag, release notes and installable packages, and verify the public installation path | **Owner** | The tag build drafts the release, with notes from [CHANGELOG.md](../../CHANGELOG.md) ([#85](https://github.com/mbzuai-pai/ISD-Studio/pull/85)) | [Cut the release](#1-cut-the-release), steps 3 to 5 |
+| Publish the v1.0.0 tag, release notes and installable packages, and verify the public installation path | **Owner** | The tag build drafts the release, with notes from [CHANGELOG.md](../../CHANGELOG.md) ([#85](https://github.com/mbzuai-pai/ISD-Studio/pull/85)) | [Cut the release](#1-cut-the-release), steps 2 to 5, for `v1.0.0-rc.1` and then `v1.0.0` |
 
 The milestone's other P0 issues are still open: [#24](https://github.com/mbzuai-pai/ISD-Studio/issues/24) (validation; waits on the final run), [#25](https://github.com/mbzuai-pai/ISD-Studio/issues/25) (installers; its criteria were met for unsigned packages at #50's head, its offline check passes again since #80, and it waits on the release) and [#26](https://github.com/mbzuai-pai/ISD-Studio/issues/26) (documentation and beta; #79 has merged, the beta has not started). Close each with its evidence.
 
@@ -63,7 +63,7 @@ The milestone's other P0 issues are still open: [#24](https://github.com/mbzuai-
 
 Nothing below has been done; no tag rule, environment, secret or setting exists yet, and the workflow creates none of them.
 
-- **Needed for v1.0:** [Cut the release](#1-cut-the-release) (push the tag, look at the draft, publish it), and the decisions #27 asks for in sections 2 to 5.
+- **Needed for v1.0:** [Cut the release](#1-cut-the-release), twice (`v1.0.0-rc.1`, then `v1.0.0`): set the version, push the tag, look at the draft, publish it. Also the decisions #27 asks for in sections 2 to 5.
 - **Optional:** [tag rules and GitHub Pages](#optional-tag-rules-and-github-pages).
 - **Not needed for v1.0:** [everything about signing](#if-you-sign-later), kept for later.
 
@@ -71,32 +71,41 @@ Nothing below has been done; no tag rule, environment, secret or setting exists 
 
 v1.0 is released on GitHub without code signing, by the decision recorded in `packaging/signers.json` (`"signed_release": false`, [the switch](desktop-packaging.md#signed-or-unsigned-the-switch)). It needs no certificate, environment or secret, and no reviewer approves a build.
 
-1. **Version.** On a branch, run `python packaging/set_version.py 1.0.0`, then `uv lock --check` and `npm ci` in `apps/desktop`. Update the [places that state the version](#places-that-state-the-version) and date the `CHANGELOG.md` entry. Its heading must still begin `## 1.0.0`, because the release notes are taken from that entry. Merge after CI.
-2. **Final checks** on that merge commit:
+The owner runs the same short procedure twice: first for the release candidate `1.0.0-rc.1`, then, after the feedback window, for `1.0.0`. The release candidate is for:
+
+- **the first real run of the tag pipeline**: version check, builds, installed-app tests and the draft release, on a real `v*` tag;
+- **a real first launch on macOS and Windows** of an installer downloaded with a browser, as users will get it: the Gatekeeper and SmartScreen steps of the [install guide](../user/install.md#desktop-app), which no hosted runner shows;
+- **the external beta** ([owner action 2](#2-external-beta)), whose testers install the published pre-release.
+
+Each pass, with `<version>` = `1.0.0-rc.1`, then `1.0.0`:
+
+1. **Set the version by pull request.** On a branch, run `python packaging/set_version.py <version>`, then `uv lock --check` and `npm ci` in `apps/desktop`. Update the [places that state the version](#places-that-state-the-version). For `1.0.0`, also date the `CHANGELOG.md` entry, keeping its heading beginning `## 1.0.0`: the release notes are taken from that entry. Merge after CI. Before `1.0.0`, also run the final checks on that merge commit:
    - the final validation run ([Rerun the validation](validation/README.md#rerun-the-validation));
    - **Desktop packaging** run by hand with **offline** ticked;
    - **Documentation** green.
-3. **Push the tag**, or approve the person who pushes it: `git tag -a v1.0.0 -m "ISD Studio 1.0.0" <commit>`, then `git push origin v1.0.0`. The tag starts **Desktop packaging**, which:
+2. **Tag that merge commit**, or approve the person who tags it: `git tag -a v<version> -m "ISD Studio <version>" <commit>`, then `git push origin v<version>`.
+3. **The tag run must be green.** The tag starts **Desktop packaging**, which:
    - checks that the version equals the tag and states that this is an unsigned release;
    - builds the three packages and runs the installed-app test on each;
    - once all of these have passed, creates a **draft** release for the tag with the three installers and `SHA256SUMS.txt` ([The draft release](desktop-packaging.md#the-draft-release)).
 
-   If GitHub drops a job for lack of a runner, `gh run rerun <run-id> --failed` runs it again, and the draft release after it. Any other failure needs a fix, a new version and a new tag: never move a release tag.
+   If GitHub drops a job for lack of a runner, `gh run rerun <run-id> --failed` runs it again, and the draft release after it. Any other failure needs a fix, a new version and a new tag (`1.0.0-rc.2`): never move a release tag.
 4. **Look at the draft** under **Releases**. Only people with write access see drafts.
-   - It holds four files: `ISD.Studio_1.0.0_amd64.deb`, `ISD.Studio_1.0.0_aarch64.dmg`, `ISD.Studio_1.0.0_x64-setup.exe` and `SHA256SUMS.txt`.
-   - The notes start with one line saying that the installers are not code-signed, with a link to the install guide's first-launch steps, followed by the `CHANGELOG.md` entry. Edit them on the draft if needed.
-   - It is not marked as a pre-release; a `-rc.N` tag's draft is.
-   - Install from the draft's files as a user would, on each system you can, following the [install guide](../user/install.md#desktop-app).
-5. **Publish** the draft. That is the release. Publishing also publishes the user guide, once GitHub Pages is set up ([optional](#github-pages-optional)).
-
-A release candidate first (`1.0.0-rc.1`, set with the same script and tagged `v1.0.0-rc.1`) follows the same steps and gives a draft pre-release.
+   - It holds four files: `ISD.Studio_<version>_amd64.deb`, `ISD.Studio_<version>_aarch64.dmg`, `ISD.Studio_<version>_x64-setup.exe` and `SHA256SUMS.txt`.
+   - The notes start with one line saying that the installers are not code-signed, with a link to the install guide's first-launch steps.
+   - `1.0.0-rc.1` is marked as a pre-release. Its notes have a second line, "This is a release candidate. How to give feedback:", followed by the placeholder *to be filled in before publishing*. Replace the placeholder with the way to give feedback, such as the [beta report form](https://github.com/mbzuai-pai/ISD-Studio/issues/new?template=beta-report.yml). Its notes then link `CHANGELOG.md`, which has no entry for a release candidate.
+   - `1.0.0` is not marked as a pre-release, has no feedback line, and carries the `CHANGELOG.md` entry for 1.0.0.
+   - Edit the notes on the draft if needed.
+5. **Publish** the draft.
+   - For `1.0.0-rc.1`: download the installers from the published pre-release with a browser and open the app the first time on macOS and on Windows, following the install guide. Record what each system showed, then hand the pre-release to the beta testers. The feedback window runs until the beta's blockers are fixed ([owner action 2](#2-external-beta)); a fix needs `1.0.0-rc.2` and the same pass.
+   - For `1.0.0`: that is the release. Publishing it also publishes the user guide, once GitHub Pages is set up ([optional](#github-pages-optional)); a pre-release does not.
 
 ### 2. External beta
 
 The [testing guide](../user/beta.md) covers installing from source and the three tutorials. Testers try the desktop app only if their invitation includes a build of it.
 
 1. Invite testers by email or message, not in a public issue. The invitation names the commit or pre-release tag to test (`git checkout <version>`).
-   - A `v*` pre-release tag, such as `v1.0.0-rc.1`, builds and tests the packages and drafts a pre-release ([Cut the release](#1-cut-the-release)). Publishing that pre-release gives testers the installers, unsigned, with `SHA256SUMS.txt`.
+   - The release candidate `v1.0.0-rc.1` builds and tests the packages and drafts a pre-release ([Cut the release](#1-cut-the-release)). Publishing that pre-release gives testers the installers, unsigned, with `SHA256SUMS.txt`, and its notes say how to give feedback.
    - A pre-release version builds and installs, unsigned, on all three systems, and drafts a pre-release: the `1.0.0-rc.1` rehearsals ([What ran](#what-ran)).
    - The user guide is published only for releases that are not pre-releases.
 2. Testers file the [beta report form](https://github.com/mbzuai-pai/ISD-Studio/issues/new?template=beta-report.yml). Reports are public, and the form says what to leave out.

@@ -180,6 +180,7 @@ The job **Draft release** runs only for a pushed `v*` tag, and only after `versi
 2. It writes the notes:
    - One line says whether the installers are signed, and links the install guide's first-launch steps (`docs/user/install.md#desktop-app` at the tag).
    - Then comes the `CHANGELOG.md` entry headed with the version, with its relative links made absolute at the tag. A version without an entry of its own, such as most pre-releases, gets a link to `CHANGELOG.md` instead.
+   - A pre-release also gets a second line, "This is a release candidate. How to give feedback:", with the visible placeholder *to be filled in before publishing*. The maintainer replaces it in the draft before publishing.
 3. It fails if a release or draft for the tag already exists, and never replaces one. To draft again, delete the old draft and re-run the job.
 4. It creates the draft (`gh release create --draft --verify-tag`), titled `ISD Studio <version>`. A version with a pre-release part, such as `1.0.0-rc.1`, makes a pre-release.
 5. It reads the draft back. The draft must hold exactly those four files, with the same sizes and, where GitHub reports one, the same SHA-256.

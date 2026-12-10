@@ -447,6 +447,7 @@ jobs:
           gh api --paginate "repos/$GITHUB_REPOSITORY/releases" > "$RUNNER_TEMP/releases.json"
           python3 packaging/release_files.py absent --tag "$TAG" < "$RUNNER_TEMP/releases.json"
           flags=()
+          # A version with a pre-release part, such as 1.0.0-rc.1 (release_files.is_prerelease).
           if [[ "$VERSION" == *-* ]]; then flags=(--prerelease); fi
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
             --title "ISD Studio $VERSION" --notes-file "$RUNNER_TEMP/notes.md" "${flags[@]}" \

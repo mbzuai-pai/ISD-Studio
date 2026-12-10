@@ -18,7 +18,9 @@ three expected installers fails.
 **notes.** The release text: one line on whether the installers are signed and where
 the first-launch steps are, then the ``CHANGELOG.md`` entry headed with the version, or
 a pointer to ``CHANGELOG.md`` when there is none (as for most pre-releases). Relative
-links are made absolute at the tag, since a release page cannot resolve them.
+links are made absolute at the tag, since a release page cannot resolve them. A
+pre-release also gets a line asking for feedback, with a visible placeholder that the
+maintainer replaces in the draft before publishing it.
 
 **absent.** Fails if any release for the tag, a draft included, already exists: a
 release is never replaced. Delete it first to draft it again.
@@ -43,6 +45,13 @@ from release_mode import SIGNED, UNSIGNED_RELEASE
 PRODUCT = "ISD Studio"
 SUMS = "SHA256SUMS.txt"
 INSTALL_GUIDE = "docs/user/install.md#desktop-app"
+# A pre-release asks for feedback. The maintainer replaces this line in the draft, with
+# the way to give feedback, before publishing it.
+FEEDBACK_MARK = "FEEDBACK: replace this line before publishing"
+FEEDBACK = (
+    "**This is a release candidate. How to give feedback:** "
+    f"<!-- {FEEDBACK_MARK} --> _to be filled in before publishing_"
+)
 SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
 INLINE_LINK = re.compile(r"(\]\()([^)\s]+)(\))")
 
@@ -149,7 +158,14 @@ def notes(changelog: str, version: str, tag: str, repository: str, mode: str) ->
         )
     else:
         body = absolute_links(entry, repository, tag)
-    return f"{status}\n\n{body}\n"
+    if not is_prerelease(version):
+        return f"{status}\n\n{body}\n"
+    return f"{status}\n\n{FEEDBACK}\n\n{body}\n"
+
+
+def is_prerelease(version: str) -> bool:
+    """A version with a pre-release part (``1.0.0-rc.1``) makes a GitHub pre-release."""
+    return "-" in version
 
 
 def releases(text: str) -> list[dict[str, Any]]:
