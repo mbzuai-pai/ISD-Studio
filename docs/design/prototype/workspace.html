@@ -1,0 +1,550 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ISD Studio 2.0: workspace interaction prototype</title>
+<!--
+  Interaction prototype for B02. It tests docs/design/design-system.md and is not application code.
+  One file, no dependencies, no network. The project, the data and the agent's turn are invented.
+-->
+<style>
+:root{
+  --ink:#111013;--ink-2:#18161b;--ink-3:#201e24;--ink-4:#29262e;--chalk:#f3f1ee;--quiet:#aba6b0;
+  --line:#34313a;--line-2:#4a4651;--outline:#77737e;
+  --ramp-1:#fed0d3;--ramp-2:#f79097;--ramp-3:#e26976;--ramp-4:#ca4a5d;--ramp-5:#ad3448;--ramp-6:#8c2b3b;
+  --accent:#d8606c;--accent-2:#f8858d;--ring:var(--ramp-1);--select-wash:#2a1f24;
+  --success:#6fbf8f;--warning:#e2ad5a;--danger:#f07a4f;--agent:#9aa9ff;--agent-wash:#1f2030;--paper:#fff;
+  --c1:#d8606c;--c2:#338ced;--c3:#d28e05;
+  --shadow:0 0 0 1px rgb(0 0 0/.2),0 12px 32px -8px rgb(0 0 0/.6);
+  --sans:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:ui-monospace,"SF Mono","JetBrains Mono",Menlo,Consolas,"Liberation Mono",monospace;
+  --sw:248px;--aw:400px;--dh:240px;
+}
+[data-theme="light"]{
+  --ink:#f5f3f0;--ink-2:#fff;--ink-3:#eceae6;--ink-4:#e1ded9;--chalk:#18161b;--quiet:#5f5a66;
+  --line:#dcd9d5;--line-2:#c9c5c0;--outline:#7d7984;--accent-2:#ad3448;--ring:var(--ramp-5);--select-wash:#fbe9ea;
+  --success:#1b6f44;--warning:#855600;--danger:#b0360f;--agent:#3d4bb8;--agent-wash:#eceefb;
+  --c1:#ca4a5d;--c2:#257de0;--c3:#f2a600;
+  --shadow:0 0 0 1px rgb(0 0 0/.08),0 12px 32px -8px rgb(0 0 0/.25);
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;display:grid;grid-template-rows:40px minmax(0,1fr) 24px;background:var(--ink);color:var(--chalk);
+  font:400 13px/1.45 var(--sans);overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
+svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+svg.i.f{fill:currentColor;stroke:none}
+.mono{font:12px/1.5 var(--mono);font-variant-numeric:tabular-nums}
+.quiet{color:var(--quiet)} .cap{font-size:12px} .eyebrow{font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:var(--quiet)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.ib{width:28px;height:28px;border-radius:8px;display:grid;place-items:center;color:var(--quiet)}
+.ib:hover{background:var(--ink-3);color:var(--chalk)} .ib[aria-pressed="true"]{background:var(--ink-3);color:var(--chalk)}
+.btn{height:28px;padding:0 10px;border-radius:8px;border:1px solid var(--outline);font-weight:500;white-space:nowrap}
+.btn:hover{background:var(--ink-3)} .btn.danger{color:var(--danger)} .btn.primary{background:var(--accent);border-color:var(--accent);color:#111013}
+.link{color:var(--accent-2);font-weight:500} .link:hover{text-decoration:underline}
+kbd{font:11px var(--mono);color:var(--quiet);border:1px solid var(--line-2);border-radius:4px;padding:0 4px}
+
+/* Top bar and status bar */
+.top{display:flex;align-items:center;gap:8px;padding:0 8px;border-bottom:1px solid var(--line)}
+.proj{display:flex;align-items:center;gap:6px;height:28px;padding:0 8px;border-radius:8px;font-weight:500}
+.proj:hover{background:var(--ink-3)}
+.cmd{flex:1;max-width:420px;margin:0 auto;height:28px;border-radius:8px;border:1px solid var(--line);background:var(--ink-2);
+  display:flex;align-items:center;gap:8px;padding:0 8px;color:var(--quiet);text-align:left}
+.cmd span{flex:1}
+.lay{display:flex;gap:2px}
+.seg{display:none;border:1px solid var(--line-2);border-radius:8px;overflow:hidden}
+.seg button{height:26px;padding:0 10px;color:var(--quiet)} .seg button[aria-pressed="true"]{background:var(--ink-3);color:var(--chalk)}
+.status{display:flex;align-items:center;gap:16px;padding:0 10px;border-top:1px solid var(--line);font-size:11px;color:var(--quiet);white-space:nowrap;overflow:hidden}
+.status button,.status span{display:inline-flex;align-items:center;gap:5px} .status svg.i{width:12px;height:12px}
+.status .sp{flex:1} .status .wait{color:var(--agent);font-weight:500}
+
+/* Shell */
+.main{display:grid;grid-template-columns:48px var(--sw) minmax(0,1fr) var(--aw);min-height:0;position:relative}
+.main[data-side="0"]{--sw:0px} .main[data-agent="0"]{--aw:0px}
+.rail{grid-column:1;display:flex;flex-direction:column;align-items:center;gap:4px;padding:8px 0;border-right:1px solid var(--line)}
+.rail .ib{width:32px;height:32px} .rail .grow{flex:1}
+.side{grid-column:2;overflow:auto;border-right:1px solid var(--line);background:var(--ink);min-width:0}
+.main[data-side="0"] .side{display:none}
+.canvas{grid-column:3;display:grid;grid-template-rows:36px minmax(0,1fr) auto;background:var(--ink-2);min-width:0}
+.agent{grid-column:4;display:grid;grid-template-rows:44px minmax(0,1fr) auto auto;background:var(--ink-2);border-left:1px solid var(--line);min-width:0;min-height:0}
+.main[data-agent="0"] .agent{display:none}
+.grip{position:absolute;top:0;bottom:0;width:8px;z-index:6;cursor:col-resize}
+.grip::after{content:"";position:absolute;inset:0 3px;background:transparent} .grip:hover::after,.grip:focus-visible::after{background:var(--line-2)}
+#gripS{left:calc(48px + var(--sw) - 4px)} #gripA{right:calc(var(--aw) - 4px)}
+.main[data-side="0"] #gripS,.main[data-agent="0"] #gripA{display:none}
+
+/* Sidebar */
+.side h2{margin:0;padding:12px 12px 4px;font-size:11px;font-weight:500;letter-spacing:.04em;text-transform:uppercase;color:var(--quiet)}
+.row{display:flex;align-items:center;gap:8px;width:100%;height:28px;padding:0 12px;text-align:left;color:var(--chalk)}
+.row:hover{background:var(--ink-3)} .row[aria-current="true"]{background:var(--select-wash)}
+.row svg.i{color:var(--quiet)} .row .n{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .row .m{font-size:11px;color:var(--quiet)}
+.dot{width:6px;height:6px;border-radius:50%;background:var(--agent);flex:none}
+
+/* Canvas */
+.tabs{display:flex;background:var(--ink);border-bottom:1px solid var(--line);overflow-x:auto}
+.tab{display:flex;align-items:center;gap:6px;height:36px;padding:0 10px 0 12px;border-right:1px solid var(--line);color:var(--quiet);white-space:nowrap;position:relative}
+.tab[aria-selected="true"]{background:var(--ink-2);color:var(--chalk)}
+.tab[aria-selected="true"]::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:2px;background:var(--accent)}
+.tab .x{width:18px;height:18px;border-radius:4px;display:grid;place-items:center;color:var(--quiet)} .tab .x:hover{background:var(--ink-4)} .tab .x svg{width:12px;height:12px}
+.vwrap{display:flex;min-height:0;position:relative}
+.viewer{flex:1;min-width:0;display:grid;grid-template-rows:36px minmax(0,1fr) auto}
+.vbar{display:flex;align-items:center;gap:10px;padding:0 8px 0 14px;border-bottom:1px solid var(--line);white-space:nowrap;overflow:hidden}
+.vbar b{font-weight:500} .vbar .sp{flex:1}
+.who{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--quiet)} .who.ag{color:var(--agent)} .who svg.i{width:12px;height:12px}
+.you-dot{width:8px;height:8px;border-radius:50%;background:var(--chalk);display:inline-block}
+.vbody{overflow:auto;padding:20px;position:relative}
+.selbar{display:flex;align-items:center;gap:8px;padding:6px 8px 6px 14px;border-top:1px solid var(--line);background:var(--select-wash)}
+.selbar .t{flex:1;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.insp{width:300px;flex:none;border-left:1px solid var(--line);overflow:auto;padding:12px 14px;background:var(--ink-2)}
+.insp dl{display:grid;grid-template-columns:88px 1fr;gap:6px 8px;margin:8px 0 16px} .insp dt{color:var(--quiet)} .insp dd{margin:0;overflow-wrap:anywhere}
+
+/* Tracks */
+.tracks{position:relative;display:inline-block;user-select:none;touch-action:none}
+.trow{display:flex;align-items:center;height:26px;margin-bottom:6px}
+.tlabel{width:150px;flex:none;font-size:12px;color:var(--quiet);padding-right:10px;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cells{display:flex}
+.cell{width:14px;height:22px;flex:none;display:grid;place-items:center;font:12px/1 var(--mono);box-shadow:inset -1px 0 0 var(--ink-2)}
+.cell.r{height:14px;font-size:10px;color:var(--quiet);box-shadow:none;justify-items:start;overflow:visible;white-space:nowrap}
+.cell.b{align-items:end;box-shadow:none} .cell.b i{display:block;width:10px;border-radius:2px 2px 0 0;background:var(--accent)}
+.band{position:absolute;top:18px;bottom:0;pointer-events:none;border-radius:4px}
+.band.sel{border:1.5px solid var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent)}
+.band.mark{border:1.5px dashed var(--agent);pointer-events:auto}
+.band.mark .chip{position:absolute;top:-24px;left:-1px;background:var(--agent-wash);border-color:var(--agent);color:var(--agent);cursor:pointer}
+.key{display:flex;align-items:center;gap:8px;margin:14px 0 0 150px;font-size:12px;color:var(--quiet)}
+.key i{display:block;width:140px;height:8px;border-radius:4px}
+
+/* Chips, cards */
+.chip{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 6px;border-radius:6px;border:1px solid var(--line-2);background:var(--ink-3);
+  font-size:12px;font-weight:500;white-space:nowrap;vertical-align:baseline;color:var(--chalk)}
+.chip svg.i{width:12px;height:12px;color:var(--quiet)} button.chip:hover{background:var(--ink-4)}
+.chip .x{margin-right:-3px;border-radius:4px;display:grid;place-items:center;width:14px;height:14px} .chip .x:hover{background:var(--ink-4)}
+.card{display:flex;align-items:center;gap:10px;border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin:10px 0;background:var(--ink-2)}
+.card .th{width:40px;height:40px;border-radius:6px;background:var(--paper);display:grid;place-items:center;flex:none}
+.card .b{flex:1;min-width:0}
+
+/* Agent panel */
+.ahead{display:flex;align-items:center;gap:8px;padding:0 8px 0 14px;border-bottom:1px solid var(--line)}
+.ahead .t{flex:1;min-width:0} .ahead .t b{display:block;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.turns{overflow:auto;padding:16px max(14px,calc((100% - 720px)/2));scroll-behavior:smooth}
+.you{margin:0 0 14px 36px;background:var(--ink-3);border-radius:10px;padding:8px 12px;line-height:1.9}
+.at{margin:0 0 18px}
+.prose{font-size:14px;line-height:1.55;max-width:72ch} .prose p{margin:8px 0}
+.act{display:flex;align-items:center;gap:6px;color:var(--quiet);font-size:12px;height:24px;border-radius:6px;padding:0 4px;margin-left:-4px}
+.act:hover{color:var(--chalk)} .act svg.i{width:12px;height:12px;transition:transform .15s ease-out} .act[aria-expanded="true"] svg.i{transform:rotate(90deg)}
+.steps{margin:2px 0 8px 6px;padding-left:10px;border-left:1px solid var(--line)} .steps div{display:flex;gap:8px;color:var(--quiet);padding:2px 0} .steps span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--chalk)}
+.live{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--agent);height:24px}
+.pulse{width:8px;height:8px;border-radius:50%;background:var(--agent);animation:p 1.6s ease-in-out infinite}
+@keyframes p{50%{opacity:.35}}
+.sum{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;font-size:12px;color:var(--quiet);border-top:1px solid var(--line);padding-top:8px;margin-top:10px}
+.req{margin:0 max(14px,calc((100% - 720px)/2)) 10px;border:1px solid var(--agent);border-radius:10px;background:var(--agent-wash);padding:10px 12px}
+.req h3{margin:0 0 6px;font-size:13px;font-weight:500;display:flex;align-items:center;gap:6px;color:var(--agent)}
+.req pre{margin:6px 0;padding:8px;border-radius:6px;background:var(--ink-2);border:1px solid var(--line);white-space:pre-wrap;overflow-wrap:anywhere}
+.req .opts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px} .req .btn{background:var(--ink-2)}
+.comp{margin:0 max(14px,calc((100% - 720px)/2)) 14px;border:1px solid var(--outline);border-radius:10px;background:var(--ink-2)}
+.comp:focus-within{border-color:var(--ring)}
+.tray{display:flex;flex-wrap:wrap;gap:6px;padding:8px 10px 0} .tray:empty{display:none}
+.comp textarea{display:block;width:100%;min-height:56px;max-height:160px;resize:none;border:0;outline:0;background:none;color:var(--chalk);font:14px/1.5 var(--sans);padding:8px 10px}
+.comp textarea::placeholder{color:var(--quiet)}
+.cfoot{display:flex;align-items:center;gap:10px;padding:4px 6px 6px 10px;font-size:12px;color:var(--quiet)} .cfoot .sp{flex:1}
+.cfoot span{display:inline-flex;align-items:center;gap:4px} .cfoot svg.i{width:12px;height:12px}
+.send{width:28px;height:28px;border-radius:8px;background:var(--accent);color:#111013;display:grid;place-items:center} .send.stop{background:var(--ink-4);color:var(--chalk)}
+
+/* Dock */
+.dock{height:var(--dh);border-top:1px solid var(--line);display:grid;grid-template-rows:32px minmax(0,1fr);background:var(--ink-2)}
+.dock[hidden]{display:none}
+.dtabs{display:flex;align-items:center;gap:2px;padding:0 8px;border-bottom:1px solid var(--line)}
+.dtabs button{height:24px;padding:0 8px;border-radius:6px;color:var(--quiet)} .dtabs button[aria-selected="true"]{color:var(--chalk);background:var(--ink-3)} .dtabs .sp{flex:1}
+.dbody{overflow:auto}
+.hrow{display:flex;align-items:center;gap:10px;height:28px;padding:0 14px;white-space:nowrap} .hrow:hover{background:var(--ink-3)}
+.hrow .a{width:150px;flex:none} .hrow .w{flex:1;overflow:hidden;text-overflow:ellipsis} .hrow .r{color:var(--quiet);font-size:12px}
+.term{padding:10px 14px;white-space:pre-wrap}
+
+/* Start, tool tabs, popover */
+.start{max-width:640px;margin:32px auto;padding:0 20px} .start h1{font-size:20px;font-weight:600;margin:0 0 4px}
+.grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin:16px 0}
+.tile{border:1px solid var(--line);border-radius:14px;padding:12px;text-align:left;background:var(--ink-2)} .tile:hover{border-color:var(--line-2);background:var(--ink-3)} .tile b{display:block;font-weight:500;margin-bottom:2px}
+.work{display:grid;grid-template-columns:minmax(220px,320px) 1fr;gap:16px} .work>div{border:1px solid var(--line);border-radius:14px;padding:14px;min-height:160px}
+.pop{position:fixed;top:44px;left:50%;transform:translateX(-50%);width:min(480px,92vw);background:var(--ink-2);border-radius:10px;box-shadow:var(--shadow);padding:6px;z-index:50}
+.pop[hidden]{display:none} .pop button{display:flex;justify-content:space-between;width:100%;height:30px;padding:0 10px;border-radius:6px;text-align:left} .pop button:hover,.pop button:focus-visible{background:var(--ink-3)}
+figure{margin:0} .paper{background:var(--paper);border-radius:10px;padding:16px;display:inline-block;max-width:100%}
+.legend{display:flex;gap:16px;margin:0 0 8px;font-size:12px} .legend button{display:inline-flex;align-items:center;gap:6px;border-radius:6px;padding:2px 6px} .legend button:hover{background:var(--ink-3)}
+
+/* Narrower windows */
+@media (max-width:1279px){
+  .main{grid-template-columns:48px 0 minmax(0,1fr) var(--aw)}
+  .side{position:absolute;left:48px;top:0;bottom:0;width:248px;z-index:20;box-shadow:var(--shadow)} #gripS{display:none}
+}
+@media (max-width:959px){
+  .main{grid-template-columns:48px 0 minmax(0,1fr) 0} .seg{display:inline-flex} .grip{display:none} .cmd span,.cmd kbd{display:none} .cmd{flex:none;width:28px;border:0;padding:0;justify-content:center;margin:0}
+  .main[data-main="agent"] .canvas,.main[data-main="canvas"] .agent{display:none}
+  .main[data-main="agent"] .agent{grid-column:3;border-left:0}
+  .insp{position:absolute;right:0;top:0;bottom:0;z-index:10;box-shadow:var(--shadow)} #tAgent{display:none}
+}
+@media (max-width:719px){.rail{display:none} .main{grid-template-columns:0 0 minmax(0,1fr) 0} .side{left:0} .tlabel{width:96px} .key{margin-left:96px}}
+@media (prefers-reduced-motion:reduce){.pulse{animation:none} .turns{scroll-behavior:auto} *{transition:none!important}}
+</style>
+</head>
+<body>
+<header class="top">
+  <button class="ib" id="tSide" aria-pressed="true" aria-label="Sidebar" title="Sidebar (Mod+B)"></button>
+  <button class="proj" title="Switch project"><span>Riboswitch study</span></button>
+  <button class="cmd" id="cmd" aria-haspopup="true"><span>Search or run a command</span><kbd>Mod K</kbd></button>
+  <div class="seg" role="group" aria-label="Main region"><button id="mCanvas" aria-pressed="true">Canvas</button><button id="mAgent" aria-pressed="false">Agent</button></div>
+  <span class="lay">
+    <button class="ib" id="tDock" aria-pressed="false" aria-label="Dock" title="Dock (Mod+J)"></button>
+    <button class="ib" id="tAgent" aria-pressed="true" aria-label="Agent panel" title="Agent panel (Mod+Alt+B)"></button>
+  </span>
+  <button class="ib" id="tTheme" aria-label="Switch between dark and light" title="Theme"></button>
+</header>
+
+<div class="main" id="main" data-side="1" data-agent="1" data-main="canvas">
+  <nav class="rail" aria-label="Sidebar views">
+    <button class="ib" id="rExp" aria-pressed="true" aria-label="Explorer" title="Explorer"></button>
+    <button class="ib" id="rTools" aria-pressed="false" aria-label="Tools" title="Tools"></button>
+    <button class="ib" id="rSearch" aria-pressed="false" aria-label="Search" title="Search"></button>
+    <span class="grow"></span>
+    <button class="ib" id="rSet" aria-label="Settings" title="Settings"></button>
+  </nav>
+  <aside class="side" id="side" aria-label="Sidebar"></aside>
+  <div class="grip" id="gripS" role="separator" aria-orientation="vertical" aria-label="Resize sidebar" tabindex="0"></div>
+
+  <main class="canvas" aria-label="Canvas">
+    <div class="tabs" id="tabs" role="tablist"></div>
+    <div class="vwrap">
+      <section class="viewer" id="viewer"></section>
+      <aside class="insp" id="insp" hidden aria-label="Inspector"></aside>
+    </div>
+    <section class="dock" id="dock" hidden aria-label="Dock">
+      <div class="dtabs" role="tablist">
+        <button role="tab" data-d="history" aria-selected="true">History</button>
+        <button role="tab" data-d="jobs" aria-selected="false">Jobs</button>
+        <button role="tab" data-d="terminal" aria-selected="false">Terminal</button>
+        <span class="sp"></span><button class="ib" id="dClose" aria-label="Close dock"></button>
+      </div>
+      <div class="dbody" id="dbody"></div>
+    </section>
+  </main>
+
+  <div class="grip" id="gripA" role="separator" aria-orientation="vertical" aria-label="Resize agent panel" tabindex="0"></div>
+  <section class="agent" aria-label="Agent panel">
+    <div class="ahead">
+      <div class="t"><b>Feature 14647 and the aptamer loop</b><span class="cap quiet">Codex · signed in · session 2 of 2</span></div>
+      <button class="ib" aria-label="New session" title="New session" id="aNew"></button>
+    </div>
+    <div class="turns" id="turns" tabindex="0" aria-label="Conversation"></div>
+    <div id="reqSlot"></div>
+    <div class="comp">
+      <div class="tray" id="tray" aria-label="Context that will be sent"></div>
+      <label class="sr" for="msg">Message to the agent</label>
+      <textarea id="msg" placeholder="Ask anything, or type @ to refer to something"></textarea>
+      <div class="cfoot">
+        <span title="Runtime and model">Codex · default model</span>
+        <span id="perm" title="Permission preset: edits and routine commands inside the project run; network and anything outside ask."></span>
+        <span class="sp"></span><kbd>Mod Enter</kbd>
+        <button class="send" id="send" aria-label="Send"></button>
+      </div>
+    </div>
+  </section>
+</div>
+
+<footer class="status" id="status"></footer>
+<div class="pop" id="pop" hidden role="menu" aria-label="Commands"></div>
+<div class="sr" aria-live="polite" id="say"></div><div class="sr" aria-live="assertive" id="alert"></div>
+
+<script>
+"use strict";
+const $ = (s, r = document) => r.querySelector(s);
+const el = (h) => { const t = document.createElement("template"); t.innerHTML = h.trim(); return t.content.firstElementChild; };
+const P = {
+  spark: ["M8 1.5l1.6 4.4 4.4 1.6-4.4 1.6L8 13.5 6.4 9.1 2 7.5l4.4-1.6z", 1], stop: ["M4.5 4.5h7v7h-7z", 1],
+  cog: ["M8 5.5a2.5 2.5 0 100 5 2.5 2.5 0 000-5zM8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4"],
+  folder: ["M1.5 4.5a1 1 0 011-1h3L7 5h6.5a1 1 0 011 1v6a1 1 0 01-1 1h-11a1 1 0 01-1-1z"], file: ["M4 1.5h5l3 3v9a1 1 0 01-1 1H4a1 1 0 01-1-1v-11a1 1 0 011-1zM9 1.5v3h3"],
+  table: ["M2 3h12v10H2zM2 6.5h12M2 10h12M6 3v10"], chart: ["M2 13.5h12M4 11V7M8 11V3.5M12 11V8.5"], seq: ["M2 8c2-5 4-5 6 0s4 5 6 0"],
+  model: ["M8 1.5l5.5 3v7L8 14.5l-5.5-3v-7zM2.5 4.5L8 7.5l5.5-3M8 7.5v7"], search: ["M7 2.5a4.5 4.5 0 100 9 4.5 4.5 0 000-9zM10.5 10.5L14 14"],
+  tools: ["M2 4.5h7M12 4.5h2M2 11.5h2M7 11.5h7M10.5 3v3M5.5 10v3"], term: ["M2 3h12v10H2zM4.5 6l2 2-2 2M8 10h3.5"], x: ["M4 4l8 8M12 4l-8 8"],
+  right: ["M6 4l4 4-4 4"], down: ["M4 6l4 4 4-4"], up: ["M8 13V3M4 7l4-4 4 4"], side: ["M2 3h12v10H2zM6 3v10"], dock: ["M2 3h12v10H2zM2 9.5h12"],
+  apanel: ["M2 3h12v10H2zM10 3v10"], info: ["M8 1.5a6.5 6.5 0 100 13 6.5 6.5 0 000-13zM8 7.5v4M8 5v.2"], theme: ["M8 2a6 6 0 100 12A6 6 0 008 2zM8 2v12"],
+  shield: ["M8 1.5l5 2v4c0 3.5-2.2 5.8-5 7-2.8-1.2-5-3.5-5-7v-4z"], plus: ["M8 3v10M3 8h10"], net: ["M8 1.5a6.5 6.5 0 100 13 6.5 6.5 0 000-13zM1.5 8h13M8 1.5c2 2 2 11 0 13M8 1.5c-2 2-2 11 0 13"],
+  check: ["M3.5 8.5l3 3 6-7"],
+};
+const ic = (n) => `<svg class="i${P[n][1] ? " f" : ""}" viewBox="0 0 16 16" aria-hidden="true"><path d="${P[n][0]}"/></svg>`;
+const kind = { dataset: "table", record: "seq", model: "model", feature: "spark", run: "cog", figure: "chart", doc: "file", file: "file", cluster: "chart", tool: "tools" };
+const chip = (k, label, extra = "") => `<button class="chip" data-ref="${label}">${ic(kind[k])}${label}${extra}</button>`;
+const WHO = { you: `<span class="who"><span class="you-dot"></span>You</span>`, agent: `<span class="who ag">${ic("spark")}Agent (Codex)</span>`, job: `<span class="who">${ic("cog")}Job</span>` };
+
+/* Invented data, from a fixed seed so every load looks the same. */
+let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+const N = 72, SEQ = Array.from({ length: N }, () => "ACGU"[Math.floor(rnd() * 4)]);
+const bump = (c, w, h) => Array.from({ length: N }, (_, i) => Math.max(0, Math.min(1, h * Math.exp(-((i + 1 - c) ** 2) / (2 * w * w)) + rnd() * 0.12)));
+const F1 = bump(43, 5, 1), F2 = bump(15, 4, 0.8), REACT = Array.from({ length: N }, () => 0.15 + rnd() * 0.85);
+const CL = [["A", 38, 170, 150], ["B", 41, 430, 130], ["C", 33, 320, 290]].map(([name, n, cx, cy], k) => ({ name, n, k,
+  pts: Array.from({ length: n }, () => [cx + (rnd() + rnd() + rnd() - 1.5) * 90, cy + (rnd() + rnd() + rnd() - 1.5) * 70]) }));
+
+const S = { theme: "dark", side: "explorer", tabs: [{ id: "tracks", k: "record", t: "RNA-001" }, { id: "map", k: "figure", t: "Embedding map" }], tab: "tracks",
+  sel: null, cluster: null, mark: false, insp: false, dock: "history", unseen: new Set(), fig: false, running: null, requests: 0,
+  hist: [["agent", "Changed <b>analysis.py</b>", "r13 · 4 min ago"], ["job", "Atlas inspection of <b>RNA-001</b> finished", "run 12 · r12 · 9 min ago"], ["you", "Imported <b>riboswitch-set.csv</b> (412 records)", "r9 · 31 min ago"]] };
+
+/* Theme and heat scale: low values sit nearest the surface in both themes. */
+const cssv = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+function heat(v) {
+  const names = S.theme === "dark" ? ["--ink-3", "--ramp-6", "--ramp-5", "--ramp-4", "--ramp-3", "--ramp-2", "--ramp-1"] : ["--ink-3", "--ramp-2", "--ramp-3", "--ramp-4", "--ramp-5", "--ramp-6"];
+  const st = names.map((n) => rgb(cssv(n))), x = v * (st.length - 1), i = Math.min(st.length - 2, Math.floor(x)), f = x - i;
+  return `rgb(${st[i].map((c, j) => Math.round(c + (st[i + 1][j] - c) * f)).join(",")})`;
+}
+function setTheme(t) { S.theme = t; document.documentElement.dataset.theme = t; renderViewer(); }
+
+/* Sidebar */
+const TREE = [["Data", [["dataset", "riboswitch-set.csv", "412"], ["record", "RNA-001", "72 nt", "tracks"]]], ["Models", [["model", "160M-Beta", ""], ["feature", "SAE-Feature-14647", ""]]],
+  ["Runs", [["run", "Experiment-004", "probe"]]], ["Artifacts", [["figure", "Embedding map", "", "map"], ["figure", "Figure-2", "", "fig"], ["doc", "cluster-summary.md", ""]]], ["Files", [["file", "analysis.py", ""]]]];
+const TOOLS = ["Single sequence", "Predict", "Train", "Compare", "Atlas"];
+function renderSide() {
+  const s = $("#side");
+  if (S.side === "tools") s.innerHTML = `<h2>Manual tools</h2>` + TOOLS.map((t) => `<button class="row" data-tool="${t}">${ic("tools")}<span class="n">${t}</span></button>`).join("") + `<p class="cap quiet" style="padding:8px 12px">Each tool opens as a tab and keeps its version 1 layout.</p>`;
+  else if (S.side === "search") s.innerHTML = `<h2>Search</h2><p class="cap quiet" style="padding:0 12px">Names and contents of everything in the project. Not built in this prototype.</p>`;
+  else s.innerHTML = TREE.map(([g, rows]) => `<h2>${g}</h2>` + rows.filter((r) => r[1] !== "Figure-2" || S.fig).map(([k, n, m, tab]) =>
+    `<button class="row" draggable="true" data-ref="${n}" data-k="${k}" ${tab ? `data-open="${tab}"` : ""} ${tab === S.tab ? 'aria-current="true"' : ""}>${ic(kind[k])}<span class="n">${n}</span>${S.unseen.has(tab) ? '<span class="dot" role="img" aria-label="changed by the agent, not yet viewed"></span>' : ""}<span class="m">${m}</span></button>`).join("")).join("");
+  for (const [id, v] of [["rExp", "explorer"], ["rTools", "tools"], ["rSearch", "search"]]) $("#" + id).setAttribute("aria-pressed", S.side === v);
+}
+$("#side").addEventListener("click", (e) => {
+  const r = e.target.closest(".row"); if (!r) return;
+  if (r.dataset.tool) openTab({ id: "tool:" + r.dataset.tool, k: "tool", t: r.dataset.tool });
+  else if (r.dataset.open) openTab(S.tabs.find((t) => t.id === r.dataset.open) || { id: "fig", k: "figure", t: "Figure-2" });
+  else addChip(r.dataset.k, r.dataset.ref);
+  if (innerWidth < 1280) toggle("side", false);
+});
+$("#side").addEventListener("dragstart", (e) => { const r = e.target.closest(".row"); if (r) e.dataTransfer.setData("text/plain", r.dataset.k + "|" + r.dataset.ref); });
+
+/* Tabs */
+function renderTabs() {
+  $("#tabs").innerHTML = S.tabs.map((t) => `<div class="tab" role="tab" tabindex="0" aria-selected="${t.id === S.tab}" data-id="${t.id}">${ic(kind[t.k])}<span>${t.t}</span>${S.unseen.has(t.id) ? '<span class="dot" role="img" aria-label="changed by the agent, not yet viewed"></span>' : ""}<button class="x" aria-label="Close ${t.t}">${ic("x")}</button></div>`).join("");
+}
+function openTab(t, background) {
+  if (!S.tabs.some((x) => x.id === t.id)) S.tabs.push(t);
+  if (background && S.tabs.length > 1) S.unseen.add(t.id); else { S.tab = t.id; S.unseen.delete(t.id); }
+  renderTabs(); renderSide(); if (!background || S.tabs.length === 1) renderViewer();
+}
+$("#tabs").addEventListener("click", (e) => {
+  const tab = e.target.closest(".tab"); if (!tab) return; const id = tab.dataset.id;
+  if (e.target.closest(".x")) { S.tabs = S.tabs.filter((t) => t.id !== id); S.unseen.delete(id); if (S.tab === id) S.tab = S.tabs.length ? S.tabs[S.tabs.length - 1].id : null; renderTabs(); renderSide(); renderViewer(); }
+  else openTab(S.tabs.find((t) => t.id === id));
+});
+$("#tabs").addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.target.click(); } });
+
+/* Viewers */
+function vbar(title, rev, who, when) {
+  return `<div class="vbar"><b>${title}</b><span class="cap quiet">${rev}</span><span class="who ${who === "agent" ? "ag" : ""}">${who === "agent" ? ic("spark") + "Changed by the agent" : who === "job" ? ic("cog") + "Made by a job" : '<span class="you-dot"></span>Changed by you'} · ${when}</span><span class="sp"></span><button class="link cap">Compare</button><button class="ib" id="tInsp" aria-pressed="${S.insp}" aria-label="Inspector" title="Inspector (Mod+I)">${ic("info")}</button></div>`;
+}
+function selbar(text, k, label) {
+  return `<div class="selbar" role="status"><span class="t">${text}</span><button class="btn" data-add="${k}|${label}">Add to message <kbd>Mod L</kbd></button><button class="btn" data-copy>Copy reference</button><button class="btn" data-insp>Inspect</button><button class="ib" data-clear aria-label="Clear selection">${ic("x")}</button></div>`;
+}
+function renderViewer() {
+  const v = $("#viewer"), t = S.tabs.find((x) => x.id === S.tab);
+  if (!t) { v.innerHTML = `<div></div><div class="vbody"><div class="start"><h1>Riboswitch study</h1><p class="quiet">412 sequences · 2 models · 1 experiment. Begin from a question, a workflow or a tool.</p>
+    <div class="grid3"><button class="tile" data-ask><b>Ask the agent</b><span class="cap quiet">Any question about this project, in your own words.</span></button><button class="tile" data-ask="Start the workflow: characterise an SAE feature across the dataset"><b>Start from a workflow</b><span class="cap quiet">An editable first message. Change it freely.</span></button><button class="tile" data-tool="Atlas"><b>Open a tool</b><span class="cap quiet">Single sequence, Predict, Train, Compare, Atlas.</span></button></div>
+    <p class="eyebrow">Recent</p>${chip("record", "RNA-001")} ${chip("figure", "Embedding map")}</div></div><div></div>`; renderInsp(); return; }
+  if (t.id === "tracks") {
+    const cells = (a, f) => `<div class="cells">${a.map((x, i) => f(x, i)).join("")}</div>`;
+    const sel = S.sel ? `<div class="band sel" style="left:${150 + (S.sel[0] - 1) * 14}px;width:${(S.sel[1] - S.sel[0] + 1) * 14}px"></div>` : "";
+    const mark = S.mark ? `<div class="band mark" style="left:${150 + 34 * 14}px;width:${18 * 14}px"><button class="chip" data-ref="RNA-001:35-52" title="Marked by the agent. Click to refer to it.">${ic("spark")}Predicted aptamer loop</button></div>` : "";
+    v.innerHTML = vbar("RNA-001", "revision 12", "job", "9 min ago") + `<div class="vbody"><div class="tracks" id="tracks" tabindex="0" role="application" aria-label="Tracks of RNA-001, 72 positions. Arrow keys move, Shift and arrow keys select.">
+      <div class="trow" style="height:14px;margin-top:${S.mark ? 26 : 0}px"><span class="tlabel">Position</span>${cells(SEQ, (_, i) => `<span class="cell r">${(i + 1) % 10 === 1 ? i + 1 : ""}</span>`)}</div>
+      <div class="trow"><span class="tlabel">Sequence</span>${cells(SEQ, (c, i) => `<span class="cell" data-p="${i + 1}">${c}</span>`)}</div>
+      <div class="trow"><span class="tlabel">SAE feature 14647</span>${cells(F1, (x, i) => `<span class="cell" data-p="${i + 1}" style="background:${heat(x)}" title="Position ${i + 1} · ${x.toFixed(2)}"></span>`)}</div>
+      <div class="trow"><span class="tlabel">SAE feature 2210</span>${cells(F2, (x, i) => `<span class="cell" data-p="${i + 1}" style="background:${heat(x)}" title="Position ${i + 1} · ${x.toFixed(2)}"></span>`)}</div>
+      <div class="trow"><span class="tlabel">Predicted reactivity</span>${cells(REACT, (x, i) => `<span class="cell b" data-p="${i + 1}" title="Position ${i + 1} · ${x.toFixed(2)}"><i style="height:${Math.round(x * 20)}px"></i></span>`)}</div>
+      ${sel}${mark}</div>
+      <div class="key"><span>0</span><i style="background:linear-gradient(90deg,${[0, .2, .4, .6, .8, 1].map(heat).join(",")})"></i><span>1 · activation</span></div>
+      <p class="cap quiet" style="margin:18px 0 0 150px;max-width:60ch">Drag across positions to select a region. The selection appears as a reference above the message field.</p></div>` +
+      (S.sel ? selbar(`RNA-001 · positions ${S.sel[0]} to ${S.sel[1]} · ${S.sel[1] - S.sel[0] + 1} nt`, "record", `RNA-001:${S.sel[0]}-${S.sel[1]}`) : "<div></div>");
+  } else if (t.id === "map") {
+    const shape = (k, x, y, on) => { const a = `class="s${k}" fill="var(--c${k + 1})" stroke="${on ? "var(--chalk)" : "var(--ink-2)"}" stroke-width="${on ? 1.5 : 1}"`; return k === 0 ? `<circle ${a} cx="${x}" cy="${y}" r="4.5"/>` : k === 1 ? `<rect ${a} x="${x - 4}" y="${y - 4}" width="8" height="8"/>` : `<path ${a} d="M${x} ${y - 5}l5 9h-10z"/>`; };
+    v.innerHTML = vbar("Embedding map", "revision 3", "you", "22 min ago") + `<div class="vbody"><div class="legend" role="group" aria-label="Clusters">${CL.map((c) => `<button data-cl="${c.k}"><svg width="12" height="12" viewBox="-6 -6 12 12">${shape(c.k, 0, 0)}</svg>Cluster ${c.name} · ${c.n}</button>`).join("")}</div>
+      <svg viewBox="0 0 640 400" style="width:100%;max-width:760px;height:auto" role="img" aria-label="Embedding map of 112 sequences in three clusters">
+      <path d="M40 20v350h580" fill="none" stroke="var(--line)"/><text x="330" y="392" fill="var(--quiet)" font-size="11" text-anchor="middle">UMAP 1</text><text x="20" y="200" fill="var(--quiet)" font-size="11" text-anchor="middle" transform="rotate(-90 20 200)">UMAP 2</text>
+      ${CL.map((c) => `<g data-cl="${c.k}" style="cursor:pointer">${c.pts.map(([x, y]) => shape(c.k, x.toFixed(1), y.toFixed(1), S.cluster === c.k)).join("")}</g>`).join("")}
+      ${CL.map((c) => `<text x="${c.pts[0][0] > 400 ? 520 : c.k === 0 ? 70 : 400}" y="${c.k === 2 ? 370 : 50}" fill="var(--chalk)" font-size="12" font-weight="500">Cluster ${c.name}</text>`).join("")}</svg>
+      <p class="cap quiet" style="max-width:60ch">Click a cluster to select it. Three series use colour and shape together, so they stay apart without colour.</p></div>` +
+      (S.cluster != null ? selbar(`Cluster ${CL[S.cluster].name} · ${CL[S.cluster].n} sequences`, "cluster", `Cluster-${CL[S.cluster].name}`) : "<div></div>");
+  } else if (t.id === "fig") {
+    const m = [0.21, 0.74, 0.33], col = ["#ca4a5d", "#257de0", "#f2a600"];
+    v.innerHTML = vbar("Figure-2", "revision 1", "agent", "just now") + `<div class="vbody"><figure class="paper"><svg viewBox="0 0 420 260" width="420" style="max-width:100%;height:auto" role="img" aria-label="Mean activation of feature 14647 by cluster: A 0.21, B 0.74, C 0.33">
+      <text x="16" y="22" font-size="13" font-weight="600" fill="#18161b">Mean activation of SAE feature 14647, by cluster</text><path d="M56 40v176h340" fill="none" stroke="#c9c5c0"/>
+      ${[0, .25, .5, .75].map((g) => `<text x="48" y="${220 - g * 220}" font-size="10" text-anchor="end" fill="#5f5a66">${g}</text>`).join("")}
+      ${m.map((x, i) => `<path d="M${96 + i * 104} 216v-${x * 220 - 4}a4 4 0 014-4h40a4 4 0 014 4v${x * 220 - 4}z" fill="${col[i]}"/><text x="${120 + i * 104}" y="${206 - x * 220}" font-size="11" text-anchor="middle" fill="#18161b">${x.toFixed(2)}</text><text x="${120 + i * 104}" y="234" font-size="11" text-anchor="middle" fill="#18161b">Cluster ${"ABC"[i]}</text>`).join("")}</svg></figure>
+      <p class="cap quiet" style="max-width:60ch">A figure for publication is drawn on white in both themes. This one was written by the agent's own script; Studio lists it because the file appeared in the project.</p></div><div></div>`;
+  } else v.innerHTML = `<div class="vbar"><b>${t.t}</b><span class="cap quiet">manual tool</span></div><div class="vbody"><div class="work"><div><p class="eyebrow">Settings</p><p class="quiet">The version 1 page for ${t.t} sits here unchanged: its settings on the left, its results on the right.</p><button class="btn primary">Run</button></div><div><p class="eyebrow">Results</p><p class="quiet">Results are artifacts. They can be selected, referred to and inspected like anything the agent makes.</p></div></div></div><div></div>`;
+  renderInsp();
+}
+$("#viewer").addEventListener("click", (e) => {
+  const b = e.target.closest("button,[data-cl]"); if (!b) return;
+  if (b.id === "tInsp" || b.dataset.insp !== undefined) { S.insp = b.id === "tInsp" ? !S.insp : true; renderViewer(); }
+  else if (b.dataset.add) { const [k, l] = b.dataset.add.split("|"); addChip(k, l); $("#msg").focus(); }
+  else if (b.dataset.clear !== undefined) { S.sel = null; S.cluster = null; dropLive(); renderViewer(); }
+  else if (b.dataset.copy !== undefined) say("Reference copied");
+  else if (b.dataset.cl !== undefined) { S.cluster = +b.dataset.cl; liveChip("cluster", `Cluster-${CL[S.cluster].name}`); renderViewer(); }
+  else if (b.dataset.ask !== undefined) { $("#msg").value = b.dataset.ask; if (innerWidth < 960) setMain("agent"); $("#msg").focus(); }
+  else if (b.dataset.tool) openTab({ id: "tool:" + b.dataset.tool, k: "tool", t: b.dataset.tool });
+  else if (b.dataset.ref) refClick(b.dataset.ref);
+});
+/* Selecting a region: pointer drag, or Shift and arrow keys. */
+let anchor = null, cur = 1;
+const posOf = (e) => { const c = document.elementFromPoint(e.clientX, e.clientY); return c && c.dataset && c.dataset.p ? +c.dataset.p : null; };
+function setSel(a, b) { S.sel = [Math.min(a, b), Math.max(a, b)]; liveChip("record", `RNA-001:${S.sel[0]}-${S.sel[1]}`); const sc = $(".vbody").scrollLeft; renderViewer(); $(".vbody").scrollLeft = sc; }
+$("#viewer").addEventListener("pointerdown", (e) => { if (S.tab !== "tracks" || e.target.closest(".band.mark")) return; const p = posOf(e); if (p) { anchor = p; cur = p; e.preventDefault(); $("#tracks").focus(); } });
+addEventListener("pointermove", (e) => { if (anchor == null) return; const p = posOf(e); if (p && p !== cur) { cur = p; setSel(anchor, p); $("#tracks").focus(); } });
+addEventListener("pointerup", () => { if (anchor != null && cur === anchor && !S.sel) setSel(anchor, anchor); anchor = null; });
+$("#viewer").addEventListener("keydown", (e) => {
+  if (e.target.id !== "tracks" || !e.key.startsWith("Arrow")) return; const d = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0; if (!d) return; e.preventDefault();
+  const from = e.shiftKey ? (S.sel ? (cur === S.sel[0] ? S.sel[1] : S.sel[0]) : cur) : null; cur = Math.max(1, Math.min(N, cur + d));
+  if (e.shiftKey) { setSel(from, cur); $("#tracks").focus(); say(`Positions ${S.sel[0]} to ${S.sel[1]} selected`); } else say(`Position ${cur}, ${SEQ[cur - 1]}`);
+});
+function renderInsp() {
+  const i = $("#insp"), t = S.tabs.find((x) => x.id === S.tab); i.hidden = !S.insp || !t; if (i.hidden) return;
+  const what = t.id === "tracks" && S.sel ? `RNA-001, positions ${S.sel[0]} to ${S.sel[1]}` : t.id === "map" && S.cluster != null ? `Cluster ${CL[S.cluster].name}` : t.t;
+  const ref = t.id === "tracks" ? `isd://…/dataset/7/record/RNA-001${S.sel ? `/region/${S.sel[0]}-${S.sel[1]}` : ""}?v=r12` : t.id === "fig" ? "isd://…/file/results%2FFigure-2.svg?v=sha256:9f2c…" : "isd://…/artifact/31?v=r3";
+  i.innerHTML = `<p class="eyebrow">Inspector</p><b style="font-weight:500">${what}</b><dl><dt>Reference</dt><dd class="mono">${ref}</dd><dt>Made by</dt><dd>${t.id === "fig" ? WHO.agent : t.id === "tracks" ? WHO.job : WHO.you}</dd><dt>From</dt><dd>${t.id === "fig" ? chip("file", "analysis.py") + " " + chip("cluster", "Embedding map") : chip("model", "160M-Beta") + " " + chip("dataset", "riboswitch-set.csv")}</dd>${t.id === "tracks" && S.sel ? `<dt>Sequence</dt><dd class="mono">${SEQ.slice(S.sel[0] - 1, S.sel[1]).join("")}</dd><dt>Feature 14647</dt><dd>mean ${(F1.slice(S.sel[0] - 1, S.sel[1]).reduce((a, b) => a + b, 0) / (S.sel[1] - S.sel[0] + 1)).toFixed(2)}</dd>` : ""}</dl>
+    <p class="eyebrow">Revisions</p>${t.id === "fig" ? `<div class="hrow" style="padding:0">${WHO.agent}<span class="r">r14 · just now</span></div>` : `<div class="hrow" style="padding:0">${WHO.job}<span class="r">r12 · 9 min ago</span></div><div class="hrow" style="padding:0">${WHO.you}<span class="r">r9 · 31 min ago</span></div>`}`;
+}
+
+/* Context tray: what is in the tray is what is sent. */
+function addChip(k, label, live) {
+  const tray = $("#tray"); if ([...tray.children].some((c) => c.dataset.l === label)) return;
+  const c = el(`<span class="chip" data-l="${label}" data-k="${k}" ${live ? "data-live" : ""}>${ic(kind[k])}${label}<button class="x" aria-label="Remove ${label}">${ic("x")}</button></span>`); tray.append(c);
+}
+const dropLive = () => { const c = $("#tray [data-live]"); if (c) c.remove(); };
+function liveChip(k, label) { dropLive(); addChip(k, label, true); }
+$("#tray").addEventListener("click", (e) => { const x = e.target.closest(".x"); if (x) x.parentElement.remove(); });
+const comp = $(".comp");
+comp.addEventListener("dragover", (e) => e.preventDefault());
+comp.addEventListener("drop", (e) => { e.preventDefault(); const [k, l] = e.dataTransfer.getData("text/plain").split("|"); if (l) addChip(k, l); });
+function refClick(label) {
+  if (label.startsWith("RNA-001")) { const m = label.match(/:(\d+)-(\d+)/); openTab(S.tabs.find((t) => t.id === "tracks") || { id: "tracks", k: "record", t: "RNA-001" }); if (m) { S.sel = [+m[1], +m[2]]; renderViewer(); } }
+  else if (label === "Figure-2") openTab({ id: "fig", k: "figure", t: "Figure-2" });
+  else if (label.startsWith("Cluster") || label === "Embedding map") openTab(S.tabs.find((t) => t.id === "map") || { id: "map", k: "figure", t: "Embedding map" });
+  else say(label + " would open in the canvas");
+  if (innerWidth < 960) setMain("canvas");
+}
+
+/* Conversation */
+const turns = $("#turns");
+const atBottom = () => turns.scrollHeight - turns.scrollTop - turns.clientHeight < 40;
+function push(node) { const stick = atBottom(); turns.append(node); if (stick) turns.scrollTop = turns.scrollHeight; return node; }
+const group = (summary, steps) => `<button class="act" aria-expanded="false">${ic("right")}${summary}</button><div class="steps mono" hidden>${steps.map(([a, d]) => `<div><span>${a}</span>${d}</div>`).join("")}</div>`;
+turns.addEventListener("click", (e) => {
+  const a = e.target.closest(".act"); if (a) { const open = a.getAttribute("aria-expanded") !== "true"; a.setAttribute("aria-expanded", open); a.nextElementSibling.hidden = !open; return; }
+  const c = e.target.closest("[data-ref]"); if (c) refClick(c.dataset.ref);
+  const u = e.target.closest("[data-undo]"); if (u) { u.replaceWith(el(`<span>Undone. The files are as they were before this turn.</span>`)); say("Turn undone"); }
+});
+push(el(`<div class="you">What does ${chip("feature", "SAE-Feature-14647")} respond to in ${chip("record", "RNA-001")}?</div>`));
+push(el(`<div class="at">${group("Read 2 resources, ran 1 command · 21 s", [["workspace_get RNA-001", "0.2 s"], ["workspace_get SAE-Feature-14647", "0.3 s"], ["python analysis.py --feature 14647", "19 s"]])}
+  <div class="prose"><p>Feature 14647 is most active between positions 35 and 52 of this sequence, ${chip("record", "RNA-001:35-52")}. Its mean activation there is 0.71, against 0.06 elsewhere. I added a function to ${chip("file", "analysis.py")} that computes this for any feature and region.</p></div>
+  <div class="sum"><span>Changed 1 file · 21 s</span><button class="link">Review</button><button class="link" data-undo>Undo</button></div></div>`));
+
+function setRunning(on) { const b = $("#send"); b.classList.toggle("stop", on); b.innerHTML = ic(on ? "stop" : "up"); b.setAttribute("aria-label", on ? "Stop the turn" : "Send"); renderStatus(); }
+function send() {
+  const box = $("#msg"), text = box.value.trim(), chips = [...$("#tray").children]; if (S.running) { stop(); return; } if (!text && !chips.length) return;
+  push(el(`<div class="you">${chips.map((c) => chip(c.dataset.k, c.dataset.l)).join(" ")} ${text.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]))}</div>`));
+  box.value = ""; $("#tray").innerHTML = ""; turns.scrollTop = turns.scrollHeight; runTurn(chips.length ? chips[0].dataset.l : "the project");
+}
+function runTurn(about) {
+  const t = push(el(`<div class="at"><div class="live"><span class="pulse"></span><span></span></div></div>`)), live = $(".live span:last-child", t), done = [];
+  const run = S.running = { t, timers: [], t0: Date.now() }; setRunning(true);
+  const step = (ms, label, fn) => new Promise((ok) => { live.textContent = label + " …"; run.timers.push(setTimeout(() => { done.push([label, (ms / 1000).toFixed(1) + " s"]); fn && fn(); ok(); }, ms)); });
+  const finish = (html, n) => { $(".live", t).remove(); t.insertAdjacentHTML("beforeend", group(`${n} · ${Math.round((Date.now() - run.t0) / 1000)} s`, done) + html); S.running = null; setRunning(false); if (atBottom() || true) turns.scrollTop = turns.scrollHeight; say("The agent finished its turn"); };
+  (async () => {
+    await step(1100, `Reading ${about}`); await step(1500, "Running python analysis.py --by-cluster");
+    live.textContent = "Waiting for your decision …";
+    const answer = await ask("Codex asks to run a command that uses the network", "pip install logomaker\n\nin   the project folder\nreaches   pypi.org, files.pythonhosted.org", "The preset “Project” runs commands inside the project. This one needs the network, which is off.");
+    if (answer === "stop") { finish(`<div class="prose"><p class="quiet">Stopped. Nothing was installed and no file changed.</p></div>`, "Read 1 resource, ran 1 command"); return; }
+    if (answer === "deny") await step(900, "Request denied; drawing with matplotlib instead"); else await step(1200, "Running pip install logomaker");
+    await step(1300, "Writing results/Figure-2.svg", () => {
+      S.fig = true; S.mark = true; S.hist.unshift(["agent", "Created <b>Figure-2</b>, marked <b>RNA-001:35-52</b>", "r14 · just now"]);
+      openTab({ id: "fig", k: "figure", t: "Figure-2" }, true); if (S.tab === "tracks") renderViewer(); renderDock();
+    });
+    finish(`<div class="prose"><p>Cluster B stands out: feature 14647 is about three times more active there than in clusters A and C. In ${chip("record", "RNA-001")}, a member of cluster B, the active region coincides with the predicted aptamer loop, which I marked on the tracks.${answer === "deny" ? " I did not install the package you declined and drew the figure with matplotlib alone." : ""}</p></div>
+      <div class="card"><span class="th">${ic("chart").replace('class="i"', 'class="i" style="color:#ad3448;width:22px;height:22px"')}</span><span class="b"><b style="font-weight:500">Figure-2</b><br><span class="cap quiet">Created · results/Figure-2.svg</span></span><button class="btn" data-ref="Figure-2">Open</button></div>
+      <div class="sum"><span>Created 1 artifact, 1 mark · ${answer === "deny" ? "1 request denied" : "1 request allowed"}</span><button class="link">Review</button><button class="link" data-undo>Undo</button></div>`, `Read 1 resource, ran ${answer === "deny" ? 2 : 3} commands`);
+  })();
+}
+function stop() { const r = S.running; if (!r) return; r.timers.forEach(clearTimeout); $("#reqSlot").innerHTML = ""; S.requests = 0; $(".live", r.t).outerHTML = `<div class="prose"><p class="quiet">Stopped. What was done so far is kept.</p></div>`; S.running = null; setRunning(false); say("Turn stopped"); }
+function ask(title, body, why) {
+  return new Promise((ok) => {
+    S.requests = 1; renderStatus(); $("#alert").textContent = title + ". " + body.split("\n")[0];
+    const r = el(`<div class="req" role="group" aria-label="Request for a decision"><h3>${ic("spark")}${title}</h3><pre class="mono">${body}</pre><span class="cap quiet">${why}</span>
+      <div class="opts"><button class="btn" data-a="once">Allow once</button><button class="btn" data-a="session">Allow for this session</button><button class="btn" data-a="deny">Deny</button><button class="btn danger" data-a="stop">Deny and stop</button></div></div>`);
+    r.addEventListener("click", (e) => { const a = e.target.dataset.a; if (!a) return; r.remove(); S.requests = 0; renderStatus();
+      const rec = { once: "Allowed once", session: "Allowed for this session", deny: "Denied", stop: "Denied and stopped" }[a];
+      S.running && $(".live", S.running.t).insertAdjacentHTML("beforebegin", `<div class="act" style="cursor:default">${ic(a === "deny" || a === "stop" ? "x" : "check")}Request: pip install logomaker · ${rec} by you</div>`); ok(a); });
+    $("#reqSlot").append(r);
+  });
+}
+$("#send").addEventListener("click", send);
+$("#aNew").addEventListener("click", () => say("A new session would start here"));
+
+/* Dock and status bar */
+function renderDock() {
+  for (const b of document.querySelectorAll(".dtabs [role=tab]")) b.setAttribute("aria-selected", b.dataset.d === S.dock);
+  $("#dbody").innerHTML = S.dock === "history" ? S.hist.map(([a, w, r]) => `<div class="hrow"><span class="a">${WHO[a]}</span><span class="w">${w}</span><span class="r">${r}</span><button class="link cap">Compare</button><button class="link cap">Restore</button></div>`).join("")
+    : S.dock === "jobs" ? `<div class="hrow"><span class="a">${WHO.job}</span><span class="w">Atlas inspection · RNA-001</span><span class="who" style="color:var(--success)">${ic("check")}Succeeded</span><span class="r">14 s · run 12</span></div>`
+    : `<div class="term mono"><span class="quiet">~/riboswitch-study $</span> python analysis.py --feature 14647\nfeature 14647  region 35-52  mean 0.71  elsewhere 0.06\n<span class="quiet">~/riboswitch-study $</span> </div>`;
+}
+document.querySelector(".dtabs").addEventListener("click", (e) => { const b = e.target.closest("[data-d]"); if (b) { S.dock = b.dataset.d; renderDock(); } });
+function renderStatus() {
+  $("#status").innerHTML = `<span style="color:var(--success)">${ic("check")}Service running</span><button data-dock="jobs">${ic("cog")}0 jobs running</button>
+    <button class="${S.requests ? "wait" : ""}" data-req>${ic("spark")}${S.requests ? "1 request waiting for you" : S.running ? "Agent working" : "No requests"}</button><span class="sp"></span>
+    <span>Codex · signed in</span><span>${ic("shield")}Permissions: Project</span><span>${ic("net")}Network: off</span>`;
+}
+$("#status").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; if (b.dataset.dock) { S.dock = b.dataset.dock; toggle("dock", true); } else { toggle("agent", true); if (innerWidth < 960) setMain("agent"); } });
+
+/* Regions: toggles, dividers, narrow layout */
+const main = $("#main");
+function toggle(what, on) {
+  if (what === "dock") { const d = $("#dock"); d.hidden = on === undefined ? !d.hidden : !on; $("#tDock").setAttribute("aria-pressed", !d.hidden); renderDock(); return; }
+  const key = what === "side" ? "side" : "agent", now = main.dataset[key] === "1", next = on === undefined ? !now : on;
+  main.dataset[key] = next ? "1" : "0"; $(what === "side" ? "#tSide" : "#tAgent").setAttribute("aria-pressed", next);
+}
+function setMain(m) { main.dataset.main = m; $("#mCanvas").setAttribute("aria-pressed", m === "canvas"); $("#mAgent").setAttribute("aria-pressed", m === "agent"); }
+function drag(grip, prop, min, max, sign) {
+  const set = (v) => document.documentElement.style.setProperty(prop, Math.max(min, Math.min(max, v)) + "px"), get = () => parseFloat(getComputedStyle(main).getPropertyValue(prop));
+  grip.addEventListener("pointerdown", (e) => { const x0 = e.clientX, w0 = get(); grip.setPointerCapture(e.pointerId); const mv = (m) => set(w0 + sign * (m.clientX - x0)); grip.addEventListener("pointermove", mv); grip.addEventListener("pointerup", () => grip.removeEventListener("pointermove", mv), { once: true }); });
+  grip.addEventListener("keydown", (e) => { if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); set(get() + sign * (e.key === "ArrowRight" ? 16 : -16)); } });
+  grip.addEventListener("dblclick", () => document.documentElement.style.removeProperty(prop));
+}
+drag($("#gripS"), "--sw", 200, 400, 1); drag($("#gripA"), "--aw", 340, 640, -1);
+for (const [id, v] of [["rExp", "explorer"], ["rTools", "tools"], ["rSearch", "search"]]) $("#" + id).addEventListener("click", () => { const same = S.side === v && main.dataset.side === "1"; S.side = v; renderSide(); toggle("side", !same); });
+$("#tSide").addEventListener("click", () => toggle("side")); $("#tDock").addEventListener("click", () => toggle("dock")); $("#dClose").addEventListener("click", () => toggle("dock", false));
+$("#tAgent").addEventListener("click", () => toggle("agent")); $("#tTheme").addEventListener("click", () => setTheme(S.theme === "dark" ? "light" : "dark"));
+$("#mCanvas").addEventListener("click", () => setMain("canvas")); $("#mAgent").addEventListener("click", () => setMain("agent"));
+
+/* Commands and keys. Mod is Command on macOS and Control elsewhere. */
+const CMDS = [["Toggle sidebar", "Mod B", () => toggle("side")], ["Toggle dock", "Mod J", () => toggle("dock")], ["Toggle inspector", "Mod I", () => { S.insp = !S.insp; renderViewer(); }], ["Toggle agent panel", "Mod Alt B", () => toggle("agent")],
+  ["Go to the message field", "Mod L", () => { toggle("agent", true); if (innerWidth < 960) setMain("agent"); $("#msg").focus(); }], ["Switch theme", "", () => setTheme(S.theme === "dark" ? "light" : "dark")],
+  ...TOOLS.map((t) => ["Open tool: " + t, "", () => openTab({ id: "tool:" + t, k: "tool", t })]), ["Reset layout", "", () => { for (const p of ["--sw", "--aw"]) document.documentElement.style.removeProperty(p); toggle("side", true); toggle("agent", true); toggle("dock", false); }]];
+const pop = $("#pop");
+function palette(open) { pop.hidden = !open; if (open) { pop.innerHTML = CMDS.map(([n, k], i) => `<button role="menuitem" data-i="${i}"><span>${n}</span>${k ? `<kbd>${k}</kbd>` : ""}</button>`).join(""); pop.firstElementChild.focus(); } }
+$("#cmd").addEventListener("click", () => palette(pop.hidden));
+pop.addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) { palette(false); CMDS[+b.dataset.i][2](); } });
+pop.addEventListener("keydown", (e) => { const f = document.activeElement; if (e.key === "ArrowDown") { e.preventDefault(); (f.nextElementSibling || pop.firstElementChild).focus(); } if (e.key === "ArrowUp") { e.preventDefault(); (f.previousElementSibling || pop.lastElementChild).focus(); } });
+addEventListener("keydown", (e) => {
+  const mod = e.metaKey || e.ctrlKey, k = e.key.toLowerCase();
+  if (e.key === "Escape" && !pop.hidden) { palette(false); $("#cmd").focus(); return; }
+  if (!mod) return;
+  const run = (f) => { e.preventDefault(); f(); };
+  if (k === "k") run(() => palette(pop.hidden)); else if (k === "b" && e.altKey) run(() => toggle("agent")); else if (k === "b") run(() => toggle("side")); else if (k === "j") run(() => toggle("dock"));
+  else if (k === "i") run(() => { S.insp = !S.insp; renderViewer(); }); else if (k === "l") run(CMDS[4][2]); else if (k === "enter") run(send); else if (k === ".") run(stop);
+});
+const say = (t) => { $("#say").textContent = ""; setTimeout(() => ($("#say").textContent = t), 30); };
+
+/* First paint */
+for (const [id, n] of [["tSide", "side"], ["tDock", "dock"], ["tAgent", "apanel"], ["tTheme", "theme"], ["rExp", "folder"], ["rTools", "tools"], ["rSearch", "search"], ["rSet", "cog"], ["dClose", "x"], ["aNew", "plus"]]) $("#" + id).innerHTML = ic(n);
+$(".proj").insertAdjacentHTML("beforeend", ic("down")); $("#cmd").insertAdjacentHTML("afterbegin", ic("search")); $("#perm").innerHTML = ic("shield") + "Project";
+let wide = innerWidth >= 1280; if (!wide) toggle("side", false);
+addEventListener("resize", () => { const w = innerWidth >= 1280; if (w !== wide) { wide = w; toggle("side", w); } });
+S.theme = matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"; document.documentElement.dataset.theme = S.theme;
+renderSide(); renderTabs(); renderViewer(); renderDock(); renderStatus(); setRunning(false);
+</script>
+</body>
+</html>
