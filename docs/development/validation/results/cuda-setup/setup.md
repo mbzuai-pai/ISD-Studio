@@ -120,7 +120,7 @@ Both offline installs ran under `unshare -rn`, an unprivileged network namespace
 
 Compared row by row with the last gate run on the hand-built environment ([cuda-rerun](../cuda-rerun/results.md), Studio at `c60eca7`):
 - **CUDA rows.** Every CUDA row of the embeddings, prediction and Atlas areas has the same status. 579 of the 588 shared rows have identical measured values.
-- **Status changes.** Five rows changed status: the five CPU rows that failed in that run ([D13](../../discrepancies.md#d13-a-linux-cpu-result-changed-once-between-identical-runs)). Here they pass, with the values of the first CUDA run.
+- **Status changes.** Five rows changed status: the five CPU rows that failed in that run ([D13](../../discrepancies.md#d13-mkls-first-parallel-vector-math-call-in-a-process-can-lose-accuracy)). Here they pass, with the values of the first CUDA run.
 - **Other changed values.** One passing CPU embedding row and two Lead 1 characterisation rows differ from that run. They also equal the first run's values.
 - **Probe rows.** The comparison rows are #71's, so their names and count differ (6 rows instead of 4).
 

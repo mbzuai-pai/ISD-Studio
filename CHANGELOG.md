@@ -101,9 +101,9 @@ The installers are not code-signed. Signing needs paid certificates, a Developer
 
 - Atlas results at the released BF16 precision depend on the device (CPU and GPU differ); reproduce on CPU for exact agreement (D1).
 - Atlas setup downloads each SAE's backbone again, although its weights are identical to the foundation checkpoint's: about 1.2 GB extra for all four (D7).
-- D13 is explained and fixed inside Studio by [#83](https://github.com/mbzuai-pai/ISD-Studio/pull/83), and the fix is verified:
+- D13 is identified and fixed inside Studio by [#83](https://github.com/mbzuai-pai/ISD-Studio/pull/83), and the fix is verified:
   - Studio's Atlas worker on a Beta model: 0 of 1,200 guarded jobs deviated, against 6 of 600 unguarded on the same machine;
-  - the final validation at 1.0.0-rc.1 passed every check on Linux and macOS.
+  - in the final validation at 1.0.0-rc.1, no check failed on Linux or macOS: 610 passed and 33 record a measurement without a pass mark.
 
-  What remains is outside Studio. A program that runs RiboLoop's Beta models in its own PyTorch process on x86-64 Linux or Windows can still meet the MKL first-call fault. One small `torch.sin` call right after importing PyTorch avoids it ([user guide](docs/user/checks.md#a-math-library-fault-on-linux-and-windows-and-studios-guard)). Reports to PyTorch and Intel are drafted in the validation folder and have not been sent.
+  What remains is outside Studio. The MKL first-call fault was seen on x86-64 Linux; PyTorch's Windows builds also use MKL, but were tested only at 2 and 4 threads, where nothing deviated. A program that runs RiboLoop's Beta models in its own PyTorch process with a build that uses MKL can still meet it. One small `torch.sin` call right after importing PyTorch avoids it ([user guide](docs/user/checks.md#a-math-library-fault-seen-on-linux-and-studios-guard)). Reports to PyTorch and Intel are drafted in the validation folder and have not been sent.
 - The checks compare Studio with upstream calculations. Apart from one head's published test examples, they do not re-estimate published benchmark scores.

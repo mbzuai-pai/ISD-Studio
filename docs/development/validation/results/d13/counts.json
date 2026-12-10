@@ -58,7 +58,17 @@
   "sin first, 2 threads": [
    0,
    1200
-  ]
+  ],
+  "four Beta gate rows (c9f12a2), 16 threads, ten repeats per machine: repeats with a deviating process": {
+   "machine 1": [
+    1,
+    10
+   ],
+   "machine 2": [
+    1,
+    10
+   ]
+  }
  },
  "controls (sin first)": {
   "one thread": [
@@ -115,15 +125,23 @@
   ]
  },
  "MKL mode of the deviating shares (standalone mkl 2024.2.0, same build)": {
-  "shares equal to VML_EP bit for bit, AVX-512 dispatch": [
+  "deviating shares compared": 13,
+  "deviating shares equal to VML_EP bit for bit": [
    11,
-   11
+   13
   ],
-  "shares equal to VML_HA": [
-   0,
-   11
+  "the other two shares, from the ATEN_CPU_CAPABILITY=default run: values equal to VML_EP": [
+   [
+    1829,
+    1927
+   ],
+   [
+    1817,
+    1927
+   ]
   ],
-  "normal shares equal to VML_HA": "all"
+  "deviating values equal to VML_HA": "none in 9 shares; 32 of 1,927 and 1 of 1,921 in two shares, where the deviating and normal values coincide; none in the two ATEN_CPU_CAPABILITY=default shares",
+  "normal values equal to VML_HA": "all, in the 11 shares; 1,826 and 1,822 of 1,927 in the two ATEN_CPU_CAPABILITY=default shares"
  },
  "MKL alone, without PyTorch (standalone mkl 2024.2.0, Python threads, sequential threading layer)": {
   "10 threads": [

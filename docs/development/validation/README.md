@@ -2,14 +2,14 @@
 
 This report records how ISD Studio's scientific results were checked against named upstream references with the real RiboLoop models, and how Studio performs on the hardware that was available. It covers [issue #24](https://github.com/mbzuai-pai/ISD-Studio/issues/24) (S19). Every number below can be regenerated with the commands in [Rerun the validation](#rerun-the-validation). Where Studio and a reference disagree, the entry links to [the discrepancy list](discrepancies.md), which records the maintainer's disposition of each.
 
-**Final validation: Studio 1.0.0-rc.1 at commit `9e1ba56`, on 2026-12-10.** It ran on two machines, each with a clean provider setup made by Studio's own setup in a new data folder: an Apple M4 Max (CPU and Apple GPU) and a Linux node with an Intel Xeon w7-2495X and an NVIDIA RTX 5000 Ada (CPU and CUDA). See [Final validation at 1.0.0-rc.1](#final-validation-at-100-rc1).
+**Final validation: Studio 1.0.0-rc.1 at commit `9e1ba56`, on 2026-12-10.** It ran on two machines, each with a clean provider setup made by Studio's own setup in a new data folder: an Apple M4 Max (CPU and Apple GPU) and a Linux node with an Intel Xeon w7-2495X and an NVIDIA RTX 5000 Ada (CPU and CUDA). See [Final validation at 1.0.0-rc.1](#final-validation-at-100-rc1). The ledgers identify the run by its commit, `9e1ba56`; the version string appears only in the benchmark files, as `1.0.0rc1`.
 
 - **Release gate.** Exit 0 on both machines: 643 checks, 610 passed, none failed, 33 characterisations, none known, none not run. The ledgers are [results/](results/results.md) (Mac) and [results/cuda-final/](results/cuda-final/results.md) (Linux).
 - **Tests.** The full suite gave 798 passed and 37 skipped on both machines. The real-resource tests gave 148 passed and 19 skipped. The 19 need NumPy, PyTorch or scikit-learn, which Studio's own environment does not have; in a throwaway environment on the Mac, all of them passed (95 passed, none skipped, across their three files).
 - **Benchmark.** It ran on both machines, each otherwise idle at the start and end, so the timings are not provisional.
 - **Validated code is released code.** Between `9e1ba56` and `main` at `5313552`, `git diff --stat 9e1ba56..5313552 -- src tests/scientific packaging/check_scientific_validation.py packaging/check_scientific_reference.py` is empty. The whole diff is four files: the root `README.md` (1 line), `docs/development/release-checklist.md`, `docs/development/v2.0-plan.md` (new) and `tests/test_version.py` (1 line).
 
-Every discrepancy the validation found is now resolved, or accepted with labelling (D1, D7); see the [summary table](#summary).
+Every discrepancy the validation found is now resolved, apart from two that change no result: D1, a precision effect accepted with labelling, and D7, a repeated download moved to after v1.0 ([#62](https://github.com/mbzuai-pai/ISD-Studio/issues/62)). See the [summary table](#summary).
 
 Earlier runs, kept for their history: the original validation at `72e07d9` on 2026-12-09 (hardware measured at `146e0da`), and the reruns below.
 
@@ -49,14 +49,14 @@ The original run at `72e07d9` had 615 checks: 554 passed, 28 expected failures r
 
 | Discrepancy | Severity | Validator's blocker view | Maintainer disposition |
 | --- | --- | --- | --- |
-| [D3](discrepancies.md#d3-the-similarity-split-is-not-a-homology-control) Similarity split links unrelated RNAs ≥ 150 nt, misses close tRNA-length relatives | High | Yes | Fix for v1.0; release blocker |
+| [D3](discrepancies.md#d3-the-similarity-split-is-not-a-homology-control) Similarity split links unrelated RNAs ≥ 150 nt, misses close tRNA-length relatives | High | Yes | Fix for v1.0; release blocker. Resolved by [#64](https://github.com/mbzuai-pai/ISD-Studio/pull/64) |
 | [D2](discrepancies.md#d2-comparison-intervals-labelled-95-under-cover-at-small-held-out-sizes) "95%" comparison intervals under-cover in simulation (31–82% at 5 units); record resampling ignores groups | High | Yes, for the label | Fix for v1.0; blocker for the label. Resolved by [#71](https://github.com/mbzuai-pai/ISD-Studio/pull/71) |
-| [D6](discrepancies.md#d6-regression-probe-selection-can-keep-a-head-worse-than-the-training-mean) Regression probe selection can keep an epoch worse than the training mean | Medium | No, if the default changes or a warning is shown | Fix for v1.0 |
-| [D4](discrepancies.md#d4-atlas-evidence-does-not-mark-the-selected-fit) Atlas evidence does not mark the protocol-selected fit | Medium | No | Fix for v1.0 (labelling) |
+| [D6](discrepancies.md#d6-regression-probe-selection-can-keep-a-head-worse-than-the-training-mean) Regression probe selection can keep an epoch worse than the training mean | Medium | No, if the default changes or a warning is shown | Fix for v1.0. Resolved by [#63](https://github.com/mbzuai-pai/ISD-Studio/pull/63) |
+| [D4](discrepancies.md#d4-atlas-evidence-does-not-mark-the-selected-fit) Atlas evidence does not mark the protocol-selected fit | Medium | No | Fix for v1.0 (labelling). Resolved by [#65](https://github.com/mbzuai-pai/ISD-Studio/pull/65) |
 | [D1](discrepancies.md#d1-atlas-results-at-bf16-depend-on-the-device) Atlas BF16 results depend on the device (precision effect, not a defect) | Medium | No, with labelling | Accept for v1.0 with labelling |
-| [D8](discrepancies.md#d8-160m-beta-heads-declare-bf16-inputs-studio-supplies-fp32) 160M-Beta head cards declare BF16 inputs; Studio supplies FP32 | Low–Medium | No | Fix for v1.0 |
-| [D5](discrepancies.md#d5-the-secondary-structure-map-reports-05-for-self-pairs) Secondary-structure map reports 0.5 for self-pairs | Low | No | Fix for v1.0 |
-| [D7](discrepancies.md#d7-sae-backbones-are-downloaded-twice) SAE backbones downloaded twice (identical weights) | Low | No | v1.0 if time allows, else v1.1 |
+| [D8](discrepancies.md#d8-160m-beta-heads-declare-bf16-inputs-studio-supplies-fp32) 160M-Beta head cards declare BF16 inputs; Studio supplies FP32 | Low–Medium | No | Fix for v1.0. Resolved by [#63](https://github.com/mbzuai-pai/ISD-Studio/pull/63) |
+| [D5](discrepancies.md#d5-the-secondary-structure-map-reports-05-for-self-pairs) Secondary-structure map reports 0.5 for self-pairs | Low | No | Fix for v1.0. Resolved by [#63](https://github.com/mbzuai-pai/ISD-Studio/pull/63) |
+| [D7](discrepancies.md#d7-sae-backbones-are-downloaded-twice) SAE backbones downloaded twice (identical weights) | Low | No | v1.0 if time allows, else v1.1. Moved to after v1.0 ([#62](https://github.com/mbzuai-pai/ISD-Studio/issues/62)) |
 | [D10](discrepancies.md#d10-at-bf16-a-records-output-depends-on-the-records-that-share-its-forward-pass) At BF16, a record's output depends on its batch-mates on Linux CPU and CUDA (CUDA run) | Medium | Yes, for #63's batching claim | Fixed in #63, verified at `c60eca7` |
 | [D12](discrepancies.md#d12-provider-setup-installs-cpu-only-pytorch) Provider setup installs CPU-only PyTorch; no CUDA as shipped (CUDA run) | Medium | If v1.0 claims CUDA | Fix for v1.0, separate change after #63. Resolved by [#75](https://github.com/mbzuai-pai/ISD-Studio/pull/75) |
 | [D9](discrepancies.md#d9-on-cuda-fp32-structure-and-interface-heads-run-with-tf32) FP32 structure and interface heads use TF32 on CUDA (CUDA run) | Low–Medium | No | Fixed in #63 (TF32 off), verified at `c60eca7` |
@@ -342,7 +342,7 @@ Measured at the final validation, Studio 1.0.0-rc.1 (`9e1ba56`), on an Apple M4 
 
 What the measurements show:
 
-- **Per-job overhead dominates interactive use.** Every Studio job starts a new provider process, imports PyTorch and loads the checkpoint. That costs about 2.2–2.7 s for 10M and 33M and 2.9–4.2 s for 100M and 160M, against forward passes of 0.01–0.8 s for these inputs. Cold and warm runs therefore take about the same time. On the Apple GPU, jobs other than Atlas take about 0.5–1 s longer than on CPU, the cost of starting Metal; Atlas at 1,022 nt is 1.4–4 times faster there. A persistent provider worker per checkpoint would cut interactive latency roughly tenfold; this is a performance recommendation, not a defect.
+- **Per-job overhead dominates interactive use.** Every Studio job starts a new provider process, imports PyTorch and loads the checkpoint. That costs about 2.2–2.7 s for 10M and 33M and 2.9–4.2 s for 100M and 160M, against forward passes of 0.01–0.8 s for these inputs. Cold and warm runs therefore take about the same time. On the Apple GPU, embedding, prediction and interface jobs take 0.1–1.2 s longer than on CPU, most for the 10M and 33M models, the cost of starting Metal. Probe training is faster there for 100M and 160M (100M: 5.9 s against 7.2 s) and slower for 10M and 33M. Atlas at 1,022 nt is 1.4–4 times faster there. A persistent provider worker per checkpoint would cut interactive latency roughly tenfold; this is a performance recommendation, not a defect.
 - **Apple GPU.** The backbone forward is 2.6–3.3 times faster than on CPU at FP32 for 4 × 1,022 nt.
 - **BF16 is slow on this CPU.** PyTorch's CPU BF16 kernels are 8–12 times slower than FP32 here for 4 × 1,022 nt (100M-Alpha: 50 s against 4.2 s). Atlas runs its backbone at the released BF16, so Atlas on CPU is the slowest operation: 13.6 s for 100M at 1,022 nt and 9.7 s for 160M, against 3.4 s and 3.2 s on MPS. This is a further reason to allow MPS for Atlas (lead 1).
 - **Memory.** The largest CPU job used 1.82 GiB of worker RSS (160M-Beta secondary structure, 499 nt: the pair map is L × L × 64 channels). The largest forward measured used 2.14 GiB of RSS (100M-Alpha FP32, 4 × 1,022 nt). On MPS, `driver_allocated_memory` includes the allocator's cache and peaked at 3.56 GiB. Single-record jobs on every checkpoint should fit on an 8 GB machine; this was not measured there. Worker RSS on MPS excludes Metal allocations.
@@ -527,7 +527,7 @@ Stage the resources as in [Rerun the validation](#rerun-the-validation). Then ru
 
 ### Re-run at #63's head `c60eca7`
 
-On 2026-12-10, Studio at `c60eca7`, the head of #63 with the D9 and D10 fixes and `main` merged in. The gate ran with this PR's changes applied (the D11 rule and a reference that switches TF32 off), on the same GPU model, driver and PyTorch build. No TF32 override was set in the environment. The committed ledger, [results/cuda-rerun/](results/cuda-rerun/results.md), is from the final gate run (run 3). **That run exited 1:** 641 checks, 601 passed, 5 failed, 2 known (D2), 33 characterisations, none not run. The five failures are Linux CPU rows recorded as [D13](discrepancies.md#d13-mkls-first-parallel-vector-math-call-in-a-process-can-lose-accuracy); they are not fixed.
+On 2026-12-10, Studio at `c60eca7`, the head of #63 with the D9 and D10 fixes and `main` merged in. The gate ran with this PR's changes applied (the D11 rule and a reference that switches TF32 off), on the same GPU model, driver and PyTorch build. No TF32 override was set in the environment. The committed ledger, [results/cuda-rerun/](results/cuda-rerun/results.md), is from the final gate run (run 3). **That run exited 1:** 641 checks, 601 passed, 5 failed, 2 known (D2), 33 characterisations, none not run. The five failures are Linux CPU rows recorded as [D13](discrepancies.md#d13-mkls-first-parallel-vector-math-call-in-a-process-can-lose-accuracy). #83 later fixed them; they pass in the [final validation](#final-validation-at-100-rc1).
 
 | Step | Result |
 | --- | --- |
@@ -540,12 +540,12 @@ On 2026-12-10, Studio at `c60eca7`, the head of #63 with the D9 and D10 fixes an
 **What moved, against the first CUDA run.**
 - All 40 earlier failures pass: D9 (15 rows), D10 (3) and D11 (22).
 - The 11 D4 rows moved from known to pass, from #65.
-- The D2 probes row is now named for 10 units instead of 9, after #64's split. Both D2 rows were still expected failures at `c60eca7`, which predates [#71](https://github.com/mbzuai-pai/ISD-Studio/pull/71); on `main` they are ordinary checks, and the final run will record them as passed or failed.
+- The D2 probes row is now named for 10 units instead of 9, after #64's split. Both D2 rows were still expected failures at `c60eca7`, which predates [#71](https://github.com/mbzuai-pai/ISD-Studio/pull/71); on `main` they are ordinary checks, and both pass in the [final validation](#final-validation-at-100-rc1).
 - The 22 helper-rule control rows are new, and pass.
 
 Two sets of rows failed. Neither traces to a change in #63:
 - **Run 2.** `160M-Beta secondary_structure single (cuda)` and `batch (cuda)` failed by 6.2e-4 and 7.3e-4. This head's card declares BF16, so the gate's reference ran it on CUDA, still with cuDNN's TF32, against a Studio that no longer uses it. The reference now switches TF32 off, and in run 3 both rows pass at 0 ([D9](discrepancies.md#d9-on-cuda-fp32-structure-and-interface-heads-run-with-tf32)).
-- **Run 3.** Five CPU rows failed: 160M-Beta K=T5 embeddings (9.5e-4 against 2e-4), and the 33M16X-T5 Atlas activations, attention and stage RMS at 1,022 nt (0.19 against 0). They passed with identical values in runs 1 and 2, and again in a re-run on the same node. In run 3 the reference's own value moved. This difference on Linux CPU is recorded as [D13](discrepancies.md#d13-mkls-first-parallel-vector-math-call-in-a-process-can-lose-accuracy). It was not reproduced and its cause is unknown, so the five rows remain failures of the final run. The disposition is to investigate before release; the investigation is planned for the final run.
+- **Run 3.** Five CPU rows failed: 160M-Beta K=T5 embeddings (9.5e-4 against 2e-4), and the 33M16X-T5 Atlas activations, attention and stage RMS at 1,022 nt (0.19 against 0). They passed with identical values in runs 1 and 2, and again in a re-run on the same node. In run 3 the reference's own value moved. This difference on Linux CPU is recorded as [D13](discrepancies.md#d13-mkls-first-parallel-vector-math-call-in-a-process-can-lose-accuracy). At the time it was not reproduced and its cause was not known. It was later identified as a fault in MKL's first parallel vector-math call and fixed by [#83](https://github.com/mbzuai-pai/ISD-Studio/pull/83); all five rows pass with their usual values in the [final validation](#final-validation-at-100-rc1).
 
 **D9 without the override.** Studio's worker runs on CUDA as it ships, with no environment override, compared with CPU at FP32 ([diagnostics](results/cuda-rerun/diagnose_linux.json)):
 
@@ -612,9 +612,9 @@ On 2026-12-10, Studio 1.0.0-rc.1 at `9e1ba56` (`main`, with every fix above, inc
 | Benchmark | Not provisional ([results](results/benchmark.md)) | Not provisional ([results](results/cuda-final/benchmark.md)) |
 
 **Against the earlier runs.**
-- **Mac.** All 594 distinct rows have the same status and bit-identical measured values as the Mac run at `c9f12a2`, the validated commit before #83.
+- **Mac.** Compared with the Mac ledger of the run at `c9f12a2`, the validated commit before #83, which is not committed: all 594 distinct rows have the same status and the same measured values.
 - **Linux.** Every row has the status it had with Studio's own CUDA install at `ec04f1f`. 589 of 594 measured values are identical; the other five are input-refusal messages that #73 reworded.
-- **The rows that had moved.** All seven pass with their usual values: the 160M-Beta K=T5 embeddings (2.3e-5 and 7.6e-6), the 33M16X-T5 Atlas rows at 1,022 nt (0) and the 160M16X-Coda published example g7351 (9.5e-7).
+- **The rows that had moved.** All seven pass on Linux CPU with their usual values: the 160M-Beta K=T5 nucleotide rows (2.29e-5), sequence mean and pooling consistency (7.63e-6 each); the 33M16X-T5 activations, attention and stage RMS at 1,022 nt (0 each); and the 160M16X-Coda published example g7351 (9.5e-7 between Studio and the helper). The two Lead 1 characterisations of 160M16X-T3 at CPU BF16 also returned to their usual values (published-threshold calls flipped 9 of 460 and 12 of 462).
 
 **The MKL guard ([D13](discrepancies.md#d13-mkls-first-parallel-vector-math-call-in-a-process-can-lose-accuracy)).** Verified before this run, on the same node type, with guarded and unguarded processes alternating in one job:
 
