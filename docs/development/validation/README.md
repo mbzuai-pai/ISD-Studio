@@ -629,7 +629,7 @@ GPU time for this run: 72 minutes.
 
 ### Released as 1.0.0
 
-1.0.0 is released from the commit that [#90](https://github.com/mbzuai-pai/ISD-Studio/pull/90) adds to `main`. It differs from the validated commit `9e1ba56` only in version values and documentation. Under the paths that hold code, tests and the build, `git diff --stat 9e1ba56..HEAD -- src packaging tests/scientific apps .github` at that commit prints:
+1.0.0 is released from the commit that [#90](https://github.com/mbzuai-pai/ISD-Studio/pull/90) adds to `main`. It differs from the validated commit `9e1ba56` only in version values, documentation, one test assertion and the demonstration data's version string. Under the paths that hold code, tests and the build, `git diff --stat 9e1ba56..HEAD -- src packaging tests/scientific apps .github` at that commit prints:
 
 ```text
  apps/desktop/package-lock.json         | 4 ++--

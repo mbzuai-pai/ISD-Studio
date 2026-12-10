@@ -23,7 +23,7 @@ The same check ran on two computers:
 - **Apple M4 Max, macOS 15**, CPU and Apple GPU. In the final run, at Studio 1.0.0-rc.1, none of the 643 checks failed: 610 passed and 33 characterise behaviour without a pass criterion.
 - **Linux GPU nodes of a university cluster, with an Intel Xeon w7-2495X CPU and an NVIDIA RTX 5000 Ada GPU** (CUDA 12.8), with the PyTorch build that Studio's own setup installs. In the final run, at 1.0.0-rc.1, none of the 643 checks failed: 610 passed and 33 characterise behaviour. Earlier runs here found problems in Studio, since fixed, and a fault in a math library that PyTorch uses, described [below](#a-math-library-fault-seen-on-linux-and-studios-guard).
 
-Version 1.0.0 differs from the checked 1.0.0-rc.1 only in its version number and documentation. Studio was not run with the real models on Windows.
+Version 1.0.0 differs from the checked 1.0.0-rc.1 only in its version, its documentation, one test assertion and a version string in the desktop app's demonstration data. Studio was not run with the real models on Windows.
 
 ## Precision and device
 
