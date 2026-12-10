@@ -57,7 +57,7 @@ Version 2.0 turns Studio into a workspace that a scientist and a coding agent us
 **Rules**
 
 - Shell regions are flat. A hairline separates them, the ground colour lies behind the sidebar, the status bar and the gaps, and the surface colour behind the canvas and the agent panel. Rounded cards belong inside regions.
-- A divider is a 1 px line with a transparent grab area 24 px wide, centred on it. Dragging resizes without animation; the arrow keys do the same; double-clicking restores the default; "Resize…" in the region's menu offers fixed sizes for people who cannot drag.
+- A divider is a 1 px line with a transparent grab area centred on it, 8 px wide for a mouse and 24 px for touch, and no other control within 12 px of its middle. Dragging resizes without animation; the arrow keys do the same; double-clicking restores the default; "Resize…" in the region's menu offers fixed sizes for people who cannot drag.
 - When the window is too narrow for the stored sizes, the sidebar gives way first, then the agent panel, each down to its minimum; the canvas keeps 480 px. If that is still not enough, the layout for the next narrower width applies.
 - Sizes, open tabs, splits and toggles persist for each project under a versioned key; `Reset layout` is a command.
 - The inspector pushes the viewer while the viewer keeps 480 px; otherwise it overlays it.
