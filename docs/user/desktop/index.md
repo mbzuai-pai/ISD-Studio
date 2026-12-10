@@ -1,6 +1,6 @@
 # The desktop app
 
-The desktop app runs the same scientific workflows as the [tutorials](../tutorials/predict.md), in a window instead of a terminal. It is on the `main` branch and described here, but its installers are not published yet: see [Get the app](#get-the-app). It starts Studio's local service itself when it opens and stops it when it closes, so you do not need `isd-studio serve`. It keeps projects, datasets, jobs and results in the same data folder as the command line (see step 3 of [Install](../install.md)).
+The desktop app runs the same scientific workflows as the [tutorials](../tutorials/predict.md), in a window instead of a terminal. This part describes it as it is on the `main` branch; [Get the app](#get-the-app) says how to install it. It starts Studio's local service itself when it opens and stops it when it closes, so you do not need `isd-studio serve`. It keeps projects, datasets, jobs and results in the same data folder as the command line (see step 3 of [Install](../install.md)).
 
 This part of the guide walks through the app page by page:
 
@@ -16,9 +16,9 @@ This part of the guide walks through the app page by page:
 
 ## Get the app
 
-Installers for the desktop app are attached to Studio's releases. None is published yet: until Studio's first release, you can build the app from source, unsigned, as described in the developer guide's [Desktop packages](https://github.com/mbzuai-pai/ISD-Studio/blob/main/docs/development/desktop-packaging.md#build-on-the-target-platform), or follow the same workflows from the command line, Python or an AI agent.
+Installers for the desktop app are attached to Studio's releases on the [releases page](https://github.com/mbzuai-pai/ISD-Studio/releases). Version 1.0.0 is not released yet. A release candidate for it, when there is one, is listed there as a pre-release, with installers of its own. Without one, you can build the app from source, unsigned, as described in the developer guide's [Desktop packages](https://github.com/mbzuai-pai/ISD-Studio/blob/main/docs/development/desktop-packaging.md#build-on-the-target-platform), or follow the same workflows from the command line, Python or an AI agent.
 
-Each release on Studio's [releases page](https://github.com/mbzuai-pai/ISD-Studio/releases) carries an installer for macOS on Apple silicon, for Windows and for Linux (a `.deb` package), with a checksum file, `SHA256SUMS.txt`. The installers are not code-signed, because signing needs paid certificates from Apple and from a certificate authority that Windows trusts, which Studio's releases do not have. So macOS warns the first time you open the app, and Windows when you run the setup program; you confirm once. [Desktop app](../install.md#desktop-app) in Install shows how to check the download against `SHA256SUMS.txt` and how to open the app for the first time on each system.
+Each release carries an installer for macOS on Apple silicon, for Windows and for Linux (a `.deb` package), with a checksum file, `SHA256SUMS.txt`. The installers are not code-signed, because signing needs paid certificates from Apple and from a certificate authority that Windows trusts, which Studio's releases do not have. So macOS stops the app the first time you open it, and Windows warns when you run the setup program. You allow it once; on a Mac that says the app is damaged, you do so with a Terminal command. [Desktop app](../install.md#desktop-app) in Install shows how to check the download against `SHA256SUMS.txt` and how to open the app for the first time on each system.
 
 The app needs the same optional RiboLoop files as the tutorials ([Install](../install.md), steps 4 and 5). When a file is missing, the page that needs it shows the command that sets it up; copy it and run it in a terminal (PowerShell on Windows). Each command shows the licences and asks for your consent before it downloads anything.
 

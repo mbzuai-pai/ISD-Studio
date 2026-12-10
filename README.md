@@ -4,7 +4,7 @@ ISD Studio is a local workspace for scientific AI that you can inspect. It runs 
 
 The first supported models are [RiboLoop](https://github.com/mbzuai-pai/RiboLoop) RNA foundation models, an optional provider obtained separately under noncommercial licences.
 
-> **Status: in development, before the first release.** Desktop installers are not published yet. Releases will carry them on the [releases page](https://github.com/mbzuai-pai/ISD-Studio/releases), not code-signed; [Install](docs/user/install.md#desktop-app) explains how to check and open them. Names, interfaces and numbers can still change. Track progress in [issues](https://github.com/mbzuai-pai/ISD-Studio/issues) and [milestones](https://github.com/mbzuai-pai/ISD-Studio/milestones).
+> **Status: in development; version 1.0.0 is not released yet.** A release candidate for it, when there is one, is on the [releases page](https://github.com/mbzuai-pai/ISD-Studio/releases) as a pre-release, with desktop installers that are not code-signed; [Install](docs/user/install.md#desktop-app) explains how to check and open them. Names, interfaces and numbers can still change. Track progress in [issues](https://github.com/mbzuai-pai/ISD-Studio/issues) and [milestones](https://github.com/mbzuai-pai/ISD-Studio/milestones).
 
 ## Try it
 
