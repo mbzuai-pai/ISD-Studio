@@ -203,7 +203,7 @@ input[type=checkbox]{width:16px;height:16px;accent-color:var(--select);margin:0}
 .edge{position:absolute;z-index:5;top:2px;height:24px;padding:0 8px;border-radius:12px;background:var(--agent-wash);color:var(--agent);border:1px solid var(--agent);display:inline-flex;align-items:center;gap:4px;font-weight:500;font-size:12px;white-space:nowrap}
 .mkchip{position:absolute;z-index:4;height:24px;display:inline-flex;align-items:center;gap:4px;padding:0 6px;border-radius:6px;border:1px solid var(--agent);background:var(--agent-wash);color:var(--agent);font-size:12px;font-weight:500;white-space:nowrap}
 .mkchip svg.i{width:12px;height:12px}
-.struct{flex:1 0 236px;min-height:236px;display:flex;flex-direction:column;gap:6px}
+.struct{flex:1 0 236px;min-height:236px;display:flex;flex-direction:column;gap:6px} #vb[data-exp="1"] .struct{flex-basis:196px;min-height:196px}
 .onehd{display:flex;align-items:center;padding:0 0 6px;flex:none} .onehd[hidden]{display:none}
 @media (max-width:420px){#vb[data-one] .phd [data-pan]{display:none}}     /* the view can still be dragged; the arrows would take a second header row from a drawing that has barely 100 px */
 #vb[data-one] #dvT,#vb[data-one="tracks"] #struct,#vb[data-one="d2"] #tracksBox,#vb[data-one="d3"] #tracksBox{display:none} #vb[data-one] .struct{flex:1 1 auto;min-height:0}
@@ -262,7 +262,7 @@ table.dt td.n{text-align:right}
 .turns{overflow-anchor:none}
 .convwrap{flex:1 1 120px;min-height:120px;position:relative;display:flex;flex-direction:column;min-width:0} .agent[data-req="1"] .convwrap{min-height:72px}
 .turns{flex:1;min-height:0;overflow:auto;padding:14px max(14px,calc((100% - 720px)/2)) 14px;scroll-behavior:auto}
-.lstrip{flex:none;display:flex;justify-content:center;padding:3px 14px;border-top:1px solid var(--line);background:var(--ink-2)}
+.lstrip{flex:none;display:flex;justify-content:center;padding:3px 14px;border-top:1px solid var(--line);background:var(--ink-2);pointer-events:none} .lstrip .btn{pointer-events:auto} .lstrip .btn.fresh{pointer-events:none}
 .you{margin:0 0 14px 28px;background:var(--ink-3);border-radius:10px;padding:8px 12px;line-height:1.9;overflow-wrap:anywhere}
 .you.held{border:1px dashed var(--outline);background:none;margin-top:-6px}
 .you .cap{display:block;line-height:1.45;margin-bottom:2px} .you .chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px;line-height:1.45}
@@ -329,7 +329,7 @@ article.mine h3{margin-left:28px}
 .hint{padding:0 14px;font-size:12px;color:var(--quiet);flex:none} .comp .hint{padding:5px 10px 0}
 .hint:empty{display:none}
 
-.cfoot .rsn{color:var(--quiet);font-size:12px;flex:0 1 auto;text-align:right}
+.cfoot .cf1{display:flex;align-items:center;gap:8px;flex:none} .cfoot .cf2{display:flex;align-items:center;gap:8px;flex:1 1 260px;min-width:0} .cfoot .rsn{color:var(--quiet);font-size:12px;flex:1 1 0;min-width:0;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis} .cfoot .go{display:flex;align-items:center;gap:8px;margin-left:auto;flex:none} #bStop[disabled]{visibility:hidden}
 #say,#alert{position:fixed;top:0;left:0}
 /* start, popovers, dialogs, toasts */
 .start{max-width:680px;margin:0 auto;padding:20px 16px} .start h1{font-size:20px;font-weight:600;margin:0 0 4px}
@@ -429,13 +429,13 @@ article.mine h3{margin-left:28px}
 .agent[data-short="1"] .req{max-height:none;overflow:visible;min-height:0;display:block}
 .agent[data-short="1"] .req .rbw{display:flex;flex:none;height:var(--rsn,24px)} .agent[data-short="1"] .req .rb{overflow:auto}
 /* a short window with a request waiting: the composer keeps the message box, Stop and Send; model, preset and Attach come back when the request is answered */
-.agent[data-short="1"][data-req="1"] #hold,.agent[data-short="1"][data-req="1"] .cfoot #mdl,.agent[data-short="1"][data-req="1"] .cfoot #prs,.agent[data-short="1"][data-req="1"] .cfoot #att{display:none}
-.agent[data-short="1"][data-req="1"] .ed:empty::before{content:"Sent when this turn ends…"}
+.agent[data-tight="1"] .cfoot #mdl,.agent[data-tight="1"] .cfoot #prs,.agent[data-tight="1"] .cfoot #att{display:none}
+.agent[data-run="1"] .ed:empty::before{content:"Your message is sent when this turn ends"}
 .agent[data-short="1"] .tray .chips{min-height:0}
 @media (max-height:719px){
   .ahead{min-height:34px}
   .tray{padding:2px 12px 2px} .tray .th{min-height:22px} .tray .chips{gap:4px;min-height:56px;padding:1px 2px} .tray .chips.one{min-height:30px} .tray .chips.all{min-height:0} .tray .adds{margin-top:2px}
-  .comp{margin:2px 12px 6px} .ed{min-height:2.1em;padding:4px 10px} .cfoot{gap:0 6px;padding:0 6px 4px 10px} .cfoot .mini{padding:0 4px}
+  .comp{margin:2px 12px 6px} .ed{min-height:2.1em;padding:4px 10px} .cfoot{gap:0 6px;padding:0 6px 4px 10px} .cfoot .cf1,.cfoot .cf2,.cfoot .go{gap:6px} .cfoot .mini{padding:0 4px}
   .req{margin:0 12px 6px} .req .rb{padding:6px 10px 0} .req .rf{padding:2px 10px 6px} .req h3{font-size:12px}
   .req .lt{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
   .req label.rs input::placeholder{color:var(--quiet);opacity:1}
@@ -493,7 +493,7 @@ article.mine h3{margin-left:28px}
     <div class="notice" id="firstNote" hidden></div>
     <div class="tray" id="tray" role="group" aria-label="Context that will be sent"></div>
     </div>
-    <div class="comp" id="comp"><div class="hint" id="hold" hidden></div><div id="edHome"><div class="ed in" id="ed" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Message to the agent" data-ph="Ask about your data… (@ to refer)"></div></div>
+    <div class="comp" id="comp"><div id="edHome"><div class="ed in" id="ed" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Message to the agent" data-ph="Ask about your data… (@ to refer)"></div></div>
       <div class="cfoot" id="cfoot"></div></div>
   </section>
   <div class="scrim" id="scrim" hidden></div>
@@ -684,7 +684,7 @@ const WORDS = {
   unreg: ["Not registered", "Studio does not keep the earlier contents of this file, so a change to it cannot be undone. Registering it keeps versions from then on."],
   mark: ["Agent mark", "What an agent session has pointed at on a record. It stays until you dismiss it or the agent replaces it."],
   effect: ["In effect", "Nobody has undone this change or changed it since the turn made it."],
-  stale: ["Stale", "A newer version exists. The reference names the version it was made on, and the agent reads that one."],
+  stale: ["Stale", "Points at an earlier version; a newer one exists. The reference names the version it was made on, and the agent reads that one."],
   preset: ["Preset", "What Codex may do in this session without asking you."],
   signedin: ["Signed in", "Codex is using your own OpenAI account. What you send goes to OpenAI under that account; Studio does not see your password."],
   tokens: ["Tokens", "Pieces of text that Codex reads and writes, about three quarters of a word each. The number is what Codex reported for this turn."],
@@ -803,7 +803,10 @@ function showPeek(anchor, html, pinned, o = {}) {
 }
 document.addEventListener("mouseover", (e) => { const a = e.target.closest && e.target.closest("[data-peek]"); if (!a || (PEEK && PEEK.anchor === a) || a === ESCQ) return; clearTimeout(peekTimer); if (PEEK && PEEK.pinned) return; peekTimer = setTimeout(() => { const h = peekHTML(a); h && showPeek(a, h, false); }, 260); });
 document.addEventListener("mouseout", (e) => { const a = e.target.closest && e.target.closest("[data-peek]"); if (!a) return; if (a === ESCQ && !(e.relatedTarget && a.contains(e.relatedTarget)) && a !== document.activeElement) ESCQ = null; clearTimeout(peekTimer); setTimeout(() => { if (PEEK && !PEEK.pinned && PEEK.anchor === a && !a.matches(":hover") && !PEEK.el.matches(":hover")) hidePeek(); }, 160); });
-document.addEventListener("focusin", (e) => { const a = e.target.closest && e.target.closest("[data-peek]"); if (ESCQ && a !== ESCQ) ESCQ = null; if (SUPP && a === SUPP || (a && a === ESCQ)) return; if (a && a.matches(":focus-visible") && !(PEEK && PEEK.pinned)) { const h = peekHTML(a); h && showPeek(a, h, false); } else if (PEEK && !(a && a === PEEK.anchor) && !PEEK.el.contains(e.target)) hidePeek(); });
+let KEYT = 0;      /* when the person last moved focus with a navigation key; any other key or a pointer press clears it */
+document.addEventListener("keydown", (e) => { KEYT = ["Tab", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"].includes(e.key) && !e.altKey && !e.ctrlKey && !e.metaKey ? performance.now() : 0; }, true);
+document.addEventListener("pointerdown", () => { KEYT = 0; }, true);
+document.addEventListener("focusin", (e) => { const a = e.target.closest && e.target.closest("[data-peek]"); if (ESCQ && a !== ESCQ) ESCQ = null; if (SUPP && a === SUPP || (a && a === ESCQ)) return; if (a && a.matches(":focus-visible") && performance.now() - KEYT < 400 && !(PEEK && PEEK.pinned)) { const h = peekHTML(a); h && showPeek(a, h, false); } else if (PEEK && !(a && a === PEEK.anchor) && !PEEK.el.contains(e.target)) hidePeek(); });
 
 let DLG = null;
 function dialog(o) {                       /* {title, body, actions:[{k,label,primary,danger}], onAction(k, el) -> false keeps it open} */
@@ -859,16 +862,21 @@ function dividerAria() {
    Under 480 px, or where the request's fixed parts (heading, command, Needs, answers, the covers line) would still not fit whole, the header, the request and the tray
    scroll with the turns in one scroller, with the request brought into view; only the composer stays. */
 let LASTREQ = null;
+const reqPinned = () => $("#agent").dataset.short === "1" && !$("#req").hidden;
+function stickBottom(sc) { if (reqPinned()) revealReq(); else sc.scrollTop = sc.scrollHeight; }
 function revealReq() { const a = $("#agent"), rq = $("#req"); if (a.dataset.short !== "1" || rq.hidden) return; const sc = $("#ascroll"); sc.scrollTop += rq.getBoundingClientRect().top - sc.getBoundingClientRect().top - 4; }
 function applyShort() {
   const a = $("#agent"), h = a.clientHeight; if (!h) return; const was = a.dataset.short === "1", sc = $("#ascroll"), st = sc.scrollTop;
   if (was) a.dataset.short = "0";                          /* measure side by side, so the answer does not depend on the mode the panel is in */
+  a.dataset.tight = "0";
   const rq = $("#req"), waiting = !rq.hidden, bh = (e) => { if (!e || e.hidden) return 0; const c = getComputedStyle(e); return e.offsetHeight + parseFloat(c.marginTop) + parseFloat(c.marginBottom); };
   let reqMin = 0; if (waiting) { const part = (s) => { const e = $(s, rq); return e ? e.offsetHeight : 0; }; const rb = $(".rb", rq), dd = rb && $("dd", rb), lh = (dd && parseFloat(getComputedStyle(dd).lineHeight)) || 19, three = Math.ceil(lh * 3), rsn = rb ? Math.max(24, Math.min(rb.scrollHeight, three) + 2) : 24; rq.style.setProperty("--rsn", rsn + "px"); reqMin = part(".rh") + part(".rk") + part(".rf") + 2 + rsn; rq.style.setProperty("--reqmin", reqMin + "px"); }
   a.dataset.req = waiting ? "1" : "0";
-  const need = bh($("#ahead")) + bh($("#other")) + (waiting ? reqMin + 8 : 0) + bh($("#firstNote")) + bh($("#tray")) + bh($("#comp")) + (waiting ? 72 : 120), short = h < 480 || need > h;
+  const sum = () => bh($("#ahead")) + bh($("#other")) + (waiting ? reqMin + 8 : 0) + bh($("#firstNote")) + bh($("#tray")) + bh($("#comp")) + bh($("#latest")) + (waiting ? 72 : 120);
+  let need = sum(); const tight = waiting && (h < 480 || need > h); if (tight) { a.dataset.tight = "1"; need = sum(); }
+  const short = h < 480 || need > h;
   a.dataset.short = short ? "1" : "0"; if (short) sc.scrollTop = st;
-  if (short !== was) { const l = $("#latest"); if (short) $("#comp").before(l); else $(".convwrap").after(l); if (short && waiting) setTimeout(revealReq, 0); }
+  if (short !== was && short && waiting) revealReq();
   a._need = need;
 }
 /* a toolbar and the selection bar are one row each; what does not fit goes into "···", the last item first */
@@ -1182,7 +1190,7 @@ document.addEventListener("click", (e) => {
 const ACT = { you: () => `<span class="who">${ic("user", "s")}You</span>`, agent: () => `<span class="who ag" data-peek="w:s1" tabindex="0">${ic("spark", "s")}Agent · s1</span>`, studio: (r) => `<span class="who">${ic("cog", "s")}Studio · ${r || "job 12"}</span>`, maybe: () => `<span class="who">${ic("spark", "s")}${PROB} Agent · s1</span>`, ext: () => `<span class="who">${ic("file", "s")}Changed outside Studio</span>` };
 function pushHist(h) { S.rev++; S.hist.unshift(Object.assign({ r: S.rev, time: nowT(), ts: Date.now() }, h)); if (S.dockOpen && S.dockTab === "history") renderDock(); }
 function seedHist() {
-  S.hist = [{ r: 13, actor: "ext", text: "Changed <b>analysis.py</b> outside Studio's tools. No agent turn was running: you or another program changed it", time: T_ANA, ts: Date.now() - 4 * 60000, kind: "file", note: 1 }, { r: 12, actor: "studio", who: "job 12", text: "Atlas inspection of <b>RNA-001</b> finished", time: T_J12, ts: Date.now() - 9 * 60000, kind: "job" },
+  S.hist = [{ r: 13, actor: "ext", text: "Changed <b>analysis.py</b> outside Studio's tools. No agent turn was running: you or another program changed it", time: T_ANA, ts: Date.now() - 4 * 60000, kind: "file", note: 1 }, { r: 12, actor: "studio", who: "job 12", text: `${W("insp")} of <b>RNA-001</b> finished`, time: T_J12, ts: Date.now() - 9 * 60000, kind: "job" },
     { r: 10, actor: "you", text: "Imported <b>rna-001.dbn</b> and <b>rna-001-model.cif</b>", time: T_DBN, ts: Date.now() - 30 * 60000, kind: "import" }, { r: 9, actor: "you", text: "Imported <b>riboswitch-set.csv</b> (412 records)", time: T_CSV, ts: Date.now() - 31 * 60000, kind: "import" }];
 }
 /* the Kind filter groups the row kinds: what changed, what ran, what the person decided, what was read */
@@ -1663,7 +1671,8 @@ function syncTlab() { const t = $("#tli"), sc = $("#tsc"); if (t && sc) t.style.
 /* the tracks take at most 40 % of the viewer body and scroll inside; the structure keeps a 200 px stage under its 34 px header; only if both cannot hold does the body scroll */
 function layoutRec() {
   const vb = $("#vb"), box = $("#tracksBox"); if (!vb || !box || !TG) return; const st = $("#struct"), dv = $("#dvT"), cs = getComputedStyle(vb), H = vb.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - ((o) => (o && o.offsetParent ? o.offsetHeight + 4 : 0))($("#ovs")), oneT = vb.dataset.one === "tracks";
-  const nat = TG.H + 2 + 16, lo = Math.min(96, nat), least = H - 12 - 236, hi = oneT ? H - 40 : st ? (S.trkExp ? Math.max(lo, least) : Math.min(Math.round(H * 0.4), least)) : H; let h = oneT ? Math.min(nat, hi) : S.trkExp ? nat : S.size.th || nat; if (!S.trkExp || oneT) h = Math.max(lo, Math.min(h, Math.max(lo, hi)));     /* pressed: the tracks get every row, the views below keep their least, and the body scrolls if both cannot be held */
+  const nat = TG.H + 2 + 16, lo = Math.min(96, nat), least = H - 12 - 236, leastX = H - 12 - 196, hi = oneT ? H - 40 : st ? (S.trkExp ? Math.max(lo, leastX) : Math.min(Math.round(H * 0.4), least)) : H; let h = oneT ? Math.min(nat, hi) : S.trkExp ? nat : S.size.th || nat; h = Math.max(lo, Math.min(h, Math.max(lo, hi)));     /* pressed: the tracks get the rows they need, the views below keep a 160 px stage under their header, and the tracks scroll in their own area when that is not enough */
+  vb.dataset.exp = S.trkExp && !oneT ? "1" : "0";
   box.style.height = h + "px";
   /* when the tracks are cut, the one the colours come from sits directly under Sequence; the order depends on the height alone */
   const cut = TG.H + 2 > h; if (cut !== !!S.trkCut) { S.trkCut = cut; buildTracks(); return; }
@@ -2049,7 +2058,7 @@ const byName = (b) => (b === "you" ? "You" : b === "agent" ? "Agent · s1" : b =
 function figHTML(t) {
   const f = S.art.fig; if (!f) return `<div class="vbody"><p class="quiet">Figure-2 does not exist.</p></div>`;
   const col = !t.ro && !!S.collision && !f.removed, ver = t.ro ? figVer(t.ver) : col ? figVer(S.collision.baseV) || figLast() : figLast(), cur = !t.ro, ch = f.changed, hasMany = f.vers.length > 1, show = cur && ch && !f.removed && !col, gone = cur && f.removed, z = S.figZoom || 1;
-  const rest = ver.restoredFrom ? "Restored to v" + ver.restoredFrom + " by You" : ver.note || "Changed by You";
+  const rest = ver.tookTheirs ? "Took theirs · the same as v" + ver.restoredFrom : ver.restoredFrom ? "Restored to v" + ver.restoredFrom + " by You" : ver.note || "Changed by You";
   const who = ver.by === "agent" ? `<span class="who ag" data-peek="w:s1" tabindex="0">${ic("spark", "s")}${ver.v === 1 ? "Created" : "Changed"} by Agent · s1 · ${ver.time}</span>` : ver.by === "maybe" ? `<span class="who ag">${ic("spark", "s")}Changed · ${prob("reported by")} Agent · s1 · ${ver.time}</span>` : `<span class="who">${ic("user", "s")}${rest} · ${ver.time}</span>`;
   /* what an agent changed is an item in the toolbar, never a bar that pushes the canvas down */
   const chgBtn = show ? `<button class="btn sm" id="bChg" data-act="chgmenu" data-fid="bChg" aria-haspopup="menu" title="${ch.maybe ? "Reported by Agent · s1:" : "Agent · s1 changed this:"} ${ch.idx < 0 ? "not yet looked at" : "at " + ch.places[ch.idx].label}">${ic("spark", "s")}Changed · ${ch.places.length} places</button>` : "";
@@ -2071,7 +2080,7 @@ function colAnswersHTML(p) {
   return a("colkeep", "Keep mine", `the figure as you had it (v${base}), with your caption, as v${n}; v${c.v} stays in History`, "colk", "colKeep") + a("coltake", "Take theirs", `the new figure and its caption, as v${n + 1}; yours is saved as v${n}`, "colt") + a("colboth", "Theirs with my caption", `the new figure (v${c.v}) with your caption, as v${n}; their caption stays in v${c.v}`, "colb");
 }
 function colDone(msg) {
-  S.collision = null; S.capDraft = null; if (S.cmp) S.cmp.draft = null; if (S.tab === "cmp:Figure-2") selectTab("fig:Figure-2", { open: true });
+  S.collision = null; S.capDraft = null; if (S.cmp) { const f = S.art.fig, cur = f && figLast(), prev = cur && f.vers.filter((x) => x.v < cur.v).pop(); S.cmp = prev ? { a: prev.v, b: cur.v, draft: null } : Object.assign(S.cmp, { draft: null }); } if (S.tab === "cmp:Figure-2") selectTab("fig:Figure-2", { open: true });
   renderTabs(); renderSide(); renderViewer(); renderInspector(); renderTurns(); renderTopDots(); tell(msg); focusEl("#capIn");
 }
 function chgMenu(btn) {
@@ -2105,7 +2114,7 @@ function colKeep() {
 function colTake() {
   const f = S.art.fig, c = S.collision, draft = S.capDraft; if (!f || !c || draft == null) return; const base = figVer(c.baseV) || figLast(), th = figVer(c.v), v = figNext();
   f.vers.push({ v, by: "you", variant: base.variant, cap: draft, time: nowT(), turn: null, note: "Saved when you took theirs" });
-  const v2 = figNext(); f.vers.push({ v: v2, by: "you", variant: th.variant, cap: th.cap, time: nowT(), restoredFrom: c.v, turn: null });
+  const v2 = figNext(); f.vers.push({ v: v2, by: "you", variant: th.variant, cap: th.cap, time: nowT(), restoredFrom: c.v, tookTheirs: true, turn: null });
   pushHist({ actor: "you", text: `Saved your caption on the figure of <b>Figure-2</b> v${base.v} as v${v}, when you took theirs`, kind: "artifact", restore: { art: "fig", v } });
   pushHist({ actor: "you", text: `Took the new figure and its caption: restored <b>Figure-2</b> v${c.v} as v${v2}`, kind: "artifact", restore: { art: "fig", v: v2 } });
   colDone(`Took theirs: Figure-2 is the new figure and its caption (v${c.v}), as v${v2}. Yours is saved as v${v}.`);
@@ -2128,7 +2137,7 @@ function openCompare(name) {
 }
 function cmpHTML(t) {
   const c = S.cmp || {}, A = figVer(c.a), B = figVer(c.b); if (!A || !B) return `<div class="vbody"><p>These versions do not exist.</p></div>`;
-  const col = (v, n) => `<div><h3 style="margin-bottom:6px">v${v.v} · ${byName(v.by)} · ${v.time}</h3><div class="paper">${figSVG(v.variant)}</div><p class="cap">${esc(v.cap)}</p>${n}</div>`;
+  const col = (v, n) => `<div><h3 style="margin-bottom:6px">v${v.v} · ${byName(v.by)} · ${v.time}${v.tookTheirs ? " · took theirs, the same as v" + v.restoredFrom : v.note ? " · " + esc(v.note.charAt(0).toLowerCase() + v.note.slice(1)) : ""}</h3><div class="paper">${figSVG(v.variant)}</div><p class="cap">${esc(v.cap)}</p>${n}</div>`;
   const mine = (v) => `<div><h3 style="margin-bottom:6px">Your caption, not saved · written on v${v.v}</h3><div class="paper">${figSVG(v.variant)}</div><p class="cap">${esc(c.draft)}</p></div>`;
   const diff = c.draft != null ? `<p><b>Differences:</b> ${A.variant !== B.variant ? "panel B, and " : ""}the caption: yours is not saved, theirs is v${B.v}.</p>` : A.variant !== B.variant || A.cap !== B.cap ? `<p><b>Differences:</b> ${A.variant !== B.variant ? "panel B" : ""}${A.variant !== B.variant && A.cap !== B.cap ? " and " : ""}${A.cap !== B.cap ? "the caption" : ""}.</p>` : `<p>The two versions look the same.</p>`;
   return `<div class="vbar"><div class="nm"><b>${esc(t.t)}</b><span class="quiet cap">${c.draft != null ? "your caption ↔ v" + B.v : "v" + A.v + " ↔ v" + B.v}</span></div><div class="ctl">${insBtn()}</div></div><div class="vbody in" id="vb">${diff}${S.collision && c.draft != null ? `<div class="colcmp" role="group" aria-label="Answers to the collision">${colAnswersHTML("c")}</div>` : ""}<div class="cols2">${c.draft != null ? mine(A) : col(A, "")}${col(B, "")}</div></div>`;
@@ -2178,7 +2187,7 @@ function reviewHTML(t) {
   else if (it.art === "cb") { const c = S.art.cb, v = c && c.vers.find((x) => x.v === it.v); right = v ? `<div class="cols2">${side("Before", `<p class="quiet">It did not exist.</p>`)}${side("After · v" + v.v, `<p class="cap">${v.n} of the ${figPoints().length} points drawn in panel B lie inside ${areaText(v.area)} of Figure-2 v${v.figV}; these are their records. The first rows:</p>${cbMini(v, 5)}`)}</div>` : `<p class="quiet">This table does not exist.</p>`; }
   else if (it.art === "fig") { const after = figVer(it.v), before = it.from ? figVer(it.from) : null; right = `<div class="cols2">${side("Before" + (before ? " · v" + before.v : ""), before ? `<div class="paper">${figSVG(before.variant)}</div><p class="cap">${esc(before.cap)}</p>` : `<p class="quiet">It did not exist.</p>`)}${side("After · v" + after.v, `<div class="paper">${figSVG(after.variant)}</div><p class="cap">${esc(after.cap)}</p>`)}</div>`; }
   else if (it.mark) { const mk = S.marks.find((x) => x.id === it.mark.id); right = `<p>Agent · s1 marked <b>${esc(it.name)}</b>${mk && mk.dismissed ? "; you dismissed the mark" : ""}. A mark is Studio's, so Undo can dismiss it, and it can be brought back.</p>`; }
-  else if (it.file) { const fl = S.files && S.files[it.file], code = PY[it.file] || ""; right = `<p><b>${esc(it.file)}</b> was changed with the agent's own tools, not through Studio. ${HOW.free}. ${it.file === "umap.py" ? "It reads data/sae_14647.npy, which it does not change, and writes cache/umap.npy and results/Figure-2.svg, the file Figure-2 v1 was made from. " : ""}${fl && fl.reg ? `It is ${W("registered", "registered")} now, so later changes are kept.` : `It is ${W("unreg", "not registered")}, so Studio does not keep its earlier contents and cannot undo this.`}</p>${code ? `<pre class="code" tabindex="0" aria-label="Contents of ${esc(it.file)}">${esc(code)}</pre>` : ""}`; }
+  else if (it.file) { const fl = S.files && S.files[it.file], code = PY[it.file] || ""; right = `<p><b>${esc(it.file)}</b> was changed with the agent's own tools, not through Studio. ${HOW.free}. ${it.file === "umap.py" || it.file === "pca.py" ? `It reads riboswitch-set.csv, which it does not change, and writes cache/${it.file === "pca.py" ? "pca" : "umap"}.npy and results/Figure-2.svg, the file Figure-2 v1 was made from. ` : ""}${fl && fl.reg ? `It is ${W("registered", "registered")} now, so later changes are kept.` : `It is ${W("unreg", "not registered")}, so Studio does not keep its earlier contents and cannot undo this.`}</p>${code ? `<pre class="code" tabindex="0" aria-label="Contents of ${esc(it.file)}">${esc(code)}</pre>` : ""}`; }
   else if (it.pkg) { const pk = turn.sum.pkg, un = ".venv/bin/pip uninstall " + pk.map((p) => p.split(" ")[0]).join(" "); right = `<p>The agent installed ${pk.length > 1 ? pk.length + " packages" : "a package"} into the project environment (.venv): ${pk.map((p) => `<b>${esc(p)}</b>`).join(", ")}${pk.length > 1 ? `. ${esc(pk[0].split(" ")[0])} is what the agent asked for; the rest are what it depends on` : ""}. Studio cannot undo it. To remove ${pk.length > 1 ? "them" : "it"}, run this in a terminal:</p><div class="cmdcopy"><code class="mono">${esc(un)}</code><button class="btn sm" data-copy="${esc(un)}" data-fid="cpun">Copy</button></div><p><button class="btn sm" data-act="openterm" data-fid="oterm">Open terminal</button></p>`; }
   else if (it.read) right = `<p><b>${esc(capF(it.read.rd))}</b> was read, and what was read went to OpenAI through Codex, under your own account.</p><p class="quiet">${esc(it.read.text)} · ${esc(HOW[it.read.how] || HOW.free)}.</p>`;
   else if (it.cmds) right = `<p>The commands of turn ${turn.n}, in the order they came up. Studio keeps the list in History; it cannot undo what a command did.</p><ul class="runs" style="list-style:none;padding:0;margin:0">${(turn.sum.runs || []).map((x) => `<li style="margin-bottom:10px"><b class="mono">${esc(x.text)}</b> · ${x.st === "done" ? "done" : x.st}${x.dur ? " · " + x.dur : ""}<br><span class="quiet">${esc(HOW[x.how || "free"])}${x.wrote ? ". Wrote " + x.wrote.map(esc).join(" and ") : ""}</span>${x.out && (x.st === "done" || x.st === "failed") ? `<pre class="code" tabindex="0" aria-label="Output of ${esc(x.text)}">${esc(x.out)}</pre>` : ""}</li>`).join("")}</ul>`;
@@ -2199,7 +2208,7 @@ function renderInspector() {
     body += `<h3>Record</h3>${dl([["Name", rec.id], ["Version", rec.ver], ["Length", rec.n + " nt"], ["Dataset", "riboswitch-set.csv"], ["Structures", rec.pt ? "rna-001.dbn (2D), rna-001-model.cif (3D)" : "None for this record"], ["Made by", "You, imported at " + T_CSV]])}`;
     const ms = marksFor(rec.id); body += `<h3>${W("mark", "Agent marks")}</h3>${ms.length ? ms.map((m) => `<p>Agent · s1 · ${rr(m.ranges)}${m.dismissed ? " (dismissed)" : ""}</p>`).join("") : `<p class="quiet">None.</p>`}`;
   } else if (t.k === "fig" && S.art.fig) {
-    const f = S.art.fig; body = areaInsp() + `<h3>Figure-2</h3>${dl([["Kind", W("artifact", "Artifact") + " · figure"]])}<h3>Versions</h3>${[...f.vers].reverse().map((v) => `<p><b>v${v.v}</b> · ${byName(v.by)} · ${v.time}${v.restoredFrom ? " · restored from v" + v.restoredFrom : ""}${v.note ? " · " + v.note : ""}<br><button class="lnk" data-go="fig:Figure-2@${v.v}" data-fid="iv:${v.v}">Open at this version</button></p>`).join("")}<h3>Provenance</h3>${[...f.vers].reverse().map((v) => `<h4 class="ph">v${v.v}</h4>${dl([["Made by", byName(v.by) + (v.turn ? ", turn " + v.turn : "")], v.restoredFrom ? ["Origin", "Restored from v" + v.restoredFrom] : v.by === "you" ? ["Origin", "A caption saved in the viewer, on v" + (v.v - 1)] : v.v === 1 ? ["Origin", "umap.py (not registered), RNA-001 v1, feature 14647 · command <span class=\"mono\">python umap.py</span>"] : ["Origin", "Changed from v" + (v.v - 1) + (v.by === "maybe" ? ", through the agent's own tools" : ", through Studio's tools")]])}`).join("")}${dl([["Reference (current)", `<span class="mono quiet">${esc(refStrRes("Figure-2", figLast().v))}</span>`]])}${f.removed ? `<p><b>Removed by Undo.</b></p>` : ""}`;
+    const f = S.art.fig; body = areaInsp() + `<h3>Figure-2</h3>${dl([["Kind", W("artifact", "Artifact") + " · figure"]])}<h3>Versions</h3>${[...f.vers].reverse().map((v) => `<p><b>v${v.v}</b> · ${byName(v.by)} · ${v.time}${v.tookTheirs ? " · took theirs, the same as v" + v.restoredFrom : v.restoredFrom ? " · restored from v" + v.restoredFrom : ""}${v.note ? " · " + v.note : ""}<br><button class="lnk" data-go="fig:Figure-2@${v.v}" data-fid="iv:${v.v}">Open at this version</button></p>`).join("")}<h3>Provenance</h3>${[...f.vers].reverse().map((v) => `<h4 class="ph">v${v.v}</h4>${dl([["Made by", byName(v.by) + (v.turn ? ", turn " + v.turn : "")], v.restoredFrom ? ["Origin", "Restored from v" + v.restoredFrom] : v.by === "you" ? ["Origin", "A caption saved in the viewer, on v" + (v.v - 1)] : v.v === 1 ? ["Origin", "umap.py (not registered), RNA-001 v1, feature 14647 · command <span class=\"mono\">python umap.py</span>"] : ["Origin", "Changed from v" + (v.v - 1) + (v.by === "maybe" ? ", through the agent's own tools" : ", through Studio's tools")]])}`).join("")}${dl([["Reference (current)", `<span class="mono quiet">${esc(refStrRes("Figure-2", figLast().v))}</span>`]])}${f.removed ? `<p><b>Removed by Undo.</b></p>` : ""}`;
   } else if (t.k === "tbl") body = inspTbl();
   else if (t.k === "code") body = dl([["Name", esc(t.t)], ["Kind", W("artifact", "Artifact") + " · script"], ["Made by", t.art === "umap.py" ? "Reported by Agent · s1, in turn 1" : "Changed outside Studio"], ["Version", t.art === "umap.py" && S.files && S.files["umap.py"] && S.files["umap.py"].reg ? "v1 · " + W("registered", "registered") : W("unreg", "not registered")], ["Reference", `<span class="mono quiet">${esc(refStrRes(t.art))}</span>`]]);
   else body = dl([["Name", esc(t.t)], ["Kind", t.k]]);
@@ -2409,14 +2418,14 @@ function figPoints() { if (FPTS) return FPTS; const r = lcg(11), out = []; for (
 const rowObj = (i) => { const s = mkSel("riboswitch-set.csv", [[i + 1, i + 1]]); return { kind: "sel", rows: true, tab: "ds:riboswitch-set.csv", rec: null, ranges: s.ranges, label: DSALL[i].id, ver: "v1", ref: refStrSel(s) }; };
 const msgAreaRef = (msg) => msg.chips.concat(msg.parts.filter((p) => p.t === "ref").map((p) => p.id)).map((id) => REFS[id]).find((o) => o && o.area);
 /* a message about an area gets the area answer; until Figure-2 exists every message asks again for the same figure; after it, the next two messages are the change and the question that outlives its turn */
-function scriptFor(msg) { if (msgAreaRef(msg)) return "area"; if (!S.art.fig) return S.denied && !/umap|install/i.test(msg.parts.filter((p) => p.t === "text").map((p) => p.v).join(" ")) ? "pca" : 1; S.laterN = (S.laterN || 0) + 1; return Math.min(1 + S.laterN, 3); }
+function scriptFor(msg) { if (msgAreaRef(msg)) return "area"; const said = msg.parts.filter((p) => p.t === "text").map((p) => p.v).join(" "); if (!S.art.fig) return S.denied && !/umap|install/i.test(said) ? "pca" : 1; if (S.art.fig && !S.art.fig.removed && figMethod() === "pca" && !S.umapInst && /umap|install/i.test(said)) return "umap-later"; S.laterN = (S.laterN || 0) + 1; return Math.min(1 + S.laterN, 3); }
 const RP1 = () => figPoints()[0];
 const inRect = (rc, p) => p[0] >= rc.x && p[0] <= rc.x + rc.w && p[1] >= rc.y && p[1] <= rc.y + rc.h;
 async function scriptArea(t) {
   const g = newGroup(t); await pause(t, 500); const f = S.art.fig, ao = msgAreaRef(t.msg), rc = ao.area, fv = ao.figV, M = METHOD[figMethod()];
   for (const id of t.msg.chips) { const o = REFS[id]; if (o.kind === "view") await doRow(t, g, viewRow(o, 600)); else if (o.area) await doRow(t, g, { kind: "read", text: `Read ${areaText(o.area)} of Figure-2 v${o.figV}`, rd: `${areaText(o.area)} of Figure-2 v${o.figV}`, note: "The pixels, through Studio", ms: 900 }); else await doRow(t, g, { kind: "read", text: "Read " + o.label, note: "A reference, read through Studio", ms: 700 }); }
   if (!f || f.removed) { prose(t, `<p>Figure-2 does not exist now: it was removed by Undo. Restore it from its tab or from History, and select the area again.</p>`); return; }
-  await doRow(t, g, { kind: "read", text: `Read riboswitch-set.csv (412 records) and the ${M.name} coordinates`, rd: `riboswitch-set.csv (412 records) and the ${M.name} coordinates of the 72 points drawn`, ms: 900 });
+  await doRow(t, g, { kind: "read", text: "Read riboswitch-set.csv (412 records)", ms: 600 }); await doRow(t, g, { kind: "read", text: `Read the ${M.name} coordinates of the 72 points drawn`, rd: `the ${M.name} coordinates of the 72 points drawn`, ms: 600 });
   /* everything below is counted from the points as drawn in panel B */
   const all = figPoints(), pts = all.filter((p) => inRect(rc, p)), idx = pts.map((p) => p[3]).sort((a, b) => a - b), total = idx.length, N = all.length, per = [0, 1, 2].map((k) => pts.filter((p) => p[2] === k).length), in1 = inRect(rc, RP1());
   const r1 = `RNA-001 ${in1 ? "is inside" : "is not inside"} this area: its point, ringed in panel B, lies ${in1 ? "in" : "outside"} it.`;
@@ -2445,13 +2454,13 @@ const refIcon = (o) => (o.area ? "chart" : o.rows ? "table" : o.kind === "mark" 
 const verText = (o) => (o.ver == null || o.ver === "" ? "" : typeof o.ver === "number" ? "v" + o.ver : o.ver);
 function refState(o) {
   if (!(o.tab && o.tab.startsWith("fig:") && S.art.fig)) return null;
-  if (S.art.fig.removed) return { stale: true, text: "removed" };
-  if (typeof o.ver === "number" && o.ver < figLast().v) return { stale: true, text: `stale · v${o.ver}, now v${figLast().v}` };
+  if (S.art.fig.removed) return { stale: true, text: "removed", peek: "st:rm" };
+  if (typeof o.ver === "number" && o.ver < figLast().v) return { stale: true, text: `stale · v${o.ver}, now v${figLast().v}`, peek: `st:${o.ver}:${figLast().v}` };
   return null;
 }
 function refChipHTML(id) {
   const o = REFS[id]; if (!o) return ""; const st = refState(o), v = st ? st.text : verText(o);
-  return `<button class="chip inl ${o.kind === "mark" ? "ag" : ""} ${st ? "stale" : ""}" data-ref="${id}" data-peek="ref:${id}" data-fid="ref:${id}">${ic(refIcon(o))}<span class="l">${esc(o.label)}</span>${v ? `<span class="sr">, </span><em>${esc(v)}</em>` : ""}</button>`;
+  return `<button class="chip inl ${o.kind === "mark" ? "ag" : ""} ${st ? "stale" : ""}" data-ref="${id}" data-peek="ref:${id}" data-fid="ref:${id}">${ic(refIcon(o))}<span class="l">${esc(o.label)}</span>${v ? `<span class="sr">, </span><em${st ? ` data-peek="${st.peek}"` : ""}>${esc(v)}</em>` : ""}</button>`;
 }
 const expand = (h) => h.replace(/\[\[(r\d+)\]\]/g, (m, id) => refChipHTML(id));
 const selRefObj = (s, label) => s.kind === "area" ? { kind: "sel", area: s.rect, figV: s.figV, tab: "fig:Figure-2", rec: null, ranges: [], label: label || shortSel(s), ver: s.figV, ref: refStrSel(s) } : ({ kind: "sel", rec: REC[s.res] ? s.res : null, tab: REC[s.res] ? null : "ds:" + s.res, ranges: s.ranges, label: label || shortSel(s), ver: s.ver, ref: refStrSel(s), rows: s.kind === "rows" });
@@ -2472,6 +2481,7 @@ function peekObj(a) {
 }
 function peekHTML(a, pinned) {
   if (a.dataset.peek.startsWith("w:")) return wordPeek(a.dataset.peek.slice(2));
+  if (a.dataset.peek.startsWith("st:")) { const [, x, y] = a.dataset.peek.split(":"); return x === "rm" ? `<h4>Removed</h4><p>Figure-2 was removed by Undo, so this reference points at nothing until it is restored.</p>` : `<h4>Stale</h4><p>Points at v${esc(x)}; the newest is v${esc(y)}. The reference names the version it was made on, and the agent reads that one.</p>`; }
   if (a.dataset.peek === "prob") return `<h4>Reported by Codex</h4><p>Codex said it wrote this file with its own tools, for Agent · s1. Studio saw the file change and did not make the change itself.</p>`;
   if (a.dataset.peek.startsWith("trk:")) return trkPeekHTML(a.dataset.peek.slice(4));
   const o = peekObj(a); if (!o) return ""; const st = refState(o), mk = a.dataset.peek.startsWith("mark");
@@ -2483,7 +2493,7 @@ function peekHTML(a, pinned) {
   else if (o.kind === "sel") inMsg = `The row numbers: ${esc(rr(o.ranges))}.`;
   else inMsg = `Nothing. Sent as a reference. The agent reads it through Studio, and each read is shown.`;
   const sentRef = o.kind === "view" ? "" : `<p class="cap quiet">${o.area ? "The message sends the figure's reference with this rectangle. The agent reads the pixels through Studio." : o.kind === "sel" || o.kind === "mark" ? "The record and its tracks are sent as a reference. The agent reads them through Studio, and each read is shown." : ""}</p>`;
-  const wordNote = (o.kind === "mark" ? `<p class="cap quiet">${esc(WORDS.mark[1])}</p>` : "") + (st ? `<p class="cap quiet">${esc(WORDS.stale[1])}</p>` : "");
+  const wordNote = (o.kind === "mark" ? `<p class="cap quiet">${esc(WORDS.mark[1])}</p>` : "") + (st ? `<p class="cap quiet">${st.peek === "st:rm" ? "Figure-2 was removed by Undo." : esc("Points at v" + st.peek.split(":")[1] + "; the newest is v" + st.peek.split(":")[2] + ". The agent reads the version it points at.")}</p>` : "");
   const held = a.dataset.peek === "t:sel" && T.sel && !T.sel.following && !T.sel.pinned && T.sel.held ? `<p class="cap">${T.sel.held === "write" ? "Held as it was when you began to write." : "Held as it was when you added the other item."} A new selection is offered, not attached.</p>` : "";
   const origin = mk ? `<dt>Made by</dt><dd>Agent · s1, turn ${(S.marks.find((q) => q.id === o.markId) || {}).turn || 1}</dd>` : "";
   return wordNote + `<h4>${ic(refIcon(o))}${esc(o.label)}</h4><dl>${o.kind === "view" ? "" : `<dt>Reference</dt><dd class="refs">${esc(o.ref || "")}</dd><dt>Version</dt><dd>${esc(verText(o) || "none")}${st ? " · now v" + figLast().v : ""}</dd>`}${origin}${o.area ? `<dt>Crop</dt><dd class="crop">${cropSVG(o)}</dd>` : ""}<dt>Sent in the message</dt><dd>${inMsg}</dd></dl>${sentRef}${held}${st ? `<p class="cap">A newer version exists. Clicking opens the version it holds, read-only.</p>` : ""}${pinned && o.kind !== "view" ? `<div class="gr"><button class="btn sm" data-pk="open" data-fid="pkopen">Open in canvas</button></div>` : ""}${pinned && o.kind === "view" && T.shared && a.closest("#tray") ? `<div class="gr"><button class="btn sm" data-pk="stop" data-fid="pkstop">Stop sharing</button></div>` : ""}`;
@@ -2538,9 +2548,9 @@ function addResChip(name) { addExtra(resObj(name), false); }
 function addMarkChip(m) { if (T.extras.some((x) => x.markId === m.id)) { tell("That agent mark is already in the message"); return; } addExtra(markObj(m), false); }
 function trayChipsHTML() {
   const out = [];
-  if (T.sel) { const s = T.sel, fol = s.following && !s.pinned, lab = (fol ? "Selection · " : "") + shortSel(s.sel), sst = s.sel.kind === "area" ? refState({ tab: "fig:Figure-2", ver: s.sel.figV }) : null;       /* only the live chip says Selection: a frozen one is named by what it holds; an area of an older figure is stale */ out.push(`<span class="chip sel ${fol ? "fol" : ""} ${sst ? "stale" : ""}" data-cid="sel"><button class="lk" data-peek="t:sel" data-fid="tc:sel" aria-haspopup="dialog">${fol ? ic("follow") + '<span class="sr">Following the selection. </span>' : ""}<span class="l">${esc(lab)}</span><span class="sr">, </span><em>${esc(sst ? sst.text : s.sel.ver)}</em></button><button class="pn" data-pin="1" data-fid="tp:sel" aria-pressed="${s.pinned}" aria-label="Pin: keep this selection when the selection changes" data-peek="w:pin">${ic("pin")}</button><button class="x" data-rm="sel" data-fid="tx:sel" aria-label="Remove ${esc(lab)} from the message">${ic("x", "s")}</button></span>`); }
+  if (T.sel) { const s = T.sel, fol = s.following && !s.pinned, lab = (fol ? "Selection · " : "") + shortSel(s.sel), sst = s.sel.kind === "area" ? refState({ tab: "fig:Figure-2", ver: s.sel.figV }) : null;       /* only the live chip says Selection: a frozen one is named by what it holds; an area of an older figure is stale */ out.push(`<span class="chip sel ${fol ? "fol" : ""} ${sst ? "stale" : ""}" data-cid="sel"><button class="lk" data-peek="t:sel" data-fid="tc:sel" aria-haspopup="dialog">${fol ? ic("follow") + '<span class="sr">Following the selection. </span>' : ""}<span class="l">${esc(lab)}</span><span class="sr">, </span><em${sst ? ` data-peek="${sst.peek}"` : ""}>${esc(sst ? sst.text : s.sel.ver)}</em></button><button class="pn" data-pin="1" data-fid="tp:sel" aria-pressed="${s.pinned}" aria-label="Pin: keep this selection when the selection changes" data-peek="w:pin">${ic("pin")}</button><button class="x" data-rm="sel" data-fid="tx:sel" aria-label="Remove ${esc(lab)} from the message">${ic("x", "s")}</button></span>`); }
   if (T.view) { const v = viewObj(); out.push(`<span class="chip" data-cid="view"><button class="lk" data-peek="t:view" data-fid="tc:view" aria-haspopup="dialog">${ic("eye")}<span class="l">${esc(v.label)}</span></button>${T.shared ? "" : `<button class="x" data-rm="view" data-fid="tx:view" aria-label="Remove ${esc(v.label)} from the message">${ic("x", "s")}</button>`}</span>`); }
-  for (const x of T.extras) { const st = refState(x), v = st ? st.text : verText(x); out.push(`<span class="chip ${x.kind === "mark" ? "ag" : ""} ${st ? "stale" : ""}" data-cid="${x.id}"><button class="lk" data-peek="t:x:${x.id}" data-fid="tc:${x.id}" aria-haspopup="dialog">${ic(refIcon(x))}<span class="l">${esc(x.label)}</span>${v ? `<span class="sr">, </span><em>${esc(v)}</em>` : ""}</button><button class="x" data-rm="${x.id}" data-fid="tx:${x.id}" aria-label="Remove ${esc(x.label)} from the message">${ic("x", "s")}</button></span>`); }
+  for (const x of T.extras) { const st = refState(x), v = st ? st.text : verText(x); out.push(`<span class="chip ${x.kind === "mark" ? "ag" : ""} ${st ? "stale" : ""}" data-cid="${x.id}"><button class="lk" data-peek="t:x:${x.id}" data-fid="tc:${x.id}" aria-haspopup="dialog">${ic(refIcon(x))}<span class="l">${esc(x.label)}</span>${v ? `<span class="sr">, </span><em${st ? ` data-peek="${st.peek}"` : ""}>${esc(v)}</em>` : ""}</button><button class="x" data-rm="${x.id}" data-fid="tx:${x.id}" aria-label="Remove ${esc(x.label)} from the message">${ic("x", "s")}</button></span>`); }
   return out;
 }
 function fitTray(n) {
@@ -2641,8 +2651,8 @@ function focusComposer() {
 function renderComposer() {
   if (!window.__ready) return; const run = S.running, reason = sendReason(), first = S.first, wait = run && run.status === "waiting", n = pendingN();
   const note = $("#firstNote"), NOTE = "This message and its context go to OpenAI through Codex, under your own account. Under the preset Default the agent reads, writes and runs commands inside this project folder without asking, and what it reads goes to OpenAI too. It asks before using the network or leaving the folder."; note.hidden = !first; if (first) note.textContent = NOTE; const cn = $("#cNote"); if (cn) { cn.hidden = !first; cn.textContent = first ? NOTE : ""; }
-  const hold = $("#hold"); hold.hidden = !run; hold.textContent = run ? "Messages you send now wait until this turn ends." : "";
-  setHTML($("#cfoot"), `<button class="mini" id="mdl" data-fid="mdl" aria-haspopup="menu">Codex · ${S.model} ${ic("down", "s")}</button><button class="mini" id="prs" data-fid="prs" data-peek="w:preset" aria-haspopup="menu">Preset: Default ${ic("down", "s")}</button><button class="mini" id="att" data-fid="att" aria-haspopup="menu">${ic("plus", "s")}Attach</button><span class="sp"></span>${reason ? `<span class="rsn" id="why">${reason}</span>` : ""}${run ? `<button class="btn sm" id="bStop" data-fid="bStop">${ic("stop", "s")}Stop <kbd>${kl(".")}</kbd></button>` : ""}<button class="btn primary" id="bSend" data-fid="bSend" aria-disabled="${!!reason}" ${reason ? 'aria-describedby="why"' : ""}>${first ? "Send to Codex" : "Send"}</button>`);
+  $("#agent").dataset.run = run ? "1" : "0";
+  setHTML($("#cfoot"), `<div class="cf1"><button class="mini" id="mdl" data-fid="mdl" aria-haspopup="menu">Codex · ${S.model} ${ic("down", "s")}</button><button class="mini" id="prs" data-fid="prs" data-peek="w:preset" aria-haspopup="menu">Preset: Default ${ic("down", "s")}</button><button class="mini" id="att" data-fid="att" aria-haspopup="menu">${ic("plus", "s")}Attach</button></div><div class="cf2">${reason ? `<span class="rsn" id="why">${reason}</span>` : run ? `<span class="rsn" id="why3">Sent when this turn ends</span>` : ""}<span class="go"><button class="btn sm" id="bStop" data-fid="bStop"${run ? "" : ' disabled aria-hidden="true" tabindex="-1"'}>${ic("stop", "s")}Stop <kbd>${kl(".")}</kbd></button><button class="btn primary" id="bSend" data-fid="bSend" aria-disabled="${!!reason}" ${reason ? 'aria-describedby="why"' : run ? 'aria-describedby="why3"' : ""}>${first ? "Send to Codex" : "Send"}</button></span></div>`);
   const cc = $("#cCnt"); if (cc) { const c = trayCount(); const key = T.sel ? T.sel.sel.res + ":" + rrA(T.sel.sel.ranges) : ""; if (key !== T.key) { T.key = key; if (key) { T.addedAt = Date.now(); clearTimeout(T.addT); T.addT = setTimeout(() => renderComposer(), 4100); } } const add = T.sel && Date.now() - (T.addedAt || 0) < 4000 ? " · Added" : ""; cc.innerHTML = `${ic("plus", "s")}${c} chip${c === 1 ? "" : "s"}${add}`; cc.setAttribute("aria-label", c + " context chip" + (c === 1 ? "" : "s") + (add ? ", the selection was added" : "") + ". Open the agent view"); }
   const cs = $("#cSend"); if (cs) { cs.setAttribute("aria-disabled", !!reason); cs.innerHTML = first ? "Send to Codex" : "Send"; cs.setAttribute("aria-label", first ? "Send to Codex" : "Send"); cs.title = reason; }
   const lv = $("#cLive"); if (lv) setHTML(lv, `${run ? `<i class="pulse ${wait ? "still" : ""}"></i><span>${wait ? "Waiting for your decision" : "Running"}: ${esc(run.liveText || "")}</span><button class="btn sm" data-cs="stop" data-fid="csStop">Stop</button>` : ""}${n ? `<span>${n} request${n === 1 ? "" : "s"} waiting</span><button class="lnk" data-cs="show" data-fid="csShow">Show</button>` : ""}${reason && !run && !n ? `<span class="quiet" id="why2">${reason}</span>` : ""}`);
@@ -2766,7 +2776,7 @@ function openPerms(anchor) {
 /* ---------- requests ---------- */
 const pendingReqs = () => S.turns.flatMap((t) => (t.reqs || []).filter((r) => !r.done));
 function renderReq() {
-  const box = $("#req"), L = pendingReqs(); if (!L.length) { box.hidden = true; box.innerHTML = ""; return; }
+  const box = $("#req"), L = pendingReqs(); if (!L.length) { const was = !box.hidden; box.hidden = true; box.innerHTML = ""; if (was) { LASTREQ = null; renderTurns(); fitTray($$("#tray .chip").length); applyShort(); } return; }
   S.reqIdx = clamp(S.reqIdx || 0, 0, L.length - 1); box.hidden = false; const r = L[S.reqIdx], i = S.reqIdx, ws = r.type === "ws", ended = !["running", "waiting"].includes(r.turn.status);
   const armed = !!r.armAt && Date.now() < r.armAt, lead = r.lead === "again" ? "Asked again" : r.lead === "next" ? "Next request" : "", dis = armed ? ' aria-disabled="true"' : "";
   const row = ([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`, pin = r.dl.filter(([a]) => a !== "Agent's reason"), why = r.dl.filter(([a]) => a === "Agent's reason");
@@ -2779,9 +2789,10 @@ function renderReq() {
   const rb = $("#rb"); if (rb) rb.onscroll = reqMore; reqMore();
   if (r.denying && (r.focusLine || inLine)) { const ip = $("[data-reason]", box); if (ip) { ip.focus(); ip.setSelectionRange(ip.value.length, ip.value.length); } r.focusLine = false; }
   else if (r.focusBack) { const bk = $("[data-ans=denyask]", box); if (bk) bk.focus(); r.focusBack = false; }
-  if (r !== LASTREQ) { LASTREQ = r; setTimeout(() => { applyShort(); revealReq(); }, 90); }
+  const fresh = r !== LASTREQ; if (fresh) { LASTREQ = r; applyShort(); }
   clearTimeout(ARMT); if (armed) ARMT = setTimeout(() => { if (pendingReqs()[S.reqIdx || 0] === r) renderReq(); }, r.armAt - Date.now() + 40);
-  fitTray($$("#tray .chip").length); if (typeof STUCK !== "undefined" && STUCK && !holdScroll()) { const b = SC(); b.scrollTop = b.scrollHeight; }
+  fitTray($$("#tray .chip").length); if (typeof STUCK !== "undefined" && STUCK && !holdScroll()) stickBottom(SC());
+  if (fresh) revealReq();
 }
 let ARMT = 0;
 /* run from the console: __assertRequest() -> { ok, failures, ... }. For a waiting request, every answer button, the covers line, the heading, the command and the Needs line must lie
@@ -2933,16 +2944,18 @@ function turnHTML(t, last) {
   return h;
 }
 const emptyHTML = () => `<div style="padding:8px 2px"><p class="quiet">No messages yet. Ask about your data; type <b>@</b> to refer to a record, a stem or a figure.</p><p><button class="btn" data-ex="1" data-fid="ex">Use an example question</button></p></div>`;
+let LATEST_T = 0;
+function setLatest(n) { const l = $("#latest"), b = $("#latestB"), was = !l.hidden; l.hidden = n <= 0; if (n <= 0) return; b.textContent = `Latest · ${n} new`; if (!was) { b.classList.add("fresh"); clearTimeout(LATEST_T); LATEST_T = setTimeout(() => b.classList.remove("fresh"), 450); } }
 function renderTurns() {
   if (!window.__ready) return; const box = $("#turns"), sc = SC(), hold = holdScroll() && !S.forceBottom, stick = (STUCK || S.forceBottom) && !hold, top = sc.scrollTop; if (hold) STUCK = false;
   setHTML(box, S.turns.length ? S.turns.map((t, i) => turnHTML(t, i === S.turns.length - 1)).join("") : emptyHTML());
-  const l = $("#latest"); if (stick) { sc.scrollTop = sc.scrollHeight; S.seen = itemCount(); l.hidden = true; } else { sc.scrollTop = top; const n = itemCount() - S.seen; l.hidden = n <= 0; $("#latestB").textContent = `Latest · ${n} new`; }
-  renderReq(); renderComposer(); renderTopDots(); if (stick) sc.scrollTop = sc.scrollHeight;
+  const l = $("#latest"); if (stick) { sc.scrollTop = sc.scrollHeight; S.seen = itemCount(); l.hidden = true; } else { sc.scrollTop = top; setLatest(itemCount() - S.seen); }
+  renderReq(); renderComposer(); renderTopDots(); if (stick) stickBottom(sc);
 }
 $("#latestB").addEventListener("click", () => { const b = SC(); b.scrollTop = b.scrollHeight; S.seen = itemCount(); $("#latest").hidden = true; });
 const onScr = () => { STUCK = atBottom(); if (STUCK && window.__ready) { S.seen = itemCount(); $("#latest").hidden = true; } };
 $("#turns").addEventListener("scroll", () => { if (SC() === $("#turns")) onScr(); }, { passive: true }); $("#ascroll").addEventListener("scroll", () => { if (SC() === $("#ascroll")) onScr(); }, { passive: true });
-if (window.ResizeObserver) { const ro = new ResizeObserver(() => { if (STUCK && !holdScroll()) { const b = SC(); b.scrollTop = b.scrollHeight; } }); ro.observe($("#turns")); ro.observe($("#ascroll")); }
+if (window.ResizeObserver) { const ro = new ResizeObserver(() => { if (STUCK && !holdScroll()) stickBottom(SC()); }); ro.observe($("#turns")); ro.observe($("#ascroll")); }
 setInterval(() => { const t = S.running; if (!t) return; $$("[data-gl]").forEach((e) => { const [n, gi] = e.dataset.gl.split(":").map(Number), tt = S.turns[n - 1], gr = tt && tt.items.find((i) => i.k === "grp" && i.id === gi); if (gr && gr.rows.some((r) => r.st === "running")) e.textContent = grpLabel(gr) + grpDur(gr); }); $$(".live .el").forEach((e) => { e.textContent = "· " + clk(Date.now() - (t.status === "waiting" ? t.waitStart : t.t0)); }); }, 1000);
 function liveUp(t) { const e = $("#turns .live .ln"); if (e) e.textContent = t.liveLine; else renderTurns(); }
 $("#turns").addEventListener("toggle", (e) => { const d = e.target; if (d.dataset && d.dataset.row) { const [n, g, r] = d.dataset.row.split(":").map(Number), t = S.turns[n - 1], gr = t && t.items.find((i) => i.k === "grp" && i.id === g); if (gr && gr.rows[r]) gr.rows[r].open = d.open; } }, true);
@@ -3060,6 +3073,19 @@ async function script1(t) {
 }
 /* after a refusal, the next message is answered with what is already installed, and asks for nothing */
 async function scriptPca(t) { await openingReads(t, PLAN.pca); await makeFigure(t, "pca"); }
+/* a later message that names umap or install: the request is raised again, and Figure-2 is left as it is */
+async function scriptUmapLater(t) {
+  const nv = figLast().v, still = (d) => `<p>${d} Figure-2 stays as it is: the PCA figure, v${nv}.</p>`;
+  prose(t, `<p>Figure-2 is drawn with PCA, and UMAP is not installed, so I will ask to install it. I will not change Figure-2 in this turn.</p>`);
+  const g = newGroup(t), r1 = await installStep(t, g, "umap-learn==0.5.7", "UMAP is not installed.", { fail: true });
+  const no = () => prose(t, `<p>Understood: I did not install it. Figure-2 stays as it is: the PCA figure, v${nv}. Run this yourself if you want UMAP, and tell me:</p><div class="cmdcopy"><code class="mono">${UMAPCMD}</code><button class="btn sm" data-copy="${UMAPCMD}" data-fid="cpcmd">Copy</button></div>`);
+  if (r1 === "denied") { no(); return; }
+  prose(t, `<p>The install timed out reaching pypi.org. I will run the same command again.</p>`);
+  const g3 = newGroup(t), r2 = await installStep(t, g3, "umap-learn==0.5.7", "The first attempt timed out.");
+  if (r2 === "denied") { no(); return; }
+  S.umapInst = true;
+  prose(t, still("umap-learn 0.5.7 is installed now.") + `<p>The scripted turns of this prototype are a figure, a change to it, and, once you have saved a caption of your own, a question that outlives its turn: none of them redraws Figure-2 with UMAP.</p>`);
+}
 function lookRequest(item) {
   const narrowAgent = MODE() === "narrow" && S.view === "agent", inCanvas = !!document.activeElement && $("#canvas").contains(document.activeElement);
   if (!(S.follow && !narrowAgent)) return; if (S.followPaused && inCanvas) { S.look = { tab: item.tab, label: "Figure-2" }; return; }
@@ -3128,7 +3154,7 @@ function lateAnswer(t, r, row, base, last, ans) {
 }
 async function runTurn(t) {
   S.running = t; renderTurns(); renderTopDots();
-  try { await (t.script === "area" ? scriptArea : t.script === "pca" ? scriptPca : [script1, script2, script3][Math.min(t.script, 3) - 1])(t); endTurn(t, "done"); } catch (e) { if (e !== STOP) console.error(e); endTurn(t, e === STOP ? "stopped" : "done"); }
+  try { await (t.script === "area" ? scriptArea : t.script === "pca" ? scriptPca : t.script === "umap-later" ? scriptUmapLater : [script1, script2, script3][Math.min(t.script, 3) - 1])(t); endTurn(t, "done"); } catch (e) { if (e !== STOP) console.error(e); endTurn(t, e === STOP ? "stopped" : "done"); }
 }
 function startTurn(msg) {
   if (!S.sess.name && !S.sess.edited) { const w = ((msg.parts || []).filter((p) => p.t === "text").map((p) => p.v).join(" ").replace(/\s+/g, " ").trim().split(" ").filter(Boolean)); if (w.length) { S.sess.name = w.slice(0, 6).join(" ") + (w.length > 6 ? "…" : ""); renderAHead(); } }
@@ -3182,7 +3208,7 @@ function init() {
   matchMedia("(prefers-color-scheme: light)").addEventListener("change", (e) => { if (!S.themeByUser) setTheme(e.matches ? "light" : "dark"); });
   const flag = () => { if (pendingN() && (document.hidden || !document.hasFocus())) { S.titleFlag = true; updateTitle(); } };
   window.addEventListener("blur", flag); document.addEventListener("visibilitychange", flag);
-  if (window.ResizeObserver) { let rt = 0; const ro = new ResizeObserver(() => { clearTimeout(rt); rt = setTimeout(() => { fitAHead(); fitTray($$("#tray .chip").length); applyShort(); }, 40); }); for (const s of ["#agent", "#ahead", "#req", "#firstNote", "#tray", "#hold", "#comp"]) ro.observe($(s));
+  if (window.ResizeObserver) { let rt = 0; const ro = new ResizeObserver(() => { clearTimeout(rt); rt = setTimeout(() => { fitAHead(); fitTray($$("#tray .chip").length); applyShort(); }, 40); }); for (const s of ["#agent", "#ahead", "#req", "#firstNote", "#tray", "#comp"]) ro.observe($(s));
     const rv = new ResizeObserver(() => { if (!rlRun) window.relayoutSoon(); }); for (const s of ["#viewer", "#vcol", "#agent"]) { const e = $(s); if (e) rv.observe(e); } }
 }
 init();
