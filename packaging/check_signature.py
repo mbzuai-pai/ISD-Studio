@@ -1,24 +1,29 @@
 """Check an installed package's code signature against the signers pinned in the repository.
 
-Usage: check_signature.py [--signers FILE] [PATH ...]
+Usage: ISD_BUILD_MODE=<mode> check_signature.py [--signers FILE] [PATH ...]
 
-Whether the package had to be signed comes from ``ISD_RELEASE_BUILD`` (``true`` or
-``false``), the workflow's release condition: a ``v*`` tag, or a manual run with
-**sign**. A release build of macOS or Windows must be signed; a Linux package never
-is. Who must have signed it comes from ``packaging/signers.json``, which is changed by
-pull request like any code and never by the build. A wrong certificate in the
-``release`` environment therefore fails here, however valid its signature.
+``ISD_BUILD_MODE`` is the mode that ``release_mode.py`` decided for the run:
+``signed``, ``unsigned-release`` or ``unsigned``; any other value fails. Who must have
+signed a signed build comes from ``packaging/signers.json``, which is changed by pull
+request like any code and never by the build. A wrong certificate in the ``release``
+environment therefore fails here, however valid its signature. A Linux package is never
+signed.
 
-- **macOS:** ``codesign --verify --deep --strict`` must pass, ``TeamIdentifier`` must
-  be the pinned ``apple_team_id``, the first ``Authority`` must be a
-  ``Developer ID Application:`` certificate and the hardened runtime must be on. The
-  Team ID does not depend on how ``APPLE_SIGNING_IDENTITY`` names the identity.
-- **Windows:** ``Get-AuthenticodeSignature`` must report ``Valid`` and the signer
-  certificate's subject must equal the pinned ``windows_subject``. The subject, not
-  the thumbprint: a certificate from a signing service is replaced often.
-- A release build fails while the pinned value for its system is empty.
-- **Any other build** is unsigned: macOS PATHs must carry a valid ad hoc signature
-  that seals them (arm64 needs one), and Windows PATHs must carry none.
+- **A signed build** of macOS or Windows fails while the pinned value for its system is
+  empty.
+
+  - **macOS:** ``codesign --verify --deep --strict`` must pass, ``TeamIdentifier`` must
+    be the pinned ``apple_team_id``, the first ``Authority`` must be a
+    ``Developer ID Application:`` certificate and the hardened runtime must be on. The
+    Team ID does not depend on how ``APPLE_SIGNING_IDENTITY`` names the identity.
+  - **Windows:** ``Get-AuthenticodeSignature`` must report ``Valid`` and the signer
+    certificate's subject must equal the pinned ``windows_subject``. The subject, not
+    the thumbprint: a certificate from a signing service is replaced often.
+
+- **An unsigned release** (a ``v*`` tag while ``signed_release`` in ``signers.json``
+  is false) and **any other build** are unsigned: macOS PATHs must carry a valid ad hoc
+  signature that seals them (arm64 needs one), and Windows PATHs must carry none. For
+  an unsigned release the output says that it is unsigned by that decision.
 
 The service's contents are checked separately, by a digest that ignores the signature
 (``inspect_package.py``, ``service_digest.py``).
@@ -35,6 +40,8 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+
+from release_mode import MODES, SIGNED, SWITCH, UNSIGNED_RELEASE
 
 SIGNERS = Path(__file__).with_name("signers.json")
 DEVELOPER_ID = "Developer ID Application:"
@@ -119,20 +126,20 @@ def parse_authenticode(shown: str) -> Signature:
     )
 
 
-def release_problems(
+def signed_problems(
     system: str, expected: str, signatures: dict[str, Signature]
 ) -> tuple[list[str], list[str]]:
-    """(problems, passes) for a release build of ``system``."""
+    """(problems, passes) for a signed build of ``system``."""
     key = "apple_team_id" if system == "macOS" else "windows_subject"
     found: list[str] = []
     passed: list[str] = []
     if not expected:
         found.append(
-            f"a release build must be signed, but {key} in {SIGNERS.name} is empty: "
+            f"this build must be signed, but {key} in {SIGNERS.name} is empty: "
             "record the signer there by pull request before the first signed build"
         )
     if not signatures:
-        found.append("a release build must be signed, but no file was checked")
+        found.append("this build must be signed, but no file was checked")
     for path, signature in signatures.items():
         if not signature.valid:
             problem = f"the signature is not valid ({signature.detail})"
@@ -163,16 +170,26 @@ def release_problems(
 
 def problems(
     system: str,
-    pinned: dict[str, str],
-    release: bool,
+    pinned: dict[str, object],
+    mode: str,
     signatures: dict[str, Signature],
 ) -> tuple[list[str], list[str]]:
     """(problems, passes) for the signatures of one installed package."""
-    if release and system in SIGNED_SYSTEMS:
+    if mode not in MODES:
+        return [f"unknown build mode {mode!r}; expected one of {', '.join(MODES)}"], []
+    if mode == SIGNED and system in SIGNED_SYSTEMS:
         key = "apple_team_id" if system == "macOS" else "windows_subject"
-        return release_problems(system, pinned.get(key, ""), signatures)
+        expected = pinned.get(key, "")
+        return signed_problems(
+            system, expected if isinstance(expected, str) else "", signatures
+        )
     found: list[str] = []
     passed: list[str] = []
+    if mode == UNSIGNED_RELEASE:
+        passed.append(
+            f"unsigned release: {SIGNERS.name} records {SWITCH}: false, so this release "
+            "is built and checked unsigned"
+        )
     for path, signature in signatures.items():
         if system == "macOS" and not signature.valid:
             found.append(f"{path}: the ad hoc seal is not valid ({signature.detail})")
@@ -194,12 +211,12 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     system = {"darwin": "macOS", "win32": "Windows"}.get(sys.platform, "Linux")
     pinned = json.loads(args.signers.read_text(encoding="utf-8"))
-    release = os.environ.get("ISD_RELEASE_BUILD") == "true"
+    mode = os.environ.get("ISD_BUILD_MODE", "")
     read = {"macOS": macos_signature, "Windows": windows_signature}.get(system)
     if args.paths and read is None:
         raise SystemExit(f"No signature check on {system}")
     signatures = {str(path): read(path) for path in args.paths} if read else {}
-    found, passed = problems(system, pinned, release, signatures)
+    found, passed = problems(system, pinned, mode, signatures)
     for line in passed:
         print(f"PASS: {line}", flush=True)
     if found:

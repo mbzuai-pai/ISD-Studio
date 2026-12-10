@@ -331,6 +331,7 @@ CodeDirectory v=20400 size=183789 flags=0x2(adhoc) hashes=5737+2 location=embedd
 Signature=adhoc
 TeamIdentifier=not set
 """
+UNSIGNED = "unsigned"
 PINNED = {
     "apple_team_id": "ABCDE12345",
     "windows_subject": "CN=Example Org, O=Example Org",
@@ -369,7 +370,7 @@ def test_authenticode_output_is_read() -> None:
 
 
 def test_a_macos_release_build_passes_with_the_pinned_team() -> None:
-    found, passed = check.problems("macOS", PINNED, True, macos(DEVELOPER_ID))
+    found, passed = check.problems("macOS", PINNED, check.SIGNED, macos(DEVELOPER_ID))
     assert found == [] and "Developer ID Application: Example Org" in passed[0]
 
 
@@ -398,60 +399,67 @@ def test_a_macos_release_build_passes_with_the_pinned_team() -> None:
 def test_a_macos_release_build_fails_without_the_pinned_developer_id(
     shown: str, pinned: dict[str, str], verified: bool, reason: str
 ) -> None:
-    found, passed = check.problems("macOS", pinned, True, macos(shown, verified))
+    found, passed = check.problems(
+        "macOS", pinned, check.SIGNED, macos(shown, verified)
+    )
     assert len(found) == 1 and reason in found[0] and passed == []
 
 
 def test_a_release_build_fails_while_the_signer_is_not_pinned() -> None:
     empty = {"apple_team_id": "", "windows_subject": ""}
-    found, _ = check.problems("macOS", empty, True, macos(SELF_SIGNED))
+    found, _ = check.problems("macOS", empty, check.SIGNED, macos(SELF_SIGNED))
     assert "apple_team_id in signers.json is empty" in found[0]
     windows = {"app.exe": check.Signature(valid=True, signer="CN=Anyone")}
-    found, _ = check.problems("Windows", empty, True, windows)
+    found, _ = check.problems("Windows", empty, check.SIGNED, windows)
     assert "windows_subject in signers.json is empty" in found[0]
 
 
 def test_a_windows_release_build_needs_the_pinned_subject() -> None:
     good = {"app.exe": check.Signature(valid=True, signer=PINNED["windows_subject"])}
-    assert check.problems("Windows", PINNED, True, good)[0] == []
+    assert check.problems("Windows", PINNED, check.SIGNED, good)[0] == []
     other = {"app.exe": check.Signature(valid=True, signer="CN=Someone else")}
     assert (
-        "pins 'CN=Example Org" in check.problems("Windows", PINNED, True, other)[0][0]
+        "pins 'CN=Example Org"
+        in check.problems("Windows", PINNED, check.SIGNED, other)[0][0]
     )
     untrusted = {"app.exe": check.Signature(False, PINNED["windows_subject"])}
-    assert "not valid" in check.problems("Windows", PINNED, True, untrusted)[0][0]
+    assert (
+        "not valid" in check.problems("Windows", PINNED, check.SIGNED, untrusted)[0][0]
+    )
     unsigned = {
         "app.exe": check.Signature(valid=False, signer=None, detail="NotSigned")
     }
-    assert check.problems("Windows", PINNED, True, unsigned)[0]
+    assert check.problems("Windows", PINNED, check.SIGNED, unsigned)[0]
 
 
 def test_a_release_build_with_nothing_to_check_fails() -> None:
-    assert check.problems("macOS", PINNED, True, {})[0]
+    assert check.problems("macOS", PINNED, check.SIGNED, {})[0]
 
 
 def test_other_builds_say_unsigned_and_pass() -> None:
-    found, passed = check.problems("macOS", PINNED, False, macos(ADHOC))
+    found, passed = check.problems("macOS", PINNED, UNSIGNED, macos(ADHOC))
     assert found == [] and "unsigned (a valid ad hoc signature seals it)" in passed[0]
     windows = {"app.exe": check.Signature(valid=False, signer=None, detail="NotSigned")}
-    assert check.problems("Windows", PINNED, False, windows) == (
+    assert check.problems("Windows", PINNED, UNSIGNED, windows) == (
         [],
         ["app.exe: unsigned"],
     )
-    found, passed = check.problems("Linux", PINNED, True, {})
+    found, passed = check.problems("Linux", PINNED, check.SIGNED, {})
     assert found == [] and "Linux packages carry no signature" in passed[0]
 
 
 def test_other_builds_fail_with_a_broken_seal_or_a_signer() -> None:
-    assert check.problems("macOS", PINNED, False, macos(ADHOC, verified=False))[0]
-    assert check.problems("macOS", PINNED, False, macos(DEVELOPER_ID))[0]
+    assert check.problems("macOS", PINNED, UNSIGNED, macos(ADHOC, verified=False))[0]
+    assert check.problems("macOS", PINNED, UNSIGNED, macos(DEVELOPER_ID))[0]
     signed = {"app.exe": check.Signature(valid=True, signer="CN=Example")}
-    assert check.problems("Windows", PINNED, False, signed)[0]
+    assert check.problems("Windows", PINNED, UNSIGNED, signed)[0]
 
 
-def test_the_pinned_signers_file_has_both_keys() -> None:
+def test_the_pinned_signers_file_has_the_switch_and_both_keys() -> None:
     import json
 
     pinned = json.loads((PACKAGING / "signers.json").read_text(encoding="utf-8"))
-    assert set(pinned) == {"apple_team_id", "windows_subject"}
-    assert all(isinstance(value, str) for value in pinned.values())
+    assert set(pinned) == {"signed_release", "apple_team_id", "windows_subject"}
+    assert isinstance(pinned["signed_release"], bool)
+    assert isinstance(pinned["apple_team_id"], str)
+    assert isinstance(pinned["windows_subject"], str)
