@@ -54,7 +54,7 @@ The actions are Add to message, Name…, Copy reference, Inspect and Clear. Add 
 
 - Its chip reads "Agent · s1 · 35–52". The chip's menu has Add to message, Go to and Dismiss. Added to a message, the reference keeps its origin in its label: "Agent mark · RNA-001:35-52".
 - A mark never scrolls the view. When it is out of sight, the readout line says "Agent mark at 35–52 · Go to". A mark placed on a tab that is not in front gives that tab the unseen dot.
-- Dismiss hides it, with a toast "Mark dismissed · Undo". The turn's summary lists the mark as a chip, and that chip's "Show again" brings it back at any time.
+- Dismiss hides it, with a toast "Mark dismissed · Undo". The turn's summary lists the mark as a chip. The chip goes to the mark, and once the mark has been dismissed it offers "Show again", at any time.
 
 **A highlight** (`workspace.highlight`) only badges the resource's tab and its Explorer row. It never moves anything, whether Follow is on or not.
 
@@ -92,7 +92,7 @@ The context tray lists every attachment that will go with the message, one chip 
 6. **`@`** typed at the start of a word opens the picker. Only a pick makes a reference: it becomes a chip in the text and in the tray, which are one object in two places. Text that is typed or pasted and not picked stays text, so an e-mail address or `@property` is never a chip. Taking the chip out of the tray turns it back into text.
 7. **Attach** offers "From the project…", which is the picker, and "From this computer…", which imports the file and then attaches it. Resources can also be dragged from Explorer or added from their menu.
 8. **Sending.** Enter sends, Shift+Enter starts a new line, and `Mod+Enter` always sends. While text is being composed with an input method, Enter never sends. A setting swaps Enter and `Mod+Enter`. Send is unavailable only when there is nothing to send or a chip is missing or unresolved; it then stays focusable and gives the reason beside it.
-9. **After sending**, the message shows its chips as they were sent, with their versions. The tray returns to its defaults, and the selection chip follows the selection again.
+9. **After sending**, the message shows its chips as they were sent, with their versions. The tray returns to its defaults, and the selection chip follows the selection again: what is selected now, or selected next, goes with the next message. The one exception is the selection of rule 1 that was offered during the draft and not taken. It stays an offer until the person selects something else.
 10. **The first message to a runtime in a project.** Before it is sent, a notice above the tray, or above the composer strip where that is what shows, says: "This message and its context go to *provider* through *runtime*, under your own account." For that message Send reads "Send to *runtime*".
 11. **`Mod+L`** goes to the composer from anywhere, also from inside an editor, and adds the current selection if it is not in the message.
 
