@@ -54,6 +54,10 @@
   "sin first, 4 threads": [
    1,
    1200
+  ],
+  "sin first, 2 threads": [
+   0,
+   1200
   ]
  },
  "controls (sin first)": {
