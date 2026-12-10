@@ -2,7 +2,7 @@
 
 This page tracks [issue #27](https://github.com/mbzuai-pai/ISD-Studio/issues/27) (S22): every item of the [v1.0 definition of done](v1.0-plan.md#10-v10-definition-of-done) and every acceptance criterion of #27, with the evidence for each, what remains and who must act. A maintainer reviews it, the licensing decision and the open blockers before approving the release (#27).
 
-**State on 2026-12-10: `main` once [#85](https://github.com/mbzuai-pai/ISD-Studio/pull/85) has merged** (#82 merged as `cb876bb`, #84 as `6163158`; [#83](https://github.com/mbzuai-pai/ISD-Studio/pull/83), for D13, was still open). v1.0 is released on GitHub without code signing, by the decision recorded in `packaging/signers.json`. Update a row when its evidence lands; link the pull request, run or document, never a summary of it.
+**State on 2026-12-10: `main` once [#86](https://github.com/mbzuai-pai/ISD-Studio/pull/86) has merged, at version `1.0.0-rc.1`** (#82 merged as `cb876bb`, #84 as `6163158`, #85 as `be4400d`, and [#83](https://github.com/mbzuai-pai/ISD-Studio/pull/83), for D13, as `8860117`). v1.0 is released on GitHub without code signing, by the decision recorded in `packaging/signers.json`. Update a row when its evidence lands; link the pull request, run or document, never a summary of it.
 
 | Status | Meaning |
 | --- | --- |
@@ -22,7 +22,7 @@ This page tracks [issue #27](https://github.com/mbzuai-pai/ISD-Studio/issues/27)
    - the brand assets;
    - whether pull requests need a human review, which #27 asks for;
    - the outdated section of the licensing decision.
-5. **The release itself, in two passes:** the release candidate `v1.0.0-rc.1` first, published as a GitHub pre-release for the first real tag run, a real first launch on macOS and Windows and the external beta; then `v1.0.0` after the feedback window. Each pass: set the version by pull request, tag that commit, see the tag run pass, look at the draft it creates, publish it ([Cut the release](#1-cut-the-release)).
+5. **The release itself, in two passes:** the release candidate `v1.0.0-rc.1` first, published as a GitHub pre-release for the first real tag run, a real first launch on macOS and Windows and the external beta; then `v1.0.0` after the feedback window. Each pass: set the version by pull request, tag that commit, see the tag run pass, look at the draft it creates, publish it ([Cut the release](#1-cut-the-release)). For the first pass, the version is set: `main` states `1.0.0-rc.1` ([#86](https://github.com/mbzuai-pai/ISD-Studio/pull/86)).
 
 **No longer in the way of v1.0**, because it ships unsigned: the signing material, the `release` environment, the pinned signers, Windows signing ([blocker 2](#release-blockers-found-while-preparing-this-checklist)) and Gatekeeper's check on the hosted runner ([risk 8](#release-blockers-found-while-preparing-this-checklist)). Their instructions and evidence stay under [If you sign later](#if-you-sign-later) and in the blockers below. Tag rules and GitHub Pages are [optional](#optional-tag-rules-and-github-pages).
 
@@ -342,10 +342,10 @@ The app then shows the setup command for the RiboLoop provider. That command nee
 
 | File | Spelling |
 | --- | --- |
-| `pyproject.toml` (`[project]`) and `uv.lock` (the `isd-studio` entry) | PEP 440, `0.5.0.dev0` |
-| `apps/desktop/package.json`, and `package-lock.json` (top level and the root package) | Semantic Versioning, `0.5.0-dev.0` |
-| `apps/desktop/src-tauri/tauri.conf.json` | Semantic Versioning, `0.5.0-dev.0` |
-| `apps/desktop/src-tauri/Cargo.toml` and `Cargo.lock` (the `isd-studio` entry) | Semantic Versioning, `0.5.0-dev.0` |
+| `pyproject.toml` (`[project]`) and `uv.lock` (the `isd-studio` entry) | PEP 440, `1.0.0rc1` |
+| `apps/desktop/package.json`, and `package-lock.json` (top level and the root package) | Semantic Versioning, `1.0.0-rc.1` |
+| `apps/desktop/src-tauri/tauri.conf.json` | Semantic Versioning, `1.0.0-rc.1` |
+| `apps/desktop/src-tauri/Cargo.toml` and `Cargo.lock` (the `isd-studio` entry) | Semantic Versioning, `1.0.0-rc.1` |
 
 Every other place that states Studio's version, and what to do at the release:
 
@@ -359,7 +359,7 @@ Every other place that states Studio's version, and what to do at the release:
 | Desktop sidebar | `v{__APP_VERSION__}`, from `package.json` through `vite.config.ts` | Follows the script |
 | Installer file names | Tauri's `productName` and `version`, such as `ISD Studio_1.0.0_aarch64.dmg` | Follow the script |
 | `apps/desktop/src/fixture/runtime.ts` | `isd_studio: "0.5.0.dev0"` (data for interface tests and screenshots) | Update with the screenshots |
-| `docs/user/desktop/img/window.png` (from #79) | The sidebar's `v0.5.0-dev.0` | Regenerate after the version change, from `apps/desktop`: `npx playwright test --config scripts/docs/playwright.config.ts` |
+| `docs/user/desktop/img/window.png` (from #79) | The sidebar's `v0.5.0-dev.0` | Regenerate at `1.0.0`, after its version change, not for the release candidate. From `apps/desktop`: `npx playwright test --config scripts/docs/playwright.config.ts` |
 | Comparison reports, `metrics.json` | `software.isd_studio`, from the installed package's metadata | Follows the script. The frozen service includes that metadata: PyInstaller collects it for the `metadata.version("isd-studio")` call, and the 1.0.0 rehearsal's DEB holds `isd_studio-1.0.0.dist-info` |
 | Provider lock headers, `src/isd_studio/providers/locks/*.txt` | The uv version, date, RiboLoop revision and PyTorch version, not Studio's version | Nothing |
 | Validation gate's environment line (`validation/results/results.md`) | The git commit (`studio: 9cb6e6c`), not the version | Nothing; the final run writes its own |
