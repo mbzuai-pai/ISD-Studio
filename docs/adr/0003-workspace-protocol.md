@@ -117,7 +117,7 @@ Every change to state Studio holds is a command, sent to `POST /workspace/projec
 | Operation | Changes | Class |
 |---|---|---|
 | `workspace.resolve`, `.get`, `.list`, `.state`, `.changes` | nothing | read |
-| `workspace.open`, `.close`, `.focus`, `.select`, `.dismiss`, `.follow`, `.freeze` | workspace state; bounded for actors other than the person (section 5) | view |
+| `workspace.open`, `.close`, `.focus`, `.select`, `.dismiss`, `.follow`, `.freeze` | workspace state; bounded for actors other than the person, and `follow`, `dismiss` and `freeze` are the person's only (section 5) | view |
 | `workspace.highlight` | nothing; sends a signal | view |
 | `workspace.label` | a resource's label | write; consequential when it changes a label the person set |
 | `artifacts.register` | new artifact for an existing file | write |
@@ -200,18 +200,18 @@ A selection is state, not a revision: the interface sets it when a gesture ends,
 **Only the person moves the person's view.** `selection`, `focus` and the visible tab change only by commands from `person`. The same operations from any other actor are bounded, and the result tells the caller which effect it had:
 
 - `workspace.select` records a **mark** on the source resource: state of its own kind, `mark/<ULID>`, listed with the resource by `workspace.get` and in `marks`. Each session, and `local`, has at most one mark per resource; a new one replaces it. Replaced and dismissed marks still resolve.
-- `workspace.open` opens a tab in the background, recorded with `opened_by`, up to a cap per session (open question 4). `workspace.close` closes only tabs that the same caller opened, never the one in focus.
-- `workspace.focus` is a request. The service applies it only when `follow_agent` names that session; otherwise it is a signal, which the interface may show as a suggestion.
+- `workspace.open` opens a tab in the background, recorded with `opened_by` and, once the person shows it, `visited`, up to a cap of unvisited tabs per session (open question 4). `workspace.close` closes only tabs that the same caller opened and the person has not visited.
+- `workspace.focus` is a request. The service applies it only when `follow_agent` names that session and the desktop has not paused Follow; the desktop pauses it while keyboard focus is in the canvas group that would change. Otherwise it is a signal, which the interface may show as a suggestion.
 - `workspace.highlight`, from any actor, and a new mark never switch or scroll the visible tab; the interface badges the resource instead.
 
-`workspace.follow` ("Follow the agent", naming one session or none), `workspace.dismiss` (hide a mark) and `workspace.freeze` (keep the current selection as `selection/<ULID>`) are the person's only (section 3).
+`workspace.follow` ("Follow the agent", naming one session or none), `workspace.dismiss` (hide a mark, or show a dismissed one again) and `workspace.freeze` (keep the current selection as `selection/<ULID>`) are the person's only (section 3).
 
 **The `workspace.view` grant** covers the person's focus, open tabs and current selection on every path to a session: the tools, `selection/current`, the stream's state channel and `state_after`. Sessions inside Studio have it by default, and the person withdraws it with a session-level switch. It is kept with the session in `agent_sessions` and checked on every call, and a withdrawal takes effect at once on streams already open, which get a new `state` event without those fields. A selection or reference attached to a message stays readable by that session.
 
 **Context with each message.** The composer's context tray shows what will be sent, one removable chip per attachment, and sends exactly what it shows:
 
 - **Workspace view: open tabs, focus.** A `WorkspaceView`: the pinned project revision, `state_rev`, `focus` and `open` from `WorkspaceState`.
-- **Selection.** The person's selection, frozen as `selection/<ULID>` when the person starts a draft or keeps the chip, and otherwise when the message is sent. Nothing already in a draft changes when the person selects something else; the interface offers the new selection instead.
+- **Selection.** The person's selection, frozen as `selection/<ULID>` when the person starts a draft or pins the chip, and otherwise when the message is sent. Nothing already in a draft changes when the person selects something else; the interface offers the new selection instead.
 - **Mentions.** Each resolved mention.
 
 The workspace view and selection chips are attached by default when the session holds `workspace.view`, and either is omitted when the person removes it from that message. Without the grant neither is attached by default, but the person may still add either to one message.
@@ -226,7 +226,7 @@ In ADR 0002, `UserTurn.attachments` is a tagged union: a pinned reference, with 
 
 No viewer fetches remote content or runs a file's scripts in Studio's page: `.html` and other custom views run in a sandboxed frame on a separate origin without Tauri IPC, and numerical and tabular files are read in a subprocess with limits and never unpickled. The details give each viewer's rule.
 
-**Snapshot store.** When a file is registered or an artifact updated, when a Studio job writes an output, and when a dataset is imported (its original file), the bytes are copied to `.isd/snapshots/` by hash, up to a size cap. Unregistered files are not kept. A pinned artifact therefore stays openable after an agent regenerates its file, and resolution can tell `stale` from `gone`. C07 builds project snapshots on this store.
+**Snapshot store.** When a file is registered or an artifact updated, when the watcher records a new version of a registered file, when a Studio job writes an output, and when a dataset is imported (its original file), the bytes are copied to `.isd/snapshots/` by hash, up to a size cap. Unregistered files are not kept. A pinned artifact therefore stays openable after an agent regenerates its file, and resolution can tell `stale` from `gone`. C07 builds project snapshots on this store.
 
 **Going back.** No command undoes a revision; content comes back only through `artifacts.restore`, which C07's restores reuse. It writes an earlier version of the same artifact or registered file back as a new version, which also brings back a deleted file or an archived artifact. Its source must come from that target's own history, never from other bytes in the store. It is a normal command: the target is pinned at its current version (`absent` for a deleted file), the usual stale check applies, it makes a revision and passes `authorize`. It is possible only while the store keeps the earlier bytes, which it does only for registered files, job outputs and imports; otherwise it fails as `gone`, and the interface does not offer it. Nothing reverses commands an agent ran, jobs, or network calls.
 
