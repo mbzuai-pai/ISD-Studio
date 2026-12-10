@@ -471,7 +471,7 @@ export function installFixture(options: FixtureOptions = {}) {
 			primary_metric: task === "classification" ? "accuracy" : "RMSE",
 			reference_job_id: ids[0],
 			...rest,
-			software: { isd_studio: "0.5.0.dev0", python: "3.11.15" },
+			software: { isd_studio: "1.0.0", python: "3.11.15" },
 			candidates: candidates.map((c, i) => ({
 				...c,
 				primary: (primary as Row[])[i],

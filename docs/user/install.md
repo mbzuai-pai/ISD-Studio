@@ -2,8 +2,8 @@
 
 This page sets up ISD Studio from its source code and downloads the RiboLoop model files that the three tutorials use. Everything runs on your own computer. No account or GPU is needed. When there is one, Studio uses an NVIDIA GPU on Linux and Windows and the Apple GPU on a Mac.
 
-!!! note "Pre-release"
-    Version 1.0.0 of ISD Studio is not released yet. A release candidate for it, when there is one, is on the [releases page](https://github.com/mbzuai-pai/ISD-Studio/releases) as a pre-release, with desktop installers ([Desktop app](#desktop-app)). This guide installs Studio from source with a few terminal commands. The commands were run on macOS 15 on Apple Silicon. They are written to work on Linux and Windows too, but those systems have not yet been tested with this guide.
+!!! note "Version 1.0.0"
+    Version 1.0.0 of ISD Studio is on the [releases page](https://github.com/mbzuai-pai/ISD-Studio/releases), with desktop installers ([Desktop app](#desktop-app)). This guide installs Studio from source with a few terminal commands. The commands were run on macOS 15 on Apple Silicon. They are written to work on Linux and Windows too, but those systems have not yet been tested with this guide.
 
 ## What you will install
 
@@ -36,6 +36,8 @@ This copies the source code into a new folder named `ISD-Studio` and moves into 
 git clone https://github.com/mbzuai-pai/ISD-Studio.git
 cd ISD-Studio
 ```
+
+This gives you the `main` branch, where development continues. To install exactly version 1.0.0, also run `git checkout v1.0.0`.
 
 Run every later command from this folder.
 
@@ -134,7 +136,7 @@ Studio chooses the PyTorch build from what your computer has, and always shows t
 | Linux ARM (aarch64) | 155 MB (605 MB installed) | 3.7 GB (6.2 GB installed) |
 | Windows x86_64 | 157 MB (578 MB installed) | 2.9 GB (4.7 GB installed) |
 
-Each size is the download and, in brackets, the disk space once installed, measured for everything setup installs in the provider environment: PyTorch, Transformers, the RiboLoop runtime and their dependencies. Setup also shows them before it downloads anything. They do not include the checkpoint and head (about 40 MB). The CUDA build is larger because it brings NVIDIA's CUDA libraries, which NVIDIA licenses under its own terms; Studio does not include them in anything it distributes. The CUDA build was set up on Linux with an NVIDIA RTX 5000 Ada (driver branch 570): setup chose it by itself, and predictions and the release checks ran on the GPU. It has not yet been tried on Windows or with a driver older than branch 570; if you try it, please report what you see during the [beta](beta.md).
+Each size is the download and, in brackets, the disk space once installed, measured for everything setup installs in the provider environment: PyTorch, Transformers, the RiboLoop runtime and their dependencies. Setup also shows them before it downloads anything. They do not include the checkpoint and head (about 40 MB). The CUDA build is larger because it brings NVIDIA's CUDA libraries, which NVIDIA licenses under its own terms; Studio does not include them in anything it distributes. The CUDA build was set up on Linux with an NVIDIA RTX 5000 Ada (driver branch 570): setup chose it by itself, and predictions and the release checks ran on the GPU. It has not yet been tried on Windows or with a driver older than branch 570; if you try it, please report what you see in a [test report](beta.md#how-to-report).
 
 To install the CPU build on a computer with a supported NVIDIA GPU, add `--torch cpu` to the command, or answer `c` at the prompt:
 
@@ -174,7 +176,7 @@ It takes about 15 seconds and should end with `Result: the predict example match
 
 Studio is designed to need no internet connection after setup: it tells the RiboLoop code to use only the downloaded files, and every result records the exact revisions it used.
 
-We checked this on macOS 15 by running all three examples inside a macOS sandbox profile that blocked every outgoing network connection for Studio and the programs it starts, apart from connections to Studio's own local service. All three matched their expected output. Offline use has not been checked on Linux or Windows. If you try it, please report what you see during the [beta](beta.md).
+We checked this on macOS 15 by running all three examples inside a macOS sandbox profile that blocked every outgoing network connection for Studio and the programs it starts, apart from connections to Studio's own local service. All three matched their expected output. Offline use has not been checked on Linux or Windows. If you try it, please report what you see in a [test report](beta.md#how-to-report).
 
 ### Installing without network access
 
@@ -219,7 +221,7 @@ The tutorials use the smallest backbone. Studio's registry lists four RiboLoop c
 
 ISD Studio also has a desktop app, described in [The desktop app](desktop/index.md). It runs the same local service and uses the same default data folder, so the resources you set up here are available to it too.
 
-Installers for the desktop app are attached to Studio's releases on the [releases page](https://github.com/mbzuai-pai/ISD-Studio/releases). Version 1.0.0 is not released yet. A release candidate for it, when there is one, is listed there as a pre-release, with installers of its own. Without one, you can build the app from source, unsigned, as described in the developer guide's [Desktop packages](https://github.com/mbzuai-pai/ISD-Studio/blob/main/docs/development/desktop-packaging.md#build-on-the-target-platform). Without the desktop app, use Studio from the command line, from Python, through its REST API or from an AI agent, as described in [Scripts and AI agents](interfaces.md).
+Installers for the desktop app are attached to each of Studio's releases, starting with version 1.0.0, on the [releases page](https://github.com/mbzuai-pai/ISD-Studio/releases). You can also build the app from source, unsigned, as described in the developer guide's [Desktop packages](https://github.com/mbzuai-pai/ISD-Studio/blob/main/docs/development/desktop-packaging.md#build-on-the-target-platform). Without the desktop app, use Studio from the command line, from Python, through its REST API or from an AI agent, as described in [Scripts and AI agents](interfaces.md).
 
 ### Download the installer
 
@@ -284,8 +286,8 @@ Any other result, such as `FAILED`, `False`, `no file was verified` or an error,
 #### macOS
 
 1. Open the `.dmg` and drag **ISD Studio** to **Applications**.
-2. Open ISD Studio from Applications. The first time, macOS does not open it and shows a warning instead. Close the warning, without choosing **Move to Trash**. <!-- Confirm before v1.0 on a real Mac with a release candidate: that a quarantined copy is stopped with a warning, and that the steps below then open it. -->
-3. Allow the app. Apple gives these steps, which differ by macOS version ([Open a Mac app from an unknown developer](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac)): <!-- Confirm before v1.0 on a real Mac with a release candidate: the order on macOS 15 (Open Anyway, password or Touch ID, then Open or Open Anyway if the warning appears again). -->
+2. Open ISD Studio from Applications. The first time, macOS does not open it and shows a warning instead. Close the warning, without choosing **Move to Trash**. <!-- Not confirmed at 1.0.0: nobody had opened a browser-downloaded copy on a real Mac by hand. Waiting for user reports to check: that a quarantined copy is stopped with a warning, and that the steps below then open it. -->
+3. Allow the app. Apple gives these steps, which differ by macOS version ([Open a Mac app from an unknown developer](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac)): <!-- Not confirmed at 1.0.0: nobody had opened a browser-downloaded copy on a real Mac by hand. Waiting for user reports to check: the order on macOS 15 (Open Anyway, password or Touch ID, then Open or Open Anyway if the warning appears again). -->
 
     | macOS | Steps |
     | --- | --- |
@@ -297,7 +299,7 @@ Any other result, such as `FAILED`, `False`, `no file was verified` or an error,
 
 4. macOS remembers your choice: from now on, the app opens normally.
 
-If **Privacy & Security** shows no **Open Anyway** for ISD Studio, or the warning says that the app is damaged, remove the quarantine attribute instead. macOS adds this attribute to files downloaded from the internet, and it is what makes macOS check the app on first launch. In Terminal, run: <!-- Confirm before v1.0 on a real Mac with a release candidate: which warning a quarantined copy shows, whether Open Anyway appears for it, and that this command lets it open. -->
+If **Privacy & Security** shows no **Open Anyway** for ISD Studio, or the warning says that the app is damaged, remove the quarantine attribute instead. macOS adds this attribute to files downloaded from the internet, and it is what makes macOS check the app on first launch. In Terminal, run: <!-- Not confirmed at 1.0.0: nobody had opened a browser-downloaded copy on a real Mac by hand. Waiting for user reports to check: which warning a quarantined copy shows, whether Open Anyway appears for it, and that this command lets it open. -->
 
 ```sh
 xattr -dr com.apple.quarantine "/Applications/ISD Studio.app"
@@ -305,12 +307,12 @@ xattr -dr com.apple.quarantine "/Applications/ISD Studio.app"
 
 Then open the app again. This does not depend on which warning macOS showed. It skips the check that macOS makes on first launch, so do it only for an app whose installer matched `SHA256SUMS.txt`.
 
-If the command reports `Permission denied`, the app belongs to an administrator account, for example because copying it to Applications asked for an administrator's password: an administrator runs the same command with `sudo` in front. If it reports `Operation not permitted`, macOS does not let Terminal change apps: turn on Terminal under **System Settings** → **Privacy & Security** → **App Management**, then run the command again. <!-- Confirm before v1.0 on a real Mac: the two error messages and that these remedies clear them. -->
+If the command reports `Permission denied`, the app belongs to an administrator account, for example because copying it to Applications asked for an administrator's password: an administrator runs the same command with `sudo` in front. If it reports `Operation not permitted`, macOS does not let Terminal change apps: turn on Terminal under **System Settings** → **Privacy & Security** → **App Management**, then run the command again. <!-- Not confirmed at 1.0.0: nobody had tried these errors on a real Mac. Waiting for user reports to check: the two error messages and that these remedies clear them. -->
 
 #### Windows
 
-1. Your browser may hold the setup program back when you download it, because few people have downloaded it yet. In Microsoft Edge, choose **Keep** in the download's menu, then **Show more** and **Keep anyway**. Chrome also lets you keep a file it warned about. <!-- Confirm before v1.0 on Windows with a release candidate: whether Edge and Chrome warn about the download, and the labels. Microsoft documents Keep, Show more, Keep anyway for Edge; Google documents no labels. -->
-2. Run `ISD.Studio_<version>_x64-setup.exe`. Microsoft Defender SmartScreen shows **Windows protected your PC**, because the setup program is not signed. Choose **More info**, then **Run anyway**. <!-- Confirm before v1.0 on Windows with a release candidate: the SmartScreen title and the More info → Run anyway route. Microsoft's documentation names only "Run anyway". -->
+1. Your browser may hold the setup program back when you download it, because few people have downloaded it yet. In Microsoft Edge, choose **Keep** in the download's menu, then **Show more** and **Keep anyway**. Chrome also lets you keep a file it warned about. <!-- Not confirmed at 1.0.0: nobody had opened a browser-downloaded copy on Windows by hand. Waiting for user reports to check: whether Edge and Chrome warn about the download, and the labels. Microsoft documents Keep, Show more, Keep anyway for Edge; Google documents no labels. -->
+2. Run `ISD.Studio_<version>_x64-setup.exe`. Microsoft Defender SmartScreen shows **Windows protected your PC**, because the setup program is not signed. Choose **More info**, then **Run anyway**. <!-- Not confirmed at 1.0.0: nobody had opened a browser-downloaded copy on Windows by hand. Waiting for user reports to check: the SmartScreen title and the More info → Run anyway route. Microsoft's documentation names only "Run anyway". -->
 3. The setup program installs ISD Studio for your account only, in `%LOCALAPPDATA%\ISD Studio`, without asking for administrator rights.
 
 The app needs Microsoft's WebView2 Runtime, and the installer does not install it. Windows 11 includes it, and Microsoft says that the vast majority of Windows 10 computers have it. Without it, the app does not work: install it from Microsoft's [WebView2 download page](https://developer.microsoft.com/microsoft-edge/webview2/consumer/), then open the app again.

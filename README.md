@@ -4,7 +4,7 @@ ISD Studio is a local workspace for scientific AI that you can inspect. It runs 
 
 The first supported models are [RiboLoop](https://github.com/mbzuai-pai/RiboLoop) RNA foundation models, an optional provider obtained separately under noncommercial licences.
 
-> **Status: in development; version 1.0.0 is not released yet.** A release candidate for it, when there is one, is on the [releases page](https://github.com/mbzuai-pai/ISD-Studio/releases) as a pre-release, with desktop installers that are not code-signed; [Install](docs/user/install.md#desktop-app) explains how to check and open them. Names, interfaces and numbers can still change. Track progress in [issues](https://github.com/mbzuai-pai/ISD-Studio/issues) and [milestones](https://github.com/mbzuai-pai/ISD-Studio/milestones).
+> **Status: version 1.0.0 is released.** Its desktop installers, for macOS on Apple silicon, Windows and Linux, are on the [releases page](https://github.com/mbzuai-pai/ISD-Studio/releases). They are not code-signed; [Install](docs/user/install.md#desktop-app) explains how to check and open them. [CHANGELOG.md](CHANGELOG.md) lists what 1.0.0 includes and its known limits. Development continues on `main`; track it in [issues](https://github.com/mbzuai-pai/ISD-Studio/issues) and [milestones](https://github.com/mbzuai-pai/ISD-Studio/milestones).
 
 ## Try it
 
@@ -28,7 +28,7 @@ The last command classifies seven RNAs of known class and checks the result agai
 - [The desktop app](docs/user/desktop/index.md): the same workflows in a window, page by page.
 - [Scripts and AI agents](docs/user/interfaces.md): the Python library, command line, REST API and MCP server for agents.
 - [What Studio checks, and what it cannot promise](docs/user/checks.md): how the results were validated and their known limits.
-- [Beta testing guide](docs/user/beta.md) for pre-release testers.
+- [Testing guide](docs/user/beta.md): how to test version 1.0.0 and send a structured report.
 - [Development documentation](docs/development/v1.0-plan.md): the v1.0 plan, architecture and validation notes. To contribute, see [CONTRIBUTING.md](CONTRIBUTING.md).
 - [Plan for v2.0](docs/development/v2.0-plan.md): the proposed agent-native workspace that follows v1.0.
 

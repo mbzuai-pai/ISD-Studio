@@ -2,9 +2,7 @@
 
 All notable changes to ISD Studio are recorded here. Versions follow [Semantic Versioning](https://semver.org/); the Python package spells pre-releases the PEP 440 way (`1.0.0rc1` for `1.0.0-rc.1`).
 
-## 1.0.0 (draft, not released)
-
-> **Before release.** This entry is a draft. It describes `main` at `ee6ff7f` and must be checked against the [release checklist](docs/development/release-checklist.md) when the release commit is chosen. In particular: check "Installers" below against the assets attached to the release, add the final validation run, and add the date.
+## 1.0.0 (2026-12-10)
 
 ISD Studio is a local workspace for scientific AI that you can inspect. It runs the RiboLoop RNA foundation models on your own computer to **predict** properties of RNA sequences, to **interpret** what a model has learned through its sparse autoencoder (SAE) features and concepts, and to **train** small predictors on your own labelled data with a held-out evaluation. Every result records the model revision, settings and data it came from. You can use Studio from the desktop app, the command line, Python, its local REST API, or an AI agent through MCP.
 
@@ -97,7 +95,12 @@ The installers are not code-signed. Signing needs paid certificates, a Developer
 
 ### Known limits
 
-[What Studio checks, and what it cannot promise](docs/user/checks.md) summarises the validation for users. The [validation report](docs/development/validation/README.md) and its [list of discrepancies](docs/development/validation/discrepancies.md) give the evidence and the maintainer's decision for each finding. Those still open at `ee6ff7f`:
+[What Studio checks, and what it cannot promise](docs/user/checks.md) summarises the validation for users. The [validation report](docs/development/validation/README.md) and its [list of discrepancies](docs/development/validation/discrepancies.md) give the evidence and the maintainer's decision for each finding. The final validation ran at 1.0.0-rc.1 (`9e1ba56`), on a Mac (CPU and Apple GPU) and on Linux (CPU and an NVIDIA GPU): none of its 643 checks failed on either. 1.0.0 differs from that commit only in version values and documentation.
+
+- No external beta took place before this release, and no tester report was received.
+- Nobody has yet opened an installer downloaded with a browser on a Mac or a Windows computer by hand. In CI, each installer is installed on a fresh machine and the app is started, but those copies were not downloaded with a browser. The first-launch steps in the [install guide](docs/user/install.md#desktop-app) follow Apple's and Microsoft's documentation; reports of what your system shows are welcome ([testing guide](docs/user/beta.md)).
+
+Findings still open at the release:
 
 - Atlas results at the released BF16 precision depend on the device (CPU and GPU differ); reproduce on CPU for exact agreement (D1).
 - Atlas setup downloads each SAE's backbone again, although its weights are identical to the foundation checkpoint's: about 1.2 GB extra for all four (D7).
