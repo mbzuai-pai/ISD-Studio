@@ -42,6 +42,7 @@ isd:<kind>/<id>[/<kind>/<id>][?v=<version>]                      installation re
 | job | integer queue ID in this data directory | none | `…/job/12` |
 | run | ULID | none; immutable | `…/run/01JF3…` |
 | selection | ULID, or `current` | none; a frozen selection does not change | `…/selection/01JF4…` |
+| mark | ULID: a selection by an actor other than the person (section 5) | none; a mark does not change | `…/mark/01JF7…` |
 | model | v1 model ID | Hugging Face revision | `isd:model/160M-Beta?v=<commit>` |
 | sae, feature | SAE name, feature index | dictionary revision | `isd:sae/RiboLoop-SAE-10M16X-Final/feature/296?v=<revision>` |
 
@@ -66,7 +67,7 @@ A v2.0 project is a folder. Only the owning service writes `.isd/`; the person a
 │   ├── project.json      uuid, name, format version, installation, legacy_id, copied_from
 │   ├── lock              held by the owning service with an OS advisory lock
 │   ├── studio.sqlite3    WAL mode: datasets and records, experiments, artifacts, labels,
-│   │                     selections, workspace state, revision log and lineage, command
+│   │                     selections, marks, workspace state, revision log and lineage, command
 │   │                     results, the agent session index (agent_sessions)
 │   ├── runs/<run id>/    run.json, result.json, logs; events.jsonl for an agent session
 │   └── snapshots/        content-addressed copies of registered files (section 6)
@@ -120,12 +121,13 @@ Every change to state Studio holds is a command, sent to `POST /workspace/projec
 | Operation | Changes | Class |
 |---|---|---|
 | `workspace.resolve`, `.get`, `.list`, `.state`, `.changes` | nothing | read |
-| `workspace.open`, `.close`, `.focus`, `.select` | workspace state (section 5) | view |
+| `workspace.open`, `.close`, `.focus`, `.select`, `.dismiss`, `.follow` | workspace state; bounded for actors other than the person (section 5) | view |
 | `workspace.highlight` | nothing; sends a signal | view |
 | `workspace.label` | a resource's label | write |
 | `artifacts.register` | new artifact for an existing file | write |
 | `artifacts.create` | new file (target pinned `absent`) and artifact | write |
 | `artifacts.update` | file content or artifact metadata | write; consequential when it overwrites another actor's version |
+| `artifacts.restore` | file content back to an earlier kept version, as a new version (section 6) | write; consequential when it overwrites another actor's version |
 | `artifacts.remove` | artifact archived; the file is deleted only if asked | consequential |
 | `artifacts.export` | a copy outside the project folder | consequential |
 | `artifacts.record_evidence` | notes on an agent session's run (section 6) | write |
@@ -152,13 +154,13 @@ Every change to state Studio holds is a command, sent to `POST /workspace/projec
 
 `isd-studio serve` has no shell, so every caller of a headless service is `local`. Policy treats `local` like the person by default, for v1 compatibility; the history still says `local`, and F02 can change the default.
 
-**Session tokens.** The service mints a token when the bridge, which runs in the service (ADR 0002), starts or resumes an agent session. A token is bound to one session ID and one project, carries that session's grants, expires unless the bridge renews it, and is revoked when the session ends. It reaches Studio's MCP server in the environment variable `ISD_STUDIO_SESSION_TOKEN`, or in an owner-only file under the data directory's `run/sessions/` named by `ISD_STUDIO_SESSION_TOKEN_FILE`; never in arguments, in a configuration passed as an argument, or in the project folder. A token's presence selects v2 mode: the server sends it as its bearer credential, never reads the service record, and checks that `--project-id` and `--agent-session` match the token; neither argument carries a credential. Without a token the server behaves exactly as in v1.0. Other processes of the same user can read a session's environment or token file, so isolation between sessions rests on F03, as the service secret's does.
+**Session tokens.** The service mints a token when the bridge, which runs in the service (ADR 0002), starts or resumes an agent session. A token is bound to one session ID and one project, stands for that session's current grants (the service checks them on every call), expires unless the bridge renews it, and is revoked when the session ends. It reaches Studio's MCP server in the environment variable `ISD_STUDIO_SESSION_TOKEN`, or in an owner-only file under the data directory's `run/sessions/` named by `ISD_STUDIO_SESSION_TOKEN_FILE`; never in arguments, in a configuration passed as an argument, or in the project folder. A token's presence selects v2 mode: the server sends it as its bearer credential, never reads the service record, and checks that `--project-id` and `--agent-session` match the token; neither argument carries a credential. Without a token the server behaves exactly as in v1.0. Other processes of the same user can read a session's environment or token file, so isolation between sessions rests on F03, as the service secret's does.
 
 **External sessions.** For an MCP host outside Studio (plan 10, and plan 16's Baseline B), the person creates an external session in the desktop. It is an `agent` session with a token and grants, written to an owner-only file for the host's configuration, and `ask` resolves to `deny` for it.
 
 **v1 routes.** Every v1 write route becomes a command: it makes a revision (and a run, for a job), appears on the stream and passes `authorize`. On a v1 route `ask` resolves to the policy's non-interactive answer, never to pending: allow for `local` by default, otherwise 403 `denied`. v1 response shapes therefore hold. The details map each route to its operation.
 
-**Files changed outside commands.** The file watcher (C06) records them as `files.changed` revisions; a change whose hash a command already recorded is not recorded again. When ADR 0002 reports a file change by an agent session at the same time, the revision names that session as `observed_actor`, for display only: policy treats a version recorded by the watcher as made by `unknown`.
+**Files changed outside commands.** The file watcher (C06) records them as `files.changed` revisions; a change whose hash a command already recorded is not recorded again. The revision's actor is `studio`, which recorded it. When ADR 0002 reports a file change by an agent session at the same time, the revision also names that session as `observed_actor`, which the interface may show as "probably the agent", never as certain. Policy treats a version recorded by the watcher as made by `unknown`.
 
 ### 4. Change stream
 
@@ -166,7 +168,7 @@ Every change to state Studio holds is a command, sent to `POST /workspace/projec
 |---|---|---|
 | Revisions | One event per revision: `rev`, lineage, time, actor, command ID, operation, changed references (pinned, capped, with a count beyond the cap). Never file contents. | Every revision after the one it names. |
 | State | The workspace state of section 5, with its counter `state_rev` and the `rev` it is consistent with. | The current state only. |
-| Signals | Highlights, job progress. | Nothing. |
+| Signals | Highlights, focus requests, job progress. | Nothing. |
 
 The transport is Server-Sent Events, `GET /workspace/projects/{project}/events?after=<rev>`, with any of the credentials above. On connect the service replays the revisions after `after`, sends one `state` event, then streams with heartbeats; each revision event has `id: <rev>`, so `Last-Event-ID` resumes. The desktop shell holds the stream on its own HTTP client and forwards events to the window as Tauri events, so the window still never sees a credential. Clients without SSE, such as the SDK and the MCP server, long-poll `GET …/changes?after=<rev>&wait=<seconds>`, or `state_after=<state_rev>`, with `wait` under the SDK's 30-second timeout. The log is not truncated in v2.0. A client whose lineage is not the project's, or that asks for a revision the log lacks, gets `reset` and reads again.
 
@@ -179,27 +181,43 @@ v2.0 has one window per project, so one `WorkspaceState` per project:
 ```jsonc
 {
   "state_rev": 17, "rev": 42,
-  "focus": {"uri": "isd://6f1e…/artifact/31"},
+  "focus": {"uri": "isd://6f1e…/artifact/31"},              // the person's
   "open": [{"ref": {"uri": "…/artifact/31"}, "viewer": "figure"},
-           {"ref": {"uri": "…/dataset/7"}, "viewer": "table"}],
-  "selection": {
+           {"ref": {"uri": "…/dataset/7"}, "viewer": "table",
+            "opened_by": {"kind": "agent", "session": "…"}}],  // opened in the background
+  "follow_agent": false,                                      // the person's switch
+  "selection": {                                              // the person's; the only current selection
     "id": "current",
     "source": {"uri": "isd://6f1e…/artifact/33?v=sha256:…"},    // the view it was made in
     "items": [{"uri": "…/dataset/7/record/RNA-001/region/35-52"}], // records, regions, features, rows, points
     "shape": null,           // {"type": "range" | "rect" | "lasso", "axes": […], "coords": […]} in data
                              // coordinates, when the view cannot list items
-    "summary": "18 nt of RNA-001 (35–52)",
-    "actor": {"kind": "person"}
-  }
+    "summary": "18 nt of RNA-001 (35–52)"
+  },
+  "marks": [{"id": "01JF7…", "source": {"uri": "…/artifact/33"}, "items": […],
+             "summary": "3 outliers", "actor": {"kind": "agent", "session": "…"}}]
 }
 ```
 
-A selection is state, not a revision: the interface sets it when a gesture ends, not while dragging. It reaches an agent in two ways:
+A selection is state, not a revision: the interface sets it when a gesture ends, not while dragging.
 
-- **A snapshot with each message.** The agent panel attaches the project revision, `state_rev`, focus, open resources (pinned), the selection frozen as `selection/<ULID>`, and each resolved mention. ADR 0002 carries this as the `Attachment`'s `ref` and `selection`; each adapter renders it for its provider. Small values, such as a region's sequence or a few records, are inlined only as the project's data-transfer policy (F05) allows, and the panel shows what will be sent; the rest goes by reference.
-- **Tools.** `workspace_state`, `workspace_get` and `workspace_changes` give an agent the current context during a turn, for example after the person changes the selection.
+**Only the person moves the person's view.** `selection`, `focus` and the visible tab change only by commands from `person`. The same operations from any other actor are bounded, and the result tells the caller which effect it had:
 
-An agent selects and highlights with `workspace.select` and `workspace.highlight`; the interface shows who did it.
+- `workspace.select` records a **mark** on the source resource: state of its own kind, `mark/<ULID>`, listed with the resource by `workspace.get` and in `marks`. Each session, and `local`, has at most one mark per resource; a new one replaces it. Replaced and dismissed marks still resolve.
+- `workspace.open` opens a tab in the background, recorded with `opened_by`. `workspace.close` closes only tabs that the same caller opened, never the one in focus.
+- `workspace.focus` is a request. The service applies it only when the person has turned on "Follow the agent"; otherwise it is a signal, which the interface may show as a suggestion.
+
+`workspace.follow` (the "Follow the agent" switch) and `workspace.dismiss` (hide a mark) are the person's only.
+
+**Context with each message.** The composer's context tray shows what will be sent, one removable chip per attachment, and sends exactly what it shows:
+
+- **Workspace view: open tabs, focus.** The project revision, `state_rev`, focus and open resources, pinned. It is attached by default and omitted when the person removes the chip from that message. It needs the session grant `workspace.view`, which sessions inside Studio have by default and which the person withdraws with a session-level switch; the grant is kept with the session in `agent_sessions` and checked on every call. Without it no workspace view is attached, and `workspace_state` omits focus and open tabs.
+- **Selection.** The person's selection, frozen as `selection/<ULID>` when the message is sent.
+- **Mentions.** Each resolved mention.
+
+ADR 0002 carries each chip as one `Attachment`: a mention in its `ref`, the selection in its `selection`, and the workspace view in a new field `view` holding a `WorkspaceView` from `isd_workspace_protocol`. Each adapter renders attachments for its provider. Small values, such as a region's sequence or a few records, are inlined only as the project's data-transfer policy (F05) allows, and the chip shows them; the rest goes by reference.
+
+**Tools.** `workspace_state`, `workspace_get` and `workspace_changes` give an agent the current context during a turn, for example after the person changes the selection. Removing a chip from one message does not withdraw a grant: the agent can still call these tools during that turn, and each call shows in the transcript.
 
 ### 6. Artifacts and provenance
 
@@ -208,6 +226,8 @@ An agent selects and highlights with `workspace.select` and `workspace.highlight
 No viewer fetches remote content or runs a file's scripts in Studio's page: `.html` and other custom views run in a sandboxed frame on a separate origin without Tauri IPC, and numerical and tabular files are read in a subprocess with limits and never unpickled. The details give each viewer's rule.
 
 **Snapshot store.** When a file is registered or an artifact updated, and when a Studio job writes an output, its bytes are copied to `.isd/snapshots/` by hash, up to a size cap. Unregistered files are not kept. A pinned artifact therefore stays openable after an agent regenerates its file, and resolution can tell `stale` from `gone`. C07 builds project snapshots on this store.
+
+**Going back.** `artifacts.restore` writes an earlier content version of an artifact or file back as a new version. It is a normal command: the target is pinned at its current version, the usual stale check applies, it makes a revision and passes `authorize`. It exists only while the snapshot store keeps the earlier bytes; otherwise it fails as `gone`, and the interface does not offer it. Nothing else goes back. No operation undoes a revision as such, and nothing reverses commands an agent ran, jobs, or network calls.
 
 **Runs.** Every computation in a project has a run, `.isd/runs/<run id>/`:
 
@@ -261,6 +281,7 @@ Operations keep their dotted names. MCP tool names use `_` instead, because some
 
 ## Constraints carried into the issues
 
+- **B01 to B09 (the interface):** The context tray shows one removable chip per attachment and nothing that is not sent; the workspace-view chip is on by default, with the session switch beside it. Agent marks are drawn apart from the person's selection and can be dismissed. Background tabs show which session opened them. "Follow the agent" is off by default, and a focus request appears only as a suggestion. A watcher revision's `observed_actor` reads "probably", never as certain. Restore is offered only where `artifacts.restore` can succeed, and nothing is presented as undoing commands, jobs or network calls.
 - **C02:** Build the steps in the details. The browser fixture (`apps/desktop/src/fixture/runtime.ts`) emulates commands, the stream and Tauri events. The stream gets its own client in the shell, since the request client has a 180-second total timeout. `changes` and the SSE route are `async`. `refuse_cross_origin` is rewritten as pure ASGI middleware, like `RequireSecret`, before streams are added. The shell's action allowlist gains commands, `changes` and file bytes.
 - **C03:** External sessions, and the workspace tools for hosts outside Studio.
 - **C04:** Preparation outside the serialized section, and reconciliation of renamed files at open. The snapshot store's size cap.

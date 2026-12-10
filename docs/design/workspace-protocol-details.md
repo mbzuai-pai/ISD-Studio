@@ -54,7 +54,7 @@ What stays behind: the data-directory copies of probes and reports remain, and v
 
 ## Error codes and HTTP statuses (section 3)
 
-| Result | Meaning | HTTP status, as v1 uses them |
+| Result | Meaning | HTTP status |
 |---|---|---|
 | `applied` | the command took effect | 200; 201 when it created a resource |
 | `pending_approval` | `authorize` asked; follow it with `workspace_command` or the stream | 202 |
@@ -62,6 +62,7 @@ What stays behind: the data-directory copies of probes and reports remain, and v
 | `invalid` | bad arguments, unknown operation, an unpinned target, a reused ID with a different body, a reference outside the folder | 422 |
 | `not_found` | a reference does not resolve in this project | 404 |
 | `stale` | a pinned target's version differs from the current one | 409 |
+| `gone` | a pinned version whose bytes are no longer kept, such as the source of `artifacts.restore` | 410 |
 | `conflict` | a path or label is taken | 409 |
 | `not_owner` | another service owns the project; the message names its port and process | 409 |
 | `denied` | refused by policy, including `ask` on a v1 route or an external session | 403 |
@@ -105,9 +106,9 @@ Every v1 write route becomes a command with a revision, a stream event and `auth
 | `workspace_describe` | project, grants, protocol version | `capabilities` |
 | `workspace_resolve`, `workspace_get`, `workspace_list` | read | |
 | `workspace_state`, `workspace_changes` | read state and revisions | |
-| `workspace_open`, `workspace_close`, `workspace_focus`, `workspace_highlight`, `workspace_select`, `workspace_label` | view, write | |
+| `workspace_open`, `workspace_close`, `workspace_focus`, `workspace_highlight`, `workspace_select`, `workspace_label` | view, bounded as in section 5; write | |
 | `workspace_command` | status of a pending command | |
-| `artifacts_register`, `artifacts_create`, `artifacts_update`, `artifacts_remove` | write, consequential | |
+| `artifacts_register`, `artifacts_create`, `artifacts_update`, `artifacts_restore`, `artifacts_remove` | write, consequential | |
 | `artifacts_export` | consequential | `export_result` |
 | `artifacts_provenance`, `artifacts_record_evidence` | read a run, add session notes | |
 | `datasets_import` | write; consequential when the source is outside the folder | |
