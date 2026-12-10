@@ -4,26 +4,19 @@
 - **Date:** 2026-12-10
 - **Issue:** C01 (M0)
 - **Related:** [ADR 0002](0002-agent-adapter-interface.md) (agent sessions, events, approvals); [v2.0 plan](../development/v2.0-plan.md), sections 7.2 to 7.4, 8, 10 and 11
+- **Details:** [Workspace protocol details](../design/workspace-protocol-details.md): v1.0 today, reference spelling, mention forms, migration steps, error codes, v1 routes as commands, viewers, MCP tools, and what C02 builds first. The rules and tables there are part of this decision.
 
 ## Context
 
 In v2.0 a person and agent sessions work in the same project. Both must see the same resources, call them by the same names and change them through validated operations (plan, 7.4). Agents also use their own tools on files, which Studio does not mediate (plan, 2 and 6). This document defines resource references and workspace operations; ADR 0002 treats both as opaque.
 
-What v1.0 does today:
+What v1.0 does that shapes this decision (the details have the full table):
 
-| Area | v1.0 | Consequence for v2.0 |
-|---|---|---|
-| Projects | A row in `workspace.sqlite3` in the Studio data directory: integer `id`, `name`. No folder, rename or delete. | An agent has no project directory. |
-| Datasets | An import snapshots the records into that database. `source` is the absolute path of a path import or the file name of a text import; the desktop always sends text. No route changes or deletes a dataset. Record IDs are any non-empty string, unique within a dataset. | Datasets are immutable, so a hash pins them; `bench.dataset_fingerprint` already computes one, independent of row order. |
-| Experiments, artifacts | An experiment names a dataset and lists artifacts with `name`, `kind` and an absolute `path`. Probe training and comparisons write under `artifacts/<project id>/` in the data directory (kinds `probe`, `report-*`); `POST …/experiments` registers any existing file as kind `file`. | Artifact files can be anywhere and carry no hash. |
-| Jobs | A separate `jobs.sqlite3`, one worker, integer IDs for the whole data directory, nullable `project_id`. A job keeps parameters, status, progress, a message, and a result or error; a failed worker leaves the last 2,000 characters of its error output. Only the runtime that submitted a job can cancel it. | Job IDs are not project-scoped; there are no logs. |
-| Identifiers | Integer keys; the Tauri `scientific_request` command passes only named actions and numeric IDs. Models have IDs (`10M-Alpha`) and Hugging Face revisions; SAEs a name, a dictionary `revision` and a `backbone_revision`; features are integers. | No reference syntax; few versions. |
-| Change notification | None. The desktop polls each queued or running job every 650 ms, reloads the project when a training or comparison job succeeds, and keeps the chosen project and dataset in `localStorage`. | No revision log. |
-| Transport | Loopback FastAPI with a per-launch secret on every route except `/health`. Uvicorn runs with `ws="none"`, and the secret check closes every WebSocket. The window never holds the secret; the Rust shell makes requests for it. | A change stream must be plain HTTP through the shell. |
-| MCP | `isd-studio-mcp` over stdio, bound at launch to one project ID, an existing export directory and grants from `predict`, `interpret`, `train`, `export`. Tools: `capabilities`, `job_status`, `job_result`, `predict`, `interpret`, `train`, `export_result`; ungranted ones are absent. | A static allowlist; nothing can ask the person. |
-| Types | The frontend's types in `science.ts` are hand-written and have drifted: `Experiment.dataset_id` is nullable there and `NOT NULL` in the database; `Row.target` allows numbers, the service returns text. | Three consumers need one schema. |
-
-The v1 threat model ([local interfaces](../development/local-interfaces.md#service-secret-and-threat-model)) also applies: the secret keeps out programs that cannot read the person's files, not an agent that runs commands as the person. Codex and Claude Code can.
+- Projects are integer rows in `workspace.sqlite3` in the Studio data directory, with no folder. Datasets are immutable snapshots there, which `bench.dataset_fingerprint` already hashes; artifacts are unhashed absolute paths anywhere on disk.
+- Jobs live in a separate `jobs.sqlite3` that several services can share, with integer IDs for the whole data directory and a nullable `project_id`. Their results exist only there.
+- Every client addresses resources by integer, and nothing announces changes: the desktop polls running jobs every 650 ms. WebSockets are off, and the window reaches the service only through the shell.
+- The per-launch secret is written to the service record whoever started the service, so it identifies no one, and an agent that runs commands as the person can read it ([threat model](../development/local-interfaces.md#service-secret-and-threat-model)). v1's MCP grants are a static allowlist.
+- The frontend's types are hand-written and have drifted from the service's.
 
 ## Decision
 
@@ -38,146 +31,154 @@ isd:<kind>/<id>[/<kind>/<id>][?v=<version>]                      installation re
 
 | Kind | ID | Version (`v`) | Example |
 |---|---|---|---|
-| project | UUID, as the authority | `r<N>`, the project revision | `isd://6f1e…/?v=r41` |
-| dataset | integer, v1 ID kept | `sha256:` fingerprint of its records | `isd://6f1e…/dataset/7?v=sha256:5f1a…` |
-| record | record ID, percent-encoded | the dataset's | `…/dataset/7/record/RNA-001` |
+| project | lowercase UUID, as the authority | `r<N>.<lineage>`, a project revision | `isd://6f1e…/?v=r41.k7m2q9xd` |
+| dataset | integer | `sha256:` fingerprint of its records | `isd://6f1e…/dataset/7?v=sha256:5f1a…` |
+| record | record ID | the dataset's | `…/dataset/7/record/RNA-001` |
 | region | `<start>-<end>`, 1-based, inclusive, on the stored sequence | the dataset's | `…/dataset/7/record/RNA-001/region/35-52` |
-| file | path relative to the project folder, `/`-separated | `sha256:` of the bytes | `…/file/analysis/umap.py?v=sha256:9c0d…` |
-| artifact | integer, v1 ID kept | `sha256:` of its file | `…/artifact/31?v=sha256:9c0d…` |
-| experiment | integer, v1 ID kept | `r<N>` | `…/experiment/4?v=r40` |
-| job | integer queue ID in this data directory | none; a finished job does not change | `…/job/12` |
+| file | path relative to the project folder, as one segment (`/` written `%2F`) | `sha256:` of the bytes | `…/file/analysis%2Fumap.py?v=sha256:9c0d…` |
+| row, point | a 1-based data row of a table file; a mark of a plot, by its row in the plot's data | the file's or artifact's | `…/file/scores.csv/row/17` |
+| artifact | integer | content: `sha256:` of its file; metadata: `r<N>.<lineage>` | `…/artifact/31?v=sha256:9c0d…` |
+| experiment | integer | `r<N>.<lineage>` | `…/experiment/4?v=r40.k7m2q9xd` |
+| job | integer queue ID in this data directory | none | `…/job/12` |
 | run | ULID | none; immutable | `…/run/01JF3…` |
 | selection | ULID, or `current` | none; a frozen selection does not change | `…/selection/01JF4…` |
-| model | v1 model ID | Hugging Face revision | `isd:model/10M-Alpha?v=<commit>` |
+| model | v1 model ID | Hugging Face revision | `isd:model/160M-Beta?v=<commit>` |
 | sae, feature | SAE name, feature index | dictionary revision | `isd:sae/RiboLoop-SAE-10M16X-Final/feature/296?v=<revision>` |
 
-- The URI is the identity. On the wire a reference is `{"uri": "…", "label": "RNA-001:35-52"}`, the label being display text. Python and TypeScript each have one parser, tested against shared vectors in `packages/workspace-protocol`.
-- Without `v` a reference means the latest version. Whatever Studio stores (a sent message, a revision, a provenance record) it pins. A pinned reference whose version is no longer current resolves with `"stale": true` and the current version; whether the old bytes still exist is for C07 (snapshots).
-- Regions are 1-based and inclusive because people type them: `35-52` is 18 nucleotides. Code converts to 0-based, half-open ranges.
-- A figure is an artifact with a label, not a kind. A job is an entry in this installation's queue; a run is the portable record of a computation, kept in the project folder (section 6). Every job has a run.
+`residue` (structures) and `cell` (attention maps) are reserved for B09 and C05.
 
-**@ mentions.** A mention is text; resolving it gives a pinned reference. The composer resolves while the person types (`workspace.resolve`), shows a chip, and sends the pinned reference with the message. When a mention matches several resources the person picks; Studio never chooses silently, and `workspace.resolve` returns every candidate to an agent.
+- **Identity.** A URI, so that a reference can be pasted, logged and used as a Markdown link; the URI is the identity. On the wire a reference is `{"uri": "…", "label": "RNA-001:35-52"}`, the label being display text. The details fix one canonical spelling and the validity rules (regions within the sequence, file paths inside the folder after symlinks). Python and TypeScript each have one parser, tested against shared vectors in `packages/workspace-protocol`; neither removes dot segments, so neither uses the WHATWG `URL` parser.
+- **Regions** are 1-based and inclusive because people type them (`35-52` is 18 nucleotides); code converts them to 0-based, half-open ranges.
+- **Versions.** `r<N>` is a revision of the project's log and `<lineage>`, 8 lowercase base32 characters, names that log. A new lineage starts whenever Studio finds that the folder was copied or `.isd/` restored (section 2), so a revision never names two states. `sha256:` pins content. An artifact has a content version and a metadata version, and the prefix says which a pin names. `absent` pins a path that must not exist yet.
+- **Pinning.** Without `v` a reference means the latest version. Studio pins whatever it stores (sent messages, revisions, run records), and read operations return pinned references. A pin resolves as current, `stale` (the old bytes are still in the snapshot store, section 6) or `gone`.
+- **Names.** URIs use v1 model IDs; the plan's names, such as `RiboLoop-Beta-160M`, are aliases for mentions. A figure is a labelled artifact. `job/<N>` names an entry in this installation's queue and resolves only when that job's `project_id` is this project's integer here, and otherwise through the job's run. A run is the provenance record of a computation, kept in the folder (section 6); every job in a project has one. (`docs/development/jobs.md` calls a job's record a run; that page is updated when job results move into runs.)
 
-| Typed | Matches, in this order |
-|---|---|
-| `@Figure-2`, `@Selected-Cluster` | A label. Any resource can carry one label, unique in the project (`workspace.label`). Labelling the current selection freezes it. |
-| `@Dataset-7`, `@Experiment-004`, `@Job-12`, `@Artifact-31` | A kind and integer ID. |
-| `@RNA-001`, `@RNA-001:35-52` | A record ID in the project's datasets, then a region of it, checked against the sequence length. |
-| `@analysis.py`, `@figures/fig2.svg` | A project-relative path, or a file name that is unique in the folder. |
-| `@10M-Alpha` | An installed model ID. The plan's `@RiboLoop-Beta-160M` needs an alias: v1 calls that model `160M-Beta`. |
-| `@SAE-Feature-14647` | A feature of the SAE in the focused view; otherwise the person picks the SAE. |
-| `@selection` | The current selection, frozen when the message is sent. |
+**@ mentions.** The composer resolves a mention while the person types (`workspace.resolve`), shows a chip and sends the pinned reference with the message. Kind-and-ID forms such as `@Experiment-004` match first and are reserved, so no label can take them. Every match of an ambiguous mention is returned and the person picks; Studio never picks silently. Agents cite references as Markdown links, `[RNA-001:35-52](isd://…)`, which the panel renders as chips that open and highlight the resource. The details list the forms in order.
 
-Agents write references in replies as Markdown links, `[RNA-001:35-52](isd://…)`. The agent panel renders them as chips that open and highlight the resource.
+### 2. Project folder and identity
 
-### 2. Project folder
-
-A v2.0 project is a folder the person chooses. Only the service writes `.isd/`; the person and agents own the rest.
+A v2.0 project is a folder. Only the owning service writes `.isd/`; the person and agents own the rest.
 
 ```text
 <project folder>/
 ├── .isd/                 Studio metadata: agents may read it, never write it
-│   ├── project.json      UUID, name, format version, legacy_id
-│   ├── studio.sqlite3    datasets and records, experiments, artifacts, labels, selections,
-│   │                     workspace state, revision log, command results
-│   ├── runs/<run id>/    run.json and logs
-│   └── snapshots/        reserved for C07
-├── data/                 imported files, copied unchanged
-├── results/              outputs of Studio jobs (probes, reports)
+│   ├── .gitignore        "*", so git in the folder never commits, replaces or cleans it
+│   ├── project.json      uuid, name, format version, installation, legacy_id, copied_from
+│   ├── lock              held by the owning service with an OS advisory lock
+│   ├── studio.sqlite3    WAL mode: datasets and records, experiments, artifacts, labels,
+│   │                     selections, workspace state, revision log and lineage, command
+│   │                     results, the agent session index (agent_sessions)
+│   ├── runs/<run id>/    run.json, result.json, logs; events.jsonl for an agent session
+│   └── snapshots/        content-addressed copies of registered files (section 6)
+├── data/                 imported files, copied unchanged once the parse succeeds
+├── results/              outputs of Studio jobs
 └── …                     whatever the person or an agent creates
 ```
 
-Dataset records stay a snapshot in `studio.sqlite3`, as in v1, and the snapshot is authoritative; the copy in `data/` is there for native tools. The Studio data directory keeps what all projects share: models, Atlas, the job queue `jobs.sqlite3`, service records, and `workspace.sqlite3` as the project registry. v1's `projects` table there keeps issuing the integer IDs that v1 clients use, and a new table maps each to a UUID and a folder.
+Dataset records stay a snapshot in `studio.sqlite3`, as in v1, and the snapshot is authoritative; the copy in `data/` is there for native tools. The data directory keeps what all projects share: models, Atlas, the job queue `jobs.sqlite3` (now a queue only; results go to runs), service records, an installation ID, and `workspace.sqlite3` as the project registry.
 
-While a project is open the service holds an exclusive lock on its `.isd/`; a second service opens it read-only. Agents are kept out of `.isd/` by the filesystem policy (F03), not by the protocol.
+**IDs.** v1's `projects` table keeps issuing the integer project IDs that v1 clients use, with a high-water mark so that an integer is never reused: the table has no `AUTOINCREMENT`, and a reused integer would inherit old jobs. A new registry table maps each integer to a UUID, a folder, a lineage and the last revision seen. Within a project, dataset, experiment and artifact IDs are unique and never reused, and migrated v1 IDs are kept. Every v1 consumer of those IDs is project-scoped, so uniqueness per project is enough.
 
-**v1.0 projects.** On first launch v2.0 lists the v1 projects and asks once for a parent folder (default `ISD Studio Projects` in the home folder). For each project it copies, never moves:
+**Ownership.** One service owns a project at a time by holding an OS advisory lock on `.isd/lock`, which the system releases when the process dies. SQLite's exclusive locking mode is not used, because it would stop others from reading. Other services may read the project and refuse writes with 409 naming the owner's port and process. `jobs.submit` is a write, so a project's jobs run in its owner and reach its revision stream. If the database is replaced behind the owner (a changed file identity, or a `PRAGMA data_version` change it did not make), the owner stops writing and reports the project read-only.
 
-1. The `projects` row becomes `.isd/project.json` with a new UUID and `legacy_id`. The integer ID stays valid everywhere.
-2. Datasets and records go to `studio.sqlite3` with their IDs, and each dataset is written to `data/` as CSV with the v1 columns. Its fingerprint becomes its version.
-3. Experiments and artifacts go to `studio.sqlite3` with their IDs. Files under `artifacts/<project id>/` in the data directory are copied to `results/`. Artifacts registered at other paths stay where they are, marked `external`, with their hash at migration.
-4. Jobs stay in `jobs.sqlite3`. A run record is written for each v1 job from its parameters and result.
-5. Revision 1, by Studio, records the migration.
+**Protection of `.isd/`.** `.isd/.gitignore` and the watcher's exclusion keep git and Studio's own tools away; replacement detection, the snapshot store and C07 recover from the rest. Per ADR 0002's survey, no stable setting of either runtime keeps all of an agent's tools out of part of its working directory, so until A02, A03 and F03 show otherwise for a runtime and platform, an agent can write `.isd/`.
 
-The v1 tables are left untouched, so v1.0 can still open the data directory, without the changes made in v2.0. The v1 REST routes, SDK, CLI and `--project-id` keep working through the registry, with the same response shapes; fields may be added, none removed.
+**Folder identity.** When a folder is opened:
+
+- if the registry maps its UUID to another existing folder, it is a copy: it gets a new UUID, `copied_from` and a new lineage;
+- if its revision is behind the last one the registry saw for its lineage, `.isd/` was restored, and a new lineage starts;
+- a `legacy_id` written by another installation is ignored, and this registry issues a new integer.
+
+`projects.open` registers an existing folder, with or without `.isd/` (plan 19, step 3). `projects.locate` re-points a moved folder, and `projects.forget` drops a registration without touching the folder.
+
+**v1.0 projects** are migrated lazily, the first time any client uses one, into the parent folder the person chose in the desktop or else `ISD Studio Projects` in the home folder, so headless `isd-studio serve`, the SDK and the CLI need no dialog. Migration copies and never moves, is atomic per project, and refuses to start while a v1 service runs on the same data directory. IDs are kept and each v1 job of the project gets a run. Files under `artifacts/<project id>/` are copied into `results/`; artifacts registered elsewhere stay in place as `external`, with their hash (migration step 3 in the details). v1's tables other than `projects` are left as they were, so v1.0 can still open the data directory but never sees v2.0 changes.
 
 ### 3. Operations
 
-Every change to state that Studio holds is a command. The service validates it, applies it in one transaction, appends one revision and returns a result. Commands go to `POST /workspace/projects/{project}/commands`, where `{project}` is the UUID or the v1 integer; reads also have GET routes.
+Every change to state Studio holds is a command, sent to `POST /workspace/projects/{project}/commands`, where `{project}` is the UUID or the integer. Reads also have GET routes.
 
 ```jsonc
 // Command
 {
   "protocol": 1,
-  "id": "01JF5…",            // ULID chosen by the caller: the idempotency key
+  "id": "01JF5…",             // ULID chosen by the caller: the idempotency key
   "op": "artifacts.register",
-  "base_rev": 41,            // the project revision the caller last read
-  "expect": {"isd://6f1e…/file/fig2.svg": "sha256:9c0d…"},   // optional preconditions
-  "args": {"file": "isd://6f1e…/file/fig2.svg", "label": "Figure-2", "open": true}
+  "targets": [{"uri": "isd://6f1e…/file/figures%2Ffig2.svg?v=sha256:9c0d…"}],  // pinned: the stale check
+  "base_rev": 41,             // advisory: the latest revision the caller saw
+  "args": {"label": "Figure-2", "open": true}
 }
 // Result
 {
   "command": "01JF5…",
-  "status": "applied",       // applied | rejected | pending_approval
+  "status": "applied",        // applied | rejected | pending_approval
   "rev": 42,
   "refs": [{"uri": "isd://6f1e…/artifact/31?v=sha256:9c0d…", "label": "Figure-2"}],
-  "error": null              // {"code", "message", "current"} when rejected
+  "error": null               // {"code", "message", "current"} when rejected
 }
 ```
 
-A command does not name its actor; the service derives it from the credential. Requests from the desktop shell, and CLI or SDK calls with the per-launch secret, are the person's: `{"kind": "person"}`. An agent session's MCP server presents a session token obtained for it by the bridge, and its commands are `{"kind": "agent", "session": "<ADR 0002 session id>"}`. Studio's own work (finished jobs, the file watcher, migration) is `{"kind": "studio"}`.
-
-| Operation | Changes | Checked against | Class |
-|---|---|---|---|
-| `workspace.resolve`, `.get`, `.list`, `.state`, `.changes` | nothing | | read |
-| `workspace.open`, `.close`, `.focus`, `.select` | workspace state (section 5) | | view |
-| `workspace.highlight` | nothing; sends a signal | | view |
-| `workspace.label` | a resource's label | target revision | write |
-| `artifacts.register` | new artifact for an existing file | `expect` hash | write |
-| `artifacts.create` | new file and artifact | path must be free | write |
-| `artifacts.update` | file content or artifact metadata | `expect` hash, target revision | write; consequential when it overwrites another actor's version |
-| `artifacts.remove` | artifact archived; the file is deleted only if asked | target revision | consequential |
-| `artifacts.export` | a copy outside the project folder | | consequential |
-| `artifacts.record_evidence` | notes on an agent session's run (section 6) | | write |
-| `datasets.import` | dataset, snapshot, copy in `data/` | | write; consequential when the source is outside the folder |
-| `experiments.create` | experiment linking a dataset and artifacts (v1 `POST …/experiments`) | inputs' revisions | write |
-| `jobs.submit` | job and run | v1 submission checks (`job_inputs.py`); inputs pinned | consequential, by operation |
-| `jobs.cancel` | job status | | write |
-| `projects.create`, `projects.rename` | registry, `project.json` | | write |
-
-**Concurrency.** Each project has one revision counter. Each applied command adds one revision, and each resource records the revision of its last change. A command is rejected as `stale` only when a resource it reads or changes has changed after `base_rev`, or when an `expect` hash differs. A person relabelling a figure while an agent registers a table is therefore not a conflict. The service applies one project's commands one at a time, so no update is lost. A stale result carries the current versions and the revisions since `base_rev`; the caller reads again and sends a new command with a new ID. View operations and `jobs.cancel` ignore `base_rev`.
-
-**Files changed outside commands.** Agents edit files with their own tools and people with their editors. The file watcher (C06) records each change as a `files.changed` revision by Studio, with the new hash; a change whose hash a command already recorded is not recorded twice. When ADR 0002's event stream reports a file change by an agent session at the same time, the revision names that session as `observed_actor`. This attribution is best effort and labelled as such.
-
-**Retries.** The service keeps every command's result. A command whose ID it knows returns the stored result with `"replayed": true` and changes nothing; the same ID with a different body is `invalid`. A pending command returns its pending status until it is decided.
-
-| Error code | Meaning | HTTP status, as v1 uses them |
+| Operation | Changes | Class |
 |---|---|---|
-| `invalid` | bad arguments, unknown operation, reused ID | 422 |
-| `not_found` | a reference does not resolve in this project | 404 |
-| `stale` | a target changed after `base_rev`, or an `expect` hash differs | 409 |
-| `conflict` | a path or label is taken | 409 |
-| `denied` | refused by policy | 403 |
-| `unavailable` | the service cannot act now (shutting down, unreadable files) | 503 |
+| `workspace.resolve`, `.get`, `.list`, `.state`, `.changes` | nothing | read |
+| `workspace.open`, `.close`, `.focus`, `.select` | workspace state (section 5) | view |
+| `workspace.highlight` | nothing; sends a signal | view |
+| `workspace.label` | a resource's label | write |
+| `artifacts.register` | new artifact for an existing file | write |
+| `artifacts.create` | new file (target pinned `absent`) and artifact | write |
+| `artifacts.update` | file content or artifact metadata | write; consequential when it overwrites another actor's version |
+| `artifacts.remove` | artifact archived; the file is deleted only if asked | consequential |
+| `artifacts.export` | a copy outside the project folder | consequential |
+| `artifacts.record_evidence` | notes on an agent session's run (section 6) | write |
+| `datasets.import` | dataset, snapshot, copy in `data/` | write; consequential when the source is outside the folder |
+| `experiments.create` | experiment linking a dataset and artifacts | write |
+| `jobs.submit` | job and run; v1 submission checks (`job_inputs.py`) still apply; file inputs pinned | consequential, by operation |
+| `jobs.cancel` | job status | write |
+| `projects.create`, `.open`, `.locate`, `.rename`, `.forget` | registry, `project.json` | write |
+
+**Stale check.** A write or consequential command lists in `targets` every resource it changes or depends on, pinned: content by `sha256:`, state by `r<N>.<lineage>`, a new path by `absent`. At apply time the service computes each target's version itself (it hashes a file then, rather than trusting the watcher) and rejects the command as `stale` if any differs. An unpinned target is `invalid`. `base_rev` is advisory and only chooses which revisions a stale error lists. Read operations return pinned references, and the MCP server passes an agent's pins through unchanged and never fills them in, so an agent cannot overwrite what it has not read. A person relabelling a figure while an agent registers a table is no conflict; an agent writing artifact 31 after the person changed it, from a pin it read earlier, is.
+
+**Applying.** A command is prepared outside the project's serialized section (parsing, copying to a temporary file, hashing), then applied in one short transaction that appends one revision. Files are renamed into place after the commit and reconciled when the project opens. View operations change `state_rev`, not the revision, and neither they nor `jobs.cancel` wait behind writes.
+
+**Retries.** The service keeps every command's result. A known ID returns the stored result with `"replayed": true` and changes nothing, so a retry resends the identical body. The same ID with a different body is `invalid`; a command with refreshed pins is a new command with a new ID. A pending command returns its pending status until it is decided or expires. Error codes and HTTP statuses are in the details.
+
+**Actors.** The service derives the actor from the credential, never from the command:
+
+| Credential | Held by | Actor |
+|---|---|---|
+| **Desktop secret**: new, per launch, created by the shell and sent on stdin after the service secret; never written to a file, an argument or the environment | the shell | `person` |
+| **Service secret**: v1's per-launch secret, written to the service record | the CLI, the SDK, raw REST, an MCP server without a session token, and anything that can read the data directory | `local` |
+| **Session token** (below) | one agent session's MCP server | `agent`, with the ADR 0002 session ID |
+| none: the service's own work (finished jobs, the watcher, migration) | | `studio` |
+
+`isd-studio serve` has no shell, so every caller of a headless service is `local`. Policy treats `local` like the person by default, for v1 compatibility; the history still says `local`, and F02 can change the default.
+
+**Session tokens.** The service mints a token when the bridge, which runs in the service (ADR 0002), starts or resumes an agent session. A token is bound to one session ID and one project, carries that session's grants, expires unless the bridge renews it, and is revoked when the session ends. It reaches Studio's MCP server in the environment variable `ISD_STUDIO_SESSION_TOKEN`, or in an owner-only file under the data directory's `run/sessions/` named by `ISD_STUDIO_SESSION_TOKEN_FILE`; never in arguments, in a configuration passed as an argument, or in the project folder. A token's presence selects v2 mode: the server sends it as its bearer credential, never reads the service record, and checks that `--project-id` and `--agent-session` match the token; neither argument carries a credential. Without a token the server behaves exactly as in v1.0. Other processes of the same user can read a session's environment or token file, so isolation between sessions rests on F03, as the service secret's does.
+
+**External sessions.** For an MCP host outside Studio (plan 10, and plan 16's Baseline B), the person creates an external session in the desktop. It is an `agent` session with a token and grants, written to an owner-only file for the host's configuration, and `ask` resolves to `deny` for it.
+
+**v1 routes.** Every v1 write route becomes a command: it makes a revision (and a run, for a job), appears on the stream and passes `authorize`. On a v1 route `ask` resolves to the policy's non-interactive answer, never to pending: allow for `local` by default, otherwise 403 `denied`. v1 response shapes therefore hold. The details map each route to its operation.
+
+**Files changed outside commands.** The file watcher (C06) records them as `files.changed` revisions; a change whose hash a command already recorded is not recorded again. When ADR 0002 reports a file change by an agent session at the same time, the revision names that session as `observed_actor`, for display only: policy treats a version recorded by the watcher as made by `unknown`.
 
 ### 4. Change stream
 
 | Channel | Contents | A late subscriber gets |
 |---|---|---|
-| Revisions | One event per revision: `rev`, time, actor, command ID, operation, changed references (pinned). Never file contents. | Every revision after the one it names. |
-| State | The workspace state of section 5, with its own counter `state_rev`. | The current state only. |
+| Revisions | One event per revision: `rev`, lineage, time, actor, command ID, operation, changed references (pinned, capped, with a count beyond the cap). Never file contents. | Every revision after the one it names. |
+| State | The workspace state of section 5, with its counter `state_rev` and the `rev` it is consistent with. | The current state only. |
 | Signals | Highlights, job progress. | Nothing. |
 
-The transport is Server-Sent Events: `GET /workspace/projects/{project}/events?after=<rev>`, with the secret or a session token. Each revision event has `id: <rev>`, so `Last-Event-ID` resumes a dropped stream. On connect the service replays the revisions after `after`, sends one `state` event, then streams. The desktop shell holds the stream and forwards events to the window as Tauri events, so the window still never sees a secret. Clients without SSE, such as the Python SDK and the MCP server, long-poll `GET …/changes?after=<rev>&wait=<seconds>`. The log holds references, not data, and is kept for the life of the project. A client that asks for revisions the service no longer has gets `reset` with the current revision and reads again.
+The transport is Server-Sent Events, `GET /workspace/projects/{project}/events?after=<rev>`, with any of the credentials above. On connect the service replays the revisions after `after`, sends one `state` event, then streams with heartbeats; each revision event has `id: <rev>`, so `Last-Event-ID` resumes. The desktop shell holds the stream on its own HTTP client and forwards events to the window as Tauri events, so the window still never sees a credential. Clients without SSE, such as the SDK and the MCP server, long-poll `GET …/changes?after=<rev>&wait=<seconds>`, or `state_after=<state_rev>`, with `wait` under the SDK's 30-second timeout. The log is not truncated in v2.0. A client whose lineage is not the project's, or that asks for a revision the log lacks, gets `reset` and reads again.
 
-Job status changes (queued, running, finished) are revisions and progress is a signal. This replaces the desktop's polling.
+Job status changes (queued, running, finished) are revisions, and progress is a signal. This replaces the desktop's polling.
 
 ### 5. Selection and context
 
+v2.0 has one window per project, so one `WorkspaceState` per project:
+
 ```jsonc
-// WorkspaceState: one per open project
 {
-  "state_rev": 17,
+  "state_rev": 17, "rev": 42,
   "focus": {"uri": "isd://6f1e…/artifact/31"},
   "open": [{"ref": {"uri": "…/artifact/31"}, "viewer": "figure"},
            {"ref": {"uri": "…/dataset/7"}, "viewer": "table"}],
@@ -193,32 +194,22 @@ Job status changes (queued, running, finished) are revisions and progress is a s
 }
 ```
 
-The interface sets the selection when a gesture ends, not while dragging. It reaches an agent in two ways:
+A selection is state, not a revision: the interface sets it when a gesture ends, not while dragging. It reaches an agent in two ways:
 
-- **A snapshot with each message.** The agent panel attaches the project revision, `state_rev`, focus, open resources (pinned), the selection frozen as `selection/<ULID>`, and each resolved mention. Small values, such as a region's sequence or a few dozen records, are inlined; larger ones go by reference. ADR 0002 carries the snapshot as an opaque attachment; each adapter renders it for its provider.
+- **A snapshot with each message.** The agent panel attaches the project revision, `state_rev`, focus, open resources (pinned), the selection frozen as `selection/<ULID>`, and each resolved mention. ADR 0002 carries this as the `Attachment`'s `ref` and `selection`; each adapter renders it for its provider. Small values, such as a region's sequence or a few records, are inlined only as the project's data-transfer policy (F05) allows, and the panel shows what will be sent; the rest goes by reference.
 - **Tools.** `workspace_state`, `workspace_get` and `workspace_changes` give an agent the current context during a turn, for example after the person changes the selection.
 
 An agent selects and highlights with `workspace.select` and `workspace.highlight`; the interface shows who did it.
 
 ### 6. Artifacts and provenance
 
-**Discovery and registration** are both kept, with different meanings. The watcher shows every file in the folder in the Asset Explorer, with the viewer its type selects. Registration (`artifacts.register`, `artifacts.create`) adds what the file cannot say: label, viewer override, description, the run and selection it came from, and whether to open it now. Studio jobs register their outputs; agents register what they want the person to see. So nothing an agent writes is invisible, and only registered files enter the history.
+**Discovery and registration** are both kept, with different meanings. The watcher shows every file in the folder in the Asset Explorer, with the viewer its type selects (details). Registration (`artifacts.register`, `artifacts.create`) adds what the file cannot say: label, viewer override, description, the run and selection it came from, and whether to open it now. Studio jobs register their outputs; agents register what they want the person to see. So nothing an agent writes is invisible, and only registered files enter the history.
 
-| Detected by | Viewer | Rendering rule |
-|---|---|---|
-| `.py`, `.R`, `.js` | code editor | edits go through `artifacts.update` |
-| `.csv`, `.tsv`, `.parquet` | data table | paged through the service |
-| `.md` | research document | no raw HTML; `isd://` links become chips |
-| `.png`, `.svg`, `.pdf` | figure viewer | SVG as an image, never inline in the page |
-| `.vl.json`, `.vg.json`, `.plotly.json`, or a JSON `$schema` | interactive plot | Studio's renderer, data from the file only |
-| `.fa`, `.fasta`, `.fna` | sequence viewer | |
-| `.pdb`, `.cif`, `.mmcif` | structure viewer | |
-| `.npy`, `.npz`, `.safetensors` | numerical inspector | header, shape, dtype and statistics only; never unpickled |
-| `.html` | sandboxed custom view | iframe without same origin, Tauri IPC or network |
-| `.ipynb` | notebook viewer (P1) | outputs rendered as the types above |
-| anything else | file details | |
+No viewer fetches remote content or runs a file's scripts in Studio's page: `.html` and other custom views run in a sandboxed frame on a separate origin without Tauri IPC, and numerical and tabular files are read in a subprocess with limits and never unpickled. The details give each viewer's rule.
 
-**Provenance.** Every computation has a run record, `.isd/runs/<run id>/run.json`:
+**Snapshot store.** When a file is registered or an artifact updated, and when a Studio job writes an output, its bytes are copied to `.isd/snapshots/` by hash, up to a size cap. Unregistered files are not kept. A pinned artifact therefore stays openable after an agent regenerates its file, and resolution can tell `stale` from `gone`. C07 builds project snapshots on this store.
+
+**Runs.** Every computation in a project has a run, `.isd/runs/<run id>/`:
 
 ```jsonc
 {
@@ -230,96 +221,82 @@ An agent selects and highlights with `workspace.select` and `workspace.highlight
   "inputs":  [{"uri": "isd://6f1e…/dataset/7?v=sha256:5f1a…"}],
   "models":  [{"uri": "isd:model/10M-Alpha?v=<commit>", "runtime_revision": "…"}],
   "config":  {"parameters": {…}, "device": "cpu", "seed": 42, "studio": "2.0.0"},
-  "code":    [{"uri": "…/file/analysis/probe.py?v=sha256:…"}],
+  "code":    [{"uri": "…/file/analysis%2Fprobe.py?v=sha256:…"}],
+  "result":  "result.json",                 // large outputs under results/
   "logs":    ["stdout.txt", "stderr.txt"],
+  "events":  null,                          // "events.jsonl" for kind session
   "outputs": [{"uri": "…/artifact/31?v=sha256:…"}]
 }
 ```
 
-v1 job records already keep parameters and results with model revisions, and training results add the runtime revision, seed and dataset fingerprint. The run record turns these, and v1's absolute paths, into references. Logs are new: jobs write their worker output to the run folder.
+A project job's result lives with its run, so copying the folder keeps it, and `bench.compare` reads training results from runs instead of the queue. The run turns what v1 job records already keep (parameters, model and runtime revisions, seed, dataset fingerprint, absolute paths) into references, and adds logs: jobs write their worker output to the run. `jobs.submit` pins file inputs, and `models.apply_probe` refuses as `stale` a probe file whose hash differs from its registered version, where v1 loads whatever the file holds.
 
-**Free-form sessions.** An agent session that changes the project gets one run of kind `session` with `"replayable": false`. Studio fills it from what it observes: commands, exit codes and file changes from ADR 0002 events, Studio tools called, jobs submitted, references read, artifacts registered. The agent adds its own notes (claims, methods, caveats) with `artifacts.record_evidence`. The record lists what was observed and claims nothing more, and the interface calls it recorded evidence, not a pipeline. A script the agent wrote becomes reproducible when it runs as a job (D02), which gives it its own replayable run.
+**Agent sessions.** An agent session that changes the project is a run of kind `session`, with `"replayable": false`. ADR 0002's event log for the session is that run's `events.jsonl`, and ADR 0002's session index is the table `agent_sessions` in `studio.sqlite3`. Studio fills the record from what it observes (commands, exit codes and file changes from ADR 0002 events, Studio tools called, jobs submitted, references read, artifacts registered), and the agent adds its own notes (claims, methods, caveats) with `artifacts.record_evidence`. The record claims nothing beyond what was observed, and the interface calls it recorded evidence, not a pipeline. A script the agent wrote becomes reproducible when it runs as a job (D02), which gives it its own replayable run.
 
 ### 7. One schema, three consumers
 
-The source of truth is a set of Pydantic models in `src/isd_studio/workspace/`. A build step exports their JSON Schema to `packages/workspace-protocol/schema/` and generates TypeScript types from that schema into `packages/workspace-protocol/src/`. Both outputs are committed; CI regenerates them and fails on any difference. The MCP tools take the same models as arguments, so their input schemas come from the same place. Generation runs one way: Python, then JSON Schema, then TypeScript.
+The protocol's Pydantic models are the Python package `isd_workspace_protocol` in the workspace member `packages/workspace-protocol/` (plan, section 12), imported by the service and the agent bridge. It also holds v1's resource shapes (Project, Dataset, Record, Experiment, Artifact, Job) as response models, typed as the database has them: `Experiment.dataset_id` required, `Record.target` text or null. Generation runs one way: a build step exports the JSON Schema to `packages/workspace-protocol/schema/` and generates TypeScript types from it into `packages/workspace-protocol/ts/`. Both outputs are committed, and CI regenerates them and fails on any difference. The MCP tools, the frontend and its browser fixture use the same types.
 
-Python is the source because the service validates every command, two of the three consumers are Python, and v1 request models are already Pydantic. The committed JSON Schema stays language-neutral for other bridges and clients. Every envelope carries `"protocol": 1`; within a major version changes are additive.
+The service's implementation is the package `src/isd_studio/workspace/`. v1's `workspace.py` moves into it and is re-exported, so `from isd_studio import workspace` keeps working; a package and a module of the same name cannot sit side by side.
+
+Python is the source because the service validates every command, two of the three consumers are Python, and v1 request models are already Pydantic; the committed JSON Schema stays language-neutral for other clients. Every envelope carries `"protocol": 1`, and changes within a major version are additive.
 
 ### 8. Permission hook points
 
-Each operation has a class (section 3). Before a write or consequential command is applied the service calls one hook:
+Before a write or consequential command is applied, the service calls one hook:
 
 ```text
-authorize(command, actor, targets) -> allow | deny(reason) | ask(request)
+authorize(command, actor, targets) -> allow | allow(limits) | deny(reason) | ask(request)
 ```
 
-`targets` lists each resource the command touches, with its current version and that version's actor. On `ask` the result is `pending_approval` with an approval ID. The request reaches the person as an ADR 0002 approval request when the actor is an agent, or as a dialog for the person's own consequential actions. Once it is decided, the service checks `base_rev` again, applies or rejects, and publishes the outcome on the change stream. An agent's tool call waits up to a time limit, then returns the pending status, which the agent follows with `workspace_command`. The policy itself is F02 and F04.
+`allow(limits)` carries F04's budgets (time, device, record count). `targets` lists each resource the command touches, with its current version and the actor of that version; only actors that commands recorded count, and a version the watcher recorded is `unknown`. On `ask` the result is `pending_approval` with an approval ID. The request reaches the person as an ADR 0002 approval request when the actor is an agent, or as a desktop dialog for the person's own consequential actions. Once it is decided, the service checks the pins again, applies or rejects, and publishes the outcome on the change stream. An agent's tool call waits up to a time limit, then returns the pending status, which the agent follows with `workspace_command`. A pending command expires when its session ends and does not survive a service restart; it is then `rejected` with code `expired`.
 
-The v1 MCP grants become the first input to that policy. Started with v1 arguments, `isd-studio-mcp` behaves exactly as in v1.0: granted tools are allowed, the rest are absent and denied, and nothing asks, because an external MCP host has no Studio approval interface. Inside Studio a granted operation is pre-approved and an ungranted one asks.
+Studio's own MCP tools are allowed at the runtime level (`--allowedTools mcp__isd__*` for Claude Code, and the equivalent A02 finds for Codex), so `authorize` alone decides and nothing is asked twice. The v1 MCP grants are the first input to the policy. A server without a token keeps v1 behaviour exactly; for an agent session inside Studio, a granted operation is pre-approved and an ungranted one asks. The policy itself is F02 and F04.
 
-A session token is scoped to one project, one actor and that session's grants, so giving it to an agent runtime grants nothing more. The per-launch secret is different: an agent that can read the data directory can read the service record and act as the person. Operation permissions hold only while the agent's own sandbox keeps it out of the data directory's `run` folder (F03).
+Until F03 enforces read isolation for a runtime and platform, approvals are advisory against an agent that runs commands. Such an agent can read the service secret and act as `local`, or read another session's token. The history then records `local` or that session, never the person.
 
 ### 9. MCP tools
 
-Operations keep their dotted names. MCP tool names use `_` instead, because some providers' function names, OpenAI's among them, allow only letters, digits, `_` and `-` (open question 7).
+Operations keep their dotted names. MCP tool names use `_` instead, because some providers' function names, OpenAI's among them, allow only letters, digits, `_` and `-` (open question 3). The details list the tools, including `datasets_import` and `experiments_create`, without which an agent could not turn its own CSV into a dataset and train a probe on it (plan 17, Demo 3). C03 adds `models_*`, `atlas_*`, `bench_*` and `train_*` tools that submit through `jobs.submit`. The v1 tools stay available, with v1 behaviour, when the server has no session token; they are deprecated in v2.0 and removed no earlier than v3.0.
 
-| MCP tool | Operations | v1 tool it replaces |
-|---|---|---|
-| `workspace_describe` | project, grants, protocol version | `capabilities` |
-| `workspace_resolve`, `workspace_get`, `workspace_list` | read | |
-| `workspace_state`, `workspace_changes` | read state and revisions | |
-| `workspace_open`, `workspace_highlight`, `workspace_select`, `workspace_label` | view, write | |
-| `workspace_command` | status of a pending command | |
-| `artifacts_register`, `artifacts_create`, `artifacts_update`, `artifacts_remove` | write, consequential | |
-| `artifacts_export` | consequential | `export_result` |
-| `artifacts_provenance`, `artifacts_record_evidence` | read a run, add session notes | |
-| `jobs_submit` | consequential | `predict`, `interpret`, `train` |
-| `jobs_status`, `jobs_result`, `jobs_logs`, `jobs_list` | read | `job_status`, `job_result` |
-| `jobs_cancel` | write | none; v1 MCP cannot cancel |
+## Constraints carried into the issues
 
-C03 adds `models_*`, `atlas_*`, `bench_*` and `train_*` tools that submit through `jobs.submit`. The v1 tool names stay available, with v1 behaviour, when the server is started with v1 arguments. They are deprecated in v2.0 and removed no earlier than v3.0.
+- **C02:** Build the steps in the details. The browser fixture (`apps/desktop/src/fixture/runtime.ts`) emulates commands, the stream and Tauri events. The stream gets its own client in the shell, since the request client has a 180-second total timeout. `changes` and the SSE route are `async`. `refuse_cross_origin` is rewritten as pure ASGI middleware, like `RequireSecret`, before streams are added. The shell's action allowlist gains commands, `changes` and file bytes.
+- **C03:** External sessions, and the workspace tools for hosts outside Studio.
+- **C04:** Preparation outside the serialized section, and reconciliation of renamed files at open. The snapshot store's size cap.
+- **C06:** Ignore `.isd/`, `.git/`, virtual environments and gitignore-style patterns. One `files.changed` revision per debounce window, with a capped list of paths. Hash lazily, comparing size and modification time first.
+- **C07:** Recovery of a replaced or deleted `.isd/` from the snapshot store.
+- **D04:** Inspectors memory-map `.npy`, refuse object dtypes, and cap header and decompressed sizes; the cost of shipping NumPy and pyarrow. The custom-view origin: add `frame-src` for its scheme and `img-src 'self' blob:` to the main CSP, limit IPC capabilities to the main window, and test that a view cannot reach `ipc.localhost`, the service port or the network. Markdown images and Vega or Plotly `url` data fetch nothing remote.
+- **F02:** The default policy for `local`; token lifetime and renewal; external sessions.
+- **F03:** Read isolation of the data directory's `run/` (service secret, tokens) and write protection of `.isd/`, per runtime and platform.
+- **F04:** Budgets through `allow(limits)`.
+- **F05:** Which values a message snapshot may inline, and how the panel shows them.
 
 ## Consequences
 
-- Agents get a working directory, and copying a project folder copies the project, apart from job queue entries.
-- Every v1 integer ID stays valid and references reuse them, so IDs in v1 job results still resolve.
+- Agents get a working directory, and copying a project folder copies its files, state and results; the copy becomes a new project.
+- Every v1 integer ID and route keeps working, and references reuse the IDs, so IDs in v1 job results still resolve. A non-owning service, such as `isd-studio serve` beside the desktop on one project, now refuses that project's writes with 409, where v1 accepted them.
 - Studio state changes through one command path and one revision log, which C04 to C08 build on. Native tools change files too; the watcher records those changes but attributes them only loosely.
-- The service keeps state per open project: a lock, a command queue and stream subscribers.
+- The service keeps state per open project: a lock, a command queue, stream subscribers and tokens.
 - v1.0 can still open its data directory but does not see v2.0 changes. Running both on one data directory at once is unsupported.
 - SQLite in a project folder is at risk in cloud-synced or network folders, which v1's documentation already advises against for the data directory (open question 1).
-
-**What C02 should build first:**
-
-1. The protocol models in `src/isd_studio/workspace/` (`ResourceRef` and its parser, `WorkspaceState`, `Command`, `Result`, `Revision`), the JSON Schema export, the TypeScript generation and the CI drift check.
-2. The registry, `.isd/project.json`, the project store and the migration of v1 projects, with the v1 routes served from the new store.
-3. The read operations (`resolve`, `get`, `list`, `state`), the revision log, the `changes` long-poll and the SSE endpoint. The only writes are migration and the view operations.
-4. The read-only `workspace_*` MCP tools behind session tokens.
-
-Write operations (C04), the watcher (C06) and snapshots (C07) come after.
 
 ## Alternatives
 
 | Alternative | Why not |
 |---|---|
-| Keep projects in the data directory and give agents an export directory, as v1's MCP server does | Agents need a folder to work in, and the person cannot see files outside the project. |
 | Plain files in `.isd/`: a JSONL log as the source of truth, with a rebuildable index in the data directory | Easier to read, diff and sync, but needs replay and rebuilds. Worth revisiting if synced folders must work. |
-| One optimistic lock per project | An agent's commands would fail whenever the person changed anything. |
+| One optimistic lock per project, or a project-wide `base_rev` as the stale check | The first fails an agent's commands whenever the person changes anything. With the second, an agent sends the latest revision it has seen, not the one at which it read the resource, so the person's changes are overwritten. |
 | CRDTs (Yjs, Automerge) | v2.0 has no concurrent text editing; artifacts change as whole files. |
 | Git as the revision log | People and agents use git in the folder for their own work; Studio should not own their repository. |
 | WebSockets for the stream | v1 turns them off and refuses them at the secret check; SSE needs neither change. |
-| Structured references without a URI | References must be pasted, logged and used as Markdown links. |
-| Schema in TypeScript (zod) or hand-written JSON Schema | The validator and two of the three consumers are Python. |
-| Selections as revisions | They change at gesture speed and matter only at their latest value, or frozen into a message. |
 
 ## Open questions
 
-1. Should Studio refuse, or only warn about, project folders in cloud-synced locations, given SQLite in `.isd/`? On macOS the Documents folder is often synced.
-2. Do 1-based inclusive regions suit every viewer? Attention maps and structures need two-dimensional or residue-set selections; `shape` holds them, but each viewer's coordinates are not yet defined.
-3. Should migration copy artifact files registered outside the data directory into the folder instead of linking them?
-4. Who mints session tokens, the shell or the service, and how does an agent runtime's MCP configuration receive one? To settle with ADR 0002 and F02.
-5. One window per project in v2.0, or several, each with its own focus and selection?
-6. Should a second service open a locked project read-only, or refuse it?
-7. Do Codex and Claude Code accept dots in MCP tool names? If both do, tools could use the operation names unchanged. To check in A02 and A03.
-8. How long are old file contents kept, so that a pinned reference can still be opened (C07)?
-9. Which model names are primary in mentions: the plan's (`RiboLoop-Beta-160M`) or v1's (`160M-Beta`)?
+1. Should Studio refuse, or only warn about, project folders in cloud-synced locations, given SQLite in `.isd/`? The default parent in the home folder is not synced by default; the macOS Documents folder often is.
+2. What are the coordinates of `point`, `residue` and `cell` in each viewer (B09, C05)?
+3. Do Codex and Claude Code accept dots in MCP tool names (A02, A03)? `_` works meanwhile.
+4. How does Codex hand a session token to the MCP server without a command line: the `thread/start` configuration's `env`, or the token file (A02)?
+5. Values: the snapshot size cap, the token lifetime, and the cap on references per revision event (C04, F02, C02).
+
+Settled since the first draft: session tokens, the second service, one window per project, canonical model IDs, migration of artifacts outside the data directory (migration step 3), and the minimum retention of pinned bytes (the snapshot store).
