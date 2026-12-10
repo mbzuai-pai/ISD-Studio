@@ -148,6 +148,7 @@ input[type=checkbox]{width:16px;height:16px;accent-color:var(--select);margin:0}
 .selbar.none{background:none;box-shadow:none;color:var(--quiet)}
 .selbar .t{flex:1 1 0;min-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
 .selbar.none .t{font-weight:400;flex:0 0 auto}
+.selbar.nat .t{flex:0 0 auto;min-width:0;max-width:none}
 .selbar .hint{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .selbar .rng{display:inline-flex;align-items:center;gap:8px;flex:none}
 .selbar label{display:inline-flex;align-items:center;gap:4px;font-size:12px;flex:none}
@@ -192,8 +193,8 @@ input[type=checkbox]{width:16px;height:16px;accent-color:var(--select);margin:0}
 .edge{position:absolute;z-index:5;top:2px;height:24px;padding:0 8px;border-radius:12px;background:var(--agent-wash);color:var(--agent);border:1px solid var(--agent);display:inline-flex;align-items:center;gap:4px;font-weight:500;font-size:12px;white-space:nowrap}
 .mkchip{position:absolute;z-index:4;height:24px;display:inline-flex;align-items:center;gap:4px;padding:0 6px;border-radius:6px;border:1px solid var(--agent);background:var(--agent-wash);color:var(--agent);font-size:12px;font-weight:500;white-space:nowrap}
 .mkchip svg.i{width:12px;height:12px}
-.struct{flex:1 0 220px;min-height:220px;display:flex;flex-direction:column;gap:6px}
-.struct .panes{flex:1;min-height:0;display:flex;gap:8px} .struct .swrow{flex:none}
+.struct{flex:1 0 236px;min-height:236px;display:flex;flex-direction:column;gap:6px}
+.struct .panes{flex:1;min-height:0;display:flex;gap:8px} .pane header .tg{margin-right:4px}
 .pane{flex:1 1 0;min-width:0;border:1px solid var(--line);border-radius:14px;overflow:clip;background:var(--ink-2);display:flex;flex-direction:column}
 .pane header{display:flex;flex-wrap:wrap;align-items:center;gap:2px 2px;min-height:34px;padding:2px 4px 2px 10px;border-bottom:1px solid var(--line)}
 .pane header h3{font-size:13px;margin-right:4px} .pane header .sp{flex:1}
@@ -233,13 +234,13 @@ table.dt td.n{text-align:right}
 .card.gone .nm .t{text-decoration:line-through} .card .acts{display:flex;gap:4px;flex-wrap:wrap}
 
 /* agent panel */
-.ahead{display:flex;align-items:center;gap:2px;padding:0 6px 0 12px;height:40px;border-bottom:1px solid var(--line);flex:none;min-width:0}
-.ahead .t{display:flex;align-items:center;gap:8px;min-width:0;flex:1 1 auto}
-.ahead .sn{display:inline-flex;align-items:center;gap:4px;height:28px;padding:0 6px;border-radius:8px;font-weight:500} .ahead .sn:hover{background:var(--ink-3)}
-.ahead .st{display:inline-flex;align-items:center;gap:6px;color:var(--quiet);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ahead .btn.sm{flex:none} .ahead .fi{display:none} .ahead.fc #folSw .fl{display:none} .ahead.fc #folSw .fi{display:inline-flex} .ahead.pc #bGr .lb{display:none} .ahead.pc #bGr .fi{display:inline-flex} #bGr .fi{gap:4px;align-items:center}
-.swt{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 4px;border-radius:8px;font-size:12px;white-space:nowrap}
-.swt:hover{background:var(--ink-3)} .swt i{width:24px;height:14px;border-radius:7px;border:1px solid var(--outline);position:relative;display:inline-block;flex:none}
+.ahead{display:flex;align-items:center;gap:2px;padding:0 4px 0 8px;height:40px;border-bottom:1px solid var(--line);flex:none;min-width:0}
+.ahead .t{display:flex;align-items:center;gap:6px;min-width:0;flex:1 1 auto;overflow:hidden}
+.ahead .sn{display:inline-flex;align-items:center;gap:3px;height:28px;padding:0 4px;border-radius:8px;font-weight:500;min-width:0;flex:0 1 auto;overflow:hidden} .ahead .sn svg,.ahead .sn .tag{flex:none} .ahead .sn .sname{min-width:0;flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--quiet);font-weight:400} .ahead .sn:hover{background:var(--ink-3)}
+.ahead .st{display:inline-flex;align-items:center;gap:6px;color:var(--quiet);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:none} .ahead.pc .st{flex:0 1 auto;min-width:0}
+.ahead .btn.sm{flex:none;padding:0 6px} .ahead .fi{display:none} .ahead.fc #folSw .flw{display:none} .ahead.fc #folSw .fi{display:inline-flex} .ahead.pc #bGr .lb{display:none} .ahead.pc #bGr .fi{display:inline-flex} #bGr .fi{gap:4px;align-items:center}
+.swt{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 2px;border-radius:8px;font-size:12px;white-space:nowrap}
+.swt:hover{background:var(--ink-3)} .swt[data-paused] i{opacity:.55} .swt i{width:24px;height:14px;border-radius:7px;border:1px solid var(--outline);position:relative;display:inline-block;flex:none}
 .swt i::after{content:"";position:absolute;top:1px;left:1px;width:10px;height:10px;border-radius:50%;background:var(--quiet)}
 .swt[aria-checked="true"] i{background:var(--select-wash);box-shadow:inset 3px 0 0 var(--select)} .swt[aria-checked="true"] i::after{left:11px;background:var(--chalk)}
 .other{padding:6px 14px;border-bottom:1px solid var(--line);font-size:12px;flex:none}
@@ -382,7 +383,7 @@ article.mine h3{margin-left:28px}
 #bMenu,#bMore{display:none} #app[data-tiny="1"] #bMenu{display:grid} #app[data-xs="1"] #bMore{display:grid}
 #app[data-xs="1"] .proj span,#app[data-xs="1"] #bCmd,#app[data-xs="1"] .lay{display:none} #app[data-xs="1"] .spacer.l{display:none}
 #app[data-narrowtop="1"] .proj span{display:none}
-#app[data-narrowtop="1"] #bNew{display:none}
+
 #app[data-xs="1"] .selbar .hint,#app[data-xs="1"] #cSend .xl{display:none}
 .chips-n{display:inline}
 @media (max-width:719px){.tlabels{width:104px} .vbody{padding:10px 12px} .vbar{padding-left:12px} .readout{flex-wrap:wrap} .legend{max-width:100%}}
@@ -497,9 +498,10 @@ const nowT = () => { const d = new Date(); return String(d.getHours()).padStart(
 const fmtDur = (ms) => { const s = Math.round(ms / 1000); return s < 60 ? s + " s" : Math.floor(s / 60) + " min " + (s % 60) + " s"; };
 function focusEl(x) { const n = typeof x === "string" ? $(x) : x; if (n && n.isConnected) { n.focus({ preventScroll: false }); return true; } return false; }
 function setHTML(c, html) {
-  const a = document.activeElement, fid = a && a !== document.body && c.contains(a) ? a.dataset.fid : null;
+  const a = document.activeElement, inside = a && a !== document.body && c.contains(a), fid = inside ? a.dataset.fid : null, id = inside && !fid && a.id && /^[\w-]+$/.test(a.id) ? a.id : null;
   c.innerHTML = html;
   if (fid) { const n = c.querySelector(`[data-fid="${fid}"]`); if (n) n.focus({ preventScroll: true }); }
+  else if (id) { const n = c.querySelector("#" + id); if (n) n.focus({ preventScroll: true }); }
 }
 /* messages: a toast for everyone and a live-region announcement for screen readers */
 let TOAST_T = 0;
@@ -637,7 +639,7 @@ const S = {
   colorBy: "f1", draw: "planar", shown: { d2: true, d3: true }, stSw: "d2", labels: true, table: false, tbl3: false,
   v2: { tx: 0, ty: 0, z: 1 }, cam: { yaw: 0.5, pitch: -0.35, zoom: 1, tx: 0, ty: 0 },
   marks: [], follow: false, grants: [], rev: 13, hist: [], turns: [], jobs: 0, art: {},
-  unseenBy: {}, dirty: {}, capDraft: null, collision: null, look: null, cleared: null, trk: "seq", themeByUser: false, trayAll: false,
+  sess: { tag: "s1", name: "" }, followPaused: false, unseenBy: {}, dirty: {}, capDraft: null, collision: null, look: null, cleared: null, trk: "seq", themeByUser: false, trayAll: false,
 };
 try { const z = JSON.parse(localStorage.getItem("layout.v2") || "null"); if (z && z.size) Object.assign(S.size, z.size); } catch (e) { /* storage may be blocked */ }
 const saveLayout = () => { try { localStorage.setItem("layout.v2", JSON.stringify({ size: S.size })); } catch (e) { /* ignore */ } };
@@ -750,10 +752,12 @@ function applyShort() {
   if ((a.dataset.short === "1") !== short) { a.dataset.short = short ? "1" : "0"; const l = $("#latest"); if (short) $("#comp").before(l); else $(".convwrap").after(l); }
 }
 /* a toolbar and the selection bar are one row each; what does not fit goes into "···", the last item first */
-function fitBar(bar) {
+function fitBar(bar, prio) {
   if (!bar) return; const mb = $("[data-ovb]", bar); if (!mb) return; const items = $$("[data-ovi]", bar).sort((a, b) => a.dataset.ovi - b.dataset.ovi);
   items.forEach((i) => i.classList.remove("ovh")); mb.hidden = true; let n = 0;
+  if (prio) bar.classList.add("nat");   /* the summary at its full length: the actions go into the menu before it loses a character */
   while (bar.scrollWidth > bar.clientWidth + 1 && n < items.length) { items[n].classList.add("ovh"); mb.hidden = false; n++; }
+  if (prio) bar.classList.remove("nat");
   mb._hid = items.slice(0, n);
 }
 function ovMenu(btn) {
@@ -767,7 +771,7 @@ function ovMenu(btn) {
   popover(btn, items.length ? items : [{ t: "Nothing here" }], (k) => { const m = /^([sa])(\d+)(?::(\d+))?$/.exec(k); if (!m) return; const a = act[+m[2]]; if (a.sel) { a.sel.selectedIndex = +m[3]; a.sel.dispatchEvent(new Event("change", { bubbles: true })); } else if (a.range) editRange(); else if (a.el) a.el.click(); }, { label: "More", align: "right", opener: btn });
 }
 function measureViewer() {
-  const v = $("#viewer"); if (!v) return; fitBar($(".vbar", v)); fitBar($(".selbar", v)); const tb = $(".vbar", v), b2 = $(".vbar2", v), ro = $(".readout", v), sb = $(".selbar", v), m = $("#main").style;
+  const v = $("#viewer"); if (!v) return; fitBar($(".vbar", v)); fitBar($(".selbar", v), true); const tb = $(".vbar", v), b2 = $(".vbar2", v), ro = $(".readout", v), sb = $(".selbar", v), m = $("#main").style;
   m.setProperty("--tbh", ((tb ? tb.offsetHeight : 36) + (b2 ? b2.offsetHeight : 0)) + "px"); m.setProperty("--fbh", ((ro ? ro.offsetHeight : 0) + (sb ? sb.offsetHeight : 0)) + "px");
 }
 function syncScrim() {
@@ -1295,7 +1299,7 @@ function renderViewer() {
   measureViewer(); renderInspToggle(); const nb = $(".vbody", v); if (nb && sc) nb.scrollTop = sc;
 }
 function followBar() {
-  if (S.look) return `<div class="vbar2" role="group" aria-label="Look request"><span class="who ag">${ic("spark", "s")}Agent · s1 opened ${esc(S.look.label)}</span><span class="quiet" aria-hidden="true">·</span><button class="lnk" data-act="lookshow" data-fid="lkshow">Show</button></div>`;
+  if (S.look) return `<div class="vbar2" role="group" aria-label="Look request"><span class="who ag">${ic("spark", "s")}Agent · s1 asks you to look at ${esc(S.look.label)}</span><span class="quiet" aria-hidden="true">·</span><button class="lnk" data-act="lookshow" data-fid="lkshow">Show</button></div>`;
   return S.follow ? `<div class="vbar2" role="group" aria-label="Following"><span class="who ag">${ic("spark", "s")}Following Agent · s1</span><span class="quiet" aria-hidden="true">·</span><button class="lnk" data-act="unfollow" data-fid="unf">Stop</button></div>` : "";
 }
 function insBtn() { return `<button class="ib sm" id="bInsp" data-act="insp" data-fid="bInsp" aria-label="Inspector" aria-pressed="${S.inspOpen}" aria-expanded="${S.inspOpen}" aria-haspopup="dialog" title="Inspector (${kl("I")})">${ic("info")}</button>`; }
@@ -1372,24 +1376,26 @@ function nameSel(opener) {
 async function copyRef(text) { try { await navigator.clipboard.writeText(text); tell("Copied reference: " + text); } catch (e) { tell("Reference (copy it from here): " + text); } }
 
 /* ---------- tracks ---------- */
-const TR_ROWS = () => { const rec = curRec(), r = [{ k: "ruler", h: 22, l: "Position" }, { k: "seq", h: 26, l: "Sequence" }]; if (rec.pt) r.push({ k: "elem", h: 24, l: "Stem or loop" }); for (const k of ["f1", "f2", "sh", "diff"]) r.push({ k, h: 24, l: TRK[k].name }); return r; };
+const TR_ROWS = () => { const rec = curRec(), r = [{ k: "ruler", h: 26, l: "Position" }, { k: "seq", h: 26, l: "Sequence" }]; if (rec.pt) r.push({ k: "elem", h: 24, l: "Stem or loop" }); for (const k of ["f1", "f2", "sh", "diff"]) r.push({ k, h: 24, l: TRK[k].name }); return r; };
 let TG = null;  /* tracks geometry */
-/* the outline of a selection or a mark (DS 5.3): two 2 px lines, chalk inside and ink-2 outside; dashed 4 on / 4 off for an agent mark */
-const outl = (x, y, w, h, dash) => { const d = dash ? ` stroke-dasharray="4 4"` : ""; return `<rect x="${x - 1}" y="${y - 1}" width="${w + 2}" height="${h + 2}" fill="none" stroke="${COL.ink2}" stroke-width="2"${d}/><rect x="${x + 1}" y="${y + 1}" width="${w - 2}" height="${h - 2}" fill="none" stroke="${COL.chalk}" stroke-width="2"${d}/>`; };
+/* the outline of a selection or a mark (DS 5.3): a 2 px chalk line between two 1 px ink-2 casings, all outside the run; dashed 4 on / 4 off for an agent mark */
+const outl = (x, y, w, h, dash) => { const d = dash ? ` stroke-dasharray="4 4"` : "", R = (i, sw, c) => `<rect x="${x - i}" y="${y - i}" width="${w + 2 * i}" height="${h + 2 * i}" fill="none" stroke="${c}" stroke-width="${sw}"${d}/>`; return R(3.5, 1, COL.ink2) + R(2, 2, COL.chalk) + R(0.5, 1, COL.ink2); };
+/* does an agent mark enclose a run the person's selection also encloses? then the mark is drawn 4 px outside it, so both show */
+const markOff = (a, b) => (S.sel && S.sel.res === S.rec && S.sel.ranges.some(([x, y]) => x <= b && y >= a) ? 4 : 0);
 const bandH = () => (marksFor(curRec().id).some((m) => !m.dismissed) ? 34 : 0);
 function buildTracks() {
   const rec = curRec(), box = $("#tracksBox"), sc = $("#tsc"); if (!sc) return; const lw = $("#tlab").offsetWidth || 130, avail = Math.max(200, box.clientWidth - lw - 2);
   const cw = Math.max(14, Math.floor(avail / rec.n)), ms = marksFor(rec.id).filter((m) => !m.dismissed), mrow = ms.length ? 28 : 0, rows = TR_ROWS(); let y = mrow; rows.forEach((r) => { r.y = y; y += r.h; });
   TG = { cw, rows, H: y, mrow, W: rec.n * cw }; if (!rows.some((r) => r.k === S.trk)) S.trk = "seq";
   $("#tlab").innerHTML = `<span id="tli" style="display:block">` + (mrow ? `<div style="height:${mrow}px"></div>` : "") + rows.map((r) => `<div style="height:${r.h}px" class="${r.k === "ruler" ? "r0" : ""}${r.k === S.trk ? " cur" : ""}" data-k="${r.k}">${esc(r.l)}</div>`).join("") + `</span>`;
-  const p0 = sc.scrollLeft, p1 = sc.scrollTop; sc.innerHTML = `<svg id="tsvg" width="${TG.W}" height="${TG.H}" role="presentation"><g id="tbase">${tracksBase(rec)}</g><g id="tOv"></g></svg><span id="tChips"></span>`; sc.scrollLeft = p0; sc.scrollTop = p1;
+  const p0 = sc.scrollLeft, p1 = sc.scrollTop; sc.innerHTML = `<svg id="tsvg" width="${TG.W}" height="${TG.H + 8}" role="presentation"><g id="tbase">${tracksBase(rec)}</g><g id="tOv"></g></svg><span id="tChips"></span>`; sc.scrollLeft = p0; sc.scrollTop = p1;
   drawTrackOv(); layoutRec(); syncTlab(); updateEdges();
 }
 function syncTlab() { const t = $("#tli"), sc = $("#tsc"); if (t && sc) t.style.transform = `translateY(${-sc.scrollTop}px)`; }
-/* the tracks take at most 40 % of the viewer body and scroll inside; the structure keeps 220 px; only if both cannot hold does the body scroll */
+/* the tracks take at most 40 % of the viewer body and scroll inside; the structure keeps a 200 px stage under its 34 px header; only if both cannot hold does the body scroll */
 function layoutRec() {
   const vb = $("#vb"), box = $("#tracksBox"); if (!vb || !box || !TG) return; const st = $("#struct"), dv = $("#dvT"), cs = getComputedStyle(vb), H = vb.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
-  const nat = TG.H + 2 + 16, lo = Math.min(96, nat), hi = st ? Math.min(Math.round(H * 0.4), H - 12 - 220) : H; let h = S.size.th || nat; h = Math.max(lo, Math.min(h, Math.max(lo, hi)));
+  const nat = TG.H + 2 + 16, lo = Math.min(96, nat), hi = st ? Math.min(Math.round(H * 0.4), H - 12 - 236) : H; let h = S.size.th || nat; h = Math.max(lo, Math.min(h, Math.max(lo, hi)));
   box.style.height = h + "px"; if (dv) { dv.setAttribute("aria-valuenow", Math.round(h)); dv.setAttribute("aria-valuemin", lo); dv.setAttribute("aria-valuemax", Math.max(lo, hi)); dv.setAttribute("aria-valuetext", Math.round(h) + " px high"); }
 }
 function moveTrack(d) {
@@ -1401,7 +1407,7 @@ function moveTrack(d) {
 
 function tracksBase(rec) {
   const { cw, rows } = TG; let s = ""; const R = (k) => rows.find((r) => r.k === k);
-  const ru = R("ruler"); for (let p = 1; p <= rec.n; p++) if (p === 1 || p % 10 === 0) { const x = (p - 1) * cw + cw / 2; s += `<line x1="${x}" x2="${x}" y1="${ru.y + 14}" y2="${ru.y + 21}" stroke="${COL.quiet}"/><text x="${x}" y="${ru.y + 11}" font-size="11" text-anchor="middle" fill="${COL.quiet}">${p}</text>`; }
+  const ru = R("ruler"); for (let p = 1; p <= rec.n; p++) if (p === 1 || p % 10 === 0) { const x = (p - 1) * cw + cw / 2; s += `<line x1="${x}" x2="${x}" y1="${ru.y + 13}" y2="${ru.y + 17}" stroke="${COL.quiet}"/><text x="${x}" y="${ru.y + 10}" font-size="11" text-anchor="middle" fill="${COL.quiet}">${p}</text>`; }
   const sq = R("seq"); for (let p = 1; p <= rec.n; p++) {
     const f = fillOf(rec, p), x = (p - 1) * cw; s += `<rect x="${x + 0.5}" y="${sq.y + 1.5}" width="${cw - 1}" height="${sq.h - 3}" fill="${rgbs(f)}" stroke="${COL.outline}" stroke-width="1"/>`;
     if (cw >= 13) s += `<text x="${x + cw / 2}" y="${sq.y + sq.h / 2 + 0.5}" font:12 font-size="12" font-family="monospace" text-anchor="middle" dominant-baseline="central" fill="${onData(f)}">${rec.seq[p - 1]}</text>`;
@@ -1412,12 +1418,12 @@ function tracksBase(rec) {
 }
 function drawTrackOv() {
   const g = $("#tOv"); if (!g || !TG) return; const rec = curRec(), { cw, rows, H } = TG, ru = rows[0], top = ru.y + ru.h, rowCur = rows.find((r) => r.k === S.trk) || rows[1]; let s = "";
-  const run = (a, b, dash) => outl((a - 1) * cw, top + 1, (b - a + 1) * cw, H - top - 2, dash);
-  for (const m of marksFor(rec.id).filter((m) => !m.dismissed)) for (const [a, b] of m.ranges) s += run(a, b, true);
-  if (S.sel && S.sel.res === rec.id) for (const [a, b] of S.sel.ranges) s += run(a, b, false);
+  const run = (a, b, dash, o) => outl((a - 1) * cw - o, top - o, (b - a + 1) * cw + 2 * o, H - top + 2 * o, dash);
+  for (const m of marksFor(rec.id).filter((m) => !m.dismissed)) for (const [a, b] of m.ranges) s += run(a, b, true, markOff(a, b));
+  if (S.sel && S.sel.res === rec.id) for (const [a, b] of S.sel.ranges) s += run(a, b, false, 0);
   if (DRAG && DRAG.kind === "tracks" && DRAG.moved) { const a = Math.min(DRAG.p0, DRAG.p1), b = Math.max(DRAG.p0, DRAG.p1); s += `<rect x="${(a - 1) * cw + 1}" y="${top + 1}" width="${(b - a + 1) * cw - 2}" height="${H - top - 2}" fill="none" stroke="${COL.chalk}" stroke-width="2" stroke-dasharray="2 3"/>`; }
   const cx = (S.cur - 1) * cw + cw / 2; s += `<path d="M${cx - 5} ${ru.y}h10l-5 7z" fill="${COL.chalk}" stroke="${COL.ink2}" stroke-width="1.5"/>`;
-  s += outl((S.cur - 1) * cw - 1, rowCur.y - 1, cw + 2, rowCur.h + 2, false);
+  s += outl((S.cur - 1) * cw - 1, rowCur.y - 1, cw + 2, rowCur.h + 2, false);   /* the position cursor: the same three lines as a ring just outside the cell */
   g.innerHTML = s;
   const ch = $("#tChips"); if (ch) ch.innerHTML = marksFor(rec.id).filter((m) => !m.dismissed).map((m) => `<button class="mkchip" style="left:${(m.ranges[0][0] - 1) * cw}px;top:2px" data-mk="${m.id}" data-fid="mk:${m.id}" data-peek="mark:${m.id}" aria-haspopup="menu">${ic("spark")}Agent · s1 · ${rr(m.ranges)}</button>`).join("");
   updateMarkTail();
@@ -1514,12 +1520,12 @@ function buildStruct() {
   const box = $("#struct"); if (!box) return; const rec = curRec(); if (!rec.pt) { box.innerHTML = ""; return; }
   const both = S.shown.d2 && S.shown.d3, side = both && box.clientWidth >= 648;
   const show2 = S.shown.d2 && (!both || side || S.stSw === "d2"), show3 = S.shown.d3 && (!both || side || S.stSw === "d3");
-  const sw = both && !side ? `<div class="swrow"><span class="tg" role="group" aria-label="Structure view"><button data-z="sw2" aria-pressed="${S.stSw === "d2"}" data-fid="sw2">2D</button><button data-z="sw3" aria-pressed="${S.stSw === "d3"}" data-fid="sw3">3D</button></span></div>` : "";
-  const p2 = `<section class="pane" aria-label="2D drawing"><header><h3>2D</h3><span class="sp"></span><button class="ib" data-pan="40,0" aria-label="Move the drawing left" data-fid="pl">${ic("left")}</button><button class="ib" data-pan="-40,0" aria-label="Move the drawing right" data-fid="pr">${ic("right")}</button><button class="ib" data-pan="0,40" aria-label="Move the drawing up" data-fid="pu">${ic("up")}</button><button class="ib" data-pan="0,-40" aria-label="Move the drawing down" data-fid="pd">${ic("down")}</button><button class="ib" data-z="2out" aria-label="Zoom out" data-fid="z2o">${ic("minus")}</button><button class="ib" data-z="2in" aria-label="Zoom in" data-fid="z2i">${ic("plus")}</button><button class="btn sm" data-z="2fit" data-fid="z2f">Fit</button><button class="btn sm" data-z="lab" aria-pressed="${S.labels}" data-fid="zlab">Labels</button></header><div class="stage in" id="stage2"><svg id="s2" tabindex="0" role="group" aria-roledescription="structure drawing" aria-label="2D drawing of ${rec.id}: three stems and their loops. Arrow keys move the position cursor; Up and Down jump to the paired base; Alt with an arrow moves the drawing." aria-describedby="rdOut"></svg><span id="chips2"></span></div></section>`;
-  const p3 = `<section class="pane" aria-label="3D model"><header><h3>3D</h3><span class="sp"></span><button class="ib" data-t3="-0.3,0" aria-label="Turn left" data-fid="tl">${ic("left")}</button><button class="ib" data-t3="0.3,0" aria-label="Turn right" data-fid="tr">${ic("right")}</button><button class="ib" data-t3="0,-0.3" aria-label="Turn up" data-fid="tu">${ic("up")}</button><button class="ib" data-t3="0,0.3" aria-label="Turn down" data-fid="td">${ic("down")}</button><button class="ib" data-z="3out" aria-label="Zoom out" data-fid="z3o">${ic("minus")}</button><button class="ib" data-z="3in" aria-label="Zoom in" data-fid="z3i">${ic("plus")}</button><button class="btn sm" data-z="3reset" data-fid="z3r">Reset</button><button class="btn sm" data-z="tbl3" aria-pressed="${S.tbl3}" data-fid="tbl3">Table</button></header>
+  const two = both && !side, ttl = (k) => two ? `<span class="tg" role="group" aria-label="Structure view"><button data-z="sw2" aria-pressed="${S.stSw === "d2"}" data-fid="sw2">2D</button><button data-z="sw3" aria-pressed="${S.stSw === "d3"}" data-fid="sw3">3D</button></span>` : `<h3>${k}</h3>`;
+  const p2 = `<section class="pane" aria-label="2D drawing"><header>${ttl("2D")}<span class="sp"></span><button class="ib" data-pan="40,0" aria-label="Move the drawing left" data-fid="pl">${ic("left")}</button><button class="ib" data-pan="-40,0" aria-label="Move the drawing right" data-fid="pr">${ic("right")}</button><button class="ib" data-pan="0,40" aria-label="Move the drawing up" data-fid="pu">${ic("up")}</button><button class="ib" data-pan="0,-40" aria-label="Move the drawing down" data-fid="pd">${ic("down")}</button><button class="ib" data-z="2out" aria-label="Zoom out" data-fid="z2o">${ic("minus")}</button><button class="ib" data-z="2in" aria-label="Zoom in" data-fid="z2i">${ic("plus")}</button><button class="btn sm" data-z="2fit" data-fid="z2f">Fit</button><button class="btn sm" data-z="lab" aria-pressed="${S.labels}" data-fid="zlab">Labels</button></header><div class="stage in" id="stage2"><svg id="s2" tabindex="0" role="group" aria-roledescription="structure drawing" aria-label="2D drawing of ${rec.id}: three stems and their loops. Arrow keys move the position cursor; Up and Down jump to the paired base; Alt with an arrow moves the drawing." aria-describedby="rdOut"></svg><span id="chips2"></span></div></section>`;
+  const p3 = `<section class="pane" aria-label="3D model"><header>${ttl("3D")}<span class="sp"></span><button class="ib" data-t3="-0.3,0" aria-label="Turn left" data-fid="tl">${ic("left")}</button><button class="ib" data-t3="0.3,0" aria-label="Turn right" data-fid="tr">${ic("right")}</button><button class="ib" data-t3="0,-0.3" aria-label="Turn up" data-fid="tu">${ic("up")}</button><button class="ib" data-t3="0,0.3" aria-label="Turn down" data-fid="td">${ic("down")}</button><button class="ib" data-z="3out" aria-label="Zoom out" data-fid="z3o">${ic("minus")}</button><button class="ib" data-z="3in" aria-label="Zoom in" data-fid="z3i">${ic("plus")}</button><button class="btn sm" data-z="3reset" data-fid="z3r">Reset</button><button class="btn sm" data-z="tbl3" aria-pressed="${S.tbl3}" data-fid="tbl3">Table</button></header>
   <div class="stage in" id="stage3">${S.tbl3 ? `<div class="tblwrap" id="tbl3" style="height:100%;max-height:none"></div>` : `<canvas id="s3" tabindex="0" role="group" aria-roledescription="3D model" aria-label="3D model of ${rec.id}. Alt with the arrow keys turns it; plus, minus and 0 zoom and reset. Arrow keys move the position cursor; Up and Down jump to the paired base." aria-describedby="rdOut"></canvas><span id="chips3"></span><button class="btn sm behind" data-z="turnto" data-fid="behind" hidden>Selection is behind · Turn to it</button>`}</div></section>`;
   const none = !show2 && !show3 ? `<p class="cap quiet" style="padding:8px 4px">No structure view is shown. Use 2D or 3D above to show one.</p>` : "";
-  setHTML(box, sw + `<div class="panes">` + (show2 ? p2 : "") + (show3 ? p3 : "") + none + `</div>`); box.dataset.side = side;
+  setHTML(box, `<div class="panes">` + (show2 ? p2 : "") + (show3 ? p3 : "") + none + `</div>`); box.dataset.side = side;
   if (RO) RO.disconnect(); RO = new ResizeObserver(() => { clearTimeout(RO.t); RO.t = setTimeout(() => { if (!$("#tsc")) return; const st = $("#struct"); if (st) { const bo = S.shown.d2 && S.shown.d3, sd = bo && st.clientWidth >= 648; if (st.dataset.side !== String(sd)) { buildStruct(); return; } } buildTracks(); redrawViews(); }, 60); });
   RO.observe($("#vb")); layoutRec(); redrawViews();
 }
@@ -1529,7 +1535,7 @@ function refreshViews(cursorOnly) { if ($("#tOv")) drawTrackOv(); if ($("#s2")) 
 /* ---------- 2D drawing ---------- */
 let raf2 = 0; const schedule2d = () => { if (!raf2) raf2 = requestAnimationFrame(() => { raf2 = 0; draw2d(); }); };
 function geo2d() {
-  const st = $("#stage2"), s = $("#s2"); if (!s) return null; const w = st.clientWidth, h = st.clientHeight, band = bandH(), hh = h - band, u0 = Math.min((w - 72) / (BOX[2] - BOX[0] + 3), (hh - 56) / (BOX[3] - BOX[1] + 3)), u = Math.max(4, u0) * S.v2.z;
+  const st = $("#stage2"), s = $("#s2"); if (!s) return null; const w = st.clientWidth, h = st.clientHeight, band = bandH(), hh = h - band, u0 = Math.min((w - 32) / (BOX[2] - BOX[0] + 0.84), (hh - 32) / (BOX[3] - BOX[1] + 0.84)), u = Math.max(4, u0) * S.v2.z;
   const cx = (BOX[0] + BOX[2]) / 2, cy = (BOX[1] + BOX[3]) / 2; return { w, h, band, u, sx: (x) => w / 2 + (x - cx) * u + S.v2.tx, sy: (y) => band + hh / 2 + (y - cy) * u + S.v2.ty };
 }
 function draw2d() {
@@ -1537,14 +1543,17 @@ function draw2d() {
   svg.setAttribute("viewBox", `0 0 ${w} ${h}`); let s = "";
   const path = (a, b) => { let d = ""; for (let i = a; i <= b; i++) { const [x, y] = P2(i); d += (i === a ? "M" : "L") + x.toFixed(1) + " " + y.toFixed(1); } return d; };
   const ms = marksFor(rec.id).filter((m) => !m.dismissed), selR = S.sel && S.sel.res === rec.id ? S.sel.ranges : [];
-  /* a run of neighbours is ONE capsule along the backbone, under the bases: ink-2 at base diameter + 12, chalk at + 8, the view's background at + 4 */
-  const capsule = (a, b, dash) => {
-    const da = dash ? ` stroke-dasharray="4 4"` : "";
-    if (a === b) { const [x, y] = P2(a); const c = (rad, f) => `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${rad.toFixed(1)}" ${f}/>`; return dash ? c(r + 5, `fill="none" stroke="${COL.ink2}" stroke-width="2"${da}`) + c(r + 3, `fill="none" stroke="${COL.chalk}" stroke-width="2"${da}`) : c(r + 6, `fill="${COL.ink2}"`) + c(r + 4, `fill="${COL.chalk}"`) + c(r + 2, `fill="${COL.ink2}"`); }
-    const d = path(a, b), L = (col, wd, dd) => `<path d="${d}" fill="none" stroke="${col}" stroke-width="${wd.toFixed(1)}" stroke-linecap="${dash ? "butt" : "round"}" stroke-linejoin="round"${dd || ""}/>`; return L(COL.ink2, 2 * r + 12, da) + L(COL.chalk, 2 * r + 8, da) + L(COL.ink2, 2 * r + 4);
+  /* a run of neighbours is ONE capsule along the backbone, under the bases (DS 5.3). W = the clear width inside, base diameter + 4:
+     ink-2 at W + 8, chalk at W + 6, ink-2 at W + 2, the stage background at W. A mark that encloses what the selection encloses is drawn 4 px further out. */
+  const capsule = (a, b, dash, off) => {
+    const da = dash ? ` stroke-dasharray="4 4"` : "", rc = r + 2 + off, W = 2 * rc;
+    if (a === b) { const [x, y] = P2(a), c = (rad, f) => `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${rad.toFixed(1)}" ${f}/>`, ring = (rad, sw, col) => c(rad, `fill="none" stroke="${col}" stroke-width="${sw}"${da}`);
+      return dash ? ring(rc + 0.5, 1, COL.ink2) + ring(rc + 2, 2, COL.chalk) + ring(rc + 3.5, 1, COL.ink2) : c(rc + 4, `fill="${COL.ink2}"`) + c(rc + 3, `fill="${COL.chalk}"`) + c(rc + 1, `fill="${COL.ink2}"`); }
+    const d = path(a, b), L = (col, wd, dd) => `<path d="${d}" fill="none" stroke="${col}" stroke-width="${wd.toFixed(1)}" stroke-linecap="${dash ? "butt" : "round"}" stroke-linejoin="round"${dd || ""}/>`;
+    return dash ? L(COL.ink2, W + 8, da) + L(COL.chalk, W + 6, da) + L(COL.ink2, W + 2, da) + L(COL.ink2, W) : L(COL.ink2, W + 8) + L(COL.chalk, W + 6) + L(COL.ink2, W + 2);
   };
-  for (const m of ms) for (const [a, b] of m.ranges) s += capsule(a, b, true);
-  for (const [a, b] of selR) s += capsule(a, b, false);
+  for (const m of ms) for (const [a, b] of m.ranges) s += capsule(a, b, true, markOff(a, b));
+  for (const [a, b] of selR) s += capsule(a, b, false, 0);
   s += `<path d="${path(1, rec.n)}" fill="none" stroke="${COL.line2}" stroke-width="1.5"/>`;
   for (let i = 1; i <= rec.n; i++) if (rec.pt[i] > i) { const [x1, y1] = P2(i), [x2, y2] = P2(rec.pt[i]); s += `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${COL.line2}" stroke-width="1.5"/>`; }
   const c0 = [sx(XYc[0]), sy(XYc[1])], obst = [];
@@ -1557,14 +1566,18 @@ function draw2d() {
   /* labels sit outside the structure, pushed away from its centre, with a 3 px halo in the background colour; one that would collide with a base, a number or another label is left out */
   if (S.labels) {
     const placed = [], pts = Array.from({ length: rec.n }, (_, i) => P2(i + 1)), hit = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
-    for (const e of EL.all) {
+    /* loops are placed first and stems after, so that when something must go it is a stem label; each label tries outward from the centre, then to either side of that, then 12 px further out */
+    for (const e of EL.all.slice().sort((p, q2) => (/loop/i.test(p.name) ? 0 : 1) - (/loop/i.test(q2.name) ? 0 : 1))) {
       const ps = e.ranges.flatMap(([a, b]) => Array.from({ length: b - a + 1 }, (_, i) => a + i)), q = ps.map(P2); let dx = mean(q.map((z) => z[0])) - c0[0], dy = mean(q.map((z) => z[1])) - c0[1]; const l = Math.hypot(dx, dy) || 1; dx /= l; dy /= l;
-      const far = Math.max(...q.map(([x, y]) => (x - c0[0]) * dx + (y - c0[1]) * dy)), lw = e.name.length * 6.8 + 8, lh = 15, ext = Math.abs(dx) * lw / 2 + Math.abs(dy) * lh / 2, lx = c0[0] + dx * (far + r + 8 + ext), ly = c0[1] + dy * (far + r + 8 + ext), rc = { x: lx - lw / 2, y: ly - lh / 2, w: lw, h: lh };
-      const bad = rc.x < 2 || rc.x + rc.w > w - 2 || rc.y < band + 2 || rc.y + rc.h > h - 2 || placed.some((o) => hit(o, rc)) || obst.some((o) => hit(o, rc)) || pts.some(([x, y]) => { const nx = clamp(x, rc.x, rc.x + rc.w), ny = clamp(y, rc.y, rc.y + rc.h); return Math.hypot(nx - x, ny - y) < r + 2; });
-      if (bad) continue; placed.push(rc); s += `<text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" font-size="11" font-weight="500" text-anchor="middle" dominant-baseline="central" fill="${COL.chalk}" stroke="${COL.ink2}" stroke-width="6" paint-order="stroke" pointer-events="none">${e.name}</text>`;
+      const far = Math.max(...q.map(([x, y]) => (x - c0[0]) * dx + (y - c0[1]) * dy)), lw = e.name.length * 6.8 + 8, lh = 15, ext = Math.abs(dx) * lw / 2 + Math.abs(dy) * lh / 2, sp = Math.abs(dy) * lw / 2 + Math.abs(dx) * lh / 2 + 4;
+      for (const [tt, oo] of [[0, 0], [1, 0], [-1, 0], [0, 12], [1, 12], [-1, 12]]) {
+        const lx = c0[0] + dx * (far + r + 8 + ext + oo) - dy * tt * sp, ly = c0[1] + dy * (far + r + 8 + ext + oo) + dx * tt * sp, rc = { x: lx - lw / 2, y: ly - lh / 2, w: lw, h: lh };
+        const bad = rc.x < 2 || rc.x + rc.w > w - 2 || rc.y < band + 2 || rc.y + rc.h > h - 2 || placed.some((o) => hit(o, rc)) || obst.some((o) => hit(o, rc)) || pts.some(([x, y]) => { const nx = clamp(x, rc.x, rc.x + rc.w), ny = clamp(y, rc.y, rc.y + rc.h); return Math.hypot(nx - x, ny - y) < r + 2; });
+        if (bad) continue; placed.push(rc); s += `<text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" font-size="11" font-weight="500" text-anchor="middle" dominant-baseline="central" fill="${COL.chalk}" stroke="${COL.ink2}" stroke-width="6" paint-order="stroke" pointer-events="none">${e.name}</text>`; break;
+      }
     }
   }
-  { const [x, y] = P2(S.cur); s += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${(r + 6).toFixed(1)}" fill="none" stroke="${COL.ink2}" stroke-width="2" pointer-events="none"/><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${(r + 4).toFixed(1)}" fill="none" stroke="${COL.chalk}" stroke-width="2" pointer-events="none"/>`; }
+  { const [x, y] = P2(S.cur), rg = (rad, sw, col) => `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${rad.toFixed(1)}" fill="none" stroke="${col}" stroke-width="${sw}" pointer-events="none"/>`; s += rg(r + 3.5, 1, COL.ink2) + rg(r + 5, 2, COL.chalk) + rg(r + 6.5, 1, COL.ink2); }   /* the cursor: the same three lines as a ring 3 px outside the base */
   /* an agent mark's chip lies outside the structure, in a band above it, with a short leader to the marked bases */
   const ch = $("#chips2"); let chips = "";
   for (const m of ms) {
@@ -1608,14 +1621,15 @@ function draw3d() {
   const zs = PROJ.map((p) => p[2]), z0 = Math.min(...zs), z1 = Math.max(...zs), fog = (z) => 0.62 + 0.38 * (z - z0) / (z1 - z0 || 1);
   g.lineCap = "round"; g.lineJoin = "round";
   /* a run of neighbours is ONE capsule along the backbone, under the bases (DS 5.3) */
-  const capsule = (a, b, dash) => {
-    if (a === b) { const [x, y] = PROJ[a - 1], disc = (rad, col) => { g.beginPath(); g.arc(x, y, rad, 0, 7); g.fillStyle = col; g.fill(); }, ring = (rad, col) => { g.beginPath(); g.arc(x, y, rad, 0, 7); g.setLineDash([4, 4]); g.strokeStyle = col; g.lineWidth = 2; g.stroke(); g.setLineDash([]); };
-      if (dash) { ring(R0 + 5, COL.ink2); ring(R0 + 3, COL.chalk); } else { disc(R0 + 6, COL.ink2); disc(R0 + 4, COL.chalk); disc(R0 + 2, COL.ink2); } return; }
+  const capsule = (a, b, dash, off) => {
+    const rc = R0 + 2 + off, W = 2 * rc;
+    if (a === b) { const [x, y] = PROJ[a - 1], disc = (rad, col) => { g.beginPath(); g.arc(x, y, rad, 0, 7); g.fillStyle = col; g.fill(); }, ring = (rad, sw, col) => { g.beginPath(); g.arc(x, y, rad, 0, 7); g.setLineDash([4, 4]); g.strokeStyle = col; g.lineWidth = sw; g.stroke(); g.setLineDash([]); };
+      if (dash) { ring(rc + 0.5, 1, COL.ink2); ring(rc + 2, 2, COL.chalk); ring(rc + 3.5, 1, COL.ink2); } else { disc(rc + 4, COL.ink2); disc(rc + 3, COL.chalk); disc(rc + 1, COL.ink2); } return; }
     const stroke = (col, lw, d) => { g.beginPath(); for (let i = a; i <= b; i++) { const [x, y] = PROJ[i - 1]; i === a ? g.moveTo(x, y) : g.lineTo(x, y); } g.setLineDash(d ? [4, 4] : []); g.lineCap = d ? "butt" : "round"; g.strokeStyle = col; g.lineWidth = lw; g.stroke(); g.setLineDash([]); g.lineCap = "round"; };
-    stroke(COL.ink2, 2 * R0 + 12, dash); stroke(COL.chalk, 2 * R0 + 8, dash); stroke(COL.ink2, 2 * R0 + 4, false);
+    if (dash) { stroke(COL.ink2, W + 8, true); stroke(COL.chalk, W + 6, true); stroke(COL.ink2, W + 2, true); stroke(COL.ink2, W, false); } else { stroke(COL.ink2, W + 8, false); stroke(COL.chalk, W + 6, false); stroke(COL.ink2, W + 2, false); }
   };
-  for (const m of ms) for (const [a, b] of m.ranges) capsule(a, b, true);
-  for (const [a, b] of selR) capsule(a, b, false);
+  for (const m of ms) for (const [a, b] of m.ranges) capsule(a, b, true, markOff(a, b));
+  for (const [a, b] of selR) capsule(a, b, false, 0);
   const items = []; for (let i = 0; i < rec.n; i++) { items.push([PROJ[i][2], "b", i]); if (i < rec.n - 1) items.push([(PROJ[i][2] + PROJ[i + 1][2]) / 2 - 0.01, "s", i, i + 1]); if (rec.pt[i + 1] > i + 1) items.push([(PROJ[i][2] + PROJ[rec.pt[i + 1] - 1][2]) / 2 - 0.02, "p", i, rec.pt[i + 1] - 1]); }
   items.sort((a, b) => a[0] - b[0]);
   for (const [z, type, a, b] of items) {
@@ -1626,7 +1640,7 @@ function draw3d() {
     const fs = 1.15 * r; if (fs >= 10) { g.font = `${fs.toFixed(1)}px monospace`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillStyle = onData(fc); g.fillText(rec.seq[a], x, y + 0.5); }
   }
   g.globalAlpha = 1;
-  { const [x, y, , f] = PROJ[S.cur - 1], r = 0.42 * sc * f; for (const [off, col] of [[6, COL.ink2], [4, COL.chalk]]) { g.beginPath(); g.arc(x, y, r + off, 0, 7); g.strokeStyle = col; g.lineWidth = 2; g.stroke(); } }
+  { const [x, y, , f] = PROJ[S.cur - 1], r = 0.42 * sc * f; for (const [off, sw, col] of [[3.5, 1, COL.ink2], [5, 2, COL.chalk], [6.5, 1, COL.ink2]]) { g.beginPath(); g.arc(x, y, r + off, 0, 7); g.strokeStyle = col; g.lineWidth = sw; g.stroke(); } }
   g.font = "600 11px sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
   const lab = (p) => { const [x, y, , f] = PROJ[p - 1], r = 0.42 * sc * f; g.lineWidth = 6; g.strokeStyle = COL.ink2; g.strokeText(p, x, y - r - 14); g.fillStyle = COL.chalk; g.fillText(p, x, y - r - 14); };
   for (const [a, b] of selR) { lab(a); if (b !== a) lab(b); }
@@ -1992,7 +2006,7 @@ $("#tray").addEventListener("click", (e) => {
   else if (b.id === "viewSw") setShared(!T.shared);
   else if (b.dataset.add === "sel") { T.sel = { sel: S.sel, following: false, pinned: false }; renderTray(); renderSelBar(); tell("Added the selection to this message"); }
   else if (b.dataset.add === "view") { T.view = true; renderTray(); tell("Added your view to this message"); }
-  else if (b.dataset.trayall) { S.trayAll = !S.trayAll; renderTray(); }
+  else if (b.dataset.trayall) { S.trayAll = !S.trayAll; renderTray(); const again = $("#tray [data-trayall]") || $("#tray #viewSw"); if (again) again.focus({ preventScroll: true }); }
 });
 function setShared(on) {
   T.shared = !!on; if (T.shared) { T.noSel = T.noView = false; T.view = true; T.sel = S.sel ? { sel: S.sel, following: !draftBegun(), pinned: false } : null; } else { T.sel = null; T.view = false; T.offer = null; }
@@ -2127,26 +2141,34 @@ function restoreToComposer(msg) {
 
 /* ---------- the session header, Follow, grants ---------- */
 function renderAHead() {
-  if (!window.__ready) return; const run = S.running, wait = run && run.status === "waiting", st = wait ? "needs a decision" : run ? "running" : "idle", n = S.grants.length;
-  setHTML($("#ahead"), `<div class="t"><button class="sn" id="sessBtn" data-fid="sessBtn" aria-haspopup="menu" aria-label="Session s1, Codex, ${st}. Sessions">${ic("spark", "s")}s1${ic("down", "s")}</button><span class="st" title="Codex · ${st}"><i class="pulse ${run && !wait ? "" : "still"}" ${run ? "" : 'style="background:var(--quiet);animation:none"'}></i><span>${st}</span></span></div><button class="swt" id="folSw" role="switch" aria-checked="${S.follow}" data-fid="folSw" aria-label="Follow Agent · s1" title="Follow: the canvas shows what Agent · s1 opens. It never moves your selection or focus."><span class="fl">Follow</span><span class="fi">${ic("follow", "s")}</span><i></i></button><button class="btn sm" id="bGr" data-fid="bGr" aria-haspopup="menu" aria-label="Permissions: ${n} approval${n === 1 ? "" : "s"} for this session" title="Permissions"><span class="lb">Permissions · ${n}</span><span class="fi">${ic("shield", "s")}${n}</span></button><button class="ib sm" id="bNew" data-fid="bNew" aria-label="New session" title="New session">${ic("plus")}</button><button class="ib sm rsz" id="bAm" data-fid="bAm" aria-label="Agent panel menu" aria-haspopup="menu">${ic("more")}</button>`);
+  if (!window.__ready) return; const run = S.running, wait = (run && run.status === "waiting") || pendingN() > 0, st = wait ? "needs a decision" : run ? "running" : "idle", n = S.grants.length, nm = S.sess.name, pz = S.followPaused;
+  setHTML($("#ahead"), `<div class="t"><button class="sn" id="sessBtn" data-fid="sessBtn" aria-haspopup="menu" aria-label="Session ${S.sess.tag}${nm ? ", " + esc(nm) : ""}, Codex, ${st}. Sessions" title="${nm ? S.sess.tag + " · " + esc(nm) : "Session " + S.sess.tag}">${ic("spark", "s")}<b class="tag">${S.sess.tag}</b>${nm ? `<span class="sname">· ${esc(nm)}</span>` : ""}${ic("down", "s")}</button><span class="st" title="Codex · ${st}"><i class="pulse ${run && !wait ? "" : "still"}" ${run ? "" : 'style="background:var(--quiet);animation:none"'}></i><span>${st}</span></span></div><button class="swt" id="folSw" role="switch" aria-checked="${S.follow}" ${pz ? 'data-paused="1"' : ""} data-fid="folSw" aria-label="Follow Agent · s1${pz ? ", paused while focus is in the canvas" : ""}" title="${pz ? "Follow · paused: focus is in the canvas. A look request waits as a row with Show." : "Follow: the canvas shows what Agent · s1 opens. It never moves your selection or focus."}"><span class="flw">${pz ? "Follow · paused" : "Follow"}</span><span class="fi">${ic("follow", "s")}</span><i></i></button><button class="btn sm" id="bGr" data-fid="bGr" aria-haspopup="menu" aria-label="Permissions: ${n} approval${n === 1 ? "" : "s"} for this session" title="Permissions"><span class="lb">Permissions · ${n}</span><span class="fi">${ic("shield", "s")}${n}</span></button><button class="ib sm rsz" id="bAm" data-fid="bAm" aria-label="Agent panel menu" aria-haspopup="menu">${ic("more")}</button>`);
   fitAHead();
 }
 /* narrow header: Follow collapses to its switch with an icon and a tooltip, then Permissions to an icon with its count, before the state text is cut */
 function fitAHead() {
-  const h = $("#ahead"); if (!h || !h.clientWidth) return; h.classList.remove("fc", "pc"); const cut = () => { const s = $(".st", h); return !!s && s.scrollWidth > s.clientWidth + 1; };
-  if (cut()) { h.classList.add("fc"); if (cut()) h.classList.add("pc"); }
+  const h = $("#ahead"); if (!h || !h.clientWidth) return; h.classList.remove("fc", "pc"); const t = $(".t", h), sn = $(".sn", h), st = $(".st", h), nm = $(".sname", h);
+  /* the session's name gives way first (it is cut with an ellipsis); then Follow becomes its switch with an icon; then Permissions an icon with its count; the state text last */
+  const need = () => { const d = nm ? nm.style.display : ""; if (nm) nm.style.display = "none"; const w = sn.scrollWidth + st.offsetWidth + 8; if (nm) nm.style.display = d; return w; };
+  if (need() > t.clientWidth) { h.classList.add("fc"); if (need() > t.clientWidth) h.classList.add("pc"); }
 }
 $("#ahead").addEventListener("click", (e) => {
   const b = e.target.closest("button"); if (!b) return;
-  if (b.id === "sessBtn") openSessionMenu(b); else if (b.id === "folSw") setFollow(!S.follow); else if (b.id === "bGr") openPerms(b); else if (b.id === "bNew") notPart();
-  else if (b.id === "bAm") popover(b, [{ k: "rs", label: "Resize…" }, { k: "hide", label: MODE() === "narrow" ? "Show the canvas" : "Hide agent panel", kbd: kl("A", true) }], (k) => { if (k === "rs") resizeMenu(b, "aw"); else toggleAgentPanel(); }, { align: "right", label: "Agent panel menu" });
+  if (b.id === "sessBtn") openSessionMenu(b); else if (b.id === "folSw") setFollow(!S.follow); else if (b.id === "bGr") openPerms(b);
+  else if (b.id === "bAm") popover(b, [{ k: "new", label: "New session…" }, { k: "rs", label: "Resize…" }, { k: "hide", label: MODE() === "narrow" ? "Show the canvas" : "Hide agent panel", kbd: kl("A", true) }], (k) => { if (k === "new") notPart(); else if (k === "rs") resizeMenu(b, "aw"); else toggleAgentPanel(); }, { align: "right", label: "Agent panel menu" });
 });
 function openSessionMenu(anchor) {
-  const run = S.running, st = run ? (run.status === "waiting" ? "needs a decision" : "running") : "idle";
-  popover(anchor, [{ h: "Sessions" }, { k: "s1", label: "s1", sub: "Codex · " + st, checked: true }, { sep: 1 }, { t: "Codex is signed in under your account. The runtime is chosen when a session starts; the model can change within it." }, { k: "skills", label: "Runtime skills…" }, { k: "new", label: "New session…" }], (k) => { if (k !== "s1") notPart(); }, { label: "Sessions" });
+  const run = S.running, st = (run && run.status === "waiting") || pendingN() > 0 ? "needs a decision" : run ? "running" : "idle", nm = S.sess.name;
+  popover(anchor, [{ h: "Sessions" }, { k: "s1", label: S.sess.tag + (nm ? " · " + esc(nm) : ""), sub: "Codex · " + st, checked: true }, { k: "rename", label: "Rename…" }, { sep: 1 }, { t: "Codex is signed in under your account. The runtime is chosen when a session starts; the model can change within it." }, { k: "skills", label: "Runtime skills…" }, { k: "new", label: "New session…" }], (k) => { if (k === "rename") renameSession(anchor); else if (k !== "s1") notPart(); }, { label: "Sessions", opener: anchor });
 }
+function renameSession(opener) {
+  dialog({ title: "Rename session " + S.sess.tag, body: `<p class="quiet">The tag ${S.sess.tag} stays; chips, toolbars and marks keep saying “Agent · ${S.sess.tag}”. The name is for you.</p><label>Name <input class="txt" id="snIn" style="width:100%" value="${esc(S.sess.name)}" autocomplete="off"></label>`, actions: [{ k: "c", label: "Cancel" }, { k: "ok", label: "Rename", primary: true }],
+    onAction: (k, el) => { if (k !== "ok") return; S.sess.name = $("#snIn", el).value.trim().slice(0, 80); S.sess.edited = true; renderAHead(); tell(S.sess.name ? "Session " + S.sess.tag + " is now named “" + S.sess.name + "”" : "Session " + S.sess.tag + " has no name"); } });
+}
+/* Follow pauses while keyboard focus is in the canvas group and resumes when it leaves; a request that came meanwhile stays a row with Show */
+document.addEventListener("focusin", (e) => { if (S.followPaused && !$("#canvas").contains(e.target)) { S.followPaused = false; renderAHead(); tell("Follow resumes", { toast: false }); } });
 function setFollow(on, why) {
-  if (!!on === S.follow) return; S.follow = !!on; renderAHead(); renderViewer(); renderInspToggle();
+  if (!!on === S.follow) return; S.follow = !!on; if (!on) S.followPaused = false; renderAHead(); renderViewer(); renderInspToggle();
   tell(on ? "Follow is on for Agent · s1: the canvas shows what it opens. It never moves your selection or keyboard focus." : "Follow is off" + (why ? ". " + why : ""));
 }
 function openPerms(anchor) {
@@ -2177,7 +2199,7 @@ $("#req").addEventListener("click", (e) => {
   if (b.dataset.ans) { const r = L[S.reqIdx || 0]; if (r) answerReq(r, b.dataset.ans); }
 });
 function answerReq(r, ans) {
-  const t = r.turn; r.done = true; r.answer = ans; t.waited += Date.now() - r.t0; t.waitStart = 0; S.reqIdx = 0; t.status = "running"; t.abort = null; r.resolve(ans);
+  const t = r.turn, live = ["running", "waiting"].includes(t.status); r.done = true; r.answer = ans; if (live) { t.waited += Date.now() - r.t0; t.waitStart = 0; t.status = "running"; t.abort = null; } S.reqIdx = 0; r.resolve(ans);
   renderReq(); renderTopDots(); renderComposer(); updateTitle(); const more = pendingReqs().length > 0; setTimeout(() => (more ? focusRequest() : focusComposer()), 0);
 }
 function focusRequest() { const h = $("#reqH"); if (h && !$("#req").hidden) { h.focus(); return true; } return false; }
@@ -2238,6 +2260,7 @@ function sumHTML(t) {
   if (s.folder.length) { const un = s.folder.filter((n) => S.files && S.files[n] && !S.files[n].reg); li.push(`Also changed in the folder: <b>${s.folder.map(esc).join(", ")}</b> (${un.length ? `not registered: Studio does not keep their earlier contents. <button class="lnk" data-reg="1" data-fid="reg:${t.n}">Register…</button>` : "registered since"})`); }
   const ex = []; if (s.cmds) ex.push(`ran ${s.cmds} command${s.cmds > 1 ? "s" : ""}${s.failed ? `, ${s.failed} failed` : ""}`); if (s.pkg.length) ex.push(`installed ${s.pkg.map(esc).join(", ")} into .venv`); if (s.net.length) ex.push(`reached ${s.net.map(esc).join(", ")}`);
   if (ex.length) li.push(capF(ex.join("; ")));
+  const open = (t.reqs || []).filter((r) => !r.done); if (open.length) li.push(`Still waiting for you: ${esc(open[0].short)}`);
   li.push(`Worked ${fmtDur(s.worked)} · waited for you ${fmtDur(s.waited)} · ${s.usage}`);
   const u = t.undone ? `<p class="state">Undone by you · ${t.undone.time} · ${t.undone.applied.length} of ${t.undone.total} step${t.undone.total > 1 ? "s" : ""}</p>` : t.redone ? `<p class="state">Redone by you · ${t.redone}</p>` : "";
   return `<div class="sum" role="group" aria-label="Summary of turn ${t.n}"><p class="state">${st}</p>${u}<ul>${li.map((x) => `<li>${x}</li>`).join("")}</ul><div class="acts"><button class="btn sm" data-rv="${t.n}" data-fid="rv:${t.n}">Review</button>${t.undone ? `<button class="btn sm" data-redo="${t.n}" data-fid="redo:${t.n}">Redo</button>` : `<button class="btn sm" data-undo="${t.n}" data-fid="undo:${t.n}">Undo</button>`}<button class="ib sm" data-tm="${t.n}" data-fid="tm:${t.n}" aria-label="Menu of turn ${t.n}" aria-haspopup="menu">${ic("more")}</button></div></div>`;
@@ -2290,6 +2313,11 @@ async function doRow(t, g, r) {
   for (const l of lines) { await pause(t, per); t.liveLine = l; liveUp(t); } await pause(t, per);
   r.st = r.fail ? "failed" : "done"; r.dur = fmtDur(Date.now() - r.t0); g.t1 = Date.now(); t.liveLine = ""; renderTurns(); return r;
 }
+/* a request put to the person by a turn that then ends: it stays in the panel, without "Deny and stop" */
+function postRequest(t, spec) {
+  const r = Object.assign({ id: "q" + ++qN, t0: Date.now(), done: false, turn: t, survives: true }, spec); t.reqs.push(r);
+  S.titleFlag = S.titleFlag || document.hidden || !document.hasFocus(); updateTitle(); say(`Request waiting: ${spec.short}. ${kl("R", true)} goes to it.`, true); return r;
+}
 function ask(t, spec) {
   return new Promise((res, rej) => {
     if (t.stopping) return rej(STOP); const r = Object.assign({ id: "q" + ++qN, t0: Date.now(), done: false, turn: t, resolve: res }, spec); t.reqs.push(r); t.status = "waiting"; t.waitStart = r.t0;
@@ -2301,11 +2329,11 @@ function addGrant(t, cmd) { const g = { id: "g" + ++gN, text: cmd, cmd, time: no
 /* run one install through the request and its answers; returns "ok" | "denied" */
 async function installStep(t, g, pkg, reason, o = {}) {
   const cmd = "pip install " + pkg, name = pkg.split("==")[0], ver = pkg.split("==")[1], grant = S.grants.find((q) => q.cmd === cmd);
-  const lines = o.fail ? ["Collecting " + pkg, "Retrying after connection broken by ReadTimeoutError"] : ["Collecting " + pkg, "Installing collected packages: " + name];
-  const out = o.fail ? `Collecting ${pkg}\n  WARNING: Retrying after connection broken by 'ReadTimeoutError("HTTPSConnectionPool(host='pypi.org', port=443): Read timed out.")'\nERROR: Could not install packages: the network timed out` : `Collecting ${pkg}\n  Downloading ${name.replace("-", "_")}-${ver}-py3-none-any.whl\nInstalling collected packages: ${name}\nSuccessfully installed ${name}-${ver}`;
+  const lines = o.already ? ["Requirement already satisfied: " + pkg] : o.fail ? ["Collecting " + pkg, "Retrying after connection broken by ReadTimeoutError"] : ["Collecting " + pkg, "Installing collected packages: " + name];
+  const out = o.already ? `Requirement already satisfied: ${pkg} in ./.venv/lib/python3.12/site-packages (${ver})` : o.fail ? `Collecting ${pkg}\n  WARNING: Retrying after connection broken by 'ReadTimeoutError("HTTPSConnectionPool(host='pypi.org', port=443): Read timed out.")'\nERROR: Could not install packages: the network timed out` : `Collecting ${pkg}\n  Downloading ${name.replace("-", "_")}-${ver}-py3-none-any.whl\nInstalling collected packages: ${name}\nSuccessfully installed ${name}-${ver}`;
   const row = { kind: "cmd", cmd: 1, text: cmd, st: grant ? "running" : "waiting", note: grant ? "Allowed by your session approval" : "", ms: 1800, lines, out, fail: !!o.fail };
   const done = (how) => {
-    t.acc.cmds++; if (!t.acc.net.includes("pypi.org")) t.acc.net.push("pypi.org");
+    t.acc.cmds++; if (o.already) { pushHist({ actor: "agent", turn: t.n, kind: "package", text: `Checked <b>${esc(name)} ${ver}</b> in .venv: already installed (${how})` }); return "ok"; } if (!t.acc.net.includes("pypi.org")) t.acc.net.push("pypi.org");
     if (o.fail) { t.acc.failed++; pushHist({ actor: "agent", turn: t.n, kind: "package", text: `Tried to install <b>${esc(name)} ${ver}</b> into .venv: the network timed out (${how})` }); return "failed"; }
     t.acc.pkg.push(name + " " + ver); pushHist({ actor: "agent", turn: t.n, kind: "package", text: `Installed <b>${esc(name)} ${ver}</b> into .venv (${how})` }); return "ok";
   };
@@ -2343,8 +2371,8 @@ async function script1(t) {
 }
 function lookRequest(item) {
   const narrowAgent = MODE() === "narrow" && S.view === "agent", inCanvas = !!document.activeElement && $("#canvas").contains(document.activeElement);
-  if (!(S.follow && !narrowAgent)) return;
-  if (inCanvas) { const fid = document.activeElement.id; S.look = { tab: item.tab, label: "Figure-2" }; renderViewer(); if (fid && $("#" + fid)) $("#" + fid).focus({ preventScroll: true }); say("Agent · s1 opened Figure-2. Show is in the viewer toolbar."); }
+  if (!(S.follow && !narrowAgent)) return; if (S.followPaused && inCanvas) { S.look = { tab: item.tab, label: "Figure-2" }; renderViewer(); return; }
+  if (inCanvas) { const fid = document.activeElement.id; S.followPaused = true; S.look = { tab: item.tab, label: "Figure-2" }; renderAHead(); renderViewer(); if (fid && $("#" + fid)) $("#" + fid).focus({ preventScroll: true }); say("Follow is paused while focus is in the canvas. Agent · s1 asks you to look at Figure-2. Show is in the viewer toolbar."); }
   else { item.applied = true; selectTab(item.tab, { by: "agent" }); const p = $("#fPanelB"); if (p) p.scrollIntoView({ block: "center" }); }
 }
 async function script2(t) {
@@ -2371,19 +2399,50 @@ async function script2(t) {
   await pause(t, 500);
   prose(t, `<p>Panel B is now coloured by family and the caption says so. The earlier version, ${tok({ kind: "res", tab: "fig:Figure-2", label: "Figure-2", ver: from, ref: refStrRes("Figure-2", from) })}, is still in History.</p>`);
 }
-async function script3(t) { await pause(t, 700); prose(t, `<p>This prototype's agent has two scripted turns: a UMAP figure, then a change to it. Everything in the panel works with them, including Stop, Undo and Review. Start a new turn after Undo to see them again with the changed files.</p>`); }
+async function script3(t) {
+  const f = S.art.fig, last = f && !f.removed ? figLast() : null;
+  if (last && last.by === "you") return script3ws(t, last);
+  const g = newGroup(t); await pause(t, 600);
+  prose(t, `<p>Before I rely on UMAP again, I will check that the pinned version is still there.</p>`);
+  const r = await installStep(t, g, "umap-learn==0.5.7", "Checking that the pinned version is installed.", { already: true });
+  if (r === "denied") { prose(t, `<p>Understood: I did not check.</p>`); return; }
+  prose(t, `<p>UMAP 0.5.7 is installed. This prototype's agent has three scripted turns: a UMAP figure, a change to it, and, once you have saved a caption of your own, a question that outlives its turn. A command you approved for the session runs without asking; revoke the approval in Permissions and the next one asks again.</p>`);
+}
+/* the agent asks through Studio's tools to replace a version of the person's, and ends its turn without waiting */
+async function script3ws(t, last) {
+  const g = newGroup(t), base = last.v; await pause(t, 500);
+  await doRow(t, g, { kind: "read", text: `Read Figure-2 v${base}`, ms: 700 });
+  prose(t, `<p>Your v${base} of Figure-2 has a caption of your own. I would like to keep it and add the family legend to panel B. Studio asks before a version of yours is replaced, so I have put the question to you and I am ending this turn: the request stays in the panel until you answer it.</p>`);
+  const g2 = newGroup(t), row = { kind: "write", text: `Replace Figure-2 v${base} with a version that adds the family legend`, st: "waiting", late: true, note: "Waiting for your answer. This turn has ended, so the request stays in the panel.", ms: 900 }; row.id = 0; row.t0 = Date.now(); g2.rows.push(row);
+  const r = postRequest(t, { type: "ws", short: `replace your v${base} of Figure-2`, source: `Studio asks before Agent · s1 replaces your v${base} of Figure-2`, cmd: `Replace Figure-2 v${base}, made by You, with a version that keeps your caption and adds the family legend to panel B`, dl: [["Target", `Figure-2, now v${base}, made by You`], ["Needs", "replacing a version made by another actor"], ["Agent's reason", "“The legend makes panel B readable.” <span class=\"quiet\">(the agent's words)</span>"]], resolve: (ans) => lateAnswer(t, r, row, base, last, ans) });
+  renderTurns();
+}
+function lateAnswer(t, r, row, base, last, ans) {
+  const when = nowT(), why = (r.reason || "").trim(), f = S.art.fig; row.late = false;
+  if (ans !== "once") { row.st = "denied"; row.note = why ? `You wrote: “${esc(why)}”` : ""; t.items.push({ k: "rec", text: `You denied this · ${when}${why ? ", with the reason: “" + esc(why) + "”" : ""}`, bad: true }); renderTurns(); return; }
+  t.items.push({ k: "rec", text: `You allowed this once · ${when}` });
+  if (!f || f.removed || figLast().v !== base) { const now = f && !f.removed ? figLast().v : null; row.st = "failed"; row.note = "Not applied: Figure-2 changed after this was asked" + (now ? ` (now v${now})` : ""); t.items.push({ k: "rec", text: row.note, bad: true }); renderTurns(); return; }
+  const v = base + 1; f.vers.push({ v, by: "agent", variant: 2, cap: last.cap, time: when, turn: t.n }); t.acc.changed.push({ name: "Figure-2", art: "fig", from: base, v, maybe: false });
+  pushHist({ actor: "agent", turn: t.n, kind: "artifact", text: `Changed <b>Figure-2</b> v${base} → v${v}, after your answer`, restore: { art: "fig", v } });
+  const inView = S.tab === "fig:Figure-2" && !(MODE() === "narrow" && S.view === "agent"); f.changed = { places: [{ sel: "#fPanelB", label: "panel B" }], idx: -1, visited: new Set(), maybe: false };
+  if (S.capDraft != null) S.collision = { v, by: "agent" };
+  if (!S.tabs.find((x) => x.id === "fig:Figure-2")) agentOpensTab("fig:Figure-2"); else if (!inView) markUnseen("fig:Figure-2", "agent", "changed");
+  row.st = "done"; row.dur = fmtDur(Date.now() - row.t0); row.note = ""; t.items.push({ k: "card", art: "fig", v, label: "Changed" });
+  renderTabs(); renderSide(); renderViewer(); renderInspector(); renderTopDots(); armSeen(); renderTurns();
+}
 async function runTurn(t) {
   S.running = t; renderTurns(); renderTopDots();
   try { await (t.n === 1 ? script1 : t.n === 2 ? script2 : script3)(t); endTurn(t, "done"); } catch (e) { if (e !== STOP) console.error(e); endTurn(t, e === STOP ? "stopped" : "done"); }
 }
 function startTurn(msg) {
+  if (!S.sess.name && !S.sess.edited) { const w = ((msg.parts || []).filter((p) => p.t === "text").map((p) => p.v).join(" ").replace(/\s+/g, " ").trim().split(" ").filter(Boolean)); if (w.length) { S.sess.name = w.slice(0, 6).join(" ") + (w.length > 6 ? "…" : ""); renderAHead(); } }
   const t = { n: S.turns.length + 1, ts: nowT(), msg, status: "running", items: [], reqs: [], acc: { created: [], changed: [], folder: [], cmds: 0, failed: 0, pkg: [], net: [], marks: [] }, t0: Date.now(), waited: 0, waitStart: 0, cur: null, liveText: "Starting", liveLine: "" };
   S.turns.push(t); S.first = false; resetTray(); S.forceBottom = true; renderTray(); runTurn(t); S.forceBottom = false;
 }
 function endTurn(t, status) {
   t.status = status; t.endT = nowT(); t.t1 = Date.now(); if (t.waitStart) { t.waited += Date.now() - t.waitStart; t.waitStart = 0; }
-  for (const it of t.items) if (it.k === "grp") for (const r of it.rows) if (r.st === "running" || r.st === "waiting") { r.st = "cancelled"; r.note = (r.note ? r.note + " · " : "") + "Cancelled: you stopped the turn"; }
-  for (const r of t.reqs) if (!r.done) { r.done = true; r.answer = "cancelled"; t.items.push({ k: "rec", text: "Cancelled: you stopped the turn", bad: true }); }
+  for (const it of t.items) if (it.k === "grp") for (const r of it.rows) if ((r.st === "running" || r.st === "waiting") && !r.late) { r.st = "cancelled"; r.note = (r.note ? r.note + " · " : "") + "Cancelled: you stopped the turn"; }
+  for (const r of t.reqs) if (!r.done && !r.survives) { r.done = true; r.answer = "cancelled"; t.items.push({ k: "rec", text: "Cancelled: you stopped the turn", bad: true }); }
   t.sum = Object.assign({}, t.acc, { worked: Math.max(0, t.t1 - t.t0 - t.waited), waited: t.waited, usage: "14.2k tokens" }); S.running = null; t.cur = null; t.abort = null;
   const brief = t.sum.created.length || t.sum.changed.length ? [t.sum.created.length ? "created " + t.sum.created.map((c) => c.name + " v" + c.v).join(", ") : "", t.sum.changed.length ? "changed " + t.sum.changed.map((c) => c.name + " v" + c.from + " → v" + c.v).join(", ") : ""].filter(Boolean).join("; ") : "no artifact changed";
   const vis = MODE() === "narrow" ? S.view === "agent" : S.agentOpen; if (!vis) S.unreadTurn = true;
