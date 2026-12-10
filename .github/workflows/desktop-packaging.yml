@@ -265,7 +265,9 @@ jobs:
   smoke:
     name: Installed app (${{ matrix.os }})
     needs: [version, build]
-    if: ${{ !cancelled() }}
+    # Each system is tested even when another system's build failed, but nothing runs
+    # when the version job refused the run (a wrong version, or a release tag off main).
+    if: ${{ !cancelled() && needs.version.result == 'success' }}
     runs-on: ${{ matrix.os }}
     env:
       # The version job's decision. In a signed build the macOS and Windows packages must

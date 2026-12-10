@@ -367,7 +367,7 @@ def test_the_notes_say_unsigned_and_link_at_the_tag() -> None:
     ids=["label-and-note", "note", "label", "not-released"],
 )
 def test_a_release_refuses_a_draft_entry(changelog: str, named: list[str]) -> None:
-    with pytest.raises(SystemExit) as refused:
+    with pytest.raises(ValueError, match="still marked") as refused:
         unsigned(changelog, "1.0.0")
     message = str(refused.value)
     assert message.startswith("The CHANGELOG.md entry for 1.0.0 is still marked")
@@ -415,7 +415,7 @@ def test_a_version_without_an_entry_points_to_the_changelog() -> None:
 
 
 def test_a_build_that_is_not_a_release_has_no_notes() -> None:
-    with pytest.raises(SystemExit, match="Only a release build"):
+    with pytest.raises(ValueError, match="Only a release build"):
         files.notes(CHANGELOG, "1.0.0", "v1.0.0", REPO, mode.UNSIGNED)
 
 
@@ -426,11 +426,25 @@ def test_the_real_changelog_gives_notes_only_once_its_entry_is_final() -> None:
     candidate = unsigned(changelog, "1.0.0-rc.1")
     if files.draft_marks(*entry):
         assert "are the draft entry for 1.0.0" in candidate
-        with pytest.raises(SystemExit, match="still marked as a draft"):
+        with pytest.raises(ValueError, match="still marked as a draft"):
             unsigned(changelog, "1.0.0")
     else:
         assert "are the entry for 1.0.0" in candidate
         assert "not code-signed" in unsigned(changelog, "1.0.0")
+
+
+def test_the_notes_command_reports_a_draft_entry_as_an_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    changelog = tmp_path / "CHANGELOG.md"
+    changelog.write_text(DRAFT)
+    argv = ["notes", "--version", "1.0.0", "--tag", "v1.0.0", "--repository", REPO]
+    argv += ["--mode", mode.UNSIGNED_RELEASE, "--changelog", str(changelog)]
+    assert files.main(argv) == 1
+    shown = capsys.readouterr().out
+    assert shown.startswith("::error::The CHANGELOG.md entry for 1.0.0 is still marked")
+    assert files.main([*argv[:2], "1.0.0-rc.1", *argv[3:]]) == 0
+    assert "the draft entry for 1.0.0" in capsys.readouterr().out
 
 
 def test_the_pre_release_rule_is_printed_for_the_workflow(
@@ -584,8 +598,8 @@ def test_a_moved_or_deleted_tag_gets_no_draft(
     [
         ("identical", 0, f"{SHA} is on main."),
         ("behind", 0, f"{SHA} is on main."),
-        ("ahead", 1, f"{SHA} is not on main (main is ahead of it)"),
-        ("diverged", 1, "(main is diverged of it). Tag a commit of main."),
+        ("ahead", 1, f"{SHA} is not on main (the compare API reports 'ahead')"),
+        ("diverged", 1, "reports 'diverged'). Tag a commit of main."),
     ],
 )
 def test_a_release_tag_must_be_on_main(
@@ -657,6 +671,8 @@ def test_a_release_tag_is_checked_before_anything_is_built() -> None:
     assert "if: steps.mode.outputs.release == 'true'" in step
     assert "release_files.py on-main" in step and "--branch main" in step
     assert "release_files.py notes" in step
+    # Nothing is installed or tested when the version job refused the run.
+    assert "if: ${{ !cancelled() && needs.version.result == 'success' }}" in job("smoke")
 
 
 def test_the_environment_and_the_check_follow_the_version_job() -> None:

@@ -172,18 +172,28 @@ Signing is optional, and off. `packaging/signers.json` holds the switch, changed
 
 A manual run with **sign** is a signed build whatever the switch says, so that signing can be rehearsed before it is switched on. Pull requests, pushes to `main` and other manual runs are unsigned. The `version` job takes this decision once (`packaging/release_mode.py`) and prints it, and the later jobs read its outputs through `needs`, because a job's `environment` cannot read a file. The condition does not protect the signing secrets: a pull request can change it, or the workflow. The `release` environment's own rules do (only `v*` tags may deploy to it, and reviewers must approve).
 
+### Checks on a release tag
+
+On a pushed `v*` tag, before anything is built, the `version` job also:
+
+- requires the tagged commit to be on `main`: GitHub's compare API must report `main` ahead of the commit, or identical (`release_files.py on-main`);
+- writes the release notes once and fails if they are not ready. For `1.0.0`, that means a `CHANGELOG.md` entry still marked as a draft: "draft" or "not released" in its heading, or a "Before release" note. The message says what to remove.
+
+These catch mistakes, such as a tag on a branch commit or a forgotten draft label. They do not stop someone with write access: a tag runs the workflow of the commit it points to, so a tag on a branch whose workflow has had the check removed would still draft a release. Tag rules limit who can push `v*` tags ([release checklist](release-checklist.md#protect-the-release-tags-optional)). When the `version` job fails, nothing is built or installed.
+
 ### The draft release
 
-The job **Draft release** runs only for a pushed `v*` tag, and only after `version`, every `Build` and every `Installed app` job have passed. It alone may write to the repository (`contents: write`); every other job only reads. It uses the job's own token and `gh`, with no third-party action, and `packaging/release_files.py`:
+The job **Draft release** runs only for a pushed `v*` tag, and only after every other job of the run has passed: `rustfmt`, `version`, every `Build` and every `Installed app`. (`Offline workflows` runs only by hand.) It alone may write to the repository (`contents: write`); every other job only reads. One draft job runs at a time per tag, and none is cancelled. It uses the job's own token and `gh`, with no third-party action, and `packaging/release_files.py`:
 
 1. It renames the three tested installers to the names GitHub serves, since GitHub turns spaces in asset names into dots: `ISD.Studio_<version>_amd64.deb`, `ISD.Studio_<version>_aarch64.dmg` and `ISD.Studio_<version>_x64-setup.exe`. It writes `SHA256SUMS.txt` for them, which `sha256sum -c SHA256SUMS.txt` or `shasum -a 256 -c SHA256SUMS.txt` checks in the download folder. Any other set of files fails.
 2. It writes the notes:
    - One line says whether the installers are signed, and links the install guide's first-launch steps (`docs/user/install.md#desktop-app` at the tag).
-   - Then comes the `CHANGELOG.md` entry headed with the version, with its relative links made absolute at the tag. A version without an entry of its own, such as most pre-releases, gets a link to `CHANGELOG.md` instead.
-   - A pre-release also gets a second line, "This is a release candidate. How to give feedback:", with the visible placeholder *to be filled in before publishing*. The maintainer replaces it in the draft before publishing.
-3. It fails if a release or draft for the tag already exists, and never replaces one. To draft again, delete the old draft and re-run the job.
-4. It creates the draft (`gh release create --draft --verify-tag`), titled `ISD Studio <version>`. A version with a pre-release part, such as `1.0.0-rc.1`, makes a pre-release.
-5. It reads the draft back. The draft must hold exactly those four files, with the same sizes and, where GitHub reports one, the same SHA-256.
+   - A pre-release then gets a second line, "This is a release candidate. How to give feedback:", with the visible placeholder *to be filled in before publishing*. The maintainer replaces it in the draft before publishing.
+   - Then comes the `CHANGELOG.md` entry headed with the version, with its relative links made absolute at the tag. A release refuses an entry still marked as a draft. A pre-release without an entry of its own uses the entry of the release it leads to (`1.0.0` for `1.0.0-rc.1`), introduced as "the draft entry for 1.0.0" while it is one. Without any entry, the notes link `CHANGELOG.md`.
+3. It requires the tag to point, now, to the commit this run built, following an annotated tag to its commit. A tag deleted and created again on another commit while the run was building gets no draft from this run.
+4. It fails if a release or draft for the tag already exists, and never replaces one. To draft again, delete the old draft and re-run the job.
+5. It creates the draft (`gh release create --draft --verify-tag`), titled `ISD Studio <version>`. A version with a pre-release part, such as `1.0.0-rc.1`, makes a pre-release; `release_files.py prerelease` is the one rule for this and for the notes.
+6. It reads the draft back. The draft must hold exactly those four files, with the same sizes and the SHA-256 that GitHub reports for each. Then it checks the tag again.
 
 If GitHub drops a job for lack of a runner, `gh run rerun <run-id> --failed` runs it again together with the jobs after it, the draft release included.
 

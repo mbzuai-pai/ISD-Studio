@@ -193,7 +193,7 @@ def notes(changelog: str, version: str, tag: str, repository: str, mode: str) ->
             f"gives the steps. `{SUMS}` lists the SHA-256 of each file."
         )
     else:
-        raise SystemExit(f"Only a release build has release notes, not {mode!r}")
+        raise ValueError(f"Only a release build has release notes, not {mode!r}")
     log = f"https://github.com/{repository}/blob/{tag}/CHANGELOG.md"
     entry = changelog_entry(changelog, version)
     parts = [status]
@@ -208,7 +208,7 @@ def notes(changelog: str, version: str, tag: str, repository: str, mode: str) ->
             )
             entry = leads_to
     elif entry is not None and (marks := draft_marks(*entry)):
-        raise SystemExit(
+        raise ValueError(
             f"The CHANGELOG.md entry for {version} is still marked as a draft: remove "
             f"{' and '.join(marks)} by pull request before tagging {tag}."
         )
@@ -335,9 +335,12 @@ def main(argv: list[str] | None = None, get: Callable[[str], Any] = gh_api) -> i
         print((args.directory / SUMS).read_text(encoding="utf-8"), end="")
     elif args.command == "notes":
         changelog = args.changelog.read_text(encoding="utf-8")
-        sys.stdout.write(
-            notes(changelog, args.version, args.tag, args.repository, args.mode)
-        )
+        try:
+            text = notes(changelog, args.version, args.tag, args.repository, args.mode)
+        except ValueError as error:
+            print(f"::error::{error}")
+            return 1
+        sys.stdout.write(text)
     elif args.command == "prerelease":
         print(str(is_prerelease(args.version)).lower())
     elif args.command == "absent":
@@ -366,8 +369,8 @@ def main(argv: list[str] | None = None, get: Callable[[str], Any] = gh_api) -> i
             return 1
         if status is not None:
             print(
-                f"::error::{args.commit} is not on {args.branch} ({args.branch} is "
-                f"{status} of it). Tag a commit of {args.branch}."
+                f"::error::{args.commit} is not on {args.branch} (the compare API "
+                f"reports {status!r}). Tag a commit of {args.branch}."
             )
             return 1
         print(f"{args.commit} is on {args.branch}.")

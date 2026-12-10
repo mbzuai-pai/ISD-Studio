@@ -2,7 +2,7 @@
 
 This page tracks [issue #27](https://github.com/mbzuai-pai/ISD-Studio/issues/27) (S22): every item of the [v1.0 definition of done](v1.0-plan.md#10-v10-definition-of-done) and every acceptance criterion of #27, with the evidence for each, what remains and who must act. A maintainer reviews it, the licensing decision and the open blockers before approving the release (#27).
 
-**State on 2026-12-10: `main` once [#85](https://github.com/mbzuai-pai/ISD-Studio/pull/85) has merged** (#82 merged as `cb876bb`). v1.0 is released on GitHub without code signing, by the decision recorded in `packaging/signers.json`. Update a row when its evidence lands; link the pull request, run or document, never a summary of it.
+**State on 2026-12-10: `main` once [#85](https://github.com/mbzuai-pai/ISD-Studio/pull/85) has merged** (#82 merged as `cb876bb`, #84 as `6163158`; [#83](https://github.com/mbzuai-pai/ISD-Studio/pull/83), for D13, was still open). v1.0 is released on GitHub without code signing, by the decision recorded in `packaging/signers.json`. Update a row when its evidence lands; link the pull request, run or document, never a summary of it.
 
 | Status | Meaning |
 | --- | --- |
@@ -16,7 +16,7 @@ This page tracks [issue #27](https://github.com/mbzuai-pai/ISD-Studio/issues/27)
 
 1. **The final validation run** on `main` ([#78](https://github.com/mbzuai-pai/ISD-Studio/pull/78) has merged). It refreshes the committed ledgers and must settle D13.
    The manual offline packaging run passes on `main` again ([48416642683](https://github.com/mbzuai-pai/ISD-Studio/actions/runs/48416642683), attempt 3; see row 13). It must pass once more on the release commit.
-2. **Documentation.** The user guide must describe the release's unsigned installers: which file to download, how to check it against `SHA256SUMS.txt` and how to open the app the first time on each system. [#84](https://github.com/mbzuai-pai/ISD-Studio/pull/84) does this ([blocker 4](#release-blockers-found-while-preparing-this-checklist)). The release notes link the install guide's [Desktop app](../user/install.md#desktop-app) section for those steps.
+2. **Documentation.** Done on `main` by [#84](https://github.com/mbzuai-pai/ISD-Studio/pull/84): the user guide describes the release's unsigned installers, how to check a download against `SHA256SUMS.txt` and how to open the app the first time on each system ([blocker 4](#release-blockers-found-while-preparing-this-checklist)). The release notes link that [Desktop app](../user/install.md#desktop-app) section. What remains is the `1.0.0` changelog entry, which must lose its draft label and "Before release" note before `v1.0.0` is tagged ([Cut the release](#1-cut-the-release), step 1).
 3. **External beta.** There are no tester reports yet.
 4. **Owner decisions:**
    - the brand assets;
@@ -44,7 +44,7 @@ This page tracks [issue #27](https://github.com/mbzuai-pai/ISD-Studio/issues/27)
 | 12 | Working MCP server with permission controls | **Done** | [#46](https://github.com/mbzuai-pai/ISD-Studio/pull/46), [mcp.md](mcp.md), `tests/test_mcp_permissions.py`; MCP handshake with the installed package in every packaging run | — |
 | 13 | Validated offline execution | **Done** | On `main` `ee6ff7f`, with the check fixed by [#80](https://github.com/mbzuai-pai/ISD-Studio/pull/80): [run 48416642683](https://github.com/mbzuai-pai/ISD-Studio/actions/runs/48416642683), attempt 3, passed on all three systems. That is a cold setup of the provider, the SAE and the Atlas evidence; then, with networking isolated, a prediction (top class tRNA, 0.999995351, at most 6.6e-12 from the independent calculation) and an Atlas inspection, both compared with independent calculations ([offline validation](desktop-packaging.md#offline-validation)). Attempt 2 had stopped at Atlas setup on all three, because the Atlas data host did not answer ([blocker 7](#release-blockers-found-while-preparing-this-checklist)). The air-gapped CUDA install on Linux is in [#78](https://github.com/mbzuai-pai/ISD-Studio/pull/78). | An offline run on the release commit. What a pass shows differs by system ([table](desktop-packaging.md#installed-app-test)); nobody has yet run it with the Wi-Fi switched off |
 | 14 | Scientific correctness and hardware benchmark reports | **Final run** | [Validation report](validation/README.md), [discrepancies](validation/discrepancies.md), [benchmark](validation/results/benchmark.md), [CUDA benchmark](validation/results/cuda/benchmark.md) | Final run; D13 investigated ("investigate before release") |
-| 15 | Public documentation and three example projects | **Done** (content); **Owner** (publication) | On `main`: the user guide and three self-checking examples ([#51](https://github.com/mbzuai-pai/ISD-Studio/pull/51)), checked in CI with a test double (workflow "Documentation"); desktop walkthroughs and the validation summary for users, [checks.md](../user/checks.md) ([#79](https://github.com/mbzuai-pai/ISD-Studio/pull/79)) | Describe the unsigned installers ([#84](https://github.com/mbzuai-pai/ISD-Studio/pull/84)); optionally, publish the guide on GitHub Pages ([optional](#github-pages-optional)) |
+| 15 | Public documentation and three example projects | **Done** (content); **Owner** (publication) | On `main`: the user guide and three self-checking examples ([#51](https://github.com/mbzuai-pai/ISD-Studio/pull/51)), checked in CI with a test double (workflow "Documentation"); desktop walkthroughs and the validation summary for users, [checks.md](../user/checks.md) ([#79](https://github.com/mbzuai-pai/ISD-Studio/pull/79)); the unsigned installers, how to check and open them ([#84](https://github.com/mbzuai-pai/ISD-Studio/pull/84)) | Optionally, publish the guide on GitHub Pages ([optional](#github-pages-optional)) |
 | 16 | External beta testing and resolution of release blockers | **Not done** | Materials: [beta.md](../user/beta.md), [beta-triage.md](../user/beta-triage.md), the issue form. No report has been filed and the triage table is empty | [Owner action 2](#2-external-beta) |
 | 17 | Published v1.0.0 release and installation packages | **Owner** | A `v*` tag drafts the release once every build and installed-app test has passed: the three tested installers, `SHA256SUMS.txt` and notes from `CHANGELOG.md` ([#85](https://github.com/mbzuai-pai/ISD-Studio/pull/85), [The draft release](desktop-packaging.md#the-draft-release)). Rehearsed with throwaway tags ([What ran](#what-ran)) | [Cut the release](#1-cut-the-release): `v1.0.0-rc.1`, then `v1.0.0` |
 
@@ -79,15 +79,16 @@ The owner runs the same short procedure twice: first for the release candidate `
 
 Each pass, with `<version>` = `1.0.0-rc.1`, then `1.0.0`:
 
-1. **Set the version by pull request.** On a branch, run `python packaging/set_version.py <version>`, then `uv lock --check` and `npm ci` in `apps/desktop`. Update the [places that state the version](#places-that-state-the-version). For `1.0.0`, also date the `CHANGELOG.md` entry, keeping its heading beginning `## 1.0.0`: the release notes are taken from that entry. Merge after CI. Before `1.0.0`, also run the final checks on that merge commit:
+1. **Set the version by pull request.** On a branch, run `python packaging/set_version.py <version>`, then `uv lock --check` and `npm ci` in `apps/desktop`. Update the [places that state the version](#places-that-state-the-version). For `1.0.0`, also remove the "Before release" note and the draft label "(draft, not released)" from the `CHANGELOG.md` entry, and date it, keeping its heading beginning `## 1.0.0`. The release notes are taken from that entry, and the tag run refuses one still marked as a draft. Merge after CI. Before `1.0.0`, also run the final checks on that merge commit:
    - the final validation run ([Rerun the validation](validation/README.md#rerun-the-validation));
    - **Desktop packaging** run by hand with **offline** ticked;
    - **Documentation** green.
-2. **Tag that merge commit**, or approve the person who tags it: `git tag -a v<version> -m "ISD Studio <version>" <commit>`, then `git push origin v<version>`.
+2. **Tag that merge commit**, or approve the person who tags it. First check that the commit is on `main`: `git fetch origin main && git merge-base --is-ancestor <commit> origin/main && echo "on main"`. Then `git tag -a v<version> -m "ISD Studio <version>" <commit>` and `git push origin v<version>`. Push one tag at a time: GitHub starts no workflow for a push of more than three tags.
 3. **The tag run must be green.** The tag starts **Desktop packaging**, which:
    - checks that the version equals the tag and states that this is an unsigned release;
+   - before building anything, refuses a tag whose commit is not on `main`, and a `1.0.0` whose changelog entry is still marked as a draft;
    - builds the three packages and runs the installed-app test on each;
-   - once all of these have passed, creates a **draft** release for the tag with the three installers and `SHA256SUMS.txt` ([The draft release](desktop-packaging.md#the-draft-release)).
+   - once every job has passed, creates a **draft** release for the tag with the three installers and `SHA256SUMS.txt`, unless the tag has been moved since the run started ([The draft release](desktop-packaging.md#the-draft-release)).
 
    If GitHub drops a job for lack of a runner, `gh run rerun <run-id> --failed` runs it again, and the draft release after it. Any other failure needs a fix, a new version and a new tag (`1.0.0-rc.2`): never move a release tag.
 4. **Look at the draft** under **Releases**. Only people with write access see drafts.
@@ -202,10 +203,10 @@ A pushed `v*` tag runs **Desktop packaging** without path filters. With `"signed
 | Job | What it does |
 | --- | --- |
 | `rustfmt` | Checks the formatting of the native shell. |
-| `version` | Checks that every manifest and lock file states the same version and, on a tag, the version the tag names. It has no environment, and every build waits for it, so a tag of another version fails before anything is built. It then decides what the run builds (`packaging/release_mode.py`) and states it: here, an unsigned release. |
+| `version` | Checks that every manifest and lock file states the same version and, on a tag, the version the tag names. It has no environment, and every build waits for it, so a tag of another version fails before anything is built. It then decides what the run builds (`packaging/release_mode.py`) and states it: here, an unsigned release. On a release tag it also requires the commit to be on `main` and the release notes to be ready (no `1.0.0` entry still marked as a draft). |
 | `Build (<system>)` | Builds the package, unsigned and without an environment. With the switch on, macOS and Windows would instead build in the `release` environment, waiting for a reviewer, with the signing secrets and no cache. |
 | `Installed app (<system>)` | Installs the package on a fresh machine and runs the [installed-app test](desktop-packaging.md#installed-app-test), with the unsigned rules. Its output states that the release is unsigned by the decision in `signers.json`. |
-| `Draft release` | Once every job above has passed, creates the draft GitHub release with the three installers and `SHA256SUMS.txt`, then checks the uploaded files ([The draft release](desktop-packaging.md#the-draft-release)). It never publishes. |
+| `Draft release` | Once every job above has passed, and only if the tag still points to the commit the run built, creates the draft GitHub release with the three installers and `SHA256SUMS.txt`, then checks the uploaded files ([The draft release](desktop-packaging.md#the-draft-release)). One draft job runs at a time per tag. It never publishes. |
 
 `Offline workflows` runs only by hand. A manual run without **sign** is the same build as a tag push, without the draft release; the first four rehearsals below used that. A manual run with **sign** ticked is a signed build whatever the switch says.
 
@@ -306,11 +307,11 @@ The app then shows the setup command for the RiboLoop provider. That command nee
    - **Still unshown:** a passing macOS release path, which needs a Developer ID: the Team ID check, notarisation and Gatekeeper's distribution check ([risk 8](#release-blockers-found-while-preparing-this-checklist)). Also unshown: a certificate from a Windows signing service, and a Windows signature trusted by a stock machine.
 2. **Windows signing needs a `.pfx`, and no valid publicly trusted certificate can be one.** Not in the way of v1.0, which ships Windows unsigned by the decision in `packaging/signers.json`; it stands again before signing is switched on. Keys of certificates issued since 1 June 2023 must stay in hardware, and certificates issued before then (valid for at most 39 months) have expired. Implement `signCommand` for the service the owner chooses, or sign on a self-hosted runner with a token ([Signing material](#signing-material)).
 3. **Nothing published the packages.** Resolved by [#85](https://github.com/mbzuai-pai/ISD-Studio/pull/85). A tag build used to leave them as workflow artifacts only. Now the job **Draft release** attaches the tested installers and `SHA256SUMS.txt` to a draft release for the tag, and the owner publishes it ([Cut the release](#1-cut-the-release)). Rehearsed with throwaway tags ([What ran](#what-ran)).
-4. **The documentation promises signed installers.**
-   - With #79 merged, the README, the guide's home page, the install guide, the desktop overview and the beta guide all describe the state on `main` correctly: before the first release, with no installer published.
-   - What is still wrong on `main`: the install guide's "Desktop app" section and the desktop overview's "Get the app" say that the first release's macOS and Windows installers will be signed. v1.0 ships them unsigned.
-   - [#84](https://github.com/mbzuai-pai/ISD-Studio/pull/84) rewrites these pages for unsigned installers: the files and `SHA256SUMS.txt` on the releases page, how to check a download, and how to open the app the first time on each system. The release notes link that section (`docs/user/install.md#desktop-app`).
-   - At the release, all of these notes must describe the release as it ships ([version places](#places-that-state-the-version)).
+4. **The documentation promised signed installers.** Resolved by [#84](https://github.com/mbzuai-pai/ISD-Studio/pull/84).
+   - The install guide's "Desktop app" section and the desktop overview's "Get the app" had said that the first release's macOS and Windows installers would be signed.
+   - They now describe unsigned installers: the files and `SHA256SUMS.txt` on the releases page, how to check a download, and how to open the app the first time on each system. The release notes link that section (`docs/user/install.md#desktop-app`).
+   - The README and the guide's home page point to a release candidate on the releases page.
+   - At each release, these notes must still describe the release as it ships ([version places](#places-that-state-the-version)).
 5. **A tag of a different version would build mislabelled packages.** Fixed by [#80](https://github.com/mbzuai-pai/ISD-Studio/pull/80): the packaging workflow's `version` job runs `set_version.py --check`, with `--tag` on a tag build, before any build.
 6. **The offline validation had failed since #75; fixed by [#80](https://github.com/mbzuai-pai/ISD-Studio/pull/80).**
    - Provider setup now asks two questions: consent to the licences, then whether to install the PyTorch build it chose.
@@ -346,11 +347,11 @@ Every other place that states Studio's version, and what to do at the release:
 
 | Place | What it says | At the release |
 | --- | --- | --- |
-| `README.md`, status note | "in development, before the first release", installers not published | Rewrite |
-| `docs/user/index.md`, warning | "the development version … before its first release", installers not published | Rewrite |
-| `docs/user/install.md`, note and "Desktop app"; `docs/user/desktop/index.md`, "Get the app" | On `main` before [#84](https://github.com/mbzuai-pai/ISD-Studio/pull/84): no installer published yet, and the first release's macOS and Windows installers will be signed. #84: unsigned installers on the releases page, named `ISD.Studio_<version>_…`, with `SHA256SUMS.txt` | Check that they describe the release as it ships; they name no version |
-| `docs/user/beta.md` | The desktop app is described, but tested only if the invitation includes a build; testers check out the version named in the invitation | Revise for the next beta |
-| `CHANGELOG.md` | "1.0.0 (draft, not released)" | Date it. Keep the heading beginning `## 1.0.0`: the draft release takes its notes from that entry |
+| `README.md`, status note | "in development; version 1.0.0 is not released yet", a release candidate as a pre-release on the releases page | Nothing for the release candidate; rewrite for `1.0.0` |
+| `docs/user/index.md`, warning | "the development version … version 1.0.0 is not released yet", the same pointer to a release candidate | Nothing for the release candidate; rewrite for `1.0.0` |
+| `docs/user/install.md`, "Desktop app"; `docs/user/desktop/index.md`, "Get the app" | Unsigned installers on the releases page, named `ISD.Studio_<version>_…`, with `SHA256SUMS.txt` ([#84](https://github.com/mbzuai-pai/ISD-Studio/pull/84)); they name no version | Nothing, unless signing is switched on |
+| `docs/user/beta.md` | The desktop app is tested only if the invitation names a release candidate or includes a build; testers check out the version named in the invitation | Name `1.0.0-rc.1` in the invitation |
+| `CHANGELOG.md` | "1.0.0 (draft, not released)", with a "Before release" note | For `1.0.0`: remove the draft label and the "Before release" note, and date the entry; keep the heading beginning `## 1.0.0`. The tag run refuses an entry still marked as a draft. A release candidate's notes use the draft entry as it is |
 | Desktop sidebar | `v{__APP_VERSION__}`, from `package.json` through `vite.config.ts` | Follows the script |
 | Installer file names | Tauri's `productName` and `version`, such as `ISD Studio_1.0.0_aarch64.dmg` | Follow the script |
 | `apps/desktop/src/fixture/runtime.ts` | `isd_studio: "0.5.0.dev0"` (data for interface tests and screenshots) | Update with the screenshots |
