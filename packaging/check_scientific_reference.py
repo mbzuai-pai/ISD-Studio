@@ -19,6 +19,7 @@ import json
 import math
 import sys
 import time
+from functools import cache
 from importlib import import_module
 from pathlib import Path
 from runpy import run_path
@@ -32,8 +33,14 @@ GUARD = (
 )
 
 
+@cache
 def _torch() -> Any:
-    return import_module("torch")
+    """PyTorch, after the MKL first-call guard (D13), once per loaded copy of this file.
+
+    Everything here that uses PyTorch, RiboLoop, a released head or the SAE helper calls
+    this first, so the guard runs before any model code however this file was loaded.
+    """
+    return run_path(str(GUARD))["mkl_first_call"](import_module("torch"))
 
 
 def load_backbone(
@@ -191,6 +198,7 @@ def embed(request: dict[str, Any]) -> dict[str, Any]:
 
 def _head(heads_dir: str, path: str) -> tuple[Any, dict[str, Any]]:
     """Build the released network from its own config and weights, not via load_head."""
+    _torch()
     folder = Path(heads_dir) / path
     config = json.loads((folder / "config.json").read_text())
     net = import_module("riboloop.heads").build_network(config["architecture"])
@@ -358,6 +366,7 @@ def predict(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def _published(sae_dir: str) -> Any:
+    _torch()
     spec = importlib.util.spec_from_file_location(
         "published_sae_reference", Path(sae_dir) / "infer_sae.py"
     )
@@ -788,8 +797,7 @@ OPERATIONS = {
 
 if __name__ == "__main__":
     payload = json.load(sys.stdin)
-    # One single-threaded MKL call before any model code or the SAE helper (D13).
-    torch = run_path(str(GUARD))["mkl_first_call"](_torch())
+    torch = _torch()
     torch.set_grad_enabled(False)
     # FP32 means FP32 (D9): by default cuDNN runs float32 convolutions and recurrent
     # layers in TF32 on NVIDIA GPUs (10 mantissa bits), which moves the structure and

@@ -13,30 +13,38 @@ several threads, one thread's share sometimes comes back at MKL's reduced "EP" a
 with errors up to 1.5e-4 where the normal error is at most 2.4e-7. The wrong shares equal
 standalone MKL's EP output bit for bit. It happened in about 0.7% of fresh processes. The
 RiboLoop Beta checkpoints build their rotary tables with ``cos`` and ``sin`` at the start
-of every forward pass, so that is the first MKL call, and the deep loop, BF16 and TopK
-amplify the error. It failed a release-gate row in the final validation run (0.29 on a
-peak of 4.23), and it has failed the gate's own reference process too, since Studio's
-workers and the reference each run in a fresh process. It was not seen on the Mac, whose
-PyTorch has no MKL (0 of 200 processes). Whether other machines show it is not known.
+of every forward pass, so that is the first MKL call. Later computation in the Beta
+models amplifies the error, up to the 0.29 on a peak of 4.23 that failed a release-gate
+row in the final validation run. It has failed the gate's own reference process too,
+since Studio's workers and the reference each run in a fresh process. It was not seen on
+the Mac, whose PyTorch has no MKL (0 of 200 processes). It was observed only on Linux
+x86-64; whether other builds that use MKL show it is not known.
 
-The guard, measured in fresh processes: one small single-threaded call first (``sin`` of
-1,000 float32 values on the main thread, under one 2,048-element share), 0 of 1,200
-deviated. A parallel ``sin`` first: 0 of 600. A float32 matrix product first: 0 of 600.
-An exact parallel add first, which never enters MKL: 5 of 600, no protection. One thread:
-0 of 600.
+What protects is a completed MKL call beforehand. Measured in fresh processes:
 
-Every Studio process that computes with a model calls this right after it imports
-PyTorch, before any model code, on every platform and device: it costs microseconds, and
-GPU jobs run CPU operations too. The result is discarded. The workers run in the
-provider's interpreter in isolated mode (``python -I``), where Studio's package cannot be
-imported, so they load this file by its path with ``runpy.run_path``, as they load
-``strict_float32.py``.
+- after one small single-threaded call (``sin`` of 1,000 float32 values on the main
+  thread), 0 of 1,200 deviated;
+- after a parallel ``sin``, 0 of 600;
+- after a float32 matrix product, 0 of 600;
+- with one thread, 0 of 600;
+- after an exact parallel add, which never enters MKL, 5 of 600: no protection.
+
+This guard makes the first of those calls. It is kept under one 2,048-element share, so
+PyTorch makes it on the calling thread and the guard call itself cannot be the one that
+goes wrong.
+
+Studio's model workers, and the scripts under ``packaging/`` that compute in the
+provider's interpreter, call this right after they import PyTorch, before any model code,
+on every platform and device: it costs microseconds, and GPU jobs run CPU operations too.
+The result is discarded. The workers run in the provider's interpreter in isolated mode
+(``python -I``), where Studio's package cannot be imported, so they load this file by its
+path with ``runpy.run_path``, as they load ``strict_float32.py``.
 """
 
 from typing import Any
 
-# The measured form. Fewer than the 2,048 elements of one share, so PyTorch runs the
-# call on the calling thread.
+# The measured form. Under the 2,048 elements of one share, so PyTorch makes the call on
+# the calling thread and it cannot be the multi-threaded first call that goes wrong.
 VALUES = 1000
 
 
