@@ -9,9 +9,11 @@ with **sign** is signed either way. The release job's files and notes are prepar
 
 import hashlib
 import importlib
+import io
 import json
 import re
 import sys
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from types import ModuleType
 
@@ -105,6 +107,36 @@ def test_the_decision_is_written_for_later_jobs(
     monkeypatch.setenv("ISD_SIGN_REQUESTED", "true")
     assert mode.main(["--output", str(output)]) == 0
     assert output.read_text().endswith("mode=signed\nsign=true\nrelease=false\n")
+
+
+@pytest.mark.parametrize(
+    ("content", "shown"),
+    [
+        (None, "No such file"),
+        ("{not json", "Expecting property name"),
+        ("[]", "must hold a JSON object"),
+        ('{"signed_release": "false"}', "must be true or false"),
+    ],
+    ids=["missing", "malformed", "not-an-object", "not-a-boolean"],
+)
+def test_a_missing_or_malformed_signers_file_fails_cleanly(
+    content: str | None,
+    shown: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    signers = tmp_path / "signers.json"
+    if content is not None:
+        signers.write_text(content)
+    output = tmp_path / "output"
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+    monkeypatch.setenv("GITHUB_REF", TAG)
+    assert mode.main(["--signers", str(signers), "--output", str(output)]) == 1
+    printed = capsys.readouterr().out
+    assert printed.startswith("::error::Cannot decide the build mode from ")
+    assert shown in printed and "Traceback" not in printed
+    assert not output.exists()
 
 
 # --- The signature check in each mode ---------------------------------------------------
@@ -273,22 +305,40 @@ Wrong.
 
 Old.
 """
+DRAFT = """# Changelog
+
+## 1.0.0 (draft, not released)
+
+> **Before release.** This entry is a draft. Date it.
+
+### What 1.0 includes
+
+- Item.
+"""
+REPO = "example/repo"
+
+
+def unsigned(changelog: str, version: str) -> str:
+    text: str = files.notes(
+        changelog, version, f"v{version}", REPO, mode.UNSIGNED_RELEASE
+    )
+    return text
 
 
 def test_the_entry_for_the_version_is_found() -> None:
     entry = files.changelog_entry(CHANGELOG, "1.0.0")
     assert entry is not None
-    assert entry.startswith("> See the") and entry.endswith("- Item.")
-    assert "Wrong." not in entry and "Old." not in entry
+    label, body = entry
+    assert label == "(2026-12-20)"
+    assert body.startswith("> See the") and body.endswith("- Item.")
+    assert "Wrong." not in body and "Old." not in body
     assert files.changelog_entry(CHANGELOG, "1.0.0-rc.1") is None
     assert files.changelog_entry(CHANGELOG, "1.0") is None
+    assert files.changelog_entry(CHANGELOG, "0.5.0") == ("", "Old.")
 
 
 def test_the_notes_say_unsigned_and_link_at_the_tag() -> None:
-    text = files.notes(
-        CHANGELOG, "1.0.0", "v1.0.0", "example/repo", mode.UNSIGNED_RELEASE
-    )
-    first, rest = text.split("\n\n", 1)
+    first, rest = unsigned(CHANGELOG, "1.0.0").split("\n\n", 1)
     assert "**These installers are not code-signed.**" in first
     assert (
         "(https://github.com/example/repo/blob/v1.0.0/docs/user/install.md"
@@ -303,47 +353,92 @@ def test_the_notes_say_unsigned_and_link_at_the_tag() -> None:
     assert "### What 1.0 includes" in rest and "## 1.0.0" not in rest
 
 
+@pytest.mark.parametrize(
+    ("changelog", "named"),
+    [
+        (DRAFT, ['"(draft, not released)" from its heading', '"Before release" note']),
+        (DRAFT.replace("(draft, not released)", "(2026-12-20)"), ['"Before release"']),
+        (
+            DRAFT.replace("> **Before release.** This entry is a draft. Date it.", ""),
+            ['"(draft, not released)" from its heading'],
+        ),
+        (DRAFT.replace("(draft, not released)", "(not released)"), ["(not released)"]),
+    ],
+    ids=["label-and-note", "note", "label", "not-released"],
+)
+def test_a_release_refuses_a_draft_entry(changelog: str, named: list[str]) -> None:
+    with pytest.raises(SystemExit) as refused:
+        unsigned(changelog, "1.0.0")
+    message = str(refused.value)
+    assert message.startswith("The CHANGELOG.md entry for 1.0.0 is still marked")
+    assert "by pull request before tagging v1.0.0" in message
+    assert all(part in message for part in named)
+
+
 def test_only_a_pre_release_asks_for_feedback() -> None:
     assert files.is_prerelease("1.0.0-rc.1") and files.is_prerelease("1.0.0-beta.2")
     assert not files.is_prerelease("1.0.0")
-    release = files.notes(
-        CHANGELOG, "1.0.0", "v1.0.0", "example/repo", mode.UNSIGNED_RELEASE
-    )
-    assert "feedback" not in release.lower()
-    candidate = files.notes(
-        CHANGELOG, "1.0.0-rc.1", "v1.0.0-rc.1", "example/repo", mode.UNSIGNED_RELEASE
-    )
-    paragraphs = candidate.split("\n\n")
+    assert "feedback" not in unsigned(CHANGELOG, "1.0.0").lower()
+    paragraphs = unsigned(CHANGELOG, "1.0.0-rc.1").split("\n\n")
     assert "not code-signed" in paragraphs[0]
     assert paragraphs[1] == files.FEEDBACK
     assert files.FEEDBACK_MARK in paragraphs[1]
     assert "_to be filled in before publishing_" in paragraphs[1]
-    assert paragraphs[2].startswith("[CHANGELOG.md](")
+
+
+def test_a_release_candidate_uses_the_draft_entry_it_leads_to() -> None:
+    paragraphs = unsigned(DRAFT, "1.0.0-rc.1").split("\n\n")
+    assert paragraphs[2] == (
+        "The notes below are the draft entry for 1.0.0 in "
+        "[CHANGELOG.md](https://github.com/example/repo/blob/v1.0.0-rc.1/CHANGELOG.md),"
+        " as it stands at this tag."
+    )
+    assert paragraphs[3].startswith("> **Before release.**")
+    assert "### What 1.0 includes" in paragraphs[4]
+    final = unsigned(CHANGELOG, "1.0.0-rc.1").split("\n\n")
+    assert final[2].startswith("The notes below are the entry for 1.0.0 in ")
+    own = CHANGELOG.replace("## 0.5.0", "## 1.0.0-rc.1\n\nCandidate.\n\n## 0.5.0")
+    assert unsigned(own, "1.0.0-rc.1").endswith(f"{files.FEEDBACK}\n\nCandidate.\n")
 
 
 def test_a_signed_release_does_not_say_unsigned() -> None:
-    text = files.notes(CHANGELOG, "1.0.0", "v1.0.0", "example/repo", mode.SIGNED)
+    text = files.notes(CHANGELOG, "1.0.0", "v1.0.0", REPO, mode.SIGNED)
     assert "not code-signed" not in text and "are signed" in text
 
 
 def test_a_version_without_an_entry_points_to_the_changelog() -> None:
-    text = files.notes(
-        CHANGELOG, "1.0.0-rc.1", "v1.0.0-rc.1", "example/repo", mode.UNSIGNED_RELEASE
-    )
-    assert (
-        "[CHANGELOG.md](https://github.com/example/repo/blob/v1.0.0-rc.1/CHANGELOG.md)"
-        " has no entry headed 1.0.0-rc.1" in text
-    )
+    for version in ("2.0.0", "2.0.0-rc.1"):
+        assert (
+            f"[CHANGELOG.md](https://github.com/example/repo/blob/v{version}/"
+            f"CHANGELOG.md) has no entry headed {version}"
+        ) in unsigned(CHANGELOG, version)
 
 
 def test_a_build_that_is_not_a_release_has_no_notes() -> None:
     with pytest.raises(SystemExit, match="Only a release build"):
-        files.notes(CHANGELOG, "1.0.0", "v1.0.0", "example/repo", mode.UNSIGNED)
+        files.notes(CHANGELOG, "1.0.0", "v1.0.0", REPO, mode.UNSIGNED)
 
 
-def test_the_real_changelog_has_an_entry_for_1_0_0() -> None:
+def test_the_real_changelog_gives_notes_only_once_its_entry_is_final() -> None:
     changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-    assert files.changelog_entry(changelog, "1.0.0")
+    entry = files.changelog_entry(changelog, "1.0.0")
+    assert entry is not None
+    candidate = unsigned(changelog, "1.0.0-rc.1")
+    if files.draft_marks(*entry):
+        assert "are the draft entry for 1.0.0" in candidate
+        with pytest.raises(SystemExit, match="still marked as a draft"):
+            unsigned(changelog, "1.0.0")
+    else:
+        assert "are the entry for 1.0.0" in candidate
+        assert "not code-signed" in unsigned(changelog, "1.0.0")
+
+
+def test_the_pre_release_rule_is_printed_for_the_workflow(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    for version, expected in (("1.0.0-rc.1", "true"), ("1.0.0", "false")):
+        assert files.main(["prerelease", "--version", version]) == 0
+        assert capsys.readouterr().out == f"{expected}\n"
 
 
 def release(tag: str, directory: Path, **changes: object) -> dict[str, object]:
@@ -367,10 +462,18 @@ def test_releases_are_read_from_every_page() -> None:
     assert files.releases("[]") == [] and files.releases("") == []
 
 
-def test_an_existing_release_or_draft_is_never_replaced(tmp_path: Path) -> None:
+def test_an_existing_release_or_draft_is_never_replaced(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     listed = [{"tag_name": "v1.0.0", "draft": True, "html_url": "page"}]
     assert files.existing(listed, "v1.0.0") == ["page"]
     assert files.existing(listed, "v1.0.1") == []
+    monkeypatch.setattr(files.sys, "stdin", io.StringIO(json.dumps(listed)))
+    assert files.main(["absent", "--tag", "v1.0.0"]) == 1
+    assert "already exists and is not replaced: page" in capsys.readouterr().out
+    monkeypatch.setattr(files.sys, "stdin", io.StringIO(json.dumps(listed)))
+    assert files.main(["absent", "--tag", "v1.0.1"]) == 0
+    assert capsys.readouterr().out == "No release exists for v1.0.1 yet.\n"
 
 
 def test_the_draft_must_hold_exactly_the_tested_files(tmp_path: Path) -> None:
@@ -386,10 +489,114 @@ def test_the_draft_must_hold_exactly_the_tested_files(tmp_path: Path) -> None:
     assert "bytes, expected" in files.verify([resized], "v1.0.0", tmp_path)[0]
     other = release("v1.0.0", tmp_path)
     other["assets"][0]["digest"] = "sha256:" + "0" * 64  # type: ignore[index]
-    assert "GitHub reports" in files.verify([other], "v1.0.0", tmp_path)[0]
+    assert "GitHub reports sha256:" in files.verify([other], "v1.0.0", tmp_path)[0]
+    unreported = release("v1.0.0", tmp_path)
+    del unreported["assets"][0]["digest"]  # type: ignore[index]
+    assert "reports no SHA-256" in files.verify([unreported], "v1.0.0", tmp_path)[0]
     published = release("v1.0.0", tmp_path, draft=False)
     assert "not a draft" in files.verify([published], "v1.0.0", tmp_path)[0]
     assert "found 2" in files.verify([good, good], "v1.0.0", tmp_path)[0]
+
+
+def test_the_verify_command_reports_each_problem(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    installers(tmp_path)
+    files.prepare(tmp_path, "1.0.0")
+    good = release("v1.0.0", tmp_path)
+    monkeypatch.setattr(files.sys, "stdin", io.StringIO(json.dumps([good])))
+    assert files.main(["verify", "--tag", "v1.0.0", str(tmp_path)]) == 0
+    assert "holds exactly the tested files" in capsys.readouterr().out
+    monkeypatch.setattr(files.sys, "stdin", io.StringIO(json.dumps([])))
+    assert files.main(["verify", "--tag", "v1.0.0", str(tmp_path)]) == 1
+    shown = capsys.readouterr().out
+    assert "does not hold the tested files" in shown and "found 0" in shown
+
+
+# --- Where the tag points -----------------------------------------------------------------
+
+SHA = "a" * 40
+OTHER = "b" * 40
+
+
+def api(answers: Mapping[str, object]) -> Callable[[str], object]:
+    """A stand-in for ``gh api``: known paths answer, others are refused."""
+
+    def get(path: str) -> object:
+        if path not in answers:
+            raise LookupError(f"HTTP 404: Not Found ({path})")
+        return answers[path]
+
+    return get
+
+
+LIGHTWEIGHT = {
+    f"repos/{REPO}/git/ref/tags/v1.0.0": {"object": {"type": "commit", "sha": SHA}}
+}
+ANNOTATED = {
+    f"repos/{REPO}/git/ref/tags/v1.0.0": {"object": {"type": "tag", "sha": "t1"}},
+    f"repos/{REPO}/git/tags/t1": {"object": {"type": "commit", "sha": SHA}},
+}
+
+
+def test_the_tag_is_followed_to_its_commit() -> None:
+    assert files.tag_commit(api(LIGHTWEIGHT), REPO, "v1.0.0") == SHA
+    assert files.tag_commit(api(ANNOTATED), REPO, "v1.0.0") == SHA
+    tree = {
+        f"repos/{REPO}/git/ref/tags/v1.0.0": {"object": {"type": "tree", "sha": "x"}}
+    }
+    with pytest.raises(LookupError, match="points to a tree"):
+        files.tag_commit(api(tree), REPO, "v1.0.0")
+    with pytest.raises(LookupError, match="404"):
+        files.tag_commit(api({}), REPO, "v1.0.0")
+
+
+@pytest.mark.parametrize(
+    ("answers", "commit", "code", "shown"),
+    [
+        (ANNOTATED, SHA, 0, f"v1.0.0 still points to {SHA}."),
+        (
+            ANNOTATED,
+            OTHER,
+            1,
+            f"v1.0.0 now points to {SHA}, but this run built {OTHER}",
+        ),
+        ({}, SHA, 1, "Could not read where v1.0.0 points now: HTTP 404"),
+    ],
+    ids=["same", "moved", "deleted"],
+)
+def test_a_moved_or_deleted_tag_gets_no_draft(
+    answers: dict[str, object],
+    commit: str,
+    code: int,
+    shown: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    argv = ["same-commit", "--repository", REPO, "--tag", "v1.0.0", "--commit", commit]
+    assert files.main(argv, get=api(answers)) == code
+    assert shown in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("status", "code", "shown"),
+    [
+        ("identical", 0, f"{SHA} is on main."),
+        ("behind", 0, f"{SHA} is on main."),
+        ("ahead", 1, f"{SHA} is not on main (main is ahead of it)"),
+        ("diverged", 1, "(main is diverged of it). Tag a commit of main."),
+    ],
+)
+def test_a_release_tag_must_be_on_main(
+    status: str, code: int, shown: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    get = api({f"repos/{REPO}/compare/main...{SHA}": {"status": status}})
+    argv = ["on-main", "--repository", REPO, "--commit", SHA]
+    assert files.main(argv, get=get) == code
+    assert shown in capsys.readouterr().out
+    assert files.main([*argv[:-1], OTHER], get=get) == 1
+    assert "Could not compare" in capsys.readouterr().out
 
 
 # --- The workflow -----------------------------------------------------------------------
@@ -408,10 +615,48 @@ def test_only_the_release_job_can_write_and_it_only_drafts() -> None:
     assert text.count("contents: write") == 1
     drafting = job("release")
     assert "    permissions:\n      contents: write\n" in drafting
-    assert "needs: [version, build, smoke]" in drafting
     assert "needs.version.outputs.release == 'true'" in drafting
     assert "gh release create" in drafting and "--draft" in drafting
     assert "release edit" not in text and "--draft=false" not in text
+
+
+def test_the_draft_waits_for_every_other_job_to_succeed() -> None:
+    text = WORKFLOW.read_text(encoding="utf-8")
+    jobs = re.findall(
+        r"^  ([a-z][\w-]*):\n", text.split("\njobs:\n", 1)[1], re.MULTILINE
+    )
+    drafting = job("release")
+    needs = re.search(r"needs: \[([^\]]*)\]", drafting)
+    assert needs is not None
+    # The offline job runs only by hand, never on a tag push, so it cannot be waited for.
+    assert "if: ${{ github.event_name == 'workflow_dispatch' && inputs.offline }}" in (
+        job("offline")
+    )
+    assert sorted(needs[1].split(", ")) == sorted(set(jobs) - {"release", "offline"})
+    assert "if: ${{ success() && needs.version.outputs.release == 'true' }}" in drafting
+
+
+def test_one_draft_job_per_tag_and_the_tag_must_not_have_moved() -> None:
+    drafting = job("release")
+    assert (
+        "    concurrency:\n      group: draft-release-${{ github.ref }}\n"
+        "      cancel-in-progress: false\n"
+    ) in drafting
+    create = drafting.index("gh release create")
+    checks = [m.start() for m in re.finditer("release_files.py same-commit", drafting)]
+    assert len(checks) == 2 and checks[0] < create < checks[1]
+    assert drafting.index("release_files.py absent") < create
+    assert "release_files.py prerelease" in drafting and "*-*" not in drafting
+
+
+def test_a_release_tag_is_checked_before_anything_is_built() -> None:
+    versioning = job("version")
+    step = versioning[
+        versioning.index("- name: Check a release tag's commit and notes") :
+    ]
+    assert "if: steps.mode.outputs.release == 'true'" in step
+    assert "release_files.py on-main" in step and "--branch main" in step
+    assert "release_files.py notes" in step
 
 
 def test_the_environment_and_the_check_follow_the_version_job() -> None:

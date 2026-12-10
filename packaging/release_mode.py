@@ -83,15 +83,18 @@ def explain(mode: str, ref: str) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     parser.add_argument("--output", type=Path, help="append the outputs to this file")
+    parser.add_argument("--signers", type=Path, default=SIGNERS)
     args = parser.parse_args(argv)
     event = os.environ.get("GITHUB_EVENT_NAME", "")
     ref = os.environ.get("GITHUB_REF", "")
     sign_requested = os.environ.get("ISD_SIGN_REQUESTED") == "true"
-    signers = json.loads(SIGNERS.read_text(encoding="utf-8"))
     try:
+        signers = json.loads(args.signers.read_text(encoding="utf-8"))
+        if not isinstance(signers, dict):
+            raise TypeError(f"{args.signers.name} must hold a JSON object")
         mode = decide(event, ref, sign_requested, signers)
-    except TypeError as error:
-        print(f"::error::{error}", flush=True)
+    except (OSError, ValueError, TypeError) as error:
+        print(f"::error::Cannot decide the build mode from {args.signers}: {error}")
         return 1
     outputs = [
         f"mode={mode}",

@@ -80,6 +80,20 @@ jobs:
         env:
           ISD_SIGN_REQUESTED: ${{ inputs.sign }}
         run: python3 packaging/release_mode.py --output "$GITHUB_OUTPUT"
+      # Before anything is built: a release tag must point to a commit on main, and its
+      # notes must be ready (no CHANGELOG entry still marked as a draft). This catches a
+      # tag on the wrong commit, not someone with write access who edits this check.
+      - name: Check a release tag's commit and notes
+        if: steps.mode.outputs.release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          MODE: ${{ steps.mode.outputs.mode }}
+        run: |
+          python3 packaging/release_files.py on-main --repository "$GITHUB_REPOSITORY" \
+            --commit "$GITHUB_SHA" --branch main
+          python3 packaging/release_files.py notes --version "$VERSION" --tag "$GITHUB_REF_NAME" \
+            --repository "$GITHUB_REPOSITORY" --mode "$MODE" > /dev/null
 
   build:
     name: Build (${{ matrix.os }})
@@ -404,16 +418,20 @@ jobs:
           $left = @(Get-NetFirewallRule | Where-Object Group -like 'ISD offline*')
           if ($left) { throw "Firewall rules left behind: $($left.DisplayName -join ', ')" }
 
-  # A pushed v* tag, once its build and installed-app test have passed on all three
-  # systems, gets a draft GitHub release with the three tested installers and their
-  # checksums. Publishing it is the owner's decision; this job never publishes, and it
-  # fails rather than replace a release that already exists for the tag. Only this job
-  # can write to the repository.
+  # A pushed v* tag, once every other job of the run has passed (the offline job runs
+  # only by hand), gets a draft GitHub release with the three tested installers and
+  # their checksums. Publishing it is the owner's decision; this job never publishes,
+  # and it fails rather than replace a release that already exists for the tag, or
+  # draft from a run whose tag has since been moved. Only this job can write to the
+  # repository. One draft job at a time per tag; none is cancelled.
   release:
     name: Draft release
-    needs: [version, build, smoke]
+    needs: [rustfmt, version, build, smoke]
     if: ${{ success() && needs.version.outputs.release == 'true' }}
     runs-on: ubuntu-24.04
+    concurrency:
+      group: draft-release-${{ github.ref }}
+      cancel-in-progress: false
     permissions:
       contents: write
     env:
@@ -444,11 +462,13 @@ jobs:
           cat "$RUNNER_TEMP/notes.md"
       - name: Create the draft release
         run: |
+          python3 packaging/release_files.py same-commit --repository "$GITHUB_REPOSITORY" \
+            --tag "$TAG" --commit "$GITHUB_SHA"
           gh api --paginate "repos/$GITHUB_REPOSITORY/releases" > "$RUNNER_TEMP/releases.json"
           python3 packaging/release_files.py absent --tag "$TAG" < "$RUNNER_TEMP/releases.json"
+          prerelease=$(python3 packaging/release_files.py prerelease --version "$VERSION")
           flags=()
-          # A version with a pre-release part, such as 1.0.0-rc.1 (release_files.is_prerelease).
-          if [[ "$VERSION" == *-* ]]; then flags=(--prerelease); fi
+          if [ "$prerelease" = true ]; then flags=(--prerelease); fi
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
             --title "ISD Studio $VERSION" --notes-file "$RUNNER_TEMP/notes.md" "${flags[@]}" \
             release-files/*
@@ -456,6 +476,8 @@ jobs:
         run: |
           gh api --paginate "repos/$GITHUB_REPOSITORY/releases" > "$RUNNER_TEMP/releases.json"
           python3 packaging/release_files.py verify --tag "$TAG" release-files < "$RUNNER_TEMP/releases.json"
+          python3 packaging/release_files.py same-commit --repository "$GITHUB_REPOSITORY" \
+            --tag "$TAG" --commit "$GITHUB_SHA"
 
   offline:
     name: Offline workflows
