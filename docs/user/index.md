@@ -5,7 +5,7 @@ ISD Studio is a local workspace for scientific AI that you can inspect. It runs 
 Its first supported model family is [RiboLoop](https://github.com/mbzuai-pai/RiboLoop), a set of RNA foundation models with 1,300 released prediction heads and 11 sparse autoencoders. RiboLoop is optional and obtained separately under its own noncommercial licences; see [Licences](licensing.md).
 
 !!! warning "Pre-release software"
-    This guide describes the development version of ISD Studio on the `main` branch, before its first release. Features, names and numbers can still change. Desktop installers are not yet published; [Install](install.md) sets Studio up from source.
+    This guide describes the development version of ISD Studio on the `main` branch; version 1.0.0 is not released yet. Features, names and numbers can still change. A release candidate for 1.0.0, when there is one, is on the [releases page](https://github.com/mbzuai-pai/ISD-Studio/releases) as a pre-release, with desktop installers; [Install](install.md) also sets Studio up from source.
 
 ## What you can do
 

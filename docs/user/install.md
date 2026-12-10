@@ -3,7 +3,7 @@
 This page sets up ISD Studio from its source code and downloads the RiboLoop model files that the three tutorials use. Everything runs on your own computer. No account or GPU is needed. When there is one, Studio uses an NVIDIA GPU on Linux and Windows and the Apple GPU on a Mac.
 
 !!! note "Pre-release"
-    ISD Studio has not had its first release yet. Desktop installers are not published yet, so this guide installs Studio from source with a few terminal commands. The commands were run on macOS 15 on Apple Silicon. They are written to work on Linux and Windows too, but those systems have not yet been tested with this guide.
+    Version 1.0.0 of ISD Studio is not released yet. A release candidate for it, when there is one, is on the [releases page](https://github.com/mbzuai-pai/ISD-Studio/releases) as a pre-release, with desktop installers ([Desktop app](#desktop-app)). This guide installs Studio from source with a few terminal commands. The commands were run on macOS 15 on Apple Silicon. They are written to work on Linux and Windows too, but those systems have not yet been tested with this guide.
 
 ## What you will install
 
@@ -219,6 +219,114 @@ The tutorials use the smallest backbone. Studio's registry lists four RiboLoop c
 
 ISD Studio also has a desktop app, described in [The desktop app](desktop/index.md). It runs the same local service and uses the same default data folder, so the resources you set up here are available to it too.
 
-Installers for macOS (a `.dmg`), Windows (an `.exe` installer) and Linux (a `.deb` package) will be published with Studio's first release, the macOS and Windows ones signed. None is published yet. Until then, you can build the app from source, unsigned, as described in the developer guide's [Desktop packages](https://github.com/mbzuai-pai/ISD-Studio/blob/main/docs/development/desktop-packaging.md#build-on-the-target-platform). Without the desktop app, use Studio from the command line, from Python, through its REST API or from an AI agent, as described in [Scripts and AI agents](interfaces.md).
+Installers for the desktop app are attached to Studio's releases on the [releases page](https://github.com/mbzuai-pai/ISD-Studio/releases). Version 1.0.0 is not released yet. A release candidate for it, when there is one, is listed there as a pre-release, with installers of its own. Without one, you can build the app from source, unsigned, as described in the developer guide's [Desktop packages](https://github.com/mbzuai-pai/ISD-Studio/blob/main/docs/development/desktop-packaging.md#build-on-the-target-platform). Without the desktop app, use Studio from the command line, from Python, through its REST API or from an AI agent, as described in [Scripts and AI agents](interfaces.md).
+
+### Download the installer
+
+Each release on the [releases page](https://github.com/mbzuai-pai/ISD-Studio/releases) carries three installers and a checksum file, `SHA256SUMS.txt`. Download the installer for your system and the checksum file from that page.
+
+| System | Installer | Installed-app test in CI |
+| --- | --- | --- |
+| macOS on Apple silicon | `ISD.Studio_<version>_aarch64.dmg` | macOS 15 |
+| Windows, x86-64 | `ISD.Studio_<version>_x64-setup.exe` | Windows Server 2025 |
+| Linux, x86-64 | `ISD.Studio_<version>_amd64.deb` | Ubuntu 24.04 |
+
+In that test, each installer is installed on a fresh machine of Studio's continuous integration (CI), and the app is started and closed. Those copies were not downloaded with a browser, so the first-launch steps below have not yet been tried on a browser download. There is no installer for Intel Macs or for Windows on Arm.
+
+### Why the installers are not signed
+
+A code signature tells your operating system who published a program. Signing a Mac app that way needs a paid Developer ID from Apple, and signing a Windows program needs a paid certificate from a certificate authority that Windows trusts. Studio's releases do not have these certificates, so the installers are not code-signed. Signed installers may come in a later release.
+
+What this means on each system:
+
+- **macOS.** The app carries only an *ad hoc* signature, which shows that it has not changed since it was built but not who built it, and Apple has not checked it (*notarised* it). The first time you open it, macOS stops it, and you allow it once ([below](#macos)).
+- **Windows.** The setup program is not signed. Your browser may warn when you download it, and Windows warns when you run it; you confirm each once ([below](#windows)).
+- **Linux.** Nothing changes: the `.deb` package was never signed, and a package installed from a file is not checked against a signature.
+
+On every system, check the download against `SHA256SUMS.txt` before you open it.
+
+### Check the download
+
+`SHA256SUMS.txt` lists a checksum of each installer. A match shows that your file is exactly the one on the release page, not damaged or altered on the way. It does not show who made the file, since the checksum file comes from the same page.
+
+Put the installer and `SHA256SUMS.txt` in the same folder, open a terminal in that folder (PowerShell on Windows) and run the command for your system:
+
+=== "macOS and Linux"
+
+    On macOS:
+
+    ```sh
+    shasum -a 256 -c SHA256SUMS.txt --ignore-missing
+    ```
+
+    On Linux:
+
+    ```sh
+    sha256sum -c SHA256SUMS.txt --ignore-missing
+    ```
+
+    Each prints the installer's name followed by `OK`.
+
+=== "Windows PowerShell"
+
+    Replace `<version>` with the version in the installer's file name:
+
+    ```powershell
+    (Get-FileHash .\ISD.Studio_<version>_x64-setup.exe).Hash -eq (Select-String x64-setup .\SHA256SUMS.txt).Line.Split(' ')[0]
+    ```
+
+    It prints `True`.
+
+Any other result, such as `FAILED`, `False`, `no file was verified` or an error, means that the file does not match or was not found. Check that the installer's file name is the one on the release page, and otherwise delete it and download it again. Do not open an installer that does not match.
+
+### Open the app for the first time
+
+#### macOS
+
+1. Open the `.dmg` and drag **ISD Studio** to **Applications**.
+2. Open ISD Studio from Applications. The first time, macOS does not open it and shows a warning instead. Close the warning, without choosing **Move to Trash**. <!-- Confirm before v1.0 on a real Mac with a release candidate: that a quarantined copy is stopped with a warning, and that the steps below then open it. -->
+3. Allow the app. Apple gives these steps, which differ by macOS version ([Open a Mac app from an unknown developer](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac)): <!-- Confirm before v1.0 on a real Mac with a release candidate: the order on macOS 15 (Open Anyway, password or Touch ID, then Open or Open Anyway if the warning appears again). -->
+
+    | macOS | Steps |
+    | --- | --- |
+    | 15 Sequoia and later | Choose Apple menu → **System Settings** → **Privacy & Security** and scroll down to **Security**. Click **Open Anyway** and confirm with your login password or Touch ID. If the warning appears again, choose **Open** (or **Open Anyway**). Since macOS 15, Control-clicking the app and choosing **Open** no longer opens an app that is not notarised. |
+    | 13 Ventura and 14 Sonoma | The same route through **System Settings** → **Privacy & Security** → **Open Anyway**, or: in the Finder, Control-click the app, choose **Open**, then choose **Open** again in the warning. |
+    | 11 Big Sur and 12 Monterey | Choose Apple menu → **System Preferences** → **Security & Privacy** → **General** and click **Open Anyway**, or use Control-click and **Open** as for macOS 13. |
+
+    **Open Anyway** is shown for about an hour after you try to open the app. If it is not there, open the app again first.
+
+4. macOS remembers your choice: from now on, the app opens normally.
+
+If **Privacy & Security** shows no **Open Anyway** for ISD Studio, or the warning says that the app is damaged, remove the quarantine attribute instead. macOS adds this attribute to files downloaded from the internet, and it is what makes macOS check the app on first launch. In Terminal, run: <!-- Confirm before v1.0 on a real Mac with a release candidate: which warning a quarantined copy shows, whether Open Anyway appears for it, and that this command lets it open. -->
+
+```sh
+xattr -dr com.apple.quarantine "/Applications/ISD Studio.app"
+```
+
+Then open the app again. This does not depend on which warning macOS showed. It skips the check that macOS makes on first launch, so do it only for an app whose installer matched `SHA256SUMS.txt`.
+
+If the command reports `Permission denied`, the app belongs to an administrator account, for example because copying it to Applications asked for an administrator's password: an administrator runs the same command with `sudo` in front. If it reports `Operation not permitted`, macOS does not let Terminal change apps: turn on Terminal under **System Settings** → **Privacy & Security** → **App Management**, then run the command again. <!-- Confirm before v1.0 on a real Mac: the two error messages and that these remedies clear them. -->
+
+#### Windows
+
+1. Your browser may hold the setup program back when you download it, because few people have downloaded it yet. In Microsoft Edge, choose **Keep** in the download's menu, then **Show more** and **Keep anyway**. Chrome also lets you keep a file it warned about. <!-- Confirm before v1.0 on Windows with a release candidate: whether Edge and Chrome warn about the download, and the labels. Microsoft documents Keep, Show more, Keep anyway for Edge; Google documents no labels. -->
+2. Run `ISD.Studio_<version>_x64-setup.exe`. Microsoft Defender SmartScreen shows **Windows protected your PC**, because the setup program is not signed. Choose **More info**, then **Run anyway**. <!-- Confirm before v1.0 on Windows with a release candidate: the SmartScreen title and the More info → Run anyway route. Microsoft's documentation names only "Run anyway". -->
+3. The setup program installs ISD Studio for your account only, in `%LOCALAPPDATA%\ISD Studio`, without asking for administrator rights.
+
+The app needs Microsoft's WebView2 Runtime, and the installer does not install it. Windows 11 includes it, and Microsoft says that the vast majority of Windows 10 computers have it. Without it, the app does not work: install it from Microsoft's [WebView2 download page](https://developer.microsoft.com/microsoft-edge/webview2/consumer/), then open the app again.
+
+On a computer that an organisation manages, its policy can stop you from keeping the download or continuing past the SmartScreen warning, or block programs that are not signed. If so, ask whoever manages the computer.
+
+On Windows 11, **Smart App Control**, when it is on, blocks a program that is not signed unless Microsoft's service already trusts it, and there is no way to allow a single program. It can be turned off in **Windows Security** → **App & browser control** → **Smart App Control settings**. Turning it off removes that protection for every program, and turning it back on can require resetting or reinstalling Windows ([What is Smart App Control?](https://support.microsoft.com/en-us/topic/what-is-smart-app-control-285ea03d-fa88-4d56-882e-6698afdb7003)).
+
+#### Linux
+
+In the folder with the package, run:
+
+```sh
+sudo apt install ./ISD.Studio_<version>_amd64.deb
+```
+
+This also installs WebKitGTK, which the app needs. If the package is in your home folder, apt may note that the download is performed unsandboxed as root; that is harmless. Then open ISD Studio from your applications.
 
 If something goes wrong, see [Troubleshooting](troubleshooting.md).
