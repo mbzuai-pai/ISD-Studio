@@ -900,7 +900,7 @@ function syncScrim() {
   const mode = MODE(), sd = mode !== "wide" && S.sheetSide, dk = mode === "narrow" && S.dockOpen, ins = mode === "narrow" && S.inspOpen, sh = sd || dk || ins;
   const s = $("#scrim"); s.hidden = !sh;
   const asSheet = (el, on, name) => { if (!el) return; if (on) { el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true"); el.setAttribute("aria-label", name); } else { el.removeAttribute("role"); el.removeAttribute("aria-modal"); if (el.id === "dockw") el.removeAttribute("aria-label"); else el.setAttribute("aria-label", name); } };
-  asSheet($("#side"), sd, "Sidebar"); asSheet($("#insp"), ins, "Inspector"); asSheet($("#dockw"), dk, "Dock");
+  asSheet($("#side"), sd, "Sidebar"); asSheet($("#insp"), ins, "Inspector"); asSheet($("#dockw"), dk, "Terminal, Jobs, History");
 }
 $("#scrim").addEventListener("click", () => { escape(); });
 function sizeKey(id) { return { dvS: ["sw", 200, 400, 1], dvA: ["aw", 340, 640, -1], dvI: ["iw", 260, 420, -1], dvD: ["dh", 120, null, -1] }[id]; }
