@@ -91,7 +91,7 @@ What stays behind: the data-directory copies of probes and reports remain, and v
 | `replayed` | a retry of a known command ID | the status of the original result |
 | `invalid` | bad arguments, unknown operation, an unpinned target, a reused ID with a different body, a reference outside the folder | 422 |
 | `not_found` | a reference is `unresolved` (ADR section 1) | 404 |
-| `stale` | a pinned target is not current | 409 |
+| `stale` | a pinned target's version, `absent` included, differs from the one computed at apply time | 409 |
 | `gone` | the source version of `artifacts.restore` is no longer kept | 410 |
 | `conflict` | a path or label is taken | 409 |
 | `not_owner` | another service owns the project, and the write is not a v1 route, came with a session token, or the owner cannot be reached; the message names its port and process | 409 |
