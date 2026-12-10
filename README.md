@@ -30,6 +30,7 @@ The last command classifies seven RNAs of known class and checks the result agai
 - [What Studio checks, and what it cannot promise](docs/user/checks.md): how the results were validated and their known limits.
 - [Beta testing guide](docs/user/beta.md) for pre-release testers.
 - [Development documentation](docs/development/v1.0-plan.md): the v1.0 plan, architecture and validation notes. To contribute, see [CONTRIBUTING.md](CONTRIBUTING.md).
+- [Plan for v2.0](docs/development/v2.0-plan.md): the proposed agent-native workspace that follows v1.0.
 
 ## License
 
