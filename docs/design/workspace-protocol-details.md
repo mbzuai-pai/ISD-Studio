@@ -40,6 +40,14 @@ Forms are tried in this order. When a mention matches several resources, every m
 | `@Dataset` | The dataset of the focused view; otherwise the person picks one. |
 | `@selection` | The current selection, frozen when the message is sent. |
 
+## Structures (section 6; B05, B09, D04)
+
+- **Residues.** `…/residue/<chain>:<from>-<to>` addresses a 3D structure file (`.pdb`, `.cif`, `.mmcif`) or its artifact. `<chain>` is the author chain ID (`auth_asym_id`, the chain column of a PDB file) in the canonical spelling; the `:` after it is a delimiter, so a `:` inside a chain ID is written `%3A`. `<from>` and `<to>` are author residue numbers (`auth_seq_id`), each with an optional insertion code (`52A`), and may be negative (`A:-3--1`). Each end matches `-?[0-9]+[A-Za-z]?`, so the form is unambiguous. The range is inclusive and follows the chain's order in the file, since insertion codes break numeric order; one residue is `A:52-52`. Both ends must exist in the chain, or the reference is `invalid`. Author numbering is used because people read and type it, as with regions. A multi-model file is addressed in its first model (open question 2).
+- **Of a record.** `artifacts.register` and `artifacts.update` accept `of`, a pinned record reference, and `positions`, a list of runs `{"chain", "from", "to", "start"}` that map consecutive residues to consecutive record positions from `start`. The link and the map are part of the artifact's metadata version. Studio can propose a map by aligning each chain's sequence to the record's; it is stored only when a caller sends it back.
+- **Translation.** Given a `region` or `pair` of a record and a structure of that record, `workspace.resolve` returns the matching `residue` ranges, split where the map has gaps, and the reverse. Positions and residues without a counterpart (missing, modified or extra residues) are listed, never guessed. The interface uses this to show one selection in the sequence tracks, the 2D drawing and the 3D model.
+- **Secondary structure.** A dot-bracket string (a `.dbn` file or a dataset column), a CT file or a BPSEQ file. Registered *of* a record, it must have the record's length, or carry a position map. On its own it is addressed by its own positions, as in `…/file/fold.ct/region/12-20`. `pair/<i>-<j>` names two positions, 1 ≤ i < j ≤ the length, whether or not a given structure pairs them. Every bracket kind, including the pseudoknot brackets `[]`, `{}` and `<>`, gives pairs.
+- **View state.** When a figure is exported from a viewer, `artifacts.create` stores `view_state` in the artifact's metadata: the viewer's name and version, the pinned source reference, and the viewer's own state (representation, colour-by, camera, the selection shown), which the protocol does not interpret. The viewer can reopen the source as it was exported.
+
 ## Migration of v1.0 projects (section 2)
 
 Each project is built in a temporary folder beside its target and renamed into place, and its registry row is written last, so an interrupted migration is simply redone. Migration refuses to start while a v1 service runs on the same data directory (a live service record without v2's marker), because a job that finishes there would write tables v2 no longer reads. For each project it copies, never moves:
@@ -64,21 +72,21 @@ What stays behind: the data-directory copies of probes and reports remain, and v
 | `stale` | a pinned target's version differs from the current one | 409 |
 | `gone` | a pinned version whose bytes are no longer kept, such as the source of `artifacts.restore` | 410 |
 | `conflict` | a path or label is taken | 409 |
-| `not_owner` | another service owns the project; the message names its port and process | 409 |
-| `denied` | refused by policy, including `ask` on a v1 route or an external session | 403 |
-| `expired` | a pending command whose session ended, or that a restart voided | reported on the stream and by `workspace_command` |
+| `not_owner` | another service owns the project, and the write is not a v1 route or the owner cannot be reached; the message names its port and process | 409 |
+| `denied` | refused by policy, including `ask` where the command cannot wait for the person (a v1 route, an external session, a headless service), and a decision, grant change, `follow` or `dismiss` sent without the desktop secret | 403 |
+| `expired` | a pending command voided because the person stopped the turn that asked, its session ended, or the service restarted | reported on the stream and by `workspace_command` |
 | `unavailable` | the service cannot act now (shutting down, unreadable files) | 503 |
 
 ## v1 routes as commands (section 3)
 
-Every v1 write route becomes a command with a revision, a stream event and `authorize`. Its response keeps the v1 shape, and `ask` resolves to the policy's non-interactive answer.
+Every v1 write route becomes a command with a revision, a stream event and `authorize`. The service pins its targets when the request arrives, so the last writer wins as in v1, and `ask` resolves to deny. Its response keeps the v1 shape. On a service that does not own the project, each of these writes is forwarded to the owner, and answered with 409 `not_owner` only when the owner cannot be reached.
 
 | v1 route | Operation | Notes |
 |---|---|---|
 | `POST /workspace/projects` | `projects.create` | The folder is named after the project, under the default parent. |
 | `POST /workspace/projects/{id}/datasets` | `datasets.import` | A `path` outside the folder is consequential; a `filename` and `text` body is not. |
 | `POST /workspace/projects/{id}/experiments` | `experiments.create`, with `artifacts.register` for each file | A file outside the folder becomes an `external` artifact. |
-| `POST /jobs` with `project_id` | `jobs.submit` | Refused with 409 `not_owner` on a service that does not own the project. |
+| `POST /jobs` with `project_id` | `jobs.submit` | Runs in the owning service, forwarded there if need be. |
 | `POST /jobs` without `project_id` | none | Queued as in v1, with no run or revision. |
 | `POST /jobs/{id}/cancel` | `jobs.cancel` | |
 | `POST /bench/splits`, `POST /bench/metrics`, `POST /predictions` | none | They compute and store nothing. |
@@ -93,7 +101,8 @@ Every v1 write route becomes a command with a revision, a stream event and `auth
 | `.png`, `.svg`, `.pdf` | figure viewer | SVG as an image, never inline in the page; PDF with scripting off |
 | `.vl.json`, `.vg.json`, `.plotly.json`, or a JSON `$schema` | interactive plot | Studio's renderer, data from the file only; no `url` data |
 | `.fa`, `.fasta`, `.fna` | sequence viewer | |
-| `.pdb`, `.cif`, `.mmcif` | structure viewer | |
+| `.pdb`, `.cif`, `.mmcif` | 3D structure viewer | selected by `residue`; view state kept with exported figures |
+| `.dbn`, `.ct`, `.bpseq` | 2D structure viewer | selected by `region` and `pair`; view state kept with exported figures |
 | `.npy`, `.npz`, `.safetensors` | numerical inspector | header, shape, dtype and statistics only, in a subprocess with memory and time limits; never unpickled |
 | `.html` | sandboxed custom view | a frame from a separate custom-protocol origin with its own CSP (`default-src 'none'`, inline scripts only, `connect-src 'none'`), `sandbox="allow-scripts"` only, no Tauri IPC or network |
 | `.ipynb` | notebook viewer (P1) | outputs rendered as the types above |
@@ -116,6 +125,22 @@ Every v1 write route becomes a command with a revision, a stream event and `auth
 | `jobs_submit` | consequential | `predict`, `interpret`, `train` |
 | `jobs_status`, `jobs_result`, `jobs_logs`, `jobs_list` | read | `job_status`, `job_result` |
 | `jobs_cancel` | write | none; v1 MCP cannot cancel |
+
+## Constraints carried into the issues
+
+- **B01 to B09 (the interface):** The context tray shows one removable chip per attachment and nothing that is not sent; the workspace-view and selection chips are on by default when the session holds `workspace.view`, with the session switch beside them. Reference states use the words of ADR section 1: current, stale, gone, missing, unresolved. Agent marks are drawn apart from the person's selection and can be dismissed. Highlights and marks badge a resource and never switch or scroll the visible tab. Background tabs show which session opened them. "Follow the agent" names one session and is off by default; a focus request from any other session appears only as a suggestion. A watcher revision's `observed_actor` reads "probably", never as certain. Restore, including of deleted files and archived artifacts, is offered only where `artifacts.restore` can succeed, and nothing is presented as undoing commands, jobs or network calls.
+- **B05, B09, D04 (structures):** The sequence tracks, the 2D drawing and the 3D model share one selection through the position map. An exported figure reopens from its stored view state.
+- **C02:** Build the steps below. The browser fixture (`apps/desktop/src/fixture/runtime.ts`) emulates commands, the stream and Tauri events. The stream gets its own client in the shell, since the request client has a 180-second total timeout. `changes` and the SSE route are `async`. `refuse_cross_origin` is rewritten as pure ASGI middleware, like `RequireSecret`, before streams are added. The shell's action allowlist gains commands, `changes` and file bytes. The state channel and `state_after` are filtered by grants, and a withdrawn grant reaches open streams at once.
+- **C03:** External sessions, and the workspace tools for hosts outside Studio.
+- **C04:** Preparation outside the serialized section, and reconciliation of renamed files at open. The snapshot store's size cap. Forwarding of v1 writes from a service that does not own the project.
+- **C05:** Marks, background tabs and their cap, `follow_agent`, and translation between `region` and `residue` through position maps.
+- **C06:** Ignore `.isd/`, `.git/`, virtual environments and gitignore-style patterns. One `files.changed` revision per debounce window, with a capped list of paths. Hash lazily, comparing size and modification time first.
+- **C07:** Recovery of a replaced or deleted `.isd/` from the snapshot store. Restores reuse `artifacts.restore`.
+- **D04:** Inspectors memory-map `.npy`, refuse object dtypes, and cap header and decompressed sizes; the cost of shipping NumPy and pyarrow. The custom-view origin: add `frame-src` for its scheme and `img-src 'self' blob:` to the main CSP, limit IPC capabilities to the main window, and test that a view cannot reach `ipc.localhost`, the service port or the network. Markdown images and Vega or Plotly `url` data fetch nothing remote.
+- **F02:** The default policy for `local`; token lifetime and renewal; external sessions; grant changes accepted only from the person.
+- **F03:** Read isolation of the data directory's `run/` (service secret, token files, MCP configuration files) and write protection of `.isd/`, per runtime and platform.
+- **F04:** Budgets through `allow(limits)`.
+- **F05:** Which values a message snapshot may inline, and how the panel shows them.
 
 ## What C02 should build first
 
