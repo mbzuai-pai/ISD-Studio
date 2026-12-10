@@ -60,10 +60,10 @@ Version 2.0 turns Studio into a workspace that a scientist and a coding agent us
 | Actor | Shown as | Glyph (Lucide) | Colour |
 | --- | --- | --- | --- |
 | The person | "You" | `User` | words |
-| An agent session | "Agent · *session name*"; the runtime's name is in its peek. A session of an agent outside Studio adds "(external)". | `Sparkles` | agent tone |
+| An agent session | "Agent · *tag*", as in "Agent · s1"; the session's name and the runtime's name are in its peek and in a request's heading. A session of an agent outside Studio adds "(external)". | `Sparkles` | agent tone |
 | A local tool: the CLI, the Python client, the REST interface, an MCP server outside a session | "Local tool", with the tool's name where the service knows it | `SquareTerminal` | quieter words |
 | Studio: a job, a migration | "Studio · *job 14*" | `Cog` | quieter words |
-| A change Studio found in the folder | "Probably Agent · *session name*" when that session's runtime reported a file change at the same moment; otherwise "Changed outside Studio" | `Sparkles` in outline, or `FileQuestion` | quieter words |
+| A change Studio found in the folder | "Probably Agent · *tag*" when that session's runtime reported a file change at the same moment; otherwise "Changed outside Studio" | `Sparkles` in outline, or `FileQuestion` | quieter words |
 
 - The session's name is always part of an agent's label, with one session as with two.
 - The last row exists because an agent's own tools, and the person's own terminal, change files without telling Studio. The workspace records such a change itself and can only say who it probably was. Every place that lists the change repeats that doubt: History, the viewer's toolbar, the inspector and the turn summary.
@@ -289,11 +289,11 @@ The v1 kit stays as documented in its README: actions, form controls, view switc
 | | `NoticeRow` | A notice from the runtime (a retry, a compaction, a rate limit) and, as a plain fallback, any event Studio has no component for. Nothing a runtime sends is dropped. | 3 |
 | | `RequestCard`, `QuestionCard`, `PermissionList` | A request for a decision, a question from the agent, and the session's approvals and grants, with Revoke. | 4 |
 | | `LookRow`, `HeldMessage`, `Latest` | An agent's request to look at something, with Show; a message that waits for the turn to end; the button back to the newest output, at the foot of the turns. | 3, 5 |
-| | `HighlightBadge` | The mark on a tab and an Explorer row that an agent pointed at; it goes when the person shows the resource. | 1 |
+| | `HighlightBadge` | The badge on a tab and an Explorer row that an agent pointed at; it goes when the person shows the resource. | 1 |
 | | `ArtifactCard` | An artifact the turn made or changed: kind icon, name, version, "Created" or "Changed", a rendering of it (a thumbnail for a figure, the first rows of a table), Open, and Name… to give it a label. | 5 |
 | | `TurnSummary`, `UndoList` | Closes an agent turn: what changed, what else happened, how long it worked and waited, the usage the runtime reports, with Review and Undo. The undo list states each step before anything is undone. | 6 |
 | | `Composer`, `ContextTray` | The message field with the chips that will be sent above it, and below it the runtime and model, the preset, Attach, and Send. While a turn runs, Stop appears beside Send. | 2, 3 |
-| | `SessionHeader` | The session's name with a switcher, the runtime's name and state, Follow, Permissions, New session, and a menu with context and rate-limit use and the runtime's own tools and skills. | 8 |
+| | `SessionHeader` | The session's tag and name with a switcher, the runtime's name and state, Follow, Permissions, New session, and a menu with context and rate-limit use and the runtime's own tools and skills. | 8 |
 | Canvas | `ViewerFrame` | The frame every viewer shares: a toolbar (name, version, last change and its actor, the changes stepper, Table view, Compare, the inspector toggle), the body, a readout line and the selection bar. The readout line also says when an agent mark is out of sight. | 5 |
 | | `CollisionBar` | Appears in a viewer when its unsaved edits meet a change by someone else. | 7 |
 | | `SelectionBar` | Appears with a selection: its summary in the workspace's words ("18 nt of RNA-001 (35–52)"), then Add to message, Name…, Copy reference, Inspect and Clear. For a single range it also offers the two ends as number fields. | 1 |
@@ -403,7 +403,7 @@ The target is WCAG 2.2 level AA in both themes, checked in every interface issue
   - the fixed dark settings: the `dark` class and `color-scheme` on the page, the toaster's theme, the popover shadow and the scrims;
   - the primary action's label and the checkbox tick, which are drawn in `--ink` and take `--on-accent`, and placeholders, which take the full `--quiet`;
   - the data table's selected row and the Predict probability bar, which draw with the ramp and take the selection treatment and the heat tokens;
-  - the danger badge and the brand badge, whose words fall just under 4.5:1 on their tints over `--ink-3` in light: their tints are lightened until the words reach 4.5:1, and both pairs join the token test.
+  - the danger badge and the brand badge, whose words fall under 4.5:1 on their tints over `--ink-4` in light (4.15 and 4.02): their tints are lightened until the words reach 4.5:1 over `--ink-4`, and both pairs join the token test.
 - **Interface zoom** is new: v1 has none. B03 adds it at the window level and stores the level with the application's settings.
 - **Risks to settle early.** `Workbench` inside a tab (section 4). `SandboxFrame`: the application's content security policy has no frame source, and a generated page needs its own origin, so B05 starts with a spike on a custom protocol and proves that a frame cannot reach the application, the service or the network. The terminal, the code editor, the structure viewer and the chart viewers each bring dependencies; the issue that adds one chooses it and checks its licence (AGENTS.md).
 - **Order of work.** B02 builds the shell, one conversation and the linked sequence, 2D and 3D views as a prototype on these tokens. B03 ships the shell, the light theme, the interface zoom and the v1 fixes above. B04 ships the conversation components. B05 and B06 ship the viewer frame, the first viewers, the inspector and Explorer. D09 ships the 2D and 3D structure viewers on that frame. B07 ships the terminal and History. B08 and B09 ship references and selection, once each viewer's selection items are defined (ADR 0003). B10 audits accessibility and adds onboarding.

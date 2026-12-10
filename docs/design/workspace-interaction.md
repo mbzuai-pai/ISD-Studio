@@ -35,7 +35,7 @@ The actions are Add to message, Name…, Copy reference, Inspect and Clear. Add 
 | Keys | Action |
 | --- | --- |
 | Left, Right | The previous and next item. In every structure view this follows the order of the sequence. |
-| Up, Down | In the tracks: the track above or below. In a 2D or 3D structure: either key jumps to the base paired with this one, and again to come back. In a table or a map: the cell above or below. |
+| Up, Down | In the tracks: the track above or below. In a 2D or 3D structure: either key jumps to the base paired with this one, and again to come back; on an unpaired base the cursor stays. In a table or a map: the cell above or below. |
 | Shift + arrow keys | Extend the selection |
 | Home, End | First and last item of the row or the sequence |
 | Page Up, Page Down | Ten items back or forward |
@@ -97,7 +97,7 @@ The context tray lists every attachment that will go with the message, one chip 
 ## 3. A turn
 
 ```text
-┌ s1 ▾  Claude Code · running ●   Follow  Permissions · 1  + ┐  40 px
+┌ s1 · Is this stem… ▾  running ●  Follow  Permissions · 1 + ┐  40 px
 │ You · 14:01                                                │
 │   Is this stem conserved?  [RNA-001 Stem 3 · v1]           │
 │ Agent · s1                                                 │  turns: the

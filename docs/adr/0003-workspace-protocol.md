@@ -3,7 +3,7 @@
 - **Status:** Proposed
 - **Date:** 2026-12-10
 - **Issue:** C01 (M0)
-- **Related:** [ADR 0002](0002-agent-adapter-interface.md) (agent sessions, events, approvals); [v2.0 plan](../development/v2.0-plan.md), sections 7.2 to 7.4, 8, 10 and 11; [workspace protocol details](../design/workspace-protocol-details.md) (v1.0 today, reference spelling, mention forms, structures, the run record, migration steps, error codes, v1 routes as commands, viewers, MCP tools, the constraints this decision places on later issues, and what C02 builds first. The rules and tables there are part of this decision)
+- **Related:** [ADR 0002](0002-agent-adapter-interface.md) (agent sessions, events, approvals); [v2.0 plan](../development/v2.0-plan.md), sections 7.2 to 7.4, 8, 10 and 11; [workspace protocol details](../design/workspace-protocol-details.md) (v1.0 today, reference spelling, mention forms, structures, the run record, migration steps, error codes, v1 routes as commands, viewers, MCP tools, the constraints this decision places on later issues, and what C02 builds first; the rules and tables there are part of this decision)
 
 ## Context
 
@@ -180,8 +180,9 @@ v2.0 has one window per project, so one `WorkspaceState` per project:
   "focus": {"uri": "isd://6f1e…/artifact/31"},              // the person's
   "open": [{"ref": {"uri": "…/artifact/31"}, "viewer": "figure"},
            {"ref": {"uri": "…/dataset/7"}, "viewer": "table",
-            "opened_by": {"kind": "agent", "session": "…"}}],  // opened in the background
+            "opened_by": {"kind": "agent", "session": "…"}, "visited": false}],  // opened in the background
   "follow_agent": null,                                       // the person's switch: null or one session ID
+  "follow_paused": false,                                     // set by the desktop while keyboard focus is in the canvas
   "selection": {                                              // the person's; the only current selection
     "id": "current",
     "source": {"uri": "isd://6f1e…/artifact/33?v=sha256:…"},    // the view it was made in
@@ -200,8 +201,8 @@ A selection is state, not a revision: the interface sets it when a gesture ends,
 **Only the person moves the person's view.** `selection`, `focus` and the visible tab change only by commands from `person`. The same operations from any other actor are bounded, and the result tells the caller which effect it had:
 
 - `workspace.select` records a **mark** on the source resource: state of its own kind, `mark/<ULID>`, listed with the resource by `workspace.get` and in `marks`. Each session, and `local`, has at most one mark per resource; a new one replaces it. Replaced and dismissed marks still resolve.
-- `workspace.open` opens a tab in the background, recorded with `opened_by` and, once the person shows it, `visited`, up to a cap of unvisited tabs per session (open question 4). `workspace.close` closes only tabs that the same caller opened and the person has not visited.
-- `workspace.focus` is a request. The service applies it only when `follow_agent` names that session and the desktop has not paused Follow; the desktop pauses it while keyboard focus is in the canvas group that would change. Otherwise it is a signal, which the interface may show as a suggestion.
+- `workspace.open` opens a tab in the background, recorded with `opened_by` and, once it has been in front of its group, `visited`, up to a cap of unvisited tabs per session (open question 4). `workspace.close` closes only tabs that the same caller opened and the person has not visited.
+- `workspace.focus` is a request. The service applies it only when `follow_agent` names that session and `follow_paused` is false; the desktop sets `follow_paused`, with `workspace.follow`, while keyboard focus is in the canvas. Otherwise it is a signal, which the interface may show as a suggestion.
 - `workspace.highlight`, from any actor, and a new mark never switch or scroll the visible tab; the interface badges the resource instead.
 
 `workspace.follow` ("Follow the agent", naming one session or none), `workspace.dismiss` (hide a mark, or show a dismissed one again) and `workspace.freeze` (keep the current selection as `selection/<ULID>`) are the person's only (section 3).
