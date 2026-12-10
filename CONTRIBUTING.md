@@ -1,6 +1,6 @@
 # Contributing to ISD Studio
 
-Choose an [open issue](https://github.com/mbzuai-pai/ISD-Studio/issues) and check which [milestone](https://github.com/mbzuai-pai/ISD-Studio/milestones) it belongs to. Open a branch from `main` and reference the issue in your pull request.
+Choose an [open issue](https://github.com/mbzuai-pai/ISD-Studio/issues) and check which [milestone](https://github.com/mbzuai-pai/ISD-Studio/milestones) it belongs to. Open a branch from `main` and reference the issue in your pull request. Coding agents also follow [AGENTS.md](AGENTS.md).
 
 ## Python package
 
