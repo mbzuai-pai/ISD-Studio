@@ -38,7 +38,7 @@ Forms are tried in this order. When a mention matches several resources, every m
 | `@160M-Beta`, `@RiboLoop-Beta-160M` | An installed model, by v1 ID or by the plan's name, which is an alias. URIs always use the v1 ID. |
 | `@SAE-Feature-14647` | A feature of the SAE in the focused view; otherwise the person picks the SAE. |
 | `@Dataset` | The dataset of the focused view; otherwise the person picks one. |
-| `@selection` | The current selection, frozen when the message is sent. |
+| `@selection` | The current selection, frozen when the person starts a draft or pins the chip, and otherwise when the message is sent. |
 
 ## Structures (section 6; B05, B09, D04)
 
@@ -95,7 +95,7 @@ What stays behind: the data-directory copies of probes and reports remain, and v
 | `gone` | the source version of `artifacts.restore` is no longer kept | 410 |
 | `conflict` | a path or label is taken | 409 |
 | `not_owner` | another service owns the project, and the write is not a v1 route, came with a session token, or the owner cannot be reached; the message names its port and process | 409 |
-| `denied` | refused by policy, including `ask` where the command cannot wait for the person (a v1 route, an external session, a headless service), and a decision, grant change, `follow` or `dismiss` sent without the desktop secret | 403 |
+| `denied` | refused by policy, including `ask` where the command cannot wait for the person (a v1 route, an external session, a headless service), and a decision, grant change, `follow`, `dismiss` (hiding a mark or showing it again) or `freeze` sent without the desktop secret | 403 |
 | `expired` | a pending command voided because the person stopped the turn that asked, its session ended, or the service restarted | reported on the stream and by `workspace_command` |
 | `unavailable` | the service cannot act now (shutting down, unreadable files) | 503 |
 
@@ -156,7 +156,7 @@ Every v1 write route becomes a command with a revision, a stream event and `auth
 - **C02:** Build the steps below. The browser fixture (`apps/desktop/src/fixture/runtime.ts`) emulates commands, the stream and Tauri events. The stream gets its own client in the shell, since the request client has a 180-second total timeout. `changes` and the SSE route are `async`. `refuse_cross_origin` is rewritten as pure ASGI middleware, like `RequireSecret`, before streams are added. The shell's action allowlist gains commands, `changes` and file bytes. The state channel and `state_after` are filtered by grants, and a withdrawn grant reaches open streams at once.
 - **C03:** External sessions, and the workspace tools for hosts outside Studio.
 - **C04:** Preparation outside the serialized section, and reconciliation of renamed files at open. The snapshot store's size cap. Forwarding of v1 writes from a service that does not own the project.
-- **C05:** Marks, background tabs and their cap, `follow_agent`, and translation between `region` and `residue` through position maps.
+- **C05:** Marks, background tabs and their cap, `follow_agent` and its pause, freezing a selection, and translation between `region` and `residue` through position maps.
 - **C06:** Ignore `.isd/`, `.git/`, virtual environments and gitignore-style patterns. One `files.changed` revision per debounce window, with a capped list of paths. Hash lazily, comparing size and modification time first.
 - **C07:** Recovery of a replaced or deleted `.isd/` from a copy kept outside it, for example periodic backups of `studio.sqlite3` and the snapshot store in the data directory. Restores reuse `artifacts.restore`.
 - **D04:** Inspectors memory-map `.npy`, refuse object dtypes, and cap header and decompressed sizes; the cost of shipping NumPy and pyarrow. The custom-view origin: add `frame-src` for its scheme and `img-src 'self' blob:` to the main CSP, limit IPC capabilities to the main window, and test that a view cannot reach `ipc.localhost`, the service port or the network. Markdown images and Vega or Plotly `url` data fetch nothing remote.

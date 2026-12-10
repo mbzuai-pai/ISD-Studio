@@ -1,0 +1,423 @@
+# ISD Studio design system for version 2.0
+
+- **Status:** Proposed
+- **Date:** 2026-12-10
+- **Issue:** B01 (M0)
+- **Related:** [v2.0 plan](../development/v2.0-plan.md) sections 6 to 8 and 19; [ADR 0001](../adr/0001-agent-runtime-authentication.md) (agent runtimes and sign-in), [ADR 0002](../adr/0002-agent-adapter-interface.md) (AgentAdapter), [ADR 0003](../adr/0003-workspace-protocol.md) (workspace protocol).
+- **Companion:** [Workspace interaction](workspace-interaction.md) says how the workspace behaves. The interaction prototype (B02) tests both documents.
+
+## 1. Scope
+
+Version 1.0 has a design system: the tokens in `apps/desktop/src/styles/tokens.css`, the base styles beside them and the component kit described in `apps/desktop/src/components/README.md`. It is dark only and built for pages: a sidebar, a top bar and one page at a time.
+
+Version 2.0 turns Studio into a workspace that a scientist and a coding agent use together. This document keeps the v1 system and adds what the workspace needs: a shell of resizable regions, a light theme, a way to show who did what, the new components, and rules for chart colour. It says what exists and how it looks. The companion document says how it behaves: selection, the conversation, requests, undo, the keyboard and the structure views. Neither decides data shapes (ADR 0003) or what the runtimes can do (ADR 0002). Where either disagrees with ADR 0003, the ADR is right and the design is at fault.
+
+**Issue codes.** The plan's section 15 lists them. Those named here: B02 the prototype; B03 the shell and the light theme; B04 the conversation panel; B05 the canvas and its first viewers; B06 Explorer and the inspector; B07 the terminal and History; B08 `@` references; B09 selection; B10 the accessibility audit and onboarding; C07 versions and project snapshots; D04 the artifact viewers; D09 the 2D and 3D structure viewers; F02 to F05 permissions, isolation, budgets and data-transfer controls.
+
+**Provisional rules.** A rule marked "(provisional, Q3)" waits on question 3 of section 10. Everything else is decided.
+
+## 2. Principles
+
+1. **The data holds the centre.** The canvas is the largest region. The conversation sits beside it; when the window cannot hold both, they take turns.
+2. **One set of objects, several actors.** What the agent makes is an ordinary artifact. The scientist can open it, select in it, edit it and go back to an earlier version, exactly as with their own work. That holds for everything registered as an artifact; a file an agent writes without registering it is shown and can be registered, but has no earlier versions. Every change says who made it, or that the maker is not known.
+3. **Show what is sent and what is done.** The context tray lists every attachment that goes with a message, and each chip opens to show exactly what it holds. While a session may see the person's view, its agent can also read that view through its tools, and each such read is a row in the conversation. Each agent action is a readable record. A request for permission states the exact command, path or address.
+4. **Entry points, not modes.** Free exploration, guided workflows and manual tools (plan section 6) are three ways into the same workspace. Typing a question, starting from a workflow and opening a tool all work at any time, and none loses the state of another. That is how this design meets the plan's requirement that people can switch between them.
+5. **The agent never moves the person's view.** The selection, keyboard focus, the visible tab and the scroll position change only by the person's own action. One exception: the person can let one session lead with **Follow**. A request from that session to look at something then changes the visible tab and its scroll position, and still never the selection or keyboard focus. The agent's work arrives marked as unseen and waits to be looked at.
+6. **Calm by default.** One colour line, as in v1. Agent activity collapses to a line once it is done, unless something in it failed. The only motion that asks for attention is one pulsing dot for each running session. Everything else that needs attention is a mark that stays until it has been seen.
+7. **Both themes, keyboard and pointer, from the start.** Every rule holds in dark and light. Every action has a keyboard path and a pointer path that needs no dragging.
+8. **Nothing is lost quietly.** An action that removes, replaces or restores work first lists what it will do and what it cannot do. A control that is unavailable says why in its place.
+
+## 3. Words
+
+| Word | Meaning |
+| --- | --- |
+| Person | The scientist at the desktop; "You" in the interface. |
+| Runtime | Codex or Claude Code: the program that runs an agent (ADR 0001). |
+| Session, turn | A session is one conversation with one runtime in one project. A turn is one message from the person and everything the agent does in answer. |
+| Resource, reference | A resource is anything in a project with an address: a dataset, a record, a range, a model, a run, an artifact, a file. A reference is that address, with or without a version, shown as a chip (ADR 0003, section 1). |
+| Record | One entry of a dataset: one sequence with its values. |
+| Artifact | A registered file with a label, a maker and versions: a figure, a table, a script, a structure, a report. |
+| Version, revision | A version is an artifact's contents at one time, shown as v1, v2 and so on, counted for each artifact. A revision is one entry in the project's history. The interface shows versions on artifacts and revisions only in History. |
+| Range | A run of positions in a sequence (`region` in ADR 0003). In these documents "region" always means a part of the shell. |
+| Selection | What the person has picked in a viewer. A project has one. It holds items of one record and of the structures registered as *of* that record, or items of one other resource (ADR 0003, section 5). |
+| Agent mark | What an agent session has pointed at on a resource. It stays until it is dismissed or replaced (`mark` in ADR 0003). |
+| Highlight | An agent's passing pointer to a resource (`workspace.highlight`). Studio badges the resource and keeps nothing. A highlight never moves the view. |
+| Look request | An agent session asking the person to look at something (`workspace.focus`). It is a row in the conversation with Show; under Follow it is applied. |
+| Change marker | A static bar on the part of an artifact that changed since the person last looked at it. |
+| Unseen | Changed or opened by another actor and not yet looked at. |
+| Preset, session approval, grant | A preset is a runtime's permission setting for a session, and a session approval is an "Allow for this session" answer (both ADR 0002). A grant is what a session may use of the workspace: the person's view and Studio's tools (ADR 0003). The view is shared by default with sessions inside Studio. |
+| Request, question | A request asks the person to decide before an action. A question asks the person for information. |
+| Tab group | One part of a split canvas, with its own tab strip. |
+| Sheet | A panel that slides over the main region from an edge, with a scrim. It takes focus, closes with Escape, its close button or a click on the scrim, and returns focus to what opened it. |
+| Peek | A small preview that appears on hover or focus. It never takes focus and closes when focus moves under it. |
+| Well, wash, casing | A well is the recessed fill of a control or a hovered row (`--ink-3`). A wash is a pale tint behind a selected or agent-touched row. A casing is a line in a neutral colour on both sides of another line, so that the pair shows on any fill. |
+| Colour line, slot | The colour line is v1's rule that the ramp is reserved (section 5.2). A slot is a position in the fixed order of chart colours (section 7). |
+| Project block | The element carrying `data-project`, which sets a project's ramp. RiboLoop is the built-in crimson one. |
+| Explorer, History | The plan's Asset Explorer and its History of research actions. |
+
+**Actors.** The workspace protocol derives the actor of every change from the credential that made it (ADR 0003, section 3). The interface shows all of them, always with a glyph and words.
+
+| Actor | Shown as | Glyph (Lucide) | Colour |
+| --- | --- | --- | --- |
+| The person | "You" | `User` | words |
+| An agent session | "Agent · *tag*", as in "Agent · s1"; the session's name and the runtime's name are in its peek and in a request's heading. A session of an agent outside Studio adds "(external)". | `Sparkles` | agent tone |
+| A local tool: the CLI, the Python client, the REST interface, an MCP server outside a session | "Local tool", with the tool's name where the service knows it | `SquareTerminal` | quieter words |
+| Studio: a job, a migration | "Studio · *job 14*" | `Cog` | quieter words |
+| A change Studio found in the folder | "Probably Agent · *tag*" when that session's runtime reported a file change at the same moment; otherwise "Changed outside Studio" | `Sparkles` in outline, or `FileQuestion` | quieter words |
+
+- The session's name is always part of an agent's label, with one session as with two.
+- The last row exists because an agent's own tools, and the person's own terminal, change files without telling Studio. The workspace records such a change itself and can only say who it probably was. Every place that lists the change repeats that doubt: History, the viewer's toolbar, the inspector and the turn summary.
+- Four things are drawn on data, and only four: the person's selection, the position cursor, an agent mark and a change marker (section 5.3). The person's own changes are listed, not drawn.
+
+## 4. The workspace shell
+
+```text
+┌───────────────────────────────────────────────────────────────────────────────┐
+│ Top bar: project ▾ · search and commands · layout toggles                  40 │
+├────┬──────────────┬────────────────────────────────────┬──────────────────────┤
+│Rail│ Sidebar      │ Canvas                             │ Agent panel          │
+│ 48 │ 248          │ tab strip                          │ 400                  │
+│    │              │ viewer toolbar                     │ session header       │
+│    │ Explorer     │ viewer               ┌───────────┐ │ turns                │
+│    │ Tools        │                      │ Inspector │ │                      │
+│    │ Search       │                      │ 300       │ │ pending request      │
+│    │              │ selection bar        └───────────┘ │ context tray         │
+│    │              ├────────────────────────────────────┤ composer             │
+│    │              │ Dock: Terminal · Jobs · History 240│                      │
+├────┴──────────────┴────────────────────────────────────┴──────────────────────┤
+│ Status bar: service · jobs · requests · runtime · permissions · network    24 │
+└───────────────────────────────────────────────────────────────────────────────┘
+```
+
+| Region | Size (px) | Holds | The part that scrolls |
+| --- | --- | --- | --- |
+| Top bar | 40 high | Project switcher, the search and command field, toggles for sidebar, dock and agent panel. | none |
+| Rail | 48 wide | Switches the sidebar view: Explorer, Tools, Search. Settings at the foot. | none |
+| Sidebar | 248 (200 to 400) | **Explorer:** the project as typed resources (data, models, runs, artifacts) and as files on disk. **Tools:** the manual tools. **Search:** names and contents. | its list |
+| Canvas | the rest; at least 480 beside the agent panel | Tab groups, one viewer per tab. With no tab in front it shows **Start**. | the viewer's body |
+| Inspector | 300 (260 to 420) | Properties, parameters, provenance and versions of the resource in the focused tab group's viewer, and of the selection when it is in that viewer. One for the canvas, on its right edge. Closed by default. | its body |
+| Dock | 240 high (120 to 60 % of the canvas) | Terminal, Jobs, History. Under the canvas only, so the conversation keeps its full height. Closed by default. | the open tab's body |
+| Agent panel | 400 (340 to 640) | One conversation: session header, turns, pending request, context tray, composer. On the right (provisional, Q1); a setting moves it to the left. | the turns |
+| Status bar | 24 high | Service state, running jobs, requests waiting in any session, the runtime and its sign-in state, the preset and session approvals of the session in the panel, network access. Each item opens its place. | none |
+
+The sizes are starting values, to be tested in B02 and B03.
+
+**Rules**
+
+- **The window never scrolls.** Each region has the one scrolling part the table names. The tab strip, the viewer toolbar, the selection bar, the session header, the pending request, the context tray and the composer are always in view. Opening the dock or the inspector shrinks the viewer's body and nothing else. One exception keeps short windows usable: where the agent panel is less than 480 CSS px high, its session header, pending request and tray scroll with the turns in one scroller, and only the composer stays fixed. Likewise, where the canvas is less than 360 CSS px high, its tab strip, toolbar and selection bar scroll away with the viewer's body, and only the composer strip stays fixed.
+- Shell regions are flat, separated by a hairline. The ground colour lies behind the top bar, the rail, the sidebar and the status bar; the surface colour behind the canvas, the inspector, the dock and the agent panel. Rounded cards belong inside regions.
+- A divider is a 1 px line with a transparent grab area centred on it: 8 px wide, and 24 px wide where the primary pointer is coarse (`pointer: coarse`). No other control sits within 12 px of its centre. Dragging resizes without animation, and double-clicking restores the default. A divider is also a focus stop between its two regions: the arrow keys move it 16 px, and Home and End go to the minimum and the maximum. Each resizable region's header has a menu with "Resize…", which offers the minimum, the default and the maximum, for people who do not drag.
+- When the window is too narrow for the stored sizes, the sidebar gives way first and the agent panel second, each down to its minimum; the canvas keeps 480 px. This is a function of the window's width alone: the stored sizes are not changed and come back when the window grows.
+- The inspector pushes the viewer while the viewer keeps 360 px. Otherwise it opens over the viewer's body, below the toolbar, with a close button; it then takes focus, closes with Escape and returns focus to its toggle. Every viewer's toolbar has that toggle; pressing it focuses that viewer's tab group, and the inspector describes the viewer of the focused group.
+- The canvas splits into at most two columns in version 2.0. Each tab group has its own tab strip and keeps at least 320 px; a split that would leave less is not offered, and a split that no longer fits becomes tabs of one group and comes back when the window grows. The selection bar appears in the group where the selection was made.
+- A viewer's toolbar and the selection bar keep their first items when they run out of width and move the rest into a "···" menu, last item first.
+- An agent session opens tabs in the background, at the end of the focused group's strip (workspace interaction, section 5). When no tab is in front, the canvas shows Start under the tab strip, and Start lists what agents opened.
+- Sizes, open tabs, splits, toggles and the window's size persist for each project in the application's own data, not in the project folder, under the key `layout.v2`. v1 stored no layout, so nothing is migrated. `Reset layout` is a command.
+- `F6` and `Shift+F6` move through the visible regions in reading order: top bar, sidebar, canvas, inspector, dock, agent panel, status bar. With the agent panel on the left, it comes before the sidebar.
+
+**Window widths.** The breakpoints come from the sizes above. Rail, canvas minimum and agent-panel minimum need 48 + 480 + 340 = 868 px. With the sidebar and the agent panel at their defaults the sum is 48 + 248 + 480 + 400 = 1176 px, rounded up to 1180 to leave room for the hairlines.
+
+| Width | Layout |
+| --- | --- |
+| 1180 and above | Sidebar, canvas and agent panel side by side. |
+| 868 to 1179 | Canvas and agent panel side by side. The sidebar opens from the rail as a sheet from the left; opening a resource closes it, and expanding a folder or searching does not. |
+| Below 868 | One main region at a time, Canvas or Agent. The sidebar, the inspector and the dock open as sheets. Below 720 the rail folds into a menu button in the top bar. |
+| 320 (the reflow limit, reached with the interface zoom) | As below 868. No content needs scrolling in two directions except data viewers. |
+
+| Window | Layout | Canvas | Notes |
+| --- | --- | --- | --- |
+| 1360 × 860, the new default | wide | 664 | The inspector pushes: the viewer keeps 364. |
+| 1280 × 800 | wide | 584 | The inspector opens over the viewer's body. |
+| 960 × 1080, half of a 1920 screen | medium | 512 | Agent panel 400. |
+| 900 × 640, the v1 default | medium | 480 | Agent panel gives way to 372; its height is 576. |
+| 720 × 900, half of a 1440 screen | narrow | 672 | One main region at a time. |
+
+The default window grows from 900 × 640 to 1360 × 860, clamped to the screen's work area. The minimum grows from 560 × 480 to 640 × 512, so that the interface zoom reaches 200 % in every window (section 8). v1 did not remember its window size, so every upgrading user starts at the new default.
+
+**One main region at a time (below 868; provisional, Q7).**
+
+- The top bar's centre holds a two-part switch, **Canvas | Agent**, and the search and command field becomes a button. The region that is not shown keeps its state.
+- The switch shows a dot on **Agent** when a request or a question waits or a turn has ended unread, and on **Canvas** when something there is unseen.
+- While Canvas is shown, a one-line **composer strip** sits at its foot: the number of chips in the tray, a message field that grows to three lines, Send, and while a turn runs its live line with Stop. It sends to the session in the panel, and its count includes every chip, the view chip too. A waiting request shows there as "1 request waiting · Show". So a person can select, see that the selection is attached, ask and stop without leaving the data. Opening the chip count or the request switches to Agent.
+- Opening a resource from a sheet while Agent is shown switches to Canvas. Adding a selection to the message does not switch; the strip's chip count changes and says "Added" beside it.
+- A canvas that is not shown counts as out of view: what changes there is unseen.
+
+**The status bar when narrow.** Items leave in a fixed order as the bar narrows: network, permissions, runtime, jobs. They move into a "More" item at its right end. Requests waiting and the service's state always stay. Below 480 px every item is an icon with its count. The status bar never scrolls.
+
+**The agent panel's height.** At the smallest side-by-side window the panel is 576 px high. The session header takes 40. The pending request takes at most 40 % of the panel: its heading and its answers stay in place, and its body scrolls between them. The tray shows two rows of chips and then "+3 more", which expands it in place to its full list. The composer's field is 2 to 8 lines. The turns get the rest and never less than 120 px; when they would, the pending request gives up height first.
+
+**Start.** With no tab in front, the canvas shows the project summary, what agents opened in the background ("Opened by Agent · *session*"), recent artifacts and the three ways in (workspace interaction, section 9). Start moves keyboard focus to the composer only when the project opens, and only when the composer is visible. With no project open, Start offers Open folder, New project and the recent projects. It is also where the one-time offer to copy v1 projects into folders appears: the migration copies and never moves (ADR 0003).
+
+**Where v1 goes.** All v1 functions stay.
+
+| v1 | v2 |
+| --- | --- |
+| Projects page, `Mod+O` | Project switcher in the top bar, also on `Mod+O`; Start lists recent projects. A project opens in its own window, one window for each project (ADR 0003). |
+| Single sequence, Predict, Train, Compare, Atlas | The Tools view of the sidebar and Start. Each opens as a canvas tab. Their results are artifacts like any other. |
+| The top bar's active dataset | Each tool tab chooses its own dataset in its header, starting from the one last used in the project. |
+| `Mod+Enter` to run, `Mod+.` to cancel, `Mod+E` to export | Unchanged while focus is in a tool tab (workspace interaction, section 11). |
+| Jobs page | Dock, Jobs tab, and the count in the status bar. One job opens as a canvas tab. |
+| Provider panel; licences and notices | Settings, under Models and About. |
+| `Mod+1` to `Mod+7` for pages | `Mod+1` to `Mod+9` select canvas tabs. Tools are reached by name through the command field. The release notes say so. |
+
+A v1 page does not fit a tab unchanged. Its `Workbench` layout becomes two columns only from 960 px, and the canvas is 664 px wide in the default window. B05 changes `Workbench` to take two columns from 640 px of its own width with a 280 px settings column, and to position its sticky parts against the tab's scroller instead of the window.
+
+**Settings** opens as a canvas tab with these pages: General (theme, interface zoom, keyboard), Agents (runtimes and their sign-in state, presets, each session's grants, external sessions), Permissions and data (what asks first, what may leave the machine, network access), Tools and skills (external MCP servers; review of skills and plugins before they load), Budgets, Models, About. Each page is designed in the issue that builds what it controls (F02 to F05, D06, Epic E); this document fixes only where they live.
+
+**Files from outside.** Files dropped from the operating system onto Explorer or the canvas are imported into the project's `data/` folder through a workspace command, so the import is recorded; the person's own drop never asks (workspace interaction, section 4). Dropped onto the composer, they are imported the same way and then attached.
+
+## 5. Tokens
+
+### 5.1. Colour
+
+The ISD token names stay as they are; they come from the shared ISD design tokens, and v1 components use them. A light theme gives the same names light values, so `--ink` means "the ground" in both themes.
+
+- The theme is the `data-theme` attribute on the root element, `dark` or `light`. It follows the operating system until the person pins one in Settings. Tailwind's `dark` variant, which v1 keys to the `.dark` class, is keyed to the same attribute. The shell sets the attribute and the window's background colour before the first paint, so a light window never starts dark.
+- Light values are declared for `[data-theme="light"]` and for `[data-theme="light"] [data-project]`, because a project block sets `--accent`, `--accent-2`, `--ring` and the ramp on its own element and would otherwise keep its dark values. A project that brings its own ramp gives `--accent-2`, `--select-wash` and the heat stops for both themes.
+- Only the shell reads the theme, to set `color-scheme`, the toaster's theme and the window's theme. No component tests which theme is active. A component that draws on a canvas or reads tokens in script uses the `useTheme()` hook of the design-system folder, which watches the attribute, and draws again when it changes.
+
+| Role | Token | Dark | Light |
+| --- | --- | --- | --- |
+| Ground | `--ink` | `#111013` | `#f5f3f0` |
+| Surface | `--ink-2` | `#18161b` | `#ffffff` |
+| Well, control, hovered row | `--ink-3` | `#201e24` | `#eceae6` |
+| Hover and pressed on a well | `--ink-4` | `#29262e` | `#e1ded9` |
+| Words | `--chalk` | `#f3f1ee` | `#18161b` |
+| Quieter words, placeholders | `--quiet` | `#aba6b0` | `#5f5a66` |
+| Hairline | `--line` | `#34313a` | `#dcd9d5` |
+| Popover edge | `--line-2` | `#4a4651` | `#c9c5c0` |
+| Control outline (new) | `--outline` | `#77737e` | `#7d7984` |
+| Data ramp | `--ramp-1` to `--ramp-6` | unchanged | unchanged |
+| Primary action fill | `--accent` | `#d8606c` | `#d8606c` |
+| Primary action, hovered (new) | `--accent-hover` | `--ramp-2` | `--ramp-3` |
+| Primary action, pressed (new) | `--accent-press` | `--ramp-3` | `#d25766` |
+| Words on the primary action (new) | `--on-accent` | `#111013` | `#111013` |
+| Small coloured words, links | `--accent-2` | `#f8858d` | `#ad3448` |
+| Selection on the interface (new) | `--select` | `--ramp-1` | `--ramp-5` |
+| Selection wash (new) | `--select-wash` | `#2a1f24` | `#fbe9ea` |
+| Focus ring | `--ring` | `--ramp-1` | `--ramp-5` |
+| Letters on painted data (new) | `--on-data-light`, `--on-data-dark` | `#ffffff`, `#000000` | `#ffffff`, `#000000` |
+| Success | `--success` | `#6fbf8f` | `#1b6f44` |
+| Warning | `--warning` | `#e2ad5a` | `#855600` |
+| Danger | `--danger` | `#f07a4f` | `#b0360f` |
+| Agent tone (new) | `--agent` | `#9aa9ff` | `#3d4bb8` |
+| Agent wash (new) | `--agent-wash` | `#1f2030` | `#eceefb` |
+| Popover shadow (new) | `--shadow-pop` | `0 8px 24px rgb(0 0 0 / 0.5)` | `0 8px 24px rgb(24 22 27 / 0.16)` |
+| Scrim (new) | `--scrim` | `rgb(0 0 0 / 0.55)` | `rgb(24 22 27 / 0.32)` |
+| Figure background | `--paper` | `#ffffff` | `#ffffff` |
+
+Measured contrast (WCAG 2 ratio) against ground, surface, well and pressed well, in that order:
+
+| Colour | Dark | Light | Needs |
+| --- | --- | --- | --- |
+| Words | 16.8, 15.9, 14.6, 13.2 | 16.2, 18.0, 15.0, 13.4 | 4.5 |
+| Quieter words | 8.0, 7.5, 6.9, 6.3 | 6.0, 6.7, 5.6, 5.0 | 4.5 |
+| `--accent-2` | 7.9, 7.5, 6.9, 6.2 | 5.6, 6.3, 5.2, 4.7 | 4.5 |
+| Success | 8.6, 8.1, 7.5, 6.8 | 5.6, 6.2, 5.1, 4.6 | 4.5 |
+| Warning | 9.4, 8.9, 8.1, 7.3 | 5.7, 6.3, 5.3, 4.7 | 4.5 |
+| Danger | 6.9, 6.5, 6.0, 5.4 | 5.6, 6.2, 5.2, 4.6 | 4.5 |
+| Agent tone | 8.6, 8.1, 7.5, 6.7 | 6.6, 7.3, 6.0, 5.4 | 4.5 |
+| Control outline | 4.1, 3.9, 3.6, 3.2 | 3.8, 4.3, 3.5, 3.2 | 3 |
+| Focus ring, solid | at least 10.7 | at least 4.6 | 3 |
+| Words on `--accent`, its hovered fill and its pressed fill | 5.3, 8.5, 5.9 | 5.3, 5.9, 4.8 | 4.5 |
+
+Words and quieter words also pass on both washes (quieter words on the light washes: 5.7 and 5.8).
+
+Five things follow from the measurements:
+
+- `--outline` is new because the v1 input outline, `--line-2`, measures 2.0:1 on the surface, under the 3:1 that a control's boundary needs. Inputs, checkboxes and other controls whose edge is their only boundary take `--outline`; `--line-2` stays for popover edges, which a shadow also marks.
+- `--on-accent` is new because v1 writes the primary action's label in `--ink`, which becomes a light colour in the light theme.
+- `--accent-hover` and `--accent-press` are new because v1's button names ramp steps directly, and the light pressed step, `--ramp-4`, would leave its label at 4.2:1.
+- The primary action's fill measures 3.6:1 on the light surface and less on the light wells. That is acceptable because its label, at 5.3:1, identifies it; a control drawn only as a ramp-coloured shape uses `--select` instead.
+- The two washes are close to their surfaces and to each other, so a wash never carries meaning alone (section 5.3).
+
+**States every control has.** Hovered: the well, or `--ink-4` on a well. Pressed: `--ink-4`. Disabled: quieter words on the well, a hairline edge, the not-allowed cursor, and its reason beside it or in its description; it stays focusable (`aria-disabled`) so that the reason can be read. On, for a toggle: the well, a 2 px bar in `--select` on one edge, and `aria-pressed`; never the wash alone. Text selection (`::selection`) is `--accent` at 38 % in both themes, as in v1.
+
+### 5.2. The colour roles
+
+- **The colour line (kept).** The ramp is reserved for data, for the person's selection and active state on the interface, and for the single primary action of a view. A project can bring its own ramp through `[data-project]`.
+- **The agent tone (new).** One provider-neutral colour for what an agent did or is doing: the chips of its marks, its change markers and unseen dots, its working indicator and its name in History. It always comes with the `Sparkles` glyph or the word "Agent", never fills a button and never encodes data. Against either accent token it is at least 20 ΔE away (OKLab distance × 100) under normal vision and 16 under simulated colour-vision deficiency. It is close to two chart colours, the violet (8.5 ΔE) and the blue arm of the signed scale (5.4 ΔE), and a line in it disappears against bright heat cells. So on data an agent mark is never a fill (section 5.3).
+- **Status (kept).** Success, warning and danger always carry an icon or a word, and never serve as a series colour.
+- **Runtimes are named in words.** Studio shows no provider logo and no provider colour, and names a runtime as ADR 0001 allows.
+
+The limits of 20 and 16 ΔE here, and of 8 and 15 in section 7, were chosen: 8 is where two adjacent fills stay distinguishable under colour-vision deficiency in our tests, and 15 is where two marks that touch do under normal vision.
+
+### 5.3. Selection, focus and marks
+
+A selected thing looks different on the interface and on data, because on data the ramp is already in use: `--select` is itself a heat stop, and a selection drawn in it would vanish on cells of that value.
+
+| | On the interface: rows, chips, text | On data: bases, residues, cells, bars, points |
+| --- | --- | --- |
+| The person's selection | `--select-wash` with a 2 px bar in `--select` on the leading edge; text keeps its colour | A 2 px `--chalk` line between two 1 px `--ink-2` casings, around each run of selected items. No fill, so the values under it keep their colour. Where the view has an axis or a ruler, a bracket on it in `--chalk` as well. |
+| Keyboard focus | A 2 px outline in `--ring` with a 2 px gap | The **position cursor**: the same three lines as a ring 3 px outside the mark, so that a gap shows, and a caret on the ruler where there is one |
+| An agent mark | `--agent-wash` with the `Sparkles` glyph and a chip "Agent · *session*" | The same three lines, dashed 4 px on and 4 px off, with the chip "Agent · *session*" beside them. The agent tone is in the chip only. Never a fill. |
+| A change marker | A 3 px bar in the actor's colour on the trailing edge of the changed row or line | The same bar on the trailing edge of the changed track or panel, or a corner tag on a figure |
+
+- An outline encloses each run of neighbouring items as one shape, not each base. The chalk line always meets its own casings at 15.9:1 or more, so the outline shows whatever lies inside and outside it; the token test checks that pair and the chalk line against the surface. Where an agent mark and the selection enclose the same run, the mark is drawn 4 px outside the selection, so both show.
+- **Letters on painted data** take `--on-data-light` or `--on-data-dark`, whichever has the higher contrast with the fill. Pure white and pure black are used because one of them reaches at least 4.58:1 on any colour at all, which the two word colours do not (they leave `--ramp-4` near 4.1:1). On the fills defined here the lowest is 4.65:1. A letter is drawn only at 10 px or larger; smaller, the mark carries no letter, and the readout line and the table view give it.
+- Every base in a 2D drawing has a 1 px edge in `--outline`, so that one painted with `--heat-0` still shows. The 3D model draws its lowest stop in `--outline` instead of `--heat-0` for the same reason, and uses its library's own selection highlight where that passes the same test; D09 checks this when it chooses the library. The legend shows the lowest stop as the model draws it.
+- The leading edge of a row belongs to selection and to the current row; the trailing edge belongs to the change marker. The unseen dot and the change marker take the actor's colour and glyph: the agent tone with `Sparkles` for a session, quieter words with the actor's glyph for anyone else.
+- A current row (the open resource in Explorer, the session in the switcher) has the leading bar and words at weight 500, not the wash alone. A link inside a sentence is underlined.
+
+### 5.4. Type, shape, space and motion
+
+- **Type** stays Inter 400, 500 and 600 with the system monospace: 13 px on 1.45 for the interface, 12 for captions, 11 for eyebrows. Three additions: agent and document prose is 14 px on 1.55, at most 72 characters wide; code, terminal output and sequences are 12 px monospace with tabular figures; the bundled Inter gains the Greek and mathematical ranges, which scientific prose needs and the v1 subset lacks. Agent prose carries a `lang` attribute where the runtime reports the language.
+- **Shape** stays: 14 px panels and cards, 10 menus, 8 controls, 6 chips.
+- **Space** stays on the 8 px grid. Controls are at least 32 px high (28 small); rows in Explorer and History at least 28; tab strips at least 36. These are minimums, so a row grows when a person's text-spacing settings need it. A tab's close button and a chip's remove button keep a 24 px target around a smaller glyph.
+- **Elevation** has three levels: flat with a hairline, raised with `--shadow-pop`, and a sheet or dialog over `--scrim`.
+- **Motion** stays 150 ms ease-out for state changes. Streaming text appears without per-word animation. One pulsing dot marks each running session, in the session switcher and on the live line. `prefers-reduced-motion` turns off every animation and transition, as in v1; nothing is told by motion alone, so nothing is lost.
+- **Icons** stay Lucide at 16 px. `Sparkles` means an agent, `Cog` means Studio.
+
+## 6. Components
+
+The v1 kit stays as documented in its README: actions, form controls, view switches, status and feedback, data, surfaces and layout. Version 2.0 adds the components below. The last column names the section of the companion document that gives the behaviour.
+
+| Group | Component | What it is | Behaviour |
+| --- | --- | --- | --- |
+| Shell | `PanelGroup`, `Panel`, `Divider`, `Sheet` | Resizable regions with stored sizes, and the sheet of section 3. | section 4 here |
+| | `MainSwitch`, `ComposerStrip` | The Canvas and Agent switch and the strip at the canvas's foot, below 868 px. | section 4 here |
+| | `TabStrip` | Canvas tabs: kind icon, unseen dot, name, and a close button that shows a filled dot while the tab has unsaved edits. Drag to reorder or to a split, with the same moves in the tab's menu. Overflow scrolls and lists in a menu. | 5 |
+| | `Dock`, `StatusBar`, `CommandField` | As in section 4. The command field filters resources, tools, commands and sessions as the person types. | 11 |
+| | `ConfirmDialog` | Asks the person before their own consequential action, where the workspace policy requires it: what will happen, to what, and whether it can be undone. | 4 |
+| References | `RefChip` | A resource as an object in a line of text or in the tray: kind icon, label, optional range, such as `RNA-001:35-52`. | 1 |
+| | `PeekCard` | A small preview: a rendering or the first lines, kind, version, path, last change and its actor. For a chip in the tray, exactly what will be sent. | 1, 2 |
+| | `RefPicker` | Opened by `@` in the composer: a list that filters as the person types, with the current selection and the open tabs first. | 2 |
+| Conversation | `Turn` | A message of the person, or one agent turn made of the blocks below. Its menu offers Copy, New session from here where the runtime can branch, and Save as workflow once Epic E provides workflows. | 3 |
+| | `Prose` | The agent's words as Markdown without raw HTML, with a `RefChip` for every reference it makes. | 3 |
+| | `ActivityGroup`, `ActivityRow` | The agent's actions: one live line while running, a summary line when done, each row opening to its input and output. | 3 |
+| | `Thinking`, `PlanList` | The reasoning summary, collapsed to one line, when the runtime gives one. The runtime's own plan as a checklist, when it reports one. | 3 |
+| | `NoticeRow` | A notice from the runtime (a retry, a compaction, a rate limit) and, as a plain fallback, any event Studio has no component for. Nothing a runtime sends is dropped. | 3 |
+| | `RequestCard`, `QuestionCard`, `PermissionList` | A request for a decision, a question from the agent, and the session's approvals and grants, with Revoke. | 4 |
+| | `LookRow`, `HeldMessage`, `Latest` | An agent's request to look at something, with Show; a message that waits for the turn to end; the button back to the newest output, at the foot of the turns. | 3, 5 |
+| | `HighlightBadge` | The badge on a tab and an Explorer row that an agent pointed at; it goes when the person shows the resource. | 1 |
+| | `ArtifactCard` | An artifact the turn made or changed: kind icon, name, version, "Created" or "Changed", a rendering of it (a thumbnail for a figure, the first rows of a table), Open, and Name… to give it a label. | 5 |
+| | `TurnSummary`, `UndoList` | Closes an agent turn: what changed, what else happened, how long it worked and waited, the usage the runtime reports, with Review and Undo. The undo list states each step before anything is undone. | 6 |
+| | `Composer`, `ContextTray` | The message field with the chips that will be sent above it, and below it the runtime and model, the preset, Attach, and Send. While a turn runs, Stop appears beside Send. | 2, 3 |
+| | `SessionHeader` | The session's tag and name with a switcher, the runtime's name and state, Follow, Permissions, New session, and a menu with context and rate-limit use and the runtime's own tools and skills. | 8 |
+| Canvas | `ViewerFrame` | The frame every viewer shares: a toolbar (name, version, last change and its actor, the changes stepper, Table view, Compare, the inspector toggle), the body, a readout line and the selection bar. The readout line also says when an agent mark is out of sight. | 5 |
+| | `CollisionBar` | Appears in a viewer when its unsaved edits meet a change by someone else. | 7 |
+| | `SelectionBar` | Appears with a selection: its summary in the workspace's words ("18 nt of RNA-001 (35–52)"), then Add to message, Name…, Copy reference, Inspect and Clear. For a single range it also offers the two ends as number fields. | 1 |
+| | `ReadoutLine` | One line at the viewer's foot that names what is under the pointer or the position cursor. | 1, 13 |
+| | `AgentMark`, `ChangeMarker`, `UnseenDot` | Section 5.3. The dot is 6 px before a tab's or an Explorer row's name; its accessible name says who, as in "changed by Agent · s1, not yet viewed". | 5 |
+| | `SandboxFrame` | Generated HTML on its own origin with no access to the application or the network, under a visible "Sandboxed" label. | |
+| | `DiffView` | Two versions of a text, table or figure, side by side or as one marked view. | 6 |
+| Dock | `Terminal` | The person's own shell in the project folder. | 12 |
+| | `HistoryRow` | Actor, action, the artifacts touched with their versions, time, and Open at this version, Compare and Restore. | 6 |
+
+Every component takes its colours from tokens, has visible focus, works with the keyboard, and has a loading, an empty and an error state: loading is a skeleton of its own shape after 200 ms, empty is one sentence and the action that fills it, error is what failed, in the service's words, with Retry.
+
+**Viewers.** Each format the plan lists (section 8) has a viewer inside `ViewerFrame`. Each viewer says what its selection gesture is; nothing else in it selects. Viewers that edit keep their selection for editing. Version 2.0 selects only what ADR 0003 can address: records, ranges, base pairs, residues, features, rows and points, and a shape in data coordinates or in an image's own pixels (ADR 0003, section 5).
+
+| Content | Viewer | Edits | What can be selected | How |
+| --- | --- | --- | --- | --- |
+| Sequences (FASTA, dataset records) and their tracks; SAE features along a sequence | Track viewer | no | Ranges of positions; a feature | Drag along the sequence; cursor keys; number fields |
+| CSV, TSV, Parquet | Data table | CSV and TSV | Rows | Row checkboxes; Shift for a run of rows. The selection attaches itself until a cell is edited, and from then until Save only on request. |
+| Python, R, JavaScript, shell | Code editor | yes | Text, sent as a quotation | The editor's own selection. Add to message attaches the file's reference and inserts the selected lines into the message field as a quoted block, which the person can edit before sending. |
+| Markdown | Document | yes | Text, sent as a quotation | As in the code editor |
+| PNG, SVG, PDF | Figure viewer; SVG is shown as an image | no | The figure; a rectangle of it, in the image's own pixels | "Select area", then drag or type four numbers. The chip's peek shows the crop; the message sends the figure's reference with the rectangle, and the agent reads the pixels through Studio. |
+| Plotly, Vega-Lite | Interactive chart | no | Points; a range on an axis | Click and Shift-click; a brush; rows of the table view |
+| Secondary structure: dot-bracket, CT or BPSEQ, or a dataset column | 2D structure viewer: planar drawing, arc diagram, base-pair matrix | no | Bases; a stem or a loop; a base pair | Click; cursor keys; double-click |
+| PDB, mmCIF | 3D structure viewer | no | Residues; a range of them; a chain | Click; cursor keys; the residue table |
+| NumPy, Safetensors | Numerical inspector | no | The whole file only, in version 2.0 | |
+| Attention and other maps | Map viewer | no | A rectangle of cells | Drag; cursor keys; four number fields |
+| Embedding maps | Scatter viewer | no | Points; a cluster | Lasso; click a cluster in the legend; rows of the table view |
+| HTML | `SandboxFrame` | no | The whole artifact only | |
+| Notebooks (optional) | Notebook viewer | no | The whole notebook only, in version 2.0 | |
+| Any other file | File details: name, size, type, maker, versions, Open with the system | no | The whole file only | |
+
+The sequence, 2D and 3D viewers of one record work as one (workspace interaction, section 13). Viewers that edit save on `Mod+S` and show the unsaved dot until then. In version 2.0 a workflow is edited as text, in a document tab; a graphical workflow editor is not part of this release.
+
+## 7. Chart colour
+
+Charts use a fixed order of six colours. The first is the project's own; the others are fixed. The order was chosen by computing colour differences, not by eye: OKLab distance × 100 between slots, under normal vision and under simulated protanopia, deuteranopia and tritanopia (Machado 2009, full severity), with limits on lightness and chroma and a contrast check against the surface.
+
+| Slot | Hue | Dark | Light |
+| --- | --- | --- | --- |
+| 1 | Project (crimson for RiboLoop) | `--accent` `#d8606c` | `--ramp-4` `#ca4a5d` |
+| 2 | Blue | `#338ced` | `#257de0` |
+| 3 | Yellow | `#d28e05` | `#f2a600` |
+| 4 | Aqua | `#00a888` | `#00b894` |
+| 5 | Violet | `#9887ef` | `#6a4ce2` |
+| 6 | Green | `#0aac23` | `#008a17` |
+
+| Check | Dark on `#18161b` | Light on `#ffffff` | Needs |
+| --- | --- | --- | --- |
+| Smallest difference between adjacent slots (1–2, 2–3, … 5–6), colour-vision deficiency | 10.0 | 8.8 | 8 |
+| The same, normal vision | 21.1 | 23.8 | 15 |
+| Contrast with the surface | all at least 3:1 | yellow 2.1:1, aqua 2.5:1 | 3:1, or visible labels |
+| Slots 1 to 3, every pair: deficiency and normal vision | 8.5 and 15.6 | 19.5 and 25.4 | 8 and 15 |
+
+**Rules**
+
+- Colours are assigned in this order and stay with their series when a filter removes others. A seventh series is not a seventh colour: fold the rest into "Other" or use small multiples.
+- The adjacent-slot check covers bars and stacked areas. Wherever marks can touch or cross (scatter plots, embedding maps and line charts), colour alone separates only the first three slots. Beyond three, add shape, dash or direct labels: blue and violet, and crimson and green, are too close for some readers.
+- Orange and magenta are left out because they sit too close to the crimson project colour and to the danger colour.
+- **Magnitude** uses the project ramp, with low values nearest the surface. The stops are theme-aware tokens, so no chart hard-codes their order:
+
+  | | `--heat-0` | `--heat-1` | `--heat-2` | `--heat-3` | `--heat-4` | `--heat-5` | `--heat-6` |
+  | --- | --- | --- | --- | --- | --- | --- | --- |
+  | Dark (as v1's Atlas) | `--ink-3` | `--ramp-6` | `--ramp-5` | `--ramp-4` | `--ramp-3` | `--ramp-2` | `--ramp-1` |
+  | Light | `--ink-3` | `--ramp-2` | `#ed7d86` | `--ramp-3` | `--ramp-4` | `--ramp-5` | `--ramp-6` |
+
+  On light, `--ramp-1` is left out because it is too pale to see on white (1.4:1; `--ramp-2` is 2.2:1), and `--heat-2` is the midpoint of `--ramp-2` and `--ramp-3` in OKLab.
+- **Signed values** use two arms of four steps that meet at `--ink-3`:
+
+  | | `--div-neg-4` | `--div-neg-3` | `--div-neg-2` | `--div-neg-1` | zero | `--div-pos-1` | `--div-pos-2` | `--div-pos-3` | `--div-pos-4` |
+  | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+  | Dark | `#84b9f3` | `#519ced` | `#2370cd` | `#0f4a96` | `--ink-3` | `--ramp-6` | `--ramp-4` | `--ramp-3` | `--ramp-2` |
+  | Light | `#0f4a96` | `#2370cd` | `#519ced` | `#84b9f3` | `--ink-3` | `--ramp-2` | `--ramp-3` | `--ramp-4` | `--ramp-6` |
+
+  Each arm is the same four steps in both themes, in opposite order, and the two arms match in lightness step for step (OKLab lightness 42, 55, 68, 77 for blue and 44, 59, 67, 76 for the ramp), so neither sign looks stronger.
+
+- Status and agent colours are never series colours. Text beside a chart uses the word colours, never a series colour. Letters drawn on a painted mark follow section 5.3.
+- Every chart, map, track view and structure view has a legend or direct labels that state the scale, a readout for the mark under the pointer or the cursor, and a table view. On light, yellow and aqua marks always carry a direct label.
+- A project that brings its own ramp must pass the same checks with its colour in slot 1.
+- A figure exported for publication (Export in a figure or structure viewer) renders on `--paper` with the light values of the slots, in both themes, by drawing inside a subtree that carries `data-theme="light"`.
+
+Figures an agent draws with its own code are its own. Studio offers these colours to agents as a ready-made style through its skills and does not force them (plan section 2).
+
+## 8. Accessibility
+
+The target is WCAG 2.2 level AA in both themes, checked in every interface issue and audited in B10. A unit test reads the token file and fails when a pair in section 5.1, a rule in section 5.3 or a check in section 7 drops under its limit.
+
+- **Focus is visible and is never lost.** It is a solid 2 px outline in `--ring` with a 2 px gap, drawn as an outline and not as a shadow, so that it survives forced colours. A scrolling part leaves room for the ring, so that it is not clipped. When the focused control goes away (a chip is removed, a request is answered, a tab is closed, a card is dismissed), focus moves to a stated place: the next item of the same kind, else the previous one, else the control that owns the list (the composer for chips and requests, the tab strip for tabs). It never falls to the page. Follow never changes the tab of a group that holds keyboard focus.
+- **Nothing covers focus.** A sheet or dialog takes focus into itself and returns it when closed. A peek never takes focus and closes when focus moves under it. Sticky headers, the pending request, the Latest button and the notice of an agent mark out of sight have places in the layout and do not float over content.
+- **Pointer.** Targets are at least 24 px. Data marks smaller than that (bases, cells, residues, points) rely on the equivalent controls: the number fields of the selection bar and the rows of the table view. Every action done by dragging has a way without it: Resize… for a divider, Move in a tab's menu, row checkboxes, number fields for a range or a rectangle, Shift-click for a run, buttons for turning and zooming a 3D model and for panning a drawing.
+- **Keyboard.** Every data viewer has a position cursor that the arrow keys move and Shift extends (workspace interaction, section 11). The code editor, the terminal and the 3D model take keys that would otherwise move focus; `F6` always leaves them, and in the code editor Escape followed by Tab does too. The terminal runs with its screen-reader mode available.
+- **Colour is never the only signal.** Actors have glyphs and words. Status has icons and words. A reference that is not current says so in text. A toggle that is on has a bar and `aria-pressed`. The chip that follows the selection says "Selection". Charts have labels and a table.
+- **Structure for assistive technology.** Each region is a landmark with a name. The conversation is a `log` in which each turn is an article with a heading. The pending request and the context tray are named groups. A viewer's graphic is one focus stop with a name, a text alternative that states what it shows and what is selected, and a visually hidden live region that repeats the readout politely when the position cursor moves or the selection changes. Pointer hover changes only the visible line. The table view of a viewer is a real table, open to everyone, and is how its values are read and selected without sight. Nothing depends on detecting a screen reader.
+- **Announcements.** Streaming text is not announced word by word, and the live line with its running time is not a live region. Politely: the end of a turn with its summary line, a message being held, a job finishing, a new selection offered to the tray, a tab opened by an agent, a change out of view, and what a stop key stopped. Assertively: a request or a question in the session in the panel, a collision bar, and a failure. A session that is not in the panel announces politely and starts with its name. When a request or a question waits while the window is not focused, Studio sends one system notification and badges its dock or taskbar icon.
+- **Reflow and zoom.** The interface zooms from 50 % to 300 % with `Mod+=`, `Mod+-` and `Mod+0`, and remembers the level. The zoom is capped so that the window keeps at least 320 × 256 CSS px, which at the minimum window is 200 %. With the layouts of section 4 it works down to 320 CSS px wide: the top bar keeps the project (as an icon below 400 px), the switch and one menu button.
+- **Forced colours.** Outlines, the leading bars and the two-tone selection survive forced colours. Data views set `forced-color-adjust: none` for their fills and keep system colours for their outlines and text.
+- Content shown on hover can be dismissed with Escape, stays while hovered, and is also reached by focus.
+
+## 9. Implementation
+
+- **Home.** `apps/desktop/src/design-system/` (plan section 12) holds the tokens, the shadcn/ui primitives and the kit. The v1 `styles/` and `components/` folders move there in B03, and the kit's README stays its reference.
+- **Token changes.** Added: the light values, `--outline`, `--on-accent`, `--accent-hover`, `--accent-press`, `--select`, `--select-wash`, `--on-data-light`, `--on-data-dark`, `--agent`, `--agent-wash`, `--shadow-pop`, `--scrim`, `--heat-0` to `--heat-6`, `--div-neg-1` to `-4` and `--div-pos-1` to `-4`. Changed: the top bar from 48 to 40 px, the rail from 56 to 48, the sidebar from 232 to 248. Nothing is removed or renamed. The light values and the agent tone are offered to the shared ISD design tokens, which own the ISD names.
+- **v1 code that assumes a dark ground.** Components that use tokens need no change. B03 updates the rest together with the light theme, so that no v1 page ships unreadable in light:
+  - the button, which names `--ramp-2` and `--ramp-3` for its hovered and pressed fills and takes `--accent-hover` and `--accent-press`;
+  - charts and bars that draw with `--ramp-1` or `--ramp-2` (the loss, interval, observed-against-predicted and split charts, the Atlas track fill, the class bar on Projects, the file drop, the progress fill, the sidebar), which move to `--select`, the chart slots or the heat tokens;
+  - the two heat scales (Atlas and Train), which move to the heat tokens and draw again on a theme change;
+  - focus rings drawn as translucent shadows, which become the outline of section 8, and input outlines, which take `--outline`;
+  - the fixed dark settings: the `dark` class and `color-scheme` on the page, the toaster's theme, the popover shadow and the scrims;
+  - the primary action's label and the checkbox tick, which are drawn in `--ink` and take `--on-accent`, and placeholders, which take the full `--quiet`;
+  - the data table's selected row and the Predict probability bar, which draw with the ramp and take the selection treatment and the heat tokens;
+  - the danger badge and the brand badge, whose words fall under 4.5:1 on their tints over `--ink-4` in light (4.15 and 4.02): their tints are lightened until the words reach 4.5:1 over `--ink-4`, and both pairs join the token test.
+- **Interface zoom** is new: v1 has none. B03 adds it at the window level and stores the level with the application's settings.
+- **Risks to settle early.** `Workbench` inside a tab (section 4). `SandboxFrame`: the application's content security policy has no frame source, and a generated page needs its own origin, so B05 starts with a spike on a custom protocol and proves that a frame cannot reach the application, the service or the network. The terminal, the code editor, the structure viewer and the chart viewers each bring dependencies; the issue that adds one chooses it and checks its licence (AGENTS.md).
+- **Order of work.** B02 builds the shell, one conversation and the linked sequence, 2D and 3D views as a prototype on these tokens. B03 ships the shell, the light theme, the interface zoom and the v1 fixes above. B04 ships the conversation components. B05 and B06 ship the viewer frame, the first viewers, the inspector and Explorer. D09 ships the 2D and 3D structure viewers on that frame. B07 ships the terminal and History. B08 and B09 ship references and selection, once each viewer's selection items are defined (ADR 0003). B10 audits accessibility and adds onboarding.
+
+## 10. What is provisional
+
+B02 tests these with the prototype. Each answer comes back as a change to these two documents in the pull request that closes B02, and the mark "(provisional)" is removed.
+
+1. **The agent panel on the right.** Does a scientist read cause and effect comfortably with the conversation after the data, or should the default be the left?
+2. **A selection attaches itself** (workspace interaction, section 2). Is it noticed before sending, and is it ever unwanted? Is "Your view" understood?
+3. **The agent's changes apply at once**, with the unseen dot, the change markers and the turn summary (section 5 there). Is that enough to keep track of them, or do some kinds of artifact need a pending state?
+4. **Background tabs** for what an agent opens, with Follow off.
+5. **The pending request above the composer.** Is it noticed quickly, and never answered by accident?
+6. **The keys** of section 11 there, inside the code editor and the terminal, on macOS, Windows and Linux. The prototype cannot answer this; B03 and B07 do, in the real editor and terminal.
+7. **One main region at a time** with the composer strip, with a long conversation and a wide viewer.
+8. **Sequence, 2D and 3D as one selection** (section 13 there). Is it clear that the three views show the same thing? Is dragging to select along the sequence, and to move the view in the 2D drawing and the 3D model, what people expect?
+9. **Enter sends** in the composer, with Shift+Enter for a new line.
