@@ -6,13 +6,14 @@ ISD Studio is a local-first workspace for interpretable AI and scientific discov
 
 ## Rules that are never optional
 
-1. **Branches and pull requests only.** Branch from `main`. Never commit to `main`, push to it or force-push it. One issue per pull request, and the pull request names the issue.
-2. **Review before merge.** A change merges when the checks are green and someone who did not write it has reviewed it. An agent session that had no part in the change counts as a reviewer; the session that wrote it does not. Proposals under `docs/adr/` and `docs/design/` are accepted by the maintainer, or by the lead the maintainer has put in charge of the release.
-3. **Releases and settings belong to the maintainer.** Do not create or move tags, publish releases, or change repository settings, branch rules, secrets or workflow permissions unless the maintainer asks for that change.
-4. **The repository is public.** Nothing in a file, commit message, pull request, issue, log or screenshot may contain a local path, user name, host name, account name, token or private research data. Use placeholders such as `/absolute/path/to/project`.
-5. **Ask first** before anything that costs money, needs credentials, installs software on someone's machine or is hard to undo. Say what you need and wait for the answer.
-6. **Leave credentials alone.** Never read, print, copy, store or forward a credential, including the sign-in state of Codex and Claude Code.
-7. **Report what happened.** Put the commands you ran and their results in the pull request. If a check failed or was skipped, say so. Do not describe untested work as tested.
+1. **Branches and pull requests only.** Changes reach `main` only through a merged pull request: never commit to it, push to it or force-push it. One issue per pull request; the pull request names the issue and uses `Closes #N` only if it completes it.
+2. **Review before merge.** A pull request merges only when every check that ran on it is green, including Desktop packaging and Service secret when their files changed, and someone who did not write it has reviewed it and every blocking finding is resolved. An agent session that had no part in the change counts as a reviewer. The session that wrote the change does not count, and neither does any subagent it started. Merging is the maintainer's: an agent merges only when the maintainer has given it that job, and if you are not sure that you have it, you do not. Proposals are accepted as [docs/adr/README.md](docs/adr/README.md#status) describes.
+3. **Releases and settings belong to the maintainer.** Do not create or move tags, publish releases, change the version, or change repository settings, branch rules, secrets or workflow permissions unless the maintainer asks for that change.
+4. **The repository is public.** No file, commit, pull request, issue, log, recorded fixture or screenshot may contain a local file path, the name of a local user account, computer or host, a private email address, a token, key or password, or private research data. Use placeholders such as `/absolute/path/to/project`. Commit under the public identity the repository's history uses, not a default git identity. Names that are public on purpose stay: licence and copyright notices, the contact in SECURITY.md, the organisation in links.
+5. **Ask first** before anything that costs money, needs credentials, installs software or is hard to undo. Installing the locked dependencies into the project (`uv sync --locked`, `npm ci`) is fine. Anything else asks first: a tool, a Python interpreter (uv downloads one if the version is missing), Playwright's browser, PyTorch or an agent runtime. Say what you need and wait for the answer.
+6. **Leave credentials alone.** Never open, print, copy, store or forward a credential, key, token or credential file, including the credential stores of Codex and Claude Code. Asking a runtime whether it is signed in, through its own command or protocol, is fine.
+7. **Report what happened.** Put the commands you ran and their results in the pull request, with local paths and machine names removed (rule 4). If a check failed or was skipped, say so. Do not describe untested work as tested.
+8. **Security problems stay private.** If you find a vulnerability, do not describe it in a public issue, pull request or commit message. Stop and tell the person you are working for. The maintainer handles it as [SECURITY.md](SECURITY.md) describes.
 
 ## Layout
 
@@ -21,20 +22,20 @@ ISD Studio is a local-first workspace for interpretable AI and scientific discov
 | `apps/desktop/` | Desktop app: React and TypeScript in `src/`, the Tauri shell in `src-tauri/`, Playwright tests in `tests/` |
 | `src/isd_studio/` | Python package: the local service, providers, jobs, workspace, CLI and MCP server |
 | `tests/` | Python tests; `tests/scientific/` holds reference comparisons |
-| `packaging/` | Sidecar build, package checks and scientific validation scripts |
+| `packaging/` | Sidecar build, package, release and offline checks, scientific validation scripts and bundled licence texts |
 | `examples/` | Example projects and their checks |
-| `docs/user/` | The published user guide, built with MkDocs in strict mode |
+| `docs/user/` | The user guide, built with MkDocs (`mkdocs.yml`) in strict mode |
 | `docs/development/` | Plans and developer documentation |
 | `docs/adr/` | Architecture decision records |
-| `docs/design/` | Design system and interaction specifications |
+| `.github/` | CI workflows, the pull request template and issue templates |
 
-Version 2.0 adds `packages/agent-bridge/`, `packages/workspace-protocol/`, `skills/` and `workflows/` (plan, section 12). Create each one in the issue that first needs it.
+Version 2.0 adds further folders (plan, section 12), among them `packages/agent-bridge/`, `packages/workspace-protocol/`, `skills/`, `workflows/` and `docs/design/`. Create each one in the issue that first needs it.
 
 ## Checks
 
-Run the checks for what you changed before you ask for review. CI runs the same commands.
+Run the checks for what you changed before you ask for review. Run each block from the repository root. The workflows in `.github/workflows/` are the reference, and they pin the versions of uv, Python and Node.js.
 
-Python, with uv 0.11.2 (CI tests Python 3.11 and 3.14):
+Python:
 
 ```sh
 uv sync --locked --extra runtime --python 3.11
@@ -42,14 +43,16 @@ uv run --no-sync ruff check
 uv run --no-sync ruff format --check
 uv run --no-sync mypy
 uv run --no-sync pytest
+uv build --no-sources
 ```
 
-Desktop frontend, with Node.js 24:
+Desktop frontend:
 
 ```sh
 cd apps/desktop
 npm ci
 npm run check
+npx --no-install playwright install chromium
 npm test
 ```
 
@@ -59,7 +62,14 @@ User guide:
 uv run --no-project --with-requirements docs/requirements.txt mkdocs build --strict
 ```
 
-[CONTRIBUTING.md](CONTRIBUTING.md) explains the fixture preview, the component kit page, interface captures and the guide's screenshots. If a tool is missing on the machine, rule 5 applies: do not install it yourself.
+CI also runs these. Run them when your change touches what they cover, and if you could not, say so in the pull request:
+
+- probe fitting and the MKL guard on CPU PyTorch (`tests/test_probe_training.py`, `tests/test_mkl_first_call.py`; both are skipped without PyTorch);
+- the example projects with the test double, and a check that `examples/train/gc-content.csv` is what `examples/train/make_dataset.py` writes (`docs.yml`);
+- `cargo fmt --check` on `apps/desktop/src-tauri/`, `packaging/set_version.py --check` and the installer builds (`desktop-packaging.yml`, when desktop, service or packaging files change);
+- the service-secret tests on macOS and Windows (`service-secret.yml`).
+
+[CONTRIBUTING.md](CONTRIBUTING.md) explains the fixture preview, the component kit page, interface captures and the guide's screenshots. If a tool is missing on the machine, rule 5 applies.
 
 ## Making a change
 
@@ -67,18 +77,22 @@ uv run --no-project --with-requirements docs/requirements.txt mkdocs build --str
 - **Keep the change small** enough to review in one sitting. Do not mix refactoring with a change in behaviour.
 - **Tests come with the change.** New behaviour has a test. A bug fix has a test that failed before the fix.
 - **Scientific behaviour.** A change that can alter model outputs, metrics or evaluation needs reference inputs, model settings, expected results and a comparison with a stated tolerance. Never adjust a reference value to make a test pass.
-- **Compatibility.** v1.0 projects, REST routes, the Python client, the CLI and the MCP server keep working in v2.0. Add fields; do not remove or rename them without an ADR.
-- **Interface changes.** Build from the component kit ([its README](apps/desktop/src/components/README.md)) and the specifications in `docs/design/`. Attach before and after captures to the pull request.
+- **Compatibility.** v1.0 projects, REST routes, the Python client, the CLI and the MCP server keep working in v2.0. Add fields, routes, commands and tools; do not remove or rename any of them without an ADR.
+- **Interface changes.** Build from the component kit ([its README](apps/desktop/src/components/README.md)) and, once they exist, the specifications in `docs/design/`. Attach before and after captures to the pull request.
 - **Decisions.** A choice that later work depends on goes in an ADR ([how](docs/adr/README.md)). Do not rewrite an accepted decision in place; write a new ADR that supersedes it.
 - **Dependencies.** When you add or change one, update the lockfile in the same pull request and check that its licence is compatible with Apache-2.0 distribution ([licensing](docs/development/licensing.md)).
-- **Commit messages.** One sentence in the imperative that says what changed, with the plan ID in parentheses: `Define the workspace protocol (C01)`. A prefix such as `docs:` or `ci:` is fine where it helps. Put the reason in the body.
+- **Generated files.** Regenerate them; do not edit them by hand: `uv.lock` (`uv lock`), `apps/desktop/package-lock.json` (npm), `apps/desktop/src-tauri/Cargo.lock` (cargo), `docs/requirements.txt` (the command in its first lines), `examples/train/gc-content.csv` (`examples/train/make_dataset.py`), `examples/bench/reports/yeast-gc/` (`examples/bench/reports/regenerate.py`) and the guide's screenshots in `docs/user/desktop/img/` ([CONTRIBUTING.md](CONTRIBUTING.md)). The version changes only for a release, through `packaging/set_version.py` (rule 3).
+- **Keep heavy and third-party material out.** Never commit model weights, checkpoints, SAEs, datasets other than the small example inputs, caches or build output. RiboLoop's code and weights, PyTorch and NVIDIA libraries belong to the optional provider. They never enter this repository or Studio's wheel, sidecar or installers ([licensing](docs/development/licensing.md)).
+- **Branches, commits and pull request titles.** Name branches `<area>/<short-name>`, for example `docs/c01-workspace-protocol`. A commit message or pull request title is one imperative sentence that says what changed, with the plan ID in parentheses when there is one: `Define the workspace protocol (C01)`. A prefix such as `docs:` or `ci:` is fine. Pull requests are squash-merged, so the title becomes the commit on `main`. Put the reason in the body.
 - **Writing.** Documentation and interface text are plain and direct: say what a thing does and what the reader should do. Use the terms in the [glossary](docs/user/glossary.md).
 
 ## Version 2.0: working with agent runtimes
 
-- **Studio integrates agents; it does not build one.** The bridge carries messages, events and approvals. It does not plan, choose tools or rewrite what an agent says, and it does not reduce Codex and Claude Code to what they have in common.
+- **Studio integrates agents; it does not build one.** The bridge carries messages, events and approvals. It may normalize event formats for display; it does not plan, choose tools or change what an agent says, and it does not reduce Codex and Claude Code to what they have in common.
 - **Constrain execution, not reasoning.** Limits belong in permissions, sandboxing and approvals, not in prompts that tell an agent how to think.
-- **The user's runtime, the user's sign-in.** Studio launches the runtime the user installed and never collects, stores or forwards subscription credentials. The ADRs record which sign-in and distribution paths are supported.
-- **Tests that start a real agent turn** use the cheapest model the runtime offers and a short prompt. They run only when someone asks for them, never in CI by default. Test protocol and adapter logic against recorded events instead.
+- **One permission policy.** A permission applies the same way through REST, the Python client, the CLI, MCP and the workspace (plan, section 10). Do not add a path around it.
+- **Skills and workflows are optional.** They never restrict the agent's tools or impose a fixed procedure (plan, sections 9 and 20).
+- **The user's runtime, the user's sign-in.** Studio launches the Codex and Claude Code the user installed and does not bundle them. It never collects, proxies or reuses Claude subscription credentials (plan, section 5.2) and never reads the runtimes' credential stores. ADR 0001 sets which sign-in paths Studio supports and the few credentials it may keep in the OS keychain. Do not add others.
+- **Tests that start a real agent turn** spend the maintainer's subscription or API credit. Run them only when the maintainer, or whoever the maintainer put in charge of the work, asks (rule 5), and never in CI. Name the cheapest model that supports what the test needs in the test itself; never rely on the runtime's default. Keep prompts short. Test protocol and adapter logic against recorded events instead. Before you commit a recording, remove paths, account names, email addresses and session tokens.
 - **Generated content is untrusted.** HTML, SVG, notebooks and scripts that an agent produced or a project contains are rendered without privileged access to the desktop application.
 - **The window never holds a secret.** Requests to the local service go through the shell, as in v1.0 ([local interfaces](docs/development/local-interfaces.md#service-secret-and-threat-model)).

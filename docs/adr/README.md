@@ -4,21 +4,21 @@ An ADR records one decision that later work depends on: what was decided, why, a
 
 ## Conventions
 
-- One file per decision, named `NNNN-short-title.md` and numbered in order from `0001`. A number is never reused.
-- The file opens with its status, date and issue. Its sections are Context, Decision and Consequences, then Alternatives and Open questions where there are any.
-- Keep it short enough to review in one sitting. Evidence and long analysis go in `docs/development/`, linked from the ADR.
+- One file per decision, named `NNNN-short-title.md` and numbered in order from `0001`. A number is never reused. Take the next number not used on `main` or in an open pull request. If two pull requests take the same number, the one merged second renumbers.
+- The file opens with its status, date and issue, and where useful Related, Supersedes or Evidence lines. The date is that of the latest status change. Its sections are Context, Decision and Consequences, then Alternatives and Open questions where there are any.
+- Keep it as short as the decision allows. An ADR may include the interface or schema it decides on; evidence, surveys and long analysis go in `docs/development/`, linked from the ADR.
 - This folder is the index. Each file's first lines give its status.
 
 ## Status
 
 | Status | Meaning |
 | --- | --- |
-| Proposed | Under review. Only prototypes meant to test the proposal build on it. |
+| Proposed | Merged for discussion and prototyping; not yet binding. Only prototypes and other proposals build on it. |
 | Accepted | Accepted after review. Work follows it. |
 | Superseded by NNNN | Replaced by a later ADR. Kept for the record. |
 | Rejected | Not adopted. Kept so that the question is not reopened without new evidence. |
 
-An ADR is marked Accepted by the maintainer, or by the lead the maintainer has put in charge of the release, never by its author alone. To change an accepted decision, write a new ADR that supersedes it, and edit the old one only to update its status line.
+An ADR becomes Accepted in a pull request that changes its status line. That pull request follows the review rule in [AGENTS.md](../../AGENTS.md) (rule 2): someone other than the author reviews it, and the maintainer, or whoever the maintainer has given that job, merges it. To change an accepted decision, write a new ADR that supersedes it, and edit the old one only to update its status line.
 
 ## Template
 
