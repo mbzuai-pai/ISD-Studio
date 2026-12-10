@@ -20,7 +20,7 @@ The v1 threat model ([local interfaces](../development/local-interfaces.md#servi
 
 ## Reference spelling and validity (section 1)
 
-- **Canonical spelling.** Percent-encode, with uppercase hex, exactly the characters outside RFC 3986's unreserved set, and write a segment that is `.` or `..` as `%2E` or `%2E%2E`. UUIDs are lowercase. There is no Unicode normalization, since record IDs are arbitrary strings, and file paths keep their on-disk spelling. Studio stores and compares only canonical spellings.
+- **Canonical spelling.** Percent-encode, with uppercase hex, exactly the characters outside RFC 3986's unreserved set, and write a segment that is `.` or `..` as `%2E` or `%2E%2E`. UUIDs are lowercase. There is no Unicode normalization, since record IDs are arbitrary strings, and file paths keep their on-disk spelling. The rule applies within each ID component (a record ID, a file path, a chain ID); the grammar's own delimiters stay literal. Studio stores and compares only canonical spellings.
 - **Parsing.** Parsers never remove dot segments, so neither uses the WHATWG `URL` parser, which treats `.`, `..`, `%2e` and `%2e%2e` alike. Python and TypeScript each have one parser, and every case here is a shared test vector in `packages/workspace-protocol`.
 - **Regions.** 1 ≤ start ≤ end ≤ the sequence length; one nucleotide is `35-35`.
 - **Files.** A file reference must name a path inside the folder after symlinks are resolved and must contain no `..` segment; otherwise it is `invalid`.
@@ -42,11 +42,33 @@ Forms are tried in this order. When a mention matches several resources, every m
 
 ## Structures (section 6; B05, B09, D04)
 
-- **Residues.** `…/residue/<chain>:<from>-<to>` addresses a 3D structure file (`.pdb`, `.cif`, `.mmcif`) or its artifact. `<chain>` is the author chain ID (`auth_asym_id`, the chain column of a PDB file) in the canonical spelling; the `:` after it is a delimiter, so a `:` inside a chain ID is written `%3A`. `<from>` and `<to>` are author residue numbers (`auth_seq_id`), each with an optional insertion code (`52A`), and may be negative (`A:-3--1`). Each end matches `-?[0-9]+[A-Za-z]?`, so the form is unambiguous. The range is inclusive and follows the chain's order in the file, since insertion codes break numeric order; one residue is `A:52-52`. Both ends must exist in the chain, or the reference is `invalid`. Author numbering is used because people read and type it, as with regions. A multi-model file is addressed in its first model (open question 2).
+- **Residues.** `…/residue/<chain>:<from>-<to>` addresses a 3D structure file (`.pdb`, `.mmcif`, or a `.cif` file that has an `_atom_site` loop, since small-molecule CIF files share the extension) or its artifact. `<chain>` is the author chain ID (`auth_asym_id`, the chain column of a PDB file) in the canonical spelling. A blank chain ID is written as nothing before the `:` (`…/residue/:12-30`). The `:` after the chain is a delimiter, so a `:` inside a chain ID is written `%3A`. `<from>` and `<to>` are author residue numbers (`auth_seq_id`), each with an optional insertion code (`52A`), and may be negative (`A:-3--1`). Each end matches `-?[0-9]+[A-Za-z]?`, so the form is unambiguous. The range is inclusive and follows the chain's order in the file, since insertion codes break numeric order; one residue is `A:52-52`. Both ends must exist in the chain, or the reference is `invalid`. Author numbering is used because people read and type it, as with regions. A multi-model file is addressed in its first model (open question 2). The first model is the first in file order. A file with several entries (a FASTA or `.dbn` file with several sequences, a CT file with several structures) is likewise addressed in its first entry.
 - **Of a record.** `artifacts.register` and `artifacts.update` accept `of`, a pinned record reference, and `positions`, a list of runs `{"chain", "from", "to", "start"}` that map consecutive residues to consecutive record positions from `start`. The link and the map are part of the artifact's metadata version. Studio can propose a map by aligning each chain's sequence to the record's; it is stored only when a caller sends it back.
-- **Translation.** Given a `region` or `pair` of a record and a structure of that record, `workspace.resolve` returns the matching `residue` ranges, split where the map has gaps, and the reverse. Positions and residues without a counterpart (missing, modified or extra residues) are listed, never guessed. The interface uses this to show one selection in the sequence tracks, the 2D drawing and the 3D model.
-- **Secondary structure.** A dot-bracket string (a `.dbn` file or a dataset column), a CT file or a BPSEQ file. Registered *of* a record, it must have the record's length, or carry a position map. On its own it is addressed by its own positions, as in `…/file/fold.ct/region/12-20`. `pair/<i>-<j>` names two positions, 1 ≤ i < j ≤ the length, whether or not a given structure pairs them. Every bracket kind, including the pseudoknot brackets `[]`, `{}` and `<>`, gives pairs.
-- **View state.** When a figure is exported from a viewer, `artifacts.create` stores `view_state` in the artifact's metadata: the viewer's name and version, the pinned source reference, and the viewer's own state (representation, colour-by, camera, the selection shown), which the protocol does not interpret. The viewer can reopen the source as it was exported.
+- **Translation.** Given a `region` or `pair` of a record and a structure of that record, `workspace.resolve` returns the matching `residue` ranges, split where the map has gaps, and the reverse. Positions and residues without a counterpart (residues absent from the model, extra residues, and record positions the map does not cover) are listed, never guessed. A modified residue maps like any other and is reported as modified; a proposed map aligns it by its parent nucleotide (`MODRES`, `_pdbx_struct_mod_residue`). A translation result carries the metadata version of the map it used, so a translated selection can be derived again after the map is corrected. The interface uses this to show one selection in the sequence tracks, the 2D drawing and the 3D model.
+- **Secondary structure.** A dot-bracket string (a `.dbn` file or a dataset column), a CT file or a BPSEQ file. A structure column is named at import (`structure_column`, beside `target_column`), kept per record and checked against the sequence length; v1 drops other columns. `bench.dataset_fingerprint` keeps v1's five fields, so training checks still match. A dataset with a structure column has as its version a fingerprint that also covers that column. Registered *of* a record, a secondary structure must have the record's length, or carry a position map whose runs omit `chain`. On its own it is addressed by its own positions, as in `…/file/fold.ct/region/12-20`; in a CT file these are its index column, not its natural-numbering column. `pair/<i>-<j>` names two positions, 1 ≤ i < j ≤ the length, whether or not a given structure pairs them. A dot-bracket string accepts the bracket pairs `()`, `[]`, `{}` and `<>` and the letter pairs `Aa`, `Bb` and so on (upper case opens); `.` is unpaired, and so are `-` and `,` where the file's format defines them. Any other character is `invalid`.
+- **View state.** When a figure is exported from a viewer, `artifacts.create` stores `view_state` in the artifact's metadata: the viewer's name and version, the pinned source reference, and the viewer's own state (representation, colour-by, camera, the selection shown), which the protocol does not interpret. `view_state` names no data location and has a size cap (open question 4): the viewer loads data only from the pinned source and ignores any location in its own state. The viewer can reopen the source as it was exported.
+
+## Run record (section 6)
+
+`.isd/runs/<run id>/run.json`:
+
+```jsonc
+{
+  "id": "01JF6…", "kind": "job",           // job | session
+  "replayable": true,                       // true only for kind job
+  "actor": {"kind": "agent", "session": "…"},
+  "job": 12, "operation": "models.train_probe", "status": "succeeded",
+  "started": "…", "finished": "…",
+  "inputs":  [{"uri": "isd://6f1e…/dataset/7?v=sha256:5f1a…"}],
+  "models":  [{"uri": "isd:model/10M-Alpha?v=<commit>", "runtime_revision": "…"}],
+  "config":  {"parameters": {…}, "device": "cpu", "seed": 42, "studio": "2.0.0"},
+  "code":    [{"uri": "…/file/analysis%2Fprobe.py?v=sha256:…"}],
+  "result":  "result.json",                 // large outputs under results/
+  "logs":    ["stdout.txt", "stderr.txt"],
+  "events":  null,                          // "events.jsonl" for kind session
+  "outputs": [{"uri": "…/artifact/31?v=sha256:…"}]
+}
+```
 
 ## Migration of v1.0 projects (section 2)
 
@@ -68,18 +90,18 @@ What stays behind: the data-directory copies of probes and reports remain, and v
 | `pending_approval` | `authorize` asked; follow it with `workspace_command` or the stream | 202 |
 | `replayed` | a retry of a known command ID | the status of the original result |
 | `invalid` | bad arguments, unknown operation, an unpinned target, a reused ID with a different body, a reference outside the folder | 422 |
-| `not_found` | a reference does not resolve in this project | 404 |
-| `stale` | a pinned target's version differs from the current one | 409 |
-| `gone` | a pinned version whose bytes are no longer kept, such as the source of `artifacts.restore` | 410 |
+| `not_found` | a reference is `unresolved` (ADR section 1) | 404 |
+| `stale` | a pinned target is not current | 409 |
+| `gone` | the source version of `artifacts.restore` is no longer kept | 410 |
 | `conflict` | a path or label is taken | 409 |
-| `not_owner` | another service owns the project, and the write is not a v1 route or the owner cannot be reached; the message names its port and process | 409 |
+| `not_owner` | another service owns the project, and the write is not a v1 route, came with a session token, or the owner cannot be reached; the message names its port and process | 409 |
 | `denied` | refused by policy, including `ask` where the command cannot wait for the person (a v1 route, an external session, a headless service), and a decision, grant change, `follow` or `dismiss` sent without the desktop secret | 403 |
 | `expired` | a pending command voided because the person stopped the turn that asked, its session ended, or the service restarted | reported on the stream and by `workspace_command` |
 | `unavailable` | the service cannot act now (shutting down, unreadable files) | 503 |
 
 ## v1 routes as commands (section 3)
 
-Every v1 write route becomes a command with a revision, a stream event and `authorize`. The service pins its targets when the request arrives, so the last writer wins as in v1, and `ask` resolves to deny. Its response keeps the v1 shape. On a service that does not own the project, each of these writes is forwarded to the owner, and answered with 409 `not_owner` only when the owner cannot be reached.
+Every v1 write route becomes a command with a revision, a stream event and `authorize`. The service pins its targets when the request arrives, so the last writer wins as in v1, and `ask` resolves to deny. Its response keeps the v1 shape. On a service that does not own the project, each of these writes that arrived as `local` is forwarded to the owner, and answered with 409 `not_owner` only when the owner cannot be reached.
 
 | v1 route | Operation | Notes |
 |---|---|---|
@@ -101,7 +123,7 @@ Every v1 write route becomes a command with a revision, a stream event and `auth
 | `.png`, `.svg`, `.pdf` | figure viewer | SVG as an image, never inline in the page; PDF with scripting off |
 | `.vl.json`, `.vg.json`, `.plotly.json`, or a JSON `$schema` | interactive plot | Studio's renderer, data from the file only; no `url` data |
 | `.fa`, `.fasta`, `.fna` | sequence viewer | |
-| `.pdb`, `.cif`, `.mmcif` | 3D structure viewer | selected by `residue`; view state kept with exported figures |
+| `.pdb`, `.mmcif`, and `.cif` with an `_atom_site` loop | 3D structure viewer | selected by `residue`; view state kept with exported figures |
 | `.dbn`, `.ct`, `.bpseq` | 2D structure viewer | selected by `region` and `pair`; view state kept with exported figures |
 | `.npy`, `.npz`, `.safetensors` | numerical inspector | header, shape, dtype and statistics only, in a subprocess with memory and time limits; never unpickled |
 | `.html` | sandboxed custom view | a frame from a separate custom-protocol origin with its own CSP (`default-src 'none'`, inline scripts only, `connect-src 'none'`), `sandbox="allow-scripts"` only, no Tauri IPC or network |
@@ -125,6 +147,7 @@ Every v1 write route becomes a command with a revision, a stream event and `auth
 | `jobs_submit` | consequential | `predict`, `interpret`, `train` |
 | `jobs_status`, `jobs_result`, `jobs_logs`, `jobs_list` | read | `job_status`, `job_result` |
 | `jobs_cancel` | write | none; v1 MCP cannot cancel |
+| `permission_prompt` | none; Claude Code's permission prompt tool, used only through `--permission-prompt-tool` (ADR 0002) | |
 
 ## Constraints carried into the issues
 
@@ -135,16 +158,16 @@ Every v1 write route becomes a command with a revision, a stream event and `auth
 - **C04:** Preparation outside the serialized section, and reconciliation of renamed files at open. The snapshot store's size cap. Forwarding of v1 writes from a service that does not own the project.
 - **C05:** Marks, background tabs and their cap, `follow_agent`, and translation between `region` and `residue` through position maps.
 - **C06:** Ignore `.isd/`, `.git/`, virtual environments and gitignore-style patterns. One `files.changed` revision per debounce window, with a capped list of paths. Hash lazily, comparing size and modification time first.
-- **C07:** Recovery of a replaced or deleted `.isd/` from the snapshot store. Restores reuse `artifacts.restore`.
+- **C07:** Recovery of a replaced or deleted `.isd/` from a copy kept outside it, for example periodic backups of `studio.sqlite3` and the snapshot store in the data directory. Restores reuse `artifacts.restore`.
 - **D04:** Inspectors memory-map `.npy`, refuse object dtypes, and cap header and decompressed sizes; the cost of shipping NumPy and pyarrow. The custom-view origin: add `frame-src` for its scheme and `img-src 'self' blob:` to the main CSP, limit IPC capabilities to the main window, and test that a view cannot reach `ipc.localhost`, the service port or the network. Markdown images and Vega or Plotly `url` data fetch nothing remote.
 - **F02:** The default policy for `local`; token lifetime and renewal; external sessions; grant changes accepted only from the person.
 - **F03:** Read isolation of the data directory's `run/` (service secret, token files, MCP configuration files) and write protection of `.isd/`, per runtime and platform.
 - **F04:** Budgets through `allow(limits)`.
-- **F05:** Which values a message snapshot may inline, and how the panel shows them.
+- **F05:** Which values the rendered attachments may inline, and how the panel shows them.
 
 ## What C02 should build first
 
-1. The protocol models in `isd_workspace_protocol` (`ResourceRef` and its parser with the shared test vectors, `WorkspaceState`, `Command`, `Result`, `Revision`, and v1's resource shapes), the JSON Schema export, the TypeScript generation and the CI drift check. The browser fixture typed against the generated types.
+1. The protocol models in `isd_workspace_protocol` (`ResourceRef` and its parser with the shared test vectors, `WorkspaceState`, `WorkspaceView`, `Command`, `Result`, `Revision`, and v1's resource shapes), the JSON Schema export, the TypeScript generation and the CI drift check. The browser fixture typed against the generated types.
 2. The package `src/isd_studio/workspace/` with v1's module moved into it. The registry (installation ID, integer high-water mark), `.isd/project.json`, the owner lock, the project store in WAL mode with replacement detection, folder identity (copies, restores, lineage), `projects.open`, `.locate` and `.forget`. Lazy migration of v1 projects, with the v1 routes served from the new store as commands, and job results kept in runs.
 3. The read operations (`resolve`, `get`, `list`, `state`), the revision log, the `changes` and `state_after` long-polls and the SSE endpoint with heartbeats, with the shell's stream relay. The only writes are migration, the view operations and the `projects.*` registrations.
 4. The desktop secret and the mapping from credentials to actors; session tokens minted by the service; the read-only `workspace_*` MCP tools in v2 mode.
