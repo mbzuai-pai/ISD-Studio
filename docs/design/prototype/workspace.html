@@ -256,7 +256,7 @@ table.dt td.n{text-align:right}
 .other{padding:6px 14px;border-bottom:1px solid var(--line);font-size:12px;flex:none}
 .ascroll{display:contents}
 .turns{overflow-anchor:none}
-.convwrap{flex:1 1 0;min-height:120px;position:relative;display:flex;flex-direction:column;min-width:0}
+.convwrap{flex:1 1 120px;min-height:120px;position:relative;display:flex;flex-direction:column;min-width:0} .agent[data-req="1"] .convwrap{min-height:72px}
 .turns{flex:1;min-height:0;overflow:auto;padding:14px max(14px,calc((100% - 720px)/2)) 14px;scroll-behavior:auto}
 .lstrip{flex:none;display:flex;justify-content:center;padding:3px 14px;border-top:1px solid var(--line);background:var(--ink-2)}
 .you{margin:0 0 14px 28px;background:var(--ink-3);border-radius:10px;padding:8px 12px;line-height:1.9;overflow-wrap:anywhere}
@@ -284,13 +284,13 @@ article.mine h3{margin-left:28px}
 .sum ul{margin:4px 0 6px;padding-left:16px} .sum li{margin:1px 0} .sum .acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 .sum .lnk,.hl .lnk,.recd .lnk{display:inline-flex;align-items:center;min-height:24px} .sum b{font-weight:500;color:var(--chalk)} .sum .state{font-weight:500;color:var(--chalk);margin-bottom:2px}
 .hl{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:13px;margin:6px 0;padding:6px 8px;border-radius:8px;background:var(--agent-wash);box-shadow:inset 3px 0 0 var(--agent)}
-.req{flex:0 1 auto;min-height:170px;max-height:64%;overflow:hidden;display:flex;flex-direction:column;margin:0 14px 8px;border:1px solid var(--agent);border-radius:10px;background:var(--agent-wash);padding:0;scroll-padding:4px} .req[hidden]{display:none}
+.req{flex:0 100 auto;min-height:var(--reqmin,170px);max-height:max(40%,var(--reqmin,170px));overflow:hidden;display:flex;flex-direction:column;margin:0 14px 8px;border:1px solid var(--agent);border-radius:10px;background:var(--agent-wash);padding:0;scroll-padding:4px} .req[hidden]{display:none}
 .req .rh{flex:none;background:var(--agent-wash);padding:6px 12px 2px}
 .req .rk{flex:none;padding:0 12px}
 .req .rk pre{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-height:none;overflow-wrap:normal}
 .req .rk .ag{margin:2px 0;font-size:12px;color:var(--chalk)}
 .req .rk dl{margin:2px 0}
-.req .rbw{position:relative;flex:1 1 auto;min-height:44px;display:flex}
+.req .rbw{position:relative;flex:1 1 auto;min-height:22px;display:flex}
 .req .rb{flex:1;min-width:0;overflow:auto;scroll-padding:6px 0}
 .req .rmore{position:absolute;right:14px;bottom:0;padding:1px 8px;border-radius:10px;background:var(--ink-3);color:var(--chalk);font-size:11px;box-shadow:0 0 0 1px var(--line-2)}
 .req .opts .btn[aria-disabled="true"]{cursor:default}
@@ -370,7 +370,7 @@ article.mine h3{margin-left:28px}
 .dlg h2{font-size:15px;margin-bottom:8px} .dlg ul.ul{list-style:none;margin:6px 0 10px;padding:0} .dlg ul.ul li{display:flex;gap:8px;align-items:flex-start;padding:3px 0}
 .dlg ul.ul li.no{color:var(--quiet)} .dlg .acts{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:10px} .dlg p{margin:6px 0}
 .dlg ul.ul li label{display:flex;gap:8px;align-items:flex-start;min-height:24px}
-#toasts{position:fixed;left:calc(var(--tl,0px) + 6px);bottom:20px;height:24px;z-index:150;display:flex;align-items:center;max-width:calc(100vw - var(--tl,0px) - 12px);pointer-events:none}
+#toasts{position:fixed;left:6px;bottom:64px;height:24px;z-index:150;display:flex;align-items:center;max-width:calc(100vw - 12px);pointer-events:none}
 #toasts:empty{display:none}
 .toast{background:var(--chalk);color:var(--ink);padding:0 10px;height:22px;display:flex;align-items:center;gap:6px;border-radius:6px;box-shadow:var(--shadow-pop);font-size:12px;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:auto}
 .toast .tact{color:var(--ink);font-weight:600;text-decoration:underline;text-underline-offset:2px;flex:none}
@@ -432,7 +432,7 @@ article.mine h3{margin-left:28px}
   .req .lt{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
   .req label.rs input::placeholder{color:var(--quiet);opacity:1}
   .req .opts{gap:4px;margin-top:4px} .req .scope{margin-top:2px;font-size:11px;line-height:1.25}
-  .req .rk pre{padding:3px 8px;margin:2px 0} .req .rbw{min-height:36px}
+  .req .rk pre{padding:3px 8px;margin:2px 0}
 }
 @media (prefers-reduced-motion:reduce){.pulse,.fl{animation:none} *{transition:none!important;scroll-behavior:auto!important}}
 @media (forced-colors:active){.pane .stage>svg,.pane .stage>canvas,.tracks svg{forced-color-adjust:none}}
@@ -544,12 +544,22 @@ function setHTML(c, html) {
 }
 /* messages: a toast for everyone and a live-region announcement for screen readers */
 let TOAST_T = 0;
-function toast(msg, o = {}) {                   /* one fixed slot, in the status row at the left of the canvas: it never lies over the selection bar or the composer */
+/* one place for the toast: at the left foot of the canvas, just above its readout line (above the selection bar or the composer strip where there is no readout). It never lies over the readout line,
+   the selection bar, the status bar, a request or the composer. In the narrow layout with the agent view in front, it stands just above the composer. */
+function placeToast() {
+  const box = $("#toasts"); if (!box || !box.firstChild) return;
+  const vis = (e) => e && e.offsetParent !== null && e.offsetHeight > 0, vc = $("#vcol"), vr = vc && vc.offsetParent !== null ? vc.getBoundingClientRect() : null;
+  let left, width, top;
+  if (vr && vr.width > 0) { const tops = [$(".readout"), ...$$(".selbar"), $("#cstrip")].filter(vis).map((e) => e.getBoundingClientRect().top); left = vr.left; width = vr.width; top = tops.length ? Math.min(...tops) : vr.bottom; }
+  else { const a = $("#agent").getBoundingClientRect(), c = $("#comp").getBoundingClientRect(); left = a.left; width = a.width; top = c.top; }
+  box.style.left = Math.round(left + 6) + "px"; box.style.bottom = Math.round(innerHeight - top + 6) + "px"; box.style.maxWidth = Math.max(80, Math.round(width - 12)) + "px";
+}
+function toast(msg, o = {}) {
   const box = $("#toasts"); box.innerHTML = ""; const t = document.createElement("div"); t.className = "toast"; t.title = msg; const tx = document.createElement("span"); tx.textContent = msg; tx.style.cssText = "overflow:hidden;text-overflow:ellipsis"; t.append(tx);
   if (o.action) { const d = document.createElement("span"); d.textContent = "·"; d.setAttribute("aria-hidden", "true"); const b = document.createElement("button"); b.className = "tact"; b.textContent = o.action.label; b.onclick = () => { clearTimeout(TOAST_T); box.innerHTML = ""; o.action.fn(); }; t.append(d, b); }
   const ms = o.ms || (o.action ? 7000 : 4200), arm = () => { clearTimeout(TOAST_T); TOAST_T = setTimeout(() => { if (o.action && (t.matches(":hover") || t.contains(document.activeElement))) { arm(); return; } box.innerHTML = ""; }, ms); };
   if (o.action) { t.addEventListener("mouseenter", () => clearTimeout(TOAST_T)); t.addEventListener("mouseleave", arm); t.addEventListener("focusin", () => clearTimeout(TOAST_T)); t.addEventListener("focusout", (e) => { if (!t.contains(e.relatedTarget)) arm(); }); }     /* a toast with an action waits while it is hovered or has focus */
-  box.setAttribute("aria-hidden", o.action ? "false" : "true"); box.append(t); arm();
+  box.setAttribute("aria-hidden", o.action ? "false" : "true"); box.append(t); placeToast(); arm();
 }
 /* announcements are queued, one after another, each left in its region long enough to be read, then cleared: a later one never overwrites an earlier one, and nothing stays behind as stale text */
 const SAYQ = { p: [], a: [], busy: { p: false, a: false }, tm: { p: 0, a: 0 } };
@@ -807,10 +817,21 @@ function dividerAria() {
   const set = (id, v, mn, mx, name) => { const d = $("#" + id); d.setAttribute("aria-valuenow", Math.round(v)); d.setAttribute("aria-valuemin", mn); d.setAttribute("aria-valuemax", mx); d.setAttribute("aria-valuetext", Math.round(v) + " px"); d.setAttribute("aria-label", "Resize " + name); };
   set("dvS", S.size.sw, 200, 400, "sidebar"); set("dvA", S.size.aw, 340, 640, "agent panel"); set("dvD", S.size.dh, 120, Math.round(($("#main").clientHeight || 600) * 0.6), "dock"); set("dvI", S.size.iw, 260, 420, "inspector");
 }
-/* below 480 px of panel height the header, the request and the tray scroll with the turns; only the composer stays */
+/* the agent panel gives up height in a stated order (DS 4): the request's scrolling part down to one line, then the turns down to 120 px (72 px while a request waits).
+   Under 480 px, or where the request's fixed parts (heading, command, Needs, answers, the covers line) would still not fit whole, the header, the request and the tray
+   scroll with the turns in one scroller, with the request brought into view; only the composer stays. */
+let LASTREQ = null;
+function revealReq() { const a = $("#agent"), rq = $("#req"); if (a.dataset.short !== "1" || rq.hidden) return; const sc = $("#ascroll"); sc.scrollTop += rq.getBoundingClientRect().top - sc.getBoundingClientRect().top - 4; }
 function applyShort() {
-  const a = $("#agent"), h = a.clientHeight; if (!h) return; const short = h < 480;
-  if ((a.dataset.short === "1") !== short) { a.dataset.short = short ? "1" : "0"; const l = $("#latest"); if (short) $("#comp").before(l); else $(".convwrap").after(l); }
+  const a = $("#agent"), h = a.clientHeight; if (!h) return; const was = a.dataset.short === "1", sc = $("#ascroll"), st = sc.scrollTop;
+  if (was) a.dataset.short = "0";                          /* measure side by side, so the answer does not depend on the mode the panel is in */
+  const rq = $("#req"), waiting = !rq.hidden, bh = (e) => { if (!e || e.hidden) return 0; const c = getComputedStyle(e); return e.offsetHeight + parseFloat(c.marginTop) + parseFloat(c.marginBottom); };
+  let reqMin = 0; if (waiting) { const part = (s) => { const e = $(s, rq); return e ? e.offsetHeight : 0; }; reqMin = part(".rh") + part(".rk") + part(".rf") + 2 + 22; rq.style.setProperty("--reqmin", reqMin + "px"); }
+  a.dataset.req = waiting ? "1" : "0";
+  const need = bh($("#ahead")) + bh($("#other")) + (waiting ? reqMin + 8 : 0) + bh($("#firstNote")) + bh($("#tray")) + bh($("#hold")) + bh($("#comp")) + (waiting ? 72 : 120), short = h < 480 || need > h;
+  a.dataset.short = short ? "1" : "0"; if (short) sc.scrollTop = st;
+  if (short !== was) { const l = $("#latest"); if (short) $("#comp").before(l); else $(".convwrap").after(l); if (short && waiting) setTimeout(revealReq, 0); }
+  a._need = need;
 }
 /* a toolbar and the selection bar are one row each; what does not fit goes into "···", the last item first */
 function fitBar(bar, prio) {
@@ -834,6 +855,7 @@ function ovMenu(btn) {
 function measureViewer() {
   const v = $("#viewer"); if (!v) return; fitBar($(".vbar", v)); fitBar($(".selbar", v), true); const tb = $(".vbar", v), b2 = $(".vbar2", v), ro = $(".readout", v), sbs = $$(".selbar", v), m = $("#main").style;
   m.setProperty("--tbh", ((tb ? tb.offsetHeight : 36) + (b2 ? b2.offsetHeight : 0)) + "px"); m.setProperty("--fbh", ((ro ? ro.offsetHeight : 0) + sbs.reduce((n, x) => n + x.offsetHeight, 0)) + "px");
+  placeToast();
 }
 function syncScrim() {
   const mode = MODE(), sd = mode !== "wide" && S.sheetSide, dk = mode === "narrow" && S.dockOpen, ins = mode === "narrow" && S.inspOpen, sh = sd || dk || ins;
@@ -1293,7 +1315,7 @@ function selChanged(o = {}) {
   clearTimeout(SELT); S.fresh = false; refreshViews(); renderSelBar(); renderInspector();
   const rest = (done) => { SELT = 0; if (!done) onSelectionForTray(o); const msg = S.sel ? describe(S.sel) : "Selection cleared"; const n = $("#selSay"); if (n) { n.textContent = ""; requestAnimationFrame(() => { n.textContent = msg; }); } if (S.sel && o.from) ensureInSight(o.from); };
   if (o.defer) {         /* a drag settles after 300 ms; a selection that simply goes into the message (or replaces the one that follows) is attached at once, so the bar says "In message" without waiting */
-    const quick = T.shared && ((!T.sel && !T.afterSend && !T.noSel) || (T.sel && T.sel.following && !T.sel.pinned && !draftBegun()));
+    const quick = T.shared && ((!T.sel && !T.noSel && !draftBegun() && !(T.declined && S.sel && sameSel(S.sel, T.declined))) || (T.sel && T.sel.following && !T.sel.pinned && !draftBegun()));
     if (quick) onSelectionForTray(o); SELT = setTimeout(() => rest(quick), 300);
   } else rest(false);
 }
@@ -1657,7 +1679,12 @@ $("#viewer").addEventListener("click", (e) => {
 /* ---------- structure panes ---------- */
 let RO = null;
 /* under 360 px of body height only one of Tracks, 2D and 3D is shown, chosen with a three-way switch where the structure header is (it keeps its choice when the height grows back) */
-function oneMode() { const vb = $("#vb"); if (!vb || S.table || !$("#struct")) return false; const h = vb.clientHeight; if (h && h < 360) S.oneOn = true; else if (h > 385) S.oneOn = false; return !!S.oneOn; }
+function oneMode() { const vb = $("#vb"); if (!vb || S.table || !$("#struct")) return false; const h = vb.clientHeight; if (h) S.oneOn = h < 360; return !!S.oneOn; }
+/* the structure panes: side by side, a two-way switch, or one view with the three-way switch, decided from the body's size as it is now */
+function checkStruct() {
+  if (!$("#tsc")) return; const st = $("#struct"); if (st) { const on = oneMode(), bo = S.shown.d2 && S.shown.d3, sd = !on && bo && st.clientWidth >= 648; if (st.dataset.side !== String(sd) || st.dataset.one !== String(on)) { buildStruct(); buildTracks(); redrawViews(); return; } }
+  buildTracks(); redrawViews();
+}
 function oneSwHTML() { const ks = [["tracks", "Tracks"]].concat(S.shown.d2 ? [["d2", "2D"]] : [], S.shown.d3 ? [["d3", "3D"]] : []); return `<span class="tg" role="group" aria-label="Show">${ks.map(([k, l]) => `<button data-z="one:${k}" aria-pressed="${S.one === k}" data-fid="one:${k}">${l}</button>`).join("")}</span>`; }
 /* 2D and 3D are two toggle buttons; side by side only while each gets 320 px (2 x 320 + one 8 px gap = 648), else a two-way switch above the view; never stacked */
 function buildStruct() {
@@ -1672,7 +1699,7 @@ function buildStruct() {
   <div class="stage in" id="stage3">${S.tbl3 ? `<div class="tblwrap" id="tbl3" style="height:100%;max-height:none"></div>` : `<canvas id="s3" tabindex="0" role="group" aria-roledescription="3D model" aria-label="3D model of ${rec.id}. Alt with the arrow keys turns it; plus, minus and 0 zoom and reset. Arrow keys move the position cursor; Up and Down jump to the paired base." aria-describedby="rdOut"></canvas><span id="chips3"></span><button class="btn sm behind" data-z="turnto" data-fid="behind" hidden>Selection is behind · Turn to it</button>`}</div></section>`;
   const none = !show2 && !show3 ? `<p class="cap quiet" style="padding:8px 4px">No structure view is shown. Use 2D or 3D above to show one.</p>` : "";
   setHTML(box, `<div class="panes">` + (show2 ? p2 : "") + (show3 ? p3 : "") + none + `</div>`); box.dataset.side = side; box.dataset.one = one;
-  if (RO) RO.disconnect(); RO = new ResizeObserver(() => { clearTimeout(RO.t); RO.t = setTimeout(() => { if (!$("#tsc")) return; const st = $("#struct"); if (st) { const on = oneMode(), bo = S.shown.d2 && S.shown.d3, sd = !on && bo && st.clientWidth >= 648; if (st.dataset.side !== String(sd) || st.dataset.one !== String(on)) { buildStruct(); buildTracks(); redrawViews(); return; } } buildTracks(); redrawViews(); }, 60); });
+  if (RO) RO.disconnect(); RO = new ResizeObserver(() => { clearTimeout(RO.t); RO.t = setTimeout(checkStruct, 60); });
   RO.observe($("#vb")); layoutRec(); redrawViews();
 }
 function redrawViews(theme) { if (theme || true) readTheme(); const v = $("#viewer"); if (!v) return; if ($("#tsc") && TG) { const sc = $("#tsc"); buildTracks(); } if ($("#s2")) draw2d(); if ($("#s3")) draw3d(); if ($("#tbl3")) tbl3(); if ($("#vtbl")) renderTable(); if ($("#dsTbl")) afterDsRender(); }
@@ -1842,9 +1869,9 @@ function markMenu(btn, id) {
 function markAction(k) {
   const [a, id] = k.split(":"), m = S.marks.find((x) => x.id === id); if (!m) return;
   if (a === "add") addMarkChip(m); else if (a === "goto") goToMark(m);
-  else if (a === "dis") { m.dismissed = true; S.lastDismissed = m.id; pushHist({ actor: "you", text: `Dismissed the agent mark on <b>${m.rec}</b> ${rr(m.ranges)}`, kind: "mark" }); refreshMarks(); tell("Mark dismissed", { action: { label: "Undo", fn: undoDismiss } }); focusViewer(); }
+  else if (a === "dis") { m.dismissed = true; S.lastDismissed = m.id; pushHist({ actor: "you", text: `Dismissed the agent mark on <b>${m.rec}</b> ${rr(m.ranges)}`, kind: "mark" }); refreshMarks(); renderTurns(); tell("Mark dismissed", { action: { label: "Undo", fn: undoDismiss } }); focusViewer(); }
 }
-function undoDismiss() { const m = S.marks.find((x) => x.id === S.lastDismissed); if (!m || !m.dismissed) return; m.dismissed = false; S.lastDismissed = null; pushHist({ actor: "you", text: `Brought back the agent mark on <b>${m.rec}</b> ${rr(m.ranges)}`, kind: "mark" }); refreshMarks(); tell("Agent mark " + rr(m.ranges) + " is back", { toast: false }); }
+function undoDismiss() { const m = S.marks.find((x) => x.id === S.lastDismissed); if (!m || !m.dismissed) return; m.dismissed = false; S.lastDismissed = null; pushHist({ actor: "you", text: `Brought back the agent mark on <b>${m.rec}</b> ${rr(m.ranges)}`, kind: "mark" }); refreshMarks(); renderTurns(); tell("Agent mark " + rr(m.ranges) + " is back", { toast: false }); }
 function refreshMarks() { if ($("#tsc")) buildTracks(); redrawViews(); renderInspector(); }
 function goToMark(m) { m = m || marksFor(S.rec).find((x) => !x.dismissed); if (!m) return; if (S.tab !== "rec:" + m.rec) selectTab("rec:" + m.rec, { open: true }); const r0 = m.ranges[0]; setCursor(r0[0], { force: true, from: "tracks", run: r0[1] > r0[0] ? r0 : null }); S.anchor = r0[0]; S.fresh = true; reveal2d([r0]); reveal3d(r0[0]); revealTracks(r0[0], r0[1]); focusViewer(); tell("Position cursor on the agent mark " + rr(m.ranges) + ". Enter selects it.", { toast: false }); }
 
@@ -2202,7 +2229,7 @@ async function scriptArea(t) {
 const REFS = {}; let refN = 0, xN = 0, qN = 0;
 const mkRef = (o) => { const id = "r" + ++refN; REFS[id] = o; return id; };
 const tok = (o) => "[[" + mkRef(o) + "]]";
-const T = { shared: true, sel: null, view: true, extras: [], offer: null, noSel: false, noView: false };
+const T = { shared: true, sel: null, view: true, extras: [], offer: null, declined: null, noSel: false, noView: false };
 const WF = [{ name: "Characterise an SAE feature across the dataset", text: "Characterise SAE feature 14647 across the dataset: where is it high, and is that region conserved? Make a figure." }, { name: "Compare two stems", text: "Compare Stem 2 and Stem 3 of RNA-001: sequence, SHAPE reactivity and the SAE features." }];
 const refIcon = (o) => (o.area ? "chart" : o.rows ? "table" : o.kind === "mark" ? "spark" : o.kind === "view" ? "eye" : o.kind === "sel" ? "seq" : { rec: "seq", fig: "chart", code: "file", ds: "table" }[(o.tab || "").split(":")[0]] || "file");
 const verText = (o) => (o.ver == null || o.ver === "" ? "" : typeof o.ver === "number" ? "v" + o.ver : o.ver);
@@ -2275,17 +2302,21 @@ function onDraftChange() { if (T.sel && T.sel.following && draftBegun()) { T.sel
 function onSelectionForTray(o) {
   const s = S.sel;
   if (!T.shared) { renderTray(); renderSelBar(); return; }
-  if (T.sel && T.sel.following && !T.sel.pinned && !draftBegun()) { if (s) T.sel.sel = s; else T.sel = null; T.offer = null; }
-  else if (T.sel) { if (s && !sameSel(s, T.sel.sel) && !T.extras.some((x) => x.sel && sameSel(x.sel, s))) { T.offer = s; say("New selection: " + shortSel(s) + ". Replace or Add, in the context tray."); } else T.offer = null; }
-  else if (s && !T.noSel && T.afterSend) { T.offer = s; say("Selection offered: " + shortSel(s) + ". Add it in the context tray if it belongs in the message."); }
-  else if (s && !T.noSel) T.sel = { sel: s, following: !draftBegun(), pinned: false };
-  else if (!s) T.offer = null;
+  if (T.declined && s && sameSel(s, T.declined)) T.offer = s;      /* offered during the draft, not taken, and still the selection: it stays an offer until something else is selected */
+  else {
+    T.declined = null;
+    if (T.sel && T.sel.following && !T.sel.pinned && !draftBegun()) { if (s) T.sel.sel = s; else T.sel = null; T.offer = null; }
+    else if (T.sel) { if (s && !sameSel(s, T.sel.sel) && !T.extras.some((x) => x.sel && sameSel(x.sel, s))) { T.offer = s; say("New selection: " + shortSel(s) + ". Replace or Add, in the context tray."); } else T.offer = null; }
+    else if (s && !T.noSel && draftBegun()) { T.offer = s; say("Selection offered: " + shortSel(s) + ". Add it in the context tray if it belongs in the message."); }
+    else if (s && !T.noSel) { T.sel = { sel: s, following: true, pinned: false }; T.offer = null; }
+    else if (!s) T.offer = null;
+  }
   renderTray(); renderSelBar(); renderComposer();
 }
 function toggleSelInMsg() {
   const s = S.sel; if (!s) { tell("Nothing is selected"); return; }
   if (selInMessage(s)) { if (T.sel && sameSel(T.sel.sel, s)) { T.sel = null; T.noSel = true; } else T.extras = T.extras.filter((x) => !(x.sel && sameSel(x.sel, s))); tell("Took the selection out of the message", { toast: false }); }
-  else { if (!T.sel) { T.sel = { sel: s, following: !T.afterSend && !draftBegun(), pinned: false }; T.noSel = false; T.afterSend = false; } else addExtra(Object.assign(selRefObj(s), { sel: s }), false, true); T.offer = null; tell("Added to the message: " + shortSel(s)); }
+  else { if (!T.sel) { T.sel = { sel: s, following: !draftBegun(), pinned: false }; T.noSel = false; } else addExtra(Object.assign(selRefObj(s), { sel: s }), false, true); T.offer = null; T.declined = null; tell("Added to the message: " + shortSel(s)); }
   renderTray(); renderSelBar(); renderComposer();
 }
 function addSelToMsg() { if (S.sel && !selInMessage(S.sel)) toggleSelInMsg(); }
@@ -2322,14 +2353,14 @@ $("#tray").addEventListener("click", (e) => {
   if (b.dataset.rm) removeChip(b.dataset.rm);
   else if (b.dataset.pin) { T.sel.pinned = !T.sel.pinned; renderTray(); tell(T.sel.pinned ? "Pinned: this selection stays in the message when the selection changes" : "Unpinned", { toast: false }); }
   else if (b.dataset.peek) { hidePeek(); PKO = peekObj(b); showPeek(b, peekHTML(b, true), true); }
-  else if (b.dataset.offer) { const s = T.offer; T.offer = null; if (b.dataset.offer === "replace") { T.sel.sel = s; T.sel.following = false; tell("Replaced the selection in the message with " + shortSel(s)); } else if (!T.sel) { T.sel = { sel: s, following: false, pinned: false }; T.afterSend = false; tell("Added " + shortSel(s) + " to the message"); } else { addExtra(Object.assign(selRefObj(s), { sel: s }), false, true); tell("Added " + shortSel(s) + " to the message"); } renderTray(); renderSelBar(); const lk = $$("#tray .chip .lk"); (b.dataset.offer === "replace" ? lk[0] : lk[lk.length - 1] || $("#trayH")).focus(); }
+  else if (b.dataset.offer) { const s = T.offer; T.offer = null; T.declined = null; if (b.dataset.offer === "replace") { T.sel.sel = s; T.sel.following = false; tell("Replaced the selection in the message with " + shortSel(s)); } else if (!T.sel) { T.sel = { sel: s, following: false, pinned: false }; tell("Added " + shortSel(s) + " to the message"); } else { addExtra(Object.assign(selRefObj(s), { sel: s }), false, true); tell("Added " + shortSel(s) + " to the message"); } renderTray(); renderSelBar(); const lk = $$("#tray .chip .lk"); (b.dataset.offer === "replace" ? lk[0] : lk[lk.length - 1] || $("#trayH")).focus(); }
   else if (b.id === "viewSw") setShared(!T.shared);
   else if (b.dataset.add === "sel") { T.sel = { sel: S.sel, following: false, pinned: false }; renderTray(); renderSelBar(); tell("Added the selection to this message"); }
   else if (b.dataset.add === "view") { T.view = true; renderTray(); tell("Added your view to this message"); }
   else if (b.dataset.trayall) { S.trayAll = !S.trayAll; renderTray(); const again = $("#tray [data-trayall]") || $("#tray .chip .lk") || $("#trayH"); if (again) again.focus({ preventScroll: true }); }
 });
 function setShared(on) {
-  T.shared = !!on; if (T.shared) { T.noSel = T.noView = false; T.view = true; T.sel = S.sel ? { sel: S.sel, following: !draftBegun(), pinned: false } : null; } else { T.sel = null; T.view = false; T.offer = null; }
+  T.shared = !!on; T.declined = null; if (T.shared) { T.noSel = T.noView = false; T.view = true; T.sel = S.sel ? { sel: S.sel, following: !draftBegun(), pinned: false } : null; } else { T.sel = null; T.view = false; T.offer = null; }
   tell(T.shared ? "View: shared. The agent may read your open tabs, the tab in front and your selection." : "View: not shared. The agent cannot read your view. + Selection and + Your view add them to this message only."); renderTray(); renderSelBar(); renderViewer();
 }
 function removeChip(cid) {
@@ -2343,8 +2374,9 @@ function removeChip(cid) {
 function focusTray() { const h = $("#trayH"); if (h && h.offsetParent) h.focus(); else focusRecordFallback(); }
 function focusRecordFallback() { const a = $$("#turns article.at").pop(), n = a && ($$(".recd", a).pop() || $("h3", a)); if (n) { n.setAttribute("tabindex", "-1"); n.focus(); } }
 function resetTray() {
-  S.trayAll = false; T.extras = []; T.offer = null; T.noSel = T.noView = false; T.sel = null; T.afterSend = true;     /* what the person selected stays an offer: it is attached only when they add it */
-  if (T.shared) { T.view = true; T.offer = S.sel || null; } else T.view = false;
+  const dec = T.shared && T.offer && S.sel && sameSel(T.offer, S.sel) ? S.sel : null;     /* an offer that was pending at send and is still the selection: remembered, so it stays an offer */
+  S.trayAll = false; T.extras = []; T.offer = null; T.noSel = T.noView = false; T.sel = null; T.declined = dec;
+  if (T.shared) { T.view = true; if (dec) T.offer = dec; else if (S.sel) T.sel = { sel: S.sel, following: true, pinned: false }; } else T.view = false;     /* back to the defaults: the chip follows the selection again, what is selected now goes with the next message */
   renderSelBar();     /* the bar must not say "In message" once the message has gone */
 }
 
@@ -2519,10 +2551,24 @@ function renderReq() {
   const nav = L.length > 1 ? `<div class="rn"><span>Request ${i + 1} of ${L.length}</span><span class="nav"><button class="ib sm" data-rq="prev" data-fid="rqp" aria-label="Previous request">${ic("left")}</button><button class="ib sm" data-rq="next" data-fid="rqn" aria-label="Next request">${ic("right")}</button></span></div>` : "";
   setHTML(box, `<div class="rh">${nav}<h3 id="reqH" tabindex="-1" data-fid="reqH">${lead ? esc(lead) + ": " : ""}${esc(r.source)}</h3></div><div class="rk"><pre title="${esc(r.cmd)}" aria-label="${ws ? "Change" : "Command"}">${esc(r.cmd)}</pre>${r.lead === "again" && why ? `<p class="ag">${why[1]}</p>` : ""}<dl>${pin.map(row).join("")}</dl></div><div class="rbw"><div class="rb" id="rb" role="group" aria-label="More about this request"><dl>${rest.map(row).join("")}</dl><label class="rs"><span class="lt">If you deny, tell the agent why (optional)</span><input class="txt" data-reason="1" data-fid="rqr" placeholder="If you deny, tell the agent why (optional)" value="${esc(r.reason || "")}" autocomplete="off"></label></div><span class="rmore" id="rmore" hidden aria-hidden="true">More ↓</span></div><div class="rf"><div class="opts" role="group" aria-label="Answers">${opts}</div><p class="scope">${ws ? "“Allow once” applies to this change only." : "“Allow for this session” covers exactly this command, in the project folder."}</p></div>`);
   const rb = $("#rb"); if (rb) rb.onscroll = reqMore; reqMore();
+  if (r !== LASTREQ) { LASTREQ = r; setTimeout(() => { applyShort(); revealReq(); }, 90); }
   clearTimeout(ARMT); if (armed) ARMT = setTimeout(() => { if (pendingReqs()[S.reqIdx || 0] === r) renderReq(); }, r.armAt - Date.now() + 40);
   fitTray($$("#tray .chip").length); if (typeof STUCK !== "undefined" && STUCK) { const b = SC(); b.scrollTop = b.scrollHeight; }
 }
 let ARMT = 0;
+/* run from the console: __assertRequest() -> { ok, failures, ... }. For a waiting request, every answer button, the covers line, the heading, the command and the Needs line must lie
+   inside the card, inside the window, and inside every ancestor that clips or scrolls (the panel's one scroller included). */
+window.__assertRequest = function () {
+  const rq = $("#req"), a = $("#agent"); if (rq.hidden) return { ok: false, failures: ["no request is waiting"] };
+  const card = rq.getBoundingClientRect(), W = innerWidth, H = innerHeight, out = [], fail = [], eps = 0.6;
+  const parts = [["heading", $("h3", rq)], ["command", $(".rk pre", rq)], ["Needs", $(".rk dl", rq)], ...$$(".opts button, .opts .na", rq).map((e) => ["answer: " + e.textContent.trim(), e]), ["covers line", $(".scope", rq)]].filter((p) => p[1]);
+  const clip = (e) => { let r = e.getBoundingClientRect(), box = { t: 0, l: 0, b: H, r: W }, by = "window"; for (let p = e.parentElement; p && p !== document.documentElement; p = p.parentElement) { const cs = getComputedStyle(p); if (!/(auto|scroll|hidden|clip)/.test(cs.overflowY + cs.overflowX) || cs.display === "contents") continue; const pr = p.getBoundingClientRect(); if (pr.top > box.t) { box.t = pr.top; by = p.id || p.className; } if (pr.bottom < box.b) { box.b = pr.bottom; by = p.id || p.className; } if (pr.left > box.l) box.l = pr.left; if (pr.right < box.r) box.r = pr.right; } return { box, by }; };
+  for (const [name, e] of parts) {
+    const r = e.getBoundingClientRect(), inCard = r.top >= card.top - eps && r.bottom <= card.bottom + eps && r.left >= card.left - eps && r.right <= card.right + eps, inWin = r.top >= -eps && r.bottom <= H + eps && r.left >= -eps && r.right <= W + eps, c = clip(e), inClip = r.top >= c.box.t - eps && r.bottom <= c.box.b + eps && r.left >= c.box.l - eps && r.right <= c.box.r + eps;
+    out.push({ name, top: Math.round(r.top), bottom: Math.round(r.bottom), inCard, inWin, notClipped: inClip }); if (!(inCard && inWin && inClip)) fail.push(name + (inCard ? "" : " · outside the card") + (inWin ? "" : " · outside the window") + (inClip ? "" : " · clipped by " + c.by + " (" + Math.round(c.box.t) + "–" + Math.round(c.box.b) + ")"));
+  }
+  return { ok: !fail.length, failures: fail, size: W + "×" + H, panel: Math.round(a.clientHeight), mode: a.dataset.short === "1" ? "one scroller" : "side by side", card: [Math.round(card.top), Math.round(card.bottom), Math.round(card.height)], need: Math.round(a._need || 0), turns: Math.round($(".convwrap").getBoundingClientRect().height), parts: out };
+};
 function reqMore() { const rb = $("#rb"), m = $("#rmore"); if (!rb || !m) return; m.hidden = $("#agent").dataset.short === "1" || rb.scrollHeight - rb.scrollTop - rb.clientHeight < 3; rb.classList.toggle("hm", !m.hidden); }
 if (window.ResizeObserver) new ResizeObserver(reqMore).observe($("#req"));
 $("#req").addEventListener("click", (e) => { if (e.target.closest("#rmore")) { const rb = $("#rb"); if (rb) rb.scrollTo({ top: rb.scrollHeight }); } });
@@ -2604,7 +2650,7 @@ function sumHTML(t) {
   if (s.created.length) li.push(`Created ${s.created.map((c) => `<b>${esc(c.name)} v${c.v}</b>${sst(stateOf(c))}`).join(", ")}`);
   if (s.changed.length) li.push(`Changed ${s.changed.map((c) => `<b>${esc(c.name)} v${c.from} → v${c.v}</b>${c.maybe ? `, ${PROB.replace("Probably", "probably")} in this turn` : ""}${sst(stateOf(c))}`).join(", ")}`);
   if (none) li.push("This turn changed nothing"); else if (!s.created.length && !s.changed.length) li.push("No artifact was created or changed");
-  if (s.marks.length) li.push(`Marked ${s.marks.map((m) => { const mk = S.marks.find((x) => x.id === m.id); if (!mk) return esc(m.rec) + ":" + rr(m.ranges) + sst("gone"); m.ref = m.ref || mkRef(markObj(mk)); const state = un && un.applied.some((a) => a.mark === m.id) ? "undone " + un.time : mk.dismissed ? "dismissed" : "in effect"; return `${refChipHTML(m.ref)}${sst(state)} <button class="lnk" data-mkagain="${m.id}" data-fid="mka:${t.n}:${m.id}">Show again</button>`; }).join(", ")}`);
+  if (s.marks.length) li.push(`Marked ${s.marks.map((m) => { const mk = S.marks.find((x) => x.id === m.id); if (!mk) return esc(m.rec) + ":" + rr(m.ranges) + sst("gone"); m.ref = m.ref || mkRef(markObj(mk)); const state = un && un.applied.some((a) => a.mark === m.id) ? "undone " + un.time : mk.dismissed ? "dismissed" : "in effect"; return `${refChipHTML(m.ref)}${sst(state)}${mk.dismissed && state === "dismissed" ? ` <button class="lnk" data-mkagain="${m.id}" data-fid="mka:${t.n}:${m.id}">Show again</button>` : ""}`; }     /* the chip goes to the mark; once the mark is dismissed, "Show again" brings it back */).join(", ")}`);
   if (s.folder.length) { const un2 = s.folder.filter((n) => S.files && S.files[n] && !S.files[n].reg); li.push(`Also changed in the folder: <b>${s.folder.map(esc).join(", ")}</b> (${un2.length ? `not registered: Studio does not keep their earlier contents. <button class="lnk" data-reg="1" data-fid="reg:${t.n}">Register to keep versions from now on…</button>` : "registered since"})`); }
   const ex = []; if (s.cmds) ex.push(`ran ${s.cmds} command${s.cmds > 1 ? "s" : ""}${s.failed ? `, ${s.failed} failed` : ""}`); if (s.pkg.length) ex.push(`installed ${s.pkg.map(esc).join(", ")} into .venv`); if (s.net.length) ex.push(`reached ${s.net.map(esc).join(", ")}`);
   if (ex.length) li.push(capF(ex.join("; ")));
@@ -2830,12 +2876,18 @@ function init() {
   seedHist(); initTop(); initDividers(); initComposer(); readTheme(); setTheme(S.theme);
   for (const id of ["ds:riboswitch-set.csv", "code:analysis.py", "rec:RNA-001"]) selectTab(id, { open: true });
   markUnseen("code:analysis.py", "ext", "changed"); window.__ready = true; applyLayout(); renderSide(); renderTabs(); renderViewer(); renderInspector(); renderAHead(); renderTray(); renderTurns(); renderComposer(); renderTopDots(); renderStatus();
-  let q = 0; window.addEventListener("resize", () => { if (!q) q = requestAnimationFrame(() => { q = 0; applyLayout(); }); });
+  /* layout is decided again from the sizes as they are now, by one routine: on the window's resize, and whenever the viewer or the agent panel or its parts change size.
+     It runs on the next frame or after 50 ms, whichever comes first, so that a page that is not being painted settles as well. */
+  let rlT = 0, rlF = 0, rlRun = 0;
+  const relayout = () => { if (rlRun) return; rlRun = 1; try { applyLayout(); checkStruct(); fitAHead(); fitTray($$("#tray .chip").length); applyShort(); measureViewer(); } finally { rlRun = 0; } };
+  window.relayoutSoon = () => { if (rlT) return; const go = () => { clearTimeout(rlT); cancelAnimationFrame(rlF); rlT = 0; relayout(); }; rlT = setTimeout(go, 50); rlF = requestAnimationFrame(go); };
+  window.addEventListener("resize", window.relayoutSoon);
   /* the theme follows the system until the person presses the theme button */
   matchMedia("(prefers-color-scheme: light)").addEventListener("change", (e) => { if (!S.themeByUser) setTheme(e.matches ? "light" : "dark"); });
   const flag = () => { if (pendingN() && (document.hidden || !document.hasFocus())) { S.titleFlag = true; updateTitle(); } };
   window.addEventListener("blur", flag); document.addEventListener("visibilitychange", flag);
-  if (window.ResizeObserver) { let rt = 0; new ResizeObserver(() => { clearTimeout(rt); rt = setTimeout(() => { applyShort(); fitAHead(); fitTray($$("#tray .chip").length); }, 40); }).observe($("#agent")); }
+  if (window.ResizeObserver) { let rt = 0; const ro = new ResizeObserver(() => { clearTimeout(rt); rt = setTimeout(() => { fitAHead(); fitTray($$("#tray .chip").length); applyShort(); }, 40); }); for (const s of ["#agent", "#ahead", "#req", "#firstNote", "#tray", "#hold", "#comp"]) ro.observe($(s));
+    const rv = new ResizeObserver(() => { if (!rlRun) window.relayoutSoon(); }); for (const s of ["#viewer", "#vcol", "#agent"]) { const e = $(s); if (e) rv.observe(e); } }
 }
 init();
 </script>
