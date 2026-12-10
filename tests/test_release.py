@@ -672,7 +672,9 @@ def test_a_release_tag_is_checked_before_anything_is_built() -> None:
     assert "release_files.py on-main" in step and "--branch main" in step
     assert "release_files.py notes" in step
     # Nothing is installed or tested when the version job refused the run.
-    assert "if: ${{ !cancelled() && needs.version.result == 'success' }}" in job("smoke")
+    assert "if: ${{ !cancelled() && needs.version.result == 'success' }}" in job(
+        "smoke"
+    )
 
 
 def test_the_environment_and_the_check_follow_the_version_job() -> None:
