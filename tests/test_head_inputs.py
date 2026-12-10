@@ -543,12 +543,18 @@ def test_no_bf16_forward_pass_holds_more_than_one_record(
 
 
 def tf32_allowed() -> Any:
-    """A stand-in torch with PyTorch's CUDA defaults: TF32 allowed in cuDNN and matmul."""
+    """A stand-in torch with PyTorch's CUDA defaults: TF32 allowed in cuDNN and matmul.
+
+    It also accepts the workers' first MKL call (D13), which comes before TF32 is set.
+    """
     return SimpleNamespace(
+        float32="float32",
+        arange=lambda *_, **__: None,
+        sin=lambda *_: None,
         backends=SimpleNamespace(
             cudnn=SimpleNamespace(allow_tf32=True),
             cuda=SimpleNamespace(matmul=SimpleNamespace(allow_tf32=True)),
-        )
+        ),
     )
 
 

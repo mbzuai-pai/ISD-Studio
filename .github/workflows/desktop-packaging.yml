@@ -381,6 +381,7 @@ jobs:
             packaging/verify_offline.py
             packaging/check_riboloop_reference.py
             packaging/check_atlas.py
+            src/isd_studio/providers/mkl_first_call.py
             packaging/offline/
             packaging/install_ubuntu_dependencies.sh
           sparse-checkout-cone-mode: false

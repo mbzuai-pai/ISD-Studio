@@ -31,8 +31,14 @@ import time
 from functools import partial
 from importlib import import_module
 from pathlib import Path
+from runpy import run_path
 from typing import Any
 
+# Studio's MKL first-call guard (validation finding D13). The worker runs in the provider's
+# interpreter, which cannot import Studio, so it loads the one definition by its path.
+GUARD = (
+    Path(__file__).resolve().parents[1] / "src/isd_studio/providers/mkl_first_call.py"
+)
 SCHEMA = "isd-studio-benchmark/1"
 MODELS = ["10M-Alpha", "100M-Alpha", "33M-Beta", "160M-Beta"]
 SAES = {
@@ -461,6 +467,8 @@ def main() -> None:
     args = parser.parse_args()
     if args.worker:
         request = json.load(sys.stdin)
+        # One single-threaded MKL call before any model code (D13).
+        run_path(str(GUARD))["mkl_first_call"](import_module("torch"))
         output = (
             environment_worker()
             if request["op"] == "environment"

@@ -20,6 +20,8 @@ workers = [
     package / "atlas" / "worker.py",
     # Loaded by the workers by path: float32 without TF32 (validation finding D9).
     package / "providers" / "strict_float32.py",
+    # Loaded by the workers by path: one small MKL call first (validation finding D13).
+    package / "providers" / "mkl_first_call.py",
     # Provider setup installs exactly these hashed files (issue #69).
     *sorted((package / "providers" / "locks").glob("*.txt")),
 ]

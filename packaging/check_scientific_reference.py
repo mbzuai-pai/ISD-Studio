@@ -8,6 +8,9 @@ This file never imports ``isd_studio``. It calls the upstream RiboLoop backbone,
 head networks and the published SAE helper directly, one record per forward pass, and
 compares the result with a Studio export named in the request. Each operation returns
 summary statistics so that large tensors stay in this process.
+
+The one Studio file it loads, by its path, is the MKL first-call guard (validation finding
+D13): one small calculation before any model code, whose result is discarded.
 """
 
 import hashlib
@@ -18,9 +21,15 @@ import sys
 import time
 from importlib import import_module
 from pathlib import Path
+from runpy import run_path
 from typing import Any
 
 BASES = "ACGU"
+# Studio's MKL first-call guard (validation finding D13). This runs in the provider's
+# interpreter, which cannot import Studio, so it loads the one definition by its path.
+GUARD = (
+    Path(__file__).resolve().parents[1] / "src/isd_studio/providers/mkl_first_call.py"
+)
 
 
 def _torch() -> Any:
@@ -779,7 +788,8 @@ OPERATIONS = {
 
 if __name__ == "__main__":
     payload = json.load(sys.stdin)
-    torch = _torch()
+    # One single-threaded MKL call before any model code or the SAE helper (D13).
+    torch = run_path(str(GUARD))["mkl_first_call"](_torch())
     torch.set_grad_enabled(False)
     # FP32 means FP32 (D9): by default cuDNN runs float32 convolutions and recurrent
     # layers in TF32 on NVIDIA GPUs (10 mantissa bits), which moves the structure and
