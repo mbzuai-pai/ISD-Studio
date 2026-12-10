@@ -1,6 +1,6 @@
 # Contributing to ISD Studio
 
-Choose an [open issue](https://github.com/mbzuai-pai/ISD-Studio/issues) and check which [milestone](https://github.com/mbzuai-pai/ISD-Studio/milestones) it belongs to. Open a branch from `main` and reference the issue in your pull request.
+Choose an [open issue](https://github.com/mbzuai-pai/ISD-Studio/issues) and check which [milestone](https://github.com/mbzuai-pai/ISD-Studio/milestones) it belongs to. Open a branch from `main` and reference the issue in your pull request. Coding agents also follow [AGENTS.md](AGENTS.md).
 
 ## Python package
 
@@ -43,4 +43,4 @@ The user guide's desktop pages (`docs/user/desktop/`) show screenshots of the sa
 
 Every PR to `main` and every push to `main` runs the Python, desktop and distribution checks. Download the built frontend, wheel and source distribution from a successful Actions run.
 
-Include test results in the PR. Changes to scientific behavior also need reference inputs, model settings, expected results and an appropriate comparison. Merge after the checks pass and a maintainer reviews the change. `main` is protected: changes arrive through pull requests, the Python, desktop frontend and distribution checks must pass, and force pushes are blocked. Desktop packaging runs only when application, runtime or packaging files change, so the branch rule does not require it; confirm that it passes before merging such a change. The [release checklist](https://github.com/mbzuai-pai/ISD-Studio/issues/27) tracks the remaining release requirements.
+Include test results in the PR. Changes to scientific behavior also need reference inputs, model settings, expected results and an appropriate comparison. Merge after the checks pass and a maintainer reviews the change. Where the maintainer has delegated a release's work to a lead, the review may instead come from a reviewer who did not write the change, as [AGENTS.md](AGENTS.md) describes. `main` is protected: changes arrive through pull requests, the Python, desktop frontend and distribution checks must pass, and force pushes are blocked. Desktop packaging runs only when application, runtime or packaging files change, so the branch rule does not require it; confirm that it passes before merging such a change. The [release checklist](https://github.com/mbzuai-pai/ISD-Studio/issues/27) tracks the remaining release requirements.

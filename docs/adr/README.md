@@ -1,0 +1,51 @@
+# Architecture decision records
+
+An ADR records one decision that later work depends on: what was decided, why, and what follows from it. Read the accepted ADRs for an area before you change it.
+
+## Conventions
+
+- One file per decision, named `NNNN-short-title.md` and numbered in order from `0001`. A number is never reused. Take the next number not used on `main` or in an open pull request. If two pull requests take the same number, the one merged second renumbers.
+- The file opens with its status, date and issue, and where useful Related, Supersedes or Evidence lines. The date is that of the latest status change. Its sections are Context, Decision and Consequences, then Alternatives and Open questions where there are any.
+- Keep it as short as the decision allows. An ADR may include the interface or schema it decides on; evidence, surveys and long analysis go in `docs/development/`, linked from the ADR.
+- This folder is the index. Each file's first lines give its status.
+
+## Status
+
+| Status | Meaning |
+| --- | --- |
+| Proposed | Merged for discussion and prototyping; not yet binding. Only prototypes and other proposals build on it. |
+| Accepted | Accepted after review. Work follows it. |
+| Superseded by NNNN | Replaced by a later ADR. Kept for the record. |
+| Rejected | Not adopted. Kept so that the question is not reopened without new evidence. |
+
+An ADR becomes Accepted in a pull request that changes its status line. That pull request follows the review rule in [AGENTS.md](../../AGENTS.md) (rule 2): someone other than the author reviews it, and the maintainer, or whoever the maintainer has given that job, merges it. To change an accepted decision, write a new ADR that supersedes it, and edit the old one only to update its status line.
+
+## Template
+
+```markdown
+# ADR NNNN: Title
+
+- **Status:** Proposed
+- **Date:** YYYY-MM-DD
+- **Issue:** plan ID or issue number
+
+## Context
+
+What forces the decision: the requirement, the constraints, what exists today.
+
+## Decision
+
+What we will do, stated so that someone can tell whether a change follows it.
+
+## Consequences
+
+What becomes easier, what becomes harder, and what other work must now do.
+
+## Alternatives
+
+What else was considered and why it was not chosen.
+
+## Open questions
+
+What is not settled, and which issue will settle it.
+```
