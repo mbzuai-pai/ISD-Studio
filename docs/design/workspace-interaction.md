@@ -180,7 +180,7 @@ Two things ask the person to decide. A runtime asks before an action that its pr
 | A workspace request, answered after its turn ended | "Applied. The agent sees this at its next turn." A turn that ends normally leaves its workspace requests waiting. |
 
 - **A question** from the agent is a `QuestionCard` in the same place: the question, its fields or choices, and Send answer. The turn waits for it. Skip appears only where the runtime accepts no answer; otherwise the card offers Stop the turn beside Send answer. Studio adds no questions of its own about scientific choices.
-- **The person's own actions.** The default policy never asks the person about running their own jobs, exporting, or importing files they drop in. It asks, through `ConfirmDialog`, before the person replaces another actor's version or removes an artifact.
+- **The person's own actions.** The default policy never asks the person about running their own jobs, exporting, or importing files they drop in. It asks, through `ConfirmDialog`, before the person replaces another actor's version, removes an artifact, or stops a job, whose work cannot be brought back ("Keep running" and "Stop job", as in v1). Stopping an agent's turn never asks, because a stopped turn keeps what was done.
 - **What an answer can promise.** Until Studio isolates an agent's process (F03), these answers decide what the runtime does when it asks; a command that is allowed to run could still do more than it says (ADR 0003, section 8). The preset chooser and the Permissions list say this in one sentence. Choosing the preset without sandbox or prompts shows what it turns off and asks the person to confirm, each time.
 
 ## 5. What the agent changes
@@ -292,7 +292,7 @@ The manual tools work in every case in which Studio's service runs.
 | `Mod+Shift+F` | The Search view |
 | `Mod+L` | Go to the composer, adding the selection |
 | Enter, Shift+Enter, `Mod+Enter` | In the composer: send, new line, send |
-| `Mod+.` | With focus in the agent panel or the composer strip, stop the turn. With focus in a tool tab that has a running job, cancel the job. Elsewhere, nothing. |
+| `Mod+.` | With focus in the agent panel or the composer strip, stop the turn. With focus in a tool tab that has a running job, or on a running job in the dock's Jobs tab, stop that job after asking. Elsewhere, nothing. |
 | `Mod+Shift+R` | Go to the pending request |
 | `Mod+Enter`, `Mod+E` | In a tool tab: run, export |
 | `Mod+S`, `Mod+F` | In a viewer: save, find |

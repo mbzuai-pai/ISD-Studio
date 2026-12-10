@@ -146,25 +146,29 @@ The default window grows from 900 × 640 to 1360 × 860, clamped to the screen's
 
 **The agent panel's height.** At the smallest side-by-side window the panel is 576 px high. The session header takes 40. The pending request takes up to 40 % of the panel, and more only where its fixed parts need it. Those parts are never cut: its heading, the command or target, what it needs beyond the project and its answers stay in place, and the rest scrolls between them under a "More" mark. The tray shows two rows of chips and then "+3 more", which expands it in place to its full list. While a request waits, the tray shows one row. The composer's field is 2 to 8 lines. The turns get the rest. A short panel gives up height in this order: the request's scrolling part, down to one line; then the turns, down to 120 px, and to 72 px while a request waits. If the request's fixed parts still do not fit, the panel scrolls as one, as it does under 480 px.
 
-**Start.** With no tab in front, the canvas shows the project summary, what agents opened in the background ("Opened by Agent · *session*"), recent artifacts and the three ways in (workspace interaction, section 9). Start moves keyboard focus to the composer only when the project opens, and only when the composer is visible. With no project open, Start offers Open folder, New project and the recent projects. It is also where the one-time offer to copy v1 projects into folders appears: the migration copies and never moves (ADR 0003).
+**Start.** With no tab in front, the canvas shows the project summary, what agents opened in the background ("Opened by Agent · *session*"), recent artifacts and the three ways in (workspace interaction, section 9). Start moves keyboard focus to the composer only when the project opens, and only when the composer is visible. With no project open, Start offers Open folder, New project, the recent projects, and the one tool that needs no project, Single sequence, as v1 does. Its result can be exported and is not kept as an artifact, and the agent panel waits for a project. New project asks for a name and a folder, and proposes a folder of that name in the person's documents. It is also where the one-time offer to copy v1 projects into folders appears: the migration copies and never moves (ADR 0003).
 
-**Where v1 goes.** All v1 functions stay.
+**Where v1 goes.** All v1 functions stay. [The function map](v1-function-map.md) lists every v1 screen and action with its place; the table below gives the rules it follows.
 
 | v1 | v2 |
 | --- | --- |
 | Projects page, `Mod+O` | Project switcher in the top bar, also on `Mod+O`; Start lists recent projects. A project opens in its own window, one window for each project (ADR 0003). |
-| Single sequence, Predict, Train, Compare, Atlas | The Tools view of the sidebar and Start. Each opens as a canvas tab. Their results are artifacts like any other. |
+| Single sequence, Predict, Train, Compare, Atlas | The Tools view of the sidebar and Start. Each opens as a canvas tab. A tool tab holds everything its v1 page held, unless a row below says it moved. Their results are artifacts like any other. Atlas is built from the Track viewer and the Map viewer of section 6. |
+| Open in Atlas, Use in Predict and the other hand-offs from one tool to another | The other tool opens in a new tab, filled in. A tab that an earlier hand-off filled and nobody has changed since is used again, so nothing typed is lost and tabs do not pile up. |
+| Importing a dataset: choosing the file, the preview, the column mapping | The Import dataset sheet, opened from Explorer's menu, from the command field, or by dropping a FASTA, CSV or TSV file. It copies the file into `data/` and makes it a dataset in one step (`datasets.import`, ADR 0003). |
 | The top bar's active dataset | Each tool tab chooses its own dataset in its header, starting from the one last used in the project. |
-| `Mod+Enter` to run, `Mod+.` to cancel, `Mod+E` to export | Unchanged while focus is in a tool tab (workspace interaction, section 11). |
-| Jobs page | Dock, Jobs tab, and the count in the status bar. One job opens as a canvas tab. |
+| `Mod+Enter` to run, `Mod+.` to cancel, `Mod+E` to export | Unchanged while focus is in a tool tab (workspace interaction, section 11). Two keys change, and the release notes say so: Single sequence exports on `Mod+E` and no longer on `Mod+S`, which saves; and Predict's results move with the arrow keys and no longer with `J` and `K`. |
+| Exports to the Downloads folder | Unchanged: an export puts a copy in Downloads without asking, and "Export to…" chooses another place. The results themselves stay in the project's `results/` folder. |
+| Jobs page | Dock, Jobs tab, and the count in the status bar. The tab lists this project's jobs, and a switch shows every job on this computer, as the v1 page did. A job opens in its tool's tab with its inputs and results filled in, by the hand-off rule above; a job that no tool owns opens in the Job viewer (section 6). Stopping a job asks first, as in v1. |
 | Provider panel; licences and notices | Settings, under Models and About. |
-| `Mod+1` to `Mod+7` for pages | `Mod+1` to `Mod+9` select canvas tabs. Tools are reached by name through the command field. The release notes say so. |
+| Predict's model resources and head catalog | Settings, Models: the models on this computer with their Download, Update and Remove commands, and the head catalog. A tool tab keeps the copy command for the model or head it has chosen. A control that cannot run because the provider or a model is missing says so in its place and links to Settings, Models. |
+| `Mod+1` to `Mod+7` for pages | `Mod+1` to `Mod+9` select canvas tabs. Tools are reached by name through the command field. `Mod+W` closes a tab and no longer the window. The release notes say both. |
 
 A v1 page does not fit a tab unchanged. Its `Workbench` layout becomes two columns only from 960 px, and the canvas is 664 px wide in the default window. B05 changes `Workbench` to take two columns from 640 px of its own width with a 280 px settings column, and to position its sticky parts against the tab's scroller instead of the window.
 
-**Settings** opens as a canvas tab with these pages: General (theme, interface zoom, keyboard), Agents (runtimes and their sign-in state, presets, each session's grants, external sessions), Permissions and data (what asks first, what may leave the machine, network access), Tools and skills (external MCP servers; review of skills and plugins before they load), Budgets, Models, About. Each page is designed in the issue that builds what it controls (F02 to F05, D06, Epic E); this document fixes only where they live.
+**Settings** opens as a canvas tab with these pages: General (theme, interface zoom, keyboard), Agents (runtimes and their sign-in state, presets, each session's grants, external sessions), Permissions and data (what asks first, what may leave the machine, network access), Tools and skills (external MCP servers; review of skills and plugins before they load), Budgets, Models, About. Each page is designed in the issue that builds what it controls (F02 to F05, D06, Epic E); this document fixes only where they live. Start, the Tools view and About are built with the shell (B03), the dock's Jobs tab with the dock's other views (B07), and the Models page with the tool tabs (B05), which moves the v1 provider panel and model catalog there.
 
-**Files from outside.** Files dropped from the operating system onto Explorer or the canvas are imported into the project's `data/` folder through a workspace command, so the import is recorded; the person's own drop never asks (workspace interaction, section 4). Dropped onto the composer, they are imported the same way and then attached.
+**Files from outside.** Files dropped from the operating system onto Explorer or the canvas are imported into the project's `data/` folder through a workspace command, so the import is recorded; the person's own drop never asks (workspace interaction, section 4). A file that can be a dataset opens the Import dataset sheet instead, as the table above says. Dropped onto the composer, they are imported the same way and then attached.
 
 ## 5. Tokens
 
@@ -319,10 +323,11 @@ Every component takes its colours from tokens, has visible focus, works with the
 | Secondary structure: dot-bracket, CT or BPSEQ, or a dataset column | 2D structure viewer: planar drawing, arc diagram, base-pair matrix | no | Bases; a stem or a loop; a base pair | Click; cursor keys; double-click |
 | PDB, mmCIF | 3D structure viewer | no | Residues; a range of them; a chain | Click; cursor keys; the residue table |
 | NumPy, Safetensors | Numerical inspector | no | The whole file only, in version 2.0 | |
-| Attention and other maps | Map viewer | no | A rectangle of cells | Drag; cursor keys; four number fields |
+| Attention and other maps | Map viewer | no | A cell; a rectangle of cells | Click; drag; cursor keys; four number fields |
 | Embedding maps | Scatter viewer | no | Points; a cluster | Lasso; click a cluster in the legend; rows of the table view |
 | HTML | `SandboxFrame` | no | The whole artifact only | |
 | Notebooks (optional) | Notebook viewer | no | The whole notebook only, in version 2.0 | |
+| A job that no tool owns: a script, an agent's command, an embedding run | Job viewer: state, inputs, log, and outputs as reference chips | no | The whole job only | |
 | Any other file | File details: name, size, type, maker, versions, Open with the system | no | The whole file only | |
 
 The sequence, 2D and 3D viewers of one record work as one (workspace interaction, section 13). Viewers that edit save on `Mod+S` and show the unsaved dot until then. In version 2.0 a workflow is edited as text, in a document tab; a graphical workflow editor is not part of this release.
