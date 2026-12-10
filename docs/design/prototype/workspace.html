@@ -6,14 +6,15 @@
 <title>ISD Studio 2.0: workspace interaction prototype</title>
 <!--
   Interaction prototype for B02. It tests docs/design/design-system.md and is not application code.
-  One file, no dependencies, no network. The project, the data and the agent's turn are invented.
+  One file, no dependencies, no network. The project, the data, the structures and the agent's turns are invented.
 -->
 <style>
 :root{
   --ink:#111013;--ink-2:#18161b;--ink-3:#201e24;--ink-4:#29262e;--chalk:#f3f1ee;--quiet:#aba6b0;
   --line:#34313a;--line-2:#4a4651;--outline:#77737e;
   --ramp-1:#fed0d3;--ramp-2:#f79097;--ramp-3:#e26976;--ramp-4:#ca4a5d;--ramp-5:#ad3448;--ramp-6:#8c2b3b;
-  --accent:#d8606c;--accent-2:#f8858d;--ring:var(--ramp-1);--select-wash:#2a1f24;
+  --accent:#d8606c;--accent-2:#f8858d;--on-accent:#111013;--ring:var(--ramp-1);--select:var(--ramp-1);--select-wash:#2a1f24;
+  --heat-0:var(--ink-3);--heat-1:var(--ramp-6);--heat-2:var(--ramp-5);--heat-3:var(--ramp-4);--heat-4:var(--ramp-3);--heat-5:var(--ramp-2);--heat-6:var(--ramp-1);
   --success:#6fbf8f;--warning:#e2ad5a;--danger:#f07a4f;--agent:#9aa9ff;--agent-wash:#1f2030;--paper:#fff;
   --c1:#d8606c;--c2:#338ced;--c3:#d28e05;
   --shadow:0 0 0 1px rgb(0 0 0/.2),0 12px 32px -8px rgb(0 0 0/.6);
@@ -23,7 +24,8 @@
 }
 [data-theme="light"]{
   --ink:#f5f3f0;--ink-2:#fff;--ink-3:#eceae6;--ink-4:#e1ded9;--chalk:#18161b;--quiet:#5f5a66;
-  --line:#dcd9d5;--line-2:#c9c5c0;--outline:#7d7984;--accent-2:#ad3448;--ring:var(--ramp-5);--select-wash:#fbe9ea;
+  --line:#dcd9d5;--line-2:#c9c5c0;--outline:#7d7984;--accent-2:#ad3448;--ring:var(--ramp-5);--select:var(--ramp-5);--select-wash:#fbe9ea;
+  --heat-1:var(--ramp-2);--heat-2:#ed7d86;--heat-3:var(--ramp-3);--heat-4:var(--ramp-4);--heat-5:var(--ramp-5);--heat-6:var(--ramp-6);
   --success:#1b6f44;--warning:#855600;--danger:#b0360f;--agent:#3d4bb8;--agent-wash:#eceefb;
   --c1:#ca4a5d;--c2:#257de0;--c3:#f2a600;
   --shadow:0 0 0 1px rgb(0 0 0/.08),0 12px 32px -8px rgb(0 0 0/.25);
@@ -42,23 +44,27 @@ svg.i.f{fill:currentColor;stroke:none}
 .ib{width:28px;height:28px;border-radius:8px;display:grid;place-items:center;color:var(--quiet)}
 .ib:hover{background:var(--ink-3);color:var(--chalk)} .ib[aria-pressed="true"]{background:var(--ink-3);color:var(--chalk)}
 .btn{height:28px;padding:0 10px;border-radius:8px;border:1px solid var(--outline);font-weight:500;white-space:nowrap}
-.btn:hover{background:var(--ink-3)} .btn.danger{color:var(--danger)} .btn.primary{background:var(--accent);border-color:var(--accent);color:#111013}
+.btn:hover{background:var(--ink-3)} .btn.danger{color:var(--danger)} .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
 .link{color:var(--accent-2);font-weight:500} .link:hover{text-decoration:underline}
 kbd{font:11px var(--mono);color:var(--quiet);border:1px solid var(--line-2);border-radius:4px;padding:0 4px}
+select,input.txt{font:inherit;color:var(--chalk);background:var(--ink-2);border:1px solid var(--outline);border-radius:8px;height:28px;padding:0 6px}
+.tg{display:inline-flex;border:1px solid var(--line-2);border-radius:8px;overflow:hidden;flex:none}
+.tg button{height:24px;padding:0 8px;font-size:12px;color:var(--quiet)} .tg button[aria-pressed="true"]{background:var(--ink-3);color:var(--chalk)}
 
 /* Top bar and status bar */
 .top{display:flex;align-items:center;gap:8px;padding:0 8px;border-bottom:1px solid var(--line)}
-.proj{display:flex;align-items:center;gap:6px;height:28px;padding:0 8px;border-radius:8px;font-weight:500}
+.proj{display:flex;align-items:center;gap:6px;height:28px;padding:0 8px;border-radius:8px;font-weight:500;min-width:0;white-space:nowrap} .proj span{overflow:hidden;text-overflow:ellipsis} .top .seg,.top .ib{flex:none}
 .proj:hover{background:var(--ink-3)}
 .cmd{flex:1;max-width:420px;margin:0 auto;height:28px;border-radius:8px;border:1px solid var(--line);background:var(--ink-2);
   display:flex;align-items:center;gap:8px;padding:0 8px;color:var(--quiet);text-align:left}
 .cmd span{flex:1}
 .lay{display:flex;gap:2px}
 .seg{display:none;border:1px solid var(--line-2);border-radius:8px;overflow:hidden}
-.seg button{height:26px;padding:0 10px;color:var(--quiet)} .seg button[aria-pressed="true"]{background:var(--ink-3);color:var(--chalk)}
+.seg button{height:26px;padding:0 10px;color:var(--quiet);display:inline-flex;align-items:center;gap:6px} .seg button[aria-pressed="true"]{background:var(--ink-3);color:var(--chalk)}
 .status{display:flex;align-items:center;gap:16px;padding:0 10px;border-top:1px solid var(--line);font-size:11px;color:var(--quiet);white-space:nowrap;overflow:hidden}
-.status button,.status span{display:inline-flex;align-items:center;gap:5px} .status svg.i{width:12px;height:12px}
-.status .sp{flex:1} .status .wait{color:var(--agent);font-weight:500}
+.status button,.status span{display:inline-flex;align-items:center;gap:5px} .status button{height:24px} .status svg.i{width:12px;height:12px}
+.vbar .ib,.pane header .ib{flex:none} .vbar .link,.pane header .link,.sum .link,.hrow .link,.you .link{min-height:24px;display:inline-flex;align-items:center}
+.status .sp{flex:1} .status .wait{color:var(--agent);font-weight:500} .status .proto{color:var(--warning);font-weight:500;flex:none}
 
 /* Shell */
 .main{display:grid;grid-template-columns:48px var(--sw) minmax(0,1fr) var(--aw);min-height:0;position:relative}
@@ -82,37 +88,53 @@ kbd{font:11px var(--mono);color:var(--quiet);border:1px solid var(--line-2);bord
 .row:hover{background:var(--ink-3)} .row[aria-current="true"]{background:var(--select-wash)}
 .row svg.i{color:var(--quiet)} .row .n{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .row .m{font-size:11px;color:var(--quiet)}
 .dot{width:6px;height:6px;border-radius:50%;background:var(--agent);flex:none}
+.sv{display:none;padding:8px 12px 0}
 
 /* Canvas */
 .tabs{display:flex;background:var(--ink);border-bottom:1px solid var(--line);overflow-x:auto}
 .tab{display:flex;align-items:center;gap:6px;height:36px;padding:0 10px 0 12px;border-right:1px solid var(--line);color:var(--quiet);white-space:nowrap;position:relative}
 .tab[aria-selected="true"]{background:var(--ink-2);color:var(--chalk)}
 .tab[aria-selected="true"]::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:2px;background:var(--accent)}
-.tab .x{width:18px;height:18px;border-radius:4px;display:grid;place-items:center;color:var(--quiet)} .tab .x:hover{background:var(--ink-4)} .tab .x svg{width:12px;height:12px}
+.tab:focus-visible{outline-offset:-2px}
+.tab .x{width:24px;height:24px;margin-right:-4px;border-radius:6px;display:grid;place-items:center;color:var(--quiet)} .tab .x:hover{background:var(--ink-4)} .tab .x svg{width:12px;height:12px}
 .vwrap{display:flex;min-height:0;position:relative}
-.viewer{flex:1;min-width:0;display:grid;grid-template-rows:36px minmax(0,1fr) auto}
+.viewer{flex:1;min-width:0;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:36px minmax(0,1fr) auto}
 .vbar{display:flex;align-items:center;gap:10px;padding:0 8px 0 14px;border-bottom:1px solid var(--line);white-space:nowrap;overflow:hidden}
+.vbar .who{overflow:hidden;text-overflow:ellipsis;min-width:0}
 .vbar b{font-weight:500} .vbar .sp{flex:1}
 .who{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--quiet)} .who.ag{color:var(--agent)} .who svg.i{width:12px;height:12px}
 .you-dot{width:8px;height:8px;border-radius:50%;background:var(--chalk);display:inline-block}
 .vbody{overflow:auto;padding:20px;position:relative}
-.selbar{display:flex;align-items:center;gap:8px;padding:6px 8px 6px 14px;border-top:1px solid var(--line);background:var(--select-wash)}
-.selbar .t{flex:1;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.selbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;padding:6px 8px 6px 14px;border-top:1px solid var(--line);background:var(--select-wash)}
+.selbar .t{flex:1 1 180px;min-width:0;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .selbar .btn{flex:none}
 .insp{width:300px;flex:none;border-left:1px solid var(--line);overflow:auto;padding:12px 14px;background:var(--ink-2)}
+.insp.over{position:absolute;right:0;top:0;bottom:0;z-index:10;box-shadow:var(--shadow)}
 .insp dl{display:grid;grid-template-columns:88px 1fr;gap:6px 8px;margin:8px 0 16px} .insp dt{color:var(--quiet)} .insp dd{margin:0;overflow-wrap:anywhere}
 
 /* Tracks */
+.tscroll{overflow-x:auto;padding-bottom:6px}
 .tracks{position:relative;display:inline-block;user-select:none;touch-action:none}
 .trow{display:flex;align-items:center;height:26px;margin-bottom:6px}
-.tlabel{width:150px;flex:none;font-size:12px;color:var(--quiet);padding-right:10px;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tlabel{width:150px;flex:none;align-self:stretch;display:flex;align-items:center;justify-content:flex-end;font-size:12px;color:var(--quiet);padding-right:10px;white-space:nowrap;overflow:hidden;position:sticky;left:0;z-index:2;background:var(--ink-2)}
 .cells{display:flex}
 .cell{width:14px;height:22px;flex:none;display:grid;place-items:center;font:12px/1 var(--mono);box-shadow:inset -1px 0 0 var(--ink-2)}
 .cell.r{height:14px;font-size:10px;color:var(--quiet);box-shadow:none;justify-items:start;overflow:visible;white-space:nowrap}
 .cell.b{align-items:end;box-shadow:none} .cell.b i{display:block;width:10px;border-radius:2px 2px 0 0;background:var(--accent)}
+.cell.cur{box-shadow:inset 0 -2px 0 var(--chalk)}
 .band{position:absolute;top:18px;bottom:0;pointer-events:none;border-radius:4px}
-.band.sel{border:1.5px solid var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent)}
-.band.mark{border:1.5px dashed var(--agent);pointer-events:auto}
-.band.mark .chip{position:absolute;top:-24px;left:-1px;background:var(--agent-wash);border-color:var(--agent);color:var(--agent);cursor:pointer}
+.band.sel{border:1.5px solid var(--select);background:color-mix(in srgb,var(--select) 14%,transparent)}
+.band.mark{border:1.5px dashed var(--agent);box-shadow:0 0 0 1px var(--ink-2),inset 0 0 0 1px var(--ink-2)}
+.band.mark .chip{position:absolute;top:-28px;left:-1px;height:26px;background:var(--agent-wash);border-color:var(--agent);color:var(--agent);pointer-events:auto;padding-right:0}
+.band.mark .chip button{display:inline-flex;align-items:center;gap:4px;height:24px;color:inherit;font-weight:500} .band.mark .chip svg.i{color:var(--agent)}
+.band.flash{border:1.5px solid var(--chalk);animation:flash 1.6s ease-out forwards} .fl{animation:flash 1.6s ease-out forwards}
+@keyframes flash{60%{opacity:1}to{opacity:0}}
+.struct{display:flex;flex-wrap:wrap;gap:12px;margin-top:10px}
+.pane{flex:1 1 280px;min-width:0;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--ink-2)}
+.pane header{display:flex;align-items:center;gap:8px;height:36px;padding:0 6px 0 12px;border-bottom:1px solid var(--line);white-space:nowrap;overflow:hidden}
+.pane header b{font-weight:500;flex:none} .pane header .sp{flex:1} .pane header span.cap{overflow:hidden;text-overflow:ellipsis;min-width:0} .pane header .link,.pane header .tg{flex:none}
+.pane svg.draw,.pane canvas{display:block;width:100%;height:300px;touch-action:none;user-select:none} .pane canvas{cursor:grab} .pane canvas:active{cursor:grabbing}
+.pane svg.draw [data-p]{cursor:pointer} .pane svg.draw text{pointer-events:none;user-select:none}
+.colorby{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin-top:16px;font-size:12px;color:var(--quiet)} 
 .key{display:flex;align-items:center;gap:8px;margin:14px 0 0 150px;font-size:12px;color:var(--quiet)}
 .key i{display:block;width:140px;height:8px;border-radius:4px}
 
@@ -120,7 +142,8 @@ kbd{font:11px var(--mono);color:var(--quiet);border:1px solid var(--line-2);bord
 .chip{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 6px;border-radius:6px;border:1px solid var(--line-2);background:var(--ink-3);
   font-size:12px;font-weight:500;white-space:nowrap;vertical-align:baseline;color:var(--chalk)}
 .chip svg.i{width:12px;height:12px;color:var(--quiet)} button.chip:hover{background:var(--ink-4)}
-.chip .x{margin-right:-3px;border-radius:4px;display:grid;place-items:center;width:14px;height:14px} .chip .x:hover{background:var(--ink-4)}
+.chip .x{margin-right:-6px;border-radius:6px;display:grid;place-items:center;width:24px;height:24px;color:var(--quiet)} .chip .x:hover{background:var(--ink-4);color:var(--chalk)}
+.tray .chip{height:26px} .tray .chip[data-live]{border-color:var(--select)}
 .card{display:flex;align-items:center;gap:10px;border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin:10px 0;background:var(--ink-2)}
 .card .th{width:40px;height:40px;border-radius:6px;background:var(--paper);display:grid;place-items:center;flex:none}
 .card .b{flex:1;min-width:0}
@@ -129,7 +152,7 @@ kbd{font:11px var(--mono);color:var(--quiet);border:1px solid var(--line-2);bord
 .ahead{display:flex;align-items:center;gap:8px;padding:0 8px 0 14px;border-bottom:1px solid var(--line)}
 .ahead .t{flex:1;min-width:0} .ahead .t b{display:block;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .turns{overflow:auto;padding:16px max(14px,calc((100% - 720px)/2));scroll-behavior:smooth}
-.you{margin:0 0 14px 36px;background:var(--ink-3);border-radius:10px;padding:8px 12px;line-height:1.9}
+.you{margin:0 0 14px 36px;background:var(--ink-3);border-radius:10px;padding:8px 12px;line-height:1.9} .you.held{border:1px dashed var(--line-2);background:none} .you .cap{line-height:1.45}
 .at{margin:0 0 18px}
 .prose{font-size:14px;line-height:1.55;max-width:72ch} .prose p{margin:8px 0}
 .act{display:flex;align-items:center;gap:6px;color:var(--quiet);font-size:12px;height:24px;border-radius:6px;padding:0 4px;margin-left:-4px}
@@ -142,7 +165,7 @@ kbd{font:11px var(--mono);color:var(--quiet);border:1px solid var(--line-2);bord
 .req{margin:0 max(14px,calc((100% - 720px)/2)) 10px;border:1px solid var(--agent);border-radius:10px;background:var(--agent-wash);padding:10px 12px}
 .req h3{margin:0 0 6px;font-size:13px;font-weight:500;display:flex;align-items:center;gap:6px;color:var(--agent)}
 .req pre{margin:6px 0;padding:8px;border-radius:6px;background:var(--ink-2);border:1px solid var(--line);white-space:pre-wrap;overflow-wrap:anywhere}
-.req .opts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px} .req .btn{background:var(--ink-2)}
+.req .opts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px} .req .btn{background:var(--ink-2)} .req label{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px} .req input{flex:1;min-width:140px}
 .comp{margin:0 max(14px,calc((100% - 720px)/2)) 14px;border:1px solid var(--outline);border-radius:10px;background:var(--ink-2)}
 .comp:focus-within{border-color:var(--ring)}
 .tray{display:flex;flex-wrap:wrap;gap:6px;padding:8px 10px 0} .tray:empty{display:none} .chip.view{color:var(--quiet);border-style:dashed}
@@ -150,7 +173,7 @@ kbd{font:11px var(--mono);color:var(--quiet);border:1px solid var(--line-2);bord
 .comp textarea::placeholder{color:var(--quiet)}
 .cfoot{display:flex;align-items:center;gap:10px;padding:4px 6px 6px 10px;font-size:12px;color:var(--quiet)} .cfoot .sp{flex:1}
 .cfoot span{display:inline-flex;align-items:center;gap:4px} .cfoot svg.i{width:12px;height:12px}
-.send{width:28px;height:28px;border-radius:8px;background:var(--accent);color:#111013;display:grid;place-items:center} .send.stop{background:var(--ink-4);color:var(--chalk)}
+.send{width:28px;height:28px;border-radius:8px;background:var(--accent);color:var(--on-accent);display:grid;place-items:center} .stopb{height:28px;padding:0 10px 0 8px;border-radius:8px;border:1px solid var(--outline);color:var(--chalk);display:inline-flex;align-items:center;gap:6px;font-weight:500} .stopb[hidden]{display:none}
 
 /* Dock */
 .dock{height:var(--dh);border-top:1px solid var(--line);display:grid;grid-template-rows:32px minmax(0,1fr);background:var(--ink-2)}
@@ -159,7 +182,7 @@ kbd{font:11px var(--mono);color:var(--quiet);border:1px solid var(--line-2);bord
 .dtabs button{height:24px;padding:0 8px;border-radius:6px;color:var(--quiet)} .dtabs button[aria-selected="true"]{color:var(--chalk);background:var(--ink-3)} .dtabs .sp{flex:1}
 .dbody{overflow:auto}
 .hrow{display:flex;align-items:center;gap:10px;height:28px;padding:0 14px;white-space:nowrap} .hrow:hover{background:var(--ink-3)}
-.hrow .a{width:150px;flex:none} .hrow .w{flex:1;overflow:hidden;text-overflow:ellipsis} .hrow .r{color:var(--quiet);font-size:12px}
+.hrow .a{width:200px;flex:none;overflow:hidden} .hrow .w{flex:1;overflow:hidden;text-overflow:ellipsis} .hrow .r{color:var(--quiet);font-size:12px}
 .term{padding:10px 14px;white-space:pre-wrap}
 
 /* Start, tool tabs, popover */
@@ -181,10 +204,11 @@ figure{margin:0} .paper{background:var(--paper);border-radius:10px;padding:16px;
   .main{grid-template-columns:48px 0 minmax(0,1fr) 0} .seg{display:inline-flex} .grip{display:none} .cmd span,.cmd kbd{display:none} .cmd{flex:none;width:28px;border:0;padding:0;justify-content:center;margin:0}
   .main[data-main="agent"] .canvas,.main[data-main="canvas"] .agent{display:none}
   .main[data-main="agent"] .agent{grid-column:3;border-left:0}
-  .insp{position:absolute;right:0;top:0;bottom:0;z-index:10;box-shadow:var(--shadow)} #tAgent{display:none}
+  #tAgent{display:none}
 }
-@media (max-width:719px){.rail{display:none} .main{grid-template-columns:0 0 minmax(0,1fr) 0} .side{left:0} .tlabel{width:96px} .key{margin-left:96px}}
-@media (prefers-reduced-motion:reduce){.pulse{animation:none} .turns{scroll-behavior:auto} *{transition:none!important}}
+@media (max-width:1099px){.status .opt{display:none}}
+@media (max-width:719px){.rail{display:none} .main{grid-template-columns:0 0 minmax(0,1fr) 0} .side{left:0} .sv{display:block} .tlabel{width:124px} .key{margin-left:0} .status{gap:10px;overflow-x:auto;scrollbar-width:none}}
+@media (prefers-reduced-motion:reduce){.pulse,.band.flash,.fl{animation:none} .turns{scroll-behavior:auto} *{transition:none!important}}
 </style>
 </head>
 <body>
@@ -192,7 +216,7 @@ figure{margin:0} .paper{background:var(--paper);border-radius:10px;padding:16px;
   <button class="ib" id="tSide" aria-pressed="true" aria-label="Sidebar" title="Sidebar (Mod+B)"></button>
   <button class="proj" title="Switch project"><span>Riboswitch study</span></button>
   <button class="cmd" id="cmd" aria-haspopup="true"><span>Search or run a command</span><kbd>Mod K</kbd></button>
-  <div class="seg" role="group" aria-label="Main region"><button id="mCanvas" aria-pressed="true">Canvas</button><button id="mAgent" aria-pressed="false">Agent</button></div>
+  <div class="seg" role="group" aria-label="Main region"><button id="mCanvas" aria-pressed="true">Canvas</button><button id="mAgent" aria-pressed="false">Agent<span class="dot" id="mDot" hidden role="img" aria-label="a request is waiting"></span></button></div>
   <span class="lay">
     <button class="ib" id="tDock" aria-pressed="false" aria-label="Dock" title="Dock (Mod+J)"></button>
     <button class="ib" id="tAgent" aria-pressed="true" aria-label="Agent panel" title="Agent panel (Mod+Shift+A)"></button>
@@ -208,16 +232,16 @@ figure{margin:0} .paper{background:var(--paper);border-radius:10px;padding:16px;
     <span class="grow"></span>
     <button class="ib" id="rSet" aria-label="Settings" title="Settings"></button>
   </nav>
-  <aside class="side" id="side" aria-label="Sidebar"></aside>
+  <aside class="side" id="side" aria-label="Sidebar" tabindex="-1"></aside>
   <div class="grip" id="gripS" role="separator" aria-orientation="vertical" aria-label="Resize sidebar" tabindex="0"></div>
 
   <main class="canvas" aria-label="Canvas">
     <div class="tabs" id="tabs" role="tablist"></div>
     <div class="vwrap">
-      <section class="viewer" id="viewer"></section>
-      <aside class="insp" id="insp" hidden aria-label="Inspector"></aside>
+      <section class="viewer" id="viewer" tabindex="-1" aria-label="Viewer"></section>
+      <aside class="insp" id="insp" hidden aria-label="Inspector" tabindex="-1"></aside>
     </div>
-    <section class="dock" id="dock" hidden aria-label="Dock">
+    <section class="dock" id="dock" hidden aria-label="Dock" tabindex="-1">
       <div class="dtabs" role="tablist">
         <button role="tab" data-d="history" aria-selected="true">History</button>
         <button role="tab" data-d="jobs" aria-selected="false">Jobs</button>
@@ -231,7 +255,7 @@ figure{margin:0} .paper{background:var(--paper);border-radius:10px;padding:16px;
   <div class="grip" id="gripA" role="separator" aria-orientation="vertical" aria-label="Resize agent panel" tabindex="0"></div>
   <section class="agent" aria-label="Agent panel">
     <div class="ahead">
-      <div class="t"><b>Feature 14647 and the aptamer loop</b><span class="cap quiet">Codex · signed in · session 2 of 2</span></div>
+      <div class="t"><b>Feature 14647 in RNA-001</b><span class="cap quiet">Codex · signed in · session 2 of 2</span></div>
       <button class="ib" aria-label="New session" title="New session" id="aNew"></button>
     </div>
     <div class="turns" id="turns" tabindex="0" aria-label="Conversation"></div>
@@ -243,310 +267,582 @@ figure{margin:0} .paper{background:var(--paper);border-radius:10px;padding:16px;
       <div class="cfoot">
         <span title="Runtime and model">Codex · default model</span>
         <span id="perm" title="Permission preset: edits and routine commands inside the project run; network and anything outside ask."></span>
-        <span class="sp"></span><kbd>Mod Enter</kbd>
-        <button class="send" id="send" aria-label="Send"></button>
+        <span class="sp"></span><button class="stopb" id="stop" hidden title="Stop the turn (Mod+.)"></button><kbd>Mod Enter</kbd>
+        <button class="send" id="send" aria-label="Send" title="Send (Mod+Enter)"></button>
       </div>
     </div>
   </section>
 </div>
 
-<footer class="status" id="status"></footer>
+<footer class="status" id="status" tabindex="-1" aria-label="Status bar"></footer>
 <div class="pop" id="pop" hidden role="menu" aria-label="Commands"></div>
 <div class="sr" aria-live="polite" id="say"></div><div class="sr" aria-live="assertive" id="alert"></div>
 
 <script>
 "use strict";
 const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const el = (h) => { const t = document.createElement("template"); t.innerHTML = h.trim(); return t.content.firstElementChild; };
+const esc = (t) => t.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const P = {
   spark: ["M8 1.5l1.6 4.4 4.4 1.6-4.4 1.6L8 13.5 6.4 9.1 2 7.5l4.4-1.6z", 1], stop: ["M4.5 4.5h7v7h-7z", 1],
   cog: ["M8 5.5a2.5 2.5 0 100 5 2.5 2.5 0 000-5zM8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4"],
   folder: ["M1.5 4.5a1 1 0 011-1h3L7 5h6.5a1 1 0 011 1v6a1 1 0 01-1 1h-11a1 1 0 01-1-1z"], file: ["M4 1.5h5l3 3v9a1 1 0 01-1 1H4a1 1 0 01-1-1v-11a1 1 0 011-1zM9 1.5v3h3"],
   table: ["M2 3h12v10H2zM2 6.5h12M2 10h12M6 3v10"], chart: ["M2 13.5h12M4 11V7M8 11V3.5M12 11V8.5"], seq: ["M2 8c2-5 4-5 6 0s4 5 6 0"],
   model: ["M8 1.5l5.5 3v7L8 14.5l-5.5-3v-7zM2.5 4.5L8 7.5l5.5-3M8 7.5v7"], search: ["M7 2.5a4.5 4.5 0 100 9 4.5 4.5 0 000-9zM10.5 10.5L14 14"],
-  tools: ["M2 4.5h7M12 4.5h2M2 11.5h2M7 11.5h7M10.5 3v3M5.5 10v3"], term: ["M2 3h12v10H2zM4.5 6l2 2-2 2M8 10h3.5"], x: ["M4 4l8 8M12 4l-8 8"],
+  tools: ["M2 4.5h7M12 4.5h2M2 11.5h2M7 11.5h7M10.5 3v3M5.5 10v3"], x: ["M4 4l8 8M12 4l-8 8"], hairpin: ["M5.5 14.5V8a2.5 2.5 0 115 0v6.5M5.5 11h5M5.5 13h5"],
   right: ["M6 4l4 4-4 4"], down: ["M4 6l4 4 4-4"], up: ["M8 13V3M4 7l4-4 4 4"], side: ["M2 3h12v10H2zM6 3v10"], dock: ["M2 3h12v10H2zM2 9.5h12"],
   apanel: ["M2 3h12v10H2zM10 3v10"], info: ["M8 1.5a6.5 6.5 0 100 13 6.5 6.5 0 000-13zM8 7.5v4M8 5v.2"], theme: ["M8 2a6 6 0 100 12A6 6 0 008 2zM8 2v12"],
-  shield: ["M8 1.5l5 2v4c0 3.5-2.2 5.8-5 7-2.8-1.2-5-3.5-5-7v-4z"], plus: ["M8 3v10M3 8h10"], net: ["M8 1.5a6.5 6.5 0 100 13 6.5 6.5 0 000-13zM1.5 8h13M8 1.5c2 2 2 11 0 13M8 1.5c-2 2-2 11 0 13"],
-  check: ["M3.5 8.5l3 3 6-7"],
+  shield: ["M8 1.5l5 2v4c0 3.5-2.2 5.8-5 7-2.8-1.2-5-3.5-5-7v-4z"], plus: ["M8 3v10M3 8h10"], minus: ["M3 8h10"], net: ["M8 1.5a6.5 6.5 0 100 13 6.5 6.5 0 000-13zM1.5 8h13M8 1.5c2 2 2 11 0 13M8 1.5c-2 2-2 11 0 13"],
+  check: ["M3.5 8.5l3 3 6-7"], eye: ["M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8zM8 6.2a1.8 1.8 0 100 3.6 1.8 1.8 0 000-3.6z"], warn: ["M8 2l6.5 11.5h-13zM8 6.5v3.5M8 12v.2"],
 };
 const ic = (n) => `<svg class="i${P[n][1] ? " f" : ""}" viewBox="0 0 16 16" aria-hidden="true"><path d="${P[n][0]}"/></svg>`;
-const kind = { dataset: "table", record: "seq", model: "model", feature: "spark", run: "cog", figure: "chart", doc: "file", file: "file", cluster: "chart", tool: "tools" };
-const chip = (k, label, extra = "") => `<button class="chip" data-ref="${label}">${ic(kind[k])}${label}${extra}</button>`;
-const WHO = { you: `<span class="who"><span class="you-dot"></span>You</span>`, agent: `<span class="who ag">${ic("spark")}Agent (Codex)</span>`, job: `<span class="who">${ic("cog")}Job</span>` };
+const kind = { dataset: "table", record: "seq", model: "model", feature: "spark", run: "cog", figure: "chart", doc: "file", file: "file", cluster: "chart", tool: "tools", s2: "hairpin", s3: "model" };
+const chip = (k, label) => `<button class="chip" data-ref="${label}">${ic(kind[k])}${label}</button>`;
+const WHO = {
+  you: `<span class="who"><span class="you-dot"></span>You</span>`,
+  agent: `<span class="who ag">${ic("spark")}Agent · Codex, session 2</span>`,
+  studio: `<span class="who">${ic("cog")}Studio · job</span>`,
+  maybe: `<span class="who">${ic("spark")}Probably the agent</span>`,
+};
 
-/* Invented data, from a fixed seed so every load looks the same. */
+/* Invented data, from a fixed seed so every load looks the same. Nothing here is a result. */
 let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-const N = 72, SEQ = Array.from({ length: N }, () => "ACGU"[Math.floor(rnd() * 4)]);
-const bump = (c, w, h) => Array.from({ length: N }, (_, i) => Math.max(0, Math.min(1, h * Math.exp(-((i + 1 - c) ** 2) / (2 * w * w)) + rnd() * 0.12)));
-const F1 = bump(43, 5, 1), F2 = bump(15, 4, 0.8), REACT = Array.from({ length: N }, () => 0.15 + rnd() * 0.85);
+const N = 72, PT = new Int16Array(N + 3); PT[0] = N;                      // PT[i] is the partner of position i, or 0
+for (const [i, j, len] of [[1, 72, 7], [10, 30, 7], [34, 60, 8]]) for (let k = 0; k < len; k++) { PT[i + k] = j - k; PT[j - k] = i + k; }
+const SEQ = Array.from({ length: N }, () => "ACGU"[Math.floor(rnd() * 4)]);
+for (let i = 1; i <= N; i++) if (PT[i] > i) SEQ[PT[i] - 1] = { A: "U", U: "A", G: "C", C: "G" }[SEQ[i - 1]];
+const bump = (c, w, h) => Array.from({ length: N }, (_, i) => clamp(h * Math.exp(-((i + 1 - c) ** 2) / (2 * w * w)) + rnd() * 0.12, 0, 1));
+const F1 = bump(43, 5, 1), F2 = bump(15, 4, 0.8), REACT = Array.from({ length: N }, (_, i) => (PT[i + 1] ? 0.05 + rnd() * 0.2 : 0.45 + rnd() * 0.5));
+const TRACK = { f1: ["SAE feature 14647", F1], f2: ["SAE feature 2210", F2], react: ["Predicted reactivity", REACT] };
+const mean = (a) => a.reduce((x, y) => x + y, 0) / a.length;
+const MARK = [35, 52], IN = mean(F1.slice(MARK[0] - 1, MARK[1])).toFixed(2), OUT = mean(F1.filter((_, i) => i + 1 < MARK[0] || i + 1 > MARK[1])).toFixed(2);
+const BARS = [0.21, 0.74, 0.33];
 const CL = [["A", 38, 170, 150], ["B", 41, 430, 130], ["C", 33, 320, 290]].map(([name, n, cx, cy], k) => ({ name, n, k,
   pts: Array.from({ length: n }, () => [cx + (rnd() + rnd() + rnd() - 1.5) * 90, cy + (rnd() + rnd() + rnd() - 1.5) * 70]) }));
 
-const S = { theme: "dark", side: "explorer", tabs: [{ id: "tracks", k: "record", t: "RNA-001" }, { id: "map", k: "figure", t: "Embedding map" }], tab: "tracks",
-  sel: null, cluster: null, mark: false, insp: false, dock: "history", unseen: new Set(), fig: false, running: null, requests: 0,
-  hist: [["agent", "Changed <b>analysis.py</b>", "r13 · 4 min ago"], ["job", "Atlas inspection of <b>RNA-001</b> finished", "run 12 · r12 · 9 min ago"], ["you", "Imported <b>riboswitch-set.csv</b> (412 records)", "r9 · 31 min ago"]] };
-
-/* Theme and heat scale: low values sit nearest the surface in both themes. */
-const cssv = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
-function heat(v) {
-  const names = S.theme === "dark" ? ["--ink-3", "--ramp-6", "--ramp-5", "--ramp-4", "--ramp-3", "--ramp-2", "--ramp-1"] : ["--ink-3", "--ramp-2", "--ramp-3", "--ramp-4", "--ramp-5", "--ramp-6"];
-  const st = names.map((n) => rgb(cssv(n))), x = v * (st.length - 1), i = Math.min(st.length - 2, Math.floor(x)), f = x - i;
-  return `rgb(${st[i].map((c, j) => Math.round(c + (st[i + 1][j] - c) * f)).join(",")})`;
+/* 2D drawing of a secondary structure: every loop is a regular polygon with unit edges. */
+function layout2d(pt) {
+  const n = pt[0], angle = new Float64Array(n + 5), PI = Math.PI, H = PI / 2;
+  const loop = (i, j) => {
+    let count = 2, r = 0; const rem = [0], iOld = i - 1; j++;
+    while (i !== j) {
+      const partner = pt[i] || 0;
+      if (!partner || i === 0) { i++; count++; continue; }
+      count += 2; let k = i, l = partner; rem[++r] = k; rem[++r] = l; i = partner + 1;
+      const sk = k, sl = l; let ladder = 0;
+      do { k++; l--; ladder++; } while (pt[k] === l);
+      let fill = ladder - 2;
+      if (ladder >= 2) {
+        angle[sk + 1 + fill] += H; angle[sl - 1 - fill] += H; angle[sk] += H; angle[sl] += H;
+        if (ladder > 2) for (; fill >= 1; fill--) { angle[sk + fill] = PI; angle[sl - fill] = PI; }
+      }
+      loop(k, l);
+    }
+    const polygon = PI * (count - 2) / count; rem[++r] = j;
+    let begin = iOld < 0 ? 0 : iOld;
+    for (let v = 1; v <= r; v++) {
+      const diff = rem[v] - begin;
+      for (let f = 0; f <= diff; f++) angle[begin + f] += polygon;
+      if (v > r) break; begin = rem[++v];
+    }
+  };
+  loop(0, n + 1);
+  const x = [0], y = [0]; let alpha = 0;
+  for (let i = 1; i <= n; i++) { x[i] = x[i - 1] + Math.cos(alpha); y[i] = y[i - 1] + Math.sin(alpha); alpha += PI - angle[i + 1]; }
+  return Array.from({ length: n }, (_, i) => [x[i], y[i]]);
 }
-function setTheme(t) { S.theme = t; document.documentElement.dataset.theme = t; renderViewer(); }
+/* An invented 3D model: each stem is wound into a double helix around its axis in the drawing, and loops are blended in. */
+function model3d(pt, xy, R = 1.15, twist = 0.57) {
+  const n = pt[0], off = Array(n).fill(null), M = xy.map(([x, y]) => [x, y, 0]);
+  for (let i = 1; i <= n; i++) {
+    const j = pt[i]; if (!j || j < i) continue;
+    let k = 0, a = i; while (a > 1 && pt[a - 1] === pt[a] + 1) { a--; k++; }
+    const [x1, y1] = xy[i - 1], [x2, y2] = xy[j - 1], mx = (x1 + x2) / 2, my = (y1 + y2) / 2, d = Math.hypot(x1 - x2, y1 - y2) || 1;
+    const px = (x1 - x2) / d, py = (y1 - y2) / d, c = R * Math.cos(k * twist), s = R * Math.sin(k * twist);
+    M[i - 1] = [mx + c * px, my + c * py, s]; M[j - 1] = [mx - c * px, my - c * py, -s];
+    off[i - 1] = [M[i - 1][0] - x1, M[i - 1][1] - y1, s]; off[j - 1] = [M[j - 1][0] - x2, M[j - 1][1] - y2, -s];
+  }
+  for (let i = 0; i < n; i++) {
+    if (off[i]) continue; const a = i - 1; let b = i; while (b < n && !off[b]) b++;
+    const oa = a >= 0 ? off[a] : [0, 0, 0], ob = b < n ? off[b] : [0, 0, 0];
+    for (let q = i; q < b; q++) { const f = (q - a) / (b - a); M[q] = [xy[q][0] + oa[0] + (ob[0] - oa[0]) * f, xy[q][1] + oa[1] + (ob[1] - oa[1]) * f, oa[2] + (ob[2] - oa[2]) * f + Math.sin(Math.PI * f) * 0.9]; }
+    i = b - 1;
+  }
+  return M;
+}
+const XY = layout2d(PT), XYZ = model3d(PT, XY);
+const BOX = XY.reduce((b, [x, y]) => [Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], x), Math.max(b[3], y)], [9e9, 9e9, -9e9, -9e9]);
+const CEN = [0, 1, 2].map((q) => mean(XYZ.map((p) => p[q]))), SPAN = Math.max(BOX[2] - BOX[0], BOX[3] - BOX[1]) + 3;
+
+/* State. S.sel is the one current selection of the project: a region of RNA-001 or a cluster of the map. */
+const S = { theme: "dark", side: "explorer", tabs: [{ id: "tracks", k: "record", t: "RNA-001" }, { id: "map", k: "figure", t: "Embedding map" }], tab: "tracks",
+  sel: null, anchor: 1, cur: 1, flash: null, views: { s2: true, s3: true }, draw: "planar", colorBy: "f1", cam: { yaw: 0.5, pitch: -0.35, zoom: 1 },
+  mark: false, markHidden: false, insp: false, dock: "history", unseen: new Set(), fig: 0, running: null, request: null, grant: false, held: null, rev: 13,
+  hist: [["maybe", "Changed <b>analysis.py</b> outside Studio's tools", "r13 · 4 min ago"], ["studio", "Atlas inspection of <b>RNA-001</b> finished", "run 12 · r12 · 9 min ago"],
+    ["you", "Imported <b>rna-001.dbn</b> and <b>rna-001-model.cif</b>", "r10 · 30 min ago"], ["you", "Imported <b>riboswitch-set.csv</b> (412 records)", "r9 · 31 min ago"]] };
+const region = () => (S.sel && S.sel.k === "region" ? S.sel : null);
+const inSel = (p) => { const r = region(); return !!r && p >= r.a && p <= r.b; };
+const inMark = (p) => S.mark && !S.markHidden && p >= MARK[0] && p <= MARK[1];
+const inFlash = (p) => !!S.flash && p >= S.flash[0] && p <= S.flash[1];
+const span = (a, b) => (a === b ? `${a}` : `${a}-${b}`);
+
+/* Theme and the heat scale: low values sit nearest the surface in both themes. */
+const cssv = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const rgb = (h) => (h.length === 4 ? [1, 2, 3].map((i) => parseInt(h[i] + h[i], 16)) : [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)));
+let STOPS = [];
+const readTheme = () => { STOPS = [0, 1, 2, 3, 4, 5, 6].map((i) => rgb(cssv("--heat-" + i))); };
+function heatRgb(v) { const x = clamp(v, 0, 1) * 6, i = Math.min(5, Math.floor(x)), f = x - i; return STOPS[i].map((c, j) => Math.round(c + (STOPS[i + 1][j] - c) * f)); }
+const heat = (v) => `rgb(${heatRgb(v).join(",")})`;
+const lum = (c) => { const [r, g, b] = c.map((v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+const inkOn = (c) => (lum(c) > 0.3 ? "#111013" : "#f3f1ee");
+const valueAt = (p) => (S.colorBy === "none" ? null : TRACK[S.colorBy][1][p - 1]);
+function setTheme(t) { S.theme = t; document.documentElement.dataset.theme = t; readTheme(); renderViewer(); }
 
 /* Sidebar */
-const TREE = [["Data", [["dataset", "riboswitch-set.csv", "412"], ["record", "RNA-001", "72 nt", "tracks"]]], ["Models", [["model", "160M-Beta", ""], ["feature", "SAE-Feature-14647", ""]]],
-  ["Runs", [["run", "Experiment-004", "probe"]]], ["Artifacts", [["figure", "Embedding map", "", "map"], ["figure", "Figure-2", "", "fig"], ["doc", "cluster-summary.md", ""]]], ["Files", [["file", "analysis.py", ""]]]];
-const TOOLS = ["Single sequence", "Predict", "Train", "Compare", "Atlas"];
+const TREE = [["Data", [["dataset", "riboswitch-set.csv", "412"], ["record", "RNA-001", "72 nt", "tracks"], ["s2", "rna-001.dbn", "2D", "tracks:s2"], ["s3", "rna-001-model.cif", "3D", "tracks:s3"]]],
+  ["Models", [["model", "Demo model", ""], ["feature", "SAE-Feature-14647", ""]]], ["Runs", [["run", "Experiment-004", "probe"]]],
+  ["Artifacts", [["figure", "Embedding map", "", "map"], ["figure", "Figure-2", "", "fig"], ["doc", "cluster-summary.md", ""]]], ["Files", [["file", "analysis.py", ""]]]];
+const TOOLS = ["Single sequence", "Predict", "Train", "Compare", "Atlas", "Structure"];
 function renderSide() {
-  const s = $("#side");
-  if (S.side === "tools") s.innerHTML = `<h2>Manual tools</h2>` + TOOLS.map((t) => `<button class="row" data-tool="${t}">${ic("tools")}<span class="n">${t}</span></button>`).join("") + `<p class="cap quiet" style="padding:8px 12px">Each tool opens as a tab and keeps its version 1 layout.</p>`;
-  else if (S.side === "search") s.innerHTML = `<h2>Search</h2><p class="cap quiet" style="padding:0 12px">Names and contents of everything in the project. Not built in this prototype.</p>`;
-  else s.innerHTML = TREE.map(([g, rows]) => `<h2>${g}</h2>` + rows.filter((r) => r[1] !== "Figure-2" || S.fig).map(([k, n, m, tab]) =>
-    `<button class="row" draggable="true" data-ref="${n}" data-k="${k}" ${tab ? `data-open="${tab}"` : ""} ${tab === S.tab ? 'aria-current="true"' : ""}>${ic(kind[k])}<span class="n">${n}</span>${S.unseen.has(tab) ? '<span class="dot" role="img" aria-label="changed by the agent, not yet viewed"></span>' : ""}<span class="m">${m}</span></button>`).join("")).join("");
+  const s = $("#side"), views = [["explorer", "Explorer"], ["tools", "Tools"], ["search", "Search"]];
+  const sv = `<div class="sv"><span class="tg" role="group" aria-label="Sidebar view">${views.map(([v, n]) => `<button data-sv="${v}" aria-pressed="${S.side === v}">${n}</button>`).join("")}</span></div>`;
+  if (S.side === "tools") s.innerHTML = sv + `<h2>Manual tools</h2>` + TOOLS.map((t) => `<button class="row" data-tool="${t}">${ic(t === "Structure" ? "hairpin" : "tools")}<span class="n">${t}</span></button>`).join("") + `<p class="cap quiet" style="padding:8px 12px">Each tool opens as a tab, adapted from its version 1 page. Structure is new in version 2.</p>`;
+  else if (S.side === "search") s.innerHTML = sv + `<h2>Search</h2><p class="cap quiet" style="padding:0 12px">Names and contents of everything in the project. Not built in this prototype.</p>`;
+  else s.innerHTML = sv + TREE.map(([g, rows]) => `<h2>${g}</h2>` + rows.filter((r) => r[1] !== "Figure-2" || S.fig).map(([k, n, m, open]) =>
+    `<button class="row" draggable="true" data-ref="${n}" data-k="${k}" ${open ? `data-open="${open}"` : ""} ${open === S.tab ? 'aria-current="true"' : ""}>${ic(kind[k])}<span class="n">${n}</span>${S.unseen.has(open) ? '<span class="dot" role="img" aria-label="changed, not yet viewed"></span>' : ""}<span class="m">${m}</span></button>`).join("")).join("");
   for (const [id, v] of [["rExp", "explorer"], ["rTools", "tools"], ["rSearch", "search"]]) $("#" + id).setAttribute("aria-pressed", S.side === v);
 }
 $("#side").addEventListener("click", (e) => {
+  const v = e.target.closest("[data-sv]"); if (v) { S.side = v.dataset.sv; renderSide(); return; }
   const r = e.target.closest(".row"); if (!r) return;
-  if (r.dataset.tool) openTab({ id: "tool:" + r.dataset.tool, k: "tool", t: r.dataset.tool });
-  else if (r.dataset.open) openTab(S.tabs.find((t) => t.id === r.dataset.open) || { id: "fig", k: "figure", t: "Figure-2" });
+  if (r.dataset.tool) openTool(r.dataset.tool);
+  else if (r.dataset.open) { const [id, view] = r.dataset.open.split(":"); if (view) S.views[view] = true; openTab(S.tabs.find((t) => t.id === id) || TABS[id]); }
   else addChip(r.dataset.k, r.dataset.ref);
   if (innerWidth < 1280) toggle("side", false);
 });
 $("#side").addEventListener("dragstart", (e) => { const r = e.target.closest(".row"); if (r) e.dataTransfer.setData("text/plain", r.dataset.k + "|" + r.dataset.ref); });
 
 /* Tabs */
+const TABS = { tracks: { id: "tracks", k: "record", t: "RNA-001" }, map: { id: "map", k: "figure", t: "Embedding map" }, fig: { id: "fig", k: "figure", t: "Figure-2" } };
 function renderTabs() {
-  $("#tabs").innerHTML = S.tabs.map((t) => `<div class="tab" role="tab" tabindex="0" aria-selected="${t.id === S.tab}" data-id="${t.id}">${ic(kind[t.k])}<span>${t.t}</span>${S.unseen.has(t.id) ? '<span class="dot" role="img" aria-label="changed by the agent, not yet viewed"></span>' : ""}<button class="x" aria-label="Close ${t.t}">${ic("x")}</button></div>`).join("");
+  $("#tabs").innerHTML = S.tabs.map((t) => `<div class="tab" role="tab" tabindex="0" aria-selected="${t.id === S.tab}" data-id="${t.id}">${ic(kind[t.k])}<span>${t.t}</span>${S.unseen.has(t.id) ? '<span class="dot" role="img" aria-label="changed, not yet viewed"></span>' : ""}<button class="x" aria-label="Close ${t.t}">${ic("x")}</button></div>`).join("");
 }
 function openTab(t, background) {
   if (!S.tabs.some((x) => x.id === t.id)) S.tabs.push(t);
-  if (background && S.tabs.length > 1) S.unseen.add(t.id); else { S.tab = t.id; S.unseen.delete(t.id); }
-  renderTabs(); renderSide(); if (!background || S.tabs.length === 1) renderViewer();
+  if (background && S.tabs.length > 1 && S.tab !== t.id) S.unseen.add(t.id); else { S.tab = t.id; S.unseen.delete(t.id); }
+  renderTabs(); renderSide(); renderViewer();
 }
-$("#tabs").addEventListener("click", (e) => {
-  const tab = e.target.closest(".tab"); if (!tab) return; const id = tab.dataset.id;
-  if (e.target.closest(".x")) { S.tabs = S.tabs.filter((t) => t.id !== id); S.unseen.delete(id); if (S.tab === id) S.tab = S.tabs.length ? S.tabs[S.tabs.length - 1].id : null; renderTabs(); renderSide(); renderViewer(); }
-  else openTab(S.tabs.find((t) => t.id === id));
-});
-$("#tabs").addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.target.click(); } });
+function openTool(name) { if (name === "Structure") { S.views.s2 = S.views.s3 = true; openTab(S.tabs.find((t) => t.id === "tracks") || TABS.tracks); say("Structure views of RNA-001 opened"); } else openTab({ id: "tool:" + name, k: "tool", t: name }); }
+function closeTab(id) {
+  S.tabs = S.tabs.filter((t) => t.id !== id); S.unseen.delete(id); if (S.tab === id) S.tab = S.tabs.length ? S.tabs[S.tabs.length - 1].id : null;
+  renderTabs(); renderSide(); renderViewer(); if (!S.tabs.length && main.dataset.agent === "1" && innerWidth >= 960) $("#msg").focus();
+}
+$("#tabs").addEventListener("click", (e) => { const tab = e.target.closest(".tab"); if (!tab) return; if (e.target.closest(".x")) closeTab(tab.dataset.id); else openTab(S.tabs.find((t) => t.id === tab.dataset.id)); });
+$("#tabs").addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && e.target.classList.contains("tab")) { e.preventDefault(); e.target.click(); } });
 
 /* Viewers */
-function vbar(title, rev, who, when) {
-  return `<div class="vbar"><b>${title}</b><span class="cap quiet">${rev}</span><span class="who ${who === "agent" ? "ag" : ""}">${who === "agent" ? ic("spark") + "Changed by the agent" : who === "job" ? ic("cog") + "Made by a job" : '<span class="you-dot"></span>Changed by you'} · ${when}</span><span class="sp"></span><button class="link cap">Compare</button><button class="ib" id="tInsp" aria-pressed="${S.insp}" aria-label="Inspector" title="Inspector (Mod+I)">${ic("info")}</button></div>`;
+function vbar(title, ver, who, when, extra = "") {
+  const w = who === "agent" ? `<span class="who ag">${ic("spark")}Changed by the agent · ${when}</span>` : who === "studio" ? `<span class="who">${ic("cog")}Made by a job · ${when}</span>` : `<span class="who"><span class="you-dot"></span>Changed by you · ${when}</span>`;
+  return `<div class="vbar"><b>${title}</b><span class="cap quiet">${ver}</span>${w}<span class="sp"></span>${extra}<button class="link cap" data-label="Compare">Compare</button><button class="ib" id="tInsp" aria-pressed="${S.insp}" aria-label="Inspector" title="Inspector (Mod+I)">${ic("info")}</button></div>`;
 }
-function selbar(text, k, label) {
-  return `<div class="selbar" role="status"><span class="t">${text}</span><button class="btn" data-add="${k}|${label}">Add to message <kbd>Mod L</kbd></button><button class="btn" data-copy>Copy reference</button><button class="btn" data-insp>Inspect</button><button class="ib" data-clear aria-label="Clear selection">${ic("x")}</button></div>`;
+function selbar(text) {
+  return `<div class="selbar" role="status"><span class="t">${text}</span><button class="btn" data-add>Add to message <kbd>Mod L</kbd></button><button class="btn" data-copy>Copy reference</button><button class="btn" data-insp>Inspect</button><button class="ib" data-clear aria-label="Clear selection">${ic("x")}</button></div>`;
+}
+const baseTitle = (p) => `${SEQ[p - 1]}${p}${PT[p] ? ` · paired with ${SEQ[PT[p] - 1]}${PT[p]}` : " · unpaired"}${S.colorBy === "none" ? "" : ` · ${TRACK[S.colorBy][0]} ${valueAt(p).toFixed(2)}`}`;
+function draw2d() {
+  const pad = 1.6, w = BOX[2] - BOX[0] + 2 * pad, h = BOX[3] - BOX[1] + 2 * pad, r = region();
+  const path = (a, b) => XY.slice(a - 1, b).map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(2)} ${y.toFixed(2)}`).join("");
+  const u = [XY[0][0] - XY[N - 1][0], XY[0][1] - XY[N - 1][1]];
+  let o = `<svg class="draw" id="s2" tabindex="0" role="application" viewBox="${(BOX[0] - pad).toFixed(2)} ${(BOX[1] - pad).toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)}" aria-label="2D structure of RNA-001: three stems and their loops. Arrow keys move along the sequence, Shift and arrow keys select.">`;
+  if (r) o += `<path d="${path(r.a, r.b)}" fill="none" stroke="var(--select)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" opacity=".3"/>`;
+  o += `<path d="${path(1, N)}" fill="none" stroke="var(--line-2)" stroke-width=".16"/>`;
+  for (let i = 1; i <= N; i++) if (PT[i] > i) o += `<path d="M${XY[i - 1].join(" ")}L${XY[PT[i] - 1].join(" ")}" stroke="var(--quiet)" stroke-width=".1"/>`;
+  XY.forEach(([x, y], i) => {
+    const p = i + 1, v = valueAt(p), c = v == null ? rgb(cssv("--ink-3")) : heatRgb(v);
+    if (inMark(p)) o += `<circle cx="${x}" cy="${y}" r=".62" fill="none" stroke="var(--ink-2)" stroke-width=".3"/><circle cx="${x}" cy="${y}" r=".62" fill="none" stroke="var(--agent)" stroke-width=".13" stroke-dasharray=".28 .2"/>`;
+    o += `<circle data-p="${p}" cx="${x}" cy="${y}" r=".44" fill="rgb(${c.join(",")})" stroke="${inSel(p) ? "var(--select)" : "var(--ink-2)"}" stroke-width="${inSel(p) ? 0.17 : 0.06}"><title>${baseTitle(p)}</title></circle><text x="${x}" y="${y + 0.19}" font-size=".52" font-weight="500" text-anchor="middle" fill="${inkOn(c)}">${SEQ[i]}</text>`;
+    if (inFlash(p)) o += `<circle class="fl" cx="${x}" cy="${y}" r=".66" fill="none" stroke="var(--chalk)" stroke-width=".14"/>`;
+    if (p === S.cur) o += `<circle cx="${x}" cy="${y}" r=".56" fill="none" stroke="var(--chalk)" stroke-width=".06"/>`;
+  });
+  o += `<text x="${XY[0][0] + u[0] * 1.1}" y="${XY[0][1] + u[1] * 1.1 + 0.2}" font-size=".6" text-anchor="middle" fill="var(--quiet)">5′</text><text x="${XY[N - 1][0] - u[0] * 1.1}" y="${XY[N - 1][1] - u[1] * 1.1 + 0.2}" font-size=".6" text-anchor="middle" fill="var(--quiet)">3′</text>`;
+  return o + `</svg>`;
+}
+function drawArcs() {
+  const r = region(); let top = 0; for (let i = 1; i <= N; i++) if (PT[i] > i) top = Math.max(top, (PT[i] - i) / 2);
+  let o = `<svg class="draw" id="s2" tabindex="0" role="application" viewBox="-1 ${(-top - 1).toFixed(1)} ${N + 2} ${(top + 4).toFixed(1)}" aria-label="Arc diagram of RNA-001: each arc joins two paired positions. Arrow keys move along the sequence, Shift and arrow keys select.">`;
+  for (let i = 1; i <= N; i++) if (PT[i] > i) { const rr = (PT[i] - i) / 2; o += `<path d="M${i} 0A${rr} ${rr} 0 0 1 ${PT[i]} 0" fill="none" stroke="${inSel(i) || inSel(PT[i]) ? "var(--select)" : "var(--quiet)"}" stroke-width="${inSel(i) || inSel(PT[i]) ? 0.3 : 0.16}"/>`; }
+  for (let p = 1; p <= N; p++) { const v = valueAt(p), c = v == null ? rgb(cssv("--ink-3")) : heatRgb(v);
+    o += `<rect data-p="${p}" x="${p - 0.5}" y=".3" width="1" height="1.5" fill="rgb(${c.join(",")})" stroke="var(--ink-2)" stroke-width=".05"><title>${baseTitle(p)}</title></rect>`; }
+  if (S.mark && !S.markHidden) o += `<rect x="${MARK[0] - 0.5}" y=".15" width="${MARK[1] - MARK[0] + 1}" height="1.8" fill="none" stroke="var(--agent)" stroke-width=".14" stroke-dasharray=".5 .3"/>`;
+  if (r) o += `<rect x="${r.a - 0.5}" y=".15" width="${r.b - r.a + 1}" height="1.8" fill="none" stroke="var(--select)" stroke-width=".2"/>`;
+  if (S.flash) o += `<rect class="fl" x="${S.flash[0] - 0.5}" y="0" width="${S.flash[1] - S.flash[0] + 1}" height="2.1" fill="none" stroke="var(--chalk)" stroke-width=".2"/>`;
+  return o + `<text x="0" y="2.9" font-size="1" fill="var(--quiet)">1</text><text x="${N}" y="2.9" font-size="1" text-anchor="end" fill="var(--quiet)">${N}</text></svg>`;
+}
+let PROJ = [];
+function draw3d() {
+  const c = $("#s3"); if (!c) return; const dpr = devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight; if (!w || !h) return;
+  c.width = w * dpr; c.height = h * dpr; const g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+  const cy = Math.cos(S.cam.yaw), sy = Math.sin(S.cam.yaw), cp = Math.cos(S.cam.pitch), sp = Math.sin(S.cam.pitch), sc = Math.min(w, h) / SPAN * 1.15 * S.cam.zoom;
+  PROJ = XYZ.map(([x, y, z]) => { x -= CEN[0]; y -= CEN[1]; z -= CEN[2]; const x1 = x * cy + z * sy, z1 = -x * sy + z * cy, y1 = y * cp - z1 * sp, z2 = y * sp + z1 * cp, f = 1 + z2 / (SPAN * 2.4); return [w / 2 + x1 * sc * f, h / 2 + y1 * sc * f, z2, f]; });
+  const zs = PROJ.map((p) => p[2]), z0 = Math.min(...zs), z1 = Math.max(...zs), fog = (z) => 0.6 + 0.4 * (z - z0) / (z1 - z0 || 1), items = [];
+  for (let i = 0; i < N; i++) {
+    items.push([PROJ[i][2], "b", i]);
+    if (i < N - 1) items.push([(PROJ[i][2] + PROJ[i + 1][2]) / 2 - 0.01, "s", i, i + 1]);
+    if (PT[i + 1] > i + 1) items.push([(PROJ[i][2] + PROJ[PT[i + 1] - 1][2]) / 2 - 0.02, "p", i, PT[i + 1] - 1]);
+  }
+  items.sort((a, b) => a[0] - b[0]);
+  const col = { line: cssv("--line-2"), quiet: cssv("--quiet"), casing: cssv("--ink-2"), select: cssv("--select"), agent: cssv("--agent"), chalk: cssv("--chalk"), flat: rgb(cssv("--ink-3")) };
+  for (const [z, type, a, b] of items) {
+    g.globalAlpha = fog(z); g.setLineDash([]);
+    if (type !== "b") { g.beginPath(); g.moveTo(PROJ[a][0], PROJ[a][1]); g.lineTo(PROJ[b][0], PROJ[b][1]); g.lineCap = "round";
+      if (type === "s") { const on = inSel(a + 1) && inSel(b + 1); g.strokeStyle = on ? col.select : col.line; g.lineWidth = (on ? 4 : 3) * PROJ[a][3]; } else { g.strokeStyle = col.quiet; g.lineWidth = 1; }
+      g.stroke(); continue; }
+    const [x, y, , f] = PROJ[a], p = a + 1, r = 0.44 * sc * f, v = valueAt(p);
+    g.beginPath(); g.arc(x, y, r, 0, 7); g.fillStyle = `rgb(${(v == null ? col.flat : heatRgb(v)).join(",")})`; g.fill();
+    g.lineWidth = inSel(p) ? 2 : 1; g.strokeStyle = inSel(p) ? col.select : col.casing; g.stroke();
+    if (inMark(p)) { g.beginPath(); g.arc(x, y, r + 3, 0, 7); g.lineWidth = 3; g.strokeStyle = col.casing; g.stroke(); g.setLineDash([3, 2.5]); g.lineWidth = 1.5; g.strokeStyle = col.agent; g.stroke(); g.setLineDash([]); }
+    if (inFlash(p)) { g.beginPath(); g.arc(x, y, r + 5, 0, 7); g.lineWidth = 1.5; g.strokeStyle = col.chalk; g.stroke(); }
+  }
+  g.globalAlpha = 1;
+}
+function pick3d(e) {
+  const c = $("#s3"); if (!c) return null; const b = c.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top; let best = null;
+  PROJ.forEach(([px, py, z, f], i) => { const r = 0.44 * Math.min(b.width, b.height) / SPAN * 1.15 * S.cam.zoom * f + 4; if (Math.hypot(px - x, py - y) <= r && (!best || z > best[1])) best = [i + 1, z]; });
+  return best && best[0];
+}
+function recordView() {
+  const r = region(), cells = (a, f) => `<div class="cells">${a.map((x, i) => f(x, i)).join("")}</div>`, lw = innerWidth < 720 ? 124 : 150, at = (p) => lw + (p - 1) * 14;
+  const band = (cls, a, b, inner = "") => `<div class="band ${cls}" style="left:${at(a)}px;width:${(b - a + 1) * 14}px">${inner}</div>`;
+  const markOn = S.mark && !S.markHidden;
+  const tg = `<span class="tg" role="group" aria-label="Structure views"><button data-view="s2" aria-pressed="${S.views.s2}">2D structure</button><button data-view="s3" aria-pressed="${S.views.s3}">3D structure</button></span>`;
+  const heatRow = (key) => `<div class="trow"><span class="tlabel">${TRACK[key][0]}</span>${cells(TRACK[key][1], (x, i) => `<span class="cell" data-p="${i + 1}" style="background:${heat(x)}" title="Position ${i + 1} · ${x.toFixed(2)}"></span>`)}</div>`;
+  const panes = (S.views.s2 ? `<section class="pane" aria-label="2D structure"><header><b>2D structure</b><span class="cap quiet">invented · rna-001.dbn</span><span class="sp"></span><span class="tg" role="group" aria-label="Kind of drawing"><button data-draw="planar" aria-pressed="${S.draw === "planar"}">Drawing</button><button data-draw="arcs" aria-pressed="${S.draw === "arcs"}">Arcs</button></span></header>${S.draw === "planar" ? draw2d() : drawArcs()}</section>` : "")
+    + (S.views.s3 ? `<section class="pane" aria-label="3D structure"><header><b>3D structure</b><span class="cap quiet">invented · rna-001-model.cif</span><span class="sp"></span><button class="ib" data-cam="in" aria-label="Zoom in" title="Zoom in (+)">${ic("plus")}</button><button class="ib" data-cam="out" aria-label="Zoom out" title="Zoom out (−)">${ic("minus")}</button><button class="link cap" data-cam="reset" title="Reset the view (0)">Reset</button></header><canvas id="s3" tabindex="0" role="application" aria-label="3D model of RNA-001. Drag or use the arrow keys to turn it, plus and minus to zoom, 0 to reset. Click a residue to select it, Shift and click to extend. To select with the keyboard, use the tracks or the 2D drawing: the selection shows here too."></canvas></section>` : "");
+  const colour = S.views.s2 || S.views.s3 ? `<div class="colorby"><label for="colorBy">Colour structures by</label><select id="colorBy">${Object.entries(TRACK).map(([k, [n]]) => `<option value="${k}" ${S.colorBy === k ? "selected" : ""}>${n}</option>`).join("")}<option value="none" ${S.colorBy === "none" ? "selected" : ""}>Nothing</option></select><span>One selection shows in the tracks, the drawing and the model.</span></div>` : "";
+  return vbar("RNA-001", "version 12", "studio", "9 min ago", tg) + `<div class="vbody"><div class="tscroll"><div class="tracks" id="tracks" tabindex="0" role="application" aria-label="Tracks of RNA-001, 72 positions. Arrow keys move, Shift and arrow keys select, Enter selects one position.">
+    <div class="trow" style="height:14px;margin-top:${markOn ? 30 : 0}px"><span class="tlabel">Position</span>${cells(SEQ, (_, i) => `<span class="cell r">${(i + 1) % 10 === 1 ? i + 1 : ""}</span>`)}</div>
+    <div class="trow"><span class="tlabel">Sequence</span>${cells(SEQ, (c, i) => `<span class="cell${i + 1 === S.cur ? " cur" : ""}" data-p="${i + 1}">${c}</span>`)}</div>
+    <div class="trow"><span class="tlabel" title="Secondary structure in dot-bracket notation: a pair of brackets is a base pair, a dot is unpaired">Structure</span>${cells(SEQ, (_, i) => `<span class="cell quiet" data-p="${i + 1}" title="${baseTitle(i + 1)}">${!PT[i + 1] ? "." : PT[i + 1] > i + 1 ? "(" : ")"}</span>`)}</div>
+    ${heatRow("f1")}${heatRow("f2")}
+    <div class="trow"><span class="tlabel">Predicted reactivity</span>${cells(REACT, (x, i) => `<span class="cell b" data-p="${i + 1}" title="Position ${i + 1} · ${x.toFixed(2)}"><i style="height:${Math.round(x * 20)}px"></i></span>`)}</div>
+    ${r ? band("sel", r.a, r.b) : ""}${markOn ? band("mark", MARK[0], MARK[1], `<span class="chip">${ic("spark")}<button data-markref title="Marked by the agent. Click to refer to it in your message.">Most active region</button><button class="x" data-markx aria-label="Dismiss the agent's mark">${ic("x")}</button></span>`) : ""}${S.flash ? band("flash", S.flash[0], S.flash[1]) : ""}</div></div>
+    <div class="key"><span>0</span><i style="background:linear-gradient(90deg,${[0, .2, .4, .6, .8, 1].map(heat).join(",")})"></i><span>1 · the scale of the heat tracks and of the structure views</span></div>
+    ${colour}<div class="struct">${panes}</div>
+    <p class="cap quiet" style="margin:14px 0 0;max-width:72ch">Drag across positions, in the tracks or in the 2D drawing, to select a region; click a residue in the 3D model. The selection appears as a reference above the message field.</p></div>`
+    + (r ? selbar(`RNA-001 · ${r.a === r.b ? `position ${r.a}` : `positions ${r.a} to ${r.b}`} · ${r.b - r.a + 1} nt`) : "<div></div>");
+}
+function mapView() {
+  const on = S.sel && S.sel.k === "cluster" ? S.sel.c : null;
+  const shape = (k, x, y, sel) => { const a = `fill="var(--c${k + 1})" stroke="${sel ? "var(--chalk)" : "var(--ink-2)"}" stroke-width="${sel ? 1.5 : 1}"`; return k === 0 ? `<circle ${a} cx="${x}" cy="${y}" r="4.5"/>` : k === 1 ? `<rect ${a} x="${x - 4}" y="${y - 4}" width="8" height="8"/>` : `<path ${a} d="M${x} ${y - 5}l5 9h-10z"/>`; };
+  return vbar("Embedding map", "version 3", "you", "22 min ago") + `<div class="vbody"><div class="legend" role="group" aria-label="Clusters">${CL.map((c) => `<button data-cl="${c.k}" aria-pressed="${on === c.k}"><svg width="12" height="12" viewBox="-6 -6 12 12">${shape(c.k, 0, 0)}</svg>Cluster ${c.name} · ${c.n}</button>`).join("")}</div>
+    <svg viewBox="0 0 640 400" style="width:100%;max-width:760px;height:auto" role="img" aria-label="Embedding map of 112 sequences in three clusters">
+    <path d="M40 20v350h580" fill="none" stroke="var(--line)"/><text x="330" y="392" fill="var(--quiet)" font-size="11" text-anchor="middle">UMAP 1</text><text x="20" y="200" fill="var(--quiet)" font-size="11" text-anchor="middle" transform="rotate(-90 20 200)">UMAP 2</text>
+    ${CL.map((c) => `<g data-cl="${c.k}" style="cursor:pointer">${c.pts.map(([x, y]) => shape(c.k, +x.toFixed(1), +y.toFixed(1), on === c.k)).join("")}</g>`).join("")}
+    ${CL.map((c) => `<text x="${c.pts[0][0] > 400 ? 520 : c.k === 0 ? 70 : 400}" y="${c.k === 2 ? 370 : 50}" fill="var(--chalk)" font-size="12" font-weight="500">Cluster ${c.name}</text>`).join("")}</svg>
+    <p class="cap quiet" style="max-width:60ch">Click a cluster, or its name above, to select it. Three series use colour and shape together, so they stay apart without colour.</p></div>`
+    + (on != null ? selbar(`Cluster ${CL[on].name} · ${CL[on].n} sequences`) : "<div></div>");
+}
+function figView() {
+  const col = ["#ca4a5d", "#257de0", "#f2a600"];
+  return vbar("Figure-2", `version ${S.fig}`, "agent", "just now") + `<div class="vbody"><figure class="paper"><svg viewBox="0 0 420 260" width="420" style="max-width:100%;height:auto" role="img" aria-label="Mean activation of feature 14647 by cluster: A ${BARS[0]}, B ${BARS[1]}, C ${BARS[2]}">
+    <text x="16" y="22" font-size="13" font-weight="600" fill="#18161b">Mean activation of SAE feature 14647, by cluster</text><path d="M56 40v176h340" fill="none" stroke="#c9c5c0"/>
+    ${[0, .25, .5, .75].map((g) => `<text x="48" y="${220 - g * 220}" font-size="10" text-anchor="end" fill="#5f5a66">${g}</text>`).join("")}
+    ${BARS.map((x, i) => `<path d="M${96 + i * 104} 216v-${x * 220 - 4}a4 4 0 014-4h40a4 4 0 014 4v${x * 220 - 4}z" fill="${col[i]}"/><text x="${120 + i * 104}" y="${206 - x * 220}" font-size="11" text-anchor="middle" fill="#18161b">${x.toFixed(2)}</text><text x="${120 + i * 104}" y="234" font-size="11" text-anchor="middle" fill="#18161b">Cluster ${"ABC"[i]}</text>`).join("")}</svg></figure>
+    <p class="cap quiet" style="max-width:60ch">A figure for publication is drawn on white in both themes. The agent registered this one through Studio's workspace tools, so Studio knows who made it. A file an agent writes without telling Studio shows as “probably the agent”, as analysis.py does in History.</p></div><div></div>`;
+}
+function startView() {
+  return `<div></div><div class="vbody"><div class="start"><h1>Riboswitch study</h1><p class="quiet">412 sequences · 2 models · 1 experiment. Begin from a question, a workflow or a tool.</p>
+    <div class="grid3"><button class="tile" data-ask><b>Ask the agent</b><span class="cap quiet">Any question about this project, in your own words.</span></button><button class="tile" data-ask="Start the workflow: characterise an SAE feature across the dataset"><b>Start from a workflow</b><span class="cap quiet">An editable first message. Change it freely.</span></button><button class="tile" data-tools><b>Open a tool</b><span class="cap quiet">Single sequence, Predict, Train, Compare, Atlas, Structure.</span></button></div>
+    <p class="eyebrow">Recent</p>${chip("record", "RNA-001")} ${chip("figure", "Embedding map")}</div></div><div></div>`;
+}
+function toolView(t) {
+  return `<div class="vbar"><b>${t.t}</b><span class="cap quiet">manual tool</span></div><div class="vbody" tabindex="0" id="toolbody" aria-label="${t.t} tool"><div class="work"><div><p class="eyebrow">Settings</p><p class="quiet">The version 1 page for ${t.t} moves here, adapted to the width of a tab: its settings in this narrower column, its results beside them.</p><button class="btn primary" data-run>Run <kbd style="color:inherit;border-color:currentColor">Mod Enter</kbd></button></div><div><p class="eyebrow">Results</p><p class="quiet">Results are artifacts. They can be selected, referred to and inspected like anything the agent makes.</p></div></div></div><div></div>`;
 }
 function renderViewer() {
-  const v = $("#viewer"), t = S.tabs.find((x) => x.id === S.tab);
-  if (!t) { v.innerHTML = `<div></div><div class="vbody"><div class="start"><h1>Riboswitch study</h1><p class="quiet">412 sequences · 2 models · 1 experiment. Begin from a question, a workflow or a tool.</p>
-    <div class="grid3"><button class="tile" data-ask><b>Ask the agent</b><span class="cap quiet">Any question about this project, in your own words.</span></button><button class="tile" data-ask="Start the workflow: characterise an SAE feature across the dataset"><b>Start from a workflow</b><span class="cap quiet">An editable first message. Change it freely.</span></button><button class="tile" data-tool="Atlas"><b>Open a tool</b><span class="cap quiet">Single sequence, Predict, Train, Compare, Atlas.</span></button></div>
-    <p class="eyebrow">Recent</p>${chip("record", "RNA-001")} ${chip("figure", "Embedding map")}</div></div><div></div>`; renderInsp(); return; }
-  if (t.id === "tracks") {
-    const cells = (a, f) => `<div class="cells">${a.map((x, i) => f(x, i)).join("")}</div>`;
-    const sel = S.sel ? `<div class="band sel" style="left:${150 + (S.sel[0] - 1) * 14}px;width:${(S.sel[1] - S.sel[0] + 1) * 14}px"></div>` : "";
-    const mark = S.mark ? `<div class="band mark" style="left:${150 + 34 * 14}px;width:${18 * 14}px"><button class="chip" data-ref="RNA-001:35-52" title="Marked by the agent. Click to refer to it.">${ic("spark")}Predicted aptamer loop</button></div>` : "";
-    v.innerHTML = vbar("RNA-001", "revision 12", "job", "9 min ago") + `<div class="vbody"><div class="tracks" id="tracks" tabindex="0" role="application" aria-label="Tracks of RNA-001, 72 positions. Arrow keys move, Shift and arrow keys select.">
-      <div class="trow" style="height:14px;margin-top:${S.mark ? 26 : 0}px"><span class="tlabel">Position</span>${cells(SEQ, (_, i) => `<span class="cell r">${(i + 1) % 10 === 1 ? i + 1 : ""}</span>`)}</div>
-      <div class="trow"><span class="tlabel">Sequence</span>${cells(SEQ, (c, i) => `<span class="cell" data-p="${i + 1}">${c}</span>`)}</div>
-      <div class="trow"><span class="tlabel">SAE feature 14647</span>${cells(F1, (x, i) => `<span class="cell" data-p="${i + 1}" style="background:${heat(x)}" title="Position ${i + 1} · ${x.toFixed(2)}"></span>`)}</div>
-      <div class="trow"><span class="tlabel">SAE feature 2210</span>${cells(F2, (x, i) => `<span class="cell" data-p="${i + 1}" style="background:${heat(x)}" title="Position ${i + 1} · ${x.toFixed(2)}"></span>`)}</div>
-      <div class="trow"><span class="tlabel">Predicted reactivity</span>${cells(REACT, (x, i) => `<span class="cell b" data-p="${i + 1}" title="Position ${i + 1} · ${x.toFixed(2)}"><i style="height:${Math.round(x * 20)}px"></i></span>`)}</div>
-      ${sel}${mark}</div>
-      <div class="key"><span>0</span><i style="background:linear-gradient(90deg,${[0, .2, .4, .6, .8, 1].map(heat).join(",")})"></i><span>1 · activation</span></div>
-      <p class="cap quiet" style="margin:18px 0 0 150px;max-width:60ch">Drag across positions to select a region. The selection appears as a reference above the message field.</p></div>` +
-      (S.sel ? selbar(`RNA-001 · positions ${S.sel[0]} to ${S.sel[1]} · ${S.sel[1] - S.sel[0] + 1} nt`, "record", `RNA-001:${S.sel[0]}-${S.sel[1]}`) : "<div></div>");
-  } else if (t.id === "map") {
-    const shape = (k, x, y, on) => { const a = `class="s${k}" fill="var(--c${k + 1})" stroke="${on ? "var(--chalk)" : "var(--ink-2)"}" stroke-width="${on ? 1.5 : 1}"`; return k === 0 ? `<circle ${a} cx="${x}" cy="${y}" r="4.5"/>` : k === 1 ? `<rect ${a} x="${x - 4}" y="${y - 4}" width="8" height="8"/>` : `<path ${a} d="M${x} ${y - 5}l5 9h-10z"/>`; };
-    v.innerHTML = vbar("Embedding map", "revision 3", "you", "22 min ago") + `<div class="vbody"><div class="legend" role="group" aria-label="Clusters">${CL.map((c) => `<button data-cl="${c.k}"><svg width="12" height="12" viewBox="-6 -6 12 12">${shape(c.k, 0, 0)}</svg>Cluster ${c.name} · ${c.n}</button>`).join("")}</div>
-      <svg viewBox="0 0 640 400" style="width:100%;max-width:760px;height:auto" role="img" aria-label="Embedding map of 112 sequences in three clusters">
-      <path d="M40 20v350h580" fill="none" stroke="var(--line)"/><text x="330" y="392" fill="var(--quiet)" font-size="11" text-anchor="middle">UMAP 1</text><text x="20" y="200" fill="var(--quiet)" font-size="11" text-anchor="middle" transform="rotate(-90 20 200)">UMAP 2</text>
-      ${CL.map((c) => `<g data-cl="${c.k}" style="cursor:pointer">${c.pts.map(([x, y]) => shape(c.k, x.toFixed(1), y.toFixed(1), S.cluster === c.k)).join("")}</g>`).join("")}
-      ${CL.map((c) => `<text x="${c.pts[0][0] > 400 ? 520 : c.k === 0 ? 70 : 400}" y="${c.k === 2 ? 370 : 50}" fill="var(--chalk)" font-size="12" font-weight="500">Cluster ${c.name}</text>`).join("")}</svg>
-      <p class="cap quiet" style="max-width:60ch">Click a cluster to select it. Three series use colour and shape together, so they stay apart without colour.</p></div>` +
-      (S.cluster != null ? selbar(`Cluster ${CL[S.cluster].name} · ${CL[S.cluster].n} sequences`, "cluster", `Cluster-${CL[S.cluster].name}`) : "<div></div>");
-  } else if (t.id === "fig") {
-    const m = [0.21, 0.74, 0.33], col = ["#ca4a5d", "#257de0", "#f2a600"];
-    v.innerHTML = vbar("Figure-2", "revision 1", "agent", "just now") + `<div class="vbody"><figure class="paper"><svg viewBox="0 0 420 260" width="420" style="max-width:100%;height:auto" role="img" aria-label="Mean activation of feature 14647 by cluster: A 0.21, B 0.74, C 0.33">
-      <text x="16" y="22" font-size="13" font-weight="600" fill="#18161b">Mean activation of SAE feature 14647, by cluster</text><path d="M56 40v176h340" fill="none" stroke="#c9c5c0"/>
-      ${[0, .25, .5, .75].map((g) => `<text x="48" y="${220 - g * 220}" font-size="10" text-anchor="end" fill="#5f5a66">${g}</text>`).join("")}
-      ${m.map((x, i) => `<path d="M${96 + i * 104} 216v-${x * 220 - 4}a4 4 0 014-4h40a4 4 0 014 4v${x * 220 - 4}z" fill="${col[i]}"/><text x="${120 + i * 104}" y="${206 - x * 220}" font-size="11" text-anchor="middle" fill="#18161b">${x.toFixed(2)}</text><text x="${120 + i * 104}" y="234" font-size="11" text-anchor="middle" fill="#18161b">Cluster ${"ABC"[i]}</text>`).join("")}</svg></figure>
-      <p class="cap quiet" style="max-width:60ch">A figure for publication is drawn on white in both themes. This one was written by the agent's own script; Studio lists it because the file appeared in the project.</p></div><div></div>`;
-  } else v.innerHTML = `<div class="vbar"><b>${t.t}</b><span class="cap quiet">manual tool</span></div><div class="vbody"><div class="work"><div><p class="eyebrow">Settings</p><p class="quiet">The version 1 page for ${t.t} sits here unchanged: its settings on the left, its results on the right.</p><button class="btn primary">Run</button></div><div><p class="eyebrow">Results</p><p class="quiet">Results are artifacts. They can be selected, referred to and inspected like anything the agent makes.</p></div></div></div><div></div>`;
-  renderInsp();
+  const v = $("#viewer"), t = S.tabs.find((x) => x.id === S.tab), fid = document.activeElement && document.activeElement.id, keep = ["tracks", "s2", "s3", "colorBy", "toolbody"].includes(fid);
+  const ts = $(".tscroll"), left = ts ? ts.scrollLeft : 0, vb = $(".vbody", v), top = vb ? vb.scrollTop : 0;
+  v.innerHTML = !t ? startView() : t.id === "tracks" ? recordView() : t.id === "map" ? mapView() : t.id === "fig" ? figView() : toolView(t);
+  if ($(".tscroll")) $(".tscroll").scrollLeft = left; if ($(".vbody", v)) $(".vbody", v).scrollTop = top;
+  if (keep && $("#" + fid)) $("#" + fid).focus({ preventScroll: true });
+  draw3d(); renderInsp();
 }
-$("#viewer").addEventListener("click", (e) => {
-  const b = e.target.closest("button,[data-cl]"); if (!b) return;
-  if (b.id === "tInsp" || b.dataset.insp !== undefined) { S.insp = b.id === "tInsp" ? !S.insp : true; renderViewer(); }
-  else if (b.dataset.add) { const [k, l] = b.dataset.add.split("|"); addChip(k, l); $("#msg").focus(); }
-  else if (b.dataset.clear !== undefined) { S.sel = null; S.cluster = null; dropLive(); renderViewer(); }
-  else if (b.dataset.copy !== undefined) say("Reference copied");
-  else if (b.dataset.cl !== undefined) { S.cluster = +b.dataset.cl; liveChip("cluster", `Cluster-${CL[S.cluster].name}`); renderViewer(); }
-  else if (b.dataset.ask !== undefined) { $("#msg").value = b.dataset.ask; if (innerWidth < 960) setMain("agent"); $("#msg").focus(); }
-  else if (b.dataset.tool) openTab({ id: "tool:" + b.dataset.tool, k: "tool", t: b.dataset.tool });
-  else if (b.dataset.ref) refClick(b.dataset.ref);
-});
-/* Selecting a region: pointer drag, or Shift and arrow keys. */
-let anchor = null, cur = 1;
-const posOf = (e) => { const c = document.elementFromPoint(e.clientX, e.clientY); return c && c.dataset && c.dataset.p ? +c.dataset.p : null; };
-function setSel(a, b) { S.sel = [Math.min(a, b), Math.max(a, b)]; liveChip("record", `RNA-001:${S.sel[0]}-${S.sel[1]}`); const sc = $(".vbody").scrollLeft; renderViewer(); $(".vbody").scrollLeft = sc; }
-$("#viewer").addEventListener("pointerdown", (e) => { if (S.tab !== "tracks" || e.target.closest(".band.mark")) return; const p = posOf(e); if (p) { anchor = p; cur = p; e.preventDefault(); $("#tracks").focus(); } });
-addEventListener("pointermove", (e) => { if (anchor == null) return; const p = posOf(e); if (p && p !== cur) { cur = p; setSel(anchor, p); $("#tracks").focus(); } });
-addEventListener("pointerup", () => { if (anchor != null && cur === anchor && !S.sel) setSel(anchor, anchor); anchor = null; });
-$("#viewer").addEventListener("keydown", (e) => {
-  if (e.target.id !== "tracks" || !e.key.startsWith("Arrow")) return; const d = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0; if (!d) return; e.preventDefault();
-  const from = e.shiftKey ? (S.sel ? (cur === S.sel[0] ? S.sel[1] : S.sel[0]) : cur) : null; cur = Math.max(1, Math.min(N, cur + d));
-  if (e.shiftKey) { setSel(from, cur); $("#tracks").focus(); say(`Positions ${S.sel[0]} to ${S.sel[1]} selected`); } else say(`Position ${cur}, ${SEQ[cur - 1]}`);
-});
 function renderInsp() {
-  const i = $("#insp"), t = S.tabs.find((x) => x.id === S.tab); i.hidden = !S.insp || !t; if (i.hidden) return;
-  const what = t.id === "tracks" && S.sel ? `RNA-001, positions ${S.sel[0]} to ${S.sel[1]}` : t.id === "map" && S.cluster != null ? `Cluster ${CL[S.cluster].name}` : t.t;
-  const ref = t.id === "tracks" ? `isd://…/dataset/7/record/RNA-001${S.sel ? `/region/${S.sel[0]}-${S.sel[1]}` : ""}?v=r12` : t.id === "fig" ? "isd://…/file/results%2FFigure-2.svg?v=sha256:9f2c…" : "isd://…/artifact/31?v=r3";
-  i.innerHTML = `<p class="eyebrow">Inspector</p><b style="font-weight:500">${what}</b><dl><dt>Reference</dt><dd class="mono">${ref}</dd><dt>Made by</dt><dd>${t.id === "fig" ? WHO.agent : t.id === "tracks" ? WHO.job : WHO.you}</dd><dt>From</dt><dd>${t.id === "fig" ? chip("file", "analysis.py") + " " + chip("cluster", "Embedding map") : chip("model", "160M-Beta") + " " + chip("dataset", "riboswitch-set.csv")}</dd>${t.id === "tracks" && S.sel ? `<dt>Sequence</dt><dd class="mono">${SEQ.slice(S.sel[0] - 1, S.sel[1]).join("")}</dd><dt>Feature 14647</dt><dd>mean ${(F1.slice(S.sel[0] - 1, S.sel[1]).reduce((a, b) => a + b, 0) / (S.sel[1] - S.sel[0] + 1)).toFixed(2)}</dd>` : ""}</dl>
-    <p class="eyebrow">Revisions</p>${t.id === "fig" ? `<div class="hrow" style="padding:0">${WHO.agent}<span class="r">r14 · just now</span></div>` : `<div class="hrow" style="padding:0">${WHO.job}<span class="r">r12 · 9 min ago</span></div><div class="hrow" style="padding:0">${WHO.you}<span class="r">r9 · 31 min ago</span></div>`}`;
+  const i = $("#insp"), t = S.tabs.find((x) => x.id === S.tab), r = region(); i.hidden = !S.insp || !t; if (i.hidden) return;
+  i.classList.toggle("over", $(".vwrap").clientWidth - 300 < 480);
+  const cl = S.sel && S.sel.k === "cluster" ? S.sel.c : null;
+  const what = t.id === "tracks" && r ? `RNA-001, ${r.a === r.b ? "position" : "positions"} ${span(r.a, r.b).replace("-", " to ")}` : t.id === "map" && cl != null ? `Cluster ${CL[cl].name}` : t.t;
+  const ref = t.id === "tracks" ? `isd://6f1e…/dataset/7/record/RNA-001${r ? `/region/${span(r.a, r.b)}` : ""}?v=sha256:5f1a…` : t.id === "fig" ? "isd://6f1e…/artifact/34?v=sha256:9c0d…" : t.id === "map" ? "isd://6f1e…/artifact/31?v=sha256:27be…" : "";
+  const by = t.id === "fig" ? WHO.agent : t.id === "tracks" ? WHO.studio : WHO.you;
+  const from = t.id === "fig" ? chip("file", "analysis.py") + " " + chip("figure", "Embedding map") : chip("model", "Demo model") + " " + chip("dataset", "riboswitch-set.csv");
+  const extra = t.id === "tracks" ? `<dt>Structures</dt><dd>${chip("s2", "rna-001.dbn")} ${chip("s3", "rna-001-model.cif")}</dd>` + (r ? `<dt>Sequence</dt><dd class="mono">${SEQ.slice(r.a - 1, r.b).join("")}</dd><dt>Pairing</dt><dd class="mono">${Array.from({ length: r.b - r.a + 1 }, (_, q) => { const p = r.a + q; return !PT[p] ? "." : PT[p] > p ? "(" : ")"; }).join("")}</dd><dt>Feature 14647</dt><dd>mean ${mean(F1.slice(r.a - 1, r.b)).toFixed(2)}</dd>` : "") : "";
+  const versions = t.id === "fig" ? `<div class="hrow" style="padding:0">${WHO.agent}<span class="r">r${S.rev}</span></div>` : `<div class="hrow" style="padding:0">${WHO.studio}<span class="r">r12 · 9 min ago</span></div><div class="hrow" style="padding:0">${WHO.you}<span class="r">r9 · 31 min ago</span></div>`;
+  i.innerHTML = `<p class="eyebrow">Inspector</p><b style="font-weight:500">${what}</b>` + (t.k === "tool" ? `<p class="quiet">A tool's settings and results show here once it has run.</p>` : `<dl><dt>Reference</dt><dd class="mono">${ref}</dd><dt>Made by</dt><dd>${by}</dd><dt>From</dt><dd>${from}</dd>${extra}</dl><p class="eyebrow">Versions</p>${versions}`);
 }
 
-/* Context tray: what is in the tray is what is sent. */
+/* The one current selection, and how it reaches the context tray. */
+const selRef = () => (S.sel.k === "region" ? ["record", `RNA-001:${span(S.sel.a, S.sel.b)}`] : ["cluster", `Cluster-${CL[S.sel.c].name}`]);
+function select(sel) { S.sel = sel; dropLive(); if (sel) addChip(...selRef(), true); renderViewer(); }
+function setRegion(a, b) { select({ k: "region", a: Math.min(a, b), b: Math.max(a, b) }); }
+function reveal(a, b) { S.flash = [a, b]; const f = S.flash; setTimeout(() => { if (S.flash === f) { S.flash = null; if (S.tab === "tracks") renderViewer(); } }, 1700); }
 function addChip(k, label, live) {
-  const tray = $("#tray"); if ([...tray.children].some((c) => c.dataset.l === label)) return;
-  const c = el(`<span class="chip" data-l="${label}" data-k="${k}" ${live ? "data-live" : ""}>${ic(kind[k])}${label}<button class="x" aria-label="Remove ${label}">${ic("x")}</button></span>`); tray.append(c);
+  const tray = $("#tray"), same = $$(".chip", tray).find((c) => c.dataset.l === label);
+  if (same) { if (!live) same.removeAttribute("data-live"); return; }
+  tray.append(el(`<span class="chip" data-l="${label}" data-k="${k}" ${live ? 'data-live title="Follows your selection until you send or add it"' : ""}>${ic(kind[k])}${label}<button class="x" aria-label="Remove ${label}">${ic("x")}</button></span>`));
 }
 const dropLive = () => { const c = $("#tray [data-live]"); if (c) c.remove(); };
-function viewChip() { const tray = $("#tray"); if (tray.querySelector("[data-view]")) return; tray.prepend(el(`<span class="chip view" data-view title="Which tabs are open and which has focus">${ic("info")}Workspace view<button class="x" aria-label="Leave the workspace view out of this message">${ic("x")}</button></span>`)); }
-function liveChip(k, label) { dropLive(); addChip(k, label, true); }
+function viewChip() { const tray = $("#tray"); if (!$("[data-view]", tray)) tray.prepend(el(`<span class="chip view" data-view title="Which tabs are open and which has focus">${ic("eye")}Workspace view<button class="x" aria-label="Leave the workspace view out of this message">${ic("x")}</button></span>`)); }
+function addSelection() { if (!S.sel) return false; addChip(...selRef()); say(`${selRef()[1]} added to the message. It stays when you select something else.`); return true; }
 $("#tray").addEventListener("click", (e) => { const x = e.target.closest(".x"); if (x) x.parentElement.remove(); });
 viewChip();
 const comp = $(".comp");
 comp.addEventListener("dragover", (e) => e.preventDefault());
 comp.addEventListener("drop", (e) => { e.preventDefault(); const [k, l] = e.dataTransfer.getData("text/plain").split("|"); if (l) addChip(k, l); });
+/* Clicking a reference opens what it names and shows where it is. It never changes your selection. */
 function refClick(label) {
-  if (label.startsWith("RNA-001")) { const m = label.match(/:(\d+)-(\d+)/); openTab(S.tabs.find((t) => t.id === "tracks") || { id: "tracks", k: "record", t: "RNA-001" }); if (m) { S.sel = [+m[1], +m[2]]; renderViewer(); } }
-  else if (label === "Figure-2") openTab({ id: "fig", k: "figure", t: "Figure-2" });
-  else if (label.startsWith("Cluster") || label === "Embedding map") openTab(S.tabs.find((t) => t.id === "map") || { id: "map", k: "figure", t: "Embedding map" });
+  const m = label.match(/^RNA-001(?::(\d+)(?:-(\d+))?)?$/);
+  if (m || label.startsWith("rna-001")) { if (label.endsWith(".dbn")) S.views.s2 = true; if (label.endsWith(".cif")) S.views.s3 = true; openTab(S.tabs.find((t) => t.id === "tracks") || TABS.tracks); if (m && m[1]) { reveal(+m[1], +(m[2] || m[1])); renderViewer(); } }
+  else if (label === "Figure-2") { if (S.fig) openTab(TABS.fig); else say("Figure-2 no longer exists"); }
+  else if (label.startsWith("Cluster") || label === "Embedding map") openTab(S.tabs.find((t) => t.id === "map") || TABS.map);
   else say(label + " would open in the canvas");
   if (innerWidth < 960) setMain("canvas");
 }
+$("#viewer").addEventListener("click", (e) => {
+  const b = e.target.closest("button,[data-cl]"); if (!b) return; const d = b.dataset;
+  if (b.id === "tInsp" || d.insp !== undefined) { S.insp = b.id === "tInsp" ? !S.insp : true; renderViewer(); }
+  else if (d.add !== undefined) { addSelection(); $("#msg").focus(); }
+  else if (d.clear !== undefined) select(null);
+  else if (d.copy !== undefined) say("Reference copied");
+  else if (d.cl !== undefined) select({ k: "cluster", c: +d.cl });
+  else if (d.view) { S.views[d.view] = !S.views[d.view]; renderViewer(); }
+  else if (d.draw) { S.draw = d.draw; renderViewer(); }
+  else if (d.cam) { if (d.cam === "reset") S.cam = { yaw: 0.5, pitch: -0.35, zoom: 1 }; else S.cam.zoom = clamp(S.cam.zoom * (d.cam === "in" ? 1.25 : 0.8), 0.5, 4); draw3d(); }
+  else if (d.markref !== undefined) { addChip("record", `RNA-001:${span(...MARK)}`); say("The agent's mark was added to the message as a reference"); }
+  else if (d.markx !== undefined) { S.markHidden = true; renderViewer(); say("Mark dismissed"); }
+  else if (d.ask !== undefined) { $("#msg").value = d.ask; if (innerWidth < 960) setMain("agent"); toggle("agent", true); $("#msg").focus(); }
+  else if (d.tools !== undefined) { S.side = "tools"; renderSide(); toggle("side", true); $("#side").focus(); }
+  else if (d.run !== undefined) say("Run would start this tool's job");
+  else if (d.label) say(`${d.label} is not built in this prototype`);
+  else if (d.ref) refClick(d.ref);
+});
+$("#viewer").addEventListener("change", (e) => { if (e.target.id === "colorBy") { S.colorBy = e.target.value; renderViewer(); } });
+/* Selecting a region: drag in the tracks or the 2D drawing, click in the 3D model, or Shift and arrow keys. Dragging the model turns it. */
+let drag = null;
+const posOf = (e) => { const c = document.elementFromPoint(e.clientX, e.clientY), h = c && c.closest && c.closest("[data-p]"); return h && h.closest("#viewer") ? +h.dataset.p : null; };
+$("#viewer").addEventListener("pointerdown", (e) => {
+  if (S.tab !== "tracks" || e.button) return;
+  if (e.target.id === "s3") { drag = { rot: true, x: e.clientX, y: e.clientY, yaw: S.cam.yaw, pitch: S.cam.pitch, moved: false, shift: e.shiftKey }; e.target.focus({ preventScroll: true }); e.preventDefault(); return; }
+  if (e.target.closest("button,select")) return; const p = posOf(e); if (!p) return;
+  const host = e.target.closest("#tracks,#s2"); if (host) host.focus({ preventScroll: true }); e.preventDefault();
+  if (e.shiftKey && region()) { S.cur = p; setRegion(S.anchor, p); drag = { moved: true }; } else { S.anchor = S.cur = p; drag = { moved: false }; }
+});
+addEventListener("pointermove", (e) => {
+  if (!drag) return;
+  if (drag.rot) { const dx = e.clientX - drag.x, dy = e.clientY - drag.y; if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true; S.cam.yaw = drag.yaw + dx * 0.01; S.cam.pitch = clamp(drag.pitch + dy * 0.01, -1.4, 1.4); draw3d(); return; }
+  const ts = $(".tscroll"); if (ts) { const b = ts.getBoundingClientRect(); if (e.clientY > b.top && e.clientY < b.bottom) { if (e.clientX > b.right - 24) ts.scrollLeft += 14; else if (e.clientX < b.left + (innerWidth < 720 ? 148 : 174)) ts.scrollLeft -= 14; } }
+  const p = posOf(e); if (p && p !== S.cur) { S.cur = p; drag.moved = true; setRegion(S.anchor, p); }
+});
+addEventListener("pointerup", (e) => {
+  const d = drag; drag = null; if (!d) return;
+  if (d.rot) { if (d.moved) return; const p = pick3d(e); if (!p) return; S.cur = p; if (d.shift && region()) setRegion(S.anchor, p); else { S.anchor = p; setRegion(p, p); } return; }
+  if (!d.moved) setRegion(S.anchor, S.anchor);
+});
+$("#viewer").addEventListener("keydown", (e) => {
+  const id = e.target.id, k = e.key;
+  if (id === "s3") {
+    if (k.startsWith("Arrow")) { e.preventDefault(); if (k === "ArrowLeft") S.cam.yaw -= 0.12; if (k === "ArrowRight") S.cam.yaw += 0.12; if (k === "ArrowUp") S.cam.pitch = clamp(S.cam.pitch - 0.12, -1.4, 1.4); if (k === "ArrowDown") S.cam.pitch = clamp(S.cam.pitch + 0.12, -1.4, 1.4); draw3d(); }
+    else if (k === "+" || k === "=") { S.cam.zoom = clamp(S.cam.zoom * 1.25, 0.5, 4); draw3d(); } else if (k === "-") { S.cam.zoom = clamp(S.cam.zoom * 0.8, 0.5, 4); draw3d(); } else if (k === "0") { S.cam = { yaw: 0.5, pitch: -0.35, zoom: 1 }; draw3d(); }
+    return;
+  }
+  if (id !== "tracks" && id !== "s2") return;
+  if (k === "Enter" || k === " ") { e.preventDefault(); S.anchor = S.cur; setRegion(S.cur, S.cur); say(`Position ${S.cur} selected`); return; }
+  const dir = k === "ArrowLeft" ? -1 : k === "ArrowRight" ? 1 : 0; if (!dir) return; e.preventDefault();
+  if (e.shiftKey && !region()) S.anchor = S.cur;
+  S.cur = clamp(S.cur + dir, 1, N);
+  if (e.shiftKey) { setRegion(S.anchor, S.cur); say(`Positions ${S.sel.a} to ${S.sel.b} selected`); } else { renderViewer(); say(`Position ${S.cur}, ${SEQ[S.cur - 1]}`); }
+});
 
 /* Conversation */
 const turns = $("#turns");
 const atBottom = () => turns.scrollHeight - turns.scrollTop - turns.clientHeight < 40;
 function push(node) { const stick = atBottom(); turns.append(node); if (stick) turns.scrollTop = turns.scrollHeight; return node; }
 const group = (summary, steps) => `<button class="act" aria-expanded="false">${ic("right")}${summary}</button><div class="steps mono" hidden>${steps.map(([a, d]) => `<div><span>${a}</span>${d}</div>`).join("")}</div>`;
+const note = (icon, text) => `<div class="act" style="cursor:default">${ic(icon)}${text}</div>`;
+const clock = () => new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 turns.addEventListener("click", (e) => {
-  const a = e.target.closest(".act"); if (a) { const open = a.getAttribute("aria-expanded") !== "true"; a.setAttribute("aria-expanded", open); a.nextElementSibling.hidden = !open; return; }
-  const c = e.target.closest("[data-ref]"); if (c) refClick(c.dataset.ref);
-  const u = e.target.closest("[data-undo]"); if (u) { u.replaceWith(el(`<span>Undone. The files are as they were before this turn.</span>`)); say("Turn undone"); }
+  const a = e.target.closest("button.act"); if (a) { const open = a.getAttribute("aria-expanded") !== "true"; a.setAttribute("aria-expanded", open); a.nextElementSibling.hidden = !open; return; }
+  const c = e.target.closest("[data-ref]"); if (c) { refClick(c.dataset.ref); return; }
+  const u = e.target.closest("[data-undo]"); if (u) { undo(u); return; }
+  if (e.target.closest("[data-unhold]")) { unhold(); return; }
+  const l = e.target.closest("[data-label]"); if (l) say(`${l.dataset.label} is not built in this prototype`);
 });
-push(el(`<div class="you">What does ${chip("feature", "SAE-Feature-14647")} respond to in ${chip("record", "RNA-001")}?</div>`));
+const youHtml = (text, refs, view) => `${refs.map(([k, l]) => chip(k, l)).join(" ")} ${esc(text)}<div class="cap quiet">${view ? "Sent with the workspace view" : "Sent without the workspace view"}</div>`;
+push(el(`<div class="you">What does ${chip("feature", "SAE-Feature-14647")} respond to in ${chip("record", "RNA-001")}?<div class="cap quiet">Sent with the workspace view</div></div>`));
 push(el(`<div class="at">${group("Read 2 resources, ran 1 command · 21 s", [["workspace_get RNA-001", "0.2 s"], ["workspace_get SAE-Feature-14647", "0.3 s"], ["python analysis.py --feature 14647", "19 s"]])}
-  <div class="prose"><p>Feature 14647 is most active between positions 35 and 52 of this sequence, ${chip("record", "RNA-001:35-52")}. Its mean activation there is 0.71, against 0.06 elsewhere. I added a function to ${chip("file", "analysis.py")} that computes this for any feature and region.</p></div>
-  <div class="sum"><span>Changed 1 file · 21 s</span><button class="link">Review</button><button class="link" data-undo>Undo</button></div></div>`));
+  <div class="prose"><p>Feature 14647 is most active between positions ${MARK[0]} and ${MARK[1]} of this sequence, ${chip("record", `RNA-001:${span(...MARK)}`)}. Its mean activation there is ${IN}, against ${OUT} elsewhere. I added a function to ${chip("file", "analysis.py")} that computes this for any feature and region.</p></div>
+  <div class="sum"><span>Changed 1 file · 21 s</span><button class="link" data-label="Review">Review</button><button class="link" data-undo="file">Undo</button></div></div>`));
 
-function setRunning(on) { const b = $("#send"); b.classList.toggle("stop", on); b.innerHTML = ic(on ? "stop" : "up"); b.setAttribute("aria-label", on ? "Stop the turn" : "Send"); renderStatus(); }
+function setRunning(on) { $("#stop").hidden = !on; $("#send").title = on ? "Send: held until this turn ends (Mod+Enter)" : "Send (Mod+Enter)"; renderStatus(); }
 function send() {
-  const box = $("#msg"), text = box.value.trim(), chips = [...$("#tray").children].filter((c) => !("view" in c.dataset)), view = !!$("#tray [data-view]"); if (S.running) { stop(); return; } if (!text && !chips.length) return;
-  push(el(`<div class="you">${chips.map((c) => chip(c.dataset.k, c.dataset.l)).join(" ")} ${text.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]))}<div class="cap quiet">${view ? "Sent with the workspace view" : "Sent without the workspace view"}</div></div>`));
-  box.value = ""; $("#tray").innerHTML = ""; viewChip(); turns.scrollTop = turns.scrollHeight; runTurn(chips.length ? chips[0].dataset.l : "the project");
+  const box = $("#msg"), text = box.value.trim(), refs = $$("#tray .chip:not([data-view])").map((c) => [c.dataset.k, c.dataset.l]), view = !!$("#tray [data-view]");
+  if (!text && !refs.length) return;
+  box.value = ""; $("#tray").innerHTML = ""; viewChip();
+  if (S.running) { hold(text, refs, view); return; }
+  push(el(`<div class="you">${youHtml(text, refs, view)}</div>`)); turns.scrollTop = turns.scrollHeight; runTurn(refs.length ? refs[0][1] : "the project");
 }
+function hold(text, refs, view) {
+  if (S.held) { S.held.node.remove(); text = S.held.text + "\n" + text; refs = [...S.held.refs, ...refs]; }
+  const node = push(el(`<div class="you held">${refs.map(([k, l]) => chip(k, l)).join(" ")} ${esc(text)}<div class="cap quiet">Held: it is sent when this turn ends. <button class="link" data-unhold>Take it back</button></div></div>`));
+  S.held = { text, refs, view, node }; say("Message held until the turn ends");
+}
+function unhold() { const h = S.held; if (!h) return; S.held = null; h.node.remove(); $("#msg").value = h.text; h.refs.forEach(([k, l]) => addChip(k, l)); $("#msg").focus(); say("Message taken back"); }
 function runTurn(about) {
   const t = push(el(`<div class="at"><div class="live"><span class="pulse"></span><span></span></div></div>`)), live = $(".live span:last-child", t), done = [];
-  const run = S.running = { t, timers: [], t0: Date.now() }; setRunning(true);
-  const step = (ms, label, fn) => new Promise((ok) => { live.textContent = label + " …"; run.timers.push(setTimeout(() => { done.push([label, (ms / 1000).toFixed(1) + " s"]); fn && fn(); ok(); }, ms)); });
-  const finish = (html, n) => { $(".live", t).remove(); t.insertAdjacentHTML("beforeend", group(`${n} · ${Math.round((Date.now() - run.t0) / 1000)} s`, done) + html); S.running = null; setRunning(false); if (atBottom() || true) turns.scrollTop = turns.scrollHeight; say("The agent finished its turn"); };
+  const run = S.running = { t, timers: [], t0: Date.now(), done }; setRunning(true);
+  const step = (ms, label, fn) => new Promise((ok) => { live.textContent = label + " …"; run.timers.push(setTimeout(() => { done.push([label, (ms / 1000).toFixed(1) + " s"]); if (fn) fn(); ok(); }, ms)); });
+  const finish = (html, n) => {
+    const stick = atBottom(); $(".live", t).remove(); t.insertAdjacentHTML("beforeend", group(`${n} · ${Math.round((Date.now() - run.t0) / 1000)} s`, done) + html); S.running = null; setRunning(false);
+    if (stick) turns.scrollTop = turns.scrollHeight; say("The agent finished its turn");
+    if (S.held) { const h = S.held; S.held = null; h.node.remove(); push(el(`<div class="you">${youHtml(h.text, h.refs, h.view)}</div>`)); runTurn(h.refs.length ? h.refs[0][1] : "the project"); }
+  };
   (async () => {
     await step(1100, `Reading ${about}`); await step(1500, "Running python analysis.py --by-cluster");
-    live.textContent = "Waiting for your decision …";
-    const answer = await ask("Codex asks to run a command that uses the network", "pip install logomaker\n\nin   the project folder\nreaches   pypi.org, files.pythonhosted.org", "The preset “Project” runs commands inside the project. This one needs the network, which is off.");
+    let answer = "session";
+    if (S.grant) $(".live", t).insertAdjacentHTML("beforebegin", note("check", "pip install logomaker · Allowed by your session grant"));
+    else { live.textContent = "Waiting for your decision …"; answer = await ask(run); }
     if (answer === "stop") { finish(`<div class="prose"><p class="quiet">Stopped. Nothing was installed and no file changed.</p></div>`, "Read 1 resource, ran 1 command"); return; }
-    if (answer === "deny") await step(900, "Request denied; drawing with matplotlib instead"); else await step(1200, "Running pip install logomaker");
-    await step(1300, "Writing results/Figure-2.svg", () => {
-      S.fig = true; S.mark = true; S.hist.unshift(["agent", "Created <b>Figure-2</b>, marked <b>RNA-001:35-52</b>", "r14 · just now"]);
-      openTab({ id: "fig", k: "figure", t: "Figure-2" }, true); if (S.tab === "tracks") renderViewer(); renderDock();
+    const installed = answer !== "deny";
+    if (installed) await step(1200, "Running pip install logomaker"); else await step(900, "Request denied; drawing with matplotlib instead");
+    const again = S.fig > 0;
+    await step(1300, "Writing results/Figure-2.svg and registering it", () => {
+      S.fig += 1; S.mark = true; S.markHidden = false; S.rev += 1;
+      S.hist.unshift(["agent", again ? "Changed <b>Figure-2</b>" : `Created <b>Figure-2</b>, marked <b>RNA-001:${span(...MARK)}</b>`, `r${S.rev} · just now`]);
+      openTab(TABS.fig, true); if (S.tab === "fig") renderViewer(); renderDock();
     });
-    finish(`<div class="prose"><p>Cluster B stands out: feature 14647 is about three times more active there than in clusters A and C. In ${chip("record", "RNA-001")}, a member of cluster B, the active region coincides with the predicted aptamer loop, which I marked on the tracks.${answer === "deny" ? " I did not install the package you declined and drew the figure with matplotlib alone." : ""}</p></div>
-      <div class="card"><span class="th">${ic("chart").replace('class="i"', 'class="i" style="color:#ad3448;width:22px;height:22px"')}</span><span class="b"><b style="font-weight:500">Figure-2</b><br><span class="cap quiet">Created · results/Figure-2.svg</span></span><button class="btn" data-ref="Figure-2">Open</button></div>
-      <div class="sum"><span>Created 1 artifact, 1 mark · ${answer === "deny" ? "1 request denied" : "1 request allowed"}</span><button class="link">Review</button><button class="link" data-undo>Undo</button></div>`, `Read 1 resource, ran ${answer === "deny" ? 2 : 3} commands`);
+    finish(`<div class="prose"><p>Feature 14647 is most active in cluster B: its mean activation there is ${BARS[1]}, against ${BARS[0]} in cluster A and ${BARS[2]} in cluster C. In ${chip("record", "RNA-001")}, a member of cluster B, the feature is active between positions ${MARK[0]} and ${MARK[1]}, which I marked on the tracks and the structure views.${installed ? "" : " I did not install the package you declined and drew the figure with matplotlib alone."}</p></div>
+      <div class="card"><span class="th">${ic("chart").replace('class="i"', 'class="i" style="color:#ad3448;width:22px;height:22px"')}</span><span class="b"><b style="font-weight:500">Figure-2</b><br><span class="cap quiet">${again ? "Changed" : "Created"} · results/Figure-2.svg</span></span><button class="btn" data-ref="Figure-2">Open</button></div>
+      <div class="sum"><span>${again ? "Changed 1 artifact" : "Created 1 artifact, 1 mark"} · ${S.grant && answer === "session" && again ? "covered by your session grant" : installed ? "1 request allowed" : "1 request denied"}</span><button class="link" data-label="Review">Review</button><button class="link" data-undo="fig" data-v="${S.fig}" data-again="${again ? 1 : 0}" data-installed="${installed ? 1 : 0}">Undo</button></div>`, `Read 1 resource, ran ${installed ? 3 : 2} commands`);
   })();
 }
-function stop() { const r = S.running; if (!r) return; r.timers.forEach(clearTimeout); $("#reqSlot").innerHTML = ""; S.requests = 0; $(".live", r.t).outerHTML = `<div class="prose"><p class="quiet">Stopped. What was done so far is kept.</p></div>`; S.running = null; setRunning(false); say("Turn stopped"); }
-function ask(title, body, why) {
+function stop() {
+  const r = S.running; if (!r) return; r.timers.forEach(clearTimeout);
+  if (S.request) { S.request.remove(); S.request = null; $(".live", r.t).insertAdjacentHTML("beforebegin", note("x", `Request: pip install logomaker · Void: you stopped the turn · ${clock()}`)); }
+  $(".live", r.t).outerHTML = (r.done.length ? group(`${r.done.length} ${r.done.length === 1 ? "step" : "steps"} before you stopped · ${Math.round((Date.now() - r.t0) / 1000)} s`, r.done) : "") + `<div class="prose"><p class="quiet">Stopped. What was done so far is kept.</p></div>`; S.running = null; setRunning(false);
+  if (S.held) unhold(); say("Turn stopped");
+}
+function ask(run) {
   return new Promise((ok) => {
-    S.requests = 1; renderStatus(); $("#alert").textContent = title + ". " + body.split("\n")[0];
-    const r = el(`<div class="req" role="group" aria-label="Request for a decision"><h3>${ic("spark")}${title}</h3><pre class="mono">${body}</pre><span class="cap quiet">${why}</span>
-      <div class="opts"><button class="btn" data-a="once">Allow once</button><button class="btn" data-a="session">Allow for this session</button><button class="btn" data-a="deny">Deny</button><button class="btn danger" data-a="stop">Deny and stop</button></div></div>`);
-    r.addEventListener("click", (e) => { const a = e.target.dataset.a; if (!a) return; r.remove(); S.requests = 0; renderStatus();
+    $("#alert").textContent = "Codex asks to run a command that uses the network: pip install logomaker";
+    const r = S.request = el(`<div class="req" role="group" aria-label="Request for a decision"><h3>${ic("spark")}Codex asks to run a command that uses the network</h3><pre class="mono">pip install logomaker\n\nin   the project folder\nreaches   pypi.org, files.pythonhosted.org</pre><span class="cap quiet">The preset “Project” runs commands inside the project. This one needs the network, which is off.</span>
+      <div class="opts"><button class="btn" data-a="once">Allow once</button><button class="btn" data-a="session">Allow for this session</button><button class="btn" data-a="deny">Deny</button><button class="btn danger" data-a="stop">Deny and stop</button></div>
+      <label class="cap quiet" for="why">Reason, if you deny (optional)<input class="txt" id="why" autocomplete="off"></label></div>`);
+    r.addEventListener("click", (e) => {
+      const a = e.target.dataset.a; if (!a || S.running !== run) return; const why = $("#why", r).value.trim(); r.remove(); S.request = null; if (a === "session") S.grant = true; renderStatus();
       const rec = { once: "Allowed once", session: "Allowed for this session", deny: "Denied", stop: "Denied and stopped" }[a];
-      S.running && $(".live", S.running.t).insertAdjacentHTML("beforebegin", `<div class="act" style="cursor:default">${ic(a === "deny" || a === "stop" ? "x" : "check")}Request: pip install logomaker · ${rec} by you</div>`); ok(a); });
-    $("#reqSlot").append(r);
+      $(".live", run.t).insertAdjacentHTML("beforebegin", note(a === "deny" || a === "stop" ? "x" : "check", `Request: pip install logomaker · ${rec} by you · ${clock()}${why && (a === "deny" || a === "stop") ? ` · “${esc(why)}”` : ""}`)); ok(a);
+    });
+    $("#reqSlot").append(r); renderStatus();
   });
 }
-$("#send").addEventListener("click", send);
+/* Undo restores artifacts to their versions before the turn. It does not reverse commands that ran. */
+function undo(btn) {
+  const sum = btn.closest(".sum"); let text;
+  const pkg = btn.dataset.installed === "1" ? " The package that pip install added was not removed." : "";
+  if (btn.dataset.undo === "fig" && +btn.dataset.v !== S.fig) {
+    btn.remove(); sum.append(el(`<span>Undo stopped: Figure-2 has changed since this turn. Compare or restore it from History.</span>`)); say("Undo stopped: Figure-2 has changed since this turn"); return;
+  }
+  if (btn.dataset.undo === "fig" && btn.dataset.again === "1") {
+    S.fig += 1; S.rev += 1; S.hist.unshift(["you", `Undid the agent's turn: <b>Figure-2</b> is back at the contents of version ${S.fig - 2}`, `r${S.rev} · just now`]);
+    text = `Undone: Figure-2 is back at its contents before this turn, as version ${S.fig}.` + pkg;
+  } else if (btn.dataset.undo === "fig") {
+    S.fig = 0; S.mark = false; S.rev += 1; S.tabs = S.tabs.filter((t) => t.id !== "fig"); S.unseen.delete("fig"); if (S.tab === "fig") S.tab = S.tabs.length ? S.tabs[S.tabs.length - 1].id : null;
+    S.hist.unshift(["you", "Undid the agent's turn: removed <b>Figure-2</b> and its mark", `r${S.rev} · just now`]);
+    text = "Undone: Figure-2 and the mark are removed." + pkg;
+  } else { S.rev += 1; S.hist.unshift(["you", "Undid the agent's turn: <b>analysis.py</b> is back at its earlier version", `r${S.rev} · just now`]); text = "Undone: analysis.py is back at its version before this turn. The command that ran is not reversed."; }
+  $$("button", sum).forEach((b) => b.remove()); sum.append(el(`<span>${text}</span>`)); renderTabs(); renderSide(); renderViewer(); renderDock(); say("Turn undone");
+}
+$("#send").addEventListener("click", send); $("#stop").addEventListener("click", stop);
 $("#aNew").addEventListener("click", () => say("A new session would start here"));
 
 /* Dock and status bar */
 function renderDock() {
-  for (const b of document.querySelectorAll(".dtabs [role=tab]")) b.setAttribute("aria-selected", b.dataset.d === S.dock);
-  $("#dbody").innerHTML = S.dock === "history" ? S.hist.map(([a, w, r]) => `<div class="hrow"><span class="a">${WHO[a]}</span><span class="w">${w}</span><span class="r">${r}</span><button class="link cap">Compare</button><button class="link cap">Restore</button></div>`).join("")
-    : S.dock === "jobs" ? `<div class="hrow"><span class="a">${WHO.job}</span><span class="w">Atlas inspection · RNA-001</span><span class="who" style="color:var(--success)">${ic("check")}Succeeded</span><span class="r">14 s · run 12</span></div>`
-    : `<div class="term mono"><span class="quiet">~/riboswitch-study $</span> python analysis.py --feature 14647\nfeature 14647  region 35-52  mean 0.71  elsewhere 0.06\n<span class="quiet">~/riboswitch-study $</span> </div>`;
+  for (const b of $$(".dtabs [role=tab]")) b.setAttribute("aria-selected", b.dataset.d === S.dock);
+  $("#dbody").innerHTML = S.dock === "history" ? S.hist.map(([a, w, r]) => `<div class="hrow"><span class="a">${WHO[a]}</span><span class="w">${w}</span><span class="r">${r}</span><button class="link cap" data-label="Compare">Compare</button><button class="link cap" data-label="Restore">Restore</button></div>`).join("")
+    : S.dock === "jobs" ? `<div class="hrow"><span class="a">${WHO.studio}</span><span class="w">Atlas inspection · RNA-001</span><span class="who" style="color:var(--success)">${ic("check")}Succeeded</span><span class="r">14 s · run 12</span></div>`
+    : `<div class="term mono"><span class="quiet">~/riboswitch-study $</span> python analysis.py --feature 14647\nfeature 14647  region ${span(...MARK)}  mean ${IN}  elsewhere ${OUT}\n<span class="quiet">~/riboswitch-study $</span> <span class="quiet">(a picture of a terminal: this prototype has no shell)</span></div>`;
 }
-document.querySelector(".dtabs").addEventListener("click", (e) => { const b = e.target.closest("[data-d]"); if (b) { S.dock = b.dataset.d; renderDock(); } });
+$(".dtabs").addEventListener("click", (e) => { const b = e.target.closest("[data-d]"); if (b) { S.dock = b.dataset.d; renderDock(); } });
+$("#dbody").addEventListener("click", (e) => { const l = e.target.closest("[data-label]"); if (l) say(`${l.dataset.label} is not built in this prototype`); });
 function renderStatus() {
-  $("#status").innerHTML = `<span style="color:var(--success)">${ic("check")}Service running</span><button data-dock="jobs">${ic("cog")}0 jobs running</button>
-    <button class="${S.requests ? "wait" : ""}" data-req>${ic("spark")}${S.requests ? "1 request waiting for you" : S.running ? "Agent working" : "No requests"}</button><span class="sp"></span>
-    <span>Codex · signed in</span><span>${ic("shield")}Permissions: Project</span><span>${ic("net")}Network: off</span>`;
+  const n = S.request ? 1 : 0; $("#mDot").hidden = !n;
+  $("#status").innerHTML = `<span class="proto">${ic("warn")}Prototype: invented data, scripted agent</span><span class="opt" style="color:var(--success)">${ic("check")}Service running</span><button data-dock="jobs">${ic("cog")}0 jobs running</button>
+    <button class="${n ? "wait" : ""}" data-req>${ic("spark")}${n ? "1 request waiting for you" : S.running ? "Agent working" : "No requests"}</button><span class="sp"></span>
+    <span class="opt">Codex · signed in</span><span>${ic("shield")}Permissions: Project</span><span>${ic("net")}Network: off</span>`;
 }
-$("#status").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; if (b.dataset.dock) { S.dock = b.dataset.dock; toggle("dock", true); } else { toggle("agent", true); if (innerWidth < 960) setMain("agent"); } });
+$("#status").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; if (b.dataset.dock) { S.dock = b.dataset.dock; toggle("dock", true); } else { if (innerWidth < 960) setMain("agent"); else toggle("agent", true); } });
 
 /* Regions: toggles, dividers, narrow layout */
 const main = $("#main");
 function toggle(what, on) {
-  if (what === "dock") { const d = $("#dock"); d.hidden = on === undefined ? !d.hidden : !on; $("#tDock").setAttribute("aria-pressed", !d.hidden); renderDock(); return; }
+  if (what === "dock") { const d = $("#dock"); d.hidden = on === undefined ? !d.hidden : !on; $("#tDock").setAttribute("aria-pressed", !d.hidden); renderDock(); draw3d(); return; }
+  if (what === "agent" && innerWidth < 960) { setMain(on === undefined ? (main.dataset.main === "agent" ? "canvas" : "agent") : on ? "agent" : "canvas"); return; }
   const key = what === "side" ? "side" : "agent", now = main.dataset[key] === "1", next = on === undefined ? !now : on;
-  main.dataset[key] = next ? "1" : "0"; $(what === "side" ? "#tSide" : "#tAgent").setAttribute("aria-pressed", next);
+  main.dataset[key] = next ? "1" : "0"; $(what === "side" ? "#tSide" : "#tAgent").setAttribute("aria-pressed", next); draw3d(); renderInsp();
 }
-function setMain(m) { main.dataset.main = m; $("#mCanvas").setAttribute("aria-pressed", m === "canvas"); $("#mAgent").setAttribute("aria-pressed", m === "agent"); }
-function drag(grip, prop, min, max, sign) {
-  const set = (v) => document.documentElement.style.setProperty(prop, Math.max(min, Math.min(max, v)) + "px"), get = () => parseFloat(getComputedStyle(main).getPropertyValue(prop));
+function setMain(m) { main.dataset.main = m; $("#mCanvas").setAttribute("aria-pressed", m === "canvas"); $("#mAgent").setAttribute("aria-pressed", m === "agent"); if (m === "canvas") draw3d(); }
+function divider(grip, prop, min, max, sign) {
+  const get = () => parseFloat(getComputedStyle(main).getPropertyValue(prop)), aria = () => { grip.setAttribute("aria-valuenow", Math.round(get())); };
+  const set = (v) => { document.documentElement.style.setProperty(prop, clamp(v, min, max) + "px"); aria(); draw3d(); renderInsp(); };
+  grip.setAttribute("aria-valuemin", min); grip.setAttribute("aria-valuemax", max); aria();
   grip.addEventListener("pointerdown", (e) => { const x0 = e.clientX, w0 = get(); grip.setPointerCapture(e.pointerId); const mv = (m) => set(w0 + sign * (m.clientX - x0)); grip.addEventListener("pointermove", mv); grip.addEventListener("pointerup", () => grip.removeEventListener("pointermove", mv), { once: true }); });
   grip.addEventListener("keydown", (e) => { if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); set(get() + sign * (e.key === "ArrowRight" ? 16 : -16)); } });
-  grip.addEventListener("dblclick", () => document.documentElement.style.removeProperty(prop));
+  grip.addEventListener("dblclick", () => { document.documentElement.style.removeProperty(prop); aria(); draw3d(); renderInsp(); });
 }
-drag($("#gripS"), "--sw", 200, 400, 1); drag($("#gripA"), "--aw", 340, 640, -1);
+divider($("#gripS"), "--sw", 200, 400, 1); divider($("#gripA"), "--aw", 340, 640, -1);
 for (const [id, v] of [["rExp", "explorer"], ["rTools", "tools"], ["rSearch", "search"]]) $("#" + id).addEventListener("click", () => { const same = S.side === v && main.dataset.side === "1"; S.side = v; renderSide(); toggle("side", !same); });
 $("#tSide").addEventListener("click", () => toggle("side")); $("#tDock").addEventListener("click", () => toggle("dock")); $("#dClose").addEventListener("click", () => toggle("dock", false));
 $("#tAgent").addEventListener("click", () => toggle("agent")); $("#tTheme").addEventListener("click", () => setTheme(S.theme === "dark" ? "light" : "dark"));
 $("#mCanvas").addEventListener("click", () => setMain("canvas")); $("#mAgent").addEventListener("click", () => setMain("agent"));
 
-/* Commands and keys. Mod is Command on macOS and Control elsewhere. */
+/* Commands and keys. Mod is Command on macOS and Control elsewhere. Focus decides what Mod+Enter and Mod+. do. */
+const toComposer = () => { toggle("agent", true); const had = addSelection(); $("#msg").focus(); if (!had) say("Message field"); };
 const CMDS = [["Toggle sidebar", "Mod B", () => toggle("side")], ["Toggle dock", "Mod J", () => toggle("dock")], ["Toggle inspector", "Mod I", () => { S.insp = !S.insp; renderViewer(); }], ["Toggle agent panel", "Mod Shift A", () => toggle("agent")],
-  ["Go to the message field", "Mod L", () => { toggle("agent", true); if (innerWidth < 960) setMain("agent"); $("#msg").focus(); }], ["Switch theme", "", () => setTheme(S.theme === "dark" ? "light" : "dark")],
-  ...TOOLS.map((t) => ["Open tool: " + t, "", () => openTab({ id: "tool:" + t, k: "tool", t })]), ["Reset layout", "", () => { for (const p of ["--sw", "--aw"]) document.documentElement.style.removeProperty(p); toggle("side", true); toggle("agent", true); toggle("dock", false); }]];
+  ["Go to the message field, with the selection", "Mod L", toComposer], ["Next region", "F6", () => region6(1)], ["Switch theme", "", () => setTheme(S.theme === "dark" ? "light" : "dark")],
+  ["Sidebar: Explorer", "", () => { S.side = "explorer"; renderSide(); toggle("side", true); }], ["Sidebar: Tools", "", () => { S.side = "tools"; renderSide(); toggle("side", true); }],
+  ...TOOLS.map((t) => ["Open tool: " + t, "", () => openTool(t)]), ["Reset layout", "", () => { for (const p of ["--sw", "--aw"]) document.documentElement.style.removeProperty(p); toggle("side", innerWidth >= 1280); toggle("agent", true); toggle("dock", false); }]];
 const pop = $("#pop");
 function palette(open) { pop.hidden = !open; if (open) { pop.innerHTML = CMDS.map(([n, k], i) => `<button role="menuitem" data-i="${i}"><span>${n}</span>${k ? `<kbd>${k}</kbd>` : ""}</button>`).join(""); pop.firstElementChild.focus(); } }
 $("#cmd").addEventListener("click", () => palette(pop.hidden));
 pop.addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) { palette(false); CMDS[+b.dataset.i][2](); } });
 pop.addEventListener("keydown", (e) => { const f = document.activeElement; if (e.key === "ArrowDown") { e.preventDefault(); (f.nextElementSibling || pop.firstElementChild).focus(); } if (e.key === "ArrowUp") { e.preventDefault(); (f.previousElementSibling || pop.lastElementChild).focus(); } });
+function region6(dir) {
+  const vis = (n) => n && !n.hidden && n.offsetParent !== null;
+  const list = [$("#cmd"), $("#side"), $("#viewer"), $("#insp"), $("#dock"), $("#msg"), $("#status")].filter(vis), at = list.findIndex((n) => n.contains(document.activeElement));
+  const next = list[(at + dir + list.length) % list.length]; next.focus(); say(next.getAttribute("aria-label") || (next.id === "msg" ? "Agent panel" : "Top bar"));
+}
 addEventListener("keydown", (e) => {
-  const mod = e.metaKey || e.ctrlKey, k = e.key.toLowerCase();
+  const mod = e.metaKey || e.ctrlKey, k = e.key.toLowerCase(), f = document.activeElement;
   if (e.key === "Escape" && !pop.hidden) { palette(false); $("#cmd").focus(); return; }
+  if (e.key === "F6") { e.preventDefault(); region6(e.shiftKey ? -1 : 1); return; }
   if (!mod) return;
-  const run = (f) => { e.preventDefault(); f(); };
+  const run = (fn) => { e.preventDefault(); fn(); }, inTool = S.tab && S.tab.startsWith("tool:") && $(".canvas").contains(f), inAgent = $(".agent").contains(f);
   if (k === "k") run(() => palette(pop.hidden)); else if (k === "a" && e.shiftKey) run(() => toggle("agent")); else if (k === "b") run(() => toggle("side")); else if (k === "j") run(() => toggle("dock"));
-  else if (k === "i") run(() => { S.insp = !S.insp; renderViewer(); }); else if (k === "l") run(CMDS[4][2]); else if (k === "enter") run(send); else if (k === ".") run(stop);
+  else if (k === "i") run(() => { S.insp = !S.insp; renderViewer(); }); else if (k === "l") run(toComposer);
+  else if (k === "enter") { if (inAgent) run(send); else if (inTool) run(() => say("Run would start this tool's job")); }
+  else if (k === ".") run(() => (inTool ? say("Cancel would stop this tool's job") : stop()));
+  else if (/^[1-9]$/.test(k) && S.tabs[+k - 1]) run(() => openTab(S.tabs[+k - 1]));
 });
 const say = (t) => { $("#say").textContent = ""; setTimeout(() => ($("#say").textContent = t), 30); };
 
 /* First paint */
-for (const [id, n] of [["tSide", "side"], ["tDock", "dock"], ["tAgent", "apanel"], ["tTheme", "theme"], ["rExp", "folder"], ["rTools", "tools"], ["rSearch", "search"], ["rSet", "cog"], ["dClose", "x"], ["aNew", "plus"]]) $("#" + id).innerHTML = ic(n);
+for (const [id, n] of [["tSide", "side"], ["tDock", "dock"], ["tAgent", "apanel"], ["tTheme", "theme"], ["rExp", "folder"], ["rTools", "tools"], ["rSearch", "search"], ["rSet", "cog"], ["dClose", "x"], ["aNew", "plus"], ["send", "up"]]) $("#" + id).innerHTML = ic(n);
+$("#stop").innerHTML = ic("stop") + "Stop";
 $(".proj").insertAdjacentHTML("beforeend", ic("down")); $("#cmd").insertAdjacentHTML("afterbegin", ic("search")); $("#perm").innerHTML = ic("shield") + "Project";
 let wide = innerWidth >= 1280; if (!wide) toggle("side", false);
-addEventListener("resize", () => { const w = innerWidth >= 1280; if (w !== wide) { wide = w; toggle("side", w); } });
-S.theme = matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"; document.documentElement.dataset.theme = S.theme;
+let narrow = innerWidth < 720;
+addEventListener("resize", () => { const w = innerWidth >= 1280, n = innerWidth < 720; if (w !== wide) { wide = w; toggle("side", w); } if (n !== narrow) { narrow = n; renderViewer(); } draw3d(); renderInsp(); });
+S.theme = matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"; document.documentElement.dataset.theme = S.theme; readTheme();
 renderSide(); renderTabs(); renderViewer(); renderDock(); renderStatus(); setRunning(false);
 </script>
 </body>
