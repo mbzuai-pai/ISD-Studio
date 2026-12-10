@@ -20,8 +20,8 @@ The Python library, command line, MCP server and REST API returned the same resu
 
 The same check ran on two computers:
 
-- **Apple M4 Max, macOS 15**, CPU and Apple GPU. In the last full run, 573 of 619 checks passed and none failed. The other 46 reproduced two listed problems that were fixed afterwards (13) or characterise behaviour without a pass criterion (33). That run predates the fixes found on Linux (below); afterwards, the Atlas and evidence checks were run again on this Mac and all 330 passed.
-- **Linux GPU nodes of a university cluster, with an Intel Xeon w7-2495X CPU and an NVIDIA RTX 5000 Ada GPU** (CUDA 12.8). The first run failed 40 checks, from two problems in Studio and one in the check itself. After the fixes, all 40 passed. The final run passed 601 of 641 checks and failed five, described [below](#an-unexplained-change-on-linux-cpu); the other 35 reproduced a problem fixed since (2) or characterise behaviour (33).
+- **Apple M4 Max, macOS 15**, CPU and Apple GPU. In the final run, at Studio 1.0.0-rc.1, none of the 643 checks failed: 610 passed and 33 characterise behaviour without a pass criterion.
+- **Linux GPU nodes of a university cluster, with an Intel Xeon w7-2495X CPU and an NVIDIA RTX 5000 Ada GPU** (CUDA 12.8), with the PyTorch build that Studio's own setup installs. In the final run, at 1.0.0-rc.1, none of the 643 checks failed: 610 passed and 33 characterise behaviour. Earlier runs here found problems in Studio, since fixed, and a fault in a math library that PyTorch uses, described [below](#a-math-library-fault-seen-on-linux-and-studios-guard).
 
 Studio was not run with the real models on Windows.
 
@@ -33,7 +33,7 @@ Most heads run in 32-bit floating point (float32, FP32). Three 160M-Beta heads (
 - **At BF16, results depend on the device.** For the three BF16 heads, CPU and GPU differed by up to about 0.02 in a probability, and 18 to 23 of 162,618 base-pair probabilities crossed the 0.5 threshold; no top class changed. In Atlas, in a sample of six dictionaries and four RNAs, 0.6% to 2.8% of the published-threshold calls of the selected concept features changed between CPU and a GPU, and an activation changed by up to 0.21: for example, feature 6608 at G37 of yeast tRNA-Phe is 0 on the CPU and 0.21 on the Apple GPU.
 - **BF16 against FP32 on the same device** differs by about as much again. BF16 on a CPU does not reproduce a GPU's BF16 numbers.
 
-In a sample of four operations, two runs with the same inputs, device and precision gave bitwise identical results on every device tested, with one exception on Linux, [below](#an-unexplained-change-on-linux-cpu). Compare results computed with the same device and precision, and treat an Atlas call close to its threshold as uncertain across devices. The tutorials' reference results were computed on a CPU.
+In a sample of four operations, two runs with the same inputs, device and precision gave bitwise identical results on every device tested, with one exception on Linux, [below](#a-math-library-fault-seen-on-linux-and-studios-guard). Compare results computed with the same device and precision, and treat an Atlas call close to its threshold as uncertain across devices. The tutorials' reference results were computed on a CPU.
 
 Details: [Atlas on the Apple GPU](https://github.com/mbzuai-pai/ISD-Studio/blob/main/docs/development/validation/README.md#lead-1-atlas-on-apple-gpu), [the CUDA run](https://github.com/mbzuai-pai/ISD-Studio/blob/main/docs/development/validation/README.md#cuda-run-nvidia-rtx-5000-ada-linux) and [D1](https://github.com/mbzuai-pai/ISD-Studio/blob/main/docs/development/validation/discrepancies.md#d1-atlas-results-at-bf16-depend-on-the-device).
 
@@ -70,11 +70,32 @@ With family labels, such as Rfam families, the **group split** is the stronger c
 
 Details: [similarity split](https://github.com/mbzuai-pai/ISD-Studio/blob/main/docs/development/bench-probes.md#similarity-split) and [D3](https://github.com/mbzuai-pai/ISD-Studio/blob/main/docs/development/validation/discrepancies.md#d3-the-similarity-split-is-not-a-homology-control).
 
-## An unexplained change on Linux CPU
+## A math-library fault seen on Linux, and Studio's guard
 
-In one of three full runs on the Linux cluster, five CPU checks failed that passed in the other two: the 160M-Beta embeddings at its deepest setting, and the activations, attention and stage values of an Atlas inspection with the 33M16X-T5 dictionary on a 1,022-nucleotide RNA. In that run Studio and the reference differed by up to 0.00095 in the embeddings (tolerance 0.0002) and 0.19 in an activation, where the other runs gave 0.000023 and 0. In the Atlas checks, the reference's own value had moved. A repeat of these checks on the same machine passed with the earlier values. The cause was not found; one candidate is CPU code whose order of additions depends on how many threads it gets. Studio and the reference program use the same PyTorch, so Studio's results on Linux CPU may vary in the same way. The maintainers plan to investigate before the release. If a result changes between identical runs on your computer, please [report it](https://github.com/mbzuai-pai/ISD-Studio/issues).
+On x86-64 processors, PyTorch's Linux and Windows builds compute sine, cosine, exponentials, logarithms and similar functions with Intel's MKL library, splitting the work between CPU threads. In the validation, on Linux nodes with an Intel Xeon w7-2495X:
 
-Details: [D13](https://github.com/mbzuai-pai/ISD-Studio/blob/main/docs/development/validation/discrepancies.md#d13-a-linux-cpu-result-changed-once-between-identical-runs).
+- **What happened.** The first such calculation in a program sometimes came back much less precise for one thread's part of the input, up to 0.00015 where the normal error is below 0.00000025. Later calculations in the same program were correct.
+- **How it reached Studio.** RiboLoop's Beta models make this calculation first, for their position tables, and the error then grew enough to change results:
+    - in one Atlas check, Studio and the reference calculation differed by 0.19 on activations that reach about 7.2, where they normally agree exactly;
+    - in another, Studio and RiboLoop's released helper differed by 0.29 on a feature whose peak is 4.23, where they normally agree to within 0.000001;
+    - an embedding changed by up to 0.001.
+- **How often.** About 1 in 100 Beta-model jobs on CPU (6 of 600) at 16 threads; at 4 threads, 1 of 1,200 programs.
+
+**Studio guards against it.** Studio now makes one small calculation of this kind first, before any model, in every process that runs a model. With the guard, 0 of 1,200 Beta-model jobs went wrong on the same machine, against 6 of 600 without it. The final validation passed on that machine with the guard.
+
+**If you run RiboLoop's Beta models in your own program** with a PyTorch build that uses MKL (Linux or Windows on an x86-64 processor), make the same small calculation right after importing PyTorch:
+
+```python
+import torch
+
+torch.sin(torch.arange(1000, dtype=torch.float32))  # before loading any model
+```
+
+On a Mac with Apple silicon, PyTorch does not use MKL, and this does not apply.
+
+**What is not known.** The fault was seen only on Linux, on this machine type, and far more often with more CPU threads. PyTorch's Windows builds also use MKL, but Windows was tested only on GitHub's hosted machines, with 2 or 4 threads. On those machines, Linux and Windows together, it did not appear in 7,200 programs, which does not show they are free of it. The report to PyTorch and Intel is a draft for the maintainers to send.
+
+Details: [D13](https://github.com/mbzuai-pai/ISD-Studio/blob/main/docs/development/validation/discrepancies.md#d13-mkls-first-parallel-vector-math-call-in-a-process-can-lose-accuracy).
 
 ## What was not verified
 

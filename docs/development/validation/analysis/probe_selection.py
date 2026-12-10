@@ -10,6 +10,10 @@ re-implementation of the rule Studio reports (``selection_metric``) must reprodu
 selected epoch and predictions exactly before any alternative is reported. Panels of 60,
 240 and 960 records come from the same generator.
 
+Its provider-side child computes on one thread only (Studio's ``fit`` and the re-implementation
+both call ``torch.set_num_threads(1)`` first), so the multi-threaded first MKL call behind D13
+cannot happen there; the embeddings come from Studio's own worker, which is guarded.
+
     ISD_STUDIO_DATA_DIR=/path/to/data uv run --no-sync python \
         docs/development/validation/analysis/probe_selection.py --output probe_selection.json
 """

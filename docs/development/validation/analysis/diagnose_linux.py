@@ -12,6 +12,9 @@ started as Studio starts it (``-I models_worker.py predict MODEL CHECKPOINT HEAD
 2. 160M-Beta rna_protein_binding, the gate's five 100-nt records: all five in one request
    (at BF16 Studio runs equal-length records four to a forward pass) against one record per
    request; BF16 and FP32, CPU and CUDA.
+
+It computes nothing with a model itself: every forward pass runs in Studio's prediction
+worker, which makes the MKL first-call guard (D13) its first PyTorch calculation.
 """
 
 import argparse

@@ -1,0 +1,166 @@
+{
+ "machine": "Intel Xeon w7-2495X (stepping 8, microcode 0x2b000620), Ubuntu 24.04.5, glibc 2.39, kernel 6.12.115, PyTorch 2.9.1+cu128 (GNU OpenMP, MKL 2024.2 build 20240605, oneDNN 3.7.1); 16 threads with dynamic threading off unless stated",
+ "unguarded first calls": {
+  "Studio Atlas worker as Studio starts it, 33M16X-T5 1,022 nt (c9f12a2)": [
+   6,
+   600
+  ],
+  "gate reference process as the gate runs it, same row (c9f12a2)": [
+   7,
+   200
+  ],
+  "Studio Atlas worker, 33M16X-T5 1,022 nt: first forward / second forward in one process": [
+   [
+    1,
+    100
+   ],
+   [
+    0,
+    100
+   ]
+  ],
+  "Studio Atlas worker, 160M16X-Coda g7351: first forward / second forward in one process": [
+   [
+    1,
+    100
+   ],
+   [
+    0,
+    100
+   ]
+  ],
+  "first attention block, seeded inputs, no RiboLoop: first call / later calls": [
+   [
+    3,
+    300
+   ],
+   [
+    0,
+    1500
+   ]
+  ],
+  "sin of the rotary angles first": [
+   5,
+   600
+  ],
+  "cos of the rotary angles first": [
+   1,
+   600
+  ],
+  "later calls in those processes": [
+   0,
+   8400
+  ],
+  "sin first, 4 threads": [
+   1,
+   1200
+  ],
+  "sin first, 2 threads": [
+   0,
+   1200
+  ],
+  "four Beta gate rows (c9f12a2), 16 threads, ten repeats per machine: repeats with a deviating process": {
+   "machine 1": [
+    1,
+    10
+   ],
+   "machine 2": [
+    1,
+    10
+   ]
+  }
+ },
+ "controls (sin first)": {
+  "one thread": [
+   0,
+   600
+  ],
+  "exact parallel add first (no MKL)": [
+   5,
+   600
+  ],
+  "parallel sin first": [
+   0,
+   600
+  ],
+  "float32 2048x2048 matrix product first (MKL BLAS)": [
+   0,
+   600
+  ],
+  "ATEN_CPU_CAPABILITY=avx2": [
+   0,
+   600
+  ],
+  "ATEN_CPU_CAPABILITY=default": [
+   2,
+   600
+  ]
+ },
+ "guards (sin of the rotary angles, measured first parallel call)": {
+  "single-threaded sin of 1,000 values first": [
+   0,
+   1200
+  ],
+  "parallel sin of 4M values first": [
+   0,
+   1200
+  ]
+ },
+ "verification of #83": {
+  "Studio Atlas worker, guarded (a983ce4, worker files identical to the merged #83)": [
+   0,
+   1200
+  ],
+  "Studio Atlas worker, unguarded (c9f12a2), same job": [
+   6,
+   600
+  ],
+  "gate reference process, guarded (dd59208)": [
+   0,
+   400
+  ],
+  "gate reference process, unguarded (c9f12a2), same job": [
+   7,
+   200
+  ]
+ },
+ "MKL mode of the deviating shares (standalone mkl 2024.2.0, same build)": {
+  "deviating shares compared": 13,
+  "deviating shares equal to VML_EP bit for bit": [
+   11,
+   13
+  ],
+  "the other two shares, from the ATEN_CPU_CAPABILITY=default run: values equal to VML_EP": [
+   [
+    1829,
+    1927
+   ],
+   [
+    1817,
+    1927
+   ]
+  ],
+  "deviating values equal to VML_HA": "none in 9 shares; 32 of 1,927 and 1 of 1,921 in two shares, where the deviating and normal values coincide; none in the two ATEN_CPU_CAPABILITY=default shares",
+  "normal values equal to VML_HA": "all, in the 11 shares; 1,826 and 1,822 of 1,927 in the two ATEN_CPU_CAPABILITY=default shares"
+ },
+ "MKL alone, without PyTorch (standalone mkl 2024.2.0, Python threads, sequential threading layer)": {
+  "10 threads": [
+   0,
+   1200
+  ],
+  "16 threads": [
+   0,
+   1200
+  ]
+ },
+ "elsewhere": {
+  "Apple M4 Max (PyTorch without MKL)": [
+   0,
+   200
+  ],
+  "GitHub-hosted runners, 2 and 4 threads: AMD EPYC 9V74 (Linux, Windows), Intel Xeon 6975P-C (Linux), Intel Xeon Platinum 8573C (Windows), AMD EPYC 7763 (Linux); MKL 2024.2 on Linux, 2025.3 on Windows": [
+   0,
+   7200
+  ]
+ }
+}
