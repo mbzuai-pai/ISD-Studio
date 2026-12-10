@@ -4,6 +4,7 @@ import json
 import sys
 from importlib import import_module
 from pathlib import Path
+from runpy import run_path
 
 
 def main() -> None:
@@ -21,6 +22,9 @@ def main() -> None:
     if operation != "predict":
         raise ValueError("Expected download or predict")
     model_path, heads_path = map(Path, args)
+    # One single-threaded MKL call before any model code (D13); shared by the workers.
+    guard = run_path(str(Path(__file__).with_name("mkl_first_call.py")))
+    guard["mkl_first_call"](import_module("torch"))
     riboloop = import_module("riboloop")
     model = riboloop.RiboLoopForMaskedLM.from_pretrained(
         model_path, local_files_only=True

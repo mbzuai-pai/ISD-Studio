@@ -8,7 +8,13 @@ import json
 import sys
 from importlib import import_module
 from pathlib import Path
+from runpy import run_path
 
+# Studio's MKL first-call guard (validation finding D13). This runs in the provider's
+# interpreter, which cannot import Studio, so it loads the one definition by its path.
+GUARD = (
+    Path(__file__).resolve().parents[1] / "src/isd_studio/providers/mkl_first_call.py"
+)
 EXAMPLE = "GCGGAUUUAGCUCAGUUGGGAGAGCGCCAGACUGAAGAUCUGGAGGUCCUGUGUUCGAUCCACAGAAUUCGCACCA"
 MODEL_REVISION = "f45fbee7d60a139f7f0a608054e63feb89fb1727"
 HEAD_REVISION = "f3be8025793b921be24a522f036cdd4b0e88faf9"
@@ -81,4 +87,6 @@ def check(export: Path, resources: Path) -> None:
 
 
 if __name__ == "__main__":
+    # One single-threaded MKL call before any model code (D13).
+    run_path(str(GUARD))["mkl_first_call"](import_module("torch"))
     check(Path(sys.argv[1]), Path(sys.argv[2]))

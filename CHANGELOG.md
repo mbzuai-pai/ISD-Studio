@@ -55,6 +55,7 @@ RiboLoop is not part of Studio. It is an optional provider that Studio downloads
   ([#71](https://github.com/mbzuai-pai/ISD-Studio/pull/71), [#76](https://github.com/mbzuai-pai/ISD-Studio/pull/76))
 - **Self-pairs in secondary structure are 0.** The diagonal of the pair-probability map is now 0; in 0.5 it was 0.5. Other values are unchanged. ([#63](https://github.com/mbzuai-pai/ISD-Studio/pull/63))
 - **No TF32 on CUDA.** On CUDA, FP32 structure and interface heads used reduced-precision TF32 arithmetic in some layers; they now compute in full FP32. ([#63](https://github.com/mbzuai-pai/ISD-Studio/pull/63))
+- **One small MKL call first.** On Linux x86-64, a process's first parallel call to functions such as `sin` and `cos`, which PyTorch hands to Intel MKL, occasionally came back at reduced accuracy for one thread's share, which changed a result between identical runs (D13). It was observed only on Linux x86-64; whether other builds of PyTorch that use MKL are affected is not known. Studio's prediction, embedding, probe and Atlas workers, and its validation and benchmark scripts, now make one small MKL call before any model code. ([#83](https://github.com/mbzuai-pai/ISD-Studio/pull/83))
 
 ### Other changes
 

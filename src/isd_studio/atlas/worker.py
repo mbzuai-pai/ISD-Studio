@@ -6,6 +6,7 @@ import sys
 from contextlib import ExitStack
 from importlib import import_module
 from pathlib import Path
+from runpy import run_path
 from typing import Any
 
 
@@ -130,6 +131,10 @@ def inspect(sae: Path, backbone: Path, params: dict[str, Any]) -> dict[str, Any]
 
 if __name__ == "__main__":
     data = json.load(sys.stdin)
+    # One single-threaded MKL call before any model code or the released SAE helper
+    # (D13); the one definition is shared by the workers.
+    guard = Path(__file__).parents[1] / "providers" / "mkl_first_call.py"
+    run_path(str(guard))["mkl_first_call"](import_module("torch"))
     print(
         json.dumps(inspect(Path(sys.argv[1]), Path(sys.argv[2]), data), allow_nan=False)
     )

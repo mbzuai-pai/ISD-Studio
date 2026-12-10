@@ -9,7 +9,14 @@ import math
 import sys
 from importlib import import_module
 from pathlib import Path
+from runpy import run_path
 from typing import Any
+
+# Studio's MKL first-call guard (validation finding D13). This runs in the provider's
+# interpreter, which cannot import Studio, so it loads the one definition by its path.
+GUARD = (
+    Path(__file__).resolve().parents[1] / "src/isd_studio/providers/mkl_first_call.py"
+)
 
 
 def check(result: dict[str, Any], sae: Path, backbone: Path) -> None:
@@ -99,4 +106,6 @@ def check(result: dict[str, Any], sae: Path, backbone: Path) -> None:
 
 if __name__ == "__main__":
     export, sae_dir, backbone_dir = map(Path, sys.argv[1:])
+    # One single-threaded MKL call before any model code or the SAE helper (D13).
+    run_path(str(GUARD))["mkl_first_call"](import_module("torch"))
     check(json.loads(export.read_text()), sae_dir, backbone_dir)

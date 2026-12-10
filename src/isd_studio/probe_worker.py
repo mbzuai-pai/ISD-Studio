@@ -348,6 +348,9 @@ def apply(
 
 def main() -> None:
     request = json.load(sys.stdin)
+    # One single-threaded MKL call before any model code (D13); shared by the workers.
+    guard = Path(__file__).parent / "providers" / "mkl_first_call.py"
+    run_path(str(guard))["mkl_first_call"](import_module("torch"))
     # Float32 without TF32 on NVIDIA GPUs; the one definition is shared by the workers.
     strict = Path(__file__).parent / "providers" / "strict_float32.py"
     run_path(str(strict))["strict_float32"](import_module("torch"))

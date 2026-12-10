@@ -8,6 +8,9 @@ This file never imports ``isd_studio``. It calls the upstream RiboLoop backbone,
 head networks and the published SAE helper directly, one record per forward pass, and
 compares the result with a Studio export named in the request. Each operation returns
 summary statistics so that large tensors stay in this process.
+
+The one Studio file it loads, by its path, is the MKL first-call guard (validation finding
+D13): one small calculation before any model code, whose result is discarded.
 """
 
 import hashlib
@@ -16,15 +19,28 @@ import json
 import math
 import sys
 import time
+from functools import cache
 from importlib import import_module
 from pathlib import Path
+from runpy import run_path
 from typing import Any
 
 BASES = "ACGU"
+# Studio's MKL first-call guard (validation finding D13). This runs in the provider's
+# interpreter, which cannot import Studio, so it loads the one definition by its path.
+GUARD = (
+    Path(__file__).resolve().parents[1] / "src/isd_studio/providers/mkl_first_call.py"
+)
 
 
+@cache
 def _torch() -> Any:
-    return import_module("torch")
+    """PyTorch, after the MKL first-call guard (D13), once per loaded copy of this file.
+
+    Everything here that uses PyTorch, RiboLoop, a released head or the SAE helper calls
+    this first, so the guard runs before any model code however this file was loaded.
+    """
+    return run_path(str(GUARD))["mkl_first_call"](import_module("torch"))
 
 
 def load_backbone(
@@ -182,6 +198,7 @@ def embed(request: dict[str, Any]) -> dict[str, Any]:
 
 def _head(heads_dir: str, path: str) -> tuple[Any, dict[str, Any]]:
     """Build the released network from its own config and weights, not via load_head."""
+    _torch()
     folder = Path(heads_dir) / path
     config = json.loads((folder / "config.json").read_text())
     net = import_module("riboloop.heads").build_network(config["architecture"])
@@ -349,6 +366,7 @@ def predict(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def _published(sae_dir: str) -> Any:
+    _torch()
     spec = importlib.util.spec_from_file_location(
         "published_sae_reference", Path(sae_dir) / "infer_sae.py"
     )

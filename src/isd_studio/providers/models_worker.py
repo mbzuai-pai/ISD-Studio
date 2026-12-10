@@ -238,6 +238,9 @@ def predict(
 def main() -> None:
     operation, handle, checkpoint, heads_path = sys.argv[1:]
     request = json.load(sys.stdin)
+    # One single-threaded MKL call before any model code (D13); shared by the workers.
+    guard = run_path(str(Path(__file__).with_name("mkl_first_call.py")))
+    guard["mkl_first_call"](import_module("torch"))
     # Float32 without TF32 on NVIDIA GPUs; the one definition is shared by the workers.
     strict = run_path(str(Path(__file__).with_name("strict_float32.py")))
     torch = strict["strict_float32"](import_module("torch"))
