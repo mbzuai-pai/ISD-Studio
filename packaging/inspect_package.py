@@ -4,6 +4,10 @@ Usage: inspect_package.py NOTICES_DIR SERVICE_EXECUTABLE ROOT [ROOT ...]
 
 NOTICES_DIR is the installed ``notices`` resource folder and SERVICE_EXECUTABLE the
 installed sidecar. Every file below each ROOT is listed with its size and checked.
+
+The service is compared by a digest that its code signature does not change
+(``service_digest.py``), so a signed and an unsigned build are checked alike; the
+signature itself is checked by ``check_signature.py``.
 """
 
 import hashlib
@@ -12,6 +16,8 @@ import re
 import sys
 from pathlib import Path
 from typing import Any
+
+from service_digest import digest_bytes, plan_for, service_digest
 
 REQUIRED = ("LICENSE", "LICENSE-DOCS", "THIRD-PARTY-NOTICES.txt", "inventory.json")
 WEIGHT_SUFFIXES = (".safetensors", ".pt", ".pth", ".ckpt", ".onnx", ".gguf", ".h5")
@@ -37,14 +43,14 @@ def sha256(path: Path) -> str:
 
 
 def native_code_problem(
-    path: Path, inventory: dict[str, Any], service_hash: str
+    path: Path, inventory: dict[str, Any], service_digest_value: str
 ) -> str | None:
     """Why a native program or library is not one the notices account for, if so."""
     name = path.name.lower()
     if name in ("isd-studio", "isd-studio.exe"):
         return None  # the shell, built after the notices (Rust crates and toolchain)
     if name in ("isd-runtime", "isd-runtime.exe"):
-        same = sha256(path) == service_hash
+        same = service_digest(path)[1] == service_digest_value
         return None if same else "differs from the service the notices describe"
     if name in inventory.get("bundled_files", {}):
         accepted = inventory["bundled_files"][name]
@@ -54,6 +60,34 @@ def native_code_problem(
         found = NSIS_SIGNATURE in path.read_bytes()
         return None if found else "is not an NSIS uninstaller"
     return "is not covered by the notices"
+
+
+def probe_offsets(data: bytes) -> list[int]:
+    """Offsets near the start, in the middle and near the end of what the digest
+    covers, each a byte whose change must change the digest."""
+    plan = plan_for(data)
+    wanted = (min(64, plan.end - 1), plan.end // 2, plan.end - 1)
+    offsets = []
+    for offset in wanted:
+        step = 1 if offset < plan.end // 2 else -1
+        while not plan.covers(offset):
+            offset += step
+        offsets.append(offset)
+    return offsets
+
+
+def one_byte_changed(data: bytes, offset: int) -> bytes:
+    """``data`` with the byte at ``offset`` inverted."""
+    return data[:offset] + bytes([data[offset] ^ 0xFF]) + data[offset + 1 :]
+
+
+def changed_digest(data: bytes, offset: int) -> tuple[str, str] | None:
+    """The digest of ``data`` with one byte changed; None if the change leaves a file
+    the digest refuses to describe, which cannot match either."""
+    try:
+        return digest_bytes(one_byte_changed(data, offset))
+    except ValueError:
+        return None
 
 
 def excluded(relative: str) -> str | None:
@@ -73,11 +107,18 @@ def main(notices: Path, service: Path, roots: list[Path]) -> None:
     if missing:
         raise SystemExit(f"Missing from {notices}: {missing}")
     inventory = json.loads((notices / "inventory.json").read_text(encoding="utf-8"))
-    service_hash = inventory["service"]["sha256"]
-    if service_hash != sha256(service):
+    recorded = inventory["service"]
+    method, value = service_digest(service)
+    if (method, value) != (recorded["digest_method"], recorded["digest"]):
         raise SystemExit(
-            "The installed service differs from the one the notices describe"
+            "The installed service differs from the one the notices describe "
+            f"({method}: installed {value[:16]}, notices {recorded['digest'][:16]})"
         )
+    data = service.read_bytes()
+    offsets = probe_offsets(data)
+    for offset in offsets:
+        if changed_digest(data, offset) == (method, value):
+            raise SystemExit(f"The service digest missed a change at byte {offset}")
     for crate in inventory["covered_source"]:
         if not (notices / "covered-source" / crate).is_file():
             raise SystemExit(f"Covered source {crate} is missing")
@@ -97,9 +138,7 @@ def main(notices: Path, service: Path, roots: list[Path]) -> None:
                 raise SystemExit(f"{problem} in the package: {path}")
             with path.open("rb") as stream:
                 native = stream.read(4).startswith(BINARY_MAGIC)
-            if native and (
-                problem := native_code_problem(path, inventory, service_hash)
-            ):
+            if native and (problem := native_code_problem(path, inventory, value)):
                 raise SystemExit(f"Native code {path} {problem}")
             size = path.stat().st_size
             total += size
@@ -112,7 +151,9 @@ def main(notices: Path, service: Path, roots: list[Path]) -> None:
         f"PASS: {total:,} bytes installed; notices for {inventory['target']} cover "
         + ", ".join(f"{n} {layer}" for layer, n in layers.items())
         + f"; {len(inventory['covered_source'])} covered-source archives; "
-        "service hash matches; no weights or provider modules",
+        f"service {method} matches, and copies with one byte changed at "
+        f"{', '.join(f'{o:,}' for o in offsets)} do not; "
+        "no weights or provider modules",
         flush=True,
     )
 

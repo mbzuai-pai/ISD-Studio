@@ -33,7 +33,7 @@ The Python must be the uv-managed CPython 3.11.15 from python-build-standalone. 
 
 - `LICENSE` and `LICENSE-DOCS`: Studio's own Apache-2.0 and CC BY 4.0 texts.
 - `THIRD-PARTY-NOTICES.txt`: every shipped component by layer, with its version, declared licence, source and numbered licence texts, followed by the deduplicated texts.
-- `inventory.json`: the same list in machine-readable form, with the SHA-256 of the frozen service it describes.
+- `inventory.json`: the same list in machine-readable form, with a digest of the frozen service it describes ([below](#the-service-digest-and-the-signature)).
 - `covered-source/`: the original `.crate` archive of each MPL-2.0 crate, verified against its `Cargo.lock` checksum.
 - The Rust toolchain's attribution file.
 
@@ -70,7 +70,7 @@ Update a supplemental text when the Tauri CLI, uv or the pinned Python changes; 
 
 Every packaging run builds each package on its target OS. A second hosted VM then installs only that package, as a user would: it installs the DEB, copies the app from the mounted DMG, or runs the per-user NSIS installer. It then:
 
-1. Lists every installed file with its size. It checks that the notices are present, that `inventory.json` describes the installed service byte for byte, and that no weight files, provider modules (RiboLoop, PyTorch, Transformers, or the `nvidia` and `triton` packages of PyTorch's CUDA build) or NVIDIA CUDA libraries (`libcudnn*`, `cublas*.dll` and the like, by file name) are installed. Every native program or library must be one the notices cover, matched by content where it is not built in the same run: the service by its hash in `inventory.json`, the GStreamer plugin by the hashes the Tauri bundler accepts, and the Windows uninstaller by its NSIS signature. On macOS it also verifies that the signature seals the whole bundle.
+1. Lists every installed file with its size. It checks that the notices are present, that `inventory.json` describes the installed service (by a digest that its code signature does not change, and a copy with one byte changed must not match), and that no weight files, provider modules (RiboLoop, PyTorch, Transformers, or the `nvidia` and `triton` packages of PyTorch's CUDA build) or NVIDIA CUDA libraries (`libcudnn*`, `cublas*.dll` and the like, by file name) are installed. Every native program or library must be one the notices cover, matched by content where it is not built in the same run: the service by its digest in `inventory.json`, the GStreamer plugin by the hashes the Tauri bundler accepts, and the Windows uninstaller by its NSIS signature. It then checks the code signature (`check_signature.py`). A release build of macOS or Windows needs a valid signature by the signer pinned in `packaging/signers.json`. Any other build must be unsigned; on macOS it still carries an ad hoc signature that seals the whole bundle ([below](#the-service-digest-and-the-signature)).
 2. Launches the installed executable from an empty working directory with a fresh data directory and confirms a real webview-to-service connection. In the unconfigured window it checks that the setup command is shown. The bundled command line (`isd-runtime cli operations`) must reach that window's service, and the bundled MCP server must complete an MCP handshake over stdio for a project created with that command line.
 3. Starts the installed setup helper (`isd-runtime --install-riboloop`) as a separate process and leaves it at its confirmation prompt for 15 seconds. The window and its service must stay up throughout. The helper is then declined, so nothing is downloaded.
 4. Requests a native window close. Success requires exit code zero, both runtime processes gone and the port closed.
@@ -90,6 +90,29 @@ On Windows the shell starts WebView2 with `--disable-background-networking` and 
 The wrappers leave the machine as they found it. The macOS and Linux scripts stop their observers (`tcpdump`, `log stream`) by process ID and remove their temporary files on every exit, an interrupt included (`tests/test_offline_isolation.py`). The Windows script saves the firewall profiles and the audit policy, and restores them and removes its block rules on every exit, an error or Ctrl-C included; only a forced kill leaves its rules, in a group named `ISD offline <id>`. The CI steps fail if an observer or rule is left behind.
 
 The logs record OS, architecture, Python version and launch-to-connection time. Cold-start times include one-file extraction.
+
+### The service digest and the signature
+
+A release build signs the service after `collect_notices.py` has described it: Tauri signs it with the Developer ID on macOS and with Authenticode on Windows, which changes the file. So `inventory.json` records a digest that covers every byte of the file except those that signing writes (`packaging/service_digest.py`). The same Python code computes it on the build machine and on the test machine, and refuses a file whose layout it cannot account for:
+
+| Format | Digest (`digest_method`) |
+| --- | --- |
+| Windows (PE) | The Authenticode digest (`authenticode-sha256`). The file is hashed without its checksum field, the certificate-table entry of the data directory and the certificate table, which must be the last thing in the file. An unsigned file is hashed with the zero padding to 8 bytes that a signing tool adds before the table. Everything between the headers and the table, the data after the last section included, is hashed in file order. |
+| macOS (64-bit Mach-O, one architecture) | The file up to its code signature (`macho-without-signature-sha256`), with the three size fields that signing rewrites set to zero: the `__LINKEDIT` segment's `vmsize` and `filesize` and `LC_CODE_SIGNATURE`'s `datasize`. The signature and `__LINKEDIT` must both end at the end of the file, so nothing can follow the signature unhashed. A Mach-O without a signature is refused, since every arm64 executable is signed at least ad hoc. |
+| Linux (ELF) | The SHA-256 of the whole file (`sha256`). Linux packages are not signed. |
+
+The code-directory hash (cdhash) is not used: it depends on the signing identity and flags. `codesign --remove-signature` gives the same answer as the Mach-O digest on the real service, but it runs only on macOS, while the Python digest is also tested in CI on Linux (`tests/test_service_digest.py`, which also checks the PE digest against a second implementation written in the order of the Authenticode specification). The installed-app test changes one byte near the start, in the middle and near the end of what the digest covers, and requires each copy to fail.
+
+The signature is checked on its own (`packaging/check_signature.py`), against signers pinned in the repository: `packaging/signers.json` holds the Apple Team ID (`apple_team_id`) and the Windows certificate's subject (`windows_subject`). That file changes only by pull request, never through the build or the `release` environment, so a valid signature by another certificate still fails. Both values are empty until the owner records them. The installed-app job decides from the event alone whether the build had to be signed: a `v*` tag, or a manual run with **sign**, on macOS or Windows. Then:
+
+- **A build that had to be signed** fails while the pinned value for its system is empty, with a message naming the file. Otherwise every checked file must carry a valid signature by the pinned signer.
+  - macOS checks the app and the service. `codesign --verify --deep --strict` must pass, `TeamIdentifier` must equal `apple_team_id`, the first `Authority` must be a `Developer ID Application:` certificate, and the hardened runtime must be on.
+  - Comparing the Team ID does not depend on how `APPLE_SIGNING_IDENTITY` names the identity. `codesign` accepts the full name (`Developer ID Application: Organisation (TEAMID)`, which is recommended), a part of it that is unique in the keychain, or the certificate's SHA-1 hash.
+  - Windows checks the setup program, the shell, the service and the uninstaller. `Get-AuthenticodeSignature` must report `Valid` and the signer certificate's subject must equal `windows_subject`. The subject is used, not the thumbprint, because a certificate from a signing service is replaced often.
+- **Any other build** is reported as unsigned. On macOS the ad hoc signature must still seal it; on Windows no file may be signed.
+- **On macOS, a release build** must also pass Gatekeeper's distribution check (`syspolicy_check distribution`), which needs a Developer ID signature with a Team ID and notarisation. It runs after the launch tests. Any other build is expected to fail that check, and the result is shown. Every macOS build also prints, for information, `spctl --assess --type execute -vv` (exit 0 when Gatekeeper allows the app, 3 when policy denies it) and `xcrun stapler validate -v` (exit 0 for a valid stapled ticket).
+
+The digest and both signed paths were run with certificates made inside a temporary copy of the workflow, without a secret or an environment ([release checklist](release-checklist.md#release-blockers-found-while-preparing-this-checklist), blocker 1). On Windows the copy used a self-signed certificate, trusted on the test machine only. On macOS it used a self-signed identity with the hardened runtime. A self-signed identity has no Team ID, so the macOS signature check fails closed there. A Developer ID signature, notarisation and Gatekeeper's distribution check have not run.
 
 ### When the window seemed to exit during setup
 
@@ -144,12 +167,13 @@ The repository owner sets this up once (the workflow creates none of it):
 3. Under **Deployment branches and tags**, choose **Selected branches and tags** and add the tag rule `v*`, plus `main` if manual signed runs from `main` are wanted.
 4. Add **Required reviewers**, so that every release job waits for approval. Tick **Prevent self-review**, so the person who pushed the tag or started the run cannot approve it, and untick **Allow administrators to bypass configured protection rules**.
 5. Add the secrets below as **environment secrets** of `release`. Do not add them as repository or organisation secrets, which every workflow run could read.
+6. By pull request, record the Apple Team ID and the Windows certificate's subject in `packaging/signers.json`. A release build fails its installed-app test while they are empty.
 
 | Secret | Content |
 | --- | --- |
 | `APPLE_CERTIFICATE` | Base64 of the **Developer ID Application** certificate and private key, exported as `.p12` |
 | `APPLE_CERTIFICATE_PASSWORD` | Password of that `.p12` |
-| `APPLE_SIGNING_IDENTITY` | The identity name, such as `Developer ID Application: Organisation (TEAMID)` |
+| `APPLE_SIGNING_IDENTITY` | The identity name, such as `Developer ID Application: Organisation (TEAMID)`. A unique part of it or the certificate's SHA-1 hash also signs; the installed-app test checks the Team ID pinned in `packaging/signers.json`, not this value |
 | `APPLE_API_ISSUER`, `APPLE_API_KEY_ID`, `APPLE_API_KEY` | App Store Connect API issuer ID, key ID and the contents of the `.p8` key, for notarisation |
 | `WINDOWS_CERTIFICATE` | Base64 of the code-signing certificate and private key, exported as `.pfx` |
 | `WINDOWS_CERTIFICATE_PASSWORD` | Password of that `.pfx` |
@@ -184,6 +208,6 @@ The build tools of the tagged commit still run in the job that signs: npm packag
 
 macOS Intel, Windows on Arm, Windows client editions, other Linux distributions and GPU execution need separate release validation. The provider setup needs uv and an internet connection; only later use is offline.
 
-A signed build does not yet pass the installed-app test: Tauri signs the service after `collect_notices.py` has recorded its hash, so `inventory.json` no longer matches the installed service. This was observed on Windows with a throwaway certificate ([release checklist](release-checklist.md#release-blockers-found-while-preparing-this-checklist), blocker 1).
+A Developer ID signature, notarisation and a signature from a Windows signing service have never run.
 
 Signing still happens in the build job. A separate signing job, with no third-party code and no cache, would take the unsigned build and sign it. On macOS, PyInstaller signs the libraries inside the one-file service as it assembles it, so a later job cannot reach them. That job would have to assemble the service again, or the service would have to become a folder of files. On Windows, the two executables and the uninstaller inside the NSIS installer are signed before NSIS packs them, so that job would have to run Tauri's bundling step (`tauri bundle`) or NSIS itself.

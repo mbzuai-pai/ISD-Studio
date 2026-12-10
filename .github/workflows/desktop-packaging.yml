@@ -77,6 +77,8 @@ jobs:
     # secrets and can require approval. Pull requests, pushes to main and other manual
     # runs get no environment, no signing secret and an unsigned build. See
     # docs/development/desktop-packaging.md for the secrets and the environment's rules.
+    # The release condition is written out here twice and once in the smoke job's env:
+    # neither `environment` nor a job's `env` can read a variable, so keep all three equal.
     environment: ${{ matrix.signed && ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.sign)) && 'release' || '' }}
     env:
       SIGNING: ${{ matrix.signed && ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.sign)) }}
@@ -231,6 +233,11 @@ jobs:
     needs: build
     if: ${{ !cancelled() }}
     runs-on: ${{ matrix.os }}
+    env:
+      # The build job's release condition (written out there twice; keep all three
+      # equal), decided here from the event alone. On a release build the macOS and
+      # Windows packages must be signed by the signers in packaging/signers.json.
+      ISD_RELEASE_BUILD: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.sign) }}
     strategy:
       fail-fast: false
       matrix:
@@ -242,6 +249,9 @@ jobs:
             packaging/installed_app.py
             packaging/smoke_desktop.py
             packaging/inspect_package.py
+            packaging/service_digest.py
+            packaging/check_signature.py
+            packaging/signers.json
             packaging/offline/
             packaging/install_ubuntu_dependencies.sh
           sparse-checkout-cone-mode: false
@@ -260,6 +270,7 @@ jobs:
           notices=$(dirname "$(dpkg -L isd-studio | grep '/notices/THIRD-PARTY-NOTICES.txt$')")
           mapfile -t files < <(dpkg -L isd-studio | while IFS= read -r f; do [ -f "$f" ] && printf '%s\n' "$f"; done)
           python3 packaging/inspect_package.py "$notices" /usr/bin/isd-runtime "${files[@]}"
+          python3 packaging/check_signature.py
       - name: Run the installed native shell under Xvfb with no network
         if: runner.os == 'Linux'
         env:
@@ -288,18 +299,10 @@ jobs:
           ditto "$mount/ISD Studio.app" "$app"
           hdiutil detach "$mount"
           python3 packaging/inspect_package.py "$app/Contents/Resources/notices" "$app/Contents/MacOS/isd-runtime" "$app"
-          # Every build must carry a valid signature that seals the whole bundle. Only a
-          # Developer ID build can also pass Gatekeeper's distribution check; without the
-          # signing secrets the build is ad-hoc signed and that check is expected to
-          # report the missing notarisation.
-          codesign --display --verbose=2 "$app" 2>&1 | grep -E '^(Identifier|Format|Signature|Authority|TeamIdentifier)' || true
-          codesign --verify --deep --strict --verbose=2 "$app"
-          if codesign --display --verbose=2 "$app" 2>&1 | grep -Eq '^TeamIdentifier=[A-Z0-9]{10}$'; then
-            syspolicy_check distribution "$app"
-          else
-            echo "Ad-hoc signed build: Gatekeeper's distribution check is expected to fail (no notarisation)."
-            syspolicy_check distribution "$app" || true
-          fi
+          # Every build must carry a valid signature that seals the whole bundle: the
+          # recorded signer's on a release build, ad hoc otherwise.
+          codesign --display --verbose=2 "$app" 2>&1 | grep -E '^(Identifier|Format|CodeDirectory|Signature|Authority|TeamIdentifier)' || true
+          python3 packaging/check_signature.py "$app" "$app/Contents/MacOS/isd-runtime"
           # Positive control (the address is reachable; the capture attributes packets),
           # negative control (the sandbox refuses the connection), then the app twice:
           # it works with the network denied, and with the network available the
@@ -314,6 +317,25 @@ jobs:
             echo "::error::An observer was left running"
             exit 1
           fi
+          # For information on every build: Gatekeeper's assessment (spctl exits 0 when
+          # it allows the app, 3 when policy denies it) and the stapled notarisation
+          # ticket (stapler exits 0 for a valid one). See the release checklist's risk
+          # about syspolicy_check.
+          spctl --assess --type execute -vv "$app" || echo "spctl exit $?"
+          xcrun stapler validate -v "$app" || echo "stapler exit $?"
+          # Gatekeeper's distribution check needs a Developer ID signature, which has a
+          # Team ID, and notarisation. A release build must pass it; any other build is
+          # expected to fail it, and the result is shown.
+          if codesign --display --verbose=2 "$app" 2>&1 | grep -Eq '^TeamIdentifier=[A-Z0-9]{10}$'; then
+            syspolicy_check distribution "$app"
+          elif [ "$ISD_RELEASE_BUILD" = true ]; then
+            syspolicy_check distribution "$app" || true
+            echo "::error::A release build needs a Developer ID signature (with a Team ID) and notarisation"
+            exit 1
+          else
+            echo "No Developer ID signature: Gatekeeper's distribution check is expected to fail (no notarisation)."
+            syspolicy_check distribution "$app" || true
+          fi
       - name: Run the per-user NSIS installer and launch the installed executable with no network
         if: runner.os == 'Windows'
         shell: pwsh
@@ -326,6 +348,8 @@ jobs:
           if ($install.ExitCode -ne 0) { throw "NSIS exited with $($install.ExitCode)" }
           python packaging/inspect_package.py "$destination/notices" "$destination/isd-runtime.exe" "$destination"
           if ($LASTEXITCODE) { throw "Package inspection failed" }
+          python packaging/check_signature.py $installer "$destination/isd-studio.exe" "$destination/isd-runtime.exe" "$destination/uninstall.exe"
+          if ($LASTEXITCODE) { throw "Signature check failed" }
           $webview = (Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application\*\msedgewebview2.exe").FullName
           $python = (Get-Command python).Source
           # Positive control (the address is reachable), negative control (the firewall
