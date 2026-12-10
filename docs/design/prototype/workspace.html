@@ -2812,7 +2812,7 @@ function liveHTML(t) {
 function sumHTML(t) {
   const s = t.sum, li = [], st = t.status === "stopped" ? `Stopped by you · ${t.endT}` : `Done · ${t.endT}`, fl = S.art.fig, un = t.undone, sst = (x) => ` <span class="sst">· ${x === "in effect" ? W("effect", "in effect") : x === "stale" ? W("stale", "stale") : x}</span>`;
   /* each line says what is true of it now */
-  const stateOf = (c) => { if (un && un.applied.some((a) => a.art === c.art)) return "undone " + un.time; const ar = S.art[c.art]; if (!ar) return "in effect"; const later = ar.vers.find((v) => v.v > c.v); if (later) return "changed since by " + byName(later.by); return ar.removed ? "removed" : "in effect"; };
+  const stateOf = (c) => { if (un && un.applied.some((a) => a.art === c.art)) return "undone " + un.time; const ar = S.art[c.art]; if (!ar) return "in effect"; const later = ar.vers.find((v) => v.v > c.v); if (later) return later.by === "maybe" ? "changed since (reported by Agent · s1)" : "changed since by " + byName(later.by); return ar.removed ? "removed" : "in effect"; };
   const none = !s.created.length && !s.changed.length && !s.marks.length && !s.folder.length && !s.pkg.length;
   if (s.created.length) li.push(`Created ${s.created.map((c) => `<b>${esc(c.name)} v${c.v}</b>${sst(stateOf(c))}`).join(", ")}`);
   if (s.changed.length) li.push(`Changed ${s.changed.map((c) => `<b>${esc(c.name)} v${c.from} → v${c.v}</b>${c.maybe ? ` with its own tools (${prob("reported by the runtime")})` : ""}${sst(stateOf(c))}`).join(", ")}`);
