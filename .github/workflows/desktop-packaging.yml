@@ -32,8 +32,9 @@ on:
         default: false
       sign:
         description: >-
-          Release build: sign (and on macOS notarise) the macOS and Windows installers
-          with the secrets of the protected "release" environment.
+          Signed build: sign (and on macOS notarise) the macOS and Windows installers
+          with the secrets of the protected "release" environment, whatever
+          signed_release in packaging/signers.json says.
         type: boolean
         default: false
 
@@ -101,7 +102,7 @@ jobs:
     environment: ${{ matrix.signed && needs.version.outputs.sign == 'true' && 'release' || '' }}
     env:
       SIGNING: ${{ matrix.signed && needs.version.outputs.sign == 'true' }}
-    # A release build restores and saves no cache: a cache can carry code from other
+    # A signed build restores and saves no cache: a cache can carry code from other
     # runs into the job that holds the signing keys. Third-party actions are pinned to
     # a commit (tests/test_workflow_actions.py).
     steps:
@@ -136,7 +137,7 @@ jobs:
             runner.os == 'Windows' && (secrets.WINDOWS_CERTIFICATE == '' || secrets.WINDOWS_CERTIFICATE_PASSWORD == '') }}
         run: |
           if [ "$MISSING" = true ]; then
-            echo "::error::A release build needs every ${{ runner.os }} signing secret in the release environment (docs/development/desktop-packaging.md)."
+            echo "::error::A signed build needs every ${{ runner.os }} signing secret in the release environment (docs/development/desktop-packaging.md)."
             exit 1
           fi
       - name: Import the Developer ID certificate
