@@ -14,6 +14,9 @@ table must equal the ``envelope`` written here; a test checks it).
 
     uv run --no-sync python docs/development/validation/analysis/similarity_chance.py \
         --output docs/development/validation/results/similarity_chance.json
+
+It runs in Studio's interpreter and computes with no model and no PyTorch, so the MKL
+first-call guard (D13) does not apply.
 """
 
 import argparse

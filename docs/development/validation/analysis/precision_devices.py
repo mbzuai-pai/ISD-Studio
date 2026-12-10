@@ -5,12 +5,17 @@ forward pass) and the gate's prediction fixtures. Run with the provider interpre
 
     python -I precision_devices.py --repo CHECKOUT --data STUDIO_DATA_DIR \
         --accelerator cuda --output precision.json
+
+It computes with the models in this process, so it makes Studio's MKL first-call guard
+(``src/isd_studio/providers/mkl_first_call.py``, D13) its first PyTorch calculation, loaded
+by path from the checkout as the gate's reference loads it.
 """
 
 import argparse
 import importlib.util
 import json
 from pathlib import Path
+from runpy import run_path
 from typing import Any
 
 HEADS = {
@@ -90,6 +95,9 @@ def main() -> None:
     args = parser.parse_args()
     import torch
 
+    # D13: one small single-threaded MKL call before any model code.
+    guard = args.repo / "src/isd_studio/providers/mkl_first_call.py"
+    run_path(str(guard))["mkl_first_call"](torch)
     torch.set_grad_enabled(False)
     # FP32 means FP32 (D9): no TF32 in cuDNN or CUDA matrix products. The first CUDA run
     # (9cb6e6c) predates this line and used cuDNN's default TF32.

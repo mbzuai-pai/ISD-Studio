@@ -9,6 +9,9 @@ throughput measured at 1,000 records.
 
     uv run --no-sync python docs/development/validation/analysis/similarity_split_cost.py \
         --output docs/development/validation/results/similarity_split_cost.json
+
+It runs in Studio's interpreter and computes with no model and no PyTorch, so the MKL
+first-call guard (D13) does not apply.
 """
 
 import argparse

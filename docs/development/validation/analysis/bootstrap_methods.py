@@ -23,6 +23,9 @@ Data-generating processes (true values in brackets):
 * clustered: G held-out groups of m = 4 records. Each head's error has a family effect
   (intra-class correlation 0.5) and the two heads' family effects correlate 0.3 while
   their record-level errors correlate 0.7 [RMSE difference 0.2].
+
+It runs in Studio's interpreter and computes with no model and no PyTorch, so the MKL
+first-call guard (D13) does not apply.
 """
 
 import argparse

@@ -25,7 +25,7 @@ D9–D12 come from the [CUDA run on Linux](README.md#cuda-run-nvidia-rtx-5000-ad
 | [D12](#d12-provider-setup-installs-cpu-only-pytorch) | Provider setup installs CPU-only PyTorch, so Studio cannot use an NVIDIA GPU as shipped | Medium (platform) | Only if v1.0 claims CUDA support | Fix for v1.0, as a separate change after #63. Resolved by [#75](https://github.com/mbzuai-pai/ISD-Studio/pull/75) (2026-12-10): setup installs the CUDA build for a supported NVIDIA GPU, verified on an RTX 5000 Ada. |
 | [D9](#d9-on-cuda-fp32-structure-and-interface-heads-run-with-tf32) | On CUDA, FP32 structure and interface heads run their cuDNN layers at TF32 and differ from CPU beyond the FP32 tolerance | Low–Medium | No; fix or label before claiming FP32 agreement on CUDA | Fixed in #63 (TF32 off for cuDNN and CUDA matrix products in the provider workers); verified on CUDA at `c60eca7`. The gate's reference also switches TF32 off (#68). |
 | [D11](#d11-the-gates-helper-tolerance-is-below-fp32-rounding-for-large-activations) | The release gate's Studio-against-helper tolerance for SAE tracks (1e-5 absolute) is below FP32 rounding for large activations; fails on Linux | Low (validation tooling) | No | Gate rule corrected in #68: the FP32 rounding bound of the helper's encode, with wrong-answer controls. |
-| [D13](#d13-a-linux-cpu-result-changed-once-between-identical-runs) | In one of three full Linux gate runs, five CPU rows (160M-Beta K=T5 embeddings; 33M16X-T5 Atlas at 1,022 nt) gave different results; not reproduced on the same machine | Low–Medium (reproducibility) | No, unless it recurs | Investigate before release; not attributed to any change. |
+| [D13](#d13-mkls-first-parallel-vector-math-call-in-a-process-can-lose-accuracy) | Where PyTorch uses Intel MKL (x86-64 Linux and Windows), a process's first multi-threaded MKL vector-math call (here the Beta checkpoints' rotary tables) sometimes returned one thread's share in MKL's low-accuracy mode, failing CPU rows intermittently | Medium (reproducibility) | Yes, until guarded | Fixed by [#83](https://github.com/mbzuai-pai/ISD-Studio/pull/83): one small single-threaded MKL call before any model code in every process; verified (0 of 1,200 Studio workers, 0 of 400 reference processes, final run clean). Upstream reports drafted. |
 
 ## D3. The similarity split is not a homology control
 
@@ -373,74 +373,99 @@ On the Apple M4 Max, both tracks were bitwise identical on CPU and MPS (gap 0), 
 - **Linux** (re-run at #63's head `c60eca7`). With the rule, all 44 published-example rows pass on CPU and all 44 on CUDA.
   - The largest Studio-against-helper gap uses 0.085% of its bound on CPU and 0.25% on CUDA.
   - The 22 control rows pass; the FP32-backbone control is rejected at 2 to 30 times its bound.
-  - The Atlas `activations` rows pass on CUDA (24 of 24). On CPU, one row failed once, which is [D13](#d13-a-linux-cpu-result-changed-once-between-identical-runs).
+  - The Atlas `activations` rows pass on CUDA (24 of 24). On CPU, one row failed once, which is [D13](#d13-mkls-first-parallel-vector-math-call-in-a-process-can-lose-accuracy).
 
-## D13. A Linux CPU result changed once between identical runs
+## D13. MKL's first parallel vector-math call in a process can lose accuracy
 
-Found in the re-run at `c60eca7` (2026-12-10). Not attributed to any change.
+Found as an intermittent Linux CPU difference in the re-run at `c60eca7`, explained and fixed on 2026-12-10. **Resolved by** [#83](https://github.com/mbzuai-pai/ISD-Studio/pull/83).
 
-**Reproduction.** In the third of three full Linux gate runs ([ledger](results/cuda-rerun/results.md): 641 checks, 5 failed), five CPU rows failed:
-- `embeddings · 160M-Beta K=T5 nucleotide rows (cpu)` and `· pooling consistency (cpu)`;
-- `atlas · RiboLoop-SAE-33M16X-T5 activations`, `attention` and `stage RMS · 1,022 nt (cpu)`.
+**What happens.** On x86-64 builds of PyTorch that use Intel MKL, element-wise `sin`, `cos`, `tan`, `exp`, `log`, `log10`, `sqrt`, `tanh`, `erf`, `erfc`, `erfinv`, `acos`, `asin`, `atan` and `trunc` of float32 or float64 tensors do not use PyTorch's own kernels. These builds are PyTorch's Linux and Windows wheels.
+- **The call.** Each thread calls MKL's vector-math library (VML) for its share of the tensor and asks for high accuracy, `VML_HA`. A share is at least 2,048 elements (PyTorch v2.9.1, `aten/src/ATen/cpu/vml.h` lines 22–23 and 100–157; `aten/src/ATen/native/cpu/UnaryOpsKernel.cpp` lines 722–757 and 836–838).
+- **The fault.** When such a call is the process's first use of MKL and runs on several threads, one thread's share sometimes comes back in MKL's low-accuracy mode, `VML_EP`, which gets about half of the mantissa bits right.
+- **How large.** In float32, errors in that share reach 1.5e-4; normally they stay at or below 2.4e-7. Later calls in the same process are correct.
 
-The same rows gave identical, passing values in the first two runs (at `9cb6e6c` and `c60eca7`). They did so again in a re-run of only these areas, on the same machine as the third run ([ledger](results/cuda-rerun/d13-node-rerun/results.md): 18 checks, all passed). That re-run used the same code as the third run. A second re-run, pinned to the second run's machine, could not start while that machine was busy, and was cancelled.
+**Where it entered Studio.** The RiboLoop Beta checkpoints build their rotary-embedding tables at the start of every forward pass, with `cos` and `sin` of float32 angles (RiboLoop `bd1ad93d`, `riboloop/modeling_fixed_sandwich.py`, `rope_tables`).
+- **First call.** That happens before any matrix product, so on CPU these were the process's first MKL calls.
+- **Every job exposed.** Every Studio worker and every gate reference process is a new process, so every CPU job on a Beta model was exposed once.
+- **Which side.** The fault can hit Studio's side, the helper's side or both, because they run in separate processes.
+- **Amplified.** The deep loop, BF16 and TopK then amplify the wrong share of the table.
 
-**Measured.**
+The gate rows it failed before #83:
 
-| Row | Runs 1 and 2, and the re-run | Run 3 | Limit |
+| Run | Row (CPU) | Measured | Normally |
 | --- | --- | --- | --- |
-| 160M-Beta K=T5 nucleotide rows | max abs 2.29e-5 | 9.46e-4 | 2e-4 |
-| 160M-Beta K=T5 pooling consistency | 7.63e-6 | 1.53e-5 | 1e-5 |
-| 33M16X-T5 activations, 1,022 nt | 0 | 0.194 (18 times the FP32 bound at 4 positions) | FP32 rounding bound (D11) |
-| 33M16X-T5 attention, 1,022 nt | 0 | 1.4e-3 | 1e-5 |
-| 33M16X-T5 stage RMS, 1,022 nt | 0 | 0.091 | 1e-5 |
+| Re-run 3 at `c60eca7` | 160M-Beta K=T5 nucleotide rows | 9.5e-4 (limit 2e-4) | 2.3e-5 |
+| | 160M-Beta K=T5 pooling consistency | 1.5e-5 (limit 1e-5) | 7.6e-6 |
+| | 33M16X-T5 activations, 1,022 nt | 0.19, 18 times the FP32 bound | 0 |
+| | 33M16X-T5 attention, 1,022 nt | 1.4e-3 (limit 1e-5) | 0 |
+| | 33M16X-T5 stage RMS, 1,022 nt | 0.091 (limit 1e-5) | 0 |
+| Final run at `c9f12a2` (stopped) | 160M16X-Coda published example g7351 | Studio against helper 0.29, 9.9 times the bound at 20 positions | 9.5e-7 |
 
-**What the failing rows share.**
-- **Common.** Both come from a Beta checkpoint at its deepest recurrence (T5, five passes of the core), on CPU, with inputs up to 1,022 nt. The embeddings fixture holds six records of 1–1,022 nt; the Atlas input is 1,022 nt.
-- **Not common.** Model size and precision differ: 160M-Beta at FP32 for the embeddings, 33M-Beta at BF16 for Atlas.
-- **What passed in the same run.** The same rows on CUDA, 33M-Beta's K=T5 embeddings on CPU, and 10M16X-Final's 1,022-nt Atlas rows on CPU all passed.
-- **Which side moved.** In the Atlas rows the reference's own value moved (activation peak 7.20 instead of 7.17), so at least the reference process computed differently. For the embeddings rows, the ledger does not show which side moved.
-- **Repeat checks.** The same run's determinism rows were bitwise identical. Each repeats an operation on CPU, on shorter inputs.
+Three further rows moved within their limits in re-run 3: the 160M-Beta K=T5 sequence mean, and two Lead 1 characterisations of 160M16X-T3 at CPU BF16.
 
-**Machines and threads.**
-- **Machines.** Every job ran in one cluster partition whose machines report the same topology: one socket, 24 cores, 2 threads per core, and one RTX 5000 Ada.
-- **Which machine.** The first and second runs used one machine. The third run and the re-run of these rows used a second machine, in another node group of the partition.
-- **CPU model.** Two jobs recorded it, one on each machine: the first run and the re-run. Both report an Intel Xeon w7-2495X. The re-run also recorded the flags AMX-BF16 and AVX-512 BF16.
-- **Threads.** Each job had 16 CPUs allocated and set `OMP_NUM_THREADS=16`, which Studio's provider worker and the gate's reference both inherit. PyTorch reported 16 threads in the first run; the later jobs did not record a per-process thread count. `MKL_NUM_THREADS`, `OMP_DYNAMIC` and `MKL_DYNAMIC` were not set in any job.
-- **Load.** Load averages were 0.8–0.9 at the start of each gate run and 2.3–7.7 at the end.
+**How often.** Fresh processes, Intel Xeon w7-2495X, 16 threads, no guard:
 
-**Why it matters.** On Linux CPU, a result can differ between two runs of the same code and input. Studio's provider and the gate's reference use the same PyTorch, so Studio's results may vary in the same way. The cause was not isolated. One candidate is CPU kernels whose summation order depends on how many threads they actually get.
+| What ran | First calls deviating |
+| --- | --- |
+| Studio's Atlas worker, started as Studio starts it, 33M16X-T5 at 1,022 nt | 6 of 600 |
+| The gate's reference process, run as the gate runs it, same row | 7 of 200 |
+| The same Atlas paths, first against second forward in one process | 1 and 1 of 100 first forwards; 0 of 200 second forwards |
+| `sin` of the 19,264 rotary angles first, then `cos` | 5 of 600 |
+| `cos` first, then `sin` | 1 of 600 |
+| Any later call in those 1,200 processes (7 each) | 0 of 8,400 |
 
-**A fourth run (2026-12-10).** The gate ran again, at #75's `ec04f1f` with the same gate code, on the machine of runs 1 and 2, with the same allocation (16 CPUs, `OMP_NUM_THREADS=16`) ([ledger](results/cuda-setup/results.md)).
-- **The five rows.** They passed, with the values of runs 1 and 2.
-- **Three more rows.** Comparing every row shows that run 3 also differed in three CPU rows that did not fail:
-    - `160M-Beta K=T5 sequence mean (cpu)`: 9.87e-5 in run 3, against 7.63e-6 in runs 1 and 4. The limit is 2e-4.
-    - Two Lead 1 characterisation rows of `RiboLoop-SAE-160M16X-T3` that involve CPU BF16: 461 against 462 threshold calls in one, and a minimum TopK overlap of 0.910 against 0.882 in the other.
+**What the wrong share is.** Each deviation is one thread's contiguous share: 10 shares of 1,927 for 19,264 values. Shares of the main thread and of worker threads were both hit, and two processes that hit the same share gave bit-identical values. We installed the standalone `mkl==2024.2.0` wheel, the build PyTorch bundles (20240605), and called `vmsSin`/`vmsCos` on each deviating share's input slice. The mode constants come from `mkl_vml_defines.h` ([comparison](results/d13/mkl-modes.json)):
 
-  Runs 1 and 4 agree on all three. So run 3 moved eight CPU rows, all from Beta checkpoints at loop depth T3 or T5.
-- **By machine.** Runs 1, 2 and 4 ran on one machine and gave identical values. Run 3 and the re-run of its five rows ran on a second machine. There the rows moved in run 3 and not in the re-run.
+| MKL mode | The 11 deviating shares | Normal shares |
+| --- | --- | --- |
+| `VML_HA`, what PyTorch requests | 0 elements equal | equal bit for bit |
+| `VML_LA` | 0 equal | partly equal |
+| `VML_EP` | equal bit for bit | 0 equal |
 
-**Leading hypothesis (unconfirmed).** The machine, not the code: the same code and inputs gave different CPU results in one run on one machine. Three facts limit what "the machine" can mean here:
-- **Processor model.** Both machines report the same model, an Intel Xeon w7-2495X; AMX-BF16 and AVX-512 BF16 are recorded on the second. So the model name alone does not separate them.
-- **Repeatability.** On the second machine the rows did not move when they were re-run.
-- **Precision.** Three of the eight rows are FP32 (the 160M-Beta embeddings), so BF16 arithmetic alone does not explain them.
+The deviating values match none of PyTorch's own kernels (default, AVX2 or AVX-512), NumPy, or float64 rounded to float32.
 
-If the cause is the machine, it is something the model name does not show: microcode, firmware or kernel settings, a hardware fault, or a condition of that run, such as other jobs on the node or the number of threads the kernels actually obtained.
+**Controls.** Fresh processes, `sin` first, 16 threads unless stated:
 
-**Plan (final run).** Run the gate's embeddings and Atlas areas, and the Lead 1 rows, repeatedly on Linux CPU: five runs or more per series.
-- **Machines.** Use both machines of the earlier runs, and a second node type. Besides these RTX 5000 Ada nodes, the cluster has a GPU partition with 128 CPUs per node, if this account may use it.
-- **What each job records:**
-    - the CPU model, stepping and microcode version;
-    - the instruction-set flags that bear on BF16 (`amx_bf16`, `amx_tile`, `avx512_bf16`, `avx512_fp16`);
-    - the kernel version;
-    - other jobs on the node during the run;
-    - `torch.get_num_threads()` in Studio's provider and in the reference;
-    - `OMP_NUM_THREADS`, `MKL_NUM_THREADS`, `OMP_DYNAMIC` and `MKL_DYNAMIC`.
-- **Three series:**
-    - threads fixed at the allocation, with dynamic threading off;
-    - a different fixed thread count;
-    - the defaults used here.
+| Before the measured call | Deviating |
+| --- | --- |
+| Nothing | 5 of 600 |
+| One thread for everything | 0 of 600 |
+| An exact parallel add over 4M values, which never enters MKL | 5 of 600 |
+| A parallel `sin` over 4M values | 0 of 600, and 0 of 1,200 |
+| A float32 2,048 × 2,048 matrix product (MKL BLAS) | 0 of 600 |
+| One single-threaded `sin` of 1,000 values (the guard) | 0 of 1,200 |
 
-The series separate the machine and processor type, the thread count and run-to-run variation. Suppose CPU results, at BF16 or FP32, turn out to differ reproducibly between processor types or machines. Then this is a characterisation like [D1](#d1-atlas-results-at-bf16-depend-on-the-device), stated in the validation report and the user guide, not a defect to tolerate silently. No tolerance was changed for D13.
+Any MKL call that completes first protects, so the initialisation is process-wide. PyTorch's dispatch capability does not decide it, because these functions always go to MKL: with AVX2 forced, 0 of 600 deviated; with the scalar default forced, 2 of 600.
 
-**Disposition (2026-12-10).** Investigate before release; not attributed to any change.
+**Machines and stack.**
+- **Where it was seen.** Ubuntu 24.04.5, glibc 2.39, kernel 6.12.115. Intel Xeon w7-2495X (stepping 8, microcode 0x2b000620, AMX and AVX-512 BF16). PyTorch 2.9.1+cu128 with GNU OpenMP, MKL 2024.2 and oneDNN 3.7.1. It happened on two machines of that type, on CPU, at both 16 and 8 threads.
+- **The Mac.** Apple M4 Max, whose PyTorch has no MKL: 0 of 200.
+- **GitHub-hosted runners.** Linux and Windows, 2 or 4 threads; AMD EPYC 9V74 and 7763, Intel Xeon 6975P-C and Platinum 8573C; MKL 2024.2 on Linux and 2025.3 on Windows: 0 of 7,200. With so few threads, that does not show the fault is absent there.
+
+**Fix ([#83](https://github.com/mbzuai-pai/ISD-Studio/pull/83)).**
+- **The guard.** Right after importing PyTorch, before any model code, every process that computes with a model makes one single-threaded MKL call: `torch.sin` of 1,000 float32 values, under one share (`src/isd_studio/providers/mkl_first_call.py`).
+- **Where it runs.** Studio's workers, the gate's reference processes and the other reference scripts all make it. The analysis scripts that compute with a model make it too, or say why they need not.
+- **What stays the same.** No tolerance or gate row changed.
+
+**Verified.**
+- **Studio's worker.** The Atlas worker, started as Studio starts it, alternated with an unguarded arm in one job on one node:
+  - guarded at `a983ce4`, whose four worker files are byte-identical to the merged #83: 0 of 1,200 deviated;
+  - unguarded at `c9f12a2`: 6 of 600.
+- **The gate's reference process.** Guarded at `dd59208` (#83's reviewed head): 0 of 400. Unguarded: 7 of 200.
+- **Final validation at `9e1ba56`** (1.0.0-rc.1, #83 merged): every row passed on both machines, and all seven rows that had moved passed with their usual values.
+
+  | Machine | Devices | Checks | Passed | Characterisations | Failed |
+  | --- | --- | ---: | ---: | ---: | ---: |
+  | Apple M4 Max | CPU and Apple GPU | 643 | 610 | 33 | 0 |
+  | Linux, RTX 5000 Ada | CPU and CUDA | 643 | 610 | 33 | 0 |
+
+**Not known.**
+- **Other machines.** Whether other CPUs and MKL versions show it at 10 or more threads. On our node type it still happened at 4 threads, but rarely: 1 of 1,200 processes (one share of 4,816 values, the same error size). At that rate the runners' 2,400 processes at 4 threads would show about 2, so their 0 is inconclusive. At 2 threads, 0 of the first 581 processes deviated; that series was still running when this was written.
+- **MKL alone.** With the standalone MKL and Python threads, each thread making the first `vmsSin` call on its own share, it was not reproduced: 0 of 2,400 processes at 10 and 16 threads. A version with OpenMP threads, closer to how PyTorch calls MKL (`analysis/d13/d13_vml_omp.c`), was written but not run before this report. So a reproduction without PyTorch is not established.
+- **Other operations.** Whether `exp`, `log`, `tanh`, `erf` and the other VML-backed operations deviate in the same way as a process's first parallel call was not measured. The guard covers them, because it initialises MKL before any of them.
+- **Alpha models and heads.** Whether their first MKL call is a matrix product, which protects, or a vector-math call was not measured. No Alpha or head row moved in any gate run, and the guard runs before either.
+- **Outside Studio.** Code outside Studio that runs RiboLoop's Beta models in its own PyTorch process, on a machine where PyTorch uses MKL, can still see it. One small single-threaded `sin` call first avoids it. The [user guide](../../user/checks.md) says so.
+
+**Upstream.** Draft reports for PyTorch and for Intel oneMKL, with a minimal script, are in [upstream/](upstream/). They have not been posted; that is the owner's decision.
+
+**Disposition (2026-12-10).** Fixed in Studio by [#83](https://github.com/mbzuai-pai/ISD-Studio/pull/83), and verified in Studio's workers, in the gate's reference and in the final validation run at 1.0.0-rc.1. Reporting it upstream is the owner's decision.

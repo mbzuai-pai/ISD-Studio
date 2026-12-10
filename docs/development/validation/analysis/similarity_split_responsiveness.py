@@ -15,6 +15,9 @@ No model is needed: the job is cancelled before it would embed anything.
 
     uv run --no-sync python docs/development/validation/analysis/similarity_split_responsiveness.py \
         --output docs/development/validation/results/similarity_split_responsiveness.json
+
+It runs in Studio's interpreter and computes with no model and no PyTorch, so the MKL
+first-call guard (D13) does not apply.
 """
 
 import argparse

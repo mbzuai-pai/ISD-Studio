@@ -9,6 +9,9 @@ call, model load included) for the 160M-Beta heads whose cards declare BF16, on 
 Each configuration runs ``--repeats`` times; a one-record call measures the fixed cost
 (process start, imports, model load), so the per-record cost is (n-record time - one-record
 time) / (n - 1).
+
+The models run only in Studio's prediction worker, which makes the MKL first-call guard
+(D13) its first PyTorch calculation; this script times it and computes nothing itself.
 """
 
 import argparse

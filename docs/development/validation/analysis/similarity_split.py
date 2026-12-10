@@ -14,6 +14,9 @@ plain dynamic-programming identity (``packaging/check_scientific_validation.py``
 
     uv run --no-sync python docs/development/validation/analysis/similarity_split.py \
         --output docs/development/validation/results/similarity_split.json
+
+It runs in Studio's interpreter and computes with no model and no PyTorch, so the MKL
+first-call guard (D13) does not apply.
 """
 
 import argparse

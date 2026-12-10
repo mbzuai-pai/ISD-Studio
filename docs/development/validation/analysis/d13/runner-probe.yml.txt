@@ -1,0 +1,46 @@
+# Temporary (D13): PyTorch first-call probe on hosted runners. Delete with its branch.
+name: D13 first-call probe
+
+on:
+  push:
+    branches: [qa/d13-runner-probe]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: Probe (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.2"
+          python-version: "3.11"
+      - name: PyTorch 2.9.1 (CPU wheel) in a throwaway environment
+        run: |
+          uv venv probe-env --python 3.11
+          uv pip install --python probe-env torch==2.9.1 numpy --index-url https://download.pytorch.org/whl/cpu
+      - name: Probe (Linux)
+        if: runner.os == 'Linux'
+        env:
+          PROCESSES: "1200"
+          OMP_NUM_THREADS: "4"
+          MKL_NUM_THREADS: "4"
+          D13_THREADS: "4"
+        run: probe-env/bin/python -I d13-runner/first_call.py
+      - name: Probe (Windows)
+        if: runner.os == 'Windows'
+        env:
+          PROCESSES: "1200"
+          OMP_NUM_THREADS: "4"
+          MKL_NUM_THREADS: "4"
+          D13_THREADS: "4"
+        run: probe-env\Scripts\python.exe -I d13-runner\first_call.py

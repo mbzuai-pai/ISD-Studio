@@ -49,6 +49,9 @@ Every cell is analysed with its own units, as Studio does by default. A contrast
 analyses grouped records as independent records. Coverage is measured on the non-null sets;
 the rate at which a difference interval excludes 0 and the test rejects at the 5% level on
 the null sets.
+
+It runs in Studio's interpreter and computes with no model and no PyTorch, so the MKL
+first-call guard (D13) does not apply.
 """
 
 import argparse

@@ -1,0 +1,340 @@
+{
+ "saved/1466032-cos-0.npy": {
+  "share": 2,
+  "slice": [
+   3854,
+   5781
+  ],
+  "differing": 1927,
+  "HA": {
+   "equal to deviating": 0,
+   "equal to normal": 1927,
+   "of": 1927,
+   "max abs diff to deviating": 0.00015103816986083984
+  },
+  "LA": {
+   "equal to deviating": 0,
+   "equal to normal": 1292,
+   "of": 1927,
+   "max abs diff to deviating": 0.00015103816986083984
+  },
+  "EP": {
+   "equal to deviating": 1927,
+   "equal to normal": 0,
+   "of": 1927,
+   "max abs diff to deviating": 0.0
+  }
+ },
+ "saved/1475232-sin-0.npy": {
+  "share": 8,
+  "slice": [
+   15416,
+   17343
+  ],
+  "differing": 1927,
+  "HA": {
+   "equal to deviating": 0,
+   "equal to normal": 1927,
+   "of": 1927,
+   "max abs diff to deviating": 0.00015038251876831055
+  },
+  "LA": {
+   "equal to deviating": 0,
+   "equal to normal": 1535,
+   "of": 1927,
+   "max abs diff to deviating": 0.00015038251876831055
+  },
+  "EP": {
+   "equal to deviating": 1927,
+   "equal to normal": 0,
+   "of": 1927,
+   "max abs diff to deviating": 0.0
+  }
+ },
+ "saved/1475769-sin-0.npy": {
+  "share": 8,
+  "slice": [
+   15416,
+   17343
+  ],
+  "differing": 1927,
+  "HA": {
+   "equal to deviating": 0,
+   "equal to normal": 1927,
+   "of": 1927,
+   "max abs diff to deviating": 0.00015038251876831055
+  },
+  "LA": {
+   "equal to deviating": 0,
+   "equal to normal": 1535,
+   "of": 1927,
+   "max abs diff to deviating": 0.00015038251876831055
+  },
+  "EP": {
+   "equal to deviating": 1927,
+   "equal to normal": 0,
+   "of": 1927,
+   "max abs diff to deviating": 0.0
+  }
+ },
+ "saved/1476080-sin-0.npy": {
+  "share": 0,
+  "slice": [
+   0,
+   1927
+  ],
+  "differing": 1895,
+  "HA": {
+   "equal to deviating": 32,
+   "equal to normal": 1927,
+   "of": 1927,
+   "max abs diff to deviating": 0.00015032291412353516
+  },
+  "LA": {
+   "equal to deviating": 32,
+   "equal to normal": 1732,
+   "of": 1927,
+   "max abs diff to deviating": 0.00015032291412353516
+  },
+  "EP": {
+   "equal to deviating": 1927,
+   "equal to normal": 32,
+   "of": 1927,
+   "max abs diff to deviating": 0.0
+  }
+ },
+ "saved/1479359-sin-0.npy": {
+  "share": 7,
+  "slice": [
+   13489,
+   15416
+  ],
+  "differing": 1927,
+  "HA": {
+   "equal to deviating": 0,
+   "equal to normal": 1927,
+   "of": 1927,
+   "max abs diff to deviating": 0.00015038251876831055
+  },
+  "LA": {
+   "equal to deviating": 0,
+   "equal to normal": 1550,
+   "of": 1927,
+   "max abs diff to deviating": 0.00015032291412353516
+  },
+  "EP": {
+   "equal to deviating": 1927,
+   "equal to normal": 0,
+   "of": 1927,
+   "max abs diff to deviating": 0.0
+  }
+ },
+ "saved/1482991-sin-0.npy": {
+  "share": 5,
+  "slice": [
+   9635,
+   11562
+  ],
+  "differing": 1927,
+  "HA": {
+   "equal to deviating": 0,
+   "equal to normal": 1927,
+   "of": 1927,
+   "max abs diff to deviating": 0.00015038251876831055
+  },
+  "LA": {
+   "equal to deviating": 0,
+   "equal to normal": 1551,
+   "of": 1927,
+   "max abs diff to deviating": 0.00015038251876831055
+  },
+  "EP": {
+   "equal to deviating": 1927,
+   "equal to normal": 0,
+   "of": 1927,
+   "max abs diff to deviating": 0.0
+  }
+ },
+ "saved/1512946-sin-0.npy": {
+  "share": 9,
+  "slice": [
+   17343,
+   19264
+  ],
+  "differing": 1920,
+  "HA": {
+   "equal to deviating": 1,
+   "equal to normal": 1921,
+   "of": 1921,
+   "max abs diff to deviating": 0.00015038251876831055
+  },
+  "LA": {
+   "equal to deviating": 1,
+   "equal to normal": 1517,
+   "of": 1921,
+   "max abs diff to deviating": 0.00015038251876831055
+  },
+  "EP": {
+   "equal to deviating": 1921,
+   "equal to normal": 1,
+   "of": 1921,
+   "max abs diff to deviating": 0.0
+  }
+ },
+ "saved/1525441-sin-0.npy": {
+  "share": 4,
+  "slice": [
+   7708,
+   9635
+  ],
+  "differing": 1927,
+  "HA": {
+   "equal to deviating": 0,
+   "equal to normal": 1927,
+   "of": 1927,
+   "max abs diff to deviating": 0.00015032291412353516
+  },
+  "LA": {
+   "equal to deviating": 0,
+   "equal to normal": 1546,
+   "of": 1927,
+   "max abs diff to deviating": 0.00015026330947875977
+  },
+  "EP": {
+   "equal to deviating": 1927,
+   "equal to normal": 0,
+   "of": 1927,
+   "max abs diff to deviating": 0.0
+  }
+ },
+ "saved/1528319-sin-0.npy": {
+  "share": 6,
+  "slice": [
+   11562,
+   13489
+  ],
+  "differing": 1927,
+  "HA": {
+   "equal to deviating": 0,
+   "equal to normal": 1927,
+   "of": 1927,
+   "max abs diff to deviating": 0.00015038251876831055
+  },
+  "LA": {
+   "equal to deviating": 0,
+   "equal to normal": 1601,
+   "of": 1927,
+   "max abs diff to deviating": 0.00015032291412353516
+  },
+  "EP": {
+   "equal to deviating": 1927,
+   "equal to normal": 0,
+   "of": 1927,
+   "max abs diff to deviating": 0.0
+  }
+ },
+ "saved/1531430-sin-0.npy": {
+  "share": 2,
+  "slice": [
+   3854,
+   5781
+  ],
+  "differing": 1927,
+  "HA": {
+   "equal to deviating": 0,
+   "equal to normal": 1927,
+   "of": 1927,
+   "max abs diff to deviating": 0.00015038251876831055
+  },
+  "LA": {
+   "equal to deviating": 0,
+   "equal to normal": 1631,
+   "of": 1927,
+   "max abs diff to deviating": 0.00015038251876831055
+  },
+  "EP": {
+   "equal to deviating": 1927,
+   "equal to normal": 0,
+   "of": 1927,
+   "max abs diff to deviating": 0.0
+  }
+ },
+ "saved/1537079-sin-0.npy": {
+  "share": 2,
+  "slice": [
+   3854,
+   5781
+  ],
+  "differing": 1927,
+  "HA": {
+   "equal to deviating": 0,
+   "equal to normal": 1927,
+   "of": 1927,
+   "max abs diff to deviating": 0.00015038251876831055
+  },
+  "LA": {
+   "equal to deviating": 0,
+   "equal to normal": 1631,
+   "of": 1927,
+   "max abs diff to deviating": 0.00015038251876831055
+  },
+  "EP": {
+   "equal to deviating": 1927,
+   "equal to normal": 0,
+   "of": 1927,
+   "max abs diff to deviating": 0.0
+  }
+ },
+ "saved/1574624-sin-0.npy": {
+  "share": 8,
+  "slice": [
+   15416,
+   17343
+  ],
+  "differing": 1927,
+  "HA": {
+   "equal to deviating": 0,
+   "equal to normal": 1826,
+   "of": 1927,
+   "max abs diff to deviating": 0.00015038251876831055
+  },
+  "LA": {
+   "equal to deviating": 0,
+   "equal to normal": 1436,
+   "of": 1927,
+   "max abs diff to deviating": 0.00015038251876831055
+  },
+  "EP": {
+   "equal to deviating": 1829,
+   "equal to normal": 0,
+   "of": 1927,
+   "max abs diff to deviating": 5.960464477539063e-08
+  }
+ },
+ "saved/1575868-sin-0.npy": {
+  "share": 4,
+  "slice": [
+   7708,
+   9635
+  ],
+  "differing": 1927,
+  "HA": {
+   "equal to deviating": 0,
+   "equal to normal": 1822,
+   "of": 1927,
+   "max abs diff to deviating": 0.00015032291412353516
+  },
+  "LA": {
+   "equal to deviating": 0,
+   "equal to normal": 1441,
+   "of": 1927,
+   "max abs diff to deviating": 0.00015026330947875977
+  },
+  "EP": {
+   "equal to deviating": 1817,
+   "equal to normal": 0,
+   "of": 1927,
+   "max abs diff to deviating": 1.1920928955078125e-07
+  }
+ }
+}
