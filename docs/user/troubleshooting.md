@@ -28,6 +28,16 @@ Find the message you see in the left column. Messages from the example script st
 | `... differs from the file its lock records` or `The wheelhouse is incomplete` | A file in the wheelhouse was changed or lost while copying. Copy the wheelhouse again, or prepare a new one. |
 | `No interpreter found for Python 3.11` during an offline setup | Without network access, uv cannot download Python. Install Python 3.11 on that computer first, for example from python.org or the system's packages. |
 
+## Installing the desktop app
+
+The installers are not code-signed, so macOS and Windows stop them the first time; [Why the installers are not signed](install.md#why-the-installers-are-not-signed) explains why.
+
+| Symptom | What it means and what to do |
+| --- | --- |
+| On a Mac, ISD Studio does not open the first time and macOS shows a warning, or says that the app is damaged | Apple has not notarised the app. Allow it once under **Privacy & Security**, or, if there is no **Open Anyway** for it, remove the quarantine attribute with the command in [macOS](install.md#macos). Check the download against `SHA256SUMS.txt` first. |
+| **Windows protected your PC** when you run the setup program | SmartScreen does not recognise the setup program, which is not signed. Choose **More info**, then **Run anyway** ([Windows](install.md#windows)). If Windows offers no way to continue, a policy of the organisation that manages the computer, or Smart App Control, blocks programs that are not signed. |
+| The checksum command prints `FAILED`, `False` or `no file was verified` | The installer does not match `SHA256SUMS.txt`, or its file name differs from the one on the release page (for example after a second download). Delete it and download it again ([Check the download](install.md#check-the-download)). |
+
 ## Connecting to the service
 
 The command line, the Python library and the MCP server find the running service's secret by themselves. These messages mean that they could not.

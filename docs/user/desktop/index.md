@@ -16,7 +16,9 @@ This part of the guide walks through the app page by page:
 
 ## Get the app
 
-Installers for macOS, Windows and Linux will be published with Studio's first release, the macOS and Windows ones signed. None is published yet. Until then, you can build the app from source, unsigned, as described in the developer guide's [Desktop packages](https://github.com/mbzuai-pai/ISD-Studio/blob/main/docs/development/desktop-packaging.md#build-on-the-target-platform), or follow the same workflows from the command line, Python or an AI agent. See [Desktop app](../install.md#desktop-app) in Install.
+Installers for the desktop app are attached to Studio's releases. None is published yet: until Studio's first release, you can build the app from source, unsigned, as described in the developer guide's [Desktop packages](https://github.com/mbzuai-pai/ISD-Studio/blob/main/docs/development/desktop-packaging.md#build-on-the-target-platform), or follow the same workflows from the command line, Python or an AI agent.
+
+Each release on Studio's [releases page](https://github.com/mbzuai-pai/ISD-Studio/releases) carries an installer for macOS on Apple silicon, for Windows and for Linux (a `.deb` package), with a checksum file, `SHA256SUMS.txt`. The installers are not code-signed, because signing needs paid certificates from Apple and from a certificate authority that Windows trusts, which Studio's releases do not have. So macOS warns the first time you open the app, and Windows when you run the setup program; you confirm once. [Desktop app](../install.md#desktop-app) in Install shows how to check the download against `SHA256SUMS.txt` and how to open the app for the first time on each system.
 
 The app needs the same optional RiboLoop files as the tutorials ([Install](../install.md), steps 4 and 5). When a file is missing, the page that needs it shows the command that sets it up; copy it and run it in a terminal (PowerShell on Windows). Each command shows the licences and asks for your consent before it downloads anything.
 
