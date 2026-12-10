@@ -50,16 +50,35 @@ jobs:
   # Every manifest and lock file states the same version, and a tag build packages the
   # version its tag names (packaging/set_version.py). This job has no environment, so a
   # tag of another version fails here, before a reviewer is asked to approve a release
-  # build.
+  # build. It also decides, once, what this run builds (packaging/release_mode.py):
+  # "signed" (a v* tag while signed_release in packaging/signers.json is true, or a
+  # manual run with "sign"), "unsigned-release" (a v* tag while it is false) or
+  # "unsigned". Later jobs read the decision through `needs`, because a job's
+  # `environment` cannot read a file.
   version:
     runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      mode: ${{ steps.mode.outputs.mode }}
+      sign: ${{ steps.mode.outputs.sign }}
+      release: ${{ steps.mode.outputs.release }}
     steps:
       - uses: actions/checkout@v7
       - name: Check the version
+        id: version
         run: |
           tag=()
           if [ "$GITHUB_REF_TYPE" = tag ]; then tag=(--tag "$GITHUB_REF_NAME"); fi
-          python3 packaging/set_version.py --check "${tag[@]}"
+          status=0
+          python3 packaging/set_version.py --check "${tag[@]}" > "$RUNNER_TEMP/version" || status=$?
+          cat "$RUNNER_TEMP/version"
+          [ "$status" = 0 ] || exit "$status"
+          echo "version=$(tail -n 1 "$RUNNER_TEMP/version")" >> "$GITHUB_OUTPUT"
+      - name: Decide whether this run is signed, an unsigned release or neither
+        id: mode
+        env:
+          ISD_SIGN_REQUESTED: ${{ inputs.sign }}
+        run: python3 packaging/release_mode.py --output "$GITHUB_OUTPUT"
 
   build:
     name: Build (${{ matrix.os }})
@@ -72,16 +91,16 @@ jobs:
           - { os: ubuntu-24.04, bundle: deb, extension: deb, signed: false }
           - { os: macos-15, bundle: dmg, extension: dmg, signed: true }
           - { os: windows-2025, bundle: nsis, extension: exe, signed: true }
-    # Only a release build (a pushed v* tag, or a manual run with "sign" ticked) of a
-    # signed platform runs in the "release" environment, which alone holds the signing
-    # secrets and can require approval. Pull requests, pushes to main and other manual
-    # runs get no environment, no signing secret and an unsigned build. See
+    # Only a signed build (the version job's mode "signed") of a signed platform runs in
+    # the "release" environment, which alone holds the signing secrets and can require
+    # approval. Pull requests, pushes to main, other manual runs and unsigned releases
+    # get no environment, no signing secret and an unsigned build. The condition is not
+    # what keeps the secrets safe: a pull request can change it, so the environment's
+    # own rules (v* tags only, required reviewers) do. See
     # docs/development/desktop-packaging.md for the secrets and the environment's rules.
-    # The release condition is written out here twice and once in the smoke job's env:
-    # neither `environment` nor a job's `env` can read a variable, so keep all three equal.
-    environment: ${{ matrix.signed && ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.sign)) && 'release' || '' }}
+    environment: ${{ matrix.signed && needs.version.outputs.sign == 'true' && 'release' || '' }}
     env:
-      SIGNING: ${{ matrix.signed && ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.sign)) }}
+      SIGNING: ${{ matrix.signed && needs.version.outputs.sign == 'true' }}
     # A release build restores and saves no cache: a cache can carry code from other
     # runs into the job that holds the signing keys. Third-party actions are pinned to
     # a commit (tests/test_workflow_actions.py).
@@ -230,14 +249,14 @@ jobs:
 
   smoke:
     name: Installed app (${{ matrix.os }})
-    needs: build
+    needs: [version, build]
     if: ${{ !cancelled() }}
     runs-on: ${{ matrix.os }}
     env:
-      # The build job's release condition (written out there twice; keep all three
-      # equal), decided here from the event alone. On a release build the macOS and
-      # Windows packages must be signed by the signers in packaging/signers.json.
-      ISD_RELEASE_BUILD: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.sign) }}
+      # The version job's decision. In a signed build the macOS and Windows packages must
+      # be signed by the signers in packaging/signers.json; otherwise they must be
+      # unsigned. check_signature.py fails on any other value, an empty one included.
+      ISD_BUILD_MODE: ${{ needs.version.outputs.mode }}
     strategy:
       fail-fast: false
       matrix:
@@ -251,6 +270,7 @@ jobs:
             packaging/inspect_package.py
             packaging/service_digest.py
             packaging/check_signature.py
+            packaging/release_mode.py
             packaging/signers.json
             packaging/offline/
             packaging/install_ubuntu_dependencies.sh
@@ -300,7 +320,7 @@ jobs:
           hdiutil detach "$mount"
           python3 packaging/inspect_package.py "$app/Contents/Resources/notices" "$app/Contents/MacOS/isd-runtime" "$app"
           # Every build must carry a valid signature that seals the whole bundle: the
-          # recorded signer's on a release build, ad hoc otherwise.
+          # pinned signer's on a signed build, ad hoc otherwise.
           codesign --display --verbose=2 "$app" 2>&1 | grep -E '^(Identifier|Format|CodeDirectory|Signature|Authority|TeamIdentifier)' || true
           python3 packaging/check_signature.py "$app" "$app/Contents/MacOS/isd-runtime"
           # Positive control (the address is reachable; the capture attributes packets),
@@ -324,18 +344,38 @@ jobs:
           spctl --assess --type execute -vv "$app" || echo "spctl exit $?"
           xcrun stapler validate -v "$app" || echo "stapler exit $?"
           # Gatekeeper's distribution check needs a Developer ID signature, which has a
-          # Team ID, and notarisation. A release build must pass it; any other build is
+          # Team ID, and notarisation. A signed build must pass it; any other build is
           # expected to fail it, and the result is shown.
           if codesign --display --verbose=2 "$app" 2>&1 | grep -Eq '^TeamIdentifier=[A-Z0-9]{10}$'; then
             syspolicy_check distribution "$app"
-          elif [ "$ISD_RELEASE_BUILD" = true ]; then
+          elif [ "$ISD_BUILD_MODE" = signed ]; then
             syspolicy_check distribution "$app" || true
-            echo "::error::A release build needs a Developer ID signature (with a Team ID) and notarisation"
+            echo "::error::A signed build needs a Developer ID signature (with a Team ID) and notarisation"
             exit 1
           else
             echo "No Developer ID signature: Gatekeeper's distribution check is expected to fail (no notarisation)."
             syspolicy_check distribution "$app" || true
           fi
+      # For information only, never a gate: what Gatekeeper says about this build once
+      # it has been downloaded, for the user guide. A browser marks a download with the
+      # quarantine attribute; the DMG copy here gets it as Safari writes it.
+      - name: Gatekeeper's view of a downloaded copy (information only)
+        if: runner.os == 'macOS'
+        continue-on-error: true
+        run: |
+          downloaded="$RUNNER_TEMP/downloaded"
+          mkdir -p "$downloaded/mount"
+          cp installer/*.dmg "$downloaded/"
+          dmg=("$downloaded"/*.dmg)
+          xattr -w com.apple.quarantine "0083;$(printf '%x' "$(date +%s)");Safari;$(uuidgen)" "${dmg[0]}"
+          echo "Quarantine attribute of the downloaded DMG: $(xattr -p com.apple.quarantine "${dmg[0]}")"
+          spctl --assess --type open --context context:primary-signature -vv "${dmg[0]}" || echo "spctl (DMG) exit $?"
+          hdiutil attach "${dmg[0]}" -readonly -nobrowse -mountpoint "$downloaded/mount"
+          ditto "$downloaded/mount/ISD Studio.app" "$downloaded/ISD Studio.app"
+          hdiutil detach "$downloaded/mount"
+          echo "Quarantine attribute of the app copied from it: $(xattr -p com.apple.quarantine "$downloaded/ISD Studio.app" 2>&1)"
+          spctl --assess --type execute -vv "$downloaded/ISD Studio.app" || echo "spctl (app) exit $?"
+          syspolicy_check distribution "$downloaded/ISD Studio.app" || echo "syspolicy_check exit $?"
       - name: Run the per-user NSIS installer and launch the installed executable with no network
         if: runner.os == 'Windows'
         shell: pwsh
@@ -362,6 +402,58 @@ jobs:
             -Command $python, packaging/smoke_desktop.py, "$destination/isd-studio.exe"
           $left = @(Get-NetFirewallRule | Where-Object Group -like 'ISD offline*')
           if ($left) { throw "Firewall rules left behind: $($left.DisplayName -join ', ')" }
+
+  # A pushed v* tag, once its build and installed-app test have passed on all three
+  # systems, gets a draft GitHub release with the three tested installers and their
+  # checksums. Publishing it is the owner's decision; this job never publishes, and it
+  # fails rather than replace a release that already exists for the tag. Only this job
+  # can write to the repository.
+  release:
+    name: Draft release
+    needs: [version, build, smoke]
+    if: ${{ success() && needs.version.outputs.release == 'true' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.version.outputs.version }}
+      MODE: ${{ needs.version.outputs.mode }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            CHANGELOG.md
+            packaging/release_files.py
+            packaging/release_mode.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: installer-*
+          path: release-files
+          merge-multiple: true
+      - name: Name the files as users download them, with their checksums
+        run: python3 packaging/release_files.py prepare --version "$VERSION" release-files
+      - name: Write the release notes
+        run: |
+          python3 packaging/release_files.py notes --version "$VERSION" --tag "$TAG" \
+            --repository "$GITHUB_REPOSITORY" --mode "$MODE" > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
+      - name: Create the draft release
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases" > "$RUNNER_TEMP/releases.json"
+          python3 packaging/release_files.py absent --tag "$TAG" < "$RUNNER_TEMP/releases.json"
+          flags=()
+          if [[ "$VERSION" == *-* ]]; then flags=(--prerelease); fi
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+            --title "ISD Studio $VERSION" --notes-file "$RUNNER_TEMP/notes.md" "${flags[@]}" \
+            release-files/*
+      - name: Check the draft against the tested files
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases" > "$RUNNER_TEMP/releases.json"
+          python3 packaging/release_files.py verify --tag "$TAG" release-files < "$RUNNER_TEMP/releases.json"
 
   offline:
     name: Offline workflows
