@@ -38,7 +38,7 @@ Forms are tried in this order. When a mention matches several resources, every m
 | `@160M-Beta`, `@RiboLoop-Beta-160M` | An installed model, by v1 ID or by the plan's name, which is an alias. URIs always use the v1 ID. |
 | `@SAE-Feature-14647` | A feature of the SAE in the focused view; otherwise the person picks the SAE. |
 | `@Dataset` | The dataset of the focused view; otherwise the person picks one. |
-| `@selection` | The current selection, frozen when the message is sent. |
+| `@selection` | The current selection, frozen when the person starts a draft or keeps the chip, and otherwise when the message is sent. |
 
 ## Structures (section 6; B05, B09, D04)
 

@@ -51,7 +51,7 @@ isd:<kind>/<id>[/<kind>/<id>][?v=<version>]                      installation re
 - **Reference states.** A reference resolves to exactly one of five states, and the interface uses the same words. `current`: unpinned, or pinned at the latest version, and that version is readable. `stale`: pinned at an older version whose bytes are kept (section 6), even if the latest is absent. `gone`: pinned at an older version whose bytes are not kept, while a readable newer version exists. `missing`: nothing can be shown, because the latest version is absent or unreadable and the reference is unpinned, pinned at it, or pinned at an older version whose bytes are not kept. `unresolved`: nothing in this project matches, including a record, region, pair, residue or row that does not exist in the version the reference names. `invalid` applies only to spelling and to checks made when a reference is created. The error `not_found` reports an `unresolved` reference, and the error `stale` reports a command target whose pinned version differs from the one computed at apply time (section 3).
 - **Names.** URIs use v1 model IDs; the plan's names, such as `RiboLoop-Beta-160M`, are aliases for mentions. A figure is a labelled artifact. `job/<N>` names an entry in this installation's queue and resolves only when that job's `project_id` is this project's integer here, and otherwise through the job's run. A run is the provenance record of a computation, kept in the folder (section 6); every job in a project has one. (`docs/development/jobs.md` calls a job's record a run; that page is updated when job results move into runs.)
 
-**@ mentions.** The composer resolves a mention while the person types (`workspace.resolve`), shows a chip and sends the pinned reference with the message. Kind-and-ID forms such as `@Experiment-004` match first and are reserved, so no label can take them. Every match of an ambiguous mention is returned and the person picks; Studio never picks silently. Agents cite references as Markdown links, `[RNA-001:35-52](isd://…)`, which the panel renders as chips that open and highlight the resource. The details list the forms in order.
+**@ mentions.** The composer resolves a mention while the person types (`workspace.resolve`) and lists the matches. A pick makes the chip, and text that is not picked stays text, so an e-mail address is never a reference. The pinned reference is sent with the message. Kind-and-ID forms such as `@Experiment-004` match first and are reserved, so no label can take them. Every match of an ambiguous mention is returned and the person picks; Studio never picks silently. Agents cite references as Markdown links, `[RNA-001:35-52](isd://…)`, which the panel renders as chips that open and highlight the resource. The details list the forms in order.
 
 ### 2. Project folder and identity
 
@@ -118,7 +118,7 @@ Every change to state Studio holds is a command, sent to `POST /workspace/projec
 | Operation | Changes | Class |
 |---|---|---|
 | `workspace.resolve`, `.get`, `.list`, `.state`, `.changes` | nothing | read |
-| `workspace.open`, `.close`, `.focus`, `.select`, `.dismiss`, `.follow` | workspace state; bounded for actors other than the person (section 5) | view |
+| `workspace.open`, `.close`, `.focus`, `.select`, `.dismiss`, `.follow`, `.freeze` | workspace state; bounded for actors other than the person (section 5) | view |
 | `workspace.highlight` | nothing; sends a signal | view |
 | `workspace.label` | a resource's label | write; consequential when it changes a label the person set |
 | `artifacts.register` | new artifact for an existing file | write |
@@ -149,7 +149,7 @@ Every change to state Studio holds is a command, sent to `POST /workspace/projec
 | **Session token** (below) | one agent session's MCP server | `agent`, with its session ID (an ADR 0002 session or an external session) |
 | none: the service's own work (finished jobs, the watcher, migration) | | `studio` |
 
-`isd-studio serve` has no shell, so every caller of a headless service is `local`. By default, policy allows `local` what v1 allowed, without asking, for v1 compatibility; the history still says `local`, and F02 can change the default. Whatever the policy says about `local`, approval decisions, grant changes, `workspace.follow` and `workspace.dismiss` are accepted only with the desktop secret, never from `local` or `agent`. Where a command cannot wait for the person (a v1 route, an external session, a headless service, which has no person), `ask` resolves at once to deny (403 `denied`) and never leaves a command pending.
+`isd-studio serve` has no shell, so every caller of a headless service is `local`. By default, policy allows `local` what v1 allowed, without asking, for v1 compatibility; the history still says `local`, and F02 can change the default. Whatever the policy says about `local`, approval decisions, grant changes, `workspace.follow`, `workspace.dismiss` and `workspace.freeze` are accepted only with the desktop secret, never from `local` or `agent`. Where a command cannot wait for the person (a v1 route, an external session, a headless service, which has no person), `ask` resolves at once to deny (403 `denied`) and never leaves a command pending.
 
 **Session tokens.** The service mints a token when the bridge, which runs in the service (ADR 0002), starts or resumes an agent session. A token is bound to one session ID and one project, stands for that session's current grants (the service checks them on every call), expires unless the bridge renews it, and is revoked when the session ends. The token is written to an owner-only file under the data directory's `run/sessions/`. Only that file's path reaches Studio's MCP server, as `ISD_STUDIO_SESSION_TOKEN_FILE` in the `env` of Studio's own server entry. For Claude Code that entry is in an owner-only MCP configuration file beside the token file, passed by path (`--mcp-config <file>`); for Codex it is in the configuration of `thread/start`, `thread/resume` and `thread/fork` (A02). The token never goes into the runtime's own environment, its arguments, a configuration passed as an argument, or the project folder. This keeps it from other MCP servers and from the commands the agent runs, against accidental exposure only: real secrecy from an agent that runs commands as the same user is F03's read isolation, as for the service secret. A token file's presence selects v2 mode: the server sends the token as its bearer credential, never reads the service record, and checks that `--project-id` and `--agent-session` match the token; neither argument carries a credential. Without one the server behaves exactly as in v1.0.
 
@@ -188,7 +188,7 @@ v2.0 has one window per project, so one `WorkspaceState` per project:
     "source": {"uri": "isd://6f1e…/artifact/33?v=sha256:…"},    // the view it was made in
     "items": [{"uri": "…/dataset/7/record/RNA-001/region/35-52"}], // records, regions, pairs, residues, features, rows, points
     "shape": null,           // {"type": "range" | "rect" | "lasso", "axes": […], "coords": […]} in data
-                             // coordinates, when the view cannot list items
+                             // coordinates (for an image, its pixels), when the view cannot list items
     "summary": "18 nt of RNA-001 (35–52)"
   },
   "marks": [{"id": "01JF7…", "source": {"uri": "…/artifact/33"}, "items": […],
@@ -205,14 +205,14 @@ A selection is state, not a revision: the interface sets it when a gesture ends,
 - `workspace.focus` is a request. The service applies it only when `follow_agent` names that session; otherwise it is a signal, which the interface may show as a suggestion.
 - `workspace.highlight`, from any actor, and a new mark never switch or scroll the visible tab; the interface badges the resource instead.
 
-`workspace.follow` ("Follow the agent", naming one session or none) and `workspace.dismiss` (hide a mark) are the person's only (section 3).
+`workspace.follow` ("Follow the agent", naming one session or none), `workspace.dismiss` (hide a mark) and `workspace.freeze` (keep the current selection as `selection/<ULID>`) are the person's only (section 3).
 
 **The `workspace.view` grant** covers the person's focus, open tabs and current selection on every path to a session: the tools, `selection/current`, the stream's state channel and `state_after`. Sessions inside Studio have it by default, and the person withdraws it with a session-level switch. It is kept with the session in `agent_sessions` and checked on every call, and a withdrawal takes effect at once on streams already open, which get a new `state` event without those fields. A selection or reference attached to a message stays readable by that session.
 
 **Context with each message.** The composer's context tray shows what will be sent, one removable chip per attachment, and sends exactly what it shows:
 
 - **Workspace view: open tabs, focus.** A `WorkspaceView`: the pinned project revision, `state_rev`, `focus` and `open` from `WorkspaceState`.
-- **Selection.** The person's selection, frozen as `selection/<ULID>` when the message is sent.
+- **Selection.** The person's selection, frozen as `selection/<ULID>` when the person starts a draft or keeps the chip, and otherwise when the message is sent. Nothing already in a draft changes when the person selects something else; the interface offers the new selection instead.
 - **Mentions.** Each resolved mention.
 
 The workspace view and selection chips are attached by default when the session holds `workspace.view`, and either is omitted when the person removes it from that message. Without the grant neither is attached by default, but the person may still add either to one message.
