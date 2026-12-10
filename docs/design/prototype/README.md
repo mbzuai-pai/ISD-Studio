@@ -1,36 +1,31 @@
 # Workspace interaction prototype
 
 - **Issue:** B02 (M0)
-- **Tests:** the [design system for version 2.0](../design-system.md), in particular the questions in its section 10.
+- **Implements:** [the design system](../design-system.md) (DS) and [the workspace interaction](../workspace-interaction.md) (WI), as revised after the first review.
 
-`workspace.html` is one self-contained page with no dependencies and no network access. Open it in a browser. It is a prototype to learn from and then throw away: none of it is application code.
+`workspace.html` is one self-contained page: no dependencies, no network requests, no external fonts or images. Open it in a browser. It is a prototype to learn from and then throw away; none of it is application code.
 
-**Everything in it is invented.** The project, the sequence, the numbers, the secondary structure and the 3D coordinates are generated from a fixed seed, and the 3D model is the 2D drawing wound into helices, not a prediction. The agent is a script: it gives the same reply whatever is asked. The status bar says so on every screen.
+**Everything in it is invented.** The project, the 72-nt record RNA-001 (and a second record, RNA-014, so that references can be followed), its three stems, the numbers and the 3D coordinates come from a fixed seed. The 3D model is the 2D drawing wound into helices, not a prediction. The agent is a script that answers every message the same way. A strip under the status bar says "Prototype: invented data, scripted agent" on every screen.
 
 ## What it shows
 
-| Part of the design | In the prototype |
-| --- | --- |
-| The shell (section 3) | Top bar, rail, sidebar, canvas with tabs, inspector, dock, agent panel and status bar. The two vertical dividers drag, take the arrow keys and reset on a double click. `F6` and `Shift+F6` move between regions. |
-| Window widths (section 3) | From 1280 px the three columns sit side by side. Below that the sidebar opens over the canvas. Below 960 px the top bar switches between Canvas and Agent, and the Agent switch shows a dot while a request waits. |
-| Both themes (section 4) | The theme button switches between dark and light. The first paint follows the operating system. |
-| Sequence, 2D and 3D (6.10) | The RNA-001 tab shows the tracks, a 2D structure (a planar drawing or an arc diagram) and a 3D model. Drag in the tracks or the 2D drawing, or click a residue in the 3D model: the one selection shows in all three. Dragging the model turns it. "Colour structures by" paints both structure views with a track. |
-| Asking with context (6.1) | A selection shows the selection bar and a chip above the message field that follows the selection. "Add to message" keeps it as its own chip. A cluster in the embedding map works the same, and replaces a region as the current selection. Rows drag from Explorer into the message field. The dashed "Workspace view" chip stands for the open tabs and the focus. |
-| References (section 5) | Clicking a reference opens what it names and flashes the range. It does not change the selection. |
-| Following a turn (6.2) | Send any message. The turn runs as a live line, then collapses to a summary that opens. Stop appears beside Send. A message sent during a turn is held, shown as held, and sent when the turn ends; it can be taken back. |
-| Requests for a decision (6.3) | The scripted turn asks to run a command that needs the network. The request stays above the message field and in the status bar until answered, and the answer is recorded in the turn with its time. "Allow for this session" is remembered: the next turn does not ask. Stopping the turn makes the request void, and the record says so. |
-| What the agent changes (6.4) | The turn creates Figure-2 as a background tab with the unseen dot, marks a region in the tracks and both structure views with a dashed outline, and adds a row to History. The mark's chip adds a reference to the message or dismisses the mark. Undo removes the figure and the mark, adds its own History row, and says what it did not reverse. |
-| Who did it (4.2) | Figure-2 was registered by the agent through Studio, so it reads "Agent". The change to `analysis.py` was made outside Studio's tools, so History reads "Probably the agent". |
-| Starting points (6.6) | Close every tab to see Start. The Tools view opens each manual tool as a tab; Structure opens the structure views. |
-| Keys (6.8) | `Mod+K`, `Mod+B`, `Mod+J`, `Mod+I`, `Mod+Shift+A`, `Mod+L`, `Mod+1` to `Mod+9`, `F6`, and `Mod+Enter` and `Mod+.`, which act on the agent panel or on a tool tab by focus. `Mod` is Command on macOS and Control elsewhere. |
-| Chart colour (section 7) | The tracks and the structure views use the heat tokens, with low values nearest the surface in both themes. The embedding map uses the first three chart colours with a shape each. Figure-2 is drawn on white in both themes. |
+- **The shell (DS 3, WI 11).** The window never scrolls; each region has one scrolling part. Dividers take focus, move 16 px per arrow key, and answer Home and End. Breakpoints at 1180, 868 and 720 px: below 868 the Canvas | Agent switch (with dots), a composer strip at the foot of the canvas, and sheets with a scrim for the sidebar, inspector and dock. The status bar moves items into "More". `F6`, `Ctrl/⌘+K`, `Ctrl/⌘+Shift+R` and `Ctrl/⌘+.` work as in WI 11; Escape follows its order.
+- **One selection in three views (WI 1, 13).** Drag along the tracks to select; in 2D, drag pans and double-click selects a stem or loop; in 3D, drag turns. `Ctrl/⌘`-click toggles a base, `Shift`-click extends, `P` adds partners. The position cursor and the keys work in all three views. Two-tone outline, ruler bracket, cursor ring, dashed agent marks, names and numbers every ten, and a Table view of the record and of the 3D residues.
+- **Context tray (WI 2).** The selection chip follows the selection until a draft begins, then offers Replace or Add. "Your view · N tabs", the View shared switch, and chip peeks that show exactly what is sent. The `@` picker makes a chip only when you pick. Enter sends, Shift+Enter breaks the line. The first message shows the notice and "Send to Codex".
+- **A turn (WI 3–6).** Send a message: the turn runs, asks to install a package, and waits. Answer once, for the session, deny, or deny and stop. A later request in the same turn is allowed by your grant. The turn creates a figure (background tab, unseen dot), marks a region, and ends as Done with Review and Undo. A second message changes the figure; if you edited it in between, Studio asks first. Undo lists its steps, says what it cannot undo, and offers Redo. A message sent during a turn is held, and returned to the composer if you stop.
+- **References and history.** A reference chip in the conversation shows the resource with the cursor on its range and never changes your selection. History lists everything; Restore says what it will do.
+- **Both themes**, from the operating system at first, then the theme button.
+
+## Using it
+
+`Ctrl/⌘+K` lists every command. Adding `#fast` to the address makes the scripted agent about ten times quicker, for testing. Only the sizes of the regions are kept in the browser; the conversation starts afresh on every load.
 
 ## What it leaves out
 
-Splitting the canvas, reordering tabs, the `@` picker, naming a selection, the number fields of the selection bar, search, more than one session, questions from the agent, requests from Studio's own policy, "Follow the agent", changes that collide, a real terminal, a code editor, the base-pair matrix, stems and loops as selections, 3D representations other than balls and a backbone, and every real computation. Review, Compare, Restore and Copy reference are labels only. Below 720 px the layout is approximate.
+Anything not listed above shows the toast "Not part of this prototype". In particular: the arc diagram and base-pair matrix, 2D and 3D as their own tabs, pinch, the CSV and code editors (they are read-only views), splits, Settings, the project switcher, other sessions, dragging Explorer items into the composer, "From this computer…", other runtimes and presets, the Interrupted and Failed turn states, and every real computation.
 
-## What it can and cannot answer
+## What it can answer (DS 10)
 
-Of the questions in section 10 of the design system it can inform 1, 2, 3, 5, 7 and 8. For question 4 it shows only the default (a background tab, with nothing to follow). It cannot answer question 6: there is no code editor and no terminal in it.
+It can inform questions 1, 2, 3, 5, 7, 8 and 9. For question 4 it shows only the Follow switch on and off with one background tab. It cannot answer question 6: there is no code editor and no terminal in it, so B03 and B07 answer that one.
 
-Record what you find on issue B02; decisions that change the design go into the design system itself.
+Record what you find on issue B02. Decisions that change the design go into the two documents themselves.
