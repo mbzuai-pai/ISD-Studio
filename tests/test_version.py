@@ -75,7 +75,7 @@ def test_setting_changes_only_the_version_values(copy: Path) -> None:
     # A version the repository never states, so that all eight values must change
     # whatever version the repository is at.
     target, python = "9.8.7-rc.6", "9.8.7rc6"
-    assert target not in set_version.read_versions(ROOT).values()
+    assert {target, python}.isdisjoint(set_version.read_versions(ROOT).values())
     before = {
         p: (copy / p).read_text("utf-8") for p in {x.path for x in set_version.PLACES}
     }

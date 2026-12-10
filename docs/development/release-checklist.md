@@ -2,7 +2,7 @@
 
 This page tracks [issue #27](https://github.com/mbzuai-pai/ISD-Studio/issues/27) (S22): every item of the [v1.0 definition of done](v1.0-plan.md#10-v10-definition-of-done) and every acceptance criterion of #27, with the evidence for each, what remains and who must act. A maintainer reviews it, the licensing decision and the open blockers before approving the release (#27).
 
-**State on 2026-12-10: `main` once [#86](https://github.com/mbzuai-pai/ISD-Studio/pull/86) has merged, at version `1.0.0-rc.1`** (#82 merged as `cb876bb`, #84 as `6163158`, #85 as `be4400d`, and [#83](https://github.com/mbzuai-pai/ISD-Studio/pull/83), for D13, as `8860117`). v1.0 is released on GitHub without code signing, by the decision recorded in `packaging/signers.json`. Update a row when its evidence lands; link the pull request, run or document, never a summary of it.
+**State on 2026-12-10: `main` once [#86](https://github.com/mbzuai-pai/ISD-Studio/pull/86) has merged, at version `1.0.0-rc.1`** ([#82](https://github.com/mbzuai-pai/ISD-Studio/pull/82) merged as `cb876bb`, [#84](https://github.com/mbzuai-pai/ISD-Studio/pull/84) as `6163158`, [#85](https://github.com/mbzuai-pai/ISD-Studio/pull/85) as `be4400d`, and [#83](https://github.com/mbzuai-pai/ISD-Studio/pull/83), for D13, as `8860117`). v1.0 is released on GitHub without code signing, by the decision recorded in `packaging/signers.json`. Update a row when its evidence lands; link the pull request, run or document, never a summary of it.
 
 | Status | Meaning |
 | --- | --- |
@@ -22,7 +22,7 @@ This page tracks [issue #27](https://github.com/mbzuai-pai/ISD-Studio/issues/27)
    - the brand assets;
    - whether pull requests need a human review, which #27 asks for;
    - the outdated section of the licensing decision.
-5. **The release itself, in two passes:** the release candidate `v1.0.0-rc.1` first, published as a GitHub pre-release for the first real tag run, a real first launch on macOS and Windows and the external beta; then `v1.0.0` after the feedback window. Each pass: set the version by pull request, tag that commit, see the tag run pass, look at the draft it creates, publish it ([Cut the release](#1-cut-the-release)). For the first pass, the version is set: `main` states `1.0.0-rc.1` ([#86](https://github.com/mbzuai-pai/ISD-Studio/pull/86)).
+5. **The release itself, in two passes:** the release candidate `v1.0.0-rc.1` first, published as a GitHub pre-release for the first real tag run, a real first launch on macOS and Windows and the external beta; then `v1.0.0` after the feedback window. Each pass: set the version by pull request, tag a commit on `main` at that version, see the tag run pass, look at the draft it creates, publish it ([Cut the release](#1-cut-the-release)). For the first pass, the version is set: `main` states `1.0.0-rc.1` ([#86](https://github.com/mbzuai-pai/ISD-Studio/pull/86)).
 
 **No longer in the way of v1.0**, because it ships unsigned: the signing material, the `release` environment, the pinned signers, Windows signing ([blocker 2](#release-blockers-found-while-preparing-this-checklist)) and Gatekeeper's check on the hosted runner ([risk 8](#release-blockers-found-while-preparing-this-checklist)). Their instructions and evidence stay under [If you sign later](#if-you-sign-later) and in the blockers below. Tag rules and GitHub Pages are [optional](#optional-tag-rules-and-github-pages).
 
@@ -83,7 +83,11 @@ Each pass, with `<version>` = `1.0.0-rc.1`, then `1.0.0`:
    - the final validation run ([Rerun the validation](validation/README.md#rerun-the-validation));
    - **Desktop packaging** run by hand with **offline** ticked;
    - **Documentation** green.
-2. **Tag that merge commit**, or approve the person who tags it. First check that the commit is on `main`: `git fetch origin main && git merge-base --is-ancestor <commit> origin/main && echo "on main"`. Then `git tag -a v<version> -m "ISD Studio <version>" <commit>` and `git push origin v<version>`. Push one tag at a time: GitHub starts no workflow for a push of more than three tags.
+2. **Tag a commit on `main` at that version**, or approve the person who tags it. It can be the commit that set the version, or a later one that changes only documentation. For `v1.0.0-rc.1` it is a later one, which adds the validation evidence.
+   - A later documentation-only commit is fine, because the tag run checks what decides the build: that the version in the tagged tree equals the tag, and that the commit is on `main`.
+   - The validation evidence records the commit that was validated and the diff from it to the tagged commit.
+
+   First check that the commit is on `main`: `git fetch origin main && git merge-base --is-ancestor <commit> origin/main && echo "on main"`. Then `git tag -a v<version> -m "ISD Studio <version>" <commit>` and `git push origin v<version>`. Push one tag at a time: GitHub starts no workflow for a push of more than three tags.
 3. **The tag run must be green.** The tag starts **Desktop packaging**, which:
    - checks that the version equals the tag and states that this is an unsigned release;
    - before building anything, refuses a tag whose commit is not on `main`, and a `1.0.0` whose changelog entry is still marked as a draft;
