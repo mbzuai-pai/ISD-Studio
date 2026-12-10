@@ -73,6 +73,7 @@ kbd{font:11px var(--mono);color:var(--quiet);border:1px solid var(--line-2);bord
 .grip{position:absolute;top:0;bottom:0;width:8px;z-index:6;cursor:col-resize}
 .grip::after{content:"";position:absolute;inset:0 3px;background:transparent} .grip:hover::after,.grip:focus-visible::after{background:var(--line-2)}
 #gripS{left:calc(48px + var(--sw) - 4px)} #gripA{right:calc(var(--aw) - 4px)}
+@media (pointer:coarse){.grip{width:24px} .grip::after{inset:0 11px} #gripS{left:calc(48px + var(--sw) - 12px)} #gripA{right:calc(var(--aw) - 12px)}}
 .main[data-side="0"] #gripS,.main[data-agent="0"] #gripA{display:none}
 
 /* Sidebar */
@@ -144,7 +145,7 @@ kbd{font:11px var(--mono);color:var(--quiet);border:1px solid var(--line-2);bord
 .req .opts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px} .req .btn{background:var(--ink-2)}
 .comp{margin:0 max(14px,calc((100% - 720px)/2)) 14px;border:1px solid var(--outline);border-radius:10px;background:var(--ink-2)}
 .comp:focus-within{border-color:var(--ring)}
-.tray{display:flex;flex-wrap:wrap;gap:6px;padding:8px 10px 0} .tray:empty{display:none}
+.tray{display:flex;flex-wrap:wrap;gap:6px;padding:8px 10px 0} .tray:empty{display:none} .chip.view{color:var(--quiet);border-style:dashed}
 .comp textarea{display:block;width:100%;min-height:56px;max-height:160px;resize:none;border:0;outline:0;background:none;color:var(--chalk);font:14px/1.5 var(--sans);padding:8px 10px}
 .comp textarea::placeholder{color:var(--quiet)}
 .cfoot{display:flex;align-items:center;gap:10px;padding:4px 6px 6px 10px;font-size:12px;color:var(--quiet)} .cfoot .sp{flex:1}
@@ -194,7 +195,7 @@ figure{margin:0} .paper{background:var(--paper);border-radius:10px;padding:16px;
   <div class="seg" role="group" aria-label="Main region"><button id="mCanvas" aria-pressed="true">Canvas</button><button id="mAgent" aria-pressed="false">Agent</button></div>
   <span class="lay">
     <button class="ib" id="tDock" aria-pressed="false" aria-label="Dock" title="Dock (Mod+J)"></button>
-    <button class="ib" id="tAgent" aria-pressed="true" aria-label="Agent panel" title="Agent panel (Mod+Alt+B)"></button>
+    <button class="ib" id="tAgent" aria-pressed="true" aria-label="Agent panel" title="Agent panel (Mod+Shift+A)"></button>
   </span>
   <button class="ib" id="tTheme" aria-label="Switch between dark and light" title="Theme"></button>
 </header>
@@ -415,8 +416,10 @@ function addChip(k, label, live) {
   const c = el(`<span class="chip" data-l="${label}" data-k="${k}" ${live ? "data-live" : ""}>${ic(kind[k])}${label}<button class="x" aria-label="Remove ${label}">${ic("x")}</button></span>`); tray.append(c);
 }
 const dropLive = () => { const c = $("#tray [data-live]"); if (c) c.remove(); };
+function viewChip() { const tray = $("#tray"); if (tray.querySelector("[data-view]")) return; tray.prepend(el(`<span class="chip view" data-view title="Which tabs are open and which has focus">${ic("info")}Workspace view<button class="x" aria-label="Leave the workspace view out of this message">${ic("x")}</button></span>`)); }
 function liveChip(k, label) { dropLive(); addChip(k, label, true); }
 $("#tray").addEventListener("click", (e) => { const x = e.target.closest(".x"); if (x) x.parentElement.remove(); });
+viewChip();
 const comp = $(".comp");
 comp.addEventListener("dragover", (e) => e.preventDefault());
 comp.addEventListener("drop", (e) => { e.preventDefault(); const [k, l] = e.dataTransfer.getData("text/plain").split("|"); if (l) addChip(k, l); });
@@ -445,9 +448,9 @@ push(el(`<div class="at">${group("Read 2 resources, ran 1 command · 21 s", [["w
 
 function setRunning(on) { const b = $("#send"); b.classList.toggle("stop", on); b.innerHTML = ic(on ? "stop" : "up"); b.setAttribute("aria-label", on ? "Stop the turn" : "Send"); renderStatus(); }
 function send() {
-  const box = $("#msg"), text = box.value.trim(), chips = [...$("#tray").children]; if (S.running) { stop(); return; } if (!text && !chips.length) return;
-  push(el(`<div class="you">${chips.map((c) => chip(c.dataset.k, c.dataset.l)).join(" ")} ${text.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]))}</div>`));
-  box.value = ""; $("#tray").innerHTML = ""; turns.scrollTop = turns.scrollHeight; runTurn(chips.length ? chips[0].dataset.l : "the project");
+  const box = $("#msg"), text = box.value.trim(), chips = [...$("#tray").children].filter((c) => !("view" in c.dataset)), view = !!$("#tray [data-view]"); if (S.running) { stop(); return; } if (!text && !chips.length) return;
+  push(el(`<div class="you">${chips.map((c) => chip(c.dataset.k, c.dataset.l)).join(" ")} ${text.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]))}<div class="cap quiet">${view ? "Sent with the workspace view" : "Sent without the workspace view"}</div></div>`));
+  box.value = ""; $("#tray").innerHTML = ""; viewChip(); turns.scrollTop = turns.scrollHeight; runTurn(chips.length ? chips[0].dataset.l : "the project");
 }
 function runTurn(about) {
   const t = push(el(`<div class="at"><div class="live"><span class="pulse"></span><span></span></div></div>`)), live = $(".live span:last-child", t), done = [];
@@ -520,7 +523,7 @@ $("#tAgent").addEventListener("click", () => toggle("agent")); $("#tTheme").addE
 $("#mCanvas").addEventListener("click", () => setMain("canvas")); $("#mAgent").addEventListener("click", () => setMain("agent"));
 
 /* Commands and keys. Mod is Command on macOS and Control elsewhere. */
-const CMDS = [["Toggle sidebar", "Mod B", () => toggle("side")], ["Toggle dock", "Mod J", () => toggle("dock")], ["Toggle inspector", "Mod I", () => { S.insp = !S.insp; renderViewer(); }], ["Toggle agent panel", "Mod Alt B", () => toggle("agent")],
+const CMDS = [["Toggle sidebar", "Mod B", () => toggle("side")], ["Toggle dock", "Mod J", () => toggle("dock")], ["Toggle inspector", "Mod I", () => { S.insp = !S.insp; renderViewer(); }], ["Toggle agent panel", "Mod Shift A", () => toggle("agent")],
   ["Go to the message field", "Mod L", () => { toggle("agent", true); if (innerWidth < 960) setMain("agent"); $("#msg").focus(); }], ["Switch theme", "", () => setTheme(S.theme === "dark" ? "light" : "dark")],
   ...TOOLS.map((t) => ["Open tool: " + t, "", () => openTab({ id: "tool:" + t, k: "tool", t })]), ["Reset layout", "", () => { for (const p of ["--sw", "--aw"]) document.documentElement.style.removeProperty(p); toggle("side", true); toggle("agent", true); toggle("dock", false); }]];
 const pop = $("#pop");
@@ -533,7 +536,7 @@ addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !pop.hidden) { palette(false); $("#cmd").focus(); return; }
   if (!mod) return;
   const run = (f) => { e.preventDefault(); f(); };
-  if (k === "k") run(() => palette(pop.hidden)); else if (k === "b" && e.altKey) run(() => toggle("agent")); else if (k === "b") run(() => toggle("side")); else if (k === "j") run(() => toggle("dock"));
+  if (k === "k") run(() => palette(pop.hidden)); else if (k === "a" && e.shiftKey) run(() => toggle("agent")); else if (k === "b") run(() => toggle("side")); else if (k === "j") run(() => toggle("dock"));
   else if (k === "i") run(() => { S.insp = !S.insp; renderViewer(); }); else if (k === "l") run(CMDS[4][2]); else if (k === "enter") run(send); else if (k === ".") run(stop);
 });
 const say = (t) => { $("#say").textContent = ""; setTimeout(() => ($("#say").textContent = t), 30); };
