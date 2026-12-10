@@ -72,17 +72,19 @@ def copy(tmp_path: Path) -> Path:
 
 
 def test_setting_changes_only_the_version_values(copy: Path) -> None:
+    # A version the repository never states, so that all eight values must change
+    # whatever version the repository is at.
+    target, python = "9.8.7-rc.6", "9.8.7rc6"
+    assert target not in set_version.read_versions(ROOT).values()
     before = {
         p: (copy / p).read_text("utf-8") for p in {x.path for x in set_version.PLACES}
     }
-    set_version.set_version("1.0.0-rc.1", copy)
-    assert set_version.problems(copy, "1.0.0-rc.1") == []
+    set_version.set_version(target, copy)
+    assert set_version.problems(copy, target) == []
     versions = set_version.read_versions(copy)
-    assert versions["pyproject.toml"] == versions["uv.lock"] == "1.0.0rc1"
+    assert versions["pyproject.toml"] == versions["uv.lock"] == python
     assert (
-        versions["Cargo.lock"]
-        == versions["package-lock.json, root package"]
-        == "1.0.0-rc.1"
+        versions["Cargo.lock"] == versions["package-lock.json, root package"] == target
     )
     changed = 0
     for path, text in before.items():
@@ -92,7 +94,7 @@ def test_setting_changes_only_the_version_values(copy: Path) -> None:
         for old, new in zip(lines, after, strict=True):
             if old != new:
                 changed += 1
-                assert "version" in old and "1.0.0" in new, (path, old, new)
+                assert "version" in old and "9.8.7" in new, (path, old, new)
     assert changed == 8
 
 
