@@ -70,7 +70,7 @@ Update a supplemental text when the Tauri CLI, uv or the pinned Python changes; 
 
 Every packaging run builds each package on its target OS. A second hosted VM then installs only that package, as a user would: it installs the DEB, copies the app from the mounted DMG, or runs the per-user NSIS installer. It then:
 
-1. Lists every installed file with its size. It checks that the notices are present, that `inventory.json` describes the installed service (by a digest that its code signature does not change, and a copy with one byte changed must not match), and that no weight files, provider modules (RiboLoop, PyTorch, Transformers, or the `nvidia` and `triton` packages of PyTorch's CUDA build) or NVIDIA CUDA libraries (`libcudnn*`, `cublas*.dll` and the like, by file name) are installed. Every native program or library must be one the notices cover, matched by content where it is not built in the same run: the service by its digest in `inventory.json`, the GStreamer plugin by the hashes the Tauri bundler accepts, and the Windows uninstaller by its NSIS signature. It then checks the code signature (`check_signature.py`). A release build of macOS or Windows needs a valid signature by the signer pinned in `packaging/signers.json`. Any other build must be unsigned; on macOS it still carries an ad hoc signature that seals the whole bundle ([below](#the-service-digest-and-the-signature)).
+1. Lists every installed file with its size. It checks that the notices are present, that `inventory.json` describes the installed service (by a digest that its code signature does not change, and a copy with one byte changed must not match), and that no weight files, provider modules (RiboLoop, PyTorch, Transformers, or the `nvidia` and `triton` packages of PyTorch's CUDA build) or NVIDIA CUDA libraries (`libcudnn*`, `cublas*.dll` and the like, by file name) are installed. Every native program or library must be one the notices cover, matched by content where it is not built in the same run: the service by its digest in `inventory.json`, the GStreamer plugin by the hashes the Tauri bundler accepts, and the Windows uninstaller by its NSIS signature. It then checks the code signature (`check_signature.py`). A signed build of macOS or Windows needs a valid signature by the signer pinned in `packaging/signers.json`. Any other build, an unsigned release included, must be unsigned; on macOS it still carries an ad hoc signature that seals the whole bundle ([below](#the-service-digest-and-the-signature)).
 2. Launches the installed executable from an empty working directory with a fresh data directory and confirms a real webview-to-service connection. In the unconfigured window it checks that the setup command is shown. The bundled command line (`isd-runtime cli operations`) must reach that window's service, and the bundled MCP server must complete an MCP handshake over stdio for a project created with that command line.
 3. Starts the installed setup helper (`isd-runtime --install-riboloop`) as a separate process and leaves it at its confirmation prompt for 15 seconds. The window and its service must stay up throughout. The helper is then declined, so nothing is downloaded.
 4. Requests a native window close. Success requires exit code zero, both runtime processes gone and the port closed.
@@ -93,7 +93,7 @@ The logs record OS, architecture, Python version and launch-to-connection time. 
 
 ### The service digest and the signature
 
-A release build signs the service after `collect_notices.py` has described it: Tauri signs it with the Developer ID on macOS and with Authenticode on Windows, which changes the file. So `inventory.json` records a digest that covers every byte of the file except those that signing writes (`packaging/service_digest.py`). The same Python code computes it on the build machine and on the test machine, and refuses a file whose layout it cannot account for:
+A signed build signs the service after `collect_notices.py` has described it: Tauri signs it with the Developer ID on macOS and with Authenticode on Windows, which changes the file. So `inventory.json` records a digest that covers every byte of the file except those that signing writes (`packaging/service_digest.py`). The same Python code computes it on the build machine and on the test machine, and refuses a file whose layout it cannot account for:
 
 | Format | Digest (`digest_method`) |
 | --- | --- |
@@ -103,14 +103,15 @@ A release build signs the service after `collect_notices.py` has described it: T
 
 The code-directory hash (cdhash) is not used: it depends on the signing identity and flags. `codesign --remove-signature` gives the same answer as the Mach-O digest on the real service, but it runs only on macOS, while the Python digest is also tested in CI on Linux (`tests/test_service_digest.py`, which also checks the PE digest against a second implementation written in the order of the Authenticode specification). The installed-app test changes one byte near the start, in the middle and near the end of what the digest covers, and requires each copy to fail.
 
-The signature is checked on its own (`packaging/check_signature.py`), against signers pinned in the repository: `packaging/signers.json` holds the Apple Team ID (`apple_team_id`) and the Windows certificate's subject (`windows_subject`). That file changes only by pull request, never through the build or the `release` environment, so a valid signature by another certificate still fails. Both values are empty until the owner records them. The installed-app job decides from the event alone whether the build had to be signed: a `v*` tag, or a manual run with **sign**, on macOS or Windows. Then:
+The signature is checked on its own (`packaging/check_signature.py`), against signers pinned in the repository: `packaging/signers.json` holds the Apple Team ID (`apple_team_id`) and the Windows certificate's subject (`windows_subject`). That file changes only by pull request, never through the build or the `release` environment, so a valid signature by another certificate still fails. Both values are empty until the owner records them. Whether the build had to be signed is the `version` job's decision (`ISD_BUILD_MODE`, [Signed or unsigned](#signed-or-unsigned-the-switch)): `signed`, `unsigned-release` or `unsigned`. Any other value, an empty one included, fails. Then:
 
-- **A build that had to be signed** fails while the pinned value for its system is empty, with a message naming the file. Otherwise every checked file must carry a valid signature by the pinned signer.
+- **A signed build** fails while the pinned value for its system is empty, with a message naming the file. Otherwise every checked file must carry a valid signature by the pinned signer.
   - macOS checks the app and the service. `codesign --verify --deep --strict` must pass, `TeamIdentifier` must equal `apple_team_id`, the first `Authority` must be a `Developer ID Application:` certificate, and the hardened runtime must be on.
   - Comparing the Team ID does not depend on how `APPLE_SIGNING_IDENTITY` names the identity. `codesign` accepts the full name (`Developer ID Application: Organisation (TEAMID)`, which is recommended), a part of it that is unique in the keychain, or the certificate's SHA-1 hash.
   - Windows checks the setup program, the shell, the service and the uninstaller. `Get-AuthenticodeSignature` must report `Valid` and the signer certificate's subject must equal `windows_subject`. The subject is used, not the thumbprint, because a certificate from a signing service is replaced often.
-- **Any other build** is reported as unsigned. On macOS the ad hoc signature must still seal it; on Windows no file may be signed.
-- **On macOS, a release build** must also pass Gatekeeper's distribution check (`syspolicy_check distribution`), which needs a Developer ID signature with a Team ID and notarisation. It runs after the launch tests. Any other build is expected to fail that check, and the result is shown. Every macOS build also prints, for information, `spctl --assess --type execute -vv` (exit 0 when Gatekeeper allows the app, 3 when policy denies it) and `xcrun stapler validate -v` (exit 0 for a valid stapled ticket).
+- **An unsigned release, and any other build,** is reported as unsigned. On macOS the ad hoc signature must still seal it; on Windows no file may be signed. An unsigned release also says that it is unsigned because `signed_release` is false in `signers.json`.
+- **On macOS, a signed build** must also pass Gatekeeper's distribution check (`syspolicy_check distribution`), which needs a Developer ID signature with a Team ID and notarisation. It runs after the launch tests. Any other build is expected to fail that check, and the result is shown. Every macOS build also prints, for information, `spctl --assess --type execute -vv` (exit 0 when Gatekeeper allows the app, 3 when policy denies it) and `xcrun stapler validate -v` (exit 0 for a valid stapled ticket).
+- **On macOS, for information only,** a last step shows what Gatekeeper says about the build once downloaded. It copies the DMG and gives the copy the quarantine attribute as Safari writes it, then prints `spctl` for the DMG and, for the app copied out of it, the quarantine attribute, `spctl` and `syspolicy_check`. That step can never fail the job.
 
 The digest and both signed paths were run with certificates made inside a temporary copy of the workflow, without a secret or an environment ([release checklist](release-checklist.md#release-blockers-found-while-preparing-this-checklist), blocker 1). On Windows the copy used a self-signed certificate, trusted on the test machine only. On macOS it used a self-signed identity with the hardened runtime. A self-signed identity has no Team ID, so the macOS signature check fails closed there. A Developer ID signature, notarisation and Gatekeeper's distribution check have not run.
 
@@ -156,18 +157,62 @@ The packet capture needs administrator rights. Without them, outside GitHub Acti
 
 Exports go to the Downloads folder of `HOME`.
 
+## Releases
+
+A pushed `v*` tag builds the three packages, runs the installed-app test on each and, once all of those jobs have passed, creates a **draft** GitHub release for the tag. Publishing the draft is the owner's decision; the workflow never publishes. The [release checklist](release-checklist.md#1-cut-the-release) gives the owner's steps.
+
+### Signed or unsigned: the switch
+
+Signing is optional, and off. `packaging/signers.json` holds the switch, changed only by pull request, like the pinned signers beside it:
+
+| `signed_release` | A pushed `v*` tag builds |
+| --- | --- |
+| `false`, the repository's value | **An unsigned release.** No build job requests an environment or reads a signing secret. The installed-app test applies the unsigned rules: a valid ad hoc signature that seals the app on macOS, no signature on Windows. It states that the release is unsigned because of that file. |
+| `true` | **A signed release**, as [below](#signing-and-notarisation): macOS and Windows build in the `release` environment and must carry the signers pinned in the same file. It fails while they are empty. |
+
+A manual run with **sign** is a signed build whatever the switch says, so that signing can be rehearsed before it is switched on. Pull requests, pushes to `main` and other manual runs are unsigned. The `version` job takes this decision once (`packaging/release_mode.py`) and prints it, and the later jobs read its outputs through `needs`, because a job's `environment` cannot read a file. The condition does not protect the signing secrets: a pull request can change it, or the workflow. The `release` environment's own rules do (only `v*` tags may deploy to it, and reviewers must approve).
+
+### Checks on a release tag
+
+On a pushed `v*` tag, before anything is built, the `version` job also:
+
+- requires the tagged commit to be on `main`: GitHub's compare API must report `main` ahead of the commit, or identical (`release_files.py on-main`);
+- writes the release notes once and fails if they are not ready. For `1.0.0`, that means a `CHANGELOG.md` entry still marked as a draft: "draft" or "not released" in its heading, or a "Before release" note. The message says what to remove.
+
+These catch mistakes, such as a tag on a branch commit or a forgotten draft label. They do not stop someone with write access: a tag runs the workflow of the commit it points to, so a tag on a branch whose workflow has had the check removed would still draft a release. Tag rules limit who can push `v*` tags ([release checklist](release-checklist.md#protect-the-release-tags-optional)). When the `version` job fails, nothing is built or installed.
+
+### The draft release
+
+The job **Draft release** runs only for a pushed `v*` tag, and only after every other job of the run has passed: `rustfmt`, `version`, every `Build` and every `Installed app`. (`Offline workflows` runs only by hand.) It alone may write to the repository (`contents: write`); every other job only reads. One draft job runs at a time per tag, and none is cancelled. It uses the job's own token and `gh`, with no third-party action, and `packaging/release_files.py`:
+
+1. It renames the three tested installers to the names GitHub serves, since GitHub turns spaces in asset names into dots: `ISD.Studio_<version>_amd64.deb`, `ISD.Studio_<version>_aarch64.dmg` and `ISD.Studio_<version>_x64-setup.exe`. It writes `SHA256SUMS.txt` for them, which `sha256sum -c SHA256SUMS.txt` or `shasum -a 256 -c SHA256SUMS.txt` checks in the download folder. Any other set of files fails.
+2. It writes the notes:
+   - One line says whether the installers are signed, and links the install guide's first-launch steps (`docs/user/install.md#desktop-app` at the tag).
+   - A pre-release then gets a second line, "This is a release candidate. How to give feedback:", with the visible placeholder *to be filled in before publishing*. The maintainer replaces it in the draft before publishing.
+   - Then comes the `CHANGELOG.md` entry headed with the version, with its relative links made absolute at the tag. A release refuses an entry still marked as a draft. A pre-release without an entry of its own uses the entry of the release it leads to (`1.0.0` for `1.0.0-rc.1`), introduced as "the draft entry for 1.0.0" while it is one. Without any entry, the notes link `CHANGELOG.md`.
+3. It requires the tag to point, now, to the commit this run built, following an annotated tag to its commit. A tag deleted and created again on another commit while the run was building gets no draft from this run.
+4. It fails if a release or draft for the tag already exists, and never replaces one. To draft again, delete the old draft and re-run the job.
+5. It creates the draft (`gh release create --draft --verify-tag`), titled `ISD Studio <version>`. A version with a pre-release part, such as `1.0.0-rc.1`, makes a pre-release; `release_files.py prerelease` is the one rule for this and for the notes.
+6. It reads the draft back. The draft must hold exactly those four files, with the same sizes and the SHA-256 that GitHub reports for each. Then it checks the tag again.
+
+If GitHub drops a job for lack of a runner, `gh run rerun <run-id> --failed` runs it again together with the jobs after it, the draft release included.
+
+The Python wheel and source distribution are not attached. The **CI** workflow builds them for pull requests and `main`, but not for tags, so the release job would have to build them again: those files would not be the ones CI checked. No guide tells users to install Studio from a wheel, either. The user guide installs from the source with `uv sync --locked`, which pins every dependency, and every GitHub release already carries the source archive of its tag.
+
 ## Signing and notarisation
 
-Only release builds are signed: a pushed `v*` tag, or a manual run of **Desktop packaging** with **sign** selected. Their macOS and Windows build jobs run in a GitHub environment named `release`, and the signing and notarisation steps run only there. Pull requests, pushes to `main` and other manual runs use no environment and build unsigned packages, exactly as without secrets: cargo build scripts, npm packages and PyInstaller hooks of an unreviewed change never run beside an unlocked signing keychain. A release build fails at once if any signing secret for its platform is missing.
+Signing is switched off ([the switch](#signed-or-unsigned-the-switch)). Everything below stays in the workflow, so that it can be turned on without rework: the owner sets up what follows, then sets `signed_release` to `true` by pull request.
+
+Only signed builds are signed: a pushed `v*` tag while `signed_release` is `true`, or a manual run of **Desktop packaging** with **sign** selected. Their macOS and Windows build jobs run in a GitHub environment named `release`, and the signing and notarisation steps run only there. Pull requests, pushes to `main`, other manual runs and unsigned releases use no environment and build unsigned packages, exactly as without secrets: cargo build scripts, npm packages and PyInstaller hooks of an unreviewed change never run beside an unlocked signing keychain. A signed build fails at once if any signing secret for its platform is missing.
 
 The repository owner sets this up once (the workflow creates none of it):
 
-1. Protect the release tags with two tag rulesets (**Settings → Rules → Rulesets → New ruleset → New tag ruleset**), each targeting tags that match `v*`, with enforcement **Active**. The first has **Restrict creations**, with the **Repository admin** role (or a team of the people who cut releases) on its bypass list. A bypass list takes roles, teams and apps, not individual people, and an empty one would stop everyone, the owner included, from pushing a release tag. The second has **Restrict updates** and **Restrict deletions** and no bypass, so nobody can move or delete a release tag without first disabling it. Without the first, anyone with write access can push a `v*` tag on any commit, and the environment's tag rule would let it through. The [release checklist](release-checklist.md#2-release-environment-reviewers-and-tag-rules) gives the steps.
+1. Protect the release tags with two tag rulesets (**Settings → Rules → Rulesets → New ruleset → New tag ruleset**), each targeting tags that match `v*`, with enforcement **Active**. The first has **Restrict creations**, with the **Repository admin** role (or a team of the people who cut releases) on its bypass list. A bypass list takes roles, teams and apps, not individual people, and an empty one would stop everyone, the owner included, from pushing a release tag. The second has **Restrict updates** and **Restrict deletions** and no bypass, so nobody can move or delete a release tag without first disabling it. Without the first, anyone with write access can push a `v*` tag on any commit, and the environment's tag rule would let it through. The [release checklist](release-checklist.md#protect-the-release-tags-optional) gives the steps.
 2. In **Settings → Environments**, create the environment `release`.
 3. Under **Deployment branches and tags**, choose **Selected branches and tags** and add the tag rule `v*`, plus `main` if manual signed runs from `main` are wanted.
 4. Add **Required reviewers**, so that every release job waits for approval. Tick **Prevent self-review**, so the person who pushed the tag or started the run cannot approve it, and untick **Allow administrators to bypass configured protection rules**.
 5. Add the secrets below as **environment secrets** of `release`. Do not add them as repository or organisation secrets, which every workflow run could read.
-6. By pull request, record the Apple Team ID and the Windows certificate's subject in `packaging/signers.json`. A release build fails its installed-app test while they are empty.
+6. By pull request, record the Apple Team ID and the Windows certificate's subject in `packaging/signers.json`, and set `signed_release` to `true`. A signed build fails its installed-app test while the signers are empty.
 
 | Secret | Content |
 | --- | --- |
@@ -182,11 +227,11 @@ Without the secrets, macOS builds are ad-hoc signed (`signingIdentity: "-"` in `
 
 On macOS the workflow imports the certificate into a temporary keychain and switches Tauri to the Developer ID and the hardened runtime through a generated configuration. PyInstaller then signs every library it embeds in the service with that identity, because the hardened runtime required for notarisation only loads libraries with the same Team ID. Tauri signs the app and the service with the hardened runtime, notarises and staples. Verify the first signed build with `codesign --verify --deep --strict`, `spctl --assess --type execute` and `xcrun stapler validate`. If the service then fails to start, its Python may need the `com.apple.security.cs.allow-unsigned-executable-memory` entitlement.
 
-On Windows the workflow imports the certificate into the runner's user store and passes its thumbprint, SHA-256 and a timestamp server to Tauri. A certificate kept in a hardware module or a cloud signing service needs Tauri's `signCommand` instead. Publicly trusted code-signing certificates issued since 1 June 2023 keep their private key in hardware and cannot be exported as a `.pfx`, and earlier ones (valid for at most 39 months) have expired. So a release needs that path, or a self-hosted runner with the certificate's token ([release checklist](release-checklist.md#1-signing-material)).
+On Windows the workflow imports the certificate into the runner's user store and passes its thumbprint, SHA-256 and a timestamp server to Tauri. A certificate kept in a hardware module or a cloud signing service needs Tauri's `signCommand` instead. Publicly trusted code-signing certificates issued since 1 June 2023 keep their private key in hardware and cannot be exported as a `.pfx`, and earlier ones (valid for at most 39 months) have expired. So a signed Windows release needs that path, or a self-hosted runner with the certificate's token ([release checklist](release-checklist.md#signing-material)).
 
 ### What runs beside the keys
 
-A release build restores and saves no npm, uv or cargo cache. A cache entry written by another run, for example of a pull request merged into `main`, would otherwise bring that run's files into the job that holds the keys, so release builds start from an empty cache and take longer. Right after `tauri build`, before any later step, the build job deletes the temporary keychain, the notarisation key file, the generated signing configuration and, on Windows, every certificate the import added: the signing certificate with its private key, and any CA certificate from the same `.pfx`, which Windows puts in the user's intermediate store. It fails if any of them is still there. These steps also run after a failed step or a cancellation.
+A signed build restores and saves no npm, uv or cargo cache. A cache entry written by another run, for example of a pull request merged into `main`, would otherwise bring that run's files into the job that holds the keys, so signed builds start from an empty cache and take longer. Right after `tauri build`, before any later step, the build job deletes the temporary keychain, the notarisation key file, the generated signing configuration and, on Windows, every certificate the import added: the signing certificate with its private key, and any CA certificate from the same `.pfx`, which Windows puts in the user's intermediate store. It fails if any of them is still there. These steps also run after a failed step or a cancellation.
 
 Every third-party action in the repository's workflows is pinned to a full commit SHA, with its version in a trailing comment. GitHub's own `actions/*` stay on their major version tags. `tests/test_workflow_actions.py` fails on a third-party action without a full SHA. To move a pin:
 
@@ -198,9 +243,11 @@ The build tools of the tagged commit still run in the job that signs: npm packag
 
 ### Unsigned packages
 
+Every release is unsigned while `signed_release` is `false`. The table says what users see; the release notes link the install guide's steps.
+
 | Target | What the user sees | What to do |
 | --- | --- | --- |
-| macOS | The app has an ad-hoc signature that seals the bundle, without the hardened runtime, and is not notarised. Opened after a browser download, macOS reports that it cannot verify the app is free of malware and offers **Done** or **Move to Trash**. | Choose Done, then **System Settings → Privacy & Security → Open Anyway** and confirm. In macOS 15, Control-click → Open no longer bypasses the check. |
+| macOS | The app has an ad-hoc signature that seals the bundle, without the hardened runtime, and is not notarised. A browser marks the downloaded DMG with the quarantine attribute, and the app copied out of the DMG keeps it. Gatekeeper rejects such a copy (`spctl` exit 3, in every installed-app job's information step), so macOS does not open it the first time. | Allow it in **System Settings → Privacy & Security → Open Anyway**, as the [install guide](../user/install.md#desktop-app) describes. In macOS 15, Control-click → Open no longer bypasses the check. |
 | Windows | SmartScreen shows **Windows protected your PC** for the downloaded setup program. | Choose **More info → Run anyway**. The per-user installer needs no administrator rights. |
 | Linux | No prompt. A DEB installed from a file is not checked against a repository key. | Install with `sudo apt install ./<package>.deb`. Publishing an apt repository needs a signing key of its own. |
 

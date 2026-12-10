@@ -4,7 +4,7 @@ All notable changes to ISD Studio are recorded here. Versions follow [Semantic V
 
 ## 1.0.0 (draft, not released)
 
-> **Before release.** This entry is a draft. It describes `main` at `ee6ff7f` and must be checked against the [release checklist](docs/development/release-checklist.md) when the release commit is chosen. In particular: replace "Installers" below with what the release actually ships (signed or not), add the final validation run, and add the date.
+> **Before release.** This entry is a draft. It describes `main` at `ee6ff7f` and must be checked against the [release checklist](docs/development/release-checklist.md) when the release commit is chosen. In particular: check "Installers" below against the assets attached to the release, add the final validation run, and add the date.
 
 ISD Studio is a local workspace for scientific AI that you can inspect. It runs the RiboLoop RNA foundation models on your own computer to **predict** properties of RNA sequences, to **interpret** what a model has learned through its sparse autoencoder (SAE) features and concepts, and to **train** small predictors on your own labelled data with a held-out evaluation. Every result records the model revision, settings and data it came from. You can use Studio from the desktop app, the command line, Python, its local REST API, or an AI agent through MCP.
 
@@ -84,7 +84,16 @@ Not tested: Intel Macs (no installer is built for them), Windows 11 and other cl
 
 ### Installers
 
-*To be written at release.* The packaging workflow builds unsigned installers today: macOS reports an unverified developer, and Windows SmartScreen asks for confirmation. See "Unsigned packages" in the [packaging guide](docs/development/desktop-packaging.md#unsigned-packages). State here whether this release's macOS and Windows installers are signed and notarised.
+The release page carries three installers and a checksum file:
+
+| File | For |
+| --- | --- |
+| `ISD.Studio_1.0.0_aarch64.dmg` | macOS on Apple silicon |
+| `ISD.Studio_1.0.0_x64-setup.exe` | Windows x86-64; installs for the current user, without administrator rights |
+| `ISD.Studio_1.0.0_amd64.deb` | Linux x86-64 (Ubuntu) |
+| `SHA256SUMS.txt` | The SHA-256 checksum of each installer |
+
+The installers are not code-signed. Signing needs paid certificates, a Developer ID from Apple and a code-signing certificate from a certificate authority that Windows trusts, and this release does not have them; signed installers may come later. The macOS app carries only an ad hoc signature and is not notarised, so macOS stops it the first time it is opened, until the user allows it. Windows SmartScreen warns before the setup program runs. The Linux package was never signed. [Desktop app](docs/user/install.md#desktop-app) in the user guide shows how to check a download against `SHA256SUMS.txt` and how to open the app the first time on each system.
 
 ### Known limits
 
