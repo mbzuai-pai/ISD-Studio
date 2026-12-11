@@ -1,5 +1,6 @@
 """The owner lock of a project (ADR 0003, section 2, "Ownership")."""
 
+import errno
 import json
 import os
 import signal
@@ -10,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from isd_studio.workspace.lock import NotOwner, OwnerLock, read_owner
+from isd_studio.workspace.lock import LockUnavailable, NotOwner, OwnerLock, read_owner
 from isd_studio.workspace.projectfile import create_layout
 
 HOLD = (
@@ -226,3 +227,42 @@ def test_a_lock_file_that_is_a_pipe_is_refused_at_once_and_does_not_hang(
     assert isinstance(outcome[0], OSError)
     with pytest.raises(OSError):
         OwnerLock(folder).acquire()
+
+
+# A file system without locks is not a project someone else owns -----------------------------
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the POSIX lock")
+@pytest.mark.parametrize("code", [errno.ENOTSUP, errno.ENOLCK])
+def test_a_file_system_without_locks_is_said_so_and_is_not_an_owner(
+    folder: Path, monkeypatch: pytest.MonkeyPatch, code: int
+) -> None:
+    import fcntl
+
+    def refuse(descriptor: int, operation: int) -> None:
+        raise OSError(code, os.strerror(code))
+
+    monkeypatch.setattr(fcntl, "flock", refuse)
+    lock = OwnerLock(folder)
+    with pytest.raises(LockUnavailable, match=os.strerror(code)):
+        lock.acquire()
+    assert not lock.held
+    (folder / ".isd" / "lock").write_text('{"pid": 4242}')  # someone's old text
+    with pytest.raises(LockUnavailable, match=os.strerror(code)):
+        read_owner(folder)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the POSIX lock")
+def test_a_lock_that_is_held_is_still_an_owner_and_not_a_missing_feature(
+    folder: Path,
+) -> None:
+    first = OwnerLock(folder)
+    first.acquire(port=7)
+    try:
+        with pytest.raises(NotOwner) as refused:
+            OwnerLock(folder).acquire()
+        assert not isinstance(refused.value, LockUnavailable)
+        owner = read_owner(folder)
+        assert owner is not None and owner.port == 7
+    finally:
+        first.release()

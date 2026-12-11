@@ -27,7 +27,14 @@ from typing import Final, Self
 
 from isd_studio.workspace.projectfile import ISD_FOLDER
 
-__all__ = ["LOCK_FILE", "NotOwner", "Owner", "OwnerLock", "read_owner"]
+__all__ = [
+    "LOCK_FILE",
+    "LockUnavailable",
+    "NotOwner",
+    "Owner",
+    "OwnerLock",
+    "read_owner",
+]
 
 LOCK_FILE: Final = "lock"
 _REGION: Final = 1 << 30  # where the Windows lock sits: past any text the file holds
@@ -60,6 +67,14 @@ class NotOwner(RuntimeError):
         self.owner = owner
 
 
+class LockUnavailable(OSError):
+    """The folder's file system has no advisory locks, so no one can own the project here.
+
+    It is not :class:`NotOwner`: nobody holds anything. Which fallback to take (open the
+    project read-only and say why) is the caller's.
+    """
+
+
 def _path(folder: Path) -> Path:
     return folder / ISD_FOLDER / LOCK_FILE
 
@@ -90,8 +105,10 @@ def _try_lock(descriptor: int, *, shared: bool = False) -> bool:
         os.lseek(descriptor, _REGION, os.SEEK_SET)
         try:
             msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
-        except OSError:
-            return False
+        except PermissionError:
+            return False  # the C runtime sets EACCES for a region another handle holds
+        except OSError as exc:
+            raise LockUnavailable(_unavailable(exc)) from exc
         return True
     import fcntl
 
@@ -99,9 +116,17 @@ def _try_lock(descriptor: int, *, shared: bool = False) -> bool:
         fcntl.flock(
             descriptor, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB
         )
-    except OSError:
-        return False
+    except BlockingIOError:
+        return False  # another open file holds it
+    except OSError as exc:  # ENOTSUP on some network and FUSE mounts, ENOLCK on NFS
+        raise LockUnavailable(_unavailable(exc)) from exc
     return True
+
+
+def _unavailable(exc: OSError) -> str:
+    return (
+        f"This folder's file system cannot hold Studio's lock ({exc.strerror or exc})"
+    )
 
 
 def _unlock(descriptor: int) -> None:
