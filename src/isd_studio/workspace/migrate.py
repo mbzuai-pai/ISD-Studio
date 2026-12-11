@@ -63,6 +63,7 @@ import os
 import re
 import secrets
 import shutil
+import sqlite3
 import stat
 import uuid as uuidlib
 from collections.abc import Callable, Iterable, Iterator
@@ -95,6 +96,7 @@ from isd_studio.workspace.projects import folder_name
 from isd_studio.workspace.registry import (
     Entry,
     Registry,
+    RegistryError,
     UnknownProject,
     inside_data_folder,
     parent_inside_data_message,
@@ -226,7 +228,30 @@ class Migrator:
 
         Safe to call again, and from several processes: a second caller waits for the
         first and finds the project registered.
+
+        Whatever goes wrong with the project, the data directory, the registry or the disk
+        leaves as a :class:`MigrationError` with its cause (``__cause__``) and a message that
+        says what to do; an unknown project is :class:`UnknownProject`. An error in the
+        program itself is not caught.
         """
+        try:
+            return self._run(project_id, parent)
+        except (MigrationError, UnknownProject):
+            raise
+        except (
+            LegacyError,
+            OSError,
+            ProjectFileError,
+            StoreError,
+            RegistryError,
+            sqlite3.Error,
+            ValueError,
+        ) as exc:
+            raise MigrationError(
+                f"Project {project_id} was not migrated: {_what_failed(exc, parent)}"
+            ) from exc
+
+    def _run(self, project_id: int, parent: Path) -> Migrated:
         existing = self.registry.entry(project_id)
         if existing is not None:
             return Migrated(existing, False)
@@ -256,14 +281,7 @@ class Migrator:
                 return Migrated(existing, False)
             self._step("locked")
             warnings: list[str] = []
-            try:
-                return self._migrate(project_id, name, parent.expanduser(), warnings)
-            except (MigrationError, UnknownProject):
-                raise
-            except (LegacyError, OSError, ProjectFileError, ValueError) as exc:
-                raise MigrationError(
-                    f"Project {project_id} was not migrated: {_what_failed(exc, parent)}"
-                ) from exc
+            return self._migrate(project_id, name, parent.expanduser(), warnings)
         finally:
             lock.release()
 
@@ -829,6 +847,11 @@ def _megabytes(size: int) -> str:
 def _what_failed(exc: BaseException, parent: Path) -> str:
     """What went wrong, in words that say what to do, for the errors that a full or
     unwritable disk raises; the error's own text for any other."""
+    if isinstance(exc, sqlite3.OperationalError) and "locked" in str(exc).lower():
+        return (
+            "Studio's workspace database is in use by another program for longer than "
+            f"migration waits ({exc}). Try again in a moment"
+        )
     if isinstance(exc, OSError):
         where = exc.filename or parent
         if exc.errno in (errno.ENOSPC, errno.EDQUOT):

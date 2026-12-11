@@ -46,8 +46,9 @@ from isd_studio.workspace.migrate import (
     installation_tag,
     temporary_name,
 )
+from isd_studio.workspace.projectfile import ProjectFileError
 from isd_studio.workspace.registry import Registry, RegistryError, UnknownProject
-from isd_studio.workspace.store import ProjectStore
+from isd_studio.workspace.store import ProjectStore, StoreError
 from isd_workspace_protocol import Revision, parse_ref
 
 
@@ -1379,3 +1380,86 @@ def test_a_folder_inside_the_data_folder_is_refused_before_anything_is_made(
         migrate(v1, parent)
     assert tree_hashes(v1.data_dir) == before  # not a folder, not a lock file
     assert Registry(v1.data_dir).entry(v1.ids["alpha"]) is None
+
+
+# Whatever goes wrong leaves as a MigrationError that has its cause ------------------------
+
+
+def locked() -> sqlite3.OperationalError:
+    return sqlite3.OperationalError("database is locked")
+
+
+@pytest.mark.parametrize(
+    "where, make",
+    [
+        ("the registry's first question", lambda: locked()),
+        ("a registry that is newer", lambda: RegistryError("this registry is newer")),
+        ("the store", lambda: StoreError("the store is broken")),
+        (
+            "the folder",
+            lambda: PermissionError(errno.EACCES, "Permission denied", "/x"),
+        ),
+        ("a project file", lambda: ProjectFileError("project.json is a link")),
+    ],
+)
+def test_every_error_that_leaves_migrate_is_a_migration_error_with_its_cause(
+    v1: V1Data,
+    parent: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    where: str,
+    make: Any,
+) -> None:
+    """Before: a raw ``OSError``, ``StoreError``, ``RegistryError`` or ``OperationalError``
+    reached the route as a 500."""
+    error = make()
+    patches = {
+        "the registry's first question": (Registry, "entry"),
+        "a registry that is newer": (Registry, "v1_project"),
+        "the store": (ProjectStore, "open_owner"),
+        "the folder": (migrate_module, "_sync_tree"),
+        "a project file": (migrate_module, "write_info"),
+    }
+    target, name = patches[where]
+
+    def fail(*args: Any, **kwargs: Any) -> None:
+        raise error
+
+    with monkeypatch.context() as patch:
+        patch.setattr(target, name, fail)
+        with pytest.raises(MigrationError, match="was not migrated") as raised:
+            migrate(v1, parent)
+    assert raised.value.__cause__ is error
+    assert str(v1.ids["alpha"]) in str(raised.value)
+    if where == "the registry's first question":
+        assert "in use by another program" in str(raised.value)
+    else:
+        nothing_was_made(v1, parent)
+
+
+def test_an_unknown_project_and_an_error_in_the_program_itself_are_not_migration_errors(
+    v1: V1Data, parent: Path
+) -> None:
+    with pytest.raises(UnknownProject):
+        Migrator(v1.data_dir, answers=lambda port: True).migrate(99, parent)
+
+    def hook(name: str) -> None:
+        if name == "cleaned":
+            raise ZeroDivisionError
+
+    with pytest.raises(ZeroDivisionError):
+        migrate(v1, parent, hook=hook)
+
+
+def test_a_lock_file_that_is_a_link_or_a_folder_is_a_migration_error(
+    v1: V1Data, parent: Path
+) -> None:
+    lock = v1.data_dir / "migration" / f"{v1.ids['alpha']}.lock"
+    lock.parent.mkdir()
+    lock.mkdir()
+    with pytest.raises(MigrationError, match="is a folder, not a lock file"):
+        migrate(v1, parent)
+    lock.rmdir()
+    lock.symlink_to(v1.data_dir / "nowhere")
+    with pytest.raises(MigrationError, match="is a link"):
+        migrate(v1, parent)
+    assert not (v1.data_dir / "nowhere").exists()
