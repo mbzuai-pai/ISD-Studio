@@ -982,3 +982,22 @@ def test_a_wal_that_is_not_the_owners_is_left_where_it_is(
     owner.close()
     assert wal.read_bytes() == expected
     assert not list((folder / ".isd").glob("studio.sqlite3-wal.replaced-*"))
+
+
+def test_a_commit_is_synced_before_it_is_acknowledged_in_either_journal_mode(
+    folder: Path, tmp_path: Path, lock: OwnerLock
+) -> None:
+    """With ``NORMAL`` under WAL a power cut can drop the last commits, and their revision
+    numbers are then issued again under the same lineage."""
+    store = ProjectStore.open_owner(folder, lock)
+    assert store.journal_mode == "wal" and store.synchronous == 2
+    store.close()
+    other = tmp_path / "net"
+    other.mkdir()
+    create_layout(other)
+    held = OwnerLock(other)
+    held.acquire()
+    network = ProjectStore.open_owner(other, held, network=True)
+    assert network.journal_mode == "delete" and network.synchronous == 2
+    network.close()
+    held.release()

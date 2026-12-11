@@ -26,9 +26,12 @@ fails, the owner writes nothing more and reports the project read-only
 (:class:`StoreReadOnly`); it can still read.
 
 **Journal.** WAL, so that readers do not wait. A project in a folder that Studio recognises
-as a network file system uses a rollback journal and ``synchronous=FULL`` instead. Closing
-an owned store checkpoints the WAL with truncation, so that a closed project's state is
-``studio.sqlite3`` alone.
+as a network file system uses a rollback journal instead. Both use ``synchronous=FULL``: a
+power cut must not drop a commit whose revision number is then issued again under the
+same lineage, and commits are small and happen at the pace of a person, so each costs one
+sync of the log. (On macOS, ``fsync`` does not flush the drive's own cache; SQLite's
+``fullfsync`` is not turned on.) Closing an owned store checkpoints the WAL with
+truncation, so that a closed project's state is ``studio.sqlite3`` alone.
 """
 
 import json
@@ -532,9 +535,7 @@ class ProjectStore:
                 mode,
                 wanted,
             )
-        db.execute(
-            "PRAGMA synchronous = FULL" if network else "PRAGMA synchronous = NORMAL"
-        )
+        db.execute("PRAGMA synchronous = FULL")
 
     @staticmethod
     def _upgrade(db: sqlite3.Connection) -> None:
@@ -585,7 +586,7 @@ class ProjectStore:
 
     @property
     def synchronous(self) -> int | None:
-        """The owner's ``synchronous`` setting (1 NORMAL, 2 FULL), None for a reader."""
+        """The owner's ``synchronous`` setting (2 is FULL), None for a reader."""
         with self._lock:
             if self._db is None:
                 return None
