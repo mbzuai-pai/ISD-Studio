@@ -1,6 +1,8 @@
-// The three marks that say "somebody else did this" (docs/design/design-system.md, sections 5.3 and 6): the unseen dot
-// before a tab's or a row's name, the badge on what an agent pointed at, and the change marker on a changed row or line.
-// All three name their actor in words for assistive technology; the glyph and the agent tone are the sighted person's
+// The marks that say "somebody else did this" (docs/design/design-system.md, sections 5.3 and 6): the unseen dot before a
+// tab's or a row's name, the badge on what an agent pointed at, the actor's glyph at the end of a changed row, and the
+// change marker, a bar for a track or a panel in a data view (never on a list row: the first readers took a bar on a
+// row's trailing edge for a scrollbar, a flag or a second selection). All of them name their actor in words for assistive
+// technology; the glyph and the agent tone are the sighted person's
 // second signal beside the colour. Forced colours drops backgrounds, so the dot and the bar redraw in the system colour
 // CanvasText there: the state stays, and the glyph beside it and the name say who.
 import { cn } from "@/lib/utils";
@@ -17,9 +19,19 @@ export function changeName(actor: Actor, verb: ChangeVerb = "changed"): string {
 	return `${verb} by ${actorLabel(actor)}`;
 }
 
-/** The accessible name of an unseen dot: "changed by Agent · s1, not yet viewed". */
+/** The accessible name of an unseen dot: "changed by Agent 1, not yet viewed". */
 export function unseenName(actor: Actor, verb: ChangeVerb = "changed"): string {
 	return `${changeName(actor, verb)}, not yet viewed`;
+}
+
+/** The name and tooltip of the glyph at the end of a changed row: "Changed by Agent 1 · not yet viewed". */
+export function changedTitle(
+	actor: Actor,
+	options: { unseen?: boolean; verb?: ChangeVerb } = {},
+): string {
+	const clause = changeName(actor, options.verb);
+	const sentence = clause.charAt(0).toUpperCase() + clause.slice(1);
+	return options.unseen ? `${sentence} · not yet viewed` : sentence;
 }
 
 /**
@@ -29,23 +41,29 @@ export function unseenName(actor: Actor, verb: ChangeVerb = "changed"): string {
 export function UnseenDot({
 	actor,
 	verb = "changed",
+	named = true,
 	className,
 }: {
 	actor: Actor;
 	verb?: ChangeVerb;
+	/** False where a glyph beside it already says the same words (a changed list row): the dot is then not announced. */
+	named?: boolean;
 	className?: string;
 }) {
+	const shape = cn(
+		"inline-block size-[6px] shrink-0 rounded-full",
+		actorFillClass(actor),
+		"forced-colors:bg-[color:CanvasText]",
+		className,
+	);
+	if (!named)
+		return <span aria-hidden data-slot="unseen-dot" className={shape} />;
 	return (
 		<span
 			role="img"
 			aria-label={unseenName(actor, verb)}
 			data-slot="unseen-dot"
-			className={cn(
-				"inline-block size-[6px] shrink-0 rounded-full",
-				actorFillClass(actor),
-				"forced-colors:bg-[color:CanvasText]",
-				className,
-			)}
+			className={shape}
 		/>
 	);
 }
@@ -78,9 +96,39 @@ export function HighlightBadge({
 }
 
 /**
+ * The actor's glyph at the end of a changed list row. Its name and tooltip say who changed it and, while the row's unseen dot
+ * shows, that it is not yet viewed: "Changed by Agent 1 · not yet viewed". It stands in for the bar that earlier versions drew
+ * on the row's trailing edge.
+ */
+export function ChangeGlyph({
+	actor,
+	unseen = false,
+	verb,
+	className,
+}: {
+	actor: Actor;
+	unseen?: boolean;
+	verb?: ChangeVerb;
+	className?: string;
+}) {
+	const title = changedTitle(actor, { unseen, verb });
+	return (
+		<span
+			role="img"
+			aria-label={title}
+			title={title}
+			data-slot="change-glyph"
+			className={cn("inline-flex shrink-0", className)}
+		>
+			<ActorGlyph actor={actor} className="size-3.5" />
+		</span>
+	);
+}
+
+/**
  * A change marker: the actor's colour as a 3 px bar on the trailing edge of the changed row or line, or, for a figure, a
- * corner tag that also carries the glyph. Place it inside a `relative` parent; it is out of the flow. Its accessible name
- * says who changed it.
+ * corner tag that also carries the glyph. It is for the tracks and panels of a data view and for a figure, not for a list row.
+ * Place it inside a `relative` parent; it is out of the flow. Its accessible name says who changed it.
  */
 export function ChangeMarker({
 	actor,

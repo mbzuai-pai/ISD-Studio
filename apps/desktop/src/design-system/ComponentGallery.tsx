@@ -7,6 +7,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { SegmentedControl } from "@/components";
 import {
 	type Actor,
+	ChangeGlyph,
 	ChangeMarker,
 	type ConfirmContent,
 	ConfirmDialog,
@@ -119,6 +120,13 @@ function Marks() {
 					Figure-2
 				</span>
 			</Row>
+			<Row label="Changed, at the end of a list row: the actor's glyph (hover for its words)">
+				{actors.slice(0, 5).map(([name, actor]) => (
+					<span key={name} className="inline-flex items-center gap-1.5 text-sm">
+						{name} <ChangeGlyph actor={actor} unseen />
+					</span>
+				))}
+			</Row>
 			<Row label="Highlight badge">
 				<span className="inline-flex items-center gap-1.5 text-sm">
 					Figure-2 <HighlightBadge actor={agent} />
@@ -130,7 +138,7 @@ function Marks() {
 					/>
 				</span>
 			</Row>
-			<Row label="Change marker: bar on the trailing edge, and corner tag on a figure">
+			<Row label="Change marker, for a track or a panel in a data view and a figure (never on a list row): bar on the trailing edge, and corner tag">
 				<div className="relative h-7 w-48 rounded-sm bg-ink-3 pl-3 text-sm leading-7">
 					umap-embedding.csv
 					<ChangeMarker actor={agent} />
@@ -794,7 +802,7 @@ const rowSpecs: RowSpec[] = [
 function Rows() {
 	const [rows, setRows] = useState(rowSpecs);
 	const [selected, setSelected] = useState<string | null>("r2");
-	const [current, setCurrent] = useState<string | null>("r1");
+	const [inView, setInView] = useState<string | null>("r1");
 	const [said, setSaid] = useState("none");
 	return (
 		<Section title="List row">
@@ -802,10 +810,10 @@ function Rows() {
 				<div className="grid gap-1">
 					<div className="text-2xs text-quiet">
 						The four cases: neither, selected (the wash and the full-height
-						bar), current (a short bar and weight 500, no wash), and both.
+						bar), in view (the words "in view", nothing else), and both.
 					</div>
 					<div className="grid gap-1 rounded-md border border-line bg-ink-2 p-1">
-						<ListRows label="Neither selected nor current">
+						<ListRows label="Neither selected nor in view">
 							<ListRow id="case-neither" name="Neither" kind="file" />
 						</ListRows>
 						<ListRows label="Selected only">
@@ -816,22 +824,22 @@ function Rows() {
 								selected
 							/>
 						</ListRows>
-						<ListRows label="Current only">
-							<ListRow id="case-current" name="Current" kind="file" current />
+						<ListRows label="In view only">
+							<ListRow id="case-in-view" name="In view" kind="file" inView />
 						</ListRows>
-						<ListRows label="Selected and current">
+						<ListRows label="Selected and in view">
 							<ListRow
 								id="case-both"
-								name="Selected and current"
+								name="Selected and in view"
 								kind="file"
 								selected
-								current
+								inView
 							/>
 						</ListRows>
 					</div>
 					<div className="text-2xs text-quiet">
-						Unseen, pointed at, changed. Arrows move, Enter opens, Delete
-						removes.
+						Unseen (the dot before the name), pointed at, changed (the glyph at
+						the end). Arrows move, Enter opens, Delete removes.
 					</div>
 					<div className="rounded-md border border-line bg-ink-2 p-1">
 						<ListRows
@@ -856,10 +864,10 @@ function Rows() {
 									key={r.id}
 									{...r}
 									selected={selected === r.id}
-									current={current === r.id}
+									inView={inView === r.id}
 									onActivate={() => {
 										setSelected(r.id);
-										setCurrent(r.id);
+										setInView(r.id);
 										setSaid(`opened ${r.name}`);
 									}}
 								/>

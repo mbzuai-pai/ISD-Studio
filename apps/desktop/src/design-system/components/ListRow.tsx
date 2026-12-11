@@ -1,10 +1,11 @@
 // A row of a list, and the list that gives its rows one tab stop and the arrow keys (docs/design/design-system.md, sections
 // 5.3, 5.4, 6 and 8). Explorer and History will build on it. A selected row (`aria-selected`) has the `--select-wash` ground
-// and a 2 px `--select` bar on the leading edge at the row's full height, so that neighbouring selected rows read as one bar. The
-// current row (`aria-current`) has a short bar, 2 px wide, half the row's height, centred, with rounded ends, and weight 500, on
-// the ordinary ground. A row that is both has the full bar, the wash and weight 500. The bars are drawn as a pseudo-element, not
-// as a shadow, and take the system colour Highlight under forced colours, where a shadow and a background would be dropped.
-// The change marker is on the trailing edge; the row is at least 28 px high.
+// and a 2 px `--select` bar on the leading edge at the row's full height, so that neighbouring selected rows read as one bar.
+// The row whose resource the front tab shows (`aria-current`) carries the words "in view" after its name, in `--quiet`: no bar
+// and no heavier weight, because readers took a short bar for a glitch and bold for "unread". A row that is both has the
+// selected look and the words. The bar is a pseudo-element, not a shadow, and takes the system colour Highlight under forced
+// colours, where a shadow and a background would be dropped. A change that has not been looked at shows as the unseen dot
+// before the name and the actor's glyph at the end, and nothing on the trailing edge. The row is at least 28 px high.
 import {
 	createContext,
 	type ReactNode,
@@ -16,10 +17,10 @@ import {
 } from "react";
 import { cn } from "@/lib/utils";
 import { focusAfterRemoval, focusWithRing } from "../focus";
-import { type Actor, ActorGlyph } from "./actors";
+import type { Actor } from "./actors";
 import { KindIcon, type ResourceKind } from "./kinds";
 import {
-	ChangeMarker,
+	ChangeGlyph,
 	type ChangeVerb,
 	HighlightBadge,
 	UnseenDot,
@@ -45,13 +46,13 @@ export type ListRowProps = {
 	meta?: string;
 	/** In the person's selection, which may hold many rows: the wash and the full-height bar on the leading edge. */
 	selected?: boolean;
-	/** The one row whose resource the active tab shows: a short, centred bar on the leading edge and weight 500, no wash. */
-	current?: boolean;
+	/** The one row whose resource the front tab shows: the words "in view" after its name. No bar, no weight. */
+	inView?: boolean;
 	/** Another actor changed or opened it and the person has not looked: the dot before the name. */
 	unseen?: { actor: Actor; verb?: ChangeVerb };
 	/** An agent pointed at it: the badge after the name. */
 	pointed?: Extract<Actor, { kind: "agent" }>;
-	/** Changed by this actor: the marker on the trailing edge, with the actor's glyph. */
+	/** Changed by this actor: its glyph at the end of the row, named "Changed by Agent 1 · not yet viewed" while `unseen` shows. */
 	changed?: Actor;
 	/** After the name, before the marks: a control or a tag. Controls here are not in the row's name. */
 	trailing?: ReactNode;
@@ -61,8 +62,8 @@ export type ListRowProps = {
 
 /**
  * One row. Used inside `ListRows`, which makes it an option of a list box with a roving tab stop; Enter, Space and a
- * click activate it. Its accessible name is what it shows: the dot's words ("changed by Agent · s1, not yet viewed"), the
- * name, the meta and the badge.
+ * click activate it. Its accessible name is what it shows: the name, "in view", the badge, the meta and the glyph's words
+ * ("Changed by Agent 1 · not yet viewed"); a dot beside such a glyph is not announced twice.
  */
 export function ListRow({
 	id,
@@ -71,7 +72,7 @@ export function ListRow({
 	icon,
 	meta,
 	selected = false,
-	current = false,
+	inView = false,
 	unseen,
 	pointed,
 	changed,
@@ -85,11 +86,10 @@ export function ListRow({
 			role="option"
 			id={id}
 			aria-selected={selected}
-			aria-current={current ? "true" : undefined}
+			aria-current={inView ? "true" : undefined}
 			tabIndex={roving ? (roving.stop === id ? 0 : -1) : 0}
 			data-slot="list-row"
-			data-current={current || undefined}
-			data-bar={selected ? "full" : current ? "short" : undefined}
+			data-in-view={inView || undefined}
 			onClick={onActivate}
 			onKeyDown={(event) => {
 				if (event.target !== event.currentTarget) return;
@@ -103,12 +103,9 @@ export function ListRow({
 				"relative flex min-h-(--row-min-height) cursor-default select-none items-center gap-2 rounded-sm pl-3 pr-1.5 text-sm text-chalk",
 				"[&:not([aria-selected=true])]:hover:bg-ink-3",
 				"aria-selected:rounded-l-none aria-selected:bg-select-wash",
-				current && "font-medium",
-				// The leading bar: full height for a selected row, half height and rounded for a row that is only current.
-				"data-[bar]:before:absolute data-[bar]:before:left-0 data-[bar]:before:w-[2px] data-[bar]:before:bg-select data-[bar]:before:content-['']",
-				"data-[bar=full]:before:inset-y-0 data-[bar=short]:before:inset-y-[25%] data-[bar=short]:before:rounded-full",
-				"forced-colors:data-[bar]:before:bg-[color:Highlight]",
-				changed && "pr-3.5",
+				// The leading bar of a selected row, at the row's full height with square ends.
+				"aria-selected:before:absolute aria-selected:before:inset-y-0 aria-selected:before:left-0 aria-selected:before:w-[2px] aria-selected:before:bg-select aria-selected:before:content-['']",
+				"forced-colors:aria-selected:before:bg-[color:Highlight]",
 				className,
 			)}
 		>
@@ -119,28 +116,36 @@ export function ListRow({
 				<UnseenDot
 					actor={unseen.actor}
 					verb={unseen.verb}
+					named={!changed}
 					className="order-1"
 				/>
 			)}
-			{pointed && <HighlightBadge actor={pointed} className="order-3" />}
+			{inView && (
+				<span
+					data-slot="in-view"
+					className="order-3 shrink-0 text-xs font-normal text-quiet"
+				>
+					in view
+				</span>
+			)}
+			{pointed && <HighlightBadge actor={pointed} className="order-4" />}
 			{meta && (
-				<span className="order-4 ml-auto shrink-0 pl-2 text-2xs font-normal text-quiet">
+				<span className="order-5 ml-auto shrink-0 pl-2 text-2xs font-normal text-quiet">
 					{meta}
 				</span>
 			)}
 			{trailing && (
-				<span className={cn("order-5 shrink-0", !meta && "ml-auto")}>
+				<span className={cn("order-6 shrink-0", !meta && "ml-auto")}>
 					{trailing}
 				</span>
 			)}
 			{changed && (
-				<>
-					<ActorGlyph
-						actor={changed}
-						className={cn("order-6 size-3.5", !meta && !trailing && "ml-auto")}
-					/>
-					<ChangeMarker actor={changed} />
-				</>
+				<ChangeGlyph
+					actor={changed}
+					unseen={Boolean(unseen)}
+					verb={unseen?.verb}
+					className={cn("order-7", !meta && !trailing && "ml-auto")}
+				/>
 			)}
 		</div>
 	);

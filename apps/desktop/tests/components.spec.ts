@@ -238,7 +238,7 @@ test.describe("names and sizes", () => {
 			).toBeAttached();
 			await expect(
 				section(page, name, "List row").getByRole("option", {
-					name: "Figure-2 changed by Agent · s1, not yet viewed v4",
+					name: "Figure-2 v4 Changed by Agent · s1 · not yet viewed",
 				}),
 			).toBeVisible();
 
@@ -328,11 +328,12 @@ test.describe("names and sizes", () => {
 	});
 });
 
-// docs/design/design-system.md, section 5.3: a selected row has the wash and the full-height bar, a current row a short bar and
-// weight 500 on the ordinary ground, a row that is both has the full bar, the wash and weight 500.
+// docs/design/design-system.md, section 5.3: a selected row has the wash and the full-height bar; the row in view carries the
+// words "in view" and nothing else (no bar, no weight); a row that is both has the selected look and the words. Nothing is
+// drawn on a row's trailing edge: a change shows as the dot before the name and the actor's glyph at the end.
 for (const { name } of themes) {
-	test.describe(`selected and current rows (${name})`, () => {
-		test("selected, current and both differ in what is drawn, and each bar reaches 3:1 against the ground and the wash", async ({
+	test.describe(`selected and in-view rows (${name})`, () => {
+		test("selected, in view and both differ in what is drawn, and the bar reaches 3:1 against the ground and the wash", async ({
 			page,
 		}) => {
 			await openGallery(page);
@@ -344,7 +345,9 @@ for (const { name } of themes) {
 					.evaluate((el) => {
 						const s = getComputedStyle(el);
 						const bar = getComputedStyle(el, "::before");
+						const after = getComputedStyle(el, "::after");
 						const box = el.getBoundingClientRect();
+						const words = el.querySelector('[data-slot="in-view"]');
 						const layers: string[] = [];
 						for (let e = el.parentElement; e; e = e.parentElement) {
 							const c = getComputedStyle(e).backgroundColor;
@@ -355,6 +358,7 @@ for (const { name } of themes) {
 							weight: s.fontWeight,
 							selected: el.getAttribute("aria-selected"),
 							current: el.getAttribute("aria-current"),
+							afterDrawn: after.content !== "none",
 							bar:
 								bar.content === "none"
 									? null
@@ -365,6 +369,14 @@ for (const { name } of themes) {
 											top: Number.parseFloat(bar.top),
 											radius: Number.parseFloat(bar.borderTopLeftRadius),
 										},
+							words: words
+								? {
+										text: words.textContent,
+										colour: getComputedStyle(words).color,
+										size: Number.parseFloat(getComputedStyle(words).fontSize),
+										weight: getComputedStyle(words).fontWeight,
+									}
+								: null,
 							rowHeight: box.height,
 							card: layers,
 						};
@@ -374,14 +386,16 @@ for (const { name } of themes) {
 				return {
 					wash: s.getPropertyValue("--select-wash").trim(),
 					select: s.getPropertyValue("--select").trim(),
+					quiet: s.getPropertyValue("--quiet").trim(),
 				};
 			});
 			const same = (a: string, b: string) =>
 				parseColour(a).rgb.join() === parseColour(b).rgb.join();
 			const clear = (c: string) => c === "rgba(0, 0, 0, 0)";
 
-			const neither = await read("Neither selected nor current");
+			const neither = await read("Neither selected nor in view");
 			expect(neither.bar).toBeNull();
+			expect(neither.words).toBeNull();
 			expect(clear(neither.ground)).toBe(true);
 			expect(neither.weight).toBe("400");
 			expect([neither.selected, neither.current]).toEqual(["false", null]);
@@ -394,34 +408,41 @@ for (const { name } of themes) {
 			expect(selected.bar?.top).toBe(0);
 			expect(selected.bar?.radius).toBe(0);
 			expect(selected.weight).toBe("400");
+			expect(selected.words).toBeNull();
 			expect([selected.selected, selected.current]).toEqual(["true", null]);
 
-			// Current: a short bar, half the height, centred, rounded; weight 500; no wash.
-			const current = await read("Current only");
-			expect(clear(current.ground)).toBe(true);
-			expect(current.bar?.width).toBe(2);
-			expect(current.bar?.height).toBeCloseTo(current.rowHeight / 2, 0);
-			expect(current.bar?.top).toBeCloseTo(current.rowHeight / 4, 0);
-			expect(current.bar?.radius).toBeGreaterThan(0);
-			expect(current.weight).toBe("500");
-			expect([current.selected, current.current]).toEqual(["false", "true"]);
+			// In view: the words and nothing else: no bar, no wash, no weight.
+			const inView = await read("In view only");
+			expect(inView.bar).toBeNull();
+			expect(inView.afterDrawn).toBe(false);
+			expect(clear(inView.ground)).toBe(true);
+			expect(inView.weight).toBe("400");
+			expect([inView.selected, inView.current]).toEqual(["false", "true"]);
+			for (const row of [inView, await read("Selected and in view")]) {
+				expect(row.words?.text).toBe("in view");
+				expect(row.words?.size).toBe(12);
+				expect(row.words?.weight).toBe("400");
+				expect(same(row.words?.colour ?? "", tokens.quiet)).toBe(true);
+			}
+			expect(
+				ratio(inView.words?.colour ?? "", inView.card),
+				"the words on the ground",
+			).toBeGreaterThanOrEqual(4.5);
 
-			// Both: the full bar, the wash and weight 500.
-			const both = await read("Selected and current");
+			// Both: the full bar, the wash and the words; the weight stays 400.
+			const both = await read("Selected and in view");
 			expect(same(both.ground, tokens.wash)).toBe(true);
 			expect(both.bar?.height).toBe(both.rowHeight);
 			expect(both.bar?.radius).toBe(0);
-			expect(both.weight).toBe("500");
+			expect(both.weight).toBe("400");
 			expect([both.selected, both.current]).toEqual(["true", "true"]);
-
-			// The shapes differ, so the two never differ by colour alone.
-			expect(selected.bar?.height).toBeGreaterThan(
-				(current.bar?.height ?? 0) + 8,
-			);
+			expect(
+				ratio(both.words?.colour ?? "", [tokens.wash, ...both.card]),
+				"the words on the wash",
+			).toBeGreaterThanOrEqual(4.5);
 
 			for (const [label, row] of [
 				["selected", selected],
-				["current", current],
 				["both", both],
 			] as const) {
 				if (!row.bar) throw new Error(`${label} has no bar`);
@@ -438,17 +459,82 @@ for (const { name } of themes) {
 			}
 		});
 
-		test("under forced colours a selected row and a current row each still show their bar", async ({
+		test("a change shows as the dot before the name and the actor's glyph at the end, and nothing on the trailing edge", async ({
+			page,
+		}) => {
+			await openGallery(page);
+			const list = section(page, name, "List row").getByRole("listbox", {
+				name: "Explorer",
+			});
+			// No bar anywhere in a row.
+			await expect(list.locator('[data-slot="change-marker"]')).toHaveCount(0);
+			for (const [row, words] of [
+				["Figure-2", "Changed by Agent · s1 · not yet viewed"],
+				["notes.md", "Changed outside Studio · not yet viewed"],
+			] as const) {
+				const option = list.getByRole("option", {
+					name: new RegExp(`^${row}`),
+				});
+				const glyph = option.locator('[data-slot="change-glyph"]');
+				await expect(glyph).toHaveAttribute("aria-label", words);
+				await expect(glyph).toHaveAttribute("title", words);
+				// The dot is drawn and is not announced a second time.
+				const dot = option.locator('[data-slot="unseen-dot"]');
+				await expect(dot).toHaveCount(1);
+				await expect(dot).toHaveAttribute("aria-hidden", "true");
+				// The glyph is the last thing in the row, and the row has no pseudo-element on that edge.
+				const last = await option.evaluate((el) => {
+					const g = el.querySelector(
+						'[data-slot="change-glyph"]',
+					) as HTMLElement;
+					const box = g.getBoundingClientRect();
+					const row = el.getBoundingClientRect();
+					return {
+						rightGap: row.right - box.right,
+						after: getComputedStyle(el, "::after").content,
+					};
+				});
+				expect(last.after).toBe("none");
+				expect(last.rightGap).toBeLessThan(12);
+			}
+		});
+
+		test("the ring and the selected state differ by shape: an outline with a gap, and a bar flush with the edge", async ({
+			page,
+		}) => {
+			await openGallery(page);
+			const list = section(page, name, "List row").getByRole("listbox", {
+				name: "Explorer",
+			});
+			const row = list.getByRole("option", { selected: true });
+			await row.focus();
+			await page.keyboard.press("ArrowDown");
+			await page.keyboard.press("ArrowUp");
+			const shapes = await row.evaluate((el) => {
+				const s = getComputedStyle(el);
+				const bar = getComputedStyle(el, "::before");
+				return {
+					outline: `${s.outlineStyle} ${s.outlineWidth}`,
+					offset: s.outlineOffset,
+					barLeft: bar.left,
+					barWidth: bar.width,
+				};
+			});
+			expect(shapes).toEqual({
+				outline: "solid 2px",
+				offset: "2px",
+				barLeft: "0px",
+				barWidth: "2px",
+			});
+		});
+
+		test("under forced colours a selected row still shows its bar, and the words of a row in view stay", async ({
 			page,
 		}) => {
 			await page.emulateMedia({ forcedColors: "active" });
 			await openGallery(page);
 			const rows = section(page, name, "List row");
-			for (const [list, height] of [
-				["Selected only", "full"],
-				["Current only", "short"],
-				["Selected and current", "full"],
-			] as const) {
+			for (const list of ["Selected only", "Selected and in view"]) {
 				const bar = await rows
 					.getByRole("listbox", { name: list, exact: true })
 					.getByRole("option")
@@ -465,10 +551,7 @@ for (const { name } of themes) {
 				expect(bar.content, list).not.toBe("none");
 				expect(bar.colour, list).not.toBe("rgba(0, 0, 0, 0)");
 				expect(bar.width, list).toBe(2);
-				expect(bar.height, list).toBeCloseTo(
-					height === "full" ? bar.row : bar.row / 2,
-					0,
-				);
+				expect(bar.height, list).toBeCloseTo(bar.row, 0);
 				// A system colour, not the token's: the bar is drawn in the colour the person chose for selected text.
 				// System colours follow the panel's colour scheme, so Highlight is read inside the panel.
 				const probe = await panel(page, name).evaluate((root, colour) => {
@@ -481,6 +564,11 @@ for (const { name } of themes) {
 				}, bar.colour);
 				expect(probe, `${list}: Highlight`).toBe(true);
 			}
+			await expect(
+				rows
+					.getByRole("listbox", { name: "In view only", exact: true })
+					.locator('[data-slot="in-view"]'),
+			).toBeVisible();
 		});
 
 		test("the line that says an action cannot be undone is drawn in --chalk; one that says it can stays quiet", async ({
@@ -551,8 +639,8 @@ for (const { name } of themes) {
 				all.graphics.filter((g) => what.test(g.what)).length;
 			expect(count(/^unseen-dot/)).toBeGreaterThanOrEqual(4);
 			expect(count(/^change-marker/)).toBeGreaterThanOrEqual(2);
-			// A selected or current row, the selected tab, the chip that follows, a pinned chip.
-			expect(count(/^bar of list-row/)).toBeGreaterThanOrEqual(5);
+			// A selected row (three), the selected tab, the chip that follows, a pinned chip.
+			expect(count(/^bar of list-row/)).toBeGreaterThanOrEqual(3);
 			expect(count(/^bar of div/)).toBeGreaterThanOrEqual(2);
 			expect(count(/^bar of ref-chip .*Selection/)).toBeGreaterThanOrEqual(1);
 			// The unsaved dot on a tab's close button, and the dot on the overflow button.
