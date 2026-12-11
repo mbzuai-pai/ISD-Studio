@@ -319,15 +319,17 @@ test.describe("reference chips and peeks", () => {
 		page,
 	}) => {
 		await openGallery(page);
+		// Removing a reference has no dialog (the chip goes at once, and the host offers Undo); sending a message with a reference the
+		// agent cannot read asks, and its sentence holds that chip with its peek.
 		await section(page, DARK, "Confirm dialog")
-			.getByRole("button", { name: "Remove a reference…" })
+			.getByRole("button", { name: "Send with a reference…" })
 			.click();
 		const dialog = page.getByRole("alertdialog", {
-			name: "Remove Figure-2 from this message?",
+			name: "Send with a reference the agent cannot read?",
 		});
 		await expect(dialog).toBeVisible();
 		const chip = dialog.getByRole("button", {
-			name: "Figure-2, older, version 2, now version 4",
+			name: "Figure-2, version 2 not kept",
 		});
 		await chip.hover();
 		await expect(tooltip(page)).toBeVisible();
@@ -991,7 +993,7 @@ test.describe("tab strip", () => {
 		await tabs.getByRole("tab", { name: /^RNA-001/ }).focus();
 		await page.keyboard.press("Delete");
 		await expect(dialog).toBeVisible();
-		await expect(dialog).toContainText("this cannot be undone");
+		await expect(dialog).toContainText("This cannot be undone.");
 		await expect(tabCount(page)).toHaveCount(4);
 		await expect(said(page, "Tab strip")).toHaveText("Last action: none");
 		await expect
@@ -1729,7 +1731,7 @@ test.describe("a menu and a dialog form one stack", () => {
 		await expect
 			.poll(() => focused(page))
 			.toMatchObject({ text: "Dataset actions" });
-		await expect(said(page, "Menu")).toHaveText("Last action: kept (remove)");
+		await expect(said(page, "Menu")).toHaveText("Last action: kept notes.md");
 
 		// The page takes clicks: no `pointer-events: none` is left on the body, and a plain button outside answers.
 		expect(await page.evaluate(() => document.body.style.pointerEvents)).toBe(
@@ -1796,11 +1798,60 @@ test.describe("confirm dialog", () => {
 		await page.keyboard.press("Escape");
 		await expect(dialog).toHaveCount(0);
 		await expect(said(page, "Confirm dialog")).toHaveText(
-			"Last action: kept (stop)",
+			"Last action: Job 14 keeps running",
 		);
 		await expect
 			.poll(() => focused(page))
 			.toMatchObject({ text: "Stop a job…" });
+	});
+
+	test("in a window of 320 by 450 a dialog is as tall as its room: its text scrolls and its buttons stay in sight", async ({
+		page,
+	}) => {
+		await page.setViewportSize({ width: 320, height: 450 });
+		await openGallery(page);
+		const dialogs = section(page, DARK, "Confirm dialog");
+		// The tallest of the real ones: a subject, three sentences, an undo line and a failure's alert would not fit either.
+		await dialogs.getByRole("button", { name: "Stop a job…" }).focus();
+		await page.keyboard.press("Enter");
+		const dialog = page.getByRole("alertdialog", { name: "Stop job 14?" });
+		await expect(dialog).toBeVisible();
+		await page.keyboard.press("Tab");
+		await page.keyboard.press("Enter");
+		await expect(dialog.getByRole("alert")).toBeVisible({ timeout: 5000 });
+		const room = await dialog.evaluate((el) => {
+			const box = el.getBoundingClientRect();
+			const body = el.querySelector(
+				'[data-slot="confirm-body"]',
+			) as HTMLElement;
+			const buttons = [...el.querySelectorAll("button")].map((b) =>
+				b.getBoundingClientRect(),
+			);
+			return {
+				top: box.top,
+				bottom: box.bottom,
+				height: window.innerHeight,
+				scrolls: body.scrollHeight > body.clientHeight,
+				overflowY: getComputedStyle(body).overflowY,
+				buttonsInSight: buttons.every(
+					(b) => b.top >= 0 && b.bottom <= window.innerHeight,
+				),
+			};
+		});
+		expect(room.top).toBeGreaterThanOrEqual(0);
+		expect(room.bottom).toBeLessThanOrEqual(room.height);
+		expect(room.overflowY).toBe("auto");
+		expect(room.buttonsInSight).toBe(true);
+		// The words it holds are all there: its body scrolls to the end, and the last of them can be reached.
+		await dialog.locator('[data-slot="confirm-body"]').evaluate((el) => {
+			el.scrollTop = el.scrollHeight;
+		});
+		await expect(
+			dialog.getByRole("button", { name: "Close" }),
+		).toBeInViewport();
+		await expect(
+			dialog.getByRole("button", { name: "Try again" }),
+		).toBeInViewport();
 	});
 
 	test("Enter on the first button, and a press outside, are the safe choice", async ({
@@ -1814,12 +1865,14 @@ test.describe("confirm dialog", () => {
 			name: "Remove notes.md from this project?",
 		});
 		await expect(dialog).toBeVisible();
-		await expect(dialog).toContainText("You can bring it back from History.");
+		await expect(dialog).toContainText(
+			"You can bring notes.md back from History.",
+		);
 		await expect.poll(() => focused(page)).toMatchObject({ text: "Keep it" });
 		await page.keyboard.press("Enter");
 		await expect(dialog).toHaveCount(0);
 		await expect(said(page, "Confirm dialog")).toHaveText(
-			"Last action: kept (remove)",
+			"Last action: kept notes.md",
 		);
 
 		await dialogs.getByRole("button", { name: "Restore a version…" }).click();
@@ -1834,7 +1887,7 @@ test.describe("confirm dialog", () => {
 		await page.mouse.click(4, 4);
 		await expect(page.getByRole("alertdialog")).toHaveCount(0);
 		await expect(said(page, "Confirm dialog")).toHaveText(
-			"Last action: kept (restore)",
+			"Last action: kept version 3 as the newest",
 		);
 	});
 
@@ -1859,7 +1912,8 @@ test.describe("confirm dialog", () => {
 		const close = dialog.getByRole("button", { name: "Close" });
 		await expect(close).toBeVisible();
 		await expect(close).not.toHaveAttribute("aria-disabled", "true");
-		await expect(dialog).toContainText("Closing it does not cancel");
+		await expect(dialog).toContainText("What you asked for still happens.");
+		await expect(dialog).not.toContainText("does not cancel");
 		// A press outside during that time does nothing and moves no focus.
 		await page.mouse.click(4, 4);
 		await expect(dialog).toBeVisible();
@@ -1878,7 +1932,7 @@ test.describe("confirm dialog", () => {
 		await page.keyboard.press("Enter");
 		await expect(dialog).toHaveCount(0);
 		await expect(said(page, "Confirm dialog")).toHaveText(
-			"Last action: confirmed (stop)",
+			"Last action: stopped Job 14",
 		);
 		// After the action, focus is on the line that records it, which does nothing on Enter, not on the button that opened it.
 		await expect
@@ -1900,7 +1954,7 @@ test.describe("confirm dialog", () => {
 		});
 		await expect(dialog).toBeVisible();
 		await expect(dialog).toHaveAccessibleDescription(
-			/notes\.md leaves the project.*bring it back from History/s,
+			/notes\.md leaves the project\. Its file stays in the project folder\..*bring notes\.md back from History/s,
 		);
 		await expect(dialog).not.toHaveAttribute("aria-busy");
 	});
@@ -1945,11 +1999,11 @@ test.describe("confirm dialog", () => {
 		await page.keyboard.press("Escape");
 		await expect(dialog).toHaveCount(0);
 		await expect(said(page, "Confirm dialog")).toHaveText(
-			"Last action: closed (the stop carries on)",
+			"Last action: closed the window; Job 14 is still being stopped",
 		);
 		// The request was not cancelled: it ends after the window has gone.
 		await expect(said(page, "Confirm dialog")).toHaveText(
-			"Last action: the stop got no answer (the dialog was closed)",
+			"Last action: Job 14 did not answer, and the window was closed",
 		);
 		await expect
 			.poll(() => focused(page))
@@ -2034,7 +2088,9 @@ test.describe("list rows", () => {
 			name: "Remove Figure-2 from this project?",
 		});
 		await expect(dialog).toBeVisible();
-		await expect(dialog).toContainText("You can bring it back from History.");
+		await expect(dialog).toContainText(
+			"You can bring Figure-2 back from History.",
+		);
 		// The row is still there while the question is open (the list is hidden from assistive technology behind it).
 		await expect(
 			page.locator(

@@ -851,7 +851,7 @@ for (const { name } of themes) {
 						};
 					}),
 				);
-			// Remove and Restore (can be undone), Stop, Unsaved tab, Working, Failed (cannot).
+			// Remove and Restore (can be undone), Stop, Unsaved tab, Working, Failed (cannot), a long name (can be undone).
 			expect(lines.map((l) => l.undoable)).toEqual([
 				"true",
 				"true",
@@ -859,6 +859,7 @@ for (const { name } of themes) {
 				"false",
 				"false",
 				"false",
+				"true",
 			]);
 			for (const line of lines) {
 				expect(line.weight, line.text ?? "").toBe("400");
@@ -916,20 +917,29 @@ for (const { name } of themes) {
 			// The examples are true to the documents.
 			expect(remove.title).toBe("Remove notes.md from this project?");
 			expect(remove.buttons).toEqual(["Keep it", "Remove"]);
+			// The default removal of ADR 0003 archives and deletes no file; the readers were right to distrust a plain button beside "its
+			// file is deleted".
 			expect(remove.act).toContain(
-				"notes.md leaves the project and its file is deleted from the project folder.",
+				"notes.md leaves the project. Its file stays in the project folder.",
 			);
-			expect(remove.act).toContain("You can bring it back from History.");
+			expect(remove.act).toContain("You can bring notes.md back from History.");
+			expect(remove.act).not.toMatch(/deleted/);
 			expect(restore.title).toBe("Restore Figure-2 to version 2?");
 			expect(restore.buttons).toEqual([
 				"Keep version 3",
 				"Restore as version 4",
 			]);
 			expect(restore.act).toContain(
-				"Agent 1 made version 3 after it. Restoring makes version 2 the newest again, as version 4.",
+				"A copy of version 2 becomes version 4, the newest.",
 			);
-			expect(restore.act).toContain("Version 3 stays in History.");
+			expect(restore.act).toContain(
+				"Version 3, which Agent 1 made, stays in History.",
+			);
 			expect(stop.buttons).toEqual(["Keep running", "Stop job"]);
+			expect(stop.act).toContain(
+				"This cannot be undone: a stopped job cannot be resumed. To run it again, start a new job.",
+			);
+			expect(stop.act).not.toContain("Start a new one");
 
 			// Both outcomes: what the safe choice does is written under its own name.
 			expect(remove.safe).toContain("Keep it");
@@ -966,8 +976,12 @@ for (const { name } of themes) {
 				"Close RNA-001 without saving?",
 			);
 			await expect(face).toContainText(
-				"RNA-001 has edits you have not saved. Closing without saving loses them, and this cannot be undone.",
+				"RNA-001 has edits you have not saved. Closing without saving loses them.",
 			);
+			// That it cannot be undone is said once.
+			expect(
+				((await face.textContent()) ?? "").match(/cannot be undone/g),
+			).toHaveLength(1);
 			await expect(face.getByRole("button")).toHaveText([
 				"Keep editing",
 				"Save and close",
@@ -984,7 +998,42 @@ for (const { name } of themes) {
 			expect(looks[2].border).not.toBe(looks[0].border);
 		});
 
-		test("working keeps Close usable and says closing does not cancel; failed has Close and Try again and says where to look", async ({
+		test("the name of what is acted on wraps and is never cut with an ellipsis", async ({
+			page,
+		}) => {
+			await openGallery(page);
+			const face = section(page, name, "Confirm dialog")
+				.locator('[data-slot="confirm-dialog"]')
+				.nth(6);
+			const long =
+				"rfam-pilot-umap-embedding-all-samples-final-review-copy-for-the-whole-group.csv";
+			const subject = face.locator('[data-slot="confirm-subject"]');
+			await expect(subject).toContainText(long);
+			const read = await subject.evaluate((el) => {
+				const label = el.querySelector("span") as HTMLElement;
+				const s = getComputedStyle(label);
+				const line = Number.parseFloat(s.lineHeight);
+				return {
+					overflow: s.textOverflow,
+					nowrap: s.whiteSpace === "nowrap",
+					cut: label.scrollWidth > label.clientWidth + 1,
+					lines: Math.round(label.getBoundingClientRect().height / line),
+					insideDialog:
+						label.getBoundingClientRect().right <=
+						(
+							el.closest('[data-slot="confirm-dialog"]') as HTMLElement
+						).getBoundingClientRect().right,
+				};
+			});
+			expect(read.overflow).not.toBe("ellipsis");
+			expect(read.nowrap).toBe(false);
+			expect(read.cut).toBe(false);
+			expect(read.insideDialog).toBe(true);
+			// It needs more than one line at the dialog's width, so the test is of a name that had to wrap.
+			expect(read.lines).toBeGreaterThan(1);
+		});
+
+		test("working keeps Close usable and says that what was asked for still happens; failed has Close and Try again and says where to look", async ({
 			page,
 		}) => {
 			await openGallery(page);
@@ -1002,7 +1051,7 @@ for (const { name } of themes) {
 				working.getByRole("button", { name: "Stopping…" }),
 			).toHaveAttribute("aria-disabled", "true");
 			await expect(working.locator('[data-slot="confirm-busy"]')).toHaveText(
-				"You can close this window. Closing it does not cancel what was started.",
+				"You can close this window. What you asked for still happens.",
 			);
 			// The safe choice's own line is not shown when "Keep running" is no longer the choice.
 			await expect(working.locator('[data-slot="confirm-safe"]')).toHaveCount(

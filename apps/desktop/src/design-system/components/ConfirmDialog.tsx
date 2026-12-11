@@ -3,8 +3,10 @@
 // undone. Both outcomes are written, the one of the acting button and the one of the safe choice, so that the person never
 // has to guess what "Keep" leaves. The acting button is never the filled accent: an ordinary button when the action can be
 // undone, the danger outline when it cannot. The safe choice has focus when the dialog opens, and Escape, a press outside and
-// the close are the safe choice. While the action runs the safe button reads "Close" and stays usable: closing does not cancel
-// what was started, and a line says so. The dialog is an `alertdialog`: it interrupts, and its message is read on opening.
+// the close are the safe choice. While the action runs the safe button reads "Close" and stays usable: closing the window does
+// not stop what was asked for, and a line says so in those words ("What you asked for still happens."; "does not cancel what was
+// started" was read as "the job keeps running"). The dialog is an `alertdialog`: it interrupts, and its message is read on
+// opening. It is as tall as its room: in a short window its text scrolls and its buttons stay in sight.
 // Working is announced once (the acting button takes the host's word, "Stopping…", the dialog is `aria-busy`, and a polite
 // status says it); a press outside while it works does nothing and moves no focus; a failure puts focus on "Close", the safe
 // button, and the alert reads the message. One optional third action, an ordinary button, serves the case of a tab with
@@ -22,10 +24,11 @@ export type ConfirmContent = {
 	title: string;
 	/**
 	 * To what: the thing, named as the person knows it. Drawn as a row (its kind's icon, the name, a quieter detail) on the
-	 * dialog's own ground between two hairlines, not as a well: a well reads as a field to type into.
+	 * dialog's own ground between two hairlines, not as a well: a well reads as a field to type into. The name wraps and is never
+	 * cut with an ellipsis: it is the thing the person is about to act on.
 	 */
 	subject?: { kind: ResourceKind; name: string; detail?: string };
-	/** What the acting button does, in a sentence or two: "notes.md leaves the project and its file is deleted from the project folder.". */
+	/** What the acting button does, in a sentence or two: "notes.md leaves the project. Its file stays in the project folder.". */
 	consequence: ReactNode;
 	/** What the safe choice does, so that it is not left to guess: "Nothing changes.". Required. */
 	safeConsequence: ReactNode;
@@ -50,9 +53,9 @@ export type ConfirmContent = {
 	extra?: { label: string; consequence: ReactNode };
 	/** The acting button's words while it works, in the host's words: "Stopping…". Defaults to `confirmLabel`. */
 	workingLabel?: string;
-	/** The action is running: the safe button reads "Close" and stays usable, and `busyNote` says closing does not cancel it. */
+	/** The action is running: the safe button reads "Close" and stays usable, and `busyNote` says that closing the window changes nothing. */
 	busy?: boolean;
-	/** The line shown while it runs. Defaults to saying that closing the window does not cancel what was started. */
+	/** The line shown while it runs. Defaults to "You can close this window. What you asked for still happens.". */
 	busyNote?: string;
 	/**
 	 * The action failed: what is known and where to look, in the service's words ("Studio did not hear back from Job 14. It may
@@ -107,11 +110,15 @@ export function ConfirmPanel({
 			data-slot="confirm-dialog"
 			aria-busy={busy || undefined}
 			className={cn(
-				"grid w-[min(520px,100%)] gap-3 rounded-xl border border-line-2 bg-ink-2 p-4 text-chalk shadow-[var(--shadow-pop)] forced-colors:[&_svg]:text-[color:CanvasText]",
+				"flex w-[min(520px,100%)] flex-col gap-3 rounded-xl border border-line-2 bg-ink-2 p-4 text-chalk shadow-[var(--shadow-pop)] forced-colors:[&_svg]:text-[color:CanvasText]",
 				className,
 			)}
 		>
-			<div className="grid gap-2">
+			{/* What is read scrolls when the window is short; the buttons below stay where they are. */}
+			<div
+				data-slot="confirm-body"
+				className="grid min-h-0 gap-2 overflow-y-auto overscroll-contain"
+			>
 				<Title className="text-base font-medium leading-snug">
 					{content.title}
 				</Title>
@@ -119,10 +126,15 @@ export function ConfirmPanel({
 					{content.subject && (
 						<div
 							data-slot="confirm-subject"
-							className="flex min-w-0 items-center gap-2 border-y border-line py-1.5 font-medium"
+							className="flex min-w-0 items-start gap-2 border-y border-line py-1.5 font-medium"
 						>
-							<KindIcon kind={content.subject.kind} className="text-quiet" />
-							<span className="min-w-0 truncate">{content.subject.name}</span>
+							<KindIcon
+								kind={content.subject.kind}
+								className="mt-0.5 text-quiet"
+							/>
+							<span className="min-w-0 [overflow-wrap:anywhere]">
+								{content.subject.name}
+							</span>
 							{content.subject.detail && (
 								<span className="shrink-0 font-normal text-quiet">
 									{content.subject.detail}
@@ -160,7 +172,7 @@ export function ConfirmPanel({
 					{busy && (
 						<p data-slot="confirm-busy">
 							{content.busyNote ??
-								"You can close this window. Closing it does not cancel what was started."}
+								"You can close this window. What you asked for still happens."}
 						</p>
 					)}
 				</Description>
@@ -178,7 +190,7 @@ export function ConfirmPanel({
 					<span>{error}</span>
 				</p>
 			)}
-			<div className="flex flex-wrap items-center justify-end gap-2">
+			<div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
 				<button
 					type="button"
 					ref={cancelRef}
@@ -299,8 +311,14 @@ export function ConfirmDialog({
 						const back = target?.isConnected ? target : opener.current;
 						if (back?.isConnected) focusWithRing(back);
 					}}
-					className="fixed left-1/2 top-[20%] z-50 -translate-x-1/2 outline-none data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 duration-(--motion-duration)"
-					style={{ width: "min(520px, calc(100vw - 16px))" }}
+					// 20% from the top in a tall window; in a short one it moves up and is as tall as its room, 8 px from each edge.
+					className="fixed left-1/2 top-(--confirm-top) z-50 flex max-h-[calc(100dvh-var(--confirm-top)-8px)] -translate-x-1/2 flex-col outline-none data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 duration-(--motion-duration)"
+					style={
+						{
+							width: "min(520px, calc(100vw - 16px))",
+							"--confirm-top": "min(20dvh, max(8px, calc(100dvh - 440px)))",
+						} as React.CSSProperties
+					}
 				>
 					<ConfirmPanel
 						inDialog
@@ -318,7 +336,7 @@ export function ConfirmDialog({
 							onExtra?.();
 						}}
 						cancelRef={safe}
-						className="w-full"
+						className="min-h-0 w-full"
 					/>
 				</DialogPrimitive.Content>
 			</DialogPrimitive.Portal>

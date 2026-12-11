@@ -962,11 +962,11 @@ function Menus() {
 					how === "confirmed" ? menuSaid.current : returnTo.current
 				}
 				onCancel={() => {
-					setSaid("kept (remove)");
+					setSaid("kept notes.md");
 					setRemoving(false);
 				}}
 				onConfirm={() => {
-					setSaid("confirmed (remove)");
+					setSaid("removed notes.md from the project");
 					setRemoving(false);
 				}}
 			/>
@@ -976,18 +976,18 @@ function Menus() {
 
 // --- Confirm dialog ------------------------------------------------------------------------------------------------
 
-// Both outcomes are written, the acting button is never the filled accent, and the object is a row, not a field. Removing an
-// artifact archives it and deletes its file, and a restore brings it back (ADR 0003, section 6); replacing another actor's
-// version is what a restore does.
+// Both outcomes are written, the acting button is never the filled accent, and the object is a row, not a field. The default
+// removal of ADR 0003 (section 6) archives and deletes no file: the resource leaves the project, its file stays in the project
+// folder, and History brings it back. Replacing another actor's version is what a restore does.
 const removeContentFor = (
 	name: string,
 	kind: ResourceKind,
 ): ConfirmContent => ({
 	title: `Remove ${name} from this project?`,
 	subject: { kind, name },
-	consequence: `${name} leaves the project and its file is deleted from the project folder.`,
+	consequence: `${name} leaves the project. Its file stays in the project folder.`,
 	safeConsequence: "Nothing changes.",
-	undo: "You can bring it back from History.",
+	undo: `You can bring ${name} back from History.`,
 	undoable: true,
 	confirmLabel: "Remove",
 	cancelLabel: "Keep it",
@@ -1001,10 +1001,9 @@ const restoreContent: ConfirmContent = {
 		name: "Figure-2",
 		detail: "version 3 is the newest",
 	},
-	consequence:
-		"Agent 1 made version 3 after it. Restoring makes version 2 the newest again, as version 4.",
+	consequence: "A copy of version 2 becomes version 4, the newest.",
 	safeConsequence: "Version 3 stays the newest.",
-	undo: "Version 3 stays in History.",
+	undo: "Version 3, which Agent 1 made, stays in History.",
 	undoable: true,
 	confirmLabel: "Restore as version 4",
 	cancelLabel: "Keep version 3",
@@ -1019,7 +1018,7 @@ const stopContent: ConfirmContent = {
 	},
 	consequence: "The job stops now. Results written so far are kept.",
 	safeConsequence: "The job keeps running.",
-	undo: "This cannot be undone: a stopped job cannot be resumed. Start a new one.",
+	undo: "This cannot be undone: a stopped job cannot be resumed. To run it again, start a new job.",
 	undoable: false,
 	confirmLabel: "Stop job",
 	workingLabel: "Stopping…",
@@ -1034,7 +1033,7 @@ const unsavedContentFor = (
 ): ConfirmContent => ({
 	title: `Close ${name} without saving?`,
 	subject: { kind, name },
-	consequence: `${name} has edits you have not saved. Closing without saving loses them, and this cannot be undone.`,
+	consequence: `${name} has edits you have not saved. Closing without saving loses them.`,
 	safeConsequence: "The tab stays open with your edits.",
 	extra: {
 		label: "Save and close",
@@ -1047,31 +1046,36 @@ const unsavedContentFor = (
 });
 const unsavedContent = unsavedContentFor("RNA-001", "record");
 
-// A dialog whose sentence holds a reference with a peek: Escape closes the peek first, and the dialog stays.
-const mentionContent: ConfirmContent = {
-	title: "Remove Figure-2 from this message?",
-	subject: { kind: "artifact", name: "Figure-2" },
+// A confirmation is for what cannot be undone, so removing a reference from a message has none: the chip goes at once, and the
+// host offers Undo (the toast comes with the shell, B08). Sending a message does ask when a reference in it cannot be read, and
+// its sentence holds that reference with its peek: Escape closes the peek first, and the dialog stays.
+const sendContent: ConfirmContent = {
+	title: "Send with a reference the agent cannot read?",
+	subject: {
+		kind: "artifact",
+		name: "Figure-2",
+		detail: "version 2 was not kept",
+	},
 	consequence: (
 		<>
-			The agent stops reading{" "}
+			The agent cannot read{" "}
 			<RefChip
 				inline
 				kind="artifact"
 				label="Figure-2"
-				state="stale"
+				state="gone"
 				version="v2"
-				latest="v4"
 				peek={peekFor("artifact", "Figure-2", "v2")}
 				onActivate={() => undefined}
 			/>{" "}
-			for this message.
+			and answers without it.
 		</>
 	),
-	safeConsequence: "Nothing changes.",
-	undo: "You can attach it again.",
-	undoable: true,
-	confirmLabel: "Remove",
-	cancelLabel: "Keep it",
+	safeConsequence: "The message stays in the box, with its references.",
+	undo: "A message that is sent cannot be taken back.",
+	undoable: false,
+	confirmLabel: "Send anyway",
+	cancelLabel: "Keep editing",
 };
 
 const stopFailed =
@@ -1079,7 +1083,7 @@ const stopFailed =
 
 function Dialogs() {
 	const [open, setOpen] = useState<
-		"remove" | "restore" | "stop" | "mention" | null
+		"remove" | "restore" | "stop" | "send" | null
 	>(null);
 	const [attempts, setAttempts] = useState(0);
 	const [busy, setBusy] = useState(false);
@@ -1091,7 +1095,20 @@ function Dialogs() {
 		remove: removeContent,
 		restore: restoreContent,
 		stop: stopContent,
-		mention: mentionContent,
+		send: sendContent,
+	};
+	// What each dialog's answer did, in the words of the thing, as the host would say it.
+	const kept = {
+		remove: "kept notes.md",
+		restore: "kept version 3 as the newest",
+		stop: "Job 14 keeps running",
+		send: "kept editing the message",
+	};
+	const done = {
+		remove: "removed notes.md from the project",
+		restore: "restored Figure-2 as version 4",
+		stop: "stopped Job 14",
+		send: "sent the message",
 	};
 	const content: ConfirmContent | null = open
 		? {
@@ -1102,7 +1119,7 @@ function Dialogs() {
 			}
 		: null;
 	const launch = (
-		kind: "remove" | "restore" | "stop" | "mention",
+		kind: "remove" | "restore" | "stop" | "send",
 		label: string,
 	) => (
 		<button
@@ -1138,6 +1155,13 @@ function Dialogs() {
 						"Failed: what is known and where to look",
 						{ ...stopContent, error: stopFailed },
 					],
+					[
+						"A long name wraps and is never cut",
+						removeContentFor(
+							"rfam-pilot-umap-embedding-all-samples-final-review-copy-for-the-whole-group.csv",
+							"dataset",
+						),
+					],
 				].map(([label, c]) => (
 					<div key={label as string} className="grid min-w-0 gap-1">
 						<div className="text-2xs text-quiet">{label as string}</div>
@@ -1149,7 +1173,7 @@ function Dialogs() {
 				{launch("remove", "Remove an artifact…")}
 				{launch("restore", "Restore a version…")}
 				{launch("stop", "Stop a job…")}
-				{launch("mention", "Remove a reference…")}
+				{launch("send", "Send with a reference…")}
 			</Row>
 			<Said text={said} ref={saidLine} />
 			{content && (
@@ -1162,12 +1186,16 @@ function Dialogs() {
 					}
 					onCancel={() => {
 						// Closing while the stop runs does not cancel it: the timer below carries on.
-						setSaid(busy ? "closed (the stop carries on)" : `kept (${open})`);
+						setSaid(
+							busy
+								? "closed the window; Job 14 is still being stopped"
+								: kept[open ?? "remove"],
+						);
 						setOpen(null);
 					}}
 					onConfirm={() => {
 						if (open !== "stop") {
-							setSaid(`confirmed (${open})`);
+							setSaid(done[open ?? "remove"]);
 							setOpen(null);
 							return;
 						}
@@ -1177,9 +1205,10 @@ function Dialogs() {
 							setBusy(false);
 							if (attempts === 0) {
 								if (shown.current) setAttempts(1);
-								else setSaid("the stop got no answer (the dialog was closed)");
+								else
+									setSaid("Job 14 did not answer, and the window was closed");
 							} else {
-								setSaid("confirmed (stop)");
+								setSaid(done.stop);
 								setOpen(null);
 							}
 						}, 500);
