@@ -76,6 +76,7 @@ from isd_studio.workspace.registry import (
     Entry,
     Registry,
     RegistryError,
+    RegistryReadOnly,
     UnknownProject,
     same_folder,
 )
@@ -93,6 +94,7 @@ __all__ = [
     "ProjectMissing",
     "ProjectTooNew",
     "Projects",
+    "RegistryTooNew",
     "folder_name",
     "unique_folder",
 ]
@@ -126,6 +128,15 @@ class ProjectError(RuntimeError):
 
 class ProjectTooNew(ProjectError):
     """The folder was made by a newer Studio and is not registered here."""
+
+
+class RegistryTooNew(ProjectError):
+    """A newer Studio upgraded the project registry past what this Studio may write.
+
+    Projects that are registered open for reading only (``registry_newer``); making,
+    renaming, relocating and forgetting a project, and registering a folder, are refused
+    with a message that names the newer Studio. Nothing was changed.
+    """
 
 
 class ProjectMissing(ProjectError):
@@ -275,8 +286,10 @@ class Project:
     def read_only_reason(self) -> str | None:
         """Why this process cannot write the project, or None. Without the owner lock it is
         ``not_owner`` (someone else owns it), ``no_lock`` (the file system cannot hold the
-        lock, so nobody can be told apart from an owner) or ``read_only_folder`` (this
-        account may not write the folder); the store's own reasons otherwise."""
+        lock, so nobody can be told apart from an owner), ``read_only_folder`` (this
+        account may not write the folder) or ``registry_newer`` (a newer Studio upgraded
+        the registry past this one, which then writes no project); the store's own reasons
+        otherwise."""
         if self.lock is None:
             return self._reason
         return self.store.read_only_reason
@@ -327,6 +340,7 @@ class Projects:
         if not name:
             raise ValueError("A project name is required")
         with self._lock:
+            self._require_writable_registry()
             folder = unique_folder(parent.resolve(), name)
             return self._open(folder, name)
 
@@ -369,6 +383,7 @@ class Projects:
         """
         folder = Path(folder).resolve()
         with self._lock:
+            self._require_writable_registry()
             entry = self.registry.entry(project_id)
             if entry is None:
                 raise UnknownProject(f"Project {project_id} is not registered")
@@ -384,6 +399,7 @@ class Projects:
     def forget(self, project_id: int) -> Entry:
         """Drop a project's registration; its folder is not touched."""
         with self._lock:
+            self._require_writable_registry()
             self._close_live(project_id)
             return self.registry.forget(project_id)
 
@@ -395,6 +411,7 @@ class Projects:
         if not name:
             raise ValueError("A project name is required")
         with self._lock:
+            self._require_writable_registry()
             project = self.get(project_id)
             if project.owner_info is not None:
                 raise NotOwner(project.folder, project.owner_info)
@@ -448,11 +465,19 @@ class Projects:
 
     # Opening -----------------------------------------------------------------------
 
+    def _require_writable_registry(self) -> None:
+        refusal = self.registry.read_only()
+        if refusal is not None:
+            raise RegistryTooNew(str(refusal)) from refusal
+
     def _open(self, folder: Path, name: str | None) -> Project:
         try:
             return self._open_folder(folder, name)
         except ProjectFileError as exc:
             raise ProjectError(str(exc)) from exc
+        except RegistryReadOnly as exc:
+            # Upgraded by a newer Studio between the check and the write.
+            raise RegistryTooNew(str(exc)) from exc
 
     def _open_folder(self, folder: Path, name: str | None) -> Project:
         info = read_info(folder)
@@ -467,6 +492,13 @@ class Projects:
                 exc_info=True,
             )
             hazards = []
+        newer_registry = self.registry.read_only()
+        if newer_registry is not None:
+            # Nothing can be registered, moved or followed, so nothing is owned: the project
+            # is read if it is registered here as it is, and the person is told why.
+            return self._open_reader(
+                folder, hazards, _Refusal("registry_newer", str(newer_registry))
+            )
         if info is None:
             try:
                 create_layout(folder)

@@ -339,6 +339,16 @@ class Registry:
             rows = db.execute(self._SELECT + " ORDER BY r.project_id").fetchall()
         return [e for e in map(self._entry, rows) if forgotten or not e.forgotten]
 
+    def read_only(self) -> RegistryReadOnly | None:
+        """What every write would be told, or None when this Studio may write the registry.
+
+        A newer Studio that upgraded it past this Studio's schema leaves it to read.
+        """
+        with self._connect(write=False) as db:
+            _, writers_from = self._versions(db)
+        ours = registry_schema_version()
+        return RegistryReadOnly(writers_from, ours) if writers_from > ours else None
+
     def high_water(self) -> int:
         """The largest integer ever issued, or 0."""
         with self._connect(write=False) as db:

@@ -25,10 +25,16 @@ from isd_studio.workspace.projects import (
     ProjectMissing,
     Projects,
     ProjectTooNew,
+    RegistryTooNew,
     folder_name,
     unique_folder,
 )
-from isd_studio.workspace.registry import FolderTaken, Registry, UnknownProject
+from isd_studio.workspace.registry import (
+    FolderTaken,
+    Registry,
+    RegistryReadOnly,
+    UnknownProject,
+)
 from isd_studio.workspace.store import ProjectStore, StoreReadOnly, peek
 
 STUDIO = {"kind": "studio"}
@@ -690,6 +696,85 @@ def test_a_store_a_newer_studio_made_opens_read_only_and_is_not_changed(
         (project.folder / ".isd" / "studio.sqlite3").read_bytes()
     ).digest()
     assert after == before
+
+
+# A registry that a newer Studio upgraded ------------------------------------------------------
+
+
+def upgrade_registry_past_this_studio(data_dir: Path) -> bytes:
+    """Do what a newer Studio does to the registry; return the file's bytes afterwards."""
+    registry_file = data_dir / "workspace.sqlite3"
+    with closing(sqlite3.connect(registry_file)) as db, db:
+        db.execute("UPDATE registry_meta SET value = '99' WHERE key = 'schema'")
+        db.execute("UPDATE registry_meta SET value = '99' WHERE key = 'writers_from'")
+    return registry_file.read_bytes()
+
+
+def test_a_registry_a_newer_studio_upgraded_opens_its_projects_for_reading_only(
+    projects: Projects, work: Path, data_dir: Path
+) -> None:
+    made = projects.create("lab", work)
+    commit(made)
+    projects.close()
+    after_upgrade = upgrade_registry_past_this_studio(data_dir)
+    before = tree_digest(made.folder, skip=(".isd/lock",))
+    here = Projects(data_dir, detector=no_hazard)
+    for seen in (here.open(made.folder), here.get(made.project_id)):
+        assert not seen.owner and seen.lock is None and seen.owner_info is None
+        assert seen.read_only_reason == "registry_newer"
+        assert seen.store.rev == 1 and seen.events == []  # read, not reconciled
+        (warning,) = seen.warnings  # at every open, because nothing is remembered
+        assert "newer Studio" in warning and "reading only" in warning
+        with pytest.raises(StoreReadOnly):
+            commit(seen)
+    newer = OwnerLock(made.folder)  # the newer Studio on this computer may own it
+    newer.acquire(port=4300)
+    newer.release()
+    assert [e.project_id for e in here.entries()] == [made.project_id]
+    here.close()
+    assert tree_digest(made.folder, skip=(".isd/lock",)) == before
+    assert (data_dir / "workspace.sqlite3").read_bytes() == after_upgrade
+
+
+def test_a_registry_a_newer_studio_upgraded_registers_nothing_and_makes_nothing(
+    projects: Projects, work: Path, data_dir: Path
+) -> None:
+    made = projects.create("lab", work)
+    projects.close()
+    after_upgrade = upgrade_registry_past_this_studio(data_dir)
+    here = Projects(data_dir, detector=no_hazard)
+    stranger = person_files(work / "stranger")
+    before = tree_digest(stranger)
+    with pytest.raises(ProjectError, match="newer Studio"):
+        here.open(stranger)
+    assert tree_digest(stranger) == before  # no .isd in it
+    with pytest.raises(RegistryTooNew, match="newer Studio"):
+        here.create("another", work)
+    assert not (work / "another").exists()
+    with pytest.raises(RegistryTooNew, match="newer Studio"):
+        here.rename(made.project_id, "renamed")
+    with pytest.raises(RegistryTooNew, match="newer Studio"):
+        here.forget(made.project_id)
+    with pytest.raises(RegistryTooNew, match="newer Studio"):
+        here.locate(made.project_id, made.folder)
+    assert (data_dir / "workspace.sqlite3").read_bytes() == after_upgrade
+    info = read_info(made.folder)
+    assert info is not None and info.name == "lab"
+    assert [e.name for e in here.entries()] == ["lab"]
+    here.close()
+
+
+def test_a_registry_upgraded_while_a_folder_is_being_opened_is_refused_by_name(
+    projects: Projects, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The check before the open and the write it guards are two moments."""
+
+    def upgraded_meanwhile(*args: object, **kwargs: object) -> None:
+        raise RegistryReadOnly(99, 2)
+
+    monkeypatch.setattr(Registry, "new_project", upgraded_meanwhile)
+    with pytest.raises(RegistryTooNew, match="newer Studio"):
+        projects.create("lab", work)
 
 
 # Two owners -------------------------------------------------------------------------------

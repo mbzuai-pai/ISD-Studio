@@ -591,3 +591,16 @@ def test_a_studio_without_the_lineage_table_reads_a_registry_that_has_it_and_wri
         assert db.execute("SELECT * FROM project_lineages").fetchall() == before
     entry = registry.entry(1)
     assert entry is not None and entry.lineage == "abcdefgh"
+
+
+def test_the_registry_says_whether_this_studio_may_write_it(
+    registry: Registry, tmp_path: Path
+) -> None:
+    assert registry.read_only() is None
+    registry.new_project("Alpha", UUID_A, folder(tmp_path, "a"), "k7m2q9xd")
+    with closing(sqlite3.connect(registry.path)) as db, db:
+        db.execute("UPDATE registry_meta SET value = '99' WHERE key = 'writers_from'")
+    refusal = registry.read_only()
+    assert isinstance(refusal, RegistryReadOnly)
+    assert (refusal.needs, refusal.have) == (99, registry_schema_version())
+    assert [e.name for e in registry.entries()] == ["Alpha"]  # asking changed nothing
