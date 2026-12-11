@@ -2249,11 +2249,25 @@ test.describe("confirm dialog", () => {
 		await page.keyboard.press("Tab");
 		await expect.poll(() => focused(page)).toMatchObject({ text: "Stop job" });
 		await page.keyboard.press("Enter");
-		// Working: the acting button takes the host's word, the dialog is busy, and a polite status says it once.
+		// Working: the acting button takes the host's word and is busy, and a polite status says it once. The status is outside
+		// everything that is busy: assistive technology may hold back what changes inside a busy part until it stops, and by then
+		// the word would be gone.
 		const working = dialog.getByRole("button", { name: "Stopping…" });
 		await expect(working).toHaveAttribute("aria-busy", "true");
-		await expect(dialog).toHaveAttribute("aria-busy", "true");
+		await expect(dialog).not.toHaveAttribute("aria-busy");
 		await expect(dialog.getByRole("status")).toHaveText("Stopping…");
+		expect(
+			await page.evaluate(() => {
+				const open = document.querySelector('[role="alertdialog"]');
+				const status = open?.querySelector('[data-slot="confirm-status"]');
+				return {
+					insideBusy: status?.closest('[aria-busy="true"]') !== null,
+					busy: [...(open?.querySelectorAll('[aria-busy="true"]') ?? [])].map(
+						(el) => el.tagName.toLowerCase(),
+					),
+				};
+			}),
+		).toEqual({ insideBusy: false, busy: ["button"] });
 		// While it works the safe button reads "Close" and is usable, and a line says closing does not cancel.
 		const close = dialog.getByRole("button", { name: "Close" });
 		await expect(close).toBeVisible();

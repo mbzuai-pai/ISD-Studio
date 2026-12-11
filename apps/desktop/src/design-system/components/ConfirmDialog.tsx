@@ -7,8 +7,8 @@
 // not stop what was asked for, and a line says so in those words ("What you asked for still happens."; "does not cancel what was
 // started" was read as "the job keeps running"). The dialog is an `alertdialog`: it interrupts, and its message is read on
 // opening. It is as tall as its room: in a short window its text scrolls and its buttons stay in sight.
-// Working is announced once (the acting button takes the host's word, "Stopping…", the dialog is `aria-busy`, and a polite
-// status says it); a press outside while it works does nothing and moves no focus; a failure puts focus on "Close", the safe
+// Working is announced once (the acting button takes the host's word, "Stopping…" and is `aria-busy`, and a polite status
+// says it, outside everything that is busy, or assistive technology may hold the announcement back until it has stopped); a press outside while it works does nothing and moves no focus; a failure puts focus on "Close", the safe
 // button, and the alert reads the message. One optional third action, an ordinary button, serves the case of a tab with
 // unsaved edits ("Save and close").
 import * as DialogPrimitive from "@radix-ui/react-dialog";
@@ -115,7 +115,6 @@ export function ConfirmPanel({
 	return (
 		<div
 			data-slot="confirm-dialog"
-			aria-busy={busy || undefined}
 			className={cn(
 				"flex w-[min(520px,100%)] flex-col gap-3 rounded-xl border border-line-2 bg-ink-2 p-4 text-chalk shadow-[var(--shadow-pop)] forced-colors:[&_svg]:text-[color:CanvasText]",
 				className,
@@ -302,7 +301,6 @@ export function ConfirmDialog({
 				/>
 				<DialogPrimitive.Content
 					role="alertdialog"
-					aria-busy={content.busy || undefined}
 					onPointerDownOutside={(event) => {
 						if (content.busy) event.preventDefault();
 					}}
