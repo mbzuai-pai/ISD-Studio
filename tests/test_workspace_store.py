@@ -1238,3 +1238,23 @@ def test_sqlite_opens_the_form_without_an_authority(tmp_path: Path) -> None:
     uri = "file://" + quote("/" + str(database)) + "?mode=ro"
     with closing(sqlite3.connect(uri, uri=True)) as db:
         assert db.execute("SELECT COUNT(*) FROM t").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_a_value_that_is_not_json_is_refused_and_changes_nothing(
+    store: ProjectStore, bad: float
+) -> None:
+    with store.change_state() as change:
+        change.put("layout", {"zoom": 1})
+    before = store.state()
+    with pytest.raises(ValueError, match="JSON"), store.change_state() as change:
+        change.put("layout", {"zoom": 2})
+        change.put("view", {"zoom": bad})
+    assert store.state() == before
+    with (
+        pytest.raises(ValueError, match="JSON"),
+        store.transaction(PERSON, "workspace.label") as tx,
+    ):
+        tx.changed("isd://x")
+        tx.save_command(ULID, "d", "applied", {"status": "applied", "zoom": bad})
+    assert store.rev == 0 and store.command(ULID) is None

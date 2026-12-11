@@ -205,7 +205,9 @@ def new_lineage() -> str:
 
 
 def _json(value: object) -> str:
-    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    """The compact JSON text of a value. ``NaN`` and ``Infinity`` are not JSON, and a strict
+    client fails on them, so they are refused (``ValueError``) instead of stored."""
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
 
 
 def _now() -> str:
