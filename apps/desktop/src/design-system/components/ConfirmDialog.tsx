@@ -1,40 +1,52 @@
 // Asks the person before their own consequential action, where the workspace policy requires it (docs/design/design-system.md,
-// sections 6 and 8; docs/design/workspace-interaction.md, section 4): what will happen, to what, and whether it can be
-// undone. The safe choice has focus when the dialog opens, and Escape, a press outside and the close are the safe choice.
+// sections 6 and 8; docs/design/workspace-interaction.md, section 4): what each choice does, to what, and whether it can be
+// undone. Both outcomes are written, the one of the acting button and the one of the safe choice, so that the person never
+// has to guess what "Keep" leaves. The acting button is never the filled accent: an ordinary button when the action can be
+// undone, the danger outline when it cannot. The safe choice has focus when the dialog opens, and Escape, a press outside and
+// the close are the safe choice. While the action runs the safe button reads "Close" and stays usable: closing does not cancel
+// what was started, and a line says so.
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { LoaderCircle, TriangleAlert } from "lucide-react";
 import { type ReactNode, useRef } from "react";
 import { cn } from "@/lib/utils";
 import { focusWithRing } from "../focus";
+import { KindIcon, type ResourceKind } from "./kinds";
 import { usePortalContainer } from "./portal";
 
 export type ConfirmContent = {
-	/** What will happen, as a question: "Replace Figure-2 v3 with your version?". */
+	/** What will happen, as a question: "Remove notes.md from this project?". */
 	title: string;
-	/** To what: the thing, named as the person knows it. */
-	subject?: ReactNode;
-	/** What will happen, in a sentence or two. */
-	consequence: ReactNode;
 	/**
-	 * Whether it can be undone, and how. Always said, either way: "You can undo this in History." or
-	 * "This cannot be undone."
+	 * To what: the thing, named as the person knows it. Drawn as a row (its kind's icon, the name, a quieter detail) on the
+	 * dialog's own ground between two hairlines, not as a well: a well reads as a field to type into.
+	 */
+	subject?: { kind: ResourceKind; name: string; detail?: string };
+	/** What the acting button does, in a sentence or two: "notes.md leaves the project and its file is deleted from the project folder.". */
+	consequence: ReactNode;
+	/** What the safe choice does, so that it is not left to guess: "Nothing changes.". Required. */
+	safeConsequence: ReactNode;
+	/**
+	 * Whether it can be undone, and how. Always said, either way, and always in `--chalk` at normal weight, as strong as the
+	 * sentence before it: "You can bring it back from History." or "This cannot be undone.".
 	 */
 	undo: string;
 	/**
-	 * Whether the action can be undone. Required, so that it is never forgotten: a line that says it cannot is drawn in
-	 * `--chalk` at normal weight, as strong as the sentence before it, because it is the one a person must not skip; a line
-	 * that says it can stays quiet.
+	 * Whether the action can be undone. Required, so that it is never forgotten. It decides the acting button: an ordinary
+	 * button when it can be undone, the danger outline when it cannot.
 	 */
 	undoable: boolean;
-	/** The words of the action, a verb: "Replace", "Remove", "Stop job". Never "OK" or "Yes". */
+	/** The words of the action, a verb: "Remove", "Restore as version 4", "Stop job". Never "OK" or "Yes". */
 	confirmLabel: string;
-	/** The words of the safe choice: "Keep running", "Cancel", "Keep it". */
+	/** The words of the safe choice: "Keep running", "Keep it", "Keep version 3". */
 	cancelLabel: string;
-	/** A removal or a stop, in the danger colour with its words. */
-	danger?: boolean;
-	/** The action is running: the confirm button shows it and neither button acts. */
+	/** The action is running: the safe button reads "Close" and stays usable, and `busyNote` says closing does not cancel it. */
 	busy?: boolean;
-	/** The action failed: what failed, in the service's words. The confirm button becomes Retry. */
+	/** The line shown while it runs. Defaults to saying that closing the window does not cancel what was started. */
+	busyNote?: string;
+	/**
+	 * The action failed: what is known and where to look, in the service's words ("Studio did not hear back from Job 14. It may
+	 * still be running. Its row in Jobs shows its state."). The buttons become "Close" and "Try again".
+	 */
 	error?: string;
 };
 
@@ -66,7 +78,11 @@ export function ConfirmPanel({
 	cancelRef?: React.Ref<HTMLButtonElement>;
 	className?: string;
 }) {
-	const { busy = false, error, danger = false } = content;
+	const { busy = false, error } = content;
+	// An action that cannot be undone is the danger outline; one that can is an ordinary button, never the filled accent.
+	const danger = !content.undoable;
+	const safeLabel = busy || error ? "Close" : content.cancelLabel;
+	const actLabel = error ? "Try again" : content.confirmLabel;
 	const Title = inDialog ? DialogPrimitive.Title : "h2";
 	const Description = inDialog ? DialogDescription : "div";
 	return (
@@ -78,24 +94,52 @@ export function ConfirmPanel({
 				className,
 			)}
 		>
-			<div className="grid gap-1.5">
+			<div className="grid gap-2">
 				<Title className="text-[15px] font-medium leading-snug">
 					{content.title}
 				</Title>
-				<Description className="grid gap-1.5 text-sm">
+				<Description className="grid gap-2 text-sm">
 					{content.subject && (
-						<p className="rounded-sm border border-line bg-ink px-2 py-1 font-medium">
-							{content.subject}
+						<div
+							data-slot="confirm-subject"
+							className="flex min-w-0 items-center gap-2 border-y border-line py-1.5 font-medium"
+						>
+							<KindIcon kind={content.subject.kind} className="text-quiet" />
+							<span className="min-w-0 truncate">{content.subject.name}</span>
+							{content.subject.detail && (
+								<span className="shrink-0 font-normal text-quiet">
+									{content.subject.detail}
+								</span>
+							)}
+						</div>
+					)}
+					<dl className="grid gap-2">
+						<div data-slot="confirm-act" className="grid gap-0.5">
+							<dt className="font-medium">{content.confirmLabel}</dt>
+							<dd className="grid gap-0.5">
+								<span>{content.consequence}</span>
+								<span
+									data-slot="confirm-undo"
+									data-undoable={content.undoable}
+									className="text-chalk"
+								>
+									{content.undo}
+								</span>
+							</dd>
+						</div>
+						{!busy && !error && (
+							<div data-slot="confirm-safe" className="grid gap-0.5">
+								<dt className="font-medium">{content.cancelLabel}</dt>
+								<dd>{content.safeConsequence}</dd>
+							</div>
+						)}
+					</dl>
+					{busy && (
+						<p data-slot="confirm-busy">
+							{content.busyNote ??
+								"You can close this window. Closing it does not cancel what was started."}
 						</p>
 					)}
-					<p>{content.consequence}</p>
-					<p
-						data-slot="confirm-undo"
-						data-undoable={content.undoable}
-						className={content.undoable ? "text-quiet" : "text-chalk"}
-					>
-						{content.undo}
-					</p>
 				</Description>
 			</div>
 			{error && (
@@ -111,11 +155,10 @@ export function ConfirmPanel({
 				<button
 					type="button"
 					ref={cancelRef}
-					aria-disabled={busy || undefined}
-					onClick={busy ? undefined : onCancel}
+					onClick={onCancel}
 					className={cn(button, "border border-line-2 bg-ink-3 hover:bg-ink-4")}
 				>
-					{content.cancelLabel}
+					{safeLabel}
 				</button>
 				<button
 					type="button"
@@ -124,13 +167,12 @@ export function ConfirmPanel({
 					onClick={busy ? undefined : onConfirm}
 					className={cn(
 						button,
-						danger
-							? "border border-danger bg-ink-3 text-danger hover:bg-ink-4"
-							: "bg-primary text-on-accent hover:bg-primary-hover active:bg-primary-press forced-colors:border",
+						"border bg-ink-3 hover:bg-ink-4",
+						danger ? "border-danger text-danger" : "border-line-2",
 					)}
 				>
 					{busy && <LoaderCircle aria-hidden className="size-4 animate-spin" />}
-					{error ? "Retry" : content.confirmLabel}
+					{actLabel}
 				</button>
 			</div>
 		</div>
@@ -139,7 +181,10 @@ export function ConfirmPanel({
 
 export type ConfirmDialogProps = {
 	open: boolean;
-	/** Closing without confirming is the safe choice: Escape, a press outside, and the cancel button all call `onCancel`. */
+	/**
+	 * Closing without confirming is the safe choice: Escape, a press outside, and the cancel button all call `onCancel`. While
+	 * the action runs they still close the dialog, and closing does not cancel what was started: the host lets it run.
+	 */
 	onCancel: () => void;
 	onConfirm: () => void;
 	content: ConfirmContent;
@@ -165,7 +210,7 @@ export function ConfirmDialog({
 		<DialogPrimitive.Root
 			open={open}
 			onOpenChange={(next) => {
-				if (!next && !content.busy) onCancel();
+				if (!next) onCancel();
 			}}
 		>
 			<DialogPrimitive.Portal container={container}>
@@ -185,12 +230,6 @@ export function ConfirmDialog({
 						event.preventDefault();
 						const back = returnFocusTo?.() ?? opener.current;
 						if (back?.isConnected) focusWithRing(back);
-					}}
-					onPointerDownOutside={(event) => {
-						if (content.busy) event.preventDefault();
-					}}
-					onEscapeKeyDown={(event) => {
-						if (content.busy) event.preventDefault();
 					}}
 					className="fixed left-1/2 top-[20%] z-50 -translate-x-1/2 outline-none data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 duration-150"
 					style={{ width: "min(520px, calc(100vw - 16px))" }}

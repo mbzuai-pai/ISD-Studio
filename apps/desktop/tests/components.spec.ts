@@ -166,7 +166,7 @@ for (const { theme, name } of themes) {
 					name: /rfam-pilot\.csv/,
 				}),
 				section(page, name, "Confirm dialog").getByRole("button", {
-					name: "Replace a version…",
+					name: "Remove an artifact…",
 				}),
 			];
 			for (const target of targets) {
@@ -589,17 +589,14 @@ for (const { name } of themes) {
 			).toBeVisible();
 		});
 
-		test("the line that says an action cannot be undone is drawn in --chalk; one that says it can stays quiet", async ({
+		test("the line that says whether an action can be undone is drawn in --chalk, whichever it says", async ({
 			page,
 		}) => {
 			await openGallery(page);
 			const where = section(page, name, "Confirm dialog");
 			const tokens = await panel(page, name).evaluate((el) => {
 				const s = getComputedStyle(el);
-				return {
-					chalk: s.getPropertyValue("--chalk").trim(),
-					quiet: s.getPropertyValue("--quiet").trim(),
-				};
+				return { chalk: s.getPropertyValue("--chalk").trim() };
 			});
 			const lines = await where
 				.locator('[data-slot="confirm-undo"]')
@@ -614,21 +611,147 @@ for (const { name } of themes) {
 						};
 					}),
 				);
-			// Replace (can be undone), Remove, Stop, Working, Failed (cannot).
+			// Remove and Restore (can be undone), Stop, Working, Failed (cannot).
 			expect(lines.map((l) => l.undoable)).toEqual([
 				"true",
-				"false",
+				"true",
 				"false",
 				"false",
 				"false",
 			]);
 			for (const line of lines) {
 				expect(line.weight, line.text ?? "").toBe("400");
-				const want = line.undoable === "true" ? tokens.quiet : tokens.chalk;
 				expect(parseColour(line.colour).rgb.join(), line.text ?? "").toBe(
-					parseColour(want).rgb.join(),
+					parseColour(tokens.chalk).rgb.join(),
 				);
 			}
+		});
+
+		test("a dialog states both outcomes, the acting button is never the filled accent, and the object is a row and not a field", async ({
+			page,
+		}) => {
+			await openGallery(page);
+			const where = section(page, name, "Confirm dialog");
+			const faces = where.locator('[data-slot="confirm-dialog"]');
+			const tokens = await panel(page, name).evaluate((el) => {
+				const s = getComputedStyle(el);
+				return {
+					danger: s.getPropertyValue("--danger").trim(),
+					line2: s.getPropertyValue("--line-2").trim(),
+					accent: s.getPropertyValue("--accent").trim(),
+				};
+			});
+			const read = (index: number) =>
+				faces.nth(index).evaluate((el) => {
+					const buttons = [...el.querySelectorAll("button")];
+					const style = (b: Element) => getComputedStyle(b);
+					const subject = el.querySelector('[data-slot="confirm-subject"]');
+					const sub = subject ? getComputedStyle(subject) : null;
+					return {
+						title: el.querySelector("h2")?.textContent,
+						act: el.querySelector('[data-slot="confirm-act"]')?.textContent,
+						safe: el.querySelector('[data-slot="confirm-safe"]')?.textContent,
+						buttons: buttons.map((b) => b.textContent),
+						acting: {
+							background: style(buttons[1]).backgroundColor,
+							border: style(buttons[1]).borderTopColor,
+							borderWidth: style(buttons[1]).borderTopWidth,
+						},
+						subject: sub && {
+							background: sub.backgroundColor,
+							top: sub.borderTopWidth,
+							bottom: sub.borderBottomWidth,
+							left: sub.borderLeftWidth,
+							radius: sub.borderTopLeftRadius,
+							icon: subject?.querySelectorAll("svg").length,
+						},
+					};
+				});
+			const remove = await read(0);
+			const restore = await read(1);
+			const stop = await read(2);
+			const rgb = (c: string) => parseColour(c).rgb.join();
+
+			// The examples are true to the documents.
+			expect(remove.title).toBe("Remove notes.md from this project?");
+			expect(remove.buttons).toEqual(["Keep it", "Remove"]);
+			expect(remove.act).toContain(
+				"notes.md leaves the project and its file is deleted from the project folder.",
+			);
+			expect(remove.act).toContain("You can bring it back from History.");
+			expect(restore.title).toBe("Restore Figure-2 to version 2?");
+			expect(restore.buttons).toEqual([
+				"Keep version 3",
+				"Restore as version 4",
+			]);
+			expect(restore.act).toContain(
+				"Agent 1 made version 3 after it. Restoring makes version 2 the newest again, as version 4.",
+			);
+			expect(restore.act).toContain("Version 3 stays in History.");
+			expect(stop.buttons).toEqual(["Keep running", "Stop job"]);
+
+			// Both outcomes: what the safe choice does is written under its own name.
+			expect(remove.safe).toContain("Keep it");
+			expect(remove.safe).toContain("Nothing changes.");
+			expect(restore.safe).toContain("Version 3 stays the newest.");
+			expect(stop.safe).toContain("The job keeps running.");
+
+			// An action that can be undone is an ordinary button; one that cannot is the danger outline. Never the accent fill.
+			for (const f of [remove, restore, stop])
+				expect(rgb(f.acting.background)).not.toBe(rgb(tokens.accent));
+			expect(rgb(remove.acting.border)).toBe(rgb(tokens.line2));
+			expect(rgb(restore.acting.border)).toBe(rgb(tokens.line2));
+			expect(rgb(stop.acting.border)).toBe(rgb(tokens.danger));
+			expect(stop.acting.borderWidth).toBe("1px");
+
+			// The object is a row: its kind's icon and its name, hairlines above and below, and no well, no box, no corners.
+			for (const f of [remove, restore, stop]) {
+				expect(f.subject?.icon).toBe(1);
+				expect(f.subject?.background).toBe("rgba(0, 0, 0, 0)");
+				expect([f.subject?.top, f.subject?.bottom]).toEqual(["1px", "1px"]);
+				expect(f.subject?.left).toBe("0px");
+				expect(f.subject?.radius).toBe("0px");
+			}
+		});
+
+		test("working keeps Close usable and says closing does not cancel; failed has Close and Try again and says where to look", async ({
+			page,
+		}) => {
+			await openGallery(page);
+			const faces = section(page, name, "Confirm dialog").locator(
+				'[data-slot="confirm-dialog"]',
+			);
+			const working = faces.nth(3);
+			await expect(
+				working.getByRole("button", { name: "Close" }),
+			).toBeVisible();
+			await expect(
+				working.getByRole("button", { name: "Close" }),
+			).not.toHaveAttribute("aria-disabled", "true");
+			await expect(
+				working.getByRole("button", { name: "Stop job" }),
+			).toHaveAttribute("aria-disabled", "true");
+			await expect(working.locator('[data-slot="confirm-busy"]')).toHaveText(
+				"You can close this window. Closing it does not cancel what was started.",
+			);
+			// The safe choice's own line is not shown when "Keep running" is no longer the choice.
+			await expect(working.locator('[data-slot="confirm-safe"]')).toHaveCount(
+				0,
+			);
+
+			const failed = faces.nth(4);
+			await expect(failed.getByRole("button")).toHaveText([
+				"Close",
+				"Try again",
+			]);
+			const alert = failed.getByRole("alert");
+			await expect(alert).toContainText(
+				"Studio did not hear back from Job 14.",
+			);
+			await expect(alert).toContainText("Its row in Jobs shows its state.");
+			// An error is never told by colour alone: the warning glyph comes before it.
+			await expect(alert.locator("svg")).toHaveCount(1);
+			await expect(failed.locator('[data-slot="confirm-safe"]')).toHaveCount(0);
 		});
 	});
 }

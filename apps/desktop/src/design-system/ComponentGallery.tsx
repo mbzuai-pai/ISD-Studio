@@ -3,7 +3,7 @@
 // overlays (menus, peeks, dialogs) are drawn in a container of the same theme, so an overlay opened in a panel looks like it
 // belongs to that panel.
 import { Download, FolderOpen, Pencil, Trash2 } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { SegmentedControl } from "@/components";
 import {
 	type Actor,
@@ -700,47 +700,65 @@ function Menus() {
 
 // --- Confirm dialog ------------------------------------------------------------------------------------------------
 
-const replaceContent: ConfirmContent = {
-	title: "Replace Figure-2 v3 with your version?",
-	subject: "Figure-2 · v3 · made by Agent 1",
-	consequence:
-		"Your edit becomes version 4. Agent 1 had changed this figure since you opened it.",
-	undo: "You can undo this: v3 stays in History.",
-	undoable: true,
-	confirmLabel: "Replace",
-	cancelLabel: "Keep v3",
-};
-
+// Both outcomes are written, the acting button is never the filled accent, and the object is a row, not a field. Removing an
+// artifact archives it and deletes its file, and a restore brings it back (ADR 0003, section 6); replacing another actor's
+// version is what a restore does.
 const removeContent: ConfirmContent = {
 	title: "Remove notes.md from this project?",
-	subject: "notes.md",
-	consequence: "The file and its versions are deleted from the project folder.",
-	undo: "This cannot be undone.",
-	undoable: false,
+	subject: { kind: "file", name: "notes.md" },
+	consequence:
+		"notes.md leaves the project and its file is deleted from the project folder.",
+	safeConsequence: "Nothing changes.",
+	undo: "You can bring it back from History.",
+	undoable: true,
 	confirmLabel: "Remove",
 	cancelLabel: "Keep it",
-	danger: true,
+};
+
+const restoreContent: ConfirmContent = {
+	title: "Restore Figure-2 to version 2?",
+	subject: {
+		kind: "artifact",
+		name: "Figure-2",
+		detail: "version 3 is the newest",
+	},
+	consequence:
+		"Agent 1 made version 3 after it. Restoring makes version 2 the newest again, as version 4.",
+	safeConsequence: "Version 3 stays the newest.",
+	undo: "Version 3 stays in History.",
+	undoable: true,
+	confirmLabel: "Restore as version 4",
+	cancelLabel: "Keep version 3",
 };
 
 const stopContent: ConfirmContent = {
 	title: "Stop job 14?",
-	subject: "Job 14 · Train probe · running for 4 min",
+	subject: {
+		kind: "job",
+		name: "Job 14 · Train probe",
+		detail: "running for 4 min",
+	},
 	consequence: "The job stops now. Results written so far are kept.",
-	undo: "A stopped job cannot be resumed; start a new one.",
+	safeConsequence: "The job keeps running.",
+	undo: "This cannot be undone: a stopped job cannot be resumed. Start a new one.",
 	undoable: false,
 	confirmLabel: "Stop job",
 	cancelLabel: "Keep running",
-	danger: true,
 };
 
+const stopFailed =
+	"Studio did not hear back from Job 14. It may still be running. Its row in Jobs shows its state.";
+
 function Dialogs() {
-	const [open, setOpen] = useState<"replace" | "remove" | "stop" | null>(null);
+	const [open, setOpen] = useState<"remove" | "restore" | "stop" | null>(null);
 	const [attempts, setAttempts] = useState(0);
 	const [busy, setBusy] = useState(false);
 	const [said, setSaid] = useState("none");
+	const shown = useRef(false);
+	shown.current = open === "stop";
 	const contents = {
-		replace: replaceContent,
 		remove: removeContent,
+		restore: restoreContent,
 		stop: stopContent,
 	};
 	const content: ConfirmContent | null = open
@@ -748,12 +766,10 @@ function Dialogs() {
 				...contents[open],
 				busy: open === "stop" && busy,
 				error:
-					open === "stop" && attempts === 1 && !busy
-						? "Job 14 did not answer. It may still be running."
-						: undefined,
+					open === "stop" && attempts === 1 && !busy ? stopFailed : undefined,
 			}
 		: null;
-	const launch = (kind: "replace" | "remove" | "stop", label: string) => (
+	const launch = (kind: "remove" | "restore" | "stop", label: string) => (
 		<button
 			type="button"
 			onClick={() => {
@@ -769,16 +785,19 @@ function Dialogs() {
 		<Section title="Confirm dialog">
 			<div className="grid gap-3 sm:grid-cols-2">
 				{[
-					["Replacing another actor's version", replaceContent],
-					["Removing an artifact", removeContent],
-					["Stopping a job", stopContent],
-					["Working", { ...stopContent, busy: true }],
+					["Removing an artifact: can be undone", removeContent],
 					[
-						"Failed",
-						{
-							...stopContent,
-							error: "Job 14 did not answer. It may still be running.",
-						},
+						"Replacing another actor's version, as a restore does",
+						restoreContent,
+					],
+					["Stopping a job: cannot be undone", stopContent],
+					[
+						"Working: Close stays usable, and closing does not cancel",
+						{ ...stopContent, busy: true },
+					],
+					[
+						"Failed: what is known and where to look",
+						{ ...stopContent, error: stopFailed },
 					],
 				].map(([label, c]) => (
 					<div key={label as string} className="grid min-w-0 gap-1">
@@ -788,8 +807,8 @@ function Dialogs() {
 				))}
 			</div>
 			<Row label="The real dialog: the safe choice has focus; Escape is the safe choice">
-				{launch("replace", "Replace a version…")}
 				{launch("remove", "Remove an artifact…")}
+				{launch("restore", "Restore a version…")}
 				{launch("stop", "Stop a job…")}
 			</Row>
 			<Said text={said} />
@@ -798,7 +817,8 @@ function Dialogs() {
 					open
 					content={content}
 					onCancel={() => {
-						setSaid(`kept (${open})`);
+						// Closing while the stop runs does not cancel it: the timer below carries on.
+						setSaid(busy ? "closed (the stop carries on)" : `kept (${open})`);
 						setOpen(null);
 					}}
 					onConfirm={() => {
@@ -811,8 +831,10 @@ function Dialogs() {
 						setBusy(true);
 						setTimeout(() => {
 							setBusy(false);
-							if (attempts === 0) setAttempts(1);
-							else {
+							if (attempts === 0) {
+								if (shown.current) setAttempts(1);
+								else setSaid("the stop got no answer (the dialog was closed)");
+							} else {
 								setSaid("confirmed (stop)");
 								setOpen(null);
 							}

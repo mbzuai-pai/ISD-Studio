@@ -811,7 +811,7 @@ test.describe("confirm dialog", () => {
 			name: "Remove notes.md from this project?",
 		});
 		await expect(dialog).toBeVisible();
-		await expect(dialog).toContainText("This cannot be undone.");
+		await expect(dialog).toContainText("You can bring it back from History.");
 		await expect.poll(() => focused(page)).toMatchObject({ text: "Keep it" });
 		await page.keyboard.press("Enter");
 		await expect(dialog).toHaveCount(0);
@@ -819,9 +819,9 @@ test.describe("confirm dialog", () => {
 			"Last action: kept (remove)",
 		);
 
-		await dialogs.getByRole("button", { name: "Replace a version…" }).click();
+		await dialogs.getByRole("button", { name: "Restore a version…" }).click();
 		await expect(
-			page.getByRole("dialog", { name: /Replace Figure-2 v3/ }),
+			page.getByRole("dialog", { name: "Restore Figure-2 to version 2?" }),
 		).toBeVisible();
 		// A press on the scrim, outside the dialog, once the dialog is ready: the safe choice has focus.
 		await expect
@@ -831,11 +831,11 @@ test.describe("confirm dialog", () => {
 		await page.mouse.click(4, 4);
 		await expect(page.getByRole("dialog")).toHaveCount(0);
 		await expect(said(page, "Confirm dialog")).toHaveText(
-			"Last action: kept (replace)",
+			"Last action: kept (restore)",
 		);
 	});
 
-	test("confirming runs: it shows it is working, ignores Escape meanwhile, says what failed, and retries", async ({
+	test("confirming runs: it shows it is working, keeps Close usable, says what failed and where to look, and tries again", async ({
 		page,
 	}) => {
 		await openGallery(page);
@@ -847,20 +847,54 @@ test.describe("confirm dialog", () => {
 		await page.keyboard.press("Tab");
 		await expect.poll(() => focused(page)).toMatchObject({ text: "Stop job" });
 		await page.keyboard.press("Enter");
-		const confirm = dialog.getByRole("button", { name: /Stop job|Retry/ });
+		const confirm = dialog.getByRole("button", { name: "Stop job" });
 		await expect(confirm).toHaveAttribute("aria-busy", "true");
-		await page.keyboard.press("Escape");
-		await expect(dialog).toBeVisible();
+		// While it works the safe button reads "Close" and is usable, and a line says closing does not cancel.
+		const close = dialog.getByRole("button", { name: "Close" });
+		await expect(close).toBeVisible();
+		await expect(close).not.toHaveAttribute("aria-disabled", "true");
+		await expect(dialog).toContainText("Closing it does not cancel");
 
 		await expect(dialog.getByRole("alert")).toHaveText(
-			"Job 14 did not answer. It may still be running.",
+			"Studio did not hear back from Job 14. It may still be running. Its row in Jobs shows its state.",
 		);
-		await expect(dialog.getByRole("button", { name: "Retry" })).toBeVisible();
-		await expect.poll(() => focused(page)).toMatchObject({ text: "Retry" });
+		// Failed: Close and Try again.
+		await expect(
+			dialog.getByRole("button", { name: "Try again" }),
+		).toBeVisible();
+		await expect(dialog.getByRole("button", { name: "Close" })).toBeVisible();
+		await expect.poll(() => focused(page)).toMatchObject({ text: "Try again" });
 		await page.keyboard.press("Enter");
 		await expect(dialog).toHaveCount(0);
 		await expect(said(page, "Confirm dialog")).toHaveText(
 			"Last action: confirmed (stop)",
+		);
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({ text: "Stop a job…" });
+	});
+
+	test("Escape while the action works closes the window and does not cancel what was started", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const dialogs = section(page, DARK, "Confirm dialog");
+		await dialogs.getByRole("button", { name: "Stop a job…" }).focus();
+		await page.keyboard.press("Enter");
+		const dialog = page.getByRole("dialog", { name: "Stop job 14?" });
+		await page.keyboard.press("Tab");
+		await page.keyboard.press("Enter");
+		await expect(
+			dialog.getByRole("button", { name: "Stop job" }),
+		).toHaveAttribute("aria-busy", "true");
+		await page.keyboard.press("Escape");
+		await expect(dialog).toHaveCount(0);
+		await expect(said(page, "Confirm dialog")).toHaveText(
+			"Last action: closed (the stop carries on)",
+		);
+		// The request was not cancelled: it ends after the window has gone.
+		await expect(said(page, "Confirm dialog")).toHaveText(
+			"Last action: the stop got no answer (the dialog was closed)",
 		);
 		await expect
 			.poll(() => focused(page))
