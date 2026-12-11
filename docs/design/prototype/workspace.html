@@ -686,6 +686,7 @@ const WORDS = {
   effect: ["In effect", "Nobody has undone this change or changed it since the turn made it."],
   stale: ["Stale", "Points at an earlier version; a newer one exists. The reference names the version it was made on, and the agent reads that one."],
   preset: ["Preset", "What Codex may do in this session without asking you."],
+  network: ["Network", "Commands that Codex runs cannot reach the network. Codex may ask to run one outside the sandbox, and you decide. An exception is a command you allowed for this session."],
   signedin: ["Signed in", "Codex is using your own OpenAI account. What you send goes to OpenAI under that account; Studio does not see your password."],
   tokens: ["Tokens", "Pieces of text that Codex reads and writes, about three quarters of a word each. The number is what Codex reported for this turn."],
   s1: ["Session 1", "Session 1 in this project: the Codex conversation that made this. Its tag stays the same when you rename it."],
@@ -1008,7 +1009,7 @@ function renderTopDots() {
   if (S.view === "agent" || MODE() !== "narrow") S.unreadTurn = false;
   updateTitle(); renderStatus(); renderTabsDot();
 }
-const netText = () => (S.grants.some((g) => g.net) ? "Network: asks first · " + S.grants.filter((g) => g.net).length + " exception" + (S.grants.filter((g) => g.net).length > 1 ? "s" : "") + " (" + S.grants.filter((g) => g.net).map((g) => g.net).join(", ") + ", this session)" : "Network: asks first");
+const netText = () => (S.grants.some((g) => g.net) ? "Network: off · " + S.grants.filter((g) => g.net).length + " exception" + (S.grants.filter((g) => g.net).length > 1 ? "s" : "") + " (this session)" : "Network: off");
 function renderStatus() {
   const sb = $("#status"); if (!sb) return; const n = pendingN(), g = S.grants.length;
   const items = [
@@ -1016,8 +1017,8 @@ function renderStatus() {
     { id: "jobs", icon: "cog", lb: "Jobs: " + S.jobs + " running", ct: "Jobs " + S.jobs, order: 4, w: "job" },
     { id: "req", icon: "flag", lb: n ? n + " request" + (n > 1 ? "s" : "") + " waiting" : "Requests: none waiting", ct: "Requests " + n, always: 1, cls: n ? "wait" : "", w: "requests" },
     { id: "rt", icon: "spark", lb: "Codex · signed in", ct: "Codex", order: 3, w: "signedin" },
-    { id: "perm", icon: "shield", lb: "Preset: Default · " + g + " approval" + (g === 1 ? "" : "s"), ct: "Approvals " + g, order: 2, w: "preset" },
-    { id: "net", icon: "net", lb: netText(), ct: "Network", order: 1 },
+    { id: "perm", icon: "shield", lb: "Preset: Standard · " + g + " approval" + (g === 1 ? "" : "s"), ct: "Approvals " + g, order: 2, w: "preset" },
+    { id: "net", icon: "net", lb: netText(), ct: "Network", order: 1, w: "network" },
   ];
   const leave = items.filter((i) => i.order).sort((a, b) => a.order - b.order); let hidden = 0;
   const icons = innerWidth < 480; sb.classList.toggle("icons", icons);
@@ -2447,7 +2448,7 @@ async function scriptArea(t) {
 const REFS = {}; let refN = 0, xN = 0, qN = 0;
 const mkRef = (o) => { const id = "r" + ++refN; REFS[id] = o; return id; };
 const tok = (o) => "[[" + mkRef(o) + "]]";
-const PRESET = { d: "Reads, writes and runs commands inside the project folder without asking. Asks before using the network or leaving the folder.", r: "Reads. Asks before writing or running anything.", n: "Asks nothing." };
+const PRESET = { d: "Reads, writes and runs commands inside the project folder without asking, and commands can read files outside it. Asks before writing outside it or using the network.", a: "Reads. Asks before writing, running other commands or using the network.", r: "Reads, and runs commands that only read. Refuses everything else and asks nothing.", n: "No sandbox and no questions: the agent can do whatever your account can." };
 const T = { shared: true, sel: null, view: true, extras: [], offer: null, offerKind: null, prior: null, noSel: false, noView: false };
 const WF = [{ name: "Characterise an SAE feature across the dataset", text: "Characterise SAE feature 14647 across the dataset: where is it high, and is that region conserved? Make a figure." }, { name: "Compare two stems", text: "Compare Stem 2 and Stem 3 of RNA-001: sequence, SHAPE reactivity and the SAE features." }];
 const refIcon = (o) => (o.area ? "chart" : o.rows ? "table" : o.kind === "mark" ? "spark" : o.kind === "view" ? "eye" : o.kind === "sel" ? "seq" : { rec: "seq", fig: "chart", code: "file", ds: "table" }[(o.tab || "").split(":")[0]] || "file");
@@ -2630,7 +2631,7 @@ function initComposer() {
   $("#comp").addEventListener("click", (e) => {
     const b = e.target.closest("button"); if (!b) return;
     if (b.id === "bSend") send(); else if (b.id === "bStop") stopTurn("button"); else if (b.id === "mdl") popover(b, [{ h: "Model" }, { k: "gpt-5.5", label: "gpt-5.5", checked: S.model === "gpt-5.5" }, { k: "gpt-5.5-mini", label: "gpt-5.5-mini", checked: S.model === "gpt-5.5-mini" }, { t: "A change applies from the next turn." }], (k) => { S.model = k; renderComposer(); tell("Model: " + k + ", from the next turn"); focusEl("#mdl"); }, { label: "Model" });
-    else if (b.id === "prs") popover(b, [{ h: "Preset" }, { k: "d", label: "Default", checked: true, block: 1, sub: PRESET.d }, { k: "r", label: "Read only", checked: false, block: 1, sub: PRESET.r }, { k: "n", label: "Without sandbox or prompts", checked: false, block: 1, sub: PRESET.n }], (k) => { if (k === "d") tell("Preset: Default"); else notPart(); focusEl("#prs"); }, { label: "Preset" });
+    else if (b.id === "prs") popover(b, [{ h: "Preset" }, { k: "r", label: "Read only", checked: false, block: 1, sub: PRESET.r }, { k: "a", label: "Ask first", checked: false, block: 1, sub: PRESET.a }, { k: "d", label: "Standard", checked: true, block: 1, sub: PRESET.d }, { k: "n", label: "Without sandbox or prompts", checked: false, block: 1, sub: PRESET.n }], (k) => { if (k === "d") tell("Preset: Standard"); else notPart(); focusEl("#prs"); }, { label: "Preset" });
     else if (b.id === "att") popover(b, [{ k: "p", label: "From the project…" }, { k: "c", label: "From this computer…" }], (k) => { if (k === "p") { edEl().focus(); insertAtCaret("@"); } else notPart(); }, { label: "Attach" });
   });
   $("#cstrip").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; if (b.id === "cSend") send(); else if (b.id === "cCnt") setView("agent", focusComposer); else if (b.dataset.cs === "stop") stopTurn("button"); else if (b.dataset.cs === "show") goRequest(); });
@@ -2650,9 +2651,9 @@ function focusComposer() {
 }
 function renderComposer() {
   if (!window.__ready) return; const run = S.running, reason = sendReason(), first = S.first, wait = run && run.status === "waiting", n = pendingN();
-  const note = $("#firstNote"), NOTE = "This message and its context go to OpenAI through Codex, under your own account. Under the preset Default the agent reads, writes and runs commands inside this project folder without asking, and what it reads goes to OpenAI too. It asks before using the network or leaving the folder."; note.hidden = !first; if (first) note.textContent = NOTE; const cn = $("#cNote"); if (cn) { cn.hidden = !first; cn.textContent = first ? NOTE : ""; }
+  const note = $("#firstNote"), NOTE = "This message and its context go to OpenAI through Codex, under your own account. Under the preset Standard the agent reads, writes and runs commands inside this project folder without asking, and what it reads goes to OpenAI too. Commands can also read files outside the folder. It asks before writing outside it or using the network."; note.hidden = !first; if (first) note.textContent = NOTE; const cn = $("#cNote"); if (cn) { cn.hidden = !first; cn.textContent = first ? NOTE : ""; }
   $("#agent").dataset.run = run ? "1" : "0";
-  setHTML($("#cfoot"), `<div class="cf1"><button class="mini" id="mdl" data-fid="mdl" aria-haspopup="menu">Codex · ${S.model} ${ic("down", "s")}</button><button class="mini" id="prs" data-fid="prs" data-peek="w:preset" aria-haspopup="menu">Preset: Default ${ic("down", "s")}</button><button class="mini" id="att" data-fid="att" aria-haspopup="menu">${ic("plus", "s")}Attach</button></div><div class="cf2">${reason ? `<span class="rsn" id="why">${reason}</span>` : run ? `<span class="rsn" id="why3">Sent when this turn ends</span>` : ""}<span class="go"><button class="btn sm" id="bStop" data-fid="bStop"${run ? "" : ' disabled aria-hidden="true" tabindex="-1"'}>${ic("stop", "s")}Stop <kbd>${kl(".")}</kbd></button><button class="btn primary" id="bSend" data-fid="bSend" aria-disabled="${!!reason}" ${reason ? 'aria-describedby="why"' : run ? 'aria-describedby="why3"' : ""}>${first ? "Send to Codex" : "Send"}</button></span></div>`);
+  setHTML($("#cfoot"), `<div class="cf1"><button class="mini" id="mdl" data-fid="mdl" aria-haspopup="menu">Codex · ${S.model} ${ic("down", "s")}</button><button class="mini" id="prs" data-fid="prs" data-peek="w:preset" aria-haspopup="menu">Preset: Standard ${ic("down", "s")}</button><button class="mini" id="att" data-fid="att" aria-haspopup="menu">${ic("plus", "s")}Attach</button></div><div class="cf2">${reason ? `<span class="rsn" id="why">${reason}</span>` : run ? `<span class="rsn" id="why3">Sent when this turn ends</span>` : ""}<span class="go"><button class="btn sm" id="bStop" data-fid="bStop"${run ? "" : ' disabled aria-hidden="true" tabindex="-1"'}>${ic("stop", "s")}Stop <kbd>${kl(".")}</kbd></button><button class="btn primary" id="bSend" data-fid="bSend" aria-disabled="${!!reason}" ${reason ? 'aria-describedby="why"' : run ? 'aria-describedby="why3"' : ""}>${first ? "Send to Codex" : "Send"}</button></span></div>`);
   const cc = $("#cCnt"); if (cc) { const c = trayCount(); const key = T.sel ? T.sel.sel.res + ":" + rrA(T.sel.sel.ranges) : ""; if (key !== T.key) { T.key = key; if (key) { T.addedAt = Date.now(); clearTimeout(T.addT); T.addT = setTimeout(() => renderComposer(), 4100); } } const add = T.sel && Date.now() - (T.addedAt || 0) < 4000 ? " · Added" : ""; cc.innerHTML = `${ic("plus", "s")}${c} chip${c === 1 ? "" : "s"}${add}`; cc.setAttribute("aria-label", c + " context chip" + (c === 1 ? "" : "s") + (add ? ", the selection was added" : "") + ". Open the agent view"); }
   const cs = $("#cSend"); if (cs) { cs.setAttribute("aria-disabled", !!reason); cs.innerHTML = first ? "Send to Codex" : "Send"; cs.setAttribute("aria-label", first ? "Send to Codex" : "Send"); cs.title = reason; }
   const lv = $("#cLive"); if (lv) setHTML(lv, `${run ? `<i class="pulse ${wait ? "still" : ""}"></i><span>${wait ? "Waiting for your decision" : "Running"}: ${esc(run.liveText || "")}</span><button class="btn sm" data-cs="stop" data-fid="csStop">Stop</button>` : ""}${n ? `<span>${n} request${n === 1 ? "" : "s"} waiting</span><button class="lnk" data-cs="show" data-fid="csShow">Show</button>` : ""}${reason && !run && !n ? `<span class="quiet" id="why2">${reason}</span>` : ""}`);
@@ -2761,7 +2762,7 @@ function setFollow(on, why) {
 }
 function permsHTML() {
   const gl = S.grants.length ? `<ul class="pl">${S.grants.map((g) => `<li><div><b class="mono">${esc(g.text)}</b><p class="cap quiet" id="pc-${g.id}">Covers exactly this command, in the project folder · given ${g.time}</p></div><button class="btn sm" data-rev="${g.id}" data-fid="rev:${g.id}" aria-describedby="pc-${g.id}" aria-label="Revoke the approval for ${esc(g.text)}">Revoke</button></li>`).join("")}</ul>` : `<p class="quiet">Nothing is approved for this session. “Allow once” leaves nothing behind.</p>`;
-  return `<h4>Approved for this session</h4>${gl}<h4>Workspace access</h4><div class="prow"><button class="swt" id="permView" role="switch" aria-checked="${T.shared}" aria-describedby="permViewD" data-fid="permView">Agent sees your view <span class="oo">${T.shared ? "On" : "Off"}</span><i></i></button></div><p class="cap quiet" id="permViewD">${T.shared ? "The agent may read the names of the tabs you have shown, the tab in front and your selection." : "The agent cannot read your view. + Selection and + Your view add them to a single message."}</p><p class="cap quiet">Studio's tools: read, create artifacts.</p><p class="cap quiet">Preset: Default. ${PRESET.d} An allowed command could still do more than it says: Studio does not fence the agent in yet.</p>`;
+  return `<h4>Approved for this session</h4>${gl}<h4>Workspace access</h4><div class="prow"><button class="swt" id="permView" role="switch" aria-checked="${T.shared}" aria-describedby="permViewD" data-fid="permView">Agent sees your view <span class="oo">${T.shared ? "On" : "Off"}</span><i></i></button></div><p class="cap quiet" id="permViewD">${T.shared ? "The agent may read the names of the tabs you have shown, the tab in front and your selection." : "The agent cannot read your view. + Selection and + Your view add them to a single message."}</p><p class="cap quiet">Studio's tools: read, create artifacts.</p><p class="cap quiet">Preset: Standard. ${PRESET.d} An allowed command could still do more than it says: Studio does not fence the agent in yet.</p>`;
 }
 function openPerms(anchor) {
   const el = popDialog(anchor, { id: "perm", title: "Permissions of this session", body: `<div id="permBody">${permsHTML()}</div>`, align: "right", opener: anchor });
@@ -2869,7 +2870,7 @@ function msgHTML(m) {
 }
 /* while a request waits, every group is folded to one line, so that the agent's last sentence shows above the card */
 const grpOpen = (t, g) => (g.userOpen != null ? g.userOpen : t.status === "waiting" ? false : (t.cur === g && t.status === "running") || g.rows.some((r) => r.st === "failed" || r.st === "denied"));
-const HOW = { free: "Not asked: inside the project folder (preset Default)", once: "You allowed this once", session: "You allowed this for the session", grant: "Allowed by your session approval", view: "Not asked: Agent sees your view is on", denied: "You denied this", waiting: "Asked: waiting for your answer" };
+const HOW = { free: "Not asked: inside the project folder (preset Standard)", once: "You allowed this once", session: "You allowed this for the session", grant: "Allowed by your session approval", view: "Not asked: Agent sees your view is on", denied: "You denied this", waiting: "Asked: waiting for your answer" };
 const howOf = (r) => (r.st === "waiting" ? HOW.waiting : HOW[r.how || "free"]);
 const isFile = (r) => (r.kind === "write" ? r.file !== false : !!r.file);
 const cmdCountText = (s) => { const p = []; if (s.cmds) p.push(`${s.cmds} command${s.cmds > 1 ? "s" : ""}${s.failed ? `, ${s.failed} failed` : ""}`); if (s.denied) p.push(s.cmds ? `${s.denied} denied` : `${s.denied} command${s.denied > 1 ? "s" : ""} denied`); return p.join("; "); };
@@ -3008,7 +3009,7 @@ function ask(t, spec) {
     t.abort = () => { r.done = true; r.answer = "cancelled"; t.abort = null; rej(STOP); }; renderTurns(); S.titleFlag = S.titleFlag || document.hidden || !document.hasFocus(); updateTitle(); announceReq(r);
   });
 }
-const cmdReq = (cmd, reason) => ({ type: "cmd", short: cmd, source: "Agent · s1 (Codex) asks to run a command", cmd, dl: [["Runs in", "the project environment (.venv)"], ["Needs", "network: pypi.org · installs " + cmd.split(" ")[2].split("==")[0] + " and what it depends on"], ["Agent's reason", `“${reason}” <span class="quiet">(the agent's words)</span>`]] });
+const cmdReq = (cmd, reason) => ({ type: "cmd", short: cmd, source: "Agent · s1 (Codex) asks to run a command", cmd, dl: [["Runs in", "the project environment (.venv)"], ["Needs", "to run outside the sandbox · installs " + cmd.split(" ")[2].split("==")[0] + " and what it depends on"], ["Agent's reason", `“${reason}” <span class="quiet">(the agent's words)</span>`]] });
 function addGrant(t, cmd) { const g = { id: "g" + ++gN, text: cmd, cmd, time: nowT() }; S.grants.push(g); renderAHead(); renderStatus(); return g; }
 /* run one install through the request and its answers; returns "ok" | "denied" */
 const PKGDEPS = { "umap-learn": ["numba 0.60.0", "pynndescent 0.5.13", "llvmlite 0.43.0"] };
@@ -3123,7 +3124,7 @@ async function script3(t) {
   if (f && figMethod() === "pca") {
     prose(t, `<p>Before I rely on PCA again, I will check that scikit-learn is still there.</p>`);
     await doRow(t, g, { kind: "cmd", cmd: 1, text: 'python -c "import sklearn; print(sklearn.__version__)"', ms: 900, lines: [], out: "1.5.2" });
-    prose(t, `<p>scikit-learn 1.5.2 is installed. The check ran without asking, because the preset Default lets commands run inside the project folder. The scripted turns of this prototype are a figure, a change to it, and, once you have saved a caption of your own, a question that outlives its turn.</p>`); return;
+    prose(t, `<p>scikit-learn 1.5.2 is installed. The check ran without asking, because the preset Standard lets commands run inside the project folder. The scripted turns of this prototype are a figure, a change to it, and, once you have saved a caption of your own, a question that outlives its turn.</p>`); return;
   }
   prose(t, `<p>Before I rely on UMAP again, I will check that the pinned version is still there.</p>`);
   const r = await installStep(t, g, "umap-learn==0.5.7", "Checking that the pinned version is installed.", { already: true });
