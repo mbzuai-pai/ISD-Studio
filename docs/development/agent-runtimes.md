@@ -154,50 +154,32 @@ These Codex statements in ADR 0002 rest on the sources or on a stand-in, not on 
 - **Discovery and versions**
   - F09: A real launch from the macOS Finder (A02 stripped the PATH instead).
   - F09: Finding `codex` from the frozen service on Linux, and restoring the library path for the child (`child_env()` was checked on macOS with made-up variables).
-  - A04: A tested version range above 0.160.1; 0.177.0, the newest release, was not run.
+  - A04: A tested version range above 0.160.1; 0.177.0, the newest release, was not run. The adapter's range is `>=0.160.1,<0.161.0` until another build is run.
   - A04: Starting `codex.exe` rather than an npm `.cmd` shim on Windows.
 - **Processes (section 3)**
   - A04: `PR_SET_PDEATHSIG` with `SIGTERM`, and the closed input pipe, on Linux. The process layer sets it and fails to start a runtime where it cannot. On CI's Linux runner, with Python 3.11 and with 3.14, the setting read back as 15; the signal reached the stand-in runtime in all 80 killed-service runs of two CI runs, counted once to three times in each (lower bounds; see [choice 7](#what-the-process-layer-chose-a04)); and in all 20 repeats of each of the three killed-service tests, the runtime got `SIGTERM`, and where it acts on it, it and its command ended. The failures seen there before were a deadlock in the test's stand-in runtime, which two SIGTERMs, or a closed input and one, could cause (fixed, with a test of each route). Still unproven: that a real Codex or Claude Code survives two or three SIGTERMs in quick succession, and any Linux kernel other than the runner's.
   - A04, first: How a Codex command is stopped on Windows at all: the stop in section 3 uses POSIX process groups and signals. [The process layer answers it](#what-the-process-layer-chose-a04): one job object for each runtime. It is written and has not run on Windows. A command started with `CREATE_BREAKAWAY_FROM_JOB` does not leave the job, because the job does not allow breakaway (whether its start fails instead is unproven); nothing seen says Codex starts one that way. What can leave the job is a process that another, already running process starts on the runtime's behalf (a COM server, Task Scheduler, WMI, a `start` or `ShellExecute` handled by a running Explorer or browser): the first Windows turn should look for one.
-  - A04: The `SIGKILL` fallback after the grace period, and ending the recorded command groups. The process layer does both against a stand-in runtime on macOS; against a real Codex it is the adapter's.
-  - A04: Whether a `commandExecution` item's `processId` is the command's process or its group leader.
-  - A04: How an approved command's group is found while its `processId` is unknown: the scan of the app-server's descendants after an `accept`, and the start-time rule for recorded groups.
-  - A04: Resuming after a stop that ended a running command: A02 resumed only after a killed service whose command was still waiting for approval, so "the turn shows as interrupted" rests on that one case.
-  - A04, first: `turn/interrupt` during a long MCP tool call, such as ISD's tool waiting on an ADR 0003 approval, and the grace period after which the adapter closes the app-server.
-  - A04: Whether the app-server sends `turn/completed` before it exits on `SIGTERM`; if it does, the adapter uses that and the core emits no `turn.ended` of its own.
-  - A04: `SIGKILL` of the app-server alone while a turn's command runs.
-  - A04: Interrupting the turn and then signalling the command's own group.
   - A06: The short-lived Codex process for `account/read`, `model/list`, `config/read` and sign-in, and a session's process learning of a sign-in only through `account/updated`.
 - **Sign-in (section 4)**
   - A06: A completed `chatgpt` or `chatgptDeviceCode` sign-in (the URL was not opened, the code not entered).
   - A06: The panel polling `auth_status` while a sign-in is pending.
 - **Configuration and MCP (sections 6 and 7)**
-  - A04: The "Studio configuration only" entries on `thread/resume` and `thread/fork` (A02 sent them on `thread/start` only).
-  - A04: That the user's rules, hooks and profiles still apply under "Studio configuration only".
-  - A04: "Studio configuration only" in a folder the user already trusts whose own `.codex/config.toml` defines a server.
-  - A04: The hooks and execution policies of a project's own `.codex/` folder under Studio's `untrusted` entry.
-  - A04: `tool_timeout_sec` above ADR 0003's wait limit (tried at 30 s and 120 s only).
+  - A04: That the user's rules, hooks and profiles still apply under "Studio configuration only". A `forbidden` rule for `touch` in the home's `rules/default.rules` did not stop an escalated `touch` from reaching the client as an approval request, so that test showed nothing either way (the rule's form or place may be wrong).
+  - A04: The hooks and execution policies of a project's own `.codex/` folder under Studio's `untrusted` entry. Its MCP server was not started (below), which says the folder's configuration layer is off; hooks and rules were not run.
+  - A04: `tool_timeout_sec` above ADR 0003's wait limit. 7200 s was accepted and a 2 s call completed; no call longer than A02's 120 s was run.
   - D06 and F02: A user-authorised server's secret in a signed-in Codex home, once the maintainer has checked one (ADR 0002, section 6).
-  - A04: `approvalsReviewer: "user"` against a real `config.toml` that sets `auto_review` (stood in with `-c`).
 - **Policy (section 7)**
-  - A04: The `full` preset.
-  - A04: Under `project`, on each system for which the adapter reports `project_preset`, a write to the session's temporary folder runs without asking and a write to the system's temporary folders is blocked. In A02 the prototype sent `workspaceWrite` without excluding the temporary folders, and 0.160.1 answered with `excludeTmpdirEnvVar` and `excludeSlashTmp` both false; neither exclusion, nor a write to a temporary folder, was tried.
   - F03: Every preset on Linux and Windows.
-  - A04: A change of `network` within a session, by resuming the thread in a new process with a new `config`.
-  - A04: A change of preset carried on the next `turn/start`, from `full` to a tighter preset above all; if 0.160.1 keeps the thread's `danger-full-access`, the adapter resumes the thread in a new process with the new `sandbox`, as for `network`.
   - F03: `network_proxy`.
 - **Approvals (section 8)**
   - A04: A `permissions` request: a partial grant and an empty grant.
   - A04: A `user-input` request: `isBlocking: false` and empty answers.
-  - A04: Voiding a file change, a permissions request, an elicitation or a user-input request when the turn is stopped.
-  - A04: The "already ended" error from `turn/interrupt` after a refusal that ended the turn.
-  - A04: Refusing pending requests and closing the process when a session ends (A02 recorded only a killed service).
+  - A04: Voiding a file change, a permissions request, an elicitation or a user-input request when the turn is stopped. Only a command approval was stopped on a real Codex (below); the others rest on A02's recordings and the fake. A stand-in model cannot raise a file change or a permissions request (0.160.1 offered no tool for either), and `request_user_input` is offered in Plan mode only.
   - F04: A workspace approval answered through the service.
   - A04: Sending nothing after a service restart, on Linux and Windows.
 - **Events (section 9)**
   - A04: Reasoning events.
   - A08: Plan events.
-  - A04: `item/mcpToolCall/progress` for a slow MCP tool.
   - A04: `item/fileChange/patchUpdated`.
 - **Interface (section 2)**
   - A08: `review/start` and `thread/compact/start` through `call()`.
@@ -209,6 +191,26 @@ These Codex statements in ADR 0002 rest on the sources or on a stand-in, not on 
   - B04: The delay with a long job in another process (M4 measured one in the service's process only).
 - **Recovery (section 11)**
   - A04: Opening a session read-only from its event log after its Codex thread was deleted.
+
+### What A04 measured on Codex 0.160.1
+
+A04 ran the real `codex app-server` 0.160.1 on macOS in an isolated, signed-out Codex home. The model provider was replaced by a stand-in server on the loopback interface that answered each request with a scripted reply: text, a call of `exec_command`, or a call of an MCP tool. No model was called and no account was used, so these figures say how the app-server behaves around a turn, not how a model does. Each is from 3 to 16 runs on one machine. The measurements that bear on the adapter's constants and flags are these.
+
+| Question | Result |
+| --- | --- |
+| How long `turn/interrupt` takes | `turn/completed` with status `interrupted` followed the request within 11 to 30 ms in 16 of 16 runs: the model's reply held (5), a command running (5), an approval pending and unanswered (3), and an MCP tool call waiting (3). The process layer's `INTERRUPT_GRACE` is 1 s, thirty times the slowest; it was a guess of 5 s. The interrupt does not end a running command: the command's process was alive after its turn ended, and ending its group ended it. |
+| `processId` of a `commandExecution` | A string that is not the ID of any process: while the command ran it was neither alive nor among the app-server's descendants (two runs). It is Codex's own handle, so the adapter does not use it and finds a command's group by scanning the app-server's descendants. ADR 0002, section 3, says the group comes from the `processId` when the item has one; on 0.160.1 that does not work. A command that needed no approval was scanned; an approved one runs through the same path and was not run separately. |
+| Closing the input and `SIGTERM` to the app-server's group | The app-server exited with code 0 in 19 ms with a command running (the command ended with it), in 0.33 s with an approval pending, and in 0.56 s with a turn in progress. It sent no `turn/completed` in any of them, only the end of its output, so the adapter itself ends the turn as `interrupted`. `EXIT_GRACE` stays at 3 s, five times the slowest. |
+| `SIGKILL` of the app-server alone, with a command running | The command, in a group of its own, kept running; ending its recorded group ended it. |
+| Resuming after a stop that ended a running command | The thread was `idle`, the stopped turn was stored as `interrupted` with only its user message, and the next turn on the thread completed. |
+| A pending request when the session ends | Answering `cancel` ended the turn as `interrupted` in 15 ms. Closing the app-server with an approval pending ended it cleanly. A second `turn/interrupt` after the turn ended was refused with code -32600, "no active turn to interrupt". |
+| MCP tool calls | An interrupt during a 60 s call of a stand-in server's tool ended the turn in 15 to 28 ms. `tool_timeout_sec = 7200` was accepted. No `item/mcpToolCall/progress` was sent for a 12 s call whose server sent progress every 5 s. |
+| "Studio configuration only" | A server defined in the user's `config.toml` did not start with `enabled = false` in the thread `config` of `thread/start`, `thread/resume` or `thread/fork`, and started without it. In a folder that the user's `config.toml` trusts, whose own `.codex/config.toml` defines a server, the entry `projects.<root>.trust_level = "untrusted"` kept that server from starting too; without it both started. A server given with `-c` is not the user's configuration, and `enabled = false` for it in the thread `config` is refused (`invalid transport`); Studio starts Codex without user `-c` arguments. |
+| `approvalsReviewer: "user"` | With `approvals_reviewer = "auto_review"` in the home's `config.toml`, an escalated command's approval request still reached the client. |
+| Presets, in the sandbox | `project` as the adapter sends it (`workspaceWrite` with the session's temporary folder as a writable root, `excludeTmpdirEnvVar` and `excludeSlashTmp` true, and `TMPDIR` of the app-server set to that folder): writes into the project and the session's temporary folder ran, writes into the system's temporary folder and to a folder outside the project were refused with no request, as `command/exec` and as a command of a real turn. `full` wrote to all four places, `read-only` to none. |
+| Preset and network change | The sandbox policy rides on `turn/start` and took effect each time: on one thread, `full`, `read-only`, `full` and `project` in four turns; and, with `workspaceWrite`, network off, on and off in three turns (a loopback request failed, succeeded, failed). The thread's own `danger-full-access` was not kept. The adapter still resumes the thread in a new process for a change of preset or network, because the thread's `web_search` setting cannot be changed on a turn (not measured); that is safe and slower. |
+
+The adapter reports `project_preset` and `full_preset` on macOS because of this, and not on another system. Nothing here ran on Linux or Windows, with another Codex version, from the Finder, with a signed-in home, or against a real model.
 
 A04 also defines how the adapter tells the core about a planned exit, and which turn was open (ADR 0002, section 3).
 
