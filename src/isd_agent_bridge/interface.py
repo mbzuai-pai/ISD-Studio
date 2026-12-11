@@ -39,7 +39,12 @@ class BridgeModel(BaseModel):
     ``.network``, ``McpServer.origin`` and ``.transport``, ``ApprovalReply.scope``,
     an attachment's ``type``) must not fail the record: an unknown event kind is
     shown as a ``provider`` event, and an unknown preset or network setting is never
-    read as a looser one. That reader is decided when the store is built.
+    read as a looser one. More generally, an unknown value never grants more: a
+    session approval or grant of an unknown kind is not applied, and an MCP server of
+    an unknown origin or transport is not started. A record that is written back, such
+    as a row of the session index, keeps the fields and values it did not know, so
+    that an older Studio does not erase what a newer one wrote. That reader is decided
+    when the store is built.
 
     The rule behind it: a model that is read back from a project folder accepts the
     fields and values it does not know. The strict check stays where Studio creates

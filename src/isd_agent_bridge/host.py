@@ -52,10 +52,11 @@ class Authorize(Protocol):
     """ADR 0002, section 1: "`authorize`".
 
     ADR 0003's hook, ``authorize(command, actor, targets)``, answers ``allow``,
-    ``allow(limits)``, ``deny(reason)`` or ``ask(request)``. The workspace protocol has no
-    type for the targets or for the answer, and this module does not define protocol
-    types, so both travel as the service's own JSON: ``targets`` lists each resource the
-    command touches, and the return value is the decision. The bridge does not call this
+    ``allow(limits)``, ``deny(reason)`` or ``ask(request)``. Its ``targets`` are not
+    ``Command.targets``: each is a resource the command touches "with its current version
+    and the actor of that version" (ADR 0003, section 8), which the service works out and
+    the protocol package has no type for; ``Target`` is the caller's pin. So the targets
+    and the answer travel as the service's own JSON. The bridge does not call this
     to hand the person a question: the service does that and hands the request to the
     session (``WorkspaceApprovals``).
     """

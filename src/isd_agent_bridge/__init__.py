@@ -13,6 +13,11 @@ Notes for whoever builds on this package:
   from there accepts the fields and the values it does not know; the strict check
   stays where Studio creates the value. An unknown preset or network setting is never
   read as a looser one, and an unknown event kind is shown as a ``provider`` event.
+  More generally, an unknown value never grants more: a session approval or grant of
+  an unknown kind is not applied, and an MCP server of an unknown origin or transport
+  is not started. A record that is written back, such as a row of the session index,
+  keeps the fields and values it did not know, so that an older Studio does not erase
+  what a newer one wrote.
   The models here are strict (``extra="forbid"``), so the reader of the store does not
   use them as they are; ``BridgeModel`` lists which models and which closed sets are
   concerned. Nothing is stored yet; the piece that adds the store implements the rule.
