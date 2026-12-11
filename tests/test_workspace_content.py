@@ -8,11 +8,14 @@ MCP server behave as before" is shown without them.
 import errno
 import logging
 import os
+import re
 import shutil
 import sqlite3
 import sys
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -181,6 +184,296 @@ def test_both_generations_answer_every_call_alike(
     )
     assert new_answers[-4] == old_answers[-4] == ("ok", (3, [3]))
     assert os.environ["ISD_STUDIO_DATA_DIR"] == str(private_data_directory)
+
+
+# More that both generations can be compared on -----------------------------------------
+#
+# A dataset, experiment and artifact ID is the project's own in version 2.0 and the data
+# directory's in version 1.0, on purpose, so answers that carry one of them are compared by
+# their rank within the project.
+
+ODD_NAMES = [
+    "Ünï cødé 日本語",
+    "a/b\\c:d*e?",
+    "CON",
+    "x" * 300,
+    "..hidden",
+    "trailing. ",
+    "emoji 🧬",
+    "\u200b",
+    "A-B",
+    "A/B",
+    "  spaced   out  ",
+]
+ODD_FILES = [
+    "my data.csv",
+    "ünï.fasta",
+    "UPPER.CSV",
+    "a.b.c.tsv",
+    "x" * 250 + ".csv",
+    "con.csv",
+    "a:b.csv",
+    "dir/inner.csv",
+    "tab\tname.csv",
+    "emoji 🧬.csv",
+    "again.csv",
+    "again.csv",
+]
+
+
+def ranked(shown: Any) -> Any:
+    """A ``project`` answer with its dataset, experiment and artifact IDs made ranks."""
+    if not isinstance(shown, dict) or "datasets" not in shown:
+        return shown
+    datasets = {d["id"]: n for n, d in enumerate(shown["datasets"], 1)}
+    artifact_rank = 0
+    experiments = []
+    for n, experiment in enumerate(shown["experiments"], 1):
+        artifacts = []
+        for artifact in experiment["artifacts"]:
+            artifact_rank += 1
+            artifacts.append({**artifact, "id": artifact_rank})
+        experiments.append(
+            {
+                **experiment,
+                "id": n,
+                "dataset_id": datasets[experiment["dataset_id"]],
+                "artifacts": artifacts,
+            }
+        )
+    return {
+        **shown,
+        "datasets": [{**d, "id": datasets[d["id"]]} for d in shown["datasets"]],
+        "experiments": experiments,
+    }
+
+
+def table_text(filename: str) -> str:
+    suffix = Path(filename).suffix.lower()
+    if suffix in (".fasta", ".fa"):
+        return FASTA
+    return CSV.replace(",", "\t") if suffix == ".tsv" else CSV
+
+
+def several_projects(api: Surface, work: Path) -> list[Outcome]:
+    """Odd project names, odd file names, and datasets and experiments in several projects."""
+    outside = work / "several"
+    outside.mkdir(parents=True, exist_ok=True)
+    probe = outside / "probe.json"
+    probe.write_text("{}", encoding="utf-8")
+    answers: list[Outcome] = [
+        attempt(partial(api.create_project, n)) for n in ODD_NAMES
+    ]
+    projects = [a[1]["id"] for a in answers if a[0] == "ok"]
+    answers.append(attempt(api.list_projects))
+    assert len(projects) >= 3
+    real: dict[tuple[int, int], int] = {}
+    counts: dict[int, int] = {}
+    for index, filename in enumerate(ODD_FILES):
+        project = projects[index % 3]
+        outcome = attempt(
+            partial(
+                api.import_dataset,
+                project,
+                filename=filename,
+                text=table_text(filename),
+            )
+        )
+        if outcome[0] == "ok":
+            counts[project] = counts.get(project, 0) + 1
+            real[(project, counts[project])] = outcome[1]["id"]
+            outcome = ("ok", {**outcome[1], "id": f"dataset {counts[project]}"})
+        answers.append(outcome)
+    for (project, rank), dataset in real.items():
+        answers.append(attempt(partial(api.records, project, dataset, limit=2)))
+        source = attempt(partial(api.dataset_source, project, dataset))
+        answers.append(
+            ("ok", {**source[1], "id": f"dataset {rank}"})
+            if source[0] == "ok"
+            else source
+        )
+    for project in projects[:3]:
+        if (project, 1) not in real:
+            continue
+        experiment = attempt(
+            partial(
+                api.save_experiment,
+                project,
+                real[(project, 1)],
+                f"E{project}",
+                [("probe", "probe", probe)],
+            )
+        )
+        if experiment[0] != "ok":
+            answers.append(experiment)
+            continue
+        _, ids = experiment[1]
+        answers.append(
+            ("ok", ("experiment 1", [f"artifact {n}" for n, _ in enumerate(ids, 1)]))
+        )
+        shown = attempt(partial(api.artifact, project, ids[0]))
+        answers.append(
+            ("ok", {**shown[1], "id": "artifact 1"}) if shown[0] == "ok" else shown
+        )
+    for project in projects:
+        answers.append(attempt(partial(lambda p: ranked(api.project(p)), project)))
+    answers.append(attempt(api.list_projects))
+    return answers
+
+
+def test_several_projects_odd_names_and_odd_file_names_are_answered_alike(
+    private_data_directory: Path, tmp_path: Path
+) -> None:
+    old_answers = several_projects(Surface(v1), tmp_path / "work")
+    data = tmp_path / "new-data"
+    Registry(data).set_migration_parent(tmp_path / "projects")
+    content = Content(Projects(data))
+    try:
+        new_answers = several_projects(Surface(content), tmp_path / "work")
+        made = tmp_path / "projects"
+        folders = sorted(p.name for p in made.iterdir())
+        copies = list(made.glob("*/data/*.csv"))
+        leftovers = list(made.glob("*/data/.*"))
+    finally:
+        content.close()
+    assert len(old_answers) == len(new_answers) > 40
+    for number, (old, new) in enumerate(zip(old_answers, new_answers, strict=True)):
+        assert new == old, (
+            f"call {number}: version 2.0 answered {new}, version 1.0 {old}"
+        )
+    assert len(folders) == len(
+        ODD_NAMES
+    )  # one folder for each project, whatever its name
+    assert all(
+        kind == "ok" for kind, _ in new_answers
+    )  # all of it is accepted, in both
+    assert len(copies) == len(ODD_FILES) and not leftovers  # each dataset has its CSV
+
+
+def test_reads_of_every_project_of_version_1_are_answered_alike_after_it_is_migrated(
+    private_data_directory: Path, tmp_path: Path
+) -> None:
+    data = build_v1(private_data_directory, tmp_path / "outside")
+    ids = [data.ids[key] for key in ("alpha", "beta", "twin")]
+
+    def reads(api: Surface) -> list[Outcome]:
+        answers: list[Outcome] = [attempt(api.list_projects)]
+        for project in [*ids, 99]:
+            shown = attempt(partial(api.project, project))
+            answers.append(shown)
+            if shown[0] != "ok":
+                continue
+            for dataset in shown[1]["datasets"]:
+                d = dataset["id"]
+                answers += [
+                    attempt(partial(api.records, project, d)),
+                    attempt(partial(api.records, project, d, limit=2, offset=1)),
+                    attempt(partial(api.dataset_source, project, d)),
+                ]
+            for experiment in shown[1]["experiments"]:
+                for artifact in experiment["artifacts"]:
+                    answers.append(
+                        attempt(partial(api.artifact, project, artifact["id"]))
+                    )
+        # A dataset of another project is not one of this one, and an ID of nobody's is not.
+        answers += [
+            attempt(partial(api.records, ids[0], data.ids["beta_set"])),
+            attempt(partial(api.dataset_source, ids[1], data.ids["csv_set"])),
+            attempt(partial(api.artifact, ids[1], data.ids["artifact_probe"])),
+            attempt(partial(api.records, ids[0], 9999)),
+        ]
+        return [(kind, copied_paths(value)) for kind, value in answers]
+
+    old_answers = reads(Surface(v1))
+    Registry(private_data_directory).set_migration_parent(tmp_path / "projects")
+    content = Content(Projects(private_data_directory))
+    try:
+        new_answers = reads(Surface(content))
+        assert (
+            len(list((tmp_path / "projects").iterdir())) == 3
+        )  # each was migrated by its read
+    finally:
+        content.close()
+    assert len(old_answers) == len(new_answers) > 20
+    for number, (old, new) in enumerate(zip(old_answers, new_answers, strict=True)):
+        assert new == old, (
+            f"read {number}: version 2.0 answered {new}, version 1.0 {old}"
+        )
+
+
+def copied_paths(value: Any) -> Any:
+    """An artifact that version 1.0 kept under ``artifacts/<project>/`` is copied into the
+    project's ``results/`` by the migration, so its path names the copy: compare what comes
+    after the folder."""
+    if isinstance(value, dict):
+        return {
+            k: (
+                re.sub(r"^.*/(?:artifacts/\d+|results)/", "<copy>/", v)
+                if k == "path" and isinstance(v, str)
+                else copied_paths(v)
+            )
+            for k, v in value.items()
+        }
+    if isinstance(value, list):
+        return [copied_paths(v) for v in value]
+    if isinstance(value, tuple):
+        return tuple(copied_paths(v) for v in value)
+    return value
+
+
+def race(api: Surface, work: Path) -> dict[str, Any]:
+    """Six imports at once into one project: whatever order they take, the same datasets."""
+    api.create_project("Race")
+    names = [f"r{i}.csv" for i in range(6)]
+    tables = {name: f"id,sequence\n{name}-a,ACGU\n{name}-b,GGCC\n" for name in names}
+    with ThreadPoolExecutor(6) as pool:
+        outcomes = list(
+            pool.map(
+                lambda name: attempt(
+                    partial(api.import_dataset, 1, filename=name, text=tables[name])
+                ),
+                names,
+            )
+        )
+    assert all(kind == "ok" for kind, _ in outcomes), outcomes
+    by_name = {
+        name: value["id"] for name, (_, value) in zip(names, outcomes, strict=True)
+    }
+    return {
+        "ids": sorted(by_name.values()),
+        "records": {name: api.records(1, key) for name, key in by_name.items()},
+        "datasets": sorted(
+            (d["name"], d["record_count"]) for d in api.project(1)["datasets"]
+        ),
+    }
+
+
+def test_concurrent_imports_into_one_project_end_as_they_do_in_version_1(
+    private_data_directory: Path, tmp_path: Path
+) -> None:
+    old = race(Surface(v1), tmp_path / "work")
+    data = tmp_path / "new-data"
+    Registry(data).set_migration_parent(tmp_path / "projects")
+    content = Content(Projects(data))
+    try:
+        new = race(Surface(content), tmp_path / "work")
+        with content.projects.get(1).store.read() as db:
+            assert db.execute("SELECT count(*) FROM datasets").fetchone()[0] == 6
+        assert len(revisions(content, 1)) == 7  # the project, and one for each import
+        folder = content.projects.get(1).folder
+        with content.projects.get(1).store.read() as db:
+            files = dict(db.execute("SELECT name, file FROM datasets").fetchall())
+        for (
+            name,
+            file,
+        ) in files.items():  # each dataset's CSV is its own, whatever the order
+            text = (folder / file).read_text()
+            assert f"{name}-a,ACGU" in text and f"{name}-b,GGCC" in text, (name, text)
+        assert not list((folder / "data").glob(".*.tmp"))
+    finally:
+        content.close()
+    assert new == old
+    assert old["ids"] == [1, 2, 3, 4, 5, 6]
 
 
 # What is not the same, on purpose ------------------------------------------------------
