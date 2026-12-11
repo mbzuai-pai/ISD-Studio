@@ -5,9 +5,12 @@ API and compares every answer, including the errors: this is how "the SDK, the C
 MCP server behave as before" is shown without them.
 """
 
+import errno
+import logging
 import os
 import shutil
 import sqlite3
+import sys
 from collections.abc import Callable, Iterator
 from contextlib import closing
 from pathlib import Path
@@ -17,12 +20,14 @@ import pytest
 from legacy_data import CSV, FASTA, V1Data, build_v1, tree_hashes
 
 from isd_studio.bench import dataset_fingerprint
-from isd_studio.workspace import v1
-from isd_studio.workspace.content import LOCAL, Content
+from isd_studio.workspace import content as content_module
+from isd_studio.workspace import datafiles, v1
+from isd_studio.workspace import projects as projects_module
+from isd_studio.workspace.content import LOCAL, Content, ProjectsFolderError
 from isd_studio.workspace.lock import NotOwner
 from isd_studio.workspace.projects import Projects
 from isd_studio.workspace.registry import Registry
-from isd_studio.workspace.store import StoreReadOnly
+from isd_studio.workspace.store import StoreReadOnly, Transaction
 from isd_workspace_protocol import Revision, parse_ref
 
 Outcome = tuple[str, Any]
@@ -56,6 +61,11 @@ def scenario(api: Surface, work: Path) -> list[Outcome]:
     probe.write_text("{}", encoding="utf-8")
     report = outside / "report.md"
     report.write_text("# r", encoding="utf-8")
+    locked = outside / "locked.bin"  # exists, and nobody may read it
+    locked.unlink(missing_ok=True)
+    locked.write_bytes(b"secret")
+    if os.name != "nt":
+        locked.chmod(0)
     steps: list[Callable[[], Any]] = [
         api.list_projects,
         lambda: api.create_project("  Alpha  "),
@@ -95,6 +105,9 @@ def scenario(api: Surface, work: Path) -> list[Outcome]:
         lambda: api.import_dataset(1, path=on_disk, filename="a.csv", text="x"),
         lambda: api.import_dataset(1, path=work / "missing.csv"),
         lambda: api.import_dataset(99, filename="a.csv", text=CSV),
+        # The input is looked at before the project: a name that is no FASTA, CSV or TSV is
+        # refused for that, though there is no project 99 either.
+        lambda: api.import_dataset(99, filename="a.txt", text=CSV),
         lambda: api.import_dataset(1, filename="broken.fasta", text="ACGU\n"),
         lambda: api.import_dataset(
             1, filename="after-errors.csv", text="id,sequence\nq,AC\n"
@@ -127,10 +140,17 @@ def scenario(api: Surface, work: Path) -> list[Outcome]:
         lambda: api.artifact(1, 2),
         lambda: api.artifact(1, 3),
         lambda: api.artifact(99, 1),
+        # A file that is there and cannot be read is registered: version 1.0 never read it.
+        lambda: api.save_experiment(1, 1, "Locked", [("locked", "file", locked)]),
+        lambda: api.artifact(1, 3),
         lambda: api.project(1),
         api.list_projects,
     ]
-    return [attempt(step) for step in steps]
+    try:
+        return [attempt(step) for step in steps]
+    finally:
+        if os.name != "nt":
+            locked.chmod(0o600)  # so that the directory can be removed, and run again
 
 
 def test_both_generations_answer_every_call_alike(
@@ -152,6 +172,14 @@ def test_both_generations_answer_every_call_alike(
     assert (
         sum(1 for kind, _ in new_answers if kind == "raised") > 12
     )  # the errors are compared too
+    # Two answers that nothing else holds: a name that is no table is refused for that before
+    # the project (which does not exist) is looked for, and a file that is there but cannot be
+    # read is registered, because version 1.0 never read it.
+    assert old_answers[19] == (
+        "raised",
+        ("ValueError", "a.txt: expected a FASTA, CSV or TSV file"),
+    )
+    assert new_answers[-4] == old_answers[-4] == ("ok", (3, [3]))
     assert os.environ["ISD_STUDIO_DATA_DIR"] == str(private_data_directory)
 
 
@@ -408,3 +436,201 @@ def _datasets(shown: dict[str, object]) -> list[dict[str, Any]]:
     datasets = shown["datasets"]
     assert isinstance(datasets, list)
     return datasets
+
+
+# The folder for projects cannot be written -------------------------------------------------
+
+
+def _unwritable_folder(
+    kind: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Path:
+    """A folder for projects that cannot be made, three ways; its name is what the message
+    must give."""
+    if kind == "a file in the way":
+        blocker = tmp_path / "blocker"
+        blocker.write_text("not a folder")
+        return blocker / "inside"
+    if kind == "read-only":
+        if os.name == "nt" or os.geteuid() == 0:
+            pytest.skip("permissions do not apply here")
+        locked = tmp_path / "read-only"
+        locked.mkdir()
+        locked.chmod(0o500)
+        return locked / "projects"
+    full = tmp_path / "full-disk" / "projects"
+
+    def no_room(parent: Path, *_: object) -> Path:
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), str(parent))
+
+    monkeypatch.setattr(projects_module, "unique_folder", no_room)
+    return full
+
+
+@pytest.mark.parametrize("kind", ["a file in the way", "read-only", "disk full"])
+def test_a_folder_for_projects_that_cannot_be_written_is_named_and_nothing_is_made(
+    content: Content,
+    tmp_path: Path,
+    parent: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+) -> None:
+    """Before: the raw ``OSError`` left ``create_project``, a 500 with no body, which the
+    desktop showed as a failure to read JSON."""
+    broken = _unwritable_folder(kind, tmp_path, monkeypatch)
+    Registry(content.projects.data_dir).set_migration_parent(broken)
+    try:
+        with pytest.raises(ProjectsFolderError) as refused:
+            content.create_project("Whale songs")
+        message = str(refused.value)
+        assert str(broken) in message  # which folder
+        assert (
+            "ISD_STUDIO_PROJECTS_DIR" in message and "desktop" in message
+        )  # what to do
+        assert isinstance(refused.value.__cause__, OSError)
+        assert refused.value.folder == broken
+        assert content.list_projects() == []  # and nothing was registered
+        if kind == "disk full":
+            assert "disk is full" in message
+        monkeypatch.undo()  # the folder can be written again, or another is chosen
+        Registry(content.projects.data_dir).set_migration_parent(parent)
+        assert content.create_project("Whale songs") == {"id": 1, "name": "Whale songs"}
+    finally:
+        if kind == "read-only":
+            broken.parent.chmod(0o700)
+
+
+# Hashing and writing the CSV happen before the write transaction -----------------------
+
+
+def _store_is_free(project: Any) -> bool:
+    """Whether another connection could start a write on the project's store now."""
+    db = sqlite3.connect(project.folder / ".isd" / "studio.sqlite3", timeout=0.2)
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("ROLLBACK")
+        return True
+    except sqlite3.OperationalError:
+        return False
+    finally:
+        db.close()
+
+
+def test_artifacts_are_hashed_and_the_csv_is_written_before_the_write_transaction(
+    content: Content, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Before both ran inside the transaction, which holds the project's store: a big
+    dataset or many large artifacts kept every other write waiting for as long."""
+    content.create_project("A")
+    project = content.projects.get(1)
+    artifact = tmp_path / "out.json"
+    artifact.write_text("{}")
+    seen: list[tuple[str, bool]] = []
+    real_hash, real_stage = datafiles.hash_file, datafiles.stage_csv
+
+    def hashing(path: Path) -> str:
+        seen.append(("hash", _store_is_free(project)))
+        return real_hash(path)
+
+    def staging(folder: Path, rows: Any) -> Path:
+        seen.append(("csv", _store_is_free(project)))
+        return real_stage(folder, rows)
+
+    monkeypatch.setattr("isd_studio.workspace.content.hash_file", hashing)
+    monkeypatch.setattr("isd_studio.workspace.content.stage_csv", staging)
+    content.import_dataset(1, filename="a.csv", text=CSV)
+    content.save_experiment(1, 1, "E", [("out", "file", artifact)])
+    assert seen == [("csv", True), ("hash", True)]
+
+
+@pytest.mark.parametrize("change", ["size", "modification time"])
+def test_a_file_that_changed_after_it_was_hashed_is_hashed_again_inside_the_transaction(
+    content: Content, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    content.create_project("A")
+    content.import_dataset(1, filename="a.csv", text=CSV)
+    artifact = tmp_path / "out.json"
+    artifact.write_text("first")
+    real_hash = datafiles.hash_file
+    hashed: list[str] = []
+
+    def hashing(path: Path) -> str:
+        digest = real_hash(path)
+        hashed.append(digest)
+        if len(hashed) == 1:  # changed while the transaction was about to start
+            if change == "size":
+                path.write_text("second, and longer")
+            else:
+                path.write_text("FIRST")  # the same size
+                os.utime(path, ns=(2_000_000_000_000_000_000,) * 2)
+        return digest
+
+    monkeypatch.setattr("isd_studio.workspace.content.hash_file", hashing)
+    content.save_experiment(1, 1, "E", [("out", "file", artifact)])
+    with content.projects.get(1).store.read() as db:
+        stored = db.execute("SELECT hash FROM artifacts").fetchone()[0]
+    assert len(hashed) == 2 and stored == real_hash(artifact) != hashed[0]
+
+
+def test_a_file_that_did_not_change_is_hashed_once(
+    content: Content, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    content.create_project("A")
+    content.import_dataset(1, filename="a.csv", text=CSV)
+    artifact = tmp_path / "out.json"
+    artifact.write_text("{}")
+    real_hash, hashed = datafiles.hash_file, []
+
+    def hashing(path: Path) -> str:
+        hashed.append(path)
+        return real_hash(path)
+
+    monkeypatch.setattr("isd_studio.workspace.content.hash_file", hashing)
+    content.save_experiment(1, 1, "E", [("out", "file", artifact)] * 2)
+    assert len(hashed) == 2  # once for each of the two entries, and not again
+
+
+@pytest.mark.parametrize("point", ["before the file is named", "after it is named"])
+def test_a_dataset_that_is_not_made_leaves_no_file_in_data(
+    content: Content, monkeypatch: pytest.MonkeyPatch, point: str
+) -> None:
+    content.create_project("A")
+    project = content.projects.get(1)
+    before = len(revisions(content, 1))
+
+    def boom(*_: object, **__: object) -> Any:
+        raise RuntimeError("the transaction failed")
+
+    if point == "before the file is named":
+        monkeypatch.setattr("isd_studio.workspace.content.dataset_file", boom)
+    else:
+        monkeypatch.setattr(Transaction, "changed", boom)
+    with pytest.raises(RuntimeError, match="transaction failed"):
+        content.import_dataset(1, filename="a.csv", text=CSV)
+    assert list((project.folder / "data").iterdir()) == []  # not even a temporary one
+    assert len(revisions(content, 1)) == before
+    with project.store.read() as db:
+        assert db.execute("SELECT count(*) FROM datasets").fetchone()[0] == 0
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    reason="permissions do not apply here",
+)
+def test_an_artifact_that_is_there_and_cannot_be_read_is_registered_missing_with_a_warning(
+    content: Content, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    content.create_project("A")
+    content.import_dataset(1, filename="a.csv", text=CSV)
+    locked = tmp_path / "locked.bin"
+    locked.write_bytes(b"secret")
+    locked.chmod(0)
+    try:
+        with caplog.at_level(logging.WARNING, logger=content_module.__name__):
+            key, ids = content.save_experiment(1, 1, "E", [("locked", "file", locked)])
+    finally:
+        locked.chmod(0o600)
+    assert (key, ids) == (1, [1])
+    with content.projects.get(1).store.read() as db:
+        row = db.execute("SELECT state, hash, storage FROM artifacts").fetchone()
+    assert (row["state"], row["hash"], row["storage"]) == ("missing", None, "external")
+    assert any("Could not read" in r.getMessage() for r in caplog.records)

@@ -18,7 +18,14 @@ from isd_studio.workspace.projects import folder_name
 if TYPE_CHECKING:
     from isd_studio.workspace import Record
 
-__all__ = ["COLUMNS", "dataset_file", "fingerprint", "hash_file", "write_csv"]
+__all__ = [
+    "COLUMNS",
+    "dataset_file",
+    "fingerprint",
+    "hash_file",
+    "stage_csv",
+    "write_csv",
+]
 
 COLUMNS: Final = ("id", "sequence", "target", "group", "split")
 _BLOCK: Final = 1 << 20
@@ -37,11 +44,17 @@ def fingerprint(rows: Sequence[Mapping[str, Any]]) -> str:
     return dataset_fingerprint(cast("list[Record]", list(rows)))
 
 
-def write_csv(path: Path, rows: Sequence[Mapping[str, Any]]) -> None:
-    """Write the file whole beside its name and rename it over, so a reader sees the old
-    file or the new one and a crash leaves one of them."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
+def stage_csv(folder: Path, rows: Sequence[Mapping[str, Any]]) -> Path:
+    """Write the CSV whole and flushed under a temporary name in ``folder`` and return it.
+
+    The file is made before the write transaction that names it, because writing and
+    flushing a big dataset takes as long as the dataset is big and a transaction holds the
+    project's store for all of it; the caller renames the file to its name inside the
+    transaction (``os.replace``, which is as quick as a rename), and removes it if the
+    transaction fails.
+    """
+    folder.mkdir(parents=True, exist_ok=True)
+    temporary = folder / f".{secrets.token_hex(6)}.tmp"
     try:
         with temporary.open("w", encoding="utf-8", newline="") as stream:
             writer = csv.writer(stream, lineterminator="\n")
@@ -52,6 +65,17 @@ def write_csv(path: Path, rows: Sequence[Mapping[str, Any]]) -> None:
                 )
             stream.flush()
             os.fsync(stream.fileno())
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+    return temporary
+
+
+def write_csv(path: Path, rows: Sequence[Mapping[str, Any]]) -> None:
+    """Write the file whole beside its name and rename it over, so a reader sees the old
+    file or the new one and a crash leaves one of them."""
+    temporary = stage_csv(path.parent, rows)
+    try:
         os.replace(temporary, path)
     except BaseException:
         temporary.unlink(missing_ok=True)

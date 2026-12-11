@@ -25,9 +25,12 @@ carry the service secret, which is what ``local`` is (ADR 0003, section 3).
 * A dataset also gets ``data/<id>-<name>.csv`` in the project folder (``datafiles.py``).
 """
 
+import errno
 import logging
+import os
 import sqlite3
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
@@ -35,12 +38,13 @@ from isd_studio.workspace.datafiles import (
     dataset_file,
     fingerprint,
     hash_file,
-    write_csv,
+    stage_csv,
 )
 from isd_studio.workspace.lock import NotOwner
 from isd_studio.workspace.projectfile import ISD_FOLDER
 from isd_studio.workspace.projects import (
     Project,
+    ProjectError,
     ProjectMissing,
     Projects,
 )
@@ -54,12 +58,40 @@ from isd_studio.workspace.v1 import (
     parse_records,
 )
 
-__all__ = ["LOCAL", "Content"]
+__all__ = ["LOCAL", "Content", "ProjectsFolderError"]
 
 log = logging.getLogger(__name__)
 
 LOCAL: Final = {"kind": "local"}
 """The actor of a v1 route: the service secret, which is what ``local`` names."""
+
+
+class ProjectsFolderError(ProjectError):
+    """The folder that new projects are made in cannot be written, so no project was made.
+
+    The message says which folder and how to choose another. The route layer chooses the
+    status code: version 1.0 had no such error, and a 500 with no body is what the desktop
+    would show as a failure to read JSON.
+    """
+
+    def __init__(self, name: str, parent: Path, exc: OSError) -> None:
+        super().__init__(
+            f"Project {name!r} was not made: the folder for projects, {parent}, cannot be "
+            f"written ({_why(exc)}). Set ISD_STUDIO_PROJECTS_DIR to a folder this account "
+            "can write to, or choose another folder for projects in the desktop app, "
+            "and make the project again"
+        )
+        self.folder = parent
+
+
+def _why(exc: OSError) -> str:
+    """What a failure to make a folder means, for the errors a person can do something about."""
+    if exc.errno in (errno.ENOSPC, errno.EDQUOT):
+        return "the disk is full or the account's quota is used up"
+    if isinstance(exc, FileExistsError | NotADirectoryError):
+        return f"{exc.filename or 'a part of its path'} is a file, not a folder"
+    reason = exc.strerror or type(exc).__name__
+    return f"{reason}: {exc.filename}" if exc.filename else reason
 
 
 class Content:
@@ -113,7 +145,11 @@ class Content:
         if not name.strip():
             raise ValueError("A project name is required")
         name = name.strip()
-        project = self.projects.create(name, self.projects.migration_parent())
+        parent = self.projects.migration_parent()
+        try:
+            project = self.projects.create(name, parent)
+        except OSError as exc:  # the folder for projects cannot be made or written
+            raise ProjectsFolderError(name, parent, exc) from exc
         with project.store.transaction(LOCAL, "projects.create") as tx:
             tx.changed(f"isd://{project.uuid}/", name)
         return {"id": project.project_id, "name": name}
@@ -194,33 +230,47 @@ class Content:
         if not records:
             raise ValueError(f"{source}: no sequence records")
         version = fingerprint(records)
-        with project.store.transaction(LOCAL, "datasets.import") as tx:
-            key = tx.db.execute(
-                "INSERT INTO datasets(name, source, version, file, created) "
-                "VALUES (?, ?, ?, '', ?)",
-                (file.name, source, version, timestamp()),
-            ).lastrowid
-            assert key is not None
-            stored = dataset_file(key, file.name)
-            tx.db.execute("UPDATE datasets SET file = ? WHERE id = ?", (stored, key))
-            tx.db.executemany(
-                "INSERT INTO records(dataset_id, position, id, sequence, target, "
-                '"group", split) VALUES (?, ?, ?, ?, ?, ?, ?)',
-                (
+        # The CSV is written and flushed before the transaction, which holds the store for
+        # as long as it lasts; inside it the file only gets its name, which is one rename.
+        staged = stage_csv(project.folder / "data", records)
+        published: Path | None = None
+        try:
+            with project.store.transaction(LOCAL, "datasets.import") as tx:
+                key = tx.db.execute(
+                    "INSERT INTO datasets(name, source, version, file, created) "
+                    "VALUES (?, ?, ?, '', ?)",
+                    (file.name, source, version, timestamp()),
+                ).lastrowid
+                assert key is not None
+                stored = dataset_file(key, file.name)
+                tx.db.execute(
+                    "UPDATE datasets SET file = ? WHERE id = ?", (stored, key)
+                )
+                tx.db.executemany(
+                    "INSERT INTO records(dataset_id, position, id, sequence, target, "
+                    '"group", split) VALUES (?, ?, ?, ?, ?, ?, ?)',
                     (
-                        key,
-                        position,
-                        row["id"],
-                        row["sequence"],
-                        row["target"],
-                        row["group"],
-                        row["split"],
-                    )
-                    for position, row in enumerate(records, 1)
-                ),
-            )
-            write_csv(project.folder / stored, records)
-            tx.changed(f"isd://{project.uuid}/dataset/{key}?v={version}", file.name)
+                        (
+                            key,
+                            position,
+                            row["id"],
+                            row["sequence"],
+                            row["target"],
+                            row["group"],
+                            row["split"],
+                        )
+                        for position, row in enumerate(records, 1)
+                    ),
+                )
+                os.replace(staged, project.folder / stored)
+                published = project.folder / stored
+                tx.changed(f"isd://{project.uuid}/dataset/{key}?v={version}", file.name)
+        except BaseException:
+            staged.unlink(missing_ok=True)
+            if published is not None:
+                # A dataset that was not made has no file.
+                published.unlink(missing_ok=True)
+            raise
         return {
             "id": key,
             "name": file.name,
@@ -273,6 +323,10 @@ class Content:
         """Link an experiment and its (name, kind, local path) outputs in one transaction."""
         project = self._open(project_id, unknown=_no_dataset(project_id, dataset_id))
         self._writable(project)
+        # Every file is looked at and hashed before the transaction, which holds the store
+        # for as long as it lasts; inside it each file is looked at again and hashed again
+        # only if it changed in between.
+        prepared = [_prepare(project, given) for _, _, given in artifacts]
         with project.store.transaction(LOCAL, "experiments.create") as tx:
             _require_dataset(tx.db, project_id, dataset_id)
             now = timestamp()
@@ -285,12 +339,8 @@ class Content:
                 f"isd://{project.uuid}/experiment/{key}?v={tx.pending_version()}", name
             )
             ids = []
-            for title, kind, given in artifacts:
-                file = given.expanduser().resolve()
-                if not file.is_file():
-                    raise ValueError(f"Artifact file does not exist: {file}")
-                storage, stored = _storage(project, file)
-                digest = _hash_or_none(file)
+            for (title, kind, _), item in zip(artifacts, prepared, strict=True):
+                _, storage, stored, digest = item.settled()
                 artifact = tx.db.execute(
                     "INSERT INTO artifacts(experiment_id, name, kind, path, storage, "
                     "state, hash, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -374,6 +424,55 @@ def _storage(project: Project, file: Path) -> tuple[str, str]:
     if not relative.parts or relative.parts[0] == ISD_FOLDER:
         return "external", str(file)
     return "project", "/".join(relative.parts)
+
+
+@dataclass
+class _Prepared:
+    """An artifact's file as it was found before the transaction: where it is, how it is
+    stored, its hash, and what it looked like when it was hashed."""
+
+    file: Path
+    failure: Exception | None = None
+    storage: str = "external"
+    stored: str = ""
+    digest: str | None = None
+    seen: tuple[int, int] | None = None
+
+    def settled(self) -> tuple[Path, str, str, str | None]:
+        """What goes in the artifact's row, checked inside the transaction: the error a
+        file that is not there raises as version 1.0 raised it, and a hash again for a file
+        that is not the one that was hashed (its size or modification time changed)."""
+        if self.failure is not None:
+            raise self.failure
+        if not self.file.is_file():
+            raise ValueError(f"Artifact file does not exist: {self.file}")
+        if _signature(self.file) != self.seen:
+            self.seen = _signature(self.file)
+            self.digest = _hash_or_none(self.file)
+        return self.file, self.storage, self.stored, self.digest
+
+
+def _prepare(project: Project, given: Path) -> _Prepared:
+    try:
+        file = given.expanduser().resolve()
+    except (RuntimeError, OSError) as exc:  # raised where version 1.0 raised it
+        return _Prepared(given, failure=exc)
+    storage, stored = _storage(project, file)
+    if not file.is_file():
+        # ``settled`` says so, after the dataset is looked for; a file that is made in
+        # between is hashed there, as one that changed.
+        return _Prepared(file, None, storage, stored)
+    seen = _signature(file)  # before the hash: a change while it is read is a change
+    return _Prepared(file, None, storage, stored, _hash_or_none(file), seen)
+
+
+def _signature(file: Path) -> tuple[int, int] | None:
+    """Size and modification time: what tells a file that was hashed from one that changed."""
+    try:
+        status = file.stat()
+    except OSError:
+        return None
+    return status.st_size, status.st_mtime_ns
 
 
 def _hash_or_none(file: Path) -> str | None:
