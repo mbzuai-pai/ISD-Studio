@@ -369,6 +369,29 @@ def gone(pid: int) -> Callable[[], bool]:
 
 
 @scenario
+@pytest.mark.skipif(ON_WINDOWS, reason="there is no SIGTERM on Windows")
+async def test_a_closed_input_and_a_sigterm_together_always_end_the_stand_in(
+    tmp_path: Path, cleanup: Cleanup
+) -> None:
+    # A killed service gives its runtime both at once: the pipe closes and, on Linux, the
+    # parent-death SIGTERM comes. A stand-in whose SIGTERM handler waited for its command
+    # hung when it interrupted the wait that the closed input had started (Linux CI saw
+    # the runtime alive 15 s after the service was killed, in 1 run of 2 and 7 times in 100
+    # on macOS). This holds the stand-in to ending every time.
+    for attempt in range(25):
+        fake = await start_fake(tmp_path, cleanup, "--command")
+        fake.process.close_input()
+        await asyncio.sleep(0.01 * (attempt % 5))  # the order and the gap vary
+        _posix.signal_group(fake.process.pid, signal.SIGTERM)
+        try:
+            await asyncio.wait_for(fake.process.wait(), 3)
+        except TimeoutError:
+            raise AssertionError(
+                f"the stand-in did not end on attempt {attempt}: {describe(fake.process.pid)}"
+            ) from None
+
+
+@scenario
 @pytest.mark.skipif(ON_WINDOWS, reason="process groups are not on Windows")
 async def test_sigterm_reaches_the_runtimes_group_not_only_the_runtime(
     tmp_path: Path, cleanup: Cleanup

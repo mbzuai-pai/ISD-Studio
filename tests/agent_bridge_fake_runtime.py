@@ -108,7 +108,15 @@ def end_command() -> None:
 
 
 def on_term(signum: int, frame: object) -> None:
-    end_command()
+    # A handler runs in the main thread, possibly while it is inside end_command() or
+    # another Popen call that holds the Popen's wait lock, which is not reentrant: a wait()
+    # here would then never return (a closed input and a SIGTERM arrive together when a
+    # service is killed). kill() does not take the lock, and nothing here waits.
+    if COMMAND is not None and "--leave-command" not in ARGS:
+        try:
+            COMMAND.kill()
+        except OSError:
+            pass
     os._exit(0)
 
 
