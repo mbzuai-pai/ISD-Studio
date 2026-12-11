@@ -4,7 +4,7 @@
 - **Date:** 2026-12-10
 - **Issue:** A01 (M0)
 - **Related:** [ADR 0001](0001-agent-runtime-authentication.md) (which runtime paths and sign-ins are permitted); [ADR 0003](0003-workspace-protocol.md) (references, the workspace view, session tokens, run records and `authorize`). Prototypes A02 (Codex) and A03 (Claude Code) test this proposal.
-- **Evidence:** [Agent runtimes](../development/agent-runtimes.md): what Codex and Claude Code offer a client, how each part of the interface and each approval reply maps to them, what A02 and A03 must prove, and the sources, read on 2026-12-10 and checked by an independent review on the same date. [Codex through `codex app-server`](../agent/codex-prototype.md): what prototype A02 found against `codex-cli 0.160.1` on macOS on 2026-12-11, which this revision follows for Codex.
+- **Evidence:** [Agent runtimes](../development/agent-runtimes.md): what Codex and Claude Code offer a client, how each part of the interface and each approval reply maps to them, what A02 and A03 must prove, and the sources, read on 2026-12-10 and checked by an independent review on the same date. [Codex through `codex app-server`](../agent/codex-prototype.md): what prototype A02 found against `codex-cli 0.160.1` on macOS on 2026-12-11, which this revision follows for Codex except where [the closing paragraph](#what-a02-and-a03-must-prove) says it departs from it.
 
 ## Context
 
@@ -374,9 +374,9 @@ The bridge records in the data directory each runtime's process ID and start tim
 2. If a `commandExecution` item has started, has not completed and had no approval request pending at the stop, its command is running, whether or not its `processId` is known. The adapter closes the app-server's input and sends `SIGTERM` to its group, the sequence that was tested, and resumes the thread in a new process on the next message, where the turn shows as interrupted. If the app-server has not exited after a grace period (3 s in the prototype; the Codex adapter issue sets the default), the adapter sends `SIGKILL` and then ends the command groups in its process record. This fallback was not tested.
 3. Otherwise it sends `turn/interrupt` if the turn has not ended.
 
-After a stop that closed the app-server, the session is `idle` and has no process until the next message, which starts one and resumes the thread; the session's event stream and its `seq` continue across the two processes. Interrupting the turn and then signalling the command's own group, which would keep the app-server, is an untested alternative for the Codex adapter issue to try.
+After a stop that closed the app-server, if the runtime has not reported the turn's end by the time the process exits, the core emits `turn.ended` with `status: "interrupted"` itself (section 9). The session is then `idle`, with no turn open and no process until the next message, which starts one and resumes the thread; the adapter does not report that planned exit as a `failed` or `closed` session. The session's event stream and its `seq` continue across the two processes, and the turn that the resumed thread's own record shows as interrupted is not emitted a second time. Interrupting the turn and then signalling the command's own group, which would keep the app-server, is an untested alternative for the Codex adapter issue to try.
 
-Unproven: whether a `commandExecution` item's `processId` is the command's process or its group leader, how an approved command's group is found, and all of this on Linux and Windows.
+Unproven: whether a `commandExecution` item's `processId` is the command's process or its group leader, how an approved command's group is found, whether the app-server sends `turn/completed` before it exits on `SIGTERM`, and all of this on Linux and Windows.
 
 ### 4. Sign-in
 
@@ -473,6 +473,7 @@ The core adds events of its own, with `raw` empty:
 | `input.sent` | Each message, when it reaches the runtime: its `message_id`, the `turn_id`, and how it went (`new-turn`, `steer`, `queue`). |
 | `input.held` | A message sent during a turn when the runtime's `mid_turn_input` is `none`. The core holds it and sends it when the turn ends, then emits `input.sent`. Until then the person may withdraw it (`input.withdrawn`). |
 | `approval.resolved`, `source: "session-approval"` | The bridge answered a request from a session approval (section 8). Other sources are `person`, `policy` (reserved for a Codex allow-list; the core does not emit it in v2.0.0), `void` (section 8) and `runtime` (the runtime cleared the request). |
+| `turn.ended`, `status: "interrupted"` | A stop closed a Codex app-server before the runtime reported the turn's end (section 3). |
 | `session.configured` | A change of model, effort or policy: `status: "pending"` when requested during a turn, then `status: "applied"` with the first `turn_id` it applies to. Changes always apply from the next turn. |
 
 ### 10. Claude Code transport

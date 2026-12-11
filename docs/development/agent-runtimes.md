@@ -164,6 +164,7 @@ These Codex statements in ADR 0002 rest on the sources or on a stand-in, not on 
   - How an approved command's group is found while its `processId` is unknown: the scan of the app-server's descendants after an `accept`, and the start-time rule for recorded groups.
   - Resuming after a stop that ended a running command: A02 resumed only after a killed service whose command was still waiting for approval, so "the turn shows as interrupted" rests on that one case.
   - `turn/interrupt` during a long MCP tool call, such as ISD's tool waiting on an ADR 0003 approval.
+  - Whether the app-server sends `turn/completed` before it exits on `SIGTERM`; if it does, the adapter uses that and the core emits no `turn.ended` of its own.
   - `SIGKILL` of the app-server alone while a turn's command runs.
   - Interrupting the turn and then signalling the command's own group.
   - The short-lived Codex process for `account/read`, `model/list`, `config/read` and sign-in, and a session's process learning of a sign-in only through `account/updated`.
