@@ -38,7 +38,7 @@ from isd_studio import service_secret
 from isd_studio.bench import dataset_fingerprint
 from isd_studio.workspace import migrate as migrate_module
 from isd_studio.workspace.installation import installation_id
-from isd_studio.workspace.legacy import LegacyReader
+from isd_studio.workspace.legacy import LegacyError, LegacyReader
 from isd_studio.workspace.migrate import (
     STEPS,
     JobStillRunning,
@@ -1981,3 +1981,47 @@ def test_a_copied_file_keeps_its_modification_time(v1: V1Data, parent: Path) -> 
     folder = migrate(v1, parent).entry.folder
     copied = folder / "results" / source.name
     assert copied.stat().st_mtime_ns // 1000 == source.stat().st_mtime_ns // 1000
+
+
+# A writer of version 1.0 that was killed -------------------------------------------------
+
+CRASHED_WRITER = """
+import os, sqlite3, sys
+db = sqlite3.connect(sys.argv[1], isolation_level=None)
+db.execute("PRAGMA cache_size = 1")
+db.execute("BEGIN")
+for number in range(200):
+    db.execute("INSERT INTO records VALUES (?, ?, ?, ?, NULL, NULL, NULL)",
+               (1, 1000 + number, f"crash{number}", "ACGU" * 400))
+os._exit(7)
+"""
+
+
+def test_a_hot_journal_of_a_killed_version_1_writer_is_rolled_back_by_the_registry_open(
+    v1: V1Data, parent: Path
+) -> None:
+    """The document says so: the reader alone refuses such a database, but ``migrate`` opens
+    the registry read-write first, which is what version 1.0 does on its next open. The
+    migrated project has what version 1.0 had committed, and not the killed write."""
+    subprocess.run(
+        [sys.executable, "-c", CRASHED_WRITER, str(v1.workspace_db)],
+        check=False,
+        timeout=60,
+    )
+    journal = v1.workspace_db.with_name("workspace.sqlite3-journal")
+    assert journal.exists(), "the crash should have left a rollback journal"
+    with pytest.raises(LegacyError), LegacyReader(v1.data_dir).read(v1.ids["alpha"]):
+        pass  # the reader alone refuses
+    done = migrate(v1, parent)
+    assert not journal.exists()  # rolled back, as version 1.0's next open would
+    assert not any(
+        r["id"].startswith("crash")
+        for r in rows(done.entry.folder, "SELECT * FROM records")
+    )
+    with closing(sqlite3.connect(v1.workspace_db)) as db:
+        assert (
+            db.execute(
+                "SELECT count(*) FROM records WHERE id LIKE 'crash%'"
+            ).fetchone()[0]
+            == 0
+        )
