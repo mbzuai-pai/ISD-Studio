@@ -32,6 +32,7 @@ from isd_studio.workspace.projectfile import ISD_FOLDER
 
 __all__ = [
     "LOCK_FILE",
+    "LockFileRefused",
     "LockUnavailable",
     "NotOwner",
     "Owner",
@@ -79,6 +80,11 @@ class LockUnavailable(OSError):
     """
 
 
+class LockFileRefused(OSError):
+    """``.isd/lock`` is not a file Studio may lock: a link, a pipe, a device, or a file with
+    other names. Nothing was written to it or through it. The message says what to do."""
+
+
 def _close_in_child() -> None:
     """A forked child is not an owner: let go of the copies of the locks' descriptors."""
     for descriptor in list(_HELD):
@@ -107,12 +113,27 @@ def _open(path: Path, flags: int) -> int:
     if not stat.S_ISDIR(path.parent.lstat().st_mode):
         raise NotADirectoryError(f"{path.parent} is a link or a file, not a folder")
     if sys.platform == "win32" and path.is_symlink():
-        raise OSError(f"{path} is a link, not Studio's lock file")
+        raise LockFileRefused(f"{path} is a link, not Studio's lock file")
     flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     descriptor = os.open(path, flags, 0o600)
-    if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+    status = os.fstat(descriptor)
+    if not stat.S_ISREG(status.st_mode):
         os.close(descriptor)
-        raise OSError(f"{path} is not a regular file, so it is not Studio's lock file")
+        raise LockFileRefused(
+            f"{path} is not a regular file, so it is not Studio's lock file"
+        )
+    if status.st_nlink > 1:
+        # O_NOFOLLOW does not see a hard link: it is the file. Opening it created and
+        # truncated nothing, and writing the owner's text into it would write into a file
+        # elsewhere. Not unlinked and made again: two services racing to do that could each
+        # end up holding a different file.
+        os.close(descriptor)
+        raise LockFileRefused(
+            f"{path} has other names on this disk, so it is not used as Studio's lock "
+            "file: another copy of this folder shares it, as a snapshot made with hard "
+            "links leaves it. Close the project wherever it is open, delete .isd/lock in "
+            "this folder, and open it again."
+        )
     return descriptor
 
 
