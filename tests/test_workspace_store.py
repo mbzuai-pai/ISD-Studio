@@ -788,3 +788,24 @@ def test_a_commit_by_another_connection_just_before_the_write_lock_is_not_built_
     assert refused.value.reason == "modified"
     store._db = store._db._db  # type: ignore[union-attr]
     assert store.rev == 1  # the owner wrote nothing on top of the foreign commit
+
+
+def test_a_store_whose_lock_was_released_writes_nothing_more(
+    folder: Path, lock: OwnerLock
+) -> None:
+    first = ProjectStore.open_owner(folder, lock)
+    commit_one(first)
+    lock.release()  # misuse: the store is still open
+    second_lock = OwnerLock(folder)
+    second_lock.acquire(port=2)
+    second = ProjectStore.open_owner(folder, second_lock)
+    try:
+        with pytest.raises(StoreReadOnly) as refused:
+            commit_one(first)
+        assert refused.value.reason == "not_owner"
+        commit_one(second)  # the legitimate owner is not refused as "modified"
+        assert second.rev == 2 and second.read_only_reason is None
+    finally:
+        first.close()
+        second.close()
+        second_lock.release()

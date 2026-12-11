@@ -430,8 +430,10 @@ class ProjectStore:
         *,
         read_only: str | None,
         on_commit: Callable[[StoredRevision], None] | None,
+        lock: OwnerLock | None = None,
     ) -> None:
         self.folder = folder
+        self._owner_lock = lock
         self.path = folder / ISD_FOLDER / STORE_FILE
         self._db = db
         self._reason = read_only
@@ -494,7 +496,7 @@ class ProjectStore:
         except BaseException:
             db.close()
             raise
-        return cls(folder, db, read_only=None, on_commit=on_commit)
+        return cls(folder, db, read_only=None, on_commit=on_commit, lock=lock)
 
     @classmethod
     def open_reader(cls, folder: Path) -> "ProjectStore":
@@ -698,6 +700,11 @@ class ProjectStore:
         with self._lock:
             if self._reason is not None or self._db is None:
                 raise self._refused(self._reason or "closed")
+            if self._owner_lock is not None and not self._owner_lock.held:
+                # Someone else may own the project now, and its first write would then be
+                # refused as "modified" because of ours.
+                self._reason = "not_owner: the lock of the project was released"
+                raise self._refused(self._reason)
             db = self._db
             db.execute("BEGIN IMMEDIATE")
             try:
