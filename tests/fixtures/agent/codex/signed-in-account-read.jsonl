@@ -1,0 +1,8 @@
+{"meta": {"scenario": "signed-in-account-read", "note": "account/read against a signed-in home, no turn; the values are placeholders", "codex": "0.160.1", "model": "gpt-6-luna", "effort": "low", "recorded": "2026-12-11"}}
+{"dir":"out","t_ms":2.17,"msg":{"id":1,"method":"initialize","params":{"clientInfo":{"name":"isd_studio","title":"ISD Studio","version":"0.0.0-a02"}}}}
+{"dir":"in","t_ms":41.31,"msg":{"id":1,"result":{"userAgent":"isd_studio/0.160.1 (<platform>) unknown (<platform>)","codexHome":"<home>/.codex","platformFamily":"unix","platformOs":"macos"}}}
+{"dir":"in","t_ms":41.57,"msg":{"method":"remoteControl/status/changed","params":{"status":"disabled","serverName":"<host>","installationId":"00000000-0000-4000-8000-000000000001","environmentId":null},"emittedAtMs":1796962091387}}
+{"dir":"out","t_ms":41.77,"msg":{"method":"initialized"}}
+{"dir":"out","t_ms":41.97,"msg":{"id":2,"method":"account/read","params":{"refreshToken":false}}}
+{"dir":"in","t_ms":1368.22,"msg":{"method":"account/updated","params":{"condensed":"the account's state"},"emittedAtMs":1796962092714}}
+{"dir":"in","t_ms":1368.48,"msg":{"id":2,"result":{"account":{"type":"chatgpt","email":"<email>","planType":"<plan>"},"requiresOpenaiAuth":true,"workspaceRouting":"<account-routing>"}}}

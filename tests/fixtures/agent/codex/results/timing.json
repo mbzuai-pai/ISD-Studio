@@ -1,0 +1,194 @@
+{
+  "row": "timing",
+  "claims": [
+    {
+      "claim": "memory of one app-server process, and one process per session against one per project",
+      "result": "Works",
+      "evidence": "Studio-only configuration, resident memory: 1 session 170.3 MiB (app-server alone); 4 sessions: 723.8 MiB as 4 processes against 177.1 MiB as one process with 4 threads (723.8 against 177.1 MiB with the child processes counted)"
+    },
+    {
+      "claim": "delay from the runtime to a consumer through an asyncio relay and SSE (live turn)",
+      "result": "Works",
+      "evidence": "160 notifications of one real turn; runtime to bridge: p50 2.05 ms, p95 8.78 ms; bridge to consumer over uvicorn SSE: p95 7.47 ms; whole path p95 15.02 ms, max 15.65 ms"
+    },
+    {
+      "claim": "relay alone, replaying 6360 recorded events at 2 ms intervals (idle)",
+      "result": "Works",
+      "evidence": "bridge to consumer: p50 0.42 ms, p95 0.61 ms, max 12.43 ms over N=6360"
+    },
+    {
+      "claim": "relay alone, replaying 6360 recorded events at 2 ms intervals (with a CPU-bound thread in the same process)",
+      "result": "Works",
+      "evidence": "bridge to consumer: p50 45.21 ms, p95 45.32 ms, max 52.85 ms over N=6360"
+    },
+    {
+      "claim": "start time of one app-server process",
+      "result": "Works",
+      "evidence": "spawn to initialize response, N=20: p50 24 ms, p95 26 ms, max 27 ms; thread/start with Studio-only configuration: p50 79 ms, p95 82 ms"
+    },
+    {
+      "claim": "closing stdin or SIGTERM to the process group ends a command running through command/exec (macOS)",
+      "result": "Works",
+      "evidence": "{\"SIGTERM to the process group\": \"(processes in the app-server's group, running commands) before (1, 1), 0.01 s after the stop (0, 0)\", \"closing stdin only\": \"(processes in the app-server's group, running commands) before (1, 1), 0.01 s after the stop (0, 0)\"}; the command is not in the app-server's process group (see the SIGKILL check, row 13): it ended because the app-server ended it, which SIGKILL does not allow"
+    },
+    {
+      "claim": "process-group cleanup on Linux and Windows (new session, PR_SET_PDEATHSIG, job object)",
+      "result": "Not tested",
+      "evidence": "needs a Linux machine and a Windows machine; the stdin-EOF exit seen here may also help there but is not a substitute for PR_SET_PDEATHSIG or a job object"
+    }
+  ],
+  "data": {
+    "start_times": {
+      "initialize_ms": {
+        "n": 20,
+        "first": 23,
+        "p50": 24,
+        "p95": 26,
+        "max": 27
+      },
+      "thread_start_ms": {
+        "n": 20,
+        "p50": 79,
+        "p95": 82,
+        "max": 84
+      }
+    },
+    "memory": {
+      "Studio-only configuration, 1 session(s)": {
+        "one process per session": {
+          "app_server_mib": 170.3,
+          "tree_mib": 170.3,
+          "processes": 1
+        },
+        "one process per project": {
+          "app_server_mib": 184.9,
+          "tree_mib": 184.9,
+          "processes": 1
+        }
+      },
+      "Studio-only configuration, 2 session(s)": {
+        "one process per session": {
+          "app_server_mib": 336.1,
+          "tree_mib": 336.1,
+          "processes": 2
+        },
+        "one process per project": {
+          "app_server_mib": 165.7,
+          "tree_mib": 165.7,
+          "processes": 1
+        }
+      },
+      "Studio-only configuration, 3 session(s)": {
+        "one process per session": {
+          "app_server_mib": 489.9,
+          "tree_mib": 489.9,
+          "processes": 3
+        },
+        "one process per project": {
+          "app_server_mib": 173.4,
+          "tree_mib": 173.4,
+          "processes": 1
+        }
+      },
+      "Studio-only configuration, 4 session(s)": {
+        "one process per session": {
+          "app_server_mib": 723.8,
+          "tree_mib": 723.8,
+          "processes": 4
+        },
+        "one process per project": {
+          "app_server_mib": 177.1,
+          "tree_mib": 177.1,
+          "processes": 1
+        }
+      },
+      "the user's own configuration, 1 session(s)": {
+        "one process per session": {
+          "app_server_mib": 214.1,
+          "tree_mib": 444.8,
+          "processes": null
+        },
+        "one process per project": {
+          "app_server_mib": 210.3,
+          "tree_mib": 423.2,
+          "processes": null
+        }
+      },
+      "the user's own configuration, 2 session(s)": {
+        "one process per session": {
+          "app_server_mib": 448.8,
+          "tree_mib": 878.0,
+          "processes": null
+        },
+        "one process per project": {
+          "app_server_mib": 251.3,
+          "tree_mib": 679.9,
+          "processes": null
+        }
+      }
+    },
+    "relay_live": {
+      "events": 160,
+      "runtime_to_bridge": {
+        "n": 160,
+        "p50_ms": 2.05,
+        "p95_ms": 8.78,
+        "max_ms": 13.23
+      },
+      "bridge_to_consumer": {
+        "n": 160,
+        "p50_ms": 0.71,
+        "p95_ms": 7.47,
+        "max_ms": 13.49
+      },
+      "runtime_to_consumer": {
+        "n": 160,
+        "p50_ms": 2.81,
+        "p95_ms": 15.02,
+        "max_ms": 15.65
+      }
+    },
+    "relay_replay_idle": {
+      "events": 6360,
+      "runtime_to_bridge": {
+        "n": 6360,
+        "p50_ms": 0.0,
+        "p95_ms": 0.0,
+        "max_ms": 0.08
+      },
+      "bridge_to_consumer": {
+        "n": 6360,
+        "p50_ms": 0.42,
+        "p95_ms": 0.61,
+        "max_ms": 12.43
+      },
+      "runtime_to_consumer": {
+        "n": 6360,
+        "p50_ms": 0.42,
+        "p95_ms": 0.61,
+        "max_ms": 12.43
+      }
+    },
+    "relay_replay_busy": {
+      "events": 6360,
+      "runtime_to_bridge": {
+        "n": 6360,
+        "p50_ms": 0.0,
+        "p95_ms": 0.0,
+        "max_ms": 0.0
+      },
+      "bridge_to_consumer": {
+        "n": 6360,
+        "p50_ms": 45.21,
+        "p95_ms": 45.32,
+        "max_ms": 52.85
+      },
+      "runtime_to_consumer": {
+        "n": 6360,
+        "p50_ms": 45.21,
+        "p95_ms": 45.33,
+        "max_ms": 52.85
+      }
+    }
+  }
+}

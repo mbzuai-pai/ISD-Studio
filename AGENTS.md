@@ -23,6 +23,7 @@ ISD Studio is a local-first workspace for interpretable AI and scientific discov
 | `src/isd_studio/` | Python package: the local service, providers, jobs, workspace, CLI and MCP server |
 | `tests/` | Python tests; `tests/scientific/` holds reference comparisons |
 | `packaging/` | Sidecar build, package, release and offline checks, scientific validation scripts and bundled licence texts |
+| `prototypes/` | Throw-away prototypes that drive an agent runtime (`prototypes/agent/codex/` for Codex, and the next one beside it), each with a README. They are linted and tested by CI, not packaged, and `src/`, `apps/` and `packaging/` do not import them. Their findings go in `docs/agent/` and their scrubbed recordings in `tests/fixtures/agent/` |
 | `examples/` | Example projects and their checks |
 | `docs/user/` | The user guide, built with MkDocs (`mkdocs.yml`) in strict mode |
 | `docs/development/` | Plans and developer documentation |

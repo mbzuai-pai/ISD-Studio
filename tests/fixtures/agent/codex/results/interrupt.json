@@ -1,0 +1,44 @@
+{
+  "row": "interrupt",
+  "claims": [
+    {
+      "claim": "turn/steer adds input to the running turn (expectedTurnId)",
+      "result": "Works",
+      "evidence": "steer returned ['turnId']; the final answer 'STEERED'; steer with a wrong expectedTurnId: rejected (expected active turn id `00000000-0000-4000-8000-000000000001` but found `01a263...)"
+    },
+    {
+      "claim": "turn/steer after the turn has ended",
+      "result": "Works",
+      "evidence": "rejected (no active turn to steer)"
+    },
+    {
+      "claim": "turn/interrupt ends the turn during a running command",
+      "result": "Works",
+      "evidence": "turn status interrupted 0.00 s after the request; no commandExecution item completed ([])"
+    },
+    {
+      "claim": "turn/interrupt stops the command the turn started",
+      "result": "Fails",
+      "evidence": "a 47 s sleep was running (1 process) at the interrupt; it was still running 25 s later (1 process); closing the app-server's process group is what stopped it"
+    },
+    {
+      "claim": "SIGKILL of the service mid-turn: no runtime survives",
+      "result": "Works",
+      "evidence": "at SIGKILL the app-server had 6 process(es) in its tree and 1 pending request(s); (seconds after kill, app-server alive, processes left in its group) = [(1, False, 0), (3, False, 0), (8, False, 0), (15, False, 0)]; a command it started is still running=False"
+    },
+    {
+      "claim": "after SIGKILL, thread/resume and thread/turns/list show the stopped turn",
+      "result": "Works",
+      "evidence": "thread status after resume idle; turn statuses ['interrupted']; last turn items [('userMessage', None)]; the pending command ran=False"
+    },
+    {
+      "claim": "nothing is appended to the thread after the service is killed",
+      "result": "Works",
+      "evidence": "items in the last turn 1 right after resume and 1 six seconds later; no runtime of the old service was left to write"
+    }
+  ],
+  "data": {
+    "interrupt_seconds": 0.002,
+    "kill_thread_id": "00000000-0000-4000-8000-000000000002"
+  }
+}

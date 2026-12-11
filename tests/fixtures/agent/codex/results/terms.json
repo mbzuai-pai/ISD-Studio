@@ -1,0 +1,41 @@
+{
+  "row": "terms",
+  "claims": [
+    {
+      "claim": "every request the prototype sent is a method ADR 0001 allows",
+      "result": "Works",
+      "evidence": "407 messages sent in the raw recordings, 19 distinct methods, none outside the allowlist (outside: [])"
+    },
+    {
+      "claim": "Studio identifies itself as isd_studio and never as another client",
+      "result": "Works",
+      "evidence": "clientInfo.name values sent: ['isd_studio']"
+    },
+    {
+      "claim": "sign-in only through chatgpt and chatgptDeviceCode (and an API key passed once); never chatgptAuthTokens",
+      "result": "Works",
+      "evidence": "login types sent: {'chatgpt': 1, 'chatgptDeviceCode': 1, 'apiKey': 1}; every one went to the empty test home"
+    },
+    {
+      "claim": "the prototype never reads, copies or proxies Codex's credential store",
+      "result": "Works",
+      "evidence": "no source line reads a file under a Codex home, a credential file or the keychain (matches: []); discovery only checks that the well-known path of the codex program exists and runs it with --version"
+    },
+    {
+      "claim": "Codex never asked the client to supply or refresh ChatGPT tokens",
+      "result": "Works",
+      "evidence": "account/chatgptAuthTokens/refresh requests received: 0"
+    },
+    {
+      "claim": "nothing of Codex is bundled or copied into the repository",
+      "result": "Works",
+      "evidence": "the prototype starts the codex found on the machine; executable files named codex* in the checkout: []"
+    },
+    {
+      "claim": "the owner's Codex home is written only by Codex itself",
+      "result": "Works with a change",
+      "evidence": "Codex wrote thread records and its state files there, as a client of app-server expects; it also writes a project trust entry on a workspace-write thread/start unless the thread config sets trust_level (see the trust check). The client wrote nothing"
+    }
+  ],
+  "data": {}
+}

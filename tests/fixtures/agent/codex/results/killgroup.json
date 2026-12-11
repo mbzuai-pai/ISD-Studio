@@ -1,0 +1,378 @@
+{
+  "row": "killgroup",
+  "claims": [
+    {
+      "claim": "sigkill-group: whether the command started by command/exec outlives the app-server",
+      "result": "Fails",
+      "evidence": "the command (pid group 5733, session 5733) was still running 8 s after; app-server group 5731, session 5731; in the app-server's group: False; in its session: False; descends from it: True; timeline [{'seconds_after': 0.3, 'app_server_alive': False, 'command_alive': True, 'command_parent': 1, 'command_group': 5733}, {'seconds_after': 1.0, 'app_server_alive': False, 'command_alive': True, 'command_parent': 1, 'command_group': 5733}, {'seconds_after': 3.0, 'app_server_alive': False, 'command_alive': True, 'command_parent': 1, 'command_group': 5733}, {'seconds_after': 8.0, 'app_server_alive': False, 'command_alive': True, 'command_parent': 1, 'command_group': 5733}]"
+    },
+    {
+      "claim": "sigkill-app-server: whether the command started by command/exec outlives the app-server",
+      "result": "Fails",
+      "evidence": "the command (pid group 5774, session 5774) was still running 8 s after; app-server group 5772, session 5772; in the app-server's group: False; in its session: False; descends from it: True; timeline [{'seconds_after': 0.3, 'app_server_alive': False, 'command_alive': True, 'command_parent': 1, 'command_group': 5774}, {'seconds_after': 1.0, 'app_server_alive': False, 'command_alive': True, 'command_parent': 1, 'command_group': 5774}, {'seconds_after': 3.0, 'app_server_alive': False, 'command_alive': True, 'command_parent': 1, 'command_group': 5774}, {'seconds_after': 8.0, 'app_server_alive': False, 'command_alive': True, 'command_parent': 1, 'command_group': 5774}]"
+    },
+    {
+      "claim": "stdin-closed: whether the command started by command/exec outlives the app-server",
+      "result": "Works",
+      "evidence": "the command (pid group 5810, session 5810) was gone 8 s after; app-server group 5808, session 5808; in the app-server's group: False; in its session: False; descends from it: True; timeline [{'seconds_after': 0.3, 'app_server_alive': False, 'command_alive': False, 'command_parent': None, 'command_group': None}, {'seconds_after': 1.0, 'app_server_alive': False, 'command_alive': False, 'command_parent': None, 'command_group': None}, {'seconds_after': 3.0, 'app_server_alive': False, 'command_alive': False, 'command_parent': None, 'command_group': None}, {'seconds_after': 8.0, 'app_server_alive': False, 'command_alive': False, 'command_parent': None, 'command_group': None}]"
+    },
+    {
+      "claim": "sigterm-group: whether the command started by command/exec outlives the app-server",
+      "result": "Works",
+      "evidence": "the command (pid group 5850, session 5850) was gone 8 s after; app-server group 5848, session 5848; in the app-server's group: False; in its session: False; descends from it: True; timeline [{'seconds_after': 0.3, 'app_server_alive': False, 'command_alive': False, 'command_parent': None, 'command_group': None}, {'seconds_after': 1.0, 'app_server_alive': False, 'command_alive': False, 'command_parent': None, 'command_group': None}, {'seconds_after': 3.0, 'app_server_alive': False, 'command_alive': False, 'command_parent': None, 'command_group': None}, {'seconds_after': 8.0, 'app_server_alive': False, 'command_alive': False, 'command_parent': None, 'command_group': None}]"
+    },
+    {
+      "claim": "a command started by a model turn outlives SIGKILL of the app-server's process group",
+      "result": "Fails",
+      "evidence": "the command (group 19399, session 19399) was still running 8 s after; app-server group 19288, session 19288; in the app-server's group: False; in its session: False; descends from it: True; the item's processId was not compared: item/started had not arrived when the group was killed; timeline [{'seconds_after': 0.3, 'app_server_alive': False, 'command_alive': True, 'command_parent': 1, 'command_group': 19399}, {'seconds_after': 1.0, 'app_server_alive': False, 'command_alive': True, 'command_parent': 1, 'command_group': 19399}, {'seconds_after': 3.0, 'app_server_alive': False, 'command_alive': True, 'command_parent': 1, 'command_group': 19399}, {'seconds_after': 8.0, 'app_server_alive': False, 'command_alive': True, 'command_parent': 1, 'command_group': 19399}]"
+    }
+  ],
+  "data": {
+    "cases": {
+      "sigkill-group": {
+        "case": "sigkill-group",
+        "app_server": {
+          "pid": 5731,
+          "pgid": 5731,
+          "sid": 5731
+        },
+        "harness": {
+          "pgid": 5720,
+          "sid": 5720
+        },
+        "command_found": true,
+        "command": {
+          "pid": 5733,
+          "ppid": 5731,
+          "pgid": 5733,
+          "sid": 5733
+        },
+        "ancestry": [
+          {
+            "pid": 5733,
+            "ppid": 5731,
+            "pgid": 5733,
+            "sid": 5733,
+            "role": "command"
+          },
+          {
+            "pid": 5731,
+            "ppid": 5725,
+            "pgid": 5731,
+            "sid": 5731,
+            "role": "app-server"
+          }
+        ],
+        "command_in_app_server_group": false,
+        "command_in_app_server_session": false,
+        "command_descends_from_app_server": true,
+        "timeline": [
+          {
+            "seconds_after": 0.3,
+            "app_server_alive": false,
+            "command_alive": true,
+            "command_parent": 1,
+            "command_group": 5733
+          },
+          {
+            "seconds_after": 1.0,
+            "app_server_alive": false,
+            "command_alive": true,
+            "command_parent": 1,
+            "command_group": 5733
+          },
+          {
+            "seconds_after": 3.0,
+            "app_server_alive": false,
+            "command_alive": true,
+            "command_parent": 1,
+            "command_group": 5733
+          },
+          {
+            "seconds_after": 8.0,
+            "app_server_alive": false,
+            "command_alive": true,
+            "command_parent": 1,
+            "command_group": 5733
+          }
+        ],
+        "command_survived": true
+      },
+      "sigkill-app-server": {
+        "case": "sigkill-app-server",
+        "app_server": {
+          "pid": 5772,
+          "pgid": 5772,
+          "sid": 5772
+        },
+        "harness": {
+          "pgid": 5720,
+          "sid": 5720
+        },
+        "command_found": true,
+        "command": {
+          "pid": 5774,
+          "ppid": 5772,
+          "pgid": 5774,
+          "sid": 5774
+        },
+        "ancestry": [
+          {
+            "pid": 5774,
+            "ppid": 5772,
+            "pgid": 5774,
+            "sid": 5774,
+            "role": "command"
+          },
+          {
+            "pid": 5772,
+            "ppid": 5725,
+            "pgid": 5772,
+            "sid": 5772,
+            "role": "app-server"
+          }
+        ],
+        "command_in_app_server_group": false,
+        "command_in_app_server_session": false,
+        "command_descends_from_app_server": true,
+        "timeline": [
+          {
+            "seconds_after": 0.3,
+            "app_server_alive": false,
+            "command_alive": true,
+            "command_parent": 1,
+            "command_group": 5774
+          },
+          {
+            "seconds_after": 1.0,
+            "app_server_alive": false,
+            "command_alive": true,
+            "command_parent": 1,
+            "command_group": 5774
+          },
+          {
+            "seconds_after": 3.0,
+            "app_server_alive": false,
+            "command_alive": true,
+            "command_parent": 1,
+            "command_group": 5774
+          },
+          {
+            "seconds_after": 8.0,
+            "app_server_alive": false,
+            "command_alive": true,
+            "command_parent": 1,
+            "command_group": 5774
+          }
+        ],
+        "command_survived": true
+      },
+      "stdin-closed": {
+        "case": "stdin-closed",
+        "app_server": {
+          "pid": 5808,
+          "pgid": 5808,
+          "sid": 5808
+        },
+        "harness": {
+          "pgid": 5720,
+          "sid": 5720
+        },
+        "command_found": true,
+        "command": {
+          "pid": 5810,
+          "ppid": 5808,
+          "pgid": 5810,
+          "sid": 5810
+        },
+        "ancestry": [
+          {
+            "pid": 5810,
+            "ppid": 5808,
+            "pgid": 5810,
+            "sid": 5810,
+            "role": "command"
+          },
+          {
+            "pid": 5808,
+            "ppid": 5725,
+            "pgid": 5808,
+            "sid": 5808,
+            "role": "app-server"
+          }
+        ],
+        "command_in_app_server_group": false,
+        "command_in_app_server_session": false,
+        "command_descends_from_app_server": true,
+        "timeline": [
+          {
+            "seconds_after": 0.3,
+            "app_server_alive": false,
+            "command_alive": false,
+            "command_parent": null,
+            "command_group": null
+          },
+          {
+            "seconds_after": 1.0,
+            "app_server_alive": false,
+            "command_alive": false,
+            "command_parent": null,
+            "command_group": null
+          },
+          {
+            "seconds_after": 3.0,
+            "app_server_alive": false,
+            "command_alive": false,
+            "command_parent": null,
+            "command_group": null
+          },
+          {
+            "seconds_after": 8.0,
+            "app_server_alive": false,
+            "command_alive": false,
+            "command_parent": null,
+            "command_group": null
+          }
+        ],
+        "command_survived": false
+      },
+      "sigterm-group": {
+        "case": "sigterm-group",
+        "app_server": {
+          "pid": 5848,
+          "pgid": 5848,
+          "sid": 5848
+        },
+        "harness": {
+          "pgid": 5720,
+          "sid": 5720
+        },
+        "command_found": true,
+        "command": {
+          "pid": 5850,
+          "ppid": 5848,
+          "pgid": 5850,
+          "sid": 5850
+        },
+        "ancestry": [
+          {
+            "pid": 5850,
+            "ppid": 5848,
+            "pgid": 5850,
+            "sid": 5850,
+            "role": "command"
+          },
+          {
+            "pid": 5848,
+            "ppid": 5725,
+            "pgid": 5848,
+            "sid": 5848,
+            "role": "app-server"
+          }
+        ],
+        "command_in_app_server_group": false,
+        "command_in_app_server_session": false,
+        "command_descends_from_app_server": true,
+        "timeline": [
+          {
+            "seconds_after": 0.3,
+            "app_server_alive": false,
+            "command_alive": false,
+            "command_parent": null,
+            "command_group": null
+          },
+          {
+            "seconds_after": 1.0,
+            "app_server_alive": false,
+            "command_alive": false,
+            "command_parent": null,
+            "command_group": null
+          },
+          {
+            "seconds_after": 3.0,
+            "app_server_alive": false,
+            "command_alive": false,
+            "command_parent": null,
+            "command_group": null
+          },
+          {
+            "seconds_after": 8.0,
+            "app_server_alive": false,
+            "command_alive": false,
+            "command_parent": null,
+            "command_group": null
+          }
+        ],
+        "command_survived": false
+      }
+    },
+    "turn_case": {
+      "case": "turn-command-sigkill-group",
+      "app_server": {
+        "pid": 19288,
+        "pgid": 19288,
+        "sid": 19288
+      },
+      "command_item_process_ids": [],
+      "command": {
+        "pid": 19399,
+        "ppid": 19288,
+        "pgid": 19399,
+        "sid": 19399
+      },
+      "ancestry": [
+        {
+          "pid": 19399,
+          "ppid": 19288,
+          "pgid": 19399,
+          "sid": 19399,
+          "role": "command"
+        },
+        {
+          "pid": 19288,
+          "ppid": 19282,
+          "pgid": 19288,
+          "sid": 19288,
+          "role": "app-server"
+        }
+      ],
+      "command_in_app_server_group": false,
+      "command_in_app_server_session": false,
+      "command_descends_from_app_server": true,
+      "process_id_matches": [],
+      "timeline": [
+        {
+          "seconds_after": 0.3,
+          "app_server_alive": false,
+          "command_alive": true,
+          "command_parent": 1,
+          "command_group": 19399
+        },
+        {
+          "seconds_after": 1.0,
+          "app_server_alive": false,
+          "command_alive": true,
+          "command_parent": 1,
+          "command_group": 19399
+        },
+        {
+          "seconds_after": 3.0,
+          "app_server_alive": false,
+          "command_alive": true,
+          "command_parent": 1,
+          "command_group": 19399
+        },
+        {
+          "seconds_after": 8.0,
+          "app_server_alive": false,
+          "command_alive": true,
+          "command_parent": 1,
+          "command_group": 19399
+        }
+      ],
+      "command_survived": true,
+      "process_id_compared": false,
+      "process_id_note": "the item/started notification had not arrived when the group was killed, so the processId was not compared with the real process"
+    }
+  }
+}

@@ -1,0 +1,66 @@
+{
+  "row": "signin",
+  "claims": [
+    {
+      "claim": "the client refuses sign-in, sign-out and configuration writes against the owner's home",
+      "result": "Works",
+      "evidence": "[('account/logout', 'refused'), ('account/login/start', 'refused'), ('account/login/cancel', 'refused'), ('config/value/write', 'refused'), ('thread/shellCommand', 'refused')]"
+    },
+    {
+      "claim": "account/read in an empty home: signed out",
+      "result": "Works",
+      "evidence": "keys ['account', 'requiresOpenaiAuth', 'workspaceRouting']; account=None; requiresOpenaiAuth=True"
+    },
+    {
+      "claim": "account/login/start with chatgpt returns a login ID and the URL for the browser",
+      "result": "Works",
+      "evidence": "keys ['authUrl', 'loginId', 'type']; URL host auth.openai.com; it was not opened"
+    },
+    {
+      "claim": "account/login/cancel for a pending chatgpt sign-in",
+      "result": "Works",
+      "evidence": "result {'status': 'canceled'}"
+    },
+    {
+      "claim": "account/login/start with chatgptDeviceCode returns a login ID, a URL and a user code",
+      "result": "Works",
+      "evidence": "keys ['loginId', 'type', 'userCode', 'verificationUrl']; code shown to a person, not entered"
+    },
+    {
+      "claim": "account/login/cancel for a pending device-code sign-in",
+      "result": "Works",
+      "evidence": "result {'status': 'canceled'}"
+    },
+    {
+      "claim": "account/login/completed after a cancelled sign-in",
+      "result": "Works",
+      "evidence": "2 notification(s): [{'success': False, 'error': 'Login server error: Login was not completed', 'onboardingEntrypoint': None}, {'success': False, 'error': 'Login was not completed', 'onboardingEntrypoint': None}]"
+    },
+    {
+      "claim": "account/login/start with apiKey (a fake key), account/login/completed and account/read afterwards",
+      "result": "Works",
+      "evidence": "keys ['type']; completed notification {'success': True, 'error': None, 'onboardingEntrypoint': None}; account/read then reports {'type': 'apiKey'}; account/updated seen 1"
+    },
+    {
+      "claim": "the key is kept by Codex, not by the client",
+      "result": "Works",
+      "evidence": "the client wrote nothing; the test home gained the credential file(s) [('auth.json', '-rw-------')] created by Codex (named only; contents never read)"
+    },
+    {
+      "claim": "account/logout after the fake key",
+      "result": "Works",
+      "evidence": "result {}; account/read then reports account=None"
+    },
+    {
+      "claim": "account/read: the e-mail and the account identifier are absent from what the bridge keeps",
+      "result": "Works with a change",
+      "evidence": "the signed-in answer (recording signed-in-account-read) has the keys ['email', 'planType', 'type'] and also workspaceRouting.chatgptAccountId, an account identifier that ADR 0002 does not name; the scrubber drops both (e-mail present in kept=False, account id present in kept=False)"
+    },
+    {
+      "claim": "no credential file touched",
+      "result": "Works",
+      "evidence": "the client never opens a file under either Codex home; the sign-in answers came through the protocol, and the only credential file is the one Codex made in the test home"
+    }
+  ],
+  "data": {}
+}

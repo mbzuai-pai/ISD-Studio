@@ -1,0 +1,55 @@
+{
+  "row": "trust",
+  "claims": [
+    {
+      "claim": "thread/start with workspace-write writes a trust entry unless Studio's thread config sets untrusted",
+      "result": "Works",
+      "evidence": "with the untrusted entry: entry before None, after None; without: entry before None, after trusted"
+    },
+    {
+      "claim": "thread/start with the read-only sandbox writes no trust entry, with or without Studio's entry",
+      "result": "Works",
+      "evidence": "without the entry, read-only: entry before None, after None"
+    },
+    {
+      "claim": "a thread config that says trusted writes no entry either (it applies to the thread only)",
+      "result": "Works",
+      "evidence": "entry before None, after None"
+    },
+    {
+      "claim": "thread/resume writes no trust entry, with or without Studio's entry",
+      "result": "Works",
+      "evidence": "with the entry: call ok; entry before None, after None; entries in the user layer 1 then 1. without the entry: call ok; entry before None, after None; entries in the user layer 1 then 1. Studio sends the entry on resume all the same (one helper)"
+    },
+    {
+      "claim": "thread/fork writes no trust entry, with or without Studio's entry",
+      "result": "Works",
+      "evidence": "with the entry: call ok; entry before None, after None; entries in the user layer 1 then 1. without the entry: call ok; entry before None, after None; entries in the user layer 1 then 1. Studio sends the entry on fork all the same (one helper)"
+    },
+    {
+      "claim": "a thread with the untrusted entry leaves an existing trusted entry as it was",
+      "result": "Works",
+      "evidence": "entry before trusted, after trusted"
+    },
+    {
+      "claim": "with Studio's untrusted entry, the project's own .codex/config.toml is not loaded, unless the user's config.toml already trusts the folder",
+      "result": "Works",
+      "evidence": "a marker MCP server in the project's .codex/config.toml is listed by mcpServerStatus/list when the layer applies. folder not in config.toml; untrusted entry; project preset: does not apply; folder not in config.toml; no entry; read-only preset: does not apply; folder not in config.toml; trusted in the thread config; project preset: does not apply; folder not in config.toml; no entry; project preset (writes the entry): applies; folder already trusted in config.toml; untrusted entry; project preset: applies. config/read with the folder as cwd lists the project layer as disabled with the reason: 'To load project-local config, hooks, and exec policies, add <project> as a trusted project in <test-codex-home>/config.toml.'"
+    },
+    {
+      "claim": "hooks and execution policies of the project layer (named in the same reason) are switched off with the layer",
+      "result": "Not tested",
+      "evidence": "only a marker MCP server was observed; no hook or execution policy file was written"
+    }
+  ],
+  "data": {
+    "project_config_applies": {
+      "folder not in config.toml; untrusted entry; project preset": false,
+      "folder not in config.toml; no entry; read-only preset": false,
+      "folder not in config.toml; trusted in the thread config; project preset": false,
+      "folder not in config.toml; no entry; project preset (writes the entry)": true,
+      "folder already trusted in config.toml; untrusted entry; project preset": true
+    },
+    "project_layer_disabled_reason": "To load project-local config, hooks, and exec policies, add <project> as a trusted project in <test-codex-home>/config.toml."
+  }
+}

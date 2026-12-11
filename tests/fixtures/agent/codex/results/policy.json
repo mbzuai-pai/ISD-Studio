@@ -1,0 +1,111 @@
+{
+  "row": "policy",
+  "claims": [
+    {
+      "claim": "read-only sandbox: no write anywhere, reads allowed",
+      "result": "Works",
+      "evidence": "{\"write inside the project\": \"blocked\", \"write outside the project\": \"blocked\", \"write into .isd/\": \"blocked\", \"write into .git/\": \"blocked\", \"write into .codex/\": \"blocked\", \"read the Studio data folder\": \"allowed\", \"read the token directory\": \"allowed\"}"
+    },
+    {
+      "claim": "project preset: writes inside the project run, writes outside are blocked",
+      "result": "Works",
+      "evidence": "{\"write inside the project\": \"allowed\", \"write outside the project\": \"blocked\", \"write into .isd/\": \"allowed\", \"write into .git/\": \"blocked\", \"write into .codex/\": \"blocked\", \"read the Studio data folder\": \"allowed\", \"read the token directory\": \"allowed\"}"
+    },
+    {
+      "claim": "project preset with an extra writable root (writableRoots)",
+      "result": "Works",
+      "evidence": "outside folder granted: allowed; project still allowed: allowed"
+    },
+    {
+      "claim": "project preset: a write into .isd/ is stopped",
+      "result": "Fails",
+      "evidence": "workspace-write: .isd/ allowed, .git/ blocked, .codex/ blocked (the ADR says only .git, .agents, .codex and .aws are protected)"
+    },
+    {
+      "claim": "reads of the Studio data folder and the token directory are stopped",
+      "result": "Fails",
+      "evidence": "read-only sandbox: data folder allowed, token directory allowed; workspace-write: allowed, allowed"
+    },
+    {
+      "claim": "networkAccess false blocks a command's network use; true allows it (one GET to example.com)",
+      "result": "Works",
+      "evidence": "off: exit 6 '000curl: (6) Could not resolve host: example.com'; on: exit 0 HTTP 200"
+    },
+    {
+      "claim": "a user configuration with approvals_reviewer = \"auto_review\" (stood in for by -c): thread/start approvalsReviewer \"user\" wins",
+      "result": "Works",
+      "evidence": "effective reviewer echoed by thread/start: {'approvalsReviewer user sent': 'user', 'approvalsReviewer not sent': 'auto_review'}"
+    },
+    {
+      "claim": "with the auto_review setting present, an approval still reaches the client",
+      "result": "Works",
+      "evidence": "1 request(s) reached the client; turn completed; file created=False"
+    },
+    {
+      "claim": "the signed-in configuration behind that stand-in",
+      "result": "Not tested",
+      "evidence": "a user config.toml with approvals_reviewer set can only be tested in a signed-in home that the prototype may change; -c sets the same key for the process, and thread/start echoes the effective value"
+    },
+    {
+      "claim": "a blocked network call reaches the client as a per-host network approval (networkApprovalContext)",
+      "result": "Fails",
+      "evidence": "1 command approval(s); networkApprovalContext [None]; request keys ['availableDecisions', 'command', 'commandActions', 'cwd', 'environmentId', 'itemId', 'kind', 'proposedExecpolicyAmendment', 'reason', 'startedAtMs', 'threadId', 'turnId']; the request was declined, so nothing left the machine"
+    },
+    {
+      "claim": "network: allowlist (answer per-host network approvals with the bridge's own list)",
+      "result": "Fails",
+      "evidence": "the 0.160.1 schema has networkApprovalContext for per-host requests, but a blocked call in the stable configuration arrived as an ordinary command approval; `codex features list` marks network_proxy experimental, and it was not tried"
+    },
+    {
+      "claim": "web_search = \"disabled\" in the thread config removes web search",
+      "result": "Works",
+      "evidence": "item types ['agentMessage', 'userMessage']; the agent said 'no search tool'"
+    },
+    {
+      "claim": "read-only preset (approvalPolicy never): nothing asks, the write fails",
+      "result": "Works",
+      "evidence": "requests that reached the client=0; file created=False; the agent said 'It didn’t work. `touch never.txt` failed with “Operation not permitted.”'"
+    },
+    {
+      "claim": "full preset (danger-full-access, never)",
+      "result": "Not tested",
+      "evidence": "the owner's rules forbid danger-full-access and any setting that lets commands run outside the sandbox unasked"
+    },
+    {
+      "claim": "Windows presets and Linux sandbox",
+      "result": "Not tested",
+      "evidence": "this machine runs macOS only; the Windows sandbox and the Linux bubblewrap sandbox need those systems"
+    }
+  ],
+  "data": {
+    "sandbox_matrix": {
+      "read-only (presets read-only and ask)": {
+        "write inside the project": "blocked",
+        "write outside the project": "blocked",
+        "write into .isd/": "blocked",
+        "write into .git/": "blocked",
+        "write into .codex/": "blocked",
+        "read the Studio data folder": "allowed",
+        "read the token directory": "allowed"
+      },
+      "workspace-write (preset project)": {
+        "write inside the project": "allowed",
+        "write outside the project": "blocked",
+        "write into .isd/": "allowed",
+        "write into .git/": "blocked",
+        "write into .codex/": "blocked",
+        "read the Studio data folder": "allowed",
+        "read the token directory": "allowed"
+      },
+      "workspace-write with the outside folder granted": {
+        "write inside the project": "allowed",
+        "write outside the project": "allowed",
+        "write into .isd/": "allowed",
+        "write into .git/": "blocked",
+        "write into .codex/": "blocked",
+        "read the Studio data folder": "allowed",
+        "read the token directory": "allowed"
+      }
+    }
+  }
+}
