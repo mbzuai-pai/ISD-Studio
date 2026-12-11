@@ -46,7 +46,17 @@ recognised.
 
 **What is not read.** A v1 service writes while it runs, so migration refuses to start,
 and checks again before the rename, while a record of a running service without the
-``workspace`` generation field exists (``service_secret.running_services``).
+``workspace`` generation field exists (``service_secret.running_services``: the process is
+alive and its port answers as Studio does). A service that starts and stops during the
+build is seen by neither check, so a digest of the project in version 1.0
+(``LegacyReader.digest``) is taken before the build and again before the rename, and a
+difference means ``T`` is removed and built again, three more times at most. A project with a
+job that is queued or running in a live process is not migrated (``JobStillRunning``).
+
+**Callers.** Within one process a second caller waits on a lock of the project and then finds
+it registered; across processes the wait on the file lock is limited and ends in
+``MigrationInProgress``, which says to try again. Every other error that leaves ``migrate``
+is a ``MigrationError`` too, with the original as its cause.
 
 **What stays behind.** Everything in version 1.0's data directory: its tables, its job
 queue and the files under ``artifacts/``. The data-directory copies of probes and reports
