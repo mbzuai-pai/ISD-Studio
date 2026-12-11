@@ -40,6 +40,7 @@ from isd_studio.workspace.words import Said, who
 __all__ = [
     "LOCK_FILE",
     "FileLock",
+    "FileLockRefused",
     "IdentityLock",
     "LockFileRefused",
     "LockUnavailable",
@@ -128,6 +129,19 @@ class LockFileRefused(Said, OSError):
         super().__init__(code, folder=folder, detail=detail, **held_by)
         self.shared = shared
         self.holder = holder
+
+
+class FileLockRefused(LockFileRefused):
+    """A lock file of the data folder that Studio may not use: a link, a pipe, a device, a
+    folder, or a folder it may not write. Nothing was written to it or through it, and
+    nothing outside the data folder was made."""
+
+    def __init__(self, code: str, path: Path, detail: str | None = None) -> None:
+        Said.__init__(
+            self, code, folder=path.parent, detail=detail, path=path, file=path.name
+        )
+        self.shared = False
+        self.holder = None
 
 
 def _close_in_child() -> None:
@@ -456,6 +470,32 @@ class FileLock:
         self.path = path
         self._descriptor: int | None = None
 
+    @staticmethod
+    def _open_file(path: Path) -> int:
+        """Open the lock file itself, as ``_open`` opens the owner's: never through a link
+        (a dangling one would make a file at its target), never waiting for a pipe, never a
+        device or a folder. A hard link is harmless here, because nothing is written to the
+        file, so unlike the owner's lock it is not refused."""
+        flags = os.O_RDWR | os.O_CREAT
+        flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            descriptor = os.open(path, flags, 0o600)
+        except IsADirectoryError as exc:
+            raise FileLockRefused("data_lock_is_a_folder", path, str(exc)) from exc
+        except PermissionError as exc:
+            raise FileLockRefused("data_folder_not_writable", path, str(exc)) from exc
+        except (NotADirectoryError, FileExistsError) as exc:  # a file is the folder
+            raise FileLockRefused("data_folder_not_a_folder", path, str(exc)) from exc
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:  # O_NOFOLLOW met a link, dangling or not
+                raise FileLockRefused("data_lock_is_a_link", path, str(exc)) from exc
+            raise
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            os.close(descriptor)
+            raise FileLockRefused("data_lock_not_a_file", path)
+        return descriptor
+
     @property
     def held(self) -> bool:
         return self._descriptor is not None
@@ -464,8 +504,7 @@ class FileLock:
         """Take the lock, waiting up to ``timeout`` seconds; raise ``TimeoutError``."""
         if self._descriptor is not None:
             raise RuntimeError(f"This handle already holds {self.path}")
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        descriptor = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
+        descriptor = self._open_file(self.path)
         deadline = time.monotonic() + timeout
         try:
             while not _try_lock(descriptor):

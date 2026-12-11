@@ -123,6 +123,17 @@ SENTENCES: Final[dict[str, str]] = {
     "lock_unusable": "Studio cannot open this project: it cannot use the file .isd/lock in "
     "{folder}. Your files were not changed. Check that the disk is connected and has free "
     "space, then open the folder again.",
+    # Studio's own lock files, in its data folder
+    "data_lock_is_a_folder": "{path} is a folder, where Studio keeps a lock file of its "
+    "own. Remove the folder and try again.",
+    "data_folder_not_writable": "Studio may not write {folder}, so it cannot lock {file} "
+    "in it. Give this account write access to Studio's data folder.",
+    "data_folder_not_a_folder": "{folder} is not a folder, so Studio cannot make {file} in "
+    "it. Move it aside and try again.",
+    "data_lock_is_a_link": "{path} is a link, not Studio's lock file. Remove it and try "
+    "again.",
+    "data_lock_not_a_file": "{path} is not an ordinary file, so it is not Studio's lock "
+    "file. Remove it and try again.",
     "isd_not_a_folder": "{folder}/.isd is a link or a file, not a folder. Move it aside and "
     "open the folder again. Nothing was changed.",
     # project.json

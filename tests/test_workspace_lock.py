@@ -15,6 +15,7 @@ import pytest
 from isd_studio.workspace import lock as lock_module
 from isd_studio.workspace.lock import (
     FileLock,
+    FileLockRefused,
     LockFileRefused,
     LockUnavailable,
     NotOwner,
@@ -662,3 +663,83 @@ def test_a_file_lock_on_a_file_system_without_locks_says_so_and_does_not_wait(
     with pytest.raises(LockUnavailable, match=os.strerror(code)):
         lock.acquire(timeout=30)
     assert time.monotonic() - started < 5 and not lock.held
+
+
+# A lock file of the data folder is never followed, waited for or taken for a folder -------
+
+
+@pytest.mark.skipif(not hasattr(os, "symlink"), reason="needs links")
+def test_a_file_lock_does_not_follow_a_link_and_makes_nothing_at_its_end(
+    tmp_path: Path,
+) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    target = outside / "target"
+    target.write_text("keep", encoding="utf-8")
+    dangling = outside / "not-there"
+    folder = tmp_path / "data" / "migration"
+    folder.mkdir(parents=True)
+    (folder / "a.lock").symlink_to(target)
+    (folder / "b.lock").symlink_to(dangling)
+    for name in ("a.lock", "b.lock"):
+        lock = FileLock(folder / name)
+        with pytest.raises(FileLockRefused) as refused:
+            lock.acquire()
+        assert refused.value.code == "data_lock_is_a_link" and not lock.held
+    assert target.read_text(encoding="utf-8") == "keep"  # not opened, not truncated
+    assert not dangling.exists()  # no file made at the end of a dangling link
+    assert sorted(p.name for p in outside.iterdir()) == ["target"]
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
+def test_a_file_lock_on_a_pipe_is_refused_and_does_not_wait(tmp_path: Path) -> None:
+    pipe = tmp_path / "work.lock"
+    os.mkfifo(pipe)
+    started = time.monotonic()
+    with pytest.raises(FileLockRefused) as refused:
+        FileLock(pipe).acquire(timeout=5)
+    assert refused.value.code == "data_lock_not_a_file"
+    assert time.monotonic() - started < 2
+
+
+def test_a_file_lock_where_a_folder_is_says_so(tmp_path: Path) -> None:
+    (tmp_path / "work.lock").mkdir()
+    with pytest.raises(FileLockRefused) as refused:
+        FileLock(tmp_path / "work.lock").acquire()
+    assert refused.value.code == "data_lock_is_a_folder"
+    (tmp_path / "plain").write_text("x", encoding="utf-8")
+    with pytest.raises(FileLockRefused) as refused:
+        FileLock(tmp_path / "plain" / "work.lock").acquire()
+    assert refused.value.code == "data_folder_not_a_folder"
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    reason="permissions do not apply to root, and the test is POSIX",
+)
+def test_a_file_lock_in_a_folder_the_account_cannot_write_says_so(
+    tmp_path: Path,
+) -> None:
+    data = tmp_path / "data"
+    data.mkdir()
+    data.chmod(0o500)
+    try:
+        for path in (data / "work.lock", data / "migration" / "work.lock"):
+            with pytest.raises(FileLockRefused) as refused:
+                FileLock(path).acquire()  # the second would have to make the folder
+            assert refused.value.code == "data_folder_not_writable"
+    finally:
+        data.chmod(0o700)
+    assert list(data.iterdir()) == []
+
+
+def test_a_hard_linked_file_lock_is_still_taken_because_nothing_is_written(
+    tmp_path: Path,
+) -> None:
+    first = tmp_path / "a.lock"
+    first.write_bytes(b"")
+    second = tmp_path / "b.lock"
+    os.link(first, second)
+    with FileLock(second) as lock:
+        assert lock.held
+    assert first.read_bytes() == b""

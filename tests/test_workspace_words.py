@@ -21,6 +21,7 @@ FIELDS = {
     "file": "studio.sqlite3-wal.replaced-X",
     "sync": "Dropbox",
     "data_folder": "/home/me/data",
+    "path": "/data/locks/1.lock",
 }
 
 
@@ -45,6 +46,7 @@ def codes_in(source: Path) -> set[str]:
         "ProjectTooNew",
         "ProjectFileError",
         "LockFileRefused",
+        "FileLockRefused",
         "Notice",
         "say",
     }
