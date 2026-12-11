@@ -52,7 +52,7 @@ from isd_studio.workspace.migrate import (
 )
 from isd_studio.workspace.projectfile import ProjectFileError
 from isd_studio.workspace.registry import Registry, RegistryError, UnknownProject
-from isd_studio.workspace.store import ProjectStore, StoreError
+from isd_studio.workspace.store import ProjectStore, StoreError, peek
 from isd_workspace_protocol import Revision, parse_ref
 
 
@@ -1797,3 +1797,187 @@ def test_a_record_of_a_service_that_answers_as_studio_does(
         server.shutdown()
         server.server_close()
         thread.join()
+
+
+# The breaks a reviewer made that no test noticed ----------------------------------------
+
+
+def test_a_temporary_folder_of_another_project_is_left_alone_even_with_a_marker(
+    v1: V1Data, parent: Path
+) -> None:
+    parent.mkdir()
+    mine = installation_id(v1.data_dir)
+
+    def folder_for(named_for: int, marker_names: int) -> Path:
+        folder = parent / temporary_name(mine, named_for, f"{named_for:012x}")
+        (folder / ".isd").mkdir(parents=True)
+        (folder / ".isd" / "migrating.json").write_text(
+            json.dumps({"legacy_id": marker_names, "installation": mine})
+        )
+        (folder / "data.csv").write_text("not mine to remove")
+        return folder
+
+    beta = v1.ids["beta"]
+    # Another installation whose ID starts as this one does (the name has eight letters of it):
+    # only the marker, which holds the whole ID, tells the two apart.
+    sibling = temporary_name(mine, v1.ids["alpha"], "5" * 12)
+    (parent / sibling / ".isd").mkdir(parents=True)
+    (parent / sibling / ".isd" / "migrating.json").write_text(
+        json.dumps({"legacy_id": v1.ids["alpha"], "installation": mine + "-sibling"})
+    )
+    (parent / sibling / "data.csv").write_text("another installation's")
+    wrong_name = folder_for(beta, beta)  # beta's: named so, and says so
+    wrong_marker = folder_for(v1.ids["alpha"], beta)  # named for alpha, says beta
+    done = migrate(v1, parent)
+    assert (wrong_name / "data.csv").is_file() and (wrong_marker / "data.csv").is_file()
+    assert (parent / sibling / "data.csv").is_file()
+    assert not any(
+        wrong_name.name in warning for warning in done.warnings
+    )  # not looked at
+    assert any(
+        wrong_marker.name in w and "could not be recognised" in w for w in done.warnings
+    )
+
+
+def finished_but_not_registered(v1: V1Data, parent: Path) -> Path:
+    crash(v1, parent, "marker_removed")
+    return parent / "Alpha"
+
+
+def corrupt_info(folder: Path, **fields: object) -> None:
+    path = folder / ".isd" / "project.json"
+    document = json.loads(path.read_text())
+    document.update(fields)
+    path.write_text(json.dumps(document))
+
+
+def a_store_with_no_revision(folder: Path) -> None:
+    from isd_studio.workspace.lock import OwnerLock
+
+    for name in ("studio.sqlite3", "studio.sqlite3-wal", "studio.sqlite3-shm"):
+        (folder / ".isd" / name).unlink(missing_ok=True)
+    owner = OwnerLock(folder)
+    owner.acquire()
+    try:
+        ProjectStore.open_owner(folder, owner).close()
+    finally:
+        owner.release()
+
+
+@pytest.mark.parametrize(
+    "what",
+    ["another installation", "another project", "no revision", "a registered uuid"],
+)
+def test_a_complete_folder_is_only_adopted_when_it_is_this_installations_project_and_new(
+    v1: V1Data, parent: Path, what: str
+) -> None:
+    finished = finished_but_not_registered(v1, parent)
+    uuid = json.loads((finished / ".isd" / "project.json").read_text())["uuid"]
+    if what == "another installation":
+        corrupt_info(finished, installation="someone-else")
+    elif what == "another project":
+        corrupt_info(finished, legacy_id=v1.ids["alpha"] + 100)
+    elif what == "no revision":
+        a_store_with_no_revision(finished)
+    else:  # the folder is some other registered project's
+        lineage = peek(finished)
+        assert lineage is not None
+        Registry(v1.data_dir).adopt(v1.ids["beta"], uuid, finished, lineage.lineage, 1)
+    before = tree_hashes(finished)
+    done = migrate(v1, parent)
+    assert (
+        done.created and done.entry.folder != finished.resolve()
+    )  # built, not adopted
+    assert done.entry.folder.name == "Alpha (1)"
+    assert tree_hashes(finished) == before  # and the other folder is not touched
+    assert Registry(v1.data_dir).entry(v1.ids["alpha"]).folder == done.entry.folder  # type: ignore[union-attr]
+
+
+def test_a_path_that_climbs_out_of_the_artifact_folder_is_not_mapped_into_it(
+    v1: V1Data, parent: Path
+) -> None:
+    """The data directory moved, so a stored path names ``artifacts/<P>/`` under a folder that
+    is gone; ``..`` after it must not walk to a file beside the project's folder."""
+    beside = v1.data_dir / "artifacts" / "keep-out.txt"
+    beside.write_text("another project's, or none")
+    stored = f"/gone/for/good/artifacts/{v1.ids['alpha']}/../keep-out.txt"
+    with closing(sqlite3.connect(v1.workspace_db)) as db, db:
+        db.execute("UPDATE artifacts SET path = ? WHERE name = 'gone'", (stored,))
+    folder = migrate(v1, parent).entry.folder
+    row = rows(folder, "SELECT * FROM artifacts WHERE name = 'gone'")[0]
+    assert (row["storage"], row["state"], row["path"]) == (
+        "external",
+        "missing",
+        stored,
+    )
+    assert not (folder / "keep-out.txt").exists()
+    assert all(
+        ".." not in r["path"]
+        for r in rows(folder, "SELECT path FROM artifacts WHERE storage = 'project'")
+    )
+
+
+def test_the_artifact_folder_itself_is_not_a_file_inside_it(
+    v1: V1Data, parent: Path
+) -> None:
+    here = v1.data_dir / "artifacts" / str(v1.ids["alpha"])
+    with closing(sqlite3.connect(v1.workspace_db)) as db, db:
+        db.execute(
+            "UPDATE artifacts SET path = ? WHERE name = 'vanished'", (str(here),)
+        )
+    row = rows(
+        migrate(v1, parent).entry.folder,
+        "SELECT * FROM artifacts WHERE name = 'vanished'",
+    )[0]
+    assert (row["storage"], row["path"], row["state"], row["hash"]) == (
+        "external",
+        str(here),
+        "present",
+        None,
+    )  # a folder of version 1.0's, which stays where it is: not "results/."
+
+
+def test_what_is_written_is_flushed_before_the_rename_and_the_parent_after_it(
+    v1: V1Data, parent: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A rename that reaches the disk before the files in the renamed folder leaves a project
+    folder that looks finished and is not."""
+    events: list[tuple[str, Path]] = []
+    real_sync, real_rename = migrate_module._sync_file, os.rename
+
+    def sync(path: Path) -> None:
+        events.append(("sync", Path(path)))
+        real_sync(path)
+
+    def rename(source: Any, target: Any) -> None:
+        events.append(("rename", Path(source)))
+        real_rename(source, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(migrate_module, "_sync_file", sync)
+        patch.setattr(os, "rename", rename)
+        done = migrate(v1, parent)
+    at = next(i for i, (kind, _) in enumerate(events) if kind == "rename")
+    temp = events[at][1]
+    before = {
+        path.relative_to(temp).as_posix()
+        for kind, path in events[:at]
+        if kind == "sync"
+    }
+    assert ".isd/studio.sqlite3" in before  # the store
+    assert any(name.startswith("data/") and name.endswith(".csv") for name in before)
+    assert any(name.startswith("results/") for name in before)
+    assert any(name.endswith("run.json") for name in before)
+    assert "." in before and ".isd" in before  # the folders of the tree, too
+    assert ("sync", parent.resolve()) in events[
+        at + 1 :
+    ]  # the parent, after the rename
+    assert done.created
+
+
+def test_a_copied_file_keeps_its_modification_time(v1: V1Data, parent: Path) -> None:
+    source = v1.paths["probe"]
+    os.utime(source, ns=(1_600_000_000_123_456_789, 1_600_000_000_123_456_789))
+    folder = migrate(v1, parent).entry.folder
+    copied = folder / "results" / source.name
+    assert copied.stat().st_mtime_ns // 1000 == source.stat().st_mtime_ns // 1000
