@@ -1063,3 +1063,52 @@ def test_a_reader_that_is_open_keeps_the_log_and_the_next_close_cleans_up(
     again = ProjectStore.open_owner(folder, lock)
     again.close()
     assert store_files(folder) == ["studio.sqlite3"]
+
+
+def writers_from(folder: Path) -> str:
+    with closing(raw(folder)) as db:
+        return str(
+            db.execute("SELECT value FROM meta WHERE key = 'writers_from'").fetchone()[
+                0
+            ]
+        )
+
+
+def test_a_later_additive_step_does_not_lower_the_lowest_writer(
+    folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Step 2 makes a NOT NULL column, so only schema 2 may write; step 3 only adds a table."""
+    ProjectStore.open_owner(folder, lock).close()
+    step_2 = Migration(
+        2, "ALTER TABLE state ADD COLUMN stamp TEXT NOT NULL DEFAULT 'x';", 2
+    )
+    step_3 = Migration(3, "CREATE TABLE extra (x TEXT);", 1)
+    monkeypatch.setattr(
+        store_module, "MIGRATIONS", (*store_module.MIGRATIONS, step_2, step_3)
+    )
+    ProjectStore.open_owner(folder, lock).close()
+    assert writers_from(folder) == "2"  # not 1: a Studio of schema 1 may not write it
+
+
+def test_the_lowest_writer_never_falls_and_never_passes_the_schema() -> None:
+    steps = store_module.MIGRATIONS
+    assert [s.version for s in steps] == list(range(1, len(steps) + 1))
+    lowest = 0
+    for step in steps:
+        assert 1 <= step.writers_from <= step.version
+        lowest = max(lowest, step.writers_from)  # what the store records
+    assert lowest <= steps[-1].version
+
+
+def test_a_store_that_does_not_say_who_may_write_is_read_only_to_an_older_studio(
+    folder: Path, lock: OwnerLock
+) -> None:
+    ProjectStore.open_owner(folder, lock).close()
+    with closing(raw(folder)) as db:
+        db.execute("PRAGMA user_version = 7")
+        db.execute("DELETE FROM meta WHERE key = 'writers_from'")
+    info = peek(folder)
+    assert info is not None and info.writers_from == 7  # not 1
+    store = ProjectStore.open_owner(folder, lock)
+    assert store.read_only_reason == "newer"
+    store.close()

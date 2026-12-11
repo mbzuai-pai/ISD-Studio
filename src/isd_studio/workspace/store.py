@@ -551,9 +551,12 @@ class ProjectStore:
                 for statement in _statements(step.script):
                     db.execute(statement)
                 db.execute(f"PRAGMA user_version = {step.version}")
+                # The highest, not the latest: once a step is applied that an older writer
+                # would break, a later step that only adds a table does not make it safe.
                 db.execute(
                     "INSERT INTO meta(key, value) VALUES ('writers_from', ?) "
-                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    "ON CONFLICT(key) DO UPDATE SET value = CAST(MAX("
+                    "CAST(meta.value AS INTEGER), CAST(excluded.value AS INTEGER)) AS TEXT)",
                     (str(step.writers_from),),
                 )
                 if step.version == 1:
