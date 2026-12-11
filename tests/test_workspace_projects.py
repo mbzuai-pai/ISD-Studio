@@ -872,7 +872,7 @@ def test_a_folder_whose_file_system_has_no_locks_opens_for_reading_only_and_says
     monkeypatch.setattr(fcntl, "flock", refuse)
     seen = projects.open(folder)
     assert not seen.owner and seen.owner_info is None and seen.lock is None
-    assert seen.read_only_reason == "not_owner" and seen.store.rev == 0
+    assert seen.read_only_reason == "no_lock" and seen.store.rev == 0
     assert len(seen.warnings) == 1 and "cannot hold Studio's lock" in seen.warnings[0]
     assert projects.open(folder).warnings  # every open says it, not once
     with pytest.raises(StoreReadOnly):
@@ -1057,3 +1057,136 @@ def test_a_restore_made_while_the_project_is_open_is_found_without_a_restart(
     assert len(kept) == 1  # what the replaced owner had not written is kept aside
     commit(again)  # it goes on in the new lineage
     assert again.store.rev == 2
+
+
+# The ways the owner lock can fail ---------------------------------------------------------
+
+
+def lock_path(folder: Path) -> Path:
+    return folder / ".isd" / "lock"
+
+
+def test_a_lock_file_that_is_a_link_is_refused_by_name_and_nothing_follows_it(
+    projects: Projects, work: Path, tmp_path: Path
+) -> None:
+    project = projects.create("lab", work)
+    projects.close()
+    target = tmp_path / "somebody-elses-file"
+    target.write_text("not a lock", encoding="utf-8")
+    lock_path(project.folder).unlink()
+    lock_path(project.folder).symlink_to(target)
+    with pytest.raises(ProjectError, match=r"\.isd.lock"):
+        projects.open(project.folder)
+    assert target.read_text(encoding="utf-8") == "not a lock"  # not opened for writing
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
+def test_a_lock_file_that_is_a_pipe_is_refused_by_name_and_does_not_hang(
+    projects: Projects, work: Path
+) -> None:
+    import threading
+
+    project = projects.create("lab", work)
+    projects.close()
+    lock_path(project.folder).unlink()
+    os.mkfifo(lock_path(project.folder))
+    outcome: list[ProjectError | None] = []
+
+    def attempt() -> None:
+        try:
+            projects.open(project.folder)
+            outcome.append(None)
+        except ProjectError as exc:
+            outcome.append(exc)
+
+    thread = threading.Thread(target=attempt, daemon=True)
+    thread.start()
+    thread.join(10)
+    assert not thread.is_alive(), "opening waited for a pipe"
+    assert isinstance(outcome[0], ProjectError) and ".isd" in str(outcome[0])
+
+
+def make_unwritable(folder: Path, *, files_too: bool) -> None:
+    if files_too:
+        for each in (folder / ".isd").iterdir():
+            each.chmod(0o444)
+    (folder / ".isd").chmod(0o555)
+    folder.chmod(0o555)
+
+
+def make_writable(folder: Path) -> None:
+    folder.chmod(0o755)
+    if (folder / ".isd").exists():
+        (folder / ".isd").chmod(0o755)
+        for each in (folder / ".isd").iterdir():
+            each.chmod(0o644)
+
+
+@pytest.mark.skipif(
+    os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    reason="needs an account that permissions apply to",
+)
+@pytest.mark.parametrize(
+    ("lock_file", "files_too", "wal"),
+    [
+        ("missing", False, False),
+        ("present", True, False),
+        ("missing", True, False),
+        ("present", True, True),
+        ("present", False, True),
+    ],
+)
+def test_a_folder_this_account_cannot_write_opens_for_reading_with_its_own_reason(
+    projects: Projects, work: Path, lock_file: str, files_too: bool, wal: bool
+) -> None:
+    project = projects.create("lab", work)
+    commit(project)
+    projects.close()
+    if wal:  # a store a killed owner left in WAL mode, without its -wal and -shm
+        with closing(sqlite3.connect(project.folder / ".isd" / "studio.sqlite3")) as db:
+            db.execute("PRAGMA journal_mode = wal")
+    if lock_file == "missing":
+        lock_path(project.folder).unlink()
+    before = tree_digest(project.folder)
+    make_unwritable(project.folder, files_too=files_too)
+    try:
+        seen = projects.open(project.folder)
+        assert not seen.owner and seen.owner_info is None and seen.lock is None
+        assert seen.read_only_reason == "read_only_folder"
+        assert len(seen.warnings) == 1 and "cannot write" in seen.warnings[0]
+        assert seen.store.rev == 1 and seen.project_id == project.project_id
+        assert projects.open(project.folder).warnings  # at every open
+        with pytest.raises(StoreReadOnly):
+            commit(seen)
+        projects.close()
+    finally:
+        make_writable(project.folder)
+    assert tree_digest(project.folder) == before
+
+
+@pytest.mark.skipif(
+    os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    reason="needs an account that permissions apply to",
+)
+def test_a_folder_that_is_not_registered_and_cannot_be_written_is_refused_by_name(
+    projects: Projects, work: Path
+) -> None:
+    folder = person_files(work / "read-only")
+    folder.chmod(0o555)
+    try:
+        with pytest.raises(ProjectError, match="cannot be written"):
+            projects.open(folder)  # no .isd/ to make
+    finally:
+        folder.chmod(0o755)
+    other = projects.create("other", work)
+    projects.close()
+    shutil.rmtree(
+        other.folder / ".isd" / ".." / ".isd"
+    )  # a project folder with no .isd/
+    projects.forget(other.project_id)
+    other.folder.chmod(0o555)
+    try:
+        with pytest.raises(ProjectError, match="cannot be written"):
+            projects.open(other.folder)
+    finally:
+        other.folder.chmod(0o755)

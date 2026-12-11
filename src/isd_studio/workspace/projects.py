@@ -43,7 +43,9 @@ The module is ``projects``, not ``project``: v1's ``workspace.project`` is a fun
 the package exports, and importing a submodule named ``project`` would replace it.
 """
 
+import errno
 import logging
+import os
 import re
 import threading
 import uuid as uuidlib
@@ -53,8 +55,15 @@ from typing import Final, Literal
 
 from isd_studio.workspace.hazard import Hazard, detect, uses_network_journal
 from isd_studio.workspace.installation import installation_id
-from isd_studio.workspace.lock import LockUnavailable, NotOwner, Owner, OwnerLock
+from isd_studio.workspace.lock import (
+    LOCK_FILE,
+    LockUnavailable,
+    NotOwner,
+    Owner,
+    OwnerLock,
+)
 from isd_studio.workspace.projectfile import (
+    ISD_FOLDER,
     ProjectFileError,
     ProjectInfo,
     create_layout,
@@ -167,6 +176,53 @@ class _Follower:
         self.registry.note_revision(self.uuid, revision.lineage, revision.rev)
 
 
+class _Refusal:
+    """Why this process cannot take the owner lock of a folder."""
+
+    def __init__(
+        self,
+        reason: str,
+        detail: str | None,
+        *,
+        owned: NotOwner | None = None,
+    ) -> None:
+        self.reason = reason
+        self.detail = detail
+        self._owned = owned
+
+    @classmethod
+    def owned(cls, refused: NotOwner) -> "_Refusal":
+        return cls("not_owner", None, owned=refused)
+
+    @classmethod
+    def unwritable(cls, folder: Path, exc: OSError) -> "_Refusal":
+        return cls(
+            "read_only_folder",
+            f"This account cannot write {folder / ISD_FOLDER} ({exc.strerror or exc})",
+        )
+
+    @property
+    def owner(self) -> Owner | None:
+        return None if self._owned is None else self._owned.owner
+
+    @property
+    def message(self) -> str | None:
+        """What to tell the person when nobody owns the project, at every open."""
+        if self.detail is None:
+            return None
+        return f"{self.detail}. The project is open for reading only."
+
+    def error(self, folder: Path) -> Exception:
+        """What to raise for a folder that is not registered here as it is: it cannot be
+        registered without writing ``project.json``."""
+        if self._owned is not None:
+            return self._owned
+        return ProjectError(
+            f"{folder} cannot be opened for writing and is not registered here: "
+            f"{self.detail}"
+        )
+
+
 class Project:
     """An open project."""
 
@@ -181,6 +237,7 @@ class Project:
         owner: Owner | None,
         events: list[Event],
         warnings: list[str],
+        reason: str = "not_owner",
     ) -> None:
         self.entry = entry
         self.info = info
@@ -193,7 +250,9 @@ class Project:
         self.events = events
         """What opening it did about its identity (a copy got a new UUID, and so on)."""
         self.warnings = warnings
-        """Hazard warnings that were new at this open: show them, or they are only logged."""
+        """What to tell the person: hazard warnings that were new at this open, and why the
+        project is open for reading only when that is because nothing could be locked."""
+        self._reason = reason
 
     @property
     def folder(self) -> Path:
@@ -214,9 +273,12 @@ class Project:
 
     @property
     def read_only_reason(self) -> str | None:
-        """Why this process cannot write the project, or None."""
+        """Why this process cannot write the project, or None. Without the owner lock it is
+        ``not_owner`` (someone else owns it), ``no_lock`` (the file system cannot hold the
+        lock, so nobody can be told apart from an owner) or ``read_only_folder`` (this
+        account may not write the folder); the store's own reasons otherwise."""
         if self.lock is None:
-            return "not_owner"
+            return self._reason
         return self.store.read_only_reason
 
     def close(self) -> None:
@@ -378,12 +440,38 @@ class Projects:
             return self._open_newer(folder, info)
         hazards = self._detect(folder)
         if info is None:
-            create_layout(folder)
+            try:
+                create_layout(folder)
+            except PermissionError as exc:
+                raise ProjectError(
+                    f"{folder} cannot be written by this account, so it cannot be made "
+                    f"a project: {exc}"
+                ) from exc
+        isd = folder / ISD_FOLDER
+        if not os.access(isd, os.W_OK | os.X_OK):
+            # The lock file may be writable and the folder not: the store needs the folder
+            # for its journal, so an owner could not commit.
+            refusal = _Refusal.unwritable(
+                folder, PermissionError(errno.EACCES, "the folder is not writable")
+            )
+            return self._open_reader(folder, hazards, refusal)
         lock = OwnerLock(folder)
         try:
             lock.acquire(port=self.port)
-        except (NotOwner, LockUnavailable) as refused:
-            return self._open_reader(folder, hazards, refused)
+        except NotOwner as refused:
+            return self._open_reader(folder, hazards, _Refusal.owned(refused))
+        except LockUnavailable as unavailable:
+            return self._open_reader(
+                folder, hazards, _Refusal("no_lock", str(unavailable))
+            )
+        except OSError as exc:
+            if isinstance(exc, PermissionError) or exc.errno == errno.EROFS:
+                return self._open_reader(
+                    folder, hazards, _Refusal.unwritable(folder, exc)
+                )
+            raise ProjectError(
+                f"{folder / ISD_FOLDER / LOCK_FILE} cannot be used as Studio's lock: {exc}"
+            ) from exc
         try:
             project = self._open_owner(folder, lock, name, hazards)
         except BaseException:
@@ -406,12 +494,12 @@ class Projects:
         )
 
     def _open_reader(
-        self, folder: Path, hazards: list[Hazard], refused: NotOwner | LockUnavailable
+        self, folder: Path, hazards: list[Hazard], refusal: "_Refusal"
     ) -> Project:
-        """Read the folder if it is registered here as it is, when someone else owns it
-        (``NotOwner``) or when its file system cannot hold the owner lock
-        (``LockUnavailable``): then nobody can be told apart from an owner, so nothing is
-        written, and every open says so in the project's warnings."""
+        """Read the folder if it is registered here as it is, when this process cannot own
+        it: someone else does (``not_owner``), its file system cannot hold the lock
+        (``no_lock``), or this account may not write it (``read_only_folder``). Nothing is
+        written, and when nobody owns it the project's warnings say why, at every open."""
         info = read_info(folder)
         entry = None if info is None else self.registry.by_uuid(info.uuid)
         if (
@@ -420,25 +508,24 @@ class Projects:
             or entry.forgotten
             or not same_folder(entry.folder, folder)
         ):
-            if isinstance(refused, LockUnavailable):
-                raise ProjectError(str(refused)) from refused
-            raise refused
+            raise refusal.error(folder)
         store = ProjectStore.open_reader(folder)
         warnings: list[
             str
         ] = []  # a reader writes nothing, the registry's flag included
-        if isinstance(refused, LockUnavailable):
-            warnings.append(f"{refused}. The project is open for reading only.")
-            log.warning("%s: %s", folder, warnings[0])
+        if refusal.message is not None:
+            warnings.append(refusal.message)
+            log.warning("%s: %s", folder, refusal.message)
         return Project(
             entry,
             info,
             store,
             None,
             hazards=hazards,
-            owner=refused.owner if isinstance(refused, NotOwner) else None,
+            owner=refusal.owner,
             events=[],
             warnings=warnings,
+            reason=refusal.reason,
         )
 
     def _open_owner(
