@@ -1,6 +1,9 @@
 """The project store: ``.isd/studio.sqlite3`` (ADR 0003, sections 2, 3 and 5).
 
 One service owns a project (``lock.py``) and writes its store; any other process reads it.
+A ``studio.sqlite3`` that has other names on the disk (a folder copied with hard links) is
+refused, to the owner and to a reader, before anything is written: one database with two
+journals is one of the ways SQLite lists to corrupt it.
 :meth:`ProjectStore.open_owner` needs the held :class:`~isd_studio.workspace.lock.OwnerLock`,
 :meth:`ProjectStore.open_reader` opens read-only and never changes the file.
 
@@ -100,6 +103,7 @@ import re
 import secrets
 import shutil
 import sqlite3
+import stat
 import sys
 import threading
 import time
@@ -132,6 +136,7 @@ __all__ = [
     "ProjectStore",
     "StateChange",
     "StoreError",
+    "StoreHasOtherNames",
     "StoreInfo",
     "StoreInterrupted",
     "StoreReadOnly",
@@ -165,6 +170,13 @@ class StoreError(RuntimeError):
 
 class NotAStore(StoreError):
     """The file at the store's path is not a project store. It is left as it is."""
+
+
+class StoreHasOtherNames(StoreError):
+    """``studio.sqlite3`` is one file with more than one name on this disk, as a copy of the
+    folder made with hard links leaves it. SQLite lists several links to one database among
+    the ways to corrupt it: the two names have two journals for one database, and a change
+    through one is a change to the other."""
 
 
 class StoreInterrupted(StoreError):
@@ -425,10 +437,22 @@ def _read_connection(path: Path) -> sqlite3.Connection:
 def _inspect(path: Path) -> StoreInfo | None:
     """The file's identity, or None for a file that has no content yet.
 
-    Raises :class:`NotAStore` for a file that is not ours.
+    Raises :class:`NotAStore` for a file that is not ours, and :class:`StoreHasOtherNames`
+    for one that is, with other names.
     """
-    if not path.exists():
+    try:
+        status = os.stat(path)
+    except FileNotFoundError:
         return None
+    if stat.S_ISREG(status.st_mode) and status.st_nlink > 1:
+        raise StoreHasOtherNames(
+            f"{path} has {status.st_nlink - 1} other "
+            f"{'name' if status.st_nlink == 2 else 'names'} on this disk, as a copy of the "
+            "folder made with hard links leaves it. A change made through one name is a "
+            "change to the others, and opening two of them can damage the store. Make a "
+            "real copy of the folder (Finder's Duplicate, or cp -R) and open that, or remove "
+            "the other copy."
+        )
     try:
         with closing(_read_connection(path)) as db:
             tables = {

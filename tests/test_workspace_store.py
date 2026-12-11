@@ -29,6 +29,7 @@ from isd_studio.workspace.store import (
     NotAStore,
     ProjectStore,
     StoreError,
+    StoreHasOtherNames,
     StoreInterrupted,
     StoreReadOnly,
     peek,
@@ -866,6 +867,121 @@ def test_an_interrupted_write_that_cannot_be_undone_says_so_and_is_undone_later(
     finally:
         target.chmod(0o644 if where == "file" else 0o755)
         lock.release()
+
+
+# A store file with other names on the disk ---------------------------------------------------
+
+
+def give_the_store_another_name(folder: Path, where: Path, *names: str) -> list[Path]:
+    """Hard links to ``studio.sqlite3``, as a copy of the folder made with ``cp -l`` leaves."""
+    made = []
+    for name in names:
+        other = where / name
+        try:
+            os.link(db_path(folder), other)
+        except OSError as exc:  # a file system without hard links
+            pytest.skip(f"no hard links here: {exc}")
+        made.append(other)
+    return made
+
+
+def everything_about(*paths: Path) -> list[tuple[str, int, int, int]]:
+    return [
+        (
+            hashlib.sha256(p.read_bytes()).hexdigest(),
+            p.stat().st_mtime_ns,
+            p.stat().st_size,
+            p.stat().st_nlink,
+        )
+        for p in paths
+    ]
+
+
+@pytest.mark.parametrize("others", [1, 2])
+def test_a_store_file_with_other_names_is_refused_to_the_owner_and_to_readers(
+    folder: Path, lock: OwnerLock, tmp_path: Path, others: int
+) -> None:
+    store = ProjectStore.open_owner(folder, lock)
+    commit_one(store)
+    store.close()
+    copies = give_the_store_another_name(
+        folder, tmp_path, *[f"copy-{n}.sqlite3" for n in range(others)]
+    )
+    before = everything_about(db_path(folder), *copies)
+    folder_before = sorted(p.name for p in (folder / ".isd").iterdir())
+    attempts: list[Callable[[], object]] = [
+        lambda: peek(folder),
+        lambda: ProjectStore.open_reader(folder),
+        lambda: ProjectStore.open_owner(folder, lock),
+        lambda: ProjectStore.open_owner(folder, lock, network=True),
+    ]
+    for attempt in attempts:
+        with pytest.raises(StoreHasOtherNames) as refused:
+            attempt()
+        message = str(refused.value)
+        assert isinstance(refused.value, StoreError)
+        assert not isinstance(refused.value, NotAStore)
+        assert (
+            f"has {others} other {'name' if others == 1 else 'names'} on this disk"
+            in message
+        )
+        assert "hard links" in message and "real copy" in message
+        assert "damage" in message
+        assert not re.search(r"delet|erase", message, re.IGNORECASE)  # of nothing here
+    assert (
+        everything_about(db_path(folder), *copies) == before
+    )  # nothing written, anywhere
+    assert sorted(p.name for p in (folder / ".isd").iterdir()) == folder_before
+    for other in copies:  # and the way out is the one the message gives
+        other.unlink()
+    reopened = ProjectStore.open_owner(folder, lock)
+    assert reopened.rev == 1 and reopened.owner
+    reopened.close()
+    assert peek(folder) is not None
+
+
+def test_a_store_with_other_names_and_a_journal_is_refused_before_the_journal_is_rolled_back(
+    folder: Path, tmp_path: Path
+) -> None:
+    killed = subprocess.run(
+        [sys.executable, "-c", KILLED_IN_A_WRITE, str(folder), "network"], check=False
+    )
+    assert killed.returncode == -9
+    journal = db_path(folder).with_name("studio.sqlite3-journal")
+    assert journal.exists()
+    (copy,) = give_the_store_another_name(folder, tmp_path, "copy.sqlite3")
+    before = everything_about(db_path(folder), copy, journal)
+    lock = OwnerLock(folder)
+    lock.acquire(port=2)
+    try:
+        for attempt in (
+            lambda: peek(folder),
+            lambda: ProjectStore.open_reader(folder),
+            lambda: ProjectStore.open_owner(folder, lock, network=True),
+        ):
+            with pytest.raises(StoreHasOtherNames):  # and not StoreInterrupted
+                attempt()
+        assert everything_about(db_path(folder), copy, journal) == before
+        copy.unlink()
+        store = ProjectStore.open_owner(
+            folder, lock, network=True
+        )  # now it is rolled back
+        assert store.rev == 1 and not journal.exists()
+        store.close()
+    finally:
+        lock.release()
+
+
+def test_a_store_file_that_is_not_a_regular_file_is_not_taken_for_one_with_other_names(
+    folder: Path,
+) -> None:
+    """A folder has a link count above one, and is some other kind of wrong."""
+    db_path(folder).mkdir()
+    (db_path(folder) / "inner").mkdir()
+    assert db_path(folder).stat().st_nlink > 1 or os.name == "nt"
+    with pytest.raises(StoreError) as refused:
+        peek(folder)
+    assert not isinstance(refused.value, StoreHasOtherNames)
 
 
 def test_a_file_with_a_damaged_page_is_not_a_store_with_a_good_header(
