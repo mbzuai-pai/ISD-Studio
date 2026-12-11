@@ -32,7 +32,11 @@ export type Command = {
 	targets?: Target[];
 	/** Advisory: the latest revision the caller saw. */
 	base_rev?: number | null;
-	/** The operation's arguments. */
+	/**
+	 * The operation's arguments. This model does not check them: an operation's own
+	 * argument model types a reference that it stores as `Target`, never `ResourceRef`,
+	 * so that a reference being created is checked in full.
+	 */
 	args?: { [key: string]: unknown };
 };
 

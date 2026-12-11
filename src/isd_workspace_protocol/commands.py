@@ -97,7 +97,9 @@ class Command(RequestModel):
     base_rev: int | None = Field(default=None, ge=0)
     """Advisory: the latest revision the caller saw."""
     args: dict[str, Any] = Field(default_factory=dict)
-    """The operation's arguments."""
+    """The operation's arguments. This model does not check them: an operation's own
+    argument model types a reference that it stores as ``Target``, never ``ResourceRef``,
+    so that a reference being created is checked in full."""
 
 
 class CommandError(ProtocolModel):

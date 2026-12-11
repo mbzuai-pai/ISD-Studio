@@ -92,7 +92,13 @@ test.describe("the reference parser, on the vectors shared with Python", () => {
 			const outcome = vector.read ?? vector.reason;
 			if (typeof outcome === "string")
 				expect(reasonOf(() => readRef(vector.input))).toBe(outcome);
-			else expect(readRef(vector.input)).toEqual(parts(outcome, true));
+			else {
+				expect(readRef(vector.input)).toEqual(parts(outcome, true));
+				// Its parts may pass the grammar and, re-spelled, name another reference.
+				expect(reasonOf(() => formatRef(readRef(vector.input)))).toBe(
+					"unknown",
+				);
+			}
 		});
 	}
 	for (const vector of vectors.format_invalid) {

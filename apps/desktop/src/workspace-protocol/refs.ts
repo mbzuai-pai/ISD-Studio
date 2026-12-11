@@ -14,7 +14,9 @@ export type Segment = { kind: string; id: string };
 /**
  * A reference taken apart: the project's UUID (null for an installation resource), its kind/ID pairs and its
  * version. `unknown` is true for a reference that was read, is spelled right and fails the full grammar: the
- * reader does not understand it and resolves it as unresolved.
+ * reader does not understand it and resolves it as unresolved. Its parts, those of known kinds included, are
+ * unchecked text: never resolve them. It cannot be written back (`formatRef` throws a RefError with the
+ * reason "unknown"): keep the text that was read.
  */
 export type ParsedRef = {
 	project: string | null;
@@ -400,8 +402,21 @@ export function readRef(text: string): ParsedRef {
 	}
 }
 
-/** The canonical spelling of a reference; throws a RefError if it is not valid. */
-export function formatRef(ref: Omit<ParsedRef, "unknown">): string {
+/**
+ * The canonical spelling of a reference; throws a RefError if it is not valid.
+ *
+ * A reference read as `unknown` is never written, even when its parts pass the grammar
+ * (a residue whose colon was escaped would name another chain): keep the text that was
+ * read.
+ */
+export function formatRef(
+	ref: Omit<ParsedRef, "unknown"> & { unknown?: boolean },
+): string {
+	if (ref.unknown)
+		throw new RefError(
+			"unknown",
+			"A reference read as unknown is kept as it was read, never rewritten",
+		);
 	checkPath(ref.project, ref.path);
 	const pairs = ref.path.map((segment) => {
 		if (segment.kind === "residue") {

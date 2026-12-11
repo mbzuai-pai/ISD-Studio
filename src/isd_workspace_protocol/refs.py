@@ -31,8 +31,14 @@ reference is created; section 7: changes within a protocol version only add).
   reference as ``unresolved``. A reference this reader fully understands is still
   written in canonical spelling.
 
-Reading is never looser about a place outside the project: the file-path rules apply to
-every ``file`` segment in both checks, and no ID holds a NUL character in either.
+Reading checks two things that could name a place outside the project, as creating does:
+the file-path rules apply to every ``file`` segment, and no ID holds a NUL character.
+Every other ID of a reference read as ``unknown`` is unchecked text, whatever its kind:
+``isd://<project>/run/..%2F..%2Fx`` reads as unknown with the run ID ``../../x``. Whatever
+resolves a reference resolves only one whose ``unknown`` is false, and resolves any other
+as ``unresolved`` without looking at its parts. A reference read as unknown is never
+written again: :func:`format_ref` raises for it, because its parts may pass the grammar
+and name another resource once re-spelled.
 
 What the created check accepts
 ------------------------------
@@ -47,8 +53,9 @@ What the created check accepts
   slash) is ``invalid``, so that a reference has one spelling.
 * An ID that is ``.`` or ``..`` is an ID, never a dot segment; its canonical spelling is
   ``%2E`` or ``%2E%2E``. (A file path has none, and neither has a model or an SAE.)
-* A model's or SAE's ID in a reference is the short name (``10M-Alpha``), never the
-  Hugging Face repository ID: it holds no ``/`` or ``\\`` and is not ``.`` or ``..``.
+* A model's or SAE's ID in a reference is version 1's short name (``10M-Alpha``, a key
+  of ``MODELS``), never the field version 1 calls ``model_id``, which is the Hugging Face
+  repository: it holds no ``/`` or ``\\`` and is not ``.`` or ``..``.
   When it is read it is any non-empty text.
 * No ID holds a NUL character. A file path is also the same on every system: it holds
   no backslash and does not begin with a drive (``C:``), because on Windows those name
@@ -61,7 +68,8 @@ Those need the project and belong to the service.
 
 A model's or SAE's ID, as read, is any non-empty text, so it may hold ``/`` or ``..``.
 It names an entry, never a place: whatever resolves it looks it up among the installed
-models (or the SAE catalogue) and never builds a path from it.
+models (or the SAE catalogue) and never builds a path from it. A record's ID and a chain
+ID are also any text, and also never become a path.
 """
 
 import re
@@ -193,8 +201,9 @@ class ParsedRef:
     text after ``?v=``, decoded (a revision, ``sha256:…`` or ``absent`` are written the
     same on both sides). ``unknown`` is True for a reference that was read, passed the
     spelling check and fails the full grammar: the reader does not understand it, and
-    resolves it as ``unresolved``. It cannot be written back (``format_ref`` and ``str``
-    raise): keep the text that was read.
+    resolves it as ``unresolved``. Its parts, those of known kinds included, are unchecked
+    text: never resolve them. It cannot be written back (``format_ref`` and ``str`` raise
+    with the reason ``unknown``): keep the text that was read, and log the model's ``uri``.
     """
 
     project: str | None
@@ -451,7 +460,17 @@ def read_ref(text: str) -> ParsedRef:
 
 
 def format_ref(ref: ParsedRef) -> str:
-    """The canonical spelling of ``ref``; raise :class:`RefError` if it is not valid."""
+    """The canonical spelling of ``ref``; raise :class:`RefError` if it is not valid.
+
+    A reference read as ``unknown`` is never written, even when its parts pass the
+    grammar (a residue whose colon was escaped would name another chain): keep the
+    text that was read.
+    """
+    if ref.unknown:
+        raise RefError(
+            "unknown",
+            "A reference read as unknown is kept as it was read, never rewritten",
+        )
     _check_path(ref.project, ref.path)
     pairs: list[str] = []
     for segment in ref.path:

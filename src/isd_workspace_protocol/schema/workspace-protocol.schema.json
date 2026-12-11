@@ -103,7 +103,7 @@
         },
         "args": {
           "additionalProperties": true,
-          "description": "The operation's arguments.",
+          "description": "The operation's arguments. This model does not check them: an operation's own\nargument model types a reference that it stores as ``Target``, never ``ResourceRef``,\nso that a reference being created is checked in full.",
           "type": "object"
         }
       },

@@ -94,6 +94,12 @@ def test_a_reference_the_grammar_refuses_is_read_as_its_vector_says(
         model = ResourceRef(uri=vector["input"])
         assert model.uri == vector["input"]  # kept as written, never rewritten
         assert model.parsed() == parsed and model.parsed().unknown
+        # Its parts may pass the grammar, and re-spelled they would name another
+        # reference (a residue whose colon was escaped): it is never written again.
+        for write in (format_ref, str):
+            with pytest.raises(RefError) as unwritable:
+                write(parsed)
+            assert unwritable.value.reason == "unknown"
     else:
         with pytest.raises(RefError) as refused:
             read_ref(vector["input"])
