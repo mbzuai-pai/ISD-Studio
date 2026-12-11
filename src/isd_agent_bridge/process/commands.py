@@ -1,0 +1,105 @@
+"""The group of a command, and the one rule for when the layer may end it (ADR 0002, section 3).
+
+A Codex command runs in a session and group of its own, so it is not reached by signalling
+the app-server's group; the bridge records each group and ends it when it ends a runtime.
+A group is an ID, and an ID can be reused, so a recorded group is ended only if it is
+still the group that was recorded. That is decided here, by one function that both the
+live stop (``RuntimeProcess.stop``) and the cleanup after a restart
+(``ProcessRegistry.end_left_by_previous_service``) use:
+
+* a command leads its own session, so its group's ID is the ID of its leader. A group is
+  recorded with the leader's start token. If the leader is alive with the same token the
+  group is the recorded one, whatever the clock says;
+* if the leader is gone and members are left, the group's ID cannot have been reused for
+  another group (that needs a process with that ID), but the members may belong to a later
+  group whose leader started and died. The ADR's rule then decides: at least one member
+  started no later than the moment the group was recorded, with a little slack for the
+  coarse clocks;
+* if a different process has the leader's ID, the recorded group is gone and the number is
+  someone else's. Nothing is ended.
+
+It only ever makes the ADR's rule stricter. On Windows there are no groups, and the job
+object of each runtime does this work.
+"""
+
+import dataclasses
+import subprocess
+import sys
+import time
+from collections.abc import Callable
+from typing import Any
+
+from isd_agent_bridge.process import _posix
+
+# The clock of a start time is a second or two coarse, and so is a record's time.
+CLOCK_SLACK = 2.0
+# The reason that says nothing is left to end, which is not a refusal.
+GONE = "no process is in the group"
+
+
+@dataclasses.dataclass(frozen=True)
+class CommandGroup:
+    """A command's process group as it was recorded."""
+
+    pgid: int
+    # the start token of the process whose ID is ``pgid`` when it was recorded: the
+    # command's leader. None if no such process was alive then, or on Windows
+    leader: str | None
+    recorded: float  # seconds since the epoch
+
+    @classmethod
+    def capture(
+        cls, pgid: int, *, clock: Callable[[], float] = time.time
+    ) -> "CommandGroup":
+        """Record a group now, with the start token of the process that has its ID."""
+        leader = None if sys.platform == "win32" else _posix.start_token(pgid)
+        return cls(pgid, leader, clock())
+
+    def to_json(self) -> dict[str, Any]:
+        return {"pgid": self.pgid, "leader": self.leader, "recorded": self.recorded}
+
+    @classmethod
+    def from_json(cls, raw: object) -> "CommandGroup | None":
+        """The group a stored entry describes, or None if it is not a well-formed entry."""
+        if not isinstance(raw, dict):
+            return None
+        pgid, leader, recorded = (
+            raw.get("pgid"),
+            raw.get("leader"),
+            raw.get("recorded"),
+        )
+        if type(pgid) is not int or pgid <= 1:
+            return None
+        if leader is not None and not isinstance(leader, str):
+            return None
+        if isinstance(recorded, bool) or not isinstance(recorded, int | float):
+            return None
+        return cls(pgid, leader, float(recorded))
+
+
+def why_not(group: CommandGroup, *, slack: float = CLOCK_SLACK) -> str | None:
+    """None if ``group`` is still the group that was recorded and may be ended; else why not.
+
+    :data:`GONE` says there is nothing to end. Any other reason is a refusal. This reads
+    the process table, which on macOS runs ``ps``, so an async caller runs it in a thread.
+    """
+    if sys.platform == "win32":
+        return "there are no process groups on Windows"
+    if not _posix.may_signal(group.pgid):
+        return "not a group this service may signal"
+    leader_now = _posix.start_token(group.pgid)
+    if group.leader is not None and leader_now is not None:
+        if leader_now == group.leader:
+            return None
+        return "its ID belongs to another process now"
+    try:
+        members = _posix.group_members(group.pgid)
+        if not members:
+            return GONE
+        for member in members:
+            started = _posix.start_time(member)
+            if started is not None and started <= group.recorded + slack:
+                return None
+    except (OSError, subprocess.SubprocessError):
+        return "the process table could not be read"
+    return "no member started before the group was recorded"

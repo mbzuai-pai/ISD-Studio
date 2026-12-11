@@ -10,16 +10,15 @@ answer. Each runtime is put in a job object of its own, so that:
 * the job ends its processes when the last handle to it closes, that is, when the
   service exits for any reason, which is the job that ``PR_SET_PDEATHSIG`` does on Linux.
 
-The service is itself in a job object, and a process may be in several of them since
-Windows 8, so these are nested. If a job cannot be made or the runtime cannot be put in
-it, ``taskkill /T`` ends the tree by parent links, which a command that has outlived its
-parent escapes.
+A process may be in several jobs since Windows 8, so these nest inside any job the
+service itself is in. If a job cannot be made or the runtime cannot be put in it, the
+runtime does not start: no tree is walked by a number, because a command that has
+outlived its parent is not on the tree and a number may be someone else's by then.
 
 Nothing here was run on Windows when it was written; ``tests/test_agent_bridge_process.py``
 runs it there.
 """
 
-import subprocess
 import sys
 
 if sys.platform == "win32":
@@ -32,6 +31,9 @@ if sys.platform == "win32":
     JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS = 9
     PROCESS_SET_QUOTA = 0x0100
     PROCESS_TERMINATE = 0x0001
+    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    STILL_ACTIVE = 259
+    ERROR_ACCESS_DENIED = 5
 
     class _BasicLimits(ctypes.Structure):
         _fields_ = (
@@ -88,6 +90,28 @@ if sys.platform == "win32":
     _kernel32.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
     _kernel32.CloseHandle.restype = wintypes.BOOL
     _kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    _kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+    _kernel32.GetExitCodeProcess.argtypes = [
+        wintypes.HANDLE,
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+
+    def process_is_running(pid: int) -> bool:
+        """True if a process with this ID is running; also when it cannot be asked about.
+
+        An ID may belong to a later process, and Windows records no start token here, so
+        this says "running" for any live process: a record whose service is one is left alone.
+        """
+        handle = _kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if not handle:
+            return ctypes.get_last_error() == ERROR_ACCESS_DENIED  # it exists, not ours
+        try:
+            code = wintypes.DWORD()
+            if not _kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return True
+            return code.value == STILL_ACTIVE
+        finally:
+            _kernel32.CloseHandle(handle)
 
     def spawn_options() -> dict[str, int]:
         """No console window, and no Ctrl+C from the service's console reaching the runtime."""
@@ -113,17 +137,21 @@ if sys.platform == "win32":
                 raise ctypes.WinError(error)
             self._handle: int | None = handle
 
-        def assign(self, pid: int) -> bool:
-            """Put a running process, and what it starts from now on, in the job."""
+        def assign(self, pid: int) -> None:
+            """Put a running process, and what it starts from now on, in the job.
+
+            Raises OSError, with the system's own error, when that cannot be done.
+            """
             if self._handle is None:
-                return False
+                raise OSError("the job is closed")
             process = _kernel32.OpenProcess(
                 PROCESS_SET_QUOTA | PROCESS_TERMINATE, False, pid
             )
             if not process:
-                return False
+                raise ctypes.WinError(ctypes.get_last_error())
             try:
-                return bool(_kernel32.AssignProcessToJobObject(self._handle, process))
+                if not _kernel32.AssignProcessToJobObject(self._handle, process):
+                    raise ctypes.WinError(ctypes.get_last_error())
             finally:
                 _kernel32.CloseHandle(process)
 
@@ -144,25 +172,18 @@ else:  # pragma: no cover - this module is only used on Windows
     def spawn_options() -> dict[str, int]:
         return {}
 
+    def process_is_running(pid: int) -> bool:
+        return False
+
     class Job:
         def __init__(self) -> None:
             raise OSError("job objects exist only on Windows")
 
-        def assign(self, pid: int) -> bool:
-            return False
+        def assign(self, pid: int) -> None:
+            raise OSError("job objects exist only on Windows")
 
         def terminate(self) -> bool:
             return False
 
         def close(self) -> None:
             return None
-
-
-def taskkill_tree(pid: int) -> bool:
-    """End a process and the processes below it by parent links: the fallback without a job."""
-    result = subprocess.run(
-        ["taskkill", "/PID", str(pid), "/T", "/F"],
-        capture_output=True,
-        check=False,
-    )
-    return result.returncode == 0

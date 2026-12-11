@@ -6,6 +6,7 @@ directory and ends what a previous service left behind. Nothing here knows what 
 says on its pipes: the adapters do.
 """
 
+from isd_agent_bridge.process.commands import CommandGroup
 from isd_agent_bridge.process.records import CleanupReport, ProcessRegistry
 from isd_agent_bridge.process.runtime import (
     EXIT_GRACE,
@@ -24,6 +25,7 @@ __all__ = [
     "EXIT_GRACE",
     "INTERRUPT_GRACE",
     "CleanupReport",
+    "CommandGroup",
     "InputClosed",
     "LineStream",
     "LineTooLong",

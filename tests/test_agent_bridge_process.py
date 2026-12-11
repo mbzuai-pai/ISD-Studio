@@ -14,6 +14,7 @@ import signal
 import subprocess
 import sys
 import textwrap
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -36,6 +37,7 @@ from agent_bridge_process_support import (
 from isd_agent_bridge.process import (
     EXIT_GRACE,
     INTERRUPT_GRACE,
+    CommandGroup,
     InputClosed,
     LineTooLong,
     ProcessError,
@@ -43,6 +45,7 @@ from isd_agent_bridge.process import (
     UnsupportedExecutable,
     check_executable,
 )
+from isd_agent_bridge.process import runtime as runtime_module
 
 if not ON_WINDOWS:
     from isd_agent_bridge.process import _posix
@@ -125,6 +128,72 @@ async def test_a_line_just_under_the_limit_comes_whole(
     await fake.say("big 900")
     assert await fake.raw() == b"x" * 900
     await fake.process.stop()
+
+
+@scenario
+async def test_the_limit_is_on_the_content_of_a_line_not_its_line_ending(
+    tmp_path: Path, cleanup: Cleanup
+) -> None:
+    fake = await start_fake(tmp_path, cleanup, max_line=1000)
+    await fake.say("big 1000")  # 1000 bytes and a line ending: exactly the limit
+    await fake.say("big 1001")
+    await fake.say("after")
+    assert await fake.raw() == b"x" * 1000
+    with pytest.raises(LineTooLong):
+        await fake.next()
+    assert (await fake.next())["line"] == "after"
+    await fake.process.stop()
+
+
+@scenario
+async def test_a_write_that_fails_in_a_way_no_pipe_does_breaks_the_input_not_the_thread(
+    tmp_path: Path, cleanup: Cleanup
+) -> None:
+    fake = await start_fake(tmp_path, cleanup)
+    not_bytes: Any = "text, which a binary pipe cannot take"
+    with pytest.raises(InputClosed):
+        await fake.process.send(not_bytes)
+    assert not fake.process.input_open
+    with pytest.raises(InputClosed):  # and nothing waits for the answer for ever
+        await fake.process.send(b"more\n")
+    await fake.process.stop()
+
+
+@scenario
+async def test_the_layer_closes_its_ends_of_the_pipes_when_they_end(
+    tmp_path: Path, cleanup: Cleanup
+) -> None:
+    fake = await start_fake(tmp_path, cleanup)
+    await fake.process.stop()
+    assert await fake.process.output_ended()
+    popen = fake.process._popen
+    await wait_until(
+        lambda: (
+            bool(popen.stdout and popen.stdout.closed)
+            and bool(popen.stderr and popen.stderr.closed)
+            and bool(popen.stdin and popen.stdin.closed)
+        ),
+        what="the pipes' close",
+    )
+
+
+@scenario
+@pytest.mark.skipif(
+    ON_WINDOWS, reason="a process in a session of its own holds the pipe"
+)
+async def test_a_process_that_keeps_the_output_open_makes_output_ended_false(
+    tmp_path: Path, cleanup: Cleanup
+) -> None:
+    # A command that outlives the runtime and kept its standard output: the output does
+    # not end with the runtime, and a False from output_ended says nothing of the runtime.
+    fake = await start_fake(tmp_path, cleanup, "--hold-stdout")
+    holder = fake.started("holder")
+    report = await fake.process.stop(grace=0.5)
+    assert report.outcome == "exited" and fake.process.exited
+    assert report.output_ended is False
+    assert process_is_alive(holder)
+    cleanup.end_all()  # ends the holder, which closes the pipe
+    assert await fake.process.output_ended()
 
 
 @scenario
@@ -275,7 +344,9 @@ async def test_recorded_command_groups_are_ended_after_a_kill_and_the_others_are
     unrecorded = await start_fake(
         tmp_path, cleanup, "--command", "--ignore-eof", "--ignore-term"
     )
-    report = await recorded.process.stop(grace=0.3, command_groups=[recorded.command])
+    report = await recorded.process.stop(
+        grace=0.3, command_groups=[CommandGroup.capture(recorded.command)]
+    )
     assert report.outcome == "killed"
     if not ON_WINDOWS:
         assert report.commands_ended == (recorded.command,)
@@ -292,6 +363,136 @@ async def test_recorded_command_groups_are_ended_after_a_kill_and_the_others_are
         assert process_is_alive(unrecorded.command)  # the known gap: not recorded
 
 
+def gone(pid: int) -> Callable[[], bool]:
+    """A condition for ``wait_until``: the process has ended."""
+    return lambda: not process_is_alive(pid)
+
+
+@scenario
+@pytest.mark.skipif(ON_WINDOWS, reason="process groups are not on Windows")
+async def test_sigterm_reaches_the_runtimes_group_not_only_the_runtime(
+    tmp_path: Path, cleanup: Cleanup
+) -> None:
+    # The stop signals the group, so a child of the runtime in it is told too: it writes
+    # a note when it is. Both outcomes of the stop, then, and nothing is left.
+    for flags, outcome in (
+        ((), "exited"),
+        (("--ignore-eof", "--ignore-term"), "killed"),
+    ):
+        note = tmp_path / f"child-{outcome}"
+        fake = await start_fake(tmp_path, cleanup, "--child", str(note), *flags)
+        child = fake.started("child")
+        report = await fake.process.stop(grace=0.5)
+        assert report.outcome == outcome
+        await wait_until(gone(child), what="the child's end")
+        assert note.read_text() == "term"
+        assert not report.group_ended  # nothing was left for the stop to end
+
+
+@scenario
+@pytest.mark.skipif(ON_WINDOWS, reason="process groups are not on Windows")
+async def test_a_child_that_ignores_sigterm_is_ended_when_the_runtime_exits_cleanly(
+    tmp_path: Path, cleanup: Cleanup
+) -> None:
+    fake = await start_fake(
+        tmp_path, cleanup, "--child", str(tmp_path / "note"), "--child-ignore-term"
+    )
+    child = fake.started("child")
+    report = await fake.process.stop(grace=0.5)
+    assert report.outcome == "exited"
+    assert report.group_ended
+    await wait_until(lambda: not process_is_alive(child), what="the child's end")
+    assert not (tmp_path / "note").exists()  # it ignored the SIGTERM; it was killed
+
+
+@scenario
+@pytest.mark.skipif(ON_WINDOWS, reason="process groups are not on Windows")
+async def test_the_group_of_a_runtime_whose_id_was_taken_after_it_exited_is_not_signalled(
+    tmp_path: Path, cleanup: Cleanup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # After a clean exit the layer ends what is left in the runtime's group only if
+    # something that started before the exit is in it. Nothing is: the ID is free.
+    fake = await start_fake(tmp_path, cleanup)
+    await fake.process.stop(grace=0.5)
+    refused = forbid_signals(monkeypatch, [fake.process.pid])
+    assert await fake.process._end_own_group() is False
+    assert refused == []
+
+
+@scenario
+@pytest.mark.skipif(ON_WINDOWS, reason="process groups are not on Windows")
+async def test_a_group_that_lost_its_leader_is_ended_by_a_forced_stop_and_left_by_a_clean_one(
+    tmp_path: Path, cleanup: Cleanup
+) -> None:
+    # The command exited and left a member in the group: the group's number is the
+    # command's, and nothing has its start token any more.
+    forced = await start_fake(
+        tmp_path, cleanup, "--command-tree", "--ignore-eof", "--ignore-term"
+    )
+    member = forced.started("member")
+    group = CommandGroup.capture(forced.command)
+    assert group.leader is None and process_is_alive(member)
+    report = await forced.process.stop(grace=0.3, command_groups=[group])
+    assert report.outcome == "killed"
+    assert report.commands_ended == (forced.command,)
+    await wait_until(lambda: not process_is_alive(member), what="the member's end")
+
+    clean = await start_fake(tmp_path, cleanup, "--command-tree")
+    left = clean.started("member")
+    report = await clean.process.stop(
+        command_groups=[CommandGroup.capture(clean.command)]
+    )
+    assert report.outcome == "exited"
+    assert report.commands_left == (clean.command,) and report.commands_ended == ()
+    assert process_is_alive(left)  # reported, not ended: the adapter decides
+
+
+@scenario
+@pytest.mark.skipif(ON_WINDOWS, reason="process groups are not on Windows")
+async def test_a_group_whose_leader_is_another_process_now_is_skipped_by_the_live_stop_too(
+    tmp_path: Path, cleanup: Cleanup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = await start_fake(
+        tmp_path, cleanup, "--command", "--ignore-eof", "--ignore-term"
+    )
+    wrong = CommandGroup(
+        fake.command, "not the start token of this process", time.time()
+    )
+    refused = forbid_signals(monkeypatch, [fake.command])
+    report = await fake.process.stop(grace=0.3, command_groups=[wrong])
+    assert report.outcome == "killed"
+    assert report.commands_ended == () and report.commands_left == ()
+    ((skipped, reason),) = report.commands_skipped
+    assert skipped == fake.command and "another process" in reason
+    assert refused == []
+    assert process_is_alive(fake.command)
+    monkeypatch.undo()  # the cleanup may signal what is left
+
+
+@scenario
+@pytest.mark.skipif(ON_WINDOWS, reason="process groups are not on Windows")
+async def test_a_stop_that_cannot_kill_the_runtime_still_ends_its_groups_and_says_so(
+    tmp_path: Path, cleanup: Cleanup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A process in uninterruptible sleep does not die of SIGKILL: here the kill is
+    # withheld. What it started is ended all the same, and the error names it.
+    fake = await start_fake(
+        tmp_path, cleanup, "--command-tree", "--ignore-eof", "--ignore-term"
+    )
+    member = fake.started("member")
+    monkeypatch.setattr(runtime_module, "KILL_WAIT", 0.3)
+    with monkeypatch.context() as withheld:
+        withheld.setattr(fake.process, "kill", lambda: None)
+        with pytest.raises(
+            ProcessError, match=rf"ended command groups \[{fake.command}\]"
+        ):
+            await fake.process.stop(
+                grace=0.3, command_groups=[CommandGroup.capture(fake.command)]
+            )
+    await wait_until(lambda: not process_is_alive(member), what="the member's end")
+    assert process_is_alive(fake.process.pid)  # the runtime outlived the stop, as said
+
+
 @scenario
 @pytest.mark.skipif(
     ON_WINDOWS, reason="a job holds the command, so none outlives its runtime"
@@ -300,7 +501,9 @@ async def test_a_command_that_outlives_a_clean_exit_is_reported_not_ended(
     tmp_path: Path, cleanup: Cleanup
 ) -> None:
     fake = await start_fake(tmp_path, cleanup, "--command", "--leave-command")
-    report = await fake.process.stop(command_groups=[fake.command])
+    report = await fake.process.stop(
+        command_groups=[CommandGroup.capture(fake.command)]
+    )
     assert report.outcome == "exited"
     assert report.commands_left == (fake.command,)
     assert report.commands_ended == ()
@@ -608,7 +811,8 @@ async def test_a_stop_never_signals_a_group_number_that_reaches_more_than_one_gr
     fake = await start_fake(tmp_path, cleanup, "--ignore-eof", "--ignore-term")
     numbers = [0, 1, -1, -decoy.process.pid, os.getpid(), os.getpgrp()]
     refused = forbid_signals(monkeypatch, numbers)
-    report = await fake.process.stop(grace=0.3, command_groups=numbers)
+    groups = [CommandGroup(number, None, time.time()) for number in numbers]
+    report = await fake.process.stop(grace=0.3, command_groups=groups)
     assert report.outcome == "killed"
     assert report.commands_ended == () and report.commands_left == ()
     assert refused == []
@@ -628,13 +832,30 @@ async def test_stopping_one_session_leaves_another_sessions_runtime_and_command_
     second = await start_fake(
         tmp_path, cleanup, "--command", "--ignore-eof", "--ignore-term"
     )
-    report = await first.process.stop(grace=0.3, command_groups=[first.command])
+    report = await first.process.stop(
+        grace=0.3, command_groups=[CommandGroup.capture(first.command)]
+    )
     assert report.outcome == "killed"
     await wait_until(
         lambda: not process_is_alive(first.command), what="the first command"
     )
     assert process_is_alive(second.process.pid) and process_is_alive(second.command)
-    await second.process.stop(grace=0.3, command_groups=[second.command])
+    await second.process.stop(
+        grace=0.3, command_groups=[CommandGroup.capture(second.command)]
+    )
+
+
+@scenario
+async def test_a_forked_child_starts_a_spawner_of_its_own(
+    tmp_path: Path, cleanup: Cleanup
+) -> None:
+    # The spawner thread does not exist in a forked child, and its lock may have been held
+    # at the fork: after a fork the next start makes both anew.
+    runtime_module._forget_the_spawner()
+    assert runtime_module._spawn_pool is None
+    fake = await start_fake(tmp_path, cleanup)
+    assert runtime_module._spawn_pool is not None
+    await fake.process.stop()
 
 
 @scenario

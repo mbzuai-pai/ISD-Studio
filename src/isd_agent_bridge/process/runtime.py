@@ -16,6 +16,7 @@ import concurrent.futures
 import dataclasses
 import io
 import itertools
+import os
 import queue
 import signal
 import subprocess
@@ -28,6 +29,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from isd_agent_bridge.process import _posix, _windows
+from isd_agent_bridge.process.commands import GONE, CommandGroup, why_not
 
 # The grace period for a runtime to exit after its input is closed and its group signalled.
 # The prototype used 3 s and A02 saw the app-server end a command within 0.3 s on macOS
@@ -75,6 +77,11 @@ class StopReport:
     output_ended: bool  # its output was read to the end
     commands_ended: tuple[int, ...] = ()  # recorded command groups that the stop ended
     commands_left: tuple[int, ...] = ()  # recorded command groups still alive after it
+    # recorded groups that were not ended because they are no longer the groups that were
+    # recorded (their ID is another process's now), with the reason; see ``commands.py``
+    commands_skipped: tuple[tuple[int, str], ...] = ()
+    # processes of the runtime's own group that outlived a clean exit and were ended
+    group_ended: bool = False
 
 
 def check_executable(program: str, *, windows: bool | None = None) -> None:
@@ -95,6 +102,17 @@ _spawn_lock = threading.Lock()
 _spawn_pool: concurrent.futures.ThreadPoolExecutor | None = None
 
 
+def _forget_the_spawner() -> None:
+    """In a forked child: the parent's spawner thread does not exist here, and its lock may be held."""
+    global _spawn_lock, _spawn_pool
+    _spawn_lock = threading.Lock()
+    _spawn_pool = None
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_forget_the_spawner)
+
+
 def _spawner() -> concurrent.futures.ThreadPoolExecutor:
     global _spawn_pool
     with _spawn_lock:
@@ -109,7 +127,12 @@ _EOF = object()
 
 
 class LineStream:
-    """The lines of a runtime's output. Every stream of one runtime reads the same lines."""
+    """The lines of a runtime's output.
+
+    The streams of one runtime share one queue: a line is read by one of them, once, and
+    the end is seen by all. Lines the runtime wrote before it ended, and that nobody has
+    read, stay in the queue and are read before the end: a reader drains them.
+    """
 
     def __init__(self, lines: "asyncio.Queue[Any]") -> None:
         self._lines = lines
@@ -140,6 +163,7 @@ class RuntimeProcess:
         loop: asyncio.AbstractEventLoop,
         job: Any,
         max_line: int,
+        started: str | None,
     ) -> None:
         self._popen = popen
         self._loop = loop
@@ -157,7 +181,7 @@ class RuntimeProcess:
         self._stderr_size = 0
         self._stderr_lock = threading.Lock()
         self.pid = popen.pid
-        self.started: str | None = _start_token(popen.pid)
+        self.started = started  # the start token, read as soon as it started
         suffix = next(_names)
         self._threads = [
             threading.Thread(
@@ -201,8 +225,8 @@ class RuntimeProcess:
         except OSError as error:
             raise ProcessError(f"cannot start {Path(argv[0]).name}: {error}") from error
 
-        def spawn() -> "subprocess.Popen[bytes]":
-            return subprocess.Popen(
+        def spawn() -> "tuple[subprocess.Popen[bytes], str | None]":
+            popen = subprocess.Popen(
                 list(argv),
                 cwd=cwd,
                 env=dict(env),
@@ -211,10 +235,13 @@ class RuntimeProcess:
                 stderr=subprocess.PIPE,
                 **options,
             )
+            # read here, in the spawner thread, at once: on macOS this runs ps, which the
+            # event loop must not wait for, and the sooner it is read the less can change
+            return popen, _start_token(popen.pid)
 
         spawning = loop.run_in_executor(_spawner(), spawn)
         try:
-            popen = await asyncio.shield(spawning)
+            popen, started = await asyncio.shield(spawning)
         except asyncio.CancelledError:
             # the child may still be made, and nothing else knows of it: end it when it is
             spawning.add_done_callback(_end_abandoned)
@@ -228,8 +255,16 @@ class RuntimeProcess:
             raise ProcessError(
                 f"cannot start {Path(argv[0]).name}: a step before it started failed ({error})"
             ) from error
-        job = _put_in_job(popen.pid) if sys.platform == "win32" else None
-        return cls(popen, loop, job, max_line)
+        job = None
+        if sys.platform == "win32":
+            try:
+                job = _put_in_job(popen.pid)
+            except OSError as error:
+                await asyncio.to_thread(_discard, popen)
+                raise ProcessError(
+                    f"cannot start {Path(argv[0]).name}: it cannot be put in a job object ({error})"
+                ) from error
+        return cls(popen, loop, job, max_line, started)
 
     # ---- state ------------------------------------------------------------------
 
@@ -264,13 +299,19 @@ class RuntimeProcess:
     def lines(self) -> "LineStream":
         """The runtime's output, a line at a time, without the line ending, until it ends.
 
-        A line over the limit raises :class:`LineTooLong` and is dropped; the stream
-        goes on with the next line.
+        A line over the limit (its content, without the line ending, longer than
+        ``max_line`` bytes) raises :class:`LineTooLong` in the reader and is dropped; the
+        stream goes on with the next line. After the runtime has exited the stream still
+        gives every line it wrote that has not been read, and then ends.
         """
         return LineStream(self._lines)
 
     async def send(self, data: bytes) -> None:
-        """Write to the runtime's input and wait until it has been written."""
+        """Write to the runtime's input and wait until it has been written.
+
+        There is no timeout: a runtime that stops reading, with the pipe full, makes this
+        wait until it reads or exits. An adapter wraps the call in ``asyncio.wait_for``.
+        """
         if not self.input_open:
             raise InputClosed("the runtime's input is closed")
         done: asyncio.Future[None] = self._loop.create_future()
@@ -289,7 +330,13 @@ class RuntimeProcess:
         return self._popen.returncode
 
     async def output_ended(self, timeout: float = OUTPUT_WAIT) -> bool:
-        """Wait until the output has been read to the end. False if it did not end in time."""
+        """Wait until the output has been read to the end. False if it did not end in time.
+
+        The output ends when every holder of the runtime's standard output has closed it,
+        not when the runtime exits: a process the runtime started that kept the pipe
+        open (and lives on) makes this False for a runtime that is long gone. False
+        therefore says nothing about whether the runtime is alive.
+        """
         try:
             await asyncio.wait_for(self._output_ended.wait(), timeout)
         except TimeoutError:
@@ -299,7 +346,10 @@ class RuntimeProcess:
     # ---- stopping ---------------------------------------------------------------
 
     async def stop(
-        self, *, grace: float = EXIT_GRACE, command_groups: Iterable[int] = ()
+        self,
+        *,
+        grace: float = EXIT_GRACE,
+        command_groups: Iterable[CommandGroup] = (),
     ) -> StopReport:
         """Close the runtime's input, signal its group, and end it by force after ``grace`` seconds.
 
@@ -307,11 +357,15 @@ class RuntimeProcess:
         of the commands the bridge recorded for it; they are ended after a forced end,
         and reported when they outlive a clean one. On Windows there are no groups: the
         job object holds the runtime and everything it started.
+
+        Each group is checked against what was recorded before it is ended, whether the
+        stop was clean or forced (``commands.why_not``): a group whose ID has been reused
+        is skipped and named in the report, never signalled.
         """
         began = time.monotonic()
         groups = tuple(dict.fromkeys(command_groups))
         if self._exited.is_set():
-            return await self._report("already-exited", began, groups, ended=())
+            return await self._report("already-exited", began, groups, end=False)
         self.close_input()
         self._ask_to_exit()
         try:
@@ -319,14 +373,25 @@ class RuntimeProcess:
         except TimeoutError:
             pass
         if self._exited.is_set():
-            return await self._report("exited", began, groups, ended=())
+            # the runtime left, and what it started in its own group may not have: they
+            # had the same SIGTERM, and are ended now (on Windows the job does it)
+            leftovers = await self._end_own_group()
+            return await self._report(
+                "exited", began, groups, end=False, group_ended=leftovers
+            )
         self.kill()
         try:
             await asyncio.wait_for(self._exited.wait(), KILL_WAIT)
         except TimeoutError:
-            raise ProcessError("the runtime did not exit after it was killed") from None
-        ended = await self._end_groups(groups)
-        return await self._report("killed", began, groups, ended=ended)
+            # a process that cannot be killed (uninterruptible sleep): what it started
+            # is still ended, and the job closed, before this says so
+            ended, _, _ = await self._end_groups(groups, end=True)
+            self._close_job()
+            raise ProcessError(
+                "the runtime did not exit after it was killed"
+                + (f"; ended command groups {list(ended)}" if ended else "")
+            ) from None
+        return await self._report("killed", began, groups, end=True)
 
     async def stop_unless(
         self,
@@ -334,7 +399,7 @@ class RuntimeProcess:
         *,
         wait: float = INTERRUPT_GRACE,
         grace: float = EXIT_GRACE,
-        command_groups: Iterable[int] = (),
+        command_groups: Iterable[CommandGroup] = (),
     ) -> StopReport | None:
         """Stop the runtime unless ``ended`` is set within ``wait`` seconds.
 
@@ -353,9 +418,10 @@ class RuntimeProcess:
         if self._popen.poll() is not None:
             return
         if sys.platform == "win32":
-            if self._job is not None and self._job.terminate():
-                return
-            _windows.taskkill_tree(self.pid)
+            # The job holds the runtime and everything it started. Without it (it has
+            # been closed) only the runtime is ended: no tree is walked by a bare number.
+            if self._job is None or not self._job.terminate():
+                self._popen.kill()
         else:
             if not _posix.signal_group(self.pid, signal.SIGKILL):
                 _posix.signal_process(self.pid, signal.SIGKILL)
@@ -368,25 +434,60 @@ class RuntimeProcess:
             if not _posix.signal_group(self.pid, signal.SIGTERM):
                 _posix.signal_process(self.pid, signal.SIGTERM)
 
-    async def _end_groups(self, groups: tuple[int, ...]) -> tuple[int, ...]:
+    async def _end_groups(
+        self, groups: tuple[CommandGroup, ...], *, end: bool
+    ) -> tuple[tuple[int, ...], tuple[int, ...], tuple[tuple[int, str], ...]]:
+        """Check each recorded group and, if ``end``, end the ones that pass.
+
+        Returns the groups ended, the ones that pass and are alive (not ended: after a
+        clean exit, or still alive after the kill), and the ones refused with the reason.
+        """
         if sys.platform == "win32" or not groups:
-            return ()
-        return tuple([g for g in groups if await _posix.end_group(g, grace=0.5)])
+            return (), (), ()
+        ended: list[int] = []
+        left: list[int] = []
+        skipped: list[tuple[int, str]] = []
+        for group in groups:
+            reason = await asyncio.to_thread(why_not, group)
+            if reason is None:
+                if end and await _posix.end_group(group.pgid, grace=0.5):
+                    ended.append(group.pgid)
+                else:
+                    left.append(group.pgid)
+            elif reason != GONE:
+                skipped.append((group.pgid, reason))
+        return tuple(ended), tuple(left), tuple(skipped)
+
+    def _close_job(self) -> None:
+        if self._job is not None:
+            self._job.close()
+            self._job = None
+
+    async def _end_own_group(self) -> bool:
+        """End what is left in the group of a runtime that has exited. True if anything was.
+
+        The group's ID is the runtime's. It is not signalled unless a member started no
+        later than now and the runtime's own start token is not found alive under that
+        ID (``commands.why_not``), so a process that took the ID after the exit is safe.
+        """
+        if sys.platform == "win32":
+            return False
+        group = CommandGroup(self.pid, self.started, time.time())
+        if await asyncio.to_thread(why_not, group, slack=0.0) is not None:
+            return False
+        return await _posix.end_group(self.pid, grace=0.5)
 
     async def _report(
         self,
         outcome: Literal["already-exited", "exited", "killed"],
         began: float,
-        groups: tuple[int, ...],
+        groups: tuple[CommandGroup, ...],
         *,
-        ended: tuple[int, ...],
+        end: bool,
+        group_ended: bool = False,
     ) -> StopReport:
-        if self._job is not None:
-            self._job.close()
-            self._job = None
-        left: tuple[int, ...] = ()
-        if sys.platform != "win32":
-            left = tuple(g for g in groups if g not in ended and _posix.group_exists(g))
+        ended, left, skipped = await self._end_groups(groups, end=end)
+        self._close_job()
         return StopReport(
             outcome=outcome,
             returncode=self._popen.returncode,
@@ -394,6 +495,8 @@ class RuntimeProcess:
             output_ended=await self.output_ended(),
             commands_ended=ended,
             commands_left=left,
+            commands_skipped=skipped,
+            group_ended=group_ended,
         )
 
     # ---- the threads ------------------------------------------------------------
@@ -420,7 +523,8 @@ class RuntimeProcess:
                     dropped += len(part)
                 else:
                     pending += part
-                    if len(pending) > self._max_line:
+                    # the limit is on the line's content: its "\n" does not count
+                    if len(pending) - complete > self._max_line:
                         dropped = len(pending)
                         pending.clear()
                 if not complete:
@@ -439,6 +543,7 @@ class RuntimeProcess:
         except (OSError, ValueError):
             pass
         finally:
+            _close(stream)
             self._post(self._lines.put_nowait, _EOF)
             self._post(self._output_ended.set)
 
@@ -457,6 +562,8 @@ class RuntimeProcess:
                         self._stderr_size -= len(self._stderr.popleft())
         except (OSError, ValueError):
             pass
+        finally:
+            _close(stream)
 
     def _write_input(self) -> None:
         stream = self._popen.stdin
@@ -472,7 +579,7 @@ class RuntimeProcess:
                         raise BrokenPipeError
                     stream.write(data)
                     stream.flush()
-                except (OSError, ValueError) as error:
+                except Exception as error:  # noqa: BLE001 - a write can raise more than OSError
                     self._input_broken = True
                     self._post(
                         _fail, done, InputClosed(f"the runtime's input broke: {error}")
@@ -500,17 +607,22 @@ class RuntimeProcess:
         self._post(self._exited.set)
 
 
-def _end_abandoned(spawning: "asyncio.Future[subprocess.Popen[bytes]]") -> None:
+def _end_abandoned(
+    spawning: "asyncio.Future[tuple[subprocess.Popen[bytes], str | None]]",
+) -> None:
     """End a runtime that was started for a caller that had been cancelled by then."""
     if spawning.cancelled() or spawning.exception() is not None:
         return
-    popen = spawning.result()
+    popen, _ = spawning.result()
+    if sys.platform != "win32":
+        _posix.signal_group(popen.pid, signal.SIGKILL)
+    _discard(popen)
+
+
+def _discard(popen: "subprocess.Popen[bytes]") -> None:
+    """End a runtime that was started and will not be used, and close its pipes."""
     try:
-        if sys.platform == "win32":
-            _windows.taskkill_tree(popen.pid)
-        else:
-            _posix.signal_group(popen.pid, signal.SIGKILL)
-            popen.kill()
+        popen.kill()
         popen.wait(timeout=KILL_WAIT)
     except (OSError, subprocess.TimeoutExpired):
         pass
@@ -524,20 +636,26 @@ def _start_token(pid: int) -> str | None:
 
 
 def _put_in_job(pid: int) -> Any:
-    """Make the session's job and put the runtime in it; None if that cannot be done.
+    """Make the runtime's job and put the runtime in it. OSError if that cannot be done.
 
     The runtime is put in the job after it started, so a process that it started in the
-    first moments, before this call, is not in it. ``taskkill /T`` is the fallback for a
-    runtime that could not be put in a job at all.
+    first moments, before this call, is not in it. A runtime that cannot be held does not
+    run: nothing else would end it with the service, and no tree is walked by number.
     """
+    job = _windows.Job()
     try:
-        job = _windows.Job()
+        job.assign(pid)
     except OSError:
-        return None
-    if not job.assign(pid):
         job.close()
-        return None
+        raise
     return job
+
+
+def _close(stream: Any) -> None:
+    try:
+        stream.close()
+    except (OSError, ValueError):
+        pass
 
 
 def _succeed(future: "asyncio.Future[None]") -> None:

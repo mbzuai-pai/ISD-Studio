@@ -17,6 +17,7 @@ from collections.abc import Callable
 from typing import Any, NamedTuple
 
 PR_SET_PDEATHSIG = 1  # linux/prctl.h
+PS_TIMEOUT = 10.0  # seconds a ps may take before it counts as failed
 
 
 class ProcessRow(NamedTuple):
@@ -130,13 +131,55 @@ def group_exists(pgid: int) -> bool:
     return True
 
 
+def parse_proc_stat(pid: int, text: str) -> ProcessRow | None:
+    """The row for ``/proc/<pid>/stat``, or None if it is not one.
+
+    The name in the second field may hold spaces and brackets, so the rest is read after
+    the last ``)``: state, parent, group.
+    """
+    fields = text[text.rfind(")") + 2 :].split()
+    try:
+        return ProcessRow(pid, int(fields[1]), int(fields[2]), fields[0] == "Z")
+    except (IndexError, ValueError):
+        return None
+
+
+def _proc_table() -> list[ProcessRow]:
+    rows: list[ProcessRow] = []
+    with os.scandir("/proc") as entries:
+        for entry in entries:
+            if not entry.name.isdigit():
+                continue
+            try:
+                with open(
+                    f"/proc/{entry.name}/stat", encoding="utf-8", errors="replace"
+                ) as handle:
+                    text = handle.read()
+            except OSError:
+                continue  # it ended since the listing
+            row = parse_proc_stat(int(entry.name), text)
+            if row is not None:
+                rows.append(row)
+    return rows
+
+
 def process_table() -> list[ProcessRow]:
-    """Every process: ID, parent, group, and whether it has exited and waits to be reaped."""
+    """Every process: ID, parent, group, and whether it has exited and waits to be reaped.
+
+    Read from ``/proc`` on Linux, which needs no program and no parsing of its output;
+    ``ps`` elsewhere. Raises ``OSError`` or ``subprocess.SubprocessError`` if it cannot be read.
+    """
+    if sys.platform == "linux":
+        try:
+            return _proc_table()
+        except OSError:
+            pass  # no /proc: ps may still do
     out = subprocess.run(
         ["ps", "-A", "-o", "pid=,ppid=,pgid=,stat="],
         capture_output=True,
         text=True,
         check=True,
+        timeout=PS_TIMEOUT,
         env={**os.environ, "LC_ALL": "C"},
     ).stdout
     rows: list[ProcessRow] = []
@@ -200,10 +243,39 @@ def start_token(pid: int) -> str | None:
     """
     if sys.platform == "linux":
         ticks = _linux_start_ticks(pid)
-        if ticks is None:
+        boot = boot_id()
+        if ticks is None or boot is None:
             return None
-        return f"{_boot_id()}:{ticks}"
+        return f"{boot}:{ticks}"
     return _ps_start_text(pid)
+
+
+def boot_id() -> str | None:
+    """What identifies this boot of the machine, or None if the system does not say.
+
+    A process, a group and an ID of either mean nothing across a reboot, so a record from
+    another boot ends nothing.
+    """
+    if sys.platform == "linux":
+        try:
+            with open("/proc/sys/kernel/random/boot_id", encoding="ascii") as handle:
+                return handle.read().strip() or None
+        except OSError:
+            return None
+    if sys.platform == "darwin":
+        try:
+            out = subprocess.run(
+                ["sysctl", "-n", "kern.bootsessionuuid"],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=PS_TIMEOUT,
+                env={**os.environ, "LC_ALL": "C"},
+            ).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return out or None
+    return None
 
 
 def start_time(pid: int) -> float | None:
@@ -224,13 +296,17 @@ def start_time(pid: int) -> float | None:
 
 
 def _ps_start_text(pid: int) -> str | None:
-    out = subprocess.run(
-        ["ps", "-o", "lstart=", "-p", str(pid)],
-        check=False,  # ps exits 1 when the process is gone
-        capture_output=True,
-        text=True,
-        env={**os.environ, "LC_ALL": "C"},
-    ).stdout.strip()
+    try:
+        out = subprocess.run(
+            ["ps", "-o", "lstart=", "-p", str(pid)],
+            check=False,  # ps exits 1 when the process is gone
+            capture_output=True,
+            text=True,
+            timeout=PS_TIMEOUT,
+            env={**os.environ, "LC_ALL": "C"},
+        ).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None  # as if it were gone: nothing then treats it as the process it was
     return out or None
 
 
@@ -246,14 +322,6 @@ def _linux_start_ticks(pid: int) -> int | None:
         return int(fields[19])  # field 22 of proc(5), starttime
     except (IndexError, ValueError):
         return None
-
-
-def _boot_id() -> str:
-    try:
-        with open("/proc/sys/kernel/random/boot_id", encoding="ascii") as handle:
-            return handle.read().strip()
-    except OSError:
-        return "unknown-boot"
 
 
 def _linux_boot_time() -> float | None:

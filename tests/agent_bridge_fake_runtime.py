@@ -10,7 +10,8 @@ It does what the layer cares about in Codex's app-server and nothing else:
 * flags make it worse than that: ``--ignore-eof``, ``--ignore-term``, ``--leave-command``,
   ``--note-term FILE`` (``SIGTERM`` writes FILE and the runtime carries on);
 * flags give it processes the layer must reach: ``--child FILE`` (a child in the
-  runtime's own group; on ``SIGTERM`` it writes FILE and exits), ``--command-tree`` (the
+  runtime's own group; on ``SIGTERM`` it writes FILE and exits, or with
+  ``--child-ignore-term`` it ignores it), ``--command-tree`` (the
   command is a group leader that starts a member in its own group and exits, so the group
   outlives its leader) and ``--hold-stdout`` (a child, in a session of its own, that keeps
   the runtime's standard output open);
@@ -40,13 +41,15 @@ TREE_CODE = (
     "member = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(90)'])\n"
     "print(member.pid, flush=True)\n"
 )
-# a child that notes the SIGTERM it was sent in a file and exits
+# a child that notes the SIGTERM it was sent in a file and exits, or ignores it
 CHILD_CODE = (
     "import os, signal, sys, time\n"
     "def term(number, frame):\n"
     "    open(sys.argv[1], 'w').write('term')\n"
     "    os._exit(0)\n"
-    "signal.signal(signal.SIGTERM, term)\n"
+    "ignore = len(sys.argv) > 2\n"
+    "signal.signal(signal.SIGTERM, signal.SIG_IGN if ignore else term)\n"
+    "print('ready', flush=True)\n"
     "time.sleep(90)\n"
 )
 PROCESSES: dict[str, int] = {}
@@ -127,12 +130,21 @@ def main() -> None:
         COMMAND = start_command()
         PROCESSES["command"] = COMMAND.pid
     if "--child" in ARGS:
-        PROCESSES["child"] = subprocess.Popen(
-            [sys.executable, "-c", CHILD_CODE, value_of("--child")],
+        child = subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                CHILD_CODE,
+                value_of("--child"),
+                *(["ignore"] if "--child-ignore-term" in ARGS else []),
+            ],
             stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
-        ).pid
+        )
+        assert child.stdout is not None
+        child.stdout.readline()  # it has set up its SIGTERM handling: the test may signal it
+        PROCESSES["child"] = child.pid
     if "--hold-stdout" in ARGS:
         PROCESSES["holder"] = subprocess.Popen(
             [sys.executable, "-c", COMMAND_CODE],

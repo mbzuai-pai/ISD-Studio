@@ -53,7 +53,7 @@ def a_dead_service() -> dict[str, Any]:
 
 
 def record_file(registry: ProcessRegistry, session: str) -> Path:
-    return registry.directory / (session + ".json")
+    return registry.record_path(session)
 
 
 def write_record(
@@ -69,11 +69,21 @@ def write_record(
         "version": VERSION,
         "session_id": session,
         "service": a_dead_service(),
+        "boot": None if ON_WINDOWS else _posix.boot_id(),
         "runtime": runtime,
         "commands": commands,
         "written_at": time.time(),
     }
     record_file(registry, session).write_text(json.dumps(record))
+
+
+def entry(pgid: int, leader: str | None = None, recorded: float | None = None) -> Any:
+    """A command's group as a record stores it."""
+    return {
+        "pgid": pgid,
+        "leader": leader,
+        "recorded": time.time() if recorded is None else recorded,
+    }
 
 
 def make_it_a_previous_service(registry: ProcessRegistry, session: str) -> None:
@@ -101,8 +111,8 @@ async def test_a_record_holds_the_runtime_and_its_command_groups(
     record = json.loads(record_file(registry, "session-1").read_text())
     assert record["runtime"]["pid"] == fake.process.pid
     assert record["runtime"]["start"] == fake.process.started
-    assert record["commands"] == [4343]
-    assert registry.commands("session-1") == (4343,)
+    assert [entry["pgid"] for entry in record["commands"]] == [4343]
+    assert [group.pgid for group in registry.commands("session-1")] == [4343]
     assert record["service"]["pid"] == os.getpid()
     await fake.process.stop()
 
@@ -151,7 +161,8 @@ async def test_a_runtime_that_ended_leaves_no_record_unless_a_command_outlived_i
     registry.runtime_started("b", fake.process)
     registry.runtime_ended("b", commands_left=(4343,))
     record = json.loads(record_file(registry, "b").read_text())
-    assert record["runtime"] is None and record["commands"] == [4343]
+    assert record["runtime"] is None
+    assert [entry["pgid"] for entry in record["commands"]] == [4343]
     await fake.process.stop()
 
 
@@ -234,13 +245,84 @@ async def test_a_command_group_whose_runtime_is_gone_is_ended_whole(
 
 @scenario
 @posix_only
-async def test_a_group_that_started_after_the_record_was_last_written_is_left_alone(
+async def test_a_group_whose_leader_is_the_recorded_one_is_ended_whatever_the_clock_says(
     tmp_path: Path, cleanup: Cleanup
 ) -> None:
-    # A group's ID is reused only when no member lives; a member that started after the
-    # record's last write is therefore not the command that was recorded.
+    # The leader's start token is the group's identity while the leader lives.
     registry = ProcessRegistry(tmp_path, clock=lambda: 1_000.0)
     fake = await start_fake(tmp_path, cleanup, "--command", "--ignore-term")
+    registry.runtime_started("s", fake.process)
+    registry.command_started("s", fake.command)
+    (group,) = registry.commands("s")
+    assert group.leader == _posix.start_token(fake.command)
+    make_it_a_previous_service(registry, "s")
+    os.kill(fake.process.pid, signal.SIGKILL)
+    await fake.process.wait()
+    report = await registry.end_left_by_previous_service(grace=0.3)
+    assert report.groups_ended == [fake.command]
+    await wait_until(
+        lambda: not process_is_alive(fake.command), what="the command's end"
+    )
+
+
+@scenario
+@posix_only
+async def test_a_group_whose_leader_has_another_start_token_is_left_alone(
+    tmp_path: Path, cleanup: Cleanup
+) -> None:
+    # The recorded group is gone and its ID is another process's now: the ID of a leader
+    # with a different start token.
+    registry = ProcessRegistry(tmp_path)
+    fake = await start_fake(tmp_path, cleanup, "--command", "--ignore-term")
+    other = await asyncio.to_thread(
+        subprocess.Popen, [sys.executable, "-c", "import time; time.sleep(60)"]
+    )
+    cleanup.popen(other)
+    write_record(
+        registry,
+        "s",
+        runtime=None,
+        commands=[entry(fake.command, leader="a token that is not this process's")],
+    )
+    report = await registry.end_left_by_previous_service(grace=0.3)
+    assert report.groups_ended == []
+    assert any("belongs to another process" in line for line in report.skipped)
+    assert process_is_alive(fake.command) and other.poll() is None
+    assert not record_file(registry, "s").exists()  # the record is stale, so it goes
+
+
+@scenario
+@posix_only
+async def test_a_group_whose_leader_is_gone_is_ended_if_a_member_started_before_the_record(
+    tmp_path: Path, cleanup: Cleanup
+) -> None:
+    # The command exited and left a member in its group: only the ADR's rule is left.
+    registry = ProcessRegistry(tmp_path)
+    fake = await start_fake(tmp_path, cleanup, "--command-tree")
+    member = fake.started("member")
+    assert not process_is_alive(fake.command) and process_is_alive(member)
+    registry.runtime_started("s", fake.process)
+    registry.command_started("s", fake.command)
+    (group,) = registry.commands("s")
+    assert group.leader is None  # the leader was gone when it was recorded
+    make_it_a_previous_service(registry, "s")
+    os.kill(fake.process.pid, signal.SIGKILL)
+    await fake.process.wait()
+    report = await registry.end_left_by_previous_service(grace=0.3)
+    assert report.groups_ended == [fake.command]
+    await wait_until(lambda: not process_is_alive(member), what="the member's end")
+
+
+@scenario
+@posix_only
+async def test_a_group_whose_members_started_after_the_record_was_written_is_left_alone(
+    tmp_path: Path, cleanup: Cleanup
+) -> None:
+    # No leader to tell by, and every member started later than the record: the group is
+    # not the one that was recorded, even though the number is the same.
+    registry = ProcessRegistry(tmp_path, clock=lambda: time.time() - 30)
+    fake = await start_fake(tmp_path, cleanup, "--command-tree")
+    member = fake.started("member")
     registry.runtime_started("s", fake.process)
     registry.command_started("s", fake.command)
     make_it_a_previous_service(registry, "s")
@@ -248,7 +330,8 @@ async def test_a_group_that_started_after_the_record_was_last_written_is_left_al
     await fake.process.wait()
     report = await registry.end_left_by_previous_service(grace=0.3)
     assert report.groups_ended == []
-    assert process_is_alive(fake.command)
+    assert any("no member started before" in line for line in report.skipped)
+    assert process_is_alive(member)
 
 
 @scenario
@@ -290,7 +373,7 @@ async def test_a_record_written_by_hand_with_numbers_that_reach_others_signals_n
 ) -> None:
     # 0 is the service's group, a negative number is one other process, 1 is init (or a
     # container's), and the service's own number is itself. None of them is read as a
-    # record, and none is signalled.
+    # group or a runtime, and none is signalled.
     registry = ProcessRegistry(tmp_path)
     decoy = await start_fake(tmp_path, cleanup, "--ignore-eof", "--ignore-term")
     refused = forbid_signals(
@@ -299,19 +382,31 @@ async def test_a_record_written_by_hand_with_numbers_that_reach_others_signals_n
     )
     own = {"pid": os.getpid(), "start": _posix.start_token(os.getpid())}
     one = {"pid": 1, "start": _posix.start_token(1)}
-    write_record(registry, "groups", runtime=None, commands=[0, 1, -decoy.process.pid])
+    write_record(
+        registry,
+        "groups",
+        runtime=None,
+        commands=[entry(0), entry(1), entry(-decoy.process.pid)],
+    )
+    write_record(registry, "numbers", runtime=None, commands=[4242])  # not a group
     write_record(registry, "init", runtime=one, commands=[])
     write_record(registry, "service", runtime=own, commands=[])
     write_record(registry, "text", runtime={"pid": "1", "start": None}, commands=[])
+    write_record(
+        registry,
+        "own",
+        runtime=None,
+        commands=[entry(os.getpgrp()), entry(os.getpid())],
+    )
     report = await registry.end_left_by_previous_service(grace=0.3)
     assert refused == []
     assert report.runtimes_ended == [] and report.groups_ended == []
     assert process_is_alive(decoy.process.pid)
     reasons = {line.split(":")[0]: line for line in report.skipped}
-    assert "unreadable" in reasons["groups.json"]
-    assert "unreadable" in reasons["init.json"]
-    assert "unreadable" in reasons["text.json"]
+    for name in ("groups", "numbers", "init", "text"):
+        assert "unreadable" in reasons[registry.record_path(name).name]
     assert any("not a process to signal" in line for line in report.skipped)
+    assert any("not a group this service may signal" in line for line in report.skipped)
     await decoy.process.stop(grace=0.3)
 
 
@@ -412,3 +507,316 @@ async def test_a_start_token_is_what_the_process_had_at_its_start_and_the_start_
     await first.process.stop()
     assert _posix.start_token(first.process.pid) is None  # gone
     assert _posix.start_time(first.process.pid) is None
+
+
+# ---- S1-S4: records that fail, keep and refuse -----------------------------------
+
+
+def rewrite(registry: ProcessRegistry, session: str, **changes: Any) -> None:
+    path = record_file(registry, session)
+    record = json.loads(path.read_text())
+    record.update(changes)
+    path.write_text(json.dumps(record))
+
+
+@scenario
+@posix_only
+async def test_a_record_that_makes_the_cleanup_fail_does_not_stop_the_others(
+    tmp_path: Path, cleanup: Cleanup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    registry = ProcessRegistry(tmp_path)
+    first = await start_fake(tmp_path, cleanup, "--ignore-eof")
+    second = await start_fake(tmp_path, cleanup, "--ignore-eof")
+    for name, fake in (("a", first), ("b", second)):
+        registry.runtime_started(name, fake.process)
+        make_it_a_previous_service(registry, name)
+    real = _posix.end_group
+    calls: list[int] = []
+
+    async def flaky(pgid: int, *, grace: float, poll: float = 0.05) -> bool:
+        calls.append(pgid)
+        if len(calls) == 1:
+            raise PermissionError("not ours")
+        return await real(pgid, grace=grace, poll=poll)
+
+    monkeypatch.setattr(_posix, "end_group", flaky)
+    report = await registry.end_left_by_previous_service(grace=0.5)
+    assert report.runtimes_ended == [second.process.pid]
+    assert report.skipped == [f"{record_file(registry, 'a').name}: PermissionError"]
+    assert record_file(registry, "a").exists()  # not done with, so still there
+    assert not record_file(registry, "b").exists()
+    assert process_is_alive(first.process.pid)
+
+
+@scenario
+async def test_a_new_runtime_of_a_session_keeps_the_groups_the_last_one_left(
+    tmp_path: Path, cleanup: Cleanup
+) -> None:
+    registry = ProcessRegistry(tmp_path)
+    first = await start_fake(tmp_path, cleanup, "--command")
+    registry.runtime_started("s", first.process)
+    registry.command_started("s", first.command)
+    (recorded,) = registry.commands("s")
+    registry.runtime_ended("s", commands_left=[first.command])
+    second = await start_fake(tmp_path, cleanup)
+    registry.runtime_started("s", second.process)
+    assert registry.commands("s") == (recorded,)  # the same entry, with its token
+    record = json.loads(record_file(registry, "s").read_text())
+    assert record["runtime"]["pid"] == second.process.pid
+    await first.process.stop()
+    await second.process.stop()
+
+
+@scenario
+@posix_only
+async def test_the_boot_of_this_machine_is_known_and_written_in_each_record(
+    tmp_path: Path, cleanup: Cleanup
+) -> None:
+    boot = _posix.boot_id()
+    assert boot and boot == _posix.boot_id()
+    registry = ProcessRegistry(tmp_path)
+    fake = await start_fake(tmp_path, cleanup)
+    registry.runtime_started("s", fake.process)
+    assert json.loads(record_file(registry, "s").read_text())["boot"] == boot
+    await fake.process.stop()
+
+
+@scenario
+@posix_only
+async def test_a_record_from_another_boot_ends_nothing_and_goes(
+    tmp_path: Path, cleanup: Cleanup
+) -> None:
+    registry = ProcessRegistry(tmp_path)
+    fake = await start_fake(tmp_path, cleanup, "--command", "--ignore-eof")
+    registry.runtime_started("s", fake.process)
+    registry.command_started("s", fake.command)
+    make_it_a_previous_service(registry, "s")
+    rewrite(registry, "s", boot="the boot before the last one")
+    report = await registry.end_left_by_previous_service(grace=0.3)
+    assert report.runtimes_ended == [] and report.groups_ended == []
+    assert any("earlier boot" in line for line in report.skipped)
+    assert not record_file(registry, "s").exists()  # nothing of it can be alive
+    assert process_is_alive(fake.process.pid) and process_is_alive(fake.command)
+
+
+@scenario
+@posix_only
+async def test_when_the_boot_is_not_known_nothing_is_ended_and_the_record_stays(
+    tmp_path: Path, cleanup: Cleanup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(_posix, "boot_id", lambda: None)
+    registry = ProcessRegistry(tmp_path)
+    fake = await start_fake(tmp_path, cleanup, "--ignore-eof")
+    registry.runtime_started("s", fake.process)
+    make_it_a_previous_service(registry, "s")
+    report = await registry.end_left_by_previous_service(grace=0.3)
+    assert report.runtimes_ended == []
+    assert any("boot is not known" in line for line in report.skipped)
+    assert record_file(registry, "s").exists()
+    assert process_is_alive(fake.process.pid)
+
+
+@scenario
+@posix_only
+async def test_a_record_of_the_version_before_the_checks_is_not_read(
+    tmp_path: Path, cleanup: Cleanup
+) -> None:
+    # Its groups have no leader's token and no time: nothing can tell them from another's.
+    registry = ProcessRegistry(tmp_path)
+    fake = await start_fake(tmp_path, cleanup, "--command", "--ignore-eof")
+    registry.runtime_started("s", fake.process)
+    registry.command_started("s", fake.command)
+    make_it_a_previous_service(registry, "s")
+    rewrite(registry, "s", version=VERSION - 1, commands=[fake.command])
+    report = await registry.end_left_by_previous_service(grace=0.3)
+    assert report.runtimes_ended == [] and report.groups_ended == []
+    assert any("unreadable" in line for line in report.skipped)
+    assert process_is_alive(fake.process.pid) and process_is_alive(fake.command)
+
+
+@scenario
+@posix_only
+async def test_the_cleanup_signals_the_runtimes_whole_group_and_what_it_holds(
+    tmp_path: Path, cleanup: Cleanup
+) -> None:
+    # SIGTERM to the group reaches a child of the runtime that the runtime itself ignores
+    # it for: the child notes it. A signal to the runtime alone would not reach it.
+    note = tmp_path / "note"
+    registry = ProcessRegistry(tmp_path)
+    fake = await start_fake(
+        tmp_path, cleanup, "--child", str(note), "--ignore-eof", "--ignore-term"
+    )
+    child = fake.started("child")
+    registry.runtime_started("s", fake.process)
+    make_it_a_previous_service(registry, "s")
+    report = await registry.end_left_by_previous_service(grace=0.5)
+    assert report.runtimes_ended == [fake.process.pid]
+    await wait_until(lambda: not process_is_alive(child), what="the child's end")
+    assert note.read_text() == "term"
+
+
+@scenario
+@posix_only
+async def test_a_record_whose_service_is_another_running_process_is_left_alone(
+    tmp_path: Path, cleanup: Cleanup
+) -> None:
+    registry = ProcessRegistry(tmp_path)
+    other = await asyncio.to_thread(
+        subprocess.Popen, [sys.executable, "-c", "import time; time.sleep(60)"]
+    )
+    cleanup.popen(other)
+    fake = await start_fake(tmp_path, cleanup, "--ignore-eof")
+    registry.runtime_started("s", fake.process)
+    token = _posix.start_token(other.pid)
+    for service in (
+        {"pid": other.pid, "start": token},
+        {"pid": other.pid, "start": None},
+    ):
+        rewrite(registry, "s", service=service)
+        report = await registry.end_left_by_previous_service(grace=0.3)
+        assert report.runtimes_ended == []
+        assert any("its service is running" in line for line in report.skipped)
+        assert record_file(registry, "s").exists() and process_is_alive(
+            fake.process.pid
+        )
+    # the same ID with another start token is another process: the service is gone
+    rewrite(registry, "s", service={"pid": other.pid, "start": "the one before"})
+    report = await registry.end_left_by_previous_service(grace=0.3)
+    assert report.runtimes_ended == [fake.process.pid]
+
+
+@scenario
+@posix_only
+async def test_a_runtime_recorded_without_a_start_token_is_left_alone_and_said(
+    tmp_path: Path, cleanup: Cleanup
+) -> None:
+    registry = ProcessRegistry(tmp_path)
+    fake = await start_fake(tmp_path, cleanup, "--ignore-eof")
+    write_record(
+        registry, "s", runtime={"pid": fake.process.pid, "start": None}, commands=[]
+    )
+    report = await registry.end_left_by_previous_service(grace=0.3)
+    assert report.runtimes_ended == []
+    assert any("no start token" in line for line in report.skipped)
+    assert process_is_alive(fake.process.pid)
+
+
+# ---- the files ---------------------------------------------------------------------
+
+
+@scenario
+async def test_session_ids_that_differ_only_in_case_or_look_like_devices_get_files_of_their_own(
+    tmp_path: Path,
+) -> None:
+    registry = ProcessRegistry(tmp_path)
+    names = [
+        registry.record_path(name).name for name in ("a", "A", "con", "CON", "é", "a b")
+    ]
+    assert len(set(names)) == len(names)
+    assert all(
+        name == name.lower() for name in names
+    )  # nothing for a case-blind system to merge
+    assert registry.record_path("con").name == "s-con.json"  # not a device's name
+    assert registry.record_path("a b").name == "s-a%20b.json"
+    assert registry.record_path("é").name == "s-%c3%a9.json"
+    with pytest.raises(ProcessError, match="too long"):
+        registry.record_path("x" * 1000)
+
+
+@scenario
+@posix_only
+async def test_the_folders_of_the_records_are_for_their_owner_only_whatever_the_umask(
+    tmp_path: Path, cleanup: Cleanup
+) -> None:
+    old = os.umask(0o000)
+    try:
+        registry = ProcessRegistry(tmp_path)
+        fake = await start_fake(tmp_path, cleanup)
+        registry.runtime_started("s", fake.process)
+        # an old folder with a wider mode is closed too
+        os.chmod(registry.directory, 0o755)
+        registry.runtime_started("s", fake.process)
+    finally:
+        os.umask(old)
+    assert stat.S_IMODE(registry.directory.stat().st_mode) == 0o700
+    assert stat.S_IMODE(registry.directory.parent.stat().st_mode) == 0o700
+    assert stat.S_IMODE(record_file(registry, "s").stat().st_mode) == 0o600
+    await fake.process.stop()
+
+
+@scenario
+async def test_a_record_is_flushed_to_the_disk_before_it_replaces_the_old_one(
+    tmp_path: Path, cleanup: Cleanup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    synced: list[int] = []
+    real = os.fsync
+
+    def recording(descriptor: int) -> None:
+        synced.append(descriptor)
+        real(descriptor)
+
+    monkeypatch.setattr(os, "fsync", recording)
+    registry = ProcessRegistry(tmp_path)
+    fake = await start_fake(tmp_path, cleanup)
+    registry.runtime_started("s", fake.process)
+    assert synced
+    await fake.process.stop()
+
+
+@scenario
+async def test_a_temporary_file_of_a_service_that_died_is_removed_and_a_live_ones_is_not(
+    tmp_path: Path,
+) -> None:
+    registry = ProcessRegistry(tmp_path)
+    registry.directory.mkdir(parents=True)
+    dead = await asyncio.to_thread(subprocess.Popen, [sys.executable, "-c", "pass"])
+    dead.wait()
+    stale = registry.directory / f".s-a.json.{dead.pid}.tmp"
+    mine = registry.directory / f".s-b.json.{os.getpid()}.tmp"
+    stale.write_text("{")
+    mine.write_text("{")
+    await registry.end_left_by_previous_service(grace=0.3)
+    assert not stale.exists() and mine.exists()
+
+
+@scenario
+@posix_only
+async def test_the_process_table_is_read_the_same_whatever_the_way(
+    tmp_path: Path,
+) -> None:
+    row = next(r for r in _posix.process_table() if r.pid == os.getpid())
+    assert (row.ppid, row.pgid, row.zombie) == (os.getppid(), os.getpgrp(), False)
+
+
+@scenario
+@posix_only
+async def test_a_proc_stat_line_is_read_whatever_the_process_is_called(
+    tmp_path: Path,
+) -> None:
+    line = "4321 (a b) c) d) S 77 4300 4300 0 -1 4194560 0 0 0 0"
+    assert _posix.parse_proc_stat(4321, line) == _posix.ProcessRow(
+        4321, 77, 4300, False
+    )
+    zombie = line.replace(" S ", " Z ")
+    assert _posix.parse_proc_stat(4321, zombie) == _posix.ProcessRow(
+        4321, 77, 4300, True
+    )
+    assert _posix.parse_proc_stat(1, "garbage") is None
+
+
+@scenario
+@posix_only
+async def test_an_unreadable_process_table_makes_the_check_a_refusal_not_an_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from isd_agent_bridge.process.commands import CommandGroup, why_not
+
+    def broken(*args: Any, **kwargs: Any) -> Any:
+        raise subprocess.TimeoutExpired("ps", 10)
+
+    monkeypatch.setattr(_posix, "process_table", broken)
+    # a group with no leader's token, in a number that is the service's parent's group:
+    # the check reads the table, cannot, and refuses
+    group = CommandGroup(999_999, None, 1.0)
+    monkeypatch.setattr(_posix, "may_signal", lambda number: True)
+    assert why_not(group) == "the process table could not be read"
