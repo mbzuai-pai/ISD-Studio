@@ -267,9 +267,11 @@ class Projects:
         if not folder.is_dir():
             raise ProjectError(f"{folder} is not a folder")
         with self._lock:
-            for live in self._live.values():
+            for live in list(self._live.values()):
                 if same_folder(live.folder, folder):
-                    return live
+                    if self._still_ours(live):
+                        return live
+                    break  # replaced behind it: look at the folder again
             return self._open(folder, None)
 
     def get(self, project_id: int) -> Project:
@@ -281,7 +283,7 @@ class Projects:
         """
         with self._lock:
             live = self._live.get(project_id)
-            if live is not None:
+            if live is not None and self._still_ours(live):
                 return live
             entry = self.registry.entry(project_id)
             if entry is None or entry.forgotten:
@@ -346,6 +348,16 @@ class Projects:
         with self._lock:
             for project_id in list(self._live):
                 self._close_live(project_id)
+
+    def _still_ours(self, live: Project) -> bool:
+        """Whether the open project may be handed out again. One whose store was replaced
+        or overwritten behind its owner (a backup restored over it) writes nothing more, so
+        it is closed and the next open looks at the folder again, finds the restore by its
+        lineage and revision, and starts a new lineage."""
+        if live.store.check() in (None, "newer"):
+            return True
+        self._close_live(live.project_id)
+        return False
 
     def _close_live(self, project_id: int) -> None:
         project = self._live.pop(project_id, None)

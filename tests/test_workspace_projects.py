@@ -1024,3 +1024,36 @@ def test_the_new_lineage_is_made_before_project_json_and_survives_a_crash_after_
     again = projects.open(copy_folder)
     assert again.events == ["created"] and again.entry.lineage == again.store.lineage
     assert again.entry.lineage != original.entry.lineage
+
+
+@pytest.mark.parametrize("how", ["rename", "in_place"])
+def test_a_restore_made_while_the_project_is_open_is_found_without_a_restart(
+    projects: Projects, work: Path, how: str
+) -> None:
+    project = projects.create("lab", work)
+    commit(project)
+    projects.close()
+    backup = work / "backup.sqlite3"
+    shutil.copy2(project.folder / ".isd" / "studio.sqlite3", backup)  # revision 1
+    live = projects.open(project.folder)
+    for _ in range(3):
+        commit(live)
+    old_lineage = live.entry.lineage
+    target = live.folder / ".isd" / "studio.sqlite3"
+    if how == "rename":
+        copy = work / "restoring.sqlite3"
+        shutil.copy2(backup, copy)
+        copy.replace(target)
+    else:
+        with backup.open("rb") as source, target.open("r+b") as out:
+            out.write(source.read())
+            out.truncate()
+    assert live.store.check() is not None and not live.owner
+    again = projects.open(project.folder)
+    assert again is not live and again.owner and again.events == ["restored"]
+    assert again.store.rev == 1 and again.entry.lineage != old_lineage
+    assert projects.get(project.project_id) is again  # and it is the one kept open
+    kept = list((live.folder / ".isd").glob("studio.sqlite3-wal.replaced-*"))
+    assert len(kept) == 1  # what the replaced owner had not written is kept aside
+    commit(again)  # it goes on in the new lineage
+    assert again.store.rev == 2
