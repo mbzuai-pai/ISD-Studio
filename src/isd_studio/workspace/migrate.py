@@ -223,7 +223,7 @@ class Migrator:
                 raise
             except (LegacyError, OSError, ProjectFileError, ValueError) as exc:
                 raise MigrationError(
-                    f"Project {project_id} was not migrated: {exc}"
+                    f"Project {project_id} was not migrated: {_what_failed(exc, parent)}"
                 ) from exc
         finally:
             lock.release()
@@ -423,6 +423,7 @@ class Migrator:
             # dataset is read one record at a time, whatever its size.
             project = view.project
             _check(project)
+            self._require_room(temp, view.copy_bytes, project_id)
             for dataset in project.datasets:
                 version = _fingerprint(view.records_by_id(dataset.id))
                 file = f"data/{dataset.id}-{folder_name(PurePosixPath(dataset.name).stem)}.csv"
@@ -481,6 +482,27 @@ class Migrator:
         self._step("runs_written")
         for uri, label in refs:
             tx.changed(uri, label)
+
+    def _require_room(self, temp: Path, copy_bytes: int, project_id: int) -> None:
+        """Refuse before building when the folder cannot hold what is about to be written.
+
+        The new store's log and the store itself, and the CSVs, are each about as large as
+        the private copy of the records (measured: a 415 MB file of version 1.0 left a 416 MB
+        log, a 415 MB store and the CSVs), and the artifacts are copied whole.
+        """
+        needed = 3 * copy_bytes + _tree_bytes(self.reader.artifact_folder(project_id))
+        try:
+            free = shutil.disk_usage(temp).free
+        except OSError:
+            return  # not asked: the writes say when there is no room
+        if free < needed:
+            raise MigrationError(
+                f"Project {project_id} was not migrated: it needs about "
+                f"{_megabytes(needed)} of free space in {temp.parent} and "
+                f"{_megabytes(free)} is free. Free some space there, or choose another "
+                "folder for migrated projects, and use the project again. Nothing was "
+                "changed."
+            )
 
     def _write_run(self, temp: Path, job: LegacyJob) -> str:
         """The run of one version 1.0 job: its parameters and what it produced."""
@@ -617,6 +639,13 @@ def _write_dataset(db: Any, path: Path, dataset_id: int, rows: Iterable[Any]) ->
         )
 
 
+class _Unreadable(Exception):
+    """A file of version 1.0 that cannot be read. It is a warning, not a failure: the file
+    stays where it is and the artifact is marked missing. A *target* that cannot be written
+    is never this: it stops the migration, because every file after it would fail too and
+    a project with files silently left out is not the project."""
+
+
 def _copy_results(
     source: Path, temp: Path, warnings: list[str]
 ) -> dict[str, str | None]:
@@ -624,7 +653,9 @@ def _copy_results(
 
     The result maps each copied path, relative to the folder and with ``/``, to the
     SHA-256 of a file, or to None for a folder. Links and special files are not copied
-    and are listed in ``warnings``: following a link could leave the folder.
+    and are listed in ``warnings``: following a link could leave the folder. So is a file
+    or folder of version 1.0 that cannot be read or listed. An error on the target (no
+    room, a disk that cannot be written) is raised.
     """
     copied: dict[str, str | None] = {}
     results = temp / "results"
@@ -636,7 +667,15 @@ def _copy_results(
     if not stat.S_ISDIR(top.st_mode):
         warnings.append(f"{source} is not a folder, so nothing was copied from it")
         return copied
-    for current, folders, files in os.walk(source, followlinks=False):
+
+    def not_listed(exc: OSError) -> None:
+        warnings.append(
+            f"{exc.filename} could not be listed, so nothing in it was copied"
+        )
+
+    for current, folders, files in os.walk(
+        source, followlinks=False, onerror=not_listed
+    ):
         here = Path(current)
         relative = here.relative_to(source)
         for name in sorted(folders):
@@ -651,13 +690,18 @@ def _copy_results(
             path = here / name
             target = results / relative / name
             try:
-                mode = path.lstat().st_mode
+                try:
+                    mode = path.lstat().st_mode
+                except OSError as exc:
+                    raise _Unreadable(str(exc)) from exc
                 if not stat.S_ISREG(mode):
                     warnings.append(f"{path} is not a regular file and was not copied")
                     continue
                 digest = _copy_hashed(path, target)
-            except OSError as exc:
-                warnings.append(f"{path} could not be copied: {exc}")
+            except _Unreadable as exc:
+                warnings.append(
+                    f"{path} could not be read, so it was not copied: {exc}"
+                )
                 target.unlink(missing_ok=True)
                 continue
             copied[(relative / name).as_posix()] = digest
@@ -665,15 +709,69 @@ def _copy_results(
 
 
 def _copy_hashed(source: Path, target: Path) -> str:
+    """Copy a file and return its hash. An error reading ``source`` is :class:`_Unreadable`;
+    any other (the target cannot be made or written, its times cannot be set) is the
+    ``OSError`` itself."""
     digest = hashlib.sha256()
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with source.open("rb") as reading, target.open("xb") as writing:
-        while block := reading.read(_COPY_BLOCK):
-            digest.update(block)
-            writing.write(block)
-    info = source.stat()
+    try:
+        reading = source.open("rb")
+    except OSError as exc:
+        raise _Unreadable(str(exc)) from exc
+    with reading:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("xb") as writing:
+            while True:
+                try:
+                    block = reading.read(_COPY_BLOCK)
+                except OSError as exc:
+                    raise _Unreadable(str(exc)) from exc
+                if not block:
+                    break
+                digest.update(block)
+                writing.write(block)
+    try:
+        info = source.stat()
+    except OSError as exc:
+        raise _Unreadable(str(exc)) from exc
     os.utime(target, ns=(info.st_atime_ns, info.st_mtime_ns))
     return "sha256:" + digest.hexdigest()
+
+
+def _tree_bytes(folder: Path) -> int:
+    """The sizes of the regular files under ``folder``, without following links."""
+    total = 0
+    for current, _folders, files in os.walk(folder, followlinks=False):
+        for name in files:
+            try:
+                status = (Path(current) / name).lstat()
+            except OSError:
+                continue
+            if stat.S_ISREG(status.st_mode):
+                total += status.st_size
+    return total
+
+
+def _megabytes(size: int) -> str:
+    return f"{size / 1e6:,.0f} MB" if size >= 1e6 else f"{size / 1e3:,.0f} kB"
+
+
+def _what_failed(exc: BaseException, parent: Path) -> str:
+    """What went wrong, in words that say what to do, for the errors that a full or
+    unwritable disk raises; the error's own text for any other."""
+    if isinstance(exc, OSError):
+        where = exc.filename or parent
+        if exc.errno in (errno.ENOSPC, errno.EDQUOT):
+            return (
+                f"there is no room left to write {where}: the disk is full or the "
+                f"account's quota is used up. Free some space on the disk of {parent}, or "
+                "choose another folder for migrated projects, and use the project again"
+            )
+        if exc.errno in (errno.EROFS, errno.EACCES, errno.EPERM):
+            return (
+                f"{where} cannot be written ({exc.strerror}). Choose another folder for "
+                "migrated projects, or give this account write access to it"
+            )
+    return str(exc)
 
 
 def _classify(

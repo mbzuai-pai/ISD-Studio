@@ -22,6 +22,8 @@ rows: 0.35 s for a million records, where the whole file would take 0.54 s per p
 a person with 20 projects would copy it 20 times.
 """
 
+import errno
+import os
 import shutil
 import sqlite3
 import tempfile
@@ -48,6 +50,7 @@ __all__ = [
 WORKSPACE: Final = "workspace.sqlite3"
 JOBS: Final = "jobs.sqlite3"
 ARTIFACTS: Final = "artifacts"
+_SQLITE_FULL: Final = 13  # the primary result code: the disk or the database is full
 _COPY_PREFIX: Final = "read-"
 _COPY_FILE: Final = "project.sqlite3"
 
@@ -247,6 +250,11 @@ class LegacyReader:
                     row["id"], row["name"], datasets, experiments, artifacts
                 )
         except sqlite3.DatabaseError as exc:
+            if (getattr(exc, "sqlite_errorcode", 0) or 0) & 0xFF == _SQLITE_FULL:
+                # The copy could not be written: that is the disk's, not version 1.0's.
+                raise OSError(
+                    errno.ENOSPC, os.strerror(errno.ENOSPC), str(copy)
+                ) from exc
             raise LegacyError(f"{self.workspace_path} cannot be read: {exc}") from exc
 
     def jobs(self, project_id: int) -> list[LegacyJob]:

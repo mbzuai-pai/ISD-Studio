@@ -10,6 +10,7 @@ import errno
 import hashlib
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -19,7 +20,7 @@ import tracemalloc
 from collections.abc import Iterator
 from contextlib import closing
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 import pytest
 from legacy_data import (
@@ -951,3 +952,162 @@ def test_a_run_that_fails_leaves_no_private_copy_behind(
     with pytest.raises(RuntimeError, match="stopped"):
         migrate(v1, parent, hook=hook)
     assert [p.name for p in (v1.data_dir / "migration").glob("read-*")] == []
+
+
+# A disk that cannot take the copy stops the migration; a file that cannot be read does not --
+
+
+def more_artifacts(v1: V1Data, count: int = 5) -> list[Path]:
+    folder = v1.data_dir / "artifacts" / str(v1.ids["alpha"])
+    folder.mkdir(parents=True, exist_ok=True)
+    made = []
+    for number in range(count):
+        path = folder / f"extra-{number}.bin"
+        path.write_bytes(bytes([number]) * 4096)
+        made.append(path)
+    return made
+
+
+def nothing_was_made(v1: V1Data, parent: Path) -> None:
+    assert folders(parent) == []  # no final folder, no temporary one
+    assert Registry(v1.data_dir).entry(v1.ids["alpha"]) is None
+    assert [p.name for p in (v1.data_dir / "migration").glob("read-*")] == []
+
+
+@pytest.mark.parametrize(
+    "code, words",
+    [
+        (errno.ENOSPC, "no room left"),
+        (errno.EDQUOT, "no room left"),
+        (errno.EROFS, "cannot be written"),
+        (errno.EACCES, "cannot be written"),
+        (errno.EIO, "Input/output error"),
+    ],
+)
+def test_a_target_that_cannot_be_written_stops_the_migration_and_leaves_nothing(
+    v1: V1Data, parent: Path, monkeypatch: pytest.MonkeyPatch, code: int, words: str
+) -> None:
+    """Before: the error was a warning and the file an artifact marked ``missing``, for the
+    third file and for every file after it, and a project with no probes was registered."""
+    more_artifacts(v1)
+    files, dump = v1_files(v1.data_dir), v1_dump(v1.data_dir)
+    real = migrate_module._copy_hashed
+    calls: list[Path] = []
+
+    def third_fails(source: Path, target: Path) -> str:
+        calls.append(source)
+        if len(calls) == 3:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(b"half")  # the file that did not fit
+            raise OSError(code, os.strerror(code), str(target))
+        return real(source, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(migrate_module, "_copy_hashed", third_fails)
+        with pytest.raises(MigrationError, match=words) as raised:
+            migrate(v1, parent)
+    assert str(v1.ids["alpha"]) in str(raised.value)
+    assert isinstance(raised.value.__cause__, OSError)
+    assert len(calls) == 3  # it stopped: the files after the third were not tried
+    nothing_was_made(v1, parent)
+    assert v1_files(v1.data_dir) == files and v1_dump(v1.data_dir) == dump
+    assert migrate(v1, parent).created  # with room, the same call migrates
+
+
+def test_a_disk_that_cannot_take_the_private_copy_is_the_same_error(
+    v1: V1Data, parent: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = sqlite3.connect
+
+    class Full(sqlite3.Connection):
+        def execute(self, sql: str, *args: Any) -> sqlite3.Cursor:
+            if sql.startswith("INSERT INTO main.records"):
+                full = sqlite3.OperationalError("database or disk is full")
+                full.sqlite_errorcode = 13  # SQLITE_FULL
+                raise full
+            return super().execute(sql, *args)
+
+    def connect(target: Any, *args: Any, **kwargs: Any) -> Any:
+        if str(target).endswith("project.sqlite3") and "factory" not in kwargs:
+            kwargs["factory"] = Full
+        return real(target, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(sqlite3, "connect", connect)
+        with pytest.raises(MigrationError, match="no room left") as raised:
+            migrate(v1, parent)
+    assert isinstance(raised.value.__cause__, OSError)
+    nothing_was_made(v1, parent)
+
+
+def test_a_folder_with_too_little_room_is_refused_before_anything_is_written(
+    v1: V1Data, parent: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    more_artifacts(v1)
+    asked: list[Path] = []
+
+    def disk_usage(path: Path) -> Any:
+        asked.append(Path(path))
+        return type("Usage", (), {"free": 10_000})()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(shutil, "disk_usage", disk_usage)
+        with pytest.raises(
+            MigrationError, match=r"needs about .* of free space in .*Projects"
+        ):
+            migrate(v1, parent)
+    assert asked and asked[0].parent == parent.resolve()
+    nothing_was_made(v1, parent)
+    assert migrate(v1, parent).created
+
+
+def test_a_file_that_cannot_be_read_is_still_only_a_warning(
+    v1: V1Data, parent: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The mirror image: the *source* fails, in the middle of the file, and the others
+    are copied."""
+    extra = more_artifacts(v1)
+    real_open = Path.open
+
+    class Exploding:
+        def __init__(self, inner: Any) -> None:
+            self.inner = inner
+
+        def read(self, size: int = -1) -> bytes:
+            raise OSError(errno.EIO, os.strerror(errno.EIO))
+
+        def __enter__(self) -> Self:
+            return self
+
+        def __exit__(self, *exc: object) -> None:
+            self.inner.close()
+
+    def open_(self: Path, mode: str = "r", *args: Any, **kwargs: Any) -> Any:
+        found = real_open(self, mode, *args, **kwargs)
+        return Exploding(found) if self == extra[1] and mode == "rb" else found
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "open", open_)
+        done = migrate(v1, parent)
+    assert any("extra-1.bin could not be read" in w for w in done.warnings)
+    results = done.entry.folder / "results"
+    assert (results / "extra-0.bin").is_file() and (results / "extra-2.bin").is_file()
+    assert not (results / "extra-1.bin").exists()  # nothing half-copied is left
+
+
+@pytest.mark.skipif(
+    os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    reason="a folder that cannot be listed needs POSIX permissions, not root",
+)
+def test_a_folder_of_version_1_that_cannot_be_listed_is_a_warning(
+    v1: V1Data, parent: Path
+) -> None:
+    hidden = v1.data_dir / "artifacts" / str(v1.ids["alpha"]) / "closed"
+    hidden.mkdir(parents=True)
+    (hidden / "inside.txt").write_text("x")
+    hidden.chmod(0)
+    try:
+        done = migrate(v1, parent)
+    finally:
+        hidden.chmod(0o700)
+    assert any("closed could not be listed" in w for w in done.warnings)
