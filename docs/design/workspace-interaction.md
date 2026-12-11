@@ -54,8 +54,8 @@ The actions are Add to message, Name…, Copy reference, Inspect and Clear; a se
 
 **An agent mark** is what a session pointed at (`workspace.select` from an agent). Each session has at most one on a resource; a new one replaces it.
 
-- Its chip reads "Agent 1 marked RNA-001:35–52". The chip's menu has Add to message, Go to and Dismiss. Added to a message, the reference keeps its origin in its label: "Agent mark · RNA-001:35-52".
-- A mark never scrolls the view. When it is out of sight, the readout line says "Agent mark at 35–52 · Go to". A mark placed on a tab that is not in front gives that tab the unseen dot.
+- Its chip reads "Agent 1 marked RNA-001:35–52". The chip's menu has Add to message, Go to and Dismiss. Added to a message, the reference keeps its origin in its label, in the same words.
+- A mark never scrolls the view. When it is out of sight, the readout line says "Agent mark at 35–52 · Go to". A mark placed on a tab that is not in front gives that tab the unseen mark.
 - Dismiss hides it, with a toast "Mark dismissed · Undo". The turn's summary lists the mark as a chip. The chip goes to the mark, and once the mark has been dismissed it offers "Show again", at any time.
 
 **A highlight** (`workspace.highlight`) only badges the resource's tab and its Explorer row. It never moves anything, whether Follow is on or not.
@@ -77,8 +77,8 @@ The actions are Add to message, Name…, Copy reference, Inspect and Clear; a se
 ## 2. Asking with context
 
 ```text
-┌ Context ──────────────────────── Agent sees your view ◉ ┐
-│ [⟳ Selection · RNA-001 Stem 3 ×] [Your view · 3 tabs]   │
+┌ Attached to this message ─────── Agent sees your view ◉ ┐
+│ [⟳ Current selection · Stem 3 ×] [Your view · 3 tabs]   │
 │ [Figure-2 v2 ×]                                         │
 │ New selection: RNA-001:12 · Replace · Add               │
 └─────────────────────────────────────────────────────────┘
@@ -116,8 +116,8 @@ The context tray lists every attachment that will go with the message, one chip 
 ├────────────────────────────────────────────────────────────┤
 │ Request 1 of 1 …                                           │  at most 40 %
 ├────────────────────────────────────────────────────────────┤
-│ Context                           Agent sees your view ◉   │
-│ [⟳ Selection · RNA-001:12 ×] [Your view · 3 tabs]          │  two rows
+│ Attached to this message          Agent sees your view ◉   │
+│ [⟳ Current selection · 12 ×] [Your view · 3 tabs]          │  two rows
 ├────────────────────────────────────────────────────────────┤
 │ Ask about your data…                                       │  2 to 8 lines
 │ Runs Claude Code · model ▾   Preset ▾   Attach   Stop Send │
@@ -241,9 +241,9 @@ After it comes the number of session approvals that let a command run without th
 
 - **Changes apply at once**, within the session's permissions. They are not proposals to accept one by one.
 - **Two ways to change a file, and what each shows.** A change sent through Studio's tools is certain: "Changed by Agent 1". A change an agent makes with its own tools, such as writing a file from a script, reaches Studio only when the folder is read again; it is recorded afterwards as "Reported by Agent 1" when the runtime reported writing it, and otherwise as "Changed outside Studio", and it was not asked about. A runtime reports what its own editing tool writes. It does not report what a command writes: a script that a Codex command runs leaves no report of the files it made (ADR 0002). Such a file is "Changed outside Studio", and its row and its peek add what Studio does know, "while turn 1 of Agent 1 was running". "Reported by" has a peek that says what it means: the agent's runtime said it wrote this file with its own tools; Studio saw the file change and did not make the change itself. It names the source of the claim and is never shown as certain (ADR 0003). For a registered artifact every version Studio recorded stays in History either way and can be restored.
-- **Out of view.** An artifact changed while not in view gets the unseen dot on its tab and its Explorer row, in the actor's colour and with the actor in its name, and a collapsed folder that contains one shows a hollow dot. A canvas that is not shown is out of view.
+- **Out of view.** An artifact changed while not in view gets the unseen mark on its tab and its Explorer row (design system, section 5.3: the agent's glyph for a session and a dot for anyone else, and on a row a word after the name, "changed" or "new"), with the actor in its name, and a collapsed folder that contains one shows a hollow dot. A canvas that is not shown is out of view.
 - **In view.** The viewer updates in place. Scroll position and selection stay. Each changed part gets a change marker, and the toolbar gains an item, "Changed · 2 places" with the actor's glyph, that opens previous and next, Compare and Mark as seen. It takes no row of its own: nothing an agent does moves what the person is looking at, not even by the height of a line. A changed part counts as seen after 2 s on screen with the window focused and its tab in front. Dot and markers also clear when the person steps through the changes or opens Compare, or with Mark as seen. A viewer that holds unsaved edits is not reloaded; the bar of section 7 appears instead.
-- **What an agent opens** becomes a background tab with the unseen dot, at the end of the focused group's strip, and the tab's menu says which session opened it. It never comes to the front by itself, also when the canvas is empty: Start then lists it. A session can hold eight background tabs that the person has not visited; past that the service refuses, and the conversation says "Not opened: 8 background tabs". An agent can close only tabs it opened that the person has not visited.
+- **What an agent opens** becomes a background tab with the unseen mark, at the end of the focused group's strip, and the tab's menu says which session opened it. It never comes to the front by itself, also when the canvas is empty: Start then lists it. A session can hold eight background tabs that the person has not visited; past that the service refuses, and the conversation says "Not opened: 8 background tabs". An agent can close only tabs it opened that the person has not visited.
 - **Rendering what was made** (plan section 19). An artifact card in the conversation shows a rendering of the artifact, and its tab is already open in the background.
 - **What an agent selects** becomes an agent mark, what it highlights becomes a badge, and what it asks the person to look at becomes a row with Show (section 1). The person's selection is untouched.
 - **Follow** is a switch in the session header, off by default. Its tooltip, and the toast when it is turned on, say what it does: "When Agent 1 asks you to look at something, the canvas shows it." It names that session, and turning it on for one session turns it off for any other. While it is on, the switch reads "Following", and a look request from that session changes the visible tab and its scroll position by itself; the tab it brought forward carries the session's glyph. It does not follow what the agent merely opens or reads. It never changes the selection or keyboard focus, and it never changes the tab while keyboard focus is in the canvas: there Studio pauses Follow, the switch reads "Following · paused", the request stays a row with Show, and the tab it asks for gets a badge. Highlights and marks move nothing under Follow either. Changing tabs by hand turns Follow off, and it ends with the session. Turning Follow on or off changes nothing in the canvas.
@@ -423,7 +423,7 @@ A record's tab always shows its sequence and tracks. Where the project holds a s
 
 **Asking about a stem.**
 
-1. In RNA-001's tab the person double-clicks base 37 in the 2D drawing. Both strands of Stem 3 are outlined in the tracks, the drawing and the model. The selection bar reads "Stem 3 of RNA-001: 34–41 and 53–60, 8 pairs", and the tray shows "Selection · RNA-001 Stem 3", following, beside "Your view · 3 tabs".
+1. In RNA-001's tab the person double-clicks base 37 in the 2D drawing. Both strands of Stem 3 are outlined in the tracks, the drawing and the model. The selection bar reads "Stem 3 of RNA-001: 34–41 and 53–60, 8 pairs", and the tray shows "Current selection · RNA-001 Stem 3", following, beside "Your view · 3 tabs".
 2. The person starts typing "Is this stem conserved in the other records?". At the first character Studio freezes the stem, and the chip no longer follows.
 3. To check a value, the person clicks base 12. The selection moves there. The tray keeps the stem and offers "New selection: RNA-001:12 · Replace · Add". The person ignores the offer.
 4. Enter. The message appears with the chips "RNA-001 Stem 3 · v1" and "Your view · 3 tabs".
@@ -433,7 +433,7 @@ A record's tab always shows its sequence and tracks. Where the project holds a s
 
 1. The agent, in a Codex session, wants to run `pip install umap-learn==0.5.7`. Its commands cannot use the network, so it asks to run this one without the session's limits. The request appears above the tray, and its Needs line reads "to run without this session's limits: it can change any file and use the network". The live line reads "Waiting for your decision". Focus stays in the composer, where the person was typing.
 2. The person presses `Mod+Shift+R`, which puts focus on the card's heading, reads that "For this session" covers exactly this command, run without this session's limits each time, and chooses Allow for this session. Permissions shows 1, and the status bar reads "Network: off, except 1 command". Focus stays on the line "You allowed this for the session"; `Mod+L` takes the person back to the message.
-3. The agent writes `umap.py` with its own tools, runs it, and registers the picture it made as Figure-2. The card shows a thumbnail, and the tab opens in the background with the unseen dot.
+3. The agent writes `umap.py` with its own tools, runs it, and registers the picture it made as Figure-2. The card shows a thumbnail, and the tab opens in the background with the unseen mark.
 4. The summary reads: Created Figure-2 v1. Also changed in the folder while this turn ran: `umap.py` (reported by Agent 1), `cache/umap.npy`. Ran 3 commands. 1 command ran without this session's limits: what it read, wrote and reached is not limited and not listed. Worked 1 min 12 s · waited for you 40 s. The row of the install holds pip's own output, which names the four packages it installed.
 5. Later the person edits Figure-2's caption, which makes v2, and then presses Undo on that turn. The list reads: "Figure-2: you changed it after this turn (v2). Remove anyway", unticked; "umap.py and cache/umap.npy cannot be undone: they are not registered. Register…"; "Not undone: 3 commands (1 ran without this session's limits)". Nothing is ticked, so the button reads "Undo 0 steps" and is unavailable, with the reason beside it. The person closes the list. Figure-2 stays.
 
