@@ -1,0 +1,459 @@
+"""The owner lock of a project (ADR 0003, section 2, "Ownership")."""
+
+import errno
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from isd_studio.workspace import lock as lock_module
+from isd_studio.workspace.lock import (
+    LockFileRefused,
+    LockUnavailable,
+    NotOwner,
+    OwnerLock,
+    read_owner,
+)
+from isd_studio.workspace.projectfile import create_layout
+
+HOLD = (
+    "import sys, time\n"
+    "from pathlib import Path\n"
+    "from isd_studio.workspace.lock import OwnerLock\n"
+    "lock = OwnerLock(Path(sys.argv[1]))\n"
+    "lock.acquire(port=int(sys.argv[2]))\n"
+    "print('held', flush=True)\n"
+    "time.sleep(120)\n"
+)
+
+
+@pytest.fixture
+def folder(tmp_path: Path) -> Path:
+    create_layout(tmp_path)
+    return tmp_path
+
+
+def hold_in_another_process(folder: Path, port: int) -> subprocess.Popen[str]:
+    child = subprocess.Popen(
+        [sys.executable, "-c", HOLD, str(folder), str(port)],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    assert child.stdout is not None and child.stdout.readline().strip() == "held"
+    return child
+
+
+def test_the_owner_is_described_while_the_lock_is_held(folder: Path) -> None:
+    lock = OwnerLock(folder)
+    lock.acquire(port=48123)
+    assert lock.held
+    owner = read_owner(folder)
+    assert owner is not None and (owner.pid, owner.port) == (os.getpid(), 48123)
+    assert owner.started is not None and "port 48123" in str(owner)
+    lock.set_port(48124)
+    owner = read_owner(folder)
+    assert owner is not None and owner.port == 48124
+    lock.release()
+    assert not lock.held and read_owner(folder) is None
+
+
+def test_a_second_owner_is_refused_with_the_first_ones_port_and_process(
+    folder: Path,
+) -> None:
+    first = OwnerLock(folder)
+    first.acquire(port=48123)
+    second = OwnerLock(folder)
+    with pytest.raises(NotOwner) as refused:
+        second.acquire()
+    assert refused.value.owner.pid == os.getpid() and refused.value.owner.port == 48123
+    assert str(refused.value.folder) == str(folder) and not second.held
+    first.release()
+    second.acquire()  # released, so the next one may own it
+    assert second.held
+    second.release()
+
+
+def test_a_lock_is_released_with_its_context_and_may_be_released_twice(
+    folder: Path,
+) -> None:
+    with OwnerLock(folder) as lock:
+        assert read_owner(folder) is not None
+        with pytest.raises(RuntimeError, match="already holds"):
+            lock.acquire()
+    assert read_owner(folder) is None
+    lock.release()
+
+
+def test_a_lock_file_that_no_one_holds_describes_no_owner(folder: Path) -> None:
+    (folder / ".isd" / "lock").write_text(
+        json.dumps({"pid": 4242, "port": 1, "started": "2020-01-01T00:00:00+00:00"})
+    )
+    assert read_owner(folder) is None
+    lock = OwnerLock(folder)
+    lock.acquire()  # the text of a dead owner does not stand in the way
+    assert lock.held
+    lock.release()
+
+
+def test_looking_for_an_owner_makes_nothing(tmp_path: Path) -> None:
+    assert read_owner(tmp_path) is None
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_owning_needs_the_isd_folder(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError):
+        OwnerLock(tmp_path).acquire()
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_release_leaves_an_empty_file_not_the_dead_owner(folder: Path) -> None:
+    lock = OwnerLock(folder)
+    lock.acquire(port=1)
+    lock.release()
+    assert (folder / ".isd" / "lock").read_bytes() == b""
+
+
+def test_another_process_owns_and_is_described(folder: Path) -> None:
+    child = hold_in_another_process(folder, 51000)
+    try:
+        owner = read_owner(folder)
+        assert owner is not None and (owner.pid, owner.port) == (child.pid, 51000)
+        with pytest.raises(NotOwner) as refused:
+            OwnerLock(folder).acquire()
+        assert refused.value.owner.pid == child.pid
+    finally:
+        child.kill()
+        child.wait()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX signals")
+def test_a_service_that_dies_leaves_the_project_free(folder: Path) -> None:
+    child = hold_in_another_process(folder, 51000)
+    os.kill(child.pid, signal.SIGKILL)
+    child.wait()
+    deadline = time.monotonic() + 5
+    while read_owner(folder) is not None and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert read_owner(folder) is None
+    lock = OwnerLock(folder)
+    lock.acquire()
+    assert lock.held
+    lock.release()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX signals")
+def test_a_worker_the_owner_started_does_not_keep_the_lock_alive(folder: Path) -> None:
+    script = (
+        "import subprocess, sys, time\n"
+        "from pathlib import Path\n"
+        "from isd_studio.workspace.lock import OwnerLock\n"
+        "lock = OwnerLock(Path(sys.argv[1]))\n"
+        "lock.acquire(port=1)\n"
+        "worker = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        "print(worker.pid, flush=True)\n"
+        "time.sleep(120)\n"
+    )
+    owner = subprocess.Popen(
+        [sys.executable, "-c", script, str(folder)], stdout=subprocess.PIPE, text=True
+    )
+    assert owner.stdout is not None
+    worker = int(owner.stdout.readline())
+    try:
+        assert read_owner(folder) is not None
+        os.kill(owner.pid, signal.SIGKILL)
+        owner.wait()
+        os.kill(worker, 0)  # the worker is still running
+        deadline = time.monotonic() + 5
+        while read_owner(folder) is not None and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert read_owner(folder) is None  # a worker is not the owner
+    finally:
+        try:
+            os.kill(worker, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
+# The lock file is Studio's own, not whatever `.isd/lock` points at ------------------------
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs symbolic links")
+def test_a_lock_file_that_is_a_link_is_refused_and_what_it_points_at_is_untouched(
+    folder: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    outside = tmp_path_factory.mktemp("elsewhere") / "persons-file.txt"
+    outside.write_text("the person's file")
+    (folder / ".isd" / "lock").symlink_to(outside)
+    lock = OwnerLock(folder)
+    with pytest.raises(OSError):
+        lock.acquire(port=1)
+    with pytest.raises(OSError):
+        read_owner(folder)
+    assert not lock.held
+    assert outside.read_text() == "the person's file"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs symbolic links")
+def test_an_isd_folder_that_is_a_link_is_refused_and_nothing_is_made_where_it_points(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    target = tmp_path_factory.mktemp("elsewhere")
+    (tmp_path / ".isd").symlink_to(target, target_is_directory=True)
+    with pytest.raises(OSError):
+        OwnerLock(tmp_path).acquire()
+    with pytest.raises(OSError):
+        read_owner(tmp_path)
+    assert list(target.iterdir()) == []
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
+def test_a_lock_file_that_is_a_pipe_is_refused_at_once_and_does_not_hang(
+    folder: Path,
+) -> None:
+    import threading
+
+    os.mkfifo(folder / ".isd" / "lock")
+    outcome: list[BaseException | None] = []
+
+    def ask() -> None:
+        try:
+            read_owner(folder)
+            outcome.append(None)
+        except OSError as exc:
+            outcome.append(exc)
+
+    thread = threading.Thread(target=ask, daemon=True)
+    thread.start()
+    thread.join(5)
+    assert not thread.is_alive(), "read_owner blocked on a named pipe"
+    # By the message, so that the check is what refuses it on every system: on macOS a
+    # ``flock`` on a pipe fails too, and any ``OSError`` would pass without the check.
+    assert isinstance(outcome[0], LockFileRefused)
+    assert "not a regular file" in str(outcome[0])
+    with pytest.raises(LockFileRefused, match="not a regular file"):
+        OwnerLock(folder).acquire()
+
+
+@pytest.mark.skipif(not hasattr(os, "link"), reason="needs hard links")
+def test_a_lock_file_that_is_a_hard_link_is_refused_and_the_other_name_is_untouched(
+    folder: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """``O_NOFOLLOW`` does not see a hard link: it is the file. A snapshot made with hard
+    links (``rsync --link-dest``) shares ``.isd/lock`` with the original folder, and an
+    agent can link any file of the person's on the same disk."""
+    outside = tmp_path_factory.mktemp("elsewhere") / "persons-file.txt"
+    outside.write_text("the person's file")
+    try:
+        os.link(outside, folder / ".isd" / "lock")
+    except OSError as exc:
+        pytest.skip(f"hard links are not available here: {exc}")
+    lock = OwnerLock(folder)
+    with pytest.raises(LockFileRefused) as refused:
+        lock.acquire(port=1)
+    message = str(refused.value)
+    assert "other names" in message and "another copy of this folder" in message
+    assert "delete .isd/lock in this folder" in message  # what the person does
+    with pytest.raises(LockFileRefused):
+        read_owner(folder)
+    assert not lock.held
+    assert outside.read_text() == "the person's file"  # not written, not truncated
+    (folder / ".isd" / "lock").unlink()  # what the message says to do
+    fresh = OwnerLock(folder)
+    fresh.acquire(port=2)
+    assert read_owner(folder) is not None
+    fresh.release()
+    assert outside.read_text() == "the person's file"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the POSIX lock")
+def test_the_owners_text_is_read_from_the_file_that_was_checked_not_from_its_path(
+    folder: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    owner = OwnerLock(folder)
+    owner.acquire(port=4242)
+    outside = tmp_path_factory.mktemp("elsewhere") / "persons-file.txt"
+    outside.write_text(json.dumps({"pid": 1, "port": 1}))
+    real = lock_module._try_lock
+    swapped: list[bool] = []
+
+    def swap_then_try(descriptor: int, *, shared: bool = False) -> bool:
+        if not swapped:  # after the open and the checks, before the text is read
+            swapped.append(True)
+            link = folder / ".isd" / "swap"
+            link.symlink_to(outside)
+            os.replace(link, folder / ".isd" / "lock")
+        return real(descriptor, shared=shared)
+
+    monkeypatch.setattr(lock_module, "_try_lock", swap_then_try)
+    seen = read_owner(folder)
+    assert swapped and seen is not None and seen.port == 4242  # not the link's text
+    owner.release()
+
+
+# A file system without locks is not a project someone else owns -----------------------------
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the POSIX lock")
+@pytest.mark.parametrize("code", [errno.ENOTSUP, errno.ENOLCK])
+def test_a_file_system_without_locks_is_said_so_and_is_not_an_owner(
+    folder: Path, monkeypatch: pytest.MonkeyPatch, code: int
+) -> None:
+    import fcntl
+
+    def refuse(descriptor: int, operation: int) -> None:
+        raise OSError(code, os.strerror(code))
+
+    monkeypatch.setattr(fcntl, "flock", refuse)
+    lock = OwnerLock(folder)
+    with pytest.raises(LockUnavailable, match=os.strerror(code)):
+        lock.acquire()
+    assert not lock.held
+    (folder / ".isd" / "lock").write_text('{"pid": 4242}')  # someone's old text
+    with pytest.raises(LockUnavailable, match=os.strerror(code)):
+        read_owner(folder)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the POSIX lock")
+def test_a_lock_that_is_held_is_still_an_owner_and_not_a_missing_feature(
+    folder: Path,
+) -> None:
+    first = OwnerLock(folder)
+    first.acquire(port=7)
+    try:
+        with pytest.raises(NotOwner) as refused:
+            OwnerLock(folder).acquire()
+        assert not isinstance(refused.value, LockUnavailable)
+        owner = read_owner(folder)
+        assert owner is not None and owner.port == 7
+    finally:
+        first.release()
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs fork")
+def test_a_forked_child_of_the_owner_does_not_keep_the_lock_alive(folder: Path) -> None:
+    script = (
+        "import os, sys, time\n"
+        "from pathlib import Path\n"
+        "from isd_studio.workspace.lock import OwnerLock\n"
+        "lock = OwnerLock(Path(sys.argv[1]))\n"
+        "lock.acquire(port=1)\n"
+        "child = os.fork()  # as multiprocessing and ProcessPoolExecutor do on Linux\n"
+        "if child == 0:\n"
+        "    time.sleep(60)\n"
+        "    os._exit(0)\n"
+        "print(child, flush=True)\n"
+        "time.sleep(120)\n"
+    )
+    owner = subprocess.Popen(
+        [sys.executable, "-c", script, str(folder)], stdout=subprocess.PIPE, text=True
+    )
+    assert owner.stdout is not None
+    forked = int(owner.stdout.readline())
+    try:
+        assert read_owner(folder) is not None
+        os.kill(owner.pid, signal.SIGKILL)
+        owner.wait()
+        os.kill(forked, 0)  # the forked child is still running
+        deadline = time.monotonic() + 5
+        while read_owner(folder) is not None and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert read_owner(folder) is None  # a copy of the descriptor is not the owner
+        lock = OwnerLock(folder)
+        lock.acquire()
+        lock.release()
+    finally:
+        try:
+            os.kill(forked, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs fork")
+def test_a_forked_child_that_releases_does_not_empty_a_file_of_its_own(
+    folder: Path, tmp_path: Path
+) -> None:
+    """The child closed its copy of the descriptor, and may open a file that gets the same
+    number. A ``release()`` that it then reaches (a ``finally``, an ``atexit``) must not
+    truncate that file, and the parent must keep the project."""
+    lock = OwnerLock(folder)
+    lock.acquire(port=4242)
+    number = lock._descriptor
+    assert number is not None
+    mine = tmp_path / "childs-file.txt"
+    child = os.fork()
+    if child == 0:
+        code = 1
+        try:
+            descriptor = os.open(mine, os.O_RDWR | os.O_CREAT, 0o600)
+            os.dup2(descriptor, number)  # the number the lock had is now this file's
+            os.write(number, b"the child's data")
+            lock.release()  # must forget the lock, not truncate what is at that number
+            code = 0
+        finally:
+            os._exit(code)
+    _, status = os.waitpid(child, 0)
+    assert os.waitstatus_to_exitcode(status) == 0
+    assert mine.read_text() == "the child's data"
+    assert lock.held
+    owner = read_owner(folder)
+    assert owner is not None and owner.pid == os.getpid()
+    lock.release()
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs fork")
+def test_a_lock_released_before_a_fork_is_not_closed_twice(folder: Path) -> None:
+    lock = OwnerLock(folder)
+    lock.acquire()
+    lock.release()
+    child = os.fork()
+    if child == 0:  # a forked child must not close a descriptor that is not its own
+        os._exit(0)
+    _, status = os.waitpid(child, 0)
+    assert os.waitstatus_to_exitcode(status) == 0
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the POSIX lock")
+def test_a_readers_probe_that_holds_the_lock_for_an_instant_does_not_refuse_an_owner(
+    folder: Path,
+) -> None:
+    """``read_owner`` takes the lock to test it; an owner arriving then waits a moment."""
+    import fcntl
+    import threading
+
+    path = folder / ".isd" / "lock"
+    path.touch()
+    probe = os.open(path, os.O_RDONLY)
+    fcntl.flock(probe, fcntl.LOCK_SH)
+
+    def let_go() -> None:
+        fcntl.flock(probe, fcntl.LOCK_UN)
+
+    timer = threading.Timer(0.03, let_go)
+    timer.start()
+    lock = OwnerLock(folder)
+    try:
+        lock.acquire()
+        assert lock.held
+    finally:
+        timer.join()
+        os.close(probe)
+        lock.release()
+
+
+def test_a_junction_where_the_isd_folder_belongs_is_refused_by_the_lock(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Python 3.11 reports a Windows junction as a folder; ``is_link_or_junction`` says what it
+    is, and the lock refuses it as it refuses a link. Run only by the stand-in here."""
+    monkeypatch.setattr(lock_module, "is_link_or_junction", lambda status: True)
+    with pytest.raises(NotADirectoryError, match="link or a file"):
+        OwnerLock(folder).acquire()
+    with pytest.raises(NotADirectoryError, match="link or a file"):
+        read_owner(folder)

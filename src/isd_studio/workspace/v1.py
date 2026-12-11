@@ -1,4 +1,8 @@
-"""Import local sequence data and reopen projects and their experiment outputs."""
+"""Import local sequence data and reopen projects and their experiment outputs (version 1.0).
+
+This is the module that was ``isd_studio/workspace.py``. ``isd_studio.workspace`` re-exports
+its names, so that ``from isd_studio import workspace`` keeps working (ADR 0003, section 7).
+"""
 
 import csv
 import io
@@ -9,6 +13,32 @@ from pathlib import Path
 from typing import TextIO, TypedDict
 
 from isd_studio.paths import data_directory
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS projects (
+    id INTEGER PRIMARY KEY, name TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS datasets (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL REFERENCES projects(id),
+    name TEXT NOT NULL, source TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS records (
+    dataset_id INTEGER NOT NULL REFERENCES datasets(id), position INTEGER NOT NULL,
+    id TEXT NOT NULL, sequence TEXT NOT NULL, target TEXT, "group" TEXT, split TEXT,
+    PRIMARY KEY (dataset_id, position), UNIQUE (dataset_id, id)
+);
+CREATE TABLE IF NOT EXISTS experiments (
+    id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL REFERENCES projects(id),
+    dataset_id INTEGER NOT NULL REFERENCES datasets(id), name TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS artifacts (
+    id INTEGER PRIMARY KEY, experiment_id INTEGER NOT NULL REFERENCES experiments(id),
+    name TEXT NOT NULL, path TEXT NOT NULL, kind TEXT NOT NULL
+);
+"""
+"""v1's tables. The registry (``registry.py``) runs the same statements, so that the
+``projects`` table it issues integers from is v1's own."""
 
 
 class Record(TypedDict):
@@ -30,29 +60,7 @@ def _database() -> Iterator[sqlite3.Connection]:
     with closing(sqlite3.connect(directory / "workspace.sqlite3", timeout=10)) as db:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys = ON")
-        db.executescript("""
-            CREATE TABLE IF NOT EXISTS projects (
-                id INTEGER PRIMARY KEY, name TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS datasets (
-                id INTEGER PRIMARY KEY,
-                project_id INTEGER NOT NULL REFERENCES projects(id),
-                name TEXT NOT NULL, source TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS records (
-                dataset_id INTEGER NOT NULL REFERENCES datasets(id), position INTEGER NOT NULL,
-                id TEXT NOT NULL, sequence TEXT NOT NULL, target TEXT, "group" TEXT, split TEXT,
-                PRIMARY KEY (dataset_id, position), UNIQUE (dataset_id, id)
-            );
-            CREATE TABLE IF NOT EXISTS experiments (
-                id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL REFERENCES projects(id),
-                dataset_id INTEGER NOT NULL REFERENCES datasets(id), name TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS artifacts (
-                id INTEGER PRIMARY KEY, experiment_id INTEGER NOT NULL REFERENCES experiments(id),
-                name TEXT NOT NULL, path TEXT NOT NULL, kind TEXT NOT NULL
-            );
-        """)
+        db.executescript(SCHEMA)
         with db:
             yield db
 

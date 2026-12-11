@@ -1,0 +1,491 @@
+"""The project registry, in ``workspace.sqlite3`` (ADR 0003, section 2, "IDs").
+
+v1's ``projects`` table keeps issuing the integer project IDs that v1 clients use. This
+module adds to the same database:
+
+* ``registry_meta``: the high-water mark. The table has no ``AUTOINCREMENT``, and an
+  integer must never be reused, because a reused integer would inherit old jobs.
+* ``project_registry``: for each integer, the project's UUID, its folder, its lineage
+  and the last revision seen. The registry's ``last_rev`` is written after the project
+  store commits and never before, so it is never ahead of the store; a store whose
+  revision is behind it was restored from an older copy.
+
+This is the one place where v2.0 writes to a database that v1.0 made. It creates its own
+two tables and adds a ``projects`` row for each project made in v2.0. It never updates or
+deletes a row that v1.0 wrote, and it never opens ``jobs.sqlite3``. A rename is kept in
+``project_registry`` and read from there first, so v1.0 goes on listing the name it gave
+and never sees a change made in v2.0. v1.0 ignores the tables and lists the new
+projects, without datasets. ``forget`` keeps the ``projects`` row: v1's datasets
+refer to it, and the registry row tells migration that the project was already copied.
+
+The registry has a schema number and numbered steps, as the project store has. ``registry_meta``
+holds ``schema`` (the last step applied) and ``writers_from`` (the lowest schema that may still
+write): each step names the lowest schema that may write once it is applied, and the registry
+keeps the highest of them. A Studio opens the registry, applies the steps it has that the
+registry lacks, and carries on. A Studio whose schema is below ``writers_from`` reads the
+registry and writes nothing: every write raises :class:`RegistryReadOnly`, which names the
+schema it needs. A registry made before the numbers existed has no ``schema`` and counts as 0,
+and step 1 makes it what it should be.
+
+The data directory is an argument. Nothing here asks ``paths.data_directory()``.
+"""
+
+import sqlite3
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Final
+
+from isd_studio.workspace.v1 import SCHEMA as V1_SCHEMA
+
+__all__ = [
+    "REGISTRY_STEPS",
+    "Entry",
+    "FolderTaken",
+    "Registry",
+    "RegistryError",
+    "RegistryReadOnly",
+    "RegistryStep",
+    "UnknownProject",
+    "registry_schema_version",
+    "same_folder",
+]
+
+DATABASE: Final = "workspace.sqlite3"
+
+
+@dataclass(frozen=True, slots=True)
+class RegistryStep:
+    """One step of the registry's schema."""
+
+    version: int
+    script: str
+    """SQL statements, each ended by a semicolon, which must not appear anywhere else."""
+    writers_from: int
+    """The lowest schema that may write once this step is applied: an older writer is safe
+    when the step only adds tables, or columns with defaults, that it never looks at."""
+
+
+# ``state`` has no CHECK: SQLite cannot add a state to one without rebuilding the table, and
+# an older Studio must not take a state it does not know for "registered", so only
+# 'registered' is read as registered and every other value is as good as forgotten. An older
+# Studio therefore reads a state it does not know as forgotten, and can write over it (forget
+# the project, or register its folder for another). A newer Studio that cannot have that gives
+# its step a ``writers_from`` above the older one's schema, and the older one writes nothing.
+_REGISTRY_1 = """
+CREATE TABLE IF NOT EXISTS registry_meta (
+    key TEXT PRIMARY KEY, value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS project_registry (
+    project_id INTEGER PRIMARY KEY REFERENCES projects(id),
+    uuid TEXT NOT NULL UNIQUE,
+    folder TEXT NOT NULL,
+    lineage TEXT NOT NULL,
+    last_rev INTEGER NOT NULL DEFAULT 0,
+    state TEXT NOT NULL DEFAULT 'registered',
+    hazard_warned INTEGER NOT NULL DEFAULT 0,
+    name TEXT
+);
+"""
+
+REGISTRY_STEPS: Final = (RegistryStep(1, _REGISTRY_1, 1),)
+"""The registry's schema, step by step. Append; never edit a step that has been released."""
+
+
+def registry_schema_version() -> int:
+    """The registry schema this Studio writes."""
+    return REGISTRY_STEPS[-1].version
+
+
+def _statements(script: str) -> list[str]:
+    return [part.strip() for part in script.split(";") if part.strip()]
+
+
+class RegistryError(RuntimeError):
+    """The registry cannot do what was asked."""
+
+
+class RegistryReadOnly(RegistryError):
+    """A newer Studio upgraded the registry past what this Studio may write.
+
+    Reading works; every write is refused, so that this Studio does not damage what the newer
+    one keeps there. ``needs`` is the registry schema a writer must have, ``have`` this
+    Studio's.
+    """
+
+    def __init__(self, needs: int, have: int) -> None:
+        super().__init__(
+            f"The project registry was upgraded by a newer Studio (schema {needs}; this "
+            f"Studio has {have}) and is read-only here: update Studio to change projects"
+        )
+        self.needs = needs
+        self.have = have
+
+
+class UnknownProject(RegistryError, LookupError):
+    """No registered project has this integer or UUID."""
+
+
+class FolderTaken(RegistryError):
+    """Another project is registered at this folder."""
+
+
+@dataclass(frozen=True, slots=True)
+class Entry:
+    """One registered project."""
+
+    project_id: int
+    """The integer v1 clients use."""
+    uuid: str
+    name: str
+    folder: Path
+    lineage: str
+    last_rev: int
+    """The last revision of ``lineage`` that the registry saw."""
+    forgotten: bool
+    hazard_warned: bool
+    """Whether the person was told once about the folder's cloud-synced or network risk."""
+
+
+def same_folder(a: Path, b: Path) -> bool:
+    """Whether two paths name one existing folder, or else spell one path."""
+    try:
+        return a.samefile(b)
+    except OSError:
+        return a == b
+
+
+class Registry:
+    """The registry of one data directory. Each call opens its own connection."""
+
+    def __init__(self, data_dir: Path) -> None:
+        self.data_dir = data_dir
+        self.path = data_dir / DATABASE
+
+    @contextmanager
+    def _connect(self, *, write: bool) -> Iterator[sqlite3.Connection]:
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        with closing(
+            sqlite3.connect(self.path, timeout=10, isolation_level=None)
+        ) as db:
+            db.row_factory = sqlite3.Row
+            db.execute("PRAGMA foreign_keys = ON")
+            db.executescript(V1_SCHEMA)
+            read_only = self._bring_up_to_date(db)
+            if read_only is not None:
+                if write:
+                    raise read_only
+                db.execute("PRAGMA query_only = ON")  # nothing below may write
+            if not write:
+                yield db
+                return
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                yield db
+            except BaseException:
+                db.execute("ROLLBACK")
+                raise
+            db.execute("COMMIT")
+
+    @staticmethod
+    def _versions(db: sqlite3.Connection) -> tuple[int, int]:
+        """The registry's ``(schema, writers_from)``; ``(0, 0)`` before any step."""
+        has_meta = db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'registry_meta'"
+        ).fetchone()
+        if has_meta is None:
+            return 0, 0
+        seen = {
+            row["key"]: row["value"]
+            for row in db.execute(
+                "SELECT key, value FROM registry_meta "
+                "WHERE key IN ('schema', 'writers_from')"
+            )
+        }
+
+        def number(key: str) -> int:
+            try:
+                return int(seen.get(key, "0"))
+            except ValueError:
+                return 0
+
+        return number("schema"), number("writers_from")
+
+    def _bring_up_to_date(self, db: sqlite3.Connection) -> RegistryReadOnly | None:
+        """Apply the steps this Studio has and the registry lacks, in one transaction.
+
+        Returns the refusal when the registry needs a newer writer, and then changes nothing.
+        """
+        ours = registry_schema_version()
+        schema, writers_from = self._versions(db)
+        if writers_from > ours:
+            return RegistryReadOnly(writers_from, ours)
+        if schema >= ours:
+            return None
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            schema, writers_from = self._versions(
+                db
+            )  # another process may have done it
+            if writers_from > ours:
+                db.execute("ROLLBACK")
+                return RegistryReadOnly(writers_from, ours)
+            for step in REGISTRY_STEPS:
+                if step.version <= schema:
+                    continue
+                for statement in _statements(step.script):
+                    db.execute(statement)
+                if step.version == 1:
+                    self._add_what_early_shapes_lack(db)
+                db.execute(
+                    "INSERT INTO registry_meta(key, value) VALUES ('schema', ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (str(step.version),),
+                )
+                # The highest, not the latest: once a step is applied that an older writer
+                # would break, a later step that only adds a table does not make it safe.
+                db.execute(
+                    "INSERT INTO registry_meta(key, value) VALUES ('writers_from', ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = CAST(MAX("
+                    "CAST(registry_meta.value AS INTEGER), "
+                    "CAST(excluded.value AS INTEGER)) AS TEXT)",
+                    (str(step.writers_from),),
+                )
+        except BaseException:
+            if db.in_transaction:
+                db.execute("ROLLBACK")
+            raise
+        db.execute("COMMIT")
+        return None
+
+    @staticmethod
+    def _add_what_early_shapes_lack(db: sqlite3.Connection) -> None:
+        """A ``project_registry`` made before the first numbered step has no ``name``.
+
+        (Its ``state`` may still have the CHECK the first commit gave it: that only refuses
+        a state nobody writes yet, and a table is not rebuilt for it.)
+        """
+        columns = {
+            row["name"] for row in db.execute("PRAGMA table_info(project_registry)")
+        }
+        if "name" not in columns:
+            db.execute("ALTER TABLE project_registry ADD COLUMN name TEXT")
+
+    # Reading -------------------------------------------------------------------------
+
+    _SELECT = """
+        SELECT r.project_id, r.uuid, COALESCE(r.name, p.name) AS name, r.folder,
+               r.lineage, r.last_rev,
+               r.state, r.hazard_warned
+        FROM project_registry r JOIN projects p ON p.id = r.project_id
+    """
+
+    @staticmethod
+    def _entry(row: sqlite3.Row) -> Entry:
+        return Entry(
+            project_id=row["project_id"],
+            uuid=row["uuid"],
+            name=row["name"],
+            folder=Path(row["folder"]),
+            lineage=row["lineage"],
+            last_rev=row["last_rev"],
+            forgotten=row["state"] != "registered",
+            hazard_warned=bool(row["hazard_warned"]),
+        )
+
+    def entry(self, project_id: int) -> Entry | None:
+        with self._connect(write=False) as db:
+            row = db.execute(
+                self._SELECT + " WHERE r.project_id = ?", (project_id,)
+            ).fetchone()
+        return None if row is None else self._entry(row)
+
+    def by_uuid(self, uuid: str) -> Entry | None:
+        with self._connect(write=False) as db:
+            row = db.execute(self._SELECT + " WHERE r.uuid = ?", (uuid,)).fetchone()
+        return None if row is None else self._entry(row)
+
+    def by_folder(self, folder: Path) -> Entry | None:
+        """The registered, not forgotten, project whose folder is ``folder``."""
+        folder = folder.resolve()
+        for entry in self.entries():
+            if same_folder(entry.folder, folder):
+                return entry
+        return None
+
+    def entries(self, *, forgotten: bool = False) -> list[Entry]:
+        """Every registered project by integer; the forgotten ones only if asked."""
+        with self._connect(write=False) as db:
+            rows = db.execute(self._SELECT + " ORDER BY r.project_id").fetchall()
+        return [e for e in map(self._entry, rows) if forgotten or not e.forgotten]
+
+    def high_water(self) -> int:
+        """The largest integer ever issued, or 0."""
+        with self._connect(write=False) as db:
+            return self._high_water(db)
+
+    @staticmethod
+    def _high_water(db: sqlite3.Connection) -> int:
+        row = db.execute(
+            "SELECT value FROM registry_meta WHERE key = 'id_high_water'"
+        ).fetchone()
+        top = db.execute("SELECT MAX(id) FROM projects").fetchone()[0] or 0
+        return max(int(row["value"]) if row else 0, top)
+
+    # Writing -------------------------------------------------------------------------
+
+    def new_project(
+        self, name: str, uuid: str, folder: Path, lineage: str, last_rev: int = 0
+    ) -> Entry:
+        """Issue the next integer and register a project made in v2.0.
+
+        The name is stripped and must not be blank, as ``workspace.create_project`` of
+        v1.0 has it, because v1.0 lists the name of this row.
+        """
+        if not name.strip():
+            raise ValueError("A project name is required")
+        name = name.strip()
+        folder = folder.resolve()
+        with self._connect(write=True) as db:
+            self._require_free(db, folder, None)
+            project_id = self._high_water(db) + 1
+            db.execute(
+                "INSERT INTO projects(id, name) VALUES (?, ?)", (project_id, name)
+            )
+            db.execute(
+                "INSERT OR REPLACE INTO registry_meta(key, value) VALUES "
+                "('id_high_water', ?)",
+                (str(project_id),),
+            )
+            self._insert(db, project_id, uuid, folder, lineage, last_rev)
+        return self._required(project_id)
+
+    def adopt(
+        self, project_id: int, uuid: str, folder: Path, lineage: str, last_rev: int
+    ) -> Entry:
+        """Register a v1 project, under the integer v1 gave it, once it has a folder."""
+        folder = folder.resolve()
+        with self._connect(write=True) as db:
+            if (
+                db.execute(
+                    "SELECT 1 FROM projects WHERE id = ?", (project_id,)
+                ).fetchone()
+                is None
+            ):
+                raise UnknownProject(f"Project {project_id} does not exist")
+            self._require_free(db, folder, project_id)
+            self._insert(db, project_id, uuid, folder, lineage, last_rev)
+        return self._required(project_id)
+
+    @staticmethod
+    def _insert(
+        db: sqlite3.Connection,
+        project_id: int,
+        uuid: str,
+        folder: Path,
+        lineage: str,
+        last_rev: int,
+    ) -> None:
+        try:
+            db.execute(
+                "INSERT INTO project_registry(project_id, uuid, folder, lineage, last_rev) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (project_id, uuid, str(folder), lineage, last_rev),
+            )
+        except sqlite3.IntegrityError as exc:
+            raise RegistryError(
+                f"Project {project_id} or UUID {uuid} is already registered"
+            ) from exc
+
+    def _require_free(
+        self, db: sqlite3.Connection, folder: Path, project_id: int | None
+    ) -> None:
+        """Refuse a folder that another registered project already has."""
+        rows = db.execute(
+            "SELECT project_id, folder FROM project_registry WHERE state = 'registered'"
+        ).fetchall()
+        for row in rows:
+            if row["project_id"] != project_id and same_folder(
+                Path(row["folder"]), folder
+            ):
+                raise FolderTaken(
+                    f"Project {row['project_id']} is already registered at {folder}"
+                )
+
+    def _required(self, project_id: int) -> Entry:
+        entry = self.entry(project_id)
+        if entry is None:
+            raise UnknownProject(f"Project {project_id} is not registered")
+        return entry
+
+    def relocate(self, project_id: int, folder: Path) -> Entry:
+        """Point a registered project at the folder it was moved to; register it again."""
+        folder = folder.resolve()
+        with self._connect(write=True) as db:
+            self._require_free(db, folder, project_id)
+            self._update(
+                db, project_id, "folder = ?, state = 'registered'", (str(folder),)
+            )
+        return self._required(project_id)
+
+    def forget(self, project_id: int) -> Entry:
+        """Drop the registration; the folder, the ``projects`` row and the integer stay."""
+        with self._connect(write=True) as db:
+            self._update(db, project_id, "state = 'forgotten'", ())
+        return self._required(project_id)
+
+    def rename(self, project_id: int, name: str) -> Entry:
+        """Rename a project. The new name is the registry's own: v1's ``projects`` row
+        keeps the name v1 gave it, and v1.0 never sees the change."""
+        if not name.strip():
+            raise ValueError("A project name is required")
+        with self._connect(write=True) as db:
+            self._update(db, project_id, "name = ?", (name.strip(),))
+        return self._required(project_id)
+
+    def set_lineage(self, project_id: int, lineage: str, last_rev: int) -> Entry:
+        """Start following a new lineage: a copy, or a restored ``.isd/``."""
+        with self._connect(write=True) as db:
+            self._update(
+                db, project_id, "lineage = ?, last_rev = ?", (lineage, last_rev)
+            )
+        return self._required(project_id)
+
+    def note_revision(self, uuid: str, lineage: str, rev: int) -> bool:
+        """Record that ``rev`` of ``lineage`` exists; never lowers the last revision seen.
+
+        Returns whether the registry changed.
+        """
+        with self._connect(write=True) as db:
+            changed = db.execute(
+                "UPDATE project_registry SET last_rev = ? "
+                "WHERE uuid = ? AND lineage = ? AND last_rev < ?",
+                (rev, uuid, lineage, rev),
+            ).rowcount
+        return changed > 0
+
+    def mark_warned(self, project_id: int) -> None:
+        """Remember that the person was told about the folder's risk."""
+        with self._connect(write=True) as db:
+            self._update(db, project_id, "hazard_warned = 1", ())
+
+    def _required_row(self, db: sqlite3.Connection, project_id: int) -> None:
+        row = db.execute(
+            "SELECT 1 FROM project_registry WHERE project_id = ?", (project_id,)
+        ).fetchone()
+        if row is None:
+            raise UnknownProject(f"Project {project_id} is not registered")
+
+    def _update(
+        self,
+        db: sqlite3.Connection,
+        project_id: int,
+        assignments: str,
+        values: tuple[object, ...],
+    ) -> None:
+        self._required_row(db, project_id)
+        db.execute(
+            f"UPDATE project_registry SET {assignments} WHERE project_id = ?",
+            (*values, project_id),
+        )
