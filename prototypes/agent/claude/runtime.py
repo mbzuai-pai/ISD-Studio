@@ -24,6 +24,11 @@ TEST_HOME_VAR = "ISD_A03_TEST_HOME"
 # the harness refuses the folder, so a mistyped variable cannot point it at a real one.
 MARKER_NAME = ".isd-a03-test-home"
 
+# What every child gets as its locale and time zone, whatever this machine has: a
+# recording must not tell where its owner lives or what language they use.
+CHILD_LANG = "en_US.UTF-8"
+CHILD_TZ = "UTC"
+
 # The one model any real turn may use: the cheapest Haiku. Every spec built by the
 # harness starts from this, so a forgotten `model` cannot fall back to the default Opus.
 # `initialize.models` showed that the alias `haiku` resolves to this ID.
@@ -257,9 +262,11 @@ def child_environment(
 ) -> dict[str, str]:
     """The whole environment of a `claude` child, built from nothing.
 
-    No inherited variable is copied except LANG. Every `CLAUDE*` and `ANTHROPIC*`
-    variable of the calling session is dropped, because this harness may itself run
-    inside Claude Code. A test that needs one (an API key, `MCP_TOOL_TIMEOUT`) passes it
+    No inherited variable is copied: not even LANG, because the locale of this machine
+    says who runs the harness, and a local time says the time zone. The child gets a
+    fixed locale and UTC (`TZ`), so nothing it records can carry either. Every `CLAUDE*`
+    and `ANTHROPIC*` variable of the calling session is dropped, because this harness
+    may itself run inside Claude Code. A test that needs one (an API key, `MCP_TOOL_TIMEOUT`) passes it
     in `extra`, so each one is visible at the call.
 
     `home` is a folder of its own, never the real home. With `CLAUDE_CONFIG_DIR` set,
@@ -273,7 +280,8 @@ def child_environment(
     env = {
         "PATH": path,
         "HOME": str(home.resolve()),
-        "LANG": os.environ.get("LANG", "en_US.UTF-8"),
+        "LANG": CHILD_LANG,
+        "TZ": CHILD_TZ,
         "TMPDIR": str(tmpdir),
         "CLAUDE_CONFIG_DIR": str(config_dir.resolve()),
     }

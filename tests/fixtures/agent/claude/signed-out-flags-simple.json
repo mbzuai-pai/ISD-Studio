@@ -9,10 +9,10 @@
     "model": "claude-opus-5-5",
     "sandbox_enabled": false,
     "apiKeySource": "none",
-    "tools": 3,
-    "skills": 18,
-    "plugins": 5,
-    "slash_commands": 48
+    "builtin_tools": 3,
+    "any_skills": true,
+    "any_plugins": true,
+    "any_slash_commands": true
   },
   {
     "case": "permission-mode acceptEdits",
@@ -24,10 +24,10 @@
     "model": "claude-opus-5-5",
     "sandbox_enabled": false,
     "apiKeySource": "none",
-    "tools": 3,
-    "skills": 18,
-    "plugins": 5,
-    "slash_commands": 48
+    "builtin_tools": 3,
+    "any_skills": true,
+    "any_plugins": true,
+    "any_slash_commands": true
   },
   {
     "case": "permission-mode dontAsk",
@@ -39,10 +39,10 @@
     "model": "claude-opus-5-5",
     "sandbox_enabled": false,
     "apiKeySource": "none",
-    "tools": 3,
-    "skills": 18,
-    "plugins": 5,
-    "slash_commands": 48
+    "builtin_tools": 3,
+    "any_skills": true,
+    "any_plugins": true,
+    "any_slash_commands": true
   },
   {
     "case": "settings sandbox file",
@@ -54,10 +54,10 @@
     "model": "claude-opus-5-5",
     "sandbox_enabled": true,
     "apiKeySource": "none",
-    "tools": 3,
-    "skills": 18,
-    "plugins": 5,
-    "slash_commands": 48
+    "builtin_tools": 3,
+    "any_skills": true,
+    "any_plugins": true,
+    "any_slash_commands": true
   },
   {
     "case": "permission-prompt-tool, server absent",
@@ -69,10 +69,10 @@
     "model": "claude-opus-5-5",
     "sandbox_enabled": false,
     "apiKeySource": "none",
-    "tools": 3,
-    "skills": 18,
-    "plugins": 5,
-    "slash_commands": 48
+    "builtin_tools": 3,
+    "any_skills": true,
+    "any_plugins": true,
+    "any_slash_commands": true
   },
   {
     "case": "resume unknown id",

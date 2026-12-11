@@ -30,9 +30,9 @@ from .harness import (
     FIXTURES,
     Harness,
     collect_for,
-    group_members,
     group_rss_sum_mb,
     jsonl,
+    process_labels,
     save_fixture,
     start_client,
 )
@@ -471,10 +471,14 @@ def flag_matrix(harness: Harness, results: Json, *, simple: bool = False) -> Non
                 model=init.get("model"),
                 sandbox_enabled=init.get("sandbox_enabled"),
                 apiKeySource=init.get("apiKeySource"),
-                tools=len(init.get("tools", [])),
-                skills=len(init.get("skills", [])),
-                plugins=len(init.get("plugins", [])),
-                slash_commands=len(init.get("slash_commands", [])),
+                # Tools of the CLI itself only; a count of anything the owner set up (skills,
+                # plugins, commands, servers) says how they work, so only "any" is kept.
+                builtin_tools=len(
+                    [t for t in init.get("tools", []) if not t.startswith("mcp__")]
+                ),
+                any_skills=bool(init.get("skills")),
+                any_plugins=bool(init.get("plugins")),
+                any_slash_commands=bool(init.get("slash_commands")),
             )
         rows.append(row)
     scrubber = harness.scrubber()
@@ -542,7 +546,7 @@ async def record_mcp(harness: Harness, results: Json, *, simple: bool = False) -
     seen["claude_argv_has_mcp_config_path"] = (
         str(files.mcp_config) in seen["claude_command_line"]
     )
-    seen["group_members"] = [row["comm"] for row in group_members(client.pid)]
+    seen["group_members"] = process_labels(client.pid, client.pid)
     seen["group_rss_sum_mb"] = group_rss_sum_mb(client.pid)
     seen["memory_method"] = MEMORY_METHOD
     await client.send_user("Say hello.", MESSAGE_ID)
@@ -715,8 +719,10 @@ def check_identity() -> None:
 
 async def main() -> None:
     harness = Harness.from_environment()
+    # Whether any was set says whether the drop mattered; how many says how this
+    # machine's shell is set up.
     results: Json = {
-        "inherited_claude_variables_dropped": runtime.inherited_claude_variables().__len__()
+        "inherited_claude_variables_dropped": bool(runtime.inherited_claude_variables())
     }
     version = runtime.discover(Path(harness.claude[0]), env=harness.env())
     results["version"] = version.version

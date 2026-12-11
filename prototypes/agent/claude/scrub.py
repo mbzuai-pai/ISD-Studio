@@ -4,10 +4,18 @@ ADR 0002, section 11, and AGENTS.md, rule 4: a recording may not carry a local p
 name of an account, computer or host, an e-mail address, an account or organisation
 identifier, or a token. Every value that is specific to this machine is derived when the
 scrubber runs, never written into the code.
+
+A recording also may not say which programs run on the machine, which apps are installed,
+which login shell, time zone or locale it has, or how many servers, skills or processes
+the owner's own set-up starts. Text that arrives in pieces (streamed deltas, lists of text
+blocks) is joined before it is scrubbed and checked, because a path cut in two passes
+every check on each half.
 """
 
 from __future__ import annotations
 
+import difflib
+import functools
 import getpass
 import json
 import os
@@ -15,10 +23,14 @@ import platform
 import re
 import socket
 import tempfile
+import zoneinfo
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, unquote
+
+from . import machine
 
 # Keys whose value is a person, an account or an organisation. Matched without case or
 # underscores, so `account_uuid`, `accountUuid` and `AccountUUID` are one key.
@@ -62,7 +74,8 @@ IDENTIFYING_KEYS = frozenset(
 )
 
 # Lists that describe what the owner has installed or configured: skills, plugins, agents,
-# slash commands and output styles. A recording keeps how many there were, never which.
+# slash commands and output styles. A recording keeps neither which nor how many: a
+# non-empty list becomes one `<omitted>` entry, because a count is also a description.
 SETUP_LISTS = frozenset(
     {
         "skills",
@@ -74,9 +87,94 @@ SETUP_LISTS = frozenset(
         "availableoutputstyles",
     }
 )
+# Keys that hold a count of such things, or of the servers and processes that the owner's
+# own set-up starts. A recording does not carry a number under any of them.
+COUNTED_THINGS = SETUP_LISTS | {
+    "mcpservers",
+    "servers",
+    "processes",
+    "children",
+    "childprocesses",
+    "groupmembers",
+    "members",
+}
 OMITTED = "<omitted>"
 # The one MCP server a recording may name: the stand-in for Studio's own.
 OWN_SERVER = "isd"
+
+# What a recording may call a process, a server, a client or a tool. Anything else names
+# something of the recording machine. A name from the machine is replaced where it is
+# recorded (`harness.process_labels`), and `naming_problems` fails on any other.
+PROCESS_NAME = re.compile(r"claude|isd|child-\d+")
+SERVER_NAMES = frozenset({OWN_SERVER, "project-server", OMITTED})
+SERVER_INFO_NAMES = frozenset({"isd-standin"})
+CLIENT_NAMES = frozenset({"claude", "claude-code"})
+# Tools of the CLI itself, by the names its documentation gives. A tool of a plugin or
+# another MCP server is not here, and neither is one of unknown origin.
+KNOWN_TOOLS = frozenset(
+    {
+        "Agent", "AskUserQuestion", "Bash", "CronCreate", "CronDelete", "CronList",
+        "DesignSync", "Edit", "EnterPlanMode", "EnterWorktree", "ExitPlanMode",
+        "ExitWorktree", "Glob", "Grep", "ListAgents", "ListMcpResourcesTool", "Monitor",
+        "NotebookEdit", "Read", "ReadMcpResourceDirTool", "ReadMcpResourceTool",
+        "ReportFindings", "ScheduleWakeup", "SendMessage", "Skill", "Task", "TaskStop",
+        "TodoWrite", "ToolSearch", "WebFetch", "WebSearch", "Workflow", "Write",
+    }
+)  # fmt: skip
+# Words that name a program or an app of the machine and are still fine in a recording:
+# the CLI's own tools and the two processes a recording may name.
+PROGRAM_OK = KNOWN_TOOLS | {"claude", OWN_SERVER}
+# The tools of the stand-in for Studio's own MCP server, as it names them without the
+# `mcp__isd__` prefix (a test checks that this is what `isd_standin_server.py` offers).
+OWN_TOOLS = frozenset(
+    {"workspace_state", "workspace.get", "workspace_slow", "permission_prompt"}
+)
+# Names of variables that `claude` itself sets for a server it starts, plus the few the
+# harness sets. Another name is a variable of the recording machine.
+ENVIRONMENT_NAMES = re.compile(
+    r"CLAUDE_[A-Z_]+|CLAUDECODE|AI_AGENT|COREPACK_ENABLE_AUTO_PIN"
+    r"|NoDefaultCurrentDirectoryInExePath|HOME|PATH|LANG|TZ|TMPDIR|ISD_[A-Z_]+"
+)
+# Recordings that are the CLI's own fixed text: no machine name can be in them.
+STATIC_RECORDINGS = frozenset({"signed-out-help.txt"})
+# Every key under which a recording names a process, a server, a client, an app, a plugin,
+# a tool or a variable, and what it names. `naming_problems` checks each of them against
+# the allow-lists above; `Scrubber.data` replaces what they do not allow.
+NAMING_KEYS = {
+    "comm": "process",
+    "process": "process",
+    "processes": "process",
+    "childprocesses": "process",
+    "groupmembers": "process",
+    "members": "process",
+    "parentprocess": "process",
+    "helper": "process",
+    "helpers": "process",
+    "mcpservers": "server",
+    "servers": "server",
+    "server": "server",
+    "servername": "server",
+    "serverinfo": "serverinfo",
+    "clientinfo": "clientinfo",
+    "client": "clientinfo",
+    "clients": "clientinfo",
+    "app": "app",
+    "apps": "app",
+    "application": "app",
+    "applications": "app",
+    "appname": "app",
+    "tool": "tool",
+    "tools": "tool",
+    "toolname": "tool",
+    "mcptools": "tool",
+    "allowedtools": "tool",
+    "disallowedtools": "tool",
+    "environmentnames": "env",
+    # Only in a server's configuration, the dict that also has `args`: a tool's `command`
+    # input is what a model asked a shell to run, not a name.
+    "command": "command",
+}
+TOOL_USE_TYPES = frozenset({"tool_use", "server_tool_use", "mcp_tool_use"})
 
 EMAIL = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 API_KEY = re.compile(r"sk-ant-[A-Za-z0-9_\-]{8,}")
@@ -121,6 +219,73 @@ URL_PATH = re.compile(
     + LOCAL_ROOTS
     + r")\b[^\s\"']*"
 )
+
+
+# A date and time as ISO 8601 writes them, with `T` or a space, and `:` or `_` (a file
+# name), and an optional zone. Only UTC may be kept.
+DATETIME = re.compile(
+    r"\d{4}-\d{2}-\d{2}[T _]\d{2}[:_-]\d{2}(?:[:_-]\d{2}(?:[.,_]\d+)?)?"
+    r"(?P<zone> ?(?:Z|UTC|GMT|[+-]\d{2}(?::?\d{2})?))?(?![A-Za-z0-9])"
+)
+# `Fri, 11 Dec 2026 08:10:21 +0400` and `Fri Dec 11 08:10:21 +04 2026`.
+WEEKDAY_TIME = re.compile(
+    r"\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*,? +"
+    r"(?:\d{1,2} +[A-Za-z]{3}|[A-Za-z]{3} +\d{1,2}) +(?:\d{4} +)?\d{2}:\d{2}(?::\d{2})?"
+    r"(?: +[A-Za-z+-][\w:+-]*)?(?: +\d{4})?"
+)
+# A locale name such as `zh_CN.UTF-8`.
+LOCALE_SHAPE = re.compile(r"(?<![A-Za-z0-9_])[a-z]{2,3}_[A-Z]{2}(?:\.[A-Za-z0-9-]+)?\b")
+# `SHELL=/bin/…`, as an environment listing or a command line writes the login shell.
+SHELL_ASSIGNMENT = re.compile(r"\bSHELL=(?!<shell>)\S+")
+# Something that may be a zone of the time zone database: `Area/City`, `Etc/GMT-4`.
+ZONE_CANDIDATE = re.compile(
+    r"(?<![A-Za-z0-9_/.+-])[A-Za-z][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+)+"
+)
+_UTC_ZONES = frozenset({"UTC", "GMT", "UCT", "Zulu", "Universal", "Greenwich", "GMT0"})
+
+
+@functools.cache
+def zone_database() -> frozenset[str]:
+    """The names of the time zone database that tell a place or an offset.
+
+    It is the same on every machine (this is the list of zones, not the machine's own),
+    and it is empty where the system has no database, which switches the check off.
+    """
+    try:
+        names = zoneinfo.available_timezones()
+    except (OSError, ValueError):  # an unreadable database: the check is switched off
+        return frozenset()
+    return frozenset(
+        name
+        for name in names
+        if "/" in name
+        and name.rsplit("/", 1)[-1] not in _UTC_ZONES | {"GMT+0", "GMT-0"}
+        and not name.startswith(("posix/", "right/", "SystemV/"))
+    )
+
+
+def _zone(found: re.Match[str]) -> str:
+    return "<time-zone>" if found.group(0) in zone_database() else found.group(0)
+
+
+def _locale(found: re.Match[str]) -> str:
+    return found.group(0) if found.group(0) in machine.GENERIC_LOCALES else "<locale>"
+
+
+def _is_utc(time_text: str) -> bool:
+    """True if a time as written is in UTC (or carries no hour of the day to be local)."""
+    match = DATETIME.fullmatch(time_text)
+    if match:
+        zone = (match.group("zone") or "").strip()
+        return (
+            zone in {"Z", "UTC", "GMT"}
+            or re.fullmatch(r"[+-]00(?::?00)?", zone) is not None
+        )
+    return bool(re.search(r"\b(?:UTC|GMT|Z)\b|[+-]0{2}:?0{2}\b", time_text))
+
+
+def _time(found: re.Match[str]) -> str:
+    return found.group(0) if _is_utc(found.group(0)) else "<time>"
 
 
 def is_placeholder_id(identifier: str) -> bool:
@@ -178,6 +343,169 @@ def environment_identifiers() -> list[str]:
     return sorted(set(found), key=len, reverse=True)
 
 
+@dataclass(frozen=True)
+class MachineNames:
+    """What the machine says about its owner, found when asked and kept for one run."""
+
+    programs: frozenset[str] = frozenset()
+    apps: frozenset[str] = frozenset()
+    shells: frozenset[str] = frozenset()
+    zones: frozenset[str] = frozenset()
+    locales: frozenset[str] = frozenset()
+
+    def distinctive(self) -> frozenset[str]:
+        """Program and app names that cannot be a word of ordinary text: they are found
+        inside a sentence too. `login` or `server` is a program here and a word of the
+        CLI's own text, so a plain name is checked as a whole string only.
+        """
+        return frozenset(
+            name
+            for name in self.programs | self.apps
+            if len(name) >= 6
+            and re.search(r"[ ._()\d-]|[a-z][A-Z]", name)
+            and name not in PROGRAM_OK
+        )
+
+    @classmethod
+    def now(cls) -> MachineNames:
+        return cls(
+            programs=frozenset(machine.running_programs()),
+            apps=frozenset(machine.installed_apps()),
+            shells=frozenset(machine.login_shells()),
+            zones=frozenset(machine.time_zone_names()),
+            locales=frozenset(machine.locales()),
+        )
+
+
+def _names(names: Iterable[str], *, minimum: int = 1) -> re.Pattern[str] | None:
+    """The names as whole words, case-sensitively (a program `Dock` is not the word dock)."""
+    wanted = sorted({n for n in names if len(n) >= minimum}, key=len, reverse=True)
+    if not wanted:
+        return None
+    return re.compile(
+        r"(?<![A-Za-z0-9_.+-])(?:"
+        + "|".join(map(re.escape, wanted))
+        + r")(?![A-Za-z0-9_-])"
+    )
+
+
+def _cut(pieces: list[str], scrubbed: str) -> list[str]:
+    """Cut `scrubbed`, the scrubbed join of `pieces`, back into as many pieces.
+
+    A boundary inside a replaced stretch moves to the end of the replacement, so a
+    placeholder is never split and the leak that it hides is in no piece.
+    """
+    joined = "".join(pieces)
+    if scrubbed == joined or len(pieces) < 2:
+        return [scrubbed] if len(pieces) == 1 else list(pieces)
+    if len(joined) > 100_000 or len(scrubbed) > 100_000:
+        return [scrubbed] + [""] * (len(pieces) - 1)  # too long to align: keep it clean
+    ops = difflib.SequenceMatcher(None, joined, scrubbed, autojunk=False).get_opcodes()
+
+    def where(offset: int) -> int:
+        for tag, i1, i2, j1, j2 in ops:
+            if i1 <= offset < i2 or (offset == i2 == len(joined)):
+                if tag == "equal":
+                    return j1 + (offset - i1)
+                return j1 if offset == i1 else j2
+        return len(scrubbed)
+
+    out: list[str] = []
+    start = 0
+    consumed = 0
+    for piece in pieces[:-1]:
+        consumed += len(piece)
+        end = max(start, where(consumed))
+        out.append(scrubbed[start:end])
+        start = end
+    out.append(scrubbed[start:])
+    return out
+
+
+def _text_runs(items: list[Any]) -> list[tuple[int, int]]:
+    """Stretches of two or more consecutive `{"type": "text", "text": …}` blocks."""
+    runs: list[tuple[int, int]] = []
+    start: int | None = None
+    for number, item in enumerate([*items, None]):
+        is_text = (
+            isinstance(item, dict)
+            and item.get("type") == "text"
+            and isinstance(item.get("text"), str)
+        )
+        if is_text and start is None:
+            start = number
+        elif not is_text and start is not None:
+            if number - start >= 2:
+                runs.append((start, number))
+            start = None
+    return runs
+
+
+DELTA_FIELDS = {
+    "text_delta": "text",
+    "thinking_delta": "thinking",
+    "input_json_delta": "partial_json",
+}
+
+
+def delta_groups(messages: list[Any]) -> list[list[int]]:
+    """Indexes of the stream events that carry one streamed text, grouped per stream.
+
+    One group is the text, the thinking or the partial tool input of one content block of
+    one message (and one sub-agent). A new `message_start` or `content_block_start` ends
+    the group, so two blocks are never joined.
+    """
+    groups: dict[tuple[Any, ...], list[int]] = {}
+    epoch = 0
+    blocks: dict[tuple[Any, Any], int] = {}
+    for number, message in enumerate(messages):
+        if not isinstance(message, dict) or message.get("type") != "stream_event":
+            continue
+        event = message.get("event")
+        if not isinstance(event, dict):
+            continue
+        parent = message.get("parent_tool_use_id")
+        kind = event.get("type")
+        if kind == "message_start":
+            epoch += 1
+        elif kind == "content_block_start":
+            blocks[(parent, event.get("index"))] = (
+                blocks.get((parent, event.get("index")), 0) + 1
+            )
+        elif kind == "content_block_delta" and isinstance(event.get("delta"), dict):
+            delta = event["delta"]
+            field = DELTA_FIELDS.get(str(delta.get("type")))
+            if field and isinstance(delta.get(field), str):
+                index = event.get("index")
+                key = (parent, epoch, blocks.get((parent, index), 0), index, field)
+                groups.setdefault(key, []).append(number)
+    return [numbers for numbers in groups.values() if len(numbers) >= 2]
+
+
+def joined_texts(messages: list[Any]) -> list[str]:
+    """Every text that arrives in pieces, joined: streamed deltas and runs of text blocks."""
+    joined: list[str] = []
+    for numbers in delta_groups(messages):
+        pieces = []
+        for number in numbers:
+            delta = messages[number]["event"]["delta"]
+            pieces.append(delta[DELTA_FIELDS[str(delta["type"])]])
+        joined.append("".join(pieces))
+
+    def walk(value: Any) -> None:
+        if isinstance(value, list):
+            for start, stop in _text_runs(value):
+                joined.append("".join(value[i]["text"] for i in range(start, stop)))
+            for item in value:
+                walk(item)
+        elif isinstance(value, dict):
+            for item in value.values():
+                walk(item)
+
+    walk(messages)
+    return joined
+
+
 class Scrubber:
     """One scrubber per recording session: it knows the folders it must hide."""
 
@@ -185,6 +513,7 @@ class Scrubber:
         self,
         roots: Mapping[str, Path] | None = None,
         extra_values: Iterable[str] = (),
+        machine_names: MachineNames | None = None,
     ) -> None:
         # Longest first, so a folder is replaced before the folder it lies in. Each folder
         # is hidden in four forms: as written, with its links followed, with its slashes
@@ -214,6 +543,20 @@ class Scrubber:
         )
         self._uuids: dict[str, str] = {}
         self._provider_ids: dict[str, str] = {}
+        self._children: dict[str, str] = {}
+        self.machine = (
+            machine_names if machine_names is not None else MachineNames.now()
+        )
+        self._zones = _names(self.machine.zones)
+        self._locales = _names(self.machine.locales)
+        self._shells = _names(self.machine.shells)
+        self._distinctive = _names(self.machine.distinctive())
+        self._programs = (
+            frozenset(
+                n for n in self.machine.programs | self.machine.apps if len(n) >= 3
+            )
+            - PROGRAM_OK
+        )
 
     def _uuid(self, found: re.Match[str]) -> str:
         text = found.group(0).lower()
@@ -258,32 +601,98 @@ class Scrubber:
         for name in self.names:
             value = _word(name).sub("<host-or-user>", value)
         value = PROVIDER_ID.sub(self._provider_id, value)
+        value = DATETIME.sub(_time, value)
+        value = WEEKDAY_TIME.sub(_time, value)
+        value = ZONE_CANDIDATE.sub(_zone, value)
+        value = LOCALE_SHAPE.sub(_locale, value)
+        value = SHELL_ASSIGNMENT.sub("SHELL=<shell>", value)
+        if self._distinctive is not None:
+            value = self._distinctive.sub("<program>", value)
+        for pattern, label in (
+            (self._zones, "<time-zone>"),
+            (self._locales, "<locale>"),
+            (self._shells, "<shell>"),
+        ):
+            if pattern is not None:
+                value = pattern.sub(label, value)
         return UUID.sub(self._uuid, value)
 
     def data(self, value: Any) -> Any:
         if isinstance(value, str):
+            if value.strip() in self._programs:
+                return "<program>"
             return self.text(value)
         if isinstance(value, list):
-            return [self.data(item) for item in value]
+            out = [self.data(item) for item in value]
+            # A text in pieces is scrubbed as one text, then cut back into its pieces.
+            for start, stop in _text_runs(value):
+                pieces = [value[number]["text"] for number in range(start, stop)]
+                cut = _cut(pieces, self.text("".join(pieces)))
+                for number, piece in zip(range(start, stop), cut, strict=True):
+                    out[number]["text"] = piece
+            return out
         if isinstance(value, dict):
-            out: dict[str, Any] = {}
+            out_dict: dict[str, Any] = {}
+            is_tool_use = value.get("type") in TOOL_USE_TYPES
             for key, item in value.items():
                 name = _key(str(key))
+                category = NAMING_KEYS.get(name)
+                if category == "command" and "args" not in value:
+                    category = None
                 if name in IDENTIFYING_KEYS and item not in (None, False, True, ""):
-                    out[self.text(str(key))] = "<redacted>"
+                    out_dict[self.text(str(key))] = "<redacted>"
                 elif name in SETUP_LISTS and isinstance(item, list | dict):
-                    count = len(item) if isinstance(item, list) else 1
-                    out[self.text(str(key))] = [OMITTED] * count
+                    out_dict[self.text(str(key))] = [OMITTED] if item else []
+                elif name in COUNTED_THINGS and _is_number(item):
+                    out_dict[self.text(str(key))] = None
                 elif name == "requestid" and isinstance(item, str):
-                    out[self.text(str(key))] = self._request_id(item)
-                elif name == "tools" and isinstance(item, list):
-                    out[self.text(str(key))] = [self._tool(entry) for entry in item]
-                elif name == "mcpservers" and isinstance(item, list):
-                    out[self.text(str(key))] = [self._server(entry) for entry in item]
+                    out_dict[self.text(str(key))] = self._request_id(item)
+                elif is_tool_use and name == "name" and isinstance(item, str):
+                    out_dict[self.text(str(key))] = self._tool(item)
+                elif category is not None and item not in (None, "", [], {}):
+                    out_dict[self.text(str(key))] = self._named(category, item)
                 else:
-                    out[self.text(str(key))] = self.data(item)
-            return out
+                    out_dict[self.text(str(key))] = self.data(item)
+            return out_dict
         return value
+
+    def messages(self, messages: list[Any]) -> list[Any]:
+        """Scrub parsed stream messages, joining each streamed text before scrubbing it.
+
+        A model's text arrives in pieces, and a path cut as `(/`, `Volumes`, `/V` passes
+        every check made on one piece. Each stream is scrubbed as the text it spells and
+        then cut back at the same places, so the pieces still add up to the stream.
+        """
+        cleaned = [self.data(message) for message in messages]
+        for numbers in delta_groups(messages):
+            pieces = []
+            for number in numbers:
+                delta = messages[number]["event"]["delta"]
+                pieces.append(delta[DELTA_FIELDS[str(delta["type"])]])
+            for number, piece in zip(
+                numbers, _cut(pieces, self.text("".join(pieces))), strict=True
+            ):
+                delta = cleaned[number]["event"]["delta"]
+                delta[DELTA_FIELDS[str(delta["type"])]] = piece
+        return cleaned
+
+    def lines(self, lines: list[str]) -> list[str]:
+        """Scrub the lines of one JSONL stream; a line that is not JSON is scrubbed as text."""
+        parsed: list[Any] = []
+        for line in lines:
+            try:
+                parsed.append(json.loads(line))
+            except json.JSONDecodeError:
+                parsed.append(line)
+        indexes = [n for n, item in enumerate(parsed) if not isinstance(item, str)]
+        cleaned = self.messages([parsed[n] for n in indexes])
+        done = dict(zip(indexes, cleaned, strict=True))
+        return [
+            json.dumps(done[n], separators=(",", ":"), ensure_ascii=False)
+            if n in done
+            else self.text(str(parsed[n]))
+            for n in range(len(parsed))
+        ]
 
     def _request_id(self, value: str) -> str:
         """Every `request_id` is a stable placeholder, so a reply still joins its request."""
@@ -294,26 +703,95 @@ class Scrubber:
             self._provider_ids[value] = f"req_{'0' * 20}{number:04d}"
         return self._provider_ids[value]
 
-    def _tool(self, entry: Any) -> Any:
-        """A tool of another MCP server names what the owner has installed."""
-        if isinstance(entry, str) and entry.startswith("mcp__"):
-            if entry.startswith(f"mcp__{OWN_SERVER}__"):
-                return entry
-            return "mcp__<omitted>"
-        return self.data(entry)
+    def _label(self, name: str) -> str:
+        """A process by what it is to the recording: `claude`, `isd`, or `child-N`."""
+        if PROCESS_NAME.fullmatch(name):
+            return name
+        if name not in self._children:
+            self._children[name] = f"child-{len(self._children) + 1}"
+        return self._children[name]
 
-    def _server(self, entry: Any) -> Any:
-        if isinstance(entry, dict) and entry.get("name") != OWN_SERVER:
-            return {"name": OMITTED, "status": self.data(entry.get("status"))}
-        return self.data(entry)
+    def _tool(self, entry: Any) -> Any:
+        """A tool of the CLI keeps its name; any other names what the owner has installed."""
+        if isinstance(entry, dict) and isinstance(entry.get("name"), str):
+            fixed = self.data({k: v for k, v in entry.items() if k != "name"})
+            return {"name": self._tool(entry["name"]), **fixed}
+        if not isinstance(entry, str):
+            return self.data(entry)
+        if _tool_allowed(entry):
+            return entry
+        return "mcp__<omitted>" if entry.startswith("mcp__") else OMITTED
+
+    def _named(self, category: str, item: Any) -> Any:
+        """Replace what a naming key may not say, and collapse repeats into one entry."""
+        if category == "process":
+            if isinstance(item, str):
+                return self._label(item)
+            if isinstance(item, list):
+                return [
+                    self._label(x) if isinstance(x, str) else self.data(x) for x in item
+                ]
+            return self.data(item)
+        if category == "server":
+            entries = item if isinstance(item, list) else [item]
+            kept: list[Any] = []
+            omitted: Any = None
+            for entry in entries:
+                name = entry.get("name") if isinstance(entry, dict) else entry
+                if name in SERVER_NAMES and name != OMITTED:
+                    kept.append(self.data(entry))
+                elif omitted is None:
+                    status = entry.get("status") if isinstance(entry, dict) else None
+                    omitted = {"name": OMITTED, "status": self.data(status)}
+                    if not isinstance(entry, dict):
+                        omitted = OMITTED
+                    kept.append(omitted)
+            return kept if isinstance(item, list) else (kept[0] if kept else item)
+        if category in {"serverinfo", "clientinfo"}:
+            allowed = SERVER_INFO_NAMES if category == "serverinfo" else CLIENT_NAMES
+            entries = item if isinstance(item, list) else [item]
+            fixed = []
+            for entry in entries:
+                cleaned = self.data(entry)
+                if isinstance(cleaned, dict) and cleaned.get("name") not in allowed:
+                    cleaned["name"] = OMITTED
+                fixed.append(cleaned)
+            return fixed if isinstance(item, list) else fixed[0]
+        if category == "command":
+            if isinstance(item, str) and not _name_allowed("command", item):
+                return "<path>"
+            return self.data(item)
+        if category == "app":
+            return [OMITTED] if isinstance(item, list | dict) else OMITTED
+        if category == "tool":
+            if isinstance(item, list):
+                seen: list[Any] = []
+                for entry in item:
+                    entry = self._tool(entry)
+                    if entry in (OMITTED, "mcp__<omitted>") and entry in seen:
+                        continue  # how many tools another server brings is no business of ours
+                    seen.append(entry)
+                return seen
+            return self._tool(item)
+        if category == "env":
+            items = item if isinstance(item, list) else [item]
+            names = [
+                x
+                if isinstance(x, str) and ENVIRONMENT_NAMES.fullmatch(x)
+                else "<variable>"
+                for x in items
+            ]
+            names = list(dict.fromkeys(names))
+            return names if isinstance(item, list) else names[0]
+        return self.data(item)
 
     def line(self, line: str) -> str:
         """Scrub one JSONL line; text that is not JSON is scrubbed as text."""
-        try:
-            parsed = json.loads(line)
-        except json.JSONDecodeError:
-            return self.text(line)
-        return json.dumps(self.data(parsed), separators=(",", ":"), ensure_ascii=False)
+        return self.lines([line])[0]
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool)
 
 
 def forbidden_paths() -> list[Path]:
@@ -348,8 +826,14 @@ def _forms(text: str) -> list[str]:
     ]
 
 
-def find_leaks(text: str) -> list[str]:
-    """Reasons a recording is not clean; empty when it is."""
+def find_leaks(text: str, names: MachineNames | None = None) -> list[str]:
+    """Reasons a text is not clean; empty when it is.
+
+    With `names` (what `MachineNames.now()` found), the text may also not name this
+    machine's login shell, time zone or locale. Programs and apps are checked by
+    `machine_name_problems`, which looks at whole names only: a program called `login`
+    or `server` is also an ordinary word of the CLI's own text.
+    """
     problems: list[str] = []
 
     def note(reason: str) -> None:
@@ -372,6 +856,18 @@ def find_leaks(text: str) -> list[str]:
                 )
         if "/Volumes/" in form:
             note("a /Volumes/ path")
+        for found in [*DATETIME.finditer(form), *WEEKDAY_TIME.finditer(form)]:
+            if not _is_utc(found.group(0)):
+                note("a time that is not in UTC")
+        for found in LOCALE_SHAPE.finditer(form):
+            if found.group(0) not in machine.GENERIC_LOCALES:
+                note("a locale")
+        if any(
+            found.group(0) in zone_database() for found in ZONE_CANDIDATE.finditer(form)
+        ):
+            note("a time zone name")
+        if SHELL_ASSIGNMENT.search(form):
+            note("a login shell")
         if ENCODED_PATH.search(form):
             note("a path written the way Claude Code names its project folders")
         if URL_PATH.search(form):
@@ -392,11 +888,51 @@ def find_leaks(text: str) -> list[str]:
         ):
             if pattern.search(form):
                 note(label)
+        if names is not None:
+            for label, found_names in (
+                ("this machine's login shell", names.shells),
+                ("this machine's time zone", names.zones),
+                ("this machine's locale", names.locales),
+            ):
+                shown = _names(found_names)
+                if shown is not None and shown.search(form):
+                    note(label)
+            named = _names(names.distinctive())
+            if named is not None and named.search(form):
+                note("a program that runs here or an app that is installed here")
     return problems
 
 
+def _strings(document: Any) -> list[str]:
+    """Every string of a parsed document: values, keys, and the items of lists."""
+    if isinstance(document, str):
+        return [document]
+    if isinstance(document, list):
+        return [text for item in document for text in _strings(item)]
+    if isinstance(document, dict):
+        return [
+            text
+            for key, item in document.items()
+            for text in [*_strings(key), *_strings(item)]
+        ]
+    return []
+
+
+def machine_name_problems(strings: Iterable[str], names: MachineNames) -> list[str]:
+    """Strings that are, as a whole, the name of a program running here or an app installed.
+
+    A string such as `Slack` or `python` in a recording names the recording machine's
+    programs. Whole strings only: `login` inside a sentence is a word of the CLI's text.
+    """
+    wanted = {n for n in names.programs | names.apps if len(n) >= 3} - PROGRAM_OK
+    return [
+        f"{text!r} is a program that runs here or an app that is installed here"
+        for text in sorted({t.strip() for t in strings} & wanted)
+    ]
+
+
 def setup_leaks(document: Any, where: str = "") -> list[str]:
-    """Places where a parsed recording names what the owner has installed or configured."""
+    """Places where a parsed recording names or counts what the owner has set up."""
     problems: list[str] = []
     if isinstance(document, list):
         for number, item in enumerate(document):
@@ -405,8 +941,14 @@ def setup_leaks(document: Any, where: str = "") -> list[str]:
         for key, item in document.items():
             name = _key(str(key))
             here = f"{where}.{key}"
-            if name in SETUP_LISTS and isinstance(item, list):
+            if name in COUNTED_THINGS and _is_number(item):
+                problems.append(f"{here}: a count of the owner's set-up")
+            elif name in SETUP_LISTS and isinstance(item, list):
                 problems += [f"{here}: {entry!r}" for entry in item if entry != OMITTED]
+                if len(item) > 1:
+                    problems.append(
+                        f"{here}: {len(item)} entries say how many there are"
+                    )
             elif name == "tools" and isinstance(item, list):
                 problems += [
                     f"{here}: {entry!r}"
@@ -415,6 +957,9 @@ def setup_leaks(document: Any, where: str = "") -> list[str]:
                     and entry.startswith("mcp__")
                     and not entry.startswith((f"mcp__{OWN_SERVER}__", "mcp__<omitted>"))
                 ]
+                for placeholder in ("mcp__<omitted>", OMITTED):
+                    if item.count(placeholder) > 1:
+                        problems.append(f"{here}: {placeholder} repeated: a count")
             elif name == "mcpservers" and isinstance(item, list):
                 problems += [
                     f"{here}: a server other than the stand-in"
@@ -422,9 +967,92 @@ def setup_leaks(document: Any, where: str = "") -> list[str]:
                     if isinstance(entry, dict)
                     and entry.get("name") not in (OWN_SERVER, OMITTED)
                 ]
+                others = [
+                    entry
+                    for entry in item
+                    if isinstance(entry, dict) and entry.get("name") == OMITTED
+                ]
+                if len(others) > 1:
+                    problems.append(f"{here}: {len(others)} other servers: a count")
             else:
                 problems += setup_leaks(item, here)
     return problems
+
+
+def naming_problems(document: Any, where: str = "") -> list[str]:
+    """Every place a recording names a process, server, client, app, plugin or tool.
+
+    What it may say is on a short allow-list. A name that is not on it came from the
+    recording machine, and the way to fix it is to record it as `claude`, `isd` or
+    `child-N` (or leave it out) where it is recorded, not to add it to the list.
+    """
+    problems: list[str] = []
+    if isinstance(document, list):
+        for number, item in enumerate(document):
+            problems += naming_problems(item, f"{where}[{number}]")
+    elif isinstance(document, dict):
+        is_tool_use = document.get("type") in TOOL_USE_TYPES
+        for key, item in document.items():
+            name = _key(str(key))
+            here = f"{where}.{key}"
+            category = NAMING_KEYS.get(name)
+            if category == "command" and "args" not in document:
+                category = None
+            if is_tool_use and name == "name":
+                category = "tool"
+            if category is None or item in (None, "", [], {}):
+                problems += naming_problems(item, here)
+                continue
+            entries = item if isinstance(item, list) else [item]
+            for entry in entries:
+                if category in {"serverinfo", "clientinfo"}:
+                    given = entry.get("name") if isinstance(entry, dict) else entry
+                else:
+                    given = entry.get("name") if isinstance(entry, dict) else entry
+                if not isinstance(given, str):
+                    if isinstance(entry, dict | list):
+                        problems += naming_problems(entry, here)
+                    continue
+                if not _name_allowed(category, given):
+                    problems.append(
+                        f"{here}: {given!r} names a {category} of the machine"
+                    )
+    return problems
+
+
+def _tool_allowed(name: str) -> bool:
+    """A tool the CLI has, one of the stand-in's, or a pattern that names one of them.
+
+    `Bash(git status:*)` and `mcp__isd__*` are patterns of `--allowedTools`.
+    """
+    base = re.split(r"[(*]", name, maxsplit=1)[0]
+    return (
+        name in KNOWN_TOOLS
+        or base in KNOWN_TOOLS
+        or name in OWN_TOOLS
+        or name.startswith(f"mcp__{OWN_SERVER}__")
+        or name in {"mcp__<omitted>", OMITTED}
+    )
+
+
+def _name_allowed(category: str, name: str) -> bool:
+    if category == "process":
+        return PROCESS_NAME.fullmatch(name) is not None
+    if category == "server":
+        return name in SERVER_NAMES
+    if category == "serverinfo":
+        return name in SERVER_INFO_NAMES | {OMITTED}
+    if category == "clientinfo":
+        return name in CLIENT_NAMES | {OMITTED}
+    if category == "command":
+        return name == "<path>" or PROCESS_NAME.fullmatch(name) is not None
+    if category == "app":
+        return name == OMITTED
+    if category == "env":
+        return ENVIRONMENT_NAMES.fullmatch(name) is not None or name == "<variable>"
+    if category == "tool":
+        return _tool_allowed(name)
+    return False
 
 
 def identifying_leaks(document: Any, where: str = "") -> list[str]:
@@ -448,36 +1076,73 @@ def identifying_leaks(document: Any, where: str = "") -> list[str]:
     return problems
 
 
-def structure_problems(document: Any) -> list[str]:
+def structure_problems(document: Any, names: MachineNames | None = None) -> list[str]:
     """What a parsed recording holds that the text patterns cannot see by shape."""
-    return identifying_leaks(document) + setup_leaks(document)
+    problems = (
+        identifying_leaks(document) + setup_leaks(document) + naming_problems(document)
+    )
+    if names is not None:
+        problems += machine_name_problems(_strings(document), names)
+    return problems
 
 
-def file_problems(path: Path) -> list[str]:
-    """Everything wrong with one recording: text leaks, then leaks found by structure.
+def stream_problems(
+    messages: list[Any], names: MachineNames | None = None
+) -> list[str]:
+    """Leaks that only show once the pieces of a stream are joined.
 
-    The user, host and home checks use values read from the machine that runs them, so
-    they can only catch the recording machine's own names when run on that machine.
+    Checking each line passes a path that a model's text spells over several deltas.
     """
-    text = path.read_text(encoding="utf-8")
-    problems = find_leaks(text)
+    problems: list[str] = []
+    for text in joined_texts(messages):
+        problems += [
+            f"in a text that arrives in pieces: {reason}"
+            for reason in find_leaks(text, names)
+        ]
+    return problems
+
+
+def content_problems(
+    name: str, text: str, names: MachineNames | None = None
+) -> list[str]:
+    """Everything wrong with the content of one recording: text leaks, then structure.
+
+    The user, host, home, program, app, shell, time zone and locale checks use values
+    read from the machine that runs them, so they can only catch the recording
+    machine's own names when run on that machine.
+    """
+    names = names if names is not None else MachineNames.now()
+    suffix = Path(name).suffix
+    problems = find_leaks(text, names)
     documents: list[Any] = []
     try:
-        if path.suffix == ".json":
+        if suffix == ".json":
             documents = [json.loads(text)]
-        elif path.suffix == ".jsonl":
+        elif suffix == ".jsonl":
             documents = [json.loads(line) for line in text.splitlines() if line.strip()]
     except json.JSONDecodeError:
         problems.append("not valid JSON")
     for document in documents:
-        problems += structure_problems(document)
+        problems += structure_problems(document, names)
+    if suffix == ".txt" and name not in STATIC_RECORDINGS:
+        problems += machine_name_problems(text.splitlines(), names)
+    if suffix == ".jsonl":
+        problems += stream_problems(documents, names)
     return problems
 
 
-def folder_problems(folder: Path) -> dict[str, list[str]]:
+def file_problems(path: Path, names: MachineNames | None = None) -> list[str]:
+    """`content_problems` for one file."""
+    return content_problems(path.name, path.read_text(encoding="utf-8"), names)
+
+
+def folder_problems(
+    folder: Path, names: MachineNames | None = None
+) -> dict[str, list[str]]:
     """`file_problems` for every file of a folder of recordings; empty when all are clean."""
+    names = names if names is not None else MachineNames.now()
     found = {
-        path.name: file_problems(path)
+        path.name: file_problems(path, names)
         for path in sorted(folder.iterdir())
         if path.is_file()
     }

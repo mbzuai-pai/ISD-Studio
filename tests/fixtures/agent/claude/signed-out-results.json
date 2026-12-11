@@ -1,5 +1,5 @@
 {
-  "inherited_claude_variables_dropped": 35,
+  "inherited_claude_variables_dropped": true,
   "version": "2.1.341 (Claude Code)",
   "auth_status": {
     "auth-status": {
@@ -62,7 +62,7 @@
   },
   "print_attempt": {
     "exit": 1,
-    "seconds": 0.71,
+    "seconds": 0.87,
     "stderr": "",
     "types": [
       [
@@ -97,7 +97,7 @@
       "api_error": "no_credential",
       "result": "Not logged in \u00b7 Please run /login",
       "total_cost_usd": 0,
-      "duration_ms": 66
+      "duration_ms": 89
     }
   },
   "mcp_standin": {
@@ -150,9 +150,9 @@
     "claude_argv_has_mcp_config_path": true,
     "group_members": [
       "claude",
-      "python"
+      "isd"
     ],
-    "group_rss_sum_mb": 243.1,
+    "group_rss_sum_mb": 242.9,
     "memory_method": "ps resident size added up over the process group: it counts pages that processes share in each of them, so it is an upper bound, not the footprint",
     "init": {
       "mcp_servers": [
@@ -172,7 +172,7 @@
     },
     "standin_log": [
       {
-        "pid": 9369,
+        "pid": 27765,
         "event": "start",
         "project_id": "p1",
         "agent_session": "s-signed-out",
@@ -196,20 +196,21 @@
           "LANG",
           "NoDefaultCurrentDirectoryInExePath",
           "PATH",
-          "TMPDIR"
+          "TMPDIR",
+          "TZ"
         ],
-        "ppid": 9362,
+        "ppid": 27756,
         "token_file_var_set": true,
         "token_read": true,
         "token_length": 64,
-        "token_sha256_prefix": "44d7ced6",
+        "token_sha256_prefix": "f89b3814",
         "token_file_mode": "0o600",
         "token_in_environment": false,
         "token_path_in_argv": false,
         "token_in_argv": false
       },
       {
-        "pid": 9369,
+        "pid": 27765,
         "event": "signal",
         "name": "SIGINT"
       }
@@ -218,7 +219,7 @@
     "config_file_owner_only": "0o600"
   },
   "mcp_standin-simple": {
-    "mcp_status_after_seconds": 0.25,
+    "mcp_status_after_seconds": 0.5,
     "mcp_status": [
       {
         "name": "isd",
@@ -267,9 +268,9 @@
     "claude_argv_has_mcp_config_path": true,
     "group_members": [
       "claude",
-      "python"
+      "isd"
     ],
-    "group_rss_sum_mb": 237.7,
+    "group_rss_sum_mb": 237.2,
     "memory_method": "ps resident size added up over the process group: it counts pages that processes share in each of them, so it is an upper bound, not the footprint",
     "init": {
       "mcp_servers": [
@@ -289,7 +290,7 @@
     },
     "standin_log": [
       {
-        "pid": 9386,
+        "pid": 27797,
         "event": "start",
         "project_id": "p1",
         "agent_session": "s-signed-out-simple",
@@ -312,20 +313,21 @@
           "LANG",
           "NoDefaultCurrentDirectoryInExePath",
           "PATH",
-          "TMPDIR"
+          "TMPDIR",
+          "TZ"
         ],
-        "ppid": 9380,
+        "ppid": 27791,
         "token_file_var_set": true,
         "token_read": true,
         "token_length": 64,
-        "token_sha256_prefix": "5ba46f8e",
+        "token_sha256_prefix": "434c968a",
         "token_file_mode": "0o600",
         "token_in_environment": false,
         "token_path_in_argv": false,
         "token_in_argv": false
       },
       {
-        "pid": 9386,
+        "pid": 27797,
         "event": "signal",
         "name": "SIGINT"
       }
@@ -385,41 +387,41 @@
   "signals_idle": {
     "SIGINT": {
       "exit": 0,
-      "seconds": 0.3,
+      "seconds": 0.31,
       "group_gone": true
     },
     "SIGTERM": {
       "exit": 143,
-      "seconds": 0.31,
+      "seconds": 0.29,
       "group_gone": true
     },
     "SIGHUP": {
       "exit": 129,
-      "seconds": 0.45,
+      "seconds": 0.51,
       "group_gone": true
     },
     "SIGTERM-group": {
       "exit": 143,
-      "seconds": 0.51,
+      "seconds": 0.29,
       "group_gone": true
     },
     "stdin-closed": {
       "exit": 0,
-      "seconds": 0.29,
+      "seconds": 0.31,
       "group_gone": true
     }
   },
   "start_time": {
     "runs": 20,
     "initialize_seconds": {
-      "median": 0.093,
-      "p95_nearest_rank": 0.097,
-      "max": 0.098
+      "median": 0.094,
+      "p95_nearest_rank": 0.1,
+      "max": 0.101
     },
     "memory_method": "ps resident size added up over the process group: it counts pages that processes share in each of them, so it is an upper bound, not the footprint",
     "idle_group_rss_sum_mb": {
-      "median": 152.3,
-      "max": 152.7
+      "median": 151.9,
+      "max": 152.1
     }
   }
 }

@@ -13,8 +13,11 @@ Session and message UUIDs, the prefixed identifiers of records on the provider's
 (`msg_…`, `toolu_…`, `srvtoolu_…`, `req_…`) and every `request_id` are mapped to stable
 placeholders, so one identifier stays one placeholder and a request still joins its
 reply. Lists of what the owner has installed (skills, plugins, agents, slash commands,
-output styles, MCP servers other than the stand-in) are replaced by `<omitted>` entries
-of the same count. Times and durations are kept. The values to remove are read from the
+output styles, MCP servers other than the stand-in) are replaced by one `<omitted>` entry:
+how many there were describes the owner's set-up too. A process is named `claude`, `isd`
+or `child-N`, never by its real name. A streamed text (a model's reply arrives in pieces) is
+scrubbed as the one text it spells. Times are kept in UTC only; a local time, a time zone,
+a locale or a login shell does not appear. Durations are kept. The values to remove are read from the
 machine at run time, so no real value appears in the repository.
 
 `tests/test_agent_fixtures_claude.py` fails if any file here contains any of those

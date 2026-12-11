@@ -27,7 +27,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import event_map, recovery
+from . import event_map, recovery, runtime
 from .harness import FAKE_CLAUDE, HERE, REPO, record_checks
 from .stream_client import (
     ClaudeProcess,
@@ -56,7 +56,8 @@ def replay_env(base: Path, scenario: Path, **more: str) -> dict[str, str]:
     env = {
         "PATH": "/usr/bin:/bin",
         "HOME": os.environ["HOME"],
-        "LANG": os.environ.get("LANG", "en_US.UTF-8"),
+        "LANG": runtime.CHILD_LANG,
+        "TZ": runtime.CHILD_TZ,
         "ISD_FAKE_SCENARIO": str(scenario),
         "ISD_FAKE_TRANSCRIPT": str(base / "transcript.jsonl"),
         "ISD_FAKE_CHILD_PIDS": str(base / "children.txt"),

@@ -16,7 +16,8 @@ macOS and Linux. Windows is not tested.
   lies inside, holds or links to the real `~/.claude`, `~/.config/claude`, the
   `CLAUDE_CONFIG_DIR` the shell started with, or the `HOME` the shell started with. A
   mis-set or unset variable therefore fails closed: no marker, no start.
-- It builds the child's environment from nothing: `PATH`, `HOME`, `LANG`, `TMPDIR`,
+- It builds the child's environment from nothing: `PATH`, `HOME`, `LANG` (fixed to
+  `en_US.UTF-8`, not inherited), `TZ` (`UTC`, so no local time is written), `TMPDIR`,
   `CLAUDE_CONFIG_DIR` and the variables a case names. It drops every inherited
   `CLAUDE*` and `ANTHROPIC*` variable.
 - The child gets a `HOME` of its own, `$ISD_A03_SCRATCH/home`, and the harness refuses the
@@ -82,7 +83,8 @@ so they find the recording machine's own names only on that machine. That is why
 
 What the recordings keep of the owner's installation: nothing that names it. The lists of
 skills, plugins, agents, slash commands and non-Studio MCP servers in `init` and
-`initialize` are replaced by `<omitted>` entries of the same count, account and
+`initialize` are replaced by one `<omitted>` entry (never a count: how many skills or servers an
+owner has is also a description), account and
 organisation values by `<redacted>`, and the identifiers of records on the provider's
 side by stable placeholders.
 
@@ -97,7 +99,7 @@ side by stable placeholders.
 | `event_map.py` | The table from each stream-JSON message type to an ADR 0002 event kind (or `provider`), and a first normaliser. It produces none of the kinds the core emits (section 9), nothing a client cannot answer as `approval.requested`, only delta kinds for stream events (section 11), and refuses a message type it does not know. |
 | `broker.py` | Answers permission prompts for the harness: deny by default. |
 | `recovery.py` | Records each runtime's process group and ends orphans after the service dies. |
-| `scrub.py` | Removes identifying values from recordings; values come from the machine at run time. It hides each folder as written, resolved, URL-encoded and in the folder-name form Claude Code builds from a path, replaces provider-side identifiers and every `request_id` by stable placeholders, and reduces the owner's installed skills, plugins, agents and servers to counts. It also holds the leak check that the tests and the scripts share. |
+| `scrub.py` | Removes identifying values from recordings; values come from the machine at run time. It hides each folder as written, resolved, URL-encoded and in the folder-name form Claude Code builds from a path, replaces provider-side identifiers and every `request_id` by stable placeholders, and reduces the owner's installed skills, plugins, agents and servers to one `<omitted>` entry. Text that a model streams in pieces is joined before it is scrubbed and checked, then cut back into the same pieces. A process is `claude`, `isd` or `child-N`; a server, client, tool, app or variable name that is not on the allow-lists is replaced, and a time that is not UTC becomes `<time>`. It also holds the leak check that the tests and the scripts share. `machine.py` finds, when asked, the programs running here, the apps installed here, the login shell, the time zone and the locale, so that the check can fail on any of them without a list of them being kept. |
 | `fake_claude.py` | The replay stand-in for `claude`. It reads a scenario file and answers like the recorded protocol. |
 | `service_standin.py` | A stand-in for the service, for the "SIGKILL the service" check. |
 | `harness.py` | Shared set-up for the scripts. |

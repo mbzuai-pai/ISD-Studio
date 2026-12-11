@@ -29,9 +29,9 @@ def main() -> int:
         if path.suffix == ".json":
             after = json.dumps(scrubber.data(json.loads(after)), indent=2) + "\n"
         elif path.suffix == ".jsonl":
-            lines = after.splitlines()
-            after = "\n".join(scrubber.line(line) for line in lines if line.strip())
-            after += "\n"
+            # One stream: its pieces are joined before they are scrubbed.
+            lines = [line for line in after.splitlines() if line.strip()]
+            after = "\n".join(scrubber.lines(lines)) + "\n"
         elif path.suffix in {".txt", ".md"}:
             after = scrubber.text(after)
         if after != before:

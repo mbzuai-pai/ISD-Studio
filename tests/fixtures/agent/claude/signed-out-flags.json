@@ -9,10 +9,10 @@
     "model": "claude-opus-5-5",
     "sandbox_enabled": false,
     "apiKeySource": "none",
-    "tools": 23,
-    "skills": 18,
-    "plugins": 5,
-    "slash_commands": 48
+    "builtin_tools": 23,
+    "any_skills": true,
+    "any_plugins": true,
+    "any_slash_commands": true
   },
   {
     "case": "permission-mode manual",
@@ -24,10 +24,10 @@
     "model": "claude-opus-5-5",
     "sandbox_enabled": false,
     "apiKeySource": "none",
-    "tools": 23,
-    "skills": 18,
-    "plugins": 5,
-    "slash_commands": 48
+    "builtin_tools": 23,
+    "any_skills": true,
+    "any_plugins": true,
+    "any_slash_commands": true
   },
   {
     "case": "permission-mode acceptEdits",
@@ -39,10 +39,10 @@
     "model": "claude-opus-5-5",
     "sandbox_enabled": false,
     "apiKeySource": "none",
-    "tools": 23,
-    "skills": 18,
-    "plugins": 5,
-    "slash_commands": 48
+    "builtin_tools": 23,
+    "any_skills": true,
+    "any_plugins": true,
+    "any_slash_commands": true
   },
   {
     "case": "permission-mode dontAsk",
@@ -54,10 +54,10 @@
     "model": "claude-opus-5-5",
     "sandbox_enabled": false,
     "apiKeySource": "none",
-    "tools": 23,
-    "skills": 18,
-    "plugins": 5,
-    "slash_commands": 48
+    "builtin_tools": 23,
+    "any_skills": true,
+    "any_plugins": true,
+    "any_slash_commands": true
   },
   {
     "case": "permission-mode plan",
@@ -69,10 +69,10 @@
     "model": "claude-opus-5-5",
     "sandbox_enabled": false,
     "apiKeySource": "none",
-    "tools": 23,
-    "skills": 18,
-    "plugins": 5,
-    "slash_commands": 48
+    "builtin_tools": 23,
+    "any_skills": true,
+    "any_plugins": true,
+    "any_slash_commands": true
   },
   {
     "case": "permission-mode auto",
@@ -84,10 +84,10 @@
     "model": "claude-opus-5-5",
     "sandbox_enabled": false,
     "apiKeySource": "none",
-    "tools": 23,
-    "skills": 18,
-    "plugins": 5,
-    "slash_commands": 48
+    "builtin_tools": 23,
+    "any_skills": true,
+    "any_plugins": true,
+    "any_slash_commands": true
   },
   {
     "case": "permission-mode invalid",
@@ -106,10 +106,10 @@
     "model": "claude-opus-5-5",
     "sandbox_enabled": false,
     "apiKeySource": "none",
-    "tools": 23,
-    "skills": 18,
-    "plugins": 5,
-    "slash_commands": 48
+    "builtin_tools": 23,
+    "any_skills": true,
+    "any_plugins": true,
+    "any_slash_commands": true
   },
   {
     "case": "effort max",
@@ -121,10 +121,10 @@
     "model": "claude-opus-5-5",
     "sandbox_enabled": false,
     "apiKeySource": "none",
-    "tools": 23,
-    "skills": 18,
-    "plugins": 5,
-    "slash_commands": 48
+    "builtin_tools": 23,
+    "any_skills": true,
+    "any_plugins": true,
+    "any_slash_commands": true
   },
   {
     "case": "effort ultracode",
@@ -136,10 +136,10 @@
     "model": "claude-opus-5-5",
     "sandbox_enabled": false,
     "apiKeySource": "none",
-    "tools": 23,
-    "skills": 18,
-    "plugins": 5,
-    "slash_commands": 48
+    "builtin_tools": 23,
+    "any_skills": true,
+    "any_plugins": true,
+    "any_slash_commands": true
   },
   {
     "case": "effort invalid",
@@ -151,10 +151,10 @@
     "model": "claude-opus-5-5",
     "sandbox_enabled": false,
     "apiKeySource": "none",
-    "tools": 23,
-    "skills": 18,
-    "plugins": 5,
-    "slash_commands": 48
+    "builtin_tools": 23,
+    "any_skills": true,
+    "any_plugins": true,
+    "any_slash_commands": true
   },
   {
     "case": "model haiku",
@@ -166,10 +166,10 @@
     "model": "claude-haiku-5-5",
     "sandbox_enabled": false,
     "apiKeySource": "none",
-    "tools": 23,
-    "skills": 18,
-    "plugins": 5,
-    "slash_commands": 48
+    "builtin_tools": 23,
+    "any_skills": true,
+    "any_plugins": true,
+    "any_slash_commands": true
   },
   {
     "case": "model fable",
@@ -181,10 +181,10 @@
     "model": "claude-fable-5-2",
     "sandbox_enabled": false,
     "apiKeySource": "none",
-    "tools": 23,
-    "skills": 18,
-    "plugins": 5,
-    "slash_commands": 48
+    "builtin_tools": 23,
+    "any_skills": true,
+    "any_plugins": true,
+    "any_slash_commands": true
   },
   {
     "case": "model test model",
@@ -196,10 +196,10 @@
     "model": "claude-haiku-5-5",
     "sandbox_enabled": false,
     "apiKeySource": "none",
-    "tools": 23,
-    "skills": 18,
-    "plugins": 5,
-    "slash_commands": 48
+    "builtin_tools": 23,
+    "any_skills": true,
+    "any_plugins": true,
+    "any_slash_commands": true
   },
   {
     "case": "model invalid",
@@ -211,10 +211,10 @@
     "model": "no-such-model",
     "sandbox_enabled": false,
     "apiKeySource": "none",
-    "tools": 23,
-    "skills": 18,
-    "plugins": 5,
-    "slash_commands": 48
+    "builtin_tools": 23,
+    "any_skills": true,
+    "any_plugins": true,
+    "any_slash_commands": true
   },
   {
     "case": "setting-sources project,local",
@@ -226,10 +226,10 @@
     "model": "claude-opus-5-5",
     "sandbox_enabled": false,
     "apiKeySource": "none",
-    "tools": 23,
-    "skills": 18,
-    "plugins": 5,
-    "slash_commands": 48
+    "builtin_tools": 23,
+    "any_skills": true,
+    "any_plugins": true,
+    "any_slash_commands": true
   },
   {
     "case": "setting-sources user,project,local",
@@ -241,10 +241,10 @@
     "model": "claude-opus-5-5",
     "sandbox_enabled": false,
     "apiKeySource": "none",
-    "tools": 23,
-    "skills": 18,
-    "plugins": 5,
-    "slash_commands": 48
+    "builtin_tools": 23,
+    "any_skills": true,
+    "any_plugins": true,
+    "any_slash_commands": true
   },
   {
     "case": "setting-sources empty",
@@ -256,10 +256,10 @@
     "model": "claude-opus-5-5",
     "sandbox_enabled": false,
     "apiKeySource": "none",
-    "tools": 23,
-    "skills": 18,
-    "plugins": 5,
-    "slash_commands": 48
+    "builtin_tools": 23,
+    "any_skills": true,
+    "any_plugins": true,
+    "any_slash_commands": true
   },
   {
     "case": "setting-sources invalid",
@@ -278,10 +278,10 @@
     "model": "claude-opus-5-5",
     "sandbox_enabled": true,
     "apiKeySource": "none",
-    "tools": 23,
-    "skills": 18,
-    "plugins": 5,
-    "slash_commands": 48
+    "builtin_tools": 23,
+    "any_skills": true,
+    "any_plugins": true,
+    "any_slash_commands": true
   },
   {
     "case": "settings broken file",
@@ -300,10 +300,10 @@
     "model": "claude-opus-5-5",
     "sandbox_enabled": false,
     "apiKeySource": "none",
-    "tools": 23,
-    "skills": 18,
-    "plugins": 5,
-    "slash_commands": 48
+    "builtin_tools": 23,
+    "any_skills": true,
+    "any_plugins": true,
+    "any_slash_commands": true
   },
   {
     "case": "settings unknown key",
@@ -315,10 +315,10 @@
     "model": "claude-opus-5-5",
     "sandbox_enabled": false,
     "apiKeySource": "none",
-    "tools": 23,
-    "skills": 18,
-    "plugins": 5,
-    "slash_commands": 48
+    "builtin_tools": 23,
+    "any_skills": true,
+    "any_plugins": true,
+    "any_slash_commands": true
   },
   {
     "case": "settings invalid json string",
@@ -337,10 +337,10 @@
     "model": "claude-opus-5-5",
     "sandbox_enabled": false,
     "apiKeySource": "none",
-    "tools": 23,
-    "skills": 18,
-    "plugins": 5,
-    "slash_commands": 48
+    "builtin_tools": 23,
+    "any_skills": true,
+    "any_plugins": true,
+    "any_slash_commands": true
   },
   {
     "case": "bare",
@@ -352,10 +352,10 @@
     "model": "claude-opus-5-5",
     "sandbox_enabled": false,
     "apiKeySource": "none",
-    "tools": 3,
-    "skills": 18,
-    "plugins": 5,
-    "slash_commands": 48
+    "builtin_tools": 3,
+    "any_skills": true,
+    "any_plugins": true,
+    "any_slash_commands": true
   },
   {
     "case": "permission-prompts none",
@@ -367,10 +367,10 @@
     "model": "claude-opus-5-5",
     "sandbox_enabled": false,
     "apiKeySource": "none",
-    "tools": 23,
-    "skills": 18,
-    "plugins": 5,
-    "slash_commands": 48
+    "builtin_tools": 23,
+    "any_skills": true,
+    "any_plugins": true,
+    "any_slash_commands": true
   },
   {
     "case": "permission-prompts host",
@@ -382,10 +382,10 @@
     "model": "claude-opus-5-5",
     "sandbox_enabled": false,
     "apiKeySource": "none",
-    "tools": 23,
-    "skills": 18,
-    "plugins": 5,
-    "slash_commands": 48
+    "builtin_tools": 23,
+    "any_skills": true,
+    "any_plugins": true,
+    "any_slash_commands": true
   },
   {
     "case": "permission-prompt-tool, server absent",
@@ -397,10 +397,10 @@
     "model": "claude-opus-5-5",
     "sandbox_enabled": false,
     "apiKeySource": "none",
-    "tools": 26,
-    "skills": 18,
-    "plugins": 5,
-    "slash_commands": 48
+    "builtin_tools": 26,
+    "any_skills": true,
+    "any_plugins": true,
+    "any_slash_commands": true
   },
   {
     "case": "allowedTools mcp__isd__*",
@@ -412,10 +412,10 @@
     "model": "claude-opus-5-5",
     "sandbox_enabled": false,
     "apiKeySource": "none",
-    "tools": 23,
-    "skills": 18,
-    "plugins": 5,
-    "slash_commands": 48
+    "builtin_tools": 23,
+    "any_skills": true,
+    "any_plugins": true,
+    "any_slash_commands": true
   },
   {
     "case": "disallowedTools Edit",
@@ -427,10 +427,10 @@
     "model": "claude-opus-5-5",
     "sandbox_enabled": false,
     "apiKeySource": "none",
-    "tools": 22,
-    "skills": 18,
-    "plugins": 5,
-    "slash_commands": 48
+    "builtin_tools": 22,
+    "any_skills": true,
+    "any_plugins": true,
+    "any_slash_commands": true
   },
   {
     "case": "add-dir",
@@ -442,10 +442,10 @@
     "model": "claude-opus-5-5",
     "sandbox_enabled": false,
     "apiKeySource": "none",
-    "tools": 23,
-    "skills": 18,
-    "plugins": 5,
-    "slash_commands": 48
+    "builtin_tools": 23,
+    "any_skills": true,
+    "any_plugins": true,
+    "any_slash_commands": true
   },
   {
     "case": "append-system-prompt",
@@ -457,10 +457,10 @@
     "model": "claude-opus-5-5",
     "sandbox_enabled": false,
     "apiKeySource": "none",
-    "tools": 23,
-    "skills": 18,
-    "plugins": 5,
-    "slash_commands": 48
+    "builtin_tools": 23,
+    "any_skills": true,
+    "any_plugins": true,
+    "any_slash_commands": true
   },
   {
     "case": "session-id",
@@ -472,10 +472,10 @@
     "model": "claude-opus-5-5",
     "sandbox_enabled": false,
     "apiKeySource": "none",
-    "tools": 23,
-    "skills": 18,
-    "plugins": 5,
-    "slash_commands": 48
+    "builtin_tools": 23,
+    "any_skills": true,
+    "any_plugins": true,
+    "any_slash_commands": true
   },
   {
     "case": "session-id not a uuid",
@@ -501,10 +501,10 @@
     "model": "claude-opus-5-5",
     "sandbox_enabled": false,
     "apiKeySource": "none",
-    "tools": 23,
-    "skills": 18,
-    "plugins": 5,
-    "slash_commands": 48
+    "builtin_tools": 23,
+    "any_skills": true,
+    "any_plugins": true,
+    "any_slash_commands": true
   },
   {
     "case": "no-session-persistence",
@@ -516,10 +516,10 @@
     "model": "claude-opus-5-5",
     "sandbox_enabled": false,
     "apiKeySource": "none",
-    "tools": 23,
-    "skills": 18,
-    "plugins": 5,
-    "slash_commands": 48
+    "builtin_tools": 23,
+    "any_skills": true,
+    "any_plugins": true,
+    "any_slash_commands": true
   },
   {
     "case": "include-hook-events",
@@ -531,10 +531,10 @@
     "model": "claude-opus-5-5",
     "sandbox_enabled": false,
     "apiKeySource": "none",
-    "tools": 23,
-    "skills": 18,
-    "plugins": 5,
-    "slash_commands": 48
+    "builtin_tools": 23,
+    "any_skills": true,
+    "any_plugins": true,
+    "any_slash_commands": true
   },
   {
     "case": "max-turns",
@@ -546,10 +546,10 @@
     "model": "claude-opus-5-5",
     "sandbox_enabled": false,
     "apiKeySource": "none",
-    "tools": 23,
-    "skills": 18,
-    "plugins": 5,
-    "slash_commands": 48
+    "builtin_tools": 23,
+    "any_skills": true,
+    "any_plugins": true,
+    "any_slash_commands": true
   },
   {
     "case": "max-budget-usd",
@@ -561,10 +561,10 @@
     "model": "claude-opus-5-5",
     "sandbox_enabled": false,
     "apiKeySource": "none",
-    "tools": 23,
-    "skills": 18,
-    "plugins": 5,
-    "slash_commands": 48
+    "builtin_tools": 23,
+    "any_skills": true,
+    "any_plugins": true,
+    "any_slash_commands": true
   },
   {
     "case": "replay-user-messages",
@@ -576,10 +576,10 @@
     "model": "claude-opus-5-5",
     "sandbox_enabled": false,
     "apiKeySource": "none",
-    "tools": 23,
-    "skills": 18,
-    "plugins": 5,
-    "slash_commands": 48
+    "builtin_tools": 23,
+    "any_skills": true,
+    "any_plugins": true,
+    "any_slash_commands": true
   },
   {
     "case": "include-partial-messages",
@@ -591,10 +591,10 @@
     "model": "claude-opus-5-5",
     "sandbox_enabled": false,
     "apiKeySource": "none",
-    "tools": 23,
-    "skills": 18,
-    "plugins": 5,
-    "slash_commands": 48
+    "builtin_tools": 23,
+    "any_skills": true,
+    "any_plugins": true,
+    "any_slash_commands": true
   },
   {
     "case": "unknown flag",

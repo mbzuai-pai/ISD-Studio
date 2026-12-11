@@ -19,6 +19,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -41,8 +42,13 @@ runtime = importlib.import_module("prototypes.agent.claude.runtime")
 stream_client = importlib.import_module("prototypes.agent.claude.stream_client")
 session_files = importlib.import_module("prototypes.agent.claude.session_files")
 harness_module = importlib.import_module("prototypes.agent.claude.harness")
+machine = importlib.import_module("prototypes.agent.claude.machine")
 
 Json = dict[str, Any]
+
+# What the unit tests give a scrubber so that they do not depend on what runs on the
+# machine that runs them: nothing is a program, an app, a shell, a zone or a locale.
+NO_NAMES = scrub.MachineNames()
 
 
 def fixture_files() -> list[Path]:
@@ -158,7 +164,7 @@ def test_recording_holds_nothing_private(path: Path) -> None:
 def test_code_and_notes_hold_nothing_private(path: Path) -> None:
     """The prototype, its notes and this test name no local path, person or host."""
     text = path.read_text(encoding="utf-8")
-    assert scrub.find_leaks(text) == []
+    assert scrub.find_leaks(text, scrub.MachineNames.now()) == []
     assert "/Volumes/" not in text
     assert str(Path.home()) not in text
     if path.suffix != ".py":  # the code names no address; this test file holds a sample
@@ -322,6 +328,80 @@ SUFFIXED = (
 )
 
 
+def pieces_of(text: str, size: int = 2) -> list[str]:
+    """Cut a text into short pieces, as a model's reply streams in."""
+    return [text[number : number + size] for number in range(0, len(text), size)]
+
+
+def stream_event(kind: str, **fields: Any) -> Json:
+    return {
+        "type": "stream_event",
+        "parent_tool_use_id": fields.pop("parent", None),
+        "session_id": "00000000-0000-4000-8000-000000000001",
+        "uuid": "00000000-0000-4000-8000-000000000002",
+        "event": {"type": kind, **fields},
+    }
+
+
+DELTA_FIELD_OF = {
+    "text_delta": "text",
+    "thinking_delta": "thinking",
+    "input_json_delta": "partial_json",
+}
+
+
+def delta_stream(
+    pieces: list[str], kind: str = "text_delta", *, index: int = 0, parent: Any = None
+) -> list[Json]:
+    """One message of one content block, as `claude` streams it, one line per piece."""
+    block = (
+        {"type": "text", "text": ""} if kind == "text_delta" else {"type": "thinking"}
+    )
+    return [
+        stream_event("message_start", message={"role": "assistant"}, parent=parent),
+        stream_event(
+            "content_block_start", index=index, content_block=block, parent=parent
+        ),
+        *[
+            stream_event(
+                "content_block_delta",
+                index=index,
+                delta={"type": kind, DELTA_FIELD_OF[kind]: piece},
+                parent=parent,
+            )
+            for piece in pieces
+        ],
+        stream_event("content_block_stop", index=index, parent=parent),
+        stream_event("message_stop", parent=parent),
+    ]
+
+
+def as_lines(messages: list[Json]) -> list[str]:
+    return [json.dumps(message, separators=(",", ":")) for message in messages]
+
+
+def own_program_name() -> str | None:
+    """The name `ps` gives the process that runs this test: a program that is running."""
+    if sys.platform == "win32":
+        return None
+    out = subprocess.run(
+        ["ps", "-p", str(os.getpid()), "-o", "comm="],
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.strip()
+    return Path(out).name or None
+
+
+def an_installed_app() -> str | None:
+    names = sorted(
+        name
+        for name in machine.installed_apps()
+        if len(name) >= 3 and name not in scrub.PROGRAM_OK
+    )
+    return names[0] if names else None
+
+
 def planted_leaks() -> dict[str, tuple[str, str]]:
     """One leak of each kind, as name -> (file suffix, content).
 
@@ -390,16 +470,161 @@ def planted_leaks() -> dict[str, tuple[str, str]]:
             ".jsonl",
             json.dumps({"tools": ["Bash", "mcp__my-server__tool"]}) + "\n",
         ),
+        # counts that describe the owner's set-up
+        "a count of skills": (".json", json.dumps({"skills": 18})),
+        "a count of servers": (".json", json.dumps({"mcp_servers": 4})),
+        "a count of processes": (".json", json.dumps({"processes": 7})),
+        "three skills, which is a count": (
+            ".json",
+            json.dumps({"skills": ["<omitted>"] * 3}),
+        ),
+        "two other servers, which is a count": (
+            ".json",
+            json.dumps(
+                {
+                    "mcp_servers": [
+                        {"name": "<omitted>", "status": "connected"},
+                        {"name": "<omitted>", "status": "failed"},
+                    ]
+                }
+            ),
+        ),
+        "several tools of other servers, which is a count": (
+            ".json",
+            json.dumps({"tools": ["Bash", "mcp__<omitted>", "mcp__<omitted>"]}),
+        ),
+        # a name that the recording machine gave to a process, server, client, app, ...
+        "a process": (
+            ".json",
+            json.dumps({"group_members": ["claude", "some-helper"]}),
+        ),
+        "a child process, spelled as a label": (
+            ".json",
+            json.dumps({"group_members": ["child-one"]}),
+        ),
+        "a client": (
+            ".json",
+            json.dumps({"clientInfo": {"name": "some-editor", "version": "1"}}),
+        ),
+        "a server's own name": (
+            ".json",
+            json.dumps({"serverInfo": {"name": "their-server"}}),
+        ),
+        "an app": (".json", json.dumps({"app": "Some App"})),
+        "a variable of the environment": (
+            ".json",
+            json.dumps({"environment_names": ["HOME", "SOME_PRIVATE_THING"]}),
+        ),
+        "a tool of a plugin, in a tool call": (
+            ".jsonl",
+            json.dumps({"type": "tool_use", "name": "some_plugin_tool", "input": {}})
+            + "\n",
+        ),
+        "the program that starts a server": (
+            ".json",
+            json.dumps({"command": "some-launcher", "args": ["--x"]}),
+        ),
+        # a time with an offset, without a zone, in a file name, and the zone itself
+        "a local time with an offset": (".txt", "saved at 2026-01-02T03:04:05+05:30"),
+        "a local time without a zone": (".txt", "saved at 2026-01-02 03:04:05"),
+        "a local time in a file name": (
+            ".txt",
+            "rollout-2026-01-02T03-04-05-abc.jsonl",
+        ),
+        "a local time, written with its weekday": (
+            ".txt",
+            "Fri, 02 Jan 2026 03:04:05 +0530",
+        ),
+        "a login shell, as a variable": (".txt", "SHELL=/bin/" + "zsh"),
+        "a locale": (".txt", "LANG=" + "zh_CN" + ".UTF-8"),
+        # text that arrives in pieces: every piece is clean, the text is not
+        "a path in text deltas": (
+            ".jsonl",
+            "\n".join(as_lines(delta_stream(pieces_of(f"I opened {home}/notes now")))),
+        ),
+        "a path in thinking deltas": (
+            ".jsonl",
+            "\n".join(
+                as_lines(
+                    delta_stream(pieces_of(f"it is {home}/notes"), "thinking_delta")
+                )
+            ),
+        ),
+        "a path in the partial input of a tool call": (
+            ".jsonl",
+            "\n".join(
+                as_lines(
+                    delta_stream(
+                        pieces_of(json.dumps({"file_path": f"{home}/notes"})),
+                        "input_json_delta",
+                    )
+                )
+            ),
+        ),
+        "a path in the text blocks of a tool result": (
+            ".jsonl",
+            json.dumps(
+                {
+                    "type": "user",
+                    "message": {
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "tool_result",
+                                "tool_use_id": "toolu_" + "0" * 20 + "0001",
+                                "content": [
+                                    {"type": "text", "text": piece}
+                                    for piece in pieces_of(f"found {home}/notes")
+                                ],
+                            }
+                        ],
+                    },
+                }
+            )
+            + "\n",
+        ),
     }
     if names:
         plants["user, computer or host name"] = (".txt", f"logged in as {names[0]}")
+        plants["a user name in text deltas"] = (
+            ".jsonl",
+            "\n".join(as_lines(delta_stream(pieces_of(f"hello {names[0]} again")))),
+        )
+    # What the recording machine runs, has installed or is set to: found now, here.
+    here = scrub.MachineNames.now()
+    program = own_program_name()
+    if program and len(program) >= 3 and program not in scrub.PROGRAM_OK:
+        plants["a program that runs here"] = (".json", json.dumps({"note": program}))
+    app = an_installed_app()
+    if app:
+        plants["an app that is installed here"] = (".json", json.dumps({"note": app}))
+    if here.shells:
+        plants["the login shell of this machine"] = (
+            ".txt",
+            f"started by {min(here.shells)}",
+        )
+    if here.zones:
+        plants["the time zone of this machine"] = (
+            ".txt",
+            f"zone {max(here.zones, key=len)}",
+        )
+    if here.locales:
+        plants["the locale of this machine"] = (
+            ".txt",
+            f"LANG={min(here.locales)}",
+        )
+    if scrub.zone_database():
+        plants["a time zone name"] = (
+            ".txt",
+            "zone " + min(scrub.zone_database()),
+        )
     return plants
 
 
 def test_the_planted_leaks_are_what_they_claim_to_be() -> None:
     """A planted JSON leak must parse: a failure for bad JSON would prove nothing."""
     plants = planted_leaks()
-    assert len(plants) >= 36
+    assert len(plants) >= 60
     for name, (suffix, content) in plants.items():
         if suffix == ".json":
             json.loads(content)
@@ -433,14 +658,19 @@ def test_the_scrubber_hides_each_planted_leak(name: str) -> None:
     """The scrubber's own output passes the same check, whatever it was given."""
     suffix, content = planted_leaks()[name]
     scrubber = scrub.Scrubber()
+    names = scrub.MachineNames.now()
     if suffix == ".txt":
-        assert scrub.find_leaks(scrubber.text(content)) == [], name
+        cleaned_text = scrubber.text(content)
+        assert scrub.find_leaks(cleaned_text, names) == [], name
+        assert scrub.machine_name_problems(cleaned_text.splitlines(), names) == [], name
         return
-    documents = [json.loads(line) for line in content.splitlines() if line.strip()]
+    lines = [line for line in content.splitlines() if line.strip()]
+    # One stream is scrubbed as a stream: a text in pieces is joined, scrubbed, cut again.
+    documents = [json.loads(line) for line in scrubber.lines(lines)]
     for document in documents:
-        cleaned = scrubber.data(document)
-        assert scrub.find_leaks(json.dumps(cleaned)) == [], name
-        assert scrub.structure_problems(cleaned) == [], name
+        assert scrub.find_leaks(json.dumps(document), names) == [], name
+        assert scrub.structure_problems(document, names) == [], name
+    assert scrub.stream_problems(documents, names) == [], name
 
 
 def test_a_prototype_file_with_a_planted_leak_fails_too(tmp_path: Path) -> None:
@@ -483,28 +713,475 @@ def test_a_request_id_keeps_joining_its_reply() -> None:
     assert scrub.is_placeholder_id(request["request_id"])
 
 
-def test_the_owners_setup_is_reduced_to_counts() -> None:
+def test_the_owners_setup_is_reduced_to_one_entry_and_no_count() -> None:
     document = {
         "skills": ["a", "b"],
         "plugins": [{"name": "p", "path": "x"}],
         "agents": ["agent-one"],
         "slash_commands": ["c1", "c2", "c3"],
-        "tools": ["Bash", "mcp__isd__permission_prompt", "mcp__other__tool"],
+        "commands": [],
+        "tools": [
+            "Bash",
+            "mcp__isd__permission_prompt",
+            "mcp__other__tool",
+            "mcp__third__tool",
+            "WebSearch",
+        ],
         "mcp_servers": [
             {"name": "isd", "status": "connected"},
             {"name": "other", "status": "failed"},
+            {"name": "third", "status": "connected"},
         ],
+        "counts": {"skills": 18, "plugins": 5, "processes": 7, "mcp_servers": 4},
         "account": {"organization": {"name": "Some Org"}, "tokenSource": "none"},
     }
-    cleaned = scrub.Scrubber().data(document)
-    assert cleaned["skills"] == ["<omitted>", "<omitted>"]
-    assert len(cleaned["slash_commands"]) == 3
-    assert cleaned["tools"] == ["Bash", "mcp__isd__permission_prompt", "mcp__<omitted>"]
+    cleaned = scrub.Scrubber(machine_names=NO_NAMES).data(document)
+    for key in ("skills", "plugins", "agents", "slash_commands"):
+        assert cleaned[key] == ["<omitted>"], key  # one entry, whatever the count
+    assert cleaned["commands"] == []  # nothing there is not a description
+    assert cleaned["tools"] == [
+        "Bash",
+        "mcp__isd__permission_prompt",
+        "mcp__<omitted>",  # two tools of two other servers: one entry
+        "WebSearch",
+    ]
     assert [server["name"] for server in cleaned["mcp_servers"]] == ["isd", "<omitted>"]
+    assert cleaned["counts"] == {
+        "skills": None,
+        "plugins": None,
+        "processes": None,
+        "mcp_servers": None,
+    }
     assert cleaned["account"]["organization"] == "<redacted>"
     assert cleaned["account"]["tokenSource"] == "none"
     assert scrub.structure_problems(cleaned) == []
-    assert scrub.structure_problems(document)
+    problems = scrub.structure_problems(document)
+    assert any("count" in problem or "entries" in problem for problem in problems)
+    # What is already clean stays as it is.
+    assert scrub.Scrubber(machine_names=NO_NAMES).data(cleaned) == cleaned
+
+
+# -- text that arrives in pieces ---------------------------------------------------------
+
+
+def test_a_path_cut_across_deltas_passes_every_piece_and_fails_joined() -> None:
+    """The case a per-string check cannot see: `(/`, `Vo`, `lu`, … is one path."""
+    path = f"{Path.home()}/notes/plan.md"
+    pieces = pieces_of(f'I opened "{path}" for you', 2)
+    assert len(pieces) > 6
+    lines = as_lines(delta_stream(pieces))
+    # Each line, and the file as the text patterns see it, pass.
+    assert all(scrub.find_leaks(piece, NO_NAMES) == [] for piece in pieces)
+    assert all(scrub.find_leaks(line, NO_NAMES) == [] for line in lines)
+    assert scrub.find_leaks("\n".join(lines), NO_NAMES) == []
+    assert path not in "\n".join(lines)
+    # Joined, the text is a leak, and the check on the file says so.
+    messages = [json.loads(line) for line in lines]
+    assert scrub.find_leaks("".join(pieces), NO_NAMES)
+    assert scrub.stream_problems(messages, NO_NAMES)
+    found = scrub.content_problems("planted.jsonl", "\n".join(lines), NO_NAMES)
+    assert any("pieces" in problem for problem in found)
+    # The scrubber cleans the stream as one text and cuts it back into the same pieces.
+    scrubber = scrub.Scrubber(machine_names=NO_NAMES)
+    cleaned_lines = scrubber.lines(lines)
+    cleaned = [json.loads(line) for line in cleaned_lines]
+    assert len(cleaned_lines) == len(lines)
+    assert scrub.stream_problems(cleaned, NO_NAMES) == []
+    assert (
+        scrub.content_problems("clean.jsonl", "\n".join(cleaned_lines), NO_NAMES) == []
+    )
+    new_pieces = [
+        message["event"]["delta"]["text"]
+        for message in cleaned
+        if message["event"]["type"] == "content_block_delta"
+    ]
+    assert len(new_pieces) == len(pieces)  # as many pieces as there were
+    assert "".join(new_pieces) == scrubber.text("".join(pieces))
+    assert "".join(new_pieces).startswith("I opened ")
+    assert "".join(new_pieces).endswith('" for you')
+    # Scrubbing what is already scrubbed changes nothing.
+    assert scrubber.lines(cleaned_lines) == cleaned_lines
+
+
+@pytest.mark.parametrize("kind", sorted(DELTA_FIELD_OF))
+def test_every_kind_of_delta_is_joined(kind: str) -> None:
+    text = json.dumps({"path": f"{Path.home()}/x"})
+    lines = as_lines(delta_stream(pieces_of(text), kind))
+    messages = [json.loads(line) for line in lines]
+    assert scrub.stream_problems(messages, NO_NAMES), kind
+    cleaned = [
+        json.loads(line) for line in scrub.Scrubber(machine_names=NO_NAMES).lines(lines)
+    ]
+    assert scrub.stream_problems(cleaned, NO_NAMES) == [], kind
+
+
+def test_streams_are_joined_per_block_and_per_agent_and_never_across() -> None:
+    path = f"{Path.home()}/x"
+    half = len(path) // 2
+    # Two sub-agents stream at once; their lines alternate. Each one spells the path.
+    first = delta_stream(pieces_of(path), parent="toolu_a")
+    second = delta_stream(pieces_of(path), parent="toolu_b")
+    mixed = [line for pair in zip(first, second, strict=True) for line in pair]
+    assert scrub.stream_problems(mixed, NO_NAMES)
+    cleaned = scrub.Scrubber(machine_names=NO_NAMES).lines(as_lines(mixed))
+    assert scrub.stream_problems([json.loads(line) for line in cleaned], NO_NAMES) == []
+    # Half a path at the end of one block and the other half at the start of the next
+    # block are two texts: nothing is joined, so nothing is found and nothing is changed.
+    one = delta_stream([path[:half]], index=0)
+    two = delta_stream([path[half:]], index=1)
+    assert scrub.stream_problems(one + two, NO_NAMES) == []
+    # Two messages in a row, the same.
+    assert scrub.delta_groups(one + two) == []
+    assert scrub.joined_texts(one + two) == []
+
+
+def test_text_blocks_of_one_tool_result_are_joined() -> None:
+    path = f"{Path.home()}/x"
+    message: Json = {
+        "type": "user",
+        "message": {
+            "role": "user",
+            "content": [
+                {
+                    "type": "tool_result",
+                    "tool_use_id": "toolu_" + "0" * 20 + "0001",
+                    "content": [
+                        {"type": "text", "text": piece} for piece in pieces_of(path)
+                    ],
+                }
+            ],
+        },
+    }
+    assert scrub.stream_problems([message], NO_NAMES)
+    cleaned = scrub.Scrubber(machine_names=NO_NAMES).messages([message])
+    blocks = cleaned[0]["message"]["content"][0]["content"]
+    assert len(blocks) == len(message["message"]["content"][0]["content"])
+    assert scrub.stream_problems(cleaned, NO_NAMES) == []
+    assert str(Path.home()) not in json.dumps(cleaned)
+
+
+def test_a_cut_inside_a_replacement_never_leaves_half_a_placeholder() -> None:
+    scrubber = scrub.Scrubber(machine_names=NO_NAMES)
+    pieces = ["see ", f"{Path.home()}/no", "tes/plan.md", " now"]
+    cleaned = scrubber.lines(
+        as_lines(delta_stream(pieces)),
+    )
+    texts = [
+        json.loads(line)["event"]["delta"]["text"]
+        for line in cleaned
+        if '"content_block_delta"' in line
+    ]
+    assert "".join(texts) == scrubber.text("".join(pieces))
+    assert not any(str(Path.home()) in text for text in texts)
+    assert all(text.count("<") == text.count(">") for text in texts)
+    cut = scrub._cut(
+        ["abc /Vol", "umes/Disk/x def"], scrubber.text("abc /Volumes/Disk/x def")
+    )
+    assert "".join(cut) == "abc <path> def"
+    assert sum(piece.count("<path>") for piece in cut) == 1
+    assert not any("/Vol" in piece for piece in cut)
+
+
+def test_utc_times_survive_and_every_other_time_goes() -> None:
+    kept = [
+        "2026-01-02T03:04:05Z",
+        "2026-01-02T03:04:05.123456Z",
+        "2026-01-02T03:04:05+00:00",
+        "2026-01-02 03:04:05 UTC",
+        "2026-01-02",
+        "Fri, 02 Jan 2026 03:04:05 +0000",
+        "LANG=en_US.UTF-8",
+        "LANG=C.UTF-8",
+    ]
+    gone = [
+        "2026-01-02T03:04:05+05:30",
+        "2026-01-02T03:04:05-0800",
+        "2026-01-02T03:04:05",
+        "2026-01-02 03:04",
+        "2026-01-02_03_04_05",
+        "rollout-2026-01-02T03-04-05-x.jsonl",
+        "Fri Jan  2 03:04:05 +05 2026",
+        "Fri, 02 Jan 2026 03:04:05 +0530",
+    ]
+    scrubber = scrub.Scrubber(machine_names=NO_NAMES)
+    for text in kept:
+        assert scrubber.text(text) == text, text
+        assert scrub.find_leaks(text, NO_NAMES) == [], text
+    for text in gone:
+        assert scrub.find_leaks(text, NO_NAMES), text
+        assert scrub.find_leaks(scrubber.text(text), NO_NAMES) == [], text
+        assert "<time>" in scrubber.text(text), text
+
+
+def test_a_time_zone_name_and_a_locale_of_this_machine_are_found_when_asked() -> None:
+    names = scrub.MachineNames(
+        zones=frozenset({"+05:30", "Test/Place"}),
+        locales=frozenset({"xx_YY.UTF-8"}),
+        shells=frozenset({"oddshell"}),
+    )
+    scrubber = scrub.Scrubber(machine_names=names)
+    for text in ("zone Test/Place", "offset +05:30", "LANG=xx_YY.UTF-8", "oddshell -l"):
+        assert scrub.find_leaks(text, names), text
+        assert scrub.find_leaks(scrubber.text(text), names) == [], text
+    # Without the machine's names, nothing of the sort is invented.
+    assert scrub.find_leaks("zone Test/Place", NO_NAMES) == []
+
+
+def test_the_child_gets_a_fixed_locale_and_utc_whatever_this_machine_has(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = marked_home(tmp_path, monkeypatch)
+    monkeypatch.setenv("LANG", "xx_YY.UTF-8")
+    monkeypatch.setenv("LC_ALL", "xx_YY.UTF-8")
+    monkeypatch.setenv("TZ", "Test/Place")
+    env = runtime.child_environment(
+        home, path="/usr/bin", tmpdir=tmp_path, home=tmp_path / "h"
+    )
+    assert env["LANG"] == "en_US.UTF-8"
+    assert env["TZ"] == "UTC"
+    assert "LC_ALL" not in env
+    assert "xx_YY" not in json.dumps(env)
+
+
+# -- names from the machine ------------------------------------------------------------
+
+
+def test_a_process_is_named_by_what_it_is_to_the_recording(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rows = [
+        {"pid": 100, "ppid": 1, "pgid": 100, "rss_kb": 1, "comm": "claude"},
+        {"pid": 101, "ppid": 100, "pgid": 100, "rss_kb": 1, "comm": "python3.11"},
+        {
+            "pid": 102,
+            "ppid": 100,
+            "pgid": 100,
+            "rss_kb": 1,
+            "comm": "SomeVendor Helper",
+        },
+        {
+            "pid": 103,
+            "ppid": 100,
+            "pgid": 100,
+            "rss_kb": 1,
+            "comm": "their-plugin-server",
+        },
+        {"pid": 200, "ppid": 1, "pgid": 200, "rss_kb": 1, "comm": "another group"},
+    ]
+    arguments = {
+        100: "/some/where/claude -p",
+        101: "/some/where/python3.11 /repo/prototypes/agent/claude/isd_standin_server.py",
+        102: "/Applications/SomeVendor.app/Contents/Helper",
+        103: "node /home/someone/.plugins/their-plugin-server/index.js",
+        200: "/usr/bin/other",
+    }
+    monkeypatch.setattr(harness_module, "process_table", lambda: rows)
+    monkeypatch.setattr(harness_module, "_arguments_by_pid", lambda: arguments)
+    labels = harness_module.process_labels(100, 100)
+    assert labels == ["claude", "isd", "child-1", "child-2"]
+    assert all(re.fullmatch(scrub.PROCESS_NAME, label) for label in labels)
+    shown = json.dumps(labels)
+    for real in ("python", "SomeVendor", "their-plugin"):
+        assert real not in shown
+
+
+def test_a_process_that_is_not_claude_or_isd_is_a_child_in_any_recording() -> None:
+    scrubber = scrub.Scrubber(machine_names=NO_NAMES)
+    cleaned = scrubber.data(
+        {"group_members": ["claude", "isd", "node", "node", "Helper"]}
+    )
+    assert cleaned["group_members"] == [
+        "claude",
+        "isd",
+        "child-1",
+        "child-1",
+        "child-2",
+    ]
+    assert scrub.naming_problems(cleaned) == []
+    assert scrub.naming_problems({"group_members": ["node"]})
+
+
+def test_the_names_of_servers_clients_apps_and_tools_are_replaced_at_scrub_time() -> (
+    None
+):
+    document = {
+        "mcp_servers": [{"name": "isd"}, {"name": "their-server"}],
+        "serverInfo": {"name": "their-server", "version": "1"},
+        "clientInfo": {"name": "some-editor", "version": "1"},
+        "app": "Some App",
+        "environment_names": ["HOME", "SOME_PRIVATE_THING", "SOME_PRIVATE_THING"],
+        "message": {
+            "content": [
+                {"type": "tool_use", "name": "plugin_tool", "input": {"command": "ls"}}
+            ]
+        },
+        "config": {"command": "some-launcher", "args": ["--x"]},
+    }
+    cleaned = scrub.Scrubber(machine_names=NO_NAMES).data(document)
+    assert cleaned["mcp_servers"] == [
+        {"name": "isd"},
+        {"name": "<omitted>", "status": None},
+    ]
+    assert cleaned["serverInfo"]["name"] == "<omitted>"
+    assert cleaned["clientInfo"]["name"] == "<omitted>"
+    assert cleaned["app"] == "<omitted>"
+    assert cleaned["environment_names"] == ["HOME", "<variable>"]
+    tool_use = cleaned["message"]["content"][0]
+    assert tool_use["name"] == "<omitted>"
+    assert tool_use["input"] == {
+        "command": "ls"
+    }  # what a model asked a shell is not a name
+    assert cleaned["config"]["command"] == "<path>"
+    assert scrub.naming_problems(cleaned) == []
+    assert scrub.naming_problems(document)
+
+
+def test_a_program_or_app_of_the_machine_fails_the_check_and_is_replaced() -> None:
+    names = scrub.MachineNames(
+        programs=frozenset({"zzhelperd", "com.vendor.agent", "login"}),
+        apps=frozenset({"Zebra Notes"}),
+    )
+    scrubber = scrub.Scrubber(machine_names=names)
+    document = {
+        "note": "zzhelperd",
+        "list": ["Zebra Notes"],
+        "ok": "login",
+        "text": "login",
+    }
+    problems = scrub.structure_problems(document, names)
+    assert (
+        len(problems) == 3
+    )  # `login` is also a word of the CLI's text, but not as a whole
+    assert scrub.structure_problems(scrubber.data(document), names) == []
+    # A name that cannot be a word of a sentence is found inside one too.
+    assert scrub.find_leaks("run com.vendor.agent and Zebra Notes", names)
+    assert scrub.find_leaks("run login and zzhelperd", names) == []
+    assert "<program>" in scrubber.text("run com.vendor.agent now")
+    # Whole names only: the CLI's own words are left alone.
+    assert scrubber.text("please login") == "please login"
+
+
+def test_the_machine_is_asked_when_the_check_runs_and_nothing_is_kept() -> None:
+    first = scrub.MachineNames.now()
+    second = scrub.MachineNames.now()
+    assert first is not second
+    # The module holds functions and one list of locales that every machine has; no name
+    # of a program, an app, a shell, a zone or a locale of this machine is stored in it.
+    stored = {
+        name
+        for name, value in vars(machine).items()
+        if isinstance(value, set | frozenset | list | dict | tuple)
+        and not name.startswith("__")
+    }
+    assert stored == {"GENERIC_LOCALES"}
+    assert machine.GENERIC_LOCALES == {"C", "C.UTF-8", "POSIX", "en_US.UTF-8"}
+
+
+def test_the_standin_offers_the_tools_the_allow_list_names() -> None:
+    source = (PROTOTYPE / "isd_standin_server.py").read_text(encoding="utf-8")
+    offered = set(re.findall(r'@server\.tool\(name="([^"]+)"', source))
+    assert offered == set(scrub.OWN_TOOLS)
+
+
+# Keys of the recordings that look as if they could name something. Each one was read and
+# is either a place the scrubber and `naming_problems` check (`NAMING_KEYS`), a list or
+# value that has its own rule, or says nothing about the machine. A key of a new recording
+# that is not on either list fails the test below until somebody classifies it.
+REVIEWED_KEYS = {
+    "agent_session", "agents", "any_plugins", "any_skills", "any_slash_commands",
+    "builtin_tools", "claude_argv_has_mcp_config_path", "claude_command_line",
+    "command_survived", "command_uuid", "commands", "displayName",
+    "hook_on_failure_supported", "hooks_when_unanswered_kept", "mcp_standin",
+    "mcp_standin-simple", "mcp_status", "mcp_status_after_seconds", "name",
+    "not-strict-user-sources", "other_hook_ask_outranks_host", "parent_tool_use_id",
+    "pending_user_dialog_requests", "plugins", "server_tool_use", "skills",
+    "slash_commands", "spawned_by_subagents", "strict_mcp", "subagent_stats",
+    "terminal_slash_commands", "token_in_environment", "user", "user_message_uuid",
+    "user_message_uuids", "user_output_styles_dir",
+}  # fmt: skip
+NAMING_WORDS = re.compile(
+    r"process|server|client|app|plugin|tool|command|helper|child|member|extension|mcp"
+    r"|agent|skill|hook|name|program|shell|user|host|machine|env|zone|locale|lang"
+)
+
+
+def recorded_documents() -> Iterator[tuple[str, Any]]:
+    for path in sorted(FIXTURES.iterdir()):
+        text = path.read_text(encoding="utf-8")
+        if path.suffix == ".json":
+            yield path.name, json.loads(text)
+        elif path.suffix == ".jsonl":
+            for line in text.splitlines():
+                if line.strip():
+                    yield path.name, json.loads(line)
+
+
+def _all_keys(value: Any) -> Iterator[str]:
+    if isinstance(value, dict):
+        for key, item in value.items():
+            yield str(key)
+            yield from _all_keys(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _all_keys(item)
+
+
+def test_every_key_that_could_name_something_has_been_classified() -> None:
+    seen = {key for _, document in recorded_documents() for key in _all_keys(document)}
+    unclassified = sorted(
+        key
+        for key in seen
+        if NAMING_WORDS.search(key.lower())
+        and scrub._key(key) not in scrub.NAMING_KEYS
+        and key not in REVIEWED_KEYS
+    )
+    assert unclassified == []
+
+
+def named_places(file: str, value: Any) -> int:
+    """How many places of a document name something; fails on a `name` off every list."""
+    places = 0
+    if isinstance(value, dict):
+        for key, item in value.items():
+            category = scrub.NAMING_KEYS.get(scrub._key(str(key)))
+            if category and item not in (None, "", [], {}):
+                places += 1
+            # `name` of a tool, a server, a signal or a check, and nothing else
+            if key == "name" and isinstance(item, str):
+                assert (
+                    scrub._tool_allowed(item)
+                    or item in scrub.SERVER_NAMES | scrub.SERVER_INFO_NAMES
+                    or re.fullmatch(r"SIG[A-Z0-9]+", item)
+                    or "passed" in value  # the title of a check
+                ), (file, item)
+            places += named_places(file, item)
+    elif isinstance(value, list):
+        places += sum(named_places(file, item) for item in value)
+    return places
+
+
+def test_every_name_a_recording_gives_is_on_an_allow_list() -> None:
+    """Each place a recording names a process, server, client, app, plugin or tool."""
+    places = 0
+    for file, document in recorded_documents():
+        assert scrub.naming_problems(document) == [], file
+        places += named_places(file, document)
+    assert places > 20  # the check found the places; it did not skip them
+
+
+def test_a_recording_that_names_a_process_by_its_real_name_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`save_fixture` runs the tests' check first, so a leak is never written."""
+    monkeypatch.setattr(harness_module, "FIXTURES", tmp_path)
+    leaking = json.dumps({"group_members": ["claude", "SomeVendor Helper"]})
+    with pytest.raises(harness_module.LeakInRecording):
+        harness_module.save_fixture("planted.json", leaking)
+    assert list(tmp_path.iterdir()) == []
+    path = harness_module.save_fixture(
+        "clean.json", json.dumps({"group_members": ["claude", "child-1"]})
+    )
+    assert path.read_text(encoding="utf-8").endswith("\n")
 
 
 # -- the event mapping table ------------------------------------------------------------
@@ -814,7 +1491,7 @@ def test_child_environment_drops_every_inherited_claude_variable(
     env = runtime.child_environment(
         home, path="/usr/bin", tmpdir=tmp_path, home=own_home
     )
-    assert set(env) == {"PATH", "HOME", "LANG", "TMPDIR", "CLAUDE_CONFIG_DIR"}
+    assert set(env) == {"PATH", "HOME", "LANG", "TZ", "TMPDIR", "CLAUDE_CONFIG_DIR"}
     assert env["CLAUDE_CONFIG_DIR"] == str(home.resolve())
     assert env["HOME"] == str(own_home.resolve())
 

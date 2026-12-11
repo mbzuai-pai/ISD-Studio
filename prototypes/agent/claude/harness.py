@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from . import runtime
-from .scrub import Scrubber
+from .scrub import MachineNames, Scrubber, content_problems
 from .stream_client import ClaudeProcess, SessionSpec, StreamMessage, build_argv
 
 Json = dict[str, Any]
@@ -130,7 +130,21 @@ class Harness:
         )
 
 
+class LeakInRecording(Exception):
+    """A recording that was about to be written still names this machine or its owner."""
+
+
 def save_fixture(name: str, content: str) -> Path:
+    """Write a recording, after the same check the tests make, on this machine.
+
+    Nothing is written when the check finds anything, so a leak never reaches the
+    working tree, let alone a commit. The check reads the programs that run here, the
+    apps installed here and the shell, time zone and locale now, and stores none of it.
+    """
+    text = content if content.endswith("\n") or not content else content + "\n"
+    problems = content_problems(name, text, MachineNames.now())
+    if problems:
+        raise LeakInRecording(f"{name}: " + "; ".join(problems))
     FIXTURES.mkdir(parents=True, exist_ok=True)
     path = FIXTURES / name
     path.write_text(
@@ -147,7 +161,8 @@ def record_checks(name: str, stand_in: str, checks: list[Json], extra: Json) -> 
 
 
 def jsonl(scrubber: Scrubber, lines: list[str]) -> str:
-    return "\n".join(scrubber.line(line) for line in lines) + "\n"
+    """Scrub one stream, joining each streamed text first (`Scrubber.lines`)."""
+    return "\n".join(scrubber.lines(lines)) + "\n"
 
 
 # -- measuring ---------------------------------------------------------------------
@@ -179,6 +194,40 @@ def process_table() -> list[dict[str, Any]]:
 
 def group_members(pgid: int) -> list[dict[str, Any]]:
     return [row for row in process_table() if row["pgid"] == pgid]
+
+
+def _arguments_by_pid() -> dict[int, str]:
+    out = subprocess.run(
+        ["ps", "-A", "-o", "pid=,command="], capture_output=True, text=True, check=True
+    ).stdout
+    found: dict[int, str] = {}
+    for line in out.splitlines():
+        pid, _, command = line.strip().partition(" ")
+        if pid.isdigit():
+            found[int(pid)] = command
+    return found
+
+
+def process_labels(pgid: int, leader_pid: int) -> list[str]:
+    """What the members of a process group are, named so that no name is the machine's.
+
+    `claude` is the leader, `isd` the stand-in for Studio's own server, `child-N` any
+    other process, numbered in the order `ps` lists them. The real name of a process says
+    which program the owner has (a helper of an app, a plugin's server), so it is never
+    recorded: not here, and not by the scrubber, which fails on a name it is not given.
+    """
+    arguments = _arguments_by_pid()
+    labels: list[str] = []
+    others = 0
+    for row in group_members(pgid):
+        if row["pid"] == leader_pid:
+            labels.append("claude")
+        elif STANDIN.name in arguments.get(row["pid"], ""):
+            labels.append("isd")
+        else:
+            others += 1
+            labels.append(f"child-{others}")
+    return labels
 
 
 def group_rss_sum_mb(pgid: int) -> float:
