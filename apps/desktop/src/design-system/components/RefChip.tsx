@@ -4,6 +4,10 @@
 // a look: a reference the agent can still read as pinned is quiet and dashed ("older · v2, now v4", "v2 · deleted since"); one
 // it cannot read is a warning with the warning glyph, never by colour alone ("v2 no longer kept", "file not found", "not found
 // in this project"). "Stale", "gone" and "unresolved" read as bread, as loss and as loading to the first readers.
+//
+// Every chip does something when it is activated. One that can be read (current, older, deleted since) opens what it points at,
+// at the version it holds: that is the host's `onActivate`. One that cannot be read has nothing to open, so activating it shows
+// its peek at once and holds it until Escape, a press elsewhere or focus leaving.
 import { Crosshair, Pin, RotateCw, TriangleAlert, X } from "lucide-react";
 import { type ReactNode, useLayoutEffect, useRef } from "react";
 import { cn } from "@/lib/utils";
@@ -46,6 +50,54 @@ export function refUnreadable(state: RefState): boolean {
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /**
+ * What a chip is called for assistive technology: its label first, each fact once, joined with commas ("Figure-2, older,
+ * version 2, now version 4"; "RNA-001:35–52, follows your selection"; "Agent 1, RNA-001:35–52"). The words on the screen are
+ * the shorter form of the same facts.
+ */
+export function refName({
+	record,
+	state = "current",
+	version,
+	latest,
+	actor,
+	following = false,
+	pinned = false,
+}: {
+	record: string;
+	state?: RefState;
+	version?: string;
+	latest?: string;
+	actor?: Extract<Actor, { kind: "agent" }>;
+	/** The selection chip: it follows the selection until it is pinned, and is kept after. */
+	following?: boolean;
+	pinned?: boolean;
+}): string {
+	const parts: string[] = [actor ? `${actorLabel(actor)}, ${record}` : record];
+	if (following) parts.push(pinned ? "kept" : "follows your selection");
+	switch (state) {
+		case "current":
+			break;
+		case "stale":
+			parts.push(
+				latest === "deleted"
+					? `${versionWord(version)}, deleted since`
+					: `older, ${version ? versionWord(version) : "an earlier version"}, now ${latest ? versionWord(latest) : "newer"}`,
+			);
+			break;
+		case "gone":
+			parts.push(`${versionWord(version)}, no longer kept`);
+			break;
+		case "missing":
+			parts.push("file not found");
+			break;
+		case "unresolved":
+			parts.push("not found in this project");
+			break;
+	}
+	return parts.join(", ");
+}
+
+/**
  * The one sentence a chip's peek says about the reference: what its state means and which version the agent reads. A peek
  * for a state that is not current always carries it.
  */
@@ -86,14 +138,18 @@ export type RefChipProps = {
 	latest?: string;
 	/** An agent's mark, in one form: "Agent 1 marked RNA-001:35–52", where `label` is the record's ID. The chip is in the agent tone and has its glyph. */
 	actor?: Extract<Actor, { kind: "agent" }>;
-	/** The tray's selection chip that still follows the person's selection: it says "Selection", has the follow glyph, and its name and tooltip are "Follows your selection until you start typing". */
+	/**
+	 * The tray's selection chip. While it follows the person's selection it has the leading bar, the follow glyph and the words
+	 * "Selection ·", and is named "RNA-001:35–52, follows your selection" (its tooltip: "Follows your selection until you start
+	 * typing"). Once `pinned` it is kept: an ordinary chip, without the bar and the words, named "RNA-001:35–52, kept".
+	 */
 	following?: boolean;
 	/** Smaller, for a line of text. */
 	inline?: boolean;
 	/** The tray's variant: a remove button, 24 px, beside the label. */
 	onRemove?: () => void;
 	removeLabel?: string;
-	/** A selection chip's pin ("Keep this range"): keeps what it holds when the selection changes. Both props together. */
+	/** A selection chip's pin ("Keep this range"): keeps what it holds when the selection changes; the glyph is filled while it does. Both props together. */
 	pinned?: boolean;
 	onPinnedChange?: (pinned: boolean) => void;
 	/** A missing or unresolved chip offers to look again ("Look for notes.md again"). */
@@ -143,17 +199,26 @@ export function RefChip({
 	const text = refStateText(state, version, latest);
 	const record = refLabel(label, range);
 	const agent = Boolean(actor);
-	const shown = actor
-		? `${actorLabel(actor)} marked ${record}`
-		: following
-			? `Selection · ${record}`
-			: record;
+	// A selection chip that is pinned has been kept: it is an ordinary chip, no longer the selection's follower.
+	const follows = following && !pinned;
+	const plain = actor ? `${actorLabel(actor)} marked ${record}` : record;
+	const shown = follows ? `Selection · ${record}` : plain;
+	const name = refName({
+		record,
+		state,
+		version,
+		latest,
+		actor,
+		following,
+		pinned,
+	});
 	// What the agent cannot read is a warning; a missing or unresolved reference can be looked for again.
 	const bad = refUnreadable(state);
 	const retryable = state === "missing" || state === "unresolved";
 	// A chip and its peek show the same kind icon; a range of a record is a region in both.
-	const iconKind: ResourceKind =
-		peek?.kind ?? (range && kind === "record" ? "region" : kind);
+	const isRegion =
+		Boolean(range && kind === "record") || (kind === "selection" && !follows);
+	const iconKind: ResourceKind = peek?.kind ?? (isRegion ? "region" : kind);
 	const followsWords = "Follows your selection until you start typing";
 	const content = peek && {
 		...peek,
@@ -192,7 +257,8 @@ export function RefChip({
 		<button
 			type="button"
 			onClick={onActivate}
-			title={following && !peek ? followsWords : undefined}
+			aria-label={name}
+			title={follows && !peek ? followsWords : undefined}
 			data-slot="ref-chip-main"
 			className={cn(
 				"inline-flex min-h-(--target-min) min-w-0 items-center gap-1 rounded-[5px] pl-1.5 text-chalk hover:bg-ink-4",
@@ -202,28 +268,24 @@ export function RefChip({
 				agent && "text-agent hover:bg-agent-wash",
 			)}
 		>
-			{following ? (
+			{follows ? (
 				<Crosshair aria-hidden className="size-4 shrink-0 text-quiet" />
 			) : agent ? (
 				<ActorGlyph actor={actor as Actor} />
 			) : (
 				<KindIcon kind={iconKind} className="text-quiet" />
 			)}
-			{following && <span className="sr-only">{followsWords}. </span>}
 			<span className="min-w-0 truncate">{shown}</span>
 			{text && (
-				<>
-					<span className="sr-only">, </span>
-					<em
-						className={cn(
-							"inline-flex shrink-0 items-center gap-1 font-normal not-italic",
-							bad ? "text-danger" : "text-quiet",
-						)}
-					>
-						{bad && <TriangleAlert aria-hidden className="size-3.5" />}
-						{text}
-					</em>
-				</>
+				<em
+					className={cn(
+						"inline-flex shrink-0 items-center gap-1 font-normal not-italic",
+						bad ? "text-danger" : "text-quiet",
+					)}
+				>
+					{bad && <TriangleAlert aria-hidden className="size-3.5" />}
+					{text}
+				</em>
 			)}
 		</button>
 	);
@@ -232,23 +294,30 @@ export function RefChip({
 		<span
 			data-slot="ref-chip"
 			data-state={state}
-			data-following={following || undefined}
+			data-following={follows || undefined}
+			data-kept={(following && pinned) || undefined}
 			data-agent={agent || undefined}
 			className={cn(
 				"inline-flex max-w-full items-center rounded-sm border bg-ink-3 align-middle text-xs font-medium forced-colors:[&_svg]:text-[color:CanvasText]",
 				inline ? "min-h-(--target-min)" : "min-h-[26px]",
 				state === "stale"
-					? "border-dashed border-line-2"
+					? "border-dashed border-outline"
 					: bad
 						? "border-danger"
 						: "border-line-2",
-				following &&
+				follows &&
 					"relative border-outline bg-select-wash before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-select before:content-[''] forced-colors:before:bg-[color:Highlight]",
 				agent && "border-agent bg-agent-wash",
 				className,
 			)}
 		>
-			{content ? <PeekCard content={content}>{main}</PeekCard> : main}
+			{content ? (
+				<PeekCard content={content} openOnActivate={bad}>
+					{main}
+				</PeekCard>
+			) : (
+				main
+			)}
 			{onRetry && retryable && (
 				<button
 					type="button"
@@ -267,21 +336,18 @@ export function RefChip({
 					aria-label="Keep this range"
 					title="Keep this range"
 					onClick={() => onPinnedChange(!pinned)}
-					className={cn(
-						small,
-						pinned &&
-							"relative text-chalk after:absolute after:inset-x-1 after:bottom-0 after:h-[2px] after:bg-select after:content-[''] forced-colors:after:bg-[color:Highlight]",
-					)}
+					className={cn(small, pinned && "text-chalk")}
 				>
-					<Pin aria-hidden className="size-3" />
+					<Pin aria-hidden className={cn("size-3", pinned && "fill-current")} />
 				</button>
 			)}
 			{onRemove && (
 				<button
 					type="button"
-					aria-label={removeLabel ?? `Remove ${shown} from the message`}
+					aria-label={removeLabel ?? `Remove ${plain} from the message`}
 					onClick={onRemove}
-					className={cn(small, "mr-0.5")}
+					// 4 px from the pin: two small targets that are not to be mistaken for each other.
+					className={cn(small, "mr-0.5", onPinnedChange && "ml-1")}
 				>
 					<X aria-hidden className="size-3" />
 				</button>
@@ -291,12 +357,12 @@ export function RefChip({
 }
 
 export type RefChipTrayProps = {
-	/** The tray's heading: the owner that takes focus when the last chip goes. */
+	/** The tray's heading: the owner that takes focus when the last chip goes, unless the empty state has an action to take it. */
 	heading: string;
 	chips: (RefChipProps & { id: string })[];
 	/** The host removes the chip; focus then goes to the next chip, else the previous one, else the heading. */
 	onRemove: (id: string) => void;
-	/** The empty state: one sentence and the action that fills it. */
+	/** The empty state: one sentence and the action that fills it ("Add references"). When the last chip goes, focus goes to it. */
 	emptyText?: string;
 	emptyAction?: ReactNode;
 	className?: string;
@@ -304,7 +370,8 @@ export type RefChipTrayProps = {
 
 /**
  * The chips that will go with a message, with their heading. Removing a chip moves focus to the next chip of the tray, else
- * the previous one, else the heading: never to the message field.
+ * the previous one, else the tray's add button (the empty state's action) if it has one, else the heading: never to the
+ * message field.
  */
 export function RefChipTray({
 	heading,
@@ -316,6 +383,7 @@ export function RefChipTray({
 }: RefChipTrayProps) {
 	const headingRef = useRef<HTMLHeadingElement>(null);
 	const listRef = useRef<HTMLUListElement>(null);
+	const emptyRef = useRef<HTMLDivElement>(null);
 	const removed = useRef<number | null>(null);
 
 	useLayoutEffect(() => {
@@ -327,7 +395,11 @@ export function RefChipTray({
 				'[data-slot="ref-chip-main"]',
 			) ?? [],
 		);
-		if (headingRef.current) focusAfterRemoval(mains, index, headingRef.current);
+		const owner =
+			emptyRef.current?.querySelector<HTMLElement>(
+				'[data-slot="ref-chip-tray-action"] :is(button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"]))',
+			) ?? headingRef.current;
+		if (owner) focusAfterRemoval(mains, index, owner);
 	});
 
 	return (
@@ -340,9 +412,11 @@ export function RefChipTray({
 				{heading}
 			</h3>
 			{chips.length === 0 ? (
-				<div className="grid gap-1.5 text-xs">
+				<div ref={emptyRef} className="grid gap-1.5 text-xs">
 					<p className="text-quiet">{emptyText}</p>
-					{emptyAction}
+					<div data-slot="ref-chip-tray-action" className="contents">
+						{emptyAction}
+					</div>
 				</div>
 			) : (
 				<ul ref={listRef} className="m-0 flex list-none flex-wrap gap-1.5 p-0">

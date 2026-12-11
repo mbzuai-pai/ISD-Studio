@@ -198,9 +198,25 @@ function Marks() {
 function Chips() {
 	const [pinned, setPinned] = useState(false);
 	const [said, setSaid] = useState("none");
+	// What a chip that can be read does when it is activated: it opens what it points at, at the version it holds; a version
+	// that is not the newest opens read-only.
+	const opened =
+		(label: string, version?: string, current = true) =>
+		() =>
+			setSaid(
+				current
+					? `opened ${label}`
+					: `opened ${label} at version ${version?.replace(/^v/, "")}, read-only`,
+			);
 	const [trayChips, setTrayChips] = useState<(RefChipProps & { id: string })[]>(
 		[
-			{ id: "a", kind: "record", label: "RNA-001", range: "35–52" },
+			{
+				id: "a",
+				kind: "record",
+				label: "RNA-001",
+				range: "35–52",
+				onActivate: opened("RNA-001:35–52"),
+			},
 			{
 				id: "b",
 				kind: "artifact",
@@ -208,20 +224,26 @@ function Chips() {
 				state: "stale",
 				version: "v2",
 				latest: "v4",
+				onActivate: opened("Figure-2", "v2", false),
 			},
-			{ id: "c", kind: "dataset", label: "rfam-pilot.csv" },
+			{
+				id: "c",
+				kind: "dataset",
+				label: "rfam-pilot.csv",
+				onActivate: opened("rfam-pilot.csv"),
+			},
 		],
 	);
 	return (
 		<Section title="Reference chips">
-			<Row label="The five states of ADR 0003, in plain words: quiet and dashed while the agent can still read what was attached, a warning when it cannot. Point at a chip for its peek.">
+			<Row label="The five states of ADR 0003, in plain words: quiet and dashed while the agent can still read what was attached, a warning when it cannot. Point at a chip for its peek. Activating one that can be read opens what it points at, at the version it holds; activating one that cannot shows its peek and holds it until Escape, a press elsewhere or focus leaving.">
 				<RefChip
 					kind="record"
 					label="RNA-001"
 					range="35–52"
 					version="v3"
 					peek={peekFor("region", "RNA-001:35–52", "v3")}
-					onActivate={() => setSaid("opened RNA-001:35–52")}
+					onActivate={opened("RNA-001:35–52")}
 				/>
 				<RefChip
 					kind="artifact"
@@ -230,6 +252,7 @@ function Chips() {
 					version="v2"
 					latest="v4"
 					peek={peekFor("artifact", "Figure-2", "v2")}
+					onActivate={opened("Figure-2", "v2", false)}
 				/>
 				<RefChip
 					kind="artifact"
@@ -238,6 +261,7 @@ function Chips() {
 					version="v2"
 					latest="deleted"
 					peek={peekFor("artifact", "Figure-2", "v2")}
+					onActivate={opened("Figure-2", "v2", false)}
 				/>
 				<RefChip
 					kind="artifact"
@@ -266,9 +290,22 @@ function Chips() {
 			<Row label="In a line of text">
 				<p className="max-w-[60ch] text-sm leading-7">
 					The stem in{" "}
-					<RefChip inline kind="record" label="RNA-001" range="35–52" /> matches{" "}
-					<RefChip inline kind="pair" label="RNA-004" range="3–21" /> and the
-					run{" "}
+					<RefChip
+						inline
+						kind="record"
+						label="RNA-001"
+						range="35–52"
+						onActivate={opened("RNA-001:35–52")}
+					/>{" "}
+					matches{" "}
+					<RefChip
+						inline
+						kind="pair"
+						label="RNA-004"
+						range="3–21"
+						onActivate={opened("RNA-004:3–21")}
+					/>{" "}
+					and the run{" "}
 					<RefChip
 						inline
 						kind="run"
@@ -276,11 +313,12 @@ function Chips() {
 						state="stale"
 						version="v1"
 						latest="v2"
+						onActivate={opened("Run 7", "v1", false)}
 					/>{" "}
 					changed it.
 				</p>
 			</Row>
-			<Row label="Selection that follows, with its pin; one that was frozen; an agent's mark, in its one form">
+			<Row label="Selection that follows, with its pin (pinned, it is kept: an ordinary chip, the pin filled); a region that was frozen; an agent's mark, in its one form">
 				<RefChip
 					kind="selection"
 					label="RNA-001"
@@ -288,11 +326,13 @@ function Chips() {
 					following
 					pinned={pinned}
 					onPinnedChange={setPinned}
+					onActivate={opened("RNA-001:35–52")}
 					onRemove={() => setSaid("removed the selection chip")}
 				/>
 				<RefChip
 					kind="region"
 					label="RNA-001 Stem 3 · v1"
+					onActivate={opened("RNA-001 Stem 3 · v1")}
 					onRemove={() => undefined}
 				/>
 				<RefChip
@@ -300,6 +340,7 @@ function Chips() {
 					label="RNA-001"
 					range="35–52"
 					actor={agent}
+					onActivate={opened("RNA-001:35–52")}
 					onRemove={() => undefined}
 				/>
 				<RefChip
@@ -307,6 +348,7 @@ function Chips() {
 					label="RNA-004"
 					range="3–21"
 					actor={{ kind: "agent", number: 2, external: true }}
+					onActivate={opened("RNA-004:3–21")}
 					onRemove={() => undefined}
 				/>
 			</Row>
@@ -314,15 +356,22 @@ function Chips() {
 				<RefChip kind="record" label="RNA-001" loading />
 			</Row>
 			<Row label="With its peek: point at it, or move focus to it with Tab">
-				<RefChip kind="record" label="RNA-007" range="35–52" peek={peekSent} />
+				<RefChip
+					kind="record"
+					label="RNA-007"
+					range="35–52"
+					peek={peekSent}
+					onActivate={opened("RNA-007:35–52")}
+				/>
 				<RefChip
 					kind="record"
 					label="RNA-001"
 					peek={peekRna001}
+					onActivate={opened("RNA-001")}
 					onRemove={() => undefined}
 				/>
 			</Row>
-			<Row label="Tray: remove a chip and focus goes to the next, else the previous, else the heading">
+			<Row label="Tray: remove a chip and focus goes to the next, else the previous, else the add button (else the heading)">
 				<div className="w-full max-w-[420px] rounded-md border border-line bg-ink-2 p-2">
 					<RefChipTray
 						heading="Context"
@@ -341,8 +390,14 @@ function Chips() {
 											kind: "record",
 											label: "RNA-001",
 											range: "35–52",
+											onActivate: opened("RNA-001:35–52"),
 										},
-										{ id: "b", kind: "dataset", label: "rfam-pilot.csv" },
+										{
+											id: "b",
+											kind: "dataset",
+											label: "rfam-pilot.csv",
+											onActivate: opened("rfam-pilot.csv"),
+										},
 									])
 								}
 							>

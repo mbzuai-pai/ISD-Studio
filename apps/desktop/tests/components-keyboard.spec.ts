@@ -59,6 +59,169 @@ test.describe("reference chips and peeks", () => {
 			});
 	});
 
+	test("every chip that can be read opens what it points at, at the version it holds; Last action says which", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const chips = section(page, DARK, "Reference chips");
+		const button = (name: string) =>
+			chips.getByRole("button", { name, exact: true }).first();
+		const last = said(page, "Reference chips");
+		// Neighbours differ, so that a chip that did nothing would leave the previous words standing.
+		const cases: [string, string][] = [
+			["RNA-001:35–52", "opened RNA-001:35–52"],
+			[
+				"Figure-2, older, version 2, now version 4",
+				"opened Figure-2 at version 2, read-only",
+			],
+			["RNA-004:3–21", "opened RNA-004:3–21"],
+			[
+				"Figure-2, version 2, deleted since",
+				"opened Figure-2 at version 2, read-only",
+			],
+			[
+				"Run 7, older, version 1, now version 2",
+				"opened Run 7 at version 1, read-only",
+			],
+			["RNA-001:35–52, follows your selection", "opened RNA-001:35–52"],
+			["RNA-001 Stem 3 · v1", "opened RNA-001 Stem 3 · v1"],
+			["Agent 1, RNA-001:35–52", "opened RNA-001:35–52"],
+			["RNA-007:35–52", "opened RNA-007:35–52"],
+		];
+		for (const [name, words] of cases) {
+			// The last chip's words equal the one before: put something else there first.
+			await chips
+				.getByRole("button", { name: "Look for notes.md again" })
+				.click();
+			await expect(last).toHaveText("Last action: looked for notes.md again");
+			await button(name).click();
+			await expect(last, name).toHaveText(`Last action: ${words}`);
+		}
+		// With the keyboard: Enter on a stale chip.
+		await button("Figure-2, older, version 2, now version 4").focus();
+		await page.keyboard.press("Enter");
+		await expect(last).toHaveText(
+			"Last action: opened Figure-2 at version 2, read-only",
+		);
+	});
+
+	test("a chip that cannot be read shows its peek when it is activated, and holds it until Escape, a press elsewhere or focus leaving", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const chips = section(page, DARK, "Reference chips");
+		const gone = chips.getByRole("button", {
+			name: "Figure-2, version 2, no longer kept",
+			exact: true,
+		});
+		const missing = chips.getByRole("button", {
+			name: "notes.md, file not found",
+			exact: true,
+		});
+		// Focus put there by script opens nothing; Enter shows it at once, and the pointer elsewhere does not close it.
+		await gone.focus();
+		await expect(tooltip(page)).toHaveCount(0);
+		await page.keyboard.press("Enter");
+		await expect(tooltip(page)).toBeVisible();
+		await expect(tooltip(page)).toContainText("no longer kept");
+		await page.mouse.move(2, 2);
+		await page.waitForTimeout(600);
+		await expect(tooltip(page)).toBeVisible();
+		// It never takes focus.
+		await expect.poll(() => focused(page)).toMatchObject({ tag: "button" });
+
+		// Escape closes it, and focus stays on the chip; activating again is asking again.
+		await page.keyboard.press("Escape");
+		await expect(tooltip(page)).toHaveCount(0);
+		await expect(gone).toBeFocused();
+		await page.keyboard.press("Enter");
+		await expect(tooltip(page)).toBeVisible();
+		// Activating it once more closes it.
+		await page.keyboard.press("Enter");
+		await expect(tooltip(page)).toHaveCount(0);
+
+		// A press elsewhere closes it.
+		await missing.click();
+		await expect(tooltip(page)).toBeVisible();
+		await expect(tooltip(page)).toContainText("Studio cannot find notes.md");
+		await page.mouse.click(2, 2);
+		await expect(tooltip(page)).toHaveCount(0);
+
+		// Focus leaving closes it, and only one peek is open at a time.
+		await missing.focus();
+		await page.keyboard.press("Enter");
+		await expect(tooltip(page)).toBeVisible();
+		await page.keyboard.press("Shift+Tab");
+		await expect(tooltip(page)).toHaveCount(0);
+		await gone.focus();
+		await page.keyboard.press("Enter");
+		await expect(tooltip(page)).toHaveCount(1);
+	});
+
+	test('a kept selection looks and reads kept: the bar and "Selection ·" go, the pin is filled, and it keeps one name', async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const chips = section(page, DARK, "Reference chips");
+		const following = chips.getByRole("button", {
+			name: "RNA-001:35–52, follows your selection",
+			exact: true,
+		});
+		const shell = (button: Locator) =>
+			button.locator('xpath=ancestor::*[@data-slot="ref-chip"]');
+		const pin = chips.getByRole("button", { name: "Keep this range" });
+		const bar = (button: Locator) =>
+			shell(button).evaluate((el) => getComputedStyle(el, "::before").content);
+		const filled = () =>
+			pin.locator("svg").evaluate((el) => getComputedStyle(el).fill);
+
+		await expect(following).toContainText("Selection ·");
+		await expect(shell(following)).toHaveAttribute("data-following", "true");
+		expect(await bar(following)).not.toBe("none");
+		await expect(pin).toHaveAttribute("aria-pressed", "false");
+		expect(await filled()).toBe("none");
+
+		await pin.click();
+		const kept = chips.getByRole("button", {
+			name: "RNA-001:35–52, kept",
+			exact: true,
+		});
+		await expect(kept).toBeVisible();
+		await expect(kept).not.toContainText("Selection");
+		await expect(shell(kept)).not.toHaveAttribute("data-following");
+		expect(await bar(kept)).toBe("none");
+		// One name for the pin, in both states, and its state in aria-pressed; the glyph is filled while it keeps.
+		await expect(pin).toHaveAttribute("aria-pressed", "true");
+		await expect(
+			chips.getByRole("button", { name: "Keep this range", exact: true }),
+		).toHaveCount(1);
+		expect(await filled()).not.toBe("none");
+		// Its remove button names the range, not the words that are gone.
+		await expect(
+			shell(kept).getByRole("button", {
+				name: "Remove RNA-001:35–52 from the message",
+			}),
+		).toBeVisible();
+
+		await pin.click();
+		await expect(following).toBeVisible();
+		await expect(pin).toHaveAttribute("aria-pressed", "false");
+	});
+
+	test("the pin and the remove button are 4 px apart", async ({ page }) => {
+		await openGallery(page);
+		const chips = section(page, DARK, "Reference chips");
+		const chip = chips
+			.locator('[data-slot="ref-chip"]')
+			.filter({ has: page.getByRole("button", { name: "Keep this range" }) });
+		const [pin, remove] = await Promise.all([
+			chip.getByRole("button", { name: "Keep this range" }).boundingBox(),
+			chip.getByRole("button", { name: /^Remove / }).boundingBox(),
+		]);
+		expect(pin && remove).toBeTruthy();
+		if (pin && remove) expect(remove.x - (pin.x + pin.width)).toBeCloseTo(4, 0);
+	});
+
 	test("a peek opens when a navigation key brings focus, never takes focus, and Escape closes it for good", async ({
 		page,
 	}) => {
@@ -415,7 +578,7 @@ test.describe("reference chips and peeks", () => {
 			});
 	});
 
-	test("removing a chip moves focus to the next chip, else the previous one, else the heading", async ({
+	test("removing a chip moves focus to the next chip, else the previous one, else the add button", async ({
 		page,
 	}) => {
 		await openGallery(page);
@@ -448,7 +611,7 @@ test.describe("reference chips and peeks", () => {
 				text: expect.stringContaining("RNA-001:35–52"),
 			});
 
-		// The only one: the tray's heading, never the page.
+		// The only one: the tray's add button, never the page.
 		await remove("RNA-001:35–52").focus();
 		await page.keyboard.press("Enter");
 		await expect(
@@ -456,7 +619,7 @@ test.describe("reference chips and peeks", () => {
 		).toBeVisible();
 		await expect
 			.poll(() => focused(page))
-			.toMatchObject({ tag: "h3", text: "Context" });
+			.toMatchObject({ tag: "button", text: "Add references" });
 		expect((await ring(page.locator(":focus"))).style).toBe("solid");
 	});
 });

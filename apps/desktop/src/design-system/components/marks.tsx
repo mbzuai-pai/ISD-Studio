@@ -123,8 +123,9 @@ export function UnseenMark({
 }) {
 	const title = changedTitle(actor, { unseen: true, verb });
 	const name = unseenName(actor, verb);
+	// A picture of words that something else says still has its tooltip for the pointer.
 	const words = decorative
-		? ({ "aria-hidden": true } as const)
+		? ({ "aria-hidden": true, title } as const)
 		: ({ role: "img", "aria-label": name, title } as const);
 	if (hasGlyphMark(actor))
 		return (

@@ -20,7 +20,7 @@ import {
 import { cn } from "@/lib/utils";
 import { focusAfterRemoval, focusWithRing } from "../focus";
 import { removeKey } from "../shortcuts";
-import type { Actor } from "./actors";
+import { type Actor, actorLabel } from "./actors";
 import { KindIcon, type ResourceKind } from "./kinds";
 import {
 	type ChangeVerb,
@@ -28,6 +28,7 @@ import {
 	HighlightBadge,
 	LoadingWord,
 	UnseenMark,
+	unseenName,
 } from "./marks";
 import { useDelayedFlag } from "./useDelayedFlag";
 
@@ -68,10 +69,14 @@ export type ListRowProps = {
 	className?: string;
 };
 
+/** "v4" is "version 4" when it is spoken; any other meta is read as it is written. */
+const metaWords = (meta: string) =>
+	/^v\d+$/i.test(meta) ? `version ${meta.slice(1)}` : meta;
+
 /**
  * One row. Used inside `ListRows`, which makes it an option of a list box with a roving tab stop; Enter, Space and a
- * click activate it. Its accessible name is what it shows: the name, "in view", the badge, the meta and the unseen mark's
- * words ("Changed by Agent 1 · not yet viewed").
+ * click activate it. Its accessible name says what it shows, the visible words first and each fact once, and the marks are
+ * pictures of the words in it: "Figure-2, in view, version 4, changed by Agent 1, not yet viewed".
  */
 export function ListRow({
 	id,
@@ -89,9 +94,20 @@ export function ListRow({
 }: ListRowProps) {
 	const roving = useContext(RovingContext);
 	const ownPrefix = useId();
+	const words = [
+		name,
+		inView ? "in view" : null,
+		pointed ? `pointed out by ${actorLabel(pointed)}` : null,
+		meta ? metaWords(meta) : null,
+		trailing === undefined ? null : String(trailing),
+		unseen ? unseenName(unseen.actor, unseen.verb) : null,
+	]
+		.filter((word) => word !== null && word !== "")
+		.join(", ");
 	return (
 		<div
 			role="option"
+			aria-label={words}
 			id={`${roving?.prefix ?? ownPrefix}-${id}`}
 			data-row-id={id}
 			aria-selected={selected}
@@ -129,7 +145,9 @@ export function ListRow({
 					in view
 				</span>
 			)}
-			{pointed && <HighlightBadge actor={pointed} className="order-4" />}
+			{pointed && (
+				<HighlightBadge decorative actor={pointed} className="order-4" />
+			)}
 			{meta && (
 				<span className="order-5 ml-auto shrink-0 pl-2 text-2xs font-normal tabular-nums text-quiet">
 					{meta}
@@ -143,6 +161,7 @@ export function ListRow({
 			{/* Last in the page, first on the screen: the name reads the visible words first and the mark's words after them. */}
 			{unseen && (
 				<UnseenMark
+					decorative
 					actor={unseen.actor}
 					verb={unseen.verb}
 					className="order-1"

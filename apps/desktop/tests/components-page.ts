@@ -137,9 +137,9 @@ export function probe(root: Locator): Promise<Probes> {
 				layers: layersOf(el.parentElement),
 			});
 		}
-		// Selection and state bars (a selected row, the selected tab, a chip that follows, a pinned chip) are a pseudo-element drawn over the part's own ground, never a shadow, so that forced colours keeps them.
+		// Selection and state bars (a selected row, the selected tab, a chip that follows) are a pseudo-element drawn over the part's own ground, never a shadow, so that forced colours keeps them.
 		for (const el of rootElement.querySelectorAll(
-			'[role="option"][aria-selected="true"], [data-selected], [data-slot="ref-chip"][data-following], [aria-pressed="true"]',
+			'[role="option"][aria-selected="true"], [data-selected], [data-slot="ref-chip"][data-following]',
 		)) {
 			if (!visible(el)) continue;
 			const bar = (["::before", "::after"] as const)
@@ -151,9 +151,9 @@ export function probe(root: Locator): Promise<Probes> {
 				layers: layersOf(el),
 			});
 		}
-		// Outlines that carry a state: a chip that follows, one that cannot be found, an agent's mark, an error box.
+		// Outlines that carry a state: a chip that follows, an older one (dashed), one that cannot be found, an agent's mark, an error box.
 		for (const el of rootElement.querySelectorAll(
-			'[data-slot="ref-chip"][data-following], [data-slot="ref-chip"][data-state="missing"], [data-slot="ref-chip"][data-state="unresolved"], [data-slot="ref-chip"][data-agent], [role="alert"]',
+			'[data-slot="ref-chip"][data-following], [data-slot="ref-chip"][data-state="stale"], [data-slot="ref-chip"][data-state="missing"], [data-slot="ref-chip"][data-state="unresolved"], [data-slot="ref-chip"][data-agent], [role="alert"]',
 		)) {
 			const s = getComputedStyle(el);
 			if (!visible(el) || s.borderTopWidth === "0px") continue;

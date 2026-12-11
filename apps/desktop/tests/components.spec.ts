@@ -257,25 +257,26 @@ test.describe("names and sizes", () => {
 			).toBeAttached();
 			await expect(
 				section(page, name, "List row").getByRole("option", {
-					name: "Figure-2 v4 changed by Agent 1, not yet viewed",
+					name: "Figure-2, version 4, changed by Agent 1, not yet viewed",
 				}),
 			).toBeVisible();
 
 			// A reference that is not current says so in plain words, in its name.
 			const chips = section(page, name, "Reference chips");
 			for (const label of [
-				"Figure-2 , older · v2, now v4",
-				"Figure-2 , v2 · deleted since",
-				"Figure-2 , v2 no longer kept",
-				"notes.md , file not found",
-				"RNA-009:1–20 , not found in this project",
+				"Figure-2, older, version 2, now version 4",
+				"Figure-2, version 2, deleted since",
+				"Figure-2, version 2, no longer kept",
+				"notes.md, file not found",
+				"RNA-009:1–20, not found in this project",
 			])
 				await expect(
-					chips.getByRole("button", { name: label }).first(),
+					chips.getByRole("button", { name: label, exact: true }).first(),
 				).toBeVisible();
 			await expect(
 				chips.getByRole("button", {
-					name: /^Follows your selection until you start typing\. Selection · RNA-001:35–52/,
+					name: "RNA-001:35–52, follows your selection",
+					exact: true,
 				}),
 			).toBeVisible();
 			await expect(
@@ -284,6 +285,24 @@ test.describe("names and sizes", () => {
 			await expect(
 				chips.getByRole("button", { name: "Look for notes.md again" }),
 			).toHaveAttribute("title", "Look for notes.md again");
+		});
+
+		test(`no name in the gallery has a space before a comma or says one fact twice (${name})`, async ({
+			page,
+		}) => {
+			await openGallery(page);
+			const tree = await panel(page, name).ariaSnapshot();
+			const names = [...tree.matchAll(/^\s*- (?:\w+) "([^"]*)"/gm)].map(
+				(m) => m[1],
+			);
+			expect(names.length).toBeGreaterThan(60);
+			expect(names.filter((n) => /\s,/.test(n))).toEqual([]);
+			// A name is a few clauses, and no clause is repeated in it ("changed by Agent 1, ..., changed by Agent 1").
+			const repeated = names.filter((n) => {
+				const clauses = n.split(", ").map((part) => part.trim());
+				return new Set(clauses).size !== clauses.length;
+			});
+			expect(repeated).toEqual([]);
 		});
 
 		test(`targets are at least 24 px, and the minimum sizes are minimums (${name})`, async ({
@@ -506,13 +525,15 @@ for (const { name } of themes) {
 				const option = list.getByRole("option", {
 					name: new RegExp(`^${row}`),
 				});
-				// The row's name carries the words once, and the mark is the only place they are drawn.
+				// The row's name carries the words once, at its end, after a comma; the mark is a picture of them: hidden from
+				// assistive technology, with the words as its tooltip.
 				await expect(option).toHaveAccessibleName(
-					new RegExp(`^${row}.*${words}`),
+					new RegExp(`^${row}, .*${words}$`),
 				);
 				const marks = option.locator('[data-slot="unseen-mark"]');
 				await expect(marks).toHaveCount(1);
-				await expect(marks).toHaveAttribute("aria-label", words);
+				await expect(marks).toHaveAttribute("aria-hidden", "true");
+				await expect(marks).not.toHaveAttribute("aria-label");
 				await expect(marks).toHaveAttribute("title", tip);
 				await expect(marks).toHaveAttribute("data-shape", shape);
 				// The mark is the first thing in the row, before the name, and nothing is drawn after the meta.
@@ -831,12 +852,10 @@ for (const { name } of themes) {
 				all.graphics.filter((g) => what.test(g.what)).length;
 			expect(count(/unseen-mark/)).toBeGreaterThanOrEqual(4);
 			expect(count(/^change-marker/)).toBeGreaterThanOrEqual(2);
-			// A selected row (three), the selected tab, the chip that follows, a pinned chip.
+			// A selected row (three), the selected tab, the chip that follows.
 			expect(count(/^bar of list-row/)).toBeGreaterThanOrEqual(3);
 			expect(count(/^bar of div/)).toBeGreaterThanOrEqual(2);
-			expect(
-				count(/^bar of ref-chip .*Follows your selection/),
-			).toBeGreaterThanOrEqual(1);
+			expect(count(/^bar of ref-chip .*Selection ·/)).toBeGreaterThanOrEqual(1);
 			// The unsaved dot on a tab's close button.
 			expect(count(/^span ""/)).toBeGreaterThanOrEqual(1);
 			// The mark on the list button of a strip whose unseen tab is out of sight is drawn too.
@@ -1108,18 +1127,56 @@ for (const { name } of themes) {
 			}
 		});
 
+		test("the dashed border of a reference that is older is drawn in the outline colour and can be seen (3:1)", async ({
+			page,
+		}) => {
+			await openGallery(page);
+			const chips = section(page, name, "Reference chips");
+			const seen = await probe(chips);
+			const dashed = seen.graphics.filter((g) =>
+				/^outline of ref-chip .*(older ·|deleted since)/.test(g.what),
+			);
+			// The two chips of the first row, and the one in a line of text that is older.
+			expect(dashed.length).toBeGreaterThanOrEqual(2);
+			for (const g of dashed)
+				expect(ratio(g.fg, g.layers), g.what).toBeGreaterThanOrEqual(3);
+			const border = await chips
+				.locator('[data-slot="ref-chip"][data-state="stale"]')
+				.first()
+				.evaluate((el) => {
+					const s = getComputedStyle(el);
+					const probeEl = document.createElement("span");
+					probeEl.style.borderTop = "1px solid var(--outline)";
+					el.append(probeEl);
+					const outline = getComputedStyle(probeEl).borderTopColor;
+					probeEl.remove();
+					return {
+						style: s.borderTopStyle,
+						colour: s.borderTopColor,
+						outline,
+					};
+				});
+			expect(border.style).toBe("dashed");
+			expect(border.colour).toBe(border.outline);
+		});
+
 		test("an agent's mark has one form, with the record's ID, and ranges use one dash", async ({
 			page,
 		}) => {
 			await openGallery(page);
 			const chips = section(page, name, "Reference chips");
-			for (const label of [
-				"Agent 1 marked RNA-001:35–52",
-				"Agent 2 (external) marked RNA-004:3–21",
-			])
-				await expect(
-					chips.getByRole("button", { name: label, exact: true }),
-				).toBeVisible();
+			// The name is the agent and then the record; the words on the chip say it in one clause.
+			for (const [label, words] of [
+				["Agent 1, RNA-001:35–52", "Agent 1 marked RNA-001:35–52"],
+				[
+					"Agent 2 (external), RNA-004:3–21",
+					"Agent 2 (external) marked RNA-004:3–21",
+				],
+			]) {
+				const chip = chips.getByRole("button", { name: label, exact: true });
+				await expect(chip).toBeVisible();
+				await expect(chip).toContainText(words);
+			}
 			// Every range on the page has an en dash, and no digit is joined to a digit with a hyphen.
 			const text = await panel(page, name).textContent();
 			expect(text).not.toMatch(/\d-\d/);
