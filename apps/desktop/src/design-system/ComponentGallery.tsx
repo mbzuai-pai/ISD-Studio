@@ -1430,6 +1430,27 @@ function Rows() {
 						</ListRows>
 					</div>
 					<Said text={said} ref={explorerSaid} />
+					<div className="grid gap-1">
+						<div className="text-2xs text-quiet">
+							A count after the name: a count of 0 is a count, drawn and named
+						</div>
+						<div className="rounded-md border border-line bg-ink-2 p-1">
+							<ListRows label="Counts">
+								<ListRow
+									id="count-open"
+									name="Open comments"
+									kind="file"
+									trailing={3}
+								/>
+								<ListRow
+									id="count-none"
+									name="Resolved comments"
+									kind="file"
+									trailing={0}
+								/>
+							</ListRows>
+						</div>
+					</div>
 					<button
 						type="button"
 						className="inline-flex min-h-(--control-min-height-sm) w-fit items-center rounded-md border border-line-2 bg-ink-3 px-2.5 text-xs font-medium text-chalk hover:bg-ink-4"

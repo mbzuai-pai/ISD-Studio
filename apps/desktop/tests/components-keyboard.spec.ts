@@ -2584,6 +2584,43 @@ test.describe("list rows", () => {
 // A placeholder keeps its room from the first frame (docs/design/design-system.md, section 6: a skeleton of its own shape after
 // 200 ms). The skeleton is drawn after 200 ms, so these read what follows at about 60 ms, before it, and at 450 ms, after it.
 // A run that stalled past 150 ms before the first reading says nothing and is made again.
+	test("a count of 0 after a row's name is drawn and named; a count never leaves a bare digit beside the name", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const counts = section(page, DARK, "List row").getByRole("listbox", {
+			name: "Counts",
+		});
+		await expect(counts.getByRole("option")).toHaveCount(2);
+		await expect(
+			counts.getByRole("option", { name: "Open comments, 3", exact: true }),
+		).toHaveCount(1);
+		const zero = counts.getByRole("option", {
+			name: "Resolved comments, 0",
+			exact: true,
+		});
+		await expect(zero).toHaveCount(1);
+		// The 0 is in the trailing slot, at the row's end, and is not a loose piece of text between the icon and the name.
+		const parts = await zero.evaluate((row) => {
+			const loose = [...row.childNodes].filter(
+				(node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim(),
+			);
+			const slot = [...row.children].find(
+				(el) => el.textContent?.trim() === "0",
+			);
+			const name = row.querySelector("span.truncate") as HTMLElement;
+			return {
+				loose: loose.length,
+				slotRight: slot?.getBoundingClientRect().right ?? 0,
+				nameRight: name.getBoundingClientRect().right,
+				rowRight: row.getBoundingClientRect().right,
+			};
+		});
+		expect(parts.loose).toBe(0);
+		expect(parts.slotRight).toBeGreaterThan(parts.nameRight);
+		expect(parts.rowRight - parts.slotRight).toBeLessThan(16);
+	});
+
 test.describe("loading keeps its room", () => {
 	type Reading = { early: Box; late: Box; waited: number };
 	type Box = {

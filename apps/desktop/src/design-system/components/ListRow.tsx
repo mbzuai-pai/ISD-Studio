@@ -102,6 +102,8 @@ export function ListRow({
 }: ListRowProps) {
 	const roving = useContext(RovingContext);
 	const ownPrefix = useId();
+	// A count of 0 is a count: it is drawn and named, and only an absent or an empty trailing is not.
+	const hasTrailing = trailing !== undefined && trailing !== "";
 	// What is on the row is in its name, in the order it is read, and each fact once: the row in view has no unseen mark.
 	const mark = inView ? undefined : unseen;
 	const word = mark ? unseenWord(mark.verb) : null;
@@ -115,7 +117,7 @@ export function ListRow({
 			: markName,
 		pointed ? pointsHere(pointed) : null,
 		meta ? metaWords(meta) : null,
-		trailing === undefined ? null : String(trailing),
+		hasTrailing ? String(trailing) : null,
 	]
 		.filter((word) => word !== null && word !== "")
 		.join(", ");
@@ -176,7 +178,7 @@ export function ListRow({
 					{meta}
 				</span>
 			)}
-			{trailing && (
+			{hasTrailing && (
 				<span className={cn("order-6 shrink-0", !meta && "ml-auto")}>
 					{trailing}
 				</span>
