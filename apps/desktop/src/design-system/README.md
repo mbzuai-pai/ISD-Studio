@@ -24,12 +24,13 @@ documents disagree, the documents are right. The component kit is still in `src/
   SVG, through `var(--name)`. Never write a hex value in a component.
 - The theme is the `data-theme` attribute on the root element, `dark` or `light`. Without it the dark theme applies. A subtree may carry
   its own `data-theme`: a figure for publication draws in `data-theme="light"` in either theme.
-- A colour that names a step of the project's ramp (`--select`, `--ring`, `--accent-hover`, the `--heat-*`, `--div-pos-*` and `--chart-1`
-  stops) is declared again for every `[data-project]`, so that it resolves against that project's ramp. Three values are literals and
-  belong to the project's own blocks: `--accent-2` and `--select-wash` in the project's block, and, in light, `--accent-press` and
-  `--heat-2`. The generic light block carries RiboLoop's values for the last two (`#d25766`, and `#ed7d86`, the midpoint of ramp-2 and
+- `--select` (the person's selection on the interface), `--select-wash` and `--ring` (the focus ring) are neutral: `--chalk` and a grey
+  lift, in both themes, whatever the project. A colour that names a step of the project's ramp (`--accent-hover`, the `--heat-*`,
+  `--div-pos-*` and `--chart-1` stops) is declared again for every `[data-project]`, so that it resolves against that project's ramp.
+  Three values are literals and belong to the project's own blocks: `--accent-2` in the project's block, and, in light, `--accent-press`
+  and `--heat-2`. The generic light block carries RiboLoop's values for the last two (`#d25766`, and `#ed7d86`, the midpoint of ramp-2 and
   ramp-3 in OKLab); a project with another ramp declares its own in a `[data-theme="light"] [data-project="…"]` block, as the `riboloop`
-  blocks do for `--accent-2`, `--select-wash` and `--heat-2`. They are literals, and not `color-mix()`, so that no webview needs to
+  blocks do for `--accent-2` and `--heat-2`. They are literals, and not `color-mix()`, so that no webview needs to
   support it and the canvas code and the tests can read the token values as text.
 - A `data-theme="dark"` block that holds a `[data-project]` block inside a light page is not supported: both light descendant selectors match
   it and the later, light, one wins. A light block inside a dark page works, with or without a project block.
@@ -110,7 +111,7 @@ focus styles, the helpers and the theme.
 This work is version 1 code that assumes a dark ground, or parts of the specification that need the shell. Each item belongs to piece 3
 (B03, with the light theme), where the document puts it, and must be done before the default theme preference becomes `system`.
 
-- Charts and bars that draw with `--ramp-1` or `--ramp-2` move to `--select`, the chart slots or the heat tokens: the loss, interval,
+- Charts and bars that draw with `--ramp-1` or `--ramp-2` move to the chart slots or the heat tokens (`--select` is neutral now): the loss, interval,
   observed-against-predicted and split charts, the Atlas track fill, the class bar on Projects, the file drop, the progress fill and the
   sidebar's gradients. Each needs a decision about which chart slot or token it takes.
 - Focus rings drawn as translucent shadows (`focus-visible:ring-2 focus-visible:ring-ring/60`, 19 places in version 1) become the outline

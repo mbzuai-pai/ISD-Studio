@@ -53,9 +53,9 @@ const documented: Record<Theme, Record<string, string>> = {
 		"--accent-press": r3,
 		"--on-accent": "#111013",
 		"--accent-2": "#f8858d",
-		"--select": r1,
-		"--select-wash": "#2a1f24",
-		"--ring": r1,
+		"--select": "#f3f1ee",
+		"--select-wash": "#322f39",
+		"--ring": "#f3f1ee",
 		"--on-data-light": "#ffffff",
 		"--on-data-dark": "#000000",
 		"--success": "#6fbf8f",
@@ -102,9 +102,9 @@ const documented: Record<Theme, Record<string, string>> = {
 		"--accent-press": "#d25766",
 		"--on-accent": "#111013",
 		"--accent-2": "#ad3448",
-		"--select": r5,
-		"--select-wash": "#fbe9ea",
-		"--ring": r5,
+		"--select": "#18161b",
+		"--select-wash": "#e1ded9",
+		"--ring": "#18161b",
 		"--on-data-light": "#ffffff",
 		"--on-data-dark": "#000000",
 		"--success": "#1b6f44",
@@ -235,13 +235,15 @@ for (const theme of themes) {
 			expect(wrong).toEqual([]);
 		});
 
-		test("a project that brings its own ramp gets its own selection, ring, hover and chart stops", async ({
+		test("a project that brings its own ramp gets its own hover and chart stops, and keeps a neutral selection and ring", async ({
 			page,
 		}) => {
 			await load(page, theme);
 			const got = await colours(page, "custom", [
 				"--select",
+				"--select-wash",
 				"--ring",
+				"--chalk",
 				"--accent-hover",
 				"--accent-press",
 				"--chart-1",
@@ -256,8 +258,6 @@ for (const theme of themes) {
 			const expected: Record<string, string> =
 				theme === "dark"
 					? {
-							"--select": step(1),
-							"--ring": step(1),
 							"--accent-hover": step(2),
 							"--accent-press": step(3),
 							"--chart-1": documented.dark["--accent"],
@@ -267,8 +267,6 @@ for (const theme of themes) {
 							"--div-pos-4": step(2),
 						}
 					: {
-							"--select": step(5),
-							"--ring": step(5),
 							"--accent-hover": step(3),
 							"--accent-press": "#d25766",
 							"--chart-1": step(4),
@@ -280,6 +278,14 @@ for (const theme of themes) {
 			const wrong = Object.entries(expected)
 				.filter(([name, value]) => hex(got[name]) !== value)
 				.map(([name, value]) => `${name} is ${hex(got[name])}, not ${value}`);
+			// The person's selection and the focus ring are neutral: no ramp, a project's or the built-in one, reaches them.
+			for (const name of ["--select", "--ring"])
+				if (hex(got[name]) !== hex(got["--chalk"]))
+					wrong.push(`${name} is ${hex(got[name])}, not --chalk`);
+			if (hex(got["--select-wash"]) !== documented[theme]["--select-wash"])
+				wrong.push(
+					`--select-wash is ${hex(got["--select-wash"])}, not ${documented[theme]["--select-wash"]}`,
+				);
 			expect(wrong).toEqual([]);
 		});
 
@@ -441,20 +447,23 @@ for (const theme of themes) {
 						`--on-accent on ${bg}: ${got.toFixed(2)}, the document says ${onAccent[i]}`,
 					);
 			});
-			// The focus ring against the four grounds: at least 10.7 (dark) and 4.6 (light).
+			// The focus ring is --chalk: against the four grounds and the two washes, at least 11.6 (dark) and 13.3 (light).
 			const ring = Math.min(
-				...ground.map((bg) => contrast(c["--ring"], c[bg])),
+				...[...ground, "--select-wash", "--agent-wash"].map((bg) =>
+					contrast(c["--ring"], c[bg]),
+				),
 			);
-			if (ring < { dark: 10.7, light: 4.6 }[theme])
+			if (ring < { dark: 11.6, light: 13.3 }[theme])
 				differs.push(`--ring is ${ring.toFixed(2)} at its lowest`);
-			// Quieter words on the washes: 5.7 and 5.8 on the light ones.
-			if (theme === "light") {
+			// Quieter words on the washes: 5.5 and 6.7 (dark), 5.0 and 5.8 (light).
+			{
 				const washes = ["--select-wash", "--agent-wash"].map((bg) =>
 					contrast(c["--quiet"], c[bg]),
 				);
-				if (washes.some((w, i) => Math.abs(w - [5.7, 5.8][i]) > 0.05))
+				const doc = { dark: [5.5, 6.7], light: [5.0, 5.8] }[theme];
+				if (washes.some((w, i) => Math.abs(w - doc[i]) > 0.05))
 					differs.push(
-						`quieter words on the light washes: ${washes.map((w) => w.toFixed(2))}`,
+						`quieter words on the washes: ${washes.map((w) => w.toFixed(2))}`,
 					);
 			}
 			// The primary action's fill on the light surface is 3.6:1: acceptable because its label identifies it.

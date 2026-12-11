@@ -196,7 +196,7 @@ A v1 page does not fit a tab unchanged. Its `Workbench` layout becomes two colum
 The ISD token names stay as they are; they come from the shared ISD design tokens, and v1 components use them. A light theme gives the same names light values, so `--ink` means "the ground" in both themes.
 
 - The theme is the `data-theme` attribute on the root element, `dark` or `light`. It follows the operating system until the person pins one in Settings. Tailwind's `dark` variant, which v1 keys to the `.dark` class, is keyed to the same attribute. The shell sets the attribute and the window's background colour before the first paint, so a light window never starts dark.
-- Light values are declared for `[data-theme="light"]` and for `[data-theme="light"] [data-project]`, because a project block sets `--accent`, `--accent-2`, `--ring` and the ramp on its own element and would otherwise keep its dark values. A project that brings its own ramp gives `--accent-2`, `--select-wash` and the heat stops for both themes.
+- Light values are declared for `[data-theme="light"]` and for `[data-theme="light"] [data-project]`, because a project block sets `--accent`, `--accent-2` and the ramp on its own element and would otherwise keep its dark values. A project that brings its own ramp gives `--accent-2` and the heat stops for both themes. The selection and the focus ring take nothing from it: they are neutral (section 5.3).
 - Only the shell reads the theme, to set `color-scheme`, the toaster's theme and the window's theme. No component tests which theme is active. A component that draws on a canvas or reads tokens in script uses the `useTheme()` hook of the design-system folder, which watches the attribute, and draws again when it changes.
 
 | Role | Token | Dark | Light |
@@ -216,9 +216,9 @@ The ISD token names stay as they are; they come from the shared ISD design token
 | Primary action, pressed (new) | `--accent-press` | `--ramp-3` | `#d25766` |
 | Words on the primary action (new) | `--on-accent` | `#111013` | `#111013` |
 | Small coloured words, links | `--accent-2` | `#f8858d` | `#ad3448` |
-| Selection on the interface (new) | `--select` | `--ramp-1` | `--ramp-5` |
-| Selection wash (new) | `--select-wash` | `#2a1f24` | `#fbe9ea` |
-| Focus ring | `--ring` | `--ramp-1` | `--ramp-5` |
+| Selection on the interface (new) | `--select` | `--chalk` | `--chalk` |
+| Selection wash (new) | `--select-wash` | `#322f39` | `#e1ded9` |
+| Focus ring | `--ring` | `--chalk` | `--chalk` |
 | Letters on painted data (new) | `--on-data-light`, `--on-data-dark` | `#ffffff`, `#000000` | `#ffffff`, `#000000` |
 | Success | `--success` | `#6fbf8f` | `#1b6f44` |
 | Warning | `--warning` | `#e2ad5a` | `#855600` |
@@ -241,24 +241,24 @@ Measured contrast (WCAG 2 ratio) against ground, surface, well and pressed well,
 | Danger | 6.9, 6.5, 6.0, 5.4 | 5.6, 6.2, 5.2, 4.6 | 4.5 |
 | Agent tone | 8.6, 8.1, 7.5, 6.7 | 6.5, 7.2, 6.0, 5.4 | 4.5 |
 | Control outline | 4.1, 3.9, 3.6, 3.2 | 3.8, 4.3, 3.5, 3.2 | 3 |
-| Focus ring, solid | at least 10.7 | at least 4.6 | 3 |
+| Focus ring, solid (`--chalk`; on the grounds and both washes) | at least 11.6 | at least 13.3 | 3 |
 | Words on `--accent`, its hovered fill and its pressed fill | 5.2, 8.5, 5.9 | 5.2, 5.9, 4.8 | 4.5 |
 
-Words and quieter words also pass on both washes (quieter words on the light washes: 5.7 and 5.8).
+Words and quieter words also pass on both washes, the selection wash first: words at 11.6 and 14.2 in dark and 13.4 and 15.5 in light, quieter words at 5.5 and 6.7 in dark and 5.0 and 5.8 in light. `--accent-2` passes on the selection wash as well (5.5 in dark, 4.7 in light). The selection wash measures 1.26:1 (dark) and 1.12:1 (light) against a hovered row, `--ink-3`: it is a lift and not a signal, and the full-height bar is what tells a selected row from a hovered one.
 
 Five things follow from the measurements:
 
 - `--outline` is new because the v1 input outline, `--line-2`, measures 2.0:1 on the surface, under the 3:1 that a control's boundary needs. Inputs, checkboxes and other controls whose edge is their only boundary take `--outline`; `--line-2` stays for popover edges, which a shadow also marks.
 - `--on-accent` is new because v1 writes the primary action's label in `--ink`, which becomes a light colour in the light theme.
 - `--accent-hover` and `--accent-press` are new because v1's button names ramp steps directly, and the light pressed step, `--ramp-4`, would leave its label at 4.2:1.
-- The primary action's fill measures 3.6:1 on the light surface and less on the light wells. That is acceptable because its label, at 5.2:1, identifies it; a control drawn only as a ramp-coloured shape uses `--select` instead.
-- The two washes are close to their surfaces and to each other, so a wash never carries meaning alone (section 5.3).
+- The primary action's fill measures 3.6:1 on the light surface and less on the light wells. That is acceptable because its label, at 5.2:1, identifies it; a control drawn only as a shape takes `--outline`.
+- The two washes are close to their surfaces and to each other, so a wash never carries meaning alone (section 5.3). The selection wash is neutral on purpose: the first readers took a rose selected row and a rose focus ring for errors, and readers of a neutral selection did not.
 
 **States every control has.** Hovered: the well, or `--ink-4` on a well. Pressed: `--ink-4`. Disabled: quieter words on the well, a hairline edge, the not-allowed cursor, and its reason beside it or in its description; it stays focusable (`aria-disabled`) so that the reason can be read. On, for a toggle: the well, a 2 px bar in `--select` on one edge, and `aria-pressed`; never the wash alone. Text selection (`::selection`) is `--accent` at 38 % in both themes, as in v1.
 
 ### 5.2. The colour roles
 
-- **The colour line (kept).** The ramp is reserved for data, for the person's selection and active state on the interface, and for the single primary action of a view. A project can bring its own ramp through `[data-project]`.
+- **The colour line (kept, narrowed).** The ramp is reserved for data and for the single primary action of a view; links and text selection (`::selection`) also use it. It no longer marks the person's selection or keyboard focus on the interface: those are neutral (section 5.3), so that a rose never says "error" where it means "picked". A project can bring its own ramp through `[data-project]`.
 - **The agent tone (new).** One provider-neutral colour for what an agent did or is doing: the chips of its marks, its change markers and unseen dots, its working indicator and its name in History. It always comes with the `Sparkles` glyph or the word "Agent", never fills a button and never encodes data. Against either accent token it is at least 20 ΔE away (OKLab distance × 100) under normal vision and 16 under simulated colour-vision deficiency. It is close to two chart colours, the violet (8.5 ΔE) and the blue arm of the signed scale (5.4 ΔE), and a line in it disappears against bright heat cells. So on data an agent mark is never a fill (section 5.3).
 - **Status (kept).** Success, warning and danger always carry an icon or a word, and never serve as a series colour.
 - **Runtimes are named in words.** Studio shows no provider logo and no provider colour, and names a runtime as ADR 0001 allows.
@@ -267,15 +267,16 @@ The limits of 20 and 16 ΔE here, and of 8 and 15 in section 7, were chosen: 8 i
 
 ### 5.3. Selection, focus and marks
 
-A selected thing looks different on the interface and on data, because on data the ramp is already in use: `--select` is itself a heat stop, and a selection drawn in it would vanish on cells of that value.
+Selection and keyboard focus are neutral: on the interface they take `--chalk` (as `--select` and `--ring`), and on data they were already a `--chalk` line. The ramp is not used for them: it carries the data, the primary action and the links, and a rose that marks a selected row or a focus ring reads as an error. A selected thing still looks different on the interface and on data, because on data a fill under it would change the values it covers.
 
 | | On the interface: rows, chips, text | On data: bases, residues, cells, bars, points |
 | --- | --- | --- |
-| The person's selection | `--select-wash` with a 2 px bar in `--select` on the leading edge; text keeps its colour | A 2 px `--chalk` line between two 1 px `--ink-2` casings, around each run of selected items. No fill, so the values under it keep their colour. Where the view has an axis or a ruler, a bracket on it in `--chalk` as well. |
-| Keyboard focus | A 2 px outline in `--ring` with a 2 px gap | The **position cursor**: four corner brackets in the same three lines, just outside the item or the run it is on (four arcs around a round mark), and a caret on the ruler where there is one. A closed outline is always a selection; corners are always the cursor. |
+| The person's selection | `--select-wash` with a 2 px bar in `--select` (`--chalk`) on the leading edge; text keeps its colour | A 2 px `--chalk` line between two 1 px `--ink-2` casings, around each run of selected items. No fill, so the values under it keep their colour. Where the view has an axis or a ruler, a bracket on it in `--chalk` as well. |
+| Keyboard focus | A 2 px outline in `--ring` (`--chalk`) with a 2 px gap | The **position cursor**: four corner brackets in the same three lines, just outside the item or the run it is on (four arcs around a round mark), and a caret on the ruler where there is one. A closed outline is always a selection; corners are always the cursor. |
 | An agent mark | `--agent-wash` with the `Sparkles` glyph and a chip "Agent · *session*" | The same three lines, dashed 4 px on and 4 px off, with the chip "Agent · *session*" beside them. The agent tone is in the chip only. Never a fill. |
 | A change marker | A 3 px bar in the actor's colour on the trailing edge of the changed row or line | The same bar on the trailing edge of the changed track or panel, or a corner tag on a figure |
 
+- Selection and focus share a colour on the interface and differ by shape: the focus ring is an outline with a gap around the whole control, and a selected row is a bar flush with one edge and a wash. A control that is both shows both.
 - An outline encloses each run of neighbouring items as one shape, not each base. The chalk line always meets its own casings at 15.9:1 or more, so the outline shows whatever lies inside and outside it; the token test checks that pair and the chalk line against the surface. Where an agent mark and the selection overlap, the mark's lines run 4 px outside the selection's along the part they share, so both show.
 - **Letters on painted data** take `--on-data-light` or `--on-data-dark`, whichever has the higher contrast with the fill. Pure white and pure black are used because one of them reaches at least 4.58:1 on any colour at all, which the two word colours do not (they leave `--ramp-4` near 4.1:1). On the fills defined here the lowest is 4.65:1. A letter is drawn only at 10 px or larger; smaller, the mark carries no letter, and the readout line and the table view give it.
 - Every base in a 2D drawing has a 1 px edge in `--outline`, so that one painted with `--heat-0` still shows. The 3D model draws its lowest stop in `--outline` instead of `--heat-0` for the same reason, and uses its library's own selection highlight where that passes the same test; D09 checks this when it chooses the library. The legend shows the lowest stop as the model draws it.
@@ -419,10 +420,10 @@ The target is WCAG 2.2 level AA in both themes, checked in every interface issue
 ## 9. Implementation
 
 - **Home.** `apps/desktop/src/design-system/` (plan section 12) holds the tokens, the shadcn/ui primitives and the kit. The v1 `styles/` and `components/` folders move there in B03, and the kit's README stays its reference.
-- **Token changes.** Added: the light values, `--outline`, `--on-accent`, `--accent-hover`, `--accent-press`, `--select`, `--select-wash`, `--on-data-light`, `--on-data-dark`, `--agent`, `--agent-wash`, `--shadow-pop`, `--scrim`, `--heat-0` to `--heat-6`, `--div-neg-1` to `-4` and `--div-pos-1` to `-4`. Changed: the top bar from 48 to 40 px, the rail from 56 to 48, the sidebar from 232 to 248. Nothing is removed or renamed. The light values and the agent tone are offered to the shared ISD design tokens, which own the ISD names.
+- **Token changes.** Added: the light values, `--outline`, `--on-accent`, `--accent-hover`, `--accent-press`, `--select`, `--select-wash`, `--on-data-light`, `--on-data-dark`, `--agent`, `--agent-wash`, `--shadow-pop`, `--scrim`, `--heat-0` to `--heat-6`, `--div-neg-1` to `-4` and `--div-pos-1` to `-4`. Changed: `--ring`, from a ramp step to `--chalk`; the top bar from 48 to 40 px, the rail from 56 to 48, the sidebar from 232 to 248. Nothing is removed or renamed. The light values and the agent tone are offered to the shared ISD design tokens, which own the ISD names.
 - **v1 code that assumes a dark ground.** Components that use tokens need no change. B03 updates the rest together with the light theme, so that no v1 page ships unreadable in light:
   - the button, which names `--ramp-2` and `--ramp-3` for its hovered and pressed fills and takes `--accent-hover` and `--accent-press`;
-  - charts and bars that draw with `--ramp-1` or `--ramp-2` (the loss, interval, observed-against-predicted and split charts, the Atlas track fill, the class bar on Projects, the file drop, the progress fill, the sidebar), which move to `--select`, the chart slots or the heat tokens;
+  - charts and bars that draw with `--ramp-1` or `--ramp-2` (the loss, interval, observed-against-predicted and split charts, the Atlas track fill, the class bar on Projects, the file drop, the progress fill, the sidebar), which move to the chart slots or the heat tokens (`--select` is neutral and no longer a ramp step);
   - the two heat scales (Atlas and Train), which move to the heat tokens and draw again on a theme change;
   - focus rings drawn as translucent shadows, which become the outline of section 8, and input outlines, which take `--outline`;
   - the fixed dark settings: the `dark` class and `color-scheme` on the page, the toaster's theme, the popover shadow and the scrims;
