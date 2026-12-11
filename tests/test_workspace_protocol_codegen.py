@@ -149,6 +149,13 @@ def test_an_object_lists_required_properties_first_and_marks_the_rest_optional()
         },
         {"type": "array"},
         {},
+        {
+            "anyOf": [{"type": "string"}],
+            "type": "object",
+            "properties": {"a": {"type": "string"}},
+        },
+        {"$ref": "#/$defs/X", "properties": {"a": {"type": "string"}}},
+        {"enum": ["a"], "type": "array", "items": {"type": "string"}},
     ],
 )
 def test_the_generator_stops_at_what_it_does_not_understand(

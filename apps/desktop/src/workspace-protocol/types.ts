@@ -28,7 +28,7 @@ export type Command = {
 	/** The operation, such as `artifacts.register`. */
 	op: string;
 	/** Every resource the command changes or depends on, pinned: the stale check. */
-	targets?: ResourceRef[];
+	targets?: Target[];
 	/** Advisory: the latest revision the caller saw. */
 	base_rev?: number | null;
 	/** The operation's arguments. */
@@ -188,6 +188,14 @@ export type SelectionShape = {
 	coords: (number | number[])[];
 };
 
+/** A reference in a command: unknown fields are errors here, as in the command. */
+export type Target = {
+	/** `isd://<project>/<kind>/<id>[…][?v=<version>]` or `isd:<kind>/<id>[…]`. */
+	uri: string;
+	/** Display text, such as `RNA-001:35-52`. Not part of the identity. */
+	label?: string | null;
+};
+
 /** The person's selection, or a frozen copy of it. */
 export type WorkspaceSelection = {
 	/** `current`, or the ULID of a frozen selection. */
@@ -215,6 +223,10 @@ export type WorkspaceState = {
 	follow_paused: boolean;
 	/** The person's; the only current selection. */
 	selection: WorkspaceSelection | null;
+	/**
+	 * The marks that have not been dismissed. A dismissed mark leaves the state; the
+	 * revision that dismissed it stays in the log.
+	 */
 	marks: Mark[];
 };
 

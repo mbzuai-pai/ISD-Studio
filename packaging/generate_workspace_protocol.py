@@ -118,6 +118,18 @@ def type_of(node: dict[str, Any], where: str, indent: str = "") -> str:
     )
     if unknown:
         raise ValueError(f"{where}: unsupported keyword {min(unknown)!r}")
+    # A node that is a reference, a union or a constant, and also has the structure of an
+    # object or an array, would lose one of the two without this check.
+    shapes = {"$ref", "allOf", "anyOf", "const", "enum"} & set(node)
+    structure = {"properties", "items", "additionalProperties"} & set(node)
+    if (
+        len(shapes) > 1
+        or (shapes and structure)
+        or (shapes & {"$ref", "allOf", "anyOf"} and "type" in node)
+    ):
+        raise ValueError(
+            f"{where}: {sorted(shapes | structure)} together are unsupported"
+        )
     if "$ref" in node:
         prefix = "#/$defs/"
         if not node["$ref"].startswith(prefix):

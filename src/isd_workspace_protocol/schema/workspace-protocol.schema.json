@@ -77,7 +77,7 @@
         "targets": {
           "description": "Every resource the command changes or depends on, pinned: the stale check.",
           "items": {
-            "$ref": "#/$defs/ResourceRef"
+            "$ref": "#/$defs/Target"
           },
           "type": "array"
         },
@@ -684,6 +684,33 @@
       "title": "SelectionShape",
       "type": "object"
     },
+    "Target": {
+      "additionalProperties": false,
+      "description": "A reference in a command: unknown fields are errors here, as in the command.",
+      "properties": {
+        "uri": {
+          "description": "``isd://<project>/<kind>/<id>[…][?v=<version>]`` or ``isd:<kind>/<id>[…]``.",
+          "type": "string"
+        },
+        "label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Display text, such as ``RNA-001:35-52``. Not part of the identity."
+        }
+      },
+      "required": [
+        "uri"
+      ],
+      "title": "Target",
+      "type": "object"
+    },
     "WorkspaceSelection": {
       "description": "The person's selection, or a frozen copy of it.",
       "properties": {
@@ -784,6 +811,7 @@
           "description": "The person's; the only current selection."
         },
         "marks": {
+          "description": "The marks that have not been dismissed. A dismissed mark leaves the state; the\nrevision that dismissed it stays in the log.",
           "items": {
             "$ref": "#/$defs/Mark"
           },

@@ -57,6 +57,7 @@ def test_a_command_is_the_adr_example() -> None:
         {"op": "Artifacts.Register"},
         {"base_rev": -1},
         {"targets": [{"uri": f"{ISD}/file/.."}]},
+        {"targets": [{"uri": f"{ISD}/file/a.svg", "v": "absent"}]},
         {"surprise": True},
     ],
 )

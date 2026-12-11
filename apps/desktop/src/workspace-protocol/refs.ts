@@ -133,12 +133,14 @@ function checkFilePath(path: string) {
 	const parts = path.split("/");
 	if (
 		path.startsWith("/") ||
+		path.includes("\\") ||
+		/^[A-Za-z]:/.test(path) ||
 		path.includes("\0") ||
 		parts.some((p) => p === "" || p === "." || p === "..")
 	)
 		throw new RefError(
 			"bad_file_path",
-			`A file path is relative and has no empty, '.' or '..' segment: ${JSON.stringify(path)}`,
+			`A file path is relative, written with '/', and has no drive, NUL, or empty, '.' or '..' segment: ${JSON.stringify(path)}`,
 		);
 }
 
@@ -152,6 +154,12 @@ function checkResidue(text: string) {
 }
 
 function checkId(kind: string, value: string) {
+	// A file path says so itself.
+	if (kind !== "file" && value.includes("\0"))
+		throw new RefError(
+			"bad_id",
+			`An ID has no NUL character: ${JSON.stringify(value)}`,
+		);
 	let ok: boolean;
 	if (
 		["dataset", "artifact", "experiment", "job", "row", "point"].includes(kind)
@@ -175,7 +183,7 @@ function checkId(kind: string, value: string) {
 	} else if (kind === "file") {
 		checkFilePath(value);
 		ok = true;
-	} else ok = value !== ""; // record, model, sae: any non-empty text
+	} else ok = value !== ""; // record, model, sae: any non-empty text (see refs.py)
 	if (!ok)
 		throw new RefError(
 			"bad_id",
@@ -188,8 +196,11 @@ function checkVersion(path: Segment[], version: string, raw: boolean): string {
 	const allowed = VERSIONS[first];
 	if (allowed.includes("opaque")) {
 		const text = raw ? decode(version, "A version") : version;
-		if (text === "")
-			throw new RefError("bad_version", "A version is not empty");
+		if (text === "" || text.includes("\0"))
+			throw new RefError(
+				"bad_version",
+				"A version is not empty and has no NUL",
+			);
 		return text;
 	}
 	if (
@@ -282,7 +293,14 @@ export function parseRef(text: string): ParsedRef {
 					"bad_id",
 					`A residue is <chain>:<from>-<to>: ${JSON.stringify(rawId)}`,
 				);
-			id = `${decode(rawId.slice(0, colon), "A chain ID")}:${decode(rawId.slice(colon + 1), "A range")}`;
+			const chain = decode(rawId.slice(0, colon), "A chain ID");
+			const range = decode(rawId.slice(colon + 1), "A range");
+			if (range.includes(":"))
+				throw new RefError(
+					"bad_id",
+					`A residue is <chain>:<from>-<to>: ${JSON.stringify(rawId)}`,
+				);
+			id = `${chain}:${range}`;
 		} else id = decode(rawId, "An ID");
 		path.push({ kind, id });
 	}

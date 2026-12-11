@@ -12,7 +12,7 @@ from typing import Any
 from pydantic import BaseModel
 from pydantic.json_schema import models_json_schema
 
-from isd_workspace_protocol.commands import Command, CommandError, Result
+from isd_workspace_protocol.commands import Command, CommandError, Result, Target
 from isd_workspace_protocol.refs import ResourceRef
 from isd_workspace_protocol.revisions import Revision
 from isd_workspace_protocol.state import (
@@ -49,6 +49,7 @@ MODELS: tuple[type[BaseModel], ...] = (
     WorkspaceState,
     WorkspaceView,
     Command,
+    Target,
     CommandError,
     Result,
     Revision,

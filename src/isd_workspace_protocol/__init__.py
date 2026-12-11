@@ -23,6 +23,7 @@ from isd_workspace_protocol.commands import (
     ErrorCode,
     Result,
     ResultStatus,
+    Target,
 )
 from isd_workspace_protocol.json_schema import (
     MODELS,
@@ -96,6 +97,7 @@ __all__ = [
     "Revision",
     "Segment",
     "SelectionShape",
+    "Target",
     "Ulid",
     "WorkspaceSelection",
     "WorkspaceState",

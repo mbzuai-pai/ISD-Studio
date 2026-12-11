@@ -2,7 +2,7 @@
 
 from typing import Annotated, Any, Final, Literal
 
-from pydantic import Field, StringConstraints, model_validator
+from pydantic import ConfigDict, Field, StringConstraints, model_validator
 
 from isd_workspace_protocol.base import (
     PROTOCOL_VERSION,
@@ -20,6 +20,7 @@ __all__ = [
     "ErrorCode",
     "Result",
     "ResultStatus",
+    "Target",
 ]
 
 ErrorCode = Literal[
@@ -57,6 +58,12 @@ Operation = Annotated[
 ]
 
 
+class Target(ResourceRef):
+    """A reference in a command: unknown fields are errors here, as in the command."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
 class Command(RequestModel):
     """A change to state Studio holds, sent to ``POST /workspace/projects/{project}/commands``."""
 
@@ -65,7 +72,7 @@ class Command(RequestModel):
     """Chosen by the caller: the idempotency key. A retry resends the identical body."""
     op: Operation
     """The operation, such as ``artifacts.register``."""
-    targets: list[ResourceRef] = Field(default_factory=list)
+    targets: list[Target] = Field(default_factory=list)
     """Every resource the command changes or depends on, pinned: the stale check."""
     base_rev: int | None = Field(default=None, ge=0)
     """Advisory: the latest revision the caller saw."""

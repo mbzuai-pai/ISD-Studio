@@ -15,7 +15,8 @@ and in the vectors.
 What the parser accepts
 -----------------------
 * Only unreserved characters (``A-Z a-z 0-9 - . _ ~``) and ``%XX`` escapes appear in an
-  ID or a revision. The grammar's own delimiters (``/``, ``?``, the ``:`` of a residue
+  ID or in a model's or SAE's version (a revision, a fingerprint and ``absent`` are
+  written exactly). The grammar's own delimiters (``/``, ``?``, the ``:`` of a residue
   and of ``sha256:``) are literal; any other character must be escaped.
 * Escapes are decoded with either case of hex digit, and an escape of an unreserved
   character is accepted (``%41`` is ``A``). The canonical spelling written back has
@@ -25,9 +26,18 @@ What the parser accepts
 * An ID that is ``.`` or ``..`` is an ID, never a dot segment; its canonical spelling is
   ``%2E`` or ``%2E%2E``.
 
+* No ID holds a NUL character. A file path is also the same on every system: it holds
+  no backslash and does not begin with a drive (``C:``), because on Windows those name
+  absolute paths or other folders, and a reference is read on other machines than the
+  one that wrote it.
+
 What it does not check: whether the resource exists, whether a region lies within its
 sequence, or whether a file path stays inside the folder after symlinks are resolved.
 Those need the project and belong to the service.
+
+A model's or SAE's ID is any non-empty text, so it may hold ``/`` or ``..``. It names an
+entry, never a place: whatever resolves it looks it up among the installed models (or
+the SAE catalogue) and never builds a path from it.
 """
 
 import re
@@ -68,6 +78,8 @@ _INDEX_RE = re.compile(r"0|" + _INT)
 _ULID_RE = re.compile(r"[0-7][0-9A-HJKMNP-TV-Z]{25}")
 _UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _RANGE_RE = re.compile(rf"({_INT})-({_INT})")
+# A Windows drive ("C:"), which makes a path absolute or relative to a drive there.
+_DRIVE_RE = re.compile(r"[A-Za-z]:")
 # An author residue number, negative or not, with an optional insertion code: 52A, -3.
 _RESIDUE_NUMBER = r"(?:0|-?[1-9][0-9]{0,14})[A-Za-z]?"
 _RESIDUE_RANGE_RE = re.compile(rf"({_RESIDUE_NUMBER})-({_RESIDUE_NUMBER})")
@@ -201,10 +213,17 @@ def _decode(raw: str, what: str) -> str:
 
 def _file_path(path: str) -> None:
     parts = path.split("/")
-    if path.startswith("/") or "\0" in path or any(p in ("", ".", "..") for p in parts):
+    if (
+        path.startswith("/")
+        or "\\" in path
+        or _DRIVE_RE.match(path) is not None
+        or "\0" in path
+        or any(p in ("", ".", "..") for p in parts)
+    ):
         raise RefError(
             "bad_file_path",
-            f"A file path is relative and has no empty, '.' or '..' segment: {path!r}",
+            "A file path is relative, written with '/', and has no drive, NUL, "
+            f"or empty, '.' or '..' segment: {path!r}",
         )
 
 
@@ -219,6 +238,8 @@ def _residue(text: str) -> None:
 
 def _check_id(kind: str, value: str) -> None:
     """The rules of one kind's ID, on the decoded text."""
+    if kind != "file" and "\0" in value:  # a file path says so itself
+        raise RefError("bad_id", f"An ID has no NUL character: {value!r}")
     if kind in ("dataset", "artifact", "experiment", "job", "row", "point"):
         ok = _INT_RE.fullmatch(value) is not None
     elif kind == "feature":
@@ -239,7 +260,7 @@ def _check_id(kind: str, value: str) -> None:
     elif kind == "file":
         _file_path(value)
         ok = True
-    else:  # record, model, sae: any non-empty text
+    else:  # record, model, sae: any non-empty text (see the module docstring)
         ok = value != ""
     if not ok:
         raise RefError("bad_id", f"{value!r} is not a valid {kind} ID")
@@ -253,8 +274,8 @@ def _check_version(path: tuple[Segment, ...], version: str, raw: bool) -> str:
     allowed = _VERSIONS[path[0].kind if path else None]
     if _OPAQUE in allowed:
         text = _decode(version, "A version") if raw else version
-        if text == "":
-            raise RefError("bad_version", "A version is not empty")
+        if text == "" or "\0" in text:
+            raise RefError("bad_version", "A version is not empty and has no NUL")
         return text
     if (
         (_REVISION in allowed and _REVISION_RE.fullmatch(version))
@@ -321,7 +342,13 @@ def parse_ref(text: str) -> ParsedRef:
                 raise RefError(
                     "bad_id", f"A residue is <chain>:<from>-<to>: {raw_id!r}"
                 )
-            value = _decode(chain, "A chain ID") + ":" + _decode(span, "A range")
+            chain_text = _decode(chain, "A chain ID")
+            range_text = _decode(span, "A range")
+            if ":" in range_text:
+                raise RefError(
+                    "bad_id", f"A residue is <chain>:<from>-<to>: {raw_id!r}"
+                )
+            value = chain_text + ":" + range_text
         else:
             value = _decode(raw_id, "An ID")
         path.append(Segment(kind, value))
