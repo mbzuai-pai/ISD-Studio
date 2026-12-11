@@ -33,7 +33,10 @@ never the bytes. Other bytes, another file at the path, or none, and a lock that
 held make the owner write nothing more and report the project read-only
 (:class:`StoreReadOnly`); it can still read. When a file that was replaced is closed, the
 owner's ``-wal`` is moved aside (``studio.sqlite3-wal.replaced-<UTC time>``) and never
-checkpointed into it. An owner that is killed after a restore cannot do this. A reader of
+checkpointed into it: a snapshot is held across the close so that SQLite, which checkpoints
+when its last connection closes, does not; where the restored file and the log cannot be
+read together (it has more pages than the owner's) no snapshot can be held, and the log is
+copied aside and emptied instead. An owner that is killed after a restore cannot do this. A reader of
 another process that has the deleted ``-shm`` mapped keeps a stale index until it connects again
 (``ProjectStore``'s readers connect for each call).
 
@@ -70,6 +73,7 @@ import logging
 import os
 import re
 import secrets
+import shutil
 import sqlite3
 import sys
 import threading
@@ -1077,7 +1081,9 @@ class ProjectStore:
         connection closes. Another read transaction is held while the connection closes,
         so that SQLite does not take its connection for the last one, and then the WAL is
         moved aside (kept, under a name SQLite does not use) so that no reader pairs it
-        with the restored file.
+        with the restored file. Where no snapshot can be held (the restored file has more
+        pages than the log says the owner's has, and a read then finds the pair damaged),
+        the log is copied aside and emptied first (:meth:`_empty_the_wal`).
         """
         with self._lock:
             db = self._db
@@ -1086,6 +1092,7 @@ class ProjectStore:
             reason = self._reason or self._find_replacement()
             replaced = reason is not None and reason.startswith("replaced")
             holder = self._hold_a_snapshot() if replaced else None
+            kept = self._empty_the_wal() if replaced and holder is None else None
             try:
                 if reason is None and self._truncate_wal(db):
                     self._leave_wal_mode(db)
@@ -1098,7 +1105,7 @@ class ProjectStore:
                     if holder is not None:
                         holder.close()
             if replaced:
-                self._set_the_wal_aside()
+                self._set_the_wal_aside(kept)
 
     def _hold_a_snapshot(self) -> sqlite3.Connection | None:
         """A read-only connection inside a read transaction, or None if there is none to
@@ -1115,7 +1122,43 @@ class ProjectStore:
             return None
         return db
 
-    def _set_the_wal_aside(self) -> None:
+    def _empty_the_wal(self) -> Path | None:
+        """Keep the owner's log under the name it is set aside by, and empty the open one.
+
+        When the last connection closes, SQLite reads the log's frames and writes them into
+        the file. For a file that was replaced that must not happen, and a held snapshot
+        prevents it only where the pair of file and log can be read. An empty log has no
+        frames: the checkpoint finds nothing to read and writes nothing. Returns where the
+        log was kept, or None if there was none of the owner's to keep.
+        """
+        wal = self.path.with_name(STORE_FILE + "-wal")
+        try:
+            info = os.stat(wal)
+        except OSError:
+            return None
+        if self._wal_identity != (info.st_dev, info.st_ino):
+            # Not the owner's own: the person restored the log with the file.
+            return None
+        aside = self._aside_name(wal)
+        kept: Path | None = aside
+        try:
+            shutil.copyfile(wal, aside)
+        except OSError:
+            # The restored file comes before the owner's last commits: they are lost.
+            log.exception("Could not keep a copy of %s", wal)
+            kept = None
+        try:
+            os.truncate(wal, 0)
+        except OSError:
+            log.exception("Could not empty %s", wal)
+        return kept
+
+    @staticmethod
+    def _aside_name(wal: Path) -> Path:
+        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
+        return wal.with_name(f"{wal.name}.replaced-{stamp}")
+
+    def _set_the_wal_aside(self, kept: Path | None = None) -> None:
         wal = self.path.with_name(STORE_FILE + "-wal")
         try:
             info = os.stat(wal)
@@ -1123,10 +1166,12 @@ class ProjectStore:
             return
         if self._wal_identity != (info.st_dev, info.st_ino):
             return  # not the owner's own: the person restored the log with the file
-        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
-        aside = wal.with_name(f"{wal.name}.replaced-{stamp}")
+        aside = kept or self._aside_name(wal)
         try:
-            os.replace(wal, aside)
+            if kept is None:
+                os.replace(wal, aside)
+            else:
+                wal.unlink()  # what is left is empty: its frames are in ``kept``
             wal.with_name(STORE_FILE + "-shm").unlink(missing_ok=True)
         except OSError:
             log.exception("Could not move %s aside", wal)

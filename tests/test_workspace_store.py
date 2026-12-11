@@ -1304,6 +1304,66 @@ def test_a_wal_that_is_not_the_owners_is_left_where_it_is(
     assert not list((folder / ".isd").glob("studio.sqlite3-wal.replaced-*"))
 
 
+def owner_whose_log_has_no_page_1(folder: Path, lock: OwnerLock) -> ProjectStore:
+    """An owner whose file was checkpointed and whose log holds only rewrites of pages the
+    file already has: the file did not grow, so the header on page 1 was not written again."""
+    owner = ProjectStore.open_owner(folder, lock)
+    with owner.change_state() as change:
+        change.put("k", {"v": "a" * 100})
+    assert owner._db is not None
+    owner._db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+    owner._remember_the_file()  # a checkpoint outside a commit, as a test
+    with owner.change_state() as change:
+        change.put("k", {"v": "b" * 100})
+    return owner
+
+
+def test_a_larger_backup_restored_over_the_file_is_not_written_into_when_the_owner_closes(
+    folder: Path, lock: OwnerLock, tmp_path: Path
+) -> None:
+    """SQLite checkpoints the log into the file when the last connection closes, and a
+    snapshot is held so that this is not the last. Where the log has no copy of page 1 (no
+    commit since the last checkpoint grew the file) and the restored file has more pages
+    than the owner's, no snapshot can be read ("malformed"), and the close would write the
+    owner's pages into the backup and cut it to the owner's size."""
+    backup, lineage, rev = make_backup(tmp_path, "B")
+    owner = owner_whose_log_has_no_page_1(folder, lock)
+    assert backup.stat().st_size > db_path(folder).stat().st_size
+    restore_in_place(backup, folder)
+    wal = folder / ".isd" / "studio.sqlite3-wal"
+    owners_log = wal.read_bytes()
+    assert owner.check() == "replaced"
+    owner.close()
+    assert db_path(folder).read_bytes() == backup.read_bytes()  # the backup, as it was
+    kept = list((folder / ".isd").glob("studio.sqlite3-wal.replaced-*"))
+    assert (
+        len(kept) == 1 and kept[0].read_bytes() == owners_log
+    )  # the owner's log is kept
+    assert not wal.exists()
+    info = peek(folder)
+    assert info is not None and (info.lineage, info.rev) == (lineage, rev)
+    assert values(folder) == {"B": 200}
+
+
+def test_a_log_that_is_not_the_owners_is_left_alone_when_no_snapshot_can_be_held(
+    folder: Path, lock: OwnerLock, tmp_path: Path
+) -> None:
+    """The person restored the log with a larger file: it is theirs, and is not emptied."""
+    backup, _, _ = make_backup(tmp_path, "B")
+    owner = owner_whose_log_has_no_page_1(folder, lock)
+    wal = folder / ".isd" / "studio.sqlite3-wal"
+    wal_copy = tmp_path / "restoring-wal"
+    shutil.copy2(wal, wal_copy)
+    restore_by_rename(backup, folder, tmp_path)
+    os.replace(wal_copy, wal)  # a different file at the path
+    expected = wal.read_bytes()
+    assert expected
+    owner.close()
+    assert wal.read_bytes() == expected
+    assert db_path(folder).read_bytes() == backup.read_bytes()
+    assert not list((folder / ".isd").glob("studio.sqlite3-wal.replaced-*"))
+
+
 def test_a_commit_is_synced_before_it_is_acknowledged_in_either_journal_mode(
     folder: Path, tmp_path: Path, lock: OwnerLock
 ) -> None:
