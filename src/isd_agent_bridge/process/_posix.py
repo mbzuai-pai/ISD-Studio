@@ -77,8 +77,29 @@ def _die_with_the_parent() -> Callable[[], None] | None:
     return hook
 
 
+def may_signal(number: int) -> bool:
+    """False for a number whose signal would reach more than the one process or group recorded.
+
+    That is 0 and the negatives (this process's group, or, for ``killpg``, one other
+    process), 1 (init, or the container's), this service's own process and its own group.
+    Every function here that signals or probes by number starts with this check, so that no
+    caller, and no record read from disk, can make the layer signal them.
+    """
+    return (
+        type(number) is int
+        and number > 1
+        and number
+        not in (
+            os.getpid(),
+            os.getpgrp(),
+        )
+    )
+
+
 def signal_group(pgid: int, sig: signal.Signals) -> bool:
     """Send ``sig`` to a group. False when no such group exists or it is not ours to signal."""
+    if not may_signal(pgid):
+        return False
     try:
         os.killpg(pgid, sig)
     except (ProcessLookupError, PermissionError):
@@ -87,6 +108,8 @@ def signal_group(pgid: int, sig: signal.Signals) -> bool:
 
 
 def signal_process(pid: int, sig: signal.Signals) -> bool:
+    if not may_signal(pid):
+        return False
     try:
         os.kill(pid, sig)
     except (ProcessLookupError, PermissionError):
@@ -96,6 +119,8 @@ def signal_process(pid: int, sig: signal.Signals) -> bool:
 
 def group_exists(pgid: int) -> bool:
     """True while any process, a zombie too, is in the group."""
+    if not may_signal(pgid):
+        return False
     try:
         os.killpg(pgid, 0)
     except ProcessLookupError:
@@ -243,7 +268,12 @@ def _linux_boot_time() -> float | None:
 
 
 async def end_group(pgid: int, *, grace: float, poll: float = 0.05) -> bool:
-    """``SIGTERM`` to a group, then ``SIGKILL`` after ``grace`` seconds. True when it is gone."""
+    """``SIGTERM`` to a group, then ``SIGKILL`` after ``grace`` seconds. True when it is gone.
+
+    False, and nothing sent, for a number that ``may_signal`` refuses.
+    """
+    if not may_signal(pgid):
+        return False
     if not signal_group(pgid, signal.SIGTERM):
         return not group_exists(pgid)
     deadline = time.monotonic() + grace
@@ -257,36 +287,15 @@ async def end_group(pgid: int, *, grace: float, poll: float = 0.05) -> bool:
     return not group_exists(pgid)
 
 
-def process_exists(pid: int) -> bool:
+def is_session_leader(pid: int) -> bool:
+    """True when ``pid`` leads a session, as every runtime the layer started does.
+
+    A process that leads a session leads a group with the same ID, which nothing else can
+    join; a process that leads only a group may have been put there by anything.
+    """
     try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
-
-
-async def end_process(pid: int, *, grace: float, poll: float = 0.05) -> bool:
-    """End one process that is not a group leader: ``SIGTERM``, then ``SIGKILL`` after ``grace``."""
-    if not signal_process(pid, signal.SIGTERM):
-        return not process_exists(pid)
-    deadline = time.monotonic() + grace
-    while process_exists(pid) and time.monotonic() < deadline:
-        await asyncio.sleep(poll)
-    if process_exists(pid):
-        signal_process(pid, signal.SIGKILL)
-        deadline = time.monotonic() + 2.0
-        while process_exists(pid) and time.monotonic() < deadline:
-            await asyncio.sleep(poll)
-    return not process_exists(pid)
-
-
-def is_group_leader(pid: int) -> bool:
-    """True when ``pid`` leads a group, as a runtime started in a session of its own does."""
-    try:
-        return os.getpgid(pid) == pid
-    except ProcessLookupError:
+        return os.getsid(pid) == pid
+    except OSError:  # gone, or in a session this one may not ask about
         return False
 
 

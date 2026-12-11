@@ -4,12 +4,14 @@ The records and the cleanup are for macOS and Linux. On Windows each runtime's j
 ends everything with the service, so the cleanup there only clears the records.
 """
 
+import asyncio
 import json
 import os
 import signal
 import stat
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +19,7 @@ import pytest
 from agent_bridge_process_support import (
     ON_WINDOWS,
     Cleanup,
+    forbid_signals,
     process_is_alive,
     scenario,
     start_fake,
@@ -24,6 +27,7 @@ from agent_bridge_process_support import (
 )
 
 from isd_agent_bridge.process import ProcessError, ProcessRegistry
+from isd_agent_bridge.process.records import VERSION
 
 if not ON_WINDOWS:
     from isd_agent_bridge.process import _posix
@@ -50,6 +54,26 @@ def a_dead_service() -> dict[str, Any]:
 
 def record_file(registry: ProcessRegistry, session: str) -> Path:
     return registry.directory / (session + ".json")
+
+
+def write_record(
+    registry: ProcessRegistry,
+    session: str,
+    *,
+    runtime: dict[str, Any] | None,
+    commands: list[Any],
+) -> None:
+    """Write a record by hand, as an earlier service that has exited would have left it."""
+    registry.directory.mkdir(parents=True, exist_ok=True)
+    record = {
+        "version": VERSION,
+        "session_id": session,
+        "service": a_dead_service(),
+        "runtime": runtime,
+        "commands": commands,
+        "written_at": time.time(),
+    }
+    record_file(registry, session).write_text(json.dumps(record))
 
 
 def make_it_a_previous_service(registry: ProcessRegistry, session: str) -> None:
@@ -229,18 +253,86 @@ async def test_a_group_that_started_after_the_record_was_last_written_is_left_al
 
 @scenario
 @posix_only
-async def test_groups_that_are_not_a_commands_are_never_signalled(
-    tmp_path: Path, cleanup: Cleanup
+async def test_the_service_s_own_group_is_never_signalled_whatever_a_record_says(
+    tmp_path: Path, cleanup: Cleanup, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     registry = ProcessRegistry(tmp_path)
     fake = await start_fake(tmp_path, cleanup)
     registry.runtime_started("s", fake.process)
-    for pgid in (0, 1, os.getpgrp()):  # none, init, and the test runner's own
-        registry.command_started("s", pgid)
+    registry.command_started("s", os.getpgrp())  # a number a group can have
     make_it_a_previous_service(registry, "s")
+    refused = forbid_signals(monkeypatch, [os.getpgrp(), os.getpid()])
     report = await registry.end_left_by_previous_service(grace=0.3)
     assert report.groups_ended == []
+    assert refused == []
     await fake.process.stop()
+
+
+@scenario
+@posix_only
+@pytest.mark.parametrize("number", [0, 1, -1, -4242, True, 4.0, "5", None])
+async def test_a_group_that_cannot_be_one_is_refused_when_it_is_recorded(
+    tmp_path: Path, cleanup: Cleanup, number: Any
+) -> None:
+    registry = ProcessRegistry(tmp_path)
+    fake = await start_fake(tmp_path, cleanup)
+    registry.runtime_started("s", fake.process)
+    with pytest.raises(ProcessError):
+        registry.command_started("s", number)
+    assert registry.commands("s") == ()
+    await fake.process.stop()
+
+
+@scenario
+@posix_only
+async def test_a_record_written_by_hand_with_numbers_that_reach_others_signals_nothing(
+    tmp_path: Path, cleanup: Cleanup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 0 is the service's group, a negative number is one other process, 1 is init (or a
+    # container's), and the service's own number is itself. None of them is read as a
+    # record, and none is signalled.
+    registry = ProcessRegistry(tmp_path)
+    decoy = await start_fake(tmp_path, cleanup, "--ignore-eof", "--ignore-term")
+    refused = forbid_signals(
+        monkeypatch,
+        [0, 1, -decoy.process.pid, os.getpid(), os.getpgrp(), -1],
+    )
+    own = {"pid": os.getpid(), "start": _posix.start_token(os.getpid())}
+    one = {"pid": 1, "start": _posix.start_token(1)}
+    write_record(registry, "groups", runtime=None, commands=[0, 1, -decoy.process.pid])
+    write_record(registry, "init", runtime=one, commands=[])
+    write_record(registry, "service", runtime=own, commands=[])
+    write_record(registry, "text", runtime={"pid": "1", "start": None}, commands=[])
+    report = await registry.end_left_by_previous_service(grace=0.3)
+    assert refused == []
+    assert report.runtimes_ended == [] and report.groups_ended == []
+    assert process_is_alive(decoy.process.pid)
+    reasons = {line.split(":")[0]: line for line in report.skipped}
+    assert "unreadable" in reasons["groups.json"]
+    assert "unreadable" in reasons["init.json"]
+    assert "unreadable" in reasons["text.json"]
+    assert any("not a process to signal" in line for line in report.skipped)
+    await decoy.process.stop(grace=0.3)
+
+
+@scenario
+@posix_only
+async def test_a_process_that_is_not_a_session_leader_is_not_ended_with_its_start_token(
+    tmp_path: Path, cleanup: Cleanup
+) -> None:
+    # A runtime the layer started leads a session. A record that names another kind of
+    # process, even with its real start token, is not about a runtime of ours.
+    registry = ProcessRegistry(tmp_path)
+    other = await asyncio.to_thread(
+        subprocess.Popen, [sys.executable, "-c", "import time; time.sleep(60)"]
+    )
+    cleanup.popen(other)
+    runtime = {"pid": other.pid, "start": _posix.start_token(other.pid)}
+    write_record(registry, "s", runtime=runtime, commands=[])
+    report = await registry.end_left_by_previous_service(grace=0.3)
+    assert report.runtimes_ended == []
+    assert any("not a session leader" in line for line in report.skipped)
+    assert other.poll() is None
 
 
 @scenario

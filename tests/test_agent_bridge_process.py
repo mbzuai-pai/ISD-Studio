@@ -25,6 +25,7 @@ from agent_bridge_process_support import (
     TIMEOUT,
     Cleanup,
     describe,
+    forbid_signals,
     process_is_alive,
     runtime_environment,
     scenario,
@@ -593,6 +594,26 @@ async def test_the_parent_death_signal_is_sigterm_never_sigkill(
     )
     await asyncio.sleep(0.5)
     assert process_is_alive(made["runtime"]), "the runtime was ended, not told"
+
+
+@scenario
+@pytest.mark.skipif(ON_WINDOWS, reason="process groups are not on Windows")
+async def test_a_stop_never_signals_a_group_number_that_reaches_more_than_one_group(
+    tmp_path: Path, cleanup: Cleanup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 0 is the service's group, a negative number is one other process, 1 is init (or a
+    # container's), and the service's own number is itself. A stop given any of them as a
+    # recorded group ends the runtime and signals none of them.
+    decoy = await start_fake(tmp_path, cleanup, "--ignore-eof", "--ignore-term")
+    fake = await start_fake(tmp_path, cleanup, "--ignore-eof", "--ignore-term")
+    numbers = [0, 1, -1, -decoy.process.pid, os.getpid(), os.getpgrp()]
+    refused = forbid_signals(monkeypatch, numbers)
+    report = await fake.process.stop(grace=0.3, command_groups=numbers)
+    assert report.outcome == "killed"
+    assert report.commands_ended == () and report.commands_left == ()
+    assert refused == []
+    assert process_is_alive(decoy.process.pid)
+    await decoy.process.stop(grace=0.3)
 
 
 @scenario

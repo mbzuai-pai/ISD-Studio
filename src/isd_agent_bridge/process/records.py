@@ -62,7 +62,13 @@ class ProcessRegistry:
         )
 
     def command_started(self, session_id: str, pgid: int) -> None:
-        """Record the group of a command that is in progress."""
+        """Record the group of a command that is in progress.
+
+        A number that is not an ID a group can have (0, 1, a negative, not an integer) is
+        refused: it would be written down and signalled later.
+        """
+        if not _is_id(pgid):
+            raise ProcessError(f"{pgid!r} is not the ID of a process group")
         record = self._require(session_id)
         if pgid not in record["commands"]:
             record["commands"].append(pgid)
@@ -118,14 +124,15 @@ class ProcessRegistry:
         runtime = record["runtime"]
         if runtime is not None and runtime["start"] is not None:
             pid = int(runtime["pid"])
-            if (
+            if not _posix.may_signal(pid):
+                report.skipped.append(f"runtime {pid}: not a process to signal")
+            elif (
                 _start_token(pid) == runtime["start"]
             ):  # the same process, not a later one with its ID
-                if _posix.is_group_leader(pid):
-                    gone = await _posix.end_group(pid, grace=grace)
-                else:
-                    gone = await _posix.end_process(pid, grace=grace)
-                if gone:
+                if not _posix.is_session_leader(pid):
+                    # every runtime the layer starts leads a session, so this is not one
+                    report.skipped.append(f"runtime {pid}: not a session leader")
+                elif await _posix.end_group(pid, grace=grace):
                     report.runtimes_ended.append(pid)
                 else:
                     report.skipped.append(f"runtime {pid}: still alive after SIGKILL")
@@ -137,7 +144,7 @@ class ProcessRegistry:
     async def _end_command_group(
         self, pgid: int, written_at: float, grace: float
     ) -> bool:
-        if pgid <= 1 or pgid == _posix.own_group():
+        if not _posix.may_signal(pgid):
             return False
         members = _posix.group_members(pgid)
         # a group's ID is not reused while any member lives, so a member that started no
@@ -171,6 +178,17 @@ class ProcessRegistry:
             ):
                 return None
             float(record["written_at"])
+            runtime = record["runtime"]
+            if runtime is not None and not (
+                isinstance(runtime, dict)
+                and _is_id(runtime["pid"])
+                and (runtime["start"] is None or isinstance(runtime["start"], str))
+            ):
+                return None
+            if not all(_is_id(number) for number in record["commands"]):
+                return None
+            if not _is_id(record["service"]["pid"]):
+                return None
             return record  # type: ignore[no-any-return]
         except (OSError, ValueError, KeyError, TypeError):
             return None
@@ -193,6 +211,11 @@ class ProcessRegistry:
         with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
             json.dump(record, handle)
         os.replace(temporary, path)
+
+
+def _is_id(number: object) -> bool:
+    """True for an integer that can be the ID of a process or group this layer would signal."""
+    return type(number) is int and number > 1
 
 
 def _start_token(pid: int) -> str | None:
