@@ -44,6 +44,7 @@ from isd_agent_bridge.process import (
     ProcessError,
     RuntimeProcess,
     UnsupportedExecutable,
+    _windows,
     check_executable,
 )
 from isd_agent_bridge.process import runtime as runtime_module
@@ -541,12 +542,28 @@ async def test_a_child_that_ignores_sigterm_is_ended_when_the_runtime_exits_clea
 
 @scenario
 async def test_a_runtime_that_exits_at_once_is_a_runtime_that_exited_not_a_job_error(
-    tmp_path: Path, cleanup: Cleanup, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path,
+    cleanup: Cleanup,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # On Windows a runtime that has gone before it is put in its job object cannot be
     # assigned to it. It is not an error of the job: the caller reads the exit code and
     # what it wrote, as for any other exit. Elsewhere this holds anyway; the Windows job is
     # where it shows which way the system goes.
+    if ON_WINDOWS:
+        real = runtime_module._put_in_job
+
+        def after_its_exit(pid: int) -> Any:
+            # the case to see: a runtime that has exited before it is put in its job. A
+            # Python takes longer to reach its exit than start() takes to assign it, so
+            # without this wait the runtime would nearly always still be running
+            deadline = time.monotonic() + 10
+            while _windows.process_is_running(pid) and time.monotonic() < deadline:
+                time.sleep(0.01)
+            return real(pid)
+
+        monkeypatch.setattr(runtime_module, "_put_in_job", after_its_exit)
     process = await RuntimeProcess.start(
         [
             sys.executable,
@@ -560,11 +577,14 @@ async def test_a_runtime_that_exits_at_once_is_a_runtime_that_exited_not_a_job_e
     assert await process.wait() == 3
     await wait_until(lambda: "bad option" in process.stderr_tail(), what="its message")
     # Only Windows has jobs, so only its log gets the line (it passes either way); elsewhere
-    # the answer is always False and says nothing.
+    # the answer is always False and says nothing. On Windows the runtime had exited before
+    # it was put in its job: True means Windows put an exited process in a job, False means
+    # it refused and start() returned the exit.
     if ON_WINDOWS:
         with capsys.disabled():
             print(
-                f"\na runtime that exited at once was put in its job: {process.in_job}",
+                "\na runtime that had exited before it was put in its job is in it: "
+                f"{process.in_job}",
                 flush=True,
             )
 
