@@ -30,7 +30,7 @@ ISD Studio is a local-first workspace for interpretable AI and scientific discov
 | `docs/adr/` | Architecture decision records |
 | `.github/` | CI workflows, the pull request template and issue templates |
 
-Version 2.0 adds further folders (plan, section 12), among them `packages/agent-bridge/`, `packages/workspace-protocol/`, `skills/`, `workflows/` and `docs/design/`. Create each one in the issue that first needs it.
+Version 2.0 adds further folders (plan, section 12), among them `skills/`, `workflows/` and `docs/design/`. Create each one in the issue that first needs it. The agent bridge and the workspace protocol are not `packages/` but import packages under `src/`, `isd_agent_bridge` and `isd_workspace_protocol`, shipped in the `isd-studio` wheel ([ADR 0002](docs/adr/0002-agent-adapter-interface.md), section 1).
 
 ## Checks
 

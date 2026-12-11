@@ -215,7 +215,7 @@ async def dotted_turn(res: RowResults) -> None:
     )
     log = [e["event"] for e in sc.mcp_events() if e["event"].startswith("workspace")]
     res.claim(
-        "a dot in a tool name, called by the model (ADR 0003, open question 3)",
+        "a dot in a tool name, called by the model (ADR 0003, section 9)",
         "Works" if "workspace.get" in log and "workspace_get" in log else "Fails",
         f"mcpToolCall items {items}; the server received {log}; agent said {short(sc.agent_text(), 160)!r}",
     )

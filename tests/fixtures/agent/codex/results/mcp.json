@@ -42,7 +42,7 @@
       "evidence": "running (user servers, other servers, isd) = user servers none, other servers none, isd yes: only Studio's own server is left"
     },
     {
-      "claim": "a dot in a tool name, called by the model (ADR 0003, open question 3)",
+      "claim": "a dot in a tool name, called by the model (ADR 0003, section 9)",
       "result": "Works",
       "evidence": "mcpToolCall items [('workspace.get', 'completed'), ('workspace_get', 'completed')]; the server received ['workspace.get', 'workspace_get']; agent said 'workspace.get: `{\"uri\":\"isd://p/x\",\"value\":\"dotted\"}`; workspace_get: `{\"uri\":\"isd://p/x\",\"value\":\"GGGAAACCCUUUGGGAAACCC\",\"note\":\"made-up\"}`'"
     },
