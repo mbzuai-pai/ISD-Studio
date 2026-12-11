@@ -58,12 +58,14 @@ export {
 } from "./PeekCard";
 export { PortalContainerContext, usePortalContainer } from "./portal";
 export {
+	pairText,
 	RefChip,
 	type RefChipProps,
 	RefChipTray,
 	type RefChipTrayProps,
 	type RefState,
 	rangeText,
+	refConsequence,
 	refLabel,
 	refPeekNote,
 	refStateText,

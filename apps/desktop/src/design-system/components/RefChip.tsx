@@ -1,9 +1,11 @@
 // A reference as an object in a line of text or in the tray above the composer (docs/design/design-system.md, section 6;
 // docs/design/workspace-interaction.md, section 1; ADR 0003, section 1). The chip is one focus stop and Enter is a click.
 // Its state is one of the five that ADR 0003 names, which stay in the code. On the screen each is written in plain words and in
-// a look: a reference the agent can still read as pinned is quiet and dashed ("older · v2, now v4", "v2 · deleted since"); one
-// it cannot read is a warning with the warning glyph, never by colour alone ("v2 no longer kept", "file not found", "not found
-// in this project"). "Stale", "gone" and "unresolved" read as bread, as loss and as loading to the first readers.
+// a look: a reference the agent can still read as pinned is quiet and dashed ("older · v2, now v4", "removed · v2 kept"); one
+// it cannot read is a warning, in the warning tone and with the warning glyph, never by colour alone ("v2 not kept", "file not
+// found", "not found in this project"). The danger tone is for an error line and for an action that cannot be undone: a reader
+// could not tell "the agent cannot read this" from "this destroys something". "Stale", "gone" and "unresolved" read as bread,
+// as loss and as loading to the first readers, and "deleted since" and "no longer kept" could not be told apart.
 //
 // Every chip does something when it is activated. One that can be read (current, older, deleted since) opens what it points at,
 // at the version it holds: that is the host's `onActivate`. One that cannot be read has nothing to open, so activating it shows
@@ -30,11 +32,12 @@ export function refStateText(
 		case "current":
 			return null;
 		case "stale":
+			// "Removed": the resource is gone from the project and the pinned version is still in History, so the agent can read it.
 			return latest === "deleted"
-				? `${version ?? "that version"} · deleted since`
+				? `removed · ${version ?? "that version"} kept`
 				: `older · ${version ?? "an earlier version"}, now ${latest ?? "newer"}`;
 		case "gone":
-			return `${version ?? "that version"} no longer kept`;
+			return `${version ?? "that version"} not kept`;
 		case "missing":
 			return "file not found";
 		case "unresolved":
@@ -50,9 +53,10 @@ export function refUnreadable(state: RefState): boolean {
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /**
- * What a chip is called for assistive technology: its label first, each fact once, joined with commas ("Figure-2, older,
- * version 2, now version 4"; "RNA-001:35–52, follows your selection"; "Agent 1, RNA-001:35–52"). The words on the screen are
- * the shorter form of the same facts.
+ * What a chip is called for assistive technology: the words that are drawn first (a name has to contain them, WCAG 2.5.3),
+ * then the state, each fact once, joined with commas ("Figure-2, older, version 2, now version 4"; "Current selection,
+ * RNA-001:35–52, follows what you select"; "Agent 1 marked RNA-001:35–52"). The words on the screen are the shorter form of the
+ * same facts. The state is not said again by the description: that is the kind, the last change and what it means.
  */
 export function refName({
 	record,
@@ -72,20 +76,26 @@ export function refName({
 	following?: boolean;
 	pinned?: boolean;
 }): string {
-	const parts: string[] = [actor ? `${actorLabel(actor)}, ${record}` : record];
-	if (following) parts.push(pinned ? "kept" : "follows your selection");
+	const parts: string[] = [
+		actor
+			? `${actorLabel(actor)} marked ${record}`
+			: following && !pinned
+				? `Current selection, ${record}`
+				: record,
+	];
+	if (following) parts.push(pinned ? "kept" : "follows what you select");
 	switch (state) {
 		case "current":
 			break;
 		case "stale":
 			parts.push(
 				latest === "deleted"
-					? `${versionWord(version)}, deleted since`
+					? `removed, ${versionWord(version)} kept`
 					: `older, ${version ? versionWord(version) : "an earlier version"}, now ${latest ? versionWord(latest) : "newer"}`,
 			);
 			break;
 		case "gone":
-			parts.push(`${versionWord(version)}, no longer kept`);
+			parts.push(`${versionWord(version)} not kept`);
 			break;
 		case "missing":
 			parts.push("file not found");
@@ -98,8 +108,9 @@ export function refName({
 }
 
 /**
- * The one sentence a chip's peek says about the reference: what its state means and which version the agent reads. A peek
- * for a state that is not current always carries it.
+ * The sentence a chip's peek says about the reference when the host gives none: what its state means and which version the
+ * agent reads. A peek for a state that is not current always carries one. A host that knows why (a version is copied into
+ * History only up to a size limit) gives its own in `PeekContent.note`, and the component only shows it.
  */
 export function refPeekNote(
 	state: RefState,
@@ -114,10 +125,10 @@ export function refPeekNote(
 			return `Attached as a link, not a copy. The agent reads ${version ? versionWord(version) : "it"} through Studio, and each read is shown in the conversation.`;
 		case "stale":
 			return latest === "deleted"
-				? `${label} was deleted after you attached it. The agent reads ${versionWord(version)}, the one you attached, which History still holds.`
+				? `${label} was removed from the project after you attached it. The agent reads ${versionWord(version)}, the one you attached, which History still holds.`
 				: `The agent reads ${versionWord(version)}, the one you attached. ${capital(versionWord(latest))} is the newest.`;
 		case "gone":
-			return `${capital(versionWord(version))}, the one you attached, is no longer kept, so the agent cannot read it. Attach the current version to give it something to read.`;
+			return `${capital(versionWord(version))}, the one you attached, was not kept, so the agent cannot read it. Attach the current version to give it something to read.`;
 		case "missing":
 			return `Studio cannot find ${label} in the project folder, so the agent cannot read it. It may have been moved or renamed outside Studio.`;
 		case "unresolved":
@@ -125,11 +136,32 @@ export function refPeekNote(
 	}
 }
 
+/**
+ * What an unreadable state means for the agent, in the one sentence that assistive technology hears when focus lands on the chip
+ * (the peek is for the eye and nothing tells a screen reader that it opened): "The agent cannot read it. Attach the current
+ * version." A host that knows more gives its own in `PeekContent.consequence`. A state the agent can read has none.
+ */
+export function refConsequence(state: RefState): string | undefined {
+	switch (state) {
+		case "gone":
+			return "The agent cannot read it. Attach the current version.";
+		case "missing":
+		case "unresolved":
+			return "The agent cannot read it.";
+		default:
+			return undefined;
+	}
+}
+
 export type RefChipProps = {
 	kind: ResourceKind;
 	/** What the reference is called: "RNA-001", "RNA-001 Stem 3 · v1", "Agent 1". */
 	label: string;
-	/** The range after the label: "35–52". Shown as "RNA-001:35–52", always with an en dash, whatever dash it came with. */
+	/**
+	 * The range after the label: "35–52". Shown as "RNA-001:35–52", always with an en dash, whatever dash it came with. For a base
+	 * pair (`kind="pair"`) it is the two positions that pair, written with a middle dot, "RNA-004:3·21": a range is a stretch of
+	 * nucleotides, and a reader took "3–21" with a link glyph for a hyperlinked region of 19.
+	 */
 	range?: string;
 	state?: RefState;
 	/** The version the chip holds ("v2"), for the stale and gone words. */
@@ -140,8 +172,9 @@ export type RefChipProps = {
 	actor?: Extract<ShownActor, { kind: "agent" }>;
 	/**
 	 * The tray's selection chip. While it follows the person's selection it has the leading bar, the follow glyph and the words
-	 * "Selection ·", and is named "RNA-001:35–52, follows your selection" (its tooltip: "Follows your selection until you start
-	 * typing"). Once `pinned` it is kept: an ordinary chip, without the bar and the words, named "RNA-001:35–52, kept".
+	 * "Current selection ·", and is named "Current selection, RNA-001:35–52, follows what you select" (its tooltip: "Follows what
+	 * you select until you start typing"). Once `pinned` it is kept: an ordinary chip, without the bar and the words, named
+	 * "RNA-001:35–52, kept".
 	 */
 	following?: boolean;
 	/** Smaller, for a line of text. */
@@ -152,7 +185,7 @@ export type RefChipProps = {
 	/** A selection chip's pin ("Keep this range"): keeps what it holds when the selection changes; the glyph is filled while it does. Both props together. */
 	pinned?: boolean;
 	onPinnedChange?: (pinned: boolean) => void;
-	/** A missing or unresolved chip offers to look again ("Look for notes.md again"). */
+	/** A missing chip offers to look again ("Look for notes.md again"): the file may come back. One that matches nothing does not. */
 	onRetry?: () => void;
 	onActivate?: () => void;
 	/** What a peek shows. Without it the chip has none. */
@@ -167,9 +200,22 @@ export function rangeText(range: string): string {
 	return range.replace(/(\d)\s*[-‐‑‒–—−]\s*(\d)/g, "$1–$2");
 }
 
-/** The label as it is written for a person and for a screen reader: "RNA-001:35–52". */
-export function refLabel(label: string, range?: string): string {
-	return range ? `${label}:${rangeText(range)}` : label;
+/** A base pair's two positions, written with a middle dot: "3–21" and "3-21" are "3·21". */
+export function pairText(range: string): string {
+	return range.replace(/(\d)\s*[-‐‑‒–—−·]\s*(\d)/g, "$1·$2");
+}
+
+/**
+ * The label as it is written for a person and for a screen reader: "RNA-001:35–52", and for a base pair "RNA-004:3·21", never
+ * with the en dash of a range.
+ */
+export function refLabel(
+	label: string,
+	range?: string,
+	kind?: ResourceKind,
+): string {
+	if (!range) return label;
+	return `${label}:${kind === "pair" ? pairText(range) : rangeText(range)}`;
 }
 
 const small =
@@ -197,12 +243,12 @@ export function RefChip({
 }: RefChipProps) {
 	const late = useDelayedFlag(loading);
 	const text = refStateText(state, version, latest);
-	const record = refLabel(label, range);
+	const record = refLabel(label, range, kind);
 	const agent = Boolean(actor);
 	// A selection chip that is pinned has been kept: it is an ordinary chip, no longer the selection's follower.
 	const follows = following && !pinned;
 	const plain = actor ? `${actorLabel(actor)} marked ${record}` : record;
-	const shown = follows ? `Selection · ${record}` : plain;
+	const shown = follows ? `Current selection · ${record}` : plain;
 	const name = refName({
 		record,
 		state,
@@ -212,21 +258,23 @@ export function RefChip({
 		following,
 		pinned,
 	});
-	// What the agent cannot read is a warning; a missing or unresolved reference can be looked for again.
+	// What the agent cannot read is a warning (not danger: nothing is destroyed); a missing file may come back, so it can be looked
+	// for again, and a reference that matches nothing has nothing to look for.
 	const bad = refUnreadable(state);
-	const retryable = state === "missing" || state === "unresolved";
+	const retryable = state === "missing";
 	// A chip and its peek show the same kind icon; a range of a record is a region in both.
 	const isRegion =
 		Boolean(range && kind === "record") || (kind === "selection" && !follows);
 	const iconKind: ResourceKind = peek?.kind ?? (isRegion ? "region" : kind);
-	const followsWords = "Follows your selection until you start typing";
+	const followsWords = "Follows what you select until you start typing";
+	// The host gives the sentence when it knows more (why a version was not kept); the component only shows it. A reference
+	// that matches nothing has no facts: nothing could make a kind, a version, a path or a last change true of it.
 	const content = peek && {
 		...peek,
 		state: text ?? undefined,
-		note:
-			state === "current"
-				? (peek.note ?? refPeekNote(state, { label: record, version }))
-				: refPeekNote(state, { label: record, version, latest }),
+		note: peek.note ?? refPeekNote(state, { label: record, version, latest }),
+		consequence: peek.consequence ?? refConsequence(state),
+		unmatched: state === "unresolved" ? true : peek.unmatched,
 	};
 
 	if (loading)
@@ -285,7 +333,7 @@ export function RefChip({
 				<em
 					className={cn(
 						"inline-flex shrink-0 items-center gap-1 font-normal not-italic",
-						bad ? "text-danger" : "text-quiet",
+						bad ? "text-warning" : "text-quiet",
 					)}
 				>
 					{bad && <TriangleAlert aria-hidden className="size-3.5" />}
@@ -308,7 +356,7 @@ export function RefChip({
 				state === "stale"
 					? "border-dashed border-outline"
 					: bad
-						? "border-danger"
+						? "border-warning"
 						: "border-line-2",
 				follows &&
 					"relative border-outline bg-select-wash before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-select before:content-[''] forced-colors:before:bg-[color:Highlight]",

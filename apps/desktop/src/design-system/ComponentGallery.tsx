@@ -276,7 +276,11 @@ function Chips() {
 	);
 	return (
 		<Section title="Reference chips">
-			<Row label="The five states of ADR 0003, in plain words: quiet and dashed while the agent can still read what was attached, a warning when it cannot. Point at a chip for its peek. Activating one that can be read opens what it points at, at the version it holds; activating one that cannot shows its peek and holds it until Escape, a press elsewhere or focus leaving.">
+			<Row
+				label={
+					'The five states of ADR 0003, in plain words: quiet and dashed while the agent can still read what was attached ("removed · v2 kept"), a warning when it cannot ("v2 not kept"). Point at a chip for its peek. Activating one that can be read opens what it points at, at the version it holds; activating one that cannot shows its peek and holds it until Escape, a press elsewhere or focus leaving.'
+				}
+			>
 				<RefChip
 					kind="record"
 					label="RNA-001"
@@ -308,7 +312,11 @@ function Chips() {
 					label="Figure-2"
 					state="gone"
 					version="v2"
-					peek={peekFor("artifact", "Figure-2", "v2")}
+					peek={{
+						...peekFor("artifact", "Figure-2", "v2"),
+						// The host knows why; the component shows its sentence as it is.
+						note: "Version 2 was not kept: Studio copies a version into History only up to a size limit, and this file was over it. The agent cannot read it. Attach the current version, version 4.",
+					}}
 				/>
 				<RefChip
 					kind="file"
@@ -343,7 +351,7 @@ function Chips() {
 						kind="pair"
 						label="RNA-004"
 						range="3–21"
-						onActivate={opened("RNA-004:3–21")}
+						onActivate={opened("RNA-004:3·21")}
 					/>{" "}
 					and the run{" "}
 					<RefChip
@@ -419,7 +427,7 @@ function Chips() {
 			<Row label="Tray: remove a chip and focus goes to the next, else the previous, else the add button (else the heading)">
 				<div className="w-full max-w-[420px] rounded-md border border-line bg-ink-2 p-2">
 					<RefChipTray
-						heading="Context"
+						heading="Attached to this message"
 						chips={trayChips}
 						onRemove={(id) =>
 							setTrayChips((chips) => chips.filter((c) => c.id !== id))

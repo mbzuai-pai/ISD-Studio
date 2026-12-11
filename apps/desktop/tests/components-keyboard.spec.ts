@@ -74,18 +74,21 @@ test.describe("reference chips and peeks", () => {
 				"Figure-2, older, version 2, now version 4",
 				"opened Figure-2 at version 2, read-only",
 			],
-			["RNA-004:3–21", "opened RNA-004:3–21"],
+			["RNA-004:3·21", "opened RNA-004:3·21"],
 			[
-				"Figure-2, version 2, deleted since",
+				"Figure-2, removed, version 2 kept",
 				"opened Figure-2 at version 2, read-only",
 			],
 			[
 				"Run 7, older, version 1, now version 2",
 				"opened Run 7 at version 1, read-only",
 			],
-			["RNA-001:35–52, follows your selection", "opened RNA-001:35–52"],
+			[
+				"Current selection, RNA-001:35–52, follows what you select",
+				"opened RNA-001:35–52",
+			],
 			["RNA-001 Stem 3 · v1", "opened RNA-001 Stem 3 · v1"],
-			["Agent 1, RNA-001:35–52", "opened RNA-001:35–52"],
+			["Agent 1 marked RNA-001:35–52", "opened RNA-001:35–52"],
 			["RNA-007:35–52", "opened RNA-007:35–52"],
 		];
 		for (const [name, words] of cases) {
@@ -111,7 +114,7 @@ test.describe("reference chips and peeks", () => {
 		await openGallery(page);
 		const chips = section(page, DARK, "Reference chips");
 		const gone = chips.getByRole("button", {
-			name: "Figure-2, version 2, no longer kept",
+			name: "Figure-2, version 2 not kept",
 			exact: true,
 		});
 		const missing = chips.getByRole("button", {
@@ -123,7 +126,7 @@ test.describe("reference chips and peeks", () => {
 		await expect(tooltip(page)).toHaveCount(0);
 		await page.keyboard.press("Enter");
 		await expect(tooltip(page)).toBeVisible();
-		await expect(tooltip(page)).toContainText("no longer kept");
+		await expect(tooltip(page)).toContainText("was not kept");
 		await page.mouse.move(2, 2);
 		await page.waitForTimeout(600);
 		await expect(tooltip(page)).toBeVisible();
@@ -164,7 +167,7 @@ test.describe("reference chips and peeks", () => {
 		await openGallery(page);
 		const chips = section(page, DARK, "Reference chips");
 		const following = chips.getByRole("button", {
-			name: "RNA-001:35–52, follows your selection",
+			name: "Current selection, RNA-001:35–52, follows what you select",
 			exact: true,
 		});
 		const shell = (button: Locator) =>
@@ -175,7 +178,7 @@ test.describe("reference chips and peeks", () => {
 		const filled = () =>
 			pin.locator("svg").evaluate((el) => getComputedStyle(el).fill);
 
-		await expect(following).toContainText("Selection ·");
+		await expect(following).toContainText("Current selection ·");
 		await expect(shell(following)).toHaveAttribute("data-following", "true");
 		expect(await bar(following)).not.toBe("none");
 		await expect(pin).toHaveAttribute("aria-pressed", "false");
@@ -368,7 +371,7 @@ test.describe("reference chips and peeks", () => {
 		await openGallery(page);
 		const chips = section(page, DARK, "Reference chips");
 		const tray = chips.locator("section").filter({
-			has: page.getByRole("heading", { name: "Context" }),
+			has: page.getByRole("heading", { name: "Attached to this message" }),
 		});
 		const hidden = tray.getByRole("button", {
 			name: "Remove RNA-001:35–52 from the message",
@@ -446,13 +449,33 @@ test.describe("reference chips and peeks", () => {
 		expect(description.length).toBeLessThan(80);
 		expect(description).not.toContain("GCGG");
 
-		// A state that is not current is in the description too.
+		// A state that is not current is in the chip's name and not said again: the description is the kind, the last change, and
+		// for a chip the agent cannot read, what that means for it (a state read twice was a finding).
 		const stale = chips
 			.locator("button[aria-describedby]")
 			.filter({ hasText: /^Figure-2.*older/ });
-		await expect(stale).toHaveAccessibleDescription(
-			/^Artifact, older, version 2, now version 4\. Last changed by you, yesterday\.$/,
+		await expect(stale).toHaveAccessibleName(
+			"Figure-2, older, version 2, now version 4",
 		);
+		await expect(stale).toHaveAccessibleDescription(
+			"Artifact. Last changed by you, yesterday.",
+		);
+		await expect(
+			chips.getByRole("button", { name: "Figure-2, version 2 not kept" }),
+		).toHaveAccessibleDescription(
+			"Artifact. Last changed by you, yesterday. The agent cannot read it. Attach the current version.",
+		);
+		await expect(
+			chips.getByRole("button", { name: "notes.md, file not found" }),
+		).toHaveAccessibleDescription(
+			"File. Last changed by you, yesterday. The agent cannot read it.",
+		);
+		// A reference that matches nothing has no facts to say: nothing could make a kind or a last change true of it.
+		await expect(
+			chips.getByRole("button", {
+				name: "RNA-009:1–20, not found in this project",
+			}),
+		).toHaveAccessibleDescription("The agent cannot read it.");
 
 		// Loading is a status, and a failure is an alert.
 		await page.mouse.move(2, 2, { steps: 4 });
@@ -653,7 +676,7 @@ test.describe("reference chips and peeks", () => {
 		await openGallery(page);
 		const chips = section(page, DARK, "Reference chips");
 		const tray = chips.locator("section").filter({
-			has: page.getByRole("heading", { name: "Context" }),
+			has: page.getByRole("heading", { name: "Attached to this message" }),
 		});
 		const remove = (label: string) =>
 			tray.getByRole("button", { name: `Remove ${label} from the message` });

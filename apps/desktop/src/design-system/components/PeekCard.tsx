@@ -48,8 +48,22 @@ export type PeekContent = {
 	preview?: ReactNode;
 	/** Or its first lines, as text. */
 	firstLines?: string[];
-	/** A sentence under the details: for a chip in the tray, exactly what will be sent. */
+	/**
+	 * A sentence under the details, in the host's words: for a chip in the tray, exactly what will be sent; for a version that was
+	 * not kept, why ("Studio copies a version into History only up to a size limit, and this file was over it"). The card only
+	 * shows it.
+	 */
 	note?: ReactNode;
+	/**
+	 * What the state means for the agent, in one short sentence that assistive technology also hears in the anchor's description
+	 * ("The agent cannot read it. Attach the current version."): the card shows it in `note`, which is the whole text.
+	 */
+	consequence?: string;
+	/**
+	 * The reference matches nothing in this project. The card shows no facts (kind, version, path, last change): nothing could
+	 * make them true of it, and a card that showed another resource's facts over a sentence about this one misled a reader.
+	 */
+	unmatched?: boolean;
 	status?: "ready" | "loading" | "empty" | "error";
 	/** What failed, in the service's words. */
 	error?: string;
@@ -74,25 +88,27 @@ function changedBy(actor: ShownActor): string {
 }
 
 /**
- * The one sentence assistive technology hears when focus lands on the anchor: the kind, the version, what is not current, and
- * who last changed it and when ("Record, version 3. Last changed by Agent 1, 2 min ago."). The name is not in it: the anchor
- * has said it. The preview (a sequence, a structure, a picture) is not in it either; it is for the eye, and the anchor's own
- * action opens the whole thing.
+ * What assistive technology hears when focus lands on the anchor: the kind, the last change and who made it, and for an
+ * unreadable reference what that means ("Artifact. Last changed by you, yesterday. The agent cannot read it. Attach the current
+ * version."). The name is not in it, and neither is the state: the anchor's name says both ("Figure-2, older, version 2, now
+ * version 4"), and a state read twice was a finding. The version is said here only when the name does not say it (a chip that is
+ * current). The preview (a sequence, a structure, a picture) is not in it either; it is for the eye, and the anchor's own action
+ * opens the whole thing. A reference that matches nothing has no facts to say.
  */
 export function peekDescription(content: PeekContent): string {
-	// A state that is not current names its versions itself ("older, version 2, now version 4"), so the version is said once.
-	const state = content.state
-		?.replace(/ · /g, ", ")
-		.replace(/\bv(\d+)/g, "version $1");
-	const facts = [
-		kindWord(content.kind),
-		state ?? (content.version ? versionWord(content.version) : null),
-	].filter(Boolean);
-	const sentences = [`${facts.join(", ")}.`];
-	if (content.lastChange)
-		sentences.push(
-			`Last changed ${changedBy(content.lastChange.actor)}, ${content.lastChange.when}.`,
-		);
+	const sentences: string[] = [];
+	if (!content.unmatched) {
+		const facts = [
+			kindWord(content.kind),
+			content.state || !content.version ? null : versionWord(content.version),
+		].filter(Boolean);
+		sentences.push(`${facts.join(", ")}.`);
+		if (content.lastChange)
+			sentences.push(
+				`Last changed ${changedBy(content.lastChange.actor)}, ${content.lastChange.when}.`,
+			);
+	}
+	if (content.consequence) sentences.push(content.consequence);
 	if (content.status === "loading") sentences.push("Loading the preview.");
 	if (content.status === "error")
 		sentences.push("The preview could not be loaded.");
@@ -190,45 +206,47 @@ export function PeekCardBody({
 				<KindIcon kind={content.kind} className="text-quiet" />
 				<span className="min-w-0 break-words">{content.name}</span>
 			</div>
-			<dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
-				<dt className="text-quiet">Kind</dt>
-				<dd>{kindWord(content.kind)}</dd>
-				{content.version && (
-					<>
-						<dt className="text-quiet">Version</dt>
-						<dd className="tabular-nums">{content.version}</dd>
-					</>
-				)}
-				{content.path && (
-					<>
-						<dt className="text-quiet">Path</dt>
-						<dd className="break-all font-mono text-2xs text-quiet">
-							{content.path}
-						</dd>
-					</>
-				)}
-				{content.lastChange && (
-					<>
-						<dt className="text-quiet">Last change</dt>
-						<dd>
-							{/* Who, then when, with a separator in the words, so that "Agent 1" and "2 min ago" never run together. */}
-							<ActorLabel
-								actor={content.lastChange.actor}
-								// Under "Last change" the word "changed" is already said.
-								label={
-									content.lastChange.actor.kind === "outside" &&
-									!content.lastChange.actor.reportedBy
-										? "Outside Studio"
-										: undefined
-								}
-							/>
-							<span className="tabular-nums text-quiet">
-								{` · ${content.lastChange.when}`}
-							</span>
-						</dd>
-					</>
-				)}
-			</dl>
+			{!content.unmatched && (
+				<dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
+					<dt className="text-quiet">Kind</dt>
+					<dd>{kindWord(content.kind)}</dd>
+					{content.version && (
+						<>
+							<dt className="text-quiet">Version</dt>
+							<dd className="tabular-nums">{content.version}</dd>
+						</>
+					)}
+					{content.path && (
+						<>
+							<dt className="text-quiet">Path</dt>
+							<dd className="break-all font-mono text-2xs text-quiet">
+								{content.path}
+							</dd>
+						</>
+					)}
+					{content.lastChange && (
+						<>
+							<dt className="text-quiet">Last change</dt>
+							<dd>
+								{/* Who, then when, with a separator in the words, so that "Agent 1" and "2 min ago" never run together. */}
+								<ActorLabel
+									actor={content.lastChange.actor}
+									// Under "Last change" the word "changed" is already said.
+									label={
+										content.lastChange.actor.kind === "outside" &&
+										!content.lastChange.actor.reportedBy
+											? "Outside Studio"
+											: undefined
+									}
+								/>
+								<span className="tabular-nums text-quiet">
+									{` · ${content.lastChange.when}`}
+								</span>
+							</dd>
+						</>
+					)}
+				</dl>
+			)}
 			{content.note && <p className="text-quiet">{content.note}</p>}
 		</div>
 	);

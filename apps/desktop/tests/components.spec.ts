@@ -409,8 +409,8 @@ test.describe("names and sizes", () => {
 			const chips = section(page, name, "Reference chips");
 			for (const label of [
 				"Figure-2, older, version 2, now version 4",
-				"Figure-2, version 2, deleted since",
-				"Figure-2, version 2, no longer kept",
+				"Figure-2, removed, version 2 kept",
+				"Figure-2, version 2 not kept",
 				"notes.md, file not found",
 				"RNA-009:1–20, not found in this project",
 			])
@@ -419,7 +419,7 @@ test.describe("names and sizes", () => {
 				).toBeVisible();
 			await expect(
 				chips.getByRole("button", {
-					name: "RNA-001:35–52, follows your selection",
+					name: "Current selection, RNA-001:35–52, follows what you select",
 					exact: true,
 				}),
 			).toBeVisible();
@@ -1052,7 +1052,9 @@ for (const { name } of themes) {
 			// A selected row (three), the selected tab, the chip that follows.
 			expect(count(/^bar of list-row/)).toBeGreaterThanOrEqual(3);
 			expect(count(/^bar of div/)).toBeGreaterThanOrEqual(2);
-			expect(count(/^bar of ref-chip .*Selection ·/)).toBeGreaterThanOrEqual(1);
+			expect(
+				count(/^bar of ref-chip .*Current selection ·/),
+			).toBeGreaterThanOrEqual(1);
 			// The unsaved dot on a tab's close button.
 			expect(count(/^span ""/)).toBeGreaterThanOrEqual(1);
 			// The mark on the list button of a strip whose unseen tab is out of sight is drawn too.
@@ -1216,15 +1218,16 @@ for (const { name } of themes) {
 }
 
 // docs/design/design-system.md, section 6: a reference chip writes its state in plain words. One the agent can still read as
-// pinned is quiet and dashed; one it cannot read is a warning with the warning glyph; the peek says in one sentence what that
-// means and which version the agent reads.
+// pinned is quiet and dashed ("older · v2, now v4", "removed · v2 kept"); one it cannot read is a warning, in the warning tone
+// and with the warning glyph ("v2 not kept", "file not found", "not found in this project"); the peek says in one sentence what
+// that means and which version the agent reads.
 for (const { name } of themes) {
 	test.describe(`reference chips in plain words (${name})`, () => {
 		const states = [
 			// words, unreadable (a warning), dashed
 			["older · v2, now v4", false, true],
-			["v2 · deleted since", false, true],
-			["v2 no longer kept", true, false],
+			["removed · v2 kept", false, true],
+			["v2 not kept", true, false],
 			["file not found", true, false],
 			["not found in this project", true, false],
 		] as const;
@@ -1257,21 +1260,82 @@ for (const { name } of themes) {
 				expect(look.glyphs, `${words}: the warning glyph`).toBe(
 					unreadable ? 1 : 0,
 				);
-				// A warning is drawn in the danger colour; what the agent can still read is quiet.
+				// What the agent cannot read is drawn in the warning tone, never the danger one (nothing is destroyed: the operator could
+				// not tell "the agent cannot read this" from "this deletes something"); what it can still read is quiet.
 				const want = await panel(page, name).evaluate(
 					(root, token) =>
 						getComputedStyle(root).getPropertyValue(token).trim(),
-					unreadable ? "--danger" : "--quiet",
+					unreadable ? "--warning" : "--quiet",
 				);
 				expect(parseColour(look.wordsColour).rgb, words).toEqual(
 					parseColour(want).rgb,
 				);
+				if (unreadable)
+					expect(parseColour(look.borderColour).rgb, words).toEqual(
+						parseColour(want).rgb,
+					);
 			}
 			// A chip that is current has no state words and no warning.
 			const current = chips
 				.locator('[data-slot="ref-chip"][data-state="current"]')
 				.first();
 			await expect(current.locator("em")).toHaveCount(0);
+		});
+
+		test("only a file that is not found offers to be looked for again; a reference that matches nothing has nothing to look for, and the tray says what the chips are", async ({
+			page,
+		}) => {
+			await openGallery(page);
+			const chips = section(page, name, "Reference chips");
+			await expect(
+				chips.getByRole("button", { name: "Look for notes.md again" }),
+			).toHaveCount(1);
+			await expect(
+				chips.getByRole("button", { name: /^Look for RNA-009/ }),
+			).toHaveCount(0);
+			// The unresolved chip itself is still there, with its words and its warning.
+			await expect(
+				chips.getByRole("button", {
+					name: /^RNA-009:1–20, not found in this project/,
+				}),
+			).toBeVisible();
+			// The tray is for what goes with the message, and says so.
+			await expect(
+				chips.getByRole("heading", { name: "Attached to this message" }),
+			).toBeVisible();
+			await expect(
+				chips.getByRole("heading", { name: "Context", exact: true }),
+			).toHaveCount(0);
+		});
+
+		test("the peek of a reference that matches nothing shows no facts: no kind, version, path or last change over its sentence", async ({
+			page,
+		}) => {
+			await openGallery(page);
+			const chips = section(page, name, "Reference chips");
+			const chip = chips
+				.locator('[data-slot="ref-chip"]')
+				.filter({ hasText: "not found in this project" })
+				.first();
+			await chip.locator('[data-slot="ref-chip-main"]').hover();
+			const card = overlay(page, name).getByRole("tooltip");
+			await expect(card).toBeVisible();
+			await expect(card).toContainText(
+				"RNA-009:1–20 is not in this project, so the agent cannot read it",
+			);
+			// The host passed a path and a last change; the component does not draw them for an unresolved reference.
+			await expect(card.locator("dl")).toHaveCount(0);
+			await expect(card).not.toContainText("row 1");
+			await expect(card).not.toContainText("Last changed");
+			await page.mouse.move(0, 0);
+			// A reference that can be matched keeps its facts.
+			await chips
+				.locator('[data-slot="ref-chip"]')
+				.filter({ hasText: "v2 not kept" })
+				.first()
+				.locator('[data-slot="ref-chip-main"]')
+				.hover();
+			await expect(card.locator("dl")).toHaveCount(1);
 		});
 
 		test("a chip and its peek show the same kind icon, and every peek says one sentence about the reference", async ({
@@ -1289,10 +1353,14 @@ for (const { name } of themes) {
 					/^The agent reads version 2, the one you attached\. Version 4 is the newest\.$/,
 				],
 				[
-					/v2 · deleted since/,
-					/deleted after you attached it\. The agent reads version 2/,
+					/removed · v2 kept/,
+					/removed from the project after you attached it\. The agent reads version 2/,
 				],
-				[/v2 no longer kept/, /no longer kept, so the agent cannot read it/],
+				// The host knows why a version was not kept, and says so; the component shows its sentence as it is.
+				[
+					/v2 not kept/,
+					/^Version 2 was not kept: Studio copies a version into History only up to a size limit, and this file was over it\. The agent cannot read it\. Attach the current version, version 4\.$/,
+				],
 				[
 					/file not found/,
 					/Studio cannot find notes\.md in the project folder, so the agent cannot read it/,
@@ -1336,7 +1404,7 @@ for (const { name } of themes) {
 			const chips = section(page, name, "Reference chips");
 			const seen = await probe(chips);
 			const dashed = seen.graphics.filter((g) =>
-				/^outline of ref-chip .*(older ·|deleted since)/.test(g.what),
+				/^outline of ref-chip .*(older ·|removed ·)/.test(g.what),
 			);
 			// The two chips of the first row, and the one in a line of text that is older.
 			expect(dashed.length).toBeGreaterThanOrEqual(2);
@@ -1369,9 +1437,9 @@ for (const { name } of themes) {
 			const chips = section(page, name, "Reference chips");
 			// The name is the agent and then the record; the words on the chip say it in one clause.
 			for (const [label, words] of [
-				["Agent 1, RNA-001:35–52", "Agent 1 marked RNA-001:35–52"],
+				["Agent 1 marked RNA-001:35–52", "Agent 1 marked RNA-001:35–52"],
 				[
-					"Agent 2 (external), RNA-004:3–21",
+					"Agent 2 (external) marked RNA-004:3–21",
 					"Agent 2 (external) marked RNA-004:3–21",
 				],
 			]) {
@@ -1382,6 +1450,23 @@ for (const { name } of themes) {
 			// Every range on the page has an en dash, and no digit is joined to a digit with a hyphen.
 			const text = await panel(page, name).textContent();
 			expect(text).not.toMatch(/\d-\d/);
+			// A base pair is two positions, not a stretch: "RNA-004:3·21" with a middle dot and an arc between two points, never the
+			// link glyph and the en dash of a range, which a reader took for a hyperlinked region of 19 nucleotides.
+			const pair = chips
+				.locator('[data-slot="ref-chip"]')
+				.filter({ hasText: "RNA-004:3·21" })
+				.first();
+			await expect(pair).toBeVisible();
+			await expect(
+				pair.getByRole("button", { name: "RNA-004:3·21", exact: true }),
+			).toBeVisible();
+			expect(
+				await pair
+					.locator("svg")
+					.first()
+					.evaluate((el) => el.getAttribute("class") ?? ""),
+			).toMatch(/\blucide-spline\b/);
+			expect(text).not.toContain("RNA-004:3–21 ·");
 			// A tray chip of a mark can be removed.
 			await expect(
 				chips.getByRole("button", {
