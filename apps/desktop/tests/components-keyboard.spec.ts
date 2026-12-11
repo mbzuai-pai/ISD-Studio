@@ -822,6 +822,60 @@ test.describe("reference chips and peeks", () => {
 			.toMatchObject({ tag: "button", text: "Add references" });
 		expect((await ring(page.locator(":focus"))).style).toBe("solid");
 	});
+
+	test("when the host removes the focused chip, focus goes to the next chip, never to the page; focus elsewhere is left there", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const chips = section(page, DARK, "Reference chips");
+		const tray = chips.locator("section").filter({
+			has: page.getByRole("heading", { name: "Attached to this message" }),
+		});
+		const host = chips.getByRole("button", {
+			name: "Remove Figure-2 from outside the tray",
+		});
+		const mainOf = (label: RegExp) =>
+			tray.locator('[data-slot="ref-chip-main"]').filter({ hasText: label });
+
+		// The host's removal, with nobody asking: the chip that has focus goes, as when an agent's mark is dismissed elsewhere.
+		await mainOf(/^Figure-2/).focus();
+		await host.evaluate((el) => (el as HTMLButtonElement).click());
+		await expect(tray.getByRole("listitem")).toHaveCount(2);
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({
+				tag: "button",
+				text: expect.stringContaining("rfam-pilot.csv"),
+			});
+		await expect(host).toBeDisabled();
+
+		// Focus the person had put somewhere else is not taken: the chip that last had focus goes, and focus stays where it is.
+		await page.reload();
+		await openGallery(page);
+		await mainOf(/^Figure-2/).focus();
+		await host.focus();
+		await page.keyboard.press("Enter");
+		await expect(tray.getByRole("listitem")).toHaveCount(2);
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({
+				tag: "button",
+				text: expect.stringContaining("Remove Figure-2"),
+			});
+
+		// A chip that is removed while another has focus leaves focus on that other one.
+		await page.reload();
+		await openGallery(page);
+		await mainOf(/^RNA-001/).focus();
+		await host.evaluate((el) => (el as HTMLButtonElement).click());
+		await expect(tray.getByRole("listitem")).toHaveCount(2);
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({
+				tag: "button",
+				text: expect.stringContaining("RNA-001"),
+			});
+	});
 });
 
 test.describe("tab strip", () => {

@@ -467,7 +467,7 @@ function Chips() {
 								onClick={() =>
 									setTrayChips([
 										{
-											id: "a",
+											id: "e",
 											kind: "record",
 											label: "RNA-001",
 											range: "35–52",
@@ -475,7 +475,7 @@ function Chips() {
 											onActivate: opened("RNA-001:35–52"),
 										},
 										{
-											id: "b",
+											id: "d",
 											kind: "dataset",
 											label: "rfam-pilot.csv",
 											peek: peekFor("dataset", "rfam-pilot.csv", "v2"),
@@ -489,6 +489,16 @@ function Chips() {
 						}
 					/>
 				</div>
+				<button
+					type="button"
+					disabled={!trayChips.some((chip) => chip.id === "b")}
+					onClick={() =>
+						setTrayChips((chips) => chips.filter((chip) => chip.id !== "b"))
+					}
+					className="inline-flex min-h-(--control-min-height-sm) w-fit items-center rounded-md border border-line-2 bg-ink-3 px-2.5 text-xs font-medium text-chalk hover:bg-ink-4 disabled:cursor-not-allowed disabled:text-quiet"
+				>
+					Remove Figure-2 from outside the tray
+				</button>
 			</Row>
 		</Section>
 	);

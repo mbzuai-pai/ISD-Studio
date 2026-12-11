@@ -422,9 +422,10 @@ export type RefChipTrayProps = {
 };
 
 /**
- * The chips that will go with a message, with their heading. Removing a chip moves focus to the next chip of the tray, else
- * the previous one, else the tray's add button (the empty state's action) if it has one, else the heading: never to the
- * message field.
+ * The chips that will go with a message, with their heading. When the chip that has focus goes, by its own × or by the host
+ * (an agent's mark that is dismissed elsewhere), focus moves to the next chip of the tray, else the previous one, else the
+ * tray's add button (the empty state's action) if it has one, else the heading: never to the message field. Focus that is
+ * somewhere else is left there.
  */
 export function RefChipTray({
 	heading,
@@ -437,12 +438,23 @@ export function RefChipTray({
 	const headingRef = useRef<HTMLHeadingElement>(null);
 	const listRef = useRef<HTMLUListElement>(null);
 	const emptyRef = useRef<HTMLDivElement>(null);
-	const removed = useRef<number | null>(null);
+	const sectionRef = useRef<HTMLElement>(null);
+	/** The chip that last had focus, and the place it had: what to do when it goes, whoever removed it. */
+	const lastFocus = useRef<{ id: string; index: number } | null>(null);
 
 	useLayoutEffect(() => {
-		if (removed.current === null) return;
-		const index = removed.current;
-		removed.current = null;
+		const last = lastFocus.current;
+		if (!last || chips.some((chip) => chip.id === last.id)) return;
+		lastFocus.current = null;
+		// Focus fell to the page, or is still in the tray: it moves on. Focus the person put somewhere else is not taken.
+		const active = document.activeElement;
+		if (
+			active &&
+			active !== document.body &&
+			!sectionRef.current?.contains(active)
+		)
+			return;
+		const index = last.index;
 		const mains = Array.from(
 			listRef.current?.querySelectorAll<HTMLElement>(
 				'[data-slot="ref-chip-main"]',
@@ -456,7 +468,7 @@ export function RefChipTray({
 	});
 
 	return (
-		<section className={cn("grid gap-1.5", className)}>
+		<section ref={sectionRef} className={cn("grid gap-1.5", className)}>
 			<h3
 				ref={headingRef}
 				tabIndex={-1}
@@ -474,11 +486,24 @@ export function RefChipTray({
 			) : (
 				<ul ref={listRef} className="m-0 flex list-none flex-wrap gap-1.5 p-0">
 					{chips.map(({ id, onRemove: _own, ...chip }, index) => (
-						<li key={id} className="inline-flex max-w-full">
+						<li
+							key={id}
+							className="inline-flex max-w-full"
+							onFocus={() => {
+								lastFocus.current = { id, index };
+							}}
+							onBlur={(event) => {
+								// Focus that went on to something outside the tray is not a focused chip that went away.
+								const to = event.relatedTarget as Node | null;
+								if (to && !sectionRef.current?.contains(to))
+									lastFocus.current = null;
+							}}
+						>
 							<RefChip
 								{...chip}
 								onRemove={() => {
-									removed.current = index;
+									// A pointer press on the × may not focus it (Safari), so the place is kept here too.
+									lastFocus.current = { id, index };
 									onRemove(id);
 								}}
 							/>
