@@ -847,7 +847,7 @@ test.describe("reference chips and peeks", () => {
 				tag: "button",
 				text: expect.stringContaining("rfam-pilot.csv"),
 			});
-		await expect(host).toBeDisabled();
+		await expect(host).toHaveAttribute("aria-disabled", "true");
 
 		// Focus the person had put somewhere else is not taken: the chip that last had focus goes, and focus stays where it is.
 		await page.reload();

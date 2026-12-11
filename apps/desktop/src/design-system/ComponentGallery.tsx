@@ -491,11 +491,15 @@ function Chips() {
 				</div>
 				<button
 					type="button"
-					disabled={!trayChips.some((chip) => chip.id === "b")}
+					// Not `disabled`: a button that is disabled while it has focus drops focus to the page, and the test of focus
+					// that stays where it was put needs this button to keep it.
+					aria-disabled={
+						trayChips.some((chip) => chip.id === "b") ? undefined : true
+					}
 					onClick={() =>
 						setTrayChips((chips) => chips.filter((chip) => chip.id !== "b"))
 					}
-					className="inline-flex min-h-(--control-min-height-sm) w-fit items-center rounded-md border border-line-2 bg-ink-3 px-2.5 text-xs font-medium text-chalk hover:bg-ink-4 disabled:cursor-not-allowed disabled:text-quiet"
+					className="inline-flex min-h-(--control-min-height-sm) w-fit items-center rounded-md border border-line-2 bg-ink-3 px-2.5 text-xs font-medium text-chalk hover:bg-ink-4 aria-disabled:cursor-not-allowed aria-disabled:text-quiet"
 				>
 					Remove Figure-2 from outside the tray
 				</button>
