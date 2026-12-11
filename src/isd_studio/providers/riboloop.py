@@ -16,6 +16,7 @@ from typing import Any, Literal
 
 from isd_studio.core.provider import JsonValue, Provider, RunRequest, RunResult
 from isd_studio.external import external_dll_search, external_env
+from isd_studio.paths import data_directory
 from isd_studio.providers import torch_build as tb
 
 MODEL = "mbzuai-pai-lab/RiboLoop-FM-10M-Alpha-Base"
@@ -49,19 +50,7 @@ _closing = False
 
 
 def data_root() -> Path:
-    override = os.environ.get("ISD_STUDIO_DATA_DIR")
-    if override:
-        data = Path(override)
-    elif sys.platform == "darwin":
-        data = Path.home() / "Library/Application Support/ISD Studio"
-    elif sys.platform == "win32":
-        data = Path(os.environ["LOCALAPPDATA"]) / "ISD Studio"
-    else:
-        data = (
-            Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
-            / "isd-studio"
-        )
-    return data / "providers/riboloop"
+    return data_directory() / "providers/riboloop"
 
 
 def python_path(root: Path) -> Path:
