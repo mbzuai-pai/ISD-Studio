@@ -181,7 +181,7 @@ These Codex statements in ADR 0002 rest on the sources or on a stand-in, not on 
   - A04: `approvalsReviewer: "user"` against a real `config.toml` that sets `auto_review` (stood in with `-c`).
 - **Policy (section 7)**
   - A04: The `full` preset.
-  - A04: That `project` leaves the system's temporary folders writable, as `workspace-write` does by default; A02 did not test it.
+  - A04: A write to a temporary folder under `project`. In A02 the prototype sent `workspaceWrite` without excluding the temporary folders, and 0.160.1 answered with `excludeTmpdirEnvVar` and `excludeSlashTmp` both false; no write there was tried.
   - F03: Every preset on Linux and Windows.
   - A04: A change of `network` within a session, by resuming the thread in a new process with a new `config`.
   - F03: `network_proxy`.
