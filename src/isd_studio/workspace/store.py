@@ -857,10 +857,15 @@ class ProjectStore:
                 if self._reason is not None:
                     raise self._refused(self._reason)
                 yield db
+                db.execute("COMMIT")
             except BaseException:
-                db.execute("ROLLBACK")
+                # A COMMIT can fail and leave the transaction open: with a rollback journal
+                # it needs the file to itself, and a reader's lock makes it wait and give up
+                # ("database is locked"). The next write would then find the connection
+                # still inside a transaction. Nothing was made, so nothing is kept.
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
                 raise
-            db.execute("COMMIT")
             if (
                 self._stat_stamp() != self._stamp
             ):  # a commit can checkpoint into the file

@@ -520,6 +520,33 @@ def test_a_network_folder_uses_a_rollback_journal(
     again.close()
 
 
+def test_a_commit_that_gives_up_leaves_the_owner_able_to_write_again(
+    folder: Path, lock: OwnerLock
+) -> None:
+    """With a rollback journal a COMMIT needs the file to itself; a reader that holds a read
+    transaction makes it wait and give up with "database is locked". The write must then be
+    rolled back: the connection is not left inside a transaction, which would make every later
+    write fail with "cannot start a transaction within a transaction"."""
+    store = ProjectStore.open_owner(folder, lock, network=True)
+    commit_one(store)
+    assert store._db is not None
+    store._db.execute("PRAGMA busy_timeout = 200")
+    reader = raw(folder)
+    reader.execute("BEGIN")
+    reader.execute("SELECT COUNT(*) FROM revisions").fetchone()
+    try:
+        with pytest.raises(sqlite3.OperationalError, match="database is locked"):
+            commit_one(store)
+        assert not store._db.in_transaction
+    finally:
+        reader.close()
+    assert store.check() is None
+    commit_one(store)  # the reader has left
+    assert store.rev == 2 and len(store.revisions()) == 2
+    assert store.check() is None
+    store.close()
+
+
 @pytest.mark.parametrize(
     "content",
     [b"this is not a database at all, not even close", b"x" * 100],
