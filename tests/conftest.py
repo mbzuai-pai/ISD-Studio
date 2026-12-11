@@ -1,9 +1,58 @@
+import os
 import secrets
+import shutil
+import tempfile
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
+
+_PROJECTS = "ISD_STUDIO_PROJECTS_DIR"
+_BEFORE: dict[str, object] = {}
+
+
+def refuse_the_default_projects_folder() -> Path:
+    raise AssertionError(
+        "A test reached the account's own projects folder: it unset "
+        "ISD_STUDIO_PROJECTS_DIR or asked for the default. Give the test a temporary "
+        "folder."
+    )
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """Keep the whole pytest process out of the account's projects folder, from its start.
+
+    The fixture below makes a folder for each test, but a fixture of a wider scope is made
+    before it: ``service`` in ``test_service_secret.py`` is module-scoped, so the service it
+    starts inherited no ``ISD_STUDIO_PROJECTS_DIR`` and made its projects in the home folder,
+    on every run. This hook runs before any fixture of any scope. The variable names a
+    folder for the whole process, which each test's fixture replaces for the length of the
+    test, so a service, a child or a module-scoped fixture that starts first inherits it, and
+    asking this process for the default folder fails from here on. A child that is given an
+    environment built from scratch, not this one's, has to be given the variable too: the
+    home folder is not something a test can move for a child.
+    """
+    from isd_studio import paths
+
+    _BEFORE["environment"] = os.environ.get(_PROJECTS)
+    _BEFORE["default"] = paths.default_projects_directory
+    _BEFORE["folder"] = tempfile.mkdtemp(prefix="isd-studio-projects-")
+    os.environ[_PROJECTS] = str(_BEFORE["folder"])
+    paths.default_projects_directory = refuse_the_default_projects_folder
+
+
+def pytest_unconfigure(config: pytest.Config) -> None:
+    from isd_studio import paths
+
+    if "default" in _BEFORE:
+        paths.default_projects_directory = _BEFORE["default"]  # type: ignore[assignment]
+        if _BEFORE["environment"] is None:
+            os.environ.pop(_PROJECTS, None)
+        else:
+            os.environ[_PROJECTS] = str(_BEFORE["environment"])
+        shutil.rmtree(str(_BEFORE["folder"]), ignore_errors=True)
+        _BEFORE.clear()
 
 
 @pytest.fixture(autouse=True)
@@ -39,17 +88,14 @@ def private_data_directory(
     # data. Only the function in isd_studio.paths is replaced.
     monkeypatch.setattr("isd_studio.paths.default_data_directory", refuse)
 
-    def refuse_projects() -> Path:
-        raise AssertionError(
-            "A test reached the account's own projects folder: it unset "
-            "ISD_STUDIO_PROJECTS_DIR or asked for the default. Give the test a temporary "
-            "folder."
-        )
-
-    monkeypatch.setattr("isd_studio.paths.default_projects_directory", refuse_projects)
+    monkeypatch.setattr(
+        "isd_studio.paths.default_projects_directory",
+        refuse_the_default_projects_folder,
+    )
     # Projects a test makes, or migrates, go into a folder of its own, and so do those of a
     # service the test starts, which inherits the variable. The registry's own choice, if a
-    # test makes one, comes first.
+    # test makes one, comes first. ``pytest_configure`` set one for the process, which a
+    # fixture of a wider scope sees.
     monkeypatch.setenv(
         "ISD_STUDIO_PROJECTS_DIR", str(tmp_path_factory.mktemp("studio-projects"))
     )

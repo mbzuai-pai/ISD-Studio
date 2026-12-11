@@ -1,6 +1,7 @@
 """A test never reaches the data folder of the account that runs it."""
 
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -84,3 +85,113 @@ def test_the_variables_that_decide_a_childs_default_folder_point_at_an_empty_tra
         assert trap.is_dir() and not any(trap.iterdir())
         assert trap != private_data_directory
         assert not trap.is_relative_to(Path.home())
+
+
+# What a fixture of a wider scope sees --------------------------------------------------------
+
+# A module that a pytest session of its own runs, with this project's conftest beside it, and a
+# stand-in home folder. The fixture is module-scoped, as ``service`` in test_service_secret.py
+# is, so the session makes it before the per-test fixture of the conftest has run.
+EARLY_MODULE = """
+import http.client
+import json
+import os
+import secrets
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from isd_studio import paths
+
+WHERE = [sys.executable, "-c", "from isd_studio.paths import projects_directory; "
+         "print(projects_directory())"]
+
+
+@pytest.fixture(scope="module")
+def early(tmp_path_factory):
+    seen = {"home": Path.home(), "here": paths.projects_directory()}
+    try:
+        paths.default_projects_directory()
+    except AssertionError:
+        seen["refused"] = True
+    seen["child"] = Path(subprocess.run(WHERE, capture_output=True, text=True, check=True)
+                         .stdout.strip())
+    data = tmp_path_factory.mktemp("data")
+    environment = {**os.environ, "ISD_STUDIO_DATA_DIR": str(data), "ISD_STUDIO_PORT": "0"}
+    secret = secrets.token_hex(32)
+    with subprocess.Popen([sys.executable, "-m", "isd_studio.runtime"], env=environment,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as service:
+        try:
+            service.stdin.write(secret + "\\n")
+            service.stdin.flush()
+            port = int(service.stdout.readline())
+            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+            connection.request(
+                "POST", "/workspace/projects", json.dumps({"name": "Made early"}),
+                {"Authorization": "Bearer " + secret, "Content-Type": "application/json"},
+            )
+            seen["status"] = connection.getresponse().status
+            connection.close()
+            yield seen
+        finally:
+            if service.poll() is None:
+                service.stdin.close()
+                try:
+                    service.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    service.kill()
+                    service.wait()
+
+
+def test_what_a_module_scoped_fixture_sees(early):
+    home = early["home"]
+    assert early["status"] == 201
+    assert early["refused"]  # the default folder is refused in this process too
+    assert not early["here"].is_relative_to(home)
+    assert early["child"] == early["here"]  # a child inherits the folder of the process
+    assert not (home / "ISD Studio Projects").exists()
+"""
+
+
+def test_a_service_started_before_any_test_makes_its_projects_outside_the_home_folder(
+    tmp_path: Path,
+) -> None:
+    """The service of ``test_service_secret.py`` is started by a module-scoped fixture, which
+    the session makes before the per-test fixture of ``conftest.py`` has set the folder.
+    It made ``Secret test`` in the home folder of whoever ran the suite, on every run."""
+    home = tmp_path / "home"
+    home.mkdir()
+    session = tmp_path / "session"
+    session.mkdir()
+    shutil.copy(Path(__file__).with_name("conftest.py"), session / "conftest.py")
+    (session / "pytest.ini").write_text(
+        "[pytest]\n", encoding="utf-8"
+    )  # nothing of ours
+    (session / "test_early.py").write_text(EARLY_MODULE, encoding="utf-8")
+    environment = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in ("ISD_STUDIO_DATA_DIR", "ISD_STUDIO_PROJECTS_DIR")
+    }
+    environment.update(HOME=str(home), USERPROFILE=str(home))  # what Path.home() reads
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+            "test_early.py",
+        ],
+        cwd=session,
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert list(home.iterdir()) == []  # the stand-in home folder was not written at all
