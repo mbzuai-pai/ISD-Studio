@@ -21,6 +21,7 @@ from isd_studio.workspace.projectfile import create_layout
 from isd_studio.workspace.store import (
     APPLICATION_ID,
     REVISION_REF_CAP,
+    CommandExists,
     Migration,
     NeedsMigration,
     NotAStore,
@@ -217,8 +218,9 @@ def test_a_stored_result_is_replayed_as_stored(store: ProjectStore) -> None:
     assert store.command(OTHER_ULID) is None
     with pytest.raises(sqlite3.DatabaseError, match="replayed as stored"):
         store.decide_command(ULID, "rejected", {"status": "rejected"})
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(CommandExists) as again:
         store.record_command(ULID, "digest-2", "applied", {})
+    assert (again.value.status, again.value.same_digest) == ("applied", False)
     assert store.command(ULID) == stored
 
 
@@ -232,9 +234,103 @@ def test_a_command_waiting_for_approval_is_decided_once(store: ProjectStore) -> 
     assert decided is not None and decided.status == "rejected"
     assert decided.result == error
     with pytest.raises(sqlite3.DatabaseError):
-        store.decide_command(ULID, "applied", {})
+        store.decide_command(ULID, "rejected", {"status": "rejected", "again": True})
     with pytest.raises(KeyError):
         store.decide_command(OTHER_ULID, "rejected", {})
+
+
+def test_a_command_waiting_for_approval_is_applied_in_one_transaction(
+    store: ProjectStore,
+) -> None:
+    store.record_command(ULID, "d", "pending_approval", {"status": "pending_approval"})
+    applied = {
+        "command": ULID,
+        "status": "applied",
+        "rev": 1,
+        "refs": [],
+        "error": None,
+    }
+    with store.transaction(PERSON, "workspace.label", command=ULID) as tx:
+        tx.save_command(ULID, "d", "applied", applied)
+    stored = store.command(ULID)
+    assert stored is not None
+    assert (stored.status, stored.rev, stored.result) == ("applied", 1, applied)
+    assert store.rev == 1 and [r.command for r in store.revisions()] == [ULID]
+    with (  # a second approval changes nothing
+        pytest.raises(CommandExists),
+        store.transaction(PERSON, "workspace.label", command=ULID) as tx,
+    ):
+        tx.save_command(ULID, "d", "applied", applied)
+    assert store.rev == 1 and store.command(ULID) == stored
+
+
+def test_a_block_that_fails_leaves_the_waiting_command_waiting(
+    store: ProjectStore,
+) -> None:
+    store.record_command(ULID, "d", "pending_approval", {"status": "pending_approval"})
+    with (
+        pytest.raises(RuntimeError, match="cannot apply"),
+        store.transaction(PERSON, "workspace.label", command=ULID) as tx,
+    ):
+        tx.save_command(ULID, "d", "applied", {"status": "applied"})
+        raise RuntimeError("cannot apply")
+    waiting = store.command(ULID)
+    assert waiting is not None and waiting.status == "pending_approval"
+    assert waiting.rev is None and store.rev == 0
+
+
+def test_a_command_with_another_digest_is_not_applied_over_a_stored_one(
+    store: ProjectStore,
+) -> None:
+    store.record_command(ULID, "d", "pending_approval", {"status": "pending_approval"})
+    with (
+        pytest.raises(CommandExists) as taken,
+        store.transaction(PERSON, "workspace.label", command=ULID) as tx,
+    ):
+        tx.save_command(ULID, "another", "applied", {"status": "applied"})
+    assert (taken.value.status, taken.value.same_digest) == ("pending_approval", False)
+    waiting = store.command(ULID)
+    assert waiting is not None and waiting.status == "pending_approval"
+    assert store.rev == 0 and store.revisions() == []
+
+
+def test_only_a_rejection_is_decided_without_a_revision(store: ProjectStore) -> None:
+    """An outcome that makes a revision is stored in the transaction that makes it."""
+    store.record_command(ULID, "d", "pending_approval", {"status": "pending_approval"})
+    with pytest.raises(ValueError, match="applied"):
+        store.decide_command(ULID, "applied", {"status": "applied"})
+    waiting = store.command(ULID)
+    assert waiting is not None and waiting.status == "pending_approval"
+    expired = {"status": "rejected", "error": {"code": "expired"}}
+    store.decide_command(ULID, "rejected", expired)
+    decided = store.command(ULID)
+    assert decided is not None and decided.result == expired and store.rev == 0
+
+
+def test_two_threads_applying_one_command_id_make_one_revision(
+    store: ProjectStore,
+) -> None:
+    import threading
+
+    outcomes: list[str] = []
+    gate = threading.Barrier(2)
+
+    def apply() -> None:
+        gate.wait()
+        try:
+            with store.transaction(PERSON, "workspace.label", command=ULID) as tx:
+                tx.save_command(ULID, "d", "applied", {"status": "applied"})
+            outcomes.append("applied")
+        except CommandExists as exc:
+            outcomes.append(f"exists:{exc.status}:{exc.same_digest}")
+
+    threads = [threading.Thread(target=apply) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(10)
+    assert sorted(outcomes) == ["applied", "exists:applied:True"]
+    assert store.rev == 1
 
 
 def test_the_state_changes_by_key_and_leaves_the_others_byte_for_byte(

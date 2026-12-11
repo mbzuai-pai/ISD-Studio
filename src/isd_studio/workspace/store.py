@@ -63,6 +63,7 @@ __all__ = [
     "APPLICATION_ID",
     "MIGRATIONS",
     "REVISION_REF_CAP",
+    "CommandExists",
     "Migration",
     "NeedsMigration",
     "NotAStore",
@@ -105,6 +106,27 @@ class StoreInterrupted(StoreError):
     which only a connection that may write can roll back. The next owner does so when it
     opens the project, before it reads anything; a reader can only say this.
     """
+
+
+class CommandExists(StoreError):
+    """A command with this ID is already stored, and storing it again would change it.
+
+    The first writer won. What the caller does next is to read the stored command
+    (:meth:`ProjectStore.command`) and replay its result when ``same_digest``, or to answer
+    that the ID is taken by another request when it is not. This is how two threads that
+    apply one command ID end: one applies it, the other gets this error and nothing of its
+    own is written.
+    """
+
+    def __init__(self, command_id: str, status: str, same_digest: bool) -> None:
+        super().__init__(
+            f"command {command_id} is already stored ({status}"
+            + ("" if same_digest else ", with another digest")
+            + ")"
+        )
+        self.command_id = command_id
+        self.status = status
+        self.same_digest = same_digest
 
 
 class NeedsMigration(StoreError):
@@ -380,7 +402,14 @@ class Transaction:
     def save_command(
         self, command_id: str, digest: str, status: str, result: dict[str, Any]
     ) -> None:
-        """Store the command's result, with the revision this transaction makes."""
+        """Store the command's result, with the revision this transaction makes.
+
+        A command that was recorded as ``pending_approval`` (:meth:`ProjectStore.record_command`)
+        and has the same digest is applied in this one transaction: its row takes the
+        status, the revision and the result. A command that is stored in any other way, or
+        with another digest, raises :class:`CommandExists` when the block ends, and nothing
+        is written.
+        """
         self._command = (command_id, digest, status, result)
 
 
@@ -769,6 +798,7 @@ class ProjectStore:
         with self._writing() as db:
             tx = Transaction(db)
             yield tx
+            waiting = tx._command is not None and _is_waiting(db, *tx._command[:2])
             listed = tx.refs[:REVISION_REF_CAP]
             more = len(tx.refs) - len(listed)
             now = _now()
@@ -790,11 +820,17 @@ class ProjectStore:
             assert rev is not None
             if tx._command is not None:
                 command_id, digest, status, result = tx._command
-                db.execute(
-                    "INSERT INTO commands(id, digest, status, rev, result, time) "
-                    "VALUES (?, ?, ?, ?, ?, ?)",
-                    (command_id, digest, status, rev, _json(result), now),
-                )
+                if waiting:
+                    db.execute(
+                        "UPDATE commands SET status = ?, rev = ?, result = ? WHERE id = ?",
+                        (status, rev, _json(result), command_id),
+                    )
+                else:
+                    db.execute(
+                        "INSERT INTO commands(id, digest, status, rev, result, time) "
+                        "VALUES (?, ?, ?, ?, ?, ?)",
+                        (command_id, digest, status, rev, _json(result), now),
+                    )
             revision = StoredRevision(
                 rev, _lineage(db), now, actor, command, op, listed, more, observed_actor
             )
@@ -823,8 +859,19 @@ class ProjectStore:
     def decide_command(
         self, command_id: str, status: str, result: dict[str, Any]
     ) -> None:
-        """Store the outcome of a command that was ``pending_approval``. Only such a
-        command changes; a decided one is replayed as stored (the schema refuses)."""
+        """Store the rejection of a command that was ``pending_approval``: the person
+        denied it, or it expired (``rejected`` with the code ``expired``, ADR 0003,
+        section 3). Only such a command changes; a decided one is replayed as stored (the
+        schema refuses).
+
+        An outcome that makes a revision is not stored here: apply the command in one
+        :meth:`transaction` that calls :meth:`Transaction.save_command`, so that the
+        revision and the result commit together or not at all.
+        """
+        if status != "rejected":
+            raise ValueError(
+                f"{status!r} cannot be decided here: only a rejection makes no revision"
+            )
         with self._writing() as db:
             changed = db.execute(
                 "UPDATE commands SET status = ?, result = ? WHERE id = ?",
@@ -837,8 +884,13 @@ class ProjectStore:
         self, command_id: str, digest: str, status: str, result: dict[str, Any]
     ) -> None:
         """Store a result that made no revision: a rejection, or a command awaiting
-        approval."""
+        approval. A known ID raises :class:`CommandExists`."""
         with self._writing() as db:
+            known = db.execute(
+                "SELECT digest, status FROM commands WHERE id = ?", (command_id,)
+            ).fetchone()
+            if known is not None:
+                raise CommandExists(command_id, known[1], known[0] == digest)
             db.execute(
                 "INSERT INTO commands(id, digest, status, rev, result, time) "
                 "VALUES (?, ?, ?, NULL, ?, ?)",
@@ -954,6 +1006,20 @@ class ProjectStore:
             self.path,
         )
         return False
+
+
+def _is_waiting(db: sqlite3.Connection, command_id: str, digest: str) -> bool:
+    """Whether the command is stored as ``pending_approval`` with this digest, so that its
+    row is to be updated; False if it is not stored. Any other stored command raises
+    :class:`CommandExists`. Called inside the write transaction, so it cannot race."""
+    row = db.execute(
+        "SELECT digest, status FROM commands WHERE id = ?", (command_id,)
+    ).fetchone()
+    if row is None:
+        return False
+    if row[1] != "pending_approval" or row[0] != digest:
+        raise CommandExists(command_id, row[1], row[0] == digest)
+    return True
 
 
 def _lineage(db: sqlite3.Connection) -> str:
