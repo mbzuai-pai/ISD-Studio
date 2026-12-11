@@ -2855,3 +2855,25 @@ def test_a_log_with_content_is_never_ignored_by_a_read_that_cannot_make_the_shm_
             ProjectStore.open_reader(copy)
     finally:
         (copy / ".isd").chmod(0o755)
+
+
+def test_a_snapshot_is_one_moment_even_when_the_owner_writes_during_it(
+    store: ProjectStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with store.change_state() as state:
+        state.put("focus", {"uri": "a"})
+    real = store_module._state_rev
+    done: list[bool] = []
+
+    def write_in_between(db: sqlite3.Connection) -> int:
+        if not done:
+            done.append(True)
+            with store.change_state() as state:  # the owner commits between two reads
+                state.put("focus", {"uri": "b"})
+        return real(db)
+
+    monkeypatch.setattr(store_module, "_state_rev", write_in_between)
+    snap = store.snapshot()
+    assert done and (snap.state_rev, snap.state["focus"]) == (1, {"uri": "a"})
+    monkeypatch.undo()
+    assert store.snapshot().state["focus"] == {"uri": "b"}  # and the next one has it

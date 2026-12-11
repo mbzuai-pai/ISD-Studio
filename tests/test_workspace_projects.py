@@ -18,8 +18,8 @@ import pytest
 from isd_studio.workspace import projects as project_module
 from isd_studio.workspace.hazard import Hazard
 from isd_studio.workspace.installation import installation_id
-from isd_studio.workspace.lock import NotOwner, read_owner
-from isd_studio.workspace.projectfile import project_json, read_info
+from isd_studio.workspace.lock import NotOwner, OwnerLock, read_owner
+from isd_studio.workspace.projectfile import project_json, read_info, write_info
 from isd_studio.workspace.projects import (
     ProjectError,
     ProjectMissing,
@@ -29,7 +29,7 @@ from isd_studio.workspace.projects import (
     unique_folder,
 )
 from isd_studio.workspace.registry import FolderTaken, Registry, UnknownProject
-from isd_studio.workspace.store import StoreReadOnly, peek
+from isd_studio.workspace.store import ProjectStore, StoreReadOnly, peek
 
 STUDIO = {"kind": "studio"}
 
@@ -1234,3 +1234,243 @@ def test_a_copy_opens_when_the_originals_isd_cannot_be_looked_into(
         (original.folder / ".isd").chmod(0o755)
     again = projects.open(original.folder)  # nothing was changed in it
     assert again.events == [] and again.uuid == original.uuid
+
+
+# What the first tests did not pin down ----------------------------------------------------
+
+OTHER_INSTALLATION = "11111111-2222-4333-8444-555555555555"
+
+
+def move_aside(folder: Path, to: Path) -> Path:
+    """The folder where a person's project was, moved to another place."""
+    folder.rename(to)
+    return to
+
+
+def test_the_legacy_id_of_another_installation_is_ignored_even_when_the_integer_is_free(
+    projects: Projects, work: Path, data_dir: Path
+) -> None:
+    projects.registry.entries()  # makes the v1 tables
+    with closing(
+        sqlite3.connect(data_dir / "workspace.sqlite3", isolation_level=None)
+    ) as db:
+        db.execute("INSERT INTO projects(id, name) VALUES (5, 'from v1')")  # free here
+    folder = person_files(work / "foreign")
+    write_info(
+        folder,
+        uuid="0e5c6b0a-2d7d-4f0b-9a3e-5d6f7a8b9c0d",
+        name="foreign",
+        installation=OTHER_INSTALLATION,
+        legacy_id=5,
+    )
+    opened = projects.open(folder)
+    assert opened.events == ["registered"] and opened.project_id != 5
+    assert projects.registry.entry(5) is None  # v1's project 5 is not taken over
+    assert opened.info.legacy_id == 5  # recorded as it was
+
+
+def test_a_project_is_checkpointed_before_its_lock_is_given_up(
+    projects: Projects, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = projects.create("lab", work)
+    order: list[str] = []
+    close, release = ProjectStore.close, OwnerLock.release
+
+    def closing_store(self: ProjectStore) -> None:
+        order.append("checkpoint")
+        close(self)
+
+    def releasing(self: OwnerLock) -> None:
+        order.append("release")
+        release(self)
+
+    monkeypatch.setattr(ProjectStore, "close", closing_store)
+    monkeypatch.setattr(OwnerLock, "release", releasing)
+    projects.close()
+    assert order == ["checkpoint", "release"] and project.lock is not None
+
+
+def test_a_copy_is_made_even_when_the_originals_project_json_is_garbage(
+    projects: Projects, work: Path
+) -> None:
+    original = projects.create("lab", work)
+    projects.close()
+    copy_folder = work / "copy"
+    shutil.copytree(original.folder, copy_folder)
+    project_json(original.folder).write_text(
+        "{ not json"
+    )  # cannot be told from a project
+    copy = projects.open(copy_folder)
+    assert copy.events == ["copied"] and copy.project_id != original.project_id
+    entry = projects.registry.entry(original.project_id)
+    assert (
+        entry is not None and entry.folder == original.folder
+    )  # nothing was taken over
+
+
+def test_a_folder_that_now_holds_another_project_is_not_the_one_that_was_moved(
+    projects: Projects, work: Path, tmp_path: Path
+) -> None:
+    moved = projects.create("lab", work)
+    commit(moved)
+    projects.close()
+    old = moved.folder
+    new = move_aside(old, work / "moved")
+    other = Projects(tmp_path / "other-data", detector=no_hazard)
+    try:
+        stranger = other.create("stranger", tmp_path)
+        other.close()
+        shutil.move(stranger.folder, old)  # another project at the old path
+        again = projects.open(new)
+        assert again.events == ["moved"] and again.uuid == moved.uuid
+        assert (
+            again.project_id == moved.project_id and again.entry.folder == new.resolve()
+        )
+        found = projects.open(old)
+        assert found.uuid == stranger.uuid and found.project_id != moved.project_id
+        assert found.events == ["registered"]
+    finally:
+        other.close()
+
+
+@pytest.mark.parametrize("opened_first", ["the copy", "the original"])
+def test_whichever_folder_of_a_forgotten_project_is_opened_first_keeps_the_identity(
+    projects: Projects, work: Path, opened_first: str
+) -> None:
+    original = projects.create("lab", work)
+    commit(original)
+    projects.close()
+    projects.forget(original.project_id)
+    copy_folder = work / "copy"
+    shutil.copytree(original.folder, copy_folder)
+    first, second = (
+        (copy_folder, original.folder)
+        if opened_first == "the copy"
+        else (original.folder, copy_folder)
+    )
+    kept = projects.open(first)
+    assert kept.uuid == original.uuid and kept.project_id == original.project_id
+    assert kept.events == (["moved"] if first == copy_folder else ["reregistered"])
+    projects.close()
+    later = projects.open(second)  # the other one is a copy of what was opened first
+    assert later.events == ["copied"] and later.uuid != original.uuid
+    assert later.project_id != original.project_id
+    assert later.info.copied_from == original.uuid
+
+
+def test_a_reader_does_not_tell_the_person_about_a_folders_risk_for_the_owner(
+    data_dir: Path, work: Path
+) -> None:
+    owner = Projects(data_dir, port=4100, detector=no_hazard)
+    cloud = [Hazard("cloud", "Dropbox")]
+    reader = Projects(data_dir, port=4200, detector=lambda folder: cloud)
+    try:
+        project = owner.create("lab", work)
+        seen = reader.open(project.folder)
+        assert not seen.owner and seen.hazards == cloud and seen.warnings == []
+        entry = reader.registry.entry(project.project_id)
+        assert entry is not None and entry.hazard_warned is False  # not told yet
+        owner.close()
+        assert reader.open(project.folder).warnings  # the owner's first open says it
+    finally:
+        reader.close()
+        owner.close()
+
+
+def test_a_reader_of_a_folder_that_moved_does_not_pretend_it_is_the_registered_one(
+    projects: Projects, work: Path
+) -> None:
+    project = projects.create("lab", work)
+    projects.close()
+    moved = work / "moved"
+    shutil.copytree(project.folder, moved)  # as if it were moved, and someone owns it
+    holder = OwnerLock(moved)
+    holder.acquire(port=4200)
+    try:
+        with pytest.raises(NotOwner):
+            projects.open(moved)
+    finally:
+        holder.release()
+    entry = projects.registry.entry(project.project_id)
+    assert entry is not None and entry.folder == project.folder  # nothing was moved
+
+
+def test_a_newer_folder_that_moved_does_not_pretend_it_is_the_registered_one(
+    projects: Projects, work: Path
+) -> None:
+    project = projects.create("lab", work)
+    projects.close()
+    moved = work / "moved"
+    shutil.copytree(project.folder, moved)
+    edit_project_json(moved, format=2)
+    with pytest.raises(ProjectTooNew):
+        projects.open(moved)
+    entry = projects.registry.entry(project.project_id)
+    assert entry is not None and entry.folder == project.folder
+
+
+def test_a_name_edited_in_project_json_does_not_reach_the_registry_of_a_read_only_open(
+    projects: Projects, work: Path
+) -> None:
+    project = projects.create("lab", work)
+    commit(project)
+    projects.close()
+    with closing(sqlite3.connect(project.folder / ".isd" / "studio.sqlite3")) as db, db:
+        db.execute("PRAGMA user_version = 9")
+        db.execute("UPDATE meta SET value = '9' WHERE key = 'writers_from'")
+    edit_project_json(project.folder, name="Edited by hand")
+    again = projects.open(project.folder)
+    assert not again.owner and again.read_only_reason == "newer"
+    entry = projects.registry.entry(project.project_id)
+    assert entry is not None and entry.name == "lab"  # a read-only open writes nothing
+
+
+def test_a_rename_that_dies_after_project_json_leaves_the_registry_to_the_next_open(
+    projects: Projects, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = projects.create("lab", work)
+    died = OSError("the process died here")
+
+    def die(*args: object, **kwargs: object) -> None:
+        raise died
+
+    monkeypatch.setattr(Registry, "rename", die)
+    with pytest.raises(OSError, match="died"):
+        projects.rename(project.project_id, "The lab")
+    monkeypatch.undo()
+    assert read_info(project.folder).name == "The lab"  # type: ignore[union-attr]
+    stale = projects.registry.entry(project.project_id)
+    assert (
+        stale is not None and stale.name == "lab"
+    )  # the registry is behind, never ahead
+    projects.close()
+    assert (
+        projects.open(project.folder).entry.name == "The lab"
+    )  # and the open catches up
+    # and the other order: a project.json that cannot be written leaves the registry alone
+    monkeypatch.setattr(project_module, "update_info", die)
+    with pytest.raises(OSError, match="died"):
+        projects.rename(project.project_id, "Never")
+    entry = projects.registry.entry(project.project_id)
+    assert entry is not None and entry.name == "The lab"
+
+
+def test_a_copy_of_another_installations_project_belongs_to_this_one_and_has_no_legacy_id(
+    projects: Projects, work: Path
+) -> None:
+    folder = person_files(work / "foreign")
+    write_info(
+        folder,
+        uuid="0e5c6b0a-2d7d-4f0b-9a3e-5d6f7a8b9c0d",
+        name="foreign",
+        installation=OTHER_INSTALLATION,
+        legacy_id=9,
+    )
+    original = projects.open(folder)
+    projects.close()
+    copy_folder = work / "copy"
+    shutil.copytree(folder, copy_folder)
+    copy = projects.open(copy_folder)
+    assert copy.events == ["copied"] and original.info.legacy_id == 9
+    assert copy.info.legacy_id is None
+    assert copy.info.installation == projects.installation != OTHER_INSTALLATION
