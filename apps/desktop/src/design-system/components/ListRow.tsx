@@ -4,9 +4,11 @@
 // The row whose resource the front tab shows (`aria-current`) carries the words "in view" after its name, in `--quiet`: no bar
 // and no heavier weight, because readers took a short bar for a glitch and bold for "unread". A row that is both has the
 // selected look and the words. The bar is a pseudo-element, not a shadow, and takes the system colour Highlight under forced
-// colours, where a shadow and a background would be dropped. A change that has not been looked at shows once, as the unseen
-// mark before the name (the actor's glyph for a session, a dot for anyone else) and nowhere else on the row. The row is at
-// least 28 px high.
+// colours, where a shadow and a background would be dropped. A change that has not been looked at shows as the unseen mark
+// before the name (the actor's glyph for a session, a dot for anyone else) and one quiet word after it, in the place and the
+// style of "in view": "changed", "opened", or "new" for what an agent made (readers guessed at the sparkle and the dot alone).
+// A row in view has neither: it is being looked at, so nothing on it is unseen, whatever the host passes. The row is at least
+// 28 px high.
 import {
 	createContext,
 	type ReactNode,
@@ -20,15 +22,17 @@ import {
 import { cn } from "@/lib/utils";
 import { focusAfterRemoval, focusWithRing } from "../focus";
 import { removeKey } from "../shortcuts";
-import { actorLabel, type ShownActor } from "./actors";
+import type { ShownActor } from "./actors";
 import { KindIcon, type ResourceKind } from "./kinds";
 import {
 	type ChangeVerb,
 	ErrorLine,
 	HighlightBadge,
 	LoadingWord,
+	pointsHere,
 	UnseenMark,
 	unseenName,
+	unseenWord,
 } from "./marks";
 import { useDelayedFlag } from "./useDelayedFlag";
 
@@ -55,9 +59,12 @@ export type ListRowProps = {
 	selected?: boolean;
 	/** The one row whose resource the front tab shows: the words "in view" after its name. No bar, no weight. */
 	inView?: boolean;
-	/** Another actor changed or opened it and the person has not looked: the unseen mark before the name, and nothing else. */
+	/**
+	 * Another actor changed, opened or created it and the person has not looked: the unseen mark before the name and its word
+	 * after ("changed", "opened", "new"). Not drawn for the row in view: the viewer says what changed in it.
+	 */
 	unseen?: { actor: ShownActor; verb?: ChangeVerb };
-	/** An agent pointed at it: the badge after the name. */
+	/** An agent pointed at it: the badge after the name ("Agent 1 points here"). */
 	pointed?: Extract<ShownActor, { kind: "agent" }>;
 	/**
 	 * After the name and the meta: a tag or a count, as text. Not interactive: an option's children are presentational, so a
@@ -76,7 +83,8 @@ const metaWords = (meta: string) =>
 /**
  * One row. Used inside `ListRows`, which makes it an option of a list box with a roving tab stop; Enter, Space and a
  * click activate it. Its accessible name says what it shows, the visible words first and each fact once, and the marks are
- * pictures of the words in it: "Figure-2, in view, version 4, changed by Agent 1, not yet viewed".
+ * pictures of the words in it: "Figure-2, changed by Agent 1, not yet viewed, version 4", "Figure-3, new, created by Agent 1,
+ * not yet viewed, version 1", "Figure-2, in view, version 4".
  */
 export function ListRow({
 	id,
@@ -94,13 +102,20 @@ export function ListRow({
 }: ListRowProps) {
 	const roving = useContext(RovingContext);
 	const ownPrefix = useId();
+	// What is on the row is in its name, in the order it is read, and each fact once: the row in view has no unseen mark.
+	const mark = inView ? undefined : unseen;
+	const word = mark ? unseenWord(mark.verb) : null;
+	const markName = mark ? unseenName(mark.actor, mark.verb) : null;
 	const words = [
 		name,
 		inView ? "in view" : null,
-		pointed ? `pointed out by ${actorLabel(pointed)}` : null,
+		// The visible word first when it is not the start of the sentence ("new, created by Agent 1, not yet viewed").
+		word && markName && !markName.startsWith(word)
+			? `${word}, ${markName}`
+			: markName,
+		pointed ? pointsHere(pointed) : null,
 		meta ? metaWords(meta) : null,
 		trailing === undefined ? null : String(trailing),
-		unseen ? unseenName(unseen.actor, unseen.verb) : null,
 	]
 		.filter((word) => word !== null && word !== "")
 		.join(", ");
@@ -145,6 +160,14 @@ export function ListRow({
 					in view
 				</span>
 			)}
+			{word && (
+				<span
+					data-slot="unseen-word"
+					className="order-3 shrink-0 text-xs font-normal text-quiet"
+				>
+					{word}
+				</span>
+			)}
 			{pointed && (
 				<HighlightBadge decorative actor={pointed} className="order-4" />
 			)}
@@ -159,11 +182,11 @@ export function ListRow({
 				</span>
 			)}
 			{/* Last in the page, first on the screen: the name reads the visible words first and the mark's words after them. */}
-			{unseen && (
+			{mark && (
 				<UnseenMark
 					decorative
-					actor={unseen.actor}
-					verb={unseen.verb}
+					actor={mark.actor}
+					verb={mark.verb}
 					className="order-1"
 				/>
 			)}

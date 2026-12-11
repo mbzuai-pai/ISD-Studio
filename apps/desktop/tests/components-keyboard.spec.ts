@@ -949,7 +949,7 @@ test.describe("tab strip", () => {
 			}),
 		).toHaveCount(1);
 		await expect(
-			tabs.getByRole("tab", { name: "Run 7, pointed out by Agent 1" }),
+			tabs.getByRole("tab", { name: "Run 7, Agent 1 points here" }),
 		).toHaveCount(1);
 		// A tab list holds tabs: the close buttons and the dot are not exposed in it.
 		await expect(tabs.getByRole("button")).toHaveCount(0);
@@ -1911,10 +1911,10 @@ test.describe("list rows", () => {
 			page.locator(
 				'section[data-theme="dark"] [aria-label="Explorer"] [role="option"]',
 			),
-		).toHaveCount(6);
+		).toHaveCount(7);
 		await page.keyboard.press("Enter");
 		await expect(dialog).toHaveCount(0);
-		await expect(list.getByRole("option")).toHaveCount(6);
+		await expect(list.getByRole("option")).toHaveCount(7);
 		await expect(said(page, "List row")).toHaveText(
 			"Last action: kept Figure-2",
 		);
@@ -1931,14 +1931,14 @@ test.describe("list rows", () => {
 		const list = explorer(page);
 		await list.getByRole("option", { name: /^Figure-2/ }).focus();
 		await removeFocused(page);
-		await expect(list.getByRole("option")).toHaveCount(5);
+		await expect(list.getByRole("option")).toHaveCount(6);
 		await expect(said(page, "List row")).toHaveText(
 			"Last action: removed Figure-2",
 		);
 		await expect
 			.poll(() => focused(page))
 			.toMatchObject({
-				text: expect.stringContaining("umap-embedding.csv"),
+				text: expect.stringContaining("Figure-3"),
 			});
 		expect((await ring(page.locator(":focus"))).style).toBe("solid");
 
@@ -1950,7 +1950,7 @@ test.describe("list rows", () => {
 				text: expect.stringContaining("notes.md"),
 			});
 
-		for (let n = 0; n < 4; n++) await removeFocused(page);
+		for (let n = 0; n < 5; n++) await removeFocused(page);
 		const group = section(page, DARK, "List row").getByRole("group", {
 			name: "Explorer",
 		});
@@ -1992,7 +1992,7 @@ test.describe("list rows", () => {
 		if (mac) {
 			await page.keyboard.press("Enter");
 			await expect(page.getByRole("alertdialog")).toHaveCount(0);
-			await expect(list.getByRole("option")).toHaveCount(6);
+			await expect(list.getByRole("option")).toHaveCount(7);
 		}
 	});
 
@@ -2006,7 +2006,7 @@ test.describe("list rows", () => {
 		await section(page, DARK, "List row")
 			.getByRole("button", { name: "Remove RNA-001 from outside Studio" })
 			.evaluate((el) => (el as HTMLButtonElement).click());
-		await expect(list.getByRole("option")).toHaveCount(5);
+		await expect(list.getByRole("option")).toHaveCount(6);
 		await expect
 			.poll(() => focused(page))
 			.toMatchObject({

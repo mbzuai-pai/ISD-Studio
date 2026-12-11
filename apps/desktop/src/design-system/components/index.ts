@@ -45,8 +45,10 @@ export {
 	ErrorLine,
 	HighlightBadge,
 	LoadingWord,
+	pointsHere,
 	UnseenMark,
 	unseenName,
+	unseenWord,
 } from "./marks";
 export {
 	PeekCard,

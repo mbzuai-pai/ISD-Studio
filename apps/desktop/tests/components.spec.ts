@@ -345,18 +345,23 @@ test.describe("names and sizes", () => {
 			const marks = section(page, name, "Marks");
 			for (const label of [
 				"changed by Agent 1, not yet viewed",
-				"changed by You, not yet viewed",
+				"created by Agent 1, not yet viewed",
+				"opened by Agent 1, not yet viewed",
+				"changed, reported by Agent 1, not yet viewed",
 				"changed by Local tool · isd CLI, not yet viewed",
 				"changed by Studio · job 14, not yet viewed",
 				"changed outside Studio, not yet viewed",
-				"changed, reported by Agent 1, not yet viewed",
-				"opened by Agent 1, not yet viewed",
-				"pointed out by Agent 1",
-				"pointed out by Agent 2 (external)",
+				// A name begins with the words that are drawn (WCAG 2.5.3); what it points at follows them.
+				"Agent 1 points here, to umap-embedding.csv",
+				"Agent 2 points here (external), to rfam-pilot.csv",
 			])
 				await expect(
 					marks.getByRole("img", { name: label, exact: true }),
 				).toHaveCount(1);
+			// A person's own change is never unseen to them: there is no mark for "You".
+			await expect(
+				marks.getByRole("img", { name: /changed by You/ }),
+			).toHaveCount(0);
 
 			// "s1" is a sample or a supplementary figure to a biologist: an agent is "Agent 1", whole, in every name and every word.
 			const everything = await panel(page, name).evaluate((root) => {
@@ -370,10 +375,10 @@ test.describe("names and sizes", () => {
 			});
 			expect(everything).not.toMatch(/\bs[0-9]\b|Agent ·/);
 			expect(everything).toMatch(/Agent 1/);
-			// The badge shows the sparkle and the whole name.
+			// The badge says what it does: with the sparkle and "Agent 1" alone, three readers took it for "working on this now".
 			await expect(
 				marks.locator('[data-slot="highlight-badge"]').first(),
-			).toHaveText("Agent 1");
+			).toHaveText("Agent 1 points here");
 
 			// Tabs and rows read the name first, then who changed it.
 			const tabs = section(page, name, "Tab strip");
@@ -393,8 +398,11 @@ test.describe("names and sizes", () => {
 			).toBeAttached();
 			await expect(
 				section(page, name, "List row").getByRole("option", {
-					name: "Figure-2, version 4, changed by Agent 1, not yet viewed",
+					name: "Figure-2, changed by Agent 1, not yet viewed, version 4",
 				}),
+			).toBeVisible();
+			await expect(
+				tabs.getByRole("tab", { name: "Run 7, Agent 1 points here" }).first(),
 			).toBeVisible();
 
 			// A reference that is not current says so in plain words, in its name.
@@ -634,7 +642,7 @@ for (const { name } of themes) {
 			}
 		});
 
-		test("a change shows once, as the mark before the name: the agent's glyph for a session, a dot for anyone else", async ({
+		test("a change shows as the mark before the name and one quiet word after it: changed, new, opened", async ({
 			page,
 		}) => {
 			await openGallery(page);
@@ -643,16 +651,25 @@ for (const { name } of themes) {
 			});
 			// No bar anywhere in a row, and no glyph at its end.
 			await expect(list.locator('[data-slot="change-glyph"]')).toHaveCount(0);
-			for (const [row, words, tip, shape] of [
+			for (const [row, word, words, tip, shape] of [
 				[
 					"Figure-2",
-					"changed by Agent 1, not yet viewed",
+					"changed",
+					"Figure-2, changed by Agent 1, not yet viewed, version 4",
 					"Changed by Agent 1 · not yet viewed",
 					"glyph",
 				],
 				[
+					"Figure-3",
+					"new",
+					"Figure-3, new, created by Agent 1, not yet viewed, version 1",
+					"Created by Agent 1 · not yet viewed",
+					"glyph",
+				],
+				[
 					"notes.md",
-					"changed outside Studio, not yet viewed",
+					"changed",
+					"notes.md, changed outside Studio, not yet viewed, version 1",
 					"Changed outside Studio · not yet viewed",
 					"dot",
 				],
@@ -660,18 +677,20 @@ for (const { name } of themes) {
 				const option = list.getByRole("option", {
 					name: new RegExp(`^${row}`),
 				});
-				// The row's name carries the words once, at its end, after a comma; the mark is a picture of them: hidden from
-				// assistive technology, with the words as its tooltip.
-				await expect(option).toHaveAccessibleName(
-					new RegExp(`^${row}, .*${words}$`),
-				);
+				// The name begins with the visible words (the name, then the word), each fact once; the mark is a picture of
+				// them: hidden from assistive technology, with the words as its tooltip.
+				await expect(option).toHaveAccessibleName(words);
 				const marks = option.locator('[data-slot="unseen-mark"]');
 				await expect(marks).toHaveCount(1);
 				await expect(marks).toHaveAttribute("aria-hidden", "true");
 				await expect(marks).not.toHaveAttribute("aria-label");
 				await expect(marks).toHaveAttribute("title", tip);
 				await expect(marks).toHaveAttribute("data-shape", shape);
-				// The mark is the first thing in the row, before the name, and nothing is drawn after the meta.
+				await expect(option.locator('[data-slot="unseen-word"]')).toHaveText(
+					word,
+				);
+				// The mark is the first thing in the row, before the name; the word follows the name, in the place and the style
+				// of "in view"; and nothing is drawn after the meta.
 				const where = await option.evaluate((el) => {
 					const mark = el.querySelector(
 						'[data-slot="unseen-mark"]',
@@ -679,19 +698,63 @@ for (const { name } of themes) {
 					const label = [...el.querySelectorAll("span")].find((s) =>
 						s.classList.contains("truncate"),
 					) as HTMLElement;
+					const word = el.querySelector(
+						'[data-slot="unseen-word"]',
+					) as HTMLElement;
+					const style = getComputedStyle(word);
 					return {
 						markBeforeName:
 							mark.getBoundingClientRect().right <=
 							label.getBoundingClientRect().left,
+						wordAfterName:
+							word.getBoundingClientRect().left >=
+							label.getBoundingClientRect().right,
+						size: Number.parseFloat(style.fontSize),
+						weight: style.fontWeight,
 						after: getComputedStyle(el, "::after").content,
 						glyphs: el.querySelectorAll("svg").length,
 					};
 				});
 				expect(where.markBeforeName).toBe(true);
+				expect(where.wordAfterName).toBe(true);
+				expect([where.size, where.weight]).toEqual([12, "400"]);
 				expect(where.after).toBe("none");
 				// The kind's glyph, and the agent's sparkle when the mark is a glyph.
 				expect(where.glyphs).toBe(shape === "glyph" ? 2 : 1);
 			}
+		});
+
+		test("a row in view has no unseen mark and no such word, whatever the host passes; a tab keeps the mark alone", async ({
+			page,
+		}) => {
+			await openGallery(page);
+			const list = section(page, name, "List row").getByRole("listbox", {
+				name: "Explorer",
+			});
+			const figure = list.getByRole("option", { name: /^Figure-2/ });
+			await expect(figure.locator('[data-slot="unseen-mark"]')).toHaveCount(1);
+			// Enter opens it: it is selected and in view, and being looked at, nothing on it is unseen.
+			await figure.focus();
+			await page.keyboard.press("Enter");
+			await expect(figure).toHaveAccessibleName("Figure-2, in view, version 4");
+			await expect(figure.locator('[data-slot="unseen-mark"]')).toHaveCount(0);
+			await expect(figure.locator('[data-slot="unseen-word"]')).toHaveCount(0);
+			await expect(figure.locator('[data-slot="in-view"]')).toHaveText(
+				"in view",
+			);
+			// Another row's mark and word are untouched.
+			await expect(
+				list
+					.getByRole("option", { name: /^Figure-3/ })
+					.locator('[data-slot="unseen-word"]'),
+			).toHaveText("new");
+
+			// A tab has no room for a word: the mark alone, its name says it in full.
+			const tabs = section(page, name, "Tab strip");
+			await expect(tabs.locator('[data-slot="unseen-word"]')).toHaveCount(0);
+			await expect(
+				tabs.getByRole("tab", { name: /^Figure-2, opened by Agent 1/ }).first(),
+			).toBeVisible();
 		});
 
 		test("the ring and the selected state differ by shape: an outline with a gap, and a bar flush with the edge", async ({
@@ -1030,11 +1093,12 @@ for (const { name } of themes) {
 				return found;
 			};
 			expect(by("changed by Agent 1, not yet viewed").shape).toBe("glyph");
+			expect(by("created by Agent 1, not yet viewed").shape).toBe("glyph");
+			expect(by("opened by Agent 1, not yet viewed").shape).toBe("glyph");
 			expect(by("changed, reported by Agent 1, not yet viewed").shape).toBe(
 				"glyph",
 			);
 			for (const label of [
-				"changed by You, not yet viewed",
 				"changed by Local tool · isd CLI, not yet viewed",
 				"changed by Studio · job 14, not yet viewed",
 				"changed outside Studio, not yet viewed",

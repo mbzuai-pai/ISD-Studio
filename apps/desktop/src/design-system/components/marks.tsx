@@ -65,9 +65,18 @@ export function LoadingWord({ className }: { className?: string }) {
 	);
 }
 
-export type ChangeVerb = "changed" | "opened";
+/** What was done: a change to something that was there, an agent making something new, a person's tab that an agent opened. */
+export type ChangeVerb = "changed" | "opened" | "created";
 
-/** Who did it, as a clause: "changed by Agent 1", "changed outside Studio", "opened by You". */
+/**
+ * The one quiet word a row carries after its name beside the unseen mark: "changed", "opened", or "new" for what an agent
+ * made (the readers guessed at the sparkle and the dot alone: "made by AI?", "unsaved?"; words settle it, as "in view" did).
+ */
+export function unseenWord(verb: ChangeVerb = "changed"): string {
+	return verb === "created" ? "new" : verb;
+}
+
+/** Who did it, as a clause: "changed by Agent 1", "changed outside Studio", "opened by You", "created by Agent 1". */
 export function changeName(
 	actor: ShownActor,
 	verb: ChangeVerb = "changed",
@@ -79,7 +88,7 @@ export function changeName(
 	return `${verb} by ${actorLabel(actor)}`;
 }
 
-/** The accessible name of an unseen mark: "changed by Agent 1, not yet viewed". */
+/** The accessible name of an unseen mark: "changed by Agent 1, not yet viewed", "created by Agent 1, not yet viewed". */
 export function unseenName(
 	actor: ShownActor,
 	verb: ChangeVerb = "changed",
@@ -87,7 +96,7 @@ export function unseenName(
 	return `${changeName(actor, verb)}, not yet viewed`;
 }
 
-/** The name and tooltip of an unseen mark: "Changed by Agent 1 · not yet viewed", "Opened by Agent 1 · not yet viewed". */
+/** The name and tooltip of an unseen mark: "Changed by Agent 1 · not yet viewed", "Created by Agent 1 · not yet viewed". */
 export function changedTitle(
 	actor: ShownActor,
 	options: { unseen?: boolean; verb?: ChangeVerb } = {},
@@ -158,40 +167,52 @@ export function UnseenMark({
 	);
 }
 
+/** What the badge says: "Agent 1 points here". With the sparkle alone the three readers took "Agent 1" for "the agent is working on this now". */
+const pointsHereWords = (actor: Extract<ShownActor, { kind: "agent" }>) =>
+	`${agentName(actor.number)} points here`;
+
+/** The badge's words as a name begins with them: "Agent 1 points here", "Agent 2 points here (external)". */
+export const pointsHere = (actor: Extract<ShownActor, { kind: "agent" }>) =>
+	`${pointsHereWords(actor)}${actor.external ? " (external)" : ""}`;
+
 /**
  * The badge on a tab and an Explorer row that an agent pointed at (`workspace.highlight`). It moves nothing and goes when
- * the person shows the resource. The sparkle and the session's name, "Agent 1", are visible; `short` leaves the word out and
- * shows the sparkle and "1", only where there is no room. The name says "pointed out by Agent 1".
+ * the person shows the resource. The sparkle and "Agent 1 points here" are visible; `short` shows the sparkle and the number
+ * only, where there is no room. Its name begins with what it shows (a name has to contain the visible words): "Agent 1 points
+ * here", and, when it is given what it points at (`target`), "Agent 1 points here, to umap-embedding.csv".
  */
 export function HighlightBadge({
 	actor,
+	target,
 	short = false,
 	className,
 	decorative = false,
 }: {
 	actor: Extract<ShownActor, { kind: "agent" }>;
+	/** What it points at, for its name: "umap-embedding.csv". */
+	target?: string;
 	short?: boolean;
 	className?: string;
-	/** The part that holds it says the words already (a tab named from it): the badge is only a picture there. */
+	/** The part that holds it says the words already (a row or a tab named from it): the badge is only a picture there. */
 	decorative?: boolean;
 }) {
+	const words = target
+		? `${pointsHere(actor)}, to ${target}`
+		: pointsHere(actor);
 	return (
 		<span
 			{...(decorative
-				? ({ "aria-hidden": true } as const)
-				: ({
-						role: "img",
-						"aria-label": `pointed out by ${actorLabel(actor)}`,
-					} as const))}
+				? ({ "aria-hidden": true, title: words } as const)
+				: ({ role: "img", "aria-label": words, title: words } as const))}
 			data-slot="highlight-badge"
 			className={cn(
 				// Under forced colours the wash is dropped, so the badge keeps its outline.
-				"inline-flex h-4 shrink-0 items-center gap-0.5 rounded-xs bg-agent-wash px-1 text-2xs font-medium leading-none text-agent forced-colors:border",
+				"inline-flex h-4 shrink-0 items-center gap-0.5 whitespace-nowrap rounded-xs bg-agent-wash px-1 text-2xs font-medium leading-none text-agent forced-colors:border",
 				className,
 			)}
 		>
 			<ActorGlyph actor={actor} className="size-3" />
-			<span aria-hidden>{short ? actor.number : agentName(actor.number)}</span>
+			<span aria-hidden>{short ? actor.number : pointsHereWords(actor)}</span>
 		</span>
 	);
 }

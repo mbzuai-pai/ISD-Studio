@@ -6,6 +6,7 @@ import { Download, FolderOpen, Pencil, Trash2 } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { SegmentedControl } from "@/components";
 import {
+	type ChangeVerb,
 	type ConfirmContent,
 	ConfirmDialog,
 	ConfirmPanel,
@@ -163,30 +164,47 @@ function Said({
 // --- Marks ---------------------------------------------------------------------------------------------------------
 
 function Marks() {
-	const actors: [string, ShownActor][] = [
-		["Agent", agent],
-		["You", you],
-		["Local tool", tool],
-		["Studio", job],
-		["Outside Studio", outside],
-		["Reported", reported],
+	// Each mark stands on the name of an item, as it does in a tab and a row: bare between words, the dots read as separators.
+	// A person's own change is never unseen to them, so there is no "You".
+	const legend: [string, ShownActor, ChangeVerb, string][] = [
+		["an agent's session changed it", agent, "changed", "Figure-2"],
+		["an agent's session made it", agent, "created", "Figure-3"],
+		["an agent's session opened it", agent, "opened", "Run 7"],
+		[
+			"its runtime reported a change",
+			reported,
+			"changed",
+			"umap-embedding.csv",
+		],
+		["a local tool changed it", tool, "changed", "rfam-pilot.csv"],
+		["a job of Studio changed it", job, "changed", "results.csv"],
+		["it changed outside Studio", outside, "changed", "notes.md"],
 	];
 	return (
 		<Section title="Marks">
-			<Row label="Unseen mark before a name: an agent's session is the filled sparkle (12 px), a change its runtime reported the outlined sparkle, anyone else the 6 px dot. Hover for the words.">
-				{actors.map(([name, actor]) => (
-					<span key={name} className="inline-flex items-center gap-1.5 text-sm">
-						<UnseenMark actor={actor} />
-						{name}
-					</span>
-				))}
-			</Row>
-			<Row label="Unseen mark: opened">
-				<span className="inline-flex items-center gap-1.5 text-sm">
-					<UnseenMark actor={agent} verb="opened" />
-					Figure-2
-				</span>
-			</Row>
+			<div className="grid gap-1.5">
+				<div className="text-2xs text-quiet">
+					Unseen mark before a name: an agent's session is the filled sparkle
+					(12 px), a change its runtime reported the outlined sparkle, anyone
+					else the 6 px dot. A row says it in a word as well ("changed", "new",
+					"opened"); a tab has the mark alone and its name says the rest. Hover
+					for the words.
+				</div>
+				<ul className="m-0 grid max-w-md list-none gap-1.5 p-0">
+					{legend.map(([who, actor, verb, item]) => (
+						<li
+							key={item}
+							className="flex min-w-0 items-center gap-2 rounded-sm border border-line bg-ink-2 px-2 py-1 text-sm"
+						>
+							<UnseenMark actor={actor} verb={verb} />
+							<span className="min-w-0 truncate">{item}</span>
+							<span className="ml-auto shrink-0 text-2xs text-quiet">
+								{who}
+							</span>
+						</li>
+					))}
+				</ul>
+			</div>
 			<Row label="The kinds of resource of ADR 0003, each with its glyph and its word (the project is the root)">
 				{resourceKinds.map((kind) => (
 					<span
@@ -198,14 +216,16 @@ function Marks() {
 					</span>
 				))}
 			</Row>
-			<Row label="Highlight badge">
+			<Row label="Highlight badge: what an agent pointed at. It says what it does, because 'Agent 1' alone reads as 'the agent is working on this now'">
 				<span className="inline-flex items-center gap-1.5 text-sm">
-					Figure-2 <HighlightBadge actor={agent} />
+					umap-embedding.csv{" "}
+					<HighlightBadge actor={agent} target="umap-embedding.csv" />
 				</span>
 				<span className="inline-flex items-center gap-1.5 text-sm">
 					rfam-pilot.csv{" "}
 					<HighlightBadge
 						actor={{ kind: "agent", number: 2, external: true }}
+						target="rfam-pilot.csv"
 					/>
 				</span>
 			</Row>
@@ -1132,7 +1152,7 @@ type RowSpec = {
 	name: string;
 	kind: ListRowKind;
 	meta?: string;
-	unseen?: { actor: ShownActor };
+	unseen?: { actor: ShownActor; verb?: ChangeVerb };
 	pointed?: Extract<ShownActor, { kind: "agent" }>;
 };
 type ListRowKind = NonNullable<React.ComponentProps<typeof ListRow>["kind"]>;
@@ -1147,11 +1167,26 @@ const rowSpecs: RowSpec[] = [
 		meta: "v4",
 		unseen: { actor: agent },
 	},
-	{ id: "r4", name: "umap-embedding.csv", kind: "file", pointed: agent },
+	// What an agent made: "new", not "changed".
+	{
+		id: "r7",
+		name: "Figure-3",
+		kind: "artifact",
+		meta: "v1",
+		unseen: { actor: agent, verb: "created" },
+	},
+	{
+		id: "r4",
+		name: "umap-embedding.csv",
+		kind: "dataset",
+		meta: "v1",
+		pointed: agent,
+	},
 	{
 		id: "r5",
 		name: "notes.md",
 		kind: "file",
+		meta: "v1",
 		unseen: { actor: outside },
 	},
 	{ id: "r6", name: "Job 14", kind: "job", meta: "running" },
@@ -1178,33 +1213,40 @@ function Rows() {
 					</div>
 					<div className="grid gap-1 rounded-md border border-line bg-ink-2 p-1">
 						<ListRows label="Neither selected nor in view">
-							<ListRow id="case-neither" name="Neither" kind="file" />
+							<ListRow id="case-neither" name="alpha.csv" kind="dataset" />
 						</ListRows>
 						<ListRows label="Selected only">
 							<ListRow
 								id="case-selected"
-								name="Selected"
-								kind="file"
+								name="beta.csv"
+								kind="dataset"
 								selected
 							/>
 						</ListRows>
 						<ListRows label="In view only">
-							<ListRow id="case-in-view" name="In view" kind="file" inView />
+							<ListRow
+								id="case-in-view"
+								name="gamma.csv"
+								kind="dataset"
+								inView
+							/>
 						</ListRows>
 						<ListRows label="Selected and in view">
 							<ListRow
 								id="case-both"
-								name="Selected and in view"
-								kind="file"
+								name="delta.csv"
+								kind="dataset"
 								selected
 								inView
 							/>
 						</ListRows>
 					</div>
 					<div className="text-2xs text-quiet">
-						Unseen (the dot before the name), pointed at, changed (the glyph at
-						the end). Arrows move, Enter opens, Delete (Command+Backspace on a
-						Mac) asks to remove.
+						A change nobody has looked at has the mark before the name and one
+						word after it ("changed", "new", "opened"); the row in view has
+						neither, because it is being looked at. A badge says "Agent 1 points
+						here". Arrows move, Enter opens, Delete (Command+Backspace on a Mac)
+						asks to remove.
 					</div>
 					<div
 						ref={explorer}

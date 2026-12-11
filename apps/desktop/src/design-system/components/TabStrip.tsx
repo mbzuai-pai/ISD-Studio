@@ -25,6 +25,7 @@ import {
 	ErrorLine,
 	HighlightBadge,
 	LoadingWord,
+	pointsHere,
 	UnseenMark,
 	unseenName,
 } from "./marks";
@@ -74,7 +75,7 @@ const tabName = (tab: TabItem) =>
 		tab.name,
 		tab.unsaved ? "unsaved changes" : null,
 		tab.unseen ? unseenName(tab.unseen.actor, tab.unseen.verb) : null,
-		tab.pointed ? `pointed out by ${actorLabel(tab.pointed)}` : null,
+		tab.pointed ? pointsHere(tab.pointed) : null,
 	]
 		.filter(Boolean)
 		.join(", ");
