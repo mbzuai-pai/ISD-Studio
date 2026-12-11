@@ -7,7 +7,6 @@ ends everything with the service, so the cleanup there only clears the records.
 import asyncio
 import json
 import os
-import signal
 import stat
 import subprocess
 import sys
@@ -232,7 +231,7 @@ async def test_a_command_group_whose_runtime_is_gone_is_ended_whole(
     fake = await start_fake(tmp_path, cleanup, "--command", "--ignore-term")
     registry.runtime_started("s", fake.process)
     registry.command_started("s", fake.command)
-    os.kill(fake.process.pid, signal.SIGKILL)  # the service and runtime are gone
+    fake.process.kill()  # the service and runtime are gone
     await fake.process.wait()
     assert process_is_alive(fake.command)  # the command is in a group of its own
     make_it_a_previous_service(registry, "s")
@@ -256,7 +255,7 @@ async def test_a_group_whose_leader_is_the_recorded_one_is_ended_whatever_the_cl
     (group,) = registry.commands("s")
     assert group.leader == _posix.start_token(fake.command)
     make_it_a_previous_service(registry, "s")
-    os.kill(fake.process.pid, signal.SIGKILL)
+    fake.process.kill()
     await fake.process.wait()
     report = await registry.end_left_by_previous_service(grace=0.3)
     assert report.groups_ended == [fake.command]
@@ -306,7 +305,7 @@ async def test_a_group_whose_leader_is_gone_is_ended_if_a_member_started_before_
     (group,) = registry.commands("s")
     assert group.leader is None  # the leader was gone when it was recorded
     make_it_a_previous_service(registry, "s")
-    os.kill(fake.process.pid, signal.SIGKILL)
+    fake.process.kill()
     await fake.process.wait()
     report = await registry.end_left_by_previous_service(grace=0.3)
     assert report.groups_ended == [fake.command]
@@ -326,7 +325,7 @@ async def test_a_group_whose_members_started_after_the_record_was_written_is_lef
     registry.runtime_started("s", fake.process)
     registry.command_started("s", fake.command)
     make_it_a_previous_service(registry, "s")
-    os.kill(fake.process.pid, signal.SIGKILL)
+    fake.process.kill()
     await fake.process.wait()
     report = await registry.end_left_by_previous_service(grace=0.3)
     assert report.groups_ended == []

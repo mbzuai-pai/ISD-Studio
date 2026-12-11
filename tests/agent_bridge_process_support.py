@@ -172,6 +172,14 @@ class Cleanup:
             end_if_the_same(pid, token)
 
 
+# The calls that end what a test left. They are bound when this module is imported, before
+# any test replaces ``os.kill`` or ``os.killpg`` to forbid a signal (``forbid_signals``), so
+# that a test that fails with the replacement still in place does not leave its processes
+# running because the cleanup is refused too.
+_REAL_KILL = os.kill
+_REAL_KILLPG = getattr(os, "killpg", None)
+
+
 def end_if_the_same(pid: int, token: str | None) -> None:
     """End ``pid``, and its session if it leads one, if it is still the process that had ``token``."""
     if sys.platform == "win32":
@@ -181,10 +189,10 @@ def end_if_the_same(pid: int, token: str | None) -> None:
     if _posix.start_token(pid) != token:
         return  # a later process has the number
     try:
-        if os.getsid(pid) == pid:
-            os.killpg(pid, signal.SIGKILL)
+        if os.getsid(pid) == pid and _REAL_KILLPG is not None:
+            _REAL_KILLPG(pid, signal.SIGKILL)
         else:
-            os.kill(pid, signal.SIGKILL)
+            _REAL_KILL(pid, signal.SIGKILL)
     except (ProcessLookupError, PermissionError):
         pass
 

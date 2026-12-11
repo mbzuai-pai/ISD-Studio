@@ -541,6 +541,30 @@ async def test_a_child_that_ignores_sigterm_is_ended_when_the_runtime_exits_clea
 
 @scenario
 @pytest.mark.skipif(ON_WINDOWS, reason="process groups are not on Windows")
+async def test_a_child_that_ignores_sigterm_is_ended_by_a_forced_stop(
+    tmp_path: Path, cleanup: Cleanup
+) -> None:
+    # The force of stop() reaches the runtime's group, not only the runtime (ADR 0002,
+    # section 3: "the bridge stops it by signalling the group, so the commands it started
+    # stop too"). The runtime ignores the closed input and SIGTERM, so it is the SIGKILL
+    # that ends it, and the child, which ignores SIGTERM too, must go with it.
+    fake = await start_fake(
+        tmp_path,
+        cleanup,
+        "--child",
+        str(tmp_path / "note"),
+        "--child-ignore-term",
+        "--ignore-eof",
+        "--ignore-term",
+    )
+    child = fake.started("child")
+    report = await fake.process.stop(grace=0.3)
+    assert report.outcome == "killed"
+    await wait_until(lambda: not process_is_alive(child), what="the child's end")
+
+
+@scenario
+@pytest.mark.skipif(ON_WINDOWS, reason="process groups are not on Windows")
 async def test_the_group_of_a_runtime_whose_id_was_taken_after_it_exited_is_not_signalled(
     tmp_path: Path, cleanup: Cleanup, monkeypatch: pytest.MonkeyPatch
 ) -> None:
