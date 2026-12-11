@@ -65,6 +65,7 @@ __all__ = [
     "StateChange",
     "StoreError",
     "StoreInfo",
+    "StoreInterrupted",
     "StoreReadOnly",
     "StoredCommand",
     "StoredRevision",
@@ -90,6 +91,15 @@ class StoreError(RuntimeError):
 
 class NotAStore(StoreError):
     """The file at the store's path is not a project store. It is left as it is."""
+
+
+class StoreInterrupted(StoreError):
+    """An owner was interrupted in the middle of a write, and only an owner can undo it.
+
+    On a rollback-journal store (a network folder) a killed writer leaves a hot journal,
+    which only a connection that may write can roll back. The next owner does so when it
+    opens the project, before it reads anything; a reader can only say this.
+    """
 
 
 class NeedsMigration(StoreError):
@@ -281,15 +291,34 @@ def _inspect(path: Path) -> StoreInfo | None:
 
 
 _NOT_A_DATABASE: Final = frozenset({"SQLITE_NOTADB", "SQLITE_CORRUPT"})
+_HOT_JOURNAL: Final = frozenset(
+    {"SQLITE_READONLY_ROLLBACK", "SQLITE_READONLY_RECOVERY"}
+)
 
 
 def _unreadable(path: Path, exc: sqlite3.DatabaseError) -> StoreError:
     """What a failed read of the store means. Only a file SQLite says is not a database,
     or is damaged, is "not a store"; a file that is locked or cannot be opened is another
-    problem, and says what SQLite said."""
-    if getattr(exc, "sqlite_errorname", "") in _NOT_A_DATABASE:
+    problem, and says what SQLite said. A hot journal is a third thing again."""
+    name = getattr(exc, "sqlite_errorname", "")
+    if name in _NOT_A_DATABASE:
         return NotAStore(f"{path} is not a Studio project store ({exc})")
+    if name in _HOT_JOURNAL:
+        return StoreInterrupted(
+            f"{path} was left half written by an owner that was interrupted, and can "
+            "only be repaired by the next owner, when it opens the project"
+        )
     return StoreError(f"{path} cannot be read ({exc})")
+
+
+def _roll_back(path: Path) -> None:
+    """Roll a hot journal back. Only a connection that may write can; the caller holds the
+    owner lock, so no other writer is at the file."""
+    with closing(
+        sqlite3.connect(_uri(path, "rw"), uri=True, timeout=10, isolation_level=None)
+    ) as db:
+        db.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()
+    log.warning("Rolled back a write that an owner of %s did not finish", path)
 
 
 def peek(folder: Path) -> StoreInfo | None:
@@ -411,7 +440,11 @@ class ProjectStore:
         if not lock.held or lock.folder != folder:
             raise StoreError(f"The lock of {folder} is not held by this process")
         path = folder / ISD_FOLDER / STORE_FILE
-        info = _inspect(path)
+        try:
+            info = _inspect(path)
+        except StoreInterrupted:
+            _roll_back(path)
+            info = _inspect(path)
         latest = schema_version()
         if (
             info is not None

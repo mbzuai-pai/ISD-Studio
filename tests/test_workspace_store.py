@@ -26,6 +26,7 @@ from isd_studio.workspace.store import (
     NotAStore,
     ProjectStore,
     StoreError,
+    StoreInterrupted,
     StoreReadOnly,
     peek,
 )
@@ -625,3 +626,61 @@ def test_a_file_that_is_damaged_is_still_not_a_store(folder: Path) -> None:
     db_path(folder).write_bytes(b"SQLite format 3\x00" + os.urandom(4096))
     with pytest.raises(NotAStore):
         peek(folder)
+
+
+KILLED_IN_A_WRITE = r"""
+import os, signal, sys
+from pathlib import Path
+from isd_studio.workspace.lock import OwnerLock
+from isd_studio.workspace.store import ProjectStore
+folder = Path(sys.argv[1]); lock = OwnerLock(folder); lock.acquire(port=1)
+store = ProjectStore.open_owner(folder, lock, network=sys.argv[2] == "network")
+with store.transaction({"kind": "studio"}, "first"):
+    pass
+with store.change_state() as change:
+    change._db.execute("PRAGMA cache_size = 2")  # so that pages spill to the disk
+    for number in range(300):
+        change.put(f"k{number}", {"v": "x" * 500})
+    os.kill(os.getpid(), signal.SIGKILL)
+"""
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX signals")
+def test_an_owner_killed_in_a_write_on_a_network_folder_does_not_lock_the_project_out(
+    folder: Path,
+) -> None:
+    killed = subprocess.run(
+        [sys.executable, "-c", KILLED_IN_A_WRITE, str(folder), "network"], check=False
+    )
+    assert killed.returncode == -9
+    journal = db_path(folder).with_name("studio.sqlite3-journal")
+    assert journal.exists()  # a hot journal: the write was half done
+    # A reader cannot roll it back, and says what is wrong and who can fix it.
+    for ask in (lambda: peek(folder), lambda: ProjectStore.open_reader(folder)):
+        with pytest.raises(StoreInterrupted, match="owner"):
+            ask()
+    # The next owner holds the lock, so it may: the half-done write is undone.
+    lock = OwnerLock(folder)
+    lock.acquire(port=2)
+    try:
+        store = ProjectStore.open_owner(folder, lock, network=True)
+        assert store.rev == 1 and store.state()[1] == {}
+        assert not journal.exists()
+        assert peek(folder) is not None
+        store.close()
+    finally:
+        lock.release()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX signals")
+def test_an_owner_killed_in_a_write_with_a_wal_leaves_every_commit_readable(
+    folder: Path,
+) -> None:
+    killed = subprocess.run(
+        [sys.executable, "-c", KILLED_IN_A_WRITE, str(folder), "wal"], check=False
+    )
+    assert killed.returncode == -9
+    info = peek(folder)
+    assert info is not None and info.rev == 1
+    reader = ProjectStore.open_reader(folder)
+    assert reader.rev == 1 and reader.state()[1] == {}
