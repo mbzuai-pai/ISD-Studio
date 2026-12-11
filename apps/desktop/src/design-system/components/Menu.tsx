@@ -23,6 +23,13 @@ type EntryBase = {
 	id: string;
 	label: string;
 	icon?: LucideIcon;
+	/** Between the icon and the label: the unseen mark of a tab in the list of all tabs. A picture; the entry's name says it. */
+	leading?: React.ReactNode;
+	/**
+	 * The entry's accessible name when it is not its label: the label first, then the facts its marks stand for ("RNA-001, unsaved
+	 * changes"). Without it the name is the text of the entry.
+	 */
+	name?: string;
 	/** In the document's notation (`Mod+W`); shown as `⌘W` or `Ctrl+W`, and announced as the item's key shortcut. */
 	shortcut?: string;
 	/** Why the entry cannot be used now. The entry stays in the menu and can be reached, and the reason stands under its label in quieter words. */
@@ -105,6 +112,7 @@ function Entry({ entry, P }: { entry: MenuEntry; P: Primitive }) {
 	const common = {
 		// An unavailable entry stays focusable, so that the reason in its place can be read; choosing it does nothing.
 		"aria-disabled": unavailable || undefined,
+		"aria-label": entry.name,
 		"aria-keyshortcuts": entry.shortcut
 			? platformKeys(entry.shortcut)
 			: undefined,
@@ -128,6 +136,7 @@ function Entry({ entry, P }: { entry: MenuEntry; P: Primitive }) {
 				</span>
 			)}
 			{Icon && <Icon aria-hidden className="size-4 shrink-0 text-quiet" />}
+			{entry.leading}
 			<span className="min-w-0 flex-1">
 				<span className="block truncate">{entry.label}</span>
 				{unavailable && (

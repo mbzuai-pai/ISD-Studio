@@ -72,6 +72,7 @@ export {
 	refUnreadable,
 } from "./RefChip";
 export {
+	type TabCloseRequest,
 	type TabItem,
 	TabStrip,
 	type TabStripProps,

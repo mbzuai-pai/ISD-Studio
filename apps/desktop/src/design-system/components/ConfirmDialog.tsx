@@ -19,15 +19,22 @@ import { focusWithRing } from "../focus";
 import { KindIcon, type ResourceKind } from "./kinds";
 import { usePortalContainer } from "./portal";
 
+export type ConfirmSubject = {
+	kind: ResourceKind;
+	name: string;
+	detail?: string;
+};
+
 export type ConfirmContent = {
 	/** What will happen, as a question: "Remove notes.md from this project?". */
 	title: string;
 	/**
 	 * To what: the thing, named as the person knows it. Drawn as a row (its kind's icon, the name, a quieter detail) on the
 	 * dialog's own ground between two hairlines, not as a well: a well reads as a field to type into. The name wraps and is never
-	 * cut with an ellipsis: it is the thing the person is about to act on.
+	 * cut with an ellipsis: it is the thing the person is about to act on. Several (the tabs with unsaved edits that a close would
+	 * lose) are rows of one list between the same two hairlines.
 	 */
-	subject?: { kind: ResourceKind; name: string; detail?: string };
+	subject?: ConfirmSubject | ConfirmSubject[];
 	/** What the acting button does, in a sentence or two: "notes.md leaves the project. Its file stays in the project folder.". */
 	consequence: ReactNode;
 	/** What the safe choice does, so that it is not left to guess: "Nothing changes.". Required. */
@@ -126,20 +133,24 @@ export function ConfirmPanel({
 					{content.subject && (
 						<div
 							data-slot="confirm-subject"
-							className="flex min-w-0 items-start gap-2 border-y border-line py-1.5 font-medium"
+							className="grid min-w-0 gap-1 border-y border-line py-1.5 font-medium"
 						>
-							<KindIcon
-								kind={content.subject.kind}
-								className="mt-0.5 text-quiet"
-							/>
-							<span className="min-w-0 [overflow-wrap:anywhere]">
-								{content.subject.name}
-							</span>
-							{content.subject.detail && (
-								<span className="shrink-0 font-normal text-quiet">
-									{content.subject.detail}
-								</span>
-							)}
+							{[content.subject].flat().map((subject) => (
+								<div
+									key={`${subject.kind}-${subject.name}`}
+									className="flex min-w-0 items-start gap-2"
+								>
+									<KindIcon kind={subject.kind} className="mt-0.5 text-quiet" />
+									<span className="min-w-0 [overflow-wrap:anywhere]">
+										{subject.name}
+									</span>
+									{subject.detail && (
+										<span className="shrink-0 font-normal text-quiet">
+											{subject.detail}
+										</span>
+									)}
+								</div>
+							))}
 						</div>
 					)}
 					<dl className="grid gap-2">

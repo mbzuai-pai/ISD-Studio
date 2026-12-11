@@ -2,9 +2,10 @@
 // kind icon, unseen mark, name, and a close button that shows a filled dot while the tab has unsaved edits. One tab stop with
 // the arrow keys; the strip scrolls when the tabs do not fit (the focused tab is wholly in view) and lists them in a menu; a
 // tab's own menu holds Close and the moves, so that nothing depends on dragging. A close is a request: the strip never removes
-// a tab itself, the host decides (a tab with unsaved edits asks first), and when the focused tab goes, whoever closes it, focus
-// goes to the next tab, else the previous one, else the empty state. Reordering and splitting by drag are not part of this
-// piece.
+// a tab itself, the host decides, and every close (a tab's button, Delete, its menu's Close, its menu's Close other tabs) is
+// reported in one shape that names the tabs and, among them, the unsaved ones, so that no host can skip the check for the case
+// it did not think of. When the focused tab goes, whoever closes it, focus goes to the next tab, else the previous one, else the
+// empty state. Reordering and splitting by drag are not part of this piece.
 import { ChevronDown, X } from "lucide-react";
 import {
 	type ReactNode,
@@ -45,16 +46,21 @@ export type TabItem = {
 	openedBy?: ShownActor;
 };
 
+/** A request to close: the tabs, and among them the ones with edits that are not saved. One shape for one tab and for several. */
+export type TabCloseRequest = { tabs: TabItem[]; unsaved: TabItem[] };
+
 export type TabStripProps = {
 	/** The strip's accessible name ("Canvas tabs"). */
 	label: string;
 	tabs: TabItem[];
 	selectedId: string | null;
 	onSelect: (id: string) => void;
-	/** The person asked to close the tab (its button, Delete, its menu). A request: the host closes it, or asks first. */
-	onClose: (id: string) => void;
+	/**
+	 * The person asked to close one tab or several (a button, Delete, a menu). A request: the host closes them, or asks first
+	 * once for the lot when `unsaved` is not empty.
+	 */
+	onClose: (request: TabCloseRequest) => void;
 	/** The moves of the tab's menu. An entry that has no handler is not offered. */
-	onCloseOthers?: (id: string) => void;
 	onSplit?: (id: string) => void;
 	onMoveToNewGroup?: (id: string) => void;
 	/** The id of the panel a tab controls, for `aria-controls`. */
@@ -79,6 +85,11 @@ const tabName = (tab: TabItem) =>
 	]
 		.filter(Boolean)
 		.join(", ");
+
+const closing = (...tabs: TabItem[]): TabCloseRequest => ({
+	tabs,
+	unsaved: tabs.filter((tab) => tab.unsaved),
+});
 
 const tabButtons = (list: HTMLElement) =>
 	Array.from(list.querySelectorAll<HTMLElement>('[role="tab"]'));
@@ -112,7 +123,6 @@ export function TabStrip({
 	selectedId,
 	onSelect,
 	onClose,
-	onCloseOthers,
 	onSplit,
 	onMoveToNewGroup,
 	panelId,
@@ -217,7 +227,7 @@ export function TabStrip({
 			case "Delete":
 				// Closing asks the host once, however long the key is held.
 				event.preventDefault();
-				if (!event.repeat) onClose(tabs[index].id);
+				if (!event.repeat) onClose(closing(tabs[index]));
 				return;
 		}
 	};
@@ -234,23 +244,19 @@ export function TabStrip({
 			shortcut: "Mod+W",
 			onSelect: () => {
 				afterMenu.current = index;
-				onClose(tab.id);
+				onClose(closing(tab));
 			},
 		},
-		...(onCloseOthers
-			? [
-					{
-						id: "others",
-						label: "Close other tabs",
-						unavailable: tabs.length < 2 ? "No other tabs" : undefined,
-						onSelect: () => {
-							// What is left is this tab alone: focus follows it.
-							afterMenu.current = 0;
-							onCloseOthers(tab.id);
-						},
-					} satisfies MenuEntry,
-				]
-			: []),
+		{
+			id: "others",
+			label: "Close other tabs",
+			unavailable: tabs.length < 2 ? "No other tabs" : undefined,
+			onSelect: () => {
+				// What is left is this tab alone: focus follows it. The others go as one request, with the unsaved ones named in it.
+				afterMenu.current = 0;
+				onClose(closing(...tabs.filter((other) => other.id !== tab.id)));
+			},
+		},
 		...(onSplit || onMoveToNewGroup
 			? [{ type: "separator", id: "sep" } satisfies MenuEntry]
 			: []),
@@ -278,20 +284,38 @@ export function TabStrip({
 	// The list of all tabs is one choice among several: radio items, the open tab checked. After a choice focus goes to the chosen
 	// tab, not back to the list's button.
 	const chosen = useRef<string | null>(null);
+	// Each tab as the strip shows it: its kind, the unseen mark before the name, the badge and the unsaved dot after it, and the
+	// tab's own accessible name (the marks are pictures of it).
 	const overflowEntries: MenuEntry[] = tabs.map((tab) => ({
 		type: "radio",
 		id: tab.id,
 		label: tab.name,
+		name: tabName(tab),
 		icon: kindInfo[tab.kind].icon,
+		leading: tab.unseen ? (
+			<UnseenMark decorative actor={tab.unseen.actor} verb={tab.unseen.verb} />
+		) : undefined,
 		checked: tab.id === selectedId,
 		onSelect: () => {
 			chosen.current = tab.id;
 			onSelect(tab.id);
 		},
-		trailing: tab.unseen ? (
-			<UnseenMark actor={tab.unseen.actor} verb={tab.unseen.verb} />
-		) : undefined,
+		trailing:
+			tab.pointed || tab.unsaved ? (
+				<>
+					{tab.pointed && <HighlightBadge decorative actor={tab.pointed} />}
+					{tab.unsaved && (
+						<span
+							aria-hidden="true"
+							title="Unsaved changes"
+							data-slot="unsaved-dot"
+							className="size-2 shrink-0 rounded-full bg-chalk forced-colors:bg-[color:CanvasText]"
+						/>
+					)}
+				</>
+			) : undefined,
 	}));
+	const unseenCount = tabs.filter((tab) => tab.unseen).length;
 
 	return (
 		<div
@@ -409,7 +433,7 @@ export function TabStrip({
 									onFocus={() => {
 										lastFocus.current = { id: tab.id, index };
 									}}
-									onClick={() => onClose(tab.id)}
+									onClick={() => onClose(closing(tab))}
 									className="group/close peer/close inline-flex size-(--target-min) shrink-0 items-center justify-center rounded-sm text-quiet hover:bg-ink-4 hover:text-chalk"
 								>
 									<X
@@ -505,23 +529,28 @@ export function TabStrip({
 				>
 					<button
 						type="button"
-						// The words of the mark on it are in its name: a picture inside a button is not read.
+						data-slot="tab-list-button"
+						// A true count, the visible words first: "All 7 tabs, 3 not yet viewed". The mark and the number are pictures of it.
 						aria-label={
-							hiddenUnseen
-								? `List all tabs, one ${unseenName(hiddenUnseen.actor, hiddenUnseen.verb)}`
-								: "List all tabs"
+							unseenCount > 0
+								? `All ${tabs.length} tabs, ${unseenCount} not yet viewed`
+								: `All ${tabs.length} tabs`
 						}
-						className="relative m-0.5 inline-flex size-7 shrink-0 items-center justify-center self-center rounded-md text-quiet hover:bg-ink-3 hover:text-chalk"
+						title="List all tabs"
+						className="m-0.5 inline-flex h-7 min-w-7 shrink-0 items-center justify-center gap-1 self-center rounded-md px-1.5 text-xs text-quiet hover:bg-ink-3 hover:text-chalk"
 					>
-						<ChevronDown aria-hidden className="size-4" />
+						{/* A sparkle in the chevron's place read as an AI menu: the chevron is always there, and the mark stands before the number. */}
 						{hiddenUnseen && (
 							<UnseenMark
 								decorative
 								actor={hiddenUnseen.actor}
 								verb={hiddenUnseen.verb}
-								className="absolute right-0.5 top-0.5"
 							/>
 						)}
+						<span data-slot="tab-count" className="tabular-nums">
+							{tabs.length}
+						</span>
+						<ChevronDown aria-hidden className="size-4" />
 					</button>
 				</DropdownMenu>
 			)}

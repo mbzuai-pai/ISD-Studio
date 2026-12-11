@@ -1047,6 +1047,154 @@ test.describe("tab strip", () => {
 			});
 	});
 
+	test("Close other tabs is a close like any other: with unsaved edits among them it asks once for the lot, and nothing closes until it is answered", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const narrow = section(page, DARK, "Tab strip")
+			.locator('[data-slot="tab-strip"]')
+			.filter({
+				has: page.getByRole("tablist", { name: "Narrow canvas tabs" }),
+			});
+		// Read by structure: the page behind an open dialog is hidden from assistive technology.
+		const narrowSaid = page
+			.locator(
+				`section[aria-label="${DARK}"] section[aria-label="Tab strip"] [role="status"][aria-label="Last action"]`,
+			)
+			.nth(1);
+		const all = page.locator(
+			`section[aria-label="${DARK}"] [role="tablist"][aria-label="Narrow canvas tabs"] [role="tab"]`,
+		);
+		const dialog = page.getByRole("alertdialog", { name: "Close 9 tabs?" });
+		const open = async () => {
+			await narrow.getByRole("tab", { name: /^notes\.md/ }).focus();
+			await page.keyboard.press("ContextMenu");
+			await expect(
+				page.getByRole("menu", { name: "notes.md, tab menu" }),
+			).toBeVisible();
+			await step(page, "ArrowDown", "Close other tabs");
+			await page.keyboard.press("Enter");
+			await expect(dialog).toBeVisible();
+		};
+		await open();
+		// It lists the unsaved tabs (two of the nine), and the safe choice has focus; nothing has closed.
+		const subject = dialog.locator('[data-slot="confirm-subject"]');
+		await expect(subject).toContainText("RNA-001");
+		await expect(subject).toContainText("RNA-003");
+		await expect(subject).not.toContainText("Figure-2");
+		await expect(dialog).toContainText(
+			"2 of them have edits you have not saved",
+		);
+		await expect(dialog.getByRole("button")).toHaveText([
+			"Keep editing",
+			"Save all and close",
+			"Close without saving",
+		]);
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({ text: "Keep editing" });
+		await expect(all).toHaveCount(10);
+		await expect(narrowSaid).toHaveText("Last action: none");
+		// Keeping changes nothing.
+		await page.keyboard.press("Enter");
+		await expect(dialog).toHaveCount(0);
+		await expect(all).toHaveCount(10);
+		await expect(narrowSaid).toHaveText("Last action: kept 9 tabs open");
+
+		// Save all and close: the nine close, the one that was asked from stays.
+		await open();
+		await dialog.getByRole("button", { name: "Save all and close" }).click();
+		await expect(dialog).toHaveCount(0);
+		await expect(all).toHaveCount(1);
+		await expect(narrowSaid).toHaveText("Last action: saved and closed 9 tabs");
+	});
+
+	test("Close other tabs with only one unsaved tab among them lists that one and offers Save and close", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const tabs = strip(page);
+		await tabs.getByRole("tab", { name: /^rfam-pilot/ }).focus();
+		await page.keyboard.press("ContextMenu");
+		await step(page, "ArrowDown", "Close other tabs");
+		await page.keyboard.press("Enter");
+		const dialog = page.getByRole("alertdialog", { name: "Close 3 tabs?" });
+		await expect(dialog).toBeVisible();
+		await expect(dialog.locator('[data-slot="confirm-subject"]')).toContainText(
+			"RNA-001",
+		);
+		await expect(dialog).toContainText(
+			"RNA-001 has edits you have not saved. Closing without saving loses them.",
+		);
+		await expect(dialog.getByRole("button")).toHaveText([
+			"Keep editing",
+			"Save and close",
+			"Close without saving",
+		]);
+		await expect(tabCount(page)).toHaveCount(4);
+		await page.keyboard.press("Tab");
+		await page.keyboard.press("Tab");
+		await page.keyboard.press("Enter");
+		await expect(dialog).toHaveCount(0);
+		await expect(tabs.getByRole("tab")).toHaveCount(1);
+		await expect(said(page, "Tab strip")).toHaveText(
+			"Last action: closed without saving 3 tabs",
+		);
+	});
+
+	test("the list of all tabs shows each tab as the strip does: unsaved dot, unseen mark, badge, and the tab's own name", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const narrow = section(page, DARK, "Tab strip")
+			.locator('[data-slot="tab-strip"]')
+			.filter({
+				has: page.getByRole("tablist", { name: "Narrow canvas tabs" }),
+			});
+		await narrow.getByRole("button", { name: /^All 10 tabs/ }).focus();
+		await page.keyboard.press("Enter");
+		const menu = page.getByRole("menu", { name: "All tabs" });
+		await expect(menu).toBeVisible();
+		const entry = (name: string) =>
+			menu.getByRole("menuitemradio", { name, exact: true });
+		// The tab's own name, the same as in the strip.
+		await expect(entry("RNA-001, unsaved changes")).toBeVisible();
+		await expect(entry("RNA-003, unsaved changes")).toBeVisible();
+		await expect(
+			entry("Figure-2, opened by Agent 1, not yet viewed"),
+		).toBeVisible();
+		await expect(
+			entry("notes.md, changed outside Studio, not yet viewed"),
+		).toBeVisible();
+		await expect(entry("Run 7, Agent 1 points here")).toBeVisible();
+		// What it draws: the dot of an unsaved tab, the mark before the name, the badge after it; all pictures, none read.
+		const read = async (name: string) =>
+			entry(name).evaluate((el) => {
+				const at = (s: string) => el.querySelector(s);
+				const label = [...el.querySelectorAll("span")].find((s) =>
+					s.classList.contains("truncate"),
+				) as HTMLElement;
+				const mark = at('[data-slot="unseen-mark"]') as HTMLElement | null;
+				return {
+					dot: Boolean(at('[data-slot="unsaved-dot"]')),
+					markHidden: mark?.getAttribute("aria-hidden"),
+					markBeforeName: mark
+						? mark.getBoundingClientRect().right <=
+							label.getBoundingClientRect().left
+						: null,
+					badge: at('[data-slot="highlight-badge"]')?.textContent ?? null,
+				};
+			});
+		expect(await read("RNA-001, unsaved changes")).toMatchObject({ dot: true });
+		expect(
+			await read("Figure-2, opened by Agent 1, not yet viewed"),
+		).toMatchObject({ dot: false, markHidden: "true", markBeforeName: true });
+		expect(await read("Run 7, Agent 1 points here")).toMatchObject({
+			badge: "Agent 1 points here",
+		});
+		await page.keyboard.press("Escape");
+	});
+
 	test("Save and close is the third action: it closes the tab and says it saved", async ({
 		page,
 	}) => {
@@ -1189,7 +1337,7 @@ test.describe("tab strip", () => {
 		await step(page, "ArrowDown", "Split to the right");
 		await page.keyboard.press("Enter");
 		await expect(said(page, "Tab strip")).toHaveText(
-			"Last action: split t3 to the right",
+			"Last action: split Figure-2 to the right",
 		);
 		await expect
 			.poll(() => focused(page))
@@ -1268,13 +1416,25 @@ test.describe("tab strip", () => {
 				has: page.getByRole("tablist", { name: "Narrow canvas tabs" }),
 			});
 		const strip = narrow.getByRole("tablist", { name: "Narrow canvas tabs" });
-		const button = narrow.getByRole("button", { name: /^List all tabs/ });
+		const button = narrow.getByRole("button", { name: /^All \d+ tabs/ });
 		await expect(button).toBeVisible();
-		// A tab that is out of sight and not yet looked at puts a mark on the button, and the button's name says who and what;
-		// the mark is a picture of those words, not a second thing to read.
-		await expect(button).toHaveAccessibleName(
-			"List all tabs, one opened by Agent 1, not yet viewed",
-		);
+		// The button shows how many tabs there are and always its chevron: with a sparkle in the chevron's place two readers of
+		// three took it for an AI menu. A tab that is out of sight and not yet looked at puts its mark before the number. The name
+		// is a true count, the visible words first: three of the ten are unseen, and it says three.
+		await expect(button).toHaveAccessibleName("All 10 tabs, 3 not yet viewed");
+		await expect(button.locator('[data-slot="tab-count"]')).toHaveText("10");
+		await expect(button.locator("svg.lucide-chevron-down")).toHaveCount(1);
+		const order = await button.evaluate((el) => {
+			const at = (s: string) =>
+				el.querySelector(s)?.getBoundingClientRect().left ?? Number.NaN;
+			return {
+				mark: at('[data-slot="unseen-mark"]'),
+				count: at('[data-slot="tab-count"]'),
+				chevron: at("svg.lucide-chevron-down"),
+			};
+		});
+		expect(order.mark).toBeLessThan(order.count);
+		expect(order.count).toBeLessThan(order.chevron);
 		await expect(button.locator('[data-slot="unseen-mark"]')).toBeVisible();
 		await expect(button.locator('[data-slot="unseen-mark"]')).toHaveAttribute(
 			"aria-hidden",
@@ -1286,7 +1446,7 @@ test.describe("tab strip", () => {
 		await page.keyboard.press("Tab");
 		await expect
 			.poll(() => focused(page))
-			.toMatchObject({ text: expect.stringContaining("List all tabs") });
+			.toMatchObject({ text: expect.stringContaining("All 10 tabs") });
 		await expect(button).toHaveAttribute("aria-haspopup", "menu");
 
 		await page.keyboard.press("Enter");
@@ -1331,7 +1491,7 @@ test.describe("tab strip", () => {
 		// Escape chooses nothing: focus goes back to the button.
 		await expect
 			.poll(() => focused(page))
-			.toMatchObject({ text: expect.stringContaining("List all tabs") });
+			.toMatchObject({ text: expect.stringContaining("All 10 tabs") });
 		// A focused tab is wholly in view, its close button too, with room for its ring, at both ends of the strip.
 		const room = async (name: RegExp) => {
 			await strip.getByRole("tab", { name }).focus();
@@ -1547,7 +1707,7 @@ test.describe("menus", () => {
 			.filter({
 				has: page.getByRole("tablist", { name: "Narrow canvas tabs" }),
 			});
-		const list = narrow.getByRole("button", { name: "List all tabs" });
+		const list = narrow.getByRole("button", { name: /^All \d+ tabs/ });
 		await list.focus();
 		await page.keyboard.press("Enter");
 		const all = page.getByRole("menu", { name: "All tabs" });
@@ -2215,7 +2375,7 @@ test.describe("list rows", () => {
 		).toBeVisible();
 		const failed = rows.getByRole("group", { name: "List that failed" });
 		await expect(failed.getByRole("alert")).toHaveText(
-			"History could not be read: the project folder is locked.",
+			"History could not be read: another program is using the project folder.",
 		);
 		await expect(failed.getByRole("button", { name: "Retry" })).toBeVisible();
 	});

@@ -29,6 +29,7 @@ import {
 	refPeekNote,
 	resourceKinds,
 	type ShownActor,
+	type TabCloseRequest,
 	type TabItem,
 	TabStrip,
 	tabFocusAfterClose,
@@ -675,7 +676,7 @@ const manyTabs: TabItem[] = [
 		openedBy: tool,
 	},
 	{ id: "t6", kind: "record", name: "RNA-002" },
-	{ id: "t7", kind: "record", name: "RNA-003" },
+	{ id: "t7", kind: "record", name: "RNA-003", unsaved: true },
 	{ id: "t8", kind: "model", name: "Embedding model" },
 	{
 		id: "t9",
@@ -700,32 +701,43 @@ function Strip({
 		initial[0]?.id ?? null,
 	);
 	const [said, setSaid] = useState("none");
-	// A close is a request. A tab with unsaved edits asks first and stays until it is answered; any other closes at once.
-	const [asking, setAsking] = useState<TabItem>(initial[0]);
+	// A close is a request, for one tab or for several. When any of the tabs has unsaved edits the host asks once for the lot, and
+	// nothing closes until it is answered; otherwise they close at once.
+	const [asking, setAsking] = useState<TabCloseRequest>({
+		tabs: [initial[0]],
+		unsaved: [],
+	});
 	const [open, setOpen] = useState(false);
 	const askedAt = useRef(0);
 	const box = useRef<HTMLDivElement>(null);
 	const strip = () =>
 		box.current?.querySelector<HTMLElement>('[data-slot="tab-strip"]') ?? null;
-	const closeNow = (id: string, words: string) => {
-		const gone = tabs.find((t) => t.id === id);
+	const closeNow = (list: TabItem[], words: string) => {
+		const ids = new Set(list.map((t) => t.id));
 		setTabs((all) => {
-			const at = all.findIndex((t) => t.id === id);
-			const rest = all.filter((t) => t.id !== id);
-			if (id === selected)
-				setSelected(rest[Math.min(at, rest.length - 1)]?.id ?? null);
+			const first = all.findIndex((t) => ids.has(t.id));
+			const rest = all.filter((t) => !ids.has(t.id));
+			if (selected && ids.has(selected))
+				setSelected(rest[Math.min(first, rest.length - 1)]?.id ?? null);
 			return rest;
 		});
-		setSaid(`${words} ${gone?.name ?? id}`);
+		setSaid(
+			list.length === 1
+				? `${words} ${list[0].name}`
+				: `${words} ${list.length} tabs`,
+		);
 	};
-	const request = (id: string) => {
-		const tab = tabs.find((t) => t.id === id);
-		if (!tab) return;
-		if (!tab.unsaved) return closeNow(id, "closed");
-		askedAt.current = tabs.indexOf(tab);
-		setAsking(tab);
+	const request = (asked: TabCloseRequest) => {
+		if (asked.tabs.length === 0) return;
+		if (asked.unsaved.length === 0) return closeNow(asked.tabs, "closed");
+		askedAt.current = tabs.indexOf(asked.tabs[0]);
+		setAsking(asked);
 		setOpen(true);
 	};
+	const one =
+		asking.tabs.length === 1 && asking.unsaved.length === 1
+			? asking.tabs[0]
+			: null;
 	return (
 		<div ref={box} className="grid gap-1" style={{ width: width ?? "100%" }}>
 			<TabStrip
@@ -741,13 +753,12 @@ function Strip({
 					);
 				}}
 				onClose={request}
-				onCloseOthers={(id) => {
-					setTabs((all) => all.filter((t) => t.id === id));
-					setSelected(id);
-					setSaid("closed the other tabs");
-				}}
-				onSplit={(id) => setSaid(`split ${id} to the right`)}
-				onMoveToNewGroup={(id) => setSaid(`moved ${id} to a new group`)}
+				onSplit={(id) =>
+					setSaid(`split ${tabs.find((t) => t.id === id)?.name} to the right`)
+				}
+				onMoveToNewGroup={(id) =>
+					setSaid(`moved ${tabs.find((t) => t.id === id)?.name} to a new group`)
+				}
 				emptyAction={
 					<button
 						type="button"
@@ -765,28 +776,37 @@ function Strip({
 			<Said text={said} />
 			<ConfirmDialog
 				open={open}
-				content={unsavedContentFor(asking.name, asking.kind)}
+				content={
+					one
+						? unsavedContentFor(one.name, one.kind)
+						: unsavedManyContentFor(asking)
+				}
 				returnFocusTo={(how) => {
 					const root = strip();
 					if (!root) return null;
-					// Kept: back to the tab. Closed (either way): where a closed tab sends focus, the tab that took its place.
+					// Kept: back to the first tab that was asked about. Closed (either way): where a closed tab sends focus, the tab
+					// that took its place.
 					if (how === "cancelled")
 						return root.querySelector<HTMLElement>(
-							`[data-tab-id="${CSS.escape(asking.id)}"] [role="tab"]`,
+							`[data-tab-id="${CSS.escape(asking.tabs[0].id)}"] [role="tab"]`,
 						);
 					return tabFocusAfterClose(root, askedAt.current);
 				}}
 				onCancel={() => {
-					setSaid(`kept ${asking.name} open`);
+					setSaid(
+						one
+							? `kept ${one.name} open`
+							: `kept ${asking.tabs.length} tabs open`,
+					);
 					setOpen(false);
 				}}
 				onExtra={() => {
 					setOpen(false);
-					closeNow(asking.id, "saved and closed");
+					closeNow(asking.tabs, "saved and closed");
 				}}
 				onConfirm={() => {
 					setOpen(false);
-					closeNow(asking.id, "closed without saving");
+					closeNow(asking.tabs, "closed without saving");
 				}}
 			/>
 		</div>
@@ -828,7 +848,7 @@ function Tabs() {
 						onSelect={() => undefined}
 						onClose={() => undefined}
 						status="error"
-						error="The saved layout could not be read."
+						error="Your open tabs could not be restored."
 						onRetry={() => undefined}
 					/>
 				</div>
@@ -1045,6 +1065,34 @@ const unsavedContentFor = (
 	cancelLabel: "Keep editing",
 });
 const unsavedContent = unsavedContentFor("RNA-001", "record");
+
+// Closing several tabs at once (Close other tabs): one question for the lot, with the tabs that have unsaved edits listed. The
+// same three choices; the tabs without edits close with the rest.
+const unsavedManyContentFor = ({
+	tabs,
+	unsaved,
+}: TabCloseRequest): ConfirmContent => ({
+	title: `Close ${tabs.length} tabs?`,
+	subject: unsaved.map((tab) => ({
+		kind: tab.kind,
+		name: tab.name,
+		detail: "unsaved edits",
+	})),
+	consequence:
+		unsaved.length === 1
+			? `${unsaved[0].name} has edits you have not saved. Closing without saving loses them.`
+			: `${unsaved.length} of them have edits you have not saved. Closing without saving loses them.`,
+	safeConsequence: "No tab closes, and your edits stay.",
+	extra: {
+		label: unsaved.length === 1 ? "Save and close" : "Save all and close",
+		consequence:
+			"Saves your edits as a new version of each, then closes the tabs.",
+	},
+	undo: "This cannot be undone.",
+	undoable: false,
+	confirmLabel: "Close without saving",
+	cancelLabel: "Keep editing",
+});
 
 // A confirmation is for what cannot be undone, so removing a reference from a message has none: the chip goes at once, and the
 // host offers Undo (the toast comes with the shell, B08). Sending a message does ask when a reference in it cannot be read, and
@@ -1426,7 +1474,7 @@ function Rows() {
 						<ListRows
 							label="List that failed"
 							status="error"
-							error="History could not be read: the project folder is locked."
+							error="History could not be read: another program is using the project folder."
 							onRetry={() => undefined}
 						/>
 					</div>

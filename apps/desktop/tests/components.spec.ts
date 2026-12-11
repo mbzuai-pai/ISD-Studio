@@ -1109,7 +1109,7 @@ for (const { name } of themes) {
 			// The mark on the list button of a strip whose unseen tab is out of sight is drawn too.
 			const listButton = await probe(
 				section(page, name, "Tab strip").getByRole("button", {
-					name: /^List all tabs, one /,
+					name: /^All 10 tabs, 3 not yet viewed/,
 				}),
 			);
 			expect(
