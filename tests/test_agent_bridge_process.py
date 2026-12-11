@@ -371,8 +371,8 @@ def gone(pid: int) -> Callable[[], bool]:
 
 # What reaches a runtime when its service dies: the input closes and, on Linux, the kernel
 # sends the parent-death SIGTERM once for each thread of the service that its runtime was
-# handed to as its parent exits, so more than one can come. In what order and how far apart
-# is the kernel's.
+# handed to as its parent exits (the counts of the experiment below show whether more than
+# one comes). "settle" is a pause of 50 ms. In what order and how far apart is the kernel's.
 SIGNAL_ORDERS = (
     ("close", "term"),
     ("term", "close"),
@@ -380,38 +380,92 @@ SIGNAL_ORDERS = (
     ("close", "term", "term"),
     ("term", "term", "close"),
     ("term", "close", "term"),
+    ("close", "settle", "term", "term"),
 )
+GAPS = (0.0, 0.0002, 0.0005, 0.001, 0.002)  # seconds between two signals
 
 
 @scenario
 @pytest.mark.skipif(ON_WINDOWS, reason="there is no SIGTERM on Windows")
+@pytest.mark.parametrize(
+    "ignore_eof", [False, True], ids=["eof-ends-it", "eof-ignored"]
+)
+@pytest.mark.parametrize("order", SIGNAL_ORDERS, ids="-".join)
 async def test_signals_that_arrive_together_always_end_the_stand_in(
-    tmp_path: Path, cleanup: Cleanup
+    tmp_path: Path, cleanup: Cleanup, order: tuple[str, ...], ignore_eof: bool
 ) -> None:
     # A stand-in whose SIGTERM handler waited for its command hung when a second signal, or
     # the end of its input, came while the first was in that wait: Popen.wait() holds a
-    # lock that is not reentrant, so the second wait never returned. Linux CI saw the
-    # runtime alive 15 s after the service was killed, in 3 runs of 3 on Python 3.11 (two
-    # different tests, both with a command); on macOS two SIGTERMs 0 to 2 ms apart hung
-    # 3 of 200 and a closed input with a SIGTERM 10 of 150. This holds the stand-in to
-    # ending every time, whatever the order.
-    for attempt in range(60):
-        order = SIGNAL_ORDERS[attempt % len(SIGNAL_ORDERS)]
-        fake = await start_fake(tmp_path, cleanup, "--command", "--ignore-eof")
-        for step, kind in enumerate(order):
-            if step:
-                await asyncio.sleep(0.0004 * (attempt % 5))
-            if kind == "close":
+    # lock that is not reentrant, so the second wait never returned. Two routes, both seen
+    # on Linux CI: a closed input then a SIGTERM (no --ignore-eof: the end of the input is
+    # what makes it wait), and two SIGTERMs (with --ignore-eof: the input does nothing, so
+    # only the second SIGTERM can come in the first one's wait). This holds the stand-in to
+    # ending every time, in each order and mode.
+    flags = ["--command", *(["--ignore-eof"] if ignore_eof else [])]
+    for attempt in range(8):
+        fake = await start_fake(tmp_path, cleanup, *flags)
+        gap = GAPS[attempt % len(GAPS)]
+        sent = 0
+        for kind in order:
+            if kind == "settle":
+                await asyncio.sleep(0.05)
+            elif fake.process.exited:
+                break  # it ended already: its number may be anyone's now
+            elif kind == "close":
                 fake.process.close_input()
             else:
+                if sent:
+                    time.sleep(gap)  # noqa: ASYNC251 - asyncio.sleep waits 1 ms at least
                 _posix.signal_group(fake.process.pid, signal.SIGTERM)
+                sent += 1
         try:
             await asyncio.wait_for(fake.process.wait(), 5)
         except TimeoutError:
             raise AssertionError(
-                f"the stand-in did not end on attempt {attempt} ({order}): "
+                f"the stand-in did not end on attempt {attempt}: "
                 + describe(fake.process.pid)
             ) from None
+
+
+@scenario
+@pytest.mark.skipif(ON_WINDOWS, reason="there is no SIGTERM on Windows")
+async def test_a_sigterm_that_comes_while_the_stand_in_waits_for_its_command_ends_it(
+    tmp_path: Path, cleanup: Cleanup
+) -> None:
+    # The two routes in one test, without the luck of timing: the stand-in's main thread is
+    # inside Popen.wait() (it holds the lock) when the signal arrives. A handler that waits
+    # in turn is stuck for good; the handler of the stand-in kills its command and exits.
+    fake = await start_fake(tmp_path, cleanup, "--command", "--wait-for-command")
+    assert not fake.process.exited
+    _posix.signal_group(fake.process.pid, signal.SIGTERM)
+    try:
+        await asyncio.wait_for(fake.process.wait(), 5)
+    except TimeoutError:
+        raise AssertionError(
+            "the stand-in did not end: " + describe(fake.process.pid)
+        ) from None
+    await wait_until(
+        lambda: not process_is_alive(fake.started("command")), what="the command's end"
+    )
+
+
+@scenario
+@pytest.mark.skipif(ON_WINDOWS, reason="there is no SIGTERM on Windows")
+async def test_the_stand_in_counts_every_sigterm_it_gets(
+    tmp_path: Path, cleanup: Cleanup
+) -> None:
+    note = tmp_path / "terms"
+    fake = await start_fake(
+        tmp_path, cleanup, "--ignore-eof", "--count-term", str(note)
+    )
+    for _ in range(3):
+        _posix.signal_group(fake.process.pid, signal.SIGTERM)
+        await asyncio.sleep(0.05)
+    await wait_until(
+        lambda: note.exists() and len(note.read_text().splitlines()) == 3,
+        what="the three SIGTERMs to be counted",
+    )
+    assert not fake.process.exited
 
 
 def test_the_signal_state_of_a_process_is_shown_by_the_names_of_its_signals() -> None:
@@ -763,6 +817,10 @@ SERVICE = textwrap.dedent(
 STACKS = (
     "runtime-stacks.txt"  # where the stand-in writes its threads' stacks, for a failure
 )
+# A fault that comes and goes shows only when the test runs often. Linux is where the
+# kernel's signals come, and where CI has failed, so the tests of a killed service run 20
+# times there and once elsewhere.
+ATTEMPTS = range(20) if sys.platform == "linux" else range(1)
 
 
 async def run_service(
@@ -797,8 +855,9 @@ async def run_service(
 
 
 @scenario
+@pytest.mark.parametrize("attempt", ATTEMPTS)
 async def test_the_runtime_and_its_command_end_when_the_service_is_killed(
-    tmp_path: Path, cleanup: Cleanup
+    tmp_path: Path, cleanup: Cleanup, attempt: int
 ) -> None:
     # The closed input pipe on macOS and Linux, the job object on Windows (ADR 0002, section 3).
     service, made = await run_service(tmp_path, cleanup, "--command")
@@ -839,8 +898,9 @@ async def test_on_linux_a_runtime_started_by_the_layer_has_sigterm_as_its_parent
 
 @scenario
 @linux_only
+@pytest.mark.parametrize("attempt", ATTEMPTS)
 async def test_on_linux_the_runtime_gets_sigterm_when_the_service_is_killed_even_if_it_ignores_eof(
-    tmp_path: Path, cleanup: Cleanup
+    tmp_path: Path, cleanup: Cleanup, attempt: int
 ) -> None:
     service, made = await run_service(tmp_path, cleanup, "--command", "--ignore-eof")
     assert made["pdeathsig"] == signal.SIGTERM, (
@@ -863,8 +923,9 @@ async def test_on_linux_the_runtime_gets_sigterm_when_the_service_is_killed_even
 
 @scenario
 @linux_only
+@pytest.mark.parametrize("attempt", ATTEMPTS)
 async def test_the_parent_death_signal_is_sigterm_never_sigkill(
-    tmp_path: Path, cleanup: Cleanup
+    tmp_path: Path, cleanup: Cleanup, attempt: int
 ) -> None:
     # A runtime that ignores the closed input survives the death of its service only if
     # the signal is SIGTERM and it does not act on it: SIGKILL would end it and its
@@ -884,6 +945,44 @@ async def test_the_parent_death_signal_is_sigterm_never_sigkill(
     )
     await asyncio.sleep(0.5)
     assert process_is_alive(made["runtime"]), "the runtime was ended, not told"
+
+
+@scenario
+@linux_only
+async def test_how_many_sigterms_a_killed_service_sends_its_runtime(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The experiment on Linux (the kernel's reparenting sends the parent-death signal when
+    # each thread that the runtime was handed to exits). The stand-in service has the
+    # threads of the real one: the event loop, the spawner and a thread for each pipe. A
+    # count above 1 means a real runtime can get the signal more than once; every count at
+    # 1 would leave the failures of the --ignore-eof test unexplained. The counts are
+    # printed so that they show in the log of a run that passes.
+    counts: list[int] = []
+    for attempt in range(20):
+        folder = tmp_path / str(attempt)
+        folder.mkdir()
+        note = folder / "terms"
+        held = Cleanup()
+        try:
+            service, _ = await run_service(
+                folder, held, "--ignore-eof", "--count-term", str(note)
+            )
+            service.kill()
+            service.wait()
+            await asyncio.sleep(1)
+            counts.append(len(note.read_text().splitlines()) if note.exists() else 0)
+        finally:
+            held.end_all()
+    with capsys.disabled():
+        print(
+            f"\nSIGTERMs a runtime got when its service was killed, in 20 runs: {counts}"
+            f" (most {max(counts)}, fewest {min(counts)})",
+            flush=True,
+        )
+    assert min(counts) >= 1, (
+        f"the parent-death signal did not come in every run: {counts}"
+    )
 
 
 @scenario

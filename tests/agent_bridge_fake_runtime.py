@@ -8,7 +8,11 @@ It does what the layer cares about in Codex's app-server and nothing else:
 * when its input closes or it gets ``SIGTERM`` it ends its command and exits, as Codex
   does when asked to stop (ADR 0002, section 3);
 * flags make it worse than that: ``--ignore-eof``, ``--ignore-term``, ``--leave-command``,
-  ``--note-term FILE`` (``SIGTERM`` writes FILE and the runtime carries on);
+  ``--note-term FILE`` (``SIGTERM`` writes FILE and the runtime carries on),
+  ``--count-term FILE`` (a line in FILE for every ``SIGTERM`` that reaches the runtime,
+  which carries on: how many the kernel sends when a service dies);
+  ``--wait-for-command`` (the main thread waits for its command, which is where it is for a
+  moment when its input closes: a signal then runs its handler inside that wait);
 * flags give it processes the layer must reach: ``--child FILE`` (a child in the
   runtime's own group; on ``SIGTERM`` it writes FILE and exits, or with
   ``--child-ignore-term`` it ignores it), ``--command-tree`` (the
@@ -30,6 +34,7 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 import time
 
 ARGV = sys.argv[1:]
@@ -122,6 +127,34 @@ def on_term(signum: int, frame: object) -> None:
     os._exit(0)
 
 
+def count_term_signals() -> None:
+    """Append a line to the ``--count-term`` file for every SIGTERM that reaches this process.
+
+    Python runs a handler once for signals that arrive before it has run, so a count made
+    in a handler can read 1 for two signals. The wakeup file descriptor gets one byte from
+    the C-level handler for each delivery, and a thread of its own counts those, so the
+    count does not depend on what the main thread is doing.
+    """
+    path = value_of("--count-term")
+    read_end, write_end = os.pipe()
+    os.set_blocking(write_end, False)
+    signal.set_wakeup_fd(write_end, warn_on_full_buffer=False)
+    signal.signal(signal.SIGTERM, lambda signum, frame: None)
+
+    def count() -> None:
+        with open(path, "a", encoding="utf-8") as handle:
+            while True:
+                data = os.read(read_end, 64)
+                if not data:
+                    return
+                for number in data:
+                    if number == signal.SIGTERM:
+                        handle.write("term\n")
+                        handle.flush()
+
+    threading.Thread(target=count, daemon=True).start()
+
+
 def note_term(signum: int, frame: object) -> None:
     with open(value_of("--note-term"), "w", encoding="utf-8") as handle:
         handle.write("term")
@@ -150,7 +183,10 @@ def main() -> None:
             handler = signal.SIG_IGN
         elif "--note-term" in ARGS:
             handler = note_term
-        signal.signal(signal.SIGTERM, handler)  # type: ignore[arg-type]
+        if "--count-term" in ARGS:
+            count_term_signals()
+        else:
+            signal.signal(signal.SIGTERM, handler)  # type: ignore[arg-type]
     if "--command" in ARGS or "--command-tree" in ARGS:
         COMMAND = start_command()
         PROCESSES["command"] = COMMAND.pid
@@ -184,6 +220,8 @@ def main() -> None:
         processes=PROCESSES,
         pdeathsig=pdeathsig(),
     )
+    if "--wait-for-command" in ARGS and COMMAND is not None:
+        COMMAND.wait()
     for raw in sys.stdin.buffer:
         line = raw.decode("utf-8").rstrip("\r\n")
         word, _, rest = line.partition(" ")
