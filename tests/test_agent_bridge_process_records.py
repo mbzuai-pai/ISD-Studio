@@ -26,6 +26,7 @@ from agent_bridge_process_support import (
 )
 
 from isd_agent_bridge.process import ProcessError, ProcessRegistry
+from isd_agent_bridge.process import records as records_module
 from isd_agent_bridge.process.records import VERSION
 
 if not ON_WINDOWS:
@@ -698,6 +699,132 @@ async def test_a_runtime_recorded_without_a_start_token_is_left_alone_and_said(
     assert report.runtimes_ended == []
     assert any("no start token" in line for line in report.skipped)
     assert process_is_alive(fake.process.pid)
+
+
+# ---- when the cleanup cannot tell --------------------------------------------------
+
+
+@scenario
+@posix_only
+async def test_a_group_recorded_with_no_leader_is_not_ended_when_a_process_has_its_id_now(
+    tmp_path: Path, cleanup: Cleanup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from isd_agent_bridge.process.commands import CommandGroup, why_not
+
+    # No process had the ID when the group was recorded, so one that has it later started
+    # later and its group is its own, whatever the clock's slack says.
+    recorded = time.time()
+    await asyncio.sleep(0.5)
+    fake = await start_fake(tmp_path, cleanup, "--ignore-eof", "--ignore-term")
+    refused = forbid_signals(monkeypatch, [fake.process.pid])
+    group = CommandGroup(fake.process.pid, None, recorded)
+    assert why_not(group) == "its ID belongs to another process now"
+    assert refused == []
+    monkeypatch.undo()
+    await fake.process.stop(grace=0.3)
+
+
+@scenario
+@posix_only
+async def test_a_service_that_exists_but_whose_start_token_cannot_be_read_is_taken_for_running(
+    tmp_path: Path, cleanup: Cleanup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # ps failed or timed out: the ID is there, so the service may be, and what it recorded
+    # is left alone (it says "when unsure, True").
+    registry = ProcessRegistry(tmp_path)
+    service = await start_fake(tmp_path, cleanup, "--ignore-eof")
+    runtime = await start_fake(tmp_path, cleanup, "--ignore-eof")
+    write_record(
+        registry,
+        "s",
+        runtime={
+            "pid": runtime.process.pid,
+            "start": _posix.start_token(runtime.process.pid),
+        },
+        commands=[],
+    )
+    rewrite(
+        registry,
+        "s",
+        service={
+            "pid": service.process.pid,
+            "start": _posix.start_token(service.process.pid),
+        },
+    )
+    monkeypatch.setattr(records_module, "_start_token", lambda pid: None)
+    report = await registry.end_left_by_previous_service(grace=0.3)
+    assert report.runtimes_ended == []
+    assert any("its service is running" in line for line in report.skipped)
+    assert process_is_alive(runtime.process.pid) and record_file(registry, "s").exists()
+
+
+@scenario
+@posix_only
+async def test_a_group_that_could_not_be_checked_keeps_its_record_until_it_can(
+    tmp_path: Path, cleanup: Cleanup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    registry = ProcessRegistry(tmp_path)
+    fake = await start_fake(tmp_path, cleanup, "--command-tree")
+    member = fake.started("member")  # the command left; a member holds its group
+    write_record(registry, "s", runtime=None, commands=[entry(fake.command)])
+
+    def broken(*args: Any, **kwargs: Any) -> Any:
+        raise subprocess.TimeoutExpired("ps", 10)
+
+    monkeypatch.setattr(_posix, "process_table", broken)
+    report = await registry.end_left_by_previous_service(grace=0.3)
+    assert report.groups_ended == []
+    assert any("could not be read" in line for line in report.skipped)
+    assert record_file(registry, "s").exists() and process_is_alive(member)
+    monkeypatch.undo()
+    again = await registry.end_left_by_previous_service(grace=0.3)
+    assert again.groups_ended == [fake.command]  # the next start can check it
+    assert not record_file(registry, "s").exists()
+    await wait_until(lambda: not process_is_alive(member), what="the member's end")
+
+
+@scenario
+@posix_only
+async def test_the_cleanup_says_when_a_runtime_is_gone_or_its_id_is_another_process(
+    tmp_path: Path,
+) -> None:
+    registry = ProcessRegistry(tmp_path)
+    gone = a_dead_service()["pid"]
+    write_record(
+        registry, "s", runtime={"pid": gone, "start": "an-earlier-token"}, commands=[]
+    )
+    report = await registry.end_left_by_previous_service(grace=0.3)
+    assert any(
+        f"runtime {gone}: gone, or its ID is another process's" in line
+        for line in report.skipped
+    )
+    assert not record_file(registry, "s").exists()  # nothing of it is left to end
+
+
+@scenario
+@posix_only
+async def test_a_runtime_whose_start_token_cannot_be_read_keeps_its_record(
+    tmp_path: Path, cleanup: Cleanup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    registry = ProcessRegistry(tmp_path)
+    fake = await start_fake(tmp_path, cleanup, "--ignore-eof")
+    write_record(
+        registry,
+        "s",
+        runtime={
+            "pid": fake.process.pid,
+            "start": _posix.start_token(fake.process.pid),
+        },
+        commands=[],
+    )
+    monkeypatch.setattr(records_module, "_start_token", lambda pid: None)  # ps failed
+    report = await registry.end_left_by_previous_service(grace=0.3)
+    assert report.runtimes_ended == []
+    assert any("its start token could not be read" in line for line in report.skipped)
+    assert process_is_alive(fake.process.pid) and record_file(registry, "s").exists()
+    monkeypatch.undo()
+    again = await registry.end_left_by_previous_service(grace=0.3)
+    assert again.runtimes_ended == [fake.process.pid]  # the next start can tell
 
 
 # ---- the files ---------------------------------------------------------------------

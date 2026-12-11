@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from isd_agent_bridge.process import _posix, _windows
-from isd_agent_bridge.process.commands import GONE, CommandGroup, why_not
+from isd_agent_bridge.process.commands import GONE, UNREADABLE, CommandGroup, why_not
 from isd_agent_bridge.process.runtime import EXIT_GRACE, ProcessError, RuntimeProcess
 
 # Version 2: each command group carries its leader's start token and the time it was
@@ -187,16 +187,31 @@ class ProcessRegistry:
             pid = int(runtime["pid"])
             if not _posix.may_signal(pid):
                 report.skipped.append(f"runtime {pid}: not a process to signal")
-            elif await asyncio.to_thread(_start_token, pid) == runtime["start"]:
-                # the same process, not a later one with its ID
-                if not _posix.is_session_leader(pid):
-                    # every runtime the layer starts leads a session, so this is not one
-                    report.skipped.append(f"runtime {pid}: not a session leader")
-                elif await _posix.end_group(pid, grace=grace):
-                    report.runtimes_ended.append(pid)
-                else:
-                    report.skipped.append(f"runtime {pid}: still alive after SIGKILL")
+            else:
+                now = await asyncio.to_thread(_start_token, pid)
+                if now == runtime["start"]:
+                    # the same process, not a later one with its ID
+                    if not _posix.is_session_leader(pid):
+                        # every runtime the layer starts leads a session, so this is not one
+                        report.skipped.append(f"runtime {pid}: not a session leader")
+                    elif await _posix.end_group(pid, grace=grace):
+                        report.runtimes_ended.append(pid)
+                    else:
+                        report.skipped.append(
+                            f"runtime {pid}: still alive after SIGKILL"
+                        )
+                        clean = False
+                elif now is None and _posix.process_exists(pid):
+                    # something has the ID and its token could not be read (ps failed):
+                    # it may be the runtime, so the record stays for the next start
+                    report.skipped.append(
+                        f"runtime {pid}: its start token could not be read"
+                    )
                     clean = False
+                else:
+                    report.skipped.append(
+                        f"runtime {pid}: gone, or its ID is another process's"
+                    )
         for group in record.commands:
             reason = await asyncio.to_thread(why_not, group)
             if reason is None:
@@ -209,6 +224,10 @@ class ProcessRegistry:
                     clean = False
             elif reason != GONE:
                 report.skipped.append(f"group {group.pgid}: {reason}")
+                if reason == UNREADABLE:
+                    clean = (
+                        False  # it could not be checked, so it is not known to be gone
+                    )
         return clean
 
     # ---- files ------------------------------------------------------------------
@@ -345,5 +364,7 @@ def _service_is_running(service: dict[str, Any]) -> bool:
         return _windows.process_is_running(pid)
     now = _start_token(pid)
     if now is None:
-        return False
+        # gone, or ps could not be run: the ID tells which, and when it exists the service
+        # may be running, which is what "when unsure" says
+        return _posix.process_exists(pid)
     return service.get("start") is None or service["start"] == now

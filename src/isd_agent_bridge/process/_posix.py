@@ -118,6 +118,24 @@ def signal_process(pid: int, sig: signal.Signals) -> bool:
     return True
 
 
+def process_exists(pid: int) -> bool:
+    """True while a process, a zombie too, has this ID; also for a number not to be probed.
+
+    It asks without signalling (signal 0), and the guard comes first like everywhere here.
+    Where it cannot tell it says True: the one thing a caller does with a False is treat
+    the process as gone.
+    """
+    if not may_signal(pid):
+        return True
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True  # it exists and is not ours
+    return True
+
+
 def group_exists(pgid: int) -> bool:
     """True while any process, a zombie too, is in the group."""
     if not may_signal(pgid):
@@ -358,8 +376,8 @@ async def end_group(pgid: int, *, grace: float, poll: float = 0.05) -> bool:
 def is_session_leader(pid: int) -> bool:
     """True when ``pid`` leads a session, as every runtime the layer started does.
 
-    A process that leads a session leads a group with the same ID, which nothing else can
-    join; a process that leads only a group may have been put there by anything.
+    A process that leads a session leads a group with the same ID, which no process outside
+    its session can join; a process that leads only a group may have been put there by anything.
     """
     try:
         return os.getsid(pid) == pid

@@ -16,7 +16,8 @@ live stop (``RuntimeProcess.stop``) and the cleanup after a restart
   started no later than the moment the group was recorded, with a little slack for the
   coarse clocks;
 * if a different process has the leader's ID, the recorded group is gone and the number is
-  someone else's. Nothing is ended.
+  someone else's. Nothing is ended. That holds for a group recorded with no leader too: no
+  process had the ID then, so one that has it now started later;
 
 It only ever makes the ADR's rule stricter. On Windows there are no groups, and the job
 object of each runtime does this work.
@@ -35,6 +36,9 @@ from isd_agent_bridge.process import _posix
 CLOCK_SLACK = 2.0
 # The reason that says nothing is left to end, which is not a refusal.
 GONE = "no process is in the group"
+# The refusal that says the check could not be made. A group refused for this reason may
+# still be there and still the one that was recorded, so its record is kept.
+UNREADABLE = "the process table could not be read"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -88,7 +92,10 @@ def why_not(group: CommandGroup, *, slack: float = CLOCK_SLACK) -> str | None:
     if not _posix.may_signal(group.pgid):
         return "not a group this service may signal"
     leader_now = _posix.start_token(group.pgid)
-    if group.leader is not None and leader_now is not None:
+    if leader_now is not None:
+        # a process has the group's ID. A group recorded with a leader's token is the
+        # recorded one only if it is that process; one recorded with none (no process had
+        # the ID then) can only be a process that came later, and the group is its own
         if leader_now == group.leader:
             return None
         return "its ID belongs to another process now"
@@ -101,5 +108,5 @@ def why_not(group: CommandGroup, *, slack: float = CLOCK_SLACK) -> str | None:
             if started is not None and started <= group.recorded + slack:
                 return None
     except (OSError, subprocess.SubprocessError):
-        return "the process table could not be read"
+        return UNREADABLE
     return "no member started before the group was recorded"
