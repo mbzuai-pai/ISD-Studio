@@ -1414,7 +1414,8 @@ const rowSpecs: RowSpec[] = [
 		id: "r5",
 		name: "notes.md",
 		kind: "file",
-		meta: "v1",
+		// Changed, so it is past its first version: "changed" beside "v1" was read as edits that are not saved yet.
+		meta: "v2",
 		unseen: { actor: outside },
 	},
 	{ id: "r6", name: "Job 14", kind: "job", meta: "running" },

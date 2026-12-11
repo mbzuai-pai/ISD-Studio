@@ -683,7 +683,7 @@ for (const { name } of themes) {
 				[
 					"notes.md",
 					"changed",
-					"notes.md, changed outside Studio, not yet viewed, version 1",
+					"notes.md, changed outside Studio, not yet viewed, version 2",
 					"Changed outside Studio · not yet viewed",
 					"none",
 				],
@@ -747,6 +747,29 @@ for (const { name } of themes) {
 				// The kind's glyph, and the agent's sparkle where there is a mark.
 				expect(where.glyphs).toBe(shape === "none" ? 1 : 2);
 			}
+		});
+
+		test('a row that says it changed is past its first version: "changed" beside "v1" was read as edits not yet saved', async ({
+			page,
+		}) => {
+			await openGallery(page);
+			const rows = await section(page, name, "List row")
+				.getByRole("listbox", { name: "Explorer" })
+				.getByRole("option")
+				.evaluateAll((els) =>
+					els.map((el) => ({
+						name: el.getAttribute("aria-label") ?? "",
+						word:
+							el.querySelector('[data-slot="unseen-word"]')?.textContent ?? "",
+					})),
+				);
+			const changed = rows.filter((row) => row.word === "changed");
+			expect(changed.length).toBeGreaterThan(0);
+			for (const row of changed)
+				expect(row.name, row.name).not.toMatch(/version 1$/);
+			// What is new says it is: version 1.
+			for (const row of rows.filter((r) => r.word === "new"))
+				expect(row.name, row.name).toMatch(/version 1$/);
 		});
 
 		test("a row in view has no unseen mark and no such word, whatever the host passes; a tab keeps the mark alone", async ({
