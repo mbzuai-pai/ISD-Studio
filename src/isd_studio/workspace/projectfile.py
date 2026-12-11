@@ -21,6 +21,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
+from isd_studio.workspace.durable import sync_file, sync_folder
+
 __all__ = [
     "FORMAT",
     "GITIGNORE",
@@ -199,7 +201,7 @@ def _replace(folder: Path, document: dict[str, Any], *, replace: bool = True) ->
         with temporary.open("x", encoding="utf-8") as file:
             file.write(text)
             file.flush()
-            os.fsync(file.fileno())
+            sync_file(file.fileno())
         if replace:
             os.replace(temporary, project_json(folder))
         else:
@@ -208,7 +210,7 @@ def _replace(folder: Path, document: dict[str, Any], *, replace: bool = True) ->
         temporary.unlink(missing_ok=True)
         raise
     temporary.unlink(missing_ok=True)  # after a link, the temporary name remains
-    _sync_folder(root)
+    sync_folder(root)
 
 
 def _link(temporary: Path, target: Path, text: str) -> None:
@@ -224,25 +226,9 @@ def _link(temporary: Path, target: Path, text: str) -> None:
             with target.open("x", encoding="utf-8") as file:
                 file.write(text)
                 file.flush()
-                os.fsync(file.fileno())
+                sync_file(file.fileno())
         except FileExistsError as exc:
             raise ProjectFileError(f"{target} already exists") from exc
-
-
-def _sync_folder(root: Path) -> None:
-    """Make the rename durable where the platform allows it."""
-    if os.name == "nt":
-        return
-    try:
-        descriptor = os.open(root, os.O_RDONLY)
-    except OSError:
-        return
-    try:
-        os.fsync(descriptor)
-    except OSError:
-        pass
-    finally:
-        os.close(descriptor)
 
 
 def remove_leftovers(folder: Path) -> list[Path]:

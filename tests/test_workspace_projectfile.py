@@ -239,3 +239,26 @@ def test_a_file_system_without_hard_links_still_writes_the_first_file_exclusivel
     with pytest.raises(ProjectFileError, match="already exists"):
         make(tmp_path)
     assert project_json(tmp_path).read_bytes() == before
+
+
+def test_a_write_syncs_the_new_file_and_then_the_folder_that_names_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from durable_calls import recorded
+
+    create_layout(tmp_path)
+    root = tmp_path / ".isd"
+    with recorded(monkeypatch) as first:
+        make(tmp_path)
+    after_first_write = project_json(tmp_path).stat()
+    with recorded(monkeypatch) as second:
+        update_info(tmp_path, name="Gamma")
+    after_change = project_json(tmp_path).stat()
+    folder = root.stat()
+    for events, file, step in (
+        (first, after_first_write, "link"),
+        (second, after_change, "replace"),
+    ):
+        kinds = [(kind, ino) for kind, dev, ino in events if dev == folder.st_dev]
+        assert ("file", file.st_ino) in kinds
+        assert kinds.index(("folder", folder.st_ino)) > kinds.index((step, file.st_ino))

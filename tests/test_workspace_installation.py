@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from durable_calls import recorded
 
 from isd_studio.workspace import installation
 from isd_studio.workspace.installation import InstallationError, installation_id
@@ -79,3 +80,40 @@ def test_a_file_system_without_hard_links_still_gets_one_file(
     identifier = installation_id(tmp_path)
     assert installation_id(tmp_path) == identifier
     assert [p.name for p in tmp_path.iterdir()] == [installation.FILE]
+
+
+def identity(path: Path) -> tuple[int, int]:
+    status = path.stat()
+    return status.st_dev, status.st_ino
+
+
+def test_the_file_and_then_its_folder_are_made_durable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = tmp_path / "data"
+    with recorded(monkeypatch) as events:
+        installation_id(data)
+    (device, file), (_, folder) = identity(data / installation.FILE), identity(data)
+    kinds = [(kind, ino) for kind, dev, ino in events if dev == device]
+    assert ("file", file) in kinds and ("link", file) in kinds
+    # The ID could be lost and made again after a power cut unless the folder entry is on
+    # disk before anything relies on the file: sync the folder after the link.
+    assert kinds.index(("folder", folder)) > kinds.index(("link", file))
+
+
+def test_without_hard_links_the_file_it_writes_is_made_durable_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import errno
+
+    def no_links(source: object, target: object) -> None:
+        raise OSError(errno.ENOTSUP, "Operation not supported")
+
+    data = tmp_path / "data"
+    with recorded(monkeypatch) as events:
+        monkeypatch.setattr(os, "link", no_links)
+        installation_id(data)
+    (device, file), (_, folder) = identity(data / installation.FILE), identity(data)
+    kinds = [(kind, ino) for kind, dev, ino in events if dev == device]
+    assert ("file", file) in kinds  # the file made by the exclusive create
+    assert ("folder", folder) in kinds

@@ -15,6 +15,8 @@ import uuid
 from pathlib import Path
 from typing import Final
 
+from isd_studio.workspace.durable import sync_file, sync_folder
+
 __all__ = ["FILE", "InstallationError", "installation_id"]
 
 FILE: Final = "installation.json"
@@ -49,7 +51,7 @@ def _create(path: Path) -> None:
         with temporary.open("xb") as file:
             file.write(content)
             file.flush()
-            os.fsync(file.fileno())
+            sync_file(file.fileno())
         try:
             os.link(temporary, path)
         except FileExistsError:
@@ -60,8 +62,11 @@ def _create(path: Path) -> None:
             try:
                 with path.open("xb") as file:
                     file.write(content)
+                    file.flush()
+                    sync_file(file.fileno())
             except FileExistsError:
                 return
+        sync_folder(path.parent)  # the new name, or the ID could be made again
     finally:
         temporary.unlink(missing_ok=True)
 
