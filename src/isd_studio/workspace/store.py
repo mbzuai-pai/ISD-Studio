@@ -19,11 +19,28 @@ lowest schema version that may still write once it is applied (``writers_from``)
 whose schema is lower opens the project read-only and says why, so it cannot insert a row
 that lacks a column it has never heard of.
 
-**Replacement.** Before each write the owner checks that the file at the path is the one it
-opened (device and inode) and that no other connection has committed to it
-(``PRAGMA data_version`` does not change for the connection's own commits). If either
-fails, the owner writes nothing more and reports the project read-only
-(:class:`StoreReadOnly`); it can still read.
+**Replacement.** Inside each write transaction (after ``BEGIN IMMEDIATE``, so that nothing
+slips between the check and the write) the owner checks that the file at the path is the one
+it opened (device and inode), that nothing wrote into it (size and times, which only the
+owner's own commits and checkpoints change), and that no other connection has committed to it
+(``PRAGMA data_version`` does not change for the connection's own commits). If any fails, or
+the lock it was given is no longer held, the owner writes nothing more and reports the
+project read-only (:class:`StoreReadOnly`); it can still read. A tool that only changes the
+file's times is taken for an overwrite: the owner stops writing until the project is opened
+again, which is the safer of the two mistakes. When a file that was replaced is closed, the
+owner's ``-wal`` is moved aside (``studio.sqlite3-wal.replaced-<UTC time>``) and never
+checkpointed into it. An owner that is killed after a restore cannot do this.
+
+**Commands.** A command's result is stored with the revision it made, in the same
+transaction (:meth:`Transaction.save_command`), also for one that waited for approval. A
+second use of an ID raises :class:`CommandExists`; the caller reads the stored command and
+replays it.
+
+**Threads.** One lock serialises the owner's writes and holds SQLite's write lock for the
+caller's whole block of :meth:`ProjectStore.transaction` or
+:meth:`ProjectStore.change_state`: prepare outside the block and do no slow work inside it.
+Reads use their own connections: under WAL they do not wait for it, and in the rollback
+journal of a network folder a read waits for a write that is in progress.
 
 **Journal.** WAL, so that readers do not wait. A project in a folder that Studio recognises
 as a network file system uses a rollback journal instead. Both use ``synchronous=FULL``: a
@@ -519,7 +536,8 @@ class ProjectStore:
 
         ``lock`` is the held lock of ``folder``. ``network`` says that the folder is on a
         file system where WAL is unsafe. ``on_commit`` is called, after the commit, with
-        each revision; if it fails the failure is logged and the commit stands.
+        each revision, after the write lock is released (two threads' callbacks can arrive out of
+        order); if it fails the failure is logged and the commit stands.
         """
         if not lock.held or lock.folder != folder:
             raise StoreError(f"The lock of {folder} is not held by this process")
@@ -820,6 +838,12 @@ class ProjectStore:
 
         ``actor`` is the credential's actor, such as ``{"kind": "studio"}``. If the block
         raises, nothing is written and no revision is made.
+
+        The block holds the write lock, so do no slow work inside it (no file or network
+        access, nothing that waits for a person). ``on_commit`` is called after the lock is
+        released: with two writing threads, the callbacks can arrive out of order. A
+        subscriber keeps the highest revision it has seen (``Registry.note_revision`` never
+        lowers) and does not assume an order.
         """
         if not isinstance(actor.get("kind"), str):
             raise TypeError("An actor has a kind")
@@ -875,7 +899,7 @@ class ProjectStore:
     @contextmanager
     def change_state(self) -> Iterator[StateChange]:
         """Change the workspace state by key. It makes no revision; ``state_rev`` rises
-        by one if any row changed."""
+        by one if any row changed. The block holds the write lock: do no slow work inside it."""
         with self._writing() as db:
             change = StateChange(db)
             yield change
