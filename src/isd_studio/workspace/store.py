@@ -461,13 +461,25 @@ def _full_flush(db: sqlite3.Connection) -> None:
 
 def _roll_back(path: Path) -> None:
     """Roll a hot journal back. Only a connection that may write can; the caller holds the
-    owner lock, so no other writer is at the file."""
-    with closing(
-        sqlite3.connect(_uri(path, "rw"), uri=True, timeout=10, isolation_level=None)
-    ) as db:
-        # The rollback writes the file back, and that must reach the disk.
-        _full_flush(db)
-        db.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()
+    owner lock, so no other writer is at the file.
+
+    Raises :class:`StoreError` when it cannot be done (a read-only file or folder, a disk
+    that is full): the journal stays, and the next owner that can write will roll it back."""
+    try:
+        with closing(
+            sqlite3.connect(
+                _uri(path, "rw"), uri=True, timeout=10, isolation_level=None
+            )
+        ) as db:
+            # The rollback writes the file back, and that must reach the disk.
+            _full_flush(db)
+            db.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()
+    except sqlite3.Error as exc:
+        raise StoreError(
+            f"{path} was left half written by an owner that was interrupted, and that "
+            f"write could not be undone here ({exc}). Nothing was changed: the project "
+            "can be opened for writing once this account can write the file and its folder."
+        ) from exc
     log.warning("Rolled back a write that an owner of %s did not finish", path)
 
 

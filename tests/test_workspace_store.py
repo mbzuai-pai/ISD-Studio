@@ -826,6 +826,39 @@ def test_an_owner_killed_in_a_write_with_a_wal_leaves_every_commit_readable(
     assert reader.rev == 1 and reader.state()[1] == {}
 
 
+@pytest.mark.skipif(
+    os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    reason="needs an account that file permissions apply to",
+)
+def test_an_interrupted_write_that_cannot_be_undone_says_so_and_is_undone_later(
+    folder: Path,
+) -> None:
+    killed = subprocess.run(
+        [sys.executable, "-c", KILLED_IN_A_WRITE, str(folder), "network"], check=False
+    )
+    assert killed.returncode == -9
+    journal = db_path(folder).with_name("studio.sqlite3-journal")
+    assert journal.exists()
+    before = digest(folder)
+    db_path(folder).chmod(0o444)  # the roll-back must write the file back
+    lock = OwnerLock(folder)
+    lock.acquire(port=2)
+    try:
+        with pytest.raises(StoreError, match="could not be undone") as refused:
+            ProjectStore.open_owner(folder, lock, network=True)
+        assert not isinstance(refused.value, StoreInterrupted)
+        assert isinstance(refused.value.__cause__, sqlite3.OperationalError)
+        assert journal.exists() and digest(folder) == before  # nothing was changed
+        db_path(folder).chmod(0o644)  # the account can write again
+        store = ProjectStore.open_owner(folder, lock, network=True)
+        assert store.rev == 1 and store.state()[1] == {}
+        assert not journal.exists()
+        store.close()
+    finally:
+        db_path(folder).chmod(0o644)
+        lock.release()
+
+
 def test_a_file_with_a_damaged_page_is_not_a_store_with_a_good_header(
     folder: Path, lock: OwnerLock
 ) -> None:
