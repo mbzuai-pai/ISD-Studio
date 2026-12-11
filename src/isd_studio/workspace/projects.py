@@ -57,6 +57,7 @@ from isd_studio.workspace.hazard import Hazard, detect, uses_network_journal
 from isd_studio.workspace.installation import installation_id
 from isd_studio.workspace.lock import (
     LOCK_FILE,
+    LockFileRefused,
     LockUnavailable,
     NotOwner,
     Owner,
@@ -524,6 +525,10 @@ class Projects:
             return self._open_reader(
                 folder, hazards, _Refusal("no_lock", str(unavailable))
             )
+        except LockFileRefused as refused:
+            # Its text already names the file and what to do; "cannot be used as Studio's
+            # lock" in front of it would say the path twice.
+            raise ProjectError(str(refused)) from refused
         except OSError as exc:
             if isinstance(exc, PermissionError) or exc.errno == errno.EROFS:
                 return self._open_reader(

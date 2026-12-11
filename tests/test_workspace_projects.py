@@ -698,6 +698,44 @@ def test_a_store_a_newer_studio_made_opens_read_only_and_is_not_changed(
     assert after == before
 
 
+@pytest.mark.skipif(not hasattr(os, "link"), reason="needs hard links")
+def test_a_lock_file_shared_with_another_copy_is_refused_and_says_what_to_do(
+    projects: Projects, work: Path, tmp_path: Path
+) -> None:
+    """A snapshot whose ``.isd/lock`` is a link to the original's shares that file with the
+    original folder. It is neither "owned by another Studio" nor a read-only open without
+    a reason: the person is told which file, why, and what to do. (The store and
+    ``project.json`` are copies: when they are shared too, the folder is another case.)"""
+    made = projects.create("lab", work)
+    projects.close()
+    snapshot = tmp_path / "snapshot"
+    shutil.copytree(made.folder, snapshot)
+    lock_file = snapshot / ".isd" / "lock"
+    lock_file.unlink()
+    os.link(made.folder / ".isd" / "lock", lock_file)  # the one file the copy shares
+    assert lock_file.stat().st_nlink == 2
+    before = tree_digest(snapshot)
+    with pytest.raises(ProjectError) as refused:
+        projects.open(snapshot)
+    message = str(refused.value)
+    assert not isinstance(refused.value, NotOwner)
+    assert message.count(str(lock_file)) == 1  # the file is named once
+    assert "another copy of this folder" in message and "hard links" in message
+    assert "delete .isd/lock in this folder" in message and "open it again" in message
+    assert tree_digest(snapshot) == before  # nothing written, nothing made
+    # The original shares the file as much as the snapshot does, and is refused the same
+    # way until one of the two names goes: the message is right for either folder.
+    with pytest.raises(ProjectError, match="other names on this disk"):
+        projects.open(made.folder)
+    lock_file.unlink()  # what the message says
+    assert (
+        made.folder / ".isd" / "lock"
+    ).stat().st_nlink == 1  # the original is its own
+    opened = projects.open(snapshot)
+    assert opened.owner and "copied" in opened.events  # it opens now, as the copy it is
+    projects.close()
+
+
 # A registry that a newer Studio upgraded ------------------------------------------------------
 
 
