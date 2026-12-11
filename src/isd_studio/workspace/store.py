@@ -444,10 +444,12 @@ class ProjectStore:
         self._lock = threading.RLock()
         self._identity: tuple[int, int] | None = None
         self._stamp: tuple[int, int, int] | None = None
+        self._wal_identity: tuple[int, int] | None = None
         self._data_version: int | None = None
         if db is not None:
             self._identity = self._stat_identity()
             self._stamp = self._stat_stamp()
+            self._wal_identity = self._stat_wal()
             self._data_version = self._read_data_version()
 
     # Opening -------------------------------------------------------------------------
@@ -672,6 +674,14 @@ class ProjectStore:
         info = os.stat(self.path)
         return info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
+    def _stat_wal(self) -> tuple[int, int] | None:
+        """Device and inode of the write-ahead log, which is the owner's while it is open."""
+        try:
+            info = os.stat(self.path.with_name(STORE_FILE + "-wal"))
+        except FileNotFoundError:
+            return None
+        return info.st_dev, info.st_ino
+
     def _read_data_version(self) -> int:
         assert self._db is not None
         return int(self._db.execute("PRAGMA data_version").fetchone()[0])
@@ -731,6 +741,7 @@ class ProjectStore:
                 raise
             db.execute("COMMIT")
             self._stamp = self._stat_stamp()  # a commit can checkpoint into the file
+            self._wal_identity = self._stat_wal() or self._wal_identity
 
     @contextmanager
     def transaction(
@@ -839,22 +850,76 @@ class ProjectStore:
 
     def close(self) -> None:
         """Checkpoint the WAL with truncation, so that the project is ``studio.sqlite3``
-        alone, and close. A replaced or modified file is not touched.
+        alone, and close.
 
         It does not wait for readers: a reader that holds an older snapshot keeps the WAL
         from being truncated, which is logged, and the next owner's close tries again.
+
+        A file that was replaced, or overwritten in place, is not the one this WAL belongs
+        to, and the WAL must not be written into it, which SQLite does when the last
+        connection closes. Another read transaction is held while the connection closes,
+        so that SQLite does not take its connection for the last one, and then the WAL is
+        moved aside (kept, under a name SQLite does not use) so that no reader pairs it
+        with the restored file.
         """
         with self._lock:
             db = self._db
             if db is None:
                 return
+            reason = self._reason or self._find_replacement()
+            replaced = reason is not None and reason.startswith("replaced")
+            holder = self._hold_a_snapshot() if replaced else None
             try:
-                if self._reason is None and self._find_replacement() is None:
+                if reason is None:
                     self._truncate_wal(db)
             finally:
                 self._db = None
                 self._reason = self._reason or "closed"
-                db.close()
+                try:
+                    db.close()
+                finally:
+                    if holder is not None:
+                        holder.close()
+            if replaced:
+                self._set_the_wal_aside()
+
+    def _hold_a_snapshot(self) -> sqlite3.Connection | None:
+        """A read-only connection inside a read transaction, or None if there is none to
+        have. Whoever holds one keeps another connection's close from checkpointing."""
+        try:
+            db = _read_connection(self.path)
+        except sqlite3.Error:
+            return None
+        try:
+            db.execute("BEGIN")
+            db.execute("PRAGMA schema_version").fetchone()
+        except sqlite3.Error:
+            db.close()
+            return None
+        return db
+
+    def _set_the_wal_aside(self) -> None:
+        wal = self.path.with_name(STORE_FILE + "-wal")
+        try:
+            info = os.stat(wal)
+        except FileNotFoundError:
+            return
+        if self._wal_identity != (info.st_dev, info.st_ino):
+            return  # not the owner's own: the person restored the log with the file
+        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
+        aside = wal.with_name(f"{wal.name}.replaced-{stamp}")
+        try:
+            os.replace(wal, aside)
+            wal.with_name(STORE_FILE + "-shm").unlink(missing_ok=True)
+        except OSError:
+            log.exception("Could not move %s aside", wal)
+            return
+        log.warning(
+            "The store of %s was replaced while it was open. What its owner had not yet "
+            "written to the file is kept in %s and is not part of the project",
+            self.folder,
+            aside.name,
+        )
 
     def _truncate_wal(self, db: sqlite3.Connection) -> None:
         # The connection's busy timeout (10 s) applies to each of the tries below while a

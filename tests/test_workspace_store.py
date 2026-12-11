@@ -876,3 +876,109 @@ def test_closing_does_not_wait_for_a_reader_and_says_when_the_wal_stayed(
         assert "could not be truncated" in caplog.text
     finally:
         reader.close()
+
+
+# A restored backup is not undone or mixed by the owner's write-ahead log --------------------
+
+
+def make_backup(tmp_path: Path, tag: str) -> tuple[Path, str, int]:
+    """A closed project whose 200 keys all say ``tag``: its file, its lineage, its rev."""
+    where = tmp_path / f"backup-{tag}"
+    where.mkdir()
+    create_layout(where)
+    held = OwnerLock(where)
+    held.acquire()
+    made = ProjectStore.open_owner(where, held)
+    with made.change_state() as change:
+        for number in range(200):
+            change.put(f"k{number:03}", {"v": tag * 300})
+    commit_one(made, f"backup.{tag}")
+    lineage, rev = made.lineage, made.rev
+    made.close()
+    held.release()
+    return db_path(where), lineage, rev
+
+
+def live_owner(
+    folder: Path, lock: OwnerLock, *, checkpoint_midway: bool
+) -> ProjectStore:
+    owner = ProjectStore.open_owner(folder, lock)
+    with owner.change_state() as change:
+        for number in range(200):
+            change.put(f"k{number:03}", {"v": "L" * 300})
+    if checkpoint_midway:
+        assert owner._db is not None
+        owner._db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+        owner._stamp = owner._stat_stamp()  # a checkpoint outside a commit, as a test
+    with owner.change_state() as change:
+        for number in range(0, 200, 40):
+            change.put(f"k{number:03}", {"v": "W" * 300})
+    commit_one(owner, "live.op")
+    return owner
+
+
+def values(folder: Path) -> dict[str, int]:
+    seen: dict[str, int] = {}
+    for value in ProjectStore.open_reader(folder).state()[1].values():
+        seen[value["v"][0]] = seen.get(value["v"][0], 0) + 1
+    return seen
+
+
+def restore_by_rename(backup: Path, folder: Path, tmp_path: Path) -> None:
+    copy = tmp_path / "restoring.sqlite3"
+    shutil.copy2(backup, copy)
+    os.replace(copy, db_path(folder))
+
+
+def restore_in_place(backup: Path, folder: Path) -> None:
+    with backup.open("rb") as source, db_path(folder).open("r+b") as target:
+        target.write(source.read())
+        target.truncate()
+
+
+@pytest.mark.parametrize("checkpoint_midway", [False, True])
+@pytest.mark.parametrize("how", ["rename", "in_place"])
+def test_a_restored_backup_is_not_undone_or_mixed_by_the_owners_leftover_wal(
+    folder: Path,
+    lock: OwnerLock,
+    tmp_path: Path,
+    how: str,
+    checkpoint_midway: bool,
+) -> None:
+    backup, lineage, rev = make_backup(tmp_path, "B")
+    owner = live_owner(folder, lock, checkpoint_midway=checkpoint_midway)
+    if how == "rename":
+        restore_by_rename(backup, folder, tmp_path)
+    else:
+        restore_in_place(backup, folder)
+    assert owner.check() == "replaced"
+    owner.close()
+    names = sorted(p.name for p in (folder / ".isd").iterdir())
+    assert "studio.sqlite3-wal" not in names and "studio.sqlite3-shm" not in names
+    kept = [n for n in names if n.startswith("studio.sqlite3-wal.replaced-")]
+    assert len(kept) == 1  # what the owner had not yet written is kept, out of the way
+    info = peek(folder)
+    assert info is not None and (info.lineage, info.rev) == (lineage, rev)
+    assert values(folder) == {"B": 200}
+    again = ProjectStore.open_owner(
+        folder, lock
+    )  # the next owner sees the backup, whole
+    assert again.lineage == lineage and again.state()[1]["k000"]["v"][0] == "B"
+    again.close()
+
+
+def test_a_wal_that_is_not_the_owners_is_left_where_it_is(
+    folder: Path, lock: OwnerLock, tmp_path: Path
+) -> None:
+    """When the person restores both files, the WAL at the path belongs to the backup."""
+    backup, _, _ = make_backup(tmp_path, "B")
+    owner = live_owner(folder, lock, checkpoint_midway=False)
+    wal = folder / ".isd" / "studio.sqlite3-wal"
+    wal_copy = tmp_path / "restoring-wal"
+    shutil.copy2(wal, wal_copy)
+    restore_by_rename(backup, folder, tmp_path)
+    os.replace(wal_copy, wal)  # a different file at the path
+    expected = wal.read_bytes()
+    owner.close()
+    assert wal.read_bytes() == expected
+    assert not list((folder / ".isd").glob("studio.sqlite3-wal.replaced-*"))
