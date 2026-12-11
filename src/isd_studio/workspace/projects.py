@@ -82,6 +82,7 @@ from isd_studio.workspace.registry import (
     same_folder,
 )
 from isd_studio.workspace.store import (
+    STORE_FILE,
     ProjectStore,
     StoredRevision,
     new_lineage,
@@ -175,6 +176,22 @@ def unique_folder(parent: Path, name: str) -> Path:
             continue
         return path
     raise ProjectError(f"No free folder name for {name!r} in {parent}")
+
+
+def _what_to_do_about(folder: Path) -> str:
+    """What the person does about a ``project.json`` that cannot be read, by what is in
+    ``.isd/``. On a file system without hard links the first one is written in place, and
+    a crash in the middle leaves it half written."""
+    if not os.path.lexists(folder / ISD_FOLDER / STORE_FILE):
+        return (
+            "There is no project store beside it, so this folder never became a project: "
+            "delete the .isd folder and create the project again"
+        )
+    return (
+        "A project store is beside it, so this is a project: restore project.json from a "
+        "backup and do not delete it, because a folder with a store and no project.json "
+        "is taken for a copy and is given a new identity"
+    )
 
 
 class _Follower:
@@ -481,7 +498,10 @@ class Projects:
             raise RegistryTooNew(str(exc)) from exc
 
     def _open_folder(self, folder: Path, name: str | None) -> Project:
-        info = read_info(folder)
+        try:
+            info = read_info(folder)
+        except ProjectFileError as exc:
+            raise ProjectFileError(f"{exc}. {_what_to_do_about(folder)}") from exc
         if info is not None and info.newer:
             return self._open_newer(folder, info)
         try:

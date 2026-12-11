@@ -9,7 +9,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import closing
 from pathlib import Path
 
@@ -19,7 +19,12 @@ from isd_studio.workspace import projects as project_module
 from isd_studio.workspace.hazard import Hazard
 from isd_studio.workspace.installation import installation_id
 from isd_studio.workspace.lock import NotOwner, OwnerLock, read_owner
-from isd_studio.workspace.projectfile import project_json, read_info, write_info
+from isd_studio.workspace.projectfile import (
+    create_layout,
+    project_json,
+    read_info,
+    write_info,
+)
 from isd_studio.workspace.projects import (
     ProjectError,
     ProjectMissing,
@@ -734,6 +739,44 @@ def test_a_lock_file_shared_with_another_copy_is_refused_and_says_what_to_do(
     opened = projects.open(snapshot)
     assert opened.owner and "copied" in opened.events  # it opens now, as the copy it is
     projects.close()
+
+
+def test_a_project_json_that_cannot_be_read_says_what_to_do_by_what_is_beside_it(
+    projects: Projects, work: Path
+) -> None:
+    """Where there are no hard links the first ``project.json`` is written in place, and a
+    crash leaves half of it. Deleting it is right when no store is beside it (the folder
+    never became a project) and wrong when one is."""
+    never = work / "never"
+    never.mkdir()
+    create_layout(never)
+    project_json(never).write_text('{"uuid": "6f1e2a40-3c5b-4d7e-8a1', encoding="utf-8")
+    before = tree_digest(never)
+    with pytest.raises(ProjectError) as refused:
+        projects.open(never)
+    assert "cannot be read" in str(refused.value)
+    assert "never became a project" in str(refused.value)
+    assert "delete the .isd folder and create the project again" in str(refused.value)
+    assert tree_digest(never) == before
+    made = projects.create("lab", work)
+    projects.close()
+    good = project_json(made.folder).read_text(encoding="utf-8")
+    project_json(made.folder).write_text(good[:20], encoding="utf-8")
+    before = tree_digest(made.folder)
+    asks: list[Callable[[], object]] = [
+        lambda: projects.open(made.folder),
+        lambda: projects.get(made.project_id),
+    ]
+    for ask in asks:
+        with pytest.raises(ProjectError) as refused:
+            ask()
+        message = str(refused.value)
+        assert "cannot be read" in message and "restore project.json" in message
+        assert "do not delete it" in message and "taken for a copy" in message
+        assert "delete the .isd folder" not in message
+    assert tree_digest(made.folder) == before
+    project_json(made.folder).write_text(good, encoding="utf-8")  # the backup
+    assert projects.open(made.folder).owner
 
 
 # A registry that a newer Studio upgraded ------------------------------------------------------
