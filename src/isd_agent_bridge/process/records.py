@@ -132,6 +132,10 @@ class ProcessRegistry:
         Call it once as the service starts and before any session resumes. A record that a
         service still running wrote, this one included, is left alone, and so is one that
         a damaged entry or an error stopped: the others are still handled, and it says why.
+
+        A record kept because the cleanup could not tell keeps its command groups for the next
+        start, but its runtime only until the session's next ``runtime_started``, which
+        replaces it: a runtime that was kept and is still alive is not looked at again.
         """
         report = CleanupReport()
         await asyncio.to_thread(self._remove_stale_temporaries)
