@@ -1,0 +1,67 @@
+// The shared components of version 2.0 (docs/design/design-system.md, section 6). Piece 2 of B01: references, peeks, tabs,
+// menus, the confirm dialog, the marks, and the list row. Colours come from tokens only; the shell, the conversation
+// components and the viewers come with their own work.
+
+export {
+	type Actor,
+	ActorGlyph,
+	ActorLabel,
+	actorFillClass,
+	actorLabel,
+	actorTextClass,
+	isAgentTone,
+} from "./actors";
+export {
+	type ConfirmContent,
+	ConfirmDialog,
+	type ConfirmDialogProps,
+	ConfirmPanel,
+} from "./ConfirmDialog";
+export {
+	KindIcon,
+	kindInfo,
+	kindWord,
+	type ResourceKind,
+	resourceKinds,
+} from "./kinds";
+export {
+	ListRow,
+	type ListRowProps,
+	ListRows,
+	type ListRowsProps,
+} from "./ListRow";
+export {
+	ContextMenu,
+	type ContextMenuProps,
+	DropdownMenu,
+	type DropdownMenuProps,
+	type MenuEntry,
+	type MenuStateProps,
+	type MenuStatus,
+} from "./Menu";
+export {
+	ChangeMarker,
+	type ChangeVerb,
+	changeName,
+	HighlightBadge,
+	UnseenDot,
+	unseenName,
+} from "./marks";
+export {
+	PeekCard,
+	PeekCardBody,
+	type PeekCardProps,
+	type PeekContent,
+} from "./PeekCard";
+export { PortalContainerContext, usePortalContainer } from "./portal";
+export {
+	RefChip,
+	type RefChipProps,
+	RefChipTray,
+	type RefChipTrayProps,
+	type RefState,
+	refLabel,
+	refStateText,
+} from "./RefChip";
+export { type TabItem, TabStrip, type TabStripProps } from "./TabStrip";
+export { useDelayedFlag } from "./useDelayedFlag";

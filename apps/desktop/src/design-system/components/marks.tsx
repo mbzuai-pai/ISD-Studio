@@ -1,0 +1,120 @@
+// The three marks that say "somebody else did this" (docs/design/design-system.md, sections 5.3 and 6): the unseen dot
+// before a tab's or a row's name, the badge on what an agent pointed at, and the change marker on a changed row or line.
+// All three name their actor in words for assistive technology; the glyph and the agent tone are the sighted person's
+// second signal beside the colour.
+import { cn } from "@/lib/utils";
+import { type Actor, ActorGlyph, actorFillClass, actorLabel } from "./actors";
+
+export type ChangeVerb = "changed" | "opened";
+
+/** Who did it, as a clause: "changed by Agent · s1", "changed outside Studio", "opened by You". */
+export function changeName(actor: Actor, verb: ChangeVerb = "changed"): string {
+	if (actor.kind === "outside")
+		return actor.reportedBy
+			? `${verb}, reported by Agent · ${actor.reportedBy}`
+			: `${verb} outside Studio`;
+	return `${verb} by ${actorLabel(actor)}`;
+}
+
+/** The accessible name of an unseen dot: "changed by Agent · s1, not yet viewed". */
+export function unseenName(actor: Actor, verb: ChangeVerb = "changed"): string {
+	return `${changeName(actor, verb)}, not yet viewed`;
+}
+
+/**
+ * A 6 px dot before a tab's or an Explorer row's name: another actor changed or opened it and the person has not looked.
+ * In the agent tone for a session, in quiet words for anyone else. Its accessible name says who and what.
+ */
+export function UnseenDot({
+	actor,
+	verb = "changed",
+	className,
+}: {
+	actor: Actor;
+	verb?: ChangeVerb;
+	className?: string;
+}) {
+	return (
+		<span
+			role="img"
+			aria-label={unseenName(actor, verb)}
+			data-slot="unseen-dot"
+			className={cn(
+				"inline-block size-[6px] shrink-0 rounded-full",
+				actorFillClass(actor),
+				className,
+			)}
+		/>
+	);
+}
+
+/**
+ * The badge on a tab and an Explorer row that an agent pointed at (`workspace.highlight`). It moves nothing and goes when
+ * the person shows the resource. The glyph and the session's tag are visible; the name says "pointed out by Agent · s1".
+ */
+export function HighlightBadge({
+	actor,
+	className,
+}: {
+	actor: Extract<Actor, { kind: "agent" }>;
+	className?: string;
+}) {
+	return (
+		<span
+			role="img"
+			aria-label={`pointed out by ${actorLabel(actor)}`}
+			data-slot="highlight-badge"
+			className={cn(
+				"inline-flex h-4 shrink-0 items-center gap-0.5 rounded-xs bg-agent-wash px-1 text-2xs font-medium leading-none text-agent",
+				className,
+			)}
+		>
+			<ActorGlyph actor={actor} className="size-3" />
+			<span aria-hidden>{actor.tag}</span>
+		</span>
+	);
+}
+
+/**
+ * A change marker: the actor's colour as a 3 px bar on the trailing edge of the changed row or line, or, for a figure, a
+ * corner tag that also carries the glyph. Place it inside a `relative` parent; it is out of the flow. Its accessible name
+ * says who changed it.
+ */
+export function ChangeMarker({
+	actor,
+	variant = "bar",
+	className,
+}: {
+	actor: Actor;
+	variant?: "bar" | "corner";
+	className?: string;
+}) {
+	if (variant === "corner")
+		return (
+			<span
+				role="img"
+				aria-label={changeName(actor)}
+				data-slot="change-marker"
+				data-variant="corner"
+				className={cn(
+					"absolute right-1 top-1 inline-flex size-5 items-center justify-center rounded-xs border border-line-2 bg-ink-2",
+					className,
+				)}
+			>
+				<ActorGlyph actor={actor} className="size-3.5" />
+			</span>
+		);
+	return (
+		<span
+			role="img"
+			aria-label={changeName(actor)}
+			data-slot="change-marker"
+			data-variant="bar"
+			className={cn(
+				"pointer-events-none absolute inset-y-0 right-0 w-[3px]",
+				actorFillClass(actor),
+				className,
+			)}
+		/>
+	);
+}

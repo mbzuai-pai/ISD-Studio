@@ -6,15 +6,17 @@ The tokens, themes and shared focus and keyboard conventions of ISD Studio 2.0. 
 documents disagree, the documents are right. The component kit is still in `src/components` (its
 [README](../components/README.md) stays the reference); the folders move here with the shell (B03).
 
-| File               | What it holds                                                                                                                                                                     |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tokens.css`       | Every token of the document under its documented name, in the dark and the light theme: colour, the chart, heat and signed-value stops, type, shape, space, elevation and motion. |
-| `focus.css`        | The focus ring of section 8, and `.focus-room` for a part that scrolls or clips.                                                                                                  |
-| `theme.ts`         | `installTheme()`, `setThemePreference()`, `useTheme()`.                                                                                                                           |
-| `focus.ts`         | `focusWithRing`, `focusSettled`, `focusAfterRemoval`, `nextFocusIndex`, `ignoreActivationKeys`.                                                                                   |
-| `shortcuts.ts`     | `parseShortcut`, `matchesShortcut`, `formatShortcut`, `spokenShortcut`.                                                                                                           |
-| `colour.ts`        | WCAG 2 contrast, OKLab distance and colour-vision simulation, for the tests and the token gallery.                                                                                |
-| `TokenGallery.tsx` | The tokens in both themes side by side: `npm run dev`, then open `/?tokens` (development only).                                                                                   |
+| File                   | What it holds                                                                                                                                                                     |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tokens.css`           | Every token of the document under its documented name, in the dark and the light theme: colour, the chart, heat and signed-value stops, type, shape, space, elevation and motion. |
+| `focus.css`            | The focus ring of section 8, and `.focus-room` for a part that scrolls or clips.                                                                                                  |
+| `theme.ts`             | `installTheme()`, `setThemePreference()`, `useTheme()`.                                                                                                                           |
+| `focus.ts`             | `focusWithRing`, `focusSettled`, `focusAfterRemoval`, `nextFocusIndex`, `ignoreActivationKeys`.                                                                                   |
+| `shortcuts.ts`         | `parseShortcut`, `matchesShortcut`, `formatShortcut`, `spokenShortcut`.                                                                                                           |
+| `colour.ts`            | WCAG 2 contrast, OKLab distance and colour-vision simulation, for the tests and the token gallery.                                                                                |
+| `TokenGallery.tsx`     | The tokens in both themes side by side: `npm run dev`, then open `/?tokens` (development only).                                                                                   |
+| `components/`          | The first shared components of version 2.0 (below). Nothing in a shipped screen uses them yet.                                                                                    |
+| `ComponentGallery.tsx` | Every component in every state, in a dark and a light panel side by side: `npm run dev`, then open `/?components` (development only).                                             |
 
 ## Tokens
 
@@ -64,7 +66,37 @@ A component that draws on a canvas, or reads tokens in script, calls `useTheme()
   character: on another layout the key labelled `+` may not be the one that matches. That is an open question for the shell, not solved
   here. `spokenShortcut` spells a shortcut for an announcement ("Shift Command R", "Option Left Arrow").
 
+## Components
+
+Import from `@/design-system/components`. Each is built from tokens only, shows its focus ring from `focus.css`, can be operated with
+the keyboard alone, and has the states of design system section 6: ready, loading (a skeleton after 200 ms), empty (one sentence and
+the action that fills it) and error (what failed, and Retry).
+
+| Component                                     | What it is                                                                                                                                                                                                                                                             |
+| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `RefChip`, `RefChipTray`                      | A reference to a resource in a message (ADR 0003): current, stale, gone, missing, unresolved; following the selection; an agent's mark. One focus stop, a remove button of 24 px, focus after removal to the next chip, else the previous, else the tray's heading.    |
+| `PeekCard`                                    | The card that opens on hover or on keyboard focus and takes no click and no focus. It stays while the pointer is on it, closes when focus moves under it, and Escape closes it until focus or the pointer moves. `PeekCardBody` is the card without the behaviour.     |
+| `TabStrip`                                    | The canvas's tabs: kind icon, unseen dot, close button (a filled dot while there are unsaved edits), arrow keys with one tab stop, a menu of all tabs when they do not fit, and a tab menu (Close, Close other tabs, Split, Move) so that nothing depends on dragging. |
+| `DropdownMenu`, `ContextMenu`                 | Menus of items, check items, headings and separators, with a shortcut hint and an item that says why it is unavailable in its place (it stays focusable and does nothing). Loading, empty and error states.                                                            |
+| `ConfirmDialog`, `ConfirmPanel`               | A modal that asks first: what, to what, whether it can be undone. The safe choice has focus, Escape is the safe choice, focus goes back to what opened it. `ConfirmPanel` is the panel alone, for the gallery and for tests.                                           |
+| `UnseenDot`, `HighlightBadge`, `ChangeMarker` | Who changed something and has not been looked at yet (a 6 px dot), what an agent pointed out (a badge with its tag), and the bar or the glyph of a change on a track or a row. Each has an accessible name that says who and what.                                     |
+| `ListRow`, `ListRows`                         | A row with the kind icon, name, marks and a trailing part; selection (wash and bar), the current row (bar and weight 500), one tab stop with the arrow keys, Delete with focus after removal.                                                                          |
+| `actors`, `kinds`                             | `Actor` (You, Agent · tag, Local tool, Studio, outside Studio) with its glyph, words and tone; the sixteen resource kinds of ADR 0003 with a word and a glyph.                                                                                                         |
+
+Where a component draws a hint of who did something it does so from `Actor`: the tone comes from the actor and the words always come
+with it, so that nothing is told by colour alone.
+
+A menu, a peek or a dialog is portalled to the nearest `PortalContainerContext` (the gallery gives each panel its own, so that
+overlays take that panel's theme); without one it goes to the document body.
+
 ## Tests
+
+`tests/components.spec.ts` reads the gallery in both themes: no colour literal, ramp stop or palette colour in a component, no shipped
+screen uses a component and the production bundle holds none of them, contrast of every word (4.5:1) and meaningful mark (3:1) of every
+section and every open menu, peek and dialog, the focus ring, accessible names, and target and minimum sizes.
+`tests/components-keyboard.spec.ts` operates each component with the keyboard alone, with real key events, and checks where focus lands
+after a tab closes, a chip is removed, a menu or dialog closes. These tests run against the development server (Playwright starts it
+on port 5175), because the gallery is not in the production build.
 
 `tests/tokens.spec.ts` loads `tokens.css` into a browser and checks, in both themes, that every documented token resolves to its
 documented value (also on a project element and inside a subtree of the other theme), that a project's own ramp reaches its derived

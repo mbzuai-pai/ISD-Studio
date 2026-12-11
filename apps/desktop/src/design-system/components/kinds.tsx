@@ -1,0 +1,82 @@
+// The kinds of resource a reference can address (ADR 0003, section 1), with the word and the Lucide glyph each one is shown
+// with. The documents name no glyph per kind, so these are this piece's choice, kept in one place.
+import {
+	Atom,
+	Box,
+	Crosshair,
+	Dna,
+	File,
+	FlaskConical,
+	Folder,
+	Link2,
+	ListChecks,
+	type LucideIcon,
+	Play,
+	Rows3,
+	Shapes,
+	Sparkles,
+	Table2,
+	TextSelect,
+	Waypoints,
+} from "lucide-react";
+import { cn } from "@/lib/utils";
+
+export const resourceKinds = [
+	"project",
+	"dataset",
+	"record",
+	"region",
+	"pair",
+	"residue",
+	"file",
+	"row",
+	"artifact",
+	"experiment",
+	"job",
+	"run",
+	"selection",
+	"mark",
+	"model",
+	"feature",
+] as const;
+
+export type ResourceKind = (typeof resourceKinds)[number];
+
+export const kindInfo: Record<
+	ResourceKind,
+	{ word: string; icon: LucideIcon }
+> = {
+	project: { word: "Project", icon: Folder },
+	dataset: { word: "Dataset", icon: Table2 },
+	record: { word: "Record", icon: Dna },
+	region: { word: "Region", icon: TextSelect },
+	pair: { word: "Base pair", icon: Link2 },
+	residue: { word: "Residue", icon: Atom },
+	file: { word: "File", icon: File },
+	row: { word: "Row", icon: Rows3 },
+	artifact: { word: "Artifact", icon: Shapes },
+	experiment: { word: "Experiment", icon: FlaskConical },
+	job: { word: "Job", icon: ListChecks },
+	run: { word: "Run", icon: Play },
+	selection: { word: "Selection", icon: Crosshair },
+	mark: { word: "Agent mark", icon: Sparkles },
+	model: { word: "Model", icon: Box },
+	feature: { word: "Feature", icon: Waypoints },
+};
+
+/** The word for a kind, as a peek and an accessible name write it. */
+export function kindWord(kind: ResourceKind): string {
+	return kindInfo[kind].word;
+}
+
+/** The kind's glyph. It repeats what the words beside it say, so it is hidden from assistive technology. */
+export function KindIcon({
+	kind,
+	className,
+}: {
+	kind: ResourceKind;
+	className?: string;
+}) {
+	const Icon = kindInfo[kind].icon;
+	return <Icon aria-hidden className={cn("size-4 shrink-0", className)} />;
+}

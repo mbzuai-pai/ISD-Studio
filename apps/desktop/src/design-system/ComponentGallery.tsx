@@ -1,0 +1,941 @@
+// Development-only gallery of the version 2.0 shared components in both themes: `npm run dev`, then open /?components. Not in
+// the production bundle. Each panel sets its own `data-theme`, so the two themes sit side by side whatever the page's theme is;
+// overlays (menus, peeks, dialogs) are drawn in a container of the same theme, so an overlay opened in a panel looks like it
+// belongs to that panel.
+import { Download, FolderOpen, Pencil, Trash2 } from "lucide-react";
+import { type ReactNode, useEffect, useState } from "react";
+import { SegmentedControl } from "@/components";
+import {
+	type Actor,
+	ChangeMarker,
+	type ConfirmContent,
+	ConfirmDialog,
+	ConfirmPanel,
+	ContextMenu,
+	DropdownMenu,
+	HighlightBadge,
+	ListRow,
+	ListRows,
+	type MenuEntry,
+	PeekCard,
+	PeekCardBody,
+	type PeekContent,
+	PortalContainerContext,
+	RefChip,
+	type RefChipProps,
+	RefChipTray,
+	type TabItem,
+	TabStrip,
+	UnseenDot,
+} from "./components";
+import {
+	readThemePreference,
+	setThemePreference,
+	type Theme,
+	type ThemePreference,
+} from "./theme";
+
+const agent = { kind: "agent", tag: "s1" } as const;
+const you = { kind: "user" } as const;
+const tool = { kind: "tool", name: "isd CLI" } as const;
+const job = { kind: "studio", detail: "job 14" } as const;
+const outside = { kind: "outside" } as const;
+const reported = { kind: "outside", reportedBy: "s1" } as const;
+
+const peekRecord: PeekContent = {
+	kind: "record",
+	name: "RNA-008 · tRNA-Phe",
+	version: "v3",
+	path: "data/rfam-pilot.csv · row 1",
+	lastChange: { when: "2 minutes ago", actor: agent },
+	firstLines: [
+		">RNA-008 tRNA-Phe",
+		"GCGGAUUUAGCUCAGUUGGGAGAGCGCCAGACUGAAGAUCUGGAGGUCCUGUGUUCGAUCCACAGAAUUCGCACCA",
+		"(((((((..((((........)))).(((((.......))))).....(((((.......))))))))))))....",
+	],
+};
+
+const peekSent: PeekContent = {
+	kind: "region",
+	name: "RNA-007:35–52",
+	version: "v3",
+	path: "data/rfam-pilot.csv · row 1",
+	lastChange: { when: "yesterday", actor: you },
+	firstLines: ["CUGAAGAUCUGGAGGUCC"],
+	note: "Sent as a reference. The agent reads it through Studio, and each read is shown.",
+};
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+	return (
+		<section className="grid gap-3" aria-label={title}>
+			<h3 className="eyebrow">{title}</h3>
+			{children}
+		</section>
+	);
+}
+
+function Row({ label, children }: { label: string; children: ReactNode }) {
+	return (
+		<div className="grid gap-1.5">
+			<div className="text-2xs text-quiet">{label}</div>
+			<div className="flex flex-wrap items-center gap-2">{children}</div>
+		</div>
+	);
+}
+
+/** One line of what the last action was, so that a reader and a test can see a choice reach the host. */
+function Said({ text }: { text: string }) {
+	return (
+		<output className="text-xs text-quiet" aria-label="Last action">
+			Last action: {text}
+		</output>
+	);
+}
+
+// --- Marks ---------------------------------------------------------------------------------------------------------
+
+function Marks() {
+	const actors: [string, Actor][] = [
+		["Agent", agent],
+		["You", you],
+		["Local tool", tool],
+		["Studio", job],
+		["Outside Studio", outside],
+		["Reported", reported],
+	];
+	return (
+		<Section title="Marks">
+			<Row label="Unseen dot, 6 px, before a name: changed">
+				{actors.map(([name, actor]) => (
+					<span key={name} className="inline-flex items-center gap-1.5 text-sm">
+						<UnseenDot actor={actor} />
+						{name}
+					</span>
+				))}
+			</Row>
+			<Row label="Unseen dot: opened">
+				<span className="inline-flex items-center gap-1.5 text-sm">
+					<UnseenDot actor={agent} verb="opened" />
+					Figure-2
+				</span>
+			</Row>
+			<Row label="Highlight badge">
+				<span className="inline-flex items-center gap-1.5 text-sm">
+					Figure-2 <HighlightBadge actor={agent} />
+				</span>
+				<span className="inline-flex items-center gap-1.5 text-sm">
+					rfam-pilot.csv{" "}
+					<HighlightBadge
+						actor={{ kind: "agent", tag: "s2", external: true }}
+					/>
+				</span>
+			</Row>
+			<Row label="Change marker: bar on the trailing edge, and corner tag on a figure">
+				<div className="relative h-7 w-48 rounded-sm bg-ink-3 pl-3 text-sm leading-7">
+					umap-embedding.csv
+					<ChangeMarker actor={agent} />
+				</div>
+				<div className="relative h-7 w-48 rounded-sm bg-ink-3 pl-3 text-sm leading-7">
+					notes.md
+					<ChangeMarker actor={tool} />
+				</div>
+				<div className="relative grid h-14 w-28 place-items-center rounded-md border border-line bg-ink-2 text-xs text-quiet">
+					Figure-2
+					<ChangeMarker actor={agent} variant="corner" />
+				</div>
+			</Row>
+		</Section>
+	);
+}
+
+// --- Reference chips -----------------------------------------------------------------------------------------------
+
+function Chips() {
+	const [pinned, setPinned] = useState(false);
+	const [said, setSaid] = useState("none");
+	const [trayChips, setTrayChips] = useState<(RefChipProps & { id: string })[]>(
+		[
+			{ id: "a", kind: "record", label: "RNA-001", range: "35–52" },
+			{
+				id: "b",
+				kind: "artifact",
+				label: "Figure-2",
+				state: "stale",
+				version: "v2",
+				latest: "v4",
+			},
+			{ id: "c", kind: "dataset", label: "rfam-pilot.csv" },
+		],
+	);
+	return (
+		<Section title="Reference chips">
+			<Row label="The five states of ADR 0003">
+				<RefChip
+					kind="record"
+					label="RNA-001"
+					range="35–52"
+					onActivate={() => setSaid("opened RNA-001:35–52")}
+				/>
+				<RefChip
+					kind="artifact"
+					label="Figure-2"
+					state="stale"
+					version="v2"
+					latest="v4"
+				/>
+				<RefChip
+					kind="artifact"
+					label="Figure-2"
+					state="stale"
+					version="v2"
+					latest="deleted"
+				/>
+				<RefChip kind="artifact" label="Figure-2" state="gone" version="v2" />
+				<RefChip
+					kind="file"
+					label="notes.md"
+					state="missing"
+					onRetry={() => setSaid("retry notes.md")}
+				/>
+				<RefChip
+					kind="region"
+					label="RNA-009"
+					range="1–20"
+					state="unresolved"
+				/>
+			</Row>
+			<Said text={said} />
+			<Row label="In a line of text">
+				<p className="max-w-[60ch] text-sm leading-7">
+					The stem in{" "}
+					<RefChip inline kind="record" label="RNA-001" range="35–52" /> matches{" "}
+					<RefChip inline kind="pair" label="RNA-004" range="3–21" /> and the
+					run{" "}
+					<RefChip
+						inline
+						kind="run"
+						label="Run 7"
+						state="stale"
+						version="v1"
+						latest="v2"
+					/>{" "}
+					changed it.
+				</p>
+			</Row>
+			<Row label="Selection that follows, with its pin; one that was frozen; an agent's mark">
+				<RefChip
+					kind="selection"
+					label="RNA-001"
+					range="35–52"
+					following
+					pinned={pinned}
+					onPinnedChange={setPinned}
+					onRemove={() => setSaid("removed the selection chip")}
+				/>
+				<RefChip
+					kind="region"
+					label="RNA-001 Stem 3 · v1"
+					onRemove={() => undefined}
+				/>
+				<RefChip kind="mark" label="Agent · s1 · 35–52" actor={agent} />
+				<RefChip
+					kind="mark"
+					label="Agent mark · RNA-001"
+					range="35-52"
+					actor={agent}
+					onRemove={() => undefined}
+				/>
+			</Row>
+			<Row label="Loading (a skeleton after 200 ms)">
+				<RefChip kind="record" label="RNA-001" loading />
+			</Row>
+			<Row label="With its peek: point at it, or move focus to it with Tab">
+				<RefChip kind="record" label="RNA-007" range="35–52" peek={peekSent} />
+				<RefChip
+					kind="record"
+					label="RNA-001"
+					peek={peekRecord}
+					onRemove={() => undefined}
+				/>
+			</Row>
+			<Row label="Tray: remove a chip and focus goes to the next, else the previous, else the heading">
+				<div className="w-full max-w-[420px] rounded-md border border-line bg-ink-2 p-2">
+					<RefChipTray
+						heading="Context"
+						chips={trayChips}
+						onRemove={(id) =>
+							setTrayChips((chips) => chips.filter((c) => c.id !== id))
+						}
+						emptyAction={
+							<button
+								type="button"
+								className="inline-flex min-h-(--control-min-height-sm) w-fit items-center rounded-md border border-line-2 bg-ink-3 px-2.5 text-xs font-medium text-chalk hover:bg-ink-4"
+								onClick={() =>
+									setTrayChips([
+										{
+											id: "a",
+											kind: "record",
+											label: "RNA-001",
+											range: "35–52",
+										},
+										{ id: "b", kind: "dataset", label: "rfam-pilot.csv" },
+									])
+								}
+							>
+								Add references
+							</button>
+						}
+					/>
+				</div>
+			</Row>
+		</Section>
+	);
+}
+
+// --- Peek ----------------------------------------------------------------------------------------------------------
+
+/** A button that has a peek and opens a menu: the one place where focus handed back by a menu must not open the peek. */
+function PeekMenuButton(props: React.ComponentProps<"button">) {
+	return (
+		<PeekCard content={peekRecord}>
+			<button
+				type="button"
+				{...props}
+				className="inline-flex min-h-(--control-min-height-sm) items-center rounded-md border border-line-2 bg-ink-3 px-2.5 text-xs font-medium text-chalk hover:bg-ink-4"
+			/>
+		</PeekCard>
+	);
+}
+
+function Peeks() {
+	const [said, setSaid] = useState("none");
+	return (
+		<Section title="Peek card">
+			<p className="text-xs text-quiet">
+				The cards as they look when open; the chips above and the buttons here
+				open the real peek.
+			</p>
+			<div className="grid gap-3 sm:grid-cols-2">
+				{[
+					["Ready, first lines", peekRecord],
+					["Ready, for a chip in the tray", peekSent],
+					["Loading", { ...peekRecord, status: "loading" as const }],
+					["Empty", { ...peekRecord, status: "empty" as const }],
+					[
+						"Error",
+						{
+							...peekRecord,
+							status: "error" as const,
+							error: "the service did not answer in time",
+						},
+					],
+					[
+						"Last change by someone else",
+						{
+							...peekRecord,
+							lastChange: { when: "today", actor: outside },
+							firstLines: undefined,
+						},
+					],
+				].map(([label, content]) => (
+					<div key={label as string} className="grid min-w-0 gap-1">
+						<div className="text-2xs text-quiet">{label as string}</div>
+						<div className="rounded-lg border border-line-2 bg-ink-2 px-2.5 py-2 shadow-[var(--shadow-pop)]">
+							<PeekCardBody content={content as PeekContent} />
+						</div>
+					</div>
+				))}
+			</div>
+			<Row label="A peek on a button">
+				<PeekCard content={peekRecord}>
+					<button
+						type="button"
+						className="inline-flex min-h-(--control-min-height-sm) items-center rounded-md border border-line-2 bg-ink-3 px-2.5 text-xs font-medium text-chalk hover:bg-ink-4"
+					>
+						RNA-008 peek
+					</button>
+				</PeekCard>
+			</Row>
+			<Row label="A peek and a menu on one button: closing the menu does not open the peek">
+				<DropdownMenu
+					label="Resource actions"
+					entries={[
+						{
+							id: "open",
+							label: "Open",
+							onSelect: () => setSaid("Open (peek and menu)"),
+						},
+						{
+							id: "copy",
+							label: "Copy reference",
+							onSelect: () => setSaid("Copy reference"),
+						},
+					]}
+				>
+					<PeekMenuButton>Resource with a peek and a menu</PeekMenuButton>
+				</DropdownMenu>
+			</Row>
+			<Said text={said} />
+		</Section>
+	);
+}
+
+// --- Tabs ----------------------------------------------------------------------------------------------------------
+
+const firstTabs: TabItem[] = [
+	{ id: "t1", kind: "dataset", name: "rfam-pilot.csv" },
+	{ id: "t2", kind: "record", name: "RNA-001", unsaved: true },
+	{
+		id: "t3",
+		kind: "artifact",
+		name: "Figure-2",
+		unseen: { actor: agent, verb: "opened" },
+		openedBy: agent,
+	},
+	{ id: "t4", kind: "run", name: "Run 7", pointed: agent },
+];
+
+const manyTabs: TabItem[] = [
+	...firstTabs,
+	{
+		id: "t5",
+		kind: "file",
+		name: "notes.md",
+		unseen: { actor: outside },
+		openedBy: tool,
+	},
+	{ id: "t6", kind: "record", name: "RNA-002" },
+	{ id: "t7", kind: "record", name: "RNA-003" },
+	{ id: "t8", kind: "model", name: "Embedding model" },
+	{
+		id: "t9",
+		kind: "experiment",
+		name: "Probe on layer 12",
+		unseen: { actor: agent },
+	},
+	{ id: "t10", kind: "job", name: "Job 14" },
+];
+
+function Strip({
+	label,
+	initial,
+	width,
+}: {
+	label: string;
+	initial: TabItem[];
+	width?: number;
+}) {
+	const [tabs, setTabs] = useState(initial);
+	const [selected, setSelected] = useState<string | null>(
+		initial[0]?.id ?? null,
+	);
+	const [said, setSaid] = useState("none");
+	const close = (id: string) =>
+		setTabs((all) => {
+			const at = all.findIndex((t) => t.id === id);
+			const rest = all.filter((t) => t.id !== id);
+			if (id === selected)
+				setSelected(rest[Math.min(at, rest.length - 1)]?.id ?? null);
+			return rest;
+		});
+	return (
+		<div className="grid gap-1" style={{ width: width ?? "100%" }}>
+			<TabStrip
+				label={label}
+				tabs={tabs}
+				selectedId={selected}
+				onSelect={(id) => {
+					setSelected(id);
+					setTabs((all) =>
+						all.map((t) =>
+							t.id === id ? { ...t, unseen: undefined, pointed: undefined } : t,
+						),
+					);
+				}}
+				onClose={close}
+				onCloseOthers={(id) => {
+					setTabs((all) => all.filter((t) => t.id === id));
+					setSelected(id);
+				}}
+				onSplit={(id) => setSaid(`split ${id} to the right`)}
+				onMoveToNewGroup={(id) => setSaid(`moved ${id} to a new group`)}
+				emptyAction={
+					<button
+						type="button"
+						className="inline-flex min-h-(--control-min-height-sm) items-center rounded-md border border-line-2 bg-ink-3 px-2.5 text-xs font-medium text-chalk hover:bg-ink-4"
+						onClick={() => {
+							setTabs(initial);
+							setSelected(initial[0]?.id ?? null);
+						}}
+					>
+						Open a dataset
+					</button>
+				}
+				status={tabs.length === 0 ? "empty" : "ready"}
+			/>
+			<Said text={said} />
+		</div>
+	);
+}
+
+function Tabs() {
+	return (
+		<Section title="Tab strip">
+			<Row label="Kind icon, unseen dot, name, close button; a filled dot while there are unsaved edits">
+				<Strip label="Canvas tabs" initial={firstTabs} />
+			</Row>
+			<Row label="Too many for the width: it scrolls, and a menu lists them all">
+				<Strip label="Narrow canvas tabs" initial={manyTabs} width={380} />
+			</Row>
+			<Row label="Loading, empty, error">
+				<div className="grid w-full gap-2">
+					<TabStrip
+						label="Loading tabs"
+						tabs={[]}
+						selectedId={null}
+						onSelect={() => undefined}
+						onClose={() => undefined}
+						status="loading"
+					/>
+					<TabStrip
+						label="No tabs"
+						tabs={[]}
+						selectedId={null}
+						onSelect={() => undefined}
+						onClose={() => undefined}
+						status="empty"
+						emptyText="Nothing is open. Choose a dataset in Explorer."
+					/>
+					<TabStrip
+						label="Tabs that failed"
+						tabs={[]}
+						selectedId={null}
+						onSelect={() => undefined}
+						onClose={() => undefined}
+						status="error"
+						error="The saved layout could not be read."
+						onRetry={() => undefined}
+					/>
+				</div>
+			</Row>
+		</Section>
+	);
+}
+
+// --- Menus ---------------------------------------------------------------------------------------------------------
+
+function Menus() {
+	const [said, setSaid] = useState("none");
+	const [wrap, setWrap] = useState(true);
+	const [grid, setGrid] = useState(false);
+	const entries: MenuEntry[] = [
+		{ type: "heading", id: "view", label: "Dataset" },
+		{
+			id: "open",
+			label: "Open",
+			icon: FolderOpen,
+			shortcut: "Enter",
+			onSelect: () => setSaid("Open"),
+		},
+		{
+			id: "rename",
+			label: "Rename…",
+			icon: Pencil,
+			shortcut: "F2",
+			onSelect: () => setSaid("Rename"),
+		},
+		{ type: "separator", id: "s1" },
+		{
+			type: "check",
+			id: "wrap",
+			label: "Wrap long lines",
+			checked: wrap,
+			onCheckedChange: setWrap,
+		},
+		{
+			type: "check",
+			id: "grid",
+			label: "Show gridlines",
+			checked: grid,
+			onCheckedChange: setGrid,
+		},
+		{ type: "separator", id: "s2" },
+		{
+			id: "export",
+			label: "Export…",
+			icon: Download,
+			unavailable: "Nothing selected",
+		},
+		{
+			id: "remove",
+			label: "Remove…",
+			icon: Trash2,
+			danger: true,
+			shortcut: "Mod+Backspace",
+			onSelect: () => setSaid("Remove"),
+		},
+	];
+	const trigger = (name: string) => (
+		<button
+			type="button"
+			className="inline-flex min-h-(--control-min-height) items-center rounded-md border border-line-2 bg-ink-3 px-3 text-sm font-medium text-chalk hover:bg-ink-4"
+		>
+			{name}
+		</button>
+	);
+	return (
+		<Section title="Menu">
+			<Row label="Dropdown, and every state">
+				<DropdownMenu entries={entries} label="Dataset actions">
+					{trigger("Dataset actions")}
+				</DropdownMenu>
+				<DropdownMenu entries={[]} status="loading" label="Loading menu">
+					{trigger("Loading menu")}
+				</DropdownMenu>
+				<DropdownMenu
+					entries={[]}
+					status="empty"
+					emptyText="No sessions yet."
+					emptyAction={{
+						id: "new",
+						label: "New session",
+						onSelect: () => setSaid("New session"),
+					}}
+					label="Empty menu"
+				>
+					{trigger("Empty menu")}
+				</DropdownMenu>
+				<DropdownMenu
+					entries={[]}
+					status="error"
+					error="The session list could not be read."
+					onRetry={() => setSaid("Retry")}
+					label="Menu that failed"
+				>
+					{trigger("Menu that failed")}
+				</DropdownMenu>
+			</Row>
+			<Row label="Context menu: secondary click, long press, the Menu key or Shift+F10 on the box">
+				<ContextMenu entries={entries} label="Row actions">
+					<button
+						type="button"
+						className="flex min-h-(--row-min-height) w-64 items-center rounded-sm border border-dashed border-line-2 px-3 text-left text-sm text-quiet hover:bg-ink-3"
+					>
+						rfam-pilot.csv
+					</button>
+				</ContextMenu>
+			</Row>
+			<Said text={said} />
+		</Section>
+	);
+}
+
+// --- Confirm dialog ------------------------------------------------------------------------------------------------
+
+const replaceContent: ConfirmContent = {
+	title: "Replace Figure-2 v3 with your version?",
+	subject: "Figure-2 · v3 · made by Agent · s1",
+	consequence:
+		"Your edit becomes version 4. Agent · s1 had changed this figure since you opened it.",
+	undo: "You can undo this: v3 stays in History.",
+	confirmLabel: "Replace",
+	cancelLabel: "Keep v3",
+};
+
+const removeContent: ConfirmContent = {
+	title: "Remove notes.md from this project?",
+	subject: "notes.md",
+	consequence: "The file and its versions are deleted from the project folder.",
+	undo: "This cannot be undone.",
+	confirmLabel: "Remove",
+	cancelLabel: "Keep it",
+	danger: true,
+};
+
+const stopContent: ConfirmContent = {
+	title: "Stop job 14?",
+	subject: "Job 14 · Train probe · running for 4 min",
+	consequence: "The job stops now. Results written so far are kept.",
+	undo: "A stopped job cannot be resumed; start a new one.",
+	confirmLabel: "Stop job",
+	cancelLabel: "Keep running",
+	danger: true,
+};
+
+function Dialogs() {
+	const [open, setOpen] = useState<"replace" | "remove" | "stop" | null>(null);
+	const [attempts, setAttempts] = useState(0);
+	const [busy, setBusy] = useState(false);
+	const [said, setSaid] = useState("none");
+	const contents = {
+		replace: replaceContent,
+		remove: removeContent,
+		stop: stopContent,
+	};
+	const content: ConfirmContent | null = open
+		? {
+				...contents[open],
+				busy: open === "stop" && busy,
+				error:
+					open === "stop" && attempts === 1 && !busy
+						? "Job 14 did not answer. It may still be running."
+						: undefined,
+			}
+		: null;
+	const launch = (kind: "replace" | "remove" | "stop", label: string) => (
+		<button
+			type="button"
+			onClick={() => {
+				setAttempts(0);
+				setOpen(kind);
+			}}
+			className="inline-flex min-h-(--control-min-height) items-center rounded-md border border-line-2 bg-ink-3 px-3 text-sm font-medium text-chalk hover:bg-ink-4"
+		>
+			{label}
+		</button>
+	);
+	return (
+		<Section title="Confirm dialog">
+			<div className="grid gap-3 sm:grid-cols-2">
+				{[
+					["Replacing another actor's version", replaceContent],
+					["Removing an artifact", removeContent],
+					["Stopping a job", stopContent],
+					["Working", { ...stopContent, busy: true }],
+					[
+						"Failed",
+						{
+							...stopContent,
+							error: "Job 14 did not answer. It may still be running.",
+						},
+					],
+				].map(([label, c]) => (
+					<div key={label as string} className="grid min-w-0 gap-1">
+						<div className="text-2xs text-quiet">{label as string}</div>
+						<ConfirmPanel content={c as ConfirmContent} />
+					</div>
+				))}
+			</div>
+			<Row label="The real dialog: the safe choice has focus; Escape is the safe choice">
+				{launch("replace", "Replace a version…")}
+				{launch("remove", "Remove an artifact…")}
+				{launch("stop", "Stop a job…")}
+			</Row>
+			<Said text={said} />
+			{content && (
+				<ConfirmDialog
+					open
+					content={content}
+					onCancel={() => {
+						setSaid(`kept (${open})`);
+						setOpen(null);
+					}}
+					onConfirm={() => {
+						if (open !== "stop") {
+							setSaid(`confirmed (${open})`);
+							setOpen(null);
+							return;
+						}
+						// The first try fails, to show the error state; the second goes through.
+						setBusy(true);
+						setTimeout(() => {
+							setBusy(false);
+							if (attempts === 0) setAttempts(1);
+							else {
+								setSaid("confirmed (stop)");
+								setOpen(null);
+							}
+						}, 500);
+					}}
+				/>
+			)}
+		</Section>
+	);
+}
+
+// --- List rows -----------------------------------------------------------------------------------------------------
+
+type RowSpec = {
+	id: string;
+	name: string;
+	kind: ListRowKind;
+	meta?: string;
+	unseen?: { actor: Actor };
+	pointed?: Extract<Actor, { kind: "agent" }>;
+	changed?: Actor;
+};
+type ListRowKind = NonNullable<React.ComponentProps<typeof ListRow>["kind"]>;
+
+const rowSpecs: RowSpec[] = [
+	{ id: "r1", name: "rfam-pilot.csv", kind: "dataset", meta: "v2" },
+	{ id: "r2", name: "RNA-001 · tRNA-Phe", kind: "record", meta: "v3" },
+	{
+		id: "r3",
+		name: "Figure-2",
+		kind: "artifact",
+		meta: "v4",
+		unseen: { actor: agent },
+		changed: agent,
+	},
+	{ id: "r4", name: "umap-embedding.csv", kind: "file", pointed: agent },
+	{
+		id: "r5",
+		name: "notes.md",
+		kind: "file",
+		unseen: { actor: outside },
+		changed: outside,
+	},
+	{ id: "r6", name: "Job 14", kind: "job", meta: "running" },
+];
+
+function Rows() {
+	const [rows, setRows] = useState(rowSpecs);
+	const [selected, setSelected] = useState<string | null>("r2");
+	const [current, setCurrent] = useState<string | null>("r1");
+	const [said, setSaid] = useState("none");
+	return (
+		<Section title="List row">
+			<div className="grid gap-3 sm:grid-cols-2">
+				<div className="grid gap-1">
+					<div className="text-2xs text-quiet">
+						Selected, current, unseen, pointed at, changed. Arrows move, Enter
+						opens, Delete removes.
+					</div>
+					<div className="rounded-md border border-line bg-ink-2 p-1">
+						<ListRows
+							label="Explorer"
+							onRemove={(id) =>
+								setRows((all) => all.filter((r) => r.id !== id))
+							}
+							emptyText="Nothing is open here."
+							status={rows.length === 0 ? "empty" : "ready"}
+							emptyAction={
+								<button
+									type="button"
+									className="inline-flex min-h-(--control-min-height-sm) w-fit items-center rounded-md border border-line-2 bg-ink-3 px-2.5 text-xs font-medium text-chalk hover:bg-ink-4"
+									onClick={() => setRows(rowSpecs)}
+								>
+									Show the files
+								</button>
+							}
+						>
+							{rows.map((r) => (
+								<ListRow
+									key={r.id}
+									{...r}
+									selected={selected === r.id}
+									current={current === r.id}
+									onActivate={() => {
+										setSelected(r.id);
+										setCurrent(r.id);
+										setSaid(`opened ${r.name}`);
+									}}
+								/>
+							))}
+						</ListRows>
+					</div>
+					<Said text={said} />
+				</div>
+				<div className="grid content-start gap-3">
+					<div className="grid gap-1">
+						<div className="text-2xs text-quiet">Loading</div>
+						<ListRows label="Loading list" status="loading" />
+					</div>
+					<div className="grid gap-1">
+						<div className="text-2xs text-quiet">Empty</div>
+						<ListRows
+							label="Empty list"
+							status="empty"
+							emptyText="No history yet. Changes appear here when somebody makes one."
+						/>
+					</div>
+					<div className="grid gap-1">
+						<div className="text-2xs text-quiet">Error</div>
+						<ListRows
+							label="List that failed"
+							status="error"
+							error="History could not be read: the project folder is locked."
+							onRetry={() => undefined}
+						/>
+					</div>
+				</div>
+			</div>
+		</Section>
+	);
+}
+
+// --- Page ----------------------------------------------------------------------------------------------------------
+
+function Panel({ theme }: { theme: Theme }) {
+	const [overlay, setOverlay] = useState<HTMLElement | null>(null);
+	// Overlays go in an element of their own under the body, with this panel's theme, so that they are not clipped by the panel
+	// and take the panel's tokens.
+	useEffect(() => {
+		const element = document.createElement("div");
+		element.dataset.theme = theme;
+		element.dataset.overlay = theme;
+		element.style.display = "contents";
+		document.body.append(element);
+		setOverlay(element);
+		return () => element.remove();
+	}, [theme]);
+	return (
+		<section
+			aria-label={theme === "dark" ? "Dark theme" : "Light theme"}
+			data-theme={theme}
+			className="grid min-w-0 content-start gap-7 rounded-xl border border-line bg-ink p-6 text-chalk"
+		>
+			<h2 className="title-section">
+				{theme === "dark" ? "Dark theme" : "Light theme"}
+			</h2>
+			{overlay && (
+				<PortalContainerContext value={overlay}>
+					<Marks />
+					<Chips />
+					<Peeks />
+					<Tabs />
+					<Menus />
+					<Dialogs />
+					<Rows />
+				</PortalContainerContext>
+			)}
+		</section>
+	);
+}
+
+export function ComponentGallery() {
+	const [preference, setPreference] = useState<ThemePreference>(
+		readThemePreference(),
+	);
+	return (
+		<div className="mx-auto grid max-w-[1400px] gap-6 px-6 py-8">
+			<header className="flex flex-wrap items-end justify-between gap-4">
+				<div className="grid gap-1">
+					<span className="eyebrow">Development</span>
+					<h1 className="title-page">Components</h1>
+					<p className="text-sm text-quiet">
+						docs/design/design-system.md, section 6. Each panel sets its own
+						theme; the page's theme follows this switch.
+					</p>
+				</div>
+				<SegmentedControl
+					aria-label="Page theme"
+					value={preference}
+					onValueChange={(v) => {
+						setPreference(v);
+						setThemePreference(v);
+					}}
+					items={[
+						{ value: "system", label: "System" },
+						{ value: "dark", label: "Dark" },
+						{ value: "light", label: "Light" },
+					]}
+				/>
+			</header>
+			<div className="grid gap-6 lg:grid-cols-2">
+				<Panel theme="dark" />
+				<Panel theme="light" />
+			</div>
+		</div>
+	);
+}
