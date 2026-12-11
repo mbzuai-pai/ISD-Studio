@@ -77,7 +77,7 @@ const itemClass = cn(
 	"relative flex min-h-[30px] cursor-default select-none items-center gap-2 rounded-sm px-2.5 text-sm text-chalk",
 	"data-[highlighted]:bg-ink-3",
 	"aria-disabled:text-quiet",
-	"data-[state=checked]:font-medium data-[state=checked]:shadow-[inset_2px_0_0_var(--select)]",
+	"data-[state=checked]:font-medium data-[state=checked]:before:absolute data-[state=checked]:before:inset-y-0 data-[state=checked]:before:left-0 data-[state=checked]:before:w-[2px] data-[state=checked]:before:bg-select data-[state=checked]:before:content-[''] forced-colors:data-[state=checked]:before:bg-[color:Highlight]",
 );
 
 function Entry({ entry, P }: { entry: MenuEntry; P: Primitive }) {
@@ -162,7 +162,7 @@ function MenuBody({
 						<div
 							key={n}
 							aria-hidden
-							className="h-[30px] animate-pulse rounded-sm bg-ink-3"
+							className="h-[30px] animate-pulse rounded-sm bg-ink-3 forced-colors:border forced-colors:border-dashed"
 						/>
 					))}
 				{!skeleton && <div className="h-[30px]" aria-hidden />}
@@ -198,6 +198,7 @@ function MenuBody({
 
 const contentClass = cn(
 	"z-50 min-w-[200px] max-w-[min(360px,calc(100vw-16px))] rounded-lg border border-line-2 bg-ink-2 p-1 text-chalk shadow-[var(--shadow-pop)] outline-none",
+	"forced-colors:[&_svg]:text-[color:CanvasText]",
 	"data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 duration-150",
 );
 

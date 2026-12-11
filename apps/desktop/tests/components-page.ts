@@ -92,11 +92,6 @@ export function probe(root: Locator): Promise<Probes> {
 				el.getClientRects().length > 0
 			);
 		};
-		// An inset shadow is the bar; Tailwind puts empty shadows before it, so the first colour that shows is the bar's.
-		const shadowColour = (el: Element) =>
-			(getComputedStyle(el).boxShadow.match(/rgba?\([^)]*\)/g) ?? []).find(
-				(c) => !/, 0\)$/.test(c) && c !== "rgba(0, 0, 0, 0)",
-			) ?? null;
 		const name = (el: Element) =>
 			`${el.getAttribute("data-slot") ?? el.tagName.toLowerCase()} "${(el.getAttribute("aria-label") ?? el.textContent ?? "").trim().slice(0, 48)}"`;
 
@@ -133,7 +128,7 @@ export function probe(root: Locator): Promise<Probes> {
 		}
 		// Dots and bars are drawn with their own background.
 		for (const el of rootElement.querySelectorAll(
-			'[data-slot="unseen-dot"], [data-slot="change-marker"][data-variant="bar"], [role="img"][aria-label="a tab in the list has not been looked at"]',
+			'[data-slot="unseen-dot"], [data-slot="change-marker"][data-variant="bar"], [role="img"][aria-label="a tab in the list has not been looked at"], button[aria-label$="unsaved changes"] > span[aria-hidden]',
 		)) {
 			if (!visible(el)) continue;
 			graphics.push({
@@ -142,15 +137,18 @@ export function probe(root: Locator): Promise<Probes> {
 				layers: layersOf(el.parentElement),
 			});
 		}
-		// Selection and current marks are a bar drawn as an inset shadow over the element's own wash.
+		// Selection and state bars (a selected or current row, the selected tab, a chip that follows, a pinned chip, a checked
+		// menu item) are a pseudo-element drawn over the part's own ground, never a shadow, so that forced colours keeps them.
 		for (const el of rootElement.querySelectorAll(
-			'[data-selected], [role="option"][aria-selected="true"], [role="option"][aria-current="true"], [data-slot="ref-chip"][data-following], [role="menuitemcheckbox"][aria-checked="true"]',
+			'[data-bar], [data-selected], [data-slot="ref-chip"][data-following], [aria-pressed="true"], [role="menuitemcheckbox"][aria-checked="true"]',
 		)) {
-			const colour = shadowColour(el);
-			if (!visible(el) || !colour) continue;
+			if (!visible(el)) continue;
+			const bar = (["::before", "::after"] as const)
+				.map((p) => getComputedStyle(el, p))
+				.find((s) => s.content !== "none");
 			graphics.push({
-				what: `selection bar of ${name(el)}`,
-				fg: colour,
+				what: `bar of ${name(el)}${bar ? "" : " (none drawn)"}`,
+				fg: bar ? bar.backgroundColor : "rgba(0, 0, 0, 0)",
 				layers: layersOf(el),
 			});
 		}

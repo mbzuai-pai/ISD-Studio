@@ -328,10 +328,11 @@ test.describe("names and sizes", () => {
 	});
 });
 
-// docs/design/design-system.md, section 5.3: selected and current are different things and look different.
+// docs/design/design-system.md, section 5.3: a selected row has the wash and the full-height bar, a current row a short bar and
+// weight 500 on the ordinary ground, a row that is both has the full bar, the wash and weight 500.
 for (const { name } of themes) {
 	test.describe(`selected and current rows (${name})`, () => {
-		test("selected is the wash alone, current is the bar and weight 500 on the ordinary ground, both has both", async ({
+		test("selected, current and both differ in what is drawn, and each bar reaches 3:1 against the ground and the wash", async ({
 			page,
 		}) => {
 			await openGallery(page);
@@ -342,59 +343,144 @@ for (const { name } of themes) {
 					.getByRole("option")
 					.evaluate((el) => {
 						const s = getComputedStyle(el);
+						const bar = getComputedStyle(el, "::before");
+						const box = el.getBoundingClientRect();
+						const layers: string[] = [];
+						for (let e = el.parentElement; e; e = e.parentElement) {
+							const c = getComputedStyle(e).backgroundColor;
+							if (c !== "rgba(0, 0, 0, 0)") layers.push(c);
+						}
 						return {
 							ground: s.backgroundColor,
-							shadow: s.boxShadow,
 							weight: s.fontWeight,
 							selected: el.getAttribute("aria-selected"),
 							current: el.getAttribute("aria-current"),
+							bar:
+								bar.content === "none"
+									? null
+									: {
+											colour: bar.backgroundColor,
+											width: Number.parseFloat(bar.width),
+											height: Number.parseFloat(bar.height),
+											top: Number.parseFloat(bar.top),
+											radius: Number.parseFloat(bar.borderTopLeftRadius),
+										},
+							rowHeight: box.height,
+							card: layers,
 						};
 					});
-			const wash = await panel(page, name).evaluate((el) =>
-				getComputedStyle(el).getPropertyValue("--select-wash").trim(),
-			);
-			const select = await panel(page, name).evaluate((el) =>
-				getComputedStyle(el).getPropertyValue("--select").trim(),
-			);
+			const tokens = await panel(page, name).evaluate((el) => {
+				const s = getComputedStyle(el);
+				return {
+					wash: s.getPropertyValue("--select-wash").trim(),
+					select: s.getPropertyValue("--select").trim(),
+				};
+			});
+			const same = (a: string, b: string) =>
+				parseColour(a).rgb.join() === parseColour(b).rgb.join();
 			const clear = (c: string) => c === "rgba(0, 0, 0, 0)";
-			// The bar is an inset shadow; computed styles write it "rgb(…) 2px 0px 0px 0px inset".
-			const barColour = (shadow: string) =>
-				/(rgba?\([^)]*\))[^,]*inset/.exec(shadow)?.[1];
-			const hasBar = (shadow: string) => {
-				const c = barColour(shadow);
-				return (
-					c !== undefined &&
-					parseColour(c).rgb.join() === parseColour(select).rgb.join()
-				);
-			};
 
 			const neither = await read("Neither selected nor current");
+			expect(neither.bar).toBeNull();
 			expect(clear(neither.ground)).toBe(true);
-			expect(hasBar(neither.shadow)).toBe(false);
 			expect(neither.weight).toBe("400");
 			expect([neither.selected, neither.current]).toEqual(["false", null]);
 
+			// Selected: the wash and the bar at the row's full height, square ended so that neighbours join.
 			const selected = await read("Selected only");
-			expect(parseColour(selected.ground).rgb.join()).toBe(
-				parseColour(wash).rgb.join(),
-			);
-			expect(/inset/.test(selected.shadow)).toBe(false);
+			expect(same(selected.ground, tokens.wash)).toBe(true);
+			expect(selected.bar?.width).toBe(2);
+			expect(selected.bar?.height).toBe(selected.rowHeight);
+			expect(selected.bar?.top).toBe(0);
+			expect(selected.bar?.radius).toBe(0);
 			expect(selected.weight).toBe("400");
 			expect([selected.selected, selected.current]).toEqual(["true", null]);
 
+			// Current: a short bar, half the height, centred, rounded; weight 500; no wash.
 			const current = await read("Current only");
 			expect(clear(current.ground)).toBe(true);
-			expect(hasBar(current.shadow)).toBe(true);
+			expect(current.bar?.width).toBe(2);
+			expect(current.bar?.height).toBeCloseTo(current.rowHeight / 2, 0);
+			expect(current.bar?.top).toBeCloseTo(current.rowHeight / 4, 0);
+			expect(current.bar?.radius).toBeGreaterThan(0);
 			expect(current.weight).toBe("500");
 			expect([current.selected, current.current]).toEqual(["false", "true"]);
 
+			// Both: the full bar, the wash and weight 500.
 			const both = await read("Selected and current");
-			expect(parseColour(both.ground).rgb.join()).toBe(
-				parseColour(wash).rgb.join(),
-			);
-			expect(hasBar(both.shadow)).toBe(true);
+			expect(same(both.ground, tokens.wash)).toBe(true);
+			expect(both.bar?.height).toBe(both.rowHeight);
+			expect(both.bar?.radius).toBe(0);
 			expect(both.weight).toBe("500");
 			expect([both.selected, both.current]).toEqual(["true", "true"]);
+
+			// The shapes differ, so the two never differ by colour alone.
+			expect(selected.bar?.height).toBeGreaterThan(
+				(current.bar?.height ?? 0) + 8,
+			);
+
+			for (const [label, row] of [
+				["selected", selected],
+				["current", current],
+				["both", both],
+			] as const) {
+				if (!row.bar) throw new Error(`${label} has no bar`);
+				expect(same(row.bar.colour, tokens.select), label).toBe(true);
+				// Against the row's ground (the card behind it) and against the wash.
+				expect(
+					ratio(row.bar.colour, row.card),
+					`${label} on the ground`,
+				).toBeGreaterThanOrEqual(3);
+				expect(
+					ratio(row.bar.colour, [tokens.wash, ...row.card]),
+					`${label} on the wash`,
+				).toBeGreaterThanOrEqual(3);
+			}
+		});
+
+		test("under forced colours a selected row and a current row each still show their bar", async ({
+			page,
+		}) => {
+			await page.emulateMedia({ forcedColors: "active" });
+			await openGallery(page);
+			const rows = section(page, name, "List row");
+			for (const [list, height] of [
+				["Selected only", "full"],
+				["Current only", "short"],
+				["Selected and current", "full"],
+			] as const) {
+				const bar = await rows
+					.getByRole("listbox", { name: list, exact: true })
+					.getByRole("option")
+					.evaluate((el) => {
+						const s = getComputedStyle(el, "::before");
+						return {
+							content: s.content,
+							colour: s.backgroundColor,
+							width: Number.parseFloat(s.width),
+							height: Number.parseFloat(s.height),
+							row: el.getBoundingClientRect().height,
+						};
+					});
+				expect(bar.content, list).not.toBe("none");
+				expect(bar.colour, list).not.toBe("rgba(0, 0, 0, 0)");
+				expect(bar.width, list).toBe(2);
+				expect(bar.height, list).toBeCloseTo(
+					height === "full" ? bar.row : bar.row / 2,
+					0,
+				);
+				// A system colour, not the token's: the bar is drawn in the colour the person chose for selected text.
+				// System colours follow the panel's colour scheme, so Highlight is read inside the panel.
+				const probe = await panel(page, name).evaluate((root, colour) => {
+					const el = document.createElement("div");
+					el.style.backgroundColor = "Highlight";
+					root.append(el);
+					const highlight = getComputedStyle(el).backgroundColor;
+					el.remove();
+					return highlight === colour;
+				}, bar.colour);
+				expect(probe, `${list}: Highlight`).toBe(true);
+			}
 		});
 
 		test("the line that says an action cannot be undone is drawn in --chalk; one that says it can stays quiet", async ({
@@ -437,6 +523,88 @@ for (const { name } of themes) {
 					parseColour(want).rgb.join(),
 				);
 			}
+		});
+	});
+}
+
+// docs/design/design-system.md, section 8: outlines, the leading bars, the change markers, the unseen dot and the two-tone
+// selection survive forced colours. Forced colours drops backgrounds and shadows, so each of these is drawn with a system colour
+// there. The probe reads the same marks as in the normal themes and holds them to the same limits.
+for (const { name } of themes) {
+	test.describe(`forced colours (${name})`, () => {
+		test("the dots, the change markers and every bar are still drawn, in every section", async ({
+			page,
+		}) => {
+			await page.emulateMedia({ forcedColors: "active" });
+			await openGallery(page);
+			for (const title of sections) {
+				const probes = await probe(section(page, name, title));
+				expect(failures(probes), title).toEqual([]);
+				// Nothing that should carry a bar has lost it.
+				expect(
+					probes.graphics.filter((g) => g.what.includes("(none drawn)")),
+					title,
+				).toEqual([]);
+			}
+			const all = await probe(panel(page, name));
+			const count = (what: RegExp) =>
+				all.graphics.filter((g) => what.test(g.what)).length;
+			expect(count(/^unseen-dot/)).toBeGreaterThanOrEqual(4);
+			expect(count(/^change-marker/)).toBeGreaterThanOrEqual(2);
+			// A selected or current row, the selected tab, the chip that follows, a pinned chip.
+			expect(count(/^bar of list-row/)).toBeGreaterThanOrEqual(5);
+			expect(count(/^bar of div/)).toBeGreaterThanOrEqual(2);
+			expect(count(/^bar of ref-chip .*Selection/)).toBeGreaterThanOrEqual(1);
+			// The unsaved dot on a tab's close button, and the dot on the overflow button.
+			expect(count(/^span ""/)).toBeGreaterThanOrEqual(1);
+			expect(
+				count(/a tab in the list has not been looked at/),
+			).toBeGreaterThanOrEqual(1);
+		});
+
+		test("a checked menu item, a dialog's action and a loading placeholder keep their shape", async ({
+			page,
+		}) => {
+			await page.emulateMedia({ forcedColors: "active" });
+			await openGallery(page);
+			await section(page, name, "Menu")
+				.getByRole("button", { name: "Dataset actions" })
+				.click();
+			await expect(
+				page.getByRole("menu", { name: "Dataset actions" }),
+			).toBeVisible();
+			const menu = await probe(overlay(page, name));
+			expect(failures(menu)).toEqual([]);
+			expect(
+				menu.graphics.filter((g) =>
+					/^bar of div "Wrap long lines"/.test(g.what),
+				),
+			).toHaveLength(1);
+			await page.keyboard.press("Escape");
+			await expect(page.getByRole("menu")).toHaveCount(0);
+
+			// The dialog's action has a border, because its fill is dropped.
+			const buttons = await section(page, name, "Confirm dialog")
+				.locator('[data-slot="confirm-dialog"] button')
+				.evaluateAll((els) =>
+					els.map((el) =>
+						Number.parseFloat(getComputedStyle(el).borderTopWidth),
+					),
+				);
+			expect(buttons.length).toBeGreaterThan(6);
+			expect(buttons.every((w) => w >= 1)).toBe(true);
+
+			// A placeholder is an outline, not a fill.
+			await page.waitForTimeout(500);
+			const placeholders = await panel(page, name)
+				.locator(".animate-pulse")
+				.evaluateAll((els) =>
+					els.map((el) =>
+						Number.parseFloat(getComputedStyle(el).borderTopWidth),
+					),
+				);
+			expect(placeholders.length).toBeGreaterThan(4);
+			expect(placeholders.every((w) => w >= 1)).toBe(true);
 		});
 	});
 }

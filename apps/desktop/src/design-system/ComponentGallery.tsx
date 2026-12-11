@@ -801,8 +801,8 @@ function Rows() {
 			<div className="grid gap-3 sm:grid-cols-2">
 				<div className="grid gap-1">
 					<div className="text-2xs text-quiet">
-						The four cases of selection: neither, selected (the wash alone),
-						current (the bar and weight 500 on the ordinary ground), and both.
+						The four cases: neither, selected (the wash and the full-height
+						bar), current (a short bar and weight 500, no wash), and both.
 					</div>
 					<div className="grid gap-1 rounded-md border border-line bg-ink-2 p-1">
 						<ListRows label="Neither selected nor current">

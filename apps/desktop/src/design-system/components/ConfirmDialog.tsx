@@ -74,7 +74,7 @@ export function ConfirmPanel({
 			data-slot="confirm-dialog"
 			aria-busy={busy || undefined}
 			className={cn(
-				"grid w-[min(520px,100%)] gap-3 rounded-xl border border-line-2 bg-ink-2 p-4 text-chalk shadow-[var(--shadow-pop)]",
+				"grid w-[min(520px,100%)] gap-3 rounded-xl border border-line-2 bg-ink-2 p-4 text-chalk shadow-[var(--shadow-pop)] forced-colors:[&_svg]:text-[color:CanvasText]",
 				className,
 			)}
 		>
@@ -126,7 +126,7 @@ export function ConfirmPanel({
 						button,
 						danger
 							? "border border-danger bg-ink-3 text-danger hover:bg-ink-4"
-							: "bg-primary text-on-accent hover:bg-primary-hover active:bg-primary-press",
+							: "bg-primary text-on-accent hover:bg-primary-hover active:bg-primary-press forced-colors:border",
 					)}
 				>
 					{busy && <LoaderCircle aria-hidden className="size-4 animate-spin" />}

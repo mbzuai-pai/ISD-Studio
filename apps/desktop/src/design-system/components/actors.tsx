@@ -76,7 +76,13 @@ export function ActorGlyph({
 	return (
 		<Glyph
 			aria-hidden
-			className={cn("size-4 shrink-0", actorTextClass(actor), className)}
+			// Forced colours keeps an SVG's own colour, which was chosen for a ground that is no longer there.
+			className={cn(
+				"size-4 shrink-0",
+				actorTextClass(actor),
+				"forced-colors:text-[color:CanvasText]",
+				className,
+			)}
 		/>
 	);
 }

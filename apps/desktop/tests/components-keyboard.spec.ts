@@ -667,9 +667,19 @@ test.describe("menus", () => {
 		});
 		await expect(wrap).toHaveAttribute("aria-checked", "true");
 		await expect.poll(() => focused(page)).toMatchObject({ role: "menuitem" });
+		// The bar on a checked item is a pseudo-element, 2 px wide and the item's full height.
 		expect(
-			await wrap.evaluate((el) => getComputedStyle(el).boxShadow),
-		).toContain("inset");
+			await wrap.evaluate((el) => {
+				const bar = getComputedStyle(el, "::before");
+				return [
+					bar.content !== "none",
+					bar.width,
+					Math.abs(
+						Number.parseFloat(bar.height) - el.getBoundingClientRect().height,
+					) < 1,
+				];
+			}),
+		).toEqual([true, "2px", true]);
 		await expect(
 			page.getByRole("menuitemcheckbox", { name: "Show gridlines" }),
 		).toHaveAttribute("aria-checked", "false");

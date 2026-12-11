@@ -78,5 +78,14 @@ export function KindIcon({
 	className?: string;
 }) {
 	const Icon = kindInfo[kind].icon;
-	return <Icon aria-hidden className={cn("size-4 shrink-0", className)} />;
+	return (
+		<Icon
+			aria-hidden
+			className={cn(
+				"size-4 shrink-0",
+				className,
+				"forced-colors:text-[color:CanvasText]",
+			)}
+		/>
+	);
 }

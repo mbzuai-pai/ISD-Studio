@@ -72,15 +72,15 @@ export function PeekCardBody({
 						<>
 							<div
 								aria-hidden
-								className="h-2.5 w-4/5 animate-pulse rounded-xs bg-ink-3"
+								className="h-2.5 w-4/5 animate-pulse rounded-xs bg-ink-3 forced-colors:border forced-colors:border-dashed"
 							/>
 							<div
 								aria-hidden
-								className="h-2.5 w-3/5 animate-pulse rounded-xs bg-ink-3"
+								className="h-2.5 w-3/5 animate-pulse rounded-xs bg-ink-3 forced-colors:border forced-colors:border-dashed"
 							/>
 							<div
 								aria-hidden
-								className="h-2.5 w-2/3 animate-pulse rounded-xs bg-ink-3"
+								className="h-2.5 w-2/3 animate-pulse rounded-xs bg-ink-3 forced-colors:border forced-colors:border-dashed"
 							/>
 						</>
 					)}
@@ -94,7 +94,10 @@ export function PeekCardBody({
 			{status === "error" && (
 				<div className="grid gap-1.5 rounded-sm border border-line bg-ink p-1.5">
 					<p className="flex items-start gap-1.5 text-danger">
-						<TriangleAlert aria-hidden className="mt-px size-4 shrink-0" />
+						<TriangleAlert
+							aria-hidden
+							className="mt-px size-4 shrink-0 forced-colors:text-[color:CanvasText]"
+						/>
 						<span>
 							Could not load the preview
 							{content.error ? `: ${content.error}` : "."}

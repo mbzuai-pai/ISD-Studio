@@ -239,7 +239,7 @@ export function TabStrip({
 		<div
 			data-slot="tab-strip"
 			className={cn(
-				"flex min-h-(--tab-min-height) min-w-0 items-stretch border-b border-line bg-ink",
+				"flex min-h-(--tab-min-height) min-w-0 items-stretch border-b border-line bg-ink forced-colors:[&_svg]:text-[color:CanvasText]",
 				className,
 			)}
 		>
@@ -263,9 +263,10 @@ export function TabStrip({
 							data-unseen={tab.unseen ? "" : undefined}
 							data-selected={selected || undefined}
 							className={cn(
-								"group/tab flex min-h-7 max-w-[220px] shrink-0 items-center rounded-md text-sm",
+								"group/tab relative flex min-h-7 max-w-[220px] shrink-0 items-center rounded-md text-sm",
 								selected
-									? "bg-ink-2 font-medium text-chalk shadow-[inset_0_-2px_0_var(--select)]"
+									? // The bar under the selected tab is a pseudo-element, so that forced colours can redraw it.
+										"bg-ink-2 font-medium text-chalk after:absolute after:inset-x-1 after:bottom-0 after:h-[2px] after:bg-select after:content-[''] forced-colors:after:bg-[color:Highlight]"
 									: "text-quiet hover:bg-ink-3 hover:text-chalk",
 							)}
 						>
@@ -322,7 +323,7 @@ export function TabStrip({
 								{tab.unsaved && (
 									<span
 										aria-hidden
-										className="size-2 rounded-full bg-chalk group-hover/close:hidden group-hover/tab:hidden group-focus-visible/close:hidden"
+										className="size-2 rounded-full bg-chalk forced-colors:bg-[color:CanvasText] group-hover/close:hidden group-hover/tab:hidden group-focus-visible/close:hidden"
 									/>
 								)}
 								<X
@@ -343,7 +344,7 @@ export function TabStrip({
 						<div
 							key={n}
 							aria-hidden
-							className="h-7 w-28 shrink-0 animate-pulse rounded-md bg-ink-3"
+							className="h-7 w-28 shrink-0 animate-pulse rounded-md bg-ink-3 forced-colors:border forced-colors:border-dashed"
 						/>
 					))}
 			</div>
@@ -384,6 +385,7 @@ export function TabStrip({
 								className={cn(
 									"absolute right-1 top-1 size-[6px] rounded-full",
 									actorFillClass(hiddenUnseen),
+									"forced-colors:bg-[color:CanvasText]",
 								)}
 							/>
 						)}

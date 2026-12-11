@@ -1,7 +1,8 @@
 // The three marks that say "somebody else did this" (docs/design/design-system.md, sections 5.3 and 6): the unseen dot
 // before a tab's or a row's name, the badge on what an agent pointed at, and the change marker on a changed row or line.
 // All three name their actor in words for assistive technology; the glyph and the agent tone are the sighted person's
-// second signal beside the colour.
+// second signal beside the colour. Forced colours drops backgrounds, so the dot and the bar redraw in the system colour
+// CanvasText there: the state stays, and the glyph beside it and the name say who.
 import { cn } from "@/lib/utils";
 import { type Actor, ActorGlyph, actorFillClass, actorLabel } from "./actors";
 
@@ -42,6 +43,7 @@ export function UnseenDot({
 			className={cn(
 				"inline-block size-[6px] shrink-0 rounded-full",
 				actorFillClass(actor),
+				"forced-colors:bg-[color:CanvasText]",
 				className,
 			)}
 		/>
@@ -113,6 +115,7 @@ export function ChangeMarker({
 			className={cn(
 				"pointer-events-none absolute inset-y-0 right-0 w-[3px]",
 				actorFillClass(actor),
+				"forced-colors:bg-[color:CanvasText]",
 				className,
 			)}
 		/>

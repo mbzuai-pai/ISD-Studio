@@ -115,7 +115,7 @@ export function RefChip({
 				{late && (
 					<span
 						aria-hidden
-						className="inline-block h-full w-28 animate-pulse rounded-sm bg-ink-3"
+						className="inline-block h-full w-28 animate-pulse rounded-sm bg-ink-3 forced-colors:border forced-colors:border-dashed"
 					/>
 				)}
 			</span>
@@ -164,7 +164,7 @@ export function RefChip({
 			data-following={following || undefined}
 			data-agent={agent || undefined}
 			className={cn(
-				"inline-flex max-w-full items-center rounded-sm border bg-ink-3 align-middle text-xs font-medium",
+				"inline-flex max-w-full items-center rounded-sm border bg-ink-3 align-middle text-xs font-medium forced-colors:[&_svg]:text-[color:CanvasText]",
 				inline ? "min-h-(--target-min)" : "min-h-[26px]",
 				state === "stale" || state === "gone"
 					? "border-dashed border-line-2"
@@ -172,7 +172,7 @@ export function RefChip({
 						? "border-danger"
 						: "border-line-2",
 				following &&
-					"border-outline bg-select-wash shadow-[inset_3px_0_0_var(--select)]",
+					"relative border-outline bg-select-wash before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-select before:content-[''] forced-colors:before:bg-[color:Highlight]",
 				agent && "border-agent bg-agent-wash",
 				className,
 			)}
@@ -196,7 +196,8 @@ export function RefChip({
 					onClick={() => onPinnedChange(!pinned)}
 					className={cn(
 						small,
-						pinned && "text-chalk shadow-[inset_0_-2px_0_var(--select)]",
+						pinned &&
+							"relative text-chalk after:absolute after:inset-x-1 after:bottom-0 after:h-[2px] after:bg-select after:content-[''] forced-colors:after:bg-[color:Highlight]",
 					)}
 				>
 					<Pin aria-hidden className="size-3" />

@@ -1,7 +1,10 @@
 // A row of a list, and the list that gives its rows one tab stop and the arrow keys (docs/design/design-system.md, sections
-// 5.3, 5.4, 6 and 8). Explorer and History will build on it. A selected row has the `--select-wash` ground and nothing else
-// (`aria-selected`); the current row has a 2 px `--select` bar on the leading edge and weight 500 on the ordinary ground
-// (`aria-current`); a row that is both has both. The change marker is on the trailing edge; the row is at least 28 px high.
+// 5.3, 5.4, 6 and 8). Explorer and History will build on it. A selected row (`aria-selected`) has the `--select-wash` ground
+// and a 2 px `--select` bar on the leading edge at the row's full height, so that neighbouring selected rows read as one bar. The
+// current row (`aria-current`) has a short bar, 2 px wide, half the row's height, centred, with rounded ends, and weight 500, on
+// the ordinary ground. A row that is both has the full bar, the wash and weight 500. The bars are drawn as a pseudo-element, not
+// as a shadow, and take the system colour Highlight under forced colours, where a shadow and a background would be dropped.
+// The change marker is on the trailing edge; the row is at least 28 px high.
 import {
 	createContext,
 	type ReactNode,
@@ -40,9 +43,9 @@ export type ListRowProps = {
 	icon?: ReactNode;
 	/** A second, quieter word after the name: a version, a count. */
 	meta?: string;
-	/** In the person's selection, which may hold many rows: the `--select-wash` ground and nothing else. */
+	/** In the person's selection, which may hold many rows: the wash and the full-height bar on the leading edge. */
 	selected?: boolean;
-	/** The one row whose resource the active tab shows: the bar on the leading edge and weight 500, on the ordinary ground. */
+	/** The one row whose resource the active tab shows: a short, centred bar on the leading edge and weight 500, no wash. */
 	current?: boolean;
 	/** Another actor changed or opened it and the person has not looked: the dot before the name. */
 	unseen?: { actor: Actor; verb?: ChangeVerb };
@@ -86,6 +89,7 @@ export function ListRow({
 			tabIndex={roving ? (roving.stop === id ? 0 : -1) : 0}
 			data-slot="list-row"
 			data-current={current || undefined}
+			data-bar={selected ? "full" : current ? "short" : undefined}
 			onClick={onActivate}
 			onKeyDown={(event) => {
 				if (event.target !== event.currentTarget) return;
@@ -98,8 +102,12 @@ export function ListRow({
 			className={cn(
 				"relative flex min-h-(--row-min-height) cursor-default select-none items-center gap-2 rounded-sm pl-3 pr-1.5 text-sm text-chalk",
 				"[&:not([aria-selected=true])]:hover:bg-ink-3",
-				"aria-selected:bg-select-wash",
-				current && "font-medium shadow-[inset_2px_0_0_var(--select)]",
+				"aria-selected:rounded-l-none aria-selected:bg-select-wash",
+				current && "font-medium",
+				// The leading bar: full height for a selected row, half height and rounded for a row that is only current.
+				"data-[bar]:before:absolute data-[bar]:before:left-0 data-[bar]:before:w-[2px] data-[bar]:before:bg-select data-[bar]:before:content-['']",
+				"data-[bar=full]:before:inset-y-0 data-[bar=short]:before:inset-y-[25%] data-[bar=short]:before:rounded-full",
+				"forced-colors:data-[bar]:before:bg-[color:Highlight]",
 				changed && "pr-3.5",
 				className,
 			)}
@@ -267,7 +275,7 @@ export function ListRows({
 						<div
 							key={n}
 							aria-hidden
-							className="h-(--row-min-height) animate-pulse rounded-sm bg-ink-3"
+							className="h-(--row-min-height) animate-pulse rounded-sm bg-ink-3 forced-colors:border forced-colors:border-dashed"
 						/>
 					))}
 				{status === "empty" && (
