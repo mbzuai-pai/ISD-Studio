@@ -157,7 +157,7 @@ macOS, Claude Code 2.1.341, signed out, no model turn. Each row says what its me
 | Interrupt request to the end of the interrupted turn | 2 ms | 1 | **Replay stand-in only**, not `claude`. The stand-in answers at once by construction, so this is the client's own overhead and says nothing about how fast `claude` stops. | `replay-plumbing-results.json` |
 | Relay delay, p95 | 1.1 ms | 3000 | **Replay stand-in only.** `written_at` has 1 ms resolution, and the consumer shared a process with the server, so this is not the delay to the panel. | `replay-plumbing-results.json` |
 
-The memory figure is the cost of one process group as far as a resident-size sum can say, which is the figure ADR 0002 section 1 asked A03 to measure; it is not an exact one. Memory during a turn waits for the sign-in.
+The memory figure is the cost of one process group as far as a resident-size sum can say; it is not an exact one. ADR 0002 did not ask A03 to measure memory, but the figure bears on the cost of one process per session (section 3). Memory during a turn waits for the sign-in.
 
 ## Transport: long-lived process or per turn
 
