@@ -1291,3 +1291,70 @@ def test_the_revisions_and_the_version_come_from_one_snapshot(
     interleave.append("before")  # `version` reads the rev first, then the lineage
     assert store.version == f"r2.{second}"  # not r2 with the lineage of revision 3
     assert store.rev == 3 and store.lineage != second
+
+
+# Checks that were not made before: each fails on a deliberate break of the code ------------
+
+
+def test_closing_truncates_the_log_even_when_a_reader_has_the_file_open(
+    folder: Path, lock: OwnerLock
+) -> None:
+    """With no other connection SQLite's own close checkpoints and removes the log, which
+    hides a missing or weaker checkpoint of the store's: keep a reader open across it."""
+    store = ProjectStore.open_owner(folder, lock)
+    for _ in range(5):
+        commit_one(store)
+    wal = folder / ".isd" / "studio.sqlite3-wal"
+    assert wal.stat().st_size > 0
+    reader = sqlite3.connect(
+        store_module._uri(db_path(folder), "ro"), uri=True, isolation_level=None
+    )
+    reader.execute("SELECT COUNT(*) FROM revisions").fetchone()
+    try:
+        store.close()
+        assert wal.stat().st_size == 0  # truncated, not only checkpointed
+        with closing(raw(folder)) as db:  # and the main file holds every revision
+            assert db.execute("SELECT COUNT(*) FROM revisions").fetchone()[0] == 5
+    finally:
+        reader.close()
+
+
+def test_another_programs_database_with_a_meta_table_is_left_in_its_own_journal_mode(
+    folder: Path, lock: OwnerLock
+) -> None:
+    """Without the ``application_id`` check the store would be taken for ours, switched to
+    WAL and only then refused."""
+    with closing(sqlite3.connect(db_path(folder))) as db, db:
+        db.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+        db.execute("INSERT INTO meta VALUES ('lineage', 'abcdefgh')")
+        db.execute("INSERT INTO meta VALUES ('state_rev', '0')")
+    before = digest(folder)
+    with pytest.raises(NotAStore):
+        ProjectStore.open_owner(folder, lock)
+    with pytest.raises(NotAStore):
+        ProjectStore.open_reader(folder)
+    assert digest(folder) == before
+    assert store_files(folder) == ["studio.sqlite3"]
+    with closing(raw(folder)) as db:
+        assert db.execute("PRAGMA journal_mode").fetchone()[0] == "delete"
+
+
+def test_the_commands_of_a_project_are_never_deleted(store: ProjectStore) -> None:
+    store.record_command(ULID, "d", "pending_approval", {"status": "pending_approval"})
+    with closing(raw(store.folder)) as db:
+        with pytest.raises(sqlite3.DatabaseError, match="never deleted"):
+            db.execute("DELETE FROM commands")
+        with pytest.raises(sqlite3.DatabaseError, match="never deleted"):
+            db.execute("DELETE FROM commands WHERE id = ?", (ULID,))
+    assert store.command(ULID) is not None
+
+
+def test_a_reader_cannot_write(folder: Path, lock: OwnerLock) -> None:
+    ProjectStore.open_owner(folder, lock).close()
+    reader = ProjectStore.open_reader(folder)
+    with closing(store_module._read_connection(db_path(folder))) as db:
+        with pytest.raises(sqlite3.OperationalError, match="readonly"):
+            db.execute("INSERT INTO state(key, value) VALUES ('k', '1')")
+        with pytest.raises(sqlite3.OperationalError, match="readonly"):
+            db.execute("UPDATE meta SET value = 'x' WHERE key = 'lineage'")
+    assert reader.state() == (0, {})
