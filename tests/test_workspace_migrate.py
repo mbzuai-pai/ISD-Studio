@@ -1605,3 +1605,133 @@ def test_another_project_is_not_kept_waiting_by_a_migration_in_the_same_process(
         release.set()
         one.join(60)
     assert results["alpha"].created
+
+
+# Version 1.0 changed while the project was built: build it again -------------------------
+
+
+def write_in_version_1(v1: V1Data, what: str, mutable: dict[str, int]) -> None:
+    """What a Studio of version 1.0 that starts, writes and stops during a build does."""
+    from isd_studio import workspace
+
+    alpha = v1.ids["alpha"]
+    number = mutable["count"] = mutable.get("count", 0) + 1
+    if what == "a dataset":
+        workspace.import_dataset(
+            alpha,
+            filename=f"late-{number}.csv",
+            text="id,sequence,target\nz1,ACGU,1\n",
+            target_column="target",
+            group_column=None,
+            split_column=None,
+        )
+    elif what == "an artifact file":
+        (v1.data_dir / "artifacts" / str(alpha)).mkdir(parents=True, exist_ok=True)
+        (v1.data_dir / "artifacts" / str(alpha) / f"late-{number}.txt").write_text("x")
+    elif what == "an experiment":
+        workspace.save_experiment(
+            alpha, v1.ids["csv_set"], f"late-{number}", artifacts=[]
+        )
+    elif what == "a job":
+        with closing(sqlite3.connect(v1.jobs_db)) as db, db:
+            db.execute(
+                "UPDATE jobs SET status = 'cancelled' WHERE project_id = ? AND id = 2",
+                (alpha,),
+            )
+
+
+CHANGES = ["a dataset", "an artifact file", "an experiment", "a job"]
+
+
+@pytest.mark.parametrize("what", CHANGES)
+def test_a_project_that_version_1_changes_while_it_is_built_is_built_again(
+    v1: V1Data, parent: Path, what: str
+) -> None:
+    """Before: the project was registered without what version 1.0 had written meanwhile
+    (a dataset imported at the ``results_copied`` step was in version 1.0 and not in the
+    folder), and the window was the whole build, which is 14 s for a big project."""
+    state: dict[str, int] = {}
+    builds: list[str] = []
+
+    def hook(step: str) -> None:
+        if step == "folder_made":
+            builds.append(step)
+        if step == "results_copied" and len(builds) == 1:
+            write_in_version_1(v1, what, state)
+
+    done = migrate(v1, parent, hook=hook)
+    assert len(builds) == 2  # built again once, and then the data stood still
+    assert folders(parent) == ["Alpha"]  # the first build was removed
+    folder = done.entry.folder
+    if what == "a dataset":
+        assert len(rows(folder, "SELECT * FROM datasets")) == 3
+    elif what == "an artifact file":
+        assert (folder / "results" / "late-1.txt").is_file()
+    elif what == "an experiment":
+        assert len(rows(folder, "SELECT * FROM experiments")) == 2
+    else:
+        statuses = {
+            json.loads((r / "run.json").read_text())["job"]: json.loads(
+                (r / "run.json").read_text()
+            )["status"]
+            for r in (folder / ".isd" / "runs").iterdir()
+        }
+        assert statuses[2] == "cancelled"
+    assert not list(parent.glob(".isd-migrating-*"))
+
+
+def test_a_project_that_version_1_never_stops_changing_is_not_migrated(
+    v1: V1Data, parent: Path
+) -> None:
+    state: dict[str, int] = {}
+    builds: list[str] = []
+
+    def hook(step: str) -> None:
+        if step == "folder_made":
+            builds.append(step)
+        if step == "results_copied":
+            write_in_version_1(v1, "a dataset", state)
+
+    with pytest.raises(ServiceRunning, match="kept changing .*4 times.*Close it"):
+        migrate(v1, parent, hook=hook)
+    assert len(builds) == 4  # the first and three more
+    nothing_was_made(v1, parent)
+
+
+def test_a_project_that_stands_still_is_built_once(v1: V1Data, parent: Path) -> None:
+    builds: list[str] = []
+    migrate(
+        v1,
+        parent,
+        hook=lambda step: builds.append(step) if step == "folder_made" else None,
+    )
+    assert builds == ["folder_made"]
+
+
+def test_the_digest_sees_what_a_migration_reads_and_nothing_of_another_project(
+    v1: V1Data,
+) -> None:
+    reader = LegacyReader(v1.data_dir)
+    alpha, beta = v1.ids["alpha"], v1.ids["beta"]
+    first = reader.digest(alpha)
+    assert reader.digest(alpha) == first  # nothing changed: the same
+    state: dict[str, int] = {}
+    write_in_version_1(v1, "a dataset", state)
+    assert reader.digest(alpha) != first
+    other = reader.digest(beta)
+    from isd_studio import workspace
+
+    workspace.import_dataset(
+        alpha,
+        filename="again.csv",
+        text="id,sequence,target\nq1,ACGU,1\n",
+        target_column="target",
+        group_column=None,
+        split_column=None,
+    )
+    assert reader.digest(beta) == other  # another project's change is not this one's
+    before = reader.digest(alpha)
+    (v1.data_dir / "artifacts" / str(beta)).mkdir(parents=True, exist_ok=True)
+    (v1.data_dir / "artifacts" / str(beta) / "file.txt").write_text("x")
+    assert reader.digest(alpha) == before  # nor is another project's file
+    assert reader.digest(beta) != other

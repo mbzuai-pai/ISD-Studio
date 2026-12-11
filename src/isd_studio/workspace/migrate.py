@@ -147,6 +147,8 @@ _UNKNOWN: Final = {"kind": "unknown"}
 RUNTIME_STOPPED: Final = "Runtime stopped before completion"
 """What version 1.0's own recovery writes for a job whose process is gone."""
 _CANDIDATES: Final = 99
+_REBUILDS: Final = 3
+"""How many times a project is built again when version 1.0's data changes meanwhile."""
 
 
 def installation_tag(installation: str) -> str:
@@ -348,23 +350,52 @@ class Migrator:
             entry = self.registry.adopt(project_id, info_uuid, folder, lineage, rev)
             self._step("registered")
             return Migrated(entry, True, warnings)
-        self._refuse_while_a_job_runs(project_id)
-        temp = parent / temporary_name(
-            self.installation, project_id, secrets.token_hex(6)
-        )
-        try:
-            made = self._build(temp, project_id, name, parent, warnings)
-            self._refuse_while_v1_runs()  # one may have started while this was built
-            folder = self._place(temp, parent, name, project_id)
-        except Exception:
-            self._discard(temp, project_id)
-            raise
+        made, folder = self._build_and_place(project_id, name, parent, warnings)
         self._step("renamed")
         (folder / ISD_FOLDER / MARKER).unlink(missing_ok=True)
         self._step("marker_removed")
         entry = self.registry.adopt(project_id, made.uuid, folder, made.lineage, 1)
         self._step("registered")
         return Migrated(entry, True, warnings)
+
+    def _build_and_place(
+        self, project_id: int, name: str, parent: Path, warnings: list[str]
+    ) -> tuple[_Built, Path]:
+        """Build the project in a temporary folder and rename it into place, building again
+        (up to ``_REBUILDS`` times) if version 1.0's data changed while it was built.
+
+        A Studio of version 1.0 that starts and stops during a build is seen by neither
+        check of the service records, and the build can take as long as the project is big.
+        So a cheap digest of the project (see :meth:`LegacyReader.digest`) is taken before
+        the build and again before the rename, and a difference means that what was copied is
+        not what version 1.0 has: the folder is removed and made again.
+        """
+        for _ in range(_REBUILDS + 1):
+            self._refuse_while_a_job_runs(project_id)
+            before = self.reader.digest(project_id)
+            temp = parent / temporary_name(
+                self.installation, project_id, secrets.token_hex(6)
+            )
+            built: list[str] = []
+            try:
+                made = self._build(temp, project_id, name, parent, built)
+                self._refuse_while_v1_runs()  # one may have started while this was built
+                unchanged = self.reader.digest(project_id) == before
+                folder = (
+                    self._place(temp, parent, name, project_id) if unchanged else None
+                )
+            except Exception:
+                self._discard(temp, project_id)
+                raise
+            if folder is not None:
+                warnings.extend(built)
+                return made, folder
+            self._discard(temp, project_id)
+        raise ServiceRunning(
+            f"Project {project_id} was not migrated: version 1.0's data kept changing "
+            f"while it was copied ({_REBUILDS + 1} times), so a Studio of version 1.0 is "
+            "probably still writing to it. Close it, then use the project again"
+        )
 
     def _step(self, name: str) -> None:
         if self._hook is not None:

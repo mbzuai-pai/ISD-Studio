@@ -122,6 +122,37 @@ def _connect(path: Path) -> sqlite3.Connection:
     return db
 
 
+_DIGEST_QUERIES: Final = (
+    ("SELECT count(*), coalesce(max(id), 0) FROM datasets WHERE project_id = ?"),
+    ("SELECT count(*), coalesce(max(id), 0) FROM experiments WHERE project_id = ?"),
+    (
+        "SELECT count(*), coalesce(max(a.id), 0) FROM artifacts a "
+        "JOIN experiments e ON e.id = a.experiment_id WHERE e.project_id = ?"
+    ),
+)
+
+
+def _listing(folder: Path) -> tuple[tuple[str, int, int], ...]:
+    """Every file and folder under ``folder`` with its size and modification time, without
+    following links; what cannot be read is left out."""
+    found: list[tuple[str, int, int]] = []
+    for current, folders, files in os.walk(folder, followlinks=False):
+        for name in sorted(folders) + sorted(files):
+            path = Path(current) / name
+            try:
+                status = path.lstat()
+            except OSError:
+                continue
+            found.append(
+                (
+                    path.relative_to(folder).as_posix(),
+                    status.st_size,
+                    status.st_mtime_ns,
+                )
+            )
+    return tuple(sorted(found))
+
+
 class LegacyReader:
     """Reads one version 1.0 data directory."""
 
@@ -256,6 +287,41 @@ class LegacyReader:
                     errno.ENOSPC, os.strerror(errno.ENOSPC), str(copy)
                 ) from exc
             raise LegacyError(f"{self.workspace_path} cannot be read: {exc}") from exc
+
+    def digest(self, project_id: int) -> tuple[object, ...]:
+        """A cheap fingerprint of what :meth:`read` and :meth:`jobs` would find for a project,
+        for telling whether version 1.0 changed it meanwhile; equal digests mean equal data
+        for every write version 1.0 makes (it appends, and a file of ``artifacts/`` is
+        written once).
+
+        It holds the project's name, the count and the greatest ID of its datasets,
+        experiments and artifacts, the ID and status of its jobs, and the name, size and
+        modification time of every file and folder under ``artifacts/<project>/``. Records
+        are not counted: version 1.0 writes them with the dataset they belong to, never
+        after, and counting millions of them would make the digest less cheap than the
+        read it guards. One read transaction, which ends at once.
+        """
+        found: list[object] = []
+        if self.workspace_path.is_file():
+            try:
+                with closing(_connect(self.workspace_path)) as db:
+                    db.execute("BEGIN")
+                    found.append(
+                        tuple(
+                            db.execute(
+                                "SELECT name FROM projects WHERE id = ?", (project_id,)
+                            ).fetchall()
+                        )
+                    )
+                    for sql in _DIGEST_QUERIES:
+                        found.append(tuple(db.execute(sql, (project_id,)).fetchone()))
+            except sqlite3.DatabaseError as exc:
+                raise LegacyError(
+                    f"{self.workspace_path} cannot be read: {exc}"
+                ) from exc
+        found.append(tuple((job.id, job.status) for job in self.jobs(project_id)))
+        found.append(_listing(self.artifact_folder(project_id)))
+        return tuple(found)
 
     def jobs(self, project_id: int) -> list[LegacyJob]:
         """The jobs of a project, oldest first. Jobs of no project are not asked for."""
