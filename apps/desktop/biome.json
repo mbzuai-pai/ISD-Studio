@@ -5,6 +5,10 @@
 		{
 			"includes": ["src/fixture/comparisons.json"],
 			"formatter": { "enabled": false }
+		},
+		{
+			"includes": ["src/workspace-protocol/types.ts"],
+			"formatter": { "enabled": false }
 		}
 	]
 }

@@ -405,9 +405,11 @@ cli = [
 ]
 mcp = [
     { name = "mcp" },
+    { name = "pydantic" },
 ]
 runtime = [
     { name = "fastapi" },
+    { name = "pydantic" },
     { name = "uvicorn" },
 ]
 
@@ -427,6 +429,8 @@ dev = [
 requires-dist = [
     { name = "fastapi", marker = "extra == 'runtime'" },
     { name = "mcp", marker = "extra == 'mcp'", specifier = ">=2.3,<3" },
+    { name = "pydantic", marker = "extra == 'mcp'", specifier = ">=2.7,<3" },
+    { name = "pydantic", marker = "extra == 'runtime'", specifier = ">=2.7,<3" },
     { name = "typer", marker = "extra == 'cli'", specifier = ">=0.29,<1" },
     { name = "uvicorn", marker = "extra == 'runtime'" },
 ]

@@ -11,13 +11,17 @@ uv sync --locked --extra runtime --python 3.11
 uv run --no-sync ruff check
 uv run --no-sync ruff format --check
 uv run --no-sync mypy
+uv run --no-sync python packaging/generate_workspace_protocol.py --check
 uv run --no-sync pytest
 uv build --no-sources
+uv run --no-project python packaging/check_wheel_packages.py dist/*.whl
 ```
 
 For scientific operations, see the [provider contract and examples](docs/development/providers.md).
 
-The build creates a source archive and a wheel in `dist/`. When changing dependencies, run `uv lock` and commit the updated lockfile.
+The build creates a source archive and a wheel in `dist/`, and the last command checks that the wheel holds every import package `pyproject.toml` lists. When changing dependencies, run `uv lock` and commit the updated lockfile.
+
+When you change a model in `src/isd_workspace_protocol/`, run `uv run --no-sync python packaging/generate_workspace_protocol.py` without `--check` and commit the JSON Schema and the TypeScript types it writes; CI fails when they are out of date. [Workspace protocol package](docs/development/workspace-protocol.md) explains the layout and the rules for the two reference parsers.
 
 ## Desktop frontend
 

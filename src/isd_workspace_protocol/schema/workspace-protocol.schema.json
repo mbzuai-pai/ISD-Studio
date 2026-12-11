@@ -1,0 +1,848 @@
+{
+  "$defs": {
+    "Actor": {
+      "description": "Who did something. The service derives it from the credential, never from the command.",
+      "properties": {
+        "kind": {
+          "description": "``person`` (the desktop), ``local`` (the service secret: CLI, SDK, raw REST),\n``agent`` (a session token) or ``studio`` (the service's own work).",
+          "enum": [
+            "person",
+            "local",
+            "agent",
+            "studio"
+          ],
+          "type": "string"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The agent session's ID. Present for ``agent`` and for no other kind."
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "title": "Actor",
+      "type": "object"
+    },
+    "Artifact": {
+      "properties": {
+        "id": {
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "kind",
+        "path"
+      ],
+      "title": "Artifact",
+      "type": "object"
+    },
+    "Command": {
+      "additionalProperties": false,
+      "description": "A change to state Studio holds, sent to ``POST /workspace/projects/{project}/commands``.",
+      "properties": {
+        "protocol": {
+          "const": 1,
+          "type": "integer"
+        },
+        "id": {
+          "description": "Chosen by the caller: the idempotency key. A retry resends the identical body.",
+          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+          "type": "string"
+        },
+        "op": {
+          "description": "The operation, such as ``artifacts.register``.",
+          "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$",
+          "type": "string"
+        },
+        "targets": {
+          "description": "Every resource the command changes or depends on, pinned: the stale check.",
+          "items": {
+            "$ref": "#/$defs/ResourceRef"
+          },
+          "type": "array"
+        },
+        "base_rev": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Advisory: the latest revision the caller saw."
+        },
+        "args": {
+          "additionalProperties": true,
+          "description": "The operation's arguments.",
+          "type": "object"
+        }
+      },
+      "required": [
+        "protocol",
+        "id",
+        "op"
+      ],
+      "title": "Command",
+      "type": "object"
+    },
+    "CommandError": {
+      "description": "Why a command was rejected.",
+      "properties": {
+        "code": {
+          "enum": [
+            "invalid",
+            "not_found",
+            "stale",
+            "gone",
+            "conflict",
+            "not_owner",
+            "denied",
+            "expired",
+            "unavailable"
+          ],
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "current": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What the caller needs to try again, such as the targets' current versions\nfor ``stale``."
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "title": "CommandError",
+      "type": "object"
+    },
+    "Dataset": {
+      "properties": {
+        "id": {
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "source": {
+          "description": "The absolute path of a path import, or the file name of a text import.",
+          "type": "string"
+        },
+        "record_count": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "source",
+        "record_count"
+      ],
+      "title": "Dataset",
+      "type": "object"
+    },
+    "DatasetRecord": {
+      "description": "A record of a dataset (v1 calls it ``Record``).",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "sequence": {
+          "type": "string"
+        },
+        "target": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Text, so that labels and numerical precision survive import."
+        },
+        "group": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "split": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "sequence",
+        "target",
+        "group",
+        "split"
+      ],
+      "title": "DatasetRecord",
+      "type": "object"
+    },
+    "Experiment": {
+      "properties": {
+        "id": {
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "dataset_id": {
+          "type": "integer"
+        },
+        "artifacts": {
+          "items": {
+            "$ref": "#/$defs/Artifact"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "dataset_id",
+        "artifacts"
+      ],
+      "title": "Experiment",
+      "type": "object"
+    },
+    "Job": {
+      "properties": {
+        "id": {
+          "type": "integer"
+        },
+        "project_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "operation": {
+          "type": "string"
+        },
+        "device": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "queued",
+            "running",
+            "succeeded",
+            "failed",
+            "cancelled"
+          ],
+          "type": "string"
+        },
+        "progress": {
+          "type": "number"
+        },
+        "message": {
+          "type": "string"
+        },
+        "result": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "parameters": {
+          "additionalProperties": true,
+          "type": "object"
+        }
+      },
+      "required": [
+        "id",
+        "project_id",
+        "operation",
+        "device",
+        "status",
+        "progress",
+        "message",
+        "result",
+        "error",
+        "parameters"
+      ],
+      "title": "Job",
+      "type": "object"
+    },
+    "Mark": {
+      "description": "A selection by an actor other than the person, kept on the resource it marks.",
+      "properties": {
+        "id": {
+          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/ResourceRef"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/ResourceRef"
+          },
+          "type": "array"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "actor": {
+          "$ref": "#/$defs/Actor"
+        }
+      },
+      "required": [
+        "id",
+        "source",
+        "items",
+        "summary",
+        "actor"
+      ],
+      "title": "Mark",
+      "type": "object"
+    },
+    "OpenTab": {
+      "description": "A resource open in the workspace.",
+      "properties": {
+        "ref": {
+          "$ref": "#/$defs/ResourceRef"
+        },
+        "viewer": {
+          "description": "The viewer's name, such as ``figure`` or ``table``.",
+          "type": "string"
+        },
+        "opened_by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Actor"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Who opened it, when it was not the person."
+        },
+        "visited": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "For a tab another actor opened: whether it has been in front of its group."
+        }
+      },
+      "required": [
+        "ref",
+        "viewer"
+      ],
+      "title": "OpenTab",
+      "type": "object"
+    },
+    "Project": {
+      "properties": {
+        "id": {
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "title": "Project",
+      "type": "object"
+    },
+    "ProjectDetail": {
+      "description": "``GET /workspace/projects/{id}``.",
+      "properties": {
+        "id": {
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "datasets": {
+          "items": {
+            "$ref": "#/$defs/Dataset"
+          },
+          "type": "array"
+        },
+        "experiments": {
+          "items": {
+            "$ref": "#/$defs/Experiment"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "datasets",
+        "experiments"
+      ],
+      "title": "ProjectDetail",
+      "type": "object"
+    },
+    "ResourceRef": {
+      "description": "A reference on the wire: its URI and the text to show for it.\n\nThe URI is the identity. It is checked on input and stored in canonical spelling\n(the escapes are rewritten, nothing else changes). The label is only for display.",
+      "properties": {
+        "uri": {
+          "description": "``isd://<project>/<kind>/<id>[…][?v=<version>]`` or ``isd:<kind>/<id>[…]``.",
+          "type": "string"
+        },
+        "label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Display text, such as ``RNA-001:35-52``. Not part of the identity."
+        }
+      },
+      "required": [
+        "uri"
+      ],
+      "title": "ResourceRef",
+      "type": "object"
+    },
+    "Result": {
+      "description": "What came of a command.",
+      "properties": {
+        "protocol": {
+          "const": 1,
+          "default": 1,
+          "type": "integer"
+        },
+        "command": {
+          "description": "The command's ID.",
+          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "applied",
+            "rejected",
+            "pending_approval"
+          ],
+          "type": "string"
+        },
+        "rev": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The revision the command made, when it made one."
+        },
+        "refs": {
+          "description": "The resources it made or changed, pinned.",
+          "items": {
+            "$ref": "#/$defs/ResourceRef"
+          },
+          "type": "array"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommandError"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Set when, and only when, the command was rejected."
+        },
+        "approval_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The approval to follow, when the status is ``pending_approval``."
+        },
+        "replayed": {
+          "default": false,
+          "description": "True when this is the stored result of a command ID the service already knew.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "command",
+        "status",
+        "rev",
+        "refs",
+        "error"
+      ],
+      "title": "Result",
+      "type": "object"
+    },
+    "Revision": {
+      "description": "What the change stream sends for each revision.\n\nIt never holds file contents.",
+      "properties": {
+        "rev": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "lineage": {
+          "description": "Names the log. ``r<rev>.<lineage>`` is the revision as a version in a reference.",
+          "pattern": "^[0-9a-hjkmnp-tv-z]{8}$",
+          "type": "string"
+        },
+        "time": {
+          "description": "When it was made, in UTC.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "actor": {
+          "$ref": "#/$defs/Actor"
+        },
+        "command": {
+          "anyOf": [
+            {
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The command that made it, if one did (a finished job or the watcher did not)."
+        },
+        "op": {
+          "description": "The operation, such as ``artifacts.register`` or ``files.changed``.",
+          "type": "string"
+        },
+        "refs": {
+          "description": "What changed, pinned, up to a cap.",
+          "items": {
+            "$ref": "#/$defs/ResourceRef"
+          },
+          "type": "array"
+        },
+        "more": {
+          "description": "How many changed references are not listed in ``refs``.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "observed_actor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Actor"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "For a change the watcher recorded: the agent session seen at the same time. The\ninterface may say \"probably the agent\", never that it was."
+        }
+      },
+      "required": [
+        "rev",
+        "lineage",
+        "time",
+        "actor",
+        "command",
+        "op",
+        "refs",
+        "more"
+      ],
+      "title": "Revision",
+      "type": "object"
+    },
+    "SelectionShape": {
+      "description": "A selection a view cannot list as items, in the view's data coordinates.\n\nFor an image the coordinates are its pixels.",
+      "properties": {
+        "type": {
+          "enum": [
+            "range",
+            "rect",
+            "lasso"
+          ],
+          "type": "string"
+        },
+        "axes": {
+          "description": "The names of the axes the coordinates are on.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "coords": {
+          "description": "Numbers, or for a lasso a list of points; the viewer defines them.",
+          "items": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ]
+                },
+                "type": "array"
+              }
+            ]
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "type",
+        "axes",
+        "coords"
+      ],
+      "title": "SelectionShape",
+      "type": "object"
+    },
+    "WorkspaceSelection": {
+      "description": "The person's selection, or a frozen copy of it.",
+      "properties": {
+        "id": {
+          "description": "``current``, or the ULID of a frozen selection.",
+          "pattern": "^(current|[0-7][0-9A-HJKMNP-TV-Z]{25})$",
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/ResourceRef",
+          "description": "The view it was made in."
+        },
+        "items": {
+          "description": "Records, regions, pairs, residues, features, rows and points.",
+          "items": {
+            "$ref": "#/$defs/ResourceRef"
+          },
+          "type": "array"
+        },
+        "shape": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SelectionShape"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "summary": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "source",
+        "items",
+        "shape",
+        "summary"
+      ],
+      "title": "WorkspaceSelection",
+      "type": "object"
+    },
+    "WorkspaceState": {
+      "description": "What the person has in front of them: one per project.",
+      "properties": {
+        "state_rev": {
+          "description": "Counts changes to this state; view operations change it, not ``rev``.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rev": {
+          "description": "The project revision this state is consistent with.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "focus": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResourceRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The person's focus."
+        },
+        "open": {
+          "items": {
+            "$ref": "#/$defs/OpenTab"
+          },
+          "type": "array"
+        },
+        "follow_agent": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The person's switch: null, or one session ID."
+        },
+        "follow_paused": {
+          "description": "Set by the desktop while keyboard focus is in the canvas.",
+          "type": "boolean"
+        },
+        "selection": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorkspaceSelection"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The person's; the only current selection."
+        },
+        "marks": {
+          "items": {
+            "$ref": "#/$defs/Mark"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "state_rev",
+        "rev",
+        "focus",
+        "open",
+        "follow_agent",
+        "follow_paused",
+        "selection",
+        "marks"
+      ],
+      "title": "WorkspaceState",
+      "type": "object"
+    },
+    "WorkspaceView": {
+      "description": "What is attached to a message from the workspace: the project revision, ``state_rev``,\nthe person's focus and their tabs, pinned when the message is sent or held.",
+      "properties": {
+        "revision": {
+          "$ref": "#/$defs/ResourceRef",
+          "description": "The project, pinned at a revision: ``isd://<project>/?v=r<N>.<lineage>``."
+        },
+        "state_rev": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "focus": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResourceRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "open": {
+          "description": "The person's tabs only: those the person opened and those another actor opened\nthat have since been visited.",
+          "items": {
+            "$ref": "#/$defs/OpenTab"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "revision",
+        "state_rev",
+        "focus",
+        "open"
+      ],
+      "title": "WorkspaceView",
+      "type": "object"
+    }
+  },
+  "title": "ISD Studio workspace protocol",
+  "description": "Protocol version 1 (ADR 0003). Generated from the Pydantic models of isd_workspace_protocol; do not edit.",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

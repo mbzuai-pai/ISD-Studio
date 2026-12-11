@@ -1,0 +1,110 @@
+"""The shared workspace protocol: references, commands, results, state and revisions.
+
+ADR 0003 defines it; ``docs/design/workspace-protocol-details.md`` holds the rules and
+tables. The models here are the source: ``schema/workspace-protocol.schema.json`` and the
+TypeScript types in ``apps/desktop/src/workspace-protocol/`` are generated from them
+(``packaging/generate_workspace_protocol.py``).
+
+This package imports nothing from ``isd_studio`` or ``isd_agent_bridge``. It needs
+pydantic, which is in the ``runtime`` and ``mcp`` extras and not in the base install.
+"""
+
+from isd_workspace_protocol.base import (
+    PROTOCOL_VERSION,
+    Lineage,
+    ProtocolModel,
+    RequestModel,
+    Ulid,
+)
+from isd_workspace_protocol.commands import (
+    ERROR_HTTP_STATUS,
+    Command,
+    CommandError,
+    ErrorCode,
+    Result,
+    ResultStatus,
+)
+from isd_workspace_protocol.json_schema import (
+    MODELS,
+    SCHEMA_FILE,
+    build_schema,
+    load_schema,
+)
+from isd_workspace_protocol.refs import (
+    KINDS,
+    ParsedRef,
+    RefError,
+    ResourceRef,
+    Segment,
+    canonical_ref,
+    format_ref,
+    format_revision,
+    parse_ref,
+    parse_revision,
+)
+from isd_workspace_protocol.revisions import Revision
+from isd_workspace_protocol.state import (
+    Actor,
+    ActorKind,
+    Mark,
+    OpenTab,
+    SelectionShape,
+    WorkspaceSelection,
+    WorkspaceState,
+    WorkspaceView,
+)
+from isd_workspace_protocol.v1 import (
+    Artifact,
+    Dataset,
+    DatasetRecord,
+    Experiment,
+    Job,
+    JobStatus,
+    Project,
+    ProjectDetail,
+)
+
+__all__ = [
+    "ERROR_HTTP_STATUS",
+    "KINDS",
+    "MODELS",
+    "PROTOCOL_VERSION",
+    "SCHEMA_FILE",
+    "Actor",
+    "ActorKind",
+    "Artifact",
+    "Command",
+    "CommandError",
+    "Dataset",
+    "DatasetRecord",
+    "ErrorCode",
+    "Experiment",
+    "Job",
+    "JobStatus",
+    "Lineage",
+    "Mark",
+    "OpenTab",
+    "ParsedRef",
+    "Project",
+    "ProjectDetail",
+    "ProtocolModel",
+    "RefError",
+    "RequestModel",
+    "ResourceRef",
+    "Result",
+    "ResultStatus",
+    "Revision",
+    "Segment",
+    "SelectionShape",
+    "Ulid",
+    "WorkspaceSelection",
+    "WorkspaceState",
+    "WorkspaceView",
+    "build_schema",
+    "canonical_ref",
+    "format_ref",
+    "format_revision",
+    "load_schema",
+    "parse_ref",
+    "parse_revision",
+]

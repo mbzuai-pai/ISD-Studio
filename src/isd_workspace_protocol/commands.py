@@ -1,0 +1,108 @@
+"""Commands and their results (ADR 0003, section 3; details, "Error codes and HTTP statuses")."""
+
+from typing import Annotated, Any, Final, Literal
+
+from pydantic import Field, StringConstraints, model_validator
+
+from isd_workspace_protocol.base import (
+    PROTOCOL_VERSION,
+    ProtocolModel,
+    ProtocolVersion,
+    RequestModel,
+    Ulid,
+)
+from isd_workspace_protocol.refs import ResourceRef
+
+__all__ = [
+    "ERROR_HTTP_STATUS",
+    "Command",
+    "CommandError",
+    "ErrorCode",
+    "Result",
+    "ResultStatus",
+]
+
+ErrorCode = Literal[
+    "invalid",
+    "not_found",
+    "stale",
+    "gone",
+    "conflict",
+    "not_owner",
+    "denied",
+    "expired",
+    "unavailable",
+]
+"""Why a command was rejected."""
+
+ResultStatus = Literal["applied", "rejected", "pending_approval"]
+
+ERROR_HTTP_STATUS: Final[dict[ErrorCode, int | None]] = {
+    "invalid": 422,
+    "not_found": 404,
+    "stale": 409,
+    "gone": 410,
+    "conflict": 409,
+    "not_owner": 409,
+    "denied": 403,
+    "expired": None,  # reported on the stream and by workspace_command, not by a status
+    "unavailable": 503,
+}
+"""The HTTP status of each rejection. ``applied`` is 200 (201 when it created a
+resource), ``pending_approval`` is 202, and a replay has the status of the original."""
+
+# An operation is <area>.<name> in lowercase, such as artifacts.register.
+Operation = Annotated[
+    str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
+]
+
+
+class Command(RequestModel):
+    """A change to state Studio holds, sent to ``POST /workspace/projects/{project}/commands``."""
+
+    protocol: ProtocolVersion
+    id: Ulid
+    """Chosen by the caller: the idempotency key. A retry resends the identical body."""
+    op: Operation
+    """The operation, such as ``artifacts.register``."""
+    targets: list[ResourceRef] = Field(default_factory=list)
+    """Every resource the command changes or depends on, pinned: the stale check."""
+    base_rev: int | None = Field(default=None, ge=0)
+    """Advisory: the latest revision the caller saw."""
+    args: dict[str, Any] = Field(default_factory=dict)
+    """The operation's arguments."""
+
+
+class CommandError(ProtocolModel):
+    """Why a command was rejected."""
+
+    code: ErrorCode
+    message: str
+    current: dict[str, Any] | None = None
+    """What the caller needs to try again, such as the targets' current versions
+    for ``stale``."""
+
+
+class Result(ProtocolModel):
+    """What came of a command."""
+
+    protocol: ProtocolVersion = PROTOCOL_VERSION
+    command: Ulid
+    """The command's ID."""
+    status: ResultStatus
+    rev: int | None
+    """The revision the command made, when it made one."""
+    refs: list[ResourceRef]
+    """The resources it made or changed, pinned."""
+    error: CommandError | None
+    """Set when, and only when, the command was rejected."""
+    approval_id: str | None = None
+    """The approval to follow, when the status is ``pending_approval``."""
+    replayed: bool = False
+    """True when this is the stored result of a command ID the service already knew."""
+
+    @model_validator(mode="after")
+    def _a_rejection_has_an_error(self) -> "Result":
+        if (self.status == "rejected") != (self.error is not None):
+            raise ValueError("A result has an error exactly when it is rejected")
+        return self

@@ -1,0 +1,235 @@
+// Generated from src/isd_workspace_protocol/schema/workspace-protocol.schema.json by
+// packaging/generate_workspace_protocol.py. Do not edit: change the Pydantic models in
+// src/isd_workspace_protocol/ and run that script. CI fails when this file is out of date.
+
+/** Who did something. The service derives it from the credential, never from the command. */
+export type Actor = {
+	/**
+	 * `person` (the desktop), `local` (the service secret: CLI, SDK, raw REST),
+	 * `agent` (a session token) or `studio` (the service's own work).
+	 */
+	kind: "person" | "local" | "agent" | "studio";
+	/** The agent session's ID. Present for `agent` and for no other kind. */
+	session?: string | null;
+};
+
+export type Artifact = {
+	id: number;
+	name: string;
+	kind: string;
+	path: string;
+};
+
+/** A change to state Studio holds, sent to `POST /workspace/projects/{project}/commands`. */
+export type Command = {
+	protocol: 1;
+	/** Chosen by the caller: the idempotency key. A retry resends the identical body. */
+	id: string;
+	/** The operation, such as `artifacts.register`. */
+	op: string;
+	/** Every resource the command changes or depends on, pinned: the stale check. */
+	targets?: ResourceRef[];
+	/** Advisory: the latest revision the caller saw. */
+	base_rev?: number | null;
+	/** The operation's arguments. */
+	args?: { [key: string]: unknown };
+};
+
+/** Why a command was rejected. */
+export type CommandError = {
+	code: "invalid" | "not_found" | "stale" | "gone" | "conflict" | "not_owner" | "denied" | "expired" | "unavailable";
+	message: string;
+	/**
+	 * What the caller needs to try again, such as the targets' current versions
+	 * for `stale`.
+	 */
+	current?: { [key: string]: unknown } | null;
+};
+
+export type Dataset = {
+	id: number;
+	name: string;
+	/** The absolute path of a path import, or the file name of a text import. */
+	source: string;
+	record_count: number;
+};
+
+/** A record of a dataset (v1 calls it `Record`). */
+export type DatasetRecord = {
+	id: string;
+	sequence: string;
+	/** Text, so that labels and numerical precision survive import. */
+	target: string | null;
+	group: string | null;
+	split: string | null;
+};
+
+export type Experiment = {
+	id: number;
+	name: string;
+	dataset_id: number;
+	artifacts: Artifact[];
+};
+
+export type Job = {
+	id: number;
+	project_id: number | null;
+	operation: string;
+	device: string;
+	status: "queued" | "running" | "succeeded" | "failed" | "cancelled";
+	progress: number;
+	message: string;
+	result: { [key: string]: unknown } | null;
+	error: string | null;
+	parameters: { [key: string]: unknown };
+};
+
+/** A selection by an actor other than the person, kept on the resource it marks. */
+export type Mark = {
+	id: string;
+	source: ResourceRef;
+	items: ResourceRef[];
+	summary: string;
+	actor: Actor;
+};
+
+/** A resource open in the workspace. */
+export type OpenTab = {
+	ref: ResourceRef;
+	/** The viewer's name, such as `figure` or `table`. */
+	viewer: string;
+	/** Who opened it, when it was not the person. */
+	opened_by?: Actor | null;
+	/** For a tab another actor opened: whether it has been in front of its group. */
+	visited?: boolean | null;
+};
+
+export type Project = {
+	id: number;
+	name: string;
+};
+
+/** `GET /workspace/projects/{id}`. */
+export type ProjectDetail = {
+	id: number;
+	name: string;
+	datasets: Dataset[];
+	experiments: Experiment[];
+};
+
+/**
+ * A reference on the wire: its URI and the text to show for it.
+ *
+ * The URI is the identity. It is checked on input and stored in canonical spelling
+ * (the escapes are rewritten, nothing else changes). The label is only for display.
+ */
+export type ResourceRef = {
+	/** `isd://<project>/<kind>/<id>[…][?v=<version>]` or `isd:<kind>/<id>[…]`. */
+	uri: string;
+	/** Display text, such as `RNA-001:35-52`. Not part of the identity. */
+	label?: string | null;
+};
+
+/** What came of a command. */
+export type Result = {
+	protocol?: 1;
+	/** The command's ID. */
+	command: string;
+	status: "applied" | "rejected" | "pending_approval";
+	/** The revision the command made, when it made one. */
+	rev: number | null;
+	/** The resources it made or changed, pinned. */
+	refs: ResourceRef[];
+	/** Set when, and only when, the command was rejected. */
+	error: CommandError | null;
+	/** The approval to follow, when the status is `pending_approval`. */
+	approval_id?: string | null;
+	/** True when this is the stored result of a command ID the service already knew. */
+	replayed?: boolean;
+};
+
+/**
+ * What the change stream sends for each revision.
+ *
+ * It never holds file contents.
+ */
+export type Revision = {
+	rev: number;
+	/** Names the log. `r<rev>.<lineage>` is the revision as a version in a reference. */
+	lineage: string;
+	/** When it was made, in UTC. */
+	time: string;
+	actor: Actor;
+	/** The command that made it, if one did (a finished job or the watcher did not). */
+	command: string | null;
+	/** The operation, such as `artifacts.register` or `files.changed`. */
+	op: string;
+	/** What changed, pinned, up to a cap. */
+	refs: ResourceRef[];
+	/** How many changed references are not listed in `refs`. */
+	more: number;
+	/**
+	 * For a change the watcher recorded: the agent session seen at the same time. The
+	 * interface may say "probably the agent", never that it was.
+	 */
+	observed_actor?: Actor | null;
+};
+
+/**
+ * A selection a view cannot list as items, in the view's data coordinates.
+ *
+ * For an image the coordinates are its pixels.
+ */
+export type SelectionShape = {
+	type: "range" | "rect" | "lasso";
+	/** The names of the axes the coordinates are on. */
+	axes: string[];
+	/** Numbers, or for a lasso a list of points; the viewer defines them. */
+	coords: (number | number[])[];
+};
+
+/** The person's selection, or a frozen copy of it. */
+export type WorkspaceSelection = {
+	/** `current`, or the ULID of a frozen selection. */
+	id: string;
+	/** The view it was made in. */
+	source: ResourceRef;
+	/** Records, regions, pairs, residues, features, rows and points. */
+	items: ResourceRef[];
+	shape: SelectionShape | null;
+	summary: string;
+};
+
+/** What the person has in front of them: one per project. */
+export type WorkspaceState = {
+	/** Counts changes to this state; view operations change it, not `rev`. */
+	state_rev: number;
+	/** The project revision this state is consistent with. */
+	rev: number;
+	/** The person's focus. */
+	focus: ResourceRef | null;
+	open: OpenTab[];
+	/** The person's switch: null, or one session ID. */
+	follow_agent: string | null;
+	/** Set by the desktop while keyboard focus is in the canvas. */
+	follow_paused: boolean;
+	/** The person's; the only current selection. */
+	selection: WorkspaceSelection | null;
+	marks: Mark[];
+};
+
+/**
+ * What is attached to a message from the workspace: the project revision, `state_rev`,
+ * the person's focus and their tabs, pinned when the message is sent or held.
+ */
+export type WorkspaceView = {
+	/** The project, pinned at a revision: `isd://<project>/?v=r<N>.<lineage>`. */
+	revision: ResourceRef;
+	state_rev: number;
+	focus: ResourceRef | null;
+	/**
+	 * The person's tabs only: those the person opened and those another actor opened
+	 * that have since been visited.
+	 */
+	open: OpenTab[];
+};
