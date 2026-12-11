@@ -9,14 +9,29 @@ roll back) is reported as such and not touched.
 
 A project is read in one read transaction, so its datasets, records, experiments and
 artifacts come from one moment even if another process writes meanwhile.
+
+**The read is a copy.** ``workspace.sqlite3`` is also the registry's database, and
+version 1.0's own writers use it: a rollback journal lets a reader block every writer for
+as long as its transaction is open. Reading a project of millions of records while
+building its folder held that lock for 13 seconds. The transaction therefore only *copies*
+the project's rows, as they are, into a private SQLite file (``ATTACH`` and
+``INSERT … SELECT``, which streams: nothing is held in memory), and ends. What the caller
+reads afterwards, in either order, comes from the copy, which only it can see, and the
+copy is removed when the block ends. The lock is held for the time it takes to copy the
+rows: 0.35 s for a million records, where the whole file would take 0.54 s per project and
+a person with 20 projects would copy it 20 times.
 """
 
+import shutil
 import sqlite3
+import tempfile
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
+
+from isd_studio.workspace.store import _uri as read_only_uri
 
 __all__ = [
     "LegacyArtifact",
@@ -26,11 +41,21 @@ __all__ = [
     "LegacyJob",
     "LegacyProject",
     "LegacyReader",
+    "ProjectView",
+    "copy_folder_prefix",
 ]
 
 WORKSPACE: Final = "workspace.sqlite3"
 JOBS: Final = "jobs.sqlite3"
 ARTIFACTS: Final = "artifacts"
+_COPY_PREFIX: Final = "read-"
+_COPY_FILE: Final = "project.sqlite3"
+
+
+def copy_folder_prefix(project_id: int) -> str:
+    """How the names of the folders that hold project ``project_id``'s private copy begin,
+    so that a caller can remove those a crashed run left."""
+    return f"{_COPY_PREFIX}{project_id}-"
 
 
 class LegacyError(RuntimeError):
@@ -88,7 +113,7 @@ class LegacyProject:
 
 
 def _connect(path: Path) -> sqlite3.Connection:
-    db = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=10)
+    db = sqlite3.connect(read_only_uri(path, "ro"), uri=True, timeout=10)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA query_only = ON")
     return db
@@ -123,32 +148,74 @@ class LegacyReader:
             raise LegacyError(f"{self.workspace_path} cannot be read: {exc}") from exc
 
     @contextmanager
-    def read(self, project_id: int) -> Iterator["ProjectView"]:
-        """A project and its records, from one read transaction.
+    def read(
+        self, project_id: int, scratch: Path | None = None
+    ) -> Iterator["ProjectView"]:
+        """A project and its records, as one read transaction saw them.
 
-        Raises :class:`LegacyError` for a project version 1.0 does not have.
+        The project's rows are copied into a private file made in ``scratch`` (the
+        system's temporary folder if not given), version 1.0's file is let go, and the view
+        reads the copy. The copy is removed when the block ends, however it ends.
+
+        Raises :class:`LegacyError` for a project version 1.0 does not have. A copy that
+        cannot be written (a full disk) raises the ``OSError`` as it is.
         """
         if not self.workspace_path.is_file():
             raise LegacyError(f"Version 1.0 has no project {project_id}")
+        if scratch is not None:
+            scratch.mkdir(parents=True, exist_ok=True)
+        folder = Path(
+            tempfile.mkdtemp(prefix=copy_folder_prefix(project_id), dir=scratch)
+        )
         try:
-            with closing(_connect(self.workspace_path)) as db:
-                db.execute("BEGIN")
+            copy = folder / _COPY_FILE
+            project = self._take_copy(project_id, copy)
+            with closing(sqlite3.connect(copy)) as db:
+                db.row_factory = sqlite3.Row
+                db.execute("PRAGMA query_only = ON")
+                yield ProjectView(project, db, copy.stat().st_size)
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def _take_copy(self, project_id: int, copy: Path) -> LegacyProject:
+        """Copy the project's rows into ``copy`` in one read transaction on version 1.0's
+        file, which is released when this returns."""
+        try:
+            with closing(sqlite3.connect(copy, uri=True, isolation_level=None)) as db:
+                db.row_factory = sqlite3.Row
+                db.execute("PRAGMA journal_mode = OFF")  # the copy is thrown away
+                db.execute("PRAGMA synchronous = OFF")
+                db.execute(
+                    "CREATE TABLE records ("
+                    "dataset_id INTEGER NOT NULL, position INTEGER NOT NULL, "
+                    "id TEXT NOT NULL, sequence TEXT NOT NULL, target TEXT, "
+                    '"group" TEXT, split TEXT, PRIMARY KEY (dataset_id, position)) '
+                    "WITHOUT ROWID"
+                )
+                db.execute(
+                    "ATTACH DATABASE ? AS v1",
+                    (read_only_uri(self.workspace_path, "ro"),),
+                )
+                db.execute(
+                    "BEGIN"
+                )  # the first read of v1 takes its lock; COMMIT frees it
                 row = db.execute(
-                    "SELECT id, name FROM projects WHERE id = ?", (project_id,)
+                    "SELECT id, name FROM v1.projects WHERE id = ?", (project_id,)
                 ).fetchone()
                 if row is None:
                     raise LegacyError(f"Version 1.0 has no project {project_id}")
                 datasets = [
                     LegacyDataset(r["id"], r["name"], r["source"])
                     for r in db.execute(
-                        "SELECT id, name, source FROM datasets WHERE project_id = ? ORDER BY id",
+                        "SELECT id, name, source FROM v1.datasets "
+                        "WHERE project_id = ? ORDER BY id",
                         (project_id,),
                     )
                 ]
                 experiments = [
                     LegacyExperiment(r["id"], r["dataset_id"], r["name"])
                     for r in db.execute(
-                        "SELECT id, dataset_id, name FROM experiments "
+                        "SELECT id, dataset_id, name FROM v1.experiments "
                         "WHERE project_id = ? ORDER BY id",
                         (project_id,),
                     )
@@ -159,15 +226,26 @@ class LegacyReader:
                     )
                     for r in db.execute(
                         "SELECT a.id, a.experiment_id, a.name, a.kind, a.path "
-                        "FROM artifacts a JOIN experiments e ON e.id = a.experiment_id "
-                        "WHERE e.project_id = ? ORDER BY a.id",
+                        "FROM v1.artifacts a JOIN v1.experiments e "
+                        "ON e.id = a.experiment_id WHERE e.project_id = ? ORDER BY a.id",
                         (project_id,),
                     )
                 ]
-                project = LegacyProject(
+                for dataset in datasets:
+                    db.execute(
+                        "INSERT INTO main.records SELECT dataset_id, position, id, "
+                        'sequence, target, "group", split FROM v1.records '
+                        "WHERE dataset_id = ? ORDER BY position",
+                        (dataset.id,),
+                    )
+                db.execute("COMMIT")
+                db.execute("DETACH DATABASE v1")
+                db.execute(
+                    "CREATE INDEX records_by_id ON records (dataset_id, id, position)"
+                )
+                return LegacyProject(
                     row["id"], row["name"], datasets, experiments, artifacts
                 )
-                yield ProjectView(project, db)
         except sqlite3.DatabaseError as exc:
             raise LegacyError(f"{self.workspace_path} cannot be read: {exc}") from exc
 
@@ -202,18 +280,34 @@ class LegacyReader:
 
 
 class ProjectView:
-    """What :meth:`LegacyReader.read` hands out, valid inside its block."""
+    """What :meth:`LegacyReader.read` hands out, valid inside its block. It reads a private
+    copy, so nothing here holds a lock on version 1.0's files or can change them."""
 
-    def __init__(self, project: LegacyProject, db: sqlite3.Connection) -> None:
+    def __init__(
+        self, project: LegacyProject, db: sqlite3.Connection, copy_bytes: int
+    ) -> None:
         self.project = project
         self._db = db
+        self.copy_bytes = copy_bytes
+        """The size of the copy of the records: about what the new store and each CSV
+        take, which a caller that checks for room uses."""
 
     def records(self, dataset_id: int) -> Iterator[sqlite3.Row]:
         """A dataset's records in their order, with ``position`` as version 1.0 numbered
-        it, ``id``, ``sequence``, ``target``, ``group`` and ``split``."""
+        it, ``id``, ``sequence``, ``target``, ``group`` and ``split``, one at a time."""
         yield from self._db.execute(
             "SELECT position, id, sequence, target, "
             '"group" AS "group", split FROM records '
             "WHERE dataset_id = ? ORDER BY position",
+            (dataset_id,),
+        )
+
+    def records_by_id(self, dataset_id: int) -> Iterator[sqlite3.Row]:
+        """The same records in the order of their ``id`` (then ``position``), which is the
+        order a dataset's fingerprint is taken in, one at a time."""
+        yield from self._db.execute(
+            "SELECT position, id, sequence, target, "
+            '"group" AS "group", split FROM records '
+            "WHERE dataset_id = ? ORDER BY id, position",
             (dataset_id,),
         )

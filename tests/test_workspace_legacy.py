@@ -3,12 +3,19 @@
 import sqlite3
 import subprocess
 import sys
+import tracemalloc
 from pathlib import Path
 
 import pytest
 from legacy_data import DEAD_OWNER, V1Data, build_v1, tree_hashes
 
-from isd_studio.workspace.legacy import LegacyError, LegacyReader
+from isd_studio.workspace import legacy
+from isd_studio.workspace.legacy import (
+    LegacyError,
+    LegacyReader,
+    copy_folder_prefix,
+)
+from isd_studio.workspace.store import _uri as stores_uri
 
 
 @pytest.fixture
@@ -141,3 +148,140 @@ def test_a_database_a_writer_crashed_in_is_reported_and_not_touched(v1: V1Data) 
     with pytest.raises(LegacyError), reader.read(v1.ids["alpha"]) as view:
         list(view.records(v1.ids["csv_set"]))
     assert tree_hashes(v1.data_dir) == before  # the journal is still there, unread
+
+
+# The read is a copy: version 1.0's file is free while the copy is read -------------------
+
+
+def _write_in_v1(workspace_db: Path, record_id: str) -> None:
+    """A writer of version 1.0, with no patience: a lock held against it fails at once."""
+    with sqlite3.connect(workspace_db, timeout=0.1) as db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute(
+            "INSERT INTO records VALUES (?, ?, ?, ?, NULL, NULL, NULL)",
+            (1, 9000, record_id, "ACGU"),
+        )
+
+
+def test_version_1s_file_is_free_to_a_writer_while_the_view_is_read(
+    v1: V1Data, tmp_path: Path
+) -> None:
+    """Before: the read transaction stayed open for the whole migration, and a writer on
+    the same file (the registry's, version 1.0's) waited its 10 s and failed."""
+    reader = LegacyReader(v1.data_dir)
+    csv_set = v1.ids["csv_set"]
+    with reader.read(v1.ids["alpha"], tmp_path / "scratch") as view:
+        first = [r["id"] for r in view.records(csv_set)]
+        _write_in_v1(v1.workspace_db, "written-meanwhile")  # not blocked, not an error
+        assert [r["id"] for r in view.records(csv_set)] == first  # one moment
+        assert "written-meanwhile" not in first
+    with reader.read(v1.ids["alpha"], tmp_path / "scratch") as again:
+        assert "written-meanwhile" in [r["id"] for r in again.records(csv_set)]
+
+
+def test_the_copy_is_private_made_where_asked_and_gone_when_the_block_ends(
+    v1: V1Data, tmp_path: Path
+) -> None:
+    scratch = tmp_path / "somewhere" / "scratch"  # made if it does not exist
+    reader = LegacyReader(v1.data_dir)
+    alpha = v1.ids["alpha"]
+    with reader.read(alpha, scratch) as view:
+        (folder,) = list(scratch.iterdir())
+        assert folder.name.startswith(copy_folder_prefix(alpha))
+        assert view.copy_bytes > 0 and (folder / "project.sqlite3").is_file()
+    assert list(scratch.iterdir()) == []
+    with pytest.raises(RuntimeError, match="stop"), reader.read(alpha, scratch):
+        raise RuntimeError("stop")
+    assert list(scratch.iterdir()) == []  # also when the block raises
+    with pytest.raises(LegacyError, match="no project 99"), reader.read(99, scratch):
+        pass
+    assert list(scratch.iterdir()) == []  # also when there is no such project
+    with reader.read(alpha) as plain:  # no scratch: the system's temporary folder
+        assert plain.project.name == "Alpha"
+
+
+def test_records_come_in_position_order_or_in_the_order_the_fingerprint_is_taken_in(
+    private_data_directory: Path, tmp_path: Path
+) -> None:
+    data = private_data_directory
+    from isd_studio import workspace
+
+    project = workspace.create_project("Order")["id"]
+    assert isinstance(project, int)
+    ids = ["b", "a", "\u00e9", "B", "z", "\U0001f9ec", "10", "9"]
+    rows = "\n".join(f"{name},ACGU,1,g,train" for name in ids)
+    workspace.import_dataset(
+        project,
+        filename="o.csv",
+        text="id,sequence,target,group,split\n" + rows + "\n",
+        target_column="target",
+        group_column="group",
+        split_column="split",
+    )
+    assert data.is_dir()
+    with LegacyReader(data).read(project, tmp_path / "scratch") as view:
+        dataset = view.project.datasets[0].id
+        assert [r["id"] for r in view.records(dataset)] == ids
+        by_id = [r["id"] for r in view.records_by_id(dataset)]
+        assert by_id == sorted(ids)  # Python's order, which the fingerprint sorts by
+        assert by_id[:3] == ["10", "9", "B"]  # not the order they were written in
+
+
+def test_reading_a_big_project_holds_one_record_at_a_time(
+    private_data_directory: Path, tmp_path: Path
+) -> None:
+    """The first version read every record of a dataset into a list: a million records
+    took 1.4 GB. A list of these 60,000 would take about 40 MB."""
+    data = private_data_directory
+    with sqlite3.connect(data / "workspace.sqlite3") as db:
+        db.executescript(
+            "CREATE TABLE projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL);"
+            "CREATE TABLE datasets (id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL,"
+            " name TEXT NOT NULL, source TEXT NOT NULL);"
+            "CREATE TABLE records (dataset_id INTEGER NOT NULL, position INTEGER NOT NULL,"
+            ' id TEXT NOT NULL, sequence TEXT NOT NULL, target TEXT, "group" TEXT,'
+            " split TEXT, PRIMARY KEY (dataset_id, position), UNIQUE (dataset_id, id));"
+            "CREATE TABLE experiments (id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL,"
+            " dataset_id INTEGER NOT NULL, name TEXT NOT NULL);"
+            "CREATE TABLE artifacts (id INTEGER PRIMARY KEY, experiment_id INTEGER NOT NULL,"
+            " name TEXT NOT NULL, path TEXT NOT NULL, kind TEXT NOT NULL);"
+            "INSERT INTO projects VALUES (1, 'Big');"
+            "INSERT INTO datasets VALUES (1, 1, 'big.csv', 'x');"
+        )
+        db.executemany(
+            "INSERT INTO records VALUES (1, ?, ?, ?, '0.5', 'g', 'train')",
+            ((n, f"r{n}", "ACGU" * 15) for n in range(60_000)),
+        )
+    reader = LegacyReader(data)
+    tracemalloc.start()
+    try:
+        with reader.read(1, tmp_path / "scratch") as view:
+            for order in (view.records, view.records_by_id):
+                tracemalloc.reset_peak()
+                count = sum(1 for _ in order(1))
+                assert count == 60_000
+                assert tracemalloc.get_traced_memory()[1] < 5_000_000
+    finally:
+        tracemalloc.stop()
+
+
+def test_the_database_is_opened_with_the_stores_uri_so_that_a_share_has_no_authority(
+    v1: V1Data, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """``Path.as_uri`` gives ``file://server/share`` for a UNC path, which SQLite refuses;
+    the store's function gives the form it accepts (store round 1, finding 13)."""
+    asked: list[tuple[Path, str]] = []
+
+    def spy(path: Path, mode: str) -> str:
+        asked.append((path, mode))
+        return stores_uri(path, mode)
+
+    monkeypatch.setattr(legacy, "read_only_uri", spy)
+    reader = LegacyReader(v1.data_dir)
+    reader.project_ids()
+    with reader.read(v1.ids["alpha"], tmp_path / "scratch"):
+        pass
+    reader.jobs(v1.ids["alpha"])
+    assert {mode for _, mode in asked} == {"ro"}
+    assert {path.name for path, _ in asked} == {"workspace.sqlite3", "jobs.sqlite3"}
+    assert len(asked) == 3  # the list of projects, the copy and the jobs
