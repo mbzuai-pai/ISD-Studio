@@ -30,13 +30,16 @@ from .harness import (
     FIXTURES,
     Harness,
     collect_for,
+    fresh_harness,
     group_rss_sum_mb,
     jsonl,
     process_labels,
     save_fixture,
+    save_json,
     start_client,
+    test_home_is,
 )
-from .scrub import folder_problems
+from .scrub import enable_machine_checks, folder_problems
 from .session_files import mint_session_files, policy_settings
 from .stream_client import ClaudeProcess, ControlError, group_alive
 
@@ -102,10 +105,10 @@ def record_auth(harness: Harness, results: Json) -> None:
             "seconds": round(seconds, 2),
             "stderr_empty": err == "",
         }
-        save_fixture(
-            f"signed-out-{label}.{'txt' if label.endswith('text') else 'json'}",
-            scrubber.text(out),
-        )
+        if label.endswith("text"):
+            save_fixture(f"signed-out-{label}.txt", scrubber.text(out))
+        else:
+            save_json(f"signed-out-{label}.json", json.loads(out), scrubber)
     results["auth_status"] = codes
     exe = Path(harness.claude[0])
     status = runtime.auth_status(exe, harness.env())
@@ -122,7 +125,6 @@ def record_auth(harness: Harness, results: Json) -> None:
 async def record_print_attempt(harness: Harness, results: Json) -> None:
     """One `claude -p` with stream-JSON in and out while signed out."""
     spec = harness.spec(
-        model=None,  # signed out nothing is billed: record the CLI's own default model
         replay_user_messages=False,
         partial_messages=False,
         setting_sources=None,
@@ -159,7 +161,15 @@ async def record_print_attempt(harness: Harness, results: Json) -> None:
 
 
 def record_no_verbose(harness: Harness, results: Json) -> None:
-    args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json"]
+    args = [
+        "-p",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--model",
+        runtime.TEST_MODEL,
+    ]
     line = json.dumps(
         {
             "type": "user",
@@ -191,15 +201,21 @@ def record_help(harness: Harness, results: Json) -> None:
 
 def record_discovery(harness: Harness, results: Json) -> None:
     exe = Path(harness.claude[0])
+
+    def finder_env() -> dict[str, str]:
+        return harness.env({"PATH": runtime.FINDER_PATH})  # one per start
+
     cases = {
+        # `claude --version` runs in the guarded environment in every case; only `PATH`
+        # is the Finder's, as a Studio started from the Finder would have it.
         "finder-path": runtime.discover(
-            None, search_path=runtime.FINDER_PATH, env={"PATH": runtime.FINDER_PATH}
+            None, search_path=runtime.FINDER_PATH, env=finder_env()
         ),
         "configured-path": runtime.discover(
-            exe, search_path=runtime.FINDER_PATH, env={"PATH": runtime.FINDER_PATH}
+            exe, search_path=runtime.FINDER_PATH, env=finder_env()
         ),
         "path-with-install-folder": runtime.discover(
-            None, search_path=harness.path(), env={"PATH": runtime.FINDER_PATH}
+            None, search_path=harness.path(), env=finder_env()
         ),
     }
     scrubber = harness.scrubber(
@@ -221,7 +237,7 @@ def record_discovery(harness: Harness, results: Json) -> None:
                 for c in status.candidates
             ],
         }
-    save_fixture("discovery.json", json.dumps(shown, indent=2))
+    save_json("discovery.json", shown, scrubber)
     results["discovery"] = {
         label: {
             "installed": s["installed"],
@@ -356,24 +372,19 @@ async def record_signals(harness: Harness, results: Json) -> None:
 # -- d. flags ----------------------------------------------------------------------
 
 
-def flag_matrix(harness: Harness, results: Json, *, simple: bool = False) -> None:
-    """Which flags this version accepts, observed through `init` and the exit code."""
-    line = json.dumps(
-        {
-            "type": "user",
-            "uuid": MESSAGE_ID,
-            "message": {"role": "user", "content": [{"type": "text", "text": "hi"}]},
-        }
-    )
-    base = [
-        "-p",
-        "--input-format",
-        "stream-json",
-        "--output-format",
-        "stream-json",
-        "--verbose",
-    ]
-    settings_dir = harness.scratch / "settings"
+MATRIX_BASE = [
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+]
+
+
+def matrix_cases(scratch: Path) -> list[tuple[str, list[str]]]:
+    """The flag cases: a label and the arguments that case adds to `MATRIX_BASE`."""
+    settings_dir = scratch / "settings"
     settings_dir.mkdir(parents=True, exist_ok=True)
     sandbox_file = settings_dir / "sandbox.json"
     sandbox_file.write_text(
@@ -424,7 +435,7 @@ def flag_matrix(harness: Harness, results: Json, *, simple: bool = False) -> Non
         ),
         ("allowedTools mcp__isd__*", ["--allowedTools", "mcp__isd__*"]),
         ("disallowedTools Edit", ["--disallowedTools", "Edit"]),
-        ("add-dir", ["--add-dir", str(harness.scratch / "projects" / "outside")]),
+        ("add-dir", ["--add-dir", str(scratch / "projects" / "outside")]),
         ("append-system-prompt", ["--append-system-prompt", "Be brief."]),
         ("session-id", ["--session-id", str(uuid.uuid4())]),
         ("session-id not a uuid", ["--session-id", "not-a-uuid"]),
@@ -438,6 +449,27 @@ def flag_matrix(harness: Harness, results: Json, *, simple: bool = False) -> Non
         ("include-partial-messages", ["--include-partial-messages"]),
         ("unknown flag", ["--no-such-flag"]),
     ]
+    return cases
+
+
+def matrix_arguments(extra: list[str]) -> list[str]:
+    """A case's whole argument list. It names the test model unless the case names one:
+    the matrix sends a message in every run, and a run with no `--model` would use the
+    CLI's own default, an Opus, if the owner had signed in meanwhile."""
+    model = [] if "--model" in extra else ["--model", runtime.TEST_MODEL]
+    return [*MATRIX_BASE, *model, *extra]
+
+
+def flag_matrix(harness: Harness, results: Json, *, simple: bool = False) -> None:
+    """Which flags this version accepts, observed through `init` and the exit code."""
+    line = json.dumps(
+        {
+            "type": "user",
+            "uuid": MESSAGE_ID,
+            "message": {"role": "user", "content": [{"type": "text", "text": "hi"}]},
+        }
+    )
+    cases = matrix_cases(harness.scratch)
     suffix = "-simple" if simple else ""
     only = {
         "permission-mode default",
@@ -453,7 +485,7 @@ def flag_matrix(harness: Harness, results: Json, *, simple: bool = False) -> Non
         if simple and label not in only:
             continue
         code, out, err, _ = harness.run_text(
-            base + extra, stdin=line + "\n", timeout=60, extra=environment
+            matrix_arguments(extra), stdin=line + "\n", timeout=60, extra=environment
         )
         messages = parse_lines(out)
         init = next((m for m in messages if m.get("subtype") == "init"), None)
@@ -482,9 +514,7 @@ def flag_matrix(harness: Harness, results: Json, *, simple: bool = False) -> Non
             )
         rows.append(row)
     scrubber = harness.scrubber()
-    save_fixture(
-        f"signed-out-flags{suffix}.json", scrubber.text(json.dumps(rows, indent=2))
-    )
+    save_json(f"signed-out-flags{suffix}.json", rows, scrubber)
     results[f"flags{suffix}"] = rows
 
 
@@ -638,56 +668,132 @@ async def record_project_mcp(harness: Harness, results: Json) -> None:
             (str(s["name"]), str(s["status"]), str(s.get("scope"))) for s in servers
         )
         await client.stop(2)
-    save_fixture("signed-out-strict-mcp.json", json.dumps(seen, indent=2))
+    save_json("signed-out-strict-mcp.json", seen, harness.scrubber())
     results["strict_mcp"] = seen
 
 
-async def record_home_writes(harness: Harness, results: Json) -> None:
-    """What `claude` writes under HOME when a sandbox starts, seen from an empty HOME."""
-    fresh = harness.scratch / "home-writes"
-    if fresh.exists():
-        shutil.rmtree(fresh)  # a folder this script made, under the scratch folder
-    fresh.mkdir(parents=True)
-    settings, mode = policy_settings(
-        "ask", project_root=harness.project, token_dir=harness.scratch / "token-dir"
-    )
-    files = mint_session_files(
-        harness.scratch / "token-dir",
-        session="s-home",
-        project_id="p1",
-        standin_command=[
-            sys.executable,
-            str(Path(__file__).parent / "isd_standin_server.py"),
-        ],
-        standin_env={},
-        settings=settings,
-    )
-    spec = harness.spec(
-        permission_mode=mode,
-        settings_file=files.settings,
-        mcp_config=files.mcp_config,
-        strict_mcp_config=True,
-    )
-    client = await start_client(harness, spec, home=fresh)
-    await client.control({"subtype": "initialize"}, timeout=30)
-    await client.send_user("Say hello.", MESSAGE_ID)
-    await client.close_stdin()
-    await client.wait(30)
-    await client.stop(2)
-    entries = sorted(
-        item.relative_to(fresh).as_posix() + ("/" if item.is_dir() else "")
-        for item in fresh.rglob("*")
-        if len(item.relative_to(fresh).parts) <= 3
-    )
-    # File names that carry a time (npm's logs) are not evidence of anything.
+def list_home(folder: Path, scrubber: Any) -> list[str]:
+    """Everything under `folder` down to six levels, folders with a `/`, empty ones marked.
+
+    A file name with a time (npm's logs, the MCP connection log) is not evidence of
+    anything but its folder; a path segment that names the project is scrubbed.
+    """
+    entries: list[str] = []
+    for item in folder.rglob("*"):
+        parts = item.relative_to(folder).parts
+        if len(parts) > 6:
+            continue
+        text = "/".join(parts)
+        if item.is_dir():
+            text += "/" + ("" if any(item.iterdir()) else " (empty)")
+        entries.append(text)
     entries = [
-        re.sub(r"/\d{4}-\d\d-\d\dT[^/]*$", "/<timestamped file>", e) for e in entries
+        re.sub(r"/\d{4}-\d\d-\d\dT[^/ ]*$", "/<timestamped file>", e) for e in entries
     ]
+    return sorted({scrubber.text(e) for e in entries})
+
+
+async def record_home_writes(harness: Harness, results: Json) -> None:
+    """What `claude` writes under HOME, seen from an empty HOME, with and without a
+    sandbox block in the settings file (the cause of the writes was not known)."""
+    base = harness.scratch / "home-writes"
+    if base.exists():
+        shutil.rmtree(base)  # a folder this script made, under the scratch folder
+    scrubber = harness.scrubber()
+    runs: Json = {}
+    for label, with_sandbox in (
+        ("with_sandbox_block", True),
+        ("without_sandbox_block", False),
+    ):
+        fresh = base / label
+        fresh.mkdir(parents=True)
+        settings, mode = policy_settings(
+            "ask", project_root=harness.project, token_dir=harness.scratch / "token-dir"
+        )
+        if not with_sandbox:
+            settings.pop("sandbox")  # no `sandbox` key at all
+        files = mint_session_files(
+            harness.scratch / "token-dir",
+            session=f"s-home-{label}",
+            project_id="p1",
+            standin_command=[
+                sys.executable,
+                str(Path(__file__).parent / "isd_standin_server.py"),
+            ],
+            standin_env={},
+            settings=settings,
+        )
+        spec = harness.spec(
+            permission_mode=mode,
+            settings_file=files.settings,
+            mcp_config=files.mcp_config,
+            strict_mcp_config=True,
+        )
+        client = await start_client(harness, spec, home=fresh)
+        await client.control({"subtype": "initialize"}, timeout=30)
+        await client.send_user("Say hello.", MESSAGE_ID)
+        await client.close_stdin()
+        await client.wait(30)
+        await client.stop(2)
+        runs[label] = {
+            "sandbox_in_settings": with_sandbox,
+            "created_under_empty_home": list_home(fresh, scrubber),
+        }
     results["home_writes"] = {
         "claim": "with CLAUDE_CONFIG_DIR set, claude still writes under HOME",
-        "sandbox_in_settings": True,
-        "created_under_empty_home": sorted(set(entries)),
+        **runs,
     }
+
+
+async def record_sandbox_notice(harness: Harness, results: Json) -> None:
+    """The notice about credentials that a sandboxed command cannot read.
+
+    The CLI builds its list when it runs, and prints it once per configuration folder, so
+    each variant gets a fresh test folder and a fresh scratch HOME: once with empty `.ssh`
+    and `.aws` folders in the home and once without. Each variant runs twice, to see
+    whether the second run prints it again. What the real home holds never decides it.
+    """
+    line = json.dumps(
+        {
+            "type": "user",
+            "uuid": MESSAGE_ID,
+            "message": {"role": "user", "content": [{"type": "text", "text": "hi"}]},
+        }
+    )
+    seen: Json = {}
+    for label, folders in (("with_ssh_and_aws_folders", True), ("without", False)):
+        fresh = fresh_harness(harness, f"notice-{label}")
+        home = fresh.scratch / "home"
+        home.mkdir(parents=True, exist_ok=True)
+        if folders:
+            for name in (".ssh", ".aws"):
+                (home / name).mkdir(mode=0o700)  # empty: nothing in them to read
+        settings = fresh.scratch / "sandbox.json"
+        settings.write_text(
+            json.dumps({"sandbox": {"enabled": True, "failIfUnavailable": True}})
+        )
+        runs: list[str] = []
+        with test_home_is(fresh.test_home):
+            for _ in range(2):
+                _, _, err, _ = fresh.run_text(
+                    matrix_arguments(["--settings", str(settings)]),
+                    stdin=line + "\n",
+                    timeout=60,
+                )
+                runs.append(err)
+        scrubber = fresh.scrubber()
+        printed = [bool(text.strip()) for text in runs]
+        if printed[0]:
+            save_fixture(
+                f"signed-out-sandbox-notice-{label.replace('_', '-')}.stderr.txt",
+                scrubber.text(runs[0]),
+            )
+        seen[label] = {
+            "empty_ssh_and_aws_in_home": folders,
+            "first_run_printed_a_notice": printed[0],
+            "second_run_printed_a_notice": printed[1],
+        }
+    results["sandbox_notice"] = seen
 
 
 def save_results(harness: Harness, results: Json) -> None:
@@ -697,10 +803,7 @@ def save_results(harness: Harness, results: Json) -> None:
         for key, value in results.items()
         if key not in ("flags", "flags-simple", "idle_control")
     }
-    save_fixture(
-        "signed-out-results.json",
-        json.dumps(harness.scrubber().data(kept), indent=2),
-    )
+    save_json("signed-out-results.json", kept, harness.scrubber())
 
 
 def check_identity() -> None:
@@ -717,7 +820,20 @@ def check_identity() -> None:
     print("identity check: no recording names this machine, its folders or an account")
 
 
+def ensure_signed_out(harness: Harness, before: str) -> None:
+    """Ask `claude auth status` (through the guard) for the sign-in state, and stop if the
+    owner has signed in: from then on a message would be a real, billed model call."""
+    auth = runtime.auth_status(Path(harness.claude[0]), harness.env())
+    if auth.state != "signed-out":
+        raise SystemExit(
+            f"The test home reports '{auth.state}' before {before}. This script is for "
+            "the signed-out state only, and no run that sends a message was started."
+        )
+    print(f"signed out (checked before {before})")
+
+
 async def main() -> None:
+    enable_machine_checks()  # this is the recording machine: ask it for its own names
     harness = Harness.from_environment()
     # Whether any was set says whether the drop mattered; how many says how this
     # machine's shell is set up.
@@ -726,31 +842,42 @@ async def main() -> None:
     }
     version = runtime.discover(Path(harness.claude[0]), env=harness.env())
     results["version"] = version.version
-    auth = runtime.auth_status(Path(harness.claude[0]), harness.env())
-    if auth.state != "signed-out":
-        raise SystemExit(
-            "The test home is signed in. This script is for the signed-out state only."
-        )
+    ensure_signed_out(harness, "anything")
     record_auth(harness, results)
     record_discovery(harness, results)
-    record_no_verbose(harness, results)
+    # Every phase below sends a message to a signed-out `claude`, which refuses it. The
+    # state is asked again before each one, so a sign-in in between stops the run.
+    phases: list[tuple[str, Any]] = [
+        ("the run without --verbose", lambda: record_no_verbose(harness, results)),
+        ("the print attempt", lambda: record_print_attempt(harness, results)),
+        ("the idle control", lambda: record_idle_control(harness, results)),
+        ("the MCP run", lambda: record_mcp(harness, results)),
+        ("the simple MCP run", lambda: record_mcp(harness, results, simple=True)),
+        ("the project MCP runs", lambda: record_project_mcp(harness, results)),
+        ("the writes under HOME", lambda: record_home_writes(harness, results)),
+        ("the sandbox notice", lambda: record_sandbox_notice(harness, results)),
+        ("the signal runs", lambda: record_signals(harness, results)),
+        ("the start-time measurement", lambda: measure_start(harness, results)),
+        ("the flag matrix", lambda: flag_matrix(harness, results)),
+        ("the simple flag matrix", lambda: flag_matrix(harness, results, simple=True)),
+    ]
     record_help(harness, results)
-    await record_print_attempt(harness, results)
-    await record_idle_control(harness, results)
-    await record_mcp(harness, results)
-    await record_mcp(harness, results, simple=True)
-    await record_project_mcp(harness, results)
-    await record_home_writes(harness, results)
-    await record_signals(harness, results)
-    await measure_start(harness, results)
-    flag_matrix(harness, results)
-    flag_matrix(harness, results, simple=True)
+    for name, run in phases:
+        ensure_signed_out(harness, name)
+        outcome = run()
+        if asyncio.iscoroutine(outcome):
+            await outcome
+    results["claude_starts"] = (
+        runtime.claude_starts
+    )  # every start counted by the harness
     harness.raw("signed-out-results.json").write_text(
         json.dumps(results, indent=2), encoding="utf-8"
     )
     save_results(harness, results)
     check_identity()
-    print(json.dumps(results, indent=2)[:6000])
+    print(
+        "done: the raw results are in the scratch folder, the scrubbed ones are fixtures"
+    )
 
 
 if __name__ == "__main__":

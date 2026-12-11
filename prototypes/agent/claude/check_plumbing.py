@@ -55,7 +55,9 @@ def check(name: str, ok: bool, detail: object = "") -> None:
 def replay_env(base: Path, scenario: Path, **more: str) -> dict[str, str]:
     env = {
         "PATH": "/usr/bin:/bin",
-        "HOME": os.environ["HOME"],
+        "HOME": str(
+            base
+        ),  # never the real home, even for a stand-in that writes nothing
         "LANG": runtime.CHILD_LANG,
         "TZ": runtime.CHILD_TZ,
         "ISD_FAKE_SCENARIO": str(scenario),
@@ -161,7 +163,14 @@ async def check_signals(base: Path) -> None:
     await client.read_until(lambda m: m.type == "assistant", 5)
     client.send_signal(signal.SIGINT)
     await client.read_until(is_result, 5)
-    check("SIGINT ends the turn, not the process", client.returncode is None)
+    check(
+        # The stand-in was written from the documents, which say SIGINT ends the turn
+        # and not the process. The real `claude` was seen to end the process on SIGINT
+        # before any message; during a turn it waits for the sign-in. So this checks
+        # that the client survives a stand-in that behaves as documented.
+        "the stand-in's SIGINT behaviour, as documented: the process stays",
+        client.returncode is None,
+    )
     await client.stop(2)
 
     client = await start(base, LONG_TOOL)
@@ -241,7 +250,18 @@ def check_service_kill(base: Path, on_eof: str) -> None:
     folder = base / f"service-{on_eof}"
     folder.mkdir()
     registry = folder / "registry.json"
-    env = replay_env(folder, LONG_TOOL, ISD_FAKE_ON_EOF=on_eof)
+    # The service starts its runtime in the guarded environment, which needs the test home
+    # and the scratch folder named: `service_standin` refuses to start without them.
+    env = replay_env(
+        folder,
+        LONG_TOOL,
+        ISD_FAKE_ON_EOF=on_eof,
+        **{
+            name: os.environ[name]
+            for name in (runtime.TEST_HOME_VAR, "ISD_A03_SCRATCH")
+            if name in os.environ
+        },
+    )
     service = subprocess.Popen(
         [
             sys.executable,
@@ -387,6 +407,18 @@ async def check_relay(base: Path, lines: int = 3000) -> None:
 
 
 async def main() -> int:
+    missing = [
+        name
+        for name in (runtime.TEST_HOME_VAR, "ISD_A03_SCRATCH")
+        if not os.environ.get(name)
+    ]
+    if missing:
+        # `service_standin` starts its runtime in the guarded environment and refuses
+        # without these, so the SIGKILL check cannot run: say so before anything starts.
+        print(
+            "Set " + " and ".join(missing) + "; see prototypes/agent/claude/README.md."
+        )
+        return 2
     with tempfile.TemporaryDirectory() as raw:
         base = Path(raw)
         await check_turn(base)

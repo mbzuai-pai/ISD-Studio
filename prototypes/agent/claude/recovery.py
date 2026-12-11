@@ -29,12 +29,17 @@ class RuntimeRecord:
 
 
 def process_start_time(pid: int) -> str | None:
-    """The kernel's start time of a process, or None if there is no such process."""
+    """The kernel's start time of a process, or None if there is no such process.
+
+    `ps` prints the time in the time zone and locale of its own environment, so the
+    service that records it and the process that later compares it must not each use
+    their own: both ask with a fixed one (UTC, the C locale)."""
     out = subprocess.run(
         ["ps", "-o", "lstart=", "-p", str(pid)],
         check=False,
         capture_output=True,
         text=True,
+        env={"PATH": "/bin:/usr/bin", "TZ": "UTC", "LC_ALL": "C"},
     ).stdout.strip()
     return out or None
 

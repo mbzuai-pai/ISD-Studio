@@ -70,6 +70,9 @@ class SessionSpec:
     allowed_tools: list[str] = field(default_factory=list)
     disallowed_tools: list[str] = field(default_factory=list)
     permission_prompt_tool: str | None = None
+    permission_prompts: str | None = None  # "host" (the CLI's default) or "none"
+    include_hook_events: bool = False
+    system_prompt_snapshot: str | None = None  # "on" (the CLI's default) or "off"
     append_system_prompt: str | None = None
     add_dirs: list[Path] = field(default_factory=list)
     session_id: str | None = None  # a new session with this ID
@@ -121,6 +124,12 @@ def build_argv(spec: SessionSpec) -> list[str]:
         argv += ["--disallowedTools", tool]
     if spec.permission_prompt_tool:
         argv += ["--permission-prompt-tool", spec.permission_prompt_tool]
+    if spec.permission_prompts:
+        argv += ["--permission-prompts", spec.permission_prompts]
+    if spec.include_hook_events:
+        argv.append("--include-hook-events")
+    if spec.system_prompt_snapshot:
+        argv += ["--system-prompt-snapshot", spec.system_prompt_snapshot]
     if spec.append_system_prompt:
         argv += ["--append-system-prompt", spec.append_system_prompt]
     for folder in spec.add_dirs:

@@ -15,12 +15,14 @@ that machine; `rescrub` and the probe run the same check there, after they write
 
 import asyncio
 import importlib
+import inspect
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -43,12 +45,25 @@ stream_client = importlib.import_module("prototypes.agent.claude.stream_client")
 session_files = importlib.import_module("prototypes.agent.claude.session_files")
 harness_module = importlib.import_module("prototypes.agent.claude.harness")
 machine = importlib.import_module("prototypes.agent.claude.machine")
+probe = importlib.import_module("prototypes.agent.claude.probe_signed_out")
+recovery = importlib.import_module("prototypes.agent.claude.recovery")
 
 Json = dict[str, Any]
 
 # What the unit tests give a scrubber so that they do not depend on what runs on the
 # machine that runs them: nothing is a program, an app, a shell, a zone or a locale.
 NO_NAMES = scrub.MachineNames()
+# What a recording machine would answer, as fixed names: a test cannot know the names of
+# the machine that runs it, and must not depend on them (a developer whose login shell is
+# `bash` has to pass the same tests as one whose shell is `zsh`).
+ASKED = scrub.MachineNames(
+    programs=frozenset({"zzhelperd", "com.vendor.agent"}),
+    apps=frozenset({"Zebra Notes"}),
+    shells=frozenset({"oddshell"}),
+    zones=frozenset({"+05:30", "Test/Place"}),
+    locales=frozenset({"oddlocale"}),
+    personal=frozenset({"Someone's Mac"}),
+)
 
 
 def fixture_files() -> list[Path]:
@@ -164,7 +179,7 @@ def test_recording_holds_nothing_private(path: Path) -> None:
 def test_code_and_notes_hold_nothing_private(path: Path) -> None:
     """The prototype, its notes and this test name no local path, person or host."""
     text = path.read_text(encoding="utf-8")
-    assert scrub.find_leaks(text, scrub.MachineNames.now()) == []
+    assert scrub.find_leaks(text) == []  # by shape only: not by this machine's names
     assert "/Volumes/" not in text
     assert str(Path.home()) not in text
     if path.suffix != ".py":  # the code names no address; this test file holds a sample
@@ -380,28 +395,6 @@ def as_lines(messages: list[Json]) -> list[str]:
     return [json.dumps(message, separators=(",", ":")) for message in messages]
 
 
-def own_program_name() -> str | None:
-    """The name `ps` gives the process that runs this test: a program that is running."""
-    if sys.platform == "win32":
-        return None
-    out = subprocess.run(
-        ["ps", "-p", str(os.getpid()), "-o", "comm="],
-        capture_output=True,
-        text=True,
-        check=False,
-    ).stdout.strip()
-    return Path(out).name or None
-
-
-def an_installed_app() -> str | None:
-    names = sorted(
-        name
-        for name in machine.installed_apps()
-        if len(name) >= 3 and name not in scrub.PROGRAM_OK
-    )
-    return names[0] if names else None
-
-
 def planted_leaks() -> dict[str, tuple[str, str]]:
     """One leak of each kind, as name -> (file suffix, content).
 
@@ -584,47 +577,61 @@ def planted_leaks() -> dict[str, tuple[str, str]]:
             + "\n",
         ),
     }
+    plants.update(
+        {
+            "a path with unicode-escaped slashes": (
+                ".json",
+                '{"cwd": "' + home.replace("/", "\\u002f") + '\\u002fwork"}',
+            ),
+            "a UUID that is not a placeholder": (
+                ".json",
+                json.dumps({"session_id": "7b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e"}),
+            ),
+            "a UUID that is not a placeholder, in text": (
+                ".txt",
+                "session 7b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e ended",
+            ),
+            "a login shell, as a command": (".txt", "ran /bin/" + "zsh -l -c true"),
+        }
+    )
     if names:
         plants["user, computer or host name"] = (".txt", f"logged in as {names[0]}")
         plants["a user name in text deltas"] = (
             ".jsonl",
             "\n".join(as_lines(delta_stream(pieces_of(f"hello {names[0]} again")))),
         )
-    # What the recording machine runs, has installed or is set to: found now, here.
-    here = scrub.MachineNames.now()
-    program = own_program_name()
-    if program and len(program) >= 3 and program not in scrub.PROGRAM_OK:
-        plants["a program that runs here"] = (".json", json.dumps({"note": program}))
-    app = an_installed_app()
-    if app:
-        plants["an app that is installed here"] = (".json", json.dumps({"note": app}))
-    if here.shells:
-        plants["the login shell of this machine"] = (
-            ".txt",
-            f"started by {min(here.shells)}",
-        )
-    if here.zones:
-        plants["the time zone of this machine"] = (
-            ".txt",
-            f"zone {max(here.zones, key=len)}",
-        )
-    if here.locales:
-        plants["the locale of this machine"] = (
-            ".txt",
-            f"LANG={min(here.locales)}",
-        )
+    # What the recording machine runs, has installed or is set to. Fixed names stand in
+    # (`ASKED`): the real ones are looked for in `test_the_real_machine_is_asked...`.
+    plants["a program that runs there"] = (".json", json.dumps({"note": "zzhelperd"}))
+    plants["an app that is installed there, in a sentence"] = (
+        ".txt",
+        "please close Zebra Notes first",
+    )
+    plants["a program with a dotted name, in a sentence"] = (
+        ".txt",
+        "started by com.vendor.agent today",
+    )
+    plants["the login shell of that machine"] = (".txt", "started by oddshell")
+    plants["the time zone of that machine"] = (".txt", "zone Test/Place")
+    plants["the UTC offset of that machine"] = (".txt", "offset +05:30 here")
+    plants["the locale of that machine"] = (".txt", "locale oddlocale")
+    plants["the name a person gave the computer"] = (
+        ".txt",
+        "this is Someone's Mac",
+    )
+    plants["the name a person gave the computer, curly apostrophe"] = (
+        ".txt",
+        "this is Someone\u2019s Mac",
+    )
     if scrub.zone_database():
-        plants["a time zone name"] = (
-            ".txt",
-            "zone " + min(scrub.zone_database()),
-        )
+        plants["a time zone name"] = (".txt", "zone " + min(scrub.zone_database()))
     return plants
 
 
 def test_the_planted_leaks_are_what_they_claim_to_be() -> None:
     """A planted JSON leak must parse: a failure for bad JSON would prove nothing."""
     plants = planted_leaks()
-    assert len(plants) >= 60
+    assert len(plants) >= 70
     for name, (suffix, content) in plants.items():
         if suffix == ".json":
             json.loads(content)
@@ -641,6 +648,7 @@ def test_the_copy_of_the_recordings_is_clean_before_anything_is_planted(
     shutil.copytree(FIXTURES, copy)
     assert scrub.folder_problems(copy) == {}
     assert scrub.folder_problems(FIXTURES) == {}
+    assert scrub.folder_problems(copy, ASKED) == {}
 
 
 @pytest.mark.parametrize("name", sorted(planted_leaks()))
@@ -650,15 +658,15 @@ def test_a_planted_leak_fails_the_recording_check(name: str, tmp_path: Path) -> 
     shutil.copytree(FIXTURES, copy)
     suffix, content = planted_leaks()[name]
     (copy / f"planted{suffix}").write_text(content, encoding="utf-8")
-    assert list(scrub.folder_problems(copy)) == [f"planted{suffix}"], name
+    assert list(scrub.folder_problems(copy, ASKED)) == [f"planted{suffix}"], name
 
 
 @pytest.mark.parametrize("name", sorted(planted_leaks()))
 def test_the_scrubber_hides_each_planted_leak(name: str) -> None:
     """The scrubber's own output passes the same check, whatever it was given."""
     suffix, content = planted_leaks()[name]
-    scrubber = scrub.Scrubber()
-    names = scrub.MachineNames.now()
+    names = ASKED
+    scrubber = scrub.Scrubber(machine_names=names)
     if suffix == ".txt":
         cleaned_text = scrubber.text(content)
         assert scrub.find_leaks(cleaned_text, names) == [], name
@@ -1169,10 +1177,87 @@ def test_every_name_a_recording_gives_is_on_an_allow_list() -> None:
     assert places > 20  # the check found the places; it did not skip them
 
 
+def own_program_name() -> str | None:
+    """The name `ps` gives the process that runs this test: a program that is running."""
+    if sys.platform == "win32":
+        return None
+    out = subprocess.run(
+        ["ps", "-p", str(os.getpid()), "-o", "comm="],
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.strip()
+    return Path(out).name or None
+
+
+def test_the_checks_do_not_depend_on_the_machine_that_runs_them(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A developer whose login shell is `bash` passes what one whose shell is `zsh` passes.
+
+    This is what failed on the first Linux run: the README has `bash` code fences, the
+    runner's login shell is `bash`, and the machine's shell was looked for everywhere.
+    """
+    monkeypatch.setenv(scrub.MACHINE_CHECKS_VAR, "")
+    for shell in ("/bin/bash", "/bin/sh", "/bin/zsh", "/usr/bin/fish", "/bin/dash"):
+        monkeypatch.setenv("SHELL", shell)
+        assert scrub.MachineNames.default() == scrub.MachineNames(), shell
+        assert scrub.folder_problems(FIXTURES) == {}, shell
+        for path in prototype_files():
+            text = path.read_text(encoding="utf-8")
+            assert scrub.find_leaks(text) == [], (shell, path.name)
+    # The words `sh` and `bash` are ordinary words of notes and of code fences.
+    assert scrub.find_leaks("```bash\nuv run pytest\n```\nrun sh to start it") == []
+    # By shape, a login shell is still found anywhere.
+    assert scrub.find_leaks("SHELL=" + "/bin/bash")
+    assert scrub.find_leaks("ran /bin/" + "bash -l -c true")
+
+
+def test_the_real_machine_is_asked_only_where_the_recording_machine_says_so(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(scrub.MACHINE_CHECKS_VAR, "")
+    assert not scrub.machine_checks_enabled()
+    assert scrub.MachineNames.default() == scrub.MachineNames()
+    scrub.enable_machine_checks()  # the probe, `rescrub` and `save_fixture` do this
+    assert scrub.machine_checks_enabled()
+    program = own_program_name()
+    if program is None or program in scrub.PROGRAM_OK:
+        pytest.skip("this platform has no `ps`")
+    asked = scrub.MachineNames.default()
+    assert program in asked.programs
+    # Where it asks, the program that runs this test is a name no recording may carry.
+    assert scrub.machine_name_problems([program], asked)
+    monkeypatch.setenv("SHELL", "/bin/bash")
+    monkeypatch.setenv(scrub.MACHINE_CHECKS_VAR, "1")
+    assert "bash" in scrub.MachineNames.default().shells
+    assert scrub.find_leaks("started by bash", scrub.MachineNames.default())
+    assert scrub.find_leaks("started by bash") == []
+
+
+@pytest.mark.parametrize(
+    ("module", "function"),
+    [
+        ("prototypes.agent.claude.probe_signed_out", "main"),
+        ("prototypes.agent.claude.rescrub", "main"),
+        ("prototypes.agent.claude.harness", "save_fixture"),
+        ("prototypes.agent.claude.harness", "save_json"),
+    ],
+)
+def test_the_scripts_that_make_recordings_switch_the_machine_checks_on(
+    module: str, function: str
+) -> None:
+    import inspect
+
+    source = inspect.getsource(getattr(importlib.import_module(module), function))
+    assert "enable_machine_checks()" in source
+
+
 def test_a_recording_that_names_a_process_by_its_real_name_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`save_fixture` runs the tests' check first, so a leak is never written."""
+    monkeypatch.setenv(scrub.MACHINE_CHECKS_VAR, "")
     monkeypatch.setattr(harness_module, "FIXTURES", tmp_path)
     leaking = json.dumps({"group_members": ["claude", "SomeVendor Helper"]})
     with pytest.raises(harness_module.LeakInRecording):
@@ -1698,6 +1783,629 @@ def test_the_mark_command_writes_one_file_and_only_for_the_named_folder(
     other.mkdir()
     with pytest.raises(runtime.UnsafeConfigDir):
         runtime.mark_test_home(other)  # not the folder the variable names
+
+
+# -- every start of `claude` is guarded, including the ones that only ask a question -------
+
+
+def fake_claude(folder: Path, log: Path) -> Path:
+    """A `claude` that answers `--version` and `auth status`, reads stdin otherwise, and
+    writes down how it was started: the configuration folder, the home folder, how many
+    variables of an inherited kind it was given, and its arguments. It sends nothing."""
+    folder.mkdir(parents=True, exist_ok=True)
+    script = folder / "claude"
+    script.write_text(
+        "#!/bin/sh\n"
+        "decoys=$(env | grep -c -E '^(ANTHROPIC_|CLAUDE_CODE_|CLAUDECODE|DECOY_)')\n"
+        f"printf 'config=%s home=%s decoys=%s args=%s\\n' "
+        f'"$CLAUDE_CONFIG_DIR" "$HOME" "$decoys" "$*" >> "{log}"\n'
+        'case "$1" in\n'
+        '  --version) echo "2.1.341 (Claude Code)";;\n'
+        f'  auth) if [ -e "{folder}/signed-in" ]; then\n'
+        '      echo \'{"loggedIn": true, "authMethod": "claude.ai"}\'; exit 0\n'
+        '    else echo \'{"loggedIn": false, "authMethod": "none"}\'; exit 1; fi;;\n'
+        "  *) cat > /dev/null;;\n"
+        "esac\n",
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
+    return script
+
+
+class GuardedWorld:
+    """A marked test home, a scratch folder and a made-up shell home, with decoy variables
+    in the calling process of exactly the kinds the harness must never pass on."""
+
+    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.test_home = marked_home(tmp_path, monkeypatch)
+        self.shell_home = tmp_path / "shell-home"
+        self.scratch = tmp_path / "scratch"
+        (self.scratch / "projects" / "demo").mkdir(parents=True)
+        self.log = tmp_path / "starts.log"
+        self.script = fake_claude(tmp_path / "bin", self.log)
+        monkeypatch.setenv("ISD_A03_SCRATCH", str(self.scratch))
+        monkeypatch.setenv("ISD_A03_CLAUDE", str(self.script))
+        for name, value in {
+            "ANTHROPIC_API_KEY": "not-a-real-key",
+            "CLAUDE_CODE_OAUTH_TOKEN": "not-a-real-token",
+            "CLAUDE_CODE_SIMPLE": "1",
+            "CLAUDECODE": "1",
+            "DECOY_SECRET": "not-a-secret",
+        }.items():
+            monkeypatch.setenv(name, value)
+        # This machine's login shell and install folders are not what is being tested.
+        monkeypatch.setattr(runtime, "login_shell_path", lambda timeout=5.0: None)
+        monkeypatch.setattr(runtime, "_known_locations", list)
+        monkeypatch.setattr(probe, "save_json", lambda *args, **kwargs: None)
+
+    def starts(self) -> list[dict[str, str]]:
+        if not self.log.exists():
+            return []
+        rows = []
+        for line in self.log.read_text(encoding="utf-8").splitlines():
+            rows.append(dict(part.split("=", 1) for part in line.split(" ", 3)))
+        return rows
+
+    def assert_every_start_was_guarded(self) -> None:
+        starts = self.starts()
+        assert starts, "nothing started"
+        for row in starts:
+            assert row["config"] == str(self.test_home.resolve()), row
+            assert row["home"] == str((self.scratch / "home").resolve()), row
+            assert row["decoys"] == "0", row
+
+
+def test_discover_has_no_default_environment() -> None:
+    """A start without an environment would give the child the caller's: the real
+    `HOME`, no `CLAUDE_CONFIG_DIR`, and whatever key is set."""
+    parameter = inspect.signature(runtime.discover).parameters["env"]
+    assert parameter.default is inspect.Parameter.empty
+    assert parameter.kind is inspect.Parameter.KEYWORD_ONLY
+    with pytest.raises(TypeError):
+        runtime.discover(None)
+
+
+def test_every_start_of_claude_gets_the_guarded_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The harness and the probe's own helpers, one start of each kind, seen from inside
+    the child: `claude --version`, `auth status`, a run, a client, and the probe's
+    discovery cases and sign-in check. Every one has the test home and its own home, and
+    none has an inherited key, token or `CLAUDE*` variable."""
+    world = GuardedWorld(tmp_path, monkeypatch)
+    before = runtime.claude_starts
+    harness = harness_module.Harness.from_environment()  # starts `--version`
+    runtime.auth_status(Path(harness.claude[0]), harness.env())
+    harness.run_text(["-p"], stdin="x\n")
+    probe.record_discovery(harness, {})
+    probe.ensure_signed_out(harness, "a test")
+
+    async def one_client() -> None:
+        client = await harness_module.start_client(harness, harness.spec())
+        await client.close_stdin()
+        await client.stop(2)
+
+    asyncio.run(one_client())
+    world.assert_every_start_was_guarded()
+    starts = world.starts()
+    assert len(starts) >= 7
+    assert {row["args"].split(" ")[0] for row in starts} >= {"--version", "auth", "-p"}
+    # The counter in the probe's results is the number of starts, not a guess.
+    assert runtime.claude_starts - before == len(starts)
+    # The model is named on every session the client started.
+    assert any(f"--model {runtime.TEST_MODEL}" in row["args"] for row in starts)
+
+
+def test_a_signed_in_test_home_stops_the_probe_before_it_sends_anything(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = GuardedWorld(tmp_path, monkeypatch)
+    harness = harness_module.Harness.from_environment()
+    probe.ensure_signed_out(harness, "the first phase")  # signed out: carries on
+    (world.script.parent / "signed-in").write_text("")
+    with pytest.raises(SystemExit, match="signed-in"):
+        probe.ensure_signed_out(harness, "the next phase")
+    sent = [row for row in world.starts() if row["args"].startswith("-p")]
+    assert not sent, "a message was sent although the state was signed in"
+    # Every phase of the probe's `main` asks first.
+    source = inspect.getsource(probe.main)
+    assert source.count("ensure_signed_out(") >= 2
+    assert "for name, run in phases:" in source
+
+
+def test_the_service_stand_in_starts_its_runtime_in_the_guarded_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = GuardedWorld(tmp_path, monkeypatch)
+    registry = tmp_path / "registry.json"
+    env = {
+        "PATH": "/usr/bin:/bin",
+        "HOME": str(world.shell_home),
+        runtime.TEST_HOME_VAR: str(world.test_home),
+        "ISD_A03_SCRATCH": str(world.scratch),
+        "ISD_FAKE_SCENARIO": "kept",
+        "ANTHROPIC_API_KEY": "not-a-real-key",
+        "CLAUDE_CODE_OAUTH_TOKEN": "not-a-real-token",
+        "CLAUDE_CODE_SIMPLE": "1",
+        "DECOY_SECRET": "not-a-secret",
+    }
+    service = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "prototypes.agent.claude.service_standin",
+            "--registry",
+            str(registry),
+            "--project",
+            str(world.scratch / "projects" / "demo"),
+            "--executable",
+            str(world.script),
+        ],
+        cwd=REPO,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        assert service.stdout is not None
+        assert service.stderr is not None
+        assert service.stdout.readline().strip() == "ready", service.stderr.read()
+        deadline = time.monotonic() + 10  # "ready" comes when the child is spawned
+        while not world.starts() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        world.assert_every_start_was_guarded()
+        (row,) = world.starts()
+        assert f"--model {runtime.TEST_MODEL}" in row["args"]  # not the CLI's default
+        assert "ISD_FAKE_SCENARIO" not in row  # replay settings only; none are secrets
+    finally:
+        service.kill()
+        service.wait(timeout=10)
+        recovery.reap_orphans(registry, grace=1.0)
+
+
+def test_the_service_stand_in_refuses_to_start_without_the_guard(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = GuardedWorld(tmp_path, monkeypatch)
+    for left_out in (runtime.TEST_HOME_VAR, "ISD_A03_SCRATCH"):
+        env = {
+            "PATH": "/usr/bin:/bin",
+            "HOME": str(world.shell_home),
+            runtime.TEST_HOME_VAR: str(world.test_home),
+            "ISD_A03_SCRATCH": str(world.scratch),
+        }
+        del env[left_out]
+        done = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "prototypes.agent.claude.service_standin",
+                "--registry",
+                str(tmp_path / "registry.json"),
+                "--project",
+                str(world.scratch / "projects" / "demo"),
+                "--executable",
+                str(world.script),
+            ],
+            cwd=REPO,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        assert done.returncode != 0
+        assert left_out in done.stderr
+    assert not world.starts(), "the stand-in started a runtime without the guard"
+
+
+def test_the_login_shell_lookup_runs_one_shell_and_no_claude(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`login_shell_path` is the one start that does not use the harness's environment, on
+    purpose, and the report says exactly what it does: this is that, as a test."""
+    if sys.platform == "win32":
+        pytest.skip("no login shell")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    seen: list[tuple[list[str], dict[str, str]]] = []
+
+    def spy(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        seen.append((list(argv), dict(kwargs["env"])))
+        return subprocess.CompletedProcess(argv, 0, stdout="/usr/bin\n", stderr="")
+
+    monkeypatch.setattr(runtime.subprocess, "run", spy)
+    assert runtime.login_shell_path() == "/usr/bin"
+    ((argv, env),) = seen
+    assert argv[1:3] == ["-l", "-c"]  # a login shell, never an interactive one
+    assert "claude" not in argv[0]
+    assert set(env) == {"HOME", "PATH"}
+    assert env["PATH"] == runtime.FINDER_PATH
+
+
+def test_the_known_locations_are_only_looked_at(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Where an installer puts `claude`: listed and checked with `stat`, never started."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    started: list[object] = []
+
+    def refuse(*args: Any, **kwargs: Any) -> None:
+        started.append(args)
+        raise AssertionError("a process was started")
+
+    monkeypatch.setattr(runtime.subprocess, "run", refuse)
+    monkeypatch.setattr(runtime.subprocess, "Popen", refuse)
+    places = runtime._known_locations()
+    assert places
+    assert not any(
+        runtime._usable(place) for place in places if tmp_path in place.parents
+    )
+    assert started == []
+
+
+def test_a_process_start_time_does_not_depend_on_the_asker_s_time_zone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The service writes the start time and another process compares it later. With
+    each in its own time zone the same runtime looked like a reused process number and
+    was never ended (found when the replay results were recorded again)."""
+    seen = {}
+    for zone in ("UTC", "Asia/Kolkata", "America/Los_Angeles"):
+        monkeypatch.setenv("TZ", zone)
+        seen[zone] = recovery.process_start_time(os.getpid())
+    assert seen["UTC"] is not None
+    assert len(set(seen.values())) == 1, seen
+
+
+# -- the guard holds in the holes the review found ------------------------------------------
+
+
+def test_the_configuration_folder_cannot_be_set_through_extra(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = marked_home(tmp_path, monkeypatch)
+    with pytest.raises(runtime.UnsafeConfigDir):
+        runtime.child_environment(
+            home,
+            path="/usr/bin",
+            tmpdir=tmp_path,
+            home=tmp_path / "child-home",
+            extra={"CLAUDE_CONFIG_DIR": str(tmp_path / "elsewhere")},
+        )
+
+
+def test_a_folder_at_the_xdg_location_and_one_that_does_not_exist_are_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shell_home = tmp_path / "shell-home"
+    xdg = shell_home / ".config" / "claude"
+    xdg.mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(shell_home))
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    monkeypatch.setenv(runtime.TEST_HOME_VAR, str(xdg))
+    write_marker_by_hand(xdg)
+    with pytest.raises(runtime.UnsafeConfigDir):
+        runtime.check_test_home(xdg)
+    missing = tmp_path / "does-not-exist"
+    monkeypatch.setenv(runtime.TEST_HOME_VAR, str(missing))
+    with pytest.raises(runtime.UnsafeConfigDir):
+        runtime.check_test_home(missing)
+
+
+def test_a_scratch_folder_that_holds_a_real_configuration_is_refused_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The check is symmetric: a scratch folder that contains a real configuration is
+    as bad as one inside it, because the harness writes under it."""
+    shell_home = tmp_path / "world" / "shell-home"
+    (shell_home / ".claude").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(shell_home))
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    for holder in (shell_home, shell_home.parent, tmp_path):
+        with pytest.raises(runtime.UnsafeConfigDir):
+            runtime.check_scratch(holder)
+    sibling = tmp_path / "scratch"
+    sibling.mkdir()
+    assert runtime.check_scratch(sibling) == sibling.resolve()
+
+
+def test_the_guard_is_asked_about_every_environment_a_script_builds() -> None:
+    """No script builds a child environment by hand, and none starts `claude` with the
+    caller's own environment: the only place that does either is the replay stand-in's."""
+    allowed = {"check_plumbing.py", "fake_claude.py"}
+    for path in sorted(PROTOTYPE.glob("*.py")):
+        text = path.read_text(encoding="utf-8")
+        if path.name in allowed:
+            continue
+        assert "env=dict(os.environ)" not in text, path.name
+        assert "env=os.environ" not in text, path.name
+
+
+# -- the flag matrix names the test model ---------------------------------------------------
+
+
+def test_every_case_of_the_flag_matrix_names_the_test_model_unless_it_is_a_model_case(
+    tmp_path: Path,
+) -> None:
+    cases = probe.matrix_cases(tmp_path)
+    assert len(cases) >= 20
+    model_cases = 0
+    for label, extra in cases:
+        argv = probe.matrix_arguments(extra)
+        assert "--model" in argv, label
+        if "--model" in extra:
+            model_cases += 1
+            assert argv.count("--model") == 1, label
+        else:
+            assert argv[argv.index("--model") + 1] == runtime.TEST_MODEL, label
+    assert model_cases >= 1, "the model flag itself is no longer tried"
+
+
+def test_no_script_runs_a_message_on_the_clis_own_default_model() -> None:
+    for name in ("probe_signed_out.py", "service_standin.py", "check_plumbing.py"):
+        text = (PROTOTYPE / name).read_text(encoding="utf-8")
+        assert "model=None" not in text, name
+
+
+# -- the version range is what the report proposes ---------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("version", "refused", "notice"),
+    [
+        ("2.1.341", False, False),
+        ("2.1.400", False, False),
+        ("2.1.340", False, True),  # accepted, but older than any version tested
+        ("2.1.292", False, True),
+        ("2.2.0", False, True),
+        ("2.9.1", False, True),
+        ("2.1.291", True, False),
+        ("1.9.0", True, False),
+        ("3.0.0", True, False),
+        ("garbage", True, False),
+    ],
+)
+def test_the_version_range_refuses_what_the_report_says_it_refuses(
+    version: str, refused: bool, notice: bool
+) -> None:
+    parsed = runtime.parse_version(f"{version} (Claude Code)")
+    assert bool(runtime.version_problems(parsed)) is refused
+    assert bool(runtime.version_notice(parsed)) is notice
+
+
+def test_discovery_does_not_call_a_refused_version_supported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = GuardedWorld(tmp_path, monkeypatch)
+    for number, supported in (("2.1.341", True), ("3.0.0", False), ("2.1.100", False)):
+        script = world.script
+        text = script.read_text(encoding="utf-8").replace(
+            'echo "2.1.341 (Claude Code)"', f'echo "{number} (Claude Code)"'
+        )
+        script.write_text(text, encoding="utf-8")
+        status = runtime.discover(
+            script, env=harness_module.Harness.from_environment().env()
+        )
+        assert status.supported is supported, number
+        script.write_text(text.replace(number, "2.1.341"), encoding="utf-8")
+
+
+# -- the session spec names every flag the report lists ------------------------------------------
+
+
+def test_the_session_spec_has_a_field_for_every_flag_the_report_lists(
+    tmp_path: Path,
+) -> None:
+    spec = stream_client.SessionSpec(
+        cwd=tmp_path,
+        executable=["claude"],
+        permission_prompts="none",
+        include_hook_events=True,
+        system_prompt_snapshot="off",
+    )
+    argv = stream_client.build_argv(spec)
+    assert argv[argv.index("--permission-prompts") + 1] == "none"
+    assert "--include-hook-events" in argv
+    assert argv[argv.index("--system-prompt-snapshot") + 1] == "off"
+    plain = stream_client.build_argv(
+        stream_client.SessionSpec(cwd=tmp_path, executable=["claude"])
+    )
+    for flag in (
+        "--permission-prompts",
+        "--include-hook-events",
+        "--system-prompt-snapshot",
+    ):
+        assert flag not in plain, "off unless asked for"
+    assert "--dangerously-skip-permissions" not in argv
+
+
+def page_flag_rows() -> list[tuple[list[str], str]]:
+    """The flag list of the report: each row's flags and its "Why" cell."""
+    text = REPORT.read_text(encoding="utf-8")
+    section = text[
+        text.index("## Flags Studio would pass") : text.index("## What phase 2 needs")
+    ]
+    rows = []
+    for line in section.splitlines():
+        if not line.startswith("| `"):
+            continue
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        flags = re.findall(r"`(--?[A-Za-z][A-Za-z-]*)", cells[0].split(" (")[0])
+        rows.append((flags, cells[1]))
+    return rows
+
+
+def test_every_flag_the_report_would_pass_is_built_by_the_session_spec(
+    tmp_path: Path,
+) -> None:
+    """The row "Every behaviour-relevant flag explicit" is read from the report itself:
+    each flag in its list that is not marked "Not used" is in the argument list that a
+    spec with every field set builds."""
+    common: dict[str, Any] = {
+        "cwd": tmp_path,
+        "executable": ["claude"],
+        "model": runtime.TEST_MODEL,
+        "effort": "low",
+        "permission_mode": "acceptEdits",
+        "settings_file": tmp_path / "settings.json",
+        "mcp_config": tmp_path / "mcp.json",
+        "allowed_tools": ["mcp__isd__*"],
+        "disallowed_tools": ["Bash"],
+        "permission_prompt_tool": "mcp__isd__permission_prompt",
+        "permission_prompts": "host",
+        "include_hook_events": True,
+        "system_prompt_snapshot": "off",
+        "append_system_prompt": "text",
+        "add_dirs": [tmp_path],
+    }
+    fresh = stream_client.SessionSpec(
+        **common, session_id="00000000-0000-4000-8000-000000000001"
+    )
+    resumed = stream_client.SessionSpec(
+        **common, resume="00000000-0000-4000-8000-000000000001", fork_session=True
+    )
+    argv = [*stream_client.build_argv(fresh), *stream_client.build_argv(resumed)]
+    rows = page_flag_rows()
+    assert len(rows) >= 15
+    listed = {flag for flags, why in rows if "Not used" not in why for flag in flags}
+    assert {"--permission-prompts", "--include-hook-events", "--fork-session"} <= listed
+    for flag in sorted(listed):
+        assert flag in argv, f"the report lists {flag} and the spec never builds it"
+    # The three the report marks "Not used" are not fields; `extra` carries them.
+    unused = {flag for flags, why in rows if "Not used" in why for flag in flags}
+    assert unused == {"--no-session-persistence", "--max-budget-usd", "--max-turns"}
+    assert not unused & set(argv)
+    assert "--max-turns" in stream_client.build_argv(
+        stream_client.SessionSpec(
+            cwd=tmp_path, executable=["claude"], extra=["--max-turns", "1"]
+        )
+    )
+
+
+def test_the_figures_on_the_page_are_the_recorded_ones() -> None:
+    """Every number in the measurement rows is copied from `signed-out-results.json`;
+    a rerun of the probe that changes one fails here until the page is updated."""
+    results = json.loads(
+        (FIXTURES / "signed-out-results.json").read_text(encoding="utf-8")
+    )
+    page = REPORT.read_text(encoding="utf-8")
+    start = results["start_time"]
+    seconds = start["initialize_seconds"]
+    memory = start["idle_group_rss_sum_mb"]
+    signals = results["signals_idle"]
+
+    def row(label: str) -> str:
+        found = [line for line in page.splitlines() if line.startswith(f"| {label}")]
+        assert len(found) == 1, label
+        return found[0]
+
+    expected = {
+        "Spawn to the `initialize` response": [
+            f"median {seconds['median']:.3f} s",
+            f"p95 {seconds['p95_nearest_rank']:.3f} s (nearest rank)",
+            f"max {seconds['max']:.3f} s",
+            f"| {start['runs']} |",
+        ],
+        "`claude -p` signed out: one message to exit 1": [
+            f"{results['print_attempt']['seconds']:.2f} s"
+        ],
+        "Memory of an idle `claude` group": [
+            f"median {memory['median']:.1f} MB",
+            f"max {memory['max']:.1f} MB",
+            f"| {start['runs']} |",
+        ],
+        "`claude` plus the Python stand-in MCP server": [
+            f"{results['mcp_standin']['group_rss_sum_mb']:.1f} MB"
+        ],
+        "MCP server connected": [
+            f"after {results['mcp_standin']['mcp_status_after_seconds']:.2f} s",
+            f"{results['mcp_standin-simple']['mcp_status_after_seconds']:.1f} s",
+        ],
+        "Exit after stdin closed": [f"{signals['stdin-closed']['seconds']:.2f} s"],
+    }
+    # The page words the connect time as "the second request, after 0.25 s of waiting",
+    # so only the two figures are looked for, in the row's own wording.
+    expected["MCP server connected"] = [
+        f"{results['mcp_standin']['mcp_status_after_seconds']:.2f} s",
+        f"{results['mcp_standin-simple']['mcp_status_after_seconds']:.1f} s",
+    ]
+    for label, figures in expected.items():
+        for figure in figures:
+            assert figure in row(label), f"{label}: {figure}"
+    assert f"p95 {seconds['p95_nearest_rank']:.3f} s, N={start['runs']}" in page
+    sigint = signals["SIGINT"]
+    assert f"exit {sigint['exit']} in {sigint['seconds']:.1f} s" in page
+    assert signals["SIGTERM"]["exit"] == 143 and "SIGTERM gives exit 143" in page
+    assert signals["SIGHUP"]["exit"] == 129 and "SIGHUP 129" in page
+    # The probe says how many times it started `claude`, and the README says where.
+    assert results["claude_starts"] > 50
+
+
+# -- the event map: failures, control answers and session state -------------------------------
+
+
+def test_init_does_not_claim_the_session_is_idle() -> None:
+    init = next(
+        m for _, m in messages_of(recorded_streams()) if m.get("subtype") == "init"
+    )
+    ((kind, data),) = event_map.normalise(init)
+    assert kind == "session.state"
+    assert "state" not in data, "`init` arrives with a turn; it does not say idle"
+
+
+def test_a_session_state_change_and_an_initialize_answer_carry_the_state() -> None:
+    changed = {"type": "system", "subtype": "session_state_changed", "state": "running"}
+    assert event_map.normalise(changed) == [("session.state", {"state": "running"})]
+    answered = {
+        "type": "control_response",
+        "response": {
+            "subtype": "success",
+            "request_id": "r1",
+            "response": {"session_state": "idle"},
+        },
+    }
+    kinds = [kind for kind, _ in event_map.normalise(answered)]
+    assert kinds == ["provider", "session.state"]
+
+
+def test_a_failed_request_is_one_error_and_no_agent_text() -> None:
+    """The signed-out failure: the CLI's own message (`<synthetic>`), then a `result` with
+    `is_error`. One `error` in all, no `message.completed`, and the turn still ends."""
+    kinds: list[str] = []
+    names: dict[str, str] = {}
+    path = FIXTURES / "signed-out-print.stream.jsonl"
+    for _, message in stream_lines([path]):
+        kinds += [kind for kind, _ in event_map.normalise(message, names)]
+    assert kinds.count("error") == 1, kinds
+    assert "message.completed" not in kinds
+    assert kinds.count("turn.ended") == 1
+
+
+def test_another_failed_turn_still_has_its_error() -> None:
+    result = {
+        "type": "result",
+        "subtype": "error_max_turns",
+        "is_error": True,
+        "terminal_reason": "max_turns",
+        "result": "Reached the maximum number of turns",
+    }
+    kinds = [kind for kind, _ in event_map.normalise(result)]
+    assert kinds == ["usage", "turn.ended", "error"]
+
+
+def test_an_error_answer_to_our_own_request_is_a_provider_event_not_an_error() -> None:
+    refused = {
+        "type": "control_response",
+        "response": {
+            "subtype": "error",
+            "request_id": "r2",
+            "error": "Unknown request",
+        },
+    }
+    assert [kind for kind, _ in event_map.normalise(refused)] == ["provider"]
+    assert event_map.MESSAGE_KINDS[("control_response", "error")] == ("provider",)
 
 
 # -- the model is named once ---------------------------------------------------------------

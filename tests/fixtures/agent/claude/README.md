@@ -38,11 +38,11 @@ at their end.
 | `signed-out-no-verbose.stderr.txt` | The error when stream-JSON output is asked for without `--verbose`. |
 | `signed-out-idle-control.stdin.jsonl`, `signed-out-idle-control.stream.jsonl` | Control requests on a process that has had no user message: `initialize`, `interrupt`, `mcp_status`, an unknown request. |
 | `signed-out-mcp.*`, `signed-out-mcp-simple.*` | The stand-in ISD MCP server started through `--mcp-config`, with and without `CLAUDE_CODE_SIMPLE=1`: the CLI's side (`*.stream.jsonl`, `*.stdin.jsonl`) and the server's own log of what it saw (`*.standin.log.jsonl`). |
-| `signed-out-sandbox-notice.stderr.txt` | A notice the CLI printed to stderr on the first run that passed a settings file with a sandbox: it names the credentials a sandboxed command cannot read. Later runs with the same settings printed nothing, so it looks like a once-only notice; the cause is not confirmed. The file comes from the first run and the probe does not rewrite it. |
+| `signed-out-sandbox-notice-with-ssh-and-aws-folders.stderr.txt` | The notice the CLI printed to stderr, with a sandbox block in the settings, on the first run in a fresh test folder and a scratch `HOME` that held empty `.ssh` and `.aws` folders. It names the credentials a sandboxed command cannot read. The second run in the same folders, and both runs where those folders did not exist, printed nothing (`signed-out-results.json`, `sandbox_notice`), so there is no file for them. |
 | `signed-out-strict-mcp.json` | Which MCP servers connect when a project `.mcp.json` exists, with and without `--strict-mcp-config`. |
 | `signed-out-flags.json`, `signed-out-flags-simple.json` | Which flag values the CLI accepts, rejects or only warns about, signed out. |
 | `signed-out-help.txt` | `claude --help` of 2.1.341, so that claims about which flags it lists can be checked. |
-| `signed-out-results.json` | The measurements and observations the report cites: `auth status` timing, discovery, the print attempt, signals on an idle process, start time, memory (with its method), the MCP stand-in run, and what `claude` wrote into an empty `HOME`. |
+| `signed-out-results.json` | The measurements and observations the report cites: `auth status` timing, discovery, the print attempt, signals on an idle process, start time, memory (with its method), the MCP stand-in run, what `claude` wrote into an empty `HOME` with and without a sandbox block, the sandbox-notice runs, and the number of times `claude` was started (`claude_starts`). |
 | `replay-plumbing-results.json` | Results of `check_plumbing --record`. **Replay stand-in only**, not `claude`. |
 | `standin-server-results.json` | Results of `check_standin --long --record`: the stand-in MCP server with the MCP client, no `claude`. |
 

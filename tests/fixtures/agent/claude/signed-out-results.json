@@ -14,7 +14,7 @@
     },
     "auth-status-text": {
       "exit": 1,
-      "seconds": 0.06,
+      "seconds": 0.07,
       "stderr_empty": true
     }
   },
@@ -50,19 +50,19 @@
       "native_binary": true
     }
   },
-  "no_verbose": {
-    "exit": 1,
-    "stdout_bytes": 0,
-    "stderr": "Error: When using --print, --output-format=stream-json requires --verbose"
-  },
   "help": {
     "exit": 0,
     "lines": 319,
     "stderr": ""
   },
+  "no_verbose": {
+    "exit": 1,
+    "stdout_bytes": 0,
+    "stderr": "Error: When using --print, --output-format=stream-json requires --verbose"
+  },
   "print_attempt": {
     "exit": 1,
-    "seconds": 0.87,
+    "seconds": 1.65,
     "stderr": "",
     "types": [
       [
@@ -97,7 +97,7 @@
       "api_error": "no_credential",
       "result": "Not logged in \u00b7 Please run /login",
       "total_cost_usd": 0,
-      "duration_ms": 89
+      "duration_ms": 98
     }
   },
   "mcp_standin": {
@@ -152,7 +152,7 @@
       "claude",
       "isd"
     ],
-    "group_rss_sum_mb": 242.9,
+    "group_rss_sum_mb": 241.2,
     "memory_method": "ps resident size added up over the process group: it counts pages that processes share in each of them, so it is an upper bound, not the footprint",
     "init": {
       "mcp_servers": [
@@ -172,7 +172,7 @@
     },
     "standin_log": [
       {
-        "pid": 27765,
+        "pid": 50442,
         "event": "start",
         "project_id": "p1",
         "agent_session": "s-signed-out",
@@ -199,18 +199,18 @@
           "TMPDIR",
           "TZ"
         ],
-        "ppid": 27756,
+        "ppid": 50435,
         "token_file_var_set": true,
         "token_read": true,
         "token_length": 64,
-        "token_sha256_prefix": "f89b3814",
+        "token_sha256_prefix": "f86f70c1",
         "token_file_mode": "0o600",
         "token_in_environment": false,
         "token_path_in_argv": false,
         "token_in_argv": false
       },
       {
-        "pid": 27765,
+        "pid": 50442,
         "event": "signal",
         "name": "SIGINT"
       }
@@ -270,7 +270,7 @@
       "claude",
       "isd"
     ],
-    "group_rss_sum_mb": 237.2,
+    "group_rss_sum_mb": 238.1,
     "memory_method": "ps resident size added up over the process group: it counts pages that processes share in each of them, so it is an upper bound, not the footprint",
     "init": {
       "mcp_servers": [
@@ -290,7 +290,7 @@
     },
     "standin_log": [
       {
-        "pid": 27797,
+        "pid": 50479,
         "event": "start",
         "project_id": "p1",
         "agent_session": "s-signed-out-simple",
@@ -316,18 +316,18 @@
           "TMPDIR",
           "TZ"
         ],
-        "ppid": 27791,
+        "ppid": 50473,
         "token_file_var_set": true,
         "token_read": true,
         "token_length": 64,
-        "token_sha256_prefix": "434c968a",
+        "token_sha256_prefix": "e5d4cf61",
         "token_file_mode": "0o600",
         "token_in_environment": false,
         "token_path_in_argv": false,
         "token_in_argv": false
       },
       {
-        "pid": 27797,
+        "pid": 50479,
         "event": "signal",
         "name": "SIGINT"
       }
@@ -370,44 +370,72 @@
   },
   "home_writes": {
     "claim": "with CLAUDE_CONFIG_DIR set, claude still writes under HOME",
-    "sandbox_in_settings": true,
-    "created_under_empty_home": [
-      ".claude/",
-      ".claude/ssh/",
-      ".config/",
-      ".config/anthropic/",
-      ".npm/",
-      ".npm/_logs/",
-      ".npm/_logs/<timestamped file>",
-      "Library/",
-      "Library/Caches/",
-      "Library/Caches/claude-cli-nodejs/"
-    ]
+    "with_sandbox_block": {
+      "sandbox_in_settings": true,
+      "created_under_empty_home": [
+        ".claude/",
+        ".claude/ssh/ (empty)",
+        ".config/",
+        ".config/anthropic/ (empty)",
+        ".npm/",
+        ".npm/_logs/",
+        ".npm/_logs/<timestamped file>",
+        "Library/",
+        "Library/Caches/",
+        "Library/Caches/claude-cli-nodejs/",
+        "Library/Caches/claude-cli-nodejs/<project-slug>/",
+        "Library/Caches/claude-cli-nodejs/<project-slug>/mcp-logs-isd/",
+        "Library/Caches/claude-cli-nodejs/<project-slug>/mcp-logs-isd/<timestamped file>"
+      ]
+    },
+    "without_sandbox_block": {
+      "sandbox_in_settings": false,
+      "created_under_empty_home": [
+        "Library/",
+        "Library/Caches/",
+        "Library/Caches/claude-cli-nodejs/",
+        "Library/Caches/claude-cli-nodejs/<project-slug>/",
+        "Library/Caches/claude-cli-nodejs/<project-slug>/mcp-logs-isd/",
+        "Library/Caches/claude-cli-nodejs/<project-slug>/mcp-logs-isd/<timestamped file>"
+      ]
+    }
+  },
+  "sandbox_notice": {
+    "with_ssh_and_aws_folders": {
+      "empty_ssh_and_aws_in_home": true,
+      "first_run_printed_a_notice": true,
+      "second_run_printed_a_notice": false
+    },
+    "without": {
+      "empty_ssh_and_aws_in_home": false,
+      "first_run_printed_a_notice": false,
+      "second_run_printed_a_notice": false
+    }
   },
   "signals_idle": {
     "SIGINT": {
       "exit": 0,
-      "seconds": 0.31,
+      "seconds": 0.3,
       "group_gone": true
     },
     "SIGTERM": {
       "exit": 143,
-      "seconds": 0.29,
+      "seconds": 0.28,
       "group_gone": true
     },
     "SIGHUP": {
       "exit": 129,
-      "seconds": 0.51,
+      "seconds": 0.29,
       "group_gone": true
     },
     "SIGTERM-group": {
       "exit": 143,
-      "seconds": 0.29,
+      "seconds": 0.27,
       "group_gone": true
     },
     "stdin-closed": {
       "exit": 0,
-      "seconds": 0.31,
+      "seconds": 0.28,
       "group_gone": true
     }
   },
@@ -415,13 +443,14 @@
     "runs": 20,
     "initialize_seconds": {
       "median": 0.094,
-      "p95_nearest_rank": 0.1,
+      "p95_nearest_rank": 0.099,
       "max": 0.101
     },
     "memory_method": "ps resident size added up over the process group: it counts pages that processes share in each of them, so it is an upper bound, not the footprint",
     "idle_group_rss_sum_mb": {
-      "median": 151.9,
-      "max": 152.1
+      "median": 151.8,
+      "max": 152.2
     }
-  }
+  },
+  "claude_starts": 111
 }

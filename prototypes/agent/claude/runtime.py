@@ -40,13 +40,16 @@ MODEL_ALIASES = ("haiku", "fable", "no-such-model")
 # What an app started from the macOS Finder gets: no login shell, no Homebrew, no npm.
 FINDER_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 
-# The version this prototype was written against, and the range it proposes.
+# The version this prototype was written against, and the range it proposes: refuse
+# anything that is not `2.x` and anything below the floor; call 2.1.341 and later in
+# `2.1` "tested"; show a "not tested" notice, and do not refuse, for every other 2.x.
 TESTED_VERSION = (2, 1, 341)
 # One tested version cannot set a floor. The lowest release this prototype can argue for
 # is the one that added MCP tools marked `requiresUserInteraction`, which the approvals
 # row relies on (Claude Code permissions documentation: "v2.1.292 or later").
 MINIMUM_VERSION = (2, 1, 292)
-SUPPORTED_BELOW = (2, 2, 0)  # an untested minor version is a warning, not a refusal
+SUPPORTED_MAJOR = 2
+TESTED_BELOW = (2, 2, 0)  # the tested range is TESTED_VERSION <= version < TESTED_BELOW
 
 
 class UnsafeConfigDir(RuntimeError):
@@ -121,6 +124,12 @@ def version_problems(version: tuple[int, int, int] | None) -> list[str]:
     """Why a version is refused (empty list: accepted, maybe with the notice below)."""
     if version is None:
         return ["The version output was not recognised."]
+    if version[0] != SUPPORTED_MAJOR:
+        return [
+            "Claude Code "
+            + ".".join(map(str, version))
+            + f" is not a {SUPPORTED_MAJOR}.x release, which is all Studio is written for."
+        ]
     if version < MINIMUM_VERSION:
         return [
             "Claude Code "
@@ -133,8 +142,12 @@ def version_problems(version: tuple[int, int, int] | None) -> list[str]:
 
 
 def version_notice(version: tuple[int, int, int] | None) -> str | None:
-    """A warning for a version newer than the one tested."""
-    if version is not None and version >= SUPPORTED_BELOW:
+    """A "not tested" notice for an accepted version outside the tested range."""
+    if version is None or version[0] != SUPPORTED_MAJOR or version < MINIMUM_VERSION:
+        return None  # refused, not merely untested
+    if version < TESTED_VERSION:
+        return "This Claude Code is older than the versions Studio was tested with."
+    if version >= TESTED_BELOW:
         return "This Claude Code is newer than the versions Studio was tested with."
     return None
 
@@ -237,15 +250,18 @@ def check_test_home(config_dir: Path) -> Path:
 
 
 def check_scratch(scratch: Path) -> Path:
-    """A folder the harness writes into must not be, or lie inside, a real configuration
-    folder, and must not be the home folder the shell started with."""
+    """A folder the harness writes into must not be, hold or lie inside a real
+    configuration folder (the same refusal as for the test home), and must not be the home
+    folder the shell started with."""
     resolved = scratch.resolve()
     for place in _real_places():
         place = place.resolve()
-        if resolved == place or place in resolved.parents:
-            raise UnsafeConfigDir(
-                "The scratch folder lies inside a real configuration."
-            )
+        if (
+            _same_place(resolved, place)
+            or place in resolved.parents
+            or resolved in place.parents
+        ):
+            raise UnsafeConfigDir("The scratch folder overlaps a real configuration.")
     for home in {os.environ.get("HOME", ""), str(Path.home())} - {""}:
         if _same_place(resolved, Path(home)):
             raise UnsafeConfigDir("The scratch folder is the home folder.")
@@ -299,12 +315,26 @@ def inherited_claude_variables() -> list[str]:
     return sorted(k for k in os.environ if k.startswith(("CLAUDE", "ANTHROPIC")))
 
 
+# How many times this process has started the executable under test. Every start goes
+# through `discover` (`--version`), `auth_status`, `Harness.run_text` or `start_client`,
+# and each calls `count_start`; a test checks the count against what a stand-in saw.
+claude_starts = 0
+
+
+def count_start() -> None:
+    global claude_starts
+    claude_starts += 1
+
+
 def candidate_names() -> list[str]:
     """On Windows the native `claude.exe` is preferred to the npm `claude.cmd` shim."""
     return ["claude.exe", "claude.cmd"] if sys.platform == "win32" else ["claude"]
 
 
 def _known_locations() -> list[Path]:
+    """Where an installer puts `claude`. They are only looked at: `_usable` asks the file
+    system whether each is a file that can be run (`stat` and `access`). Nothing is opened,
+    started or written, and `~/.claude/local/claude` is the only one inside `~/.claude`."""
     home = Path.home()
     return [
         home / ".local" / "bin" / "claude",
@@ -323,7 +353,14 @@ def _tilde(path: Path | str) -> str:
 
 
 def login_shell_path(timeout: float = 5.0) -> str | None:
-    """PATH as the user's login shell sets it (`-l`, not `-i`, so no rc file runs)."""
+    """PATH as the user's login shell sets it (`-l`, not `-i`, so no rc file runs).
+
+    This is the one start in this module that does not use the harness's environment, on
+    purpose: the question is what the person's own login shell gives a program, so it
+    runs the account's login shell with the real `HOME` and the Finder `PATH`, and the
+    shell reads its login profile files (`/etc/profile`, `~/.zprofile` or `~/.profile`)
+    and runs whatever they run. Nothing here starts `claude`, and this function itself
+    writes nothing and reads no Claude Code file."""
     if sys.platform == "win32":
         return None
     import pwd  # not available on Windows
@@ -396,10 +433,18 @@ def _is_native(path: Path) -> bool | None:
 def discover(
     configured: Path | None = None,
     *,
+    env: Mapping[str, str],
     search_path: str | None = FINDER_PATH,
-    env: Mapping[str, str] | None = None,
 ) -> RuntimeStatus:
-    """ADR 0002's `discover`. `env` is the environment for `--version` (a bare one)."""
+    """ADR 0002's `discover`.
+
+    `env` is the environment `claude --version` runs in, and it has no default: a start
+    without one would give the child the caller's whole environment, which has no
+    `CLAUDE_CONFIG_DIR` and the real `HOME`, so the CLI would use the real `~/.claude`.
+    Build it with `child_environment` (the harness does: `Harness.env`). Looking for the
+    executable starts nothing of Claude Code: see `find_executable`, `login_shell_path`
+    and `_known_locations` for exactly what is run, read and looked at.
+    """
     status = RuntimeStatus()
     executable, status.candidates = find_executable(configured, search_path)
     if executable is None:
@@ -410,6 +455,7 @@ def discover(
     status.installed = True
     status.executable = executable
     status.native_binary = _is_native(executable)
+    count_start()
     try:
         result = subprocess.run(
             [str(executable), "--version"],
@@ -418,7 +464,7 @@ def discover(
             text=True,
             timeout=20,
             stdin=subprocess.DEVNULL,
-            env=dict(env) if env is not None else {"PATH": FINDER_PATH},
+            env=dict(env),
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         status.problems.append(f"`claude --version` failed: {type(exc).__name__}.")
@@ -432,7 +478,7 @@ def discover(
     notice = version_notice(parsed)
     if notice:
         status.problems.append(notice)
-    status.supported = parsed is not None and parsed >= MINIMUM_VERSION
+    status.supported = parsed is not None and not version_problems(parsed)
     return status
 
 
@@ -440,6 +486,7 @@ def auth_status(
     executable: Path, env: Mapping[str, str], timeout: float = 20.0
 ) -> AuthStatus:
     """`claude auth status` (JSON), read-only. Exit code 1 means signed out, not failure."""
+    count_start()
     result = subprocess.run(
         [str(executable), "auth", "status"],
         check=False,

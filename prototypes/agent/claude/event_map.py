@@ -79,7 +79,11 @@ DELTA_KINDS = frozenset(
 # (type, subtype) -> kinds. A subtype of None means the message has none.
 MESSAGE_KINDS: dict[tuple[str, str | None], tuple[str, ...]] = {
     # Startup and session state
-    ("system", "init"): ("session.state",),  # the runtime-config notice is the core's
+    # `init` comes with the first user message, when a turn is starting: it names the
+    # model, permission mode and servers, and says nothing about whether the session is
+    # idle. The state comes from `initialize` (`session_state`) and from the change
+    # notice. The runtime-config notice is the core's.
+    ("system", "init"): ("session.state",),
     ("system", "session_state_changed"): ("session.state",),
     ("system", "status"): ("notice",),
     # Notices
@@ -146,9 +150,11 @@ MESSAGE_KINDS: dict[tuple[str, str | None], tuple[str, ...]] = {
     ("control_request", "hook_callback"): ("provider",),
     ("control_request", "elicitation"): ("provider",),
     ("control_cancel_request", None): ("provider",),
-    # Answers to our own requests carry no session event.
-    ("control_response", "success"): ("provider",),
-    ("control_response", "error"): ("error",),
+    # Answers to the adapter's own requests are not the agent's errors: a refused
+    # `interrupt` or an unknown request is a `provider` event for the adapter to read. The
+    # answer to `initialize` also carries the state the session is in.
+    ("control_response", "success"): ("provider", "session.state"),
+    ("control_response", "error"): ("provider",),
 }
 
 # Content blocks of an assistant message that have no kind of their own.
@@ -220,12 +226,15 @@ def normalise(
             raise UnknownMessage(f"no row for message type {key}")
         return [("provider", {"message": message})]
     out: list[tuple[str, Json]] = []
-    if key == ("system", "init"):
+    if key == ("system", "session_state_changed"):
+        out.append(("session.state", {"state": message.get("state")}))
+    elif kind == "control_response":
+        out += _control_response(message)
+    elif key == ("system", "init"):
         out.append(
             (
                 "session.state",
                 {
-                    "state": "idle",
                     "model": message.get("model"),
                     "permission_mode": message.get("permissionMode"),
                     "mcp_servers": message.get("mcp_servers"),
@@ -266,7 +275,8 @@ def normalise(
                 },
             )
         )
-        # `subtype` is `success` even for a failed turn: read the other fields.
+        # The signed-out failure (`no_credential`) has `subtype` `success` and `is_error`
+        # true: read the other fields.
         out.append(
             (
                 "turn.ended",
@@ -277,7 +287,10 @@ def normalise(
                 },
             )
         )
-        if message.get("is_error"):
+        # An API failure was announced by its own synthetic assistant message, which gave
+        # the `error`: a second one here would show it twice. Any other failed turn (a
+        # tool that failed, `error_max_turns`, a budget) has no such message.
+        if message.get("is_error") and message.get("terminal_reason") != "api_error":
             out.append(("error", {"text": message.get("result")}))
     else:
         for mapped in table_kinds(message):
@@ -285,17 +298,37 @@ def normalise(
     return out
 
 
+def _control_response(message: Json) -> list[tuple[str, Json]]:
+    """The answer to one of the adapter's requests: a `provider` event, and the session's
+    state if it is in the answer (`initialize` returns `session_state`)."""
+    out: list[tuple[str, Json]] = [("provider", {"message": message})]
+    response = message.get("response")
+    inner = response.get("response") if isinstance(response, dict) else None
+    if isinstance(inner, dict) and inner.get("session_state"):
+        out.append(("session.state", {"state": inner["session_state"]}))
+    return out
+
+
 def _assistant(
     message: Json, tool_names: dict[str, str], strict: bool
 ) -> list[tuple[str, Json]]:
     out: list[tuple[str, Json]] = []
-    if message.get("error"):
+    if message.get("error") or message.get("is_api_error_message"):
+        # The CLI's own message about a failure of the request (model `<synthetic>`): the
+        # text in it is the error, not something the agent said, so it is one `error`
+        # and no `message.completed`.
+        texts = [b.get("text") for b in _blocks(message) if b.get("type") == "text"]
         out.append(
             (
                 "error",
-                {"code": message.get("error"), "api_error": message.get("api_error")},
+                {
+                    "code": message.get("error"),
+                    "api_error": message.get("api_error"),
+                    "text": " ".join(str(t) for t in texts if t) or None,
+                },
             )
         )
+        return out
     for block in _blocks(message):
         block_type = block.get("type")
         if block_type == "text":

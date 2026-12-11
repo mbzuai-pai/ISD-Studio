@@ -9,13 +9,27 @@ macOS and Linux. Windows is not tested.
 
 ## What it will not do
 
-- It never starts `claude` unless `CLAUDE_CONFIG_DIR` is the isolated test folder named
-  by `ISD_A03_TEST_HOME`, and the guard checks more than that path. It also refuses
-  unless the folder holds the marker file `.isd-a03-test-home`, which only
-  `mark-test-home` writes and which names that very folder. It refuses a folder that is,
-  lies inside, holds or links to the real `~/.claude`, `~/.config/claude`, the
-  `CLAUDE_CONFIG_DIR` the shell started with, or the `HOME` the shell started with. A
-  mis-set or unset variable therefore fails closed: no marker, no start.
+- It gives every start of `claude` its environment through one function
+  (`harness.guarded_environment`): the session clients, the one-shot runs, `claude
+  --version` and `claude auth status` (`discover` and `auth_status` take the environment as
+  a required argument), and the runtime that `service_standin` starts. That environment
+  has `CLAUDE_CONFIG_DIR` set to the isolated test folder named by `ISD_A03_TEST_HOME`,
+  and the guard checks more than that path. It also refuses unless the folder holds the
+  marker file `.isd-a03-test-home`, which only `mark-test-home` writes and which names
+  that very folder. It refuses a folder that is, lies inside, holds or links to the real
+  `~/.claude`, `~/.config/claude`, the `CLAUDE_CONFIG_DIR` the shell started with, or
+  the `HOME` the shell started with (and a scratch folder that is, holds or lies inside
+  any of them). A mis-set or unset variable therefore fails closed: no marker, no start.
+  A test starts a stand-in `claude` through each path and reads what the child received.
+- What is not in that environment: the lookup of the login shell's `PATH`
+  (`runtime.login_shell_path`) runs the account's own login shell, `-l -c`, with the real
+  `HOME` and the Finder's `PATH`, so the shell reads its login profile files and runs
+  whatever they run. It starts no `claude`. The lookup of the usual install folders only
+  asks the file system whether each is a runnable file.
+- If the owner signs in with `CLAUDE_CONFIG_DIR=<the test folder>` exported in the same
+  shell that then runs the harness, the harness refuses to start, because it treats the
+  inherited `CLAUDE_CONFIG_DIR` as a real configuration. It fails closed: sign in from one
+  shell, and run the harness from a fresh one.
 - It builds the child's environment from nothing: `PATH`, `HOME`, `LANG` (fixed to
   `en_US.UTF-8`, not inherited), `TZ` (`UTC`, so no local time is written), `TMPDIR`,
   `CLAUDE_CONFIG_DIR` and the variables a case names. It drops every inherited
@@ -37,6 +51,13 @@ The scripts read three variables, so no path is written in any file:
 | `ISD_A03_TEST_HOME` | The isolated Claude configuration folder. Required. |
 | `ISD_A03_SCRATCH` | A folder for fake projects, logs and raw recordings. Required. |
 | `ISD_A03_CLAUDE` | The `claude` executable. Optional; discovery is tried if it is unset. |
+
+A fourth variable is not set by hand: `ISD_A03_RECORDING_MACHINE=1`, which the scripts
+that make recordings (`probe_signed_out`, `rescrub`, `save_fixture`, `save_json`) set for
+themselves. It switches on the leak checks that ask this machine for its own names (the
+programs that run, the installed apps, the login shell, the time zone, the locale, the
+computer's names and the owner's full name). It is off in the tests and in CI, so the
+test suite gives the same result on every machine.
 
 From the repository root, after `uv sync --locked --extra runtime`:
 
@@ -62,10 +83,10 @@ table before it is added.
 | Module | Model turns | Starts `claude`? | Writes, and where | Needs the test folder? | Depends on |
 | --- | --- | --- | --- | --- | --- |
 | `prototypes.agent.claude.runtime mark-test-home` | 0 | No | One file, `.isd-a03-test-home`, in `$ISD_A03_TEST_HOME`. Nothing else. | The folder must exist. It is the step that makes the folder usable. | `ISD_A03_TEST_HOME` only. Run once. |
-| `prototypes.agent.claude.probe_signed_out` | 0 | Yes, about 150 times (`--version`, `auth status`, stdin-only runs, the flag matrix). Each exits without a model call because the folder is signed out. | **Overwrites the recordings** in `tests/fixtures/agent/claude/`, scrubbed, including `signed-out-results.json`. Raw, unscrubbed results, logs, fake projects and each child's own `HOME` go to `$ISD_A03_SCRATCH`. `claude` itself writes caches into the test folder and into the scratch `HOME`s, never into the real `~/.claude`. At its end it runs the tests' leak check over the recordings it wrote. | Yes: marked, and **signed out**. It refuses to run if `claude auth status` says signed in. | The three variables, a `claude` executable, the marker, `isd_standin_server.py`. |
+| `prototypes.agent.claude.probe_signed_out` | 0 | Yes: `--version`, `auth status`, stdin-only runs, the flag matrix, and the sandbox-notice runs in fresh folders. The count of starts is in `signed-out-results.json` (`claude_starts`). Each exits without a model call because the folder is signed out, and the script asks `claude auth status` again before every phase that sends a message and stops if the answer is no longer "signed out". | **Overwrites the recordings** in `tests/fixtures/agent/claude/`, scrubbed, including `signed-out-results.json`. Raw, unscrubbed results, logs, fake projects and each child's own `HOME` go to `$ISD_A03_SCRATCH`. `claude` itself writes caches into the test folder and into the scratch `HOME`s, never into the real `~/.claude`. At its end it runs the tests' leak check over the recordings it wrote. | Yes: marked, and **signed out**. It refuses to run if `claude auth status` says signed in. | The three variables, a `claude` executable, the marker, `isd_standin_server.py`. |
 | `prototypes.agent.claude.rescrub` | 0 | One `claude --version` (discovery), nothing else | Rewrites the committed recordings in place, only where the scrubber now changes something. At its end it runs the same leak check as the tests, on this machine. | Marked folder, either sign-in state. | The recordings that `probe_signed_out` made, and the three variables. |
 | `prototypes.agent.claude.check_standin` | 0 | No. It starts the stand-in MCP server and talks to it with the MCP client. | Nothing, apart from a temporary folder it deletes. With `--record` it writes `standin-server-results.json` into the recordings. `--long` adds a 65-second tool call. | No | `uv sync --extra runtime`. Nothing from other scripts. |
-| `prototypes.agent.claude.check_plumbing` | 0 | No. It starts the replay stand-in `fake_claude.py`, a Python script, and a local uvicorn on 127.0.0.1 for the relay. | Nothing, apart from a temporary folder it deletes. With `--record` it writes `replay-plumbing-results.json` into the recordings. | No | The `replay/synthetic-*.jsonl` files, `fake_claude.py`, `service_standin.py`, `uvicorn`. |
+| `prototypes.agent.claude.check_plumbing` | 0 | No. It starts the replay stand-in `fake_claude.py`, a Python script, and a local uvicorn on 127.0.0.1 for the relay. Its "SIGKILL the service" check starts `service_standin`, which starts the stand-in in the guarded environment. | Nothing, apart from a temporary folder it deletes. With `--record` it writes `replay-plumbing-results.json` into the recordings. | `ISD_A03_TEST_HOME` and `ISD_A03_SCRATCH`, for the service stand-in; it stops before anything starts if they are not set. | The `replay/synthetic-*.jsonl` files, `fake_claude.py`, `service_standin.py`, `uvicorn`. |
 | `pytest tests/test_agent_fixtures_claude.py` | 0 | No (it starts the replay stand-in) | Only pytest's temporary folders. | No, and none of the three variables. | The recordings in `tests/fixtures/agent/claude/` that the probe wrote, the replay files and ADR 0002. |
 
 None of the scripts needs the signed-in test folder in phase 1; `probe_signed_out` needs
@@ -79,7 +100,15 @@ only to see what the CLI accepts; no turn runs on them.
 
 The user, host and home checks in the tests read the name of the machine that runs them,
 so they find the recording machine's own names only on that machine. That is why
-`probe_signed_out` and `rescrub` run the same check at their end.
+`probe_signed_out` and `rescrub` run the same check at their end. The checks that need to
+ask the machine more (programs, apps, login shell, zone, locale, computer and owner names)
+run only where `ISD_A03_RECORDING_MACHINE` is set, which the recording scripts do; the
+tests plant fixed, made-up names instead.
+
+**Known gaps of the leak check** (none of them is checked, and none was seen in a
+recording): an app name of one word inside a longer string; a provider ID shorter than 16
+characters or with no digit; a clock time with no date; a path split across two different
+content blocks. A split across text deltas of one block is joined and checked.
 
 What the recordings keep of the owner's installation: nothing that names it. The lists of
 skills, plugins, agents, slash commands and non-Studio MCP servers in `init` and

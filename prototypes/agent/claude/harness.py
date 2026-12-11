@@ -10,18 +10,20 @@ No path is written in this file. The scripts read three variables:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from . import runtime
-from .scrub import MachineNames, Scrubber, content_problems
+from .scrub import MachineNames, Scrubber, content_problems, enable_machine_checks
 from .stream_client import ClaudeProcess, SessionSpec, StreamMessage, build_argv
 
 Json = dict[str, Any]
@@ -40,6 +42,30 @@ def need(name: str) -> Path:
     return Path(value)
 
 
+def guarded_environment(
+    test_home: Path,
+    scratch: Path,
+    *,
+    path: str,
+    extra: dict[str, str] | None = None,
+    home: Path | None = None,
+) -> dict[str, str]:
+    """The environment of every `claude` this harness starts, whatever it starts it for.
+
+    The marked test home as `CLAUDE_CONFIG_DIR`, a home of its own under the scratch
+    folder, a fixed locale and UTC, and nothing inherited (`runtime.child_environment`).
+    """
+    tmp = scratch / "tmp"
+    tmp.mkdir(parents=True, exist_ok=True)
+    return runtime.child_environment(
+        test_home,
+        path=path,
+        tmpdir=tmp,
+        home=home or scratch / "home",
+        extra=extra,
+    )
+
+
 @dataclass
 class Harness:
     test_home: Path
@@ -55,7 +81,12 @@ class Harness:
         if replay:
             return cls(test_home, scratch, [sys.executable, str(FAKE_CLAUDE)], project)
         named = os.environ.get("ISD_A03_CLAUDE")
-        status = runtime.discover(Path(named) if named else None)
+        # Even `claude --version` runs in the guarded environment (marked test home,
+        # scratch HOME); the Finder's PATH is what a Studio started from the Finder has.
+        status = runtime.discover(
+            Path(named) if named else None,
+            env=guarded_environment(test_home, scratch, path=runtime.FINDER_PATH),
+        )
         if status.executable is None:
             sys.exit("claude was not found: set ISD_A03_CLAUDE to its path.")
         return cls(test_home, scratch, [str(status.executable)], project)
@@ -69,14 +100,8 @@ class Harness:
     def env(
         self, extra: dict[str, str] | None = None, *, home: Path | None = None
     ) -> dict[str, str]:
-        tmp = self.scratch / "tmp"
-        tmp.mkdir(parents=True, exist_ok=True)
-        return runtime.child_environment(
-            self.test_home,
-            path=self.path(),
-            tmpdir=tmp,
-            home=home or self.scratch / "home",
-            extra=extra,
+        return guarded_environment(
+            self.test_home, self.scratch, path=self.path(), extra=extra, home=home
         )
 
     def spec(self, **changes: Any) -> SessionSpec:
@@ -110,6 +135,7 @@ class Harness:
         extra: dict[str, str] | None = None,
     ) -> tuple[int, str, str, float]:
         """One synchronous run: exit code, stdout, stderr and seconds."""
+        runtime.count_start()
         started = time.monotonic()
         result = subprocess.run(
             [*self.claude, *args],
@@ -134,13 +160,55 @@ class LeakInRecording(Exception):
     """A recording that was about to be written still names this machine or its owner."""
 
 
+@contextlib.contextmanager
+def test_home_is(config: Path) -> Iterator[None]:
+    """Name another throwaway folder as the test home, for the block only.
+
+    A notice that `claude` prints once per configuration folder can only be seen again in
+    a fresh folder. The folder still has to be marked and to pass every refusal of
+    `check_test_home`; this only changes which folder `ISD_A03_TEST_HOME` names.
+    """
+    previous = os.environ.get(runtime.TEST_HOME_VAR)
+    os.environ[runtime.TEST_HOME_VAR] = str(config)
+    try:
+        yield
+    finally:
+        if previous is None:
+            os.environ.pop(runtime.TEST_HOME_VAR, None)
+        else:
+            os.environ[runtime.TEST_HOME_VAR] = previous
+
+
+def fresh_harness(base: Harness, name: str) -> Harness:
+    """A harness with a configuration folder, scratch folder and home of its own.
+
+    Everything is under `base.scratch/fresh/<name>` (made new each time), and the
+    configuration folder is marked like the real test home. Run it inside
+    `with test_home_is(fresh.test_home):`.
+    """
+    root = base.scratch / "fresh" / name
+    if root.exists():
+        shutil.rmtree(root)  # a folder this function made, under the scratch folder
+    runtime.check_scratch(root)
+    config = root / "config"
+    config.mkdir(parents=True)
+    project = root / "projects" / "demo"
+    project.mkdir(parents=True)
+    with test_home_is(config):
+        runtime.mark_test_home(config)
+    return Harness(config, root, base.claude, project)
+
+
 def save_fixture(name: str, content: str) -> Path:
     """Write a recording, after the same check the tests make, on this machine.
 
     Nothing is written when the check finds anything, so a leak never reaches the
-    working tree, let alone a commit. The check reads the programs that run here, the
-    apps installed here and the shell, time zone and locale now, and stores none of it.
+    working tree, let alone a commit. Writing a recording means this is the recording
+    machine, so the machine's own checks are switched on (`enable_machine_checks`): the
+    programs that run here, the apps installed here, the shell, time zone, locale and the
+    names a person gave the computer are read now, and none of it is stored.
     """
+    enable_machine_checks()
     text = content if content.endswith("\n") or not content else content + "\n"
     problems = content_problems(name, text, MachineNames.now())
     if problems:
@@ -154,10 +222,16 @@ def save_fixture(name: str, content: str) -> Path:
     return path
 
 
+def save_json(name: str, document: Any, scrubber: Scrubber | None = None) -> Path:
+    """Scrub a document, then save it: no JSON recording is written as it came."""
+    enable_machine_checks()
+    cleaner = scrubber if scrubber is not None else Scrubber()
+    return save_fixture(name, json.dumps(cleaner.data(document), indent=2))
+
+
 def record_checks(name: str, stand_in: str, checks: list[Json], extra: Json) -> Path:
     """Save a check script's results, scrubbed, as a fixture so the evidence is checkable."""
-    document = {"what_ran": stand_in, "checks": checks, **extra}
-    return save_fixture(name, json.dumps(Scrubber().data(document), indent=2))
+    return save_json(name, {"what_ran": stand_in, "checks": checks, **extra})
 
 
 def jsonl(scrubber: Scrubber, lines: list[str]) -> str:
@@ -274,6 +348,7 @@ async def start_client(
         cwd=spec.cwd,
         log_path=harness.raw(log) if log else None,
     )
+    runtime.count_start()
     await client.start()
     return client
 

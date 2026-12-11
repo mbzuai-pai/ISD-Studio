@@ -107,6 +107,35 @@ def time_zone_names() -> set[str]:
     return {name for name in found if name not in {"UTC", "GMT", "Z", "Etc/UTC", "UCT"}}
 
 
+def personal_names() -> set[str]:
+    """What names the person: the computer's display name, its local host name and the
+    account's full name. On macOS the first two are what a person typed in Settings, and
+    are often "<first name>'s MacBook"."""
+    found: set[str] = set()
+    if sys.platform == "darwin":
+        for key in ("ComputerName", "LocalHostName"):
+            try:
+                out = subprocess.run(
+                    ["scutil", "--get", key],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    stdin=subprocess.DEVNULL,
+                ).stdout.strip()
+            except (OSError, subprocess.TimeoutExpired):
+                out = ""
+            found.add(out)
+    if sys.platform != "win32":
+        import pwd  # not available on Windows
+
+        try:
+            found.add(pwd.getpwuid(os.getuid()).pw_gecos.split(",")[0].strip())
+        except KeyError:
+            pass
+    return {name for name in found if len(name) >= 3}
+
+
 def locales() -> set[str]:
     """Locale names this machine or the shell sets, apart from the ones every machine has."""
     found = {

@@ -2,7 +2,8 @@
 
 Use it after the scrubber learns another form of a leak. Scrubbing twice changes
 nothing that is already a placeholder, so session identifiers and the rest of a
-recording stay as they were. It makes no model call and runs no `claude`. It needs the
+recording stay as they were. It makes no model call and starts no `claude` but the
+`--version` of discovery, in the guarded environment. It needs the
 same three variables as the probe (see README.md) so that it knows which folders to
 hide, and it ends with the same check as the tests, on this machine. Run from the
 repository root:
@@ -15,10 +16,11 @@ from __future__ import annotations
 import json
 
 from .harness import FIXTURES, Harness
-from .scrub import folder_problems
+from .scrub import enable_machine_checks, folder_problems
 
 
 def main() -> int:
+    enable_machine_checks()  # this is the recording machine: ask it for its own names
     scrubber = Harness.from_environment().scrubber()
     changed = 0
     for path in sorted(FIXTURES.iterdir()):

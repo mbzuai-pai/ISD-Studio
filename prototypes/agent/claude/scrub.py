@@ -227,7 +227,7 @@ DATETIME = re.compile(
     r"\d{4}-\d{2}-\d{2}[T _]\d{2}[:_-]\d{2}(?:[:_-]\d{2}(?:[.,_]\d+)?)?"
     r"(?P<zone> ?(?:Z|UTC|GMT|[+-]\d{2}(?::?\d{2})?))?(?![A-Za-z0-9])"
 )
-# `Fri, 11 Dec 2026 08:10:21 +0400` and `Fri Dec 11 08:10:21 +04 2026`.
+# `Fri, 02 Jan 2026 03:04:05 +0530` and `Fri Jan  2 03:04:05 +05 2026`.
 WEEKDAY_TIME = re.compile(
     r"\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*,? +"
     r"(?:\d{1,2} +[A-Za-z]{3}|[A-Za-z]{3} +\d{1,2}) +(?:\d{4} +)?\d{2}:\d{2}(?::\d{2})?"
@@ -237,6 +237,10 @@ WEEKDAY_TIME = re.compile(
 LOCALE_SHAPE = re.compile(r"(?<![A-Za-z0-9_])[a-z]{2,3}_[A-Z]{2}(?:\.[A-Za-z0-9-]+)?\b")
 # `SHELL=/bin/…`, as an environment listing or a command line writes the login shell.
 SHELL_ASSIGNMENT = re.compile(r"\bSHELL=(?!<shell>)\S+")
+# A shell started as a login shell, as `/bin/zsh -l -c …` writes it.
+SHELL_COMMAND = re.compile(
+    r"/(?:usr/)?(?:local/)?bin/(?:ba|z|fi|da|k|tc|c|a)?sh(?=\s+-[A-Za-z]*l)"
+)
 # Something that may be a zone of the time zone database: `Area/City`, `Etc/GMT-4`.
 ZONE_CANDIDATE = re.compile(
     r"(?<![A-Za-z0-9_/.+-])[A-Za-z][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+)+"
@@ -286,6 +290,9 @@ def _is_utc(time_text: str) -> bool:
 
 def _time(found: re.Match[str]) -> str:
     return found.group(0) if _is_utc(found.group(0)) else "<time>"
+
+
+PLACEHOLDER_UUID_PREFIX = "00000000-0000-4000-8000-"
 
 
 def is_placeholder_id(identifier: str) -> bool:
@@ -343,6 +350,25 @@ def environment_identifiers() -> list[str]:
     return sorted(set(found), key=len, reverse=True)
 
 
+# The checks that ask the machine (its programs, apps, login shell, time zone, locale and
+# the names a person gave it) mean something only on the machine that made a recording.
+# Anywhere else they would depend on who runs the test: a developer whose login shell is
+# `bash` would fail a README that has `bash` code fences. So they are off unless the
+# recording machine switches them on: `probe_signed_out`, `rescrub`, the `--record` of the
+# check scripts and `save_fixture` call `enable_machine_checks()`. Everywhere else only the
+# checks by shape run (`SHELL=…`, `/bin/zsh -l`, a local time, a locale name, a zone name).
+MACHINE_CHECKS_VAR = "ISD_A03_RECORDING_MACHINE"
+
+
+def enable_machine_checks() -> None:
+    """Switch the machine-derived checks on, for this process: it makes recordings."""
+    os.environ[MACHINE_CHECKS_VAR] = "1"
+
+
+def machine_checks_enabled() -> bool:
+    return os.environ.get(MACHINE_CHECKS_VAR) == "1"
+
+
 @dataclass(frozen=True)
 class MachineNames:
     """What the machine says about its owner, found when asked and kept for one run."""
@@ -352,6 +378,7 @@ class MachineNames:
     shells: frozenset[str] = frozenset()
     zones: frozenset[str] = frozenset()
     locales: frozenset[str] = frozenset()
+    personal: frozenset[str] = frozenset()  # computer name, local host name, full name
 
     def distinctive(self) -> frozenset[str]:
         """Program and app names that cannot be a word of ordinary text: they are found
@@ -368,13 +395,27 @@ class MachineNames:
 
     @classmethod
     def now(cls) -> MachineNames:
+        """Ask this machine, whoever runs this: use it only to make or check a recording."""
         return cls(
             programs=frozenset(machine.running_programs()),
             apps=frozenset(machine.installed_apps()),
             shells=frozenset(machine.login_shells()),
             zones=frozenset(machine.time_zone_names()),
             locales=frozenset(machine.locales()),
+            personal=frozenset(machine.personal_names()),
         )
+
+    @classmethod
+    def default(cls) -> MachineNames:
+        """The machine's names on the recording machine; nothing anywhere else."""
+        return cls.now() if machine_checks_enabled() else cls()
+
+
+def _person(name: str) -> re.Pattern[str]:
+    """A person's name as a whole word; a straight apostrophe also matches a curly one."""
+    plain = name.replace("\u2019", "'")
+    pattern = re.escape(plain).replace("'", "['\u2019]")
+    return re.compile(r"(?<![A-Za-z0-9])" + pattern + r"(?![A-Za-z0-9])", re.IGNORECASE)
 
 
 def _names(names: Iterable[str], *, minimum: int = 1) -> re.Pattern[str] | None:
@@ -545,11 +586,12 @@ class Scrubber:
         self._provider_ids: dict[str, str] = {}
         self._children: dict[str, str] = {}
         self.machine = (
-            machine_names if machine_names is not None else MachineNames.now()
+            machine_names if machine_names is not None else MachineNames.default()
         )
         self._zones = _names(self.machine.zones)
         self._locales = _names(self.machine.locales)
         self._shells = _names(self.machine.shells)
+        self._people = [_person(name) for name in sorted(self.machine.personal)]
         self._distinctive = _names(self.machine.distinctive())
         self._programs = (
             frozenset(
@@ -560,7 +602,7 @@ class Scrubber:
 
     def _uuid(self, found: re.Match[str]) -> str:
         text = found.group(0).lower()
-        if text.startswith("00000000-0000-4000-8000-"):
+        if text.startswith(PLACEHOLDER_UUID_PREFIX):
             return text  # already a placeholder: scrubbing twice changes nothing
         if text not in self._uuids:
             self._uuids[text] = f"00000000-0000-4000-8000-{len(self._uuids) + 1:012d}"
@@ -600,12 +642,15 @@ class Scrubber:
         value = ABSOLUTE.sub("<path>", value)
         for name in self.names:
             value = _word(name).sub("<host-or-user>", value)
+        for person in self._people:
+            value = person.sub("<host-or-user>", value)
         value = PROVIDER_ID.sub(self._provider_id, value)
         value = DATETIME.sub(_time, value)
         value = WEEKDAY_TIME.sub(_time, value)
         value = ZONE_CANDIDATE.sub(_zone, value)
         value = LOCALE_SHAPE.sub(_locale, value)
         value = SHELL_ASSIGNMENT.sub("SHELL=<shell>", value)
+        value = SHELL_COMMAND.sub("<shell>", value)
         if self._distinctive is not None:
             value = self._distinctive.sub("<program>", value)
         for pattern, label in (
@@ -866,8 +911,11 @@ def find_leaks(text: str, names: MachineNames | None = None) -> list[str]:
             found.group(0) in zone_database() for found in ZONE_CANDIDATE.finditer(form)
         ):
             note("a time zone name")
-        if SHELL_ASSIGNMENT.search(form):
+        if SHELL_ASSIGNMENT.search(form) or SHELL_COMMAND.search(form):
             note("a login shell")
+        for found in UUID.finditer(form):
+            if not found.group(0).lower().startswith(PLACEHOLDER_UUID_PREFIX):
+                note("a UUID that is not a placeholder")
         if ENCODED_PATH.search(form):
             note("a path written the way Claude Code names its project folders")
         if URL_PATH.search(form):
@@ -889,6 +937,9 @@ def find_leaks(text: str, names: MachineNames | None = None) -> list[str]:
             if pattern.search(form):
                 note(label)
         if names is not None:
+            for name in names.personal:
+                if _person(name).search(form):
+                    note("the name a person gave this computer, or their full name")
             for label, found_names in (
                 ("this machine's login shell", names.shells),
                 ("this machine's time zone", names.zones),
@@ -1107,11 +1158,12 @@ def content_problems(
 ) -> list[str]:
     """Everything wrong with the content of one recording: text leaks, then structure.
 
-    The user, host, home, program, app, shell, time zone and locale checks use values
-    read from the machine that runs them, so they can only catch the recording
-    machine's own names when run on that machine.
+    The user, host and home checks use values read from the machine that runs them. The
+    program, app, shell, time zone, locale and person's-name checks run only on the
+    recording machine (`enable_machine_checks`) or when `names` is given: elsewhere the
+    result must not depend on who runs it.
     """
-    names = names if names is not None else MachineNames.now()
+    names = names if names is not None else MachineNames.default()
     suffix = Path(name).suffix
     problems = find_leaks(text, names)
     documents: list[Any] = []
@@ -1124,11 +1176,15 @@ def content_problems(
         problems.append("not valid JSON")
     for document in documents:
         problems += structure_problems(document, names)
+        # What the file spells in escapes (`\u002f` for a slash) is read as the string it
+        # is: the text above saw the escapes, not the strings.
+        for string in _strings(document):
+            problems += find_leaks(string, names)
     if suffix == ".txt" and name not in STATIC_RECORDINGS:
         problems += machine_name_problems(text.splitlines(), names)
     if suffix == ".jsonl":
         problems += stream_problems(documents, names)
-    return problems
+    return list(dict.fromkeys(problems))
 
 
 def file_problems(path: Path, names: MachineNames | None = None) -> list[str]:
@@ -1140,7 +1196,7 @@ def folder_problems(
     folder: Path, names: MachineNames | None = None
 ) -> dict[str, list[str]]:
     """`file_problems` for every file of a folder of recordings; empty when all are clean."""
-    names = names if names is not None else MachineNames.now()
+    names = names if names is not None else MachineNames.default()
     found = {
         path.name: file_problems(path, names)
         for path in sorted(folder.iterdir())
