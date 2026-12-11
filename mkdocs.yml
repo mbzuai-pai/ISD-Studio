@@ -71,6 +71,6 @@ nav:
       - Glossary: glossary.md
       - Troubleshooting: troubleshooting.md
       - Licences: licensing.md
-  - Beta testing:
+  - Test reports:
       - Testing guide: beta.md
       - Triage record: beta-triage.md

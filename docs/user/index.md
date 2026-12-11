@@ -4,8 +4,8 @@ ISD Studio is a local workspace for scientific AI that you can inspect. It runs 
 
 Its first supported model family is [RiboLoop](https://github.com/mbzuai-pai/RiboLoop), a set of RNA foundation models with 1,300 released prediction heads and 11 sparse autoencoders. RiboLoop is optional and obtained separately under its own noncommercial licences; see [Licences](licensing.md).
 
-!!! warning "Pre-release software"
-    This guide describes the development version of ISD Studio on the `main` branch; version 1.0.0 is not released yet. Features, names and numbers can still change. A release candidate for 1.0.0, when there is one, is on the [releases page](https://github.com/mbzuai-pai/ISD-Studio/releases) as a pre-release, with desktop installers; [Install](install.md) also sets Studio up from source.
+!!! note "Version 1.0.0"
+    This guide describes ISD Studio 1.0.0, its first release. The desktop installers are on the [releases page](https://github.com/mbzuai-pai/ISD-Studio/releases), and [Install](install.md) also sets Studio up from source. The [changelog](https://github.com/mbzuai-pai/ISD-Studio/blob/main/CHANGELOG.md) lists what 1.0.0 includes and its known limits.
 
 ## What you can do
 
@@ -25,7 +25,7 @@ Each tutorial is built around an example project in the repository's [`examples`
 4. Before you report a result, read [What Studio checks, and what it cannot promise](checks.md).
 5. Use the [glossary](glossary.md) when a term is new to you.
 
-If something fails, see [Troubleshooting](troubleshooting.md). If you are testing a pre-release, see the [beta testing guide](beta.md).
+If something fails, see [Troubleshooting](troubleshooting.md). To test Studio and send a structured report, see the [testing guide](beta.md).
 
 ## Who builds it
 

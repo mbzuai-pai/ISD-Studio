@@ -7,7 +7,7 @@ This report records how ISD Studio's scientific results were checked against nam
 - **Release gate.** Exit 0 on both machines: 643 checks, 610 passed, none failed, 33 characterisations, none known, none not run. The ledgers are [results/](results/results.md) (Mac) and [results/cuda-final/](results/cuda-final/results.md) (Linux).
 - **Tests.** The full suite gave 798 passed and 37 skipped on both machines. The real-resource tests gave 148 passed and 19 skipped. The 19 need NumPy, PyTorch or scikit-learn, which Studio's own environment does not have; in a throwaway environment on the Mac, all of them passed (95 passed, none skipped, across their three files).
 - **Benchmark.** It ran on both machines, each otherwise idle at the start and end, so the timings are not provisional.
-- **Validated code is released code.** Between `9e1ba56` and `main` at `5313552`, `git diff --stat 9e1ba56..5313552 -- src tests/scientific packaging/check_scientific_validation.py packaging/check_scientific_reference.py` is empty. The whole diff is four files: the root `README.md` (1 line), `docs/development/release-checklist.md`, `docs/development/v2.0-plan.md` (new) and `tests/test_version.py` (1 line).
+- **Validated code is released code.** Between `9e1ba56` and `main` at `5313552`, `git diff --stat 9e1ba56..5313552 -- src tests/scientific packaging/check_scientific_validation.py packaging/check_scientific_reference.py` is empty. The whole diff is four files: the root `README.md` (1 line), `docs/development/release-checklist.md`, `docs/development/v2.0-plan.md` (new) and `tests/test_version.py` (1 line). For the 1.0.0 release commit, see [Released as 1.0.0](#released-as-100).
 
 Every discrepancy the validation found is now resolved, apart from two that change no result: D1, a precision effect accepted with labelling, and D7, a repeated download moved to after v1.0 ([#62](https://github.com/mbzuai-pai/ISD-Studio/issues/62)). See the [summary table](#summary).
 
@@ -626,6 +626,25 @@ On 2026-12-10, Studio 1.0.0-rc.1 at `9e1ba56` (`main`, with every fix above, inc
 **Validated code is released code.** `git diff --stat 9e1ba56..5313552` (`main` when this report was written) touches four files: the root `README.md` (1 line), `docs/development/release-checklist.md` (10 lines), `docs/development/v2.0-plan.md` (new) and `tests/test_version.py` (1 line). Restricted to `src`, `tests/scientific` and the two gate scripts, it is empty.
 
 GPU time for this run: 72 minutes.
+
+### Released as 1.0.0
+
+1.0.0 is released from the commit that [#90](https://github.com/mbzuai-pai/ISD-Studio/pull/90) adds to `main`. It differs from the validated commit `9e1ba56` only in version values, documentation, one test assertion and the demonstration data's version string. Under the paths that hold code, tests and the build, `git diff --stat 9e1ba56..HEAD -- src packaging tests/scientific apps .github` at that commit prints:
+
+```text
+ apps/desktop/package-lock.json         | 4 ++--
+ apps/desktop/package.json              | 2 +-
+ apps/desktop/src-tauri/Cargo.lock      | 2 +-
+ apps/desktop/src-tauri/Cargo.toml      | 2 +-
+ apps/desktop/src-tauri/tauri.conf.json | 2 +-
+ apps/desktop/src/fixture/runtime.ts    | 2 +-
+ 6 files changed, 7 insertions(+), 7 deletions(-)
+```
+
+- `package-lock.json`, `package.json`, `Cargo.lock`, `Cargo.toml` and `tauri.conf.json`: the version values, `1.0.0-rc.1` to `1.0.0`, set by `packaging/set_version.py`.
+- `runtime.ts`: the version string of the development preview's demonstration data (`software.isd_studio`, `0.5.0.dev0` to `1.0.0`), which only the interface tests and the guide's screenshots use.
+
+Outside those paths, `pyproject.toml` and `uv.lock` change the same version value (`1.0.0rc1` to `1.0.0`), and `tests/test_version.py` changes one assertion in the version script's own test ([#87](https://github.com/mbzuai-pai/ISD-Studio/pull/87)). Every other changed file is documentation: `README.md`, `CHANGELOG.md`, `mkdocs.yml`, or a file under `docs/`, which includes this report's evidence (its analysis scripts and results, none of which Studio or the build runs) and the guide's screenshot of the window.
 
 ## What was not verified
 
