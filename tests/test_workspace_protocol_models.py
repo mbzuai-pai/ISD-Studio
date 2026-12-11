@@ -16,14 +16,19 @@ from isd_workspace_protocol import (
     ERROR_HTTP_STATUS,
     Actor,
     Command,
+    CommandError,
     DatasetRecord,
     ErrorCode,
     Job,
     ProjectDetail,
+    RefError,
+    ResourceRef,
     Result,
     Revision,
+    Target,
     WorkspaceState,
     WorkspaceView,
+    parse_ref,
 )
 
 PROJECT = "6f1e2a40-3c5b-4d7e-8a19-0b2c4d6e8f10"
@@ -182,15 +187,20 @@ def test_the_workspace_state_is_the_adr_example() -> None:
     [
         {"kind": "agent"},
         {"kind": "person", "session": "s-1"},
-        {"kind": "stranger"},
+        {"kind": "studio", "session": "s-1"},
     ],
 )
-def test_an_actor_has_a_session_exactly_when_it_is_an_agent(
+def test_a_known_actor_has_a_session_exactly_when_it_is_an_agent(
     actor: dict[str, str],
 ) -> None:
     with pytest.raises(ValidationError):
         Actor.model_validate(actor)
     assert Actor.model_validate({"kind": "studio"}).session is None
+
+
+def test_an_actor_of_a_kind_a_newer_studio_added_is_read_as_it_is() -> None:
+    assert Actor.model_validate({"kind": "robot"}) == Actor(kind="robot")
+    assert Actor.model_validate({"kind": "robot", "session": "r-1"}).session == "r-1"
 
 
 def test_a_selection_id_is_current_or_a_ulid() -> None:
@@ -299,3 +309,193 @@ def test_the_job_shape_accepts_a_job_record() -> None:
         assert json.loads(job.model_dump_json()) == done
     finally:
         jobs.close()
+
+
+# --- Readers accept what a newer Studio may write ---------------------------------------
+#
+# ADR 0003 (sections 1 and 7): changes within a protocol version only add, and `invalid`
+# applies only to spelling and to checks made when a reference is created. So every model
+# that reads data accepts a kind, a nesting, a version form, an error code, a status, an
+# actor kind and a selection shape that it does not know, and the rest of the message
+# is read as usual.
+
+LATER_REFS = {
+    "kind": f"{ISD}/artifact/1/cell/2-3",
+    "nesting": f"{ISD}/dataset/7/row/3",
+    "version form": f"{ISD}/artifact/31?v=blake3:9c0d3e5f",
+    "root kind": "isd:notebook/4",
+}
+
+
+def later_state() -> dict[str, Any]:
+    body = state_body()
+    body["focus"] = {"uri": LATER_REFS["kind"], "label": "cell B2"}
+    body["open"].append({"ref": {"uri": LATER_REFS["nesting"]}, "viewer": "table"})
+    body["open"].append(
+        {
+            "ref": {"uri": LATER_REFS["root kind"]},
+            "viewer": "notebook",
+            "opened_by": {"kind": "robot", "session": "r-1"},
+        }
+    )
+    body["selection"]["items"].append({"uri": LATER_REFS["version form"]})
+    body["selection"]["shape"] = {"type": "polygon3d", "vertices": [[0, 0, 0]]}
+    body["marks"][0]["items"].append({"uri": LATER_REFS["kind"]})
+    body["marks"][0]["actor"] = {"kind": "robot"}
+    body["something_new"] = {"a": 1}
+    return body
+
+
+def test_a_state_a_newer_studio_wrote_is_read_with_each_unknown_part_marked() -> None:
+    state = WorkspaceState.model_validate(later_state())
+    # What this reader does not know is kept as written and can be told apart ...
+    assert state.focus is not None and state.focus.uri == LATER_REFS["kind"]
+    assert state.focus.label == "cell B2" and state.focus.parsed().unknown
+    assert [t.ref.parsed().unknown for t in state.open] == [False, False, True, True]
+    assert state.open[1].ref.uri == f"{ISD}/dataset/7"
+    assert state.open[2].ref.uri == LATER_REFS["nesting"]
+    assert state.open[3].ref.uri == LATER_REFS["root kind"]
+    assert state.open[3].opened_by == Actor(kind="robot", session="r-1")
+    assert state.selection is not None
+    assert state.selection.items[-1].uri == LATER_REFS["version form"]
+    assert state.selection.items[-1].parsed().unknown
+    assert state.selection.shape is None  # an unknown shape is no shape
+    assert state.marks[0].items[-1].uri == LATER_REFS["kind"]
+    assert state.marks[0].actor.kind == "robot"
+    # ... and the rest of the message is intact.
+    assert (state.state_rev, state.rev, state.follow_paused) == (17, 42, False)
+    assert state.open[0].ref.uri == f"{ISD}/artifact/31"
+    assert state.selection.id == "current" and state.selection.summary.startswith(
+        "18 nt"
+    )
+    assert state.selection.items[0].parsed().unknown is False
+    assert state.marks[0].id == ULID and state.marks[0].summary == "3 outliers"
+    # A reader that writes the state back does not rewrite what it did not understand.
+    written = state.model_dump(mode="json")
+    assert written["open"][2]["ref"]["uri"] == LATER_REFS["nesting"]
+
+
+def test_a_view_with_a_tab_it_does_not_know_is_read_but_its_revision_is_not_loose() -> (
+    None
+):
+    body = {
+        "revision": {"uri": f"{ISD}/?v=r42.k7m2q9xd"},
+        "state_rev": 17,
+        "focus": {"uri": LATER_REFS["kind"]},
+        "open": [{"ref": {"uri": LATER_REFS["nesting"]}, "viewer": "table"}],
+    }
+    view = WorkspaceView.model_validate(body)
+    assert view.open[0].ref.parsed().unknown and view.focus is not None
+    # The project revision is what the view names; a form this reader cannot read is not it.
+    body["revision"] = {"uri": f"{ISD}/?v=blake3:9c0d3e5f"}
+    with pytest.raises(ValidationError, match="bad_version|pinned at"):
+        WorkspaceView.model_validate(body)
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        {"status": "queued", "rev": None, "error": None},
+        {"status": "queued", "rev": None, "error": {"code": "later", "message": "x"}},
+        {"status": "rejected", "rev": None, "error": {"code": "quota", "message": "x"}},
+        {"status": "applied", "rev": 43, "error": None},
+    ],
+)
+def test_a_result_with_a_status_or_code_a_newer_studio_added_is_read(
+    result: dict[str, Any],
+) -> None:
+    body = {
+        "command": ULID,
+        "refs": [{"uri": LATER_REFS["kind"]}, {"uri": f"{ISD}/artifact/31?v={SHA}"}],
+        **result,
+    }
+    read = Result.model_validate(body)
+    assert read.status == result["status"] and read.rev == result["rev"]
+    assert read.refs[0].uri == LATER_REFS["kind"] and read.refs[0].parsed().unknown
+    assert read.refs[1].uri == f"{ISD}/artifact/31?v={SHA}"
+    if result["error"] is not None:
+        assert read.error is not None and read.error.code == result["error"]["code"]
+    # A rejection stays a rejection whatever its code, and a known status keeps its rule.
+    assert (read.status == "rejected") <= (read.error is not None)
+
+
+def test_an_unknown_error_code_is_still_a_rejection() -> None:
+    error = CommandError.model_validate({"code": "quota", "message": "full"})
+    assert error.code == "quota" and ERROR_HTTP_STATUS.get(error.code) is None
+    with pytest.raises(ValidationError, match="exactly when it is rejected"):
+        Result.model_validate(
+            {"command": ULID, "status": "rejected", "rev": None, "refs": [],
+             "error": None}
+        )  # fmt: skip
+
+
+def test_a_revision_with_an_actor_and_a_reference_it_does_not_know_is_read() -> None:
+    revision = Revision.model_validate(
+        {
+            "rev": 43,
+            "lineage": "k7m2q9xd",
+            "time": "2026-12-11T10:00:00Z",
+            "actor": {"kind": "robot"},
+            "command": None,
+            "op": "cells.edit",
+            "refs": [{"uri": LATER_REFS["kind"]}, {"uri": f"{ISD}/artifact/31"}],
+            "more": 2,
+            "observed_actor": {"kind": "robot", "session": "r-1"},
+        }
+    )
+    assert revision.actor.kind == "robot" and revision.more == 2
+    assert (
+        revision.refs[0].uri == LATER_REFS["kind"]
+        and revision.version == "r43.k7m2q9xd"
+    )
+
+
+def test_a_reference_is_never_looser_about_a_place_outside_the_project() -> None:
+    for uri in (
+        f"{ISD}/file/..%2F..%2Fx",
+        f"{ISD}/file/C%3A%2Fx",
+        f"{ISD}/file/a%5Cb",
+        f"{ISD}/cell/9/file/..%2Fx",
+        f"{ISD}/file/a%00b",
+    ):
+        with pytest.raises(ValidationError, match="bad_file_path"):
+            ResourceRef(uri=uri)
+        with pytest.raises(ValidationError, match="bad_file_path"):
+            WorkspaceState.model_validate({**state_body(), "focus": {"uri": uri}})
+    for uri in (f"{ISD}/cell/a%00b", f"{ISD}/dataset/7/record/a%00b"):
+        with pytest.raises(ValidationError, match="bad_id"):
+            ResourceRef(uri=uri)
+
+
+@pytest.mark.parametrize("uri", sorted(LATER_REFS.values()))
+def test_a_reference_being_created_is_checked_in_full(uri: str) -> None:
+    # Where a reference is created it is the full grammar: a reader's leniency stops there.
+    with pytest.raises(RefError):
+        parse_ref(uri)
+    with pytest.raises(ValidationError):
+        Target(uri=uri)
+    body = {
+        "protocol": 1,
+        "id": ULID,
+        "op": "artifacts.register",
+        "targets": [{"uri": uri}],
+    }
+    with pytest.raises(ValidationError):
+        Command.model_validate(body)
+    # The same text is accepted by a reader.
+    assert ResourceRef(uri=uri).uri == uri
+
+
+def test_a_command_stays_strict_in_every_part() -> None:
+    ok = {"protocol": 1, "id": ULID, "op": "artifacts.register"}
+    Command.model_validate(ok)
+    for change in (
+        {"protocol": 2},
+        {"protocol": "1"},
+        {"op": "later"},
+        {"targets": [{"uri": f"{ISD}/artifact/31", "later": 1}]},
+        {"targets": [{"uri": f"{ISD}/cell/9"}]},
+        {"later": 1},
+    ):
+        with pytest.raises(ValidationError):
+            Command.model_validate({**ok, **change})

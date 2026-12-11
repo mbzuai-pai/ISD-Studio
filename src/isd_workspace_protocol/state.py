@@ -1,11 +1,11 @@
 """The workspace state and the view of it that goes with a message (ADR 0003, section 5)."""
 
-from typing import Literal
+from typing import Any, Literal, get_args
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from isd_workspace_protocol.base import ProtocolModel, Ulid
-from isd_workspace_protocol.refs import ResourceRef, parse_ref
+from isd_workspace_protocol.refs import RefError, ResourceRef, parse_ref
 
 __all__ = [
     "Actor",
@@ -13,26 +13,33 @@ __all__ = [
     "Mark",
     "OpenTab",
     "SelectionShape",
+    "ShapeType",
     "WorkspaceSelection",
     "WorkspaceState",
     "WorkspaceView",
 ]
 
 ActorKind = Literal["person", "local", "agent", "studio"]
+"""The actor kinds of protocol 1. A reader accepts any string (see ``Actor``)."""
+
+ShapeType = Literal["range", "rect", "lasso"]
+"""The selection shapes of protocol 1. A reader accepts any string (see ``SelectionShape``)."""
 
 
 class Actor(ProtocolModel):
     """Who did something. The service derives it from the credential, never from the command."""
 
-    kind: ActorKind
+    kind: ActorKind | str
     """``person`` (the desktop), ``local`` (the service secret: CLI, SDK, raw REST),
-    ``agent`` (a session token) or ``studio`` (the service's own work)."""
+    ``agent`` (a session token) or ``studio`` (the service's own work), or a kind a newer
+    Studio added: a reader accepts any string. An unknown kind is shown as unknown."""
     session: str | None = None
-    """The agent session's ID. Present for ``agent`` and for no other kind."""
+    """The agent session's ID. Present for ``agent`` and for no other known kind."""
 
     @model_validator(mode="after")
     def _agents_have_a_session(self) -> "Actor":
-        if (self.kind == "agent") != (self.session is not None):
+        known = self.kind in get_args(ActorKind)
+        if known and (self.kind == "agent") != (self.session is not None):
             raise ValueError("An agent actor has a session, and no other actor does")
         return self
 
@@ -55,7 +62,10 @@ class SelectionShape(ProtocolModel):
     For an image the coordinates are its pixels.
     """
 
-    type: Literal["range", "rect", "lasso"]
+    type: ShapeType | str
+    """``range``, ``rect`` or ``lasso``, or a shape a newer Studio added: a reader accepts
+    any string. In a ``WorkspaceSelection`` an unknown shape is read as no shape, because
+    its other fields are the newer shape's own."""
     axes: list[str]
     """The names of the axes the coordinates are on."""
     coords: list[int | float | list[int | float]]
@@ -72,7 +82,18 @@ class WorkspaceSelection(ProtocolModel):
     items: list[ResourceRef]
     """Records, regions, pairs, residues, features, rows and points."""
     shape: SelectionShape | None
+    """The shape, for a selection that cannot list its items. A shape of a type this
+    reader does not know is no shape."""
     summary: str
+
+    @field_validator("shape", mode="before")
+    @classmethod
+    def _an_unknown_shape_is_no_shape(cls, value: Any) -> Any:
+        if isinstance(value, dict):
+            kind = value.get("type")
+            if isinstance(kind, str) and kind not in get_args(ShapeType):
+                return None
+        return value
 
 
 class Mark(ProtocolModel):
@@ -121,7 +142,13 @@ class WorkspaceView(ProtocolModel):
 
     @model_validator(mode="after")
     def _revision_names_a_project_revision(self) -> "WorkspaceView":
-        ref = parse_ref(self.revision.uri)
+        message = "revision is a project reference pinned at r<N>.<lineage>"
+        try:
+            ref = parse_ref(
+                self.revision.uri
+            )  # the project's own revision: no leniency
+        except RefError as exc:
+            raise ValueError(f"{message}: {exc} ({exc.reason})") from exc
         if ref.project is None or ref.path or ref.version is None:
-            raise ValueError("revision is a project reference pinned at r<N>.<lineage>")
+            raise ValueError(message)
         return self

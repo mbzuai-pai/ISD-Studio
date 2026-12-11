@@ -20,10 +20,19 @@ The v1 threat model ([local interfaces](../development/local-interfaces.md#servi
 
 ## Reference spelling and validity (section 1)
 
-- **Canonical spelling.** Percent-encode, with uppercase hex, exactly the characters outside RFC 3986's unreserved set, and write a segment that is `.` or `..` as `%2E` or `%2E%2E`. UUIDs are lowercase. There is no Unicode normalization, since record IDs are arbitrary strings, and file paths keep their on-disk spelling. The rule applies within each ID component (a record ID, a file path, a chain ID); the grammar's own delimiters stay literal. Studio stores and compares only canonical spellings.
+- **Canonical spelling.** Percent-encode, with uppercase hex, exactly the characters outside RFC 3986's unreserved set, and write a segment that is `.` or `..` as `%2E` or `%2E%2E`. UUIDs are lowercase. There is no Unicode normalization, since record IDs are arbitrary strings, and file paths keep their on-disk spelling. The rule applies within each ID component (a record ID, a file path, a chain ID); the grammar's own delimiters stay literal. Studio stores and compares only canonical spellings of the references it understands. A reference it reads as unknown, which a newer Studio wrote, it keeps exactly as written.
 - **Parsing.** Parsers never remove dot segments, so neither uses the WHATWG `URL` parser, which treats `.`, `..`, `%2e` and `%2e%2e` alike. Python and TypeScript each have one parser, and every case here is a shared test vector in `tests/fixtures/workspace-protocol/`.
 - **Regions.** 1 ≤ start ≤ end ≤ the sequence length; one nucleotide is `35-35`.
 - **Files.** A file reference must name a path inside the folder after symlinks are resolved and must contain no `..` segment; otherwise it is `invalid`.
+- **Models and SAEs.** A model's ID is v1's model name, a key of `MODELS` such as `160M-Beta`, never v1's `model_id` field, which is the Hugging Face repository. An SAE's ID is v1's dictionary name, a key of `DICTIONARIES` such as `RiboLoop-SAE-160M16X-Coda`. So when a reference is created, a model's or an SAE's ID holds no `/` or `\` and is not `.` or `..`.
+- **Additions within protocol 1.** A later issue may add a kind, a nesting under a kind or a version form. An older Studio keeps such a reference as written and resolves it as `unresolved`, but only if it is spelled as protocol 1 spells references:
+  - a kind is a lowercase letter followed by lowercase letters, digits, `-` and `_`;
+  - an ID is not empty, is written with unreserved characters and escapes, and decodes as UTF-8 with no NUL (only a residue's delimiter colon is written literally);
+  - a version is not empty, is written with unreserved characters, escapes and `:`, and decodes as UTF-8 with no NUL;
+  - a reference has no query, or `?v=` followed by its version;
+  - a `file` segment, wherever it stands, is a relative path written with `/` only: it does not begin with `/` or a drive (`C:`), holds no backslash, and has no empty, `.` or `..` part.
+
+  Anything else makes an older reader refuse the whole message that carries it, so it needs protocol 2.
 
 ## Mention forms (section 1; B08)
 

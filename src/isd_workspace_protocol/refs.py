@@ -1,4 +1,4 @@
-"""Resource references: the grammar, the parser and the canonical spelling.
+"""Resource references: the grammar, the two ways to check one, and the canonical spelling.
 
 ADR 0003, section 1, and the workspace protocol details ("Reference spelling and
 validity") define a reference as a URI::
@@ -12,8 +12,36 @@ are two implementations of one specification, and both pass the vectors in
 uses a general URL parser. Keep the two files in step: a rule changed here changes there
 and in the vectors.
 
-What the parser accepts
------------------------
+Two checks
+----------
+A reference is checked in full where it is created, and for spelling only where it is
+read (ADR 0003, section 1: ``invalid`` applies only to spelling and to checks made when a
+reference is created; section 7: changes within a protocol version only add).
+
+* **Created** (:func:`parse_ref`, :func:`format_ref`, :func:`canonical_ref`, ``Target``
+  in a command, and every operation that makes a reference): the whole grammar below.
+  A kind, a nesting, an ID or a version form that this grammar does not have is
+  ``invalid``.
+* **Read** (:func:`read_ref`, ``ResourceRef`` in every model that reads data): the
+  scheme, the project's UUID, ``<kind>/<id>`` pairs, the escapes and at most one ``v``.
+  A kind this reader does not know is accepted with any non-empty ID, and so is any
+  nesting under it and any version form it does not know, because a newer Studio in the
+  same protocol version may write them. The reader keeps the text as it was written,
+  never rewrites it, and the parsed result says ``unknown``; the service resolves such a
+  reference as ``unresolved``. A reference this reader fully understands is still
+  written in canonical spelling.
+
+Reading checks two things that could name a place outside the project, as creating does:
+the file-path rules apply to every ``file`` segment, and no ID holds a NUL character.
+Every other ID of a reference read as ``unknown`` is unchecked text, whatever its kind:
+``isd://<project>/run/..%2F..%2Fx`` reads as unknown with the run ID ``../../x``. Whatever
+resolves a reference resolves only one whose ``unknown`` is false, and resolves any other
+as ``unresolved`` without looking at its parts. A reference read as unknown is never
+written again: :func:`format_ref` raises for it, because its parts may pass the grammar
+and name another resource once re-spelled.
+
+What the created check accepts
+------------------------------
 * Only unreserved characters (``A-Z a-z 0-9 - . _ ~``) and ``%XX`` escapes appear in an
   ID or in a model's or SAE's version (a revision, a fingerprint and ``absent`` are
   written exactly). The grammar's own delimiters (``/``, ``?``, the ``:`` of a residue
@@ -24,8 +52,11 @@ What the parser accepts
   the one leniency: everything else (an uppercase UUID, a leading zero, a trailing
   slash) is ``invalid``, so that a reference has one spelling.
 * An ID that is ``.`` or ``..`` is an ID, never a dot segment; its canonical spelling is
-  ``%2E`` or ``%2E%2E``.
-
+  ``%2E`` or ``%2E%2E``. (A file path has none, and neither has a model or an SAE.)
+* A model's or SAE's ID in a reference is version 1's short name (``10M-Alpha``, a key
+  of ``MODELS``), never the field version 1 calls ``model_id``, which is the Hugging Face
+  repository: it holds no ``/`` or ``\\`` and is not ``.`` or ``..``.
+  When it is read it is any non-empty text.
 * No ID holds a NUL character. A file path is also the same on every system: it holds
   no backslash and does not begin with a drive (``C:``), because on Windows those name
   absolute paths or other folders, and a reference is read on other machines than the
@@ -35,9 +66,10 @@ What it does not check: whether the resource exists, whether a region lies withi
 sequence, or whether a file path stays inside the folder after symlinks are resolved.
 Those need the project and belong to the service.
 
-A model's or SAE's ID is any non-empty text, so it may hold ``/`` or ``..``. It names an
-entry, never a place: whatever resolves it looks it up among the installed models (or
-the SAE catalogue) and never builds a path from it.
+A model's or SAE's ID, as read, is any non-empty text, so it may hold ``/`` or ``..``.
+It names an entry, never a place: whatever resolves it looks it up among the installed
+models (or v1's SAE dictionaries, ``DICTIONARIES``) and never builds a path from it. A
+record's ID and a chain ID are also any text, and also never become a path.
 """
 
 import re
@@ -60,6 +92,7 @@ __all__ = [
     "format_revision",
     "parse_ref",
     "parse_revision",
+    "read_ref",
 ]
 
 SCHEME: Final = "isd:"
@@ -80,6 +113,10 @@ _UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 _RANGE_RE = re.compile(rf"({_INT})-({_INT})")
 # A Windows drive ("C:"), which makes a path absolute or relative to a drive there.
 _DRIVE_RE = re.compile(r"[A-Za-z]:")
+# How a reader spells a kind it may not know, and a version in a form it may not know
+# (the colon is in ``sha256:``).
+_KIND_RE = re.compile(r"[a-z][a-z0-9_-]*")
+_VERSION_RAW_RE = re.compile(r"(?:[A-Za-z0-9._~:-]|%[0-9A-Fa-f]{2})+")
 # An author residue number, negative or not, with an optional insertion code: 52A, -3.
 _RESIDUE_NUMBER = r"(?:0|-?[1-9][0-9]{0,14})[A-Za-z]?"
 _RESIDUE_RANGE_RE = re.compile(rf"({_RESIDUE_NUMBER})-({_RESIDUE_NUMBER})")
@@ -162,12 +199,17 @@ class ParsedRef:
     ``project`` is the lowercase UUID of a project resource, and ``None`` for an
     installation resource. ``path`` is empty for the project itself. ``version`` is the
     text after ``?v=``, decoded (a revision, ``sha256:…`` or ``absent`` are written the
-    same on both sides).
+    same on both sides). ``unknown`` is True for a reference that was read, passed the
+    spelling check and fails the full grammar: the reader does not understand it, and
+    resolves it as ``unresolved``. Its parts, those of known kinds included, are unchecked
+    text: never resolve them. It cannot be written back (``format_ref`` and ``str`` raise
+    with the reason ``unknown``): keep the text that was read, and log the model's ``uri``.
     """
 
     project: str | None
     path: tuple[Segment, ...]
     version: str | None = None
+    unknown: bool = False
 
     @property
     def kind(self) -> str:
@@ -175,10 +217,10 @@ class ParsedRef:
         return self.path[-1].kind if self.path else "project"
 
     def unpinned(self) -> "ParsedRef":
-        return ParsedRef(self.project, self.path, None)
+        return ParsedRef(self.project, self.path, None, self.unknown)
 
     def pinned(self, version: str) -> "ParsedRef":
-        return ParsedRef(self.project, self.path, version)
+        return ParsedRef(self.project, self.path, version, self.unknown)
 
     def __str__(self) -> str:
         return format_ref(self)
@@ -260,7 +302,9 @@ def _check_id(kind: str, value: str) -> None:
     elif kind == "file":
         _file_path(value)
         ok = True
-    else:  # record, model, sae: any non-empty text (see the module docstring)
+    elif kind in ("model", "sae"):  # the short name, never a path
+        ok = value not in ("", ".", "..") and "/" not in value and "\\" not in value
+    else:  # record: any non-empty text
         ok = value != ""
     if not ok:
         raise RefError("bad_id", f"{value!r} is not a valid {kind} ID")
@@ -312,15 +356,47 @@ def _check_path(project: str | None, path: tuple[Segment, ...]) -> None:
         _check_id(segment.kind, segment.id)
 
 
-def parse_ref(text: str) -> ParsedRef:
-    """Take a reference apart, or raise :class:`RefError` (``invalid``)."""
+def _check_spelling(project: str | None, path: tuple[Segment, ...]) -> None:
+    """What a reader checks of a path: its spelling, and no place outside the project."""
+    if project is not None and _UUID_RE.fullmatch(project) is None:
+        raise RefError("bad_project", f"A project is a lowercase UUID, not {project!r}")
+    if project is None and not path:
+        raise RefError("bad_form", "An installation reference names a resource")
+    for segment in path:
+        if _KIND_RE.fullmatch(segment.kind) is None:
+            raise RefError("bad_path", f"{segment.kind!r} is not spelled like a kind")
+        if segment.kind == "file":
+            _file_path(segment.id)  # wherever it stands: a path never leaves the folder
+        elif "\0" in segment.id:
+            raise RefError("bad_id", f"An ID has no NUL character: {segment.id!r}")
+
+
+def _read_version(raw: str) -> str:
+    """A version in any form: unreserved characters, colons and escapes; no NUL."""
+    if _VERSION_RAW_RE.fullmatch(raw) is None:
+        raise RefError(
+            "bad_encoding",
+            f"A version {raw!r} has a character that must be percent-encoded, "
+            "or a bad escape",
+        )
+    try:
+        text = unquote_to_bytes(raw).decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise RefError("bad_utf8", f"A version {raw!r} is not valid UTF-8") from exc
+    if "\0" in text:
+        raise RefError("bad_version", "A version has no NUL")
+    return text
+
+
+def _scan(text: str, *, created: bool) -> ParsedRef:
+    """Take ``text`` apart with the full grammar (``created``) or its spelling only."""
     if not text.startswith(SCHEME):
         raise RefError("bad_scheme", f"A reference starts with {SCHEME!r}")
     if "#" in text:
         raise RefError("bad_fragment", "A reference has no fragment")
     rest, question, query = text[len(SCHEME) :].partition("?")
-    if question and (not query.startswith("v=") or len(query) == 2):
-        raise RefError("bad_query", "The only query is ?v=<version>")
+    if question and (not query.startswith("v=") or len(query) == 2 or "&" in query):
+        raise RefError("bad_query", "The only query is one ?v=<version>")
     project: str | None = None
     if rest.startswith("//"):
         # "isd://<uuid>" and "isd://<uuid>/" both name the project itself.
@@ -334,32 +410,67 @@ def parse_ref(text: str) -> ParsedRef:
         raise RefError("bad_path", "A path is <kind>/<id> pairs with no empty segment")
     path: list[Segment] = []
     for kind, raw_id in zip(raw_segments[0::2], raw_segments[1::2], strict=True):
-        if kind == "residue":
+        chain, colon, span = raw_id.partition(":")
+        if kind == "residue" and colon:
             # The colon after the chain is a delimiter: decode the two sides apart,
             # so that a colon inside a chain ID is written %3A.
-            chain, colon, span = raw_id.partition(":")
-            if not colon:
-                raise RefError(
-                    "bad_id", f"A residue is <chain>:<from>-<to>: {raw_id!r}"
-                )
             chain_text = _decode(chain, "A chain ID")
             range_text = _decode(span, "A range")
-            if ":" in range_text:
+            if created and ":" in range_text:
                 raise RefError(
                     "bad_id", f"A residue is <chain>:<from>-<to>: {raw_id!r}"
                 )
             value = chain_text + ":" + range_text
+        elif kind == "residue" and created:
+            raise RefError("bad_id", f"A residue is <chain>:<from>-<to>: {raw_id!r}")
         else:
             value = _decode(raw_id, "An ID")
         path.append(Segment(kind, value))
     parsed_path = tuple(path)
-    _check_path(project, parsed_path)
-    version = _check_version(parsed_path, query[2:], raw=True) if question else None
-    return ParsedRef(project, parsed_path, version)
+    if created:
+        _check_path(project, parsed_path)
+        version = _check_version(parsed_path, query[2:], raw=True) if question else None
+    else:
+        _check_spelling(project, parsed_path)
+        version = _read_version(query[2:]) if question else None
+    return ParsedRef(project, parsed_path, version, unknown=not created)
+
+
+def parse_ref(text: str) -> ParsedRef:
+    """Take a reference apart with the full grammar, or raise :class:`RefError`.
+
+    This is the check for a reference that is being created. To read one that was
+    written by a Studio that may be newer, use :func:`read_ref`.
+    """
+    return _scan(text, created=True)
+
+
+def read_ref(text: str) -> ParsedRef:
+    """Take a reference apart for reading: spelling only, and ``unknown`` when it fails the grammar.
+
+    A reference that passes :func:`parse_ref` is returned as it parses. One that does
+    not, but is spelled right, comes back with ``unknown`` set: the reader keeps its
+    text and does not understand it. A spelling error, or a file path that could leave
+    the folder, raises :class:`RefError`.
+    """
+    try:
+        return _scan(text, created=True)
+    except RefError:
+        return _scan(text, created=False)
 
 
 def format_ref(ref: ParsedRef) -> str:
-    """The canonical spelling of ``ref``; raise :class:`RefError` if it is not valid."""
+    """The canonical spelling of ``ref``; raise :class:`RefError` if it is not valid.
+
+    A reference read as ``unknown`` is never written, even when its parts pass the
+    grammar (a residue whose colon was escaped would name another chain): keep the
+    text that was read.
+    """
+    if ref.unknown:
+        raise RefError(
+            "unknown",
+            "A reference read as unknown is kept as it was read, never rewritten",
+        )
     _check_path(ref.project, ref.path)
     pairs: list[str] = []
     for segment in ref.path:
@@ -403,8 +514,13 @@ def parse_revision(text: str) -> tuple[int, str]:
 class ResourceRef(ProtocolModel):
     """A reference on the wire: its URI and the text to show for it.
 
-    The URI is the identity. It is checked on input and stored in canonical spelling
-    (the escapes are rewritten, nothing else changes). The label is only for display.
+    The URI is the identity. This model is the reader's: it checks spelling and what
+    could name a place outside the project, and no more (``docs/development/workspace-protocol.md``
+    has the rule). A reference it understands is stored in canonical spelling (the
+    escapes are rewritten, nothing else changes); one it does not understand, such as a
+    kind a newer Studio added, is kept exactly as written. The parsed reference says
+    ``unknown`` for such a reference, and it resolves as ``unresolved``. The label is only
+    for display.
     """
 
     uri: str
@@ -414,11 +530,13 @@ class ResourceRef(ProtocolModel):
 
     @field_validator("uri")
     @classmethod
-    def _canonical(cls, value: str) -> str:
+    def _check_uri(cls, value: str) -> str:
         try:
-            return canonical_ref(value)
+            parsed = read_ref(value)
+            return value if parsed.unknown else format_ref(parsed)
         except RefError as exc:
             raise ValueError(f"{exc} ({exc.reason})") from exc
 
     def parsed(self) -> ParsedRef:
-        return parse_ref(self.uri)
+        """The reference taken apart as a reader does; ``unknown`` says whether it is understood."""
+        return read_ref(self.uri)

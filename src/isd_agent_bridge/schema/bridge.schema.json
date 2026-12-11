@@ -4,14 +4,21 @@
       "description": "Who did something. The service derives it from the credential, never from the command.",
       "properties": {
         "kind": {
-          "description": "``person`` (the desktop), ``local`` (the service secret: CLI, SDK, raw REST),\n``agent`` (a session token) or ``studio`` (the service's own work).",
-          "enum": [
-            "person",
-            "local",
-            "agent",
-            "studio"
+          "anyOf": [
+            {
+              "enum": [
+                "person",
+                "local",
+                "agent",
+                "studio"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "string"
+            }
           ],
-          "type": "string"
+          "description": "``person`` (the desktop), ``local`` (the service secret: CLI, SDK, raw REST),\n``agent`` (a session token) or ``studio`` (the service's own work), or a kind a newer\nStudio added: a reader accepts any string. An unknown kind is shown as unknown."
         },
         "session": {
           "anyOf": [
@@ -23,7 +30,7 @@
             }
           ],
           "default": null,
-          "description": "The agent session's ID. Present for ``agent`` and for no other kind."
+          "description": "The agent session's ID. Present for ``agent`` and for no other known kind."
         }
       },
       "required": [
@@ -719,7 +726,7 @@
       "type": "object"
     },
     "ResourceRef": {
-      "description": "A reference on the wire: its URI and the text to show for it.\n\nThe URI is the identity. It is checked on input and stored in canonical spelling\n(the escapes are rewritten, nothing else changes). The label is only for display.",
+      "description": "A reference on the wire: its URI and the text to show for it.\n\nThe URI is the identity. This model is the reader's: it checks spelling and what\ncould name a place outside the project, and no more (``docs/development/workspace-protocol.md``\nhas the rule). A reference it understands is stored in canonical spelling (the\nescapes are rewritten, nothing else changes); one it does not understand, such as a\nkind a newer Studio added, is kept exactly as written. The parsed reference says\n``unknown`` for such a reference, and it resolves as ``unresolved``. The label is only\nfor display.",
       "properties": {
         "label": {
           "anyOf": [

@@ -1,8 +1,14 @@
 """Commands and their results (ADR 0003, section 3; details, "Error codes and HTTP statuses")."""
 
-from typing import Annotated, Any, Final, Literal
+from typing import Annotated, Any, Final, Literal, get_args
 
-from pydantic import ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 from isd_workspace_protocol.base import (
     PROTOCOL_VERSION,
@@ -11,7 +17,7 @@ from isd_workspace_protocol.base import (
     RequestModel,
     Ulid,
 )
-from isd_workspace_protocol.refs import ResourceRef
+from isd_workspace_protocol.refs import RefError, ResourceRef, canonical_ref
 
 __all__ = [
     "ERROR_HTTP_STATUS",
@@ -34,11 +40,12 @@ ErrorCode = Literal[
     "expired",
     "unavailable",
 ]
-"""Why a command was rejected."""
+"""The error codes of protocol 1. A reader accepts any string (see ``CommandError``)."""
 
 ResultStatus = Literal["applied", "rejected", "pending_approval"]
+"""The statuses of protocol 1. A reader accepts any string (see ``Result``)."""
 
-ERROR_HTTP_STATUS: Final[dict[ErrorCode, int | None]] = {
+ERROR_HTTP_STATUS: Final[dict[str, int | None]] = {
     "invalid": 422,
     "not_found": 404,
     "stale": 409,
@@ -59,9 +66,22 @@ Operation = Annotated[
 
 
 class Target(ResourceRef):
-    """A reference in a command: unknown fields are errors here, as in the command."""
+    """A reference in a command: it is being created, so it is checked in full.
+
+    A kind, a nesting or a version form that protocol 1 does not have is ``invalid``
+    here, and so is an unknown field, as in the command. Every other reference in the
+    protocol is read, and is checked for spelling only.
+    """
 
     model_config = ConfigDict(extra="forbid")
+
+    @field_validator("uri")
+    @classmethod
+    def _check_uri(cls, value: str) -> str:
+        try:
+            return canonical_ref(value)
+        except RefError as exc:
+            raise ValueError(f"{exc} ({exc.reason})") from exc
 
 
 class Command(RequestModel):
@@ -77,13 +97,17 @@ class Command(RequestModel):
     base_rev: int | None = Field(default=None, ge=0)
     """Advisory: the latest revision the caller saw."""
     args: dict[str, Any] = Field(default_factory=dict)
-    """The operation's arguments."""
+    """The operation's arguments. This model does not check them: an operation's own
+    argument model types a reference that it stores as ``Target``, never ``ResourceRef``,
+    so that a reference being created is checked in full."""
 
 
 class CommandError(ProtocolModel):
     """Why a command was rejected."""
 
-    code: ErrorCode
+    code: ErrorCode | str
+    """One of the codes of protocol 1, or one a newer Studio added: a reader accepts any
+    string. An unknown code is still a rejection: the command did not take effect."""
     message: str
     current: dict[str, Any] | None = None
     """What the caller needs to try again, such as the targets' current versions
@@ -96,7 +120,10 @@ class Result(ProtocolModel):
     protocol: ProtocolVersion = PROTOCOL_VERSION
     command: Ulid
     """The command's ID."""
-    status: ResultStatus
+    status: ResultStatus | str
+    """``applied``, ``rejected`` or ``pending_approval``, or a status a newer Studio
+    added: a reader accepts any string. An unknown status means the command is not known
+    to have applied, so the client reads the state again."""
     rev: int | None
     """The revision the command made, when it made one."""
     refs: list[ResourceRef]
@@ -110,6 +137,7 @@ class Result(ProtocolModel):
 
     @model_validator(mode="after")
     def _a_rejection_has_an_error(self) -> "Result":
-        if (self.status == "rejected") != (self.error is not None):
+        known = self.status in get_args(ResultStatus)
+        if known and (self.status == "rejected") != (self.error is not None):
             raise ValueError("A result has an error exactly when it is rejected")
         return self
