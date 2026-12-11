@@ -1,5 +1,6 @@
 """ULIDs for runs and commands."""
 
+import os
 import re
 import time
 
@@ -67,3 +68,29 @@ def test_a_ulid_made_for_a_time_leaves_the_running_order_alone(
     before = new_ulid()
     new_ulid(0)
     assert new_ulid() > before
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs fork")
+def test_a_forked_child_does_not_make_the_id_its_parent_makes_next(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Within one millisecond the next ID is the last one plus one; a child that inherited
+    the last one would make the parent's next. 183 of 200 pairs matched before the fix."""
+    monkeypatch.setattr(ids, "_last_time", -1)  # whatever other tests made before
+    monkeypatch.setattr(time, "time", lambda: 1_700_000_000.123)
+    new_ulid()  # the parent has made one in this millisecond
+    reader, writer = os.pipe()
+    pid = os.fork()
+    if pid == 0:  # the child: no test machinery, nothing that can return into pytest
+        try:
+            os.close(reader)
+            os.write(writer, new_ulid().encode())
+        finally:
+            os._exit(0)
+    os.close(writer)
+    child = os.read(reader, 26).decode()
+    os.close(reader)
+    os.waitpid(pid, 0)
+    parent = new_ulid()
+    assert len(child) == 26 and child != parent
+    assert child[:10] == parent[:10]  # the same moment, the random part is its own
