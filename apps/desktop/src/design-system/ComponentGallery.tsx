@@ -638,6 +638,7 @@ const replaceContent: ConfirmContent = {
 	consequence:
 		"Your edit becomes version 4. Agent · s1 had changed this figure since you opened it.",
 	undo: "You can undo this: v3 stays in History.",
+	undoable: true,
 	confirmLabel: "Replace",
 	cancelLabel: "Keep v3",
 };
@@ -647,6 +648,7 @@ const removeContent: ConfirmContent = {
 	subject: "notes.md",
 	consequence: "The file and its versions are deleted from the project folder.",
 	undo: "This cannot be undone.",
+	undoable: false,
 	confirmLabel: "Remove",
 	cancelLabel: "Keep it",
 	danger: true,
@@ -657,6 +659,7 @@ const stopContent: ConfirmContent = {
 	subject: "Job 14 · Train probe · running for 4 min",
 	consequence: "The job stops now. Results written so far are kept.",
 	undo: "A stopped job cannot be resumed; start a new one.",
+	undoable: false,
 	confirmLabel: "Stop job",
 	cancelLabel: "Keep running",
 	danger: true,
@@ -798,8 +801,37 @@ function Rows() {
 			<div className="grid gap-3 sm:grid-cols-2">
 				<div className="grid gap-1">
 					<div className="text-2xs text-quiet">
-						Selected, current, unseen, pointed at, changed. Arrows move, Enter
-						opens, Delete removes.
+						The four cases of selection: neither, selected (the wash alone),
+						current (the bar and weight 500 on the ordinary ground), and both.
+					</div>
+					<div className="grid gap-1 rounded-md border border-line bg-ink-2 p-1">
+						<ListRows label="Neither selected nor current">
+							<ListRow id="case-neither" name="Neither" kind="file" />
+						</ListRows>
+						<ListRows label="Selected only">
+							<ListRow
+								id="case-selected"
+								name="Selected"
+								kind="file"
+								selected
+							/>
+						</ListRows>
+						<ListRows label="Current only">
+							<ListRow id="case-current" name="Current" kind="file" current />
+						</ListRows>
+						<ListRows label="Selected and current">
+							<ListRow
+								id="case-both"
+								name="Selected and current"
+								kind="file"
+								selected
+								current
+							/>
+						</ListRows>
+					</div>
+					<div className="text-2xs text-quiet">
+						Unseen, pointed at, changed. Arrows move, Enter opens, Delete
+						removes.
 					</div>
 					<div className="rounded-md border border-line bg-ink-2 p-1">
 						<ListRows

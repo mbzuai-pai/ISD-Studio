@@ -327,3 +327,116 @@ test.describe("names and sizes", () => {
 		expect(draggable).toBe(0);
 	});
 });
+
+// docs/design/design-system.md, section 5.3: selected and current are different things and look different.
+for (const { name } of themes) {
+	test.describe(`selected and current rows (${name})`, () => {
+		test("selected is the wash alone, current is the bar and weight 500 on the ordinary ground, both has both", async ({
+			page,
+		}) => {
+			await openGallery(page);
+			const rows = section(page, name, "List row");
+			const read = (list: string) =>
+				rows
+					.getByRole("listbox", { name: list, exact: true })
+					.getByRole("option")
+					.evaluate((el) => {
+						const s = getComputedStyle(el);
+						return {
+							ground: s.backgroundColor,
+							shadow: s.boxShadow,
+							weight: s.fontWeight,
+							selected: el.getAttribute("aria-selected"),
+							current: el.getAttribute("aria-current"),
+						};
+					});
+			const wash = await panel(page, name).evaluate((el) =>
+				getComputedStyle(el).getPropertyValue("--select-wash").trim(),
+			);
+			const select = await panel(page, name).evaluate((el) =>
+				getComputedStyle(el).getPropertyValue("--select").trim(),
+			);
+			const clear = (c: string) => c === "rgba(0, 0, 0, 0)";
+			// The bar is an inset shadow; computed styles write it "rgb(…) 2px 0px 0px 0px inset".
+			const barColour = (shadow: string) =>
+				/(rgba?\([^)]*\))[^,]*inset/.exec(shadow)?.[1];
+			const hasBar = (shadow: string) => {
+				const c = barColour(shadow);
+				return (
+					c !== undefined &&
+					parseColour(c).rgb.join() === parseColour(select).rgb.join()
+				);
+			};
+
+			const neither = await read("Neither selected nor current");
+			expect(clear(neither.ground)).toBe(true);
+			expect(hasBar(neither.shadow)).toBe(false);
+			expect(neither.weight).toBe("400");
+			expect([neither.selected, neither.current]).toEqual(["false", null]);
+
+			const selected = await read("Selected only");
+			expect(parseColour(selected.ground).rgb.join()).toBe(
+				parseColour(wash).rgb.join(),
+			);
+			expect(/inset/.test(selected.shadow)).toBe(false);
+			expect(selected.weight).toBe("400");
+			expect([selected.selected, selected.current]).toEqual(["true", null]);
+
+			const current = await read("Current only");
+			expect(clear(current.ground)).toBe(true);
+			expect(hasBar(current.shadow)).toBe(true);
+			expect(current.weight).toBe("500");
+			expect([current.selected, current.current]).toEqual(["false", "true"]);
+
+			const both = await read("Selected and current");
+			expect(parseColour(both.ground).rgb.join()).toBe(
+				parseColour(wash).rgb.join(),
+			);
+			expect(hasBar(both.shadow)).toBe(true);
+			expect(both.weight).toBe("500");
+			expect([both.selected, both.current]).toEqual(["true", "true"]);
+		});
+
+		test("the line that says an action cannot be undone is drawn in --chalk; one that says it can stays quiet", async ({
+			page,
+		}) => {
+			await openGallery(page);
+			const where = section(page, name, "Confirm dialog");
+			const tokens = await panel(page, name).evaluate((el) => {
+				const s = getComputedStyle(el);
+				return {
+					chalk: s.getPropertyValue("--chalk").trim(),
+					quiet: s.getPropertyValue("--quiet").trim(),
+				};
+			});
+			const lines = await where
+				.locator('[data-slot="confirm-undo"]')
+				.evaluateAll((els) =>
+					els.map((el) => {
+						const s = getComputedStyle(el);
+						return {
+							undoable: el.getAttribute("data-undoable"),
+							colour: s.color,
+							weight: s.fontWeight,
+							text: el.textContent,
+						};
+					}),
+				);
+			// Replace (can be undone), Remove, Stop, Working, Failed (cannot).
+			expect(lines.map((l) => l.undoable)).toEqual([
+				"true",
+				"false",
+				"false",
+				"false",
+				"false",
+			]);
+			for (const line of lines) {
+				expect(line.weight, line.text ?? "").toBe("400");
+				const want = line.undoable === "true" ? tokens.quiet : tokens.chalk;
+				expect(parseColour(line.colour).rgb.join(), line.text ?? "").toBe(
+					parseColour(want).rgb.join(),
+				);
+			}
+		});
+	});
+}

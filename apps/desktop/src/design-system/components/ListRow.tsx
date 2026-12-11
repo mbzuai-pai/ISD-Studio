@@ -1,6 +1,7 @@
 // A row of a list, and the list that gives its rows one tab stop and the arrow keys (docs/design/design-system.md, sections
-// 5.3, 5.4, 6 and 8). Explorer and History will build on it. Selection and the current row are drawn on the leading edge
-// (a 2 px bar in `--select`, with the wash), the change marker on the trailing edge; the row is at least 28 px high.
+// 5.3, 5.4, 6 and 8). Explorer and History will build on it. A selected row has the `--select-wash` ground and nothing else
+// (`aria-selected`); the current row has a 2 px `--select` bar on the leading edge and weight 500 on the ordinary ground
+// (`aria-current`); a row that is both has both. The change marker is on the trailing edge; the row is at least 28 px high.
 import {
 	createContext,
 	type ReactNode,
@@ -39,9 +40,9 @@ export type ListRowProps = {
 	icon?: ReactNode;
 	/** A second, quieter word after the name: a version, a count. */
 	meta?: string;
-	/** In the person's selection: the wash and a bar on the leading edge. */
+	/** In the person's selection, which may hold many rows: the `--select-wash` ground and nothing else. */
 	selected?: boolean;
-	/** The open resource, the session in front: the bar and weight 500 as well as the wash. */
+	/** The one row whose resource the active tab shows: the bar on the leading edge and weight 500, on the ordinary ground. */
 	current?: boolean;
 	/** Another actor changed or opened it and the person has not looked: the dot before the name. */
 	unseen?: { actor: Actor; verb?: ChangeVerb };
@@ -97,9 +98,8 @@ export function ListRow({
 			className={cn(
 				"relative flex min-h-(--row-min-height) cursor-default select-none items-center gap-2 rounded-sm pl-3 pr-1.5 text-sm text-chalk",
 				"[&:not([aria-selected=true])]:hover:bg-ink-3",
-				"aria-selected:bg-select-wash aria-selected:shadow-[inset_2px_0_0_var(--select)]",
-				current &&
-					"font-medium bg-select-wash shadow-[inset_2px_0_0_var(--select)]",
+				"aria-selected:bg-select-wash",
+				current && "font-medium shadow-[inset_2px_0_0_var(--select)]",
 				changed && "pr-3.5",
 				className,
 			)}

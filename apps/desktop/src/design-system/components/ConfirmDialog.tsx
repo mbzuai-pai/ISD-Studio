@@ -20,6 +20,12 @@ export type ConfirmContent = {
 	 * "This cannot be undone."
 	 */
 	undo: string;
+	/**
+	 * Whether the action can be undone. Required, so that it is never forgotten: a line that says it cannot is drawn in
+	 * `--chalk` at normal weight, as strong as the sentence before it, because it is the one a person must not skip; a line
+	 * that says it can stays quiet.
+	 */
+	undoable: boolean;
 	/** The words of the action, a verb: "Replace", "Remove", "Stop job". Never "OK" or "Yes". */
 	confirmLabel: string;
 	/** The words of the safe choice: "Keep running", "Cancel", "Keep it". */
@@ -83,7 +89,13 @@ export function ConfirmPanel({
 						</p>
 					)}
 					<p>{content.consequence}</p>
-					<p className="text-quiet">{content.undo}</p>
+					<p
+						data-slot="confirm-undo"
+						data-undoable={content.undoable}
+						className={content.undoable ? "text-quiet" : "text-chalk"}
+					>
+						{content.undo}
+					</p>
 				</Description>
 			</div>
 			{error && (
