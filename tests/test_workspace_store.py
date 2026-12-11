@@ -2791,3 +2791,67 @@ def test_a_reader_cannot_write(folder: Path, lock: OwnerLock) -> None:
         with pytest.raises(sqlite3.OperationalError, match="readonly"):
             db.execute("UPDATE meta SET value = 'x' WHERE key = 'lineage'")
     assert reader.state() == (0, {})
+
+
+# A folder this account cannot write --------------------------------------------------------
+
+_CANNOT_WRITE = pytest.mark.skipif(
+    os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    reason="needs an account that permissions apply to",
+)
+
+
+def left_in_wal_mode(folder: Path) -> None:
+    """A store file that says it is a WAL database, with no ``-wal`` or ``-shm`` beside it."""
+    with closing(sqlite3.connect(db_path(folder))) as db:
+        assert db.execute("PRAGMA journal_mode = wal").fetchone()[0] == "wal"
+    assert sorted(p.name for p in (folder / ".isd").glob("studio.sqlite3*")) == [
+        "studio.sqlite3"
+    ]
+
+
+@_CANNOT_WRITE
+def test_a_store_in_a_folder_nobody_here_can_write_is_read_as_it_is(
+    folder: Path, store: ProjectStore
+) -> None:
+    with store.transaction(STUDIO, "files.changed"):
+        pass
+    store.close()
+    left_in_wal_mode(folder)
+    before = sorted(p.name for p in (folder / ".isd").iterdir())
+    (folder / ".isd").chmod(0o555)
+    try:
+        info = peek(folder)
+        reader = ProjectStore.open_reader(folder)
+        assert info is not None and info.rev == 1
+        assert reader.rev == 1 and reader.snapshot().rev == 1
+        assert sorted(p.name for p in (folder / ".isd").iterdir()) == before
+    finally:
+        (folder / ".isd").chmod(0o755)
+
+
+@_CANNOT_WRITE
+def test_a_log_with_content_is_never_ignored_by_a_read_that_cannot_make_the_shm_file(
+    folder: Path, tmp_path: Path
+) -> None:
+    owner_lock = OwnerLock(folder)
+    owner_lock.acquire(port=4000)
+    owned = ProjectStore.open_owner(folder, owner_lock)
+    try:
+        with owned.transaction(STUDIO, "files.changed"):
+            pass
+        copy = tmp_path / "copy"
+        (copy / ".isd").mkdir(parents=True)
+        # The main file and a log that holds a commit the main file does not: no -shm.
+        for name in ("studio.sqlite3", "studio.sqlite3-wal"):
+            shutil.copy(folder / ".isd" / name, copy / ".isd" / name)
+    finally:
+        owned.close()
+        owner_lock.release()
+    assert (copy / ".isd" / "studio.sqlite3-wal").stat().st_size > 0
+    (copy / ".isd").chmod(0o555)
+    try:
+        with pytest.raises(StoreError, match="cannot be read"):
+            ProjectStore.open_reader(copy)
+    finally:
+        (copy / ".isd").chmod(0o755)

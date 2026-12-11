@@ -465,8 +465,37 @@ def _uri(path: Path, mode: str) -> str:
     return f"{_file_uri(path.resolve())}?mode={mode}"
 
 
+_CANNOT_SHARE_THE_LOG: Final = frozenset(
+    {"SQLITE_CANTOPEN", "SQLITE_READONLY", "SQLITE_READONLY_DIRECTORY"}
+)
+
+
 def _read_connection(path: Path) -> sqlite3.Connection:
-    db = sqlite3.connect(_uri(path, "ro"), uri=True, timeout=10, isolation_level=None)
+    """A connection that only reads.
+
+    In a folder that this account may not write, SQLite cannot make the ``-shm`` file that
+    reading a WAL database needs, and gives up. If there is no log with anything in it, the
+    file alone is the whole database, and it is read as it is (``immutable``): no file is
+    made and nothing waits. Such a view does not follow what another account writes while
+    it is open. A log with content is never ignored, because the file without it can be
+    an older state of the project, or none: that stays the error SQLite gave.
+    """
+    db = _connect_read(_uri(path, "ro"))
+    try:
+        db.execute("PRAGMA schema_version").fetchone()
+    except sqlite3.OperationalError as exc:
+        db.close()
+        if getattr(exc, "sqlite_errorname", "") not in _CANNOT_SHARE_THE_LOG:
+            raise
+        log_file = path.with_name(path.name + "-wal")
+        if log_file.exists() and log_file.stat().st_size > 0:
+            raise
+        return _connect_read(_uri(path, "ro") + "&immutable=1")
+    return db
+
+
+def _connect_read(uri: str) -> sqlite3.Connection:
+    db = sqlite3.connect(uri, uri=True, timeout=10, isolation_level=None)
     db.row_factory = sqlite3.Row
     return db
 
