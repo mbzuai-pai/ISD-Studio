@@ -376,6 +376,38 @@ def test_a_forked_child_of_the_owner_does_not_keep_the_lock_alive(folder: Path) 
 
 
 @pytest.mark.skipif(not hasattr(os, "fork"), reason="needs fork")
+def test_a_forked_child_that_releases_does_not_empty_a_file_of_its_own(
+    folder: Path, tmp_path: Path
+) -> None:
+    """The child closed its copy of the descriptor, and may open a file that gets the same
+    number. A ``release()`` that it then reaches (a ``finally``, an ``atexit``) must not
+    truncate that file, and the parent must keep the project."""
+    lock = OwnerLock(folder)
+    lock.acquire(port=4242)
+    number = lock._descriptor
+    assert number is not None
+    mine = tmp_path / "childs-file.txt"
+    child = os.fork()
+    if child == 0:
+        code = 1
+        try:
+            descriptor = os.open(mine, os.O_RDWR | os.O_CREAT, 0o600)
+            os.dup2(descriptor, number)  # the number the lock had is now this file's
+            os.write(number, b"the child's data")
+            lock.release()  # must forget the lock, not truncate what is at that number
+            code = 0
+        finally:
+            os._exit(code)
+    _, status = os.waitpid(child, 0)
+    assert os.waitstatus_to_exitcode(status) == 0
+    assert mine.read_text() == "the child's data"
+    assert lock.held
+    owner = read_owner(folder)
+    assert owner is not None and owner.pid == os.getpid()
+    lock.release()
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs fork")
 def test_a_lock_released_before_a_fork_is_not_closed_twice(folder: Path) -> None:
     lock = OwnerLock(folder)
     lock.acquire()

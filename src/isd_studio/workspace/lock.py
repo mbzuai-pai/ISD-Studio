@@ -22,6 +22,7 @@ import os
 import stat
 import sys
 import time
+import weakref
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -45,6 +46,7 @@ _REGION: Final = 1 << 30  # where the Windows lock sits: past any text the file 
 _RETRIES: Final = 4  # a probe by read_owner holds the lock for an instant
 _PAUSE: Final = 0.02
 _HELD: set[int] = set()  # the descriptors this process holds a lock on
+_LOCKS: "weakref.WeakSet[OwnerLock]" = weakref.WeakSet()  # the locks that hold one
 _TEXT: Final = 4096  # the owner's text is a few dozen bytes; read no more than this
 
 
@@ -86,7 +88,14 @@ class LockFileRefused(OSError):
 
 
 def _close_in_child() -> None:
-    """A forked child is not an owner: let go of the copies of the locks' descriptors."""
+    """A forked child is not an owner: let go of the copies of the locks' descriptors.
+
+    The child forgets the locks as well as the descriptors: it may open a file that gets the
+    same number, and a ``release()`` that it then reaches would truncate that file.
+    """
+    for lock in list(_LOCKS):
+        lock._descriptor = None
+    _LOCKS.clear()
     for descriptor in list(_HELD):
         try:
             os.close(descriptor)
@@ -263,6 +272,7 @@ class OwnerLock:
                 raise NotOwner(self.folder, read_owner(self.folder) or Owner())
             self._descriptor = descriptor
             _HELD.add(descriptor)
+            _LOCKS.add(self)
             self._write(port)
         except BaseException:
             _HELD.discard(descriptor)
@@ -291,6 +301,7 @@ class OwnerLock:
             return
         descriptor, self._descriptor = self._descriptor, None
         _HELD.discard(descriptor)
+        _LOCKS.discard(self)
         try:
             os.ftruncate(descriptor, 0)
             _unlock(descriptor)
