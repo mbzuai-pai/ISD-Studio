@@ -440,9 +440,11 @@ class ProjectStore:
         self._on_commit = on_commit
         self._lock = threading.RLock()
         self._identity: tuple[int, int] | None = None
+        self._stamp: tuple[int, int, int] | None = None
         self._data_version: int | None = None
         if db is not None:
             self._identity = self._stat_identity()
+            self._stamp = self._stat_stamp()
             self._data_version = self._read_data_version()
 
     # Opening -------------------------------------------------------------------------
@@ -660,6 +662,13 @@ class ProjectStore:
         info = os.stat(self.path)
         return info.st_dev, info.st_ino
 
+    def _stat_stamp(self) -> tuple[int, int, int]:
+        """What the file looked like when this store last wrote it: size, modification and
+        change time. In WAL mode only the owner's checkpoints write the main file, and the
+        owner takes the stamp again after each one, so any other change shows."""
+        info = os.stat(self.path)
+        return info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
     def _read_data_version(self) -> int:
         assert self._db is not None
         return int(self._db.execute("PRAGMA data_version").fetchone()[0])
@@ -681,6 +690,8 @@ class ProjectStore:
             return "replaced: the file is gone"
         if identity != self._identity:
             return "replaced: another file is at its path"
+        if self._stat_stamp() != self._stamp:
+            return "replaced: the file was overwritten in place"
         if self._read_data_version() != self._data_version:
             return "modified: another connection wrote to it"
         return None
@@ -716,6 +727,7 @@ class ProjectStore:
                 db.execute("ROLLBACK")
                 raise
             db.execute("COMMIT")
+            self._stamp = self._stat_stamp()  # a commit can checkpoint into the file
 
     @contextmanager
     def transaction(

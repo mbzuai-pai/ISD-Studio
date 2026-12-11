@@ -809,3 +809,43 @@ def test_a_store_whose_lock_was_released_writes_nothing_more(
         first.close()
         second.close()
         second_lock.release()
+
+
+def test_a_file_overwritten_in_place_stops_the_owner(
+    folder: Path, tmp_path: Path, lock: OwnerLock
+) -> None:
+    """``cp`` and ``rsync --inplace`` keep the inode, so the identity does not change."""
+    other = tmp_path / "other"
+    other.mkdir()
+    create_layout(other)
+    other_lock = OwnerLock(other)
+    other_lock.acquire()
+    other_store = ProjectStore.open_owner(other, other_lock)
+    for number in range(40):
+        with other_store.change_state() as change:
+            change.put(f"k{number}", {"v": "o" * 300})
+    other_store.close()
+    other_lock.release()
+    store = ProjectStore.open_owner(folder, lock)
+    commit_one(store)
+    inode = db_path(folder).stat().st_ino
+    with db_path(other).open("rb") as source, db_path(folder).open("r+b") as target:
+        target.write(source.read())
+    assert db_path(folder).stat().st_ino == inode
+    with pytest.raises(StoreReadOnly) as refused:
+        commit_one(store)
+    assert refused.value.reason == "replaced"
+    assert store.check() == "replaced"
+    store.close()
+
+
+def test_the_owners_own_checkpoints_are_not_taken_for_an_overwrite(
+    folder: Path, store: ProjectStore
+) -> None:
+    assert store._db is not None
+    store._db.execute("PRAGMA wal_autocheckpoint = 4")  # a checkpoint writes the file
+    for number in range(30):
+        with store.change_state() as change:
+            change.put(f"k{number}", {"v": "x" * 2000})
+        commit_one(store)
+    assert store.check() is None and store.rev == 30
