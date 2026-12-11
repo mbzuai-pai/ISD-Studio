@@ -1,0 +1,84 @@
+{
+  "finder-path": {
+    "installed": false,
+    "executable": null,
+    "version": null,
+    "supported": false,
+    "native_binary": null,
+    "problems": [
+      "Claude Code was not found. Install it from Anthropic or set its path."
+    ],
+    "candidates": [
+      {
+        "method": "PATH",
+        "where": "claude on /usr/bin:/bin:/usr/sbin:/sbin",
+        "found": false
+      },
+      {
+        "method": "login-shell",
+        "where": "claude on the login shell's PATH",
+        "found": false
+      },
+      {
+        "method": "known-location",
+        "where": "~/.local/bin/claude",
+        "found": false
+      },
+      {
+        "method": "known-location",
+        "where": "~/.claude/local/claude",
+        "found": false
+      },
+      {
+        "method": "known-location",
+        "where": "/opt/homebrew/bin/claude",
+        "found": false
+      },
+      {
+        "method": "known-location",
+        "where": "/usr/local/bin/claude",
+        "found": false
+      },
+      {
+        "method": "known-location",
+        "where": "~/.npm-global/bin/claude",
+        "found": false
+      },
+      {
+        "method": "known-location",
+        "where": "~/.bun/bin/claude",
+        "found": false
+      }
+    ]
+  },
+  "configured-path": {
+    "installed": true,
+    "executable": "<path>",
+    "version": "2.1.341 (Claude Code)",
+    "supported": true,
+    "native_binary": true,
+    "problems": [],
+    "candidates": [
+      {
+        "method": "configured",
+        "where": "<path>",
+        "found": true
+      }
+    ]
+  },
+  "path-with-install-folder": {
+    "installed": true,
+    "executable": "<path>",
+    "version": "2.1.341 (Claude Code)",
+    "supported": true,
+    "native_binary": true,
+    "problems": [],
+    "candidates": [
+      {
+        "method": "PATH",
+        "where": "claude on /usr/bin:/bin:/usr/sbin:/sbin:<path>",
+        "found": true
+      }
+    ]
+  }
+}

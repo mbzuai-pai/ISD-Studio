@@ -1,0 +1,56 @@
+{
+  "what_ran": "check_standin: the stand-in MCP server alone, with the MCP client; no claude process and no model",
+  "checks": [
+    {
+      "name": "tools listed, dot kept in the name",
+      "passed": true,
+      "detail": "['permission_prompt', 'workspace.get', 'workspace_slow', 'workspace_state']"
+    },
+    {
+      "name": "token file read",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "tool with a dot in its name runs",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "prompt: deny",
+      "passed": true,
+      "detail": "{'behavior': 'deny', 'message': 'Denied by the harness.'}"
+    },
+    {
+      "name": "prompt: one text block, no structured content",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "prompt: allow with updatedInput",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "sleeping tool ran 65 s",
+      "passed": true,
+      "detail": "65.0"
+    },
+    {
+      "name": "progress notifications arrived",
+      "passed": true,
+      "detail": "64"
+    },
+    {
+      "name": "start, requests and the cancelled prompt are logged",
+      "passed": true,
+      "detail": "['exit', 'permission_answer', 'permission_cancelled', 'permission_progress', 'permission_request', 'slow_end', 'slow_progress', 'slow_start', 'start', 'tool_call']"
+    },
+    {
+      "name": "token is not in the server's environment or arguments",
+      "passed": true,
+      "detail": ""
+    }
+  ],
+  "long_run": true
+}
