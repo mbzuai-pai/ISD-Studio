@@ -18,6 +18,15 @@ and never sees a change made in v2.0. v1.0 ignores the tables and lists the new
 projects, without datasets. ``forget`` keeps the ``projects`` row: v1's datasets
 refer to it, and the registry row tells migration that the project was already copied.
 
+The registry has a schema number and numbered steps, as the project store has. ``registry_meta``
+holds ``schema`` (the last step applied) and ``writers_from`` (the lowest schema that may still
+write): each step names the lowest schema that may write once it is applied, and the registry
+keeps the highest of them. A Studio opens the registry, applies the steps it has that the
+registry lacks, and carries on. A Studio whose schema is below ``writers_from`` reads the
+registry and writes nothing: every write raises :class:`RegistryReadOnly`, which names the
+schema it needs. A registry made before the numbers existed has no ``schema`` and counts as 0,
+and step 1 makes it what it should be.
+
 The data directory is an argument. Nothing here asks ``paths.data_directory()``.
 """
 
@@ -31,21 +40,40 @@ from typing import Final
 from isd_studio.workspace.v1 import SCHEMA as V1_SCHEMA
 
 __all__ = [
-    "REGISTRY_SCHEMA",
+    "REGISTRY_STEPS",
     "Entry",
     "FolderTaken",
     "Registry",
     "RegistryError",
+    "RegistryReadOnly",
+    "RegistryStep",
     "UnknownProject",
+    "registry_schema_version",
     "same_folder",
 ]
 
 DATABASE: Final = "workspace.sqlite3"
 
+
+@dataclass(frozen=True, slots=True)
+class RegistryStep:
+    """One step of the registry's schema."""
+
+    version: int
+    script: str
+    """SQL statements, each ended by a semicolon, which must not appear anywhere else."""
+    writers_from: int
+    """The lowest schema that may write once this step is applied: an older writer is safe
+    when the step only adds tables, or columns with defaults, that it never looks at."""
+
+
 # ``state`` has no CHECK: SQLite cannot add a state to one without rebuilding the table, and
 # an older Studio must not take a state it does not know for "registered", so only
-# 'registered' is read as registered and every other value is as good as forgotten.
-REGISTRY_SCHEMA = """
+# 'registered' is read as registered and every other value is as good as forgotten. An older
+# Studio therefore reads a state it does not know as forgotten, and can write over it (forget
+# the project, or register its folder for another). A newer Studio that cannot have that gives
+# its step a ``writers_from`` above the older one's schema, and the older one writes nothing.
+_REGISTRY_1 = """
 CREATE TABLE IF NOT EXISTS registry_meta (
     key TEXT PRIMARY KEY, value TEXT NOT NULL
 );
@@ -60,11 +88,39 @@ CREATE TABLE IF NOT EXISTS project_registry (
     name TEXT
 );
 """
-"""The tables this module adds to v1's database."""
+
+REGISTRY_STEPS: Final = (RegistryStep(1, _REGISTRY_1, 1),)
+"""The registry's schema, step by step. Append; never edit a step that has been released."""
+
+
+def registry_schema_version() -> int:
+    """The registry schema this Studio writes."""
+    return REGISTRY_STEPS[-1].version
+
+
+def _statements(script: str) -> list[str]:
+    return [part.strip() for part in script.split(";") if part.strip()]
 
 
 class RegistryError(RuntimeError):
     """The registry cannot do what was asked."""
+
+
+class RegistryReadOnly(RegistryError):
+    """A newer Studio upgraded the registry past what this Studio may write.
+
+    Reading works; every write is refused, so that this Studio does not damage what the newer
+    one keeps there. ``needs`` is the registry schema a writer must have, ``have`` this
+    Studio's.
+    """
+
+    def __init__(self, needs: int, have: int) -> None:
+        super().__init__(
+            f"The project registry was upgraded by a newer Studio (schema {needs}; this "
+            f"Studio has {have}) and is read-only here: update Studio to change projects"
+        )
+        self.needs = needs
+        self.have = have
 
 
 class UnknownProject(RegistryError, LookupError):
@@ -115,7 +171,12 @@ class Registry:
         ) as db:
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA foreign_keys = ON")
-            db.executescript(V1_SCHEMA + REGISTRY_SCHEMA)
+            db.executescript(V1_SCHEMA)
+            read_only = self._bring_up_to_date(db)
+            if read_only is not None:
+                if write:
+                    raise read_only
+                db.execute("PRAGMA query_only = ON")  # nothing below may write
             if not write:
                 yield db
                 return
@@ -126,6 +187,90 @@ class Registry:
                 db.execute("ROLLBACK")
                 raise
             db.execute("COMMIT")
+
+    @staticmethod
+    def _versions(db: sqlite3.Connection) -> tuple[int, int]:
+        """The registry's ``(schema, writers_from)``; ``(0, 0)`` before any step."""
+        has_meta = db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'registry_meta'"
+        ).fetchone()
+        if has_meta is None:
+            return 0, 0
+        seen = {
+            row["key"]: row["value"]
+            for row in db.execute(
+                "SELECT key, value FROM registry_meta "
+                "WHERE key IN ('schema', 'writers_from')"
+            )
+        }
+
+        def number(key: str) -> int:
+            try:
+                return int(seen.get(key, "0"))
+            except ValueError:
+                return 0
+
+        return number("schema"), number("writers_from")
+
+    def _bring_up_to_date(self, db: sqlite3.Connection) -> RegistryReadOnly | None:
+        """Apply the steps this Studio has and the registry lacks, in one transaction.
+
+        Returns the refusal when the registry needs a newer writer, and then changes nothing.
+        """
+        ours = registry_schema_version()
+        schema, writers_from = self._versions(db)
+        if writers_from > ours:
+            return RegistryReadOnly(writers_from, ours)
+        if schema >= ours:
+            return None
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            schema, writers_from = self._versions(
+                db
+            )  # another process may have done it
+            if writers_from > ours:
+                db.execute("ROLLBACK")
+                return RegistryReadOnly(writers_from, ours)
+            for step in REGISTRY_STEPS:
+                if step.version <= schema:
+                    continue
+                for statement in _statements(step.script):
+                    db.execute(statement)
+                if step.version == 1:
+                    self._add_what_early_shapes_lack(db)
+                db.execute(
+                    "INSERT INTO registry_meta(key, value) VALUES ('schema', ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (str(step.version),),
+                )
+                # The highest, not the latest: once a step is applied that an older writer
+                # would break, a later step that only adds a table does not make it safe.
+                db.execute(
+                    "INSERT INTO registry_meta(key, value) VALUES ('writers_from', ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = CAST(MAX("
+                    "CAST(registry_meta.value AS INTEGER), "
+                    "CAST(excluded.value AS INTEGER)) AS TEXT)",
+                    (str(step.writers_from),),
+                )
+        except BaseException:
+            if db.in_transaction:
+                db.execute("ROLLBACK")
+            raise
+        db.execute("COMMIT")
+        return None
+
+    @staticmethod
+    def _add_what_early_shapes_lack(db: sqlite3.Connection) -> None:
+        """A ``project_registry`` made before the first numbered step has no ``name``.
+
+        (Its ``state`` may still have the CHECK the first commit gave it: that only refuses
+        a state nobody writes yet, and a table is not rebuilt for it.)
+        """
+        columns = {
+            row["name"] for row in db.execute("PRAGMA table_info(project_registry)")
+        }
+        if "name" not in columns:
+            db.execute("ALTER TABLE project_registry ADD COLUMN name TEXT")
 
     # Reading -------------------------------------------------------------------------
 

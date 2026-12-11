@@ -4,6 +4,7 @@ import hashlib
 import sqlite3
 import subprocess
 import sys
+from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
 
@@ -14,8 +15,12 @@ from isd_studio.workspace import registry as registry_module
 from isd_studio.workspace.registry import (
     FolderTaken,
     Registry,
+    RegistryReadOnly,
+    RegistryStep,
     UnknownProject,
+    registry_schema_version,
 )
+from isd_studio.workspace.v1 import SCHEMA as V1_SCHEMA
 
 UUID_A = "6f1e2a40-3c5b-4d7e-8a19-0b2c4d6e8f10"
 UUID_B = "9a0b1c2d-3e4f-4a5b-8c6d-7e8f90a1b2c3"
@@ -366,3 +371,158 @@ def test_the_registry_table_cannot_hold_a_row_for_a_project_v1_did_not_make(
             (UUID_A,),
         )
     assert registry.entries(forgotten=True) == []
+
+
+# The registry has a schema number and numbered steps -----------------------------------------
+
+
+def meta_of(path: Path) -> dict[str, str]:
+    with closing(sqlite3.connect(path)) as db:
+        return dict(db.execute("SELECT key, value FROM registry_meta"))
+
+
+def with_a_later_step(
+    monkeypatch: pytest.MonkeyPatch, version: int, writers_from: int
+) -> None:
+    """Pretend this Studio has one more step, as a newer Studio does."""
+    step = RegistryStep(
+        version,
+        f"CREATE TABLE IF NOT EXISTS later_{version} (x INTEGER);",
+        writers_from,
+    )
+    monkeypatch.setattr(
+        registry_module, "REGISTRY_STEPS", (*registry_module.REGISTRY_STEPS, step)
+    )
+
+
+def test_a_new_registry_records_its_schema_and_who_may_write(
+    registry: Registry,
+) -> None:
+    registry.entries()
+    meta = meta_of(registry.path)
+    assert meta["schema"] == str(registry_schema_version())
+    assert meta["writers_from"] == "1"
+
+
+def make_an_early_registry(registry: Registry, tmp_path: Path) -> None:
+    """The registry as the first commits made it: no ``name``, a CHECK on ``state``, and
+    neither a ``schema`` nor a ``writers_from``."""
+    registry.path.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(registry.path)) as db:
+        db.executescript(V1_SCHEMA)
+        db.executescript(
+            """
+            CREATE TABLE registry_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            INSERT INTO registry_meta VALUES ('id_high_water', '1');
+            CREATE TABLE project_registry (
+                project_id INTEGER PRIMARY KEY REFERENCES projects(id),
+                uuid TEXT NOT NULL UNIQUE,
+                folder TEXT NOT NULL,
+                lineage TEXT NOT NULL,
+                last_rev INTEGER NOT NULL DEFAULT 0,
+                state TEXT NOT NULL DEFAULT 'registered'
+                    CHECK (state IN ('registered', 'forgotten')),
+                hazard_warned INTEGER NOT NULL DEFAULT 0
+            );
+            """
+        )
+        db.execute("INSERT INTO projects(id, name) VALUES (1, 'Early')")
+        db.execute(
+            "INSERT INTO project_registry(project_id, uuid, folder, lineage, last_rev) "
+            "VALUES (1, ?, ?, 'k7m2q9xd', 4)",
+            (UUID_A, str(folder(tmp_path, "early"))),
+        )
+        db.commit()
+
+
+def test_a_registry_made_before_the_steps_were_numbered_is_read_and_written(
+    registry: Registry, tmp_path: Path
+) -> None:
+    """Without the first step it fails every read with ``no such column: r.name``."""
+    make_an_early_registry(registry, tmp_path)
+    (entry,) = registry.entries()
+    assert (entry.name, entry.last_rev, entry.lineage) == ("Early", 4, "k7m2q9xd")
+    renamed = registry.rename(1, "Renamed")
+    assert renamed.name == "Renamed"
+    again = Registry(registry.data_dir)
+    assert again.entry(1) == renamed
+    other = again.new_project("Next", UUID_B, folder(tmp_path, "b"), "abcdefgh")
+    assert other.project_id == 2  # the high-water mark was kept
+    meta = meta_of(registry.path)
+    assert (meta["schema"], meta["writers_from"]) == ("1", "1")
+
+
+def every_write(registry: Registry, tmp_path: Path) -> list[Callable[[], object]]:
+    here = folder(tmp_path, "somewhere")
+    return [
+        lambda: registry.new_project("New", UUID_C, here, "abcdefgh"),
+        lambda: registry.adopt(1, UUID_C, here, "abcdefgh", 0),
+        lambda: registry.relocate(1, here),
+        lambda: registry.forget(1),
+        lambda: registry.rename(1, "Other"),
+        lambda: registry.set_lineage(1, "abcdefgh", 0),
+        lambda: registry.note_revision(UUID_A, "k7m2q9xd", 9),
+        lambda: registry.mark_warned(1),
+    ]
+
+
+def test_a_registry_that_needs_a_newer_writer_is_read_and_never_written(
+    registry: Registry, tmp_path: Path
+) -> None:
+    registry.new_project("Alpha", UUID_A, folder(tmp_path, "a"), "k7m2q9xd", 2)
+    ours = registry_schema_version()
+    with closing(sqlite3.connect(registry.path)) as db:  # a newer Studio's upgrade
+        db.execute(
+            "UPDATE registry_meta SET value = ? WHERE key = 'schema'", (str(ours + 3),)
+        )
+        db.execute(
+            "UPDATE registry_meta SET value = ? WHERE key = 'writers_from'",
+            (str(ours + 1),),
+        )
+        db.commit()
+    before = hashlib.sha256(registry.path.read_bytes()).hexdigest()
+    seen = registry.entries()
+    assert [(e.project_id, e.name, e.last_rev) for e in seen] == [(1, "Alpha", 2)]
+    assert registry.by_uuid(UUID_A) == seen[0] and registry.high_water() == 1
+    for write in every_write(registry, tmp_path):
+        with pytest.raises(RegistryReadOnly) as refused:
+            write()
+        assert (refused.value.needs, refused.value.have) == (ours + 1, ours)
+        assert "newer Studio" in str(refused.value)
+    assert hashlib.sha256(registry.path.read_bytes()).hexdigest() == before
+    assert meta_of(registry.path)["schema"] == str(ours + 3)  # not brought down
+
+
+def test_a_later_step_that_older_writers_survive_leaves_them_writing(
+    registry: Registry, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    registry.new_project("Alpha", UUID_A, folder(tmp_path, "a"), "k7m2q9xd")
+    with monkeypatch.context() as newer:
+        with_a_later_step(newer, 2, writers_from=1)
+        newer_studio = Registry(registry.data_dir)
+        newer_studio.entries()
+        assert meta_of(registry.path)["schema"] == "2"
+    # This Studio is back at schema 1 and writes to a registry at schema 2.
+    registry.rename(1, "Written by the older Studio")
+    assert registry.entry(1) is not None
+    meta = meta_of(registry.path)
+    assert (meta["schema"], meta["writers_from"]) == ("2", "1")
+
+
+def test_a_step_that_older_writers_would_break_stops_them_and_keeps_doing_so(
+    registry: Registry, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    registry.new_project("Alpha", UUID_A, folder(tmp_path, "a"), "k7m2q9xd")
+    with monkeypatch.context() as newer:
+        with_a_later_step(newer, 2, writers_from=2)
+        Registry(registry.data_dir).entries()
+        with_a_later_step(newer, 3, writers_from=1)  # a later step that is safe again
+        Registry(registry.data_dir).entries()
+    meta = meta_of(registry.path)
+    assert (meta["schema"], meta["writers_from"]) == (
+        "3",
+        "2",
+    )  # the highest, not the last
+    assert registry.entry(1) is not None  # read
+    with pytest.raises(RegistryReadOnly, match="newer Studio"):
+        registry.rename(1, "No")
