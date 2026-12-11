@@ -489,6 +489,23 @@ function Chips() {
 						}
 					/>
 				</div>
+				{/* biome-ignore lint/a11y/useKeyWithClickEvents lint/a11y/noStaticElementInteractions: a stand-in for a row or a message that acts on a click; the point is that the peek's card is drawn elsewhere and still sits inside it in the component tree */}
+				<div
+					data-slot="acts-on-click"
+					className="flex w-fit items-center gap-2 rounded-md border border-dashed border-line-2 px-2 py-1.5 text-xs text-quiet"
+					onClick={() => setSaid("opened the message")}
+					onDoubleClick={() => setSaid("opened the message")}
+					onContextMenu={() => setSaid("opened the message")}
+				>
+					<span>A message that opens on a click:</span>
+					<RefChip
+						kind="record"
+						label="RNA-009"
+						range="5–12"
+						peek={peekFor("region", "RNA-009:5–12", "v3")}
+						onActivate={() => setSaid("opened RNA-009:5–12")}
+					/>
+				</div>
 				<button
 					type="button"
 					// Not `disabled`: a button that is disabled while it has focus drops focus to the page, and the test of focus
@@ -749,7 +766,9 @@ function Strip({
 		);
 	};
 	const request = (asked: TabCloseRequest) => {
-		if (asked.tabs.length === 0) return;
+		// A request to close no tab is not a thing a person can ask for: Close other tabs, with no other, is unavailable. If one
+		// arrives anyway the line says so, so that a menu item that ran when it should not have is seen.
+		if (asked.tabs.length === 0) return setSaid("asked to close no tab");
 		if (asked.unsaved.length === 0) return closeNow(asked.tabs, "closed");
 		askedAt.current = tabs.indexOf(asked.tabs[0]);
 		setAsking(asked);
@@ -886,6 +905,10 @@ function Menus() {
 	const [grid, setGrid] = useState(false);
 	// "Remove…" asks first: the menu item opens the confirmation, and focus goes back to what opened the menu.
 	const [removing, setRemoving] = useState(false);
+	// A menu whose unavailable entries have actions of their own, as a host's would (its reason is what stops them): choosing
+	// one does nothing, so the line and the choices below stay as they were.
+	const [sort, setSort] = useState("name");
+	const [pinned, setPinned] = useState(false);
 	const dropdownTrigger = useRef<HTMLButtonElement>(null);
 	const contextTrigger = useRef<HTMLButtonElement>(null);
 	const returnTo = useRef<HTMLElement | null>(null);
@@ -957,6 +980,62 @@ function Menus() {
 			<Row label="Dropdown, and every state">
 				<DropdownMenu entries={entries} label="Dataset actions">
 					{trigger("Dataset actions", dropdownTrigger)}
+				</DropdownMenu>
+				<DropdownMenu
+					label="Sort and share"
+					entries={[
+						{
+							type: "radio",
+							id: "name",
+							label: "Sort by name",
+							checked: sort === "name",
+							onSelect: () => {
+								setSort("name");
+								setSaid("Sort by name");
+							},
+						},
+						{
+							type: "radio",
+							id: "date",
+							label: "Sort by date",
+							checked: sort === "date",
+							onSelect: () => {
+								setSort("date");
+								setSaid("Sort by date");
+							},
+						},
+						{
+							type: "radio",
+							id: "size",
+							label: "Sort by size",
+							checked: sort === "size",
+							unavailable: "Sizes are not known yet",
+							onSelect: () => {
+								setSort("size");
+								setSaid("Sort by size");
+							},
+						},
+						{ type: "separator", id: "s3" },
+						{
+							type: "check",
+							id: "pin",
+							label: "Pin to the top",
+							checked: pinned,
+							unavailable: "Nothing selected",
+							onCheckedChange: (on) => {
+								setPinned(on);
+								setSaid(on ? "Pinned" : "Unpinned");
+							},
+						},
+						{
+							id: "share",
+							label: "Share…",
+							unavailable: "Not signed in",
+							onSelect: () => setSaid("Share"),
+						},
+					]}
+				>
+					{trigger("Sort and share")}
 				</DropdownMenu>
 				<DropdownMenu entries={[]} status="loading" label="Loading menu">
 					{trigger("Loading menu")}
@@ -1236,7 +1315,7 @@ function Dialogs() {
 					</div>
 				))}
 			</div>
-			<Row label="The real dialog: the safe choice has focus; Escape is the safe choice">
+			<Row label="The real dialog: the safe choice has focus; Escape is the safe choice. “Send with a reference…” stays as the example that the test of layers needs (a peek inside a dialog, which closes first); whether sending asks at all is B08’s to decide, since the chip in the tray already warns and a dialog at every send may be one question too many.">
 				{launch("remove", "Remove an artifact…")}
 				{launch("restore", "Restore a version…")}
 				{launch("stop", "Stop a job…")}
@@ -1447,6 +1526,28 @@ function Rows() {
 									name="Resolved comments"
 									kind="file"
 									trailing={0}
+								/>
+							</ListRows>
+						</div>
+					</div>
+					<div className="grid gap-1">
+						<div className="text-2xs text-quiet">
+							The same resources in a second list (History): each row has its
+							own id on the page
+						</div>
+						<div className="rounded-md border border-line bg-ink-2 p-1">
+							<ListRows label="History">
+								<ListRow
+									id="r1"
+									name="rfam-pilot.csv"
+									kind="dataset"
+									meta="v1"
+								/>
+								<ListRow
+									id="r2"
+									name="RNA-001 · tRNA-Phe"
+									kind="record"
+									meta="v2"
 								/>
 							</ListRows>
 						</div>

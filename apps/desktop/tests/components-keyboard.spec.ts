@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { parseColour } from "../src/design-system/colour";
 import {
 	DEV,
 	focused,
@@ -673,6 +674,78 @@ test.describe("reference chips and peeks", () => {
 		await expect(tooltip(page)).toHaveCount(1);
 	});
 
+	test("a peek that is held does not stay when another opens: one peek at a time, whichever way each was opened", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const chips = section(page, DARK, "Reference chips");
+		const gone = chips.getByRole("button", {
+			name: "Figure-2, version 2 not kept",
+			exact: true,
+		});
+		const missing = chips.getByRole("button", {
+			name: "notes.md, file not found",
+			exact: true,
+		});
+		const hover = chips.getByRole("button", { name: "RNA-007:35–52" });
+
+		// Both chips are in the window before anything opens: pointing at one must not scroll the page, since a scroll that moves a
+		// peek's anchor closes the peek, and that would be what closed the held one here.
+		await chips.scrollIntoViewIfNeeded();
+		for (const chip of [gone, hover, missing]) {
+			const box = await chip.boundingBox();
+			const height = await page.evaluate(() => window.innerHeight);
+			expect(box && box.y >= 0 && box.y + box.height <= height).toBe(true);
+		}
+
+		// Held by activating a chip that cannot be read; then the pointer comes to another chip, which opens its own peek.
+		await gone.focus();
+		await page.keyboard.press("Enter");
+		await expect(tooltip(page)).toContainText("was not kept");
+		await expect(gone).toHaveAttribute("aria-expanded", "true");
+		await hover.hover();
+		await expect(tooltip(page)).toContainText("RNA-007");
+		await expect(tooltip(page)).toHaveCount(1);
+		await expect(gone).toHaveAttribute("aria-expanded", "false");
+
+		// And the other way: a peek the pointer opened, then a chip that cannot be read is activated, and holds its own.
+		await missing.click();
+		await expect(tooltip(page)).toContainText("Studio cannot find notes.md");
+		await expect(tooltip(page)).toHaveCount(1);
+		await expect(missing).toHaveAttribute("aria-expanded", "true");
+		// Held by one chip, then by the other: still one.
+		await gone.click();
+		await expect(tooltip(page)).toContainText("was not kept");
+		await expect(tooltip(page)).toHaveCount(1);
+		await expect(missing).toHaveAttribute("aria-expanded", "false");
+	});
+
+	test("a press, a double press and a secondary press on a peek's card do not reach what holds the chip", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const chips = section(page, DARK, "Reference chips");
+		const line = said(page, "Reference chips");
+		const holder = chips.locator('[data-slot="acts-on-click"]');
+		const chip = holder.getByRole("button", { name: "RNA-009:5–12" });
+		await expect(line).toHaveText("Last action: none");
+		// Point at the chip: a card opens, drawn outside the holder, and a press on it is the card's.
+		await chip.hover();
+		await expect(tooltip(page)).toBeVisible();
+		const card = tooltip(page).getByText("data/rfam-pilot.csv · row 1");
+		await card.click();
+		await card.dblclick();
+		await card.click({ button: "right" });
+		// The card heard them, and the message did not: nothing was said, and the card is still there.
+		await expect(tooltip(page)).toBeVisible();
+		await expect(line).toHaveText("Last action: none");
+		// The holder does act on a click of its own, on its words and not on the chip: it is not a holder that listens to nothing.
+		await page.mouse.click(2, 2);
+		await expect(tooltip(page)).toHaveCount(0);
+		await holder.getByText("A message that opens on a click:").click();
+		await expect(line).toHaveText("Last action: opened the message");
+	});
+
 	test("a peek that opens loading is placed again when its preview arrives, and does not grow over its anchor", async ({
 		page,
 	}) => {
@@ -1267,6 +1340,33 @@ test.describe("tab strip", () => {
 		);
 	});
 
+	test("Save and close hands focus to the tab that took the closed tab's place, as a close does", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const tabs = strip(page);
+		// The tabs are rfam-pilot.csv, RNA-001, Figure-2, Run 7: closing the second leaves Figure-2 in its place.
+		await tabs.getByRole("tab", { name: /^RNA-001/ }).focus();
+		await page.keyboard.press("Delete");
+		await page.keyboard.press("Tab");
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({ text: "Save and close" });
+		await page.keyboard.press("Enter");
+		await expect(said(page, "Tab strip")).toHaveText(
+			"Last action: saved and closed RNA-001",
+		);
+		await expect(tabs.getByRole("tab")).toHaveCount(3);
+		// Not on the page, not on the chip that opened the question, and not on the tab that was asked about, which is gone.
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({
+				role: "tab",
+				text: expect.stringContaining("Figure-2"),
+			});
+		await expect(tabs.getByRole("tab", { name: /^Figure-2/ })).toBeFocused();
+	});
+
 	test("a tab says it is unsaved in its own name and advertises Delete; the close button is a picture for the pointer", async ({
 		page,
 	}) => {
@@ -1450,8 +1550,13 @@ test.describe("tab strip", () => {
 			.toMatchObject({
 				text: expect.stringContaining("Close other tabs"),
 			});
+		// Choosing it does nothing: the menu stays open and takes the next key, and the host was asked nothing. A menu that is
+		// closing is still on the screen for a moment, so that is not what shows it: the next key, and the host's line, do.
+		const asked = (await said(page, "Tab strip").textContent()) ?? "";
 		await page.keyboard.press("Enter");
-		await expect(menu).toBeVisible();
+		await step(page, "ArrowDown", "Split to the right");
+		await expect(said(page, "Tab strip")).toHaveText(asked);
+		await expect(said(page, "Tab strip")).not.toContainText("asked to close");
 		// The tabs are hidden from assistive technology while the menu is open, so they are counted by structure.
 		await expect(
 			page.locator(
@@ -1953,6 +2058,111 @@ test.describe("menus", () => {
 		await expect(said(page, "Menu")).toHaveText("Last action: none");
 	});
 
+	test("an entry that cannot be used does nothing when it is chosen, whatever kind it is: no action runs and no choice changes", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		await section(page, DARK, "Menu")
+			.getByRole("button", { name: "Sort and share" })
+			.click();
+		const menu = page.getByRole("menu", { name: "Sort and share" });
+		await expect(menu).toBeVisible();
+		const line = said(page, "Menu");
+		await expect(line).toHaveText("Last action: none");
+		const name = menu.getByRole("menuitemradio", { name: /^Sort by name/ });
+		const size = menu.getByRole("menuitemradio", { name: /^Sort by size/ });
+		const pin = menu.getByRole("menuitemcheckbox", { name: /^Pin to the top/ });
+		const share = menu.getByRole("menuitem", { name: /^Share…/ });
+		for (const entry of [size, pin, share])
+			await expect(entry).toHaveAttribute("aria-disabled", "true");
+		await expect(name).toHaveAttribute("aria-checked", "true");
+		await expect(size).toHaveAttribute("aria-checked", "false");
+		await expect(pin).toHaveAttribute("aria-checked", "false");
+
+		// A closing menu is still on the screen for a moment, so that is not what shows that it stayed: the next key moves focus
+		// in it (it would not, were it closing), and the host's line and the choices are as they were.
+		const unchanged = async () => {
+			await expect(line).toHaveText("Last action: none");
+			await expect(name).toHaveAttribute("aria-checked", "true");
+			await expect(size).toHaveAttribute("aria-checked", "false");
+			await expect(pin).toHaveAttribute("aria-checked", "false");
+		};
+		// A radio entry, by Enter and then by Space.
+		await size.focus();
+		await page.keyboard.press("Enter");
+		await step(page, "ArrowUp", "Sort by date");
+		await unchanged();
+		await size.focus();
+		await page.keyboard.press("Space");
+		await step(page, "ArrowDown", "Pin to the top");
+		await unchanged();
+		// A check entry.
+		await page.keyboard.press("Enter");
+		await step(page, "ArrowDown", "Share…");
+		await unchanged();
+		await pin.focus();
+		await page.keyboard.press("Space");
+		await step(page, "ArrowUp", "Sort by size");
+		await unchanged();
+		// An ordinary entry.
+		await share.focus();
+		await page.keyboard.press("Enter");
+		await step(page, "ArrowUp", "Pin to the top");
+		await unchanged();
+		// By the pointer: the menu stays open, and nothing was done.
+		// (Playwright waits for an entry that is `aria-disabled` to be enabled, and it never is: the press is forced.)
+		await size.click({ force: true });
+		await pin.click({ force: true });
+		await share.click({ force: true });
+		await step(page, "ArrowDown", "Share…");
+		await unchanged();
+		// An entry that can be used still works, and closes the menu.
+		await menu.getByRole("menuitemradio", { name: /^Sort by date/ }).click();
+		await expect(menu).toHaveCount(0);
+		await expect(line).toHaveText("Last action: Sort by date");
+	});
+
+	test("a context menu in a window too short for it stays inside the window, scrolls, and every item can be reached", async ({
+		page,
+	}) => {
+		await page.setViewportSize({ width: 720, height: 240 });
+		await openGallery(page);
+		const row = section(page, DARK, "Menu").getByRole("button", {
+			name: "rfam-pilot.csv",
+		});
+		// Low in the window, where there is the least room under it.
+		await row.evaluate((el) => el.scrollIntoView({ block: "end" }));
+		await row.click({ button: "right" });
+		const menu = page.getByRole("menu", { name: "Row actions" });
+		await expect(menu).toBeVisible();
+		const inside = () =>
+			menu.evaluate((el) => {
+				const box = el.getBoundingClientRect();
+				return (
+					box.top >= 7 &&
+					box.bottom <= window.innerHeight - 7 &&
+					box.left >= 7 &&
+					box.right <= window.innerWidth - 7
+				);
+			});
+		await expect.poll(inside).toBe(true);
+		// The room is smaller than the menu: it scrolls inside its box.
+		expect(await menu.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(
+			true,
+		);
+		await page.keyboard.press("End");
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({ text: expect.stringContaining("Remove…") });
+		const reached = await menu.evaluate((el) => {
+			const at = document.activeElement?.getBoundingClientRect();
+			const room = el.getBoundingClientRect();
+			return !!at && at.top >= room.top - 1 && at.bottom <= room.bottom + 1;
+		});
+		expect(reached).toBe(true);
+		expect(await inside()).toBe(true);
+	});
+
 	test("loading, empty and error menus", async ({ page }) => {
 		await openGallery(page);
 		const menus = section(page, DARK, "Menu");
@@ -2173,6 +2383,56 @@ test.describe("confirm dialog", () => {
 		await expect
 			.poll(() => focused(page))
 			.toMatchObject({ text: "Stop a job…" });
+	});
+
+	test("the acting button of a dialog that is open is an ordinary button, whether what it does can be undone or not, and is never the filled accent", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const dialogs = section(page, DARK, "Confirm dialog");
+		const ground = (button: Locator) =>
+			button.evaluate((el) => {
+				const dialog = el.closest('[role="alertdialog"]') as HTMLElement;
+				return {
+					background: getComputedStyle(el).backgroundColor,
+					accent: getComputedStyle(dialog).getPropertyValue("--accent").trim(),
+					ink: getComputedStyle(dialog).getPropertyValue("--ink-3").trim(),
+				};
+			});
+		const rgb = (colour: string) => parseColour(colour).rgb.join();
+		// Remove can be undone from History; Stop cannot be undone, and its button is the danger outline on the same ground.
+		for (const [opener, title, acting, safe] of [
+			[
+				"Remove an artifact…",
+				"Remove notes.md from this project?",
+				"Remove",
+				"Keep it",
+			],
+			["Stop a job…", "Stop job 14?", "Stop job", "Keep running"],
+		]) {
+			await dialogs.getByRole("button", { name: opener }).click();
+			const dialog = page.getByRole("alertdialog", { name: title });
+			await expect(dialog).toBeVisible();
+			const act = await ground(
+				dialog.getByRole("button", { name: acting, exact: true }),
+			);
+			const keep = await ground(
+				dialog.getByRole("button", { name: safe, exact: true }),
+			);
+			expect(act.accent, title).not.toBe("");
+			// Not the accent; the same ground as the safe choice's, which is the ordinary button's.
+			expect(rgb(act.background), `${title}: the acting button`).not.toBe(
+				rgb(act.accent),
+			);
+			expect(rgb(act.background), `${title}: against the safe choice`).toBe(
+				rgb(keep.background),
+			);
+			expect(rgb(act.background), `${title}: the ordinary ground`).toBe(
+				rgb(act.ink),
+			);
+			await page.keyboard.press("Escape");
+			await expect(dialog).toHaveCount(0);
+		}
 	});
 
 	test("in a window of 320 by 450 a dialog is as tall as its room: its text scrolls and its buttons stay in sight", async ({
@@ -2582,6 +2842,64 @@ test.describe("list rows", () => {
 				role: "option",
 				text: expect.stringContaining("Figure-2"),
 			});
+	});
+
+	test("the same resource in two lists has two ids on the page: every id is unique", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		// The two lists really hold the same row ids (the host's own), so that this is the case and not a lucky one.
+		const shared = await page.evaluate(() => {
+			const ids = (name: string) =>
+				[
+					...document.querySelectorAll(
+						`section[aria-label="Dark theme"] [role="listbox"][aria-label="${name}"] [data-row-id]`,
+					),
+				].map((row) => row.getAttribute("data-row-id"));
+			const history = ids("History");
+			return ids("Explorer").filter((id) => history.includes(id));
+		});
+		expect(shared).toEqual(["r1", "r2"]);
+		// Both themes, every list, every dialog: no id is on the page twice.
+		const twice = await page.evaluate(() => {
+			const seen = new Map<string, number>();
+			for (const el of document.querySelectorAll("[id]"))
+				seen.set(el.id, (seen.get(el.id) ?? 0) + 1);
+			return [...seen].filter(([, n]) => n > 1).map(([id]) => id);
+		});
+		expect(twice).toEqual([]);
+	});
+
+	test("the row in view says so in its name, after the name; no other row does", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		// The name is the visible words in the order they are read: "in view" follows the name, and the version follows it.
+		const rows = await page.evaluate(() =>
+			[
+				...document.querySelectorAll(
+					'section[aria-label="Dark theme"] [role="listbox"] [role="option"]',
+				),
+			].map((row) => ({
+				inView: row.hasAttribute("data-in-view"),
+				current: row.getAttribute("aria-current"),
+				name: row.getAttribute("aria-label") ?? row.textContent ?? "",
+			})),
+		);
+		const inView = rows.filter((row) => row.inView);
+		expect(inView.length).toBeGreaterThan(0);
+		for (const row of inView) {
+			expect(row.current).toBe("true");
+			expect(row.name, row.name).toMatch(/^[^,]+, in view(, |$)/);
+		}
+		for (const row of rows.filter((r) => !r.inView))
+			expect(row.name, row.name).not.toMatch(/\bin view\b/);
+		// The one in the Explorer, read as assistive technology reads it.
+		await expect(
+			explorer(page).getByRole("option", {
+				name: "rfam-pilot.csv, in view, version 2",
+			}),
+		).toHaveCount(1);
 	});
 
 	test("a count of 0 after a row's name is drawn and named; a count never leaves a bare digit beside the name", async ({

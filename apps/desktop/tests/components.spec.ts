@@ -225,9 +225,10 @@ for (const { theme, name } of themes) {
 				section(page, name, "Menu").getByRole("button", {
 					name: "Dataset actions",
 				}),
-				section(page, name, "List row").getByRole("option", {
-					name: /rfam-pilot\.csv/,
-				}),
+				// The Explorer's row: the History list below it holds the same resource.
+				section(page, name, "List row")
+					.getByRole("listbox", { name: "Explorer" })
+					.getByRole("option", { name: /rfam-pilot\.csv/ }),
 				section(page, name, "Confirm dialog").getByRole("button", {
 					name: "Remove an artifact…",
 				}),
