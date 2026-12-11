@@ -101,3 +101,10 @@ turns each raw recording named in `scrub_recordings.py` into `tests/fixtures/age
 ## Re-recording
 
 Re-record only when a Codex update changes behaviour you rely on: run the rows, run `scrub_recordings.py`, and read the diff of the fixtures before committing it. Check the scratch folder's `turns.log`, which lists the real turns that `run_turn` started, before you start another full run.
+
+Close these gaps in the scrubber and the test before you re-record at a higher reasoning effort, in Plan mode or with other tools. None of them occurs in the committed files.
+
+- Only agent-message and command-output deltas are joined before the text is checked. A path split across reasoning, file-change or plan deltas passes.
+- Provider-side identifiers are matched by a list of seven prefixes. Others, such as `req_` in an error text, pass.
+- A list of processes is recognised only as `[name, number]` pairs, and a server name only under the listed keys.
+- A lower-case or one-word app name in free text is caught only by the scrub on the recording machine, never by the test.
