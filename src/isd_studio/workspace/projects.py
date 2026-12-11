@@ -56,8 +56,9 @@ import uuid as uuidlib
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Final, Literal
+from typing import TYPE_CHECKING, Final, Literal
 
+from isd_studio import paths
 from isd_studio.workspace.hazard import Hazard, detect, uses_network_journal
 from isd_studio.workspace.installation import installation_id
 from isd_studio.workspace.lock import (
@@ -121,6 +122,9 @@ __all__ = [
     "unique_folder",
 ]
 
+if TYPE_CHECKING:
+    from isd_studio.workspace.migrate import Migrator
+
 log = logging.getLogger(__name__)
 
 Event = Literal[
@@ -132,6 +136,7 @@ Event = Literal[
     "followed",
     "moved",
     "caught_up",
+    "migrated",
 ]
 """What opening a project had to do about its identity, for a caller that tells the person."""
 
@@ -616,6 +621,7 @@ class Projects:
         self._detect = detector
         self._live: dict[int, Project] = {}
         self._lock = threading.RLock()
+        self._migrator: Migrator | None = None
 
     # The projects.* operations ---------------------------------------------------------
 
@@ -742,6 +748,43 @@ class Projects:
             if not entry.folder.is_dir():
                 raise ProjectMissing(entry)
             return self._open(entry.folder, None)
+
+    def use(self, project_id: int) -> Project:
+        """Open a project by the integer v1 clients use, migrating it first if it is one
+        of version 1.0's that has not been migrated yet.
+
+        This is what a v1 route calls: the first use of a project of version 1.0 copies it
+        into a folder (see ``migrate.py``), and every later use opens that folder.
+        Listing projects does not migrate them, and ``get`` does not either.
+        """
+        migrated = None
+        if project_id not in self._live and self.registry.entry(project_id) is None:
+            # No lock of this object is held: migrating one project can take a while, and
+            # the migration's own lock keeps two callers from building it twice.
+            migrated = self._migration().migrate(project_id, self.migration_parent())
+        project = self.get(project_id)
+        if migrated is not None and migrated.created:
+            project.events.append("migrated")
+            project.warnings.extend(migrated.warnings)
+        return project
+
+    def migration_parent(self) -> Path:
+        """The folder version 1.0's projects are migrated into: the one the person chose,
+        or ``ISD Studio Projects`` in the home folder."""
+        return self.registry.migration_parent() or paths.default_projects_directory()
+
+    def _migration(self) -> "Migrator":
+        from isd_studio.workspace.migrate import Migrator  # which imports this module
+
+        with self._lock:
+            if self._migrator is None:
+                self._migrator = Migrator(
+                    self.data_dir,
+                    installation=self.installation,
+                    registry=self.registry,
+                    detector=self._detect,
+                )
+            return self._migrator
 
     def locate(self, project_id: int, folder: Path) -> Entry:
         """Point a registered project at the folder it was moved to.

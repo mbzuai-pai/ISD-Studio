@@ -719,3 +719,104 @@ def test_the_lock_is_in_the_data_directory_beside_nothing_of_version_1(
 
 def projects(parent: Path) -> Iterator[Path]:
     yield from parent.iterdir()
+
+
+# The first use of a project ------------------------------------------------------------
+
+
+def test_the_first_use_migrates_into_the_folder_the_person_chose_and_later_ones_open_it(
+    v1: V1Data, parent: Path
+) -> None:
+    from isd_studio.workspace.projects import Projects
+
+    Registry(v1.data_dir).set_migration_parent(parent)
+    projects = Projects(v1.data_dir)
+    try:
+        assert [
+            e.project_id for e in projects.entries()
+        ] == []  # listing migrates nothing
+        assert not parent.exists()
+        project = projects.use(v1.ids["alpha"])
+        assert project.owner and project.events == ["migrated"]
+        assert project.folder == (parent / "Alpha").resolve() and folders(parent) == [
+            "Alpha"
+        ]
+        assert len(project.warnings) == 2  # the two artifacts that are missing
+        again = projects.use(v1.ids["alpha"])
+        assert again is project and again.events == ["migrated"]
+        assert [e.project_id for e in projects.entries()] == [v1.ids["alpha"]]
+    finally:
+        projects.close()
+    reopened = Projects(v1.data_dir)
+    try:
+        project = reopened.use(v1.ids["alpha"])
+        assert project.events == [] and project.warnings == []  # nothing is repeated
+    finally:
+        reopened.close()
+
+
+def test_without_a_chosen_folder_the_projects_folder_of_the_home_folder_is_used(
+    v1: V1Data, parent: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from isd_studio.workspace.projects import Projects
+
+    monkeypatch.setattr("isd_studio.paths.default_projects_directory", lambda: parent)
+    projects = Projects(v1.data_dir)
+    try:
+        assert projects.migration_parent() == parent
+        assert projects.use(v1.ids["beta"]).folder.parent == parent.resolve()
+    finally:
+        projects.close()
+
+
+def test_a_test_that_names_no_folder_cannot_reach_the_real_one(v1: V1Data) -> None:
+    from isd_studio.workspace.projects import Projects
+
+    projects = Projects(v1.data_dir)
+    try:
+        with pytest.raises(AssertionError, match="projects folder"):
+            projects.use(v1.ids["alpha"])
+        assert Registry(v1.data_dir).entry(v1.ids["alpha"]) is None
+    finally:
+        projects.close()
+
+
+def test_get_does_not_migrate_and_an_unknown_integer_is_unknown(
+    v1: V1Data, parent: Path
+) -> None:
+    from isd_studio.workspace.projects import Projects
+
+    Registry(v1.data_dir).set_migration_parent(parent)
+    projects = Projects(v1.data_dir)
+    try:
+        with pytest.raises(UnknownProject):
+            projects.get(v1.ids["alpha"])  # part A's meaning: registered projects only
+        with pytest.raises(UnknownProject):
+            projects.use(99)
+        assert not parent.exists()
+        entry = projects.use(v1.ids["alpha"]).entry
+        projects.forget(entry.project_id)
+        with pytest.raises(UnknownProject):
+            projects.use(
+                v1.ids["alpha"]
+            )  # forgotten stays forgotten, not migrated again
+        assert folders(parent) == ["Alpha"]
+    finally:
+        projects.close()
+
+
+def test_a_version_1_service_stops_the_first_use_with_nothing_changed(
+    v1: V1Data, parent: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from isd_studio.workspace.projects import Projects
+
+    monkeypatch.setattr(service_secret, "studio_answers", lambda port: True)
+    Registry(v1.data_dir).set_migration_parent(parent)
+    record(v1.data_dir, 43301)
+    projects = Projects(v1.data_dir)
+    try:
+        with pytest.raises(ServiceRunning):
+            projects.use(v1.ids["alpha"])
+    finally:
+        projects.close()
+    assert not parent.exists()
