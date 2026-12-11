@@ -271,13 +271,25 @@ def _inspect(path: Path) -> StoreInfo | None:
             }
             top = db.execute("SELECT MAX(rev) FROM revisions").fetchone()[0] or 0
     except sqlite3.DatabaseError as exc:
-        raise NotAStore(f"{path} is not a Studio project store ({exc})") from exc
+        raise _unreadable(path, exc) from exc
     try:
         return StoreInfo(
             meta["lineage"], top, version, int(meta.get("writers_from", version))
         )
     except (KeyError, ValueError) as exc:
         raise NotAStore(f"{path} has no usable lineage") from exc
+
+
+_NOT_A_DATABASE: Final = frozenset({"SQLITE_NOTADB", "SQLITE_CORRUPT"})
+
+
+def _unreadable(path: Path, exc: sqlite3.DatabaseError) -> StoreError:
+    """What a failed read of the store means. Only a file SQLite says is not a database,
+    or is damaged, is "not a store"; a file that is locked or cannot be opened is another
+    problem, and says what SQLite said."""
+    if getattr(exc, "sqlite_errorname", "") in _NOT_A_DATABASE:
+        return NotAStore(f"{path} is not a Studio project store ({exc})")
+    return StoreError(f"{path} cannot be read ({exc})")
 
 
 def peek(folder: Path) -> StoreInfo | None:

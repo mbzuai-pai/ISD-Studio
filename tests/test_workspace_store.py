@@ -576,3 +576,52 @@ def test_a_copy_of_a_closed_project_is_a_whole_project(
     assert reader.rev == 1 and reader.state() == (1, {"focus": {"uri": "x"}})
     original = peek(folder)
     assert original is not None and reader.lineage == original.lineage
+
+
+# Findings of the review of part 2 ------------------------------------------------------------
+
+
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="needs permissions")
+def test_a_store_that_cannot_be_read_is_not_called_a_foreign_file(
+    folder: Path, lock: OwnerLock
+) -> None:
+    ProjectStore.open_owner(folder, lock).close()
+    db_path(folder).chmod(0)
+    try:
+        with pytest.raises(StoreError) as refused:
+            peek(folder)
+        assert not isinstance(refused.value, NotAStore)
+        assert "unable to open database file" in str(refused.value)
+    finally:
+        db_path(folder).chmod(0o600)
+
+
+def test_a_store_that_is_locked_is_not_called_a_foreign_file(
+    folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ProjectStore.open_owner(folder, lock, network=True).close()
+    real = store_module._read_connection
+
+    def impatient(path: Path) -> sqlite3.Connection:
+        db = sqlite3.connect(
+            store_module._uri(path, "ro"), uri=True, timeout=0.05, isolation_level=None
+        )
+        db.row_factory = sqlite3.Row
+        return db
+
+    monkeypatch.setattr(store_module, "_read_connection", impatient)
+    with closing(raw(folder)) as holder:
+        holder.execute("BEGIN EXCLUSIVE")  # a rollback-journal writer
+        with pytest.raises(StoreError) as refused:
+            peek(folder)
+        holder.execute("ROLLBACK")
+    assert not isinstance(refused.value, NotAStore)
+    assert "locked" in str(refused.value)
+    monkeypatch.setattr(store_module, "_read_connection", real)
+    assert peek(folder) is not None
+
+
+def test_a_file_that_is_damaged_is_still_not_a_store(folder: Path) -> None:
+    db_path(folder).write_bytes(b"SQLite format 3\x00" + os.urandom(4096))
+    with pytest.raises(NotAStore):
+        peek(folder)
