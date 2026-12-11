@@ -43,13 +43,20 @@ def _die_with_the_parent() -> Callable[[], None] | None:
     why ``RuntimeProcess`` starts runtimes from one thread that lives as long as the
     service. The libc function is looked up here, in the parent, so that the code that
     runs between fork and exec only calls it.
+
+    It is the only way a runtime that ignores a closed input ends with its service on
+    Linux, so a system where it cannot be set is an error, not a runtime that is left
+    to outlive the service: the lookup raises ``OSError`` and so does the hook, which
+    ``subprocess`` reports as a ``SubprocessError``.
     """
     if sys.platform != "linux":
         return None
     try:
         prctl = ctypes.CDLL(None, use_errno=True).prctl
-    except (OSError, AttributeError):
-        return None
+    except (OSError, AttributeError) as error:
+        raise OSError(
+            "this system has no prctl to set the runtime's parent-death signal with"
+        ) from error
     prctl.argtypes = [
         ctypes.c_int,
         ctypes.c_ulong,
@@ -62,7 +69,8 @@ def _die_with_the_parent() -> Callable[[], None] | None:
     sigterm = int(signal.SIGTERM)
 
     def hook() -> None:
-        prctl(PR_SET_PDEATHSIG, sigterm, 0, 0, 0)
+        if prctl(PR_SET_PDEATHSIG, sigterm, 0, 0, 0) != 0:
+            raise OSError(ctypes.get_errno(), "prctl(PR_SET_PDEATHSIG) failed")
         if os.getppid() != parent:  # the parent died before the signal was set
             os._exit(1)
 

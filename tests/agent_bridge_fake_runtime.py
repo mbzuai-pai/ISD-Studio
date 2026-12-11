@@ -7,7 +7,17 @@ It does what the layer cares about in Codex's app-server and nothing else:
   tells which process that is;
 * when its input closes or it gets ``SIGTERM`` it ends its command and exits, as Codex
   does when asked to stop (ADR 0002, section 3);
-* flags make it worse than that: ``--ignore-eof``, ``--ignore-term``, ``--leave-command``.
+* flags make it worse than that: ``--ignore-eof``, ``--ignore-term``, ``--leave-command``,
+  ``--note-term FILE`` (``SIGTERM`` writes FILE and the runtime carries on);
+* flags give it processes the layer must reach: ``--child FILE`` (a child in the
+  runtime's own group; on ``SIGTERM`` it writes FILE and exits), ``--command-tree`` (the
+  command is a group leader that starts a member in its own group and exits, so the group
+  outlives its leader) and ``--hold-stdout`` (a child, in a session of its own, that keeps
+  the runtime's standard output open);
+* the word ``pdeathsig`` asks it for its parent-death signal, which it reads from the
+  kernel (``PR_GET_PDEATHSIG``, Linux).
+
+The ``ready`` line names every process it started, in ``processes``, by what it is for.
 
 No test starts a real ``codex`` or ``claude``.
 """
@@ -19,10 +29,31 @@ import subprocess
 import sys
 import time
 
-ARGS = set(sys.argv[1:])
+ARGV = sys.argv[1:]
+ARGS = set(ARGV)
 COMMAND: subprocess.Popen[bytes] | None = None
 # a command that ends by itself in the end, so that a test that fails leaves nothing behind
 COMMAND_CODE = "import time; time.sleep(90)"
+# a command that is a group leader which starts a member of its own group and exits
+TREE_CODE = (
+    "import subprocess, sys\n"
+    "member = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(90)'])\n"
+    "print(member.pid, flush=True)\n"
+)
+# a child that notes the SIGTERM it was sent in a file and exits
+CHILD_CODE = (
+    "import os, signal, sys, time\n"
+    "def term(number, frame):\n"
+    "    open(sys.argv[1], 'w').write('term')\n"
+    "    os._exit(0)\n"
+    "signal.signal(signal.SIGTERM, term)\n"
+    "time.sleep(90)\n"
+)
+PROCESSES: dict[str, int] = {}
+
+
+def value_of(flag: str) -> str:
+    return ARGV[ARGV.index(flag) + 1]
 
 
 def say(**fields: object) -> None:
@@ -30,9 +61,34 @@ def say(**fields: object) -> None:
     sys.stdout.flush()
 
 
+def pdeathsig() -> int | None:
+    """What the kernel says this process's parent-death signal is (0: none); None off Linux."""
+    if sys.platform != "linux":
+        return None
+    import ctypes
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    number = ctypes.c_int(-1)
+    if libc.prctl(2, ctypes.byref(number), 0, 0, 0) != 0:  # PR_GET_PDEATHSIG
+        return -ctypes.get_errno()
+    return number.value
+
+
 def start_command() -> subprocess.Popen[bytes]:
     # a session and group of its own, as Codex's commands have; Windows has neither
     own_session = sys.platform != "win32"
+    if "--command-tree" in ARGS:
+        command = subprocess.Popen(
+            [sys.executable, "-c", TREE_CODE],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            start_new_session=own_session,
+        )
+        assert command.stdout is not None
+        PROCESSES["member"] = int(command.stdout.readline())
+        command.wait()  # the leader is gone, and its group is held by the member
+        return command
     return subprocess.Popen(
         [sys.executable, "-c", COMMAND_CODE],
         stdin=subprocess.DEVNULL,
@@ -53,15 +109,44 @@ def on_term(signum: int, frame: object) -> None:
     os._exit(0)
 
 
+def note_term(signum: int, frame: object) -> None:
+    with open(value_of("--note-term"), "w", encoding="utf-8") as handle:
+        handle.write("term")
+
+
 def main() -> None:
     global COMMAND
     if sys.platform != "win32":
-        signal.signal(
-            signal.SIGTERM, signal.SIG_IGN if "--ignore-term" in ARGS else on_term
-        )
-    if "--command" in ARGS:
+        handler: object = on_term
+        if "--ignore-term" in ARGS:
+            handler = signal.SIG_IGN
+        elif "--note-term" in ARGS:
+            handler = note_term
+        signal.signal(signal.SIGTERM, handler)  # type: ignore[arg-type]
+    if "--command" in ARGS or "--command-tree" in ARGS:
         COMMAND = start_command()
-    say(event="ready", pid=os.getpid(), command=COMMAND.pid if COMMAND else None)
+        PROCESSES["command"] = COMMAND.pid
+    if "--child" in ARGS:
+        PROCESSES["child"] = subprocess.Popen(
+            [sys.executable, "-c", CHILD_CODE, value_of("--child")],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        ).pid
+    if "--hold-stdout" in ARGS:
+        PROCESSES["holder"] = subprocess.Popen(
+            [sys.executable, "-c", COMMAND_CODE],
+            stdin=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,  # its standard output is the runtime's
+            start_new_session=sys.platform != "win32",
+        ).pid
+    say(
+        event="ready",
+        pid=os.getpid(),
+        command=PROCESSES.get("command"),
+        processes=PROCESSES,
+        pdeathsig=pdeathsig(),
+    )
     for raw in sys.stdin.buffer:
         line = raw.decode("utf-8").rstrip("\r\n")
         word, _, rest = line.partition(" ")
@@ -76,6 +161,8 @@ def main() -> None:
             sys.stderr.flush()
         elif word == "env":
             say(event="env", name=rest, value=os.environ.get(rest))
+        elif word == "pdeathsig":
+            say(event="pdeathsig", value=pdeathsig())
         elif word == "stderr-flood":
             sys.stderr.write("e" * int(rest) + "\nEND\n")
             sys.stderr.flush()

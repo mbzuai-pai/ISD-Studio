@@ -6,6 +6,8 @@ others and run in the bridge's job on each (``.github/workflows/``).
 """
 
 import asyncio
+import contextlib
+import ctypes
 import json
 import os
 import signal
@@ -21,7 +23,8 @@ from agent_bridge_process_support import (
     FAKE_RUNTIME,
     ON_WINDOWS,
     TIMEOUT,
-    force_end,
+    Cleanup,
+    describe,
     process_is_alive,
     runtime_environment,
     scenario,
@@ -40,14 +43,16 @@ from isd_agent_bridge.process import (
     check_executable,
 )
 
+if not ON_WINDOWS:
+    from isd_agent_bridge.process import _posix
+
 
 @pytest.fixture
 def cleanup() -> Any:
-    """Process IDs that a test started; whatever is left of them is ended afterwards."""
-    pids: list[int] = []
-    yield pids
-    for pid in pids:
-        force_end(pid)
+    """What a test started, held as objects; whatever is left of it is ended afterwards."""
+    held = Cleanup()
+    yield held
+    held.end_all()
 
 
 # ---- pipes under every event loop ------------------------------------------------
@@ -74,7 +79,7 @@ if ON_WINDOWS:
 def test_a_runtime_talks_over_its_pipes_under_any_loop(
     make_loop: Callable[[], asyncio.AbstractEventLoop],
     tmp_path: Path,
-    cleanup: list[int],
+    cleanup: Cleanup,
 ) -> None:
     async def body() -> None:
         fake = await start_fake(tmp_path, cleanup)
@@ -89,7 +94,7 @@ def test_a_runtime_talks_over_its_pipes_under_any_loop(
 
 @scenario
 async def test_input_and_output_are_lines_whatever_the_chunks(
-    tmp_path: Path, cleanup: list[int]
+    tmp_path: Path, cleanup: Cleanup
 ) -> None:
     fake = await start_fake(tmp_path, cleanup)
     await fake.process.send(b"one\ntw")  # a line and the start of the next
@@ -100,7 +105,7 @@ async def test_input_and_output_are_lines_whatever_the_chunks(
 
 @scenario
 async def test_a_line_over_the_limit_is_dropped_and_reported_and_the_next_one_comes(
-    tmp_path: Path, cleanup: list[int]
+    tmp_path: Path, cleanup: Cleanup
 ) -> None:
     fake = await start_fake(tmp_path, cleanup, max_line=1000)
     await fake.say("big 5000")
@@ -113,7 +118,7 @@ async def test_a_line_over_the_limit_is_dropped_and_reported_and_the_next_one_co
 
 @scenario
 async def test_a_line_just_under_the_limit_comes_whole(
-    tmp_path: Path, cleanup: list[int]
+    tmp_path: Path, cleanup: Cleanup
 ) -> None:
     fake = await start_fake(tmp_path, cleanup, max_line=1000)
     await fake.say("big 900")
@@ -123,7 +128,7 @@ async def test_a_line_just_under_the_limit_comes_whole(
 
 @scenario
 async def test_standard_error_is_kept_apart_and_only_its_end(
-    tmp_path: Path, cleanup: list[int]
+    tmp_path: Path, cleanup: Cleanup
 ) -> None:
     fake = await start_fake(tmp_path, cleanup)
     await fake.say("err something went wrong")
@@ -140,7 +145,7 @@ async def test_standard_error_is_kept_apart_and_only_its_end(
 
 @scenario
 async def test_the_runtime_gets_the_environment_given_and_nothing_of_ours(
-    tmp_path: Path, cleanup: list[int], monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, cleanup: Cleanup, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("ISD_PARENT_ONLY", "leaks")
     fake = await start_fake(
@@ -155,7 +160,7 @@ async def test_the_runtime_gets_the_environment_given_and_nothing_of_ours(
 
 @scenario
 async def test_the_exit_code_and_the_end_of_the_output_are_seen(
-    tmp_path: Path, cleanup: list[int]
+    tmp_path: Path, cleanup: Cleanup
 ) -> None:
     fake = await start_fake(tmp_path, cleanup)
     await fake.say("exit 3")
@@ -167,7 +172,7 @@ async def test_the_exit_code_and_the_end_of_the_output_are_seen(
 
 @scenario
 async def test_nothing_can_be_sent_after_the_input_closes_or_the_runtime_exits(
-    tmp_path: Path, cleanup: list[int]
+    tmp_path: Path, cleanup: Cleanup
 ) -> None:
     fake = await start_fake(tmp_path, cleanup, "--ignore-eof", "--ignore-term")
     fake.process.close_input()
@@ -214,10 +219,10 @@ def test_a_windows_batch_file_is_refused_because_cmd_would_parse_its_arguments()
 
 @scenario
 async def test_a_runtime_that_exits_when_asked_ends_its_command_and_is_not_killed(
-    tmp_path: Path, cleanup: list[int]
+    tmp_path: Path, cleanup: Cleanup
 ) -> None:
     fake = await start_fake(tmp_path, cleanup, "--command")
-    assert fake.command is not None and process_is_alive(fake.command)
+    assert process_is_alive(fake.command)
     report = await fake.process.stop(grace=EXIT_GRACE)
     assert report.outcome == "exited"
     assert report.returncode is not None
@@ -225,13 +230,13 @@ async def test_a_runtime_that_exits_when_asked_ends_its_command_and_is_not_kille
     assert report.waited < EXIT_GRACE
     assert report.commands_ended == () and report.commands_left == ()
     await wait_until(
-        lambda: not process_is_alive(fake.command or 0), what="the command's end"
+        lambda: not process_is_alive(fake.command), what="the command's end"
     )
 
 
 @scenario
 async def test_a_runtime_that_ignores_its_closed_input_is_asked_again_by_signal(
-    tmp_path: Path, cleanup: list[int]
+    tmp_path: Path, cleanup: Cleanup
 ) -> None:
     # On macOS and Linux the input is closed and the group gets SIGTERM, one right after
     # the other (the sequence A02 tested); Windows has no signal, so only the force is left.
@@ -240,13 +245,13 @@ async def test_a_runtime_that_ignores_its_closed_input_is_asked_again_by_signal(
     assert report.outcome == ("killed" if ON_WINDOWS else "exited")
     assert not process_is_alive(fake.process.pid)
     await wait_until(
-        lambda: not process_is_alive(fake.command or 0), what="the command's end"
+        lambda: not process_is_alive(fake.command), what="the command's end"
     )
 
 
 @scenario
 async def test_a_runtime_that_ignores_both_requests_is_killed_after_the_grace_period(
-    tmp_path: Path, cleanup: list[int]
+    tmp_path: Path, cleanup: Cleanup
 ) -> None:
     fake = await start_fake(tmp_path, cleanup, "--ignore-eof", "--ignore-term")
     report = await fake.process.stop(grace=0.5)
@@ -258,7 +263,7 @@ async def test_a_runtime_that_ignores_both_requests_is_killed_after_the_grace_pe
 
 @scenario
 async def test_recorded_command_groups_are_ended_after_a_kill_and_the_others_are_not_found(
-    tmp_path: Path, cleanup: list[int]
+    tmp_path: Path, cleanup: Cleanup
 ) -> None:
     # A command is in a session of its own, so killing the runtime's group does not reach
     # it, unless the bridge recorded its group (ADR 0002, section 3). On Windows the job
@@ -269,24 +274,21 @@ async def test_recorded_command_groups_are_ended_after_a_kill_and_the_others_are
     unrecorded = await start_fake(
         tmp_path, cleanup, "--command", "--ignore-eof", "--ignore-term"
     )
-    assert recorded.command is not None and unrecorded.command is not None
     report = await recorded.process.stop(grace=0.3, command_groups=[recorded.command])
     assert report.outcome == "killed"
     if not ON_WINDOWS:
         assert report.commands_ended == (recorded.command,)
     await wait_until(
-        lambda: not process_is_alive(recorded.command or 0), what="the recorded command"
+        lambda: not process_is_alive(recorded.command), what="the recorded command"
     )
     other = await unrecorded.process.stop(grace=0.3)
     assert other.outcome == "killed"
     if ON_WINDOWS:
         await wait_until(
-            lambda: not process_is_alive(unrecorded.command or 0), what="the command"
+            lambda: not process_is_alive(unrecorded.command), what="the command"
         )
     else:
-        assert process_is_alive(
-            unrecorded.command
-        )  # the known gap: not recorded, not found
+        assert process_is_alive(unrecorded.command)  # the known gap: not recorded
 
 
 @scenario
@@ -294,10 +296,9 @@ async def test_recorded_command_groups_are_ended_after_a_kill_and_the_others_are
     ON_WINDOWS, reason="a job holds the command, so none outlives its runtime"
 )
 async def test_a_command_that_outlives_a_clean_exit_is_reported_not_ended(
-    tmp_path: Path, cleanup: list[int]
+    tmp_path: Path, cleanup: Cleanup
 ) -> None:
     fake = await start_fake(tmp_path, cleanup, "--command", "--leave-command")
-    assert fake.command is not None
     report = await fake.process.stop(command_groups=[fake.command])
     assert report.outcome == "exited"
     assert report.commands_left == (fake.command,)
@@ -306,7 +307,7 @@ async def test_a_command_that_outlives_a_clean_exit_is_reported_not_ended(
 
 @scenario
 async def test_stopping_a_runtime_that_has_exited_says_so(
-    tmp_path: Path, cleanup: list[int]
+    tmp_path: Path, cleanup: Cleanup
 ) -> None:
     fake = await start_fake(tmp_path, cleanup)
     await fake.say("exit 0")
@@ -317,9 +318,7 @@ async def test_stopping_a_runtime_that_has_exited_says_so(
 
 
 @scenario
-async def test_stopping_twice_at_once_is_safe(
-    tmp_path: Path, cleanup: list[int]
-) -> None:
+async def test_stopping_twice_at_once_is_safe(tmp_path: Path, cleanup: Cleanup) -> None:
     fake = await start_fake(
         tmp_path, cleanup, "--command", "--ignore-eof", "--ignore-term"
     )
@@ -332,7 +331,7 @@ async def test_stopping_twice_at_once_is_safe(
 
 @scenario
 async def test_the_turn_ending_in_time_stops_nothing(
-    tmp_path: Path, cleanup: list[int]
+    tmp_path: Path, cleanup: Cleanup
 ) -> None:
     fake = await start_fake(tmp_path, cleanup)
     ended = asyncio.Event()
@@ -344,7 +343,7 @@ async def test_the_turn_ending_in_time_stops_nothing(
 
 @scenario
 async def test_a_turn_that_does_not_end_after_the_interrupt_closes_the_runtime(
-    tmp_path: Path, cleanup: list[int]
+    tmp_path: Path, cleanup: Cleanup
 ) -> None:
     # ADR 0002, section 3, step 3: turn/interrupt, a grace period, then the runtime is closed.
     fake = await start_fake(
@@ -358,10 +357,92 @@ async def test_a_turn_that_does_not_end_after_the_interrupt_closes_the_runtime(
     assert not process_is_alive(fake.process.pid)
 
 
-def test_the_default_grace_periods_are_the_ones_the_adr_and_prototype_name() -> None:
-    # 3 s is the prototype's (ADR 0002, section 3); the interrupt wait is the adapter issue's to set
+def test_the_exit_grace_is_the_one_the_prototype_used() -> None:
+    # 3 s is the prototype's (ADR 0002, section 3). INTERRUPT_GRACE is a guess that the
+    # Codex adapter measures; nothing here depends on how it compares with EXIT_GRACE.
     assert EXIT_GRACE == 3.0
-    assert INTERRUPT_GRACE > EXIT_GRACE
+    assert INTERRUPT_GRACE > 0
+
+
+# ---- the parent-death signal that cannot be set ----------------------------------
+
+
+class Prctl:
+    """A stand-in for libc's ``prctl`` that answers with a set result."""
+
+    def __init__(self, result: int) -> None:
+        self.result = result
+        self.calls: list[tuple[Any, ...]] = []
+        self.argtypes: Any = None
+        self.restype: Any = None
+
+    def __call__(self, *args: Any) -> int:
+        self.calls.append(args)
+        return self.result
+
+
+@pytest.mark.skipif(ON_WINDOWS, reason="PR_SET_PDEATHSIG is for Linux")
+def test_on_linux_a_system_that_cannot_set_the_parent_death_signal_is_an_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sys, "platform", "linux")
+
+    def no_libc(*args: Any, **kwargs: Any) -> Any:
+        raise OSError("no such library")
+
+    class LibcWithoutPrctl:
+        pass
+
+    monkeypatch.setattr(ctypes, "CDLL", no_libc)
+    with pytest.raises(OSError, match="prctl"):
+        _posix.spawn_options()
+    monkeypatch.setattr(ctypes, "CDLL", lambda *a, **k: LibcWithoutPrctl())
+    with pytest.raises(OSError, match="prctl"):
+        _posix.spawn_options()
+    # a prctl that fails in the child: the hook raises, and subprocess reports it
+    failing, working = Prctl(-1), Prctl(0)
+    monkeypatch.setattr(
+        ctypes, "CDLL", lambda *a, **k: type("Libc", (), {"prctl": failing})()
+    )
+    with pytest.raises(OSError, match="PR_SET_PDEATHSIG"):
+        _posix.spawn_options()["preexec_fn"]()
+    monkeypatch.setattr(
+        ctypes, "CDLL", lambda *a, **k: type("Libc", (), {"prctl": working})()
+    )
+    # the hook runs in the child, whose parent is the process that made it; here that is
+    # this one, so say so, or the hook would end the test run
+    hook = _posix.spawn_options()["preexec_fn"]
+    monkeypatch.setattr(os, "getppid", os.getpid)
+    hook()
+    assert working.calls == [(1, int(signal.SIGTERM), 0, 0, 0)]
+
+
+@scenario
+@pytest.mark.skipif(ON_WINDOWS, reason="the options are those of macOS and Linux")
+async def test_a_runtime_whose_setup_fails_is_a_process_error_not_a_runtime_left_unprotected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def no_prctl() -> dict[str, Any]:
+        raise OSError("this system has no prctl")
+
+    monkeypatch.setattr(_posix, "spawn_options", no_prctl)
+    with pytest.raises(ProcessError, match="prctl"):
+        await RuntimeProcess.start(
+            [sys.executable, "-c", "pass"], cwd=tmp_path, env=runtime_environment()
+        )
+
+    def failing_hook() -> None:
+        raise RuntimeError("the hook failed")
+
+    monkeypatch.setattr(
+        _posix,
+        "spawn_options",
+        lambda: {"start_new_session": True, "preexec_fn": failing_hook},
+    )
+    with pytest.raises(ProcessError, match="before it started"):
+        await RuntimeProcess.start(
+            [sys.executable, "-c", "pass"], cwd=tmp_path, env=runtime_environment()
+        )
 
 
 # ---- the service is killed -------------------------------------------------------
@@ -378,96 +459,145 @@ SERVICE = textwrap.dedent(
         )
         lines = process.lines()
         ready = json.loads(await lines.__anext__())
-        print(json.dumps({"runtime": process.pid, "command": ready["command"]}), flush=True)
+        print(
+            json.dumps(
+                {
+                    "runtime": process.pid,
+                    "command": ready["command"],
+                    "pdeathsig": ready["pdeathsig"],
+                }
+            ),
+            flush=True,
+        )
         await asyncio.sleep(120)
 
-    asyncio.run(main(sys.argv[1], sys.argv[2].split()))
+    asyncio.run(main(sys.argv[1], json.loads(sys.argv[2])))
     """
 )
 
 
-def run_service(
-    folder: Path, cleanup: list[int], flags: str
+async def run_service(
+    folder: Path, cleanup: Cleanup, *flags: str
 ) -> tuple["subprocess.Popen[bytes]", dict[str, Any]]:
     """Start a stand-in service that starts a runtime, and read which processes it made."""
-    service = subprocess.Popen(
+    service = await asyncio.to_thread(
+        subprocess.Popen,
         [
             sys.executable,
             "-c",
             SERVICE,
             str(FAKE_RUNTIME),
-            flags,
+            json.dumps(list(flags)),
             json.dumps(runtime_environment()),
         ],
         cwd=folder,
         stdout=subprocess.PIPE,
         env={**os.environ},
     )
-    cleanup.append(service.pid)
+    cleanup.popen(service)
     assert service.stdout is not None
-    line = service.stdout.readline()  # blocks until the service says what it started
-    made = json.loads(line)
-    cleanup.append(made["runtime"])
-    if made["command"]:
-        cleanup.append(made["command"])
+    # blocks until the service says what it started; the limit frees the loop, and the
+    # cleanup ends the service, which ends the read
+    line = await asyncio.wait_for(asyncio.to_thread(service.stdout.readline), 60)
+    made: dict[str, Any] = json.loads(line)
+    cleanup.process(made["runtime"])
+    cleanup.process(made["command"])
     return service, made
 
 
 @scenario
 async def test_the_runtime_and_its_command_end_when_the_service_is_killed(
-    tmp_path: Path, cleanup: list[int]
+    tmp_path: Path, cleanup: Cleanup
 ) -> None:
     # The closed input pipe on macOS and Linux, the job object on Windows (ADR 0002, section 3).
-    service, made = run_service(tmp_path, cleanup, "--command")
+    service, made = await run_service(tmp_path, cleanup, "--command")
     assert process_is_alive(made["runtime"]) and process_is_alive(made["command"])
     service.kill()
     service.wait()
     await wait_until(
-        lambda: not process_is_alive(made["runtime"]), what="the runtime's end"
+        lambda: not process_is_alive(made["runtime"]),
+        what="the runtime's end",
+        detail=lambda: describe(made["runtime"]),
     )
     await wait_until(
-        lambda: not process_is_alive(made["command"]), what="the command's end"
+        lambda: not process_is_alive(made["command"]),
+        what="the command's end",
+        detail=lambda: describe(made["command"]),
     )
+
+
+linux_only = pytest.mark.skipif(
+    sys.platform != "linux", reason="PR_SET_PDEATHSIG exists on Linux only"
+)
 
 
 @scenario
-@pytest.mark.skipif(
-    sys.platform != "linux", reason="PR_SET_PDEATHSIG exists on Linux only"
-)
+@linux_only
+async def test_on_linux_a_runtime_started_by_the_layer_has_sigterm_as_its_parent_death_signal(
+    tmp_path: Path, cleanup: Cleanup
+) -> None:
+    # The runtime asks the kernel itself (PR_GET_PDEATHSIG), once at its start and once
+    # on request: if the setting does not reach it, this fails and says so, whatever else
+    # the system does with the signal.
+    fake = await start_fake(tmp_path, cleanup)
+    assert fake.ready["pdeathsig"] == signal.SIGTERM, describe(fake.process.pid)
+    await fake.say("pdeathsig")
+    assert (await fake.next())["value"] == signal.SIGTERM
+    await fake.process.stop()
+
+
+@scenario
+@linux_only
 async def test_on_linux_the_runtime_gets_sigterm_when_the_service_is_killed_even_if_it_ignores_eof(
-    tmp_path: Path, cleanup: list[int]
+    tmp_path: Path, cleanup: Cleanup
 ) -> None:
-    service, made = run_service(tmp_path, cleanup, "--command --ignore-eof")
+    service, made = await run_service(tmp_path, cleanup, "--command", "--ignore-eof")
+    assert made["pdeathsig"] == signal.SIGTERM, (
+        f"the setting did not reach the runtime ({made['pdeathsig']}); "
+        + describe(made["runtime"])
+    )
     service.kill()
     service.wait()
     await wait_until(
-        lambda: not process_is_alive(made["runtime"]), what="the runtime's end"
+        lambda: not process_is_alive(made["runtime"]),
+        what="the runtime's end",
+        detail=lambda: describe(made["runtime"]),
     )
     await wait_until(
-        lambda: not process_is_alive(made["command"]), what="the command's end"
+        lambda: not process_is_alive(made["command"]),
+        what="the command's end",
+        detail=lambda: describe(made["command"]),
     )
 
 
 @scenario
-@pytest.mark.skipif(
-    sys.platform != "linux", reason="PR_SET_PDEATHSIG exists on Linux only"
-)
+@linux_only
 async def test_the_parent_death_signal_is_sigterm_never_sigkill(
-    tmp_path: Path, cleanup: list[int]
+    tmp_path: Path, cleanup: Cleanup
 ) -> None:
-    # A runtime that ignores SIGTERM survives the death of its service on Linux: SIGKILL
-    # would end it and its commands before they could end themselves (ADR 0002, section 3).
-    service, made = run_service(tmp_path, cleanup, "--ignore-eof --ignore-term")
+    # A runtime that ignores the closed input survives the death of its service only if
+    # the signal is SIGTERM and it does not act on it: SIGKILL would end it and its
+    # commands before they could end themselves (ADR 0002, section 3). The runtime notes
+    # each SIGTERM and carries on, so the test sees that the signal came and that it did
+    # not end the runtime.
+    note = tmp_path / "term"
+    service, made = await run_service(
+        tmp_path, cleanup, "--ignore-eof", "--note-term", str(note)
+    )
     service.kill()
     service.wait()
-    await asyncio.sleep(1.0)
-    assert process_is_alive(made["runtime"])
-    os.kill(made["runtime"], signal.SIGKILL)
+    await wait_until(
+        note.exists,
+        what="the SIGTERM that the kernel sends when the service dies",
+        detail=lambda: describe(made["runtime"]),
+    )
+    await asyncio.sleep(0.5)
+    assert process_is_alive(made["runtime"]), "the runtime was ended, not told"
 
 
 @scenario
 async def test_stopping_one_session_leaves_another_sessions_runtime_and_command_alone(
-    tmp_path: Path, cleanup: list[int]
+    tmp_path: Path, cleanup: Cleanup
 ) -> None:
     # One runtime for each session: a stop reaches that session's runtime and, on Windows,
     # what its job holds, and nothing of another's.
@@ -477,21 +607,19 @@ async def test_stopping_one_session_leaves_another_sessions_runtime_and_command_
     second = await start_fake(
         tmp_path, cleanup, "--command", "--ignore-eof", "--ignore-term"
     )
-    report = await first.process.stop(grace=0.3, command_groups=[first.command or 0])
+    report = await first.process.stop(grace=0.3, command_groups=[first.command])
     assert report.outcome == "killed"
     await wait_until(
-        lambda: not process_is_alive(first.command or 0), what="the first command"
+        lambda: not process_is_alive(first.command), what="the first command"
     )
-    assert process_is_alive(second.process.pid) and process_is_alive(
-        second.command or 0
-    )
-    await second.process.stop(grace=0.3, command_groups=[second.command or 0])
+    assert process_is_alive(second.process.pid) and process_is_alive(second.command)
+    await second.process.stop(grace=0.3, command_groups=[second.command])
 
 
 @scenario
 @pytest.mark.skipif(not ON_WINDOWS, reason="job objects are Windows only")
 async def test_on_windows_each_runtime_is_in_a_job_of_its_own(
-    tmp_path: Path, cleanup: list[int]
+    tmp_path: Path, cleanup: Cleanup
 ) -> None:
     first = await start_fake(tmp_path, cleanup, "--command")
     second = await start_fake(tmp_path, cleanup, "--command")
@@ -505,7 +633,7 @@ async def test_on_windows_each_runtime_is_in_a_job_of_its_own(
 @scenario
 @pytest.mark.skipif(ON_WINDOWS, reason="there is no job object off Windows")
 async def test_off_windows_no_runtime_is_in_a_job(
-    tmp_path: Path, cleanup: list[int]
+    tmp_path: Path, cleanup: Cleanup
 ) -> None:
     fake = await start_fake(tmp_path, cleanup)
     assert not fake.process.in_job
@@ -541,4 +669,5 @@ async def test_a_runtime_started_for_a_caller_that_was_cancelled_is_not_left_run
             lambda: made[0].poll() is not None, what="the abandoned runtime's end"
         )
     finally:
-        force_end(made[0].pid)
+        with contextlib.suppress(OSError):
+            made[0].kill()

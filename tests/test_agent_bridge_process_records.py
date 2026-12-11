@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 from agent_bridge_process_support import (
     ON_WINDOWS,
-    force_end,
+    Cleanup,
     process_is_alive,
     scenario,
     start_fake,
@@ -35,10 +35,10 @@ posix_only = pytest.mark.skipif(
 
 @pytest.fixture
 def cleanup() -> Any:
-    pids: list[int] = []
-    yield pids
-    for pid in pids:
-        force_end(pid)
+    """What a test started, held as objects; whatever is left of it is ended afterwards."""
+    held = Cleanup()
+    yield held
+    held.end_all()
 
 
 def a_dead_service() -> dict[str, Any]:
@@ -65,7 +65,7 @@ def make_it_a_previous_service(registry: ProcessRegistry, session: str) -> None:
 
 @scenario
 async def test_a_record_holds_the_runtime_and_its_command_groups(
-    tmp_path: Path, cleanup: list[int]
+    tmp_path: Path, cleanup: Cleanup
 ) -> None:
     registry = ProcessRegistry(tmp_path)
     fake = await start_fake(tmp_path, cleanup, "--command")
@@ -85,9 +85,7 @@ async def test_a_record_holds_the_runtime_and_its_command_groups(
 
 @scenario
 @posix_only
-async def test_a_record_is_for_its_owner_only(
-    tmp_path: Path, cleanup: list[int]
-) -> None:
+async def test_a_record_is_for_its_owner_only(tmp_path: Path, cleanup: Cleanup) -> None:
     registry = ProcessRegistry(tmp_path)
     fake = await start_fake(tmp_path, cleanup)
     registry.runtime_started("session-1", fake.process)
@@ -98,7 +96,7 @@ async def test_a_record_is_for_its_owner_only(
 
 @scenario
 async def test_a_session_name_cannot_leave_the_folder(
-    tmp_path: Path, cleanup: list[int]
+    tmp_path: Path, cleanup: Cleanup
 ) -> None:
     registry = ProcessRegistry(tmp_path)
     fake = await start_fake(tmp_path, cleanup)
@@ -119,7 +117,7 @@ async def test_commands_of_a_session_with_no_runtime_are_refused(
 
 @scenario
 async def test_a_runtime_that_ended_leaves_no_record_unless_a_command_outlived_it(
-    tmp_path: Path, cleanup: list[int]
+    tmp_path: Path, cleanup: Cleanup
 ) -> None:
     registry = ProcessRegistry(tmp_path)
     fake = await start_fake(tmp_path, cleanup)
@@ -139,7 +137,7 @@ async def test_a_runtime_that_ended_leaves_no_record_unless_a_command_outlived_i
 @scenario
 @posix_only
 async def test_a_runtime_left_by_the_previous_service_is_ended(
-    tmp_path: Path, cleanup: list[int]
+    tmp_path: Path, cleanup: Cleanup
 ) -> None:
     registry = ProcessRegistry(tmp_path)
     fake = await start_fake(tmp_path, cleanup, "--command", "--ignore-eof")
@@ -157,7 +155,7 @@ async def test_a_runtime_left_by_the_previous_service_is_ended(
 @scenario
 @posix_only
 async def test_a_runtime_that_ignores_sigterm_is_killed_after_the_grace_period(
-    tmp_path: Path, cleanup: list[int]
+    tmp_path: Path, cleanup: Cleanup
 ) -> None:
     registry = ProcessRegistry(tmp_path)
     fake = await start_fake(tmp_path, cleanup, "--ignore-eof", "--ignore-term")
@@ -173,7 +171,7 @@ async def test_a_runtime_that_ignores_sigterm_is_killed_after_the_grace_period(
 @scenario
 @posix_only
 async def test_a_process_that_only_has_the_same_id_is_not_ended(
-    tmp_path: Path, cleanup: list[int]
+    tmp_path: Path, cleanup: Cleanup
 ) -> None:
     registry = ProcessRegistry(tmp_path)
     fake = await start_fake(tmp_path, cleanup, "--ignore-eof", "--ignore-term")
@@ -193,11 +191,10 @@ async def test_a_process_that_only_has_the_same_id_is_not_ended(
 @scenario
 @posix_only
 async def test_a_command_group_whose_runtime_is_gone_is_ended_whole(
-    tmp_path: Path, cleanup: list[int]
+    tmp_path: Path, cleanup: Cleanup
 ) -> None:
     registry = ProcessRegistry(tmp_path)
     fake = await start_fake(tmp_path, cleanup, "--command", "--ignore-term")
-    assert fake.command is not None
     registry.runtime_started("s", fake.process)
     registry.command_started("s", fake.command)
     os.kill(fake.process.pid, signal.SIGKILL)  # the service and runtime are gone
@@ -207,20 +204,19 @@ async def test_a_command_group_whose_runtime_is_gone_is_ended_whole(
     report = await registry.end_left_by_previous_service(grace=0.5)
     assert report.groups_ended == [fake.command]
     await wait_until(
-        lambda: not process_is_alive(fake.command or 0), what="the command's end"
+        lambda: not process_is_alive(fake.command), what="the command's end"
     )
 
 
 @scenario
 @posix_only
 async def test_a_group_that_started_after_the_record_was_last_written_is_left_alone(
-    tmp_path: Path, cleanup: list[int]
+    tmp_path: Path, cleanup: Cleanup
 ) -> None:
     # A group's ID is reused only when no member lives; a member that started after the
     # record's last write is therefore not the command that was recorded.
     registry = ProcessRegistry(tmp_path, clock=lambda: 1_000.0)
     fake = await start_fake(tmp_path, cleanup, "--command", "--ignore-term")
-    assert fake.command is not None
     registry.runtime_started("s", fake.process)
     registry.command_started("s", fake.command)
     make_it_a_previous_service(registry, "s")
@@ -234,7 +230,7 @@ async def test_a_group_that_started_after_the_record_was_last_written_is_left_al
 @scenario
 @posix_only
 async def test_groups_that_are_not_a_commands_are_never_signalled(
-    tmp_path: Path, cleanup: list[int]
+    tmp_path: Path, cleanup: Cleanup
 ) -> None:
     registry = ProcessRegistry(tmp_path)
     fake = await start_fake(tmp_path, cleanup)
@@ -250,7 +246,7 @@ async def test_groups_that_are_not_a_commands_are_never_signalled(
 @scenario
 @posix_only
 async def test_the_records_of_a_service_that_is_running_are_left_alone(
-    tmp_path: Path, cleanup: list[int]
+    tmp_path: Path, cleanup: Cleanup
 ) -> None:
     registry = ProcessRegistry(tmp_path)
     fake = await start_fake(tmp_path, cleanup)
@@ -279,7 +275,7 @@ async def test_an_unreadable_record_is_skipped_and_kept(tmp_path: Path) -> None:
 @scenario
 @pytest.mark.skipif(not ON_WINDOWS, reason="Windows only")
 async def test_on_windows_a_cleanup_only_clears_the_records(
-    tmp_path: Path, cleanup: list[int]
+    tmp_path: Path, cleanup: Cleanup
 ) -> None:
     registry = ProcessRegistry(tmp_path)
     fake = await start_fake(tmp_path, cleanup)
@@ -296,13 +292,12 @@ async def test_on_windows_a_cleanup_only_clears_the_records(
 @scenario
 @posix_only
 async def test_the_scan_finds_the_group_of_a_command_below_a_runtime(
-    tmp_path: Path, cleanup: list[int]
+    tmp_path: Path, cleanup: Cleanup
 ) -> None:
     # A command's group is not the runtime's, so signalling the runtime's group misses it;
     # the scan after an accept is how the bridge finds it (ADR 0002, section 3).
     fake = await start_fake(tmp_path, cleanup, "--command")
     other = await start_fake(tmp_path, cleanup, "--command")
-    assert fake.command is not None and other.command is not None
     assert _posix.command_groups_below(fake.process.pid) == {fake.command}
     assert _posix.command_groups_below(other.process.pid) == {other.command}
     await fake.process.stop()
@@ -312,7 +307,7 @@ async def test_the_scan_finds_the_group_of_a_command_below_a_runtime(
 @scenario
 @posix_only
 async def test_a_start_token_is_what_the_process_had_at_its_start_and_the_start_time_is_near_now(
-    tmp_path: Path, cleanup: list[int]
+    tmp_path: Path, cleanup: Cleanup
 ) -> None:
     import time
 

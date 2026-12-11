@@ -192,11 +192,14 @@ class RuntimeProcess:
         if not cwd.is_absolute():
             raise ProcessError("the working directory is absolute")
         loop = asyncio.get_running_loop()
-        options = (
-            _windows.spawn_options()
-            if sys.platform == "win32"
-            else _posix.spawn_options()
-        )
+        try:
+            options = (
+                _windows.spawn_options()
+                if sys.platform == "win32"
+                else _posix.spawn_options()
+            )
+        except OSError as error:
+            raise ProcessError(f"cannot start {Path(argv[0]).name}: {error}") from error
 
         def spawn() -> "subprocess.Popen[bytes]":
             return subprocess.Popen(
@@ -219,6 +222,11 @@ class RuntimeProcess:
         except OSError as error:
             raise ProcessError(
                 f"cannot start {Path(argv[0]).name}: {error.strerror or error}"
+            ) from error
+        except subprocess.SubprocessError as error:
+            # a step between fork and exec failed: on Linux, the parent-death signal
+            raise ProcessError(
+                f"cannot start {Path(argv[0]).name}: a step before it started failed ({error})"
             ) from error
         job = _put_in_job(popen.pid) if sys.platform == "win32" else None
         return cls(popen, loop, job, max_line)
