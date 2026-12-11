@@ -141,6 +141,7 @@ __all__ = [
     "NeedsMigration",
     "NotAStore",
     "ProjectStore",
+    "Snapshot",
     "StateChange",
     "StoreError",
     "StoreHasOtherNames",
@@ -348,6 +349,21 @@ class StoredCommand:
     rev: int | None
     result: dict[str, Any]
     time: str
+
+
+@dataclass(frozen=True, slots=True)
+class Snapshot:
+    """The project's state at one moment, with the lineage that says which log it is of."""
+
+    lineage: str
+    rev: int
+    state_rev: int
+    state: dict[str, Any]
+
+    @property
+    def version(self) -> str | None:
+        """``r<rev>.<lineage>``, or None before the first revision."""
+        return None if self.rev == 0 else format_revision(self.rev, self.lineage)
 
 
 @dataclass(frozen=True, slots=True)
@@ -948,6 +964,31 @@ class ProjectStore:
             finally:
                 db.execute("COMMIT")
         return counter, {row["key"]: json.loads(row["value"]) for row in rows}
+
+    def snapshot(self) -> Snapshot:
+        """Lineage, revision, ``state_rev`` and the workspace state from one moment.
+
+        A client that is handed the state is handed the lineage with it: after a copy or a
+        restore the same revision number names another state, and the client must read
+        again rather than go on from its old position.
+        """
+        with self._reading() as db:
+            db.execute("BEGIN")
+            try:
+                lineage = _lineage(db)
+                top = db.execute("SELECT MAX(rev) FROM revisions").fetchone()[0] or 0
+                counter = _state_rev(db)
+                rows = db.execute(
+                    "SELECT key, value FROM state ORDER BY key"
+                ).fetchall()
+            finally:
+                db.execute("COMMIT")
+        return Snapshot(
+            lineage,
+            top,
+            counter,
+            {row["key"]: json.loads(row["value"]) for row in rows},
+        )
 
     def command(self, command_id: str) -> StoredCommand | None:
         with self._reading() as db:

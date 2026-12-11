@@ -721,6 +721,32 @@ def test_a_copy_of_a_closed_project_is_a_whole_project(
     assert original is not None and reader.lineage == original.lineage
 
 
+def test_a_snapshot_hands_the_lineage_out_with_the_state(
+    folder: Path, store: ProjectStore
+) -> None:
+    empty = store.snapshot()
+    assert (empty.lineage, empty.rev, empty.state_rev, empty.state, empty.version) == (
+        store.lineage,
+        0,
+        0,
+        {},
+        None,
+    )
+    commit_one(store)
+    with store.change_state() as change:
+        change.put("focus", {"uri": "x"})
+    snapshot = store.snapshot()
+    assert snapshot.rev == 1 and snapshot.state_rev == 1
+    assert snapshot.state == {"focus": {"uri": "x"}}
+    assert snapshot.version == f"r1.{store.lineage}"
+    store.set_lineage("k7m2q9xd")  # a restore: the same revision now names another log
+    after = store.snapshot()
+    assert (after.rev, after.lineage, after.state) == (1, "k7m2q9xd", snapshot.state)
+    assert after.version == "r1.k7m2q9xd" != snapshot.version
+    reader = ProjectStore.open_reader(folder)
+    assert reader.snapshot() == after
+
+
 # Findings of the review of part 2 ------------------------------------------------------------
 
 
