@@ -68,8 +68,8 @@ Those need the project and belong to the service.
 
 A model's or SAE's ID, as read, is any non-empty text, so it may hold ``/`` or ``..``.
 It names an entry, never a place: whatever resolves it looks it up among the installed
-models (or the SAE catalogue) and never builds a path from it. A record's ID and a chain
-ID are also any text, and also never become a path.
+models (or v1's SAE dictionaries, ``DICTIONARIES``) and never builds a path from it. A
+record's ID and a chain ID are also any text, and also never become a path.
 """
 
 import re
