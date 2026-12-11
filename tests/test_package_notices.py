@@ -1,5 +1,6 @@
 """The package notice generator fails closed on content it cannot account for."""
 
+import ast
 import importlib
 import sys
 from importlib import metadata
@@ -212,3 +213,33 @@ def test_cli_package_for_each_target(notices: Any) -> None:
     assert notices.cli_package("aarch64-apple-darwin") == "cli-darwin-arm64"
     assert notices.cli_package("x86_64-unknown-linux-gnu") == "cli-linux-x64-gnu"
     assert notices.cli_package("x86_64-pc-windows-msvc") == "cli-win32-x64-msvc"
+
+
+def test_studios_own_packages_are_not_attributed_to_a_distribution(
+    notices: Any, tmp_path: Path
+) -> None:
+    root = Path(notices.ROOT)
+    for name in ("isd_studio/runtime.py", "isd_workspace_protocol/refs.py"):
+        assert notices.is_studio_source((root / "src" / name).resolve()), name
+    for other in (
+        root / "src" / "isd_agent_bridge" / "models.py",  # not in the service yet
+        root / "src" / "isd_studio_look_alike" / "x.py",
+        tmp_path / "isd_workspace_protocol" / "refs.py",
+    ):
+        assert not notices.is_studio_source(other.resolve()), other
+
+
+def test_the_packages_the_project_store_imports_from_this_repository_are_listed(
+    notices: Any,
+) -> None:
+    source = (Path(notices.ROOT) / "src/isd_studio/workspace/store.py").read_text()
+    imported = {
+        node.module.split(".")[0]
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.ImportFrom) and node.module
+    }
+    ours = {name for name in imported if name.startswith("isd_")}
+    assert (
+        "isd_workspace_protocol" in ours
+    )  # the service imports it once it opens projects
+    assert ours <= set(notices.STUDIO_PACKAGES)
