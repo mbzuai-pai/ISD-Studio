@@ -1,0 +1,33 @@
+{
+  "not-strict": [
+    [
+      "isd",
+      "connected",
+      "dynamic"
+    ],
+    [
+      "project-server",
+      "connected",
+      "project"
+    ]
+  ],
+  "strict": [
+    [
+      "isd",
+      "connected",
+      "dynamic"
+    ]
+  ],
+  "not-strict-user-sources": [
+    [
+      "isd",
+      "connected",
+      "dynamic"
+    ],
+    [
+      "project-server",
+      "connected",
+      "project"
+    ]
+  ]
+}

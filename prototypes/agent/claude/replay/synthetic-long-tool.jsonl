@@ -1,0 +1,6 @@
+{"type":"command_lifecycle","command_uuid":"$MESSAGE","state":"started","session_id":"$SESSION"}
+{"type":"system","subtype":"init","cwd":"/absolute/path/to/project","session_id":"$SESSION","tools":["Bash"],"mcp_servers":[],"model":"replay-model","permissionMode":"default","apiKeySource":"none","claude_code_version":"0.0.0-replay"}
+{"type":"assistant","message":{"id":"msg_1","role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"sleep 300"}}]},"session_id":"$SESSION","parent_tool_use_id":null,"uuid":"00000000-0000-4000-8000-0000000000c1"}
+{"_spawn":true}
+{"_wait":"interrupt","seconds":3600}
+{"type":"result","subtype":"success","is_error":false,"result":"unreachable","session_id":"$SESSION","usage":{},"total_cost_usd":0,"permission_denials":[]}

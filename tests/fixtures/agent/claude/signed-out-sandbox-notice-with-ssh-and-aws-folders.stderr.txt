@@ -1,0 +1,3 @@
+
+⚠ Sandboxed commands can’t read your SSH, AWS credentials by default. To allow one, add its path (such as ~/.aws) to sandbox.filesystem.allowRead in your user settings. To allow all, set sandbox.credentials.preset to "none" there.
+
