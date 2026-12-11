@@ -261,6 +261,31 @@ def test_project_names_become_safe_folder_names(work: Path) -> None:
     assert (first.name, second.name) == ("x", "x 2") and second.is_dir()
 
 
+def test_a_folder_name_fits_in_the_bytes_a_linux_file_system_allows(work: Path) -> None:
+    """ext4, XFS and Btrfs take 255 bytes in a name; 80 four-byte characters are 320."""
+    four_bytes = "\U0001f9ec" * 80  # a DNA emoji
+    assert len(four_bytes.encode()) == 320
+    name = folder_name(four_bytes)
+    assert name == "\U0001f9ec" * 50 and len(name.encode()) == 200
+    cjk = folder_name("\u8c03" * 80)  # three bytes each: 240
+    assert cjk == "\u8c03" * 66 and len(cjk.encode()) == 198
+    mixed = folder_name("a" * 79 + "\U0001f9ec" * 10)  # cut inside the emoji's budget
+    assert mixed.encode().decode() == mixed and len(mixed.encode()) <= 200
+    assert (
+        folder_name("\u00e9" * 200) == "\u00e9" * 80
+    )  # 160 bytes: the 80 characters rule
+    first, second = unique_folder(work, four_bytes), unique_folder(work, four_bytes)
+    assert second.name == name + " 2" and len(second.name.encode()) <= 255
+    assert first.is_dir() and second.is_dir()
+
+
+def test_a_name_with_nothing_to_see_is_blank(work: Path) -> None:
+    for invisible in ("\u200b", "\u200b\u200d\ufeff", " \t\u00a0", "\u2028", "\x7f"):
+        assert folder_name(invisible) == "Project"
+        assert unique_folder(work, invisible).name.startswith("Project")
+    assert folder_name("\u200bA") == "\u200bA"  # a name with something to see is kept
+
+
 # Identity ---------------------------------------------------------------------------------
 
 

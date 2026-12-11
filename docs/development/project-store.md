@@ -31,6 +31,8 @@ A Studio whose schema is below the registry's `writers_from` **reads the registr
 
 A project folder is the person's folder with `.isd/` in it: `.gitignore` (`*`), `project.json`, `lock`, `studio.sqlite3`. Only the process that holds the lock writes `.isd/`.
 
+A folder that Studio makes from a name (a new project's, and the `data/<id>-<name>.csv` of an import or a migration) has no separator or character Windows refuses, no reserved device name, no leading dot or trailing dot or space, at most 80 characters and at most 200 bytes of UTF-8, cut on a character: Linux file systems take 255 bytes in a name, and 80 four-byte characters are 320. A name with no visible character (spaces, `U+200B` and its kind) is blank and gives `Project`.
+
 | Step of `open` or `create` | If the process dies right after it |
 | --- | --- |
 | `.isd/` and its `.gitignore` | An empty `.isd/`. The next open goes on; the person's files were not touched. |

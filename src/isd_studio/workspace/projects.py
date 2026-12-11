@@ -48,6 +48,7 @@ import logging
 import os
 import re
 import threading
+import unicodedata
 import uuid as uuidlib
 from collections.abc import Callable
 from pathlib import Path
@@ -122,6 +123,9 @@ _RESERVED: Final = frozenset(
     | {f"lpt{n}" for n in range(1, 10)}
 )
 _NAME_LIMIT: Final = 80
+_NAME_BYTES: Final = 200
+"""Most bytes of UTF-8 in a folder name that is made from a name. Linux file systems (ext4,
+XFS, Btrfs) take 255 bytes in a name, and a number (`` 17``) or an extension may follow."""
 
 
 class ProjectError(RuntimeError):
@@ -151,11 +155,28 @@ class ProjectMissing(ProjectError):
         self.entry = entry
 
 
+def _visible(text: str) -> bool:
+    """Whether ``text`` has a character that a person can see: not a space, a control or a
+    format character (``U+200B`` and its kind make a name that looks blank)."""
+    return any(unicodedata.category(c)[0] not in "ZC" for c in text)
+
+
+def fit_bytes(text: str, limit: int = _NAME_BYTES) -> str:
+    """``text`` cut at the last character that keeps it within ``limit`` bytes of UTF-8."""
+    if len(text.encode("utf-8")) <= limit:
+        return text
+    return text.encode("utf-8")[:limit].decode("utf-8", errors="ignore")
+
+
 def folder_name(name: str) -> str:
     """A folder name for a project name: no separators, no characters Windows refuses, no
-    reserved device names, no leading dot, no trailing dot or space, at most 80 characters."""
+    reserved device names, no leading dot, no trailing dot or space, at most 80 characters
+    and 200 bytes of UTF-8 (cut on a character, not in the middle of one). A name that has
+    no visible character is blank, and so is ``Project``."""
+    if not _visible(name):
+        return "Project"
     text = _FORBIDDEN.sub("-", name).strip().lstrip(".")
-    text = text[:_NAME_LIMIT].rstrip(". ")
+    text = fit_bytes(text[:_NAME_LIMIT]).rstrip(". ")
     if not text or text.split(".")[0].lower() in _RESERVED:
         return "Project"
     return text
