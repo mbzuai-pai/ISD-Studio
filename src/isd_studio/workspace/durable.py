@@ -11,14 +11,17 @@ losing power; the tests check that the calls are made, and in what order.
 import os
 import sys
 from pathlib import Path
+from typing import Final
 
 __all__ = ["sync_file", "sync_folder"]
+
+_MACOS: Final = sys.platform == "darwin"  # a name of its own, so a test can say it is
 
 
 def sync_file(descriptor: int) -> None:
     """Flush an open file to the disk, and the drive's cache too where macOS has one."""
     os.fsync(descriptor)
-    if sys.platform == "darwin":
+    if _MACOS:
         import fcntl
 
         try:
