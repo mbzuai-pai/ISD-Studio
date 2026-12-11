@@ -1,0 +1,792 @@
+"""The project store: ``.isd/studio.sqlite3`` (ADR 0003, sections 2, 3 and 5).
+
+One service owns a project (``lock.py``) and writes its store; any other process reads it.
+:meth:`ProjectStore.open_owner` needs the held :class:`~isd_studio.workspace.lock.OwnerLock`,
+:meth:`ProjectStore.open_reader` opens read-only and never changes the file.
+
+**What it holds.** ``meta`` (the lineage, the schema's compatibility, ``state_rev``);
+``revisions``, the log, which is never truncated or changed; ``commands``, the result of
+every command, which a retry replays as stored; ``state``, the workspace state with one
+row for each top-level key. Later issues add tables (datasets, artifacts, labels,
+selections, marks, the agent session index) as numbered migrations.
+
+**An older Studio never erases what a newer one wrote.** Rows are updated by column and
+stored JSON by key: ``state`` has a row for each key, so changing ``focus`` leaves
+``selection`` and ``marks`` byte for byte, and a row for a key this Studio does not know
+stays. Inside a key an operation edits the parsed JSON (:meth:`StateChange.edit`), never a
+protocol model, which would drop the fields it does not know. Every migration says the
+lowest schema version that may still write once it is applied (``writers_from``). A Studio
+whose schema is lower opens the project read-only and says why, so it cannot insert a row
+that lacks a column it has never heard of.
+
+**Replacement.** Before each write the owner checks that the file at the path is the one it
+opened (device and inode) and that no other connection has committed to it
+(``PRAGMA data_version`` does not change for the connection's own commits). If either
+fails, the owner writes nothing more and reports the project read-only
+(:class:`StoreReadOnly`); it can still read.
+
+**Journal.** WAL, so that readers do not wait. A project in a folder that Studio recognises
+as a network file system uses a rollback journal and ``synchronous=FULL`` instead. Closing
+an owned store checkpoints the WAL with truncation, so that a closed project's state is
+``studio.sqlite3`` alone.
+"""
+
+import json
+import logging
+import os
+import re
+import secrets
+import sqlite3
+import threading
+import time
+from collections.abc import Callable, Iterator
+from contextlib import closing, contextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Final
+
+from isd_studio.workspace.lock import OwnerLock
+from isd_studio.workspace.projectfile import ISD_FOLDER
+from isd_workspace_protocol import format_revision
+from isd_workspace_protocol.refs import LINEAGE_PATTERN
+
+if TYPE_CHECKING:
+    from isd_workspace_protocol import Revision
+
+__all__ = [
+    "APPLICATION_ID",
+    "MIGRATIONS",
+    "REVISION_REF_CAP",
+    "Migration",
+    "NeedsMigration",
+    "NotAStore",
+    "ProjectStore",
+    "StateChange",
+    "StoreError",
+    "StoreInfo",
+    "StoreReadOnly",
+    "StoredCommand",
+    "StoredRevision",
+    "Transaction",
+    "new_lineage",
+    "peek",
+    "schema_version",
+]
+
+log = logging.getLogger(__name__)
+
+STORE_FILE: Final = "studio.sqlite3"
+APPLICATION_ID: Final = 0x49534453  # "ISDS"
+REVISION_REF_CAP: Final = 100
+"""References a revision lists; the rest are counted in ``more``. Provisional (ADR 0003,
+open question 2: the cap on references per revision event is C02's)."""
+_LINEAGE_ALPHABET: Final = "0123456789abcdefghjkmnpqrstvwxyz"
+
+
+class StoreError(RuntimeError):
+    """The store cannot be opened or used as asked."""
+
+
+class NotAStore(StoreError):
+    """The file at the store's path is not a project store. It is left as it is."""
+
+
+class NeedsMigration(StoreError):
+    """The store's schema is older than this Studio's, and only its owner upgrades it."""
+
+
+class StoreReadOnly(StoreError):
+    """The store is open for reading only, and ``reason`` says why.
+
+    ``not_owner``: another service owns the project. ``newer``: a newer Studio made the
+    schema, and this one may not write it. ``replaced``: the file at the path is not the
+    one that was opened. ``modified``: another connection committed to it. ``closed``.
+    """
+
+    def __init__(self, reason: str, message: str) -> None:
+        super().__init__(message)
+        self.reason = reason
+
+
+@dataclass(frozen=True, slots=True)
+class Migration:
+    """One step of the schema."""
+
+    version: int
+    script: str
+    writers_from: int
+    """The lowest schema version that may write once this step is applied: an older
+    writer is safe when the step only adds tables and columns with defaults."""
+
+
+_SCHEMA_1 = """
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
+CREATE TABLE revisions (
+    rev INTEGER PRIMARY KEY,
+    time TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    command TEXT,
+    op TEXT NOT NULL,
+    refs TEXT NOT NULL DEFAULT '[]',
+    more INTEGER NOT NULL DEFAULT 0,
+    observed_actor TEXT
+);
+CREATE TRIGGER revisions_are_never_changed BEFORE UPDATE ON revisions
+BEGIN SELECT RAISE(ABORT, 'a revision is never changed'); END;
+CREATE TRIGGER revisions_are_never_deleted BEFORE DELETE ON revisions
+BEGIN SELECT RAISE(ABORT, 'the revision log is never truncated'); END;
+CREATE TABLE commands (
+    id TEXT PRIMARY KEY,
+    digest TEXT NOT NULL,
+    status TEXT NOT NULL,
+    rev INTEGER,
+    result TEXT NOT NULL,
+    time TEXT NOT NULL
+) WITHOUT ROWID;
+CREATE TRIGGER decided_commands_are_never_changed BEFORE UPDATE ON commands
+WHEN OLD.status != 'pending_approval'
+BEGIN SELECT RAISE(ABORT, 'a stored result is replayed as stored'); END;
+CREATE TRIGGER commands_are_never_deleted BEFORE DELETE ON commands
+BEGIN SELECT RAISE(ABORT, 'a stored result is never deleted'); END;
+CREATE TABLE state (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
+"""
+
+MIGRATIONS: tuple[Migration, ...] = (Migration(1, _SCHEMA_1, 1),)
+"""The schema, step by step. Append; never edit a step that has been released."""
+
+
+def schema_version() -> int:
+    """The schema version this Studio writes."""
+    return MIGRATIONS[-1].version
+
+
+def new_lineage() -> str:
+    """Eight lowercase Crockford base32 characters, the name of a log."""
+    return "".join(secrets.choice(_LINEAGE_ALPHABET) for _ in range(8))
+
+
+def _json(value: object) -> str:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat(timespec="milliseconds")
+
+
+@dataclass(frozen=True, slots=True)
+class StoredRevision:
+    """One row of the log, its JSON parts parsed and not interpreted."""
+
+    rev: int
+    lineage: str
+    time: str
+    actor: dict[str, Any]
+    command: str | None
+    op: str
+    refs: list[dict[str, Any]]
+    more: int
+    observed_actor: dict[str, Any] | None
+
+    @property
+    def version(self) -> str:
+        """``r<rev>.<lineage>``, as a reference's ``?v=`` writes it."""
+        return format_revision(self.rev, self.lineage)
+
+    def as_protocol(self) -> "Revision":
+        """The protocol's model of it, for the stream."""
+        from isd_workspace_protocol import Revision
+
+        return Revision.model_validate(
+            {
+                "rev": self.rev,
+                "lineage": self.lineage,
+                "time": self.time,
+                "actor": self.actor,
+                "command": self.command,
+                "op": self.op,
+                "refs": self.refs,
+                "more": self.more,
+                "observed_actor": self.observed_actor,
+            }
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class StoredCommand:
+    """A command's stored result."""
+
+    id: str
+    digest: str
+    status: str
+    rev: int | None
+    result: dict[str, Any]
+    time: str
+
+
+@dataclass(frozen=True, slots=True)
+class StoreInfo:
+    """What a store file says about itself, read without opening it for writing."""
+
+    lineage: str
+    rev: int
+    schema_version: int
+    writers_from: int
+
+
+def _uri(path: Path, mode: str) -> str:
+    return f"{path.resolve().as_uri()}?mode={mode}"
+
+
+def _read_connection(path: Path) -> sqlite3.Connection:
+    db = sqlite3.connect(_uri(path, "ro"), uri=True, timeout=10, isolation_level=None)
+    db.row_factory = sqlite3.Row
+    return db
+
+
+def _inspect(path: Path) -> StoreInfo | None:
+    """The file's identity, or None for a file that has no content yet.
+
+    Raises :class:`NotAStore` for a file that is not ours.
+    """
+    if not path.exists():
+        return None
+    try:
+        with closing(_read_connection(path)) as db:
+            tables = {
+                row[0]
+                for row in db.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+                )
+            }
+            application = db.execute("PRAGMA application_id").fetchone()[0]
+            version = db.execute("PRAGMA user_version").fetchone()[0]
+            if not tables and application == 0 and version == 0:
+                return None  # created and never filled: a crash while it was made
+            if application != APPLICATION_ID or "meta" not in tables:
+                raise NotAStore(f"{path} is not a Studio project store")
+            meta = {
+                row["key"]: row["value"]
+                for row in db.execute("SELECT key, value FROM meta")
+            }
+            top = db.execute("SELECT MAX(rev) FROM revisions").fetchone()[0] or 0
+    except sqlite3.DatabaseError as exc:
+        raise NotAStore(f"{path} is not a Studio project store ({exc})") from exc
+    try:
+        return StoreInfo(
+            meta["lineage"], top, version, int(meta.get("writers_from", version))
+        )
+    except (KeyError, ValueError) as exc:
+        raise NotAStore(f"{path} has no usable lineage") from exc
+
+
+def peek(folder: Path) -> StoreInfo | None:
+    """What the project's store says about itself (its lineage and revision), or None.
+
+    It opens the file read-only and changes nothing, so any process may ask.
+    """
+    return _inspect(folder / ISD_FOLDER / STORE_FILE)
+
+
+class Transaction:
+    """One write transaction of :meth:`ProjectStore.transaction`."""
+
+    def __init__(self, db: sqlite3.Connection) -> None:
+        self.db = db
+        """The connection, inside ``BEGIN IMMEDIATE``. Use plain SQL on it."""
+        self.refs: list[dict[str, Any]] = []
+        self._command: tuple[str, str, str, dict[str, Any]] | None = None
+        self.revision: StoredRevision | None = None
+        """The revision this transaction made; set once it has committed."""
+
+    def changed(self, uri: str, label: str | None = None) -> None:
+        """List a pinned reference this transaction changed, in the revision."""
+        self.refs.append(
+            {"uri": uri} if label is None else {"uri": uri, "label": label}
+        )
+
+    def save_command(
+        self, command_id: str, digest: str, status: str, result: dict[str, Any]
+    ) -> None:
+        """Store the command's result, with the revision this transaction makes."""
+        self._command = (command_id, digest, status, result)
+
+
+class StateChange:
+    """A change of the workspace state, by key (:meth:`ProjectStore.change_state`)."""
+
+    def __init__(self, db: sqlite3.Connection) -> None:
+        self._db = db
+        self.changed = False
+        """Whether any row changed; the counter ``state_rev`` rises only then."""
+
+    def keys(self) -> list[str]:
+        return [
+            row[0] for row in self._db.execute("SELECT key FROM state ORDER BY key")
+        ]
+
+    def get(self, key: str) -> Any:
+        """The parsed value of one key, or None."""
+        row = self._db.execute(
+            "SELECT value FROM state WHERE key = ?", (key,)
+        ).fetchone()
+        return None if row is None else json.loads(row[0])
+
+    def put(self, key: str, value: Any) -> None:
+        """Replace one key. A value that serialises to the stored text changes nothing."""
+        text = _json(value)
+        row = self._db.execute(
+            "SELECT value FROM state WHERE key = ?", (key,)
+        ).fetchone()
+        if row is not None and row[0] == text:
+            return
+        self._db.execute(
+            "INSERT INTO state(key, value) VALUES (?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (key, text),
+        )
+        self.changed = True
+
+    def edit(self, key: str, change: Callable[[Any], Any]) -> None:
+        """Change a key by editing its parsed JSON in place.
+
+        ``change`` gets the value (None when the key is absent) and returns the new one. It
+        works on plain ``dict`` and ``list``, so that a field nobody here knows stays.
+        """
+        self.put(key, change(self.get(key)))
+
+
+class ProjectStore:
+    """One project's ``studio.sqlite3``: the owner's, or a reader's."""
+
+    def __init__(
+        self,
+        folder: Path,
+        db: sqlite3.Connection | None,
+        *,
+        read_only: str | None,
+        on_commit: Callable[[StoredRevision], None] | None,
+    ) -> None:
+        self.folder = folder
+        self.path = folder / ISD_FOLDER / STORE_FILE
+        self._db = db
+        self._reason = read_only
+        self._on_commit = on_commit
+        self._lock = threading.RLock()
+        self._identity: tuple[int, int] | None = None
+        self._data_version: int | None = None
+        if db is not None:
+            self._identity = self._stat_identity()
+            self._data_version = self._read_data_version()
+
+    # Opening -------------------------------------------------------------------------
+
+    @classmethod
+    def open_owner(
+        cls,
+        folder: Path,
+        lock: OwnerLock,
+        *,
+        network: bool = False,
+        on_commit: Callable[[StoredRevision], None] | None = None,
+    ) -> "ProjectStore":
+        """Open the store of a project this process owns, making it if it has none.
+
+        ``lock`` is the held lock of ``folder``. ``network`` says that the folder is on a
+        file system where WAL is unsafe. ``on_commit`` is called, after the commit, with
+        each revision; if it fails the failure is logged and the commit stands.
+        """
+        if not lock.held or lock.folder != folder:
+            raise StoreError(f"The lock of {folder} is not held by this process")
+        path = folder / ISD_FOLDER / STORE_FILE
+        info = _inspect(path)
+        latest = schema_version()
+        if (
+            info is not None
+            and info.schema_version > latest
+            and info.writers_from > latest
+        ):
+            return cls(
+                folder,
+                None,
+                read_only=f"newer: schema {info.schema_version}",
+                on_commit=on_commit,
+            )
+        db = sqlite3.connect(
+            _uri(path, "rwc"),
+            uri=True,
+            timeout=10,
+            isolation_level=None,
+            check_same_thread=False,
+        )
+        db.row_factory = sqlite3.Row
+        try:
+            cls._configure(db, network=network)
+            cls._upgrade(db)
+        except BaseException:
+            db.close()
+            raise
+        return cls(folder, db, read_only=None, on_commit=on_commit)
+
+    @classmethod
+    def open_reader(cls, folder: Path) -> "ProjectStore":
+        """Open a project's store for reading, whoever owns it. Nothing is written."""
+        info = _inspect(folder / ISD_FOLDER / STORE_FILE)
+        if info is None:
+            raise StoreError(f"{folder} has no project store")
+        if info.schema_version < schema_version():
+            raise NeedsMigration(
+                f"{folder}: schema {info.schema_version} is older than "
+                f"{schema_version()}, and only the owner upgrades it"
+            )
+        return cls(folder, None, read_only="not_owner", on_commit=None)
+
+    @staticmethod
+    def _configure(db: sqlite3.Connection, *, network: bool) -> None:
+        db.execute("PRAGMA foreign_keys = ON")
+        if network:
+            # WAL needs shared memory that network file systems do not give.
+            db.execute("PRAGMA journal_mode = DELETE")
+            db.execute("PRAGMA synchronous = FULL")
+        else:
+            db.execute("PRAGMA journal_mode = WAL")
+            db.execute("PRAGMA synchronous = NORMAL")
+
+    @staticmethod
+    def _upgrade(db: sqlite3.Connection) -> None:
+        """Bring the schema up to this Studio's version, in one transaction."""
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            current = db.execute("PRAGMA user_version").fetchone()[0]
+            for step in MIGRATIONS:
+                if step.version <= current:
+                    continue
+                for statement in _statements(step.script):
+                    db.execute(statement)
+                db.execute(f"PRAGMA user_version = {step.version}")
+                db.execute(
+                    "INSERT INTO meta(key, value) VALUES ('writers_from', ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (str(step.writers_from),),
+                )
+                if step.version == 1:
+                    db.execute(f"PRAGMA application_id = {APPLICATION_ID}")
+                    db.execute(
+                        "INSERT INTO meta(key, value) VALUES ('lineage', ?), "
+                        "('created', ?), ('state_rev', '0')",
+                        (new_lineage(), _now()),
+                    )
+        except BaseException:
+            db.execute("ROLLBACK")
+            raise
+        db.execute("COMMIT")
+
+    # What it knows about itself ----------------------------------------------------------
+
+    @property
+    def owner(self) -> bool:
+        """Whether this store may write, as far as it knows."""
+        return self._reason is None
+
+    @property
+    def read_only_reason(self) -> str | None:
+        """Why the store is read-only (``not_owner``, ``newer``, ``replaced``,
+        ``modified``, ``closed``), or None."""
+        return None if self._reason is None else self._reason.partition(":")[0]
+
+    @property
+    def journal_mode(self) -> str:
+        with self._reading() as db:
+            return str(db.execute("PRAGMA journal_mode").fetchone()[0])
+
+    @property
+    def synchronous(self) -> int | None:
+        """The owner's ``synchronous`` setting (1 NORMAL, 2 FULL), None for a reader."""
+        with self._lock:
+            if self._db is None:
+                return None
+            return int(self._db.execute("PRAGMA synchronous").fetchone()[0])
+
+    @contextmanager
+    def _reading(self) -> Iterator[sqlite3.Connection]:
+        with closing(_read_connection(self.path)) as db:
+            yield db
+
+    @property
+    def lineage(self) -> str:
+        """The name of the log. A client with another lineage must read again."""
+        with self._reading() as db:
+            return _lineage(db)
+
+    @property
+    def rev(self) -> int:
+        """The latest revision, 0 for a project with none."""
+        with self._reading() as db:
+            return int(db.execute("SELECT MAX(rev) FROM revisions").fetchone()[0] or 0)
+
+    @property
+    def version(self) -> str | None:
+        """The project's latest version, ``r<rev>.<lineage>``; None before revision 1."""
+        with self._reading() as db:
+            rev = db.execute("SELECT MAX(rev) FROM revisions").fetchone()[0]
+            return None if rev is None else format_revision(rev, _lineage(db))
+
+    @property
+    def state_rev(self) -> int:
+        with self._reading() as db:
+            return _state_rev(db)
+
+    def revisions(
+        self, after: int = 0, limit: int | None = None
+    ) -> list[StoredRevision]:
+        """The revisions after ``after``, oldest first."""
+        with self._reading() as db:
+            lineage = _lineage(db)
+            rows = db.execute(
+                "SELECT * FROM revisions WHERE rev > ? ORDER BY rev LIMIT ?",
+                (after, -1 if limit is None else limit),
+            ).fetchall()
+        return [_revision(row, lineage) for row in rows]
+
+    def state(self) -> tuple[int, dict[str, Any]]:
+        """``state_rev`` and every key of the workspace state, parsed, in one snapshot."""
+        with self._reading() as db:
+            db.execute("BEGIN")
+            try:
+                counter = _state_rev(db)
+                rows = db.execute(
+                    "SELECT key, value FROM state ORDER BY key"
+                ).fetchall()
+            finally:
+                db.execute("COMMIT")
+        return counter, {row["key"]: json.loads(row["value"]) for row in rows}
+
+    def command(self, command_id: str) -> StoredCommand | None:
+        with self._reading() as db:
+            row = db.execute(
+                "SELECT * FROM commands WHERE id = ?", (command_id,)
+            ).fetchone()
+        if row is None:
+            return None
+        return StoredCommand(
+            row["id"],
+            row["digest"],
+            row["status"],
+            row["rev"],
+            json.loads(row["result"]),
+            row["time"],
+        )
+
+    # Writing -------------------------------------------------------------------------
+
+    def _stat_identity(self) -> tuple[int, int]:
+        info = os.stat(self.path)
+        return info.st_dev, info.st_ino
+
+    def _read_data_version(self) -> int:
+        assert self._db is not None
+        return int(self._db.execute("PRAGMA data_version").fetchone()[0])
+
+    def check(self) -> str | None:
+        """Look for a replaced or modified file; return the read-only reason, or None.
+
+        The first problem found is kept: the store writes nothing more.
+        """
+        with self._lock:
+            if self._reason is None and self._db is not None:
+                self._reason = self._find_replacement()
+            return self.read_only_reason
+
+    def _find_replacement(self) -> str | None:
+        try:
+            identity = self._stat_identity()
+        except FileNotFoundError:
+            return "replaced: the file is gone"
+        if identity != self._identity:
+            return "replaced: another file is at its path"
+        if self._read_data_version() != self._data_version:
+            return "modified: another connection wrote to it"
+        return None
+
+    @contextmanager
+    def _writing(self) -> Iterator[sqlite3.Connection]:
+        """The write connection inside ``BEGIN IMMEDIATE``, after the checks."""
+        with self._lock:
+            if self._reason is None and self._db is not None:
+                self._reason = self._find_replacement()
+            if self._reason is not None or self._db is None:
+                reason, _, detail = (self._reason or "closed").partition(":")
+                raise StoreReadOnly(
+                    reason, f"{self.folder} is read-only ({reason}){detail}"
+                )
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                yield self._db
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
+            self._db.execute("COMMIT")
+
+    @contextmanager
+    def transaction(
+        self,
+        actor: dict[str, Any],
+        op: str,
+        *,
+        command: str | None = None,
+        observed_actor: dict[str, Any] | None = None,
+    ) -> Iterator[Transaction]:
+        """One write transaction that appends one revision when the block ends.
+
+        ``actor`` is the credential's actor, such as ``{"kind": "studio"}``. If the block
+        raises, nothing is written and no revision is made.
+        """
+        if not isinstance(actor.get("kind"), str):
+            raise TypeError("An actor has a kind")
+        revision: StoredRevision
+        with self._writing() as db:
+            tx = Transaction(db)
+            yield tx
+            listed = tx.refs[:REVISION_REF_CAP]
+            more = len(tx.refs) - len(listed)
+            now = _now()
+            cursor = db.execute(
+                "INSERT INTO revisions"
+                "(time, actor, command, op, refs, more, observed_actor) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    now,
+                    _json(actor),
+                    command,
+                    op,
+                    _json(listed),
+                    more,
+                    None if observed_actor is None else _json(observed_actor),
+                ),
+            )
+            rev = cursor.lastrowid
+            assert rev is not None
+            if tx._command is not None:
+                command_id, digest, status, result = tx._command
+                db.execute(
+                    "INSERT INTO commands(id, digest, status, rev, result, time) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (command_id, digest, status, rev, _json(result), now),
+                )
+            revision = StoredRevision(
+                rev, _lineage(db), now, actor, command, op, listed, more, observed_actor
+            )
+            tx.revision = revision
+        if self._on_commit is not None:
+            try:
+                self._on_commit(revision)
+            except Exception:
+                log.exception(
+                    "The commit of revision %s was not reported", revision.rev
+                )
+
+    @contextmanager
+    def change_state(self) -> Iterator[StateChange]:
+        """Change the workspace state by key. It makes no revision; ``state_rev`` rises
+        by one if any row changed."""
+        with self._writing() as db:
+            change = StateChange(db)
+            yield change
+            if change.changed:
+                db.execute(
+                    "UPDATE meta SET value = CAST(value AS INTEGER) + 1 "
+                    "WHERE key = 'state_rev'"
+                )
+
+    def decide_command(
+        self, command_id: str, status: str, result: dict[str, Any]
+    ) -> None:
+        """Store the outcome of a command that was ``pending_approval``. Only such a
+        command changes; a decided one is replayed as stored (the schema refuses)."""
+        with self._writing() as db:
+            changed = db.execute(
+                "UPDATE commands SET status = ?, result = ? WHERE id = ?",
+                (status, _json(result), command_id),
+            ).rowcount
+            if changed != 1:
+                raise KeyError(command_id)
+
+    def record_command(
+        self, command_id: str, digest: str, status: str, result: dict[str, Any]
+    ) -> None:
+        """Store a result that made no revision: a rejection, or a command awaiting
+        approval."""
+        with self._writing() as db:
+            db.execute(
+                "INSERT INTO commands(id, digest, status, rev, result, time) "
+                "VALUES (?, ?, ?, NULL, ?, ?)",
+                (command_id, digest, status, _json(result), _now()),
+            )
+
+    def set_lineage(self, lineage: str) -> None:
+        """Start a new lineage: the folder was copied, or ``.isd/`` restored."""
+        if not re.fullmatch(LINEAGE_PATTERN, lineage):
+            raise ValueError(f"{lineage!r} is not a lineage")
+        with self._writing() as db:
+            db.execute("UPDATE meta SET value = ? WHERE key = 'lineage'", (lineage,))
+
+    # Closing -------------------------------------------------------------------------
+
+    def close(self) -> None:
+        """Checkpoint the WAL with truncation, so that the project is ``studio.sqlite3``
+        alone, and close. A replaced or modified file is not touched."""
+        with self._lock:
+            db = self._db
+            if db is None:
+                return
+            try:
+                if self._reason is None and self._find_replacement() is None:
+                    for _ in range(20):
+                        busy = db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[
+                            0
+                        ]
+                        if not busy:
+                            break
+                        time.sleep(0.05)
+            finally:
+                self._db = None
+                self._reason = self._reason or "closed"
+                db.close()
+
+
+def _lineage(db: sqlite3.Connection) -> str:
+    return str(db.execute("SELECT value FROM meta WHERE key = 'lineage'").fetchone()[0])
+
+
+def _state_rev(db: sqlite3.Connection) -> int:
+    return int(
+        db.execute("SELECT value FROM meta WHERE key = 'state_rev'").fetchone()[0]
+    )
+
+
+def _revision(row: sqlite3.Row, lineage: str) -> StoredRevision:
+    observed = row["observed_actor"]
+    return StoredRevision(
+        row["rev"],
+        lineage,
+        row["time"],
+        json.loads(row["actor"]),
+        row["command"],
+        row["op"],
+        json.loads(row["refs"]),
+        row["more"],
+        None if observed is None else json.loads(observed),
+    )
+
+
+def _statements(script: str) -> Iterator[str]:
+    """The statements of a script. A trigger holds ``;`` inside its body, so a statement
+    ends where SQLite says it is complete."""
+    buffer = ""
+    for line in script.splitlines(keepends=True):
+        buffer += line
+        if sqlite3.complete_statement(buffer):
+            yield buffer.strip()
+            buffer = ""
+    if buffer.strip():
+        raise ValueError("The migration ends inside a statement")

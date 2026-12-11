@@ -1,0 +1,578 @@
+"""The project store, studio.sqlite3 (ADR 0003, sections 2, 3 and 5)."""
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+from collections.abc import Callable, Iterator
+from contextlib import closing
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from isd_studio.workspace import store as store_module
+from isd_studio.workspace.lock import OwnerLock
+from isd_studio.workspace.projectfile import create_layout
+from isd_studio.workspace.store import (
+    APPLICATION_ID,
+    REVISION_REF_CAP,
+    Migration,
+    NeedsMigration,
+    NotAStore,
+    ProjectStore,
+    StoreError,
+    StoreReadOnly,
+    peek,
+)
+
+STUDIO = {"kind": "studio"}
+PERSON = {"kind": "person"}
+LINEAGE = re.compile(r"[0-9a-hjkmnp-tv-z]{8}")
+ULID = "01JF5ABCDEFGHJKMNPQRSTVWXY"
+OTHER_ULID = "01JF5ZZZZZZZZZZZZZZZZZZZZZ"
+PROJECT = "isd://6f1e2a40-3c5b-4d7e-8a19-0b2c4d6e8f10"
+
+
+@pytest.fixture
+def folder(tmp_path: Path) -> Path:
+    path = tmp_path / "project"
+    path.mkdir()
+    create_layout(path)
+    return path
+
+
+@pytest.fixture
+def lock(folder: Path) -> Iterator[OwnerLock]:
+    held = OwnerLock(folder)
+    held.acquire(port=4000)
+    yield held
+    held.release()
+
+
+@pytest.fixture
+def store(folder: Path, lock: OwnerLock) -> Iterator[ProjectStore]:
+    owned = ProjectStore.open_owner(folder, lock)
+    yield owned
+    owned.close()
+
+
+def db_path(folder: Path) -> Path:
+    return folder / ".isd" / "studio.sqlite3"
+
+
+def raw(folder: Path) -> sqlite3.Connection:
+    db = sqlite3.connect(db_path(folder), isolation_level=None)
+    db.row_factory = sqlite3.Row
+    return db
+
+
+def digest(folder: Path) -> str:
+    return hashlib.sha256(db_path(folder).read_bytes()).hexdigest()
+
+
+def commit_one(store: ProjectStore, op: str = "files.changed") -> None:
+    with store.transaction(STUDIO, op):
+        pass
+
+
+def test_a_new_store_has_its_schema_a_lineage_and_no_revision(
+    folder: Path, store: ProjectStore
+) -> None:
+    assert store.owner and store.read_only_reason is None
+    assert LINEAGE.fullmatch(store.lineage) and store.rev == 0 and store.state_rev == 0
+    assert store.version is None  # a version needs a revision, and there is none yet
+    assert store.journal_mode == "wal"
+    with closing(raw(folder)) as db:
+        assert db.execute("PRAGMA application_id").fetchone()[0] == APPLICATION_ID
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 1
+        tables = {
+            r[0]
+            for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+    assert {"meta", "revisions", "commands", "state"} <= tables
+    info = peek(folder)
+    assert info is not None
+    assert (info.lineage, info.rev, info.schema_version) == (store.lineage, 0, 1)
+
+
+def test_a_transaction_appends_one_revision_after_the_commit(
+    folder: Path, lock: OwnerLock
+) -> None:
+    seen: list[store_module.StoredRevision] = []
+    store = ProjectStore.open_owner(folder, lock, on_commit=seen.append)
+    uri = f"{PROJECT}/artifact/31?v=r1.k7m2q9xd"
+    with store.transaction(PERSON, "workspace.label", command=ULID) as tx:
+        tx.db.execute("INSERT INTO state(key, value) VALUES ('label', '1')")
+        tx.changed(uri, "Figure-2")
+        assert tx.revision is None and seen == []
+    assert tx.revision is not None and seen == [tx.revision]
+    rev = tx.revision
+    assert (rev.rev, rev.lineage, rev.actor, rev.command, rev.op) == (
+        1,
+        store.lineage,
+        PERSON,
+        ULID,
+        "workspace.label",
+    )
+    assert rev.refs == [{"uri": uri, "label": "Figure-2"}]
+    assert rev.more == 0 and rev.observed_actor is None
+    assert rev.version == f"r1.{store.lineage}"
+    assert store.revisions() == [rev] and store.rev == 1
+    assert rev.as_protocol().version == rev.version
+    store.close()
+
+
+def test_a_commit_that_is_not_reported_still_stands(
+    folder: Path, lock: OwnerLock, caplog: pytest.LogCaptureFixture
+) -> None:
+    def fail(revision: store_module.StoredRevision) -> None:
+        raise RuntimeError("the registry is busy")
+
+    store = ProjectStore.open_owner(folder, lock, on_commit=fail)
+    commit_one(store)
+    assert store.rev == 1 and "was not reported" in caplog.text
+    store.close()
+
+
+def test_a_block_that_fails_makes_nothing(store: ProjectStore) -> None:
+    with (
+        pytest.raises(RuntimeError, match="boom"),
+        store.transaction(STUDIO, "files.changed") as tx,
+    ):
+        tx.db.execute("INSERT INTO state(key, value) VALUES ('x', '1')")
+        raise RuntimeError("boom")
+    assert store.rev == 0 and store.state() == (0, {})
+    commit_one(store)
+    assert store.rev == 1  # the failed attempt used no number
+
+
+def test_references_beyond_the_cap_are_counted_not_listed(store: ProjectStore) -> None:
+    with store.transaction(STUDIO, "datasets.import") as tx:
+        for number in range(REVISION_REF_CAP + 7):
+            tx.changed(f"{PROJECT}/dataset/{number}")
+    revision = store.revisions()[0]
+    assert len(revision.refs) == REVISION_REF_CAP and revision.more == 7
+
+
+def test_an_actor_needs_a_kind(store: ProjectStore) -> None:
+    with pytest.raises(TypeError), store.transaction({}, "x"):
+        pass
+    assert store.rev == 0
+
+
+def test_revisions_are_listed_after_a_number(store: ProjectStore) -> None:
+    for name in ("a.one", "a.two", "a.three"):
+        commit_one(store, name)
+    assert [r.op for r in store.revisions()] == ["a.one", "a.two", "a.three"]
+    assert [r.op for r in store.revisions(after=1)] == ["a.two", "a.three"]
+    assert [r.op for r in store.revisions(after=1, limit=1)] == ["a.two"]
+    assert store.revisions(after=3) == []
+
+
+def test_the_log_is_never_changed_or_shortened_even_by_raw_sql(
+    folder: Path, store: ProjectStore
+) -> None:
+    commit_one(store)
+    with closing(raw(folder)) as db:
+        for statement in ("UPDATE revisions SET op = 'x'", "DELETE FROM revisions"):
+            with pytest.raises(sqlite3.DatabaseError, match="revision"):
+                db.execute(statement)
+    assert [r.op for r in store.revisions()] == ["files.changed"]
+    assert store.check() is None  # a refused statement committed nothing
+
+
+def test_a_stored_result_is_replayed_as_stored(store: ProjectStore) -> None:
+    result = {"command": ULID, "status": "applied", "rev": 1, "refs": [], "error": None}
+    with store.transaction(PERSON, "workspace.label", command=ULID) as tx:
+        tx.save_command(ULID, "digest-1", "applied", result)
+    stored = store.command(ULID)
+    assert stored is not None
+    assert (stored.id, stored.digest, stored.status, stored.rev) == (
+        ULID,
+        "digest-1",
+        "applied",
+        1,
+    )
+    assert stored.result == result
+    assert store.command(OTHER_ULID) is None
+    with pytest.raises(sqlite3.DatabaseError, match="replayed as stored"):
+        store.decide_command(ULID, "rejected", {"status": "rejected"})
+    with pytest.raises(sqlite3.IntegrityError):
+        store.record_command(ULID, "digest-2", "applied", {})
+    assert store.command(ULID) == stored
+
+
+def test_a_command_waiting_for_approval_is_decided_once(store: ProjectStore) -> None:
+    store.record_command(ULID, "d", "pending_approval", {"status": "pending_approval"})
+    pending = store.command(ULID)
+    assert pending is not None and pending.rev is None and store.rev == 0
+    error = {"status": "rejected", "error": {"code": "denied"}}
+    store.decide_command(ULID, "rejected", error)
+    decided = store.command(ULID)
+    assert decided is not None and decided.status == "rejected"
+    assert decided.result == error
+    with pytest.raises(sqlite3.DatabaseError):
+        store.decide_command(ULID, "applied", {})
+    with pytest.raises(KeyError):
+        store.decide_command(OTHER_ULID, "rejected", {})
+
+
+def test_the_state_changes_by_key_and_leaves_the_others_byte_for_byte(
+    folder: Path, store: ProjectStore
+) -> None:
+    # A state a newer Studio wrote: a key this Studio does not know, a field on a tab and
+    # a mark, an unknown kind, an unknown actor kind and an unknown selection shape.
+    selection = {
+        "id": "current",
+        "source": {"uri": "isd:cell/9", "color": "red"},
+        "items": [],
+        "shape": {"type": "polygon", "axes": ["x"], "coords": [1, [2, 3]]},
+        "summary": "é — a selection",
+    }
+    marks = [{"id": ULID, "actor": {"kind": "robot"}, "note": "from the future"}]
+    opened = [{"ref": {"uri": "isd:cell/9"}, "viewer": "figure", "split": {"at": 0.5}}]
+    with store.change_state() as change:
+        change.put("selection", selection)
+        change.put("marks", marks)
+        change.put("open", opened)
+        change.put("layout", {"panes": [1, 2]})
+        change.put("focus", {"uri": "isd:cell/9"})
+    assert store.state_rev == 1
+
+    def rows() -> dict[str, str]:
+        with closing(raw(folder)) as db:
+            return {
+                r["key"]: r["value"] for r in db.execute("SELECT key, value FROM state")
+            }
+
+    before = rows()
+    with store.change_state() as change:
+        change.put("focus", {"uri": "isd:cell/10"})
+        change.edit("open", lambda tabs: [{**tabs[0], "viewer": "table"}])
+    after = rows()
+    assert store.state_rev == 2
+    assert after["selection"] == before["selection"]  # byte for byte
+    assert after["marks"] == before["marks"]
+    assert after["layout"] == before["layout"]
+    assert json.loads(after["focus"]) == {"uri": "isd:cell/10"}
+    assert json.loads(after["open"]) == [{**opened[0], "viewer": "table"}]  # split kept
+    assert store.rev == 0  # a view operation makes no revision
+    counter, parsed = store.state()
+    assert (
+        counter == 2 and parsed["selection"] == selection and parsed["marks"] == marks
+    )
+
+
+def test_a_state_change_that_changes_nothing_does_not_count(
+    store: ProjectStore,
+) -> None:
+    with store.change_state() as change:
+        change.put("focus", {"uri": "x"})
+    with store.change_state() as change:
+        change.put("focus", {"uri": "x"})
+        assert change.keys() == ["focus"] and change.get("missing") is None
+    assert store.state_rev == 1
+
+
+def test_a_failed_state_change_leaves_the_counter(store: ProjectStore) -> None:
+    with pytest.raises(RuntimeError), store.change_state() as change:
+        change.put("focus", 1)
+        raise RuntimeError("no")
+    assert store.state() == (0, {})
+
+
+def test_the_state_methods_work_on_any_json(store: ProjectStore) -> None:
+    values: dict[str, Any] = {"a": None, "b": 1.5, "c": "é ", "d": [[]], "e": {"": {}}}
+    with store.change_state() as change:
+        for key, value in values.items():
+            change.put(key, value)
+    assert store.state() == (1, values)
+
+
+def test_a_reader_sees_what_the_owner_committed_and_writes_nothing(
+    folder: Path, store: ProjectStore
+) -> None:
+    reader = ProjectStore.open_reader(folder)
+    assert not reader.owner and reader.read_only_reason == "not_owner"
+    commit_one(store)
+    with store.change_state() as change:
+        change.put("focus", {"uri": "x"})
+    assert reader.rev == 1 and reader.lineage == store.lineage
+    assert reader.state() == (1, {"focus": {"uri": "x"}})
+    assert [r.op for r in reader.revisions()] == ["files.changed"]
+    attempts: list[Callable[[], object]] = [
+        lambda: reader.transaction(STUDIO, "files.changed").__enter__(),
+        lambda: reader.change_state().__enter__(),
+        lambda: reader.record_command(ULID, "d", "applied", {}),
+        lambda: reader.set_lineage("k7m2q9xd"),
+    ]
+    for attempt in attempts:
+        with pytest.raises(StoreReadOnly) as refused:
+            attempt()
+        assert refused.value.reason == "not_owner"
+    with closing(raw(folder)) as db:
+        assert db.execute("SELECT COUNT(*) FROM revisions").fetchone()[0] == 1
+
+
+def test_a_store_with_no_file_cannot_be_read(folder: Path) -> None:
+    with pytest.raises(StoreError, match="no project store"):
+        ProjectStore.open_reader(folder)
+    assert peek(folder) is None
+
+
+def test_the_owner_must_hold_the_lock(folder: Path) -> None:
+    with pytest.raises(StoreError, match="not held"):
+        ProjectStore.open_owner(folder, OwnerLock(folder))
+    assert not db_path(folder).exists()
+
+
+def test_a_second_connection_that_writes_stops_the_owner(
+    folder: Path, store: ProjectStore
+) -> None:
+    commit_one(store)
+    assert store.check() is None  # the owner's own commits are not a change behind it
+    with closing(raw(folder)) as db:
+        db.execute("INSERT INTO state(key, value) VALUES ('sneaked', '1')")
+    with pytest.raises(StoreReadOnly) as refused:
+        commit_one(store)
+    assert refused.value.reason == "modified" and store.read_only_reason == "modified"
+    assert store.rev == 1  # still readable, and nothing more was written
+    with pytest.raises(StoreReadOnly), store.change_state():  # and it stays read-only
+        pass
+
+
+def test_a_replaced_file_stops_the_owner(
+    folder: Path, tmp_path: Path, lock: OwnerLock
+) -> None:
+    store = ProjectStore.open_owner(folder, lock)
+    commit_one(store)
+    # Another file, a copy of the store, is moved over it.
+    copy = tmp_path / "copy.sqlite3"
+    with closing(raw(folder)) as source, closing(sqlite3.connect(copy)) as target:
+        source.backup(target)
+    os.replace(copy, db_path(folder))
+    with pytest.raises(StoreReadOnly) as refused:
+        commit_one(store)
+    assert refused.value.reason == "replaced" and store.check() == "replaced"
+    assert store.rev == 1
+    store.close()
+
+
+def test_a_deleted_file_stops_the_owner(folder: Path, store: ProjectStore) -> None:
+    commit_one(store)
+    for name in ("studio.sqlite3", "studio.sqlite3-wal", "studio.sqlite3-shm"):
+        (folder / ".isd" / name).unlink(missing_ok=True)
+    with pytest.raises(StoreReadOnly) as refused, store.change_state():
+        pass
+    assert refused.value.reason == "replaced"
+
+
+def test_closing_leaves_the_project_as_studio_sqlite3_alone(
+    folder: Path, lock: OwnerLock
+) -> None:
+    store = ProjectStore.open_owner(folder, lock)
+    for number in range(20):
+        commit_one(store, f"files.changed{number}")
+    assert (folder / ".isd" / "studio.sqlite3-wal").exists()
+    store.close()
+    left = sorted(
+        p.name for p in (folder / ".isd").iterdir() if p.name.startswith("studio")
+    )
+    assert left == ["studio.sqlite3"]
+    with closing(raw(folder)) as db:  # whole, without its WAL
+        assert db.execute("SELECT COUNT(*) FROM revisions").fetchone()[0] == 20
+    store.close()  # twice is fine
+
+
+def test_a_network_folder_uses_a_rollback_journal(
+    folder: Path, lock: OwnerLock
+) -> None:
+    store = ProjectStore.open_owner(folder, lock, network=True)
+    assert store.journal_mode == "delete"
+    commit_one(store)
+    assert not (folder / ".isd" / "studio.sqlite3-wal").exists()
+    assert store.synchronous == 2  # FULL, where a crash or a sync client may follow
+    store.close()
+    assert store.synchronous is None
+    # A project that was in WAL, opened from a network folder, changes its journal.
+    wal = ProjectStore.open_owner(folder, lock)
+    assert wal.journal_mode == "wal"
+    wal.close()
+    again = ProjectStore.open_owner(folder, lock, network=True)
+    assert again.journal_mode == "delete" and again.rev == 1
+    again.close()
+
+
+@pytest.mark.parametrize(
+    "content",
+    [b"this is not a database at all, not even close", b"x" * 100],
+)
+def test_a_file_that_is_not_a_store_is_refused_and_left_alone(
+    folder: Path, lock: OwnerLock, content: bytes
+) -> None:
+    db_path(folder).write_bytes(content)
+    with pytest.raises(NotAStore):
+        ProjectStore.open_owner(folder, lock)
+    with pytest.raises(NotAStore):
+        ProjectStore.open_reader(folder)
+    assert db_path(folder).read_bytes() == content
+
+
+def test_another_programs_database_is_refused_and_left_alone(
+    folder: Path, lock: OwnerLock
+) -> None:
+    with closing(sqlite3.connect(db_path(folder))) as db, db:
+        db.execute("CREATE TABLE people (name TEXT)")
+        db.execute("INSERT INTO people VALUES ('someone else''s data')")
+    before = digest(folder)
+    with pytest.raises(NotAStore, match="not a Studio project store"):
+        ProjectStore.open_owner(folder, lock)
+    assert digest(folder) == before
+
+
+def test_an_empty_file_a_crash_left_is_filled_in(folder: Path, lock: OwnerLock) -> None:
+    db_path(folder).write_bytes(b"")
+    store = ProjectStore.open_owner(folder, lock)
+    assert LINEAGE.fullmatch(store.lineage)
+    store.close()
+
+
+def test_a_store_keeps_its_lineage_and_can_start_another(
+    folder: Path, lock: OwnerLock
+) -> None:
+    first = ProjectStore.open_owner(folder, lock)
+    lineage = first.lineage
+    commit_one(first)
+    first.close()
+    second = ProjectStore.open_owner(folder, lock)
+    assert (second.lineage, second.rev) == (lineage, 1)
+    second.set_lineage("k7m2q9xd")
+    assert second.version == "r1.k7m2q9xd"
+    with pytest.raises(ValueError, match="not a lineage"):
+        second.set_lineage("NOPE")
+    second.close()
+
+
+def test_a_newer_schema_that_older_writers_may_not_write_is_read_only(
+    folder: Path, lock: OwnerLock
+) -> None:
+    ProjectStore.open_owner(folder, lock).close()
+    with closing(raw(folder)) as db:
+        db.execute("PRAGMA user_version = 2")
+        db.execute("UPDATE meta SET value = '2' WHERE key = 'writers_from'")
+        db.execute("CREATE TABLE future (x TEXT)")
+        db.execute("INSERT INTO future VALUES ('a newer Studio wrote this')")
+    before = digest(folder)
+    store = ProjectStore.open_owner(folder, lock)
+    assert store.read_only_reason == "newer" and not store.owner
+    assert store.rev == 0  # it can still read
+    with pytest.raises(StoreReadOnly) as refused:
+        commit_one(store)
+    assert refused.value.reason == "newer"
+    store.close()
+    assert digest(folder) == before
+
+
+def test_a_newer_schema_that_only_added_things_is_written_and_kept(
+    folder: Path, lock: OwnerLock
+) -> None:
+    ProjectStore.open_owner(folder, lock).close()
+    with closing(raw(folder)) as db:
+        db.execute("PRAGMA user_version = 2")  # writers_from stays 1
+        db.execute("ALTER TABLE state ADD COLUMN note TEXT")
+        db.execute("CREATE TABLE future (x TEXT)")
+        db.execute("INSERT INTO future VALUES ('kept')")
+        db.execute(
+            "INSERT INTO state(key, value, note) VALUES ('layout', '[1]', 'kept too')"
+        )
+    store = ProjectStore.open_owner(folder, lock)
+    assert store.owner
+    commit_one(store)
+    with store.change_state() as change:
+        change.put("focus", {"uri": "x"})
+        change.put("layout", [1, 2])
+    store.close()
+    with closing(raw(folder)) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 2  # not lowered
+        assert db.execute("SELECT x FROM future").fetchall()[0][0] == "kept"
+        notes = dict(db.execute("SELECT key, note FROM state").fetchall())
+    assert notes == {"focus": None, "layout": "kept too"}
+
+
+def test_an_older_schema_is_upgraded_by_its_owner_and_refused_to_a_reader(
+    folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ProjectStore.open_owner(folder, lock).close()
+    step = Migration(
+        2, "CREATE TABLE labels (label TEXT PRIMARY KEY, ref TEXT NOT NULL);", 1
+    )
+    monkeypatch.setattr(store_module, "MIGRATIONS", (*store_module.MIGRATIONS, step))
+    with pytest.raises(NeedsMigration):
+        ProjectStore.open_reader(folder)
+    store = ProjectStore.open_owner(folder, lock)
+    with store.transaction(STUDIO, "workspace.label") as tx:
+        tx.db.execute("INSERT INTO labels VALUES ('Figure-2', 'x')")
+    store.close()
+    info = peek(folder)
+    assert info is not None and info.schema_version == 2 and info.rev == 1
+    ProjectStore.open_reader(folder)  # now it reads
+
+
+def test_a_failed_upgrade_changes_nothing(
+    folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ProjectStore.open_owner(folder, lock).close()
+    before = digest(folder)
+    step = Migration(2, "CREATE TABLE a (x);\nCREATE TABLE a (x);", 1)
+    monkeypatch.setattr(store_module, "MIGRATIONS", (*store_module.MIGRATIONS, step))
+    with pytest.raises(sqlite3.OperationalError):
+        ProjectStore.open_owner(folder, lock)
+    assert digest(folder) == before
+
+
+def test_a_script_must_end_with_a_complete_statement() -> None:
+    assert list(store_module._statements("A;\nB;")) == ["A;", "B;"]
+    with pytest.raises(ValueError, match="ends inside"):
+        list(store_module._statements("A;\nB"))
+
+
+def test_another_process_reads_what_the_owner_wrote(
+    folder: Path, store: ProjectStore
+) -> None:
+    commit_one(store)
+    script = (
+        "import sys, json\n"
+        "from pathlib import Path\n"
+        "from isd_studio.workspace.store import ProjectStore\n"
+        "reader = ProjectStore.open_reader(Path(sys.argv[1]))\n"
+        "print(json.dumps([reader.rev, reader.lineage, reader.read_only_reason]))\n"
+    )
+    out = subprocess.run(
+        [sys.executable, "-c", script, str(folder)],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    ).stdout
+    assert json.loads(out) == [1, store.lineage, "not_owner"]
+
+
+def test_a_copy_of_a_closed_project_is_a_whole_project(
+    folder: Path, tmp_path: Path, lock: OwnerLock
+) -> None:
+    store = ProjectStore.open_owner(folder, lock)
+    commit_one(store)
+    with store.change_state() as change:
+        change.put("focus", {"uri": "x"})
+    store.close()
+    copy = tmp_path / "copy"
+    shutil.copytree(folder, copy)
+    reader = ProjectStore.open_reader(copy)
+    assert reader.rev == 1 and reader.state() == (1, {"focus": {"uri": "x"}})
+    original = peek(folder)
+    assert original is not None and reader.lineage == original.lineage
