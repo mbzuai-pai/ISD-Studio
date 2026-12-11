@@ -386,7 +386,8 @@ function Chips() {
 						kind="pair"
 						label="RNA-004"
 						range="3–21"
-						onActivate={opened("RNA-004:3·21")}
+						bases={["G", "C"]}
+						onActivate={opened("RNA-004 pair G3·C21")}
 					/>{" "}
 					and the run{" "}
 					<RefChip
@@ -429,9 +430,9 @@ function Chips() {
 				<RefChip
 					kind="mark"
 					label="RNA-004"
-					range="3–21"
+					range="40–58"
 					actor={{ kind: "agent", number: 2, external: true }}
-					onActivate={opened("RNA-004:3–21")}
+					onActivate={opened("RNA-004:40–58")}
 					onRemove={() => undefined}
 				/>
 			</Row>

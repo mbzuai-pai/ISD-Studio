@@ -75,7 +75,7 @@ test.describe("reference chips and peeks", () => {
 				"Figure-2, older, version 2, now version 4",
 				"opened Figure-2 at version 2, read-only",
 			],
-			["RNA-004:3·21", "opened RNA-004:3·21"],
+			["RNA-004 pair G3·C21", "opened RNA-004 pair G3·C21"],
 			[
 				"Figure-2, removed, version 2 kept",
 				"opened Figure-2 at version 2, read-only",

@@ -159,10 +159,13 @@ export type RefChipProps = {
 	label: string;
 	/**
 	 * The range after the label: "35–52". Shown as "RNA-001:35–52", always with an en dash, whatever dash it came with. For a base
-	 * pair (`kind="pair"`) it is the two positions that pair, written with a middle dot, "RNA-004:3·21": a range is a stretch of
-	 * nucleotides, and a reader took "3–21" with a link glyph for a hyperlinked region of 19.
+	 * pair (`kind="pair"`) it is the two positions that pair, and the chip says what they are: "RNA-004 pair 3·21", with a middle
+	 * dot, and "RNA-004 pair G3·C21" when the host gives the two bases (`bases`). A range is a stretch of nucleotides, and a reader
+	 * took "3–21" with a link glyph for a hyperlinked region of 19, and "3·21" beside "3–21" for the same thing twice over.
 	 */
 	range?: string;
+	/** A base pair's two bases, in the order of its two positions ("G", "C"): the chip says "pair G3·C21". Only for `kind="pair"`. */
+	bases?: readonly [string, string];
 	state?: RefState;
 	/** The version the chip holds ("v2"), for the stale and gone words. */
 	version?: string;
@@ -200,22 +203,35 @@ export function rangeText(range: string): string {
 	return range.replace(/(\d)\s*[-‐‑‒–—−]\s*(\d)/g, "$1–$2");
 }
 
-/** A base pair's two positions, written with a middle dot: "3–21" and "3-21" are "3·21". */
-export function pairText(range: string): string {
-	return range.replace(/(\d)\s*[-‐‑‒–—−·]\s*(\d)/g, "$1·$2");
+/**
+ * A base pair, with its word: "pair 3·21", and "pair G3·C21" when the host has the two bases. The positions are written with a
+ * middle dot whatever came between them ("3–21", "3-21"); the letters stand before their own positions.
+ */
+export function pairText(
+	range: string,
+	bases?: readonly [string, string],
+): string {
+	const joined = range.replace(/(\d)\s*[-‐‑‒–—−·]\s*(\d)/g, "$1·$2");
+	if (!bases) return `pair ${joined}`;
+	const [first, second] = joined.split("·");
+	if (second === undefined) return `pair ${joined}`;
+	return `pair ${bases[0]}${first}·${bases[1]}${second}`;
 }
 
 /**
- * The label as it is written for a person and for a screen reader: "RNA-001:35–52", and for a base pair "RNA-004:3·21", never
- * with the en dash of a range.
+ * The label as it is written for a person and for a screen reader: "RNA-001:35–52", and for a base pair "RNA-004 pair G3·C21"
+ * (or "RNA-004 pair 3·21"): a pair carries its word, never the en dash of a range.
  */
 export function refLabel(
 	label: string,
 	range?: string,
 	kind?: ShownKind,
+	bases?: readonly [string, string],
 ): string {
 	if (!range) return label;
-	return `${label}:${kind === "pair" ? pairText(range) : rangeText(range)}`;
+	return kind === "pair"
+		? `${label} ${pairText(range, bases)}`
+		: `${label}:${rangeText(range)}`;
 }
 
 const small =
@@ -225,6 +241,7 @@ export function RefChip({
 	kind,
 	label,
 	range,
+	bases,
 	state = "current",
 	version,
 	latest,
@@ -243,7 +260,7 @@ export function RefChip({
 }: RefChipProps) {
 	const late = useDelayedFlag(loading);
 	const text = refStateText(state, version, latest);
-	const record = refLabel(label, range, kind);
+	const record = refLabel(label, range, kind, bases);
 	const agent = Boolean(actor);
 	// A selection chip that is pinned has been kept: it is an ordinary chip, no longer the selection's follower.
 	const follows = following && !pinned;

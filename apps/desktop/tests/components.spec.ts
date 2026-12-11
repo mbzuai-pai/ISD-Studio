@@ -1711,8 +1711,8 @@ for (const { name } of themes) {
 			for (const [label, words] of [
 				["Agent 1 marked RNA-001:35–52", "Agent 1 marked RNA-001:35–52"],
 				[
-					"Agent 2 (external) marked RNA-004:3–21",
-					"Agent 2 (external) marked RNA-004:3–21",
+					"Agent 2 (external) marked RNA-004:40–58",
+					"Agent 2 (external) marked RNA-004:40–58",
 				],
 			]) {
 				const chip = chips.getByRole("button", { name: label, exact: true });
@@ -1722,23 +1722,25 @@ for (const { name } of themes) {
 			// Every range on the page has an en dash, and no digit is joined to a digit with a hyphen.
 			const text = await panel(page, name).textContent();
 			expect(text).not.toMatch(/\d-\d/);
-			// A base pair is two positions, not a stretch: "RNA-004:3·21" with a middle dot and an arc between two points, never the
-			// link glyph and the en dash of a range, which a reader took for a hyperlinked region of 19 nucleotides.
+			// A base pair is two positions, not a stretch, and carries its word: "RNA-004 pair G3·C21" with a middle dot and an arc
+			// between two points, never the link glyph and the en dash of a range, which a reader took for a hyperlinked region of
+			// 19 nucleotides; and "3·21" beside "3–21" was read as the same thing twice over, so the mark beside it has other numbers.
 			const pair = chips
 				.locator('[data-slot="ref-chip"]')
-				.filter({ hasText: "RNA-004:3·21" })
+				.filter({ hasText: "RNA-004 pair G3·C21" })
 				.first();
 			await expect(pair).toBeVisible();
 			await expect(
-				pair.getByRole("button", { name: "RNA-004:3·21", exact: true }),
+				pair.getByRole("button", { name: "RNA-004 pair G3·C21", exact: true }),
 			).toBeVisible();
+			expect(text).not.toMatch(/RNA-004:3[·–]21/);
+			expect(text).not.toContain("3–21");
 			expect(
 				await pair
 					.locator("svg")
 					.first()
 					.evaluate((el) => el.getAttribute("class") ?? ""),
 			).toMatch(/\blucide-spline\b/);
-			expect(text).not.toContain("RNA-004:3–21 ·");
 			// A tray chip of a mark can be removed.
 			await expect(
 				chips.getByRole("button", {

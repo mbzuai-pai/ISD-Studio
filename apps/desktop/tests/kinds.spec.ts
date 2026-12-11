@@ -11,6 +11,11 @@ import {
 	shownKind,
 } from "../src/design-system/components/kinds";
 import { changeName } from "../src/design-system/components/marks";
+import {
+	pairText,
+	rangeText,
+	refLabel,
+} from "../src/design-system/components/RefChip";
 import { KINDS } from "../src/workspace-protocol/refs";
 
 // ADR 0003, section 1: the kinds a reference can address. `refs.ts` is the protocol's own list, and a kind the components do not
@@ -67,4 +72,23 @@ test("an actor in the middle of a line is written in lower case where a name is 
 	);
 	expect(actorInLine({ kind: "unknown" })).toBe("an unknown actor");
 	expect(changeName({ kind: "user" }, "opened")).toBe("opened by you");
+});
+
+// A base pair carries its word: "RNA-004 pair G3·C21". A range of nucleotides is a stretch, "RNA-001:35–52", and a pair is two
+// positions: "3·21" beside "3–21" was read as the same thing twice over.
+test("a base pair is written with its word, and with its two bases when the host has them; a range keeps its en dash", () => {
+	expect(pairText("3–21")).toBe("pair 3·21");
+	expect(pairText("3-21")).toBe("pair 3·21");
+	expect(pairText("3 · 21")).toBe("pair 3·21");
+	expect(pairText("3–21", ["G", "C"])).toBe("pair G3·C21");
+	expect(refLabel("RNA-004", "3–21", "pair")).toBe("RNA-004 pair 3·21");
+	expect(refLabel("RNA-004", "3–21", "pair", ["G", "C"])).toBe(
+		"RNA-004 pair G3·C21",
+	);
+	// Bases that are given for something that is not a pair are not used; a range is a range.
+	expect(refLabel("RNA-001", "35-52", "region", ["G", "C"])).toBe(
+		"RNA-001:35–52",
+	);
+	expect(refLabel("RNA-001", undefined, "record")).toBe("RNA-001");
+	expect(rangeText("35 - 52")).toBe("35–52");
 });
