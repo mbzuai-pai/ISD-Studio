@@ -1,0 +1,118 @@
+"""What the service passes the bridge (ADR 0002, section 1).
+
+The bridge imports ``isd_workspace_protocol`` and never ``isd_studio``. Whatever it needs
+from the service, the service hands it as one ``BridgeHost``. Each member below holds one
+item of the ADR's list and quotes the words it comes from; ``tests/test_agent_bridge_host.py``
+checks that every quotation is in the ADR. The ADR lists the items and gives no
+signatures, so each signature is the narrowest that its sentence needs. Anything else
+the bridge comes to need is added here, never imported.
+
+The members are small protocols, so that the service's own objects and a test's doubles
+both fit.
+"""
+
+import sqlite3
+from collections.abc import Callable, Sequence
+from contextlib import AbstractContextManager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Protocol
+
+from isd_agent_bridge.interface import ApprovalReply, Json
+from isd_workspace_protocol import Actor, Command, ResourceRef
+
+
+class SessionTokens(Protocol):
+    """ADR 0002, section 1: "the functions that mint, renew and revoke session tokens".
+
+    The service mints a token when the bridge starts or resumes a session, writes it to
+    an owner-only file and returns that file's path, the only thing the bridge passes on
+    (section 3). The bridge renews it while the session is open and revokes it when the
+    session ends.
+    """
+
+    async def mint(self, session_id: str, project: ResourceRef) -> Path: ...
+    async def renew(self, session_id: str) -> None: ...
+    async def revoke(self, session_id: str) -> None: ...
+
+
+class Authorize(Protocol):
+    """ADR 0002, section 1: "`authorize`".
+
+    ADR 0003's hook, ``authorize(command, actor, targets)``, answers ``allow``,
+    ``allow(limits)``, ``deny(reason)`` or ``ask(request)``. The workspace protocol has no
+    type for the targets or for the answer, and this module does not define protocol
+    types, so both travel as the service's own JSON: ``targets`` lists each resource the
+    command touches, and the return value is the decision. The bridge does not call this
+    to hand the person a question: the service does that and hands the request to the
+    session (``WorkspaceApprovals``).
+    """
+
+    async def __call__(
+        self, command: Command, actor: Actor, targets: Sequence[Json]
+    ) -> Json: ...
+
+
+class WorkspaceApprovals(Protocol):
+    """ADR 0002, section 1: "the workspace service's handling of a pending approval (handing it to the session, answering it, expiring it)".
+
+    Of the three, two are the bridge calling the service, and they are the members here.
+    The person's reply to a ``workspace`` request goes back to the workspace service,
+    never to an adapter (section 8), and a request becomes void when its turn is
+    stopped, its session ends or the service restarts (section 8). The third, handing a
+    request to the session, is the service calling the bridge: it is part of what the
+    bridge's core offers the service, and not a member of what the service passes in.
+    """
+
+    async def answer(self, reply: ApprovalReply) -> None: ...
+    async def expire(self, approval_id: str) -> None: ...
+
+
+class References(Protocol):
+    """ADR 0002, section 1: "resolving and pinning references and freezing a selection".
+
+    The attachments are references, pinned when the message is sent or held, and the
+    selection is frozen as ``selection/<ULID>`` (section 5; ADR 0003, section 5).
+    ``resolve`` returns the resource as ADR 0003's ``get`` does, for the label and the
+    small value the rendered context may carry.
+    """
+
+    async def resolve(self, ref: ResourceRef) -> Json: ...
+    async def pin(self, ref: ResourceRef) -> ResourceRef: ...
+    async def freeze_selection(self, project: ResourceRef) -> ResourceRef: ...
+
+
+class RunRecords(Protocol):
+    """ADR 0002, section 1: "run records and access to `studio.sqlite3`".
+
+    Every agent session is a run of kind ``session`` (section 11). ``start`` makes the
+    run and returns its ID, which ``SessionInfo.run_id`` carries; ``finish`` closes it.
+    ``database`` opens the project's ``.isd/studio.sqlite3``, which holds the session
+    index, the table ``agent_sessions``.
+    """
+
+    async def start(self, project: ResourceRef, session_id: str) -> str: ...
+    async def finish(self, run_id: str) -> None: ...
+    def database(
+        self, project: ResourceRef
+    ) -> AbstractContextManager[sqlite3.Connection]: ...
+
+
+@dataclass(frozen=True)
+class BridgeHost:
+    """ADR 0002, section 1: "The service passes these as one object whose type `isd_agent_bridge` defines"."""
+
+    data_dir: Path
+    """ADR 0002, section 1: "the data directory"."""
+    tokens: SessionTokens
+    authorize: Authorize
+    workspace_approvals: WorkspaceApprovals
+    references: References
+    runs: RunRecords
+    mcp_command: tuple[str, ...]
+    """ADR 0002, section 1: "the `isd-runtime mcp` command", as the program and its
+    arguments up to ``mcp``. The bridge adds ``--project-id`` and ``--agent-session``."""
+    child_environment: Callable[[], dict[str, str]]
+    """ADR 0002, section 1: "the child-process environment with Studio's variables
+    removed and the Linux library path restored". A fresh copy on each call, to which
+    the bridge adds what a session needs (section 3)."""

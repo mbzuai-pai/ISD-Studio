@@ -21,7 +21,7 @@ requires = ["uv_build>=0.11.2,<0.12"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend]
-module-name = ["isd_studio", "isd_workspace_protocol"]
+module-name = ["isd_studio", "isd_workspace_protocol", "isd_agent_bridge"]
 
 [dependency-groups]
 dev = ["mypy", "pytest", "ruff", "typer>=0.29,<1", "mcp>=2.3,<3"]

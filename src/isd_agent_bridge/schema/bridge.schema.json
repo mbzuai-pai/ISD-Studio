@@ -1,0 +1,1073 @@
+{
+  "$defs": {
+    "Actor": {
+      "description": "Who did something. The service derives it from the credential, never from the command.",
+      "properties": {
+        "kind": {
+          "description": "``person`` (the desktop), ``local`` (the service secret: CLI, SDK, raw REST),\n``agent`` (a session token) or ``studio`` (the service's own work).",
+          "enum": [
+            "person",
+            "local",
+            "agent",
+            "studio"
+          ],
+          "type": "string"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The agent session's ID. Present for ``agent`` and for no other kind."
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "title": "Actor",
+      "type": "object"
+    },
+    "ApprovalOption": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ],
+      "title": "ApprovalOption",
+      "type": "object"
+    },
+    "ApprovalReply": {
+      "additionalProperties": false,
+      "properties": {
+        "answers": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "approval_id": {
+          "type": "string"
+        },
+        "granted": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "message": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "option": {
+          "type": "string"
+        },
+        "scope": {
+          "anyOf": [
+            {
+              "enum": [
+                "turn",
+                "session"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "updated_input": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "approval_id",
+        "option"
+      ],
+      "title": "ApprovalReply",
+      "type": "object"
+    },
+    "ApprovalRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "approval_id": {
+          "type": "string"
+        },
+        "detail": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "item_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "enum": [
+            "command",
+            "file-change",
+            "permissions",
+            "tool",
+            "mcp-elicitation",
+            "user-input",
+            "workspace"
+          ],
+          "type": "string"
+        },
+        "options": {
+          "items": {
+            "$ref": "#/$defs/ApprovalOption"
+          },
+          "type": "array"
+        },
+        "raw": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "turn_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "approval_id",
+        "session_id",
+        "turn_id",
+        "item_id",
+        "kind",
+        "title",
+        "detail",
+        "options",
+        "raw"
+      ],
+      "title": "ApprovalRequest",
+      "type": "object"
+    },
+    "AuthStatus": {
+      "additionalProperties": false,
+      "properties": {
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "how_to_sign_in": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "method": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "plan": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "raw": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "sign_in_pending": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "enum": [
+            "signed-in",
+            "signed-out",
+            "unknown"
+          ],
+          "type": "string"
+        },
+        "subscription": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "state",
+        "method",
+        "subscription",
+        "plan",
+        "sign_in_pending",
+        "error",
+        "how_to_sign_in",
+        "raw"
+      ],
+      "title": "AuthStatus",
+      "type": "object"
+    },
+    "BridgeEvent": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "data": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "item_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "enum": [
+            "session.state",
+            "session.configured",
+            "turn.started",
+            "turn.ended",
+            "input.held",
+            "input.withdrawn",
+            "input.sent",
+            "message.delta",
+            "message.completed",
+            "reasoning.delta",
+            "reasoning.completed",
+            "plan.updated",
+            "tool.started",
+            "tool.updated",
+            "tool.ended",
+            "command.started",
+            "command.output",
+            "command.ended",
+            "file.changed",
+            "approval.requested",
+            "approval.resolved",
+            "usage",
+            "notice",
+            "error",
+            "provider"
+          ],
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "raw": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "seq": {
+          "type": "integer"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "turn_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "seq",
+        "session_id",
+        "turn_id",
+        "item_id",
+        "at",
+        "kind",
+        "data",
+        "provider",
+        "raw"
+      ],
+      "title": "BridgeEvent",
+      "type": "object"
+    },
+    "Capabilities": {
+      "additionalProperties": false,
+      "properties": {
+        "approval_kinds": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "cost_reported": {
+          "type": "boolean"
+        },
+        "features": {
+          "additionalProperties": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "type": "object"
+        },
+        "fork": {
+          "type": "boolean"
+        },
+        "full_preset": {
+          "type": "boolean"
+        },
+        "mid_turn_input": {
+          "enum": [
+            "steer",
+            "queue",
+            "none"
+          ],
+          "type": "string"
+        },
+        "model_listing": {
+          "enum": [
+            "runtime",
+            "static"
+          ],
+          "type": "string"
+        },
+        "network_allowlist": {
+          "type": "boolean"
+        },
+        "plan_events": {
+          "type": "boolean"
+        },
+        "project_preset": {
+          "type": "boolean"
+        },
+        "reasoning": {
+          "enum": [
+            "summary",
+            "full",
+            "none"
+          ],
+          "type": "string"
+        },
+        "sandbox": {
+          "enum": [
+            "commands-and-edits",
+            "commands-only",
+            "none"
+          ],
+          "type": "string"
+        },
+        "sign_in_methods": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "studio_config_only": {
+          "enum": [
+            "full",
+            "partial"
+          ],
+          "type": "string"
+        },
+        "turn_diff": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "model_listing",
+        "sign_in_methods",
+        "mid_turn_input",
+        "fork",
+        "approval_kinds",
+        "reasoning",
+        "plan_events",
+        "turn_diff",
+        "cost_reported",
+        "sandbox",
+        "studio_config_only",
+        "network_allowlist",
+        "project_preset",
+        "full_preset",
+        "features"
+      ],
+      "title": "Capabilities",
+      "type": "object"
+    },
+    "ExecutionPolicy": {
+      "additionalProperties": false,
+      "description": "Studio's permission setting for a session; F02 to F04 own the UI; `project` is the default (section 7).",
+      "properties": {
+        "allowed_domains": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "extra_writable": {
+          "default": [],
+          "items": {
+            "format": "path",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "network": {
+          "enum": [
+            "off",
+            "allowlist",
+            "on"
+          ],
+          "type": "string"
+        },
+        "preset": {
+          "enum": [
+            "read-only",
+            "ask",
+            "project",
+            "full"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "preset",
+        "network"
+      ],
+      "title": "ExecutionPolicy",
+      "type": "object"
+    },
+    "McpServer": {
+      "additionalProperties": false,
+      "properties": {
+        "args": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "command": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "env": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "name": {
+          "type": "string"
+        },
+        "origin": {
+          "enum": [
+            "studio",
+            "user-authorised"
+          ],
+          "type": "string"
+        },
+        "required": {
+          "default": false,
+          "type": "boolean"
+        },
+        "secret_env": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "transport": {
+          "enum": [
+            "stdio",
+            "http"
+          ],
+          "type": "string"
+        },
+        "url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "name",
+        "origin",
+        "transport"
+      ],
+      "title": "McpServer",
+      "type": "object"
+    },
+    "ModelOption": {
+      "additionalProperties": false,
+      "properties": {
+        "default": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "raw": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "reasoning_efforts": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "default",
+        "reasoning_efforts",
+        "raw"
+      ],
+      "title": "ModelOption",
+      "type": "object"
+    },
+    "OpenTab": {
+      "description": "A resource open in the workspace.",
+      "properties": {
+        "opened_by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Actor"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Who opened it, when it was not the person."
+        },
+        "ref": {
+          "$ref": "#/$defs/ResourceRef"
+        },
+        "viewer": {
+          "description": "The viewer's name, such as ``figure`` or ``table``.",
+          "type": "string"
+        },
+        "visited": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "For a tab another actor opened: whether it has been in front of its group."
+        }
+      },
+      "required": [
+        "ref",
+        "viewer"
+      ],
+      "title": "OpenTab",
+      "type": "object"
+    },
+    "ReferenceAttachment": {
+      "additionalProperties": false,
+      "properties": {
+        "ref": {
+          "$ref": "#/$defs/ResourceRef"
+        },
+        "span": {
+          "anyOf": [
+            {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "integer"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "type": {
+          "const": "reference",
+          "default": "reference",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ref"
+      ],
+      "title": "ReferenceAttachment",
+      "type": "object"
+    },
+    "ResourceRef": {
+      "description": "A reference on the wire: its URI and the text to show for it.\n\nThe URI is the identity. It is checked on input and stored in canonical spelling\n(the escapes are rewritten, nothing else changes). The label is only for display.",
+      "properties": {
+        "label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Display text, such as ``RNA-001:35-52``. Not part of the identity."
+        },
+        "uri": {
+          "description": "``isd://<project>/<kind>/<id>[…][?v=<version>]`` or ``isd:<kind>/<id>[…]``.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "uri"
+      ],
+      "title": "ResourceRef",
+      "type": "object"
+    },
+    "RuntimeStatus": {
+      "additionalProperties": false,
+      "properties": {
+        "executable": {
+          "anyOf": [
+            {
+              "format": "path",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "installed": {
+          "type": "boolean"
+        },
+        "problems": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "supported": {
+          "type": "boolean"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "provider",
+        "installed",
+        "executable",
+        "version",
+        "supported",
+        "problems"
+      ],
+      "title": "RuntimeStatus",
+      "type": "object"
+    },
+    "SessionApproval": {
+      "additionalProperties": false,
+      "description": "An \"allow for this session\" answer, kept by the bridge. Not one of ADR 0003's session grants.",
+      "properties": {
+        "from_approval": {
+          "type": "string"
+        },
+        "given_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "command",
+            "file-change",
+            "permissions",
+            "tool",
+            "mcp-elicitation",
+            "user-input",
+            "workspace"
+          ],
+          "type": "string"
+        },
+        "rule": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "session_approval_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_approval_id",
+        "kind",
+        "rule",
+        "from_approval",
+        "given_at"
+      ],
+      "title": "SessionApproval",
+      "type": "object"
+    },
+    "SessionInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "created_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "native_id": {
+          "type": "string"
+        },
+        "project": {
+          "$ref": "#/$defs/ResourceRef"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "resumable": {
+          "type": "boolean"
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "starting",
+            "idle",
+            "running",
+            "awaiting-approval",
+            "closed",
+            "failed"
+          ],
+          "type": "string"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "updated_at": {
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_id",
+        "run_id",
+        "provider",
+        "native_id",
+        "project",
+        "title",
+        "created_at",
+        "updated_at",
+        "state",
+        "resumable"
+      ],
+      "title": "SessionInfo",
+      "type": "object"
+    },
+    "SessionSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "instructions": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "mcp_servers": {
+          "items": {
+            "$ref": "#/$defs/McpServer"
+          },
+          "type": "array"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "policy": {
+          "$ref": "#/$defs/ExecutionPolicy"
+        },
+        "project": {
+          "$ref": "#/$defs/ResourceRef"
+        },
+        "provider_options": {
+          "additionalProperties": true,
+          "default": {},
+          "type": "object"
+        },
+        "reasoning_effort": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "use_runtime_config": {
+          "default": true,
+          "type": "boolean"
+        },
+        "working_directory": {
+          "format": "path",
+          "type": "string"
+        }
+      },
+      "required": [
+        "project",
+        "working_directory",
+        "policy",
+        "mcp_servers"
+      ],
+      "title": "SessionSpec",
+      "type": "object"
+    },
+    "UserTurn": {
+      "additionalProperties": false,
+      "properties": {
+        "attachments": {
+          "default": [],
+          "items": {
+            "discriminator": {
+              "mapping": {
+                "reference": "#/$defs/ReferenceAttachment",
+                "workspace-view": "#/$defs/WorkspaceViewAttachment"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/ReferenceAttachment"
+              },
+              {
+                "$ref": "#/$defs/WorkspaceViewAttachment"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "message_id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "message_id",
+        "text"
+      ],
+      "title": "UserTurn",
+      "type": "object"
+    },
+    "WorkspaceView": {
+      "description": "What is attached to a message from the workspace: the project revision, ``state_rev``,\nthe person's focus and their tabs, pinned when the message is sent or held.",
+      "properties": {
+        "focus": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResourceRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "open": {
+          "description": "The person's tabs only: those the person opened and those another actor opened\nthat have since been visited.",
+          "items": {
+            "$ref": "#/$defs/OpenTab"
+          },
+          "type": "array"
+        },
+        "revision": {
+          "$ref": "#/$defs/ResourceRef",
+          "description": "The project, pinned at a revision: ``isd://<project>/?v=r<N>.<lineage>``."
+        },
+        "state_rev": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "revision",
+        "state_rev",
+        "focus",
+        "open"
+      ],
+      "title": "WorkspaceView",
+      "type": "object"
+    },
+    "WorkspaceViewAttachment": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "workspace-view",
+          "default": "workspace-view",
+          "type": "string"
+        },
+        "view": {
+          "$ref": "#/$defs/WorkspaceView"
+        }
+      },
+      "required": [
+        "view"
+      ],
+      "title": "WorkspaceViewAttachment",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ISD Studio agent bridge"
+}

@@ -1,0 +1,133 @@
+"""The bridge's models match the interface block of ADR 0002, field for field.
+
+The ADR is accepted and is not edited, so its code block is the specification: this
+test reads it, and fails when a model gains, loses, reorders, retypes or re-defaults
+a field, when an alias such as ``EventKind`` changes, or when a method of
+``AgentAdapter`` changes its parameters or its result.
+"""
+
+import ast
+import re
+from pathlib import Path
+
+from isd_agent_bridge import interface
+
+ROOT = Path(__file__).resolve().parents[1]
+ADR = ROOT / "docs" / "adr" / "0002-agent-adapter-interface.md"
+
+# What this module defines that the ADR's block does not.
+NOT_IN_ADR = {"BridgeModel"}  # the shared base of every model; see its docstring
+
+Field = tuple[str, str, str | None]  # name, annotation, default
+Method = tuple[bool, str, str | None]  # async, parameters, return annotation
+
+
+def adr_interface_block() -> str:
+    text = ADR.read_text(encoding="utf-8")
+    _, _, after_heading = text.partition("### 2. The AgentAdapter interface")
+    section, _, _ = after_heading.partition("### 3.")
+    block = re.search(r"```python\n(.*?)```", section, re.DOTALL)
+    assert block is not None, "ADR 0002, section 2, holds the interface as Python"
+    return block.group(1)
+
+
+def is_bodiless(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    """A method that is only a signature: its body is ``...``."""
+    body = node.body
+    return (
+        len(body) == 1
+        and isinstance(body[0], ast.Expr)
+        and isinstance(body[0].value, ast.Constant)
+        and body[0].value.value is ...
+    )
+
+
+def definitions(
+    source: str,
+) -> tuple[dict[str, list[Field]], dict[str, str], dict[str, dict[str, Method]]]:
+    """What a module defines at its top level.
+
+    The classes with their annotated fields; the plain assignments (the aliases) with
+    their value; and, per class, the methods that are only a signature.
+    """
+    classes: dict[str, list[Field]] = {}
+    aliases: dict[str, str] = {}
+    methods: dict[str, dict[str, Method]] = {}
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.ClassDef):
+            classes[node.name] = [
+                (
+                    item.target.id,
+                    ast.unparse(item.annotation),
+                    ast.unparse(item.value) if item.value is not None else None,
+                )
+                for item in node.body
+                if isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name)
+            ]
+            methods[node.name] = {
+                item.name: (
+                    isinstance(item, ast.AsyncFunctionDef),
+                    ast.unparse(item.args),
+                    ast.unparse(item.returns) if item.returns is not None else None,
+                )
+                for item in node.body
+                if isinstance(item, ast.FunctionDef | ast.AsyncFunctionDef)
+                and is_bodiless(item)
+            }
+        elif isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target = node.targets[0]
+            if isinstance(target, ast.Name):
+                aliases[target.id] = ast.unparse(node.value)
+    return classes, aliases, methods
+
+
+ADR_CLASSES, ADR_ALIASES, ADR_METHODS = definitions(adr_interface_block())
+OUR_CLASSES, OUR_ALIASES, OUR_METHODS = definitions(
+    Path(interface.__file__).read_text("utf-8")
+)
+
+
+def test_the_adr_block_was_found() -> None:
+    assert {"RuntimeStatus", "Capabilities", "BridgeEvent", "AgentAdapter"} <= set(
+        ADR_CLASSES
+    )
+    assert {"Json", "EventKind", "ApprovalKind", "Attachment"} <= set(ADR_ALIASES)
+    assert len(ADR_METHODS["AgentAdapter"]) == 17
+
+
+def test_every_class_of_the_adr_is_defined_and_nothing_else_but_the_base() -> None:
+    assert set(ADR_CLASSES) - set(OUR_CLASSES) == set()
+    assert set(OUR_CLASSES) - set(ADR_CLASSES) == NOT_IN_ADR
+
+
+def test_every_alias_of_the_adr_is_defined_and_no_other_is() -> None:
+    assert set(ADR_ALIASES) - set(OUR_ALIASES) == set()
+    assert set(OUR_ALIASES) - set(ADR_ALIASES) == set()
+
+
+def test_the_aliases_are_the_adrs() -> None:
+    for name, value in ADR_ALIASES.items():
+        assert OUR_ALIASES[name] == value, name
+
+
+def test_each_models_fields_are_the_adrs_in_name_order_type_and_default() -> None:
+    for name, fields in ADR_CLASSES.items():
+        assert OUR_CLASSES[name] == fields, name
+
+
+def test_the_models_that_pydantic_builds_have_those_fields() -> None:
+    # What the source says is what the model has: no field is added by a base class
+    # or a decorator, and none is lost to a name Pydantic reserves.
+    for name, fields in ADR_CLASSES.items():
+        cls = getattr(interface, name)
+        if hasattr(cls, "model_fields"):
+            assert list(cls.model_fields) == [f[0] for f in fields], name
+
+
+def test_the_adapter_protocol_has_the_adrs_methods_with_the_adrs_signatures() -> None:
+    assert OUR_METHODS["AgentAdapter"] == ADR_METHODS["AgentAdapter"]
+
+
+def test_no_model_declares_a_method_that_is_only_a_signature() -> None:
+    # The only bodiless methods are the protocol's.
+    assert {name for name, found in OUR_METHODS.items() if found} == {"AgentAdapter"}

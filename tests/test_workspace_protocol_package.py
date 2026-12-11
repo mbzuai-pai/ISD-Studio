@@ -154,9 +154,10 @@ def test_the_wheel_check_reads_that_list_and_names_what_is_missing() -> None:
     assert check.problems(without_data, packages) == [
         f"the wheel has no {check.DATA_FILES[0]}"
     ]
-    # A later package, such as the agent bridge, is checked the same way once listed.
-    assert check.problems(wheel, [*packages, "isd_agent_bridge"]) == [
-        "the wheel has no isd_agent_bridge/__init__.py"
+    # A package that the list gains later is checked the same way. The agent bridge
+    # is listed now, so a name that no list has stands for the next one.
+    assert check.problems(wheel, [*packages, "isd_next_package"]) == [
+        "the wheel has no isd_next_package/__init__.py"
     ]
 
 
