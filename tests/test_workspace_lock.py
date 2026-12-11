@@ -1,0 +1,171 @@
+"""The owner lock of a project (ADR 0003, section 2, "Ownership")."""
+
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from isd_studio.workspace.lock import NotOwner, OwnerLock, read_owner
+from isd_studio.workspace.projectfile import create_layout
+
+HOLD = (
+    "import sys, time\n"
+    "from pathlib import Path\n"
+    "from isd_studio.workspace.lock import OwnerLock\n"
+    "lock = OwnerLock(Path(sys.argv[1]))\n"
+    "lock.acquire(port=int(sys.argv[2]))\n"
+    "print('held', flush=True)\n"
+    "time.sleep(120)\n"
+)
+
+
+@pytest.fixture
+def folder(tmp_path: Path) -> Path:
+    create_layout(tmp_path)
+    return tmp_path
+
+
+def hold_in_another_process(folder: Path, port: int) -> subprocess.Popen[str]:
+    child = subprocess.Popen(
+        [sys.executable, "-c", HOLD, str(folder), str(port)],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    assert child.stdout is not None and child.stdout.readline().strip() == "held"
+    return child
+
+
+def test_the_owner_is_described_while_the_lock_is_held(folder: Path) -> None:
+    lock = OwnerLock(folder)
+    lock.acquire(port=48123)
+    assert lock.held
+    owner = read_owner(folder)
+    assert owner is not None and (owner.pid, owner.port) == (os.getpid(), 48123)
+    assert owner.started is not None and "port 48123" in str(owner)
+    lock.set_port(48124)
+    owner = read_owner(folder)
+    assert owner is not None and owner.port == 48124
+    lock.release()
+    assert not lock.held and read_owner(folder) is None
+
+
+def test_a_second_owner_is_refused_with_the_first_ones_port_and_process(
+    folder: Path,
+) -> None:
+    first = OwnerLock(folder)
+    first.acquire(port=48123)
+    second = OwnerLock(folder)
+    with pytest.raises(NotOwner) as refused:
+        second.acquire()
+    assert refused.value.owner.pid == os.getpid() and refused.value.owner.port == 48123
+    assert str(refused.value.folder) == str(folder) and not second.held
+    first.release()
+    second.acquire()  # released, so the next one may own it
+    assert second.held
+    second.release()
+
+
+def test_a_lock_is_released_with_its_context_and_may_be_released_twice(
+    folder: Path,
+) -> None:
+    with OwnerLock(folder) as lock:
+        assert read_owner(folder) is not None
+        with pytest.raises(RuntimeError, match="already holds"):
+            lock.acquire()
+    assert read_owner(folder) is None
+    lock.release()
+
+
+def test_a_lock_file_that_no_one_holds_describes_no_owner(folder: Path) -> None:
+    (folder / ".isd" / "lock").write_text(
+        json.dumps({"pid": 4242, "port": 1, "started": "2020-01-01T00:00:00+00:00"})
+    )
+    assert read_owner(folder) is None
+    lock = OwnerLock(folder)
+    lock.acquire()  # the text of a dead owner does not stand in the way
+    assert lock.held
+    lock.release()
+
+
+def test_looking_for_an_owner_makes_nothing(tmp_path: Path) -> None:
+    assert read_owner(tmp_path) is None
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_owning_needs_the_isd_folder(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError):
+        OwnerLock(tmp_path).acquire()
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_release_leaves_an_empty_file_not_the_dead_owner(folder: Path) -> None:
+    lock = OwnerLock(folder)
+    lock.acquire(port=1)
+    lock.release()
+    assert (folder / ".isd" / "lock").read_bytes() == b""
+
+
+def test_another_process_owns_and_is_described(folder: Path) -> None:
+    child = hold_in_another_process(folder, 51000)
+    try:
+        owner = read_owner(folder)
+        assert owner is not None and (owner.pid, owner.port) == (child.pid, 51000)
+        with pytest.raises(NotOwner) as refused:
+            OwnerLock(folder).acquire()
+        assert refused.value.owner.pid == child.pid
+    finally:
+        child.kill()
+        child.wait()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX signals")
+def test_a_service_that_dies_leaves_the_project_free(folder: Path) -> None:
+    child = hold_in_another_process(folder, 51000)
+    os.kill(child.pid, signal.SIGKILL)
+    child.wait()
+    deadline = time.monotonic() + 5
+    while read_owner(folder) is not None and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert read_owner(folder) is None
+    lock = OwnerLock(folder)
+    lock.acquire()
+    assert lock.held
+    lock.release()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX signals")
+def test_a_worker_the_owner_started_does_not_keep_the_lock_alive(folder: Path) -> None:
+    script = (
+        "import subprocess, sys, time\n"
+        "from pathlib import Path\n"
+        "from isd_studio.workspace.lock import OwnerLock\n"
+        "lock = OwnerLock(Path(sys.argv[1]))\n"
+        "lock.acquire(port=1)\n"
+        "worker = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        "print(worker.pid, flush=True)\n"
+        "time.sleep(120)\n"
+    )
+    owner = subprocess.Popen(
+        [sys.executable, "-c", script, str(folder)], stdout=subprocess.PIPE, text=True
+    )
+    assert owner.stdout is not None
+    worker = int(owner.stdout.readline())
+    try:
+        assert read_owner(folder) is not None
+        os.kill(owner.pid, signal.SIGKILL)
+        owner.wait()
+        os.kill(worker, 0)  # the worker is still running
+        deadline = time.monotonic() + 5
+        while read_owner(folder) is not None and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert read_owner(folder) is None  # a worker is not the owner
+    finally:
+        try:
+            os.kill(worker, signal.SIGKILL)
+        except ProcessLookupError:
+            pass

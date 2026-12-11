@@ -1,0 +1,222 @@
+"""The owner lock of a project: one service owns it at a time (ADR 0003, section 2).
+
+A service owns a project while it holds an operating-system advisory lock on
+``.isd/lock``. The system releases the lock when the process dies, so a crashed service
+never leaves a project owned. The file's text (``pid``, ``port``, ``started``) only
+describes the owner for those who are refused, and a file that no one has locked
+describes nobody, however much it says. SQLite's exclusive locking mode is not used,
+because it would stop others from reading.
+
+On POSIX the lock is ``flock``, which belongs to the open file and so conflicts between
+two handles in one process too. On Windows it is a byte-range lock on one byte past any
+text the file will hold, so that readers can still read the text. The Windows branch is
+written to the documentation of ``msvcrt.locking`` and has not been run by the tests,
+which run on Ubuntu.
+"""
+
+import json
+import os
+import sys
+import time
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from types import TracebackType
+from typing import Final, Self
+
+from isd_studio.workspace.projectfile import ISD_FOLDER
+
+__all__ = ["LOCK_FILE", "NotOwner", "Owner", "OwnerLock", "read_owner"]
+
+LOCK_FILE: Final = "lock"
+_REGION: Final = 1 << 30  # where the Windows lock sits: past any text the file holds
+_RETRIES: Final = 4  # a probe by read_owner holds the lock for an instant
+_PAUSE: Final = 0.02
+
+
+@dataclass(frozen=True, slots=True)
+class Owner:
+    """What the lock file says about the process that holds the lock."""
+
+    pid: int | None = None
+    port: int | None = None
+    started: str | None = None
+
+    def __str__(self) -> str:
+        parts = [f"process {self.pid}" if self.pid else "another process"]
+        if self.port:
+            parts.append(f"port {self.port}")
+        return ", ".join(parts)
+
+
+class NotOwner(RuntimeError):
+    """Another service owns the project."""
+
+    def __init__(self, folder: Path, owner: Owner) -> None:
+        super().__init__(f"{folder} is owned by {owner}")
+        self.folder = folder
+        self.owner = owner
+
+
+def _path(folder: Path) -> Path:
+    return folder / ISD_FOLDER / LOCK_FILE
+
+
+def _try_lock(descriptor: int, *, shared: bool = False) -> bool:
+    if sys.platform == "win32":
+        import msvcrt
+
+        os.lseek(descriptor, _REGION, os.SEEK_SET)
+        try:
+            msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
+        except OSError:
+            return False
+        return True
+    import fcntl
+
+    try:
+        fcntl.flock(
+            descriptor, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB
+        )
+    except OSError:
+        return False
+    return True
+
+
+def _unlock(descriptor: int) -> None:
+    if sys.platform == "win32":
+        import msvcrt
+
+        os.lseek(descriptor, _REGION, os.SEEK_SET)
+        msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
+        return
+    import fcntl
+
+    fcntl.flock(descriptor, fcntl.LOCK_UN)
+
+
+def _owner(text: bytes) -> Owner:
+    try:
+        document = json.loads(text)
+    except ValueError:
+        return Owner()
+    if not isinstance(document, dict):
+        return Owner()
+
+    def number(key: str) -> int | None:
+        value = document.get(key)
+        return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+    started = document.get("started")
+    return Owner(
+        number("pid"), number("port"), started if isinstance(started, str) else None
+    )
+
+
+def read_owner(folder: Path) -> Owner | None:
+    """Who holds the lock of ``folder``, or None when no one does.
+
+    It changes nothing: a folder without a lock file has no owner, and one is not made.
+    """
+    path = _path(folder)
+    try:
+        descriptor = os.open(
+            path, os.O_RDWR if sys.platform == "win32" else os.O_RDONLY
+        )
+    except FileNotFoundError:
+        return None
+    try:
+        for _ in range(_RETRIES):
+            if _try_lock(descriptor, shared=True):
+                _unlock(descriptor)
+                return None
+            text = _read_text(path)
+            if text is not None:
+                return _owner(text)
+            time.sleep(_PAUSE)
+        return Owner()
+    finally:
+        os.close(descriptor)
+
+
+def _read_text(path: Path) -> bytes | None:
+    try:
+        return path.read_bytes()
+    except OSError:
+        return None
+
+
+class OwnerLock:
+    """The lock on one project folder. Acquire it to own the project; release it, or die."""
+
+    def __init__(self, folder: Path) -> None:
+        self.folder = folder
+        self._descriptor: int | None = None
+
+    @property
+    def held(self) -> bool:
+        return self._descriptor is not None
+
+    def acquire(self, *, port: int | None = None) -> None:
+        """Take the lock, or raise :class:`NotOwner` naming the process that holds it.
+
+        ``.isd/`` must exist. ``port`` is the port of the service that owns the project.
+        """
+        if self._descriptor is not None:
+            raise RuntimeError(f"This process already holds the lock of {self.folder}")
+        path = _path(self.folder)
+        descriptor = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            for attempt in range(_RETRIES):
+                if _try_lock(descriptor):
+                    break
+                if attempt + 1 < _RETRIES:
+                    time.sleep(
+                        _PAUSE
+                    )  # a reader's probe may have held it for an instant
+            else:
+                raise NotOwner(self.folder, read_owner(self.folder) or Owner())
+            self._descriptor = descriptor
+            self._write(port)
+        except BaseException:
+            os.close(descriptor)
+            self._descriptor = None
+            raise
+
+    def set_port(self, port: int) -> None:
+        """Say which port the owning service listens on, once it is known."""
+        self._write(port)
+
+    def _write(self, port: int | None) -> None:
+        assert self._descriptor is not None
+        started = datetime.now(UTC).isoformat(timespec="seconds")
+        text = json.dumps(
+            {"pid": os.getpid(), "port": port, "started": started}
+        ).encode()
+        os.lseek(self._descriptor, 0, os.SEEK_SET)
+        os.write(self._descriptor, text)
+        os.ftruncate(self._descriptor, len(text))
+        os.fsync(self._descriptor)
+
+    def release(self) -> None:
+        """Give the project up. The file stays, empty: a deleted lock file invites races."""
+        if self._descriptor is None:
+            return
+        descriptor, self._descriptor = self._descriptor, None
+        try:
+            os.ftruncate(descriptor, 0)
+            _unlock(descriptor)
+        finally:
+            os.close(descriptor)
+
+    def __enter__(self) -> Self:
+        self.acquire()
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        self.release()
