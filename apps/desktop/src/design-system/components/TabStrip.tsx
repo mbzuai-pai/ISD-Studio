@@ -142,6 +142,8 @@ export function TabStrip({
 	/** After a close from a tab's menu, once the menu has gone: the place the tab had. */
 	const afterMenu = useRef<number | null>(null);
 	const [overflowing, setOverflowing] = useState(false);
+	/** The list of all tabs has been opened and has not finished closing: its button stays, whether or not the tabs still overflow. */
+	const [listKept, setListKept] = useState(false);
 	const [hiddenUnseen, setHiddenUnseen] = useState<TabItem["unseen"] | null>(
 		null,
 	);
@@ -433,10 +435,17 @@ export function TabStrip({
 									aria-label={`Close ${tab.name}`}
 									// The tooltip of a tab with unsaved edits: closing it always asks.
 									title={tab.unsaved ? "Unsaved changes" : undefined}
-									onFocus={() => {
-										lastFocus.current = { id: tab.id, index };
+									// A press does not give it focus. It is hidden from assistive technology, and a confirmation that is
+									// cancelled would return focus to it: a button nobody can reach or hear.
+									onMouseDown={(event) => event.preventDefault()}
+									onClick={() => {
+										// Focus is on the page (a press on a tab's × does not move it), and the tab goes: it goes to the tab that takes
+										// its place. A tab that has focus keeps its own place.
+										const active = document.activeElement;
+										if (!active || active === document.body)
+											lastFocus.current = { id: tab.id, index };
+										onClose(closing(tab));
 									}}
-									onClick={() => onClose(closing(tab))}
 									className="group/close peer/close inline-flex size-(--target-min) shrink-0 items-center justify-center rounded-sm text-quiet hover:bg-ink-4 hover:text-chalk"
 								>
 									<X
@@ -506,28 +515,42 @@ export function TabStrip({
 					)}
 				</div>
 			)}
-			{overflowing && (
+			{/* The button stays while its menu is open: widening the strip, or a tab that an agent closes, must not take the menu and
+			    the focus in it away. */}
+			{(overflowing || listKept) && (
 				<DropdownMenu
 					entries={overflowEntries}
 					label="All tabs"
 					align="end"
+					onOpenChange={(open) => {
+						if (open) setListKept(true);
+					}}
 					onCloseAutoFocus={(event) => {
 						const id = chosen.current;
 						chosen.current = null;
 						const list = listRef.current;
-						const tab =
-							id && list
-								? tabButtons(list).find(
-										(button) =>
-											button.closest<HTMLElement>("[data-tab-id]")?.dataset
-												.tabId === id,
-									)
-								: undefined;
+						const buttons = list ? tabButtons(list) : [];
+						const chosenTab = id
+							? buttons.find(
+									(button) =>
+										button.closest<HTMLElement>("[data-tab-id]")?.dataset
+											.tabId === id,
+								)
+							: undefined;
+						// The tabs fit now, so the button is about to go: focus is not given back to it.
+						const fits = list ? list.scrollWidth <= list.clientWidth + 1 : true;
+						const stays = fits
+							? (buttons.find(
+									(button) => button.getAttribute("aria-selected") === "true",
+								) ?? buttons[0])
+							: undefined;
 						// Back to the list's button when nothing was chosen (Escape); to the chosen tab when something was.
+						const tab = chosenTab ?? stays;
 						if (tab) {
 							event.preventDefault();
 							focusWithRing(tab);
 						}
+						setListKept(false);
 					}}
 				>
 					<button

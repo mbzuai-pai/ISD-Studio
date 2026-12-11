@@ -1460,6 +1460,98 @@ test.describe("tab strip", () => {
 		).toHaveCount(1);
 	});
 
+	test("the list of all tabs stays while it is open, even when the tabs come to fit; focus never falls to the page", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const narrow = page
+			.locator(
+				`section[aria-label="${DARK}"] section[aria-label="Tab strip"] [data-slot="tab-strip"]`,
+			)
+			.filter({
+				has: page.locator('[role="tablist"][aria-label="Narrow canvas tabs"]'),
+			});
+		// Raw selectors: an open menu hides the page from role locators.
+		const button = narrow.locator('[data-slot="tab-list-button"]');
+		await button.click();
+		const menu = page.getByRole("menu", { name: "All tabs" });
+		await expect(menu).toBeVisible();
+		await page.keyboard.press("ArrowDown");
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({ role: "menuitemradio" });
+
+		// The strip is widened (the window grew, or an agent closed tabs) until its tabs fit.
+		await narrow.evaluate((el) => {
+			(el.parentElement as HTMLElement).style.width = "2400px";
+		});
+		await page.waitForTimeout(400);
+		await expect(menu).toBeVisible();
+		await expect(button).toHaveCount(1);
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({ role: "menuitemradio" });
+
+		// Escape closes it; the button has nothing left to list, so it goes, and focus goes to the selected tab, not to the page.
+		await page.keyboard.press("Escape");
+		await expect(menu).toHaveCount(0);
+		await expect(button).toHaveCount(0);
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({
+				role: "tab",
+				text: expect.stringContaining("rfam-pilot.csv"),
+			});
+
+		// A tab chosen from the list takes focus as before, with the strip too narrow or wide enough.
+		await page.reload();
+		await openGallery(page);
+		await expect(button).toHaveCount(1);
+		await button.click();
+		await page.getByRole("menuitemradio", { name: /^Job 14/ }).click();
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({ role: "tab", text: expect.stringContaining("Job 14") });
+	});
+
+	test("a press on a tab's close button does not give it focus, and a cancelled confirmation does not return focus to it", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const tabs = strip(page);
+		const unsaved = tabs.getByRole("tab", { name: /^RNA-001/ });
+		await unsaved.hover();
+		const close = page
+			.locator('[data-slot="tab-close"][aria-label="Close RNA-001"]')
+			.first();
+		const box = await close.boundingBox();
+		if (!box) throw new Error("the close button has no box");
+		await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+		await page.mouse.down();
+		// Pressed, and not focused: a hidden button that took focus is a place nobody can reach or hear.
+		expect(
+			await page.evaluate(
+				() => document.activeElement?.getAttribute("data-slot") ?? null,
+			),
+		).not.toBe("tab-close");
+		await page.mouse.up();
+		const dialog = page.getByRole("alertdialog");
+		await expect(dialog).toBeVisible();
+		await page.keyboard.press("Escape");
+		await expect(dialog).toHaveCount(0);
+		await expect
+			.poll(() =>
+				page.evaluate(() => {
+					const el = document.activeElement;
+					return {
+						onPage: el !== null && el !== document.body,
+						hidden: el?.closest('[aria-hidden="true"]') !== null,
+					};
+				}),
+			)
+			.toEqual({ onPage: true, hidden: false });
+	});
+
 	test("too many tabs scroll, and a menu lists them all; choosing one brings it into view", async ({
 		page,
 	}) => {
