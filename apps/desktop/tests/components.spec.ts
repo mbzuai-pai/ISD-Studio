@@ -231,6 +231,16 @@ for (const { theme, name } of themes) {
 				section(page, name, "Confirm dialog").getByRole("button", {
 					name: "Remove an artifact…",
 				}),
+				// The small buttons of a chip: remove, pin, and look again.
+				section(page, name, "Reference chips").getByRole("button", {
+					name: "Remove RNA-001 Stem 3 · v1 from the message",
+				}),
+				section(page, name, "Reference chips").getByRole("button", {
+					name: "Keep this range",
+				}),
+				section(page, name, "Reference chips").getByRole("button", {
+					name: "Look for notes.md again",
+				}),
 			];
 			for (const target of targets) {
 				// A key press first, so that script focus is keyboard focus (`:focus-visible`), as it is for a person who tabs.
@@ -246,6 +256,72 @@ for (const { theme, name } of themes) {
 					`ring on ${await target.evaluate((el) => el.getAttribute("aria-label") ?? el.textContent)}`,
 				).toBeGreaterThanOrEqual(3);
 			}
+
+			// A menu's item that the arrow keys moved to: the same ring, inside the menu (it has room for it).
+			await section(page, name, "Menu")
+				.getByRole("button", { name: "Dataset actions" })
+				.focus();
+			await page.keyboard.press("Enter");
+			await expect(
+				page.getByRole("menu", { name: "Dataset actions" }),
+			).toBeVisible();
+			await page.keyboard.press("ArrowDown");
+			const item = page.getByRole("menuitem", { name: /^Rename/ });
+			await expect(item).toBeFocused();
+			await expect
+				.poll(async () => (await ring(item)).style, {
+					message: "menu item ring",
+				})
+				.toBe("solid");
+			const r = await ring(item);
+			expect(r.width).toBe("2px");
+			expect(r.offset).toBe("2px");
+			expect(parseColour(r.colour).rgb).toEqual(parseColour(want).rgb);
+			expect(
+				ratio(r.colour, r.ground),
+				"ring on a menu item",
+			).toBeGreaterThanOrEqual(3);
+			await page.keyboard.press("Escape");
+		});
+
+		test("the item a menu highlights, and the row under the pointer, keep their words at 4.5:1", async ({
+			page,
+		}) => {
+			await openGallery(page);
+			// The first item is highlighted when a menu opens from the keyboard; then the second, with the arrow keys.
+			await section(page, name, "Menu")
+				.getByRole("button", { name: "Dataset actions" })
+				.focus();
+			await page.keyboard.press("Enter");
+			const menu = page.getByRole("menu", { name: "Dataset actions" });
+			await expect(menu).toBeVisible();
+			await page.keyboard.press("ArrowDown");
+			await expect(menu.locator("[data-highlighted]")).toHaveCount(1);
+			// Past the fade that the menu opens with.
+			await page.waitForTimeout(300);
+			const highlighted = await probe(overlay(page, name));
+			expect(highlighted.text.length).toBeGreaterThan(5);
+			expect(failures(highlighted), "a highlighted menu item").toEqual([]);
+			const highlightedGround = await menu
+				.locator("[data-highlighted]")
+				.evaluate((el) => getComputedStyle(el).backgroundColor);
+			const menuGround = await menu.evaluate(
+				(el) => getComputedStyle(el).backgroundColor,
+			);
+			// It is highlighted: its ground is not the menu's.
+			expect(highlightedGround).not.toBe(menuGround);
+			await page.keyboard.press("Escape");
+
+			// A row that is under the pointer and is neither selected nor in view.
+			const rows = section(page, name, "List row");
+			await rows.getByRole("option", { name: /^Figure-2/ }).hover();
+			await page.waitForTimeout(300);
+			const hovered = await probe(rows);
+			expect(failures(hovered), "a row under the pointer").toEqual([]);
+			const row = rows.getByRole("option", { name: /^Figure-2/ });
+			expect(
+				await row.evaluate((el) => getComputedStyle(el).backgroundColor),
+			).not.toBe("rgba(0, 0, 0, 0)");
 		});
 	});
 }

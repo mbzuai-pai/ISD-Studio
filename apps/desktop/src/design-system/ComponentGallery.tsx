@@ -997,11 +997,40 @@ const unsavedContentFor = (
 });
 const unsavedContent = unsavedContentFor("RNA-001", "record");
 
+// A dialog whose sentence holds a reference with a peek: Escape closes the peek first, and the dialog stays.
+const mentionContent: ConfirmContent = {
+	title: "Remove Figure-2 from this message?",
+	subject: { kind: "artifact", name: "Figure-2" },
+	consequence: (
+		<>
+			The agent stops reading{" "}
+			<RefChip
+				inline
+				kind="artifact"
+				label="Figure-2"
+				state="stale"
+				version="v2"
+				latest="v4"
+				peek={peekFor("artifact", "Figure-2", "v2")}
+				onActivate={() => undefined}
+			/>{" "}
+			for this message.
+		</>
+	),
+	safeConsequence: "Nothing changes.",
+	undo: "You can attach it again.",
+	undoable: true,
+	confirmLabel: "Remove",
+	cancelLabel: "Keep it",
+};
+
 const stopFailed =
 	"Studio did not hear back from Job 14. It may still be running. Its row in Jobs shows its state.";
 
 function Dialogs() {
-	const [open, setOpen] = useState<"remove" | "restore" | "stop" | null>(null);
+	const [open, setOpen] = useState<
+		"remove" | "restore" | "stop" | "mention" | null
+	>(null);
 	const [attempts, setAttempts] = useState(0);
 	const [busy, setBusy] = useState(false);
 	const [said, setSaid] = useState("none");
@@ -1012,6 +1041,7 @@ function Dialogs() {
 		remove: removeContent,
 		restore: restoreContent,
 		stop: stopContent,
+		mention: mentionContent,
 	};
 	const content: ConfirmContent | null = open
 		? {
@@ -1021,7 +1051,10 @@ function Dialogs() {
 					open === "stop" && attempts === 1 && !busy ? stopFailed : undefined,
 			}
 		: null;
-	const launch = (kind: "remove" | "restore" | "stop", label: string) => (
+	const launch = (
+		kind: "remove" | "restore" | "stop" | "mention",
+		label: string,
+	) => (
 		<button
 			type="button"
 			onClick={() => {
@@ -1066,6 +1099,7 @@ function Dialogs() {
 				{launch("remove", "Remove an artifact…")}
 				{launch("restore", "Restore a version…")}
 				{launch("stop", "Stop a job…")}
+				{launch("mention", "Remove a reference…")}
 			</Row>
 			<Said text={said} ref={saidLine} />
 			{content && (

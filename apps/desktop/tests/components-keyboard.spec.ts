@@ -264,6 +264,67 @@ test.describe("reference chips and peeks", () => {
 		await expect(tooltip(page)).toHaveCount(0);
 	});
 
+	test("a hover peek is not there 120 ms after the pointer arrived, and is there once the delay has passed", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const chip = section(page, DARK, "Reference chips").getByRole("button", {
+			name: "RNA-007:35–52",
+		});
+		await chip.hover();
+		await page.waitForTimeout(120);
+		await expect(tooltip(page)).toHaveCount(0);
+		await expect(tooltip(page)).toBeVisible();
+	});
+
+	test("a peek closes when the page scrolls it away from its anchor, and when a press lands on the anchor", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const chip = section(page, DARK, "Reference chips").getByRole("button", {
+			name: "RNA-007:35–52",
+		});
+		// Opened by the keyboard, so that the pointer has nothing to do with closing it.
+		await chip.focus();
+		await page.keyboard.press("Shift+Tab");
+		await page.keyboard.press("Tab");
+		await expect(tooltip(page)).toBeVisible();
+		await page.mouse.wheel(0, 240);
+		await expect(tooltip(page)).toHaveCount(0);
+		// The scrolling goes on for a moment; what follows starts when it has stopped.
+		await page.waitForTimeout(500);
+
+		// Opened by the pointer: pressing on the chip is acting on it, and the peek gets out of the way at the press.
+		await chip.hover();
+		await expect(tooltip(page)).toBeVisible();
+		await page.mouse.down();
+		await expect(tooltip(page)).toHaveCount(0);
+		await page.mouse.up();
+	});
+
+	test("Escape on a peek in a dialog closes the peek, and the dialog stays until the next Escape", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		await section(page, DARK, "Confirm dialog")
+			.getByRole("button", { name: "Remove a reference…" })
+			.click();
+		const dialog = page.getByRole("alertdialog", {
+			name: "Remove Figure-2 from this message?",
+		});
+		await expect(dialog).toBeVisible();
+		const chip = dialog.getByRole("button", {
+			name: "Figure-2, older, version 2, now version 4",
+		});
+		await chip.hover();
+		await expect(tooltip(page)).toBeVisible();
+		await page.keyboard.press("Escape");
+		await expect(tooltip(page)).toHaveCount(0);
+		await expect(dialog).toBeVisible();
+		await page.keyboard.press("Escape");
+		await expect(dialog).toHaveCount(0);
+	});
+
 	test("a peek opens on hover after a delay, is a real surface the pointer can rest on, and goes when the pointer does", async ({
 		page,
 	}) => {
@@ -528,6 +589,14 @@ test.describe("reference chips and peeks", () => {
 		await page.keyboard.press("Escape");
 		await expect(tooltip(page)).toHaveCount(0);
 		await page.waitForTimeout(600);
+		await expect(tooltip(page)).toHaveCount(0);
+		// A pixel of movement inside the chip is not the pointer having come back.
+		const box = await chip.boundingBox();
+		if (!box) throw new Error("the chip has no box");
+		await page.mouse.move(box.x + box.width / 2 + 1, box.y + box.height / 2, {
+			steps: 2,
+		});
+		await page.waitForTimeout(500);
 		await expect(tooltip(page)).toHaveCount(0);
 		await page.mouse.move(2, 2, { steps: 4 });
 		await chip.hover();
@@ -902,6 +971,36 @@ test.describe("tab strip", () => {
 		await expect(dot).toBeVisible();
 		await tabs.getByRole("tab", { name: /^RNA-001/ }).hover();
 		await expect(dot).toBeHidden();
+	});
+
+	test("a menu opened with the Menu key or Shift+F10 opens at the focused tab, not in a corner of the window", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const figure = section(page, DARK, "Tab strip")
+			.getByRole("tablist", { name: "Canvas tabs", exact: true })
+			.getByRole("tab", { name: /Figure-2/ });
+		// With room below it, so that the menu does not have to move up over it.
+		await figure.evaluate((el) => el.scrollIntoView({ block: "start" }));
+		await figure.focus();
+		const tab = await figure.boundingBox();
+		if (!tab) throw new Error("the tab has no box");
+		for (const key of ["ContextMenu", "Shift+F10"]) {
+			await page.keyboard.press(key);
+			const menu = page.getByRole("menu", { name: "Figure-2, tab menu" });
+			await expect(menu).toBeVisible();
+			await page.waitForTimeout(250);
+			const box = await menu.boundingBox();
+			if (!box) throw new Error("the menu has no box");
+			// Its leading edge by the tab's, and its top at the tab's bottom edge (the tab is 28 px).
+			expect(Math.abs(box.x - tab.x), `${key}: left`).toBeLessThanOrEqual(16);
+			expect(
+				Math.abs(box.y - (tab.y + tab.height)),
+				`${key}: top`,
+			).toBeLessThanOrEqual(8);
+			await page.keyboard.press("Escape");
+			await expect(menu).toHaveCount(0);
+		}
 	});
 
 	test("the Menu key and Shift+F10 open the tab's menu; it says who opened the tab and holds Close and the moves", async ({
@@ -1443,9 +1542,18 @@ test.describe("menus", () => {
 		await page.keyboard.press("Escape");
 		await expect(menu).toHaveCount(0);
 
+		await row.evaluate((el) => el.scrollIntoView({ block: "start" }));
 		await row.focus();
+		const at = await row.boundingBox();
+		if (!at) throw new Error("the row has no box");
 		await page.keyboard.press("ContextMenu");
 		await expect(menu).toBeVisible();
+		// Near the focused row's bottom-left corner, not the window's.
+		await page.waitForTimeout(250);
+		const shown = await menu.boundingBox();
+		if (!shown) throw new Error("the menu has no box");
+		expect(Math.abs(shown.x - at.x)).toBeLessThanOrEqual(16);
+		expect(Math.abs(shown.y - (at.y + at.height))).toBeLessThanOrEqual(8);
 		await expect.poll(() => focused(page)).toMatchObject({ role: "menuitem" });
 		await page.keyboard.press("Escape");
 		await expect
