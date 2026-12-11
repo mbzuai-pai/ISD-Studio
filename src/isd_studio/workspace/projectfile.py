@@ -232,7 +232,11 @@ def _link(temporary: Path, target: Path, text: str) -> None:
 
 
 def remove_leftovers(folder: Path) -> list[Path]:
-    """Delete temporary files that a crash left in ``.isd/``; return what was removed."""
+    """Delete temporary files that a crash left in ``.isd/``; return what was removed.
+
+    Only the holder of the owner lock may call this. From any other process it deletes the
+    temporary file the owner is writing, and the owner's rename then fails.
+    """
     removed = []
     for path in isd_folder(folder).glob(_TEMPORARY):
         path.unlink(missing_ok=True)
