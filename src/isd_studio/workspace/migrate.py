@@ -65,6 +65,7 @@ import secrets
 import shutil
 import sqlite3
 import stat
+import threading
 import uuid as uuidlib
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
@@ -107,6 +108,7 @@ __all__ = [
     "STEPS",
     "Migrated",
     "MigrationError",
+    "MigrationInProgress",
     "Migrator",
     "ServiceRunning",
 ]
@@ -162,6 +164,13 @@ class MigrationError(RuntimeError):
     """A project could not be migrated. Version 1.0's data is as it was."""
 
 
+class MigrationInProgress(MigrationError):
+    """Another *process* is migrating this project and had not finished when the wait ran
+    out. Nothing is wrong and nothing was changed: the call can be made again, and a route
+    answers it with "try again" (``503`` and ``Retry-After``), not with the refusal that a
+    permanent :class:`MigrationError` is."""
+
+
 class ServiceRunning(MigrationError):
     """A service of version 1.0 is running on the data directory, or may be."""
 
@@ -182,6 +191,32 @@ class Migrated:
 class _Built:
     uuid: str
     lineage: str
+
+
+_PROCESS_LOCKS: dict[tuple[str, int], threading.Lock] = {}
+_PROCESS_GUARD = threading.Lock()
+
+
+def _reset_process_locks() -> None:
+    """A forked child starts with none: a lock another thread held at the fork would stay
+    held in the child for good."""
+    global _PROCESS_GUARD
+    _PROCESS_GUARD = threading.Lock()
+    _PROCESS_LOCKS.clear()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_process_locks)
+
+
+def _process_lock(data_dir: Path, project_id: int) -> threading.Lock:
+    """The lock that makes callers in this process migrate one project one at a time. A
+    second caller waits as long as the first takes, then finds the project registered; only
+    another process, which the file lock keeps out, is waited for a limited time."""
+    with _PROCESS_GUARD:
+        return _PROCESS_LOCKS.setdefault(
+            (str(data_dir.resolve()), project_id), threading.Lock()
+        )
 
 
 class Migrator:
@@ -264,12 +299,20 @@ class Migrator:
                 + parent_inside_data_message(parent, self.data_dir)
             )
         self._refuse_while_v1_runs()
+        with _process_lock(self.data_dir, project_id):
+            return self._migrate_alone(project_id, name, parent)
+
+    def _migrate_alone(self, project_id: int, name: str, parent: Path) -> Migrated:
+        existing = self.registry.entry(project_id)
+        if existing is not None:  # the caller of this process that held the lock did it
+            return Migrated(existing, False)
         lock = FileLock(self.data_dir / LOCK_FOLDER / f"{project_id}.lock")
         try:
             lock.acquire(timeout=self._wait)
         except TimeoutError as exc:
-            raise MigrationError(
-                f"Project {project_id} is being migrated by another process"
+            raise MigrationInProgress(
+                f"Project {project_id} is being migrated by another process and it has "
+                f"not finished in {self._wait:g} seconds: try again in a moment"
             ) from exc
         except LockUnavailable as exc:  # the data directory's file system has no locks
             raise MigrationError(

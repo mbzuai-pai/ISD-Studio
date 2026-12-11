@@ -41,6 +41,7 @@ from isd_studio.workspace.migrate import (
     STEPS,
     Migrated,
     MigrationError,
+    MigrationInProgress,
     Migrator,
     ServiceRunning,
     installation_tag,
@@ -1463,3 +1464,110 @@ def test_a_lock_file_that_is_a_link_or_a_folder_is_a_migration_error(
     with pytest.raises(MigrationError, match="is a link"):
         migrate(v1, parent)
     assert not (v1.data_dir / "nowhere").exists()
+
+
+# A second caller: waits in its own process, is told to try again from another ------------
+
+HOLDER = """
+import sys, time
+from pathlib import Path
+from isd_studio.workspace.lock import FileLock
+
+lock = FileLock(Path(sys.argv[1]))
+lock.acquire()
+print("held", flush=True)
+time.sleep(120)
+"""
+
+
+def test_a_second_caller_in_the_same_process_waits_for_the_first_however_long_it_takes(
+    v1: V1Data, parent: Path
+) -> None:
+    """Before: it gave up after the wait (60 s) with "being migrated by another process",
+    though the process was its own, and a build of a big project takes longer."""
+    reached, release = threading.Event(), threading.Event()
+    results: dict[str, Any] = {}
+
+    def slow(step: str) -> None:
+        if step == "data_written":
+            reached.set()
+            assert release.wait(60)
+
+    def first() -> None:
+        results["first"] = migrate(v1, parent, hook=slow)
+
+    def second() -> None:
+        try:
+            results["second"] = migrate(
+                v1, parent, wait=0.2
+            )  # a wait the first outlasts
+        except MigrationError as exc:
+            results["second"] = exc
+
+    one = threading.Thread(target=first)
+    one.start()
+    assert reached.wait(60)
+    two = threading.Thread(target=second)
+    two.start()
+    time.sleep(1.0)  # five times its wait
+    assert two.is_alive() and "second" not in results
+    release.set()
+    one.join(60)
+    two.join(60)
+    assert results["first"].created
+    assert isinstance(results["second"], Migrated), results["second"]
+    assert not results["second"].created
+    assert results["second"].entry.folder == results["first"].entry.folder
+    assert folders(parent) == ["Alpha"]
+
+
+def test_a_wait_for_another_process_that_runs_out_is_its_own_error_and_changes_nothing(
+    v1: V1Data, parent: Path
+) -> None:
+    lock = v1.data_dir / "migration" / f"{v1.ids['alpha']}.lock"
+    holder = subprocess.Popen(
+        [sys.executable, "-c", HOLDER, str(lock)], stdout=subprocess.PIPE, text=True
+    )
+    try:
+        assert holder.stdout is not None and holder.stdout.readline().strip() == "held"
+        started = time.monotonic()
+        with pytest.raises(MigrationInProgress, match="try again") as raised:
+            migrate(v1, parent, wait=0.3)
+        assert 0.3 <= time.monotonic() - started < 10
+        assert isinstance(
+            raised.value, MigrationError
+        )  # the routes' 409 still catches it
+        assert not isinstance(raised.value, ServiceRunning)
+        assert str(v1.ids["alpha"]) in str(raised.value)
+        nothing_was_made(v1, parent)
+    finally:
+        holder.kill()
+        holder.wait()
+    assert migrate(v1, parent).created  # the holder is gone: the same call goes through
+
+
+def test_another_project_is_not_kept_waiting_by_a_migration_in_the_same_process(
+    v1: V1Data, parent: Path
+) -> None:
+    reached, release = threading.Event(), threading.Event()
+
+    def slow(step: str) -> None:
+        if step == "data_written":
+            reached.set()
+            assert release.wait(60)
+
+    results: dict[str, Any] = {}
+    one = threading.Thread(
+        target=lambda: results.update(alpha=migrate(v1, parent, hook=slow))
+    )
+    one.start()
+    assert reached.wait(60)
+    try:
+        started = time.monotonic()
+        beta = migrate(v1, parent, "beta")  # alpha is still being built
+        assert beta.created and time.monotonic() - started < 30
+        assert "alpha" not in results
+    finally:
+        release.set()
+        one.join(60)
+    assert results["alpha"].created
