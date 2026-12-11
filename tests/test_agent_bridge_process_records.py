@@ -729,14 +729,16 @@ async def test_a_group_recorded_with_no_leader_is_not_ended_when_a_process_has_i
 ) -> None:
     from isd_agent_bridge.process.commands import CommandGroup, why_not
 
-    # No process had the ID when the group was recorded, so one that has it later started
-    # later and its group is its own, whatever the clock's slack says.
+    # No leader was recorded: no process had the ID then (so one that has it now started
+    # later and its group is its own), or on macOS ``ps`` could not read the leader's start
+    # (so it may be the leader). Either way it is not ended, whatever the clock's slack
+    # says, and the reason does not say the ID is another process's.
     recorded = time.time()
     await asyncio.sleep(0.5)
     fake = await start_fake(tmp_path, cleanup, "--ignore-eof", "--ignore-term")
     refused = forbid_signals(monkeypatch, [fake.process.pid])
     group = CommandGroup(fake.process.pid, None, recorded)
-    assert why_not(group) == "its ID belongs to another process now"
+    assert why_not(group) == "a process has its ID, and no leader was recorded"
     assert refused == []
     monkeypatch.undo()
     await fake.process.stop(grace=0.3)

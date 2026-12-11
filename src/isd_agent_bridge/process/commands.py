@@ -16,8 +16,11 @@ live stop (``RuntimeProcess.stop``) and the cleanup after a restart
   started no later than the moment the group was recorded, with a little slack for the
   coarse clocks;
 * if a different process has the leader's ID, the recorded group is gone and the number is
-  someone else's. Nothing is ended. That holds for a group recorded with no leader too: no
-  process had the ID then, so one that has it now started later;
+  someone else's. Nothing is ended;
+* a group recorded with no leader is not ended while any process has its ID. No process had
+  the ID then, or (macOS) ``ps`` could not read the leader's start: the process that has it
+  now is one that came later, or the leader itself, and the two cannot be told apart. The
+  safe side is to end nothing, and the reason says so;
 
 It only ever makes the ADR's rule stricter. On Windows there are no groups, and the job
 object of each runtime does this work.
@@ -47,7 +50,9 @@ class CommandGroup:
 
     pgid: int
     # the start token of the process whose ID is ``pgid`` when it was recorded: the
-    # command's leader. None if no such process was alive then, or on Windows
+    # command's leader. None if no process had the ID then, or (macOS) ``ps`` could not read
+    # its start, or on Windows. Such a group is not ended while any process has its ID: one
+    # that came later, or the leader itself
     leader: str | None
     recorded: float  # seconds since the epoch
 
@@ -94,10 +99,13 @@ def why_not(group: CommandGroup, *, slack: float = CLOCK_SLACK) -> str | None:
     leader_now = _posix.start_token(group.pgid)
     if leader_now is not None:
         # a process has the group's ID. A group recorded with a leader's token is the
-        # recorded one only if it is that process; one recorded with none (no process had
-        # the ID then) can only be a process that came later, and the group is its own
+        # recorded one only if it is that process. One recorded with none is either a
+        # process that came later, whose group is its own, or the leader whose start could
+        # not be read; nothing tells them apart, so it is not ended
         if leader_now == group.leader:
             return None
+        if group.leader is None:
+            return "a process has its ID, and no leader was recorded"
         return "its ID belongs to another process now"
     try:
         members = _posix.group_members(group.pgid)
