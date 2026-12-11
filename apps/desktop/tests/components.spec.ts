@@ -1088,7 +1088,7 @@ for (const { name } of themes) {
 						.first()
 						.evaluate((el) => el.getAttribute("class") ?? ""),
 					await card
-						.locator("h4 svg")
+						.locator(`[data-slot="peek-title"] svg`)
 						.evaluate((el) => el.getAttribute("class") ?? ""),
 				].map((c) => c.split(/\s+/).find((n) => n.startsWith("lucide-")));
 				expect(icons[0], String(chipText)).toBeTruthy();

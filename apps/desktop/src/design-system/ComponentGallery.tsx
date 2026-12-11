@@ -58,6 +58,20 @@ const peekRecord: PeekContent = {
 	],
 };
 
+/** The peek of the gallery's chip named RNA-001: its own name, its own first lines. */
+const peekRna001: PeekContent = {
+	kind: "record",
+	name: "RNA-001 · tRNA-Phe",
+	version: "v3",
+	path: "data/rfam-pilot.csv · row 1",
+	lastChange: { when: "2 min ago", actor: agent },
+	firstLines: [
+		">RNA-001 tRNA-Phe",
+		"GCGGAUUUAGCUCAGUUGGGAGAGCGCCAGACUGAAGAUCUGGAGGUCCUGUGUUCGAUCCACAGAAUUCGCACCA",
+		"(((((((..((((........)))).(((((.......))))).....(((((.......))))))))))))....",
+	],
+};
+
 const peekSent: PeekContent = {
 	kind: "region",
 	name: "RNA-007:35–52",
@@ -98,7 +112,6 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 	);
 }
 
-/** One line of what the last action was, so that a reader and a test can see a choice reach the host. */
 /**
  * The line that records the last action. It is a status that can take focus (`tabindex="-1"`) and does nothing on Enter: where
  * focus goes after a dialog is confirmed, so that a second Enter does no harm (design system, section 8).
@@ -304,7 +317,7 @@ function Chips() {
 				<RefChip
 					kind="record"
 					label="RNA-001"
-					peek={peekRecord}
+					peek={peekRna001}
 					onRemove={() => undefined}
 				/>
 			</Row>
@@ -353,6 +366,37 @@ function PeekMenuButton(props: React.ComponentProps<"button">) {
 				{...props}
 				className="inline-flex min-h-(--control-min-height-sm) items-center rounded-md border border-line-2 bg-ink-3 px-2.5 text-xs font-medium text-chalk hover:bg-ink-4"
 			/>
+		</PeekCard>
+	);
+}
+
+/**
+ * A button whose peek is loading when it opens and ready 600 ms after the pointer or the focus arrived: the card grows when the
+ * preview comes, and is placed again (a card above its anchor must not grow down over it).
+ */
+function LoadingPeekButton() {
+	const [ready, setReady] = useState(false);
+	const timer = useRef<number | undefined>(undefined);
+	const load = () => {
+		window.clearTimeout(timer.current);
+		setReady(false);
+		timer.current = window.setTimeout(() => setReady(true), 600);
+	};
+	return (
+		<PeekCard
+			content={{
+				...peekRna001,
+				status: ready ? "ready" : "loading",
+			}}
+		>
+			<button
+				type="button"
+				onPointerEnter={load}
+				onFocus={load}
+				className="inline-flex min-h-(--control-min-height-sm) items-center rounded-md border border-line-2 bg-ink-3 px-2.5 text-xs font-medium text-chalk hover:bg-ink-4"
+			>
+				A peek that loads
+			</button>
 		</PeekCard>
 	);
 }
@@ -432,6 +476,9 @@ function Peeks() {
 						RNA-008 peek
 					</button>
 				</PeekCard>
+			</Row>
+			<Row label="A peek that loads: it opens loading, grows when the preview arrives, and is placed again">
+				<LoadingPeekButton />
 			</Row>
 			<Row label="A peek and a menu on one button: closing the menu does not open the peek">
 				<DropdownMenu

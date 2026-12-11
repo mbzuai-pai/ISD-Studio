@@ -2,12 +2,16 @@
 // docs/design/workspace-interaction.md, section 1). `PeekCardBody` is the card; `PeekCard` is the behaviour around an anchor.
 //
 // The rules, all from the design system's section 8:
-// - It opens on hover after a short delay, and on keyboard focus when the person got there with a navigation key. Focus
-//   that a closing menu or dialog handed back does not open it.
-// - It never takes focus and never takes a click: the pointer passes through it. It stays open while the pointer is on it
-//   (decided by where the pointer is, not by hovering the card, because the card takes no pointer events).
-// - It closes when focus moves under it or the person scrolls, presses anywhere, or presses Escape. After Escape it stays
-//   closed until focus or the pointer has moved on. Escape closes it before it closes anything below it.
+// - It opens on hover after a short delay, and on keyboard focus when the person got there with a navigation key, once any
+//   scrolling that the focus caused has come to rest. Focus that a closing menu or dialog handed back does not open it, and
+//   neither does a pointer that was resting on the anchor while a menu closed under it.
+// - It never takes focus when it opens. It is a real surface: it takes the pointer, stays open while the pointer is on it or
+//   on its way to it, its text can be selected and copied, and a press on it never reaches what lies under it (or, in the
+//   component tree, what the anchor sits in).
+// - It closes when focus moves under it, the person scrolls, presses anywhere else, or presses Escape. After Escape it stays
+//   closed until focus or the pointer has moved on. Escape closes it before it closes anything below it. Only one is open.
+// - What assistive technology hears is one short sentence (`peekDescription`), always on the anchor; the card is for the eye,
+//   and its preview is hidden from assistive technology.
 import { Slot } from "@radix-ui/react-slot";
 import {
 	type ReactNode,
@@ -20,7 +24,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
-import { type Actor, ActorLabel } from "./actors";
+import { type Actor, ActorLabel, actorLabel } from "./actors";
 import { KindIcon, kindWord, type ResourceKind } from "./kinds";
 import { ErrorLine, LoadingWord } from "./marks";
 import { usePortalContainer } from "./portal";
@@ -32,6 +36,8 @@ export type PeekContent = {
 	name: string;
 	/** "v3". */
 	version?: string;
+	/** What is not current about it, in the words of the chip ("older · v2, now v4"), if anything is. */
+	state?: string;
 	/** Where it lives: "data/rna-001.fa". */
 	path?: string;
 	/** The last change and who made it. */
@@ -46,6 +52,51 @@ export type PeekContent = {
 	/** What failed, in the service's words. */
 	error?: string;
 };
+
+/** "v2" as a sentence has it: "version 2". */
+export const versionWord = (version?: string) =>
+	version ? `version ${version.replace(/^v/i, "")}` : "that version";
+
+/** Who last changed it, as a clause: "by Agent 1", "by you", "outside Studio". */
+function changedBy(actor: Actor): string {
+	switch (actor.kind) {
+		case "user":
+			return "by you";
+		case "outside":
+			return actor.reportedBy
+				? `outside Studio, as reported by ${actorLabel({ kind: "agent", number: actor.reportedBy })}`
+				: "outside Studio";
+		default:
+			return `by ${actorLabel(actor)}`;
+	}
+}
+
+/**
+ * The one sentence assistive technology hears when focus lands on the anchor: the kind, the version, what is not current, and
+ * who last changed it and when ("Record, version 3. Last changed by Agent 1, 2 min ago."). The name is not in it: the anchor
+ * has said it. The preview (a sequence, a structure, a picture) is not in it either; it is for the eye, and the anchor's own
+ * action opens the whole thing.
+ */
+export function peekDescription(content: PeekContent): string {
+	// A state that is not current names its versions itself ("older, version 2, now version 4"), so the version is said once.
+	const state = content.state
+		?.replace(/ · /g, ", ")
+		.replace(/\bv(\d+)/g, "version $1");
+	const facts = [
+		kindWord(content.kind),
+		state ?? (content.version ? versionWord(content.version) : null),
+	].filter(Boolean);
+	const sentences = [`${facts.join(", ")}.`];
+	if (content.lastChange)
+		sentences.push(
+			`Last changed ${changedBy(content.lastChange.actor)}, ${content.lastChange.when}.`,
+		);
+	if (content.status === "loading") sentences.push("Loading the preview.");
+	if (content.status === "error")
+		sentences.push("The preview could not be loaded.");
+	if (content.status === "empty") sentences.push("There is no preview.");
+	return sentences.join(" ");
+}
 
 /** The card's contents. `onRetry` draws a Retry button, which only a card that can take a click can use. */
 export function PeekCardBody({
@@ -67,7 +118,10 @@ export function PeekCardBody({
 			className={cn("grid min-w-0 gap-1.5 text-xs text-chalk", className)}
 		>
 			{status === "loading" && (
-				<div className="grid h-[52px] content-start gap-1 rounded-sm border border-line bg-ink p-1.5">
+				<div
+					role="status"
+					className="grid h-[52px] content-start gap-1 rounded-sm border border-line bg-ink p-1.5"
+				>
 					{skeleton && (
 						<>
 							<div
@@ -109,7 +163,11 @@ export function PeekCardBody({
 				</div>
 			)}
 			{status === "ready" && hasPreview && (
-				<div className="max-h-[120px] overflow-hidden rounded-sm border border-line bg-ink p-1.5">
+				<div
+					aria-hidden
+					data-slot="peek-preview"
+					className="max-h-[120px] overflow-hidden rounded-sm border border-line bg-ink p-1.5"
+				>
 					{content.preview ??
 						content.firstLines?.map((line, index) => (
 							<div
@@ -122,10 +180,14 @@ export function PeekCardBody({
 						))}
 				</div>
 			)}
-			<h4 className="flex items-center gap-1.5 text-[13px] font-medium">
+			{/* Not a heading: a peek is a tooltip, and a heading inside it would take a place in the page's outline. */}
+			<div
+				data-slot="peek-title"
+				className="flex items-center gap-1.5 text-sm font-medium"
+			>
 				<KindIcon kind={content.kind} className="text-quiet" />
 				<span className="min-w-0 break-words">{content.name}</span>
-			</h4>
+			</div>
 			<dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
 				<dt className="text-quiet">Kind</dt>
 				<dd>{kindWord(content.kind)}</dd>
@@ -176,6 +238,11 @@ const OPEN_DELAY = 260;
 const CLOSE_DELAY = 160;
 /** A key that moves focus counts for 400 ms: focus that arrives later was put there by script (a menu closing). */
 const NAVIGATION_WINDOW = 400;
+/** Focus that scrolls the page: the peek opens once no scroll event has come for this long (and in the end after 800 ms). */
+const SCROLL_REST = 100;
+const SCROLL_REST_MAX = 800;
+/** A pointer that arrives within this long of focus put there by script is the pointer of a menu that has just closed. */
+const AFTER_SCRIPT_FOCUS = 700;
 
 const navigationKeys = new Set([
 	"Tab",
@@ -205,6 +272,9 @@ function trackNavigationKeys() {
 	};
 }
 
+/** The peek that is open: only one is, and opening another closes it. */
+let openPeek: (() => void) | null = null;
+
 const inside = (x: number, y: number, box: DOMRect, margin = 0) =>
 	x >= box.left - margin &&
 	x <= box.right + margin &&
@@ -219,12 +289,17 @@ export type PeekCardProps = {
 	className?: string;
 };
 
+/** A press, a double press, a context menu on the card is the card's: nothing the card sits in (in the component tree) hears it. */
+const keep = (event: React.SyntheticEvent) => event.stopPropagation();
+
 /**
  * Gives the one element in `children` a peek. The card is drawn in the portal container (the document's body unless a
- * gallery says otherwise), placed under the element or above it when there is no room, and kept inside the window.
+ * gallery says otherwise), placed under the element or above it when there is no room, kept inside the window, and placed
+ * again when its size changes (a card that opens while it loads grows when the preview arrives).
  */
 export function PeekCard({ children, content, className }: PeekCardProps) {
 	const id = useId();
+	const descriptionId = `${id}-description`;
 	const container = usePortalContainer();
 	const anchor = useRef<HTMLElement | null>(null);
 	const card = useRef<HTMLDivElement | null>(null);
@@ -233,6 +308,11 @@ export function PeekCard({ children, content, className }: PeekCardProps) {
 	const timers = useRef<{ open?: number; close?: number }>({});
 	/** Escape or a press closed it: it stays closed until focus or the pointer has moved on. */
 	const dismissed = useRef(false);
+	/** When script last put focus on the anchor (a menu or a dialog handing it back). */
+	const scriptFocusAt = useRef(Number.NEGATIVE_INFINITY);
+	/** The person has pressed on the card, to select its text: it stays open until the press ends. */
+	const selecting = useRef(false);
+	const settling = useRef<(() => void) | null>(null);
 
 	useEffect(trackNavigationKeys, []);
 
@@ -241,17 +321,32 @@ export function PeekCard({ children, content, className }: PeekCardProps) {
 		window.clearTimeout(timers.current.close);
 		timers.current = {};
 	}, []);
+	const stopSettling = useCallback(() => {
+		settling.current?.();
+		settling.current = null;
+	}, []);
 	const close = useCallback(() => {
 		clearTimers();
+		stopSettling();
+		// Focus that was on the card (a press on its text) goes back to the anchor, never to the page.
+		if (card.current?.contains(document.activeElement)) anchor.current?.focus();
+		if (openPeek === close) openPeek = null;
 		setOpen(false);
-	}, [clearTimers]);
-	useEffect(() => clearTimers, [clearTimers]);
+	}, [clearTimers, stopSettling]);
+	useEffect(
+		() => () => {
+			clearTimers();
+			stopSettling();
+			if (openPeek === close) openPeek = null;
+		},
+		[clearTimers, stopSettling, close],
+	);
 
 	// While open: where the pointer is, what moved, what was pressed.
 	useEffect(() => {
 		if (!open) return;
 		const onMove = (event: PointerEvent) => {
-			if (opener.current !== "pointer") return;
+			if (opener.current !== "pointer" || selecting.current) return;
 			const here = anchor.current?.getBoundingClientRect();
 			const there = card.current?.getBoundingClientRect();
 			const on =
@@ -272,16 +367,24 @@ export function PeekCard({ children, content, className }: PeekCardProps) {
 			close();
 		};
 		const onFocusIn = (event: FocusEvent) => {
-			if (!anchor.current?.contains(event.target as Node)) close();
+			const to = event.target as Node;
+			if (!anchor.current?.contains(to) && !card.current?.contains(to)) close();
 		};
-		const onPress = () => {
+		const onPress = (event: PointerEvent) => {
+			// A press on the card is the person selecting its text, not a press elsewhere.
+			if (card.current?.contains(event.target as Node)) return;
 			dismissed.current = true;
 			close();
+		};
+		const onRelease = () => {
+			selecting.current = false;
 		};
 		document.addEventListener("pointermove", onMove);
 		window.addEventListener("keydown", onKey, true);
 		document.addEventListener("focusin", onFocusIn);
 		document.addEventListener("pointerdown", onPress, true);
+		window.addEventListener("pointerup", onRelease, true);
+		window.addEventListener("pointercancel", onRelease, true);
 		window.addEventListener("scroll", close, true);
 		window.addEventListener("resize", close);
 		return () => {
@@ -289,18 +392,21 @@ export function PeekCard({ children, content, className }: PeekCardProps) {
 			window.removeEventListener("keydown", onKey, true);
 			document.removeEventListener("focusin", onFocusIn);
 			document.removeEventListener("pointerdown", onPress, true);
+			window.removeEventListener("pointerup", onRelease, true);
+			window.removeEventListener("pointercancel", onRelease, true);
 			window.removeEventListener("scroll", close, true);
 			window.removeEventListener("resize", close);
+			selecting.current = false;
 		};
 	}, [open, close]);
 
 	// Place the card: under the anchor, or above it when there is more room there, inside the window. A fixed element
 	// inside a transformed or contained ancestor is placed relative to that ancestor, so the position is corrected by what
 	// the browser actually did.
-	useLayoutEffect(() => {
+	const place = useCallback(() => {
 		const box = card.current;
 		const target = anchor.current;
-		if (!open || !box || !target) return;
+		if (!box || !target) return;
 		const at = target.getBoundingClientRect();
 		const width = box.offsetWidth;
 		const height = box.offsetHeight;
@@ -317,12 +423,59 @@ export function PeekCard({ children, content, className }: PeekCardProps) {
 		box.style.left = `${left + (left - placed.left)}px`;
 		box.style.top = `${Math.max(8, top) + (Math.max(8, top) - placed.top)}px`;
 		box.style.visibility = "visible";
-	}, [open]);
+	}, []);
+	// When it opens and whenever what it shows changes, and when its size changes for any other reason.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `content` is what changes the card's size, `open` is when it exists
+	useLayoutEffect(() => {
+		if (open) place();
+	}, [open, content, place]);
+	useEffect(() => {
+		const box = card.current;
+		if (!open || !box || typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(place);
+		observer.observe(box);
+		return () => observer.disconnect();
+	}, [open, place]);
 
 	const show = (by: "pointer" | "focus") => {
 		if (dismissed.current) return;
+		// The pointer of a menu that has just closed, resting on the anchor: not a person pointing at it.
+		if (
+			by === "pointer" &&
+			performance.now() - scriptFocusAt.current < AFTER_SCRIPT_FOCUS
+		) {
+			dismissed.current = true;
+			return;
+		}
+		if (openPeek && openPeek !== close) openPeek();
+		openPeek = close;
 		opener.current = by;
 		setOpen(true);
+	};
+
+	// Focus put there by a key opens it where the chip comes to rest: the browser has scrolled the chip into view, and the
+	// scroll events that follow neither cancel the peek nor close it.
+	const showWhenScrollingRests = () => {
+		stopSettling();
+		const started = performance.now();
+		let timer = 0;
+		const finish = () => {
+			stopSettling();
+			show("focus");
+		};
+		const wait = () => {
+			window.clearTimeout(timer);
+			timer = window.setTimeout(
+				finish,
+				performance.now() - started > SCROLL_REST_MAX ? 0 : SCROLL_REST,
+			);
+		};
+		window.addEventListener("scroll", wait, true);
+		settling.current = () => {
+			window.removeEventListener("scroll", wait, true);
+			window.clearTimeout(timer);
+		};
+		wait();
 	};
 
 	const target = anchor.current?.closest("[data-theme]");
@@ -336,7 +489,7 @@ export function PeekCard({ children, content, className }: PeekCardProps) {
 		<>
 			<Slot
 				ref={anchor}
-				aria-describedby={open ? id : undefined}
+				aria-describedby={descriptionId}
 				onPointerEnter={(event: React.PointerEvent) => {
 					if (event.pointerType === "touch") return;
 					window.clearTimeout(timers.current.close);
@@ -352,39 +505,69 @@ export function PeekCard({ children, content, className }: PeekCardProps) {
 					timers.current.open = undefined;
 					dismissed.current = false;
 					// The pointer may be on its way to the card, which the next move will show; otherwise it is gone.
-					if (open && opener.current === "pointer")
+					if (open && opener.current === "pointer" && !selecting.current)
 						timers.current.close = window.setTimeout(close, CLOSE_DELAY);
 				}}
 				onFocus={(event: React.FocusEvent<HTMLElement>) => {
 					const byKeyboard =
 						performance.now() - lastNavigationKey < NAVIGATION_WINDOW &&
 						event.currentTarget.matches(":focus-visible");
-					if (byKeyboard) show("focus");
+					if (byKeyboard) showWhenScrollingRests();
+					else scriptFocusAt.current = performance.now();
 				}}
-				onBlur={() => {
+				onBlur={(event: React.FocusEvent<HTMLElement>) => {
+					// A press on the card moves focus to it: the peek stays.
+					if (card.current?.contains(event.relatedTarget as Node | null))
+						return;
 					dismissed.current = false;
 					close();
 				}}
 			>
 				{children}
 			</Slot>
-			{open &&
-				createPortal(
-					<div
-						ref={card}
-						id={id}
-						role="tooltip"
-						data-slot="peek-card"
-						style={{ left: 0, top: 0, visibility: "hidden" }}
-						className={cn(
-							"pointer-events-none fixed z-[60] w-[min(340px,calc(100vw-16px))] rounded-lg border border-line-2 bg-ink-2 px-2.5 py-2 shadow-[var(--shadow-pop)]",
-							className,
-						)}
-					>
-						<PeekCardBody content={content} />
-					</div>,
-					host,
-				)}
+			{createPortal(
+				<>
+					{/* The anchor's description: one short sentence, always there. The card itself is for the eye. */}
+					<span id={descriptionId} className="sr-only">
+						{peekDescription(content)}
+					</span>
+					{open && (
+						// biome-ignore lint/a11y/useKeyWithClickEvents: the card has no action of its own; its click handler only keeps the click from reaching what the card sits in
+						<div
+							ref={card}
+							id={id}
+							role="tooltip"
+							tabIndex={-1}
+							data-slot="peek-card"
+							style={{ left: 0, top: 0, visibility: "hidden" }}
+							onPointerDown={(event) => {
+								selecting.current = true;
+								event.stopPropagation();
+							}}
+							onPointerUp={keep}
+							onMouseDown={keep}
+							onMouseUp={keep}
+							onClick={keep}
+							onDoubleClick={keep}
+							onContextMenu={keep}
+							onPointerLeave={() => {
+								if (opener.current === "pointer" && !selecting.current)
+									timers.current.close ??= window.setTimeout(
+										close,
+										CLOSE_DELAY,
+									);
+							}}
+							className={cn(
+								"fixed z-[60] w-[min(340px,calc(100vw-16px))] cursor-auto select-text rounded-lg border border-line-2 bg-ink-2 px-2.5 py-2 shadow-[var(--shadow-pop)] outline-none",
+								className,
+							)}
+						>
+							<PeekCardBody content={content} />
+						</div>
+					)}
+				</>,
+				host,
+			)}
 		</>
 	);
 }

@@ -11,7 +11,7 @@ import { focusAfterRemoval } from "../focus";
 import { type Actor, ActorGlyph, actorLabel } from "./actors";
 import { KindIcon, type ResourceKind } from "./kinds";
 import { LoadingWord } from "./marks";
-import { PeekCard, type PeekContent } from "./PeekCard";
+import { PeekCard, type PeekContent, versionWord } from "./PeekCard";
 import { useDelayedFlag } from "./useDelayedFlag";
 
 export type RefState = "current" | "stale" | "gone" | "missing" | "unresolved";
@@ -43,9 +43,6 @@ export function refUnreadable(state: RefState): boolean {
 	return state === "gone" || state === "missing" || state === "unresolved";
 }
 
-/** "v2" as a sentence has it: "version 2". */
-const versionWord = (version?: string) =>
-	version ? `version ${version.replace(/^v/i, "")}` : "that version";
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /**
@@ -160,6 +157,7 @@ export function RefChip({
 	const followsWords = "Follows your selection until you start typing";
 	const content = peek && {
 		...peek,
+		state: text ?? undefined,
 		note:
 			state === "current"
 				? (peek.note ?? refPeekNote(state, { label: record, version }))

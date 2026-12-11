@@ -101,7 +101,7 @@ test.describe("reference chips and peeks", () => {
 		await expect(tooltip(page)).toHaveCount(0);
 	});
 
-	test("a peek opens on hover after a delay, stays while the pointer is on it, takes no click, and goes when the pointer does", async ({
+	test("a peek opens on hover after a delay, is a real surface the pointer can rest on, and goes when the pointer does", async ({
 		page,
 	}) => {
 		await openGallery(page);
@@ -113,7 +113,7 @@ test.describe("reference chips and peeks", () => {
 		await expect(tooltip(page)).toBeVisible();
 		expect(
 			await tooltip(page).evaluate((el) => getComputedStyle(el).pointerEvents),
-		).toBe("none");
+		).toBe("auto");
 
 		const card = await tooltip(page).boundingBox();
 		if (!card) throw new Error("the peek has no box");
@@ -122,7 +122,7 @@ test.describe("reference chips and peeks", () => {
 		await page.mouse.move(x, y, { steps: 8 });
 		await page.waitForTimeout(500);
 		await expect(tooltip(page)).toBeVisible();
-		// The pointer passes through: what is under it is not the card.
+		// What is under the pointer is the card, and it is not hidden behind a chip's remove button.
 		expect(
 			await page.evaluate(
 				([px, py]) =>
@@ -130,12 +130,227 @@ test.describe("reference chips and peeks", () => {
 					null,
 				[x, y],
 			),
-		).toBe(false);
-		// It never took focus.
+		).toBe(true);
+		// It did not take focus when it opened, and the pointer being on it did not give it focus.
 		await expect.poll(() => focused(page)).toBeNull();
 
 		await page.mouse.move(2, 2, { steps: 6 });
 		await expect(tooltip(page)).toHaveCount(0);
+	});
+
+	test("a press on the peek never reaches what lies under it, and its text can be selected and copied", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const chips = section(page, DARK, "Reference chips");
+		const tray = chips.locator("section").filter({
+			has: page.getByRole("heading", { name: "Context" }),
+		});
+		const hidden = tray.getByRole("button", {
+			name: "Remove RNA-001:35–52 from the message",
+		});
+		await expect(tray.getByRole("listitem")).toHaveCount(3);
+		await chips.getByRole("button", { name: "RNA-007:35–52" }).hover();
+		await expect(tooltip(page)).toBeVisible();
+		// Measured once the page has scrolled the chip into view.
+		const under = await hidden.boundingBox();
+		if (!under) throw new Error("the tray's remove button has no box");
+		const x = under.x + under.width / 2;
+		const y = under.y + under.height / 2;
+		const card = await tooltip(page).boundingBox();
+		if (!card) throw new Error("the peek has no box");
+		// The peek covers the hidden button: this is the case the reader found, so the test must be in it.
+		expect(x).toBeGreaterThan(card.x);
+		expect(x).toBeLessThan(card.x + card.width);
+		expect(y).toBeGreaterThan(card.y);
+		expect(y).toBeLessThan(card.y + card.height);
+
+		await page.mouse.move(x, y, { steps: 8 });
+		await page.mouse.click(x, y);
+		await page.waitForTimeout(300);
+		// Nothing was removed, and the peek is still there: a press on it is not a press elsewhere.
+		await expect(tray.getByRole("listitem")).toHaveCount(3);
+		await expect(tooltip(page)).toBeVisible();
+
+		// A line of the card can be selected: a triple click selects it, and the selection is the card's text.
+		const path = tooltip(page).getByText("data/rfam-pilot.csv · row 1");
+		expect(await path.evaluate((el) => getComputedStyle(el).userSelect)).toBe(
+			"text",
+		);
+		await path.click({ clickCount: 3 });
+		const selected = await page.evaluate(() =>
+			window.getSelection()?.toString(),
+		);
+		expect(selected).toContain("data/rfam-pilot.csv");
+		await expect(tooltip(page)).toBeVisible();
+		expect(await focused(page)).not.toBeNull();
+
+		// A press anywhere else closes it, and Escape closes it with focus where it was.
+		await page.mouse.click(2, 2);
+		await expect(tooltip(page)).toHaveCount(0);
+	});
+
+	test("what assistive technology hears is one short sentence, with no heading in the peek, and an error or a load is told", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const chips = section(page, DARK, "Reference chips");
+		const chip = chips.getByRole("button", { name: "RNA-001", exact: true });
+		// The description is there before the peek opens: one sentence of facts, without the sequence and the structure.
+		await expect(chip).toHaveAccessibleDescription(
+			"Record, version 3. Last changed by Agent 1, 2 min ago.",
+		);
+		await chip.hover();
+		await expect(tooltip(page)).toBeVisible();
+		await expect(chip).toHaveAccessibleDescription(
+			"Record, version 3. Last changed by Agent 1, 2 min ago.",
+		);
+		// The card shows the sequence and the structure and the name of the right record; they are not in the description.
+		await expect(tooltip(page)).toContainText("RNA-001 · tRNA-Phe");
+		await expect(tooltip(page)).not.toContainText("RNA-008");
+		await expect(tooltip(page).getByRole("heading")).toHaveCount(0);
+		await expect(
+			tooltip(page).locator('[data-slot="peek-preview"]'),
+		).toHaveAttribute("aria-hidden", "true");
+		const description = await chip.evaluate((el) =>
+			[
+				...(el.getAttribute("aria-describedby") ?? "")
+					.split(" ")
+					.map((id) => document.getElementById(id)?.textContent ?? ""),
+			].join(" "),
+		);
+		expect(description.length).toBeLessThan(80);
+		expect(description).not.toContain("GCGG");
+
+		// A state that is not current is in the description too.
+		const stale = chips
+			.locator("button[aria-describedby]")
+			.filter({ hasText: /^Figure-2.*older/ });
+		await expect(stale).toHaveAccessibleDescription(
+			/^Artifact, older, version 2, now version 4\. Last changed by you, yesterday\.$/,
+		);
+
+		// Loading is a status, and a failure is an alert.
+		await page.mouse.move(2, 2, { steps: 4 });
+		const loads = section(page, DARK, "Peek card").getByRole("button", {
+			name: "A peek that loads",
+		});
+		await loads.hover();
+		await expect(tooltip(page).getByRole("status")).toBeVisible();
+		await expect(loads).toHaveAccessibleDescription(
+			/Loading the preview\.$|Last changed by Agent 1, 2 min ago\.$/,
+		);
+	});
+
+	test("focus that scrolls the page still opens the peek where the chip comes to rest", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const chip = section(page, DARK, "Reference chips").getByRole("button", {
+			name: "RNA-007:35–52",
+		});
+		await chip.focus();
+		// Away and back, with the chip scrolled out of sight before Tab brings it back (so that Tab scrolls the page).
+		await page.keyboard.press("Shift+Tab");
+		await page.evaluate(() => window.scrollTo(0, 0));
+		const before = await page.evaluate(() => window.scrollY);
+		await page.keyboard.press("Tab");
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({ text: expect.stringContaining("RNA-007") });
+		expect(await page.evaluate(() => window.scrollY)).not.toBe(before);
+		await expect(tooltip(page)).toBeVisible();
+		await page.waitForTimeout(400);
+		await expect(tooltip(page)).toBeVisible();
+		// It is where the chip is now, not where it was before the page scrolled.
+		const [anchorBox, cardBox] = await Promise.all([
+			chip.boundingBox(),
+			tooltip(page).boundingBox(),
+		]);
+		if (!anchorBox || !cardBox) throw new Error("no box");
+		const gap = Math.min(
+			Math.abs(cardBox.y - (anchorBox.y + anchorBox.height)),
+			Math.abs(anchorBox.y - (cardBox.y + cardBox.height)),
+		);
+		expect(gap).toBeLessThan(12);
+		// The person scrolling does close it.
+		await page.mouse.wheel(0, 120);
+		await expect(tooltip(page)).toHaveCount(0);
+	});
+
+	test("after a menu closes, a pointer resting on its trigger does not open the peek until it has left and come back", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const button = section(page, DARK, "Peek card").getByRole("button", {
+			name: "Resource with a peek and a menu",
+		});
+		await button.click();
+		const menu = page.getByRole("menu", { name: "Resource actions" });
+		await expect(menu).toBeVisible();
+		await page.keyboard.press("Escape");
+		await expect(menu).toHaveCount(0);
+		// The pointer has not moved: it rests on the trigger.
+		await page.waitForTimeout(800);
+		await expect(tooltip(page)).toHaveCount(0);
+		await page.mouse.move(2, 2, { steps: 4 });
+		await button.hover();
+		await expect(tooltip(page)).toBeVisible();
+	});
+
+	test("only one peek is open: opening another closes the first", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const chip = section(page, DARK, "Reference chips").getByRole("button", {
+			name: "RNA-007:35–52",
+		});
+		await chip.focus();
+		await page.keyboard.press("Shift+Tab");
+		await page.keyboard.press("Tab");
+		await expect(tooltip(page)).toHaveCount(1);
+		await expect(tooltip(page)).toContainText("RNA-007:35–52");
+		// Another one opens by hover while this one is open by focus.
+		await section(page, DARK, "Peek card")
+			.getByRole("button", { name: "RNA-008 peek" })
+			.hover();
+		await expect(tooltip(page)).toContainText("RNA-008");
+		await expect(tooltip(page)).toHaveCount(1);
+	});
+
+	test("a peek that opens loading is placed again when its preview arrives, and does not grow over its anchor", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const loads = section(page, DARK, "Peek card").getByRole("button", {
+			name: "A peek that loads",
+		});
+		// At the bottom of the window, so that the card goes above the button.
+		await loads.evaluate((el) => el.scrollIntoView({ block: "end" }));
+		await loads.hover();
+		await expect(tooltip(page).getByRole("status")).toBeVisible();
+		const rects = async () => {
+			const [button, card] = await Promise.all([
+				loads.boundingBox(),
+				tooltip(page).boundingBox(),
+			]);
+			if (!button || !card) throw new Error("no box");
+			return { button, card };
+		};
+		const loading = await rects();
+		expect(loading.card.y + loading.card.height).toBeLessThanOrEqual(
+			loading.button.y,
+		);
+		await expect(
+			tooltip(page).locator('[data-slot="peek-preview"]'),
+		).toBeVisible();
+		const ready = await rects();
+		expect(ready.card.height).toBeGreaterThan(loading.card.height);
+		// Still above the button, not over it.
+		expect(ready.card.y + ready.card.height).toBeLessThanOrEqual(
+			ready.button.y,
+		);
+		expect(ready.card.y).toBeGreaterThanOrEqual(0);
 	});
 
 	test("after Escape a hover peek stays closed until the pointer has left and come back", async ({
