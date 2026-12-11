@@ -307,19 +307,40 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+_EXTENDED_UNC = re.compile(r"\\\\\?\\UNC\\")  # \\?\UNC\server\share
+_EXTENDED_DRIVE = re.compile(r"\\\\\?\\([A-Za-z]:)")  # \\?\C:
+
+
 def _file_uri(path: PurePath) -> str:
-    """A ``file:`` URI that SQLite opens: never with an authority.
+    r"""A ``file:`` URI that SQLite opens: never with an authority.
 
     ``PureWindowsPath.as_uri`` gives ``file://server/share/...`` for a UNC path, which SQLite
     refuses (``invalid uri authority``) unless it was built with
     ``SQLITE_ALLOW_URI_AUTHORITY``. The quoted POSIX form with an empty authority,
-    ``file:////server/share/...``, is accepted. (Not run on Windows.)
+    ``file:////server/share/...``, is accepted. A path in the extended form that
+    ``Path.resolve`` can return (``\\?\UNC\server\share\...`` and ``\\?\C:\...``) is taken
+    back to the plain share or drive first: ``as_uri`` turns the ``?`` into a host.
+    (Not run on Windows; the tests give it Windows paths.)
     """
+    if isinstance(path, PureWindowsPath):
+        path = _without_the_extended_prefix(path)
     if isinstance(path, PureWindowsPath) and path.drive.startswith("\\\\"):
         share = path.drive[2:].replace("\\", "/")
         rest = "/".join(path.parts[1:])
         return "file://" + quote(f"//{share}/{rest}")
     return path.as_uri()
+
+
+def _without_the_extended_prefix(path: PureWindowsPath) -> PureWindowsPath:
+    r"""``\\?\UNC\server\share\x`` as ``\\server\share\x`` and ``\\?\C:\x`` as ``C:\x``."""
+    drive = path.drive
+    if _EXTENDED_UNC.match(drive):
+        plain = "\\\\" + drive[len("\\\\?\\UNC\\") :]
+    elif found := _EXTENDED_DRIVE.fullmatch(drive):
+        plain = found.group(1)
+    else:
+        return path
+    return PureWindowsPath(plain + "\\", *path.parts[1:])
 
 
 def _uri(path: Path, mode: str) -> str:

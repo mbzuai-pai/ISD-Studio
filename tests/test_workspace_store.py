@@ -1338,6 +1338,26 @@ def test_a_network_share_gets_a_uri_without_an_authority() -> None:
     )
 
 
+def test_a_path_in_the_extended_form_gets_the_same_uri_as_the_plain_one() -> None:
+    """``Path.resolve`` can return ``\\\\?\\UNC\\...`` or ``\\\\?\\C:\\...``, and ``as_uri`` turns the
+    ``?`` into a host name: ``file://%3F/UNC/...``, which is no file."""
+    unc = PureWindowsPath(r"\\?\UNC\server\share\My Project\.isd\studio.sqlite3")
+    assert unc.as_uri().startswith("file://%3F/")  # what the plain function gives
+    assert (
+        store_module._file_uri(unc)
+        == "file:////server/share/My%20Project/.isd/studio.sqlite3"
+    )
+    plain = PureWindowsPath(r"\\server\share\x\y.db")
+    extended = PureWindowsPath(r"\\?\UNC\server\share\x\y.db")
+    assert store_module._file_uri(extended) == store_module._file_uri(plain)
+    drive = PureWindowsPath(r"\\?\C:\Projects\a b\.isd\studio.sqlite3")
+    assert drive.as_uri().startswith("file://%3F/")
+    assert (
+        store_module._file_uri(drive) == "file:///C:/Projects/a%20b/.isd/studio.sqlite3"
+    )
+    assert store_module._file_uri(PureWindowsPath(r"\\?\c:\x.db")) == "file:///c:/x.db"
+
+
 def test_sqlite_opens_the_form_without_an_authority(tmp_path: Path) -> None:
     """The shape a UNC path gets (an empty authority, the path after it) is read as a path."""
     database = tmp_path / "plain.sqlite3"
