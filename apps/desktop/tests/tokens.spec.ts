@@ -59,7 +59,7 @@ const documented: Record<Theme, Record<string, string>> = {
 		"--on-data-light": "#ffffff",
 		"--on-data-dark": "#000000",
 		"--success": "#6fbf8f",
-		"--warning": "#e2ad5a",
+		"--warning": "#e8c547",
 		"--danger": "#f07a4f",
 		"--agent": "#9aa9ff",
 		"--agent-wash": "#1f2030",
@@ -413,7 +413,7 @@ for (const theme of themes) {
 					"--quiet": [8.0, 7.5, 6.9, 6.2],
 					"--accent-2": [7.9, 7.5, 6.9, 6.2],
 					"--success": [8.6, 8.1, 7.5, 6.8],
-					"--warning": [9.4, 8.9, 8.1, 7.3],
+					"--warning": [11.3, 10.7, 9.8, 8.9],
 					"--danger": [6.9, 6.5, 6.0, 5.4],
 					"--agent": [8.6, 8.1, 7.5, 6.7],
 					"--outline": [4.1, 3.9, 3.6, 3.2],
@@ -541,6 +541,37 @@ for (const theme of themes) {
 					d.deficient,
 					`--agent against ${accent}, simulated deficiency`,
 				).toBeGreaterThanOrEqual(16);
+			}
+		});
+
+		test("warning stays apart from danger and success where the theme can keep it apart (section 5.2)", async ({
+			page,
+		}) => {
+			await load(page, theme);
+			const c = await colours(page, "plain");
+			const danger = smallestDeltaE(c["--warning"], c["--danger"]);
+			const success = smallestDeltaE(c["--warning"], c["--success"]);
+			if (theme === "dark") {
+				// A reader called v1's dark warning and danger "nearly the same colour": 12 ΔE apart, 7 with a deficiency.
+				for (const [name, d] of [
+					["--danger", danger],
+					["--success", success],
+				] as const) {
+					expect(
+						d.normal,
+						`--warning against ${name}, normal vision`,
+					).toBeGreaterThanOrEqual(15);
+					expect(
+						d.deficient,
+						`--warning against ${name}, simulated deficiency`,
+					).toBeGreaterThanOrEqual(8);
+				}
+			} else {
+				// The light theme cannot keep them apart: every status colour must be dark enough for 4.5:1. The document
+				// gives these two figures as the reason the glyph and the word may never be missing, so a change of the
+				// tokens has to change that sentence.
+				expect(Math.round(danger.normal)).toBe(10);
+				expect(Math.round(danger.deficient)).toBe(2);
 			}
 		});
 	});

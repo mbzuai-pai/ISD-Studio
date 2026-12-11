@@ -135,7 +135,7 @@
 	/* Status. At least 4.5:1 on ground, surface, well and pressed well; always shown with an icon or a word, and never
 	   a series colour. */
 	--success: #6fbf8f;
-	--warning: #e2ad5a;
+	--warning: #e8c547; /* v1's #e2ad5a stood 12 ΔE from --danger, and a reader took the two for one colour */
 	--danger: #f07a4f;
 
 	/* The agent tone: what an agent did or is doing. Always with the Sparkles glyph or the word "Agent". */
