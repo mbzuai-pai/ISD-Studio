@@ -24,8 +24,9 @@ slips between the check and the write) the owner checks that the file at the pat
 it opened (device and inode), that nothing wrote into it, and that no other connection has
 committed to it (``PRAGMA data_version`` does not change for the connection's own commits).
 "Nothing wrote into it" is a size and a modification time that only the owner's own writes
-change; when they differ, the file's SHA-256 is compared with the one kept from the owner's
-last write. In WAL mode the owner's only write to the file is its checkpoint, and the owner
+change; when they differ, the file is compared with what the owner kept from its last write
+(the SHA-256 of all of it in WAL mode, a page's worth with a rollback journal; see below).
+In WAL mode the owner's only write to the file is its checkpoint, and the owner
 makes its own: SQLite's automatic checkpoint is off, the owner checkpoints with truncation
 (without waiting for readers) when the log has grown by 1,000 pages, and it takes the stamp
 and the digest again after any checkpoint that moved a frame, whatever the stamp says: a file
@@ -34,8 +35,12 @@ checkpoint it looks for a replaced file and writes nothing into one; a write tha
 between that look and the checkpoint is taken in as the owner's, which no check can prevent.
 A reader's snapshot can keep a checkpoint from finishing: the next try waits until the log has
 grown by another 1,000 pages, so one reader does not cost a checkpoint, and a read of the
-whole store, at every commit. The same bytes with new times are a ``touch``, which a sync
-client or a backup tool does: the stamp is taken again and the owner goes on. Change time is not
+whole store, at every commit. With a rollback journal every commit writes the file, so the
+owner takes the stamp again after each commit and keeps, instead of a hash of the file, its
+header's fingerprint: the change counter, the page count and the SHA-256 of page 1. Another
+copy of the store differs in the counter; a copy that went on to the same counter and page
+count and has the same page 1 is not seen. The same bytes with new times are a ``touch``,
+which a sync client or a backup tool does: the stamp is taken again and the owner goes on. Change time is not
 part of the stamp, because an extended attribute, a permission or a link count changes it and
 never the bytes. Other bytes, another file at the path, or none, and a lock that is no longer
 held make the owner write nothing more and report the project read-only
@@ -69,7 +74,16 @@ cut could still lose a commit that was reported as made: the store also sets SQL
 Measured on the internal drive of an Apple-silicon Mac over 200 commits each, the median
 commit takes 4.0 ms and the 95th percentile 5.0 ms in WAL mode, and 12.8 ms and 15.0 ms with
 a rollback journal, against 0.06 and 0.08 ms, and 0.4 and 0.6 ms, without it; the whole test
-suite takes 12 s longer (184 s to 196 s). Closing an owned store checkpoints the WAL with
+suite takes 12 s longer (184 s to 196 s).
+
+**What knowing the file costs.** In WAL mode the owner reads the whole store at open and at
+each checkpoint (the log grows by 1,000 pages between two): 0.37 s a GB with the file in
+memory and 1.3 s when it has to be read from the drive, on that Mac. The commit that
+checkpoints takes that long; at 1 GB the longest of 1,000 commits took 0.38 s, against a
+median of 2.6 ms, and 1,000 commits of 4 KB each made 3 reads of the file. With a rollback
+journal it reads one page: at 1 GB, 50 commits took a median of 8.5 ms and made none, and
+the open took 1 ms, against 372 ms a commit and 1.3 s at open when each hashed the file; a
+network share is slower than the drive in both. Closing an owned store checkpoints the WAL with
 truncation and leaves WAL mode (a reader of a closed WAL store would leave ``-shm`` and
 ``-wal`` behind), so that a closed project's state is ``studio.sqlite3`` alone; the next
 owner asks for WAL again.
@@ -330,6 +344,26 @@ def _sha256(path: Path) -> str:
         for block in iter(lambda: file.read(1 << 20), b""):
             digest.update(block)
     return digest.hexdigest()
+
+
+def _header_fingerprint(path: Path) -> str:
+    """What a rollback journal's owner keeps of its file instead of a hash of all of it: the
+    file change counter (bytes 24 to 27 of the header), the page count (28 to 31) and the
+    SHA-256 of page 1. SQLite raises the counter at every commit, so another copy of the
+    store, an older one above all, differs in it; a touch keeps all three. Reading it costs one
+    page, where the hash costs the file. (Both numbers are on page 1, so its hash holds them
+    too.) A copy that went on to the same counter and page count and has the same page 1
+    is not told apart from the file; a copy that is the same file with one page changed
+    is not either, until the counter moves.
+    """
+    with path.open("rb") as file:
+        header = file.read(100)
+        size = int.from_bytes(header[16:18], "big")
+        file.seek(0)
+        first = file.read(65536 if size == 1 else max(size, len(header)))
+    counter = int.from_bytes(header[24:28], "big")
+    pages = int.from_bytes(header[28:32], "big")
+    return f"{counter}:{pages}:{hashlib.sha256(first).hexdigest()}"
 
 
 _EXTENDED_UNC = re.compile(r"\\\\\?\\UNC\\")  # \\?\UNC\server\share
@@ -603,7 +637,7 @@ class ProjectStore:
         self._lock = threading.RLock()
         self._identity: tuple[int, int] | None = None
         self._stamp: tuple[int, int] | None = None
-        self._digest: str | None = None
+        self._seal: str | None = None
         self._wal_identity: tuple[int, int] | None = None
         self._data_version: int | None = None
         self._wal_mode = False
@@ -869,17 +903,22 @@ class ProjectStore:
         return info.st_size, info.st_mtime_ns
 
     def _remember_the_file(self) -> None:
-        """Keep the stamp of the main file and the SHA-256 of its bytes, taken together.
+        """Keep the stamp of the main file and what the owner knows of its bytes, taken
+        together: the SHA-256 of all of them in WAL mode, and the header's fingerprint with a
+        rollback journal (:func:`_header_fingerprint`).
 
         The stamp is read before and after the bytes, and again if it moved: a write that
         lands in between is then in neither or in both, and never in the digest alone.
         """
         for _ in range(3):
             before = self._stat_stamp()
-            digest = _sha256(self.path)
+            seal = self._read_seal()
             if self._stat_stamp() == before:
                 break
-        self._stamp, self._digest = before, digest
+        self._stamp, self._seal = before, seal
+
+    def _read_seal(self) -> str:
+        return _sha256(self.path) if self._wal_mode else _header_fingerprint(self.path)
 
     def _stat_wal(self) -> tuple[int, int] | None:
         """Device and inode of the write-ahead log, which is the owner's while it is open."""
@@ -912,8 +951,8 @@ class ProjectStore:
         try:
             if self._wal_mode:
                 self._checkpoint_when_due(db)
-            elif self._stat_stamp() != self._stamp:
-                self._remember_the_file()
+            else:
+                self._remember_the_file()  # every commit wrote the file: one page to read
         except OSError:
             # What it knows of the file is then older than the file, and a later look at the
             # times could take that for the same file.
@@ -992,7 +1031,7 @@ class ProjectStore:
         try:
             stamp = self._stat_stamp()
             if stamp != self._stamp:
-                if _sha256(self.path) != self._digest:
+                if self._read_seal() != self._seal:
                     return "replaced: the file was overwritten in place"
                 self._stamp = stamp  # a touch: the same bytes with new times
         except FileNotFoundError:

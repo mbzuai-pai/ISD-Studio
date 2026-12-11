@@ -1422,6 +1422,186 @@ def test_a_log_that_is_shorter_than_it_was_is_counted_from_where_it_is(
     store.close()
 
 
+# On a rollback journal the owner keeps the header's fingerprint, not a hash of the file ------
+
+
+@pytest.fixture
+def network_store(folder: Path, lock: OwnerLock) -> Iterator[ProjectStore]:
+    """A store in a folder that is recognised as a network share: a rollback journal."""
+    owned = ProjectStore.open_owner(folder, lock, network=True)
+    assert owned.journal_mode == "delete"
+    yield owned
+    owned.close()
+
+
+def test_a_rollback_journal_reads_a_page_at_a_commit_and_never_the_whole_file(
+    folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every commit writes the file there, so a hash of it at every commit read the whole
+    store each time: 426 ms at 1 GB on an internal drive, and seconds on a share."""
+    hashes = count_hashes(monkeypatch)
+    store = ProjectStore.open_owner(folder, lock, network=True)
+    for number in range(30):
+        put_a_value(store, number)
+        commit_one(store)
+    assert hashes == []  # not at open, and not at a commit
+    path = db_path(folder)
+    assert store._seal == store_module._header_fingerprint(path)
+    assert store._stamp == store._stat_stamp()
+    assert store.check() is None and store.rev == 30
+    store.close()
+
+
+def test_a_commit_that_does_not_move_the_stamp_is_still_known_to_a_rollback_journal_owner(
+    folder: Path, lock: OwnerLock
+) -> None:
+    """The fingerprint is taken after every commit, not only after one that moved the stamp:
+    where times count whole seconds a commit that rewrites the same pages leaves the size
+    and the time as they were."""
+    store = ProjectStore.open_owner(folder, lock, network=True)
+    path = db_path(folder)
+
+    def frozen_clock(sql: str, run: Callable[[], sqlite3.Cursor]) -> sqlite3.Cursor:
+        if sql != "COMMIT":
+            return run()
+        before = path.stat()
+        cursor = run()
+        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+        return cursor
+
+    store._db = Around(store._db, frozen_clock)  # type: ignore[assignment, arg-type]
+    for number in range(1, 6):
+        put_a_value(store, number)
+    stamp = path.stat()
+    os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns + 5_000_000_000))  # a touch
+    put_a_value(store, 6)  # the commit after the touch is not refused
+    assert store.check() is None
+    store.close()
+    lock.release()
+    again = OwnerLock(folder)
+    again.acquire()
+    reopened = ProjectStore.open_owner(folder, again, network=True)
+    assert reopened.state_rev == 6
+    reopened.close()
+    again.release()
+
+
+@pytest.mark.parametrize("how", ["touch", "attribute", "touch_and_attribute"])
+def test_a_touch_or_an_attribute_does_not_stop_a_rollback_journal_owner(
+    folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    hashes = count_hashes(monkeypatch)
+    store = ProjectStore.open_owner(folder, lock, network=True)
+    for _ in range(5):
+        commit_one(store)
+    path = db_path(folder)
+    before = path.stat()
+    if "attribute" in how:
+        set_an_attribute(path)
+    if "touch" in how:
+        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns + 5_000_000_000))
+    assert store.check() is None
+    for _ in range(3):
+        commit_one(store)
+    assert store.check() is None and store.rev == 8
+    assert hashes == []
+    store.close()
+
+
+def test_an_older_copy_written_over_a_rollback_journal_store_stops_the_owner(
+    folder: Path, lock: OwnerLock
+) -> None:
+    """Another copy of the store differs in the change counter, which SQLite raises at each
+    commit."""
+    store = ProjectStore.open_owner(folder, lock, network=True)
+    for _ in range(3):
+        commit_one(store)
+    path = db_path(folder)
+    older = path.read_bytes()
+    for _ in range(3):
+        commit_one(store)
+    with path.open("r+b") as target:
+        target.write(older)
+        target.truncate()
+    with pytest.raises(StoreReadOnly) as refused:
+        commit_one(store)
+    assert refused.value.reason == "replaced"
+    store.close()
+    assert path.read_bytes() == older  # and the owner wrote nothing into it
+
+
+def test_another_project_written_over_a_rollback_journal_store_stops_the_owner(
+    folder: Path, lock: OwnerLock, tmp_path: Path
+) -> None:
+    store = ProjectStore.open_owner(folder, lock, network=True)
+    commit_one(store)
+    other = tmp_path / "other"
+    other.mkdir()
+    create_layout(other)
+    other_lock = OwnerLock(other)
+    other_lock.acquire()
+    other_store = ProjectStore.open_owner(other, other_lock, network=True)
+    for _ in range(4):  # a project with as many commits as this one is not told apart
+        commit_one(other_store)
+    other_store.close()
+    other_lock.release()
+    with db_path(other).open("rb") as source, db_path(folder).open("r+b") as target:
+        target.write(source.read())
+        target.truncate()
+    with pytest.raises(StoreReadOnly) as refused:
+        commit_one(store)
+    assert refused.value.reason == "replaced"
+    store.close()
+
+
+def test_the_header_fingerprint_is_the_counter_the_page_count_and_the_hash_of_page_1(
+    tmp_path: Path,
+) -> None:
+    page = 4096
+    header = bytearray(page * 3)
+    header[16:18] = page.to_bytes(2, "big")
+    header[24:28] = (7).to_bytes(4, "big")
+    header[28:32] = (3).to_bytes(4, "big")
+    path = tmp_path / "file"
+    path.write_bytes(header)
+    fingerprint = store_module._header_fingerprint(path)
+    assert fingerprint == f"7:3:{hashlib.sha256(bytes(header[:page])).hexdigest()}"
+    counter = bytearray(header)
+    counter[27] = 8  # the counter alone
+    path.write_bytes(counter)
+    assert store_module._header_fingerprint(path) != fingerprint
+    pages = bytearray(header)
+    pages[31] = 4  # the page count alone
+    path.write_bytes(pages)
+    assert store_module._header_fingerprint(path) != fingerprint
+    first = bytearray(header)
+    first[page - 1] = 1  # the last byte of page 1
+    path.write_bytes(first)
+    assert store_module._header_fingerprint(path) != fingerprint
+    second = bytearray(header)
+    second[page] = 1  # page 2: not read, and the limit that the docstring names
+    path.write_bytes(second)
+    assert store_module._header_fingerprint(path) == fingerprint
+
+
+def test_the_header_fingerprint_reads_a_page_of_65536_bytes_when_the_header_says_1(
+    tmp_path: Path,
+) -> None:
+    header = bytearray(70_000)
+    header[16:18] = (1).to_bytes(2, "big")  # SQLite writes 65536 as 1
+    path = tmp_path / "file"
+    path.write_bytes(header)
+    fingerprint = store_module._header_fingerprint(path)
+    inside = bytearray(header)
+    inside[65_000] = 1
+    path.write_bytes(inside)
+    assert store_module._header_fingerprint(path) != fingerprint
+    beyond = bytearray(header)
+    beyond[66_000] = 1
+    path.write_bytes(beyond)
+    assert store_module._header_fingerprint(path) == fingerprint
+
+
 def test_a_file_overwritten_after_the_commit_is_not_checkpointed_into(
     folder: Path, lock: OwnerLock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
