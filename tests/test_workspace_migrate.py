@@ -35,6 +35,7 @@ from legacy_data import (
 from isd_studio import service_secret
 from isd_studio.bench import dataset_fingerprint
 from isd_studio.workspace import migrate as migrate_module
+from isd_studio.workspace.installation import installation_id
 from isd_studio.workspace.legacy import LegacyReader
 from isd_studio.workspace.migrate import (
     STEPS,
@@ -42,6 +43,8 @@ from isd_studio.workspace.migrate import (
     MigrationError,
     Migrator,
     ServiceRunning,
+    installation_tag,
+    temporary_name,
 )
 from isd_studio.workspace.registry import Registry, RegistryError, UnknownProject
 from isd_studio.workspace.store import ProjectStore
@@ -637,10 +640,11 @@ def test_a_temporary_folder_of_another_project_or_made_by_someone_else_is_left_a
     v1: V1Data, parent: Path
 ) -> None:
     parent.mkdir()
-    other = parent / f".isd-migrating-{v1.ids['beta']}-0123456789ab"
+    mine = installation_id(v1.data_dir)
+    other = parent / temporary_name(mine, v1.ids["beta"], "0123456789ab")
     other.mkdir()
     (other / "file").write_text("x")
-    lookalike = parent / f".isd-migrating-{v1.ids['alpha']}-0123456789ab"
+    lookalike = parent / temporary_name(mine, v1.ids["alpha"], "0123456789ab")
     (lookalike / "papers").mkdir(parents=True)
     (lookalike / "papers" / "mine.txt").write_text("mine")
     done = migrate(v1, parent)
@@ -1111,3 +1115,254 @@ def test_a_folder_of_version_1_that_cannot_be_listed_is_a_warning(
     finally:
         hidden.chmod(0o700)
     assert any("closed could not be listed" in w for w in done.warnings)
+
+
+# Two data folders of one account, one parent --------------------------------------------
+
+
+def mentions_a_temporary_folder(done: Migrated) -> bool:
+    return any(".isd-migrating-" in warning for warning in done.warnings)
+
+
+def second_data_folder(
+    v1: V1Data, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> V1Data:
+    """Version 1.0 data of a second installation, whose project 1 is the first's project 1."""
+    other = tmp_path / "other-data"
+    monkeypatch.setenv("ISD_STUDIO_DATA_DIR", str(other))
+    made = build_v1(other, tmp_path / "other-outside")
+    Registry(other).entries()
+    monkeypatch.setenv("ISD_STUDIO_DATA_DIR", str(v1.data_dir))
+    assert made.ids["alpha"] == v1.ids["alpha"]  # the same number in both data folders
+    assert installation_id(other) != installation_id(v1.data_dir)
+    return made
+
+
+@pytest.mark.parametrize("step", ["runs_written", "synced", "store_closed"])
+def test_two_data_folders_migrating_into_one_parent_do_not_take_each_others_folder(
+    v1: V1Data,
+    parent: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    step: str,
+) -> None:
+    """Before: B found A's temporary folder (the marker named project 1, which is both) and
+    removed it while A was still building, and A's rename failed."""
+    other = second_data_folder(v1, tmp_path, monkeypatch)
+    seen: dict[str, Any] = {}
+
+    def hook(name: str) -> None:
+        if name != step:
+            return
+        mine = [p for p in parent.iterdir() if p.name.startswith(".isd-migrating-")]
+        assert len(mine) == 1  # A's, in the middle of its build
+        seen["temp"] = mine[0]
+        seen["b"] = Migrator(other.data_dir, services=list).migrate(
+            other.ids["alpha"], parent
+        )
+        assert mine[0].is_dir() and (mine[0] / ".isd" / "migrating.json").is_file()
+        assert not mentions_a_temporary_folder(seen["b"])  # A's was not even looked at
+
+    a = Migrator(v1.data_dir, hook=hook, answers=lambda port: True).migrate(
+        v1.ids["alpha"], parent
+    )
+    b = seen["b"]
+    assert a.created and b.created and a.entry.uuid != b.entry.uuid
+    assert sorted(p.name for p in parent.iterdir()) == ["Alpha", "Alpha (1)"]
+    assert a.entry.folder != b.entry.folder
+    for done in (a, b):
+        assert len(rows(done.entry.folder, "SELECT * FROM datasets")) == 2
+        assert len(rows(done.entry.folder, "SELECT * FROM artifacts")) == 6
+        assert not (done.entry.folder / ".isd" / "migrating.json").exists()
+    assert Registry(v1.data_dir).entry(v1.ids["alpha"]).folder == a.entry.folder  # type: ignore[union-attr]
+    assert Registry(other.data_dir).entry(other.ids["alpha"]).folder == b.entry.folder  # type: ignore[union-attr]
+
+
+def test_a_temporary_folder_of_another_installation_is_neither_removed_nor_mentioned(
+    v1: V1Data, parent: Path
+) -> None:
+    parent.mkdir()
+    foreign = parent / temporary_name(
+        "ffffffff-aaaa-bbbb-cccc-000000000000", v1.ids["alpha"], "0123456789ab"
+    )
+    (foreign / ".isd").mkdir(parents=True)
+    (foreign / ".isd" / "migrating.json").write_text(
+        json.dumps({"legacy_id": v1.ids["alpha"], "installation": "ffffffff-aaaa"})
+    )
+    (foreign / "data.csv").write_text("theirs")
+    done = migrate(v1, parent)
+    assert (foreign / "data.csv").read_text() == "theirs"
+    assert not mentions_a_temporary_folder(done)
+    assert installation_tag("ffffffff-aaaa-bbbb-cccc-000000000000") == "ffffffff"
+    assert installation_tag("") == "00000000"
+
+
+def test_a_marker_of_another_installation_in_a_folder_with_this_ones_name_is_left_alone(
+    v1: V1Data, parent: Path
+) -> None:
+    parent.mkdir()
+    name = temporary_name(installation_id(v1.data_dir), v1.ids["alpha"], "0123456789ab")
+    folder = parent / name
+    (folder / ".isd").mkdir(parents=True)
+    (folder / ".isd" / "migrating.json").write_text(
+        json.dumps({"legacy_id": v1.ids["alpha"], "installation": "someone-else"})
+    )
+    (folder / "data.csv").write_text("theirs")
+    done = migrate(v1, parent)
+    assert (folder / "data.csv").read_text() == "theirs"
+    assert any(name in w and "could not be recognised" in w for w in done.warnings)
+
+
+# A kill at any point leaves a folder that is recognised ----------------------------------
+
+
+def leftover(v1: V1Data, parent: Path, state: str) -> Path:
+    """The folder a kill leaves at each point of making and of removing one."""
+    parent.mkdir(exist_ok=True)
+    name = temporary_name(installation_id(v1.data_dir), v1.ids["alpha"], "0123456789ab")
+    folder = parent / name
+    isd = folder / ".isd"
+    marker = json.dumps(
+        {
+            "legacy_id": v1.ids["alpha"],
+            "installation": installation_id(v1.data_dir),
+            "pid": 1,
+        }
+    )
+    folder.mkdir()
+    if state == "folder only":
+        return folder
+    isd.mkdir()
+    if state == "isd folder only":
+        return folder
+    if state == "marker being written":
+        (isd / "migrating.json.part").write_text(marker[:20])
+    elif state == "marker not whole (an older order)":
+        (isd / ".gitignore").write_text("x")
+        (isd / "migrating.json").write_text("")
+    elif state == "layout but no marker (an older order)":
+        (isd / ".gitignore").write_text("x")
+    elif state == "marker whole, nothing else":
+        (isd / "migrating.json").write_text(marker)
+    elif state == "removal: only the marker left":
+        (isd / "migrating.json").write_text(marker)
+        (folder / "data").mkdir()
+    elif state == "removal: marker gone, folders left":
+        (folder / "data").mkdir()
+        (isd / "runs" / "01H").mkdir(parents=True)
+    else:
+        raise AssertionError(state)
+    return folder
+
+
+STATES = [
+    "folder only",
+    "isd folder only",
+    "marker being written",
+    "marker not whole (an older order)",
+    "layout but no marker (an older order)",
+    "marker whole, nothing else",
+    "removal: only the marker left",
+    "removal: marker gone, folders left",
+]
+
+
+@pytest.mark.parametrize("state", STATES)
+def test_every_folder_a_kill_can_leave_is_recognised_and_removed_without_a_word(
+    v1: V1Data, parent: Path, state: str
+) -> None:
+    folder = leftover(v1, parent, state)
+    done = migrate(v1, parent)
+    assert not mentions_a_temporary_folder(done) and not folder.exists()
+    check_finished(v1, parent, done)
+
+
+def test_a_folder_that_holds_something_of_the_persons_is_not_recognised_whatever_it_is_called(
+    v1: V1Data, parent: Path
+) -> None:
+    folder = leftover(v1, parent, "layout but no marker (an older order)")
+    (folder / "notes.txt").write_text("mine")
+    done = migrate(v1, parent)
+    assert (folder / "notes.txt").read_text() == "mine"
+    assert any("could not be recognised" in w for w in done.warnings)
+
+
+KILL_IN_REMOVAL = """
+import os, sys
+from pathlib import Path
+from isd_studio.workspace import migrate as module
+
+stop = sys.argv[2]
+real_unlink, real_rmdir = Path.unlink, Path.rmdir
+state = {"marker_gone": False}
+
+def unlink(self, *args, **kwargs):
+    if stop == "before the marker" and self.name == "migrating.json":
+        os._exit(9)
+    real_unlink(self, *args, **kwargs)
+    if self.name == "migrating.json":
+        state["marker_gone"] = True
+        if stop == "after the marker":
+            os._exit(9)
+
+Path.unlink = unlink
+module._remove_temporary(Path(sys.argv[1]))
+"""
+
+
+@pytest.mark.parametrize("stop", ["before the marker", "after the marker"])
+def test_a_removal_killed_before_or_after_the_marker_goes_is_finished_by_the_next_run(
+    v1: V1Data, parent: Path, stop: str
+) -> None:
+    """Of the three kills that matter, the first two are in the table above (while the
+    marker is written; after the layout and before the marker, in the older order). This
+    is the third: inside the removal, with a real process killed at that point."""
+
+    def hook(name: str) -> None:
+        if name == "synced":
+            raise KeyboardInterrupt  # not an Exception: the run's cleanup leaves the folder
+
+    with pytest.raises(KeyboardInterrupt):
+        migrate(v1, parent, hook=hook)
+    (folder,) = list(parent.glob(".isd-migrating-*"))
+    assert (folder / ".isd" / "migrating.json").is_file() and (folder / "data").is_dir()
+    child = subprocess.run(
+        [sys.executable, "-c", KILL_IN_REMOVAL, str(folder), stop],
+        capture_output=True,
+        timeout=120,
+        check=False,
+    )
+    assert child.returncode == 9, child.stderr.decode()
+    assert folder.exists()  # the kill left it, with or without the marker
+    assert (folder / ".isd" / "migrating.json").exists() == (
+        stop == "before the marker"
+    )
+    done = migrate(v1, parent)
+    assert not mentions_a_temporary_folder(done) and not folder.exists()
+    check_finished(v1, parent, done)
+
+
+def test_the_marker_is_written_whole_under_another_name_before_anything_else_is_in_the_folder(
+    v1: V1Data, parent: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A marker that a kill leaves empty or partial, with the rest of the folder made, is a
+    folder nobody can tell is migration's. So it is renamed into place whole, and first."""
+    real = os.replace
+    seen: list[tuple[str, str, list[str]]] = []
+
+    def replace(source: Any, target: Any) -> None:
+        source, target = Path(source), Path(target)
+        if target.name == "migrating.json":
+            inside = sorted(
+                p.relative_to(source.parent.parent).as_posix()
+                for p in source.parent.parent.rglob("*")
+            )
+            seen.append((source.name, target.name, inside))
+        real(source, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", replace)
+        migrate(v1, parent)
+    assert seen == [
+        ("migrating.json.part", "migrating.json", [".isd", ".isd/migrating.json.part"])
+    ]

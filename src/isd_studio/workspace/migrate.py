@@ -6,14 +6,16 @@ folder beside its target, renamed into place, and registered last, so that an in
 migration is simply redone.
 
 What is on disk after each step, for a project ``P`` migrated into the folder ``parent``
-(``T`` is ``parent/.isd-migrating-<P>-<random>``, ``F`` is the final folder):
+(``T`` is ``parent/.isd-migrating-<I>-<P>-<random>``, ``I`` being the first eight letters
+or digits of this installation's ID, and ``F`` is the final folder):
 
 ====  ===============================================  ======================================
 Step  What happened                                    A crash here leaves
 ====  ===============================================  ======================================
 1     the lock ``<data>/migration/<P>.lock`` is held    only the empty lock file
 2     leftovers of a crashed run are removed           nothing of the person's, only ``T``
-3     ``T`` and ``T/.isd/migrating.json`` are made      an unregistered ``T``
+3     ``T/.isd/migrating.json`` is written whole and    an unregistered ``T``
+      renamed into place, then ``.isd/.gitignore``
 4     ``project.json``, with a new UUID                 an unregistered ``T``
 5     datasets, records, experiments (one SQLite       the same, a store with no revision
       transaction on ``T``'s own store) and ``data/``
@@ -27,11 +29,20 @@ Step  What happened                                    A crash here leaves
 13    the registry row is written                       a registered project
 ====  ===============================================  ======================================
 
-The next run removes a ``T`` it recognises (its name, and a marker naming the project),
-finds a complete ``F`` that is not registered by its ``project.json`` (this installation,
-``legacy_id`` of this project) and only registers it, or builds again. Nothing is deleted
-that migration did not make, and a folder with a name migration might have chosen that
-holds something else is left alone: another name is chosen.
+The next run removes a ``T`` it recognises (its name, which holds this installation, and a
+marker that names this installation and the project), finds a complete ``F`` that is not
+registered by its ``project.json`` (this installation, ``legacy_id`` of this project) and
+only registers it, or builds again. Two data folders of one account may migrate into one
+parent, each with a project of the same number, and neither touches the other's ``T``.
+Nothing is deleted that migration did not make, and a folder with a name migration might
+have chosen that holds something else is left alone: another name is chosen.
+
+**Being killed at any point.** The marker is written whole (a temporary name inside ``T``,
+renamed) before anything else is in ``T`` but ``.isd/``, and a ``T`` is removed by taking
+everything but the marker first, then the marker, then the folders. So a kill leaves either
+a ``T`` with a marker, or one that holds nothing but what migration writes before the marker
+(an empty folder, ``.isd/.gitignore``, a marker that is empty or partial): all of which are
+recognised.
 
 **What is not read.** A v1 service writes while it runs, so migration refuses to start,
 and checks again before the rename, while a record of a running service without the
@@ -42,6 +53,7 @@ queue and the files under ``artifacts/``. The data-directory copies of probes an
 remain where the stored job results point.
 """
 
+import contextlib
 import csv
 import errno
 import hashlib
@@ -112,7 +124,11 @@ STEPS: Final = (
 
 LOCK_FOLDER: Final = "migration"
 MARKER: Final = "migrating.json"
-_TEMPORARY = re.compile(r"\.isd-migrating-(\d+)-[0-9a-f]{12}")
+_TEMPORARY = re.compile(r"\.isd-migrating-([0-9a-z]{8})-(\d+)-[0-9a-f]{12}")
+_BEFORE_THE_MARKER = frozenset({".isd/.gitignore", ".isd/migrating.json"})
+"""The files a ``T`` may hold when it has no readable marker: what migration writes before
+the marker is whole (``.gitignore`` of an older order, a marker that is empty or partial)."""
+_MARKER_PART = MARKER + ".part"
 _COPY_BLOCK: Final = 1 << 20
 _STUDIO: Final = {"kind": "studio"}
 _UNKNOWN: Final = {"kind": "unknown"}
@@ -120,6 +136,18 @@ _UNKNOWN: Final = {"kind": "unknown"}
 RUNTIME_STOPPED: Final = "Runtime stopped before completion"
 """What version 1.0's own recovery writes for a job whose process is gone."""
 _CANDIDATES: Final = 99
+
+
+def installation_tag(installation: str) -> str:
+    """The first eight letters or digits of an installation's ID: what a temporary folder's
+    name says about whose it is, so that two installations that migrate into one parent never
+    take each other's for their own."""
+    letters = re.sub(r"[^0-9a-z]", "", installation.lower())
+    return (letters + "0" * 8)[:8]
+
+
+def temporary_name(installation: str, project_id: int, token: str) -> str:
+    return f".isd-migrating-{installation_tag(installation)}-{project_id}-{token}"
 
 
 class MigrationError(RuntimeError):
@@ -242,7 +270,9 @@ class Migrator:
             entry = self.registry.adopt(project_id, info_uuid, folder, lineage, rev)
             self._step("registered")
             return Migrated(entry, True, warnings)
-        temp = parent / f".isd-migrating-{project_id}-{secrets.token_hex(6)}"
+        temp = parent / temporary_name(
+            self.installation, project_id, secrets.token_hex(6)
+        )
         try:
             made = self._build(temp, project_id, name, parent, warnings)
             self._refuse_while_v1_runs()  # one may have started while this was built
@@ -323,12 +353,19 @@ class Migrator:
         """Remove temporary folders of this project that a crashed run left."""
         for path in sorted(parent.iterdir()):
             found = _TEMPORARY.fullmatch(path.name)
-            if found is None or int(found.group(1)) != project_id:
-                continue
+            if (
+                found is None
+                or found.group(1) != installation_tag(self.installation)
+                or int(found.group(2)) != project_id
+            ):
+                continue  # not this installation's, or another project's
             if not self._ours(path, project_id):
-                warnings.append(f"{path} was left alone: it is not what migration made")
+                warnings.append(
+                    f"{path} was left alone: it could not be recognised as what "
+                    "migration made"
+                )
                 continue
-            shutil.rmtree(path)
+            _remove_temporary(path)
 
     def _remove_copies(self, project_id: int) -> None:
         """Remove the private copies of this project's rows that a killed run left in the
@@ -342,25 +379,35 @@ class Migrator:
         for path in leftovers:
             shutil.rmtree(path, ignore_errors=True)
 
-    @staticmethod
-    def _ours(path: Path, project_id: int) -> bool:
+    def _ours(self, path: Path, project_id: int) -> bool:
+        """Whether ``path`` is a temporary folder this installation made for this project:
+        its marker says so, or it has no marker that can be read and holds nothing but what
+        is written before the marker (a kill at any point leaves one or the other)."""
         try:
             if not stat.S_ISDIR(path.lstat().st_mode):
                 return False
             marker = path / ISD_FOLDER / MARKER
+            document = None
             if marker.is_file() and not marker.is_symlink():
-                document = json.loads(marker.read_text(encoding="utf-8"))
-                return bool(document.get("legacy_id") == project_id)
-            # No marker yet: a crash between making the folder and writing it.
-            return not any(files for _, _, files in os.walk(path, followlinks=False))
-        except (OSError, ValueError, AttributeError):
+                try:
+                    document = json.loads(marker.read_text(encoding="utf-8"))
+                except ValueError:
+                    # Empty or partial: written by a kill, or by an older order.
+                    document = None
+            if isinstance(document, dict):
+                return bool(
+                    document.get("legacy_id") == project_id
+                    and document.get("installation") == self.installation
+                )
+            return _holds_only_what_precedes_the_marker(path)
+        except (OSError, ValueError):
             return False
 
     def _discard(self, temp: Path, project_id: int) -> None:
         """Remove the folder this run made, when it failed and it is still there."""
         try:
             if temp.exists() and self._ours(temp, project_id):
-                shutil.rmtree(temp)
+                _remove_temporary(temp)
         except OSError:
             log.warning("Could not remove %s; the next run does", temp, exc_info=True)
 
@@ -370,12 +417,25 @@ class Migrator:
         self, temp: Path, project_id: int, name: str, parent: Path, warnings: list[str]
     ) -> _Built:
         temp.mkdir()
-        create_layout(temp)
-        marker = temp / ISD_FOLDER / MARKER
-        with marker.open("x", encoding="utf-8") as stream:
-            json.dump({"legacy_id": project_id, "pid": os.getpid()}, stream)
+        isd = temp / ISD_FOLDER
+        isd.mkdir()
+        # The marker first, and whole or not there: written under another name and renamed,
+        # so that a kill leaves no folder that is ours and cannot be told so.
+        part = isd / _MARKER_PART
+        with part.open("x", encoding="utf-8") as stream:
+            json.dump(
+                {
+                    "legacy_id": project_id,
+                    "installation": self.installation,
+                    "pid": os.getpid(),
+                },
+                stream,
+            )
             stream.flush()
             os.fsync(stream.fileno())
+        os.replace(part, isd / MARKER)
+        _sync_folder(isd)
+        create_layout(temp)
         self._step("folder_made")
         project_uuid = str(uuidlib.uuid4())
         write_info(
@@ -842,6 +902,45 @@ def _parse(text: str) -> Any:
         return json.loads(text)
     except ValueError:
         return {"text": text}
+
+
+def _holds_only_what_precedes_the_marker(path: Path) -> bool:
+    """Folders, ``.isd/.gitignore``, and a marker or its temporary file that may be empty or
+    partial: nothing else, and no link."""
+    for current, folders, files in os.walk(path, followlinks=False):
+        for name in folders:
+            if (Path(current) / name).is_symlink():
+                return False
+        for name in files:
+            relative = (Path(current) / name).relative_to(path).as_posix()
+            if (
+                relative not in _BEFORE_THE_MARKER
+                and relative != f"{ISD_FOLDER}/{_MARKER_PART}"
+            ):
+                return False
+    return True
+
+
+def _remove_temporary(path: Path) -> None:
+    """Remove a temporary folder so that a kill at any point leaves one that is still
+    recognised: every file and folder but the marker first, then the marker, then the two
+    folders that are left. Links are removed, never followed."""
+    marker = path / ISD_FOLDER / MARKER
+    for current, folders, files in os.walk(path, topdown=False, followlinks=False):
+        here = Path(current)
+        for name in files:
+            if here / name != marker:
+                (here / name).unlink()
+        for name in folders:
+            child = here / name
+            if child.is_symlink():
+                child.unlink()
+            elif child != marker.parent:
+                child.rmdir()
+    marker.unlink(missing_ok=True)
+    with contextlib.suppress(FileNotFoundError):  # a kill before ``.isd`` was made
+        marker.parent.rmdir()
+    path.rmdir()
 
 
 def _sync_tree(root: Path) -> None:
