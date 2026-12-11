@@ -849,3 +849,30 @@ def test_the_owners_own_checkpoints_are_not_taken_for_an_overwrite(
             change.put(f"k{number}", {"v": "x" * 2000})
         commit_one(store)
     assert store.check() is None and store.rev == 30
+
+
+def test_closing_does_not_wait_for_a_reader_and_says_when_the_wal_stayed(
+    folder: Path, lock: OwnerLock, caplog: pytest.LogCaptureFixture
+) -> None:
+    import threading
+    import time
+
+    store = ProjectStore.open_owner(folder, lock)
+    commit_one(store)
+    reader = sqlite3.connect(
+        store_module._uri(db_path(folder), "ro"), uri=True, isolation_level=None
+    )
+    reader.execute("BEGIN")
+    reader.execute("SELECT COUNT(*) FROM revisions").fetchone()  # an older snapshot
+    commit_one(store)  # so the checkpoint has frames the reader's snapshot blocks
+    started = time.monotonic()
+    closer = threading.Thread(target=store.close, daemon=True)
+    with caplog.at_level("WARNING"):
+        closer.start()
+        closer.join(10)
+    try:
+        assert not closer.is_alive(), "close() waited for the reader (about 200 s)"
+        assert time.monotonic() - started < 5
+        assert "could not be truncated" in caplog.text
+    finally:
+        reader.close()

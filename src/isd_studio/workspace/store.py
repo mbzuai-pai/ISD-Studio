@@ -290,6 +290,9 @@ def _inspect(path: Path) -> StoreInfo | None:
         raise NotAStore(f"{path} has no usable lineage") from exc
 
 
+_CLOSE_BUSY_MS: Final = 50
+_CLOSE_TRIES: Final = 10
+_CLOSE_PAUSE: Final = 0.05
 _MODE_ATTEMPTS: Final = 10
 _MODE_PAUSE: Final = 0.1
 
@@ -836,24 +839,36 @@ class ProjectStore:
 
     def close(self) -> None:
         """Checkpoint the WAL with truncation, so that the project is ``studio.sqlite3``
-        alone, and close. A replaced or modified file is not touched."""
+        alone, and close. A replaced or modified file is not touched.
+
+        It does not wait for readers: a reader that holds an older snapshot keeps the WAL
+        from being truncated, which is logged, and the next owner's close tries again.
+        """
         with self._lock:
             db = self._db
             if db is None:
                 return
             try:
                 if self._reason is None and self._find_replacement() is None:
-                    for _ in range(20):
-                        busy = db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[
-                            0
-                        ]
-                        if not busy:
-                            break
-                        time.sleep(0.05)
+                    self._truncate_wal(db)
             finally:
                 self._db = None
                 self._reason = self._reason or "closed"
                 db.close()
+
+    def _truncate_wal(self, db: sqlite3.Connection) -> None:
+        # The connection's busy timeout (10 s) applies to each of the tries below while a
+        # reader holds an older snapshot: twenty tries then took more than three minutes.
+        db.execute(f"PRAGMA busy_timeout = {_CLOSE_BUSY_MS}")
+        for _ in range(_CLOSE_TRIES):
+            if not db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
+                return
+            time.sleep(_CLOSE_PAUSE)
+        log.warning(
+            "The write-ahead log of %s could not be truncated because a reader holds "
+            "it: the project is not studio.sqlite3 alone until it is closed again",
+            self.path,
+        )
 
 
 def _lineage(db: sqlite3.Connection) -> str:
