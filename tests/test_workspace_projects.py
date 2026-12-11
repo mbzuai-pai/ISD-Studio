@@ -1499,3 +1499,58 @@ def test_a_folder_that_holds_another_project_than_the_one_registered_there_says_
         assert projects.open(old).events == ["registered"]
     finally:
         other.close()
+
+
+@pytest.mark.parametrize("opened_first", ["the backup", "the moved folder"])
+def test_when_a_backup_and_the_moved_project_are_both_opened_the_first_one_keeps_the_identity(
+    projects: Projects, work: Path, opened_first: str
+) -> None:
+    """Case G of the review: a project at revision 5 is moved, and a backup of it at
+    revision 2 is restored into another folder. Nothing is lost in either order."""
+    project = projects.create("lab", work)
+    for _ in range(2):
+        commit(project)
+    projects.close()
+    backup = work / "backup"
+    shutil.copytree(project.folder / ".isd", backup)  # revision 2
+    again = projects.open(project.folder)
+    for _ in range(3):
+        commit(again)  # revision 5
+    projects.close()
+    moved = move_aside(project.folder, work / "moved")
+    restored = work / "restored"
+    shutil.copytree(moved, restored, ignore=shutil.ignore_patterns(".isd"))
+    shutil.copytree(backup, restored / ".isd")
+    first, second = (
+        (restored, moved) if opened_first == "the backup" else (moved, restored)
+    )
+    kept = projects.open(first)
+    assert kept.uuid == project.uuid and kept.project_id == project.project_id
+    expected = ["moved", "restored"] if first == restored else ["moved"]
+    assert kept.events == expected
+    projects.close()
+    later = projects.open(second)  # the one opened second is the copy
+    assert later.events == ["copied"] and later.uuid != project.uuid
+    assert later.project_id != project.project_id
+    assert later.info.copied_from == project.uuid
+    assert {kept.store.rev, later.store.rev} <= {2, 5}  # nothing was lost or changed
+    assert (kept.store.rev, later.store.rev) == (
+        (2, 5) if first == restored else (5, 2)
+    )
+
+
+def test_a_copy_opened_while_the_original_is_out_of_reach_takes_its_identity(
+    projects: Projects, work: Path
+) -> None:
+    """An unplugged drive reads as a folder that is gone, which is what a move looks like."""
+    original = projects.create("lab", work)
+    projects.close()
+    copy_folder = work / "copy"
+    shutil.copytree(original.folder, copy_folder)
+    away = move_aside(original.folder, work / "unplugged")
+    taken = projects.open(copy_folder)  # the original is not there to compare with
+    assert taken.events == ["moved"] and taken.project_id == original.project_id
+    projects.close()
+    move_aside(away, original.folder)  # the drive is back
+    back = projects.open(original.folder)
+    assert back.events == ["copied"] and back.project_id != original.project_id
