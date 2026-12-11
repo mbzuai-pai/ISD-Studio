@@ -112,7 +112,7 @@ export function ConfirmPanel({
 			)}
 		>
 			<div className="grid gap-2">
-				<Title className="text-[15px] font-medium leading-snug">
+				<Title className="text-base font-medium leading-snug">
 					{content.title}
 				</Title>
 				<Description className="grid gap-2 text-sm">
@@ -272,7 +272,7 @@ export function ConfirmDialog({
 				<DialogPrimitive.Overlay
 					// A press on the scrim moves no focus: while the action works it does nothing at all.
 					onMouseDown={(event) => event.preventDefault()}
-					className="fixed inset-0 z-50 bg-scrim data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 duration-150"
+					className="fixed inset-0 z-50 bg-scrim data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 duration-(--motion-duration)"
 				/>
 				<DialogPrimitive.Content
 					role="alertdialog"
@@ -299,7 +299,7 @@ export function ConfirmDialog({
 						const back = target?.isConnected ? target : opener.current;
 						if (back?.isConnected) focusWithRing(back);
 					}}
-					className="fixed left-1/2 top-[20%] z-50 -translate-x-1/2 outline-none data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 duration-150"
+					className="fixed left-1/2 top-[20%] z-50 -translate-x-1/2 outline-none data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 duration-(--motion-duration)"
 					style={{ width: "min(520px, calc(100vw - 16px))" }}
 				>
 					<ConfirmPanel

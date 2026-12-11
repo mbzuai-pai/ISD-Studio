@@ -12,7 +12,7 @@ import { Crosshair, Pin, RotateCw, TriangleAlert, X } from "lucide-react";
 import { type ReactNode, useLayoutEffect, useRef } from "react";
 import { cn } from "@/lib/utils";
 import { focusAfterRemoval } from "../focus";
-import { type Actor, ActorGlyph, actorLabel } from "./actors";
+import { ActorGlyph, actorLabel, type ShownActor } from "./actors";
 import { KindIcon, type ResourceKind } from "./kinds";
 import { LoadingWord } from "./marks";
 import { PeekCard, type PeekContent, versionWord } from "./PeekCard";
@@ -67,7 +67,7 @@ export function refName({
 	state?: RefState;
 	version?: string;
 	latest?: string;
-	actor?: Extract<Actor, { kind: "agent" }>;
+	actor?: Extract<ShownActor, { kind: "agent" }>;
 	/** The selection chip: it follows the selection until it is pinned, and is kept after. */
 	following?: boolean;
 	pinned?: boolean;
@@ -137,7 +137,7 @@ export type RefChipProps = {
 	/** What it is now ("v4", or "deleted"), for the stale words. */
 	latest?: string;
 	/** An agent's mark, in one form: "Agent 1 marked RNA-001:35–52", where `label` is the record's ID. The chip is in the agent tone and has its glyph. */
-	actor?: Extract<Actor, { kind: "agent" }>;
+	actor?: Extract<ShownActor, { kind: "agent" }>;
 	/**
 	 * The tray's selection chip. While it follows the person's selection it has the leading bar, the follow glyph and the words
 	 * "Selection ·", and is named "RNA-001:35–52, follows your selection" (its tooltip: "Follows your selection until you start
@@ -173,7 +173,7 @@ export function refLabel(label: string, range?: string): string {
 }
 
 const small =
-	"inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-quiet hover:bg-ink-4 hover:text-chalk";
+	"inline-flex size-(--target-min) shrink-0 items-center justify-center rounded-sm text-quiet hover:bg-ink-4 hover:text-chalk";
 
 export function RefChip({
 	kind,
@@ -241,15 +241,20 @@ export function RefChip({
 					className,
 				)}
 			>
-				{late && (
-					<>
-						<span
-							aria-hidden
-							className="inline-block h-full w-28 animate-pulse rounded-sm bg-ink-3 forced-colors:hidden"
-						/>
-						<LoadingWord className="self-center px-1.5 text-xs" />
-					</>
-				)}
+				{/* The box is there from the first frame, so that what follows does not move when the skeleton comes after 200 ms. */}
+				<span
+					aria-hidden
+					data-slot="skeleton"
+					className={cn(
+						"relative inline-block h-full w-28 rounded-sm",
+						// Under forced colours the box keeps its room and is not drawn; the word stands for it.
+						late && "animate-pulse bg-ink-3 forced-colors:invisible",
+					)}
+				>
+					{late && (
+						<LoadingWord className="absolute inset-0 items-center px-1.5 text-xs forced-colors:visible forced-colors:flex" />
+					)}
+				</span>
 			</span>
 		);
 
@@ -271,7 +276,7 @@ export function RefChip({
 			{follows ? (
 				<Crosshair aria-hidden className="size-4 shrink-0 text-quiet" />
 			) : agent ? (
-				<ActorGlyph actor={actor as Actor} />
+				<ActorGlyph actor={actor as ShownActor} />
 			) : (
 				<KindIcon kind={iconKind} className="text-quiet" />
 			)}

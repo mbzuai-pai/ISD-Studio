@@ -8,11 +8,11 @@ import { Sparkles, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import {
-	type Actor,
 	ActorGlyph,
 	actorFillClass,
 	actorLabel,
 	agentName,
+	type ShownActor,
 } from "./actors";
 
 /**
@@ -73,7 +73,10 @@ export function LoadingWord({ className }: { className?: string }) {
 export type ChangeVerb = "changed" | "opened";
 
 /** Who did it, as a clause: "changed by Agent 1", "changed outside Studio", "opened by You". */
-export function changeName(actor: Actor, verb: ChangeVerb = "changed"): string {
+export function changeName(
+	actor: ShownActor,
+	verb: ChangeVerb = "changed",
+): string {
 	if (actor.kind === "outside")
 		return actor.reportedBy
 			? `${verb}, reported by ${agentName(actor.reportedBy)}`
@@ -82,13 +85,16 @@ export function changeName(actor: Actor, verb: ChangeVerb = "changed"): string {
 }
 
 /** The accessible name of an unseen mark: "changed by Agent 1, not yet viewed". */
-export function unseenName(actor: Actor, verb: ChangeVerb = "changed"): string {
+export function unseenName(
+	actor: ShownActor,
+	verb: ChangeVerb = "changed",
+): string {
 	return `${changeName(actor, verb)}, not yet viewed`;
 }
 
 /** The name and tooltip of an unseen mark: "Changed by Agent 1 · not yet viewed", "Opened by Agent 1 · not yet viewed". */
 export function changedTitle(
-	actor: Actor,
+	actor: ShownActor,
 	options: { unseen?: boolean; verb?: ChangeVerb } = {},
 ): string {
 	const clause = changeName(actor, options.verb);
@@ -97,7 +103,7 @@ export function changedTitle(
 }
 
 /** Whether the actor's unseen mark is a glyph: a session's, or a change that a session's runtime reported. */
-const hasGlyphMark = (actor: Actor) =>
+const hasGlyphMark = (actor: ShownActor) =>
 	actor.kind === "agent" ||
 	(actor.kind === "outside" && Boolean(actor.reportedBy));
 
@@ -115,7 +121,7 @@ export function UnseenMark({
 	className,
 	decorative = false,
 }: {
-	actor: Actor;
+	actor: ShownActor;
 	verb?: ChangeVerb;
 	className?: string;
 	/** The place that holds it says the words already (a button named from it): the mark is only a picture there. */
@@ -168,7 +174,7 @@ export function HighlightBadge({
 	className,
 	decorative = false,
 }: {
-	actor: Extract<Actor, { kind: "agent" }>;
+	actor: Extract<ShownActor, { kind: "agent" }>;
 	short?: boolean;
 	className?: string;
 	/** The part that holds it says the words already (a tab named from it): the badge is only a picture there. */
@@ -205,7 +211,7 @@ export function ChangeMarker({
 	variant = "bar",
 	className,
 }: {
-	actor: Actor;
+	actor: ShownActor;
 	variant?: "bar" | "corner";
 	className?: string;
 }) {

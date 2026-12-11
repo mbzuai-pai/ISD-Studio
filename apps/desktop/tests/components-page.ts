@@ -9,7 +9,7 @@ import {
 	type Rgb,
 } from "../src/design-system/colour";
 
-/** The development server of playwright.config.ts. */
+/** The development server of playwright.config.ts: the address must match the config's, which starts the server and never reuses one. */
 export const DEV = "http://127.0.0.1:5175";
 
 export const themes = [

@@ -17,7 +17,7 @@ import {
 } from "react";
 import { cn } from "@/lib/utils";
 import { focusAfterRemoval, focusWithRing, removalCandidates } from "../focus";
-import { type Actor, actorLabel } from "./actors";
+import { actorLabel, type ShownActor } from "./actors";
 import { KindIcon, kindInfo, type ResourceKind } from "./kinds";
 import { ContextMenu, DropdownMenu, type MenuEntry } from "./Menu";
 import {
@@ -37,11 +37,11 @@ export type TabItem = {
 	/** Edits that are not saved: the close button shows a filled dot until it is pointed at or focused, and the tab's name says so. */
 	unsaved?: boolean;
 	/** Another actor opened or changed it and the person has not looked: the mark before the name. */
-	unseen?: { actor: Actor; verb?: ChangeVerb };
+	unseen?: { actor: ShownActor; verb?: ChangeVerb };
 	/** An agent pointed at it: the badge after the name. */
-	pointed?: Extract<Actor, { kind: "agent" }>;
+	pointed?: Extract<ShownActor, { kind: "agent" }>;
 	/** Who opened it: the tab's menu says. */
-	openedBy?: Actor;
+	openedBy?: ShownActor;
 };
 
 export type TabStripProps = {
@@ -325,7 +325,7 @@ export function TabStrip({
 							data-unseen={tab.unseen ? "" : undefined}
 							data-selected={selected || undefined}
 							className={cn(
-								"group/tab relative flex min-h-7 max-w-[220px] shrink-0 items-center rounded-md text-sm",
+								"group/tab relative flex min-h-(--control-min-height-sm) max-w-[220px] shrink-0 items-center rounded-md text-sm",
 								selected
 									? // The bar under the selected tab is a pseudo-element, so that forced colours can redraw it.
 										"bg-ink-2 font-medium text-chalk after:absolute after:inset-x-1 after:bottom-0 after:h-[2px] after:bg-select after:content-[''] forced-colors:after:bg-[color:Highlight]"
@@ -373,7 +373,7 @@ export function TabStrip({
 											.closest<HTMLElement>("[data-tab-id]")
 											?.scrollIntoView({ block: "nearest", inline: "nearest" });
 									}}
-									className="flex min-h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md pl-2 pr-1 text-left"
+									className="flex min-h-(--control-min-height-sm) min-w-0 flex-1 items-center gap-1.5 rounded-md pl-2 pr-1 text-left"
 								>
 									<KindIcon kind={tab.kind} className="text-quiet" />
 									{/* After the name in the page, before it on the screen: assistive technology reads the name first. */}
@@ -395,7 +395,7 @@ export function TabStrip({
 									)}
 								</button>
 							</ContextMenu>
-							<span className="relative mr-0.5 inline-flex size-6 shrink-0">
+							<span className="relative mr-0.5 inline-flex size-(--target-min) shrink-0">
 								<button
 									type="button"
 									tabIndex={-1}
@@ -409,7 +409,7 @@ export function TabStrip({
 										lastFocus.current = { id: tab.id, index };
 									}}
 									onClick={() => onClose(tab.id)}
-									className="group/close peer/close inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-quiet hover:bg-ink-4 hover:text-chalk"
+									className="group/close peer/close inline-flex size-(--target-min) shrink-0 items-center justify-center rounded-sm text-quiet hover:bg-ink-4 hover:text-chalk"
 								>
 									<X
 										aria-hidden
@@ -439,13 +439,17 @@ export function TabStrip({
 						</div>
 					);
 				})}
+				{/* The room of three tabs is there from the first frame: the strip is 1 px taller with a tab in it than without. */}
 				{status === "loading" &&
-					skeleton &&
 					[0, 1, 2].map((n) => (
 						<div
 							key={n}
 							aria-hidden
-							className="h-7 w-28 shrink-0 animate-pulse rounded-md bg-ink-3 forced-colors:hidden"
+							data-slot="skeleton"
+							className={cn(
+								"h-(--control-min-height-sm) w-28 shrink-0 rounded-md",
+								skeleton && "animate-pulse bg-ink-3 forced-colors:invisible",
+							)}
 						/>
 					))}
 				{status === "loading" && skeleton && (

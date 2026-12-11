@@ -20,7 +20,7 @@ import {
 import { cn } from "@/lib/utils";
 import { focusAfterRemoval, focusWithRing } from "../focus";
 import { removeKey } from "../shortcuts";
-import { type Actor, actorLabel } from "./actors";
+import { actorLabel, type ShownActor } from "./actors";
 import { KindIcon, type ResourceKind } from "./kinds";
 import {
 	type ChangeVerb,
@@ -56,9 +56,9 @@ export type ListRowProps = {
 	/** The one row whose resource the front tab shows: the words "in view" after its name. No bar, no weight. */
 	inView?: boolean;
 	/** Another actor changed or opened it and the person has not looked: the unseen mark before the name, and nothing else. */
-	unseen?: { actor: Actor; verb?: ChangeVerb };
+	unseen?: { actor: ShownActor; verb?: ChangeVerb };
 	/** An agent pointed at it: the badge after the name. */
-	pointed?: Extract<Actor, { kind: "agent" }>;
+	pointed?: Extract<ShownActor, { kind: "agent" }>;
 	/**
 	 * After the name and the meta: a tag or a count, as text. Not interactive: an option's children are presentational, so a
 	 * control here is not exposed and would be a second tab stop in every row. A row's actions go in its context menu; a row
@@ -322,19 +322,31 @@ export function ListRows({
 					const to = event.relatedTarget as Node | null;
 					if (to && !listRef.current?.contains(to)) lastFocus.current = null;
 				}}
-				className={cn(ready ? "grid gap-px" : "grid gap-0.5", className)}
+				className={cn(
+					"relative",
+					ready ? "grid gap-px" : "grid gap-0.5",
+					className,
+				)}
 			>
 				{ready && children}
-				{status === "loading" && skeleton && (
+				{/* Three rows of room from the first frame, so that what follows does not move when the skeleton comes after 200 ms. */}
+				{status === "loading" && (
 					<>
 						{[0, 1, 2].map((n) => (
 							<div
 								key={n}
 								aria-hidden
-								className="h-(--row-min-height) animate-pulse rounded-sm bg-ink-3 forced-colors:hidden"
+								data-slot="skeleton"
+								className={cn(
+									"h-(--row-min-height) rounded-sm",
+									// Under forced colours the box keeps its room and is not drawn; the word stands for it.
+									skeleton && "animate-pulse bg-ink-3 forced-colors:invisible",
+								)}
 							/>
 						))}
-						<LoadingWord className="px-3 py-2 text-sm" />
+						{skeleton && (
+							<LoadingWord className="absolute left-0 top-0 h-(--row-min-height) items-center px-3 text-sm forced-colors:flex" />
+						)}
 					</>
 				)}
 				{status === "empty" && (

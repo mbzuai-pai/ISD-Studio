@@ -330,7 +330,7 @@ function MenuBody({
 const contentClass = cn(
 	"z-50 min-w-[200px] max-w-[min(360px,calc(100vw-16px))] overflow-y-auto overscroll-contain rounded-lg border border-line-2 bg-ink-2 p-1 text-chalk shadow-[var(--shadow-pop)] outline-none",
 	"forced-colors:[&_svg]:text-[color:CanvasText]",
-	"data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 duration-150",
+	"data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 duration-(--motion-duration)",
 );
 const dropdownRoom = "max-h-(--radix-dropdown-menu-content-available-height)";
 const contextRoom = "max-h-(--radix-context-menu-content-available-height)";

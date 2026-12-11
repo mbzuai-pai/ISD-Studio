@@ -26,7 +26,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
-import { type Actor, ActorLabel, actorLabel } from "./actors";
+import { ActorLabel, actorLabel, type ShownActor } from "./actors";
 import { KindIcon, kindWord, type ResourceKind } from "./kinds";
 import { ErrorLine, LoadingWord } from "./marks";
 import { usePortalContainer } from "./portal";
@@ -43,7 +43,7 @@ export type PeekContent = {
 	/** Where it lives: "data/rna-001.fa". */
 	path?: string;
 	/** The last change and who made it. */
-	lastChange?: { when: string; actor: Actor };
+	lastChange?: { when: string; actor: ShownActor };
 	/** A rendering: a thumbnail, a few rows. */
 	preview?: ReactNode;
 	/** Or its first lines, as text. */
@@ -60,7 +60,7 @@ export const versionWord = (version?: string) =>
 	version ? `version ${version.replace(/^v/i, "")}` : "that version";
 
 /** Who last changed it, as a clause: "by Agent 1", "by you", "outside Studio". */
-function changedBy(actor: Actor): string {
+function changedBy(actor: ShownActor): string {
 	switch (actor.kind) {
 		case "user":
 			return "by you";

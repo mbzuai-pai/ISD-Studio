@@ -1927,3 +1927,123 @@ test.describe("list rows", () => {
 		await expect(failed.getByRole("button", { name: "Retry" })).toBeVisible();
 	});
 });
+
+// A placeholder keeps its room from the first frame (docs/design/design-system.md, section 6: a skeleton of its own shape after
+// 200 ms). The skeleton is drawn after 200 ms, so these read what follows at about 60 ms, before it, and at 450 ms, after it.
+// A run that stalled past 150 ms before the first reading says nothing and is made again.
+test.describe("loading keeps its room", () => {
+	type Reading = { early: Box; late: Box; waited: number };
+	type Box = {
+		x: number;
+		y: number;
+		width: number;
+		height: number;
+		pulses: number;
+	};
+
+	const readTwice = async (widget: Locator): Promise<Reading> =>
+		widget.evaluate(async (el) => {
+			const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+			const read = (): Box => {
+				const at = (
+					el.querySelector('[data-slot="after"]') as HTMLElement
+				).getBoundingClientRect();
+				return {
+					x: at.x,
+					y: at.y,
+					width: at.width,
+					height: at.height,
+					pulses: el.querySelectorAll(".animate-pulse").length,
+				};
+			};
+			const start = performance.now();
+			(el.querySelector("button") as HTMLElement).click();
+			await wait(60);
+			const early = read();
+			const waited = performance.now() - start;
+			await wait(450 - waited);
+			return { early, late: read(), waited };
+		});
+
+	for (const [title, what] of [
+		["Reference chips", "a reference in a sentence"],
+		["List row", "a list"],
+	] as const)
+		test(`${what}: what follows has not moved when the skeleton is drawn, and nothing pulses before it`, async ({
+			page,
+		}) => {
+			await openGallery(page);
+			const widget = section(page, DARK, title)
+				.locator('[data-slot="loads-again"]')
+				.first();
+			let read: Reading | undefined;
+			for (let attempt = 0; attempt < 5; attempt++) {
+				read = await readTwice(widget);
+				if (read.waited < 150) break;
+			}
+			if (!read || read.waited >= 150)
+				throw new Error("the page kept stalling");
+			expect(read.early.pulses, "no skeleton before 200 ms").toBe(0);
+			expect(
+				read.late.pulses,
+				"the skeleton is there after it",
+			).toBeGreaterThan(0);
+			expect(read.late.x).toBe(read.early.x);
+			expect(read.late.y).toBe(read.early.y);
+		});
+
+	test("a menu that is loading has its height from the first frame", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const trigger = section(page, DARK, "Menu").getByRole("button", {
+			name: "Loading menu",
+		});
+		let measured:
+			| {
+					early: number;
+					late: number;
+					earlyPulses: number;
+					pulses: number;
+					waited: number;
+			  }
+			| undefined;
+		for (let attempt = 0; attempt < 5; attempt++) {
+			measured = await trigger.evaluate(async (button) => {
+				const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+				const menu = () =>
+					document.querySelector('[role="menu"][aria-busy="true"]');
+				const start = performance.now();
+				// A menu opens on the press, not on the click.
+				button.dispatchEvent(
+					new PointerEvent("pointerdown", {
+						bubbles: true,
+						button: 0,
+						pointerType: "mouse",
+					}),
+				);
+				await wait(60);
+				const early = menu()?.getBoundingClientRect().height ?? -1;
+				const earlyPulses =
+					menu()?.querySelectorAll(".animate-pulse").length ?? 0;
+				const waited = performance.now() - start;
+				await wait(450 - waited);
+				const late = menu()?.getBoundingClientRect().height ?? -1;
+				const pulses = menu()?.querySelectorAll(".animate-pulse").length ?? 0;
+				document.dispatchEvent(
+					new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+				);
+				return { early, late, earlyPulses, pulses, waited };
+			});
+			await page.keyboard.press("Escape");
+			await page.waitForTimeout(100);
+			if (measured.waited < 150) break;
+		}
+		if (!measured || measured.waited >= 150)
+			throw new Error("the page kept stalling");
+		expect(measured.early).toBeGreaterThan(0);
+		expect(measured.earlyPulses, "no skeleton before 200 ms").toBe(0);
+		expect(measured.pulses).toBeGreaterThan(0);
+		expect(measured.late).toBe(measured.early);
+	});
+});

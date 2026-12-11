@@ -10,7 +10,15 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-export type Actor =
+/**
+ * Who a change is shown as. This is a display model and not the protocol's `Actor` (`workspace-protocol/types.ts`: `person`,
+ * `local`, `agent`, `studio`, with a session ID): it needs the session's number and whether the session is external, and it
+ * folds a revision's `observed_actor` into "Reported by". Mapping one to the other needs the session list, which the protocol
+ * does not hold, so the shell does it: `person` is `user`, `local` is `tool`, `agent` is `agent` with its number and
+ * `external` from the list, a `studio` revision of `files.changed` is `outside` (with `reportedBy` only when `observed_actor`
+ * is an agent: "probably", never as certain, ADR 0003 section 3) and any other `studio` is `studio`.
+ */
+export type ShownActor =
 	/** The person. */
 	| { kind: "user" }
 	/** An agent session, by its number: 1 is written "Agent 1", always, with one session as with two. `external` marks a session of an agent outside Studio. */
@@ -28,7 +36,7 @@ export function agentName(number: number): string {
 }
 
 /** How an actor is written: "You", "Agent 1", "Local tool", "Studio · job 14", "Reported by Agent 1". */
-export function actorLabel(actor: Actor): string {
+export function actorLabel(actor: ShownActor): string {
 	switch (actor.kind) {
 		case "user":
 			return "You";
@@ -46,19 +54,19 @@ export function actorLabel(actor: Actor): string {
 }
 
 /** Whether the actor takes the agent tone: only a session does, and only together with its glyph or the word "Agent". */
-export function isAgentTone(actor: Actor): boolean {
+export function isAgentTone(actor: ShownActor): boolean {
 	return actor.kind === "agent";
 }
 
 /** The class that colours the actor's glyph and words: the agent tone for a session, quieter words for the rest. */
-export function actorTextClass(actor: Actor): string {
+export function actorTextClass(actor: ShownActor): string {
 	if (actor.kind === "agent") return "text-agent";
 	if (actor.kind === "user") return "text-chalk";
 	return "text-quiet";
 }
 
 /** The class that colours the actor's bar or dot. */
-export function actorFillClass(actor: Actor): string {
+export function actorFillClass(actor: ShownActor): string {
 	return actor.kind === "agent" ? "bg-agent" : "bg-quiet";
 }
 
@@ -67,7 +75,7 @@ export function ActorGlyph({
 	actor,
 	className,
 }: {
-	actor: Actor;
+	actor: ShownActor;
 	className?: string;
 }) {
 	const Glyph = {
@@ -98,7 +106,7 @@ export function ActorLabel({
 	className,
 	label,
 }: {
-	actor: Actor;
+	actor: ShownActor;
 	className?: string;
 	/** Other words than `actorLabel(actor)`, where the place has said "changed" already ("Outside Studio" under "Last change"). */
 	label?: string;

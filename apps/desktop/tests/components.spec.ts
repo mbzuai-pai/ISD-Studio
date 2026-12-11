@@ -58,6 +58,69 @@ test.describe("colour comes from tokens", () => {
 		}
 	});
 
+	// The two places a named colour hides: an arbitrary value (`text-[color:gray]`, `bg-[gray]`) and an inline style
+	// (`style={{ color: "gray" }}`). A system colour is how forced colours is drawn and stays; `var(--token)` is a token.
+	const SYSTEM_COLOURS = new Set([
+		"Canvas",
+		"CanvasText",
+		"Highlight",
+		"HighlightText",
+		"GrayText",
+		"ButtonText",
+		"ButtonFace",
+		"LinkText",
+		"Mark",
+		"MarkText",
+		"currentColor",
+		"transparent",
+		"inherit",
+	]);
+	const namedColours = (source: string): string[] => {
+		const found: string[] = [];
+		for (const m of source.matchAll(
+			/\[(?:color|background-color):([A-Za-z]+)\]/g,
+		))
+			if (!SYSTEM_COLOURS.has(m[1])) found.push(m[0]);
+		for (const m of source.matchAll(
+			/\b(?:bg|text|border|ring|outline|fill|stroke|divide|decoration|accent|caret|shadow)-\[([A-Za-z]+)\]/g,
+		))
+			if (!SYSTEM_COLOURS.has(m[1])) found.push(m[0]);
+		for (const style of source.matchAll(/style=\{\{[\s\S]*?\}\}/g))
+			for (const m of style[0].matchAll(
+				/\b(?:color|background|backgroundColor|borderColor|outlineColor|fill|stroke)\s*:[ \t]*(?![ \t])(?!["'`]?var\()[^,}]+/g,
+			))
+				found.push(m[0].trim());
+		return found;
+	};
+
+	test("the check for a named colour catches what it is for, and leaves tokens and system colours alone", () => {
+		for (const bad of [
+			'className="text-[color:gray]"',
+			'className="bg-[gray]"',
+			'className="border-[color:rebeccapurple]"',
+			'<i style={{ color: "gray" }} />',
+			"<i style={{ background: `red` }} />",
+			'<i style={{ borderColor: "#fff" }} />',
+		])
+			expect(namedColours(bad), bad).not.toEqual([]);
+		for (const good of [
+			'className="forced-colors:bg-[color:Highlight] text-[color:GrayText]"',
+			'<i style={{ background: "var(--ink)" }} />',
+			"<i style={{ color: `var(--ink-2)`, width: 4 }} />",
+			'<i style={{ width: "min(520px, 100%)" }} />',
+		])
+			expect(namedColours(good), good).toEqual([]);
+	});
+
+	test("no component names a colour in an arbitrary value or an inline style", () => {
+		for (const file of componentFiles) {
+			const source = readFileSync(file, "utf8")
+				.replace(/\/\*[\s\S]*?\*\//g, "")
+				.replace(/^\s*\/\/.*$/gm, "");
+			expect(namedColours(source), file).toEqual([]);
+		}
+	});
+
 	test("no shipped screen uses the components, and the production bundle holds none of them", () => {
 		const src = new URL("../src/", import.meta.url);
 		const users = files(src).filter((file) => {
@@ -977,12 +1040,16 @@ for (const { name } of themes) {
 				.evaluateAll((els) =>
 					els.map((el) => ({
 						display: getComputedStyle(el).display,
+						visibility: getComputedStyle(el).visibility,
 						border: Number.parseFloat(getComputedStyle(el).borderTopWidth),
 					})),
 				);
 			expect(boxes.length).toBeGreaterThan(4);
+			// Not drawn: a box that keeps its room (a list's, a reference's) is invisible, one that has none is not there.
 			for (const box of boxes) {
-				expect(box.display).toBe("none");
+				expect(box.display === "none" || box.visibility === "hidden").toBe(
+					true,
+				);
 				expect(box.border).toBe(0);
 			}
 			const grey = await page.evaluate(() => {

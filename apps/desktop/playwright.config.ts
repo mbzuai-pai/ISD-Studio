@@ -2,7 +2,9 @@ import { defineConfig } from "@playwright/test";
 
 const baseURL = "http://127.0.0.1:4173";
 // The version 2.0 components are shown on a development-only page (/?components), which the production build does not
-// contain, so tests/components.spec.ts runs against the development server (it repeats this address).
+// contain, so the component specs run against the development server (tests/components-page.ts repeats this address). Neither
+// server is reused: a server that is already listening on either port fails the run, so that a test never reads another
+// checkout's code.
 const devURL = "http://127.0.0.1:5175";
 
 export default defineConfig({
@@ -16,7 +18,6 @@ export default defineConfig({
 		{
 			command: "npm run dev -- --host 127.0.0.1 --port 5175 --strictPort",
 			url: devURL,
-			reuseExistingServer: !process.env.CI,
 		},
 	],
 });

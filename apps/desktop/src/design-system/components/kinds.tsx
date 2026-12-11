@@ -1,13 +1,17 @@
 // The kinds of resource a reference can address (ADR 0003, section 1), with the word and the Lucide glyph each one is shown
-// with. The documents name no glyph per kind, so these are this piece's choice, kept in one place.
+// with. The documents name no glyph per kind, so these are this piece's choice, kept in one place. `project` is the root and
+// not a kind segment; the other seventeen are the protocol's `KINDS` (`workspace-protocol/refs.ts`), and a test holds the two
+// lists equal, so a kind that the protocol gains cannot go without a word and a glyph.
 import {
 	Atom,
 	Box,
+	CircleDot,
 	Crosshair,
 	Dna,
 	File,
 	FlaskConical,
 	Folder,
+	Library,
 	Link2,
 	ListChecks,
 	type LucideIcon,
@@ -37,7 +41,9 @@ export const resourceKinds = [
 	"selection",
 	"mark",
 	"model",
+	"sae",
 	"feature",
+	"point",
 ] as const;
 
 export type ResourceKind = (typeof resourceKinds)[number];
@@ -61,7 +67,9 @@ export const kindInfo: Record<
 	selection: { word: "Selection", icon: Crosshair },
 	mark: { word: "Agent mark", icon: Sparkles },
 	model: { word: "Model", icon: Box },
+	sae: { word: "Dictionary", icon: Library },
 	feature: { word: "Feature", icon: Waypoints },
+	point: { word: "Point", icon: CircleDot },
 };
 
 /** The word for a kind, as a peek and an accessible name write it. */

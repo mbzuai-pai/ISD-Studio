@@ -6,7 +6,6 @@ import { Download, FolderOpen, Pencil, Trash2 } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { SegmentedControl } from "@/components";
 import {
-	type Actor,
 	ChangeMarker,
 	type ConfirmContent,
 	ConfirmDialog,
@@ -14,6 +13,8 @@ import {
 	ContextMenu,
 	DropdownMenu,
 	HighlightBadge,
+	KindIcon,
+	kindWord,
 	ListRow,
 	ListRows,
 	type MenuEntry,
@@ -26,6 +27,8 @@ import {
 	RefChipTray,
 	type ResourceKind,
 	refPeekNote,
+	resourceKinds,
+	type ShownActor,
 	type TabItem,
 	TabStrip,
 	tabFocusAfterClose,
@@ -104,6 +107,27 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 	);
 }
 
+/**
+ * What is loading, mounted again each time the button is pressed, so that the first 200 ms can be looked at again: the room of
+ * the placeholder is there from the first frame, and what follows it (the part marked `data-slot="after"`) does not move when
+ * the skeleton is drawn.
+ */
+function LoadsAgain({ children }: { children: ReactNode }) {
+	const [run, setRun] = useState(0);
+	return (
+		<div data-slot="loads-again" className="grid w-full gap-1.5">
+			<button
+				type="button"
+				onClick={() => setRun((n) => n + 1)}
+				className="inline-flex min-h-(--control-min-height-sm) w-fit items-center rounded-md border border-line-2 bg-ink-3 px-2.5 text-xs font-medium text-chalk hover:bg-ink-4"
+			>
+				Load again
+			</button>
+			<div key={run}>{children}</div>
+		</div>
+	);
+}
+
 function Row({ label, children }: { label: string; children: ReactNode }) {
 	return (
 		<div className="grid gap-1.5">
@@ -140,7 +164,7 @@ function Said({
 // --- Marks ---------------------------------------------------------------------------------------------------------
 
 function Marks() {
-	const actors: [string, Actor][] = [
+	const actors: [string, ShownActor][] = [
 		["Agent", agent],
 		["You", you],
 		["Local tool", tool],
@@ -163,6 +187,17 @@ function Marks() {
 					<UnseenMark actor={agent} verb="opened" />
 					Figure-2
 				</span>
+			</Row>
+			<Row label="The kinds of resource of ADR 0003, each with its glyph and its word (the project is the root)">
+				{resourceKinds.map((kind) => (
+					<span
+						key={kind}
+						className="inline-flex items-center gap-1.5 text-sm text-chalk"
+					>
+						<KindIcon kind={kind} className="text-quiet" />
+						{kindWord(kind)}
+					</span>
+				))}
 			</Row>
 			<Row label="Highlight badge">
 				<span className="inline-flex items-center gap-1.5 text-sm">
@@ -352,8 +387,13 @@ function Chips() {
 					onRemove={() => undefined}
 				/>
 			</Row>
-			<Row label="Loading (a skeleton after 200 ms)">
-				<RefChip kind="record" label="RNA-001" loading />
+			<Row label="Loading (a skeleton after 200 ms): its room is there from the first frame, so that what follows does not move">
+				<LoadsAgain>
+					<p className="max-w-[60ch] text-sm leading-7">
+						The stem in <RefChip inline kind="record" label="RNA-001" loading />{" "}
+						<span data-slot="after">matches RNA-004.</span>
+					</p>
+				</LoadsAgain>
 			</Row>
 			<Row label="With its peek: point at it, or move focus to it with Tab">
 				<RefChip
@@ -1073,8 +1113,8 @@ type RowSpec = {
 	name: string;
 	kind: ListRowKind;
 	meta?: string;
-	unseen?: { actor: Actor };
-	pointed?: Extract<Actor, { kind: "agent" }>;
+	unseen?: { actor: ShownActor };
+	pointed?: Extract<ShownActor, { kind: "agent" }>;
 };
 type ListRowKind = NonNullable<React.ComponentProps<typeof ListRow>["kind"]>;
 
@@ -1231,7 +1271,12 @@ function Rows() {
 				<div className="grid content-start gap-3">
 					<div className="grid gap-1">
 						<div className="text-2xs text-quiet">Loading</div>
-						<ListRows label="Loading list" status="loading" />
+						<LoadsAgain>
+							<ListRows label="Loading list" status="loading" />
+							<p data-slot="after" className="pt-1 text-2xs text-quiet">
+								Under the list
+							</p>
+						</LoadsAgain>
 					</div>
 					<div className="grid gap-1">
 						<div className="text-2xs text-quiet">Empty</div>

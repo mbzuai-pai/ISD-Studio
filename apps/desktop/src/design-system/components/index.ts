@@ -3,13 +3,13 @@
 // components and the viewers come with their own work.
 
 export {
-	type Actor,
 	ActorGlyph,
 	ActorLabel,
 	actorFillClass,
 	actorLabel,
 	actorTextClass,
 	isAgentTone,
+	type ShownActor,
 } from "./actors";
 export {
 	type ConfirmContent,
