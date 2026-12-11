@@ -42,6 +42,9 @@ __all__ = [
 
 DATABASE: Final = "workspace.sqlite3"
 
+# ``state`` has no CHECK: SQLite cannot add a state to one without rebuilding the table, and
+# an older Studio must not take a state it does not know for "registered", so only
+# 'registered' is read as registered and every other value is as good as forgotten.
 REGISTRY_SCHEMA = """
 CREATE TABLE IF NOT EXISTS registry_meta (
     key TEXT PRIMARY KEY, value TEXT NOT NULL
@@ -52,7 +55,7 @@ CREATE TABLE IF NOT EXISTS project_registry (
     folder TEXT NOT NULL,
     lineage TEXT NOT NULL,
     last_rev INTEGER NOT NULL DEFAULT 0,
-    state TEXT NOT NULL DEFAULT 'registered' CHECK (state IN ('registered', 'forgotten')),
+    state TEXT NOT NULL DEFAULT 'registered',
     hazard_warned INTEGER NOT NULL DEFAULT 0,
     name TEXT
 );
@@ -142,7 +145,7 @@ class Registry:
             folder=Path(row["folder"]),
             lineage=row["lineage"],
             last_rev=row["last_rev"],
-            forgotten=row["state"] == "forgotten",
+            forgotten=row["state"] != "registered",
             hazard_warned=bool(row["hazard_warned"]),
         )
 
