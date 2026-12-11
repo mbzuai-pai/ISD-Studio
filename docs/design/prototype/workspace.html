@@ -430,7 +430,7 @@ article.mine h3{margin-left:28px}
 .agent[data-short="1"] .req .rbw{display:flex;flex:none;height:var(--rsn,24px)} .agent[data-short="1"] .req .rb{overflow:auto}
 /* a short window with a request waiting: the composer keeps the message box, Stop and Send; model, preset and Attach come back when the request is answered */
 .agent[data-tight="1"] .cfoot #mdl,.agent[data-tight="1"] .cfoot #prs,.agent[data-tight="1"] .cfoot #att{display:none}
-.agent[data-run="1"] .ed:empty::before{content:"Will be held until this turn ends"}
+.agent[data-run="1"] .ed:empty::before,#cstrip[data-run="1"] .ed:empty::before{content:"Will be held until this turn ends"}
 .agent[data-short="1"] .tray .chips{min-height:0}
 @media (max-height:719px){
   .ahead{min-height:34px}
@@ -2176,7 +2176,7 @@ function reviewItems(turn) {
   for (const c of s.created) a.push({ key: "a:" + c.name + ":" + c.v, what: "Created", name: c.name, art: c.art, v: c.v });
   for (const c of s.changed) a.push({ key: "a:" + c.name + ":" + c.v, what: "Changed", name: c.name, art: c.art, v: c.v, from: c.from });
   for (const m of s.marks) a.push({ key: "m:" + m.id, what: "Marked", name: m.rec + ":" + rr(m.ranges), mark: m });
-  for (const n of s.folder) b.push({ key: "f:" + n, what: "Changed in the folder", name: n, file: n });
+  for (const n of s.folder) b.push({ key: "f:" + n, what: S.files && S.files[n] && S.files[n].by === "seen" ? "Changed outside Studio" : "Reported by Agent · s1", name: n, file: n });
   
   if (s.cmds || s.denied) b.push({ key: "c", what: s.cmds ? "Ran" : "Asked", name: cmdCountText(s), cmds: 1 });
   if (s.nolim) b.push({ key: "n", what: "Ran", name: s.nolim + " command" + (s.nolim > 1 ? "s" : "") + " without " + "this session's limits", nolim: 1 });
@@ -2654,7 +2654,7 @@ function focusComposer() {
 function renderComposer() {
   if (!window.__ready) return; const run = S.running, reason = sendReason(), first = S.first, wait = run && run.status === "waiting", n = pendingN();
   const note = $("#firstNote"), NOTE1 = "What you send to the agent, with its context, goes to OpenAI, through your ChatGPT sign-in.", NOTE = "<b>" + NOTE1 + "</b> What the agent reads goes there too. Preset: Work in this project. " + PRESET.d + " " + NETOFF + " Your own Codex settings also apply, and can let the agent do more without asking."; note.hidden = !first; if (first) note.innerHTML = NOTE; const cn = $("#cNote"); if (cn) { cn.hidden = !first; cn.innerHTML = first ? NOTE : ""; }
-  $("#agent").dataset.run = run ? "1" : "0";
+  $("#agent").dataset.run = run ? "1" : "0"; { const st = $("#cstrip"); if (st) st.dataset.run = run ? "1" : "0"; }
   setHTML($("#cfoot"), `<div class="cf1"><button class="mini" id="mdl" data-fid="mdl" aria-haspopup="menu">Codex · ${S.model} ${ic("down", "s")}</button><button class="mini" id="prs" data-fid="prs" data-peek="w:preset" aria-haspopup="menu" aria-label="Preset: Work in this project">Work in this project ${ic("down", "s")}</button><button class="mini" id="att" data-fid="att" aria-haspopup="menu">${ic("plus", "s")}Attach</button></div><div class="cf2">${reason ? `<span class="rsn" id="why">${reason}</span>` : run ? `<span class="rsn" id="why3">Will be held until this turn ends</span>` : ""}<span class="go"><button class="btn sm" id="bStop" data-fid="bStop"${run ? "" : ' disabled aria-hidden="true" tabindex="-1"'}>${ic("stop", "s")}Stop <kbd>${kl(".")}</kbd></button><button class="btn primary" id="bSend" data-fid="bSend" aria-disabled="${!!reason}" ${reason ? 'aria-describedby="why"' : run ? 'aria-describedby="why3"' : ""}>Send</button></span></div>`);
   const cc = $("#cCnt"); if (cc) { const c = trayCount(); const key = T.sel ? T.sel.sel.res + ":" + rrA(T.sel.sel.ranges) : ""; if (key !== T.key) { T.key = key; if (key) { T.addedAt = Date.now(); clearTimeout(T.addT); T.addT = setTimeout(() => renderComposer(), 4100); } } const add = T.sel && Date.now() - (T.addedAt || 0) < 4000 ? " · Added" : ""; cc.innerHTML = `${ic("plus", "s")}${c} chip${c === 1 ? "" : "s"}${add}`; cc.setAttribute("aria-label", c + " context chip" + (c === 1 ? "" : "s") + (add ? ", the selection was added" : "") + ". Open the agent view"); }
   const cs = $("#cSend"); if (cs) { cs.setAttribute("aria-disabled", !!reason); cs.innerHTML = "Send"; cs.setAttribute("aria-label", "Send"); cs.title = reason; }
@@ -2764,7 +2764,7 @@ function setFollow(on, why) {
 }
 function permsHTML() {
   const gl = S.grants.length ? `<ul class="pl">${S.grants.map((g) => `<li><div><b class="mono">${esc(g.text)}</b><p class="cap quiet" id="pc-${g.id}">Covers exactly this command, started in the project folder and run without this session's limits, each time · given ${g.time}</p></div><button class="btn sm" data-rev="${g.id}" data-fid="rev:${g.id}" aria-describedby="pc-${g.id}" aria-label="Revoke the approval for ${esc(g.text)}">Revoke</button></li>`).join("")}</ul>` : `<p class="quiet">Nothing is approved for this session. “Allow once” leaves nothing behind.</p>`;
-  return `<h4>Approved for this session</h4>${gl}<h4>Workspace access</h4><div class="prow"><button class="swt" id="permView" role="switch" aria-checked="${T.shared}" aria-describedby="permViewD" data-fid="permView">Agent sees your view <span class="oo">${T.shared ? "On" : "Off"}</span><i></i></button></div><p class="cap quiet" id="permViewD">${T.shared ? "The agent may read the names of the tabs you have shown, the tab in front and your selection." : "The agent cannot read your view. + Selection and + Your view add them to a single message."}</p><p class="cap quiet">Studio's tools: read, create artifacts.</p><p class="cap quiet">Preset: Work in this project. ${PRESET.d} ${NETOFF} An allowed command could still do more than it says.</p>`;
+  return `<h4>Approved for this session</h4>${gl}<h4>Workspace access</h4><div class="prow"><button class="swt" id="permView" role="switch" aria-checked="${T.shared}" aria-describedby="permViewD" data-fid="permView">Agent sees your view <span class="oo">${T.shared ? "On" : "Off"}</span><i></i></button></div><p class="cap quiet" id="permViewD">${T.shared ? "The agent may read the names of your tabs, the tab in front and your selection. A tab an agent opened counts once you have visited it." : "The agent cannot read your view. + Selection and + Your view add them to a single message."}</p><p class="cap quiet">Studio's tools: read, create artifacts.</p><p class="cap quiet">Preset: Work in this project. ${PRESET.d} ${NETOFF} An allowed command could still do more than it says.</p>`;
 }
 function openPerms(anchor) {
   const el = popDialog(anchor, { id: "perm", title: "Permissions of this session", body: `<div id="permBody">${permsHTML()}</div>`, align: "right", opener: anchor });
