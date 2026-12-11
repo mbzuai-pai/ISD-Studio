@@ -1,6 +1,7 @@
 # Where version 1.0 functions live in version 2.0
 
-- **Status:** Proposed
+- **Status:** Accepted
+- **Date:** 2026-12-11
 - **Issue:** B02 (M0)
 - **Related:** [Design system](design-system.md) (DS); [Workspace interaction](workspace-interaction.md) (WI).
 

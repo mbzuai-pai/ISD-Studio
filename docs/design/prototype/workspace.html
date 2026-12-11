@@ -317,7 +317,7 @@ article.mine h3{margin-left:28px}
 .tray .offer{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:6px;font-size:12px;padding:4px 8px;border-radius:8px;background:var(--select-wash);box-shadow:inset 3px 0 0 var(--select)}
 .tray .offer .t{flex:1 1 160px}
 .tray .adds{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
-.notice{margin:6px 14px 0;padding:6px 10px;border-radius:8px;border:1px solid var(--line-2);font-size:12px;color:var(--quiet);flex:none}
+.notice{margin:6px 14px 0;padding:6px 10px;border-radius:8px;border:1px solid var(--line-2);font-size:12px;color:var(--quiet);flex:none} .notice b{font-weight:500;color:var(--chalk)}
 .comp{flex:none;margin:6px 14px 12px;border:1px solid var(--outline);border-radius:10px;background:var(--ink-2)}
 .comp:focus-within{border-color:var(--ring);box-shadow:0 0 0 1px var(--ring)}
 .ed{display:block;min-height:3.2em;max-height:12.8em;overflow:auto;padding:8px 10px;font:14px/1.6 var(--sans);outline:0;overflow-wrap:anywhere;white-space:pre-wrap}
@@ -329,7 +329,7 @@ article.mine h3{margin-left:28px}
 .hint{padding:0 14px;font-size:12px;color:var(--quiet);flex:none} .comp .hint{padding:5px 10px 0}
 .hint:empty{display:none}
 
-.cfoot .cf1{display:flex;align-items:center;gap:8px;flex:none} .cfoot .cf2{display:flex;align-items:center;gap:8px;flex:1 1 260px;min-width:0} .cfoot .rsn{color:var(--quiet);font-size:12px;flex:1 1 0;min-width:0;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis} .cfoot .go{display:flex;align-items:center;gap:8px;margin-left:auto;flex:none} #bStop[disabled]{visibility:hidden}
+.cfoot .cf1{display:flex;align-items:center;gap:8px;flex:none;flex-wrap:wrap;max-width:100%} .cfoot .cf2{display:flex;align-items:center;gap:8px;flex:1 1 260px;min-width:0} .cfoot .rsn{color:var(--quiet);font-size:12px;line-height:14px;max-height:28px;flex:1 1 0;min-width:0;text-align:left;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2} .cfoot .go{display:flex;align-items:center;gap:8px;margin-left:auto;flex:none} #bStop[disabled]{visibility:hidden}
 #say,#alert{position:fixed;top:0;left:0}
 /* start, popovers, dialogs, toasts */
 .start{max-width:680px;margin:0 auto;padding:20px 16px} .start h1{font-size:20px;font-weight:600;margin:0 0 4px}
@@ -430,7 +430,7 @@ article.mine h3{margin-left:28px}
 .agent[data-short="1"] .req .rbw{display:flex;flex:none;height:var(--rsn,24px)} .agent[data-short="1"] .req .rb{overflow:auto}
 /* a short window with a request waiting: the composer keeps the message box, Stop and Send; model, preset and Attach come back when the request is answered */
 .agent[data-tight="1"] .cfoot #mdl,.agent[data-tight="1"] .cfoot #prs,.agent[data-tight="1"] .cfoot #att{display:none}
-.agent[data-run="1"] .ed:empty::before{content:"Your message is sent when this turn ends"}
+.agent[data-run="1"] .ed:empty::before,#cstrip[data-run="1"] .ed:empty::before{content:"Will be held until this turn ends"}
 .agent[data-short="1"] .tray .chips{min-height:0}
 @media (max-height:719px){
   .ahead{min-height:34px}
@@ -685,8 +685,10 @@ const WORDS = {
   mark: ["Agent mark", "What an agent session has pointed at on a record. It stays until you dismiss it or the agent replaces it."],
   effect: ["In effect", "Nobody has undone this change or changed it since the turn made it."],
   stale: ["Stale", "Points at an earlier version; a newer one exists. The reference names the version it was made on, and the agent reads that one."],
-  preset: ["Preset", "What Codex may do in this session without asking you."],
-  signedin: ["Signed in", "Codex is using your own OpenAI account. What you send goes to OpenAI under that account; Studio does not see your password."],
+  preset: ["Preset", "What the agent may do in this session without asking you."],
+  limits: ["Limits", "What this session's preset keeps the agent's commands to: which folders they may change, and whether they may use the network. A command that runs without them can change any file your account can, and use the network."],
+  network: ["Network", "Commands the agent runs cannot use the network. The agent may ask to run one without this session's limits, and you decide. Web search is off. “Except 1 command” counts the commands you allowed, for this session, to run without those limits."],
+  signedin: ["ChatGPT sign-in", "This session uses your own ChatGPT sign-in in Codex. What you send goes to OpenAI under the OpenAI Terms of Use and Service Terms, and may be used for training unless you turned that off in ChatGPT. Studio does not see your password."],
   tokens: ["Tokens", "Pieces of text that Codex reads and writes, about three quarters of a word each. The number is what Codex reported for this turn."],
   s1: ["Session 1", "Session 1 in this project: the Codex conversation that made this. Its tag stays the same when you rename it."],
   ext: ["Changed outside Studio", "The file's contents changed while no agent turn was running: you, or another program, changed it. Studio saw the file change and did not make the change itself."],
@@ -949,7 +951,9 @@ function closeSheetSide(restore) { if (!S.sheetSide) return; const o = OVER.find
 function toggleSide(opener) { if (MODE() === "wide") { S.sideOpen = !S.sideOpen; applyLayout(); } else if (S.sheetSide) closeSheetSide(true); else openSheetSide(null, opener); }
 function toggleDock(opener, tab) {
   if (tab) S.dockTab = tab;
-  S.dockOpen = tab ? true : !S.dockOpen; applyLayout(); renderDock();
+  S.dockOpen = tab ? true : !S.dockOpen;
+  if (MODE() === "narrow" && S.dockOpen && S.view === "agent") setView("canvas");     /* the strip is part of the canvas view: pressing its button goes there */
+  applyLayout(); renderDock();
   if (MODE() === "narrow") { popOver("dockS"); if (S.dockOpen) { pushOver({ id: "dockS", close: () => { S.dockOpen = false; popOver("dockS"); applyLayout(); opener && opener.isConnected && opener.focus(); }, opener: opener || document.activeElement }); setTimeout(() => ($("#dock .dtabs .dt[aria-selected='true']") || $("#dock")).focus(), 0); } }
 }
 function setView(v, focus) {
@@ -1008,16 +1012,16 @@ function renderTopDots() {
   if (S.view === "agent" || MODE() !== "narrow") S.unreadTurn = false;
   updateTitle(); renderStatus(); renderTabsDot();
 }
-const netText = () => (S.grants.some((g) => g.net) ? "Network: asks first · " + S.grants.filter((g) => g.net).length + " exception" + (S.grants.filter((g) => g.net).length > 1 ? "s" : "") + " (" + S.grants.filter((g) => g.net).map((g) => g.net).join(", ") + ", this session)" : "Network: asks first");
+const netText = () => { const n = S.grants.filter((g) => g.nolim).length; return n ? "Network: off, except " + n + " command" + (n > 1 ? "s" : "") : "Network: off"; };
 function renderStatus() {
   const sb = $("#status"); if (!sb) return; const n = pendingN(), g = S.grants.length;
   const items = [
     { id: "svc", icon: S.svc === "stopped" ? "warn" : "check", lb: "Studio service: " + (S.svc || "running"), ct: "Studio service", always: 1, w: "service", cls: S.svc === "stopped" ? "bad" : "ok" },
     { id: "jobs", icon: "cog", lb: "Jobs: " + S.jobs + " running", ct: "Jobs " + S.jobs, order: 4, w: "job" },
     { id: "req", icon: "flag", lb: n ? n + " request" + (n > 1 ? "s" : "") + " waiting" : "Requests: none waiting", ct: "Requests " + n, always: 1, cls: n ? "wait" : "", w: "requests" },
-    { id: "rt", icon: "spark", lb: "Codex · signed in", ct: "Codex", order: 3, w: "signedin" },
-    { id: "perm", icon: "shield", lb: "Preset: Default · " + g + " approval" + (g === 1 ? "" : "s"), ct: "Approvals " + g, order: 2, w: "preset" },
-    { id: "net", icon: "net", lb: netText(), ct: "Network", order: 1 },
+    { id: "rt", icon: "spark", lb: "Codex · ChatGPT", ct: "Codex", order: 3, w: "signedin" },
+    { id: "perm", icon: "shield", lb: "Preset: Work in this project · " + g + " approval" + (g === 1 ? "" : "s"), ct: "Approvals " + g, order: 2, w: "preset" },
+    { id: "net", icon: "net", lb: netText(), ct: "Network", order: 1, w: "network" },
   ];
   const leave = items.filter((i) => i.order).sort((a, b) => a.order - b.order); let hidden = 0;
   const icons = innerWidth < 480; sb.classList.toggle("icons", icons);
@@ -1055,7 +1059,7 @@ function renderSide() {
   const s = $("#side"), v = S.sideView, title = { explorer: "Explorer", tools: "Tools", search: "Search" }[v], sheet = MODE() !== "wide";
   let body = "";
   if (v === "explorer") body = explorerRows().map(([g, rows]) => `<h3>${g}</h3>` + rows.filter((r) => !r[5]).map(([k, n, m, tab, view]) => {
-    const cur = tab && tab === S.tab && !view; const un = tab && S.unseen.has(tab) ? dotHTML(tab) : "";
+    const cur = tab && tab === S.tab && !view; const uid = tab || "file:" + n, un = S.unseen.has(uid) ? dotHTML(uid) : "";
     return `<div class="row" ${cur ? 'aria-current="true"' : ""}>${ic(kindIc[k])}<button class="n" data-open="${tab || ""}" data-view="${view || ""}" data-fid="e:${n}">${esc(n)}</button><span class="m">${esc(m)}</span>${un}<button class="ib sm" data-menu="${esc(n)}" data-fid="em:${n}" aria-label="Actions for ${esc(n)}" aria-haspopup="menu">${ic("more")}</button></div>`;
   }).join("")).join("");
   else if (v === "tools") body = `<h3>Manual tools</h3>` + ["Single sequence", "Predict", "Train", "Compare", "Atlas", "Structure"].map((t) => `<div class="row">${ic(t === "Structure" ? "hairpin" : "tools")}<button class="n" data-tool="${t}" data-fid="t:${t}"${t === "Atlas" ? ' data-peek="w:atlas"' : ""}>${t}</button></div>`).join("");
@@ -1074,7 +1078,7 @@ $("#side").addEventListener("click", (e) => {
   if (c.dataset.menu === "__side") { const items = [{ k: "rs", label: "Resize…" }, { k: "hide", label: "Hide sidebar", kbd: kl("B") }]; popover(c, items, (k) => (k === "rs" ? resizeMenu(c, "sw") : toggleSide(c)), { label: "Sidebar menu", align: "right" }); return; }
   if (c.dataset.menu) { const n = c.dataset.menu, r = resList().find((x) => x[1] === n) || explorerRows().flatMap(([, rr]) => rr).find((x) => x[1] === n); resMenu(c, n, r); return; }
   if (c.dataset.tool) { openTool(c.dataset.tool); return; }
-  if (c.dataset.open !== undefined) { const id = c.dataset.open; if (!id) { notPart(); return; } if (c.dataset.view) { S.shown[c.dataset.view] = true; S.stSw = c.dataset.view; } openRes(id, c.closest(".row")); }
+  if (c.dataset.open !== undefined) { const id = c.dataset.open; if (!id) { const uf = (c.dataset.fid || "").replace(/^e:/, "file:"); if (S.unseen.has(uf)) { S.unseen.delete(uf); delete S.unseenBy[uf]; renderSide(); renderTopDots(); } notPart(); return; } if (c.dataset.view) { S.shown[c.dataset.view] = true; S.stSw = c.dataset.view; } openRes(id, c.closest(".row")); }
 });
 function openRes(id, from) {
   const opened = selectTab(id, { focus: true, open: true });
@@ -1194,7 +1198,7 @@ function seedHist() {
     { r: 10, actor: "you", text: "Imported <b>rna-001.dbn</b> and <b>rna-001-model.cif</b>", time: T_DBN, ts: Date.now() - 30 * 60000, kind: "import" }, { r: 9, actor: "you", text: "Imported <b>riboswitch-set.csv</b> (412 records)", time: T_CSV, ts: Date.now() - 31 * 60000, kind: "import" }];
 }
 /* the Kind filter groups the row kinds: what changed, what ran, what the person decided, what was read */
-const KG = { change: ["artifact", "file", "package", "mark", "import"], run: ["run", "job"], decision: ["decision", "grant"], read: ["read"] };
+const KG = { change: ["artifact", "file", "mark", "import"], run: ["run", "job"], decision: ["decision", "grant"], read: ["read"] };
 function renderDock() {
   const d = $("#dock"); if (!d) return; const tabs = [["history", "History"], ["jobs", "Jobs"], ["terminal", "Terminal"]];
   let body = "";
@@ -2172,10 +2176,10 @@ function reviewItems(turn) {
   for (const c of s.created) a.push({ key: "a:" + c.name + ":" + c.v, what: "Created", name: c.name, art: c.art, v: c.v });
   for (const c of s.changed) a.push({ key: "a:" + c.name + ":" + c.v, what: "Changed", name: c.name, art: c.art, v: c.v, from: c.from });
   for (const m of s.marks) a.push({ key: "m:" + m.id, what: "Marked", name: m.rec + ":" + rr(m.ranges), mark: m });
-  for (const n of s.folder) b.push({ key: "f:" + n, what: "Changed in the folder", name: n, file: n });
-  if (s.pkg.length) b.push({ key: "p", what: "Installed", name: s.pkg.length > 1 ? s.pkg.length + " packages" : s.pkg[0], pkg: 1 });
+  for (const n of s.folder) b.push({ key: "f:" + n, what: S.files && S.files[n] && S.files[n].by === "seen" ? "Changed outside Studio" : "Reported by Agent · s1", name: n, file: n });
+  
   if (s.cmds || s.denied) b.push({ key: "c", what: s.cmds ? "Ran" : "Asked", name: cmdCountText(s), cmds: 1 });
-  if (s.net.length) b.push({ key: "n", what: "Reached", name: s.net.join(", "), net: 1 });
+  if (s.nolim) b.push({ key: "n", what: "Ran", name: s.nolim + " command" + (s.nolim > 1 ? "s" : "") + " without " + "this session's limits", nolim: 1 });
   const c = (s.reads || []).map((x, i) => ({ key: "r:" + i, what: "Read", name: x.rd, read: x }));
   return { a, b, c };
 }
@@ -2187,11 +2191,10 @@ function reviewHTML(t) {
   else if (it.art === "cb") { const c = S.art.cb, v = c && c.vers.find((x) => x.v === it.v); right = v ? `<div class="cols2">${side("Before", `<p class="quiet">It did not exist.</p>`)}${side("After · v" + v.v, `<p class="cap">${v.n} of the ${figPoints().length} points drawn in panel B lie inside ${areaText(v.area)} of Figure-2 v${v.figV}; these are their records. The first rows:</p>${cbMini(v, 5)}`)}</div>` : `<p class="quiet">This table does not exist.</p>`; }
   else if (it.art === "fig") { const after = figVer(it.v), before = it.from ? figVer(it.from) : null; right = `<div class="cols2">${side("Before" + (before ? " · v" + before.v : ""), before ? `<div class="paper">${figSVG(before.variant)}</div><p class="cap">${esc(before.cap)}</p>` : `<p class="quiet">It did not exist.</p>`)}${side("After · v" + after.v, `<div class="paper">${figSVG(after.variant)}</div><p class="cap">${esc(after.cap)}</p>`)}</div>`; }
   else if (it.mark) { const mk = S.marks.find((x) => x.id === it.mark.id); right = `<p>Agent · s1 marked <b>${esc(it.name)}</b>${mk && mk.dismissed ? "; you dismissed the mark" : ""}. A mark is Studio's, so Undo can dismiss it, and it can be brought back.</p>`; }
-  else if (it.file) { const fl = S.files && S.files[it.file], code = PY[it.file] || ""; right = `<p><b>${esc(it.file)}</b> was changed with the agent's own tools, not through Studio. ${HOW.free}. ${it.file === "umap.py" || it.file === "pca.py" ? `It reads riboswitch-set.csv, which it does not change, and writes cache/${it.file === "pca.py" ? "pca" : "umap"}.npy and results/Figure-2.svg, the file Figure-2 v1 was made from. ` : ""}${fl && fl.reg ? `It is ${W("registered", "registered")} now, so later changes are kept.` : `It is ${W("unreg", "not registered")}, so Studio does not keep its earlier contents and cannot undo this.`}</p>${code ? `<pre class="code" tabindex="0" aria-label="Contents of ${esc(it.file)}">${esc(code)}</pre>` : ""}`; }
-  else if (it.pkg) { const pk = turn.sum.pkg, un = ".venv/bin/pip uninstall " + pk.map((p) => p.split(" ")[0]).join(" "); right = `<p>The agent installed ${pk.length > 1 ? pk.length + " packages" : "a package"} into the project environment (.venv): ${pk.map((p) => `<b>${esc(p)}</b>`).join(", ")}${pk.length > 1 ? `. ${esc(pk[0].split(" ")[0])} is what the agent asked for; the rest are what it depends on` : ""}. Studio cannot undo it. To remove ${pk.length > 1 ? "them" : "it"}, run this in a terminal:</p><div class="cmdcopy"><code class="mono">${esc(un)}</code><button class="btn sm" data-copy="${esc(un)}" data-fid="cpun">Copy</button></div><p><button class="btn sm" data-act="openterm" data-fid="oterm">Open terminal</button></p>`; }
-  else if (it.read) right = `<p><b>${esc(capF(it.read.rd))}</b> was read, and what was read went to OpenAI through Codex, under your own account.</p><p class="quiet">${esc(it.read.text)} · ${esc(HOW[it.read.how] || HOW.free)}.</p>`;
-  else if (it.cmds) right = `<p>The commands of turn ${turn.n}, in the order they came up. Studio keeps the list in History; it cannot undo what a command did.</p><ul class="runs" style="list-style:none;padding:0;margin:0">${(turn.sum.runs || []).map((x) => `<li style="margin-bottom:10px"><b class="mono">${esc(x.text)}</b> · ${x.st === "done" ? "done" : x.st}${x.dur ? " · " + x.dur : ""}<br><span class="quiet">${esc(HOW[x.how || "free"])}${x.wrote ? ". Wrote " + x.wrote.map(esc).join(" and ") : ""}</span>${x.out && (x.st === "done" || x.st === "failed") ? `<pre class="code" tabindex="0" aria-label="Output of ${esc(x.text)}">${esc(x.out)}</pre>` : ""}</li>`).join("")}</ul>`;
-  else right = `<p>The agent reached <b>${esc(it.name)}</b> during the turn. Network use is shown in History.</p>`;
+  else if (it.file) { const fl = S.files && S.files[it.file], code = PY[it.file] || ""; const seen = fl && fl.by === "seen", uf = "file:" + it.file; if (S.unseen.has(uf)) { S.unseen.delete(uf); delete S.unseenBy[uf]; setTimeout(renderSide, 0); } right = `<p>${seen ? `<b>${esc(it.file)}</b> changed outside Studio's tools, while turn ${fl.turn} of Agent · s1 was running: a command of that turn may have written it. Studio saw the file change and did not make the change itself.` : `${PROB} Agent · s1: <b>${esc(it.file)}</b> changed in the folder. The agent's runtime said it wrote this file with its own editing tool. Studio saw the file change and did not make the change itself. ${HOW.free}.`} ${fl && fl.reg ? `It is ${W("registered", "registered")} now, so later changes are kept.` : `It is ${W("unreg", "not registered")}, so Studio does not keep its earlier contents and cannot undo this.`}</p>${code ? `<pre class="code" tabindex="0" aria-label="Contents of ${esc(it.file)}">${esc(code)}</pre>` : ""}`; }
+  else if (it.read) right = `<p><b>${esc(capF(it.read.rd))}</b> was read, and what was read went to OpenAI, through your ChatGPT sign-in.</p><p class="quiet">${esc(it.read.text)} · ${esc(HOW[it.read.how] || HOW.free)}.</p>`;
+  else if (it.cmds) right = `<p>The commands of turn ${turn.n}, in the order they came up. Studio keeps the list in History; it cannot undo what a command did.</p><ul class="runs" style="list-style:none;padding:0;margin:0">${(turn.sum.runs || []).map((x) => `<li style="margin-bottom:10px"><b class="mono">${esc(x.text)}</b> · ${x.st === "done" ? "done" : x.st}${x.dur ? " · " + x.dur : ""}<br><span class="quiet">${esc(HOW[x.how || "free"])}${x.nolim ? ". It ran without this session's limits" : ""}${x.wrote ? ". Studio saw these change in the folder while it ran: " + x.wrote.map(esc).join(" and ") : ""}</span>${x.out && (x.st === "done" || x.st === "failed") ? `<pre class="code" tabindex="0" aria-label="Output of ${esc(x.text)}">${esc(x.out)}</pre>` : ""}</li>`).join("")}</ul>`;
+  else right = `<p>You allowed ${turn.sum.nolim > 1 ? "these commands" : "this command"} to run without ${W("limits", "this session's limits")}. What such a command read, wrote and reached is not limited and not listed: Studio has the command, its output, and the files it saw change in the folder while the turn ran.</p><ul class="runs" style="list-style:none;padding:0;margin:0">${(turn.sum.runs || []).filter((x) => x.nolim && (x.st === "done" || x.st === "failed")).map((x) => `<li style="margin-bottom:10px"><b class="mono">${esc(x.text)}</b> · ${x.st === "done" ? "done" : x.st}${x.dur ? " · " + x.dur : ""}<br><span class="quiet">${esc(HOW[x.how || "free"])}</span>${x.out ? `<pre class="code" tabindex="0" aria-label="Output of ${esc(x.text)}">${esc(x.out)}</pre>` : ""}</li>`).join("")}</ul>`;
   const opt = (i) => `<button class="row" role="option" aria-selected="${i === it}" ${i === it ? 'aria-current="true"' : ""} data-act="rv" data-k="${esc(i.key)}" data-fid="rv:${esc(i.key)}"><span class="n">${esc(i.name)}</span><span class="m">${i.what}${i.v ? " v" + i.v : ""}</span></button>`;
   const grp = (id, h, list, empty) => `<div role="group" aria-labelledby="${id}"><h3 id="${id}" class="rvh">${h}</h3>${list.length ? list.map(opt).join("") : `<p class="quiet cap" style="padding:2px 8px">${empty}</p>`}</div>`;
   return `<div class="vbar"><div class="nm"><b>${esc(t.t)}</b><span class="quiet cap">${all.length} item${all.length === 1 ? "" : "s"}</span></div><div class="ctl">${insBtn()}</div></div><div class="vbody in" id="vb"><div class="review"><div role="listbox" aria-label="What this turn did">${grp("rvhA", "Studio keeps versions of these", a, "Nothing.")}${grp("rvhB", "Outside Studio: not undoable", b, "Nothing.")}${grp("rvhC", "Read and sent to OpenAI", c, "Nothing was read.")}</div><div>${right}<p style="margin-top:14px"><button class="btn sm" data-act="showhist" data-turn="${turn.n}" data-fid="shh">Show in History</button></p></div></div></div>`;
@@ -2246,7 +2249,7 @@ function openUndo(t) {
   if (!t.sum) return; if (t.undone) { openRedo(t); return; } const steps = undoSteps(t), act = steps.length;
   const unreg = t.sum.folder.filter((n) => S.files && S.files[n] && !S.files[n].reg), no = [];
   if (unreg.length) no.push(`${unreg.join(" and ")} cannot be undone: ${unreg.length > 1 ? "they are" : "it is"} ${W("unreg", "not registered")}. <button class="lnk" type="button" data-reg="1">Register to keep versions from now on…</button>`);
-  let li; const nots = []; if (t.sum.cmds) nots.push(t.sum.cmds + " command" + (t.sum.cmds > 1 ? "s" : "")); if (t.sum.pkg.length) nots.push(t.sum.pkg.length + " package" + (t.sum.pkg.length > 1 ? "s" : "") + " installed into .venv"); if (!nots.length && !act) nots.push("nothing");
+  let li; const nots = []; if (t.sum.cmds) nots.push(t.sum.cmds + " command" + (t.sum.cmds > 1 ? "s" : "") + (t.sum.nolim ? " (" + t.sum.nolim + " ran without this session's limits)" : "")); if (!nots.length && !act) nots.push("nothing");
   li = steps.map((s, i) => `<li><label><input type="checkbox" data-u="${i}" ${s.tick ? "checked" : ""}><span><b>${esc(s.text)}</b>${s.note ? ` <span class="quiet">· ${esc(s.note)}</span>` : ""}</span></label></li>`).join("") + "\u0000NO\u0000" + (nots.length ? `<li class="no"><span aria-hidden="true">–</span><span>Not undone: ${nots.join(", ")}</span></li>` : "");
   { const f = S.art.fig, cb = S.art.cb, mine = f ? f.vers.filter((v) => v.turn === t.n).map((v) => v.v) : [];
     if (cb && !cb.removed) for (const v of cb.vers) if (v.turn !== t.n && mine.includes(v.figV) && act) no.push(`Selected-area.csv${cb.vers.length > 1 ? " v" + v.v : ""}, made in turn ${v.turn} from Figure-2 v${v.figV}, stays.`); }
@@ -2447,7 +2450,7 @@ async function scriptArea(t) {
 const REFS = {}; let refN = 0, xN = 0, qN = 0;
 const mkRef = (o) => { const id = "r" + ++refN; REFS[id] = o; return id; };
 const tok = (o) => "[[" + mkRef(o) + "]]";
-const PRESET = { d: "Reads, writes and runs commands inside the project folder without asking. Asks before using the network or leaving the folder.", r: "Reads. Asks before writing or running anything.", n: "Asks nothing." };
+const PRESET = { d: "The agent reads, writes and runs commands inside the project folder without asking; its commands can also read files outside it and write to this session's temporary folder. It asks before writing anywhere else, and before running a command without this session's limits.", a: "The agent reads files and runs commands without asking; its commands cannot change files, but can read files outside the project folder. It asks before changing a file, and before running a command without this session's limits.", r: "The agent reads files and runs commands, which cannot change files but can read files outside the project folder. It asks nothing: what it may not do is refused.", n: "Nothing is confined and nothing asks: the agent can do whatever your account can." }, NETOFF = "Its commands cannot use the network.";
 const T = { shared: true, sel: null, view: true, extras: [], offer: null, offerKind: null, prior: null, noSel: false, noView: false };
 const WF = [{ name: "Characterise an SAE feature across the dataset", text: "Characterise SAE feature 14647 across the dataset: where is it high, and is that region conserved? Make a figure." }, { name: "Compare two stems", text: "Compare Stem 2 and Stem 3 of RNA-001: sequence, SHAPE reactivity and the SAE features." }];
 const refIcon = (o) => (o.area ? "chart" : o.rows ? "table" : o.kind === "mark" ? "spark" : o.kind === "view" ? "eye" : o.kind === "sel" ? "seq" : { rec: "seq", fig: "chart", code: "file", ds: "table" }[(o.tab || "").split(":")[0]] || "file");
@@ -2482,7 +2485,7 @@ function peekObj(a) {
 function peekHTML(a, pinned) {
   if (a.dataset.peek.startsWith("w:")) return wordPeek(a.dataset.peek.slice(2));
   if (a.dataset.peek.startsWith("st:")) { const [, x, y] = a.dataset.peek.split(":"); return x === "rm" ? `<h4>Removed</h4><p>Figure-2 was removed by Undo, so this reference points at nothing until it is restored.</p>` : `<h4>Stale</h4><p>Points at v${esc(x)}; the newest is v${esc(y)}. The reference names the version it was made on, and the agent reads that one.</p>`; }
-  if (a.dataset.peek === "prob") return `<h4>Reported by Codex</h4><p>Codex said it wrote this file with its own tools, for Agent · s1. Studio saw the file change and did not make the change itself.</p>`;
+  if (a.dataset.peek === "prob") return `<h4>Reported by Agent · s1</h4><p>The agent's runtime said it wrote this file with its own editing tool. Studio saw the file change and did not make the change itself.</p>`;
   if (a.dataset.peek.startsWith("trk:")) return trkPeekHTML(a.dataset.peek.slice(4));
   const o = peekObj(a); if (!o) return ""; const st = refState(o), mk = a.dataset.peek.startsWith("mark");
   let inMsg;
@@ -2630,7 +2633,7 @@ function initComposer() {
   $("#comp").addEventListener("click", (e) => {
     const b = e.target.closest("button"); if (!b) return;
     if (b.id === "bSend") send(); else if (b.id === "bStop") stopTurn("button"); else if (b.id === "mdl") popover(b, [{ h: "Model" }, { k: "gpt-5.5", label: "gpt-5.5", checked: S.model === "gpt-5.5" }, { k: "gpt-5.5-mini", label: "gpt-5.5-mini", checked: S.model === "gpt-5.5-mini" }, { t: "A change applies from the next turn." }], (k) => { S.model = k; renderComposer(); tell("Model: " + k + ", from the next turn"); focusEl("#mdl"); }, { label: "Model" });
-    else if (b.id === "prs") popover(b, [{ h: "Preset" }, { k: "d", label: "Default", checked: true, block: 1, sub: PRESET.d }, { k: "r", label: "Read only", checked: false, block: 1, sub: PRESET.r }, { k: "n", label: "Without sandbox or prompts", checked: false, block: 1, sub: PRESET.n }], (k) => { if (k === "d") tell("Preset: Default"); else notPart(); focusEl("#prs"); }, { label: "Preset" });
+    else if (b.id === "prs") popover(b, [{ h: "Preset" }, { k: "r", label: "Read only", checked: false, block: 1, sub: PRESET.r + " " + NETOFF }, { k: "a", label: "Ask first", checked: false, block: 1, sub: PRESET.a + " " + NETOFF }, { k: "d", label: "Work in this project", checked: true, block: 1, sub: PRESET.d + " " + NETOFF + " <b>New sessions start here.</b>" }, { k: "n", label: "No limits", checked: false, block: 1, disabled: true, sub: "Not yet tested with Codex." }, { sep: 1 }, { t: "An allowed command could still do more than it says." }], (k) => { if (k === "d") tell("Preset: Work in this project"); else if (k === "n") tell("No limits is not yet tested with Codex", { toast: false }); else notPart(); focusEl("#prs"); }, { label: "Preset" });
     else if (b.id === "att") popover(b, [{ k: "p", label: "From the project…" }, { k: "c", label: "From this computer…" }], (k) => { if (k === "p") { edEl().focus(); insertAtCaret("@"); } else notPart(); }, { label: "Attach" });
   });
   $("#cstrip").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; if (b.id === "cSend") send(); else if (b.id === "cCnt") setView("agent", focusComposer); else if (b.dataset.cs === "stop") stopTurn("button"); else if (b.dataset.cs === "show") goRequest(); });
@@ -2650,11 +2653,11 @@ function focusComposer() {
 }
 function renderComposer() {
   if (!window.__ready) return; const run = S.running, reason = sendReason(), first = S.first, wait = run && run.status === "waiting", n = pendingN();
-  const note = $("#firstNote"), NOTE = "This message and its context go to OpenAI through Codex, under your own account. Under the preset Default the agent reads, writes and runs commands inside this project folder without asking, and what it reads goes to OpenAI too. It asks before using the network or leaving the folder."; note.hidden = !first; if (first) note.textContent = NOTE; const cn = $("#cNote"); if (cn) { cn.hidden = !first; cn.textContent = first ? NOTE : ""; }
-  $("#agent").dataset.run = run ? "1" : "0";
-  setHTML($("#cfoot"), `<div class="cf1"><button class="mini" id="mdl" data-fid="mdl" aria-haspopup="menu">Codex · ${S.model} ${ic("down", "s")}</button><button class="mini" id="prs" data-fid="prs" data-peek="w:preset" aria-haspopup="menu">Preset: Default ${ic("down", "s")}</button><button class="mini" id="att" data-fid="att" aria-haspopup="menu">${ic("plus", "s")}Attach</button></div><div class="cf2">${reason ? `<span class="rsn" id="why">${reason}</span>` : run ? `<span class="rsn" id="why3">Sent when this turn ends</span>` : ""}<span class="go"><button class="btn sm" id="bStop" data-fid="bStop"${run ? "" : ' disabled aria-hidden="true" tabindex="-1"'}>${ic("stop", "s")}Stop <kbd>${kl(".")}</kbd></button><button class="btn primary" id="bSend" data-fid="bSend" aria-disabled="${!!reason}" ${reason ? 'aria-describedby="why"' : run ? 'aria-describedby="why3"' : ""}>${first ? "Send to Codex" : "Send"}</button></span></div>`);
+  const note = $("#firstNote"), NOTE1 = "What you send to the agent, with its context, goes to OpenAI, through your ChatGPT sign-in.", NOTE = "<b>" + NOTE1 + "</b> What the agent reads goes there too. Preset: Work in this project. " + PRESET.d + " " + NETOFF + " Your own Codex settings also apply, and can let the agent do more without asking."; note.hidden = !first; if (first) note.innerHTML = NOTE; const cn = $("#cNote"); if (cn) { cn.hidden = !first; cn.innerHTML = first ? NOTE : ""; }
+  $("#agent").dataset.run = run ? "1" : "0"; { const st = $("#cstrip"); if (st) st.dataset.run = run ? "1" : "0"; }
+  setHTML($("#cfoot"), `<div class="cf1"><button class="mini" id="mdl" data-fid="mdl" aria-haspopup="menu">Codex · ${S.model} ${ic("down", "s")}</button><button class="mini" id="prs" data-fid="prs" data-peek="w:preset" aria-haspopup="menu" aria-label="Preset: Work in this project">Work in this project ${ic("down", "s")}</button><button class="mini" id="att" data-fid="att" aria-haspopup="menu">${ic("plus", "s")}Attach</button></div><div class="cf2">${reason ? `<span class="rsn" id="why">${reason}</span>` : run ? `<span class="rsn" id="why3">Will be held until this turn ends</span>` : ""}<span class="go"><button class="btn sm" id="bStop" data-fid="bStop"${run ? "" : ' disabled aria-hidden="true" tabindex="-1"'}>${ic("stop", "s")}Stop <kbd>${kl(".")}</kbd></button><button class="btn primary" id="bSend" data-fid="bSend" aria-disabled="${!!reason}" ${reason ? 'aria-describedby="why"' : run ? 'aria-describedby="why3"' : ""}>Send</button></span></div>`);
   const cc = $("#cCnt"); if (cc) { const c = trayCount(); const key = T.sel ? T.sel.sel.res + ":" + rrA(T.sel.sel.ranges) : ""; if (key !== T.key) { T.key = key; if (key) { T.addedAt = Date.now(); clearTimeout(T.addT); T.addT = setTimeout(() => renderComposer(), 4100); } } const add = T.sel && Date.now() - (T.addedAt || 0) < 4000 ? " · Added" : ""; cc.innerHTML = `${ic("plus", "s")}${c} chip${c === 1 ? "" : "s"}${add}`; cc.setAttribute("aria-label", c + " context chip" + (c === 1 ? "" : "s") + (add ? ", the selection was added" : "") + ". Open the agent view"); }
-  const cs = $("#cSend"); if (cs) { cs.setAttribute("aria-disabled", !!reason); cs.innerHTML = first ? "Send to Codex" : "Send"; cs.setAttribute("aria-label", first ? "Send to Codex" : "Send"); cs.title = reason; }
+  const cs = $("#cSend"); if (cs) { cs.setAttribute("aria-disabled", !!reason); cs.innerHTML = "Send"; cs.setAttribute("aria-label", "Send"); cs.title = reason; }
   const lv = $("#cLive"); if (lv) setHTML(lv, `${run ? `<i class="pulse ${wait ? "still" : ""}"></i><span>${wait ? "Waiting for your decision" : "Running"}: ${esc(run.liveText || "")}</span><button class="btn sm" data-cs="stop" data-fid="csStop">Stop</button>` : ""}${n ? `<span>${n} request${n === 1 ? "" : "s"} waiting</span><button class="lnk" data-cs="show" data-fid="csShow">Show</button>` : ""}${reason && !run && !n ? `<span class="quiet" id="why2">${reason}</span>` : ""}`);
   renderAHead(); renderStatus();
 }
@@ -2760,8 +2763,8 @@ function setFollow(on, why) {
   tell(on ? "When Agent · s1 asks you to look at something, the canvas shows it." : "Follow is off" + (why ? ". " + why : ""));
 }
 function permsHTML() {
-  const gl = S.grants.length ? `<ul class="pl">${S.grants.map((g) => `<li><div><b class="mono">${esc(g.text)}</b><p class="cap quiet" id="pc-${g.id}">Covers exactly this command, in the project folder · given ${g.time}</p></div><button class="btn sm" data-rev="${g.id}" data-fid="rev:${g.id}" aria-describedby="pc-${g.id}" aria-label="Revoke the approval for ${esc(g.text)}">Revoke</button></li>`).join("")}</ul>` : `<p class="quiet">Nothing is approved for this session. “Allow once” leaves nothing behind.</p>`;
-  return `<h4>Approved for this session</h4>${gl}<h4>Workspace access</h4><div class="prow"><button class="swt" id="permView" role="switch" aria-checked="${T.shared}" aria-describedby="permViewD" data-fid="permView">Agent sees your view <span class="oo">${T.shared ? "On" : "Off"}</span><i></i></button></div><p class="cap quiet" id="permViewD">${T.shared ? "The agent may read the names of the tabs you have shown, the tab in front and your selection." : "The agent cannot read your view. + Selection and + Your view add them to a single message."}</p><p class="cap quiet">Studio's tools: read, create artifacts.</p><p class="cap quiet">Preset: Default. ${PRESET.d} An allowed command could still do more than it says: Studio does not fence the agent in yet.</p>`;
+  const gl = S.grants.length ? `<ul class="pl">${S.grants.map((g) => `<li><div><b class="mono">${esc(g.text)}</b><p class="cap quiet" id="pc-${g.id}">Covers exactly this command, started in the project folder and run without this session's limits, each time · given ${g.time}</p></div><button class="btn sm" data-rev="${g.id}" data-fid="rev:${g.id}" aria-describedby="pc-${g.id}" aria-label="Revoke the approval for ${esc(g.text)}">Revoke</button></li>`).join("")}</ul>` : `<p class="quiet">Nothing is approved for this session. “Allow once” leaves nothing behind.</p>`;
+  return `<h4>Approved for this session</h4>${gl}<h4>Workspace access</h4><div class="prow"><button class="swt" id="permView" role="switch" aria-checked="${T.shared}" aria-describedby="permViewD" data-fid="permView">Agent sees your view <span class="oo">${T.shared ? "On" : "Off"}</span><i></i></button></div><p class="cap quiet" id="permViewD">${T.shared ? "The agent may read the names of your tabs, the tab in front and your selection. A tab an agent opened counts once you have visited it." : "The agent cannot read your view. + Selection and + Your view add them to a single message."}</p><p class="cap quiet">Studio's tools: read, create artifacts.</p><p class="cap quiet">Preset: Work in this project. ${PRESET.d} ${NETOFF} An allowed command could still do more than it says.</p>`;
 }
 function openPerms(anchor) {
   const el = popDialog(anchor, { id: "perm", title: "Permissions of this session", body: `<div id="permBody">${permsHTML()}</div>`, align: "right", opener: anchor });
@@ -2785,7 +2788,7 @@ function renderReq() {
   const opts = r.denying ? `<label class="rs"><span class="lt">Why (optional)</span><input class="txt" data-reason="1" data-fid="rqr" aria-label="Why (optional)" placeholder="Why (optional)" value="${esc(r.reason || "")}" autocomplete="off"></label><div class="opts" role="group" aria-label="Answers"><button class="btn" data-ans="deny" data-fid="ans:deny"${dis}>Deny</button><button class="btn" data-ans="back" data-fid="ans:back">Back</button></div>`
     : `<div class="opts" role="group" aria-label="Answers"><button class="btn" data-ans="once" data-fid="ans:once"${dis}>Allow once</button>${ws ? `<p class="na">Not offered for replacing a version</p>` : `<button class="btn" data-ans="session" data-fid="ans:session"${dis}>Allow for this session</button>`}<button class="btn" data-ans="denyask" data-fid="ans:deny"${dis}>Deny…</button>${ended ? "" : `<button class="btn" data-ans="stop" data-fid="ans:stop"${dis}>Deny and stop</button>`}</div>`;
   const nav = L.length > 1 ? `<div class="rn"><span>Request ${i + 1} of ${L.length}</span><span class="nav"><button class="ib sm" data-rq="prev" data-fid="rqp" aria-label="Previous request">${ic("left")}</button><button class="ib sm" data-rq="next" data-fid="rqn" aria-label="Next request">${ic("right")}</button></span></div>` : "";
-  setHTML(box, `<div class="rh">${nav}<h3 id="reqH" tabindex="-1" data-fid="reqH">${lead ? esc(lead) + ": " : ""}${esc(r.source)}</h3></div><div class="rk"><pre title="${esc(r.cmd)}" aria-label="${ws ? "Change" : "Command"}">${esc(r.cmd)}</pre><dl>${pin.map(row).join("")}</dl></div><div class="rbw"><div class="rb" id="rb" role="group" aria-label="The agent's reason"><dl>${why.map(row).join("")}</dl></div><span class="rmore" id="rmore" hidden aria-hidden="true">More ↓</span></div><div class="rf">${r.prior && !r.denying ? `<p class="prior">You denied this at ${esc(r.prior.at)}${r.prior.why ? ": " + esc(r.prior.why) : ""}</p>` : ""}${opts}<p class="scope">${r.denying ? "Deny tells the agent no. What you write here goes with it." : ws ? "“Allow once” applies to this change only." : "“Allow for this session” covers exactly this command, in the project folder, until this session is closed or you revoke it under Permissions."}</p></div>`);
+  setHTML(box, `<div class="rh">${nav}<h3 id="reqH" tabindex="-1" data-fid="reqH">${lead ? esc(lead) + ": " : ""}${esc(r.source)}</h3></div><div class="rk"><pre title="${esc(r.cmd)}" aria-label="${ws ? "Change" : "Command"}">${esc(r.cmd)}</pre><dl>${pin.map(row).join("")}</dl></div><div class="rbw"><div class="rb" id="rb" role="group" aria-label="The agent's reason"><dl>${why.map(row).join("")}</dl></div><span class="rmore" id="rmore" hidden aria-hidden="true">More ↓</span></div><div class="rf">${r.prior && !r.denying ? `<p class="prior">You denied this at ${esc(r.prior.at)}${r.prior.why ? ": " + esc(r.prior.why) : ""}</p>` : ""}${opts}<p class="scope">${r.denying ? "Deny tells the agent no. What you write here goes with it." : ws ? "“Allow once” applies to this change only." : "“For this session” covers exactly this command, run without this session's limits each time, until the session ends or you revoke it under Permissions."}</p></div>`);
   const rb = $("#rb"); if (rb) rb.onscroll = reqMore; reqMore();
   if (r.denying && (r.focusLine || inLine)) { const ip = $("[data-reason]", box); if (ip) { ip.focus(); ip.setSelectionRange(ip.value.length, ip.value.length); } r.focusLine = false; }
   else if (r.focusBack) { const bk = $("[data-ans=denyask]", box); if (bk) bk.focus(); r.focusBack = false; }
@@ -2834,7 +2837,7 @@ function answerReq(r, ans) {
   if (r.armAt && Date.now() < r.armAt) return;                      /* a request that took another's place does not answer yet */
   const t = r.turn, live = ["running", "waiting"].includes(t.status), why = (r.reason || "").trim(), nm = esc(r.short); r.done = true; r.answer = ans;
   /* every answer is recorded, yes or no, with the reason; a refusal is remembered, an approval clears it */
-  pushHist({ actor: "you", turn: t.n, kind: "decision", text: ans === "once" ? `Allowed <b>${nm}</b> once` : ans === "session" ? `Allowed <b>${nm}</b> for this session. Covers exactly this command, in the project folder, until this session is closed or you revoke it` : `Denied <b>${nm}</b>${ans === "stop" ? " and stopped the turn" : ""}${why ? ": “" + esc(why) + "”" : ""}` });
+  pushHist({ actor: "you", turn: t.n, kind: "decision", text: ans === "once" ? `Allowed <b>${nm}</b> once` : ans === "session" ? `Allowed <b>${nm}</b> for this session. Covers exactly this command, started in the project folder and run without this session's limits, each time, until the session ends or you revoke it under Permissions` : `Denied <b>${nm}</b>${ans === "stop" ? " and stopped the turn" : ""}${why ? ": “" + esc(why) + "”" : ""}` });
   if (r.type === "cmd") { if (ans === "deny" || ans === "stop") S.denied = { cmd: r.cmd, at: nowT(), why }; else if (S.denied && S.denied.cmd === r.cmd) S.denied = null; } if (live) { t.waited += Date.now() - r.t0; t.waitStart = 0; t.status = "running"; t.abort = null; } S.reqIdx = 0; S.lastAnswer = { cmd: r.cmd, at: Date.now() };
   unsay(/waiting|asks to run|Asked again|Next request|Studio asks/); r.resolve && r.resolve(ans);          /* the announcement of a request that has been answered goes away */
   renderReq(); renderTopDots(); renderComposer(); updateTitle();
@@ -2869,8 +2872,8 @@ function msgHTML(m) {
 }
 /* while a request waits, every group is folded to one line, so that the agent's last sentence shows above the card */
 const grpOpen = (t, g) => (g.userOpen != null ? g.userOpen : t.status === "waiting" ? false : (t.cur === g && t.status === "running") || g.rows.some((r) => r.st === "failed" || r.st === "denied"));
-const HOW = { free: "Not asked: inside the project folder (preset Default)", once: "You allowed this once", session: "You allowed this for the session", grant: "Allowed by your session approval", view: "Not asked: Agent sees your view is on", denied: "You denied this", waiting: "Asked: waiting for your answer" };
-const howOf = (r) => (r.st === "waiting" ? HOW.waiting : HOW[r.how || "free"]);
+const HOW = { free: "Not asked: within this session's limits (preset Work in this project)", once: "You allowed this once", session: "You allowed this for the session", grant: "Allowed by your session approval", view: "Not asked: Agent sees your view is on", denied: "You denied this", waiting: "Asked: waiting for your answer" };
+const howOf = (r) => (r.st === "waiting" ? HOW.waiting : HOW[r.how || "free"] + (r.nolim && (r.st === "running" || r.st === "done" || r.st === "failed" || r.st === "stopped") ? " · " + (r.st === "running" ? "runs" : "ran") + " without this session's limits" : ""));
 const isFile = (r) => (r.kind === "write" ? r.file !== false : !!r.file);
 const cmdCountText = (s) => { const p = []; if (s.cmds) p.push(`${s.cmds} command${s.cmds > 1 ? "s" : ""}${s.failed ? `, ${s.failed} failed` : ""}`); if (s.denied) p.push(s.cmds ? `${s.denied} denied` : `${s.denied} command${s.denied > 1 ? "s" : ""} denied`); return p.join("; "); };
 /* what is true of the group now: a request that waits, a command that runs (timed from when it was allowed), what ran, what was denied or cancelled */
@@ -2880,7 +2883,7 @@ function grpLabel(g) {
   const act = (k, c) => `${c} ${k === "cmd" ? "command" : k}${k === "cmd" ? (c > 1 ? "s" : "") : c > 1 ? "s" : ""}`;
   const V = { read: ["asks to read", "reading", "read"], write: ["asks to write", "writing", "wrote"], cmd: ["asks to run", "running", "ran"] };
   for (const k of ["read", "write", "cmd"]) {
-    const w = N(k, "waiting"), r = N(k, "running"), f = N(k, "failed"), d = N(k, "done") + f + (k === "write" ? rs.filter((r) => r.kind === "cmd" && r.st === "done").reduce((n, r) => n + (r.wrote ? r.wrote.length : 0), 0) : 0), x = N(k, "denied"), c = N(k, "cancelled");
+    const w = N(k, "waiting"), r = N(k, "running"), f = N(k, "failed"), d = N(k, "done") + f, x = N(k, "denied"), c = N(k, "cancelled");
     if (w) p.push(`${V[k][0]} ${noun(k, w)}`); if (r) p.push(`${V[k][1]} ${noun(k, r)}`); if (d) p.push(`${V[k][2]} ${noun(k, d)}${f ? `, ${f} failed` : ""}`);
     if (x) p.push(`${act(k, x)} denied`); if (c) p.push(`${act(k, c)} cancelled`);
   }
@@ -2920,15 +2923,15 @@ function sumHTML(t) {
   const s = t.sum, li = [], st = t.status === "stopped" ? `Stopped by you · ${t.endT}` : `Done · ${t.endT}`, fl = S.art.fig, un = t.undone, sst = (x) => ` <span class="sst">· ${x === "in effect" ? W("effect", "in effect") : x === "stale" ? W("stale", "stale") : x}</span>`;
   /* each line says what is true of it now */
   const stateOf = (c) => { if (un && un.applied.some((a) => a.art === c.art)) return "undone " + un.time; const ar = S.art[c.art]; if (!ar) return "in effect"; const later = ar.vers.find((v) => v.v > c.v); if (later) return later.by === "maybe" ? "changed since (reported by Agent · s1)" : "changed since by " + byName(later.by); return ar.removed ? "removed" : "in effect"; };
-  const none = !s.created.length && !s.changed.length && !s.marks.length && !s.folder.length && !s.pkg.length;
+  const none = !s.created.length && !s.changed.length && !s.marks.length && !s.folder.length;
   if (s.created.length) li.push(`Created ${s.created.map((c) => `<b>${esc(c.name)} v${c.v}</b>${sst(stateOf(c))}`).join(", ")}`);
-  if (s.changed.length) li.push(`Changed ${s.changed.map((c) => `<b>${esc(c.name)} v${c.from} → v${c.v}</b>${c.maybe ? ` with its own tools (${prob("reported by Codex")})` : ""}${sst(stateOf(c))}`).join(", ")}`);
+  if (s.changed.length) li.push(`Changed ${s.changed.map((c) => `<b>${esc(c.name)} v${c.from} → v${c.v}</b>${c.maybe ? ` with its own tools (${prob("reported by Agent · s1")})` : ""}${sst(stateOf(c))}`).join(", ")}`);
   if (none) li.push("This turn changed nothing"); else if (!s.created.length && !s.changed.length) li.push("No artifact was created or changed");
   if (s.marks.length) li.push(`Marked ${s.marks.map((m) => { const mk = S.marks.find((x) => x.id === m.id); if (!mk) return esc(m.rec) + ":" + rr(m.ranges) + sst("gone"); m.ref = m.ref || mkRef(markObj(mk)); const state = un && un.applied.some((a) => a.mark === m.id) ? "undone " + un.time : mk.dismissed ? "dismissed" : "in effect"; return `${refChipHTML(m.ref)}${sst(state)}${mk.dismissed && state === "dismissed" ? ` <button class="lnk" data-mkagain="${m.id}" data-fid="mka:${t.n}:${m.id}">Show again</button>` : ""}`; }     /* the chip goes to the mark; once the mark is dismissed, "Show again" brings it back */).join(", ")}`);
-  if (s.folder.length) { const un2 = s.folder.filter((n) => S.files && S.files[n] && !S.files[n].reg); li.push(`Also changed in the folder: <b>${s.folder.map(esc).join(", ")}</b> (${un2.length ? `${W("unreg", "not registered")}: Studio does not keep their earlier contents. <button class="lnk" data-reg="1" data-fid="reg:${t.n}">Register to keep versions from now on…</button>` : "registered since"})`); }
+  if (s.folder.length) { const un2 = s.folder.filter((n) => S.files && S.files[n] && !S.files[n].reg); li.push(`Also changed in the folder while this turn ran: <b>${s.folder.map(esc).join(", ")}</b> (${un2.length ? `${W("unreg", "not registered")}: Studio does not keep their earlier contents. <button class="lnk" data-reg="1" data-fid="reg:${t.n}">Register to keep versions from now on…</button>` : "registered since"})`); }
   if (s.cmds || s.denied) li.push(capF((s.cmds ? "ran " : "") + cmdCountText(s)));
-  const ex = []; if (s.pkg.length) ex.push(`installed ${s.pkg.length} package${s.pkg.length > 1 ? "s" : ""} into .venv: ${esc(s.pkg[0])}${s.pkg.length > 1 ? ` and ${s.pkg.length === 4 ? "three" : s.pkg.length - 1} it depends on (${s.pkg.slice(1).map(esc).join(", ")})` : ""}`); if (s.net.length) ex.push(`reached ${s.net.map(esc).join(", ")}`);
-  if (ex.length) li.push(capF(ex.join("; ")));
+  const ex = []; if (s.nolim) ex.push(`${s.nolim} command${s.nolim > 1 ? "s" : ""} ran without ${W("limits", "this session's limits")}: what ${s.nolim > 1 ? "they" : "it"} read, wrote and reached is not limited and not listed`);
+    if (ex.length) li.push(capF(ex.join("; ")));
   if (s.reads && s.reads.length) { const n = s.reads.length; li.push(`Read ${n} item${n > 1 ? "s" : ""}: ${s.reads.map((x) => esc(x.rd)).join(", ")}. ${n > 1 ? "They" : "It"} went to OpenAI.`); }
   const open = (t.reqs || []).filter((r) => !r.done); if (open.length) li.push(`Still waiting for you: ${esc(open[0].short)}`);
   li.push(`Worked ${fmtDur(s.worked)} · waited for you ${fmtDur(s.waited)} · ${W("tokens", s.usage)}`);
@@ -2982,7 +2985,7 @@ const SCALE = /fast/.test(location.hash) ? 0.1 : 1, STOP = { stop: true }; let g
 function pause(t, ms) { return new Promise((res, rej) => { if (t.stopping) return rej(STOP); const id = setTimeout(() => { t.abort = null; res(); }, ms * SCALE); t.abort = () => { clearTimeout(id); t.abort = null; rej(STOP); }; }); }
 const newGroup = (t) => { const g = { k: "grp", id: t.items.length, rows: [], t0: Date.now(), t1: 0 }; t.items.push(g); t.cur = g; return g; };
 const prose = (t, h) => { t.items.push({ k: "prose", html: h }); t.cur = null; renderTurns(); };
-function runHist(t, r) { pushHist({ actor: "agent", turn: t.n, kind: "run", text: `Ran <b class="mono">${esc(r.text)}</b> · ${r.dur} · ${r.st === "failed" ? "failed" : "done"}`, how: HOW[r.how || "free"], out: r.out || "" }); }
+function runHist(t, r) { pushHist({ actor: "agent", turn: t.n, kind: "run", text: `Ran <b class="mono">${esc(r.text)}</b> · ${r.dur} · ${r.st === "failed" ? "failed" : "done"}${r.nolim ? " · ran without this session's limits" : ""}`, how: HOW[r.how || "free"], out: r.out || "" }); }
 async function doRow(t, g, r) {
   r.id = g.rows.length; if (!r.st) r.st = "running"; if (r.st === "running") r.ta = Date.now(); r.how = r.how || "free"; r.t0 = Date.now(); g.rows.push(r); t.liveText = r.live || r.text; t.liveLine = ""; renderTurns();
   const lines = r.lines || [], per = (r.ms || 800) / (lines.length + 1);
@@ -3008,26 +3011,24 @@ function ask(t, spec) {
     t.abort = () => { r.done = true; r.answer = "cancelled"; t.abort = null; rej(STOP); }; renderTurns(); S.titleFlag = S.titleFlag || document.hidden || !document.hasFocus(); updateTitle(); announceReq(r);
   });
 }
-const cmdReq = (cmd, reason) => ({ type: "cmd", short: cmd, source: "Agent · s1 (Codex) asks to run a command", cmd, dl: [["Runs in", "the project environment (.venv)"], ["Needs", "network: pypi.org · installs " + cmd.split(" ")[2].split("==")[0] + " and what it depends on"], ["Agent's reason", `“${reason}” <span class="quiet">(the agent's words)</span>`]] });
-function addGrant(t, cmd) { const g = { id: "g" + ++gN, text: cmd, cmd, time: nowT() }; S.grants.push(g); renderAHead(); renderStatus(); return g; }
+const cmdReq = (cmd, reason) => ({ type: "cmd", short: cmd, source: "Agent · s1 (Codex) asks to run a command", cmd, dl: [["Runs in", "the project folder"], ["Needs", `to run without ${W("limits", "this session's limits")}: it can change any file and use the network`], ["Agent's reason", `“${reason}” <span class="quiet">(the agent's words)</span>`]] });
+function addGrant(t, cmd) { const g = { id: "g" + ++gN, text: cmd, cmd, time: nowT(), nolim: true }; S.grants.push(g); renderAHead(); renderStatus(); return g; }
 /* run one install through the request and its answers; returns "ok" | "denied" */
 const PKGDEPS = { "umap-learn": ["numba 0.60.0", "pynndescent 0.5.13", "llvmlite 0.43.0"] };
 async function installStep(t, g, pkg, reason, o = {}) {
   const cmd = "pip install " + pkg, name = pkg.split("==")[0], ver = pkg.split("==")[1], deps = PKGDEPS[name] || [], dn = deps.map((d) => d.split(" ")[0]), grant = S.grants.find((q) => q.cmd === cmd);
   const lines = o.already ? ["Requirement already satisfied: " + pkg] : o.fail ? ["Collecting " + pkg, "Retrying after connection broken by ReadTimeoutError"] : ["Collecting " + pkg, ...(dn.length ? ["Collecting " + dn.join(", ") + " (what " + name + " depends on)"] : []), "Installing collected packages: " + [...dn, name].sort().join(", ")];
   const out = o.already ? `Requirement already satisfied: ${pkg} in ./.venv/lib/python3.12/site-packages (${ver})` : o.fail ? `Collecting ${pkg}\n  WARNING: Retrying after connection broken by 'ReadTimeoutError("HTTPSConnectionPool(host='pypi.org', port=443): Read timed out.")'\nERROR: Could not install packages: the network timed out` : `Collecting ${pkg}\n  Downloading ${name.replace("-", "_")}-${ver}-py3-none-any.whl\n${dn.map((d) => "Collecting " + d + " (from " + name + ")\n").join("")}Installing collected packages: ${[...dn, name].sort().join(", ")}\nSuccessfully installed ${[...deps.map((d) => d.replace(" ", "-")), name + "-" + ver].sort().join(" ")}`;
-  const row = { kind: "cmd", cmd: 1, text: cmd, st: grant ? "running" : "waiting", how: grant ? "grant" : "", ms: 1800, lines, out, fail: !!o.fail };
+  const row = { kind: "cmd", cmd: 1, nolim: true, text: cmd, st: grant ? "running" : "waiting", how: grant ? "grant" : "", ms: 1800, lines, out, fail: !!o.fail };
   const done = (how) => {
-    t.acc.cmds++; if (o.already) { pushHist({ actor: "agent", turn: t.n, kind: "package", text: `Checked <b>${esc(name)} ${ver}</b> in .venv: already installed (${how})` }); return "ok"; } if (!t.acc.net.includes("pypi.org")) t.acc.net.push("pypi.org");
-    if (o.fail) { t.acc.failed++; pushHist({ actor: "agent", turn: t.n, kind: "package", text: `Tried to install <b>${esc(name)} ${ver}</b> into .venv: the network timed out (${how})` }); return "failed"; }
-    t.acc.pkg.push(name + " " + ver, ...deps); pushHist({ actor: "agent", turn: t.n, kind: "package", text: `Installed <b>${esc(name)} ${ver}</b>${deps.length ? ` and ${deps.length === 3 ? "three" : deps.length} packages it depends on (${deps.map(esc).join(", ")})` : ""} into .venv (${how})` }); return "ok";
+    t.acc.cmds++; if (o.fail) { t.acc.failed++; return "failed"; } return "ok";     /* Studio has the command and its output, and reads neither for packages or hosts */
   };
   if (grant) { await doRow(t, g, row); return done("allowed by your session approval"); }
   row.id = g.rows.length; row.t0 = Date.now(); g.rows.push(row); t.liveText = cmd; renderTurns();
   const ans = await ask(t, cmdReq(cmd, reason)), when = nowT(), why = (t.reqs[t.reqs.length - 1].reason || "").trim();
   if (ans === "deny" || ans === "stop") { row.st = "denied"; row.how = "denied"; row.note = ""; t.items.push({ k: "rec", text: `You denied this${ans === "stop" ? " and stopped the turn" : ""} · ${when}${why ? ", with the reason: “" + esc(why) + "”" : ""}`, bad: true }); t.cur = null; renderTurns(); if (ans === "stop") { t.stopping = true; throw STOP; } return "denied"; }
   let how = "You allowed this once";
-  if (ans === "session") { addGrant(t, cmd); how = "You allowed this for the session. Covers exactly this command, in the project folder"; }
+  if (ans === "session") { addGrant(t, cmd); how = "You allowed this for the session. Covers exactly this command, started in the project folder and run without this session's limits, each time"; }
   t.items.splice(t.items.indexOf(g) + 1, 0, { k: "rec", text: `${how} · ${when}` }); row.st = "running"; row.how = ans === "session" ? "session" : "once"; row.ta = Date.now(); renderTurns();
   const per = row.ms / (row.lines.length + 1); for (const l of row.lines) { await pause(t, per); t.liveLine = l; liveUp(t); } await pause(t, per);
   row.st = o.fail ? "failed" : "done"; row.t2 = Date.now(); row.dur = fmtDur(row.t2 - row.ta); g.t1 = row.t2; t.liveLine = ""; runHist(t, row); const r = done(ans === "session" ? "you allowed it for the session" : "you allowed it once"); renderTurns(); return r;
@@ -3051,9 +3052,9 @@ async function openingReads(t, plan) {
 async function makeFigure(t, method) {
   const M = METHOD[method], py = method + ".py", npy = "cache/" + method + ".npy", svg = "results/Figure-2.svg", g4 = newGroup(t); S.files = S.files || {};
   await doRow(t, g4, { kind: "write", file: true, text: "Wrote " + py, note: "With its own tools, not through Studio", ms: 700 });
-  S.files[py] = { time: nowT(), reg: false }; markUnseen("code:" + py, "agent", "reported"); t.acc.folder.push(py); pushHist({ actor: "maybe", turn: t.n, kind: "file", text: `Changed <b>${py}</b> in the folder` }); renderSide(); renderTabs();
-  await doRow(t, g4, { kind: "cmd", cmd: 1, text: "python " + py, ms: 2600, wrote: [npy, svg], note: `Wrote ${npy} and ${svg}`, lines: ["Reading riboswitch-set.csv", method === "umap" ? "Building the neighbour graph" : "Fitting two components", ...(method === "umap" ? ["epoch 40 / 200", "epoch 120 / 200", "epoch 200 / 200"] : []), "wrote " + npy, "wrote " + svg], out: `412 records read from riboswitch-set.csv\n72 drawn\nwrote ${npy}\nwrote ${svg}` });
-  for (const n of [npy, svg]) { S.files[n] = { time: nowT(), reg: false }; t.acc.folder.push(n); pushHist({ actor: "maybe", turn: t.n, kind: "file", text: `Changed <b>${n}</b> in the folder` }); } renderSide();
+  S.files[py] = { time: nowT(), reg: false, by: "rep", turn: t.n }; markUnseen("code:" + py, "agent", "reported"); t.acc.folder.push(py); pushHist({ actor: "maybe", turn: t.n, kind: "file", text: `Changed <b>${py}</b> in the folder` }); renderSide(); renderTabs();
+  await doRow(t, g4, { kind: "cmd", cmd: 1, text: "python " + py, ms: 2600, wrote: [npy, svg], note: `Seen in the folder while it ran: ${npy} and ${svg}`, lines: ["Reading riboswitch-set.csv", method === "umap" ? "Building the neighbour graph" : "Fitting two components", ...(method === "umap" ? ["epoch 40 / 200", "epoch 120 / 200", "epoch 200 / 200"] : []), "wrote " + npy, "wrote " + svg], out: `412 records read from riboswitch-set.csv\n72 drawn\nwrote ${npy}\nwrote ${svg}` });
+  for (const n of [npy, svg]) { S.files[n] = { time: nowT(), reg: false, by: "seen", turn: t.n }; markUnseen("file:" + n, "ext", "changed"); t.acc.folder.push(n); pushHist({ actor: "ext", turn: t.n, kind: "file", text: `Changed <b>${n}</b> outside Studio's tools, while turn ${t.n} of Agent · s1 was running: a command of that turn may have written it`, note: 1 }); } renderSide();
   const g5 = newGroup(t); await doRow(t, g5, { kind: "write", file: true, text: "Created Figure-2 from " + svg, note: "Through Studio's tools: registered as a new artifact, so Studio keeps its versions", ms: 600 });
   S.art.fig = { vers: [{ v: 1, by: "agent", variant: 1, cap: capFor(1, method), time: nowT(), turn: t.n }], removed: false, changed: null, method }; t.acc.created.push({ name: "Figure-2", art: "fig", v: 1 }); pushHist({ actor: "agent", turn: t.n, kind: "artifact", text: "Created <b>Figure-2</b> v1", restore: { art: "fig", v: 1 } });
   agentOpensTab("fig:Figure-2"); t.items.push({ k: "card", art: "fig", v: 1, label: "Created" }); renderTurns(); await pause(t, 700);
@@ -3106,7 +3107,7 @@ async function script2(t) {
     t.items.push({ k: "rec", text: `You allowed this once · ${when}` }); row.st = "running"; row.how = "once"; row.ta = Date.now(); renderTurns(); await pause(t, 900);
     if (figLast().v !== base) { row.st = "failed"; row.t2 = Date.now(); row.note = `Not applied: Figure-2 changed after this was asked (now v${figLast().v})`; t.items.push({ k: "rec", text: `Not applied: Figure-2 changed after this was asked (now v${figLast().v})`, bad: true }); renderTurns(); prose(t, `<p>Figure-2 changed while the question was open, so I changed nothing. Ask me again and I will start from v${figLast().v}.</p>`); return; }
     row.st = "done"; row.t2 = Date.now(); row.dur = fmtDur(row.t2 - row.ta); g2.t1 = row.t2;
-  } else { await doRow(t, g, { kind: "write", file: true, text: "Changed results/Figure-2.svg", note: "With its own tools, not through Studio", ms: 900 }); S.files = S.files || {}; S.files["results/Figure-2.svg"] = Object.assign(S.files["results/Figure-2.svg"] || { reg: false }, { time: nowT() }); if (!t.acc.folder.includes("results/Figure-2.svg")) t.acc.folder.push("results/Figure-2.svg"); pushHist({ actor: "maybe", turn: t.n, kind: "file", text: "Changed <b>results/Figure-2.svg</b> in the folder" }); renderSide(); }
+  } else { await doRow(t, g, { kind: "write", file: true, text: "Changed results/Figure-2.svg", note: "With its own tools, not through Studio", ms: 900 }); S.files = S.files || {}; S.files["results/Figure-2.svg"] = Object.assign(S.files["results/Figure-2.svg"] || { reg: false }, { time: nowT(), by: "rep", turn: t.n }); if (!t.acc.folder.includes("results/Figure-2.svg")) t.acc.folder.push("results/Figure-2.svg"); pushHist({ actor: "maybe", turn: t.n, kind: "file", text: "Changed <b>results/Figure-2.svg</b> in the folder" }); renderSide(); }
   const v = f.vers.reduce((m, x) => Math.max(m, x.v), 0) + 1, from = base, maybe = !viaStudio; f.vers.push({ v, by: maybe ? "maybe" : "agent", variant: nvar, cap: FIGCAP[nvar], time: nowT(), turn: t.n }); t.acc.changed.push({ name: "Figure-2", art: "fig", from, v, maybe }); pushHist({ actor: maybe ? "maybe" : "agent", turn: t.n, kind: "artifact", text: `Changed <b>Figure-2</b> v${from} → v${v}`, restore: { art: "fig", v } });
   const inView = S.tab === "fig:Figure-2" && !(MODE() === "narrow" && S.view === "agent"); f.changed = { places: [{ sel: "#fPanelB", label: "panel B" }, { sel: "#figCap", label: "the caption" }], idx: -1, visited: new Set(), maybe };
   if (S.capDraft != null) S.collision = { v, by: maybe ? "maybe" : "agent", baseV: base };
@@ -3123,7 +3124,7 @@ async function script3(t) {
   if (f && figMethod() === "pca") {
     prose(t, `<p>Before I rely on PCA again, I will check that scikit-learn is still there.</p>`);
     await doRow(t, g, { kind: "cmd", cmd: 1, text: 'python -c "import sklearn; print(sklearn.__version__)"', ms: 900, lines: [], out: "1.5.2" });
-    prose(t, `<p>scikit-learn 1.5.2 is installed. The check ran without asking, because the preset Default lets commands run inside the project folder. The scripted turns of this prototype are a figure, a change to it, and, once you have saved a caption of your own, a question that outlives its turn.</p>`); return;
+    prose(t, `<p>scikit-learn 1.5.2 is installed. The check ran without asking, because the preset Work in this project lets commands run inside the project folder. The scripted turns of this prototype are a figure, a change to it, and, once you have saved a caption of your own, a question that outlives its turn.</p>`); return;
   }
   prose(t, `<p>Before I rely on UMAP again, I will check that the pinned version is still there.</p>`);
   const r = await installStep(t, g, "umap-learn==0.5.7", "Checking that the pinned version is installed.", { already: true });
@@ -3158,7 +3159,7 @@ async function runTurn(t) {
 }
 function startTurn(msg) {
   if (!S.sess.name && !S.sess.edited) { const w = ((msg.parts || []).filter((p) => p.t === "text").map((p) => p.v).join(" ").replace(/\s+/g, " ").trim().split(" ").filter(Boolean)); if (w.length) { S.sess.name = w.slice(0, 6).join(" ") + (w.length > 6 ? "…" : ""); renderAHead(); } }
-  const t = { n: S.turns.length + 1, ts: nowT(), msg, script: scriptFor(msg), status: "running", items: [{ k: "note", text: "Scripted reply: this prototype gives the same analysis whatever you ask." }], reqs: [], acc: { created: [], changed: [], folder: [], cmds: 0, failed: 0, pkg: [], net: [], marks: [] }, t0: Date.now(), waited: 0, waitStart: 0, cur: null, liveText: "Starting", liveLine: "" };
+  const t = { n: S.turns.length + 1, ts: nowT(), msg, script: scriptFor(msg), status: "running", items: [{ k: "note", text: "Scripted reply: this prototype gives the same analysis whatever you ask." }], reqs: [], acc: { created: [], changed: [], folder: [], cmds: 0, failed: 0, nolim: 0, marks: [] }, t0: Date.now(), waited: 0, waitStart: 0, cur: null, liveText: "Starting", liveLine: "" };
   S.turns.push(t); S.first = false; resetTray(); S.forceBottom = true; renderTray(); runTurn(t); S.forceBottom = false;
 }
 function endTurn(t, status) {
@@ -3167,7 +3168,7 @@ function endTurn(t, status) {
   for (const r of t.reqs) if (!r.done && !r.survives) { r.done = true; r.answer = "cancelled"; t.items.push({ k: "rec", text: "Cancelled: you stopped the turn", bad: true }); }
   t.acc.reads = t.items.filter((i) => i.k === "grp").flatMap((g) => g.rows).filter((r) => r.kind === "read" && r.st === "done").map((r) => ({ rd: r.rd || r.text.replace(/^Read /, ""), text: r.text, how: r.how || "free" }));
   if (t.acc.reads.length) { const n = t.acc.reads.length; pushHist({ actor: "agent", turn: t.n, kind: "read", text: `Read ${n} item${n > 1 ? "s" : ""} and sent ${n > 1 ? "them" : "it"} to OpenAI: ${t.acc.reads.map((x) => esc(x.rd)).join(", ")}` }); }
-  { const cr = t.items.filter((i) => i.k === "grp").flatMap((g) => g.rows).filter((r) => r.kind === "cmd"); t.acc.cmds = cr.filter((r) => r.st === "done" || r.st === "failed").length; t.acc.failed = cr.filter((r) => r.st === "failed").length; t.acc.denied = cr.filter((r) => r.st === "denied").length; t.acc.runs = cr.map((r) => ({ text: r.text, st: r.st, how: r.how, dur: r.dur, out: r.out, wrote: r.wrote })); }
+  { const cr = t.items.filter((i) => i.k === "grp").flatMap((g) => g.rows).filter((r) => r.kind === "cmd"); t.acc.cmds = cr.filter((r) => r.st === "done" || r.st === "failed").length; t.acc.failed = cr.filter((r) => r.st === "failed").length; t.acc.denied = cr.filter((r) => r.st === "denied").length; t.acc.nolim = cr.filter((r) => r.nolim && (r.st === "done" || r.st === "failed")).length; t.acc.runs = cr.map((r) => ({ text: r.text, st: r.st, how: r.how, dur: r.dur, out: r.out, wrote: r.wrote, nolim: r.nolim })); }
   t.sum = Object.assign({}, t.acc, { worked: Math.max(0, t.t1 - t.t0 - t.waited), waited: t.waited, usage: TOK[(t.n - 1) % TOK.length] + "k tokens this turn" }); S.running = null; t.cur = null; t.abort = null;
   const brief = t.sum.created.length || t.sum.changed.length ? [t.sum.created.length ? "created " + t.sum.created.map((c) => c.name + " v" + c.v).join(", ") : "", t.sum.changed.length ? "changed " + t.sum.changed.map((c) => c.name + " v" + c.from + " → v" + c.v).join(", ") : ""].filter(Boolean).join("; ") : "no artifact changed";
   const vis = MODE() === "narrow" ? S.view === "agent" : S.agentOpen; if (!vis) S.unreadTurn = true;
