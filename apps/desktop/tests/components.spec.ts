@@ -527,7 +527,7 @@ test.describe("names and sizes", () => {
 
 // docs/design/design-system.md, section 5.3: a selected row has the wash and the full-height bar; the row in view carries the
 // words "in view" and nothing else (no bar, no weight); a row that is both has the selected look and the words. Nothing is
-// drawn on a row's trailing edge: a change shows as the dot before the name and the actor's glyph at the end.
+// drawn on a row's trailing edge: a change shows as the mark before the name (an agent's only) and a word after it.
 for (const { name } of themes) {
 	test.describe(`selected and in-view rows (${name})`, () => {
 		test("selected, in view and both differ in what is drawn, and the bar reaches 3:1 against the ground and the wash", async ({
@@ -1193,12 +1193,12 @@ for (const { name } of themes) {
 	});
 }
 
-// docs/design/design-system.md, section 8: outlines, the leading bars, the unseen dot and the two-tone
+// docs/design/design-system.md, section 8: outlines, the leading bars, the unseen mark, the unsaved dot and the two-tone
 // selection survive forced colours. Forced colours drops backgrounds and shadows, so each of these is drawn with a system colour
 // there. The probe reads the same marks as in the normal themes and holds them to the same limits.
 for (const { name } of themes) {
 	test.describe(`forced colours (${name})`, () => {
-		test("the dots and every bar are still drawn, in every section", async ({
+		test("the unseen marks, the unsaved dot and every bar are still drawn, in every section", async ({
 			page,
 		}) => {
 			await page.emulateMedia({ forcedColors: "active" });

@@ -3,7 +3,7 @@
 // view, is not here: every reader of the first two rounds took the bar for a cursor, a handle or a scrollbar and its corner tag
 // for an "ask the AI" button. It comes back with the first data view that has tracks and panels, drawn and read there.) Both
 // name their actor in words for assistive technology; the shape and the agent tone are the sighted person's second signal
-// beside the colour. Forced colours drops backgrounds, so the dot redraws in the system colour CanvasText there: the state
+// beside the colour. Forced colours drops backgrounds, so the mark's sparkle is drawn in the system colour CanvasText there: the shape
 // stays, and the glyph beside it and the name say who.
 import { Sparkles, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";

@@ -5,8 +5,8 @@
 // and no heavier weight, because readers took a short bar for a glitch and bold for "unread". A row that is both has the
 // selected look and the words. The bar is a pseudo-element, not a shadow, and takes the system colour Highlight under forced
 // colours, where a shadow and a background would be dropped. A change that has not been looked at shows as the unseen mark
-// before the name (the actor's glyph for a session, a dot for anyone else) and one quiet word after it, in the place and the
-// style of "in view": "changed", "opened", or "new" for what an agent made (readers guessed at the sparkle and the dot alone).
+// before the name (the sparkle, for an agent only; anyone else's change has no mark) and one quiet word after it, in the
+// place and the style of "in view": "changed", "opened", or "new" for what an agent made (readers guessed at the mark alone).
 // A row in view has neither: it is being looked at, so nothing on it is unseen, whatever the host passes. The row is at least
 // 28 px high.
 import {
