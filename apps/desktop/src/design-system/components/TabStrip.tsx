@@ -1,7 +1,10 @@
 // The canvas's tabs (docs/design/design-system.md, sections 5.4, 6 and 8; docs/design/workspace-interaction.md, section 5):
 // kind icon, unseen mark, name, and a close button that shows a filled dot while the tab has unsaved edits. One tab stop with
-// the arrow keys; the strip scrolls when the tabs do not fit and lists them in a menu; a tab's own menu holds Close and the
-// moves, so that nothing depends on dragging. Reordering and splitting by drag are not part of this piece.
+// the arrow keys; the strip scrolls when the tabs do not fit (the focused tab is wholly in view) and lists them in a menu; a
+// tab's own menu holds Close and the moves, so that nothing depends on dragging. A close is a request: the strip never removes
+// a tab itself, the host decides (a tab with unsaved edits asks first), and when the focused tab goes, whoever closes it, focus
+// goes to the next tab, else the previous one, else the empty state. Reordering and splitting by drag are not part of this
+// piece.
 import { ChevronDown, X } from "lucide-react";
 import {
 	type ReactNode,
@@ -13,8 +16,8 @@ import {
 	useState,
 } from "react";
 import { cn } from "@/lib/utils";
-import { focusAfterRemoval, focusWithRing } from "../focus";
-import { type Actor, actorFillClass, actorLabel } from "./actors";
+import { focusAfterRemoval, focusWithRing, removalCandidates } from "../focus";
+import { type Actor, actorLabel } from "./actors";
 import { KindIcon, kindInfo, type ResourceKind } from "./kinds";
 import { ContextMenu, DropdownMenu, type MenuEntry } from "./Menu";
 import {
@@ -23,6 +26,7 @@ import {
 	HighlightBadge,
 	LoadingWord,
 	UnseenMark,
+	unseenName,
 } from "./marks";
 import { useDelayedFlag } from "./useDelayedFlag";
 
@@ -30,9 +34,9 @@ export type TabItem = {
 	id: string;
 	kind: ResourceKind;
 	name: string;
-	/** Edits that are not saved: the close button shows a filled dot until it is pointed at or focused. */
+	/** Edits that are not saved: the close button shows a filled dot until it is pointed at or focused, and the tab's name says so. */
 	unsaved?: boolean;
-	/** Another actor opened or changed it and the person has not looked: the dot before the name. */
+	/** Another actor opened or changed it and the person has not looked: the mark before the name. */
 	unseen?: { actor: Actor; verb?: ChangeVerb };
 	/** An agent pointed at it: the badge after the name. */
 	pointed?: Extract<Actor, { kind: "agent" }>;
@@ -46,6 +50,7 @@ export type TabStripProps = {
 	tabs: TabItem[];
 	selectedId: string | null;
 	onSelect: (id: string) => void;
+	/** The person asked to close the tab (its button, Delete, its menu). A request: the host closes it, or asks first. */
 	onClose: (id: string) => void;
 	/** The moves of the tab's menu. An entry that has no handler is not offered. */
 	onCloseOthers?: (id: string) => void;
@@ -63,8 +68,42 @@ export type TabStripProps = {
 	className?: string;
 };
 
+/** The tab's name: the visible words first, each fact once, no space before a comma. */
+const tabName = (tab: TabItem) =>
+	[
+		tab.name,
+		tab.unsaved ? "unsaved changes" : null,
+		tab.unseen ? unseenName(tab.unseen.actor, tab.unseen.verb) : null,
+		tab.pointed ? `pointed out by ${actorLabel(tab.pointed)}` : null,
+	]
+		.filter(Boolean)
+		.join(", ");
+
 const tabButtons = (list: HTMLElement) =>
 	Array.from(list.querySelectorAll<HTMLElement>('[role="tab"]'));
+
+/** Where focus goes when no tab is left: the empty state's action if the host gave one, else its message, else the strip. */
+export function tabStripOwner(strip: HTMLElement): HTMLElement {
+	return (
+		strip.querySelector<HTMLElement>(
+			'[data-slot="tab-strip-empty-action"] :is(button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"]))',
+		) ??
+		strip.querySelector<HTMLElement>('[data-slot="tab-strip-empty-message"]') ??
+		strip
+	);
+}
+
+/**
+ * The element that takes focus when the tab at `index` has gone: the tab now in its place, else the one before it, else the
+ * empty state. For a host whose closing waits for a dialog, where focus is in the dialog and not on the tab: it gives this to
+ * the dialog as the place to give focus back to.
+ */
+export function tabFocusAfterClose(
+	strip: HTMLElement,
+	index: number,
+): HTMLElement {
+	return removalCandidates(tabButtons(strip), index, tabStripOwner(strip))[0];
+}
 
 export function TabStrip({
 	label,
@@ -77,7 +116,7 @@ export function TabStrip({
 	onMoveToNewGroup,
 	panelId,
 	status = "ready",
-	emptyText = "No tabs are open.",
+	emptyText = "Nothing is open.",
 	emptyAction,
 	error,
 	onRetry,
@@ -86,23 +125,32 @@ export function TabStrip({
 	// Two strips can be on screen (a split canvas), and their tabs may share ids: the DOM id carries the strip's own.
 	const uid = useId();
 	const listRef = useRef<HTMLDivElement>(null);
-	const pendingFocus = useRef<number | null>(null);
+	const stripRef = useRef<HTMLDivElement>(null);
+	/** The tab that last had focus (or whose button did) and the place it had: what to do when it goes, whoever closes it. */
+	const lastFocus = useRef<{ id: string; index: number } | null>(null);
 	/** After a close from a tab's menu, once the menu has gone: the place the tab had. */
 	const afterMenu = useRef<number | null>(null);
 	const [overflowing, setOverflowing] = useState(false);
-	const [hiddenUnseen, setHiddenUnseen] = useState<Actor | null>(null);
+	const [hiddenUnseen, setHiddenUnseen] = useState<TabItem["unseen"] | null>(
+		null,
+	);
 	const skeleton = useDelayedFlag(status === "loading");
 	const stopId = tabs.some((tab) => tab.id === selectedId)
 		? selectedId
 		: (tabs[0]?.id ?? null);
 
-	// After a tab was closed from the strip, focus goes to the next tab, else the previous one, else the strip.
+	// The focused tab went away, closed by the host (here or anywhere) and focus fell to the page: it goes to the next tab, else
+	// the previous one, else the empty state. It never falls to the page.
 	useLayoutEffect(() => {
+		const last = lastFocus.current;
 		const list = listRef.current;
-		if (pendingFocus.current === null || !list) return;
-		const index = pendingFocus.current;
-		pendingFocus.current = null;
-		focusAfterRemoval(tabButtons(list), index, list);
+		if (!last || !list || tabs.some((tab) => tab.id === last.id)) return;
+		lastFocus.current = null;
+		const active = document.activeElement;
+		if (active && active !== document.body) return;
+		const strip = stripRef.current;
+		if (strip)
+			focusAfterRemoval(tabButtons(list), last.index, tabStripOwner(strip));
 	});
 
 	// Whether the tabs fit, and whether one that has not been looked at is out of sight.
@@ -117,9 +165,9 @@ export function TabStrip({
 			const at = tab.getBoundingClientRect();
 			return at.right > box.right + 1 || at.left < box.left - 1;
 		});
-		const actor = tabs.find((tab) => tab.id === hidden?.dataset.tabId)?.unseen
-			?.actor;
-		setHiddenUnseen(actor ?? null);
+		setHiddenUnseen(
+			tabs.find((tab) => tab.id === hidden?.dataset.tabId)?.unseen ?? null,
+		);
 	}, [tabs]);
 	useEffect(() => {
 		const list = listRef.current;
@@ -144,11 +192,6 @@ export function TabStrip({
 			?.scrollIntoView({ block: "nearest", inline: "nearest" });
 	}, [selectedId]);
 
-	const close = (id: string, index: number) => {
-		pendingFocus.current = index;
-		onClose(id);
-	};
-
 	const onKeyDown = (
 		event: React.KeyboardEvent<HTMLElement>,
 		index: number,
@@ -171,8 +214,10 @@ export function TabStrip({
 			case "End":
 				return move(buttons.length - 1);
 			case "Delete":
+				// Closing asks the host once, however long the key is held.
 				event.preventDefault();
-				return close(tabs[index].id, index);
+				if (!event.repeat) onClose(tabs[index].id);
+				return;
 		}
 	};
 
@@ -249,6 +294,8 @@ export function TabStrip({
 
 	return (
 		<div
+			ref={stripRef}
+			tabIndex={-1}
 			data-slot="tab-strip"
 			className={cn(
 				"flex min-h-(--tab-min-height) min-w-0 items-stretch border-b border-line bg-ink forced-colors:[&_svg]:text-[color:CanvasText]",
@@ -257,9 +304,12 @@ export function TabStrip({
 		>
 			<div
 				ref={listRef}
-				role="tablist"
-				aria-label={label}
-				aria-busy={status === "loading" || undefined}
+				// A tab list holds tabs: with none, it is not a tab list (a loading strip is a busy group, an empty one has no role).
+				{...(tabs.length > 0
+					? { role: "tablist", "aria-label": label }
+					: status === "loading"
+						? { role: "group", "aria-label": label, "aria-busy": true }
+						: {})}
 				className={cn(
 					"focus-room flex min-w-0 items-stretch gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
 					tabs.length > 0 ? "flex-1" : "flex-none",
@@ -290,9 +340,17 @@ export function TabStrip({
 									const at = afterMenu.current;
 									afterMenu.current = null;
 									const list = listRef.current;
-									if (at === null || !list) return;
+									const strip = stripRef.current;
+									if (at === null || !list || !strip) return;
+									// A host that asked first has kept the tab: the menu gives focus back to it, as it does.
+									const kept = tabButtons(list).some(
+										(button) =>
+											button.closest<HTMLElement>("[data-tab-id]")?.dataset
+												.tabId === tab.id,
+									);
+									if (kept) return;
 									event.preventDefault();
-									focusAfterRemoval(tabButtons(list), at, list);
+									focusAfterRemoval(tabButtons(list), at, tabStripOwner(strip));
 								}}
 							>
 								<button
@@ -301,9 +359,20 @@ export function TabStrip({
 									id={`${uid}-tab-${tab.id}`}
 									aria-selected={selected}
 									aria-controls={panelId?.(tab.id)}
+									// The name says every fact once, the visible words first ("RNA-001, unsaved changes, changed by Agent 1, not
+									// yet viewed"); the mark and the dot are pictures of it.
+									aria-label={tabName(tab)}
+									aria-keyshortcuts="Delete"
 									tabIndex={tab.id === stopId ? 0 : -1}
 									onClick={() => onSelect(tab.id)}
 									onKeyDown={(event) => onKeyDown(event, index)}
+									onFocus={(event) => {
+										lastFocus.current = { id: tab.id, index };
+										// The whole tab (its close button too) comes into view, with room for the ring.
+										event.currentTarget
+											.closest<HTMLElement>("[data-tab-id]")
+											?.scrollIntoView({ block: "nearest", inline: "nearest" });
+									}}
 									className="flex min-h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md pl-2 pr-1 text-left"
 								>
 									<KindIcon kind={tab.kind} className="text-quiet" />
@@ -311,13 +380,18 @@ export function TabStrip({
 									<span className="order-2 min-w-0 truncate">{tab.name}</span>
 									{tab.unseen && (
 										<UnseenMark
+											decorative
 											actor={tab.unseen.actor}
 											verb={tab.unseen.verb}
 											className="order-1"
 										/>
 									)}
 									{tab.pointed && (
-										<HighlightBadge actor={tab.pointed} className="order-3" />
+										<HighlightBadge
+											decorative
+											actor={tab.pointed}
+											className="order-3"
+										/>
 									)}
 								</button>
 							</ContextMenu>
@@ -325,10 +399,16 @@ export function TabStrip({
 								<button
 									type="button"
 									tabIndex={-1}
+									// For the pointer. A tab list holds tabs, and Delete, the tab's menu and the shell's close say the same.
+									aria-hidden="true"
+									data-slot="tab-close"
 									aria-label={`Close ${tab.name}`}
 									// The tooltip of a tab with unsaved edits: closing it always asks.
 									title={tab.unsaved ? "Unsaved changes" : undefined}
-									onClick={() => close(tab.id, index)}
+									onFocus={() => {
+										lastFocus.current = { id: tab.id, index };
+									}}
+									onClick={() => onClose(tab.id)}
 									className="group/close peer/close inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-quiet hover:bg-ink-4 hover:text-chalk"
 								>
 									<X
@@ -344,8 +424,7 @@ export function TabStrip({
 									// In the close button's place, as a filled dot that gives way to the ×. It is a picture with its own
 									// name, outside the button (a button's children are not exposed), and it lets the pointer through.
 									<span
-										role="img"
-										aria-label="Unsaved changes"
+										aria-hidden="true"
 										title="Unsaved changes"
 										data-slot="unsaved-dot"
 										className="pointer-events-none absolute inset-0 flex items-center justify-center peer-hover/close:hidden peer-focus-visible/close:hidden group-hover/tab:hidden"
@@ -375,8 +454,10 @@ export function TabStrip({
 			</div>
 			{status === "empty" && (
 				<div className="flex items-center gap-3 px-3 text-sm text-quiet">
-					<p>{emptyText}</p>
-					{emptyAction}
+					<p data-slot="tab-strip-empty-message" tabIndex={-1}>
+						{emptyText}
+					</p>
+					<span data-slot="tab-strip-empty-action">{emptyAction}</span>
 				</div>
 			)}
 			{status === "error" && (
@@ -419,19 +500,21 @@ export function TabStrip({
 				>
 					<button
 						type="button"
-						aria-label="List all tabs"
+						// The words of the mark on it are in its name: a picture inside a button is not read.
+						aria-label={
+							hiddenUnseen
+								? `List all tabs, one ${unseenName(hiddenUnseen.actor, hiddenUnseen.verb)}`
+								: "List all tabs"
+						}
 						className="relative m-0.5 inline-flex size-7 shrink-0 items-center justify-center self-center rounded-md text-quiet hover:bg-ink-3 hover:text-chalk"
 					>
 						<ChevronDown aria-hidden className="size-4" />
 						{hiddenUnseen && (
-							<span
-								role="img"
-								aria-label="a tab in the list has not been looked at"
-								className={cn(
-									"absolute right-1 top-1 size-[6px] rounded-full",
-									actorFillClass(hiddenUnseen),
-									"forced-colors:bg-[color:CanvasText]",
-								)}
+							<UnseenMark
+								decorative
+								actor={hiddenUnseen.actor}
+								verb={hiddenUnseen.verb}
+								className="absolute right-0.5 top-0.5"
 							/>
 						)}
 					</button>

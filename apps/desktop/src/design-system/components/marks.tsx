@@ -113,19 +113,23 @@ export function UnseenMark({
 	actor,
 	verb = "changed",
 	className,
+	decorative = false,
 }: {
 	actor: Actor;
 	verb?: ChangeVerb;
 	className?: string;
+	/** The place that holds it says the words already (a button named from it): the mark is only a picture there. */
+	decorative?: boolean;
 }) {
 	const title = changedTitle(actor, { unseen: true, verb });
 	const name = unseenName(actor, verb);
+	const words = decorative
+		? ({ "aria-hidden": true } as const)
+		: ({ role: "img", "aria-label": name, title } as const);
 	if (hasGlyphMark(actor))
 		return (
 			<span
-				role="img"
-				aria-label={name}
-				title={title}
+				{...words}
 				data-slot="unseen-mark"
 				data-shape="glyph"
 				className={cn("inline-flex shrink-0", className)}
@@ -141,9 +145,7 @@ export function UnseenMark({
 		);
 	return (
 		<span
-			role="img"
-			aria-label={name}
-			title={title}
+			{...words}
 			data-slot="unseen-mark"
 			data-shape="dot"
 			className={cn(
@@ -163,15 +165,22 @@ export function HighlightBadge({
 	actor,
 	short = false,
 	className,
+	decorative = false,
 }: {
 	actor: Extract<Actor, { kind: "agent" }>;
 	short?: boolean;
 	className?: string;
+	/** The part that holds it says the words already (a tab named from it): the badge is only a picture there. */
+	decorative?: boolean;
 }) {
 	return (
 		<span
-			role="img"
-			aria-label={`pointed out by ${actorLabel(actor)}`}
+			{...(decorative
+				? ({ "aria-hidden": true } as const)
+				: ({
+						role: "img",
+						"aria-label": `pointed out by ${actorLabel(actor)}`,
+					} as const))}
 			data-slot="highlight-badge"
 			className={cn(
 				// Under forced colours the wash is dropped, so the badge keeps its outline.

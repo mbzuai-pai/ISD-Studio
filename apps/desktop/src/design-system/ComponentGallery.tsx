@@ -28,6 +28,7 @@ import {
 	refPeekNote,
 	type TabItem,
 	TabStrip,
+	tabFocusAfterClose,
 	UnseenMark,
 } from "./components";
 import { removalCandidates } from "./focus";
@@ -554,7 +555,15 @@ function Strip({
 		initial[0]?.id ?? null,
 	);
 	const [said, setSaid] = useState("none");
-	const close = (id: string) =>
+	// A close is a request. A tab with unsaved edits asks first and stays until it is answered; any other closes at once.
+	const [asking, setAsking] = useState<TabItem>(initial[0]);
+	const [open, setOpen] = useState(false);
+	const askedAt = useRef(0);
+	const box = useRef<HTMLDivElement>(null);
+	const strip = () =>
+		box.current?.querySelector<HTMLElement>('[data-slot="tab-strip"]') ?? null;
+	const closeNow = (id: string, words: string) => {
+		const gone = tabs.find((t) => t.id === id);
 		setTabs((all) => {
 			const at = all.findIndex((t) => t.id === id);
 			const rest = all.filter((t) => t.id !== id);
@@ -562,8 +571,18 @@ function Strip({
 				setSelected(rest[Math.min(at, rest.length - 1)]?.id ?? null);
 			return rest;
 		});
+		setSaid(`${words} ${gone?.name ?? id}`);
+	};
+	const request = (id: string) => {
+		const tab = tabs.find((t) => t.id === id);
+		if (!tab) return;
+		if (!tab.unsaved) return closeNow(id, "closed");
+		askedAt.current = tabs.indexOf(tab);
+		setAsking(tab);
+		setOpen(true);
+	};
 	return (
-		<div className="grid gap-1" style={{ width: width ?? "100%" }}>
+		<div ref={box} className="grid gap-1" style={{ width: width ?? "100%" }}>
 			<TabStrip
 				label={label}
 				tabs={tabs}
@@ -576,10 +595,11 @@ function Strip({
 						),
 					);
 				}}
-				onClose={close}
+				onClose={request}
 				onCloseOthers={(id) => {
 					setTabs((all) => all.filter((t) => t.id === id));
 					setSelected(id);
+					setSaid("closed the other tabs");
 				}}
 				onSplit={(id) => setSaid(`split ${id} to the right`)}
 				onMoveToNewGroup={(id) => setSaid(`moved ${id} to a new group`)}
@@ -598,6 +618,32 @@ function Strip({
 				status={tabs.length === 0 ? "empty" : "ready"}
 			/>
 			<Said text={said} />
+			<ConfirmDialog
+				open={open}
+				content={unsavedContentFor(asking.name, asking.kind)}
+				returnFocusTo={(how) => {
+					const root = strip();
+					if (!root) return null;
+					// Kept: back to the tab. Closed (either way): where a closed tab sends focus, the tab that took its place.
+					if (how === "cancelled")
+						return root.querySelector<HTMLElement>(
+							`[data-tab-id="${CSS.escape(asking.id)}"] [role="tab"]`,
+						);
+					return tabFocusAfterClose(root, askedAt.current);
+				}}
+				onCancel={() => {
+					setSaid(`kept ${asking.name} open`);
+					setOpen(false);
+				}}
+				onExtra={() => {
+					setOpen(false);
+					closeNow(asking.id, "saved and closed");
+				}}
+				onConfirm={() => {
+					setOpen(false);
+					closeNow(asking.id, "closed without saving");
+				}}
+			/>
 		</div>
 	);
 }
@@ -605,7 +651,7 @@ function Strip({
 function Tabs() {
 	return (
 		<Section title="Tab strip">
-			<Row label="Kind icon, unseen mark, name, close button; a filled dot named “Unsaved changes” while there are unsaved edits. Closing such a tab always asks: the strip only reports the close and the host asks (this gallery’s host does not)">
+			<Row label="Kind icon, unseen mark, name, close button; a filled dot while there are unsaved edits, and the tab’s name says so. Closing is a request, by the button, by Delete or by the tab’s menu: the strip only reports it and the host asks first when there are unsaved edits (RNA-001 here). Mod+W, which the menu lists, belongs to the shell and does nothing in this gallery.">
 				<Strip label="Canvas tabs" initial={firstTabs} />
 			</Row>
 			<Row label="Too many for the width: it scrolls, and a menu lists them all">
@@ -628,7 +674,7 @@ function Tabs() {
 						onSelect={() => undefined}
 						onClose={() => undefined}
 						status="empty"
-						emptyText="Nothing is open. Choose a dataset in Explorer."
+						emptyText="Nothing is open."
 					/>
 					<TabStrip
 						label="Tabs that failed"
@@ -837,11 +883,13 @@ const stopContent: ConfirmContent = {
 
 // A tab with unsaved edits is the one case with a third action: the choice has three outcomes and "Save and close" is neither
 // of the other two.
-const unsavedContent: ConfirmContent = {
-	title: "Close RNA-001 without saving?",
-	subject: { kind: "record", name: "RNA-001" },
-	consequence:
-		"RNA-001 has edits you have not saved. Closing without saving loses them, and this cannot be undone.",
+const unsavedContentFor = (
+	name: string,
+	kind: ResourceKind,
+): ConfirmContent => ({
+	title: `Close ${name} without saving?`,
+	subject: { kind, name },
+	consequence: `${name} has edits you have not saved. Closing without saving loses them, and this cannot be undone.`,
 	safeConsequence: "The tab stays open with your edits.",
 	extra: {
 		label: "Save and close",
@@ -851,7 +899,8 @@ const unsavedContent: ConfirmContent = {
 	undoable: false,
 	confirmLabel: "Close without saving",
 	cancelLabel: "Keep editing",
-};
+});
+const unsavedContent = unsavedContentFor("RNA-001", "record");
 
 const stopFailed =
 	"Studio did not hear back from Job 14. It may still be running. Its row in Jobs shows its state.";

@@ -69,5 +69,11 @@ export {
 	refStateText,
 	refUnreadable,
 } from "./RefChip";
-export { type TabItem, TabStrip, type TabStripProps } from "./TabStrip";
+export {
+	type TabItem,
+	TabStrip,
+	type TabStripProps,
+	tabFocusAfterClose,
+	tabStripOwner,
+} from "./TabStrip";
 export { useDelayedFlag } from "./useDelayedFlag";

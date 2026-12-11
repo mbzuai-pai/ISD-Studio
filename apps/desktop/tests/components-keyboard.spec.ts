@@ -525,64 +525,220 @@ test.describe("tab strip", () => {
 		).toBe(false);
 	});
 
-	test("Delete closes the tab; focus goes to the next tab, else the previous, else the strip", async ({
-		page,
-	}) => {
-		await openGallery(page);
-		const strip = section(page, DARK, "Tab strip").getByRole("tablist", {
+	const strip = (page: Page) =>
+		section(page, DARK, "Tab strip").getByRole("tablist", {
 			name: "Canvas tabs",
 			exact: true,
 		});
-		await strip.getByRole("tab", { name: /RNA-001/ }).focus();
+	// The tabs behind an open dialog are hidden from assistive technology, so they are counted by structure.
+	const tabCount = (page: Page) =>
+		page.locator(
+			`section[aria-label="${DARK}"] [role="tablist"][aria-label="Canvas tabs"] [role="tab"]`,
+		);
+	const emptyStrip = (page: Page) =>
+		section(page, DARK, "Tab strip").locator('[data-slot="tab-strip"]').first();
+
+	test("Delete closes the tab; focus goes to the next tab, else the previous, else the empty state's action", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const tabs = strip(page);
+		await tabs.getByRole("tab", { name: /^Figure-2/ }).focus();
 		await page.keyboard.press("Delete");
-		await expect(strip.getByRole("tab")).toHaveCount(3);
+		await expect(tabs.getByRole("tab")).toHaveCount(3);
 		await expect
 			.poll(() => focused(page))
 			.toMatchObject({
 				role: "tab",
-				text: expect.stringContaining("Figure-2"),
+				text: expect.stringContaining("Run 7"),
 			});
 		expect((await ring(page.locator(":focus"))).style).toBe("solid");
 
-		await page.keyboard.press("End");
+		// The last tab: the one before it.
 		await page.keyboard.press("Delete");
 		await expect
 			.poll(() => focused(page))
 			.toMatchObject({
 				role: "tab",
-				text: expect.stringContaining("Figure-2"),
+				text: expect.stringContaining("RNA-001"),
 			});
 
+		// A tab with unsaved edits asks (below); with it saved away the strip runs out and focus goes to the empty state's action.
+		await page.keyboard.press("Home");
 		await page.keyboard.press("Delete");
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({ text: expect.stringContaining("RNA-001") });
 		await page.keyboard.press("Delete");
-		await expect(strip.getByRole("tab")).toHaveCount(0);
-		await expect.poll(() => focused(page)).toMatchObject({ role: "tablist" });
+		const dialog = page.getByRole("alertdialog", {
+			name: "Close RNA-001 without saving?",
+		});
+		await expect(dialog).toBeVisible();
+		await page.keyboard.press("Tab");
+		await page.keyboard.press("Tab");
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({ text: "Close without saving" });
+		await page.keyboard.press("Enter");
+		await expect(dialog).toHaveCount(0);
+		// No tabs: no tab list, the empty state in its place, and focus on its action, never on the page.
+		await expect(tabs).toHaveCount(0);
+		await expect(emptyStrip(page).getByText("Nothing is open.")).toBeVisible();
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({ tag: "button", text: "Open a dataset" });
 		expect((await ring(page.locator(":focus"))).style).toBe("solid");
 	});
 
-	test("the close button is there for the pointer: 24 px, outside the tab order, and the unsaved dot has its own name and tooltip", async ({
+	test("a held Delete closes one tab, and the empty strips are not tab lists", async ({
 		page,
 	}) => {
 		await openGallery(page);
-		const strip = section(page, DARK, "Tab strip").getByRole("tablist", {
-			name: "Canvas tabs",
-			exact: true,
+		const tabs = strip(page);
+		await tabs.getByRole("tab", { name: /^Figure-2/ }).focus();
+		await page.keyboard.down("Delete");
+		await page.keyboard.down("Delete");
+		await page.keyboard.down("Delete");
+		await page.keyboard.up("Delete");
+		await expect(tabs.getByRole("tab")).toHaveCount(3);
+
+		// With no tabs there is no tab list, in any state, and the empty state says the same words in both places.
+		const all = section(page, DARK, "Tab strip");
+		for (const label of ["Loading tabs", "No tabs", "Tabs that failed"])
+			await expect(all.getByRole("tablist", { name: label })).toHaveCount(0);
+		await expect(
+			all.getByRole("group", { name: "Loading tabs" }),
+		).toHaveAttribute("aria-busy", "true");
+		await expect(
+			all.locator('[data-slot="tab-strip-empty-message"]'),
+		).toHaveText("Nothing is open.");
+		await expect(
+			all.locator('[data-slot="tab-strip-empty-message"]'),
+		).toHaveAttribute("tabindex", "-1");
+	});
+
+	test("closing a tab with unsaved edits asks, by the button, Delete and the menu, and the tab stays until it is answered", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const tabs = strip(page);
+		const dialog = page.getByRole("alertdialog", {
+			name: "Close RNA-001 without saving?",
 		});
-		const close = strip.getByRole("button", { name: "Close RNA-001" });
+
+		// Delete: the question, with the safe choice focused; the tab is still there.
+		await tabs.getByRole("tab", { name: /^RNA-001/ }).focus();
+		await page.keyboard.press("Delete");
+		await expect(dialog).toBeVisible();
+		await expect(dialog).toContainText("this cannot be undone");
+		await expect(tabCount(page)).toHaveCount(4);
+		await expect(said(page, "Tab strip")).toHaveText("Last action: none");
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({ text: "Keep editing" });
+		// Keeping it changes nothing and puts focus back on the tab.
+		await page.keyboard.press("Enter");
+		await expect(dialog).toHaveCount(0);
+		await expect(tabCount(page)).toHaveCount(4);
+		await expect(said(page, "Tab strip")).toHaveText(
+			"Last action: kept RNA-001 open",
+		);
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({ role: "tab", text: expect.stringContaining("RNA-001") });
+
+		// The button, with the pointer: the dot gave way to the ×, and the × asks.
+		await tabs.getByRole("tab", { name: /^RNA-001/ }).hover();
+		await page
+			.locator('[data-slot="tab-close"][aria-label="Close RNA-001"]')
+			.first()
+			.click();
+		await expect(dialog).toBeVisible();
+		await expect(tabCount(page)).toHaveCount(4);
+		await page.keyboard.press("Escape");
+		await expect(dialog).toHaveCount(0);
+		await expect(tabCount(page)).toHaveCount(4);
+
+		// The tab's menu: Close asks too, and "Close without saving" closes it; focus goes to the tab that took its place.
+		await tabs.getByRole("tab", { name: /^RNA-001/ }).focus();
+		await page.keyboard.press("ContextMenu");
+		await expect(
+			page.getByRole("menu", { name: "RNA-001, tab menu" }),
+		).toBeVisible();
+		await page.keyboard.press("Enter");
+		await expect(dialog).toBeVisible();
+		await expect(tabCount(page)).toHaveCount(4);
+		await page.keyboard.press("Tab");
+		await page.keyboard.press("Tab");
+		await page.keyboard.press("Enter");
+		await expect(dialog).toHaveCount(0);
+		await expect(tabs.getByRole("tab")).toHaveCount(3);
+		await expect(said(page, "Tab strip")).toHaveText(
+			"Last action: closed without saving RNA-001",
+		);
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({
+				role: "tab",
+				text: expect.stringContaining("Figure-2"),
+			});
+	});
+
+	test("Save and close is the third action: it closes the tab and says it saved", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const tabs = strip(page);
+		await tabs.getByRole("tab", { name: /^RNA-001/ }).focus();
+		await page.keyboard.press("Delete");
+		await page.keyboard.press("Tab");
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({ text: "Save and close" });
+		await page.keyboard.press("Enter");
+		await expect(tabs.getByRole("tab")).toHaveCount(3);
+		await expect(said(page, "Tab strip")).toHaveText(
+			"Last action: saved and closed RNA-001",
+		);
+	});
+
+	test("a tab says it is unsaved in its own name and advertises Delete; the close button is a picture for the pointer", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const tabs = strip(page);
+		// The name is the visible words first, then each fact once.
+		const unsaved = tabs.getByRole("tab", { name: "RNA-001, unsaved changes" });
+		await expect(unsaved).toHaveCount(1);
+		await expect(unsaved).toHaveAttribute("aria-keyshortcuts", "Delete");
+		await expect(
+			tabs.getByRole("tab", {
+				name: "Figure-2, opened by Agent 1, not yet viewed",
+			}),
+		).toHaveCount(1);
+		await expect(
+			tabs.getByRole("tab", { name: "Run 7, pointed out by Agent 1" }),
+		).toHaveCount(1);
+		// A tab list holds tabs: the close buttons and the dot are not exposed in it.
+		await expect(tabs.getByRole("button")).toHaveCount(0);
+		await expect(tabs.getByRole("img")).toHaveCount(0);
+
+		const close = page
+			.locator('[data-slot="tab-close"][aria-label="Close RNA-001"]')
+			.first();
 		await expect(close).toHaveAttribute("tabindex", "-1");
+		await expect(close).toHaveAttribute("aria-hidden", "true");
 		const box = await close.boundingBox();
 		expect(box?.width).toBe(24);
 		expect(box?.height).toBe(24);
-		// Unsaved edits show a filled dot, named "Unsaved changes", that gives way to the × when the tab is pointed at.
-		const dot = strip.getByRole("img", { name: "Unsaved changes" });
-		await expect(dot).toHaveCount(1);
+		// Unsaved edits show a filled dot, with a tooltip, that gives way to the × when the tab is pointed at.
+		const dot = page.locator('[data-slot="unsaved-dot"]').first();
 		await expect(dot).toHaveAttribute("title", "Unsaved changes");
+		await expect(dot).toHaveAttribute("aria-hidden", "true");
 		await expect(close).toHaveAttribute("title", "Unsaved changes");
 		await expect(dot).toBeVisible();
-		await strip.getByRole("tab", { name: /RNA-001/ }).hover();
+		await tabs.getByRole("tab", { name: /^RNA-001/ }).hover();
 		await expect(dot).toBeHidden();
-		await strip.getByRole("button", { name: "Close RNA-001" }).click();
-		await expect(strip.getByRole("tab", { name: /RNA-001/ })).toHaveCount(0);
 	});
 
 	test("the Menu key and Shift+F10 open the tab's menu; it says who opened the tab and holds Close and the moves", async ({
@@ -654,44 +810,41 @@ test.describe("tab strip", () => {
 		page,
 	}) => {
 		await openGallery(page);
-		const strip = section(page, DARK, "Tab strip").getByRole("tablist", {
-			name: "Canvas tabs",
-			exact: true,
-		});
-		await strip.getByRole("tab", { name: /RNA-001/ }).focus();
+		const tabs = strip(page);
+		await tabs.getByRole("tab", { name: /^rfam-pilot/ }).focus();
 		await page.keyboard.press("ContextMenu");
 		await expect(
-			page.getByRole("menu", { name: "RNA-001, tab menu" }),
+			page.getByRole("menu", { name: "rfam-pilot.csv, tab menu" }),
 		).toBeVisible();
 		await page.keyboard.press("Enter");
-		await expect(strip.getByRole("tab")).toHaveCount(3);
+		await expect(tabs.getByRole("tab")).toHaveCount(3);
 		await expect
 			.poll(() => focused(page))
 			.toMatchObject({
 				role: "tab",
-				text: expect.stringContaining("Figure-2"),
+				text: expect.stringContaining("RNA-001"),
 			});
 
 		// Close other tabs: one tab is left and has focus.
 		await expect(page.getByRole("menu")).toHaveCount(0);
 		await page.keyboard.press("ContextMenu");
 		await expect(
-			page.getByRole("menu", { name: "Figure-2, tab menu" }),
+			page.getByRole("menu", { name: "RNA-001, tab menu" }),
 		).toBeVisible();
 		await step(page, "ArrowDown", "Close other tabs");
 		await page.keyboard.press("Enter");
-		await expect(strip.getByRole("tab")).toHaveCount(1);
+		await expect(tabs.getByRole("tab")).toHaveCount(1);
 		await expect
 			.poll(() => focused(page))
 			.toMatchObject({
 				role: "tab",
-				text: expect.stringContaining("Figure-2"),
+				text: expect.stringContaining("RNA-001"),
 			});
 
 		// Now it cannot: the item stays, can be reached, and says why in its place.
 		await expect(page.getByRole("menu")).toHaveCount(0);
 		await page.keyboard.press("ContextMenu");
-		const menu = page.getByRole("menu", { name: "Figure-2, tab menu" });
+		const menu = page.getByRole("menu", { name: "RNA-001, tab menu" });
 		await expect(menu).toBeVisible();
 		await step(page, "ArrowDown", "Close other tabs");
 		const others = menu.getByRole("menuitem", { name: /Close other tabs/ });
@@ -722,21 +875,25 @@ test.describe("tab strip", () => {
 				has: page.getByRole("tablist", { name: "Narrow canvas tabs" }),
 			});
 		const strip = narrow.getByRole("tablist", { name: "Narrow canvas tabs" });
-		const button = narrow.getByRole("button", { name: "List all tabs" });
+		const button = narrow.getByRole("button", { name: /^List all tabs/ });
 		await expect(button).toBeVisible();
-		// A tab that is out of sight and not yet looked at puts a dot on the button, with words.
-		await expect(
-			button.getByRole("img", {
-				name: "a tab in the list has not been looked at",
-			}),
-		).toBeVisible();
-
+		// A tab that is out of sight and not yet looked at puts a mark on the button, and the button's name says who and what;
+		// the mark is a picture of those words, not a second thing to read.
+		await expect(button).toHaveAccessibleName(
+			"List all tabs, one opened by Agent 1, not yet viewed",
+		);
+		await expect(button.locator('[data-slot="unseen-mark"]')).toBeVisible();
+		await expect(button.locator('[data-slot="unseen-mark"]')).toHaveAttribute(
+			"aria-hidden",
+			"true",
+		);
+		await expect(button.getByRole("img")).toHaveCount(0);
 		// From the selected tab, Tab goes to the button.
 		await strip.getByRole("tab", { name: /rfam-pilot/ }).focus();
 		await page.keyboard.press("Tab");
 		await expect
 			.poll(() => focused(page))
-			.toMatchObject({ text: "List all tabs" });
+			.toMatchObject({ text: expect.stringContaining("List all tabs") });
 		await expect(button).toHaveAttribute("aria-haspopup", "menu");
 
 		await page.keyboard.press("Enter");
@@ -781,20 +938,31 @@ test.describe("tab strip", () => {
 		// Escape chooses nothing: focus goes back to the button.
 		await expect
 			.poll(() => focused(page))
-			.toMatchObject({ text: "List all tabs" });
-		await strip.getByRole("tab", { name: /Job 14/ }).focus();
-		await expect
-			.poll(async () => {
-				const [tab, list] = await Promise.all([
-					job.boundingBox(),
-					strip.boundingBox(),
-				]);
-				if (!tab || !list) return false;
-				return (
-					tab.x >= list.x - 1 && tab.x + tab.width <= list.x + list.width + 1
-				);
-			})
-			.toBe(true);
+			.toMatchObject({ text: expect.stringContaining("List all tabs") });
+		// A focused tab is wholly in view, its close button too, with room for its ring, at both ends of the strip.
+		const room = async (name: RegExp) => {
+			await strip.getByRole("tab", { name }).focus();
+			const whole = narrow.locator("[data-tab-id]").filter({
+				has: page.getByRole("tab", { name }),
+			});
+			return expect
+				.poll(async () => {
+					const [tab, list] = await Promise.all([
+						whole.boundingBox(),
+						strip.boundingBox(),
+					]);
+					if (!tab || !list) return false;
+					// The ring is 2 px wide and 2 px off: 4 px of the strip's edge are the ring's, and the list button is outside the list.
+					return (
+						tab.x >= list.x + 4 - 1 &&
+						tab.x + tab.width <= list.x + list.width - 4 + 1
+					);
+				})
+				.toBe(true);
+		};
+		await room(/Job 14/);
+		await room(/rfam-pilot/);
+		await room(/RNA-003/);
 	});
 });
 

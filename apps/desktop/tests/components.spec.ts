@@ -244,12 +244,16 @@ test.describe("names and sizes", () => {
 			await expect(
 				tabs
 					.getByRole("tab", {
-						name: "Figure-2 opened by Agent 1, not yet viewed",
+						name: "Figure-2, opened by Agent 1, not yet viewed",
 					})
 					.first(),
 			).toBeVisible();
+			// Unsaved edits are in the tab's own name; the dot on the close button is a picture of it.
 			await expect(
-				tabs.getByRole("img", { name: "Unsaved changes" }).first(),
+				tabs.getByRole("tab", { name: "RNA-001, unsaved changes" }).first(),
+			).toBeVisible();
+			await expect(
+				tabs.locator('[data-slot="unsaved-dot"]').first(),
 			).toBeAttached();
 			await expect(
 				section(page, name, "List row").getByRole("option", {
@@ -833,11 +837,17 @@ for (const { name } of themes) {
 			expect(
 				count(/^bar of ref-chip .*Follows your selection/),
 			).toBeGreaterThanOrEqual(1);
-			// The unsaved dot on a tab's close button, and the dot on the overflow button.
+			// The unsaved dot on a tab's close button.
 			expect(count(/^span ""/)).toBeGreaterThanOrEqual(1);
+			// The mark on the list button of a strip whose unseen tab is out of sight is drawn too.
+			const listButton = await probe(
+				section(page, name, "Tab strip").getByRole("button", {
+					name: /^List all tabs, one /,
+				}),
+			);
 			expect(
-				count(/a tab in the list has not been looked at/),
-			).toBeGreaterThanOrEqual(1);
+				listButton.graphics.some((g) => /unseen-mark|glyph/.test(g.what)),
+			).toBe(true);
 		});
 
 		test("the unseen mark tells the actor by shape, and the shape stays under forced colours", async ({
