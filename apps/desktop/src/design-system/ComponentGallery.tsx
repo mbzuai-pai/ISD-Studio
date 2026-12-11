@@ -13,6 +13,7 @@ import {
 	ContextMenu,
 	DropdownMenu,
 	HighlightBadge,
+	hasUnseenMark,
 	KindIcon,
 	kindWord,
 	ListRow,
@@ -203,10 +204,10 @@ function Marks() {
 			<div className="grid gap-1.5">
 				<div className="text-2xs text-quiet">
 					Unseen mark before a name: an agent's session is the filled sparkle
-					(12 px), a change its runtime reported the outlined sparkle, anyone
-					else the 6 px dot. A row says it in a word as well ("changed", "new",
-					"opened"); a tab has the mark alone and its name says the rest. Hover
-					for the words.
+					(12 px), a change its runtime reported the outlined sparkle. A change
+					by anyone else has no mark: a row says it by its word ("changed",
+					"new", "opened"), a tab shows nothing and its name and tooltip say it.
+					A dot means unsaved edits and nothing else. Hover for the words.
 				</div>
 				<ul className="m-0 grid max-w-md list-none gap-1.5 p-0">
 					{legend.map(([who, actor, verb, item]) => (
@@ -214,10 +215,16 @@ function Marks() {
 							key={item}
 							className="flex min-w-0 items-center gap-2 rounded-sm border border-line bg-ink-2 px-2 py-1 text-sm"
 						>
-							<UnseenMark actor={actor} verb={verb} />
+							{/* Where there is no mark its place stays empty, so that the names line up. */}
+							{hasUnseenMark(actor) ? (
+								<UnseenMark actor={actor} verb={verb} />
+							) : (
+								<span aria-hidden className="size-3 shrink-0" />
+							)}
 							<span className="min-w-0 truncate">{item}</span>
 							<span className="ml-auto shrink-0 text-2xs text-quiet">
 								{who}
+								{hasUnseenMark(actor) ? "" : " · no mark"}
 							</span>
 						</li>
 					))}

@@ -1,4 +1,4 @@
-// The marks that say "somebody else did this" (docs/design/design-system.md, sections 5.3 and 6): the unseen mark before a
+// The marks that say "an agent did this" (docs/design/design-system.md, sections 5.3 and 6): the unseen mark before a
 // tab's or a row's name, and the badge on what an agent pointed at. (The change marker, a bar for a track or a panel in a data
 // view, is not here: every reader of the first two rounds took the bar for a cursor, a handle or a scrollbar and its corner tag
 // for an "ask the AI" button. It comes back with the first data view that has tracks and panels, drawn and read there.) Both
@@ -107,18 +107,25 @@ export function changedTitle(
 	return options.unseen ? `${sentence} · not yet viewed` : sentence;
 }
 
-/** Whether the actor's unseen mark is a glyph: a session's, or a change that a session's runtime reported. */
-const hasGlyphMark = (actor: ShownActor) =>
+/**
+ * Whether a change by this actor has a mark before the name: an agent's session, or a change that a session's runtime reported.
+ * A change by anyone else (a tool, a job, outside Studio, an actor not known) has none: a row says it by its word alone, a tab
+ * shows nothing and its name and tooltip say it. A dot is for unsaved edits and nothing else: five readers of five, over two
+ * rounds, could not say whether the dot before a name meant "unsaved" or "unseen", and both of the last two read "not the agent"
+ * from the sparkle that was missing.
+ */
+export const hasUnseenMark = (actor: ShownActor) =>
 	actor.kind === "agent" ||
 	(actor.kind === "outside" && Boolean(actor.reportedBy));
 
 /**
- * The mark before a tab's or an Explorer row's name: another actor changed or opened it and the person has not looked. It
- * carries the actor by shape as well as by colour (two dots of two colours were told apart by colour alone, and not at all
- * under forced colours): an agent's session is the `Sparkles` glyph, filled, 12 px, in the agent tone; a change that a
- * session's runtime reported keeps its own form from the actors table, the outlined `Sparkles` in quieter words, at the same
- * size; anyone else's (a job, a tool, a change outside Studio) is a 6 px dot in quieter words. Under forced colours the shapes
- * stay and take the system's text colour. Its name is "changed by Agent 1, not yet viewed", which reads on in a row's or a tab's name, and its tooltip the same words as a sentence: "Changed by Agent 1 · not yet viewed".
+ * The mark before a tab's or an Explorer row's name: an agent changed or opened it and the person has not looked. An agent's
+ * session is the `Sparkles` glyph, filled, 12 px, in the agent tone; a change that a session's runtime reported keeps its own
+ * form from the actors table, the outlined `Sparkles` in quieter words, at the same size. Under forced colours the shape stays
+ * and takes the system's text colour. For anyone else's change (a job, a tool, a change outside Studio, an actor not known) it
+ * draws nothing (`hasUnseenMark` says which): the word on a row and the name and tooltip of a tab say it, and a dot is for
+ * unsaved edits alone. Its name is "changed by Agent 1, not yet viewed", which reads on in a row's or a tab's name, and its
+ * tooltip the same words as a sentence: "Changed by Agent 1 · not yet viewed".
  */
 export function UnseenMark({
 	actor,
@@ -132,39 +139,28 @@ export function UnseenMark({
 	/** The place that holds it says the words already (a button named from it): the mark is only a picture there. */
 	decorative?: boolean;
 }) {
+	if (!hasUnseenMark(actor)) return null;
 	const title = changedTitle(actor, { unseen: true, verb });
 	const name = unseenName(actor, verb);
 	// A picture of words that something else says still has its tooltip for the pointer.
 	const words = decorative
 		? ({ "aria-hidden": true, title } as const)
 		: ({ role: "img", "aria-label": name, title } as const);
-	if (hasGlyphMark(actor))
-		return (
-			<span
-				{...words}
-				data-slot="unseen-mark"
-				data-shape="glyph"
-				className={cn("inline-flex shrink-0", className)}
-			>
-				<Sparkles
-					aria-hidden
-					className={cn(
-						"size-3 forced-colors:text-[color:CanvasText]",
-						actor.kind === "agent" ? "fill-current text-agent" : "text-quiet",
-					)}
-				/>
-			</span>
-		);
 	return (
 		<span
 			{...words}
 			data-slot="unseen-mark"
-			data-shape="dot"
-			className={cn(
-				"inline-block size-[6px] shrink-0 rounded-full bg-quiet forced-colors:bg-[color:CanvasText]",
-				className,
-			)}
-		/>
+			data-shape="glyph"
+			className={cn("inline-flex shrink-0", className)}
+		>
+			<Sparkles
+				aria-hidden
+				className={cn(
+					"size-3 forced-colors:text-[color:CanvasText]",
+					actor.kind === "agent" ? "fill-current text-agent" : "text-quiet",
+				)}
+			/>
+		</span>
 	);
 }
 

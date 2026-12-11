@@ -349,10 +349,6 @@ test.describe("names and sizes", () => {
 				"created by Agent 1, not yet viewed",
 				"opened by Agent 1, not yet viewed",
 				"changed, reported by Agent 1, not yet viewed",
-				"changed by Local tool · isd CLI, not yet viewed",
-				"changed by Studio · job 14, not yet viewed",
-				"changed outside Studio, not yet viewed",
-				"changed by an unknown actor, not yet viewed",
 				// A name begins with the words that are drawn (WCAG 2.5.3); what it points at follows them.
 				"Agent 1 points here, to umap-embedding.csv",
 				"Agent 2 points here (external), to rfam-pilot.csv",
@@ -360,6 +356,14 @@ test.describe("names and sizes", () => {
 				await expect(
 					marks.getByRole("img", { name: label, exact: true }),
 				).toHaveCount(1);
+			// A change by anyone but an agent has no mark, so nothing to name: the words are in the name of the row or the tab.
+			for (const label of [
+				"changed by Local tool · isd CLI, not yet viewed",
+				"changed by Studio · job 14, not yet viewed",
+				"changed outside Studio, not yet viewed",
+				"changed by an unknown actor, not yet viewed",
+			])
+				await expect(marks.getByRole("img", { name: label })).toHaveCount(0);
 			// The kinds row ends with the kind this Studio does not know, with the glyph of an unknown actor.
 			const unknownKind = marks
 				.getByText("Unknown kind", { exact: true })
@@ -652,7 +656,7 @@ for (const { name } of themes) {
 			}
 		});
 
-		test("a change shows as the mark before the name and one quiet word after it: changed, new, opened", async ({
+		test("a change by an agent shows as the mark before the name and one quiet word after it; anyone else's as the word alone", async ({
 			page,
 		}) => {
 			await openGallery(page);
@@ -681,7 +685,7 @@ for (const { name } of themes) {
 					"changed",
 					"notes.md, changed outside Studio, not yet viewed, version 1",
 					"Changed outside Studio · not yet viewed",
-					"dot",
+					"none",
 				],
 			] as const) {
 				const option = list.getByRole("option", {
@@ -691,20 +695,30 @@ for (const { name } of themes) {
 				// them: hidden from assistive technology, with the words as its tooltip.
 				await expect(option).toHaveAccessibleName(words);
 				const marks = option.locator('[data-slot="unseen-mark"]');
-				await expect(marks).toHaveCount(1);
-				await expect(marks).toHaveAttribute("aria-hidden", "true");
-				await expect(marks).not.toHaveAttribute("aria-label");
-				await expect(marks).toHaveAttribute("title", tip);
-				await expect(marks).toHaveAttribute("data-shape", shape);
 				await expect(option.locator('[data-slot="unseen-word"]')).toHaveText(
 					word,
 				);
+				// A dot means unsaved edits and nothing else: a change by anyone but an agent has no mark, and the row says it by
+				// its word alone.
+				await expect(option.locator('[data-slot="unsaved-dot"]')).toHaveCount(
+					0,
+				);
+				if (shape === "none") {
+					await expect(marks).toHaveCount(0);
+					await expect(option.locator("span.rounded-full")).toHaveCount(0);
+				} else {
+					await expect(marks).toHaveCount(1);
+					await expect(marks).toHaveAttribute("aria-hidden", "true");
+					await expect(marks).not.toHaveAttribute("aria-label");
+					await expect(marks).toHaveAttribute("title", tip);
+					await expect(marks).toHaveAttribute("data-shape", shape);
+				}
 				// The mark is the first thing in the row, before the name; the word follows the name, in the place and the style
 				// of "in view"; and nothing is drawn after the meta.
 				const where = await option.evaluate((el) => {
 					const mark = el.querySelector(
 						'[data-slot="unseen-mark"]',
-					) as HTMLElement;
+					) as HTMLElement | null;
 					const label = [...el.querySelectorAll("span")].find((s) =>
 						s.classList.contains("truncate"),
 					) as HTMLElement;
@@ -713,9 +727,10 @@ for (const { name } of themes) {
 					) as HTMLElement;
 					const style = getComputedStyle(word);
 					return {
-						markBeforeName:
-							mark.getBoundingClientRect().right <=
-							label.getBoundingClientRect().left,
+						markBeforeName: mark
+							? mark.getBoundingClientRect().right <=
+								label.getBoundingClientRect().left
+							: null,
 						wordAfterName:
 							word.getBoundingClientRect().left >=
 							label.getBoundingClientRect().right,
@@ -725,12 +740,12 @@ for (const { name } of themes) {
 						glyphs: el.querySelectorAll("svg").length,
 					};
 				});
-				expect(where.markBeforeName).toBe(true);
+				expect(where.markBeforeName).toBe(shape === "none" ? null : true);
 				expect(where.wordAfterName).toBe(true);
 				expect([where.size, where.weight]).toEqual([12, "400"]);
 				expect(where.after).toBe("none");
-				// The kind's glyph, and the agent's sparkle when the mark is a glyph.
-				expect(where.glyphs).toBe(shape === "glyph" ? 2 : 1);
+				// The kind's glyph, and the agent's sparkle where there is a mark.
+				expect(where.glyphs).toBe(shape === "none" ? 1 : 2);
 			}
 		});
 
@@ -765,6 +780,54 @@ for (const { name } of themes) {
 			await expect(
 				tabs.getByRole("tab", { name: /^Figure-2, opened by Agent 1/ }).first(),
 			).toBeVisible();
+		});
+
+		test("a dot means unsaved edits and nothing else: a tab changed outside Studio shows nothing, and its name and tooltip say it", async ({
+			page,
+		}) => {
+			await openGallery(page);
+			const tabs = section(page, name, "Tab strip");
+			// Every dot of the strip is the unsaved dot of a close button.
+			const dots = await tabs.evaluate((el) =>
+				[...el.querySelectorAll("span")]
+					.filter((span) => {
+						const box = span.getBoundingClientRect();
+						return (
+							box.width > 0 &&
+							box.width <= 8 &&
+							Math.abs(box.width - box.height) < 1 &&
+							getComputedStyle(span).borderTopLeftRadius !== "0px" &&
+							!span.querySelector("*")
+						);
+					})
+					.map((span) => span.closest('[data-slot="unsaved-dot"]') !== null),
+			);
+			expect(dots.length).toBeGreaterThan(0);
+			expect(dots.every(Boolean)).toBe(true);
+
+			// notes.md was changed outside Studio and has not been looked at: no mark, and the name says it all.
+			const outside = tabs.locator('[data-tab-id="t5"] [role="tab"]').first();
+			await expect(outside).toHaveAccessibleName(
+				"notes.md, changed outside Studio, not yet viewed",
+			);
+			await expect(outside.locator('[data-slot="unseen-mark"]')).toHaveCount(0);
+			await expect(outside.locator("svg")).toHaveCount(1);
+			// The pointer finds its words on the name.
+			await expect(outside.locator("span.truncate")).toHaveAttribute(
+				"title",
+				"Changed outside Studio · not yet viewed",
+			);
+			// An agent's change keeps the sparkle (and its own tooltip), and the name has no second one.
+			const agentTab = tabs
+				.getByRole("tab", { name: /^Figure-2, opened by Agent 1/ })
+				.first();
+			await expect(agentTab.locator('[data-slot="unseen-mark"]')).toHaveCount(
+				1,
+			);
+			await expect(agentTab.locator("span.truncate")).not.toHaveAttribute(
+				"title",
+				/.+/,
+			);
 		});
 
 		test("the ring and the selected state differ by shape: an outline with a gap, and a bar flush with the edge", async ({
@@ -1130,7 +1193,7 @@ for (const { name } of themes) {
 			expect(listButton.graphics.some((g) => /^glyph/.test(g.what))).toBe(true);
 		});
 
-		test("the unseen mark tells the actor by shape, and the shape stays under forced colours", async ({
+		test("the unseen mark is the sparkle for an agent, and the shape stays under forced colours; anyone else's change has no mark", async ({
 			page,
 		}) => {
 			await page.emulateMedia({ forcedColors: "active" });
@@ -1138,7 +1201,8 @@ for (const { name } of themes) {
 			const marks = section(page, name, "Marks").locator(
 				'[data-slot="unseen-mark"]',
 			);
-			// An agent's session and a change a session's runtime reported are sparkles; every other actor is a dot.
+			// An agent's session and a change a session's runtime reported are sparkles; every other actor has no mark at all: a dot
+			// means unsaved edits and nothing else.
 			const shapes = await marks.evaluateAll((els) =>
 				els.map((el) => ({
 					label: el.getAttribute("aria-label"),
@@ -1162,13 +1226,13 @@ for (const { name } of themes) {
 			expect(by("changed, reported by Agent 1, not yet viewed").shape).toBe(
 				"glyph",
 			);
-			for (const label of [
-				"changed by Local tool · isd CLI, not yet viewed",
-				"changed by Studio · job 14, not yet viewed",
-				"changed outside Studio, not yet viewed",
-				"changed by an unknown actor, not yet viewed",
-			])
-				expect(by(label).shape, label).toBe("dot");
+			expect(shapes.map((m) => m.shape)).toEqual(Array(4).fill("glyph"));
+			expect(shapes).toHaveLength(4);
+			expect(
+				await section(page, name, "Marks")
+					.locator('[data-slot="unseen-mark"][data-shape="dot"]')
+					.count(),
+			).toBe(0);
 			// Under forced colours every one of them takes the system's text colour.
 			const canvasText = await page.evaluate(() => {
 				const probe = document.createElement("span");

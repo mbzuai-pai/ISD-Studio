@@ -23,8 +23,10 @@ import { KindIcon, kindInfo, type ShownKind } from "./kinds";
 import { ContextMenu, DropdownMenu, type MenuEntry } from "./Menu";
 import {
 	type ChangeVerb,
+	changedTitle,
 	ErrorLine,
 	HighlightBadge,
+	hasUnseenMark,
 	LoadingWord,
 	pointsHere,
 	UnseenMark,
@@ -395,7 +397,20 @@ export function TabStrip({
 								>
 									<KindIcon kind={tab.kind} className="text-quiet" />
 									{/* After the name in the page, before it on the screen: assistive technology reads the name first. */}
-									<span className="order-2 min-w-0 truncate">{tab.name}</span>
+									{/* A change by anyone but an agent has no mark: the tab's name says it, and the pointer finds its words here. */}
+									<span
+										className="order-2 min-w-0 truncate"
+										title={
+											tab.unseen && !hasUnseenMark(tab.unseen.actor)
+												? changedTitle(tab.unseen.actor, {
+														unseen: true,
+														verb: tab.unseen.verb,
+													})
+												: undefined
+										}
+									>
+										{tab.name}
+									</span>
 									{tab.unseen && (
 										<UnseenMark
 											decorative

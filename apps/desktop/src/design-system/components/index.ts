@@ -46,6 +46,7 @@ export {
 	changeName,
 	ErrorLine,
 	HighlightBadge,
+	hasUnseenMark,
 	LoadingWord,
 	pointsHere,
 	UnseenMark,

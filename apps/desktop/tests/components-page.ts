@@ -128,7 +128,7 @@ export function probe(root: Locator): Promise<Probes> {
 		}
 		// Dots and bars are drawn with their own background.
 		for (const el of rootElement.querySelectorAll(
-			'[data-slot="unseen-mark"][data-shape="dot"], [data-slot="unsaved-dot"] > span',
+			'[data-slot="unsaved-dot"] > span',
 		)) {
 			if (!visible(el)) continue;
 			graphics.push({
