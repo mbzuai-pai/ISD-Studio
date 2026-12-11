@@ -37,10 +37,12 @@ from isd_studio.workspace.store import (
     StoreReadOnly,
     how_to_make_a_real_copy,
     peek,
+    schema_version,
 )
 
 STUDIO = {"kind": "studio"}
 PERSON = {"kind": "person"}
+NEXT = schema_version() + 1  # a schema a newer Studio could have made
 LINEAGE = re.compile(r"[0-9a-hjkmnp-tv-z]{8}")
 ULID = "01JF5ABCDEFGHJKMNPQRSTVWXY"
 OTHER_ULID = "01JF5ZZZZZZZZZZZZZZZZZZZZZ"
@@ -128,15 +130,20 @@ def test_a_new_store_has_its_schema_a_lineage_and_no_revision(
     assert store.journal_mode == "wal"
     with closing(raw(folder)) as db:
         assert db.execute("PRAGMA application_id").fetchone()[0] == APPLICATION_ID
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert db.execute("PRAGMA user_version").fetchone()[0] == schema_version()
         tables = {
             r[0]
             for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")
         }
     assert {"meta", "revisions", "commands", "state"} <= tables
+    assert {"datasets", "records", "experiments", "artifacts"} <= tables
     info = peek(folder)
     assert info is not None
-    assert (info.lineage, info.rev, info.schema_version) == (store.lineage, 0, 1)
+    assert (info.lineage, info.rev, info.schema_version) == (
+        store.lineage,
+        0,
+        schema_version(),
+    )
 
 
 def test_a_transaction_appends_one_revision_after_the_commit(
@@ -622,8 +629,8 @@ def test_a_newer_schema_that_older_writers_may_not_write_is_read_only(
 ) -> None:
     ProjectStore.open_owner(folder, lock).close()
     with closing(raw(folder)) as db:
-        db.execute("PRAGMA user_version = 2")
-        db.execute("UPDATE meta SET value = '2' WHERE key = 'writers_from'")
+        db.execute(f"PRAGMA user_version = {NEXT}")
+        db.execute(f"UPDATE meta SET value = '{NEXT}' WHERE key = 'writers_from'")
         db.execute("CREATE TABLE future (x TEXT)")
         db.execute("INSERT INTO future VALUES ('a newer Studio wrote this')")
     before = digest(folder)
@@ -642,7 +649,7 @@ def test_a_newer_schema_that_only_added_things_is_written_and_kept(
 ) -> None:
     ProjectStore.open_owner(folder, lock).close()
     with closing(raw(folder)) as db:
-        db.execute("PRAGMA user_version = 2")  # writers_from stays 1
+        db.execute(f"PRAGMA user_version = {NEXT}")  # writers_from stays
         db.execute("ALTER TABLE state ADD COLUMN note TEXT")
         db.execute("CREATE TABLE future (x TEXT)")
         db.execute("INSERT INTO future VALUES ('kept')")
@@ -657,7 +664,7 @@ def test_a_newer_schema_that_only_added_things_is_written_and_kept(
         change.put("layout", [1, 2])
     store.close()
     with closing(raw(folder)) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 2  # not lowered
+        assert db.execute("PRAGMA user_version").fetchone()[0] == NEXT  # not lowered
         assert db.execute("SELECT x FROM future").fetchall()[0][0] == "kept"
         notes = dict(db.execute("SELECT key, note FROM state").fetchall())
     assert notes == {"focus": None, "layout": "kept too"}
@@ -668,7 +675,7 @@ def test_an_older_schema_is_upgraded_by_its_owner_and_refused_to_a_reader(
 ) -> None:
     ProjectStore.open_owner(folder, lock).close()
     step = Migration(
-        2, "CREATE TABLE labels (label TEXT PRIMARY KEY, ref TEXT NOT NULL);", 1
+        NEXT, "CREATE TABLE labels (label TEXT PRIMARY KEY, ref TEXT NOT NULL);", 1
     )
     monkeypatch.setattr(store_module, "MIGRATIONS", (*store_module.MIGRATIONS, step))
     with pytest.raises(NeedsMigration):
@@ -678,7 +685,7 @@ def test_an_older_schema_is_upgraded_by_its_owner_and_refused_to_a_reader(
         tx.db.execute("INSERT INTO labels VALUES ('Figure-2', 'x')")
     store.close()
     info = peek(folder)
-    assert info is not None and info.schema_version == 2 and info.rev == 1
+    assert info is not None and info.schema_version == NEXT and info.rev == 1
     ProjectStore.open_reader(folder)  # now it reads
 
 
@@ -687,7 +694,7 @@ def test_a_failed_upgrade_changes_nothing(
 ) -> None:
     ProjectStore.open_owner(folder, lock).close()
     before = dump(folder)
-    step = Migration(2, "CREATE TABLE a (x);\nCREATE TABLE a (x);", 1)
+    step = Migration(NEXT, "CREATE TABLE a (x);\nCREATE TABLE a (x);", 1)
     monkeypatch.setattr(store_module, "MIGRATIONS", (*store_module.MIGRATIONS, step))
     with pytest.raises(sqlite3.OperationalError):
         ProjectStore.open_owner(folder, lock)
@@ -763,6 +770,81 @@ def test_a_snapshot_hands_the_lineage_out_with_the_state(
     assert after.version == "r1.k7m2q9xd" != snapshot.version
     reader = ProjectStore.open_reader(folder)
     assert reader.snapshot() == after
+
+
+def test_a_schema_1_store_is_upgraded_to_the_content_tables_and_keeps_what_it_held(
+    folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with monkeypatch.context() as old:
+        old.setattr(store_module, "MIGRATIONS", store_module.MIGRATIONS[:1])
+        first = ProjectStore.open_owner(folder, lock)
+        commit_one(first)
+        with first.change_state() as change:
+            change.put("layout", {"panes": [1]})
+        lineage = first.lineage
+        first.close()
+    info = peek(folder)
+    assert info is not None and info.schema_version == 1
+    with pytest.raises(NeedsMigration):
+        ProjectStore.open_reader(folder)
+    upgraded = ProjectStore.open_owner(folder, lock)
+    assert upgraded.lineage == lineage and upgraded.rev == 1
+    assert state_of(upgraded) == (1, {"layout": {"panes": [1]}})
+    with upgraded.transaction(STUDIO, "datasets.import") as tx:
+        tx.db.execute(
+            "INSERT INTO datasets(name, source, version) VALUES ('a', 'a', 'v')"
+        )
+    upgraded.close()
+    info = peek(folder)
+    assert info is not None and info.schema_version == schema_version() >= 2
+
+
+def test_ids_of_the_content_tables_are_never_issued_twice(store: ProjectStore) -> None:
+    with store.transaction(STUDIO, "datasets.import") as tx:
+        tx.db.execute(
+            "INSERT INTO datasets(id, name, source, version) VALUES (7, 'a', 'a', 'v')"
+        )
+        tx.db.execute(
+            "INSERT INTO datasets(name, source, version) VALUES ('b', 'b', 'v')"
+        )
+    with store.transaction(STUDIO, "datasets.delete") as tx:
+        tx.db.execute("DELETE FROM datasets WHERE id = 8")
+        tx.db.execute(
+            "INSERT INTO datasets(name, source, version) VALUES ('c', 'c', 'v')"
+        )
+    with closing(raw(store.folder)) as db:
+        ids = [r[0] for r in db.execute("SELECT id FROM datasets ORDER BY id")]
+    assert ids == [7, 9]  # a migrated ID is kept, and 8 is not reused
+
+
+def test_an_artifact_is_in_the_project_or_external_and_present_or_missing(
+    store: ProjectStore,
+) -> None:
+    with store.transaction(STUDIO, "datasets.import") as tx:
+        tx.db.execute(
+            "INSERT INTO datasets(name, source, version) VALUES ('a', 'a', 'v')"
+        )
+        tx.db.execute("INSERT INTO experiments(dataset_id, name) VALUES (1, 'e')")
+        for storage, state in (("project", "present"), ("external", "missing")):
+            tx.db.execute(
+                "INSERT INTO artifacts(experiment_id, name, kind, path, storage, state) "
+                "VALUES (1, 'x', 'file', 'p', ?, ?)",
+                (storage, state),
+            )
+        for storage, state in (("elsewhere", "present"), ("project", "gone")):
+            with pytest.raises(sqlite3.IntegrityError):
+                tx.db.execute(
+                    "INSERT INTO artifacts(experiment_id, name, kind, path, storage, state) "
+                    "VALUES (1, 'x', 'file', 'p', ?, ?)",
+                    (storage, state),
+                )
+        with pytest.raises(
+            sqlite3.IntegrityError
+        ):  # an artifact belongs to an experiment
+            tx.db.execute(
+                "INSERT INTO artifacts(experiment_id, name, kind, path, storage, state) "
+                "VALUES (9, 'x', 'file', 'p', 'project', 'present')"
+            )
 
 
 # Findings of the review of part 2 ------------------------------------------------------------
@@ -3151,17 +3233,20 @@ def writers_from(folder: Path) -> str:
 def test_a_later_additive_step_does_not_lower_the_lowest_writer(
     folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Step 2 makes a NOT NULL column, so only schema 2 may write; step 3 only adds a table."""
+    """A step makes a NOT NULL column, so only its own schema may write; the next step only
+    adds a table."""
     ProjectStore.open_owner(folder, lock).close()
     step_2 = Migration(
-        2, "ALTER TABLE state ADD COLUMN stamp TEXT NOT NULL DEFAULT 'x';", 2
+        NEXT, "ALTER TABLE state ADD COLUMN stamp TEXT NOT NULL DEFAULT 'x';", NEXT
     )
-    step_3 = Migration(3, "CREATE TABLE extra (x TEXT);", 1)
+    step_3 = Migration(NEXT + 1, "CREATE TABLE extra (x TEXT);", 1)
     monkeypatch.setattr(
         store_module, "MIGRATIONS", (*store_module.MIGRATIONS, step_2, step_3)
     )
     ProjectStore.open_owner(folder, lock).close()
-    assert writers_from(folder) == "2"  # not 1: a Studio of schema 1 may not write it
+    assert writers_from(folder) == str(
+        NEXT
+    )  # not 1: a Studio of schema 1 may not write it
 
 
 def test_the_lowest_writer_never_falls_and_never_passes_the_schema() -> None:
