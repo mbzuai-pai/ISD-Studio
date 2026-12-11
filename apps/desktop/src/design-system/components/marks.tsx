@@ -56,7 +56,8 @@ export function LoadingWord({ className }: { className?: string }) {
 			aria-hidden
 			data-slot="loading-word"
 			className={cn(
-				"hidden text-[color:GrayText] forced-colors:block",
+				// The text colour of the system, not a colour of its own: the operator saw GrayText in a colour that read as a link.
+				"hidden text-[color:CanvasText] forced-colors:block",
 				className,
 			)}
 		>

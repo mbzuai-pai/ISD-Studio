@@ -473,7 +473,7 @@ export function TabStrip({
 							data-slot="skeleton"
 							className={cn(
 								"h-(--control-min-height-sm) w-28 shrink-0 rounded-md",
-								skeleton && "animate-pulse bg-ink-3 forced-colors:invisible",
+								skeleton && "animate-pulse bg-line forced-colors:invisible",
 							)}
 						/>
 					))}

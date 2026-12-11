@@ -144,15 +144,15 @@ export function PeekCardBody({
 						<>
 							<div
 								aria-hidden
-								className="h-2.5 w-4/5 animate-pulse rounded-xs bg-ink-3 forced-colors:hidden"
+								className="h-2.5 w-4/5 animate-pulse rounded-xs bg-line forced-colors:hidden"
 							/>
 							<div
 								aria-hidden
-								className="h-2.5 w-3/5 animate-pulse rounded-xs bg-ink-3 forced-colors:hidden"
+								className="h-2.5 w-3/5 animate-pulse rounded-xs bg-line forced-colors:hidden"
 							/>
 							<div
 								aria-hidden
-								className="h-2.5 w-2/3 animate-pulse rounded-xs bg-ink-3 forced-colors:hidden"
+								className="h-2.5 w-2/3 animate-pulse rounded-xs bg-line forced-colors:hidden"
 							/>
 							<LoadingWord />
 						</>

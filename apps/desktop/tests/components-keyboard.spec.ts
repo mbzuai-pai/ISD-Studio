@@ -767,7 +767,7 @@ test.describe("reference chips and peeks", () => {
 		await expect(menu).toBeVisible();
 		await page.keyboard.press("Enter");
 		await expect(said(page, "Peek card")).toHaveText(
-			"Last action: Open (peek and menu)",
+			"Last action: opened the resource",
 		);
 		await page.waitForTimeout(600);
 		await expect(tooltip(page)).toHaveCount(0);
@@ -1818,6 +1818,46 @@ test.describe("menus", () => {
 		);
 		await failed.getByRole("menuitem", { name: "Retry" }).click();
 		await expect(said(page, "Menu")).toHaveText("Last action: Retry");
+	});
+
+	test("a box that holds a menu and nothing else says so and opens it on Enter and Space; a tab, whose action is Enter, says it has a menu", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const box = section(page, DARK, "Menu").getByRole("button", {
+			name: "rfam-pilot.csv",
+		});
+		const menu = page.getByRole("menu", { name: "Row actions" });
+		await expect(box).toHaveAttribute("aria-haspopup", "menu");
+		for (const key of ["Enter", " "]) {
+			await box.focus();
+			await page.keyboard.press(key);
+			await expect(menu, `${JSON.stringify(key)} opens the menu`).toBeVisible();
+			await expect
+				.poll(() => focused(page))
+				.toMatchObject({ role: "menuitem" });
+			await page.keyboard.press("Escape");
+			await expect(menu).toHaveCount(0);
+			await expect
+				.poll(() => focused(page))
+				.toMatchObject({ text: "rfam-pilot.csv" });
+		}
+		// A modified Enter is not the box's.
+		await box.focus();
+		await page.keyboard.press("Shift+Enter");
+		await expect(menu).toHaveCount(0);
+
+		// A tab has a menu too, opened by the Menu key; Enter on it still selects it.
+		const tab = section(page, DARK, "Tab strip")
+			.getByRole("tablist", { name: "Canvas tabs", exact: true })
+			.getByRole("tab", { name: /^Figure-2/ });
+		await expect(tab).toHaveAttribute("aria-haspopup", "menu");
+		await tab.focus();
+		await page.keyboard.press("Enter");
+		await expect(
+			page.getByRole("menu", { name: "Figure-2, tab menu" }),
+		).toHaveCount(0);
+		await expect(tab).toHaveAttribute("aria-selected", "true");
 	});
 
 	test("a context menu opens from the secondary click, the Menu key and Shift+F10, and gives focus back", async ({

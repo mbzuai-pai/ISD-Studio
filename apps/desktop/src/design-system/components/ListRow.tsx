@@ -363,7 +363,7 @@ export function ListRows({
 								className={cn(
 									"h-(--row-min-height) rounded-sm",
 									// Under forced colours the box keeps its room and is not drawn; the word stands for it.
-									skeleton && "animate-pulse bg-ink-3 forced-colors:invisible",
+									skeleton && "animate-pulse bg-line forced-colors:invisible",
 								)}
 							/>
 						))}

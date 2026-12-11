@@ -231,6 +231,9 @@ export function ConfirmPanel({
 						button,
 						"border bg-ink-3 hover:bg-ink-4",
 						danger ? "border-danger text-danger" : "border-line-2",
+						// Working: the button does nothing now, and under forced colours it takes the system's disabled colour for its
+						// words and its border (the fill is dropped there, so the border is what is left of it).
+						"forced-colors:aria-disabled:border-[color:GrayText] forced-colors:aria-disabled:text-[color:GrayText]",
 					)}
 				>
 					{busy && <LoaderCircle aria-hidden className="size-4 animate-spin" />}

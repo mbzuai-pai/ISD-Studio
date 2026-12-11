@@ -1168,6 +1168,56 @@ for (const { name } of themes) {
 				expect(mark.colour, mark.label ?? "").toBe(canvasText);
 		});
 
+		test("an unavailable menu item and a button that is working take the system's disabled colour", async ({
+			page,
+		}) => {
+			await page.emulateMedia({ forcedColors: "active" });
+			await openGallery(page);
+			// System colours follow the colour scheme of where they are read: beside the element that should have them.
+			const grayText = (el: Element) => {
+				const probe = document.createElement("i");
+				probe.style.color = "GrayText";
+				probe.style.borderTop = "1px solid GrayText";
+				el.append(probe);
+				const s = getComputedStyle(probe);
+				const out = { text: s.color, border: s.borderTopColor };
+				probe.remove();
+				return out;
+			};
+			await section(page, name, "Menu")
+				.getByRole("button", { name: "Dataset actions" })
+				.click();
+			const item = overlay(page, name).getByRole("menuitem", {
+				name: /^Export/,
+			});
+			await expect(item).toHaveAttribute("aria-disabled", "true");
+			const unavailable = await item.evaluate((el, fn) => {
+				const gray = new Function(`return (${fn})`)()(el);
+				return { colour: getComputedStyle(el).color, gray: gray.text };
+			}, grayText.toString());
+			expect(unavailable.colour).toBe(unavailable.gray);
+			await page.keyboard.press("Escape");
+
+			// "Working": the acting button does nothing now, and its words and its border are the disabled colour.
+			const working = section(page, name, "Confirm dialog")
+				.locator('[data-slot="confirm-dialog"]')
+				.nth(4)
+				.getByRole("button", { name: "Stopping…" });
+			await expect(working).toHaveAttribute("aria-disabled", "true");
+			const busy = await working.evaluate((el, fn) => {
+				const gray = new Function(`return (${fn})`)()(el);
+				const s = getComputedStyle(el);
+				return {
+					colour: s.color,
+					border: s.borderTopColor,
+					gray: gray.text,
+					grayBorder: gray.border,
+				};
+			}, grayText.toString());
+			expect(busy.colour).toBe(busy.gray);
+			expect(busy.border).toBe(busy.grayBorder);
+		});
+
 		test("a checked menu item, a dialog's action and a loading placeholder keep their shape", async ({
 			page,
 		}) => {
@@ -1219,7 +1269,7 @@ for (const { name } of themes) {
 			expect(buttons.length).toBeGreaterThan(6);
 			expect(buttons.every((w) => w >= 1)).toBe(true);
 
-			// A placeholder is not drawn as boxes, dashed or filled: the word "Loading…" in the system's grey text stands for it.
+			// A placeholder is not drawn as boxes, dashed or filled: the word "Loading…" in the system's text colour stands for it.
 			await page.waitForTimeout(500);
 			const boxes = await panel(page, name)
 				.locator(".animate-pulse")
@@ -1238,33 +1288,75 @@ for (const { name } of themes) {
 				);
 				expect(box.border).toBe(0);
 			}
-			const grey = await page.evaluate(() => {
-				const probe = document.createElement("i");
-				probe.style.color = "GrayText";
-				document.body.append(probe);
-				const c = getComputedStyle(probe).color;
-				probe.remove();
-				return c;
-			});
+			// The word takes the text colour, CanvasText; the operator saw GrayText in a colour that read as a link. System
+			// colours follow the colour scheme of where they are read, so each is read beside its word.
 			const words = await panel(page, name)
 				.locator('[data-slot="loading-word"]')
 				.evaluateAll((els) =>
-					els.map((el) => ({
-						text: el.textContent,
-						colour: getComputedStyle(el).color,
-						display: getComputedStyle(el).display,
-					})),
+					els.map((el) => {
+						const probe = document.createElement("i");
+						probe.style.color = "CanvasText";
+						el.append(probe);
+						const text = getComputedStyle(probe).color;
+						probe.remove();
+						return {
+							text: el.textContent,
+							colour: getComputedStyle(el).color,
+							canvasText: text,
+							display: getComputedStyle(el).display,
+						};
+					}),
 				);
 			// A tab strip, a menu's list, a list, a peek and a reference each have one.
 			expect(words.length).toBeGreaterThanOrEqual(4);
 			for (const word of words) {
 				expect(word.text).toBe("Loading…");
 				expect(word.display).not.toBe("none");
-				expect(word.colour).toBe(grey);
+				expect(word.colour).toBe(word.canvasText);
 			}
 		});
 	});
 }
+
+// A loading placeholder in the dark theme is at least as distinct from its ground as in the light one (two readers said it almost
+// vanishes, and in a line of text it read as a missing word). Compared at full opacity: the pulse only dims it from there.
+test("a loading placeholder is as distinct from its ground in the dark theme as in the light one", async ({
+	page,
+}) => {
+	await openGallery(page);
+	await page.waitForTimeout(500);
+	const read = (theme: (typeof themes)[number]["name"]) =>
+		panel(page, theme)
+			.locator(".animate-pulse")
+			.evaluateAll((els) =>
+				els.map((el) => {
+					const layers: string[] = [];
+					for (let e = el.parentElement; e; e = e.parentElement) {
+						const c = getComputedStyle(e).backgroundColor;
+						if (c !== "rgba(0, 0, 0, 0)") layers.push(c);
+					}
+					return {
+						colour: getComputedStyle(el).backgroundColor,
+						layers,
+					};
+				}),
+			);
+	const dark = await read("Dark theme");
+	const light = await read("Light theme");
+	expect(dark.length).toBeGreaterThan(4);
+	expect(dark.length).toBe(light.length);
+	dark.forEach((d, i) => {
+		const dr = ratio(d.colour, d.layers);
+		const lr = ratio(light[i].colour, light[i].layers);
+		expect(
+			dr,
+			`placeholder ${i}: dark ${dr.toFixed(2)}, light ${lr.toFixed(2)}`,
+		).toBeGreaterThanOrEqual(lr);
+		expect(dr, `placeholder ${i} in the dark theme`).toBeGreaterThanOrEqual(
+			1.25,
+		);
+	});
+});
 
 // docs/design/design-system.md, section 6: a reference chip writes its state in plain words. One the agent can still read as
 // pinned is quiet and dashed ("older · v2, now v4", "removed · v2 kept"); one it cannot read is a warning, in the warning tone

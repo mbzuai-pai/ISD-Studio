@@ -296,7 +296,7 @@ export function RefChip({
 					className={cn(
 						"relative inline-block h-full w-28 rounded-sm",
 						// Under forced colours the box keeps its room and is not drawn; the word stands for it.
-						late && "animate-pulse bg-ink-3 forced-colors:invisible",
+						late && "animate-pulse bg-line forced-colors:invisible",
 					)}
 				>
 					{late && (

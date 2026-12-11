@@ -94,7 +94,9 @@ const platformKeys = (shortcut: string) => {
 const itemClass = cn(
 	"relative flex min-h-[30px] cursor-default select-none items-center gap-2 rounded-sm px-2.5 py-0.5 text-sm text-chalk",
 	"data-[highlighted]:bg-ink-3",
-	"aria-disabled:cursor-not-allowed aria-disabled:text-quiet",
+	// An unavailable item is quieter, and under forced colours it takes the system's disabled colour: quieter words are not drawn
+	// there, and the item would read as an available one.
+	"aria-disabled:cursor-not-allowed aria-disabled:text-quiet forced-colors:aria-disabled:text-[color:GrayText]",
 );
 
 function Entry({ entry, P }: { entry: MenuEntry; P: Primitive }) {
@@ -293,7 +295,7 @@ function MenuBody({
 						[0, 1].map((n) => (
 							<div
 								key={n}
-								className="h-[22px] animate-pulse rounded-sm bg-ink-3 forced-colors:hidden"
+								className="h-[22px] animate-pulse rounded-sm bg-line forced-colors:hidden"
 							/>
 						))}
 				</div>
@@ -413,6 +415,12 @@ export type ContextMenuProps = MenuStateProps & {
 	label: string;
 	onOpenChange?: (open: boolean) => void;
 	onCloseAutoFocus?: (event: Event) => void;
+	/**
+	 * The child is a button that does nothing but hold the menu: Enter and Space open it, as they open a dropdown's. A tab or a
+	 * row, whose own action is Enter, leaves it off and opens its menu with the Menu key. The child has `aria-haspopup="menu"` in
+	 * either case.
+	 */
+	opensOnActivation?: boolean;
 };
 
 /**
@@ -426,6 +434,7 @@ export function ContextMenu({
 	label,
 	onOpenChange,
 	onCloseAutoFocus,
+	opensOnActivation = false,
 	...state
 }: ContextMenuProps) {
 	const container = usePortalContainer();
@@ -433,7 +442,16 @@ export function ContextMenu({
 	const onKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
 		const menuKey =
 			event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey);
-		if (!menuKey || event.target !== event.currentTarget) return;
+		// A box that is a button with nothing else to do (the one that holds a menu and no action) opens it on Enter and Space.
+		const activation =
+			opensOnActivation &&
+			!event.shiftKey &&
+			!event.ctrlKey &&
+			!event.altKey &&
+			!event.metaKey &&
+			(event.key === "Enter" || event.key === " ");
+		if (!(menuKey || activation) || event.target !== event.currentTarget)
+			return;
 		event.preventDefault();
 		const box = event.currentTarget.getBoundingClientRect();
 		event.currentTarget.dispatchEvent(
@@ -448,7 +466,9 @@ export function ContextMenu({
 	return (
 		<ContextPrimitive.Root onOpenChange={onOpenChange}>
 			<ContextPrimitive.Trigger asChild>
-				<Slot onKeyDown={onKeyDown}>{children}</Slot>
+				<Slot aria-haspopup="menu" onKeyDown={onKeyDown}>
+					{children}
+				</Slot>
 			</ContextPrimitive.Trigger>
 			<ContextPrimitive.Portal container={container}>
 				<ContextPrimitive.Content

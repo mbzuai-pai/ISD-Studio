@@ -634,12 +634,12 @@ function Peeks() {
 						{
 							id: "open",
 							label: "Open",
-							onSelect: () => setSaid("Open (peek and menu)"),
+							onSelect: () => setSaid("opened the resource"),
 						},
 						{
 							id: "copy",
 							label: "Copy reference",
-							onSelect: () => setSaid("Copy reference"),
+							onSelect: () => setSaid("copied the reference"),
 						},
 					]}
 				>
@@ -963,8 +963,12 @@ function Menus() {
 					{trigger("Menu that failed")}
 				</DropdownMenu>
 			</Row>
-			<Row label="Context menu: secondary click, long press, the Menu key or Shift+F10 on the box">
-				<ContextMenu entries={entriesFor(contextTrigger)} label="Row actions">
+			<Row label="Context menu: secondary click, long press, the Menu key or Shift+F10 on the box; the box is a button that holds nothing else, so Enter and Space open it too">
+				<ContextMenu
+					entries={entriesFor(contextTrigger)}
+					label="Row actions"
+					opensOnActivation
+				>
 					<button
 						ref={contextTrigger}
 						type="button"
