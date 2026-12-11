@@ -290,6 +290,29 @@ def _inspect(path: Path) -> StoreInfo | None:
         raise NotAStore(f"{path} has no usable lineage") from exc
 
 
+_MODE_ATTEMPTS: Final = 10
+_MODE_PAUSE: Final = 0.1
+
+
+def _set_journal_mode(db: sqlite3.Connection, wanted: str) -> str:
+    """Ask for a journal mode and return the one in effect.
+
+    SQLite answers with the mode it is in, which is not the one asked for on a file system
+    without shared memory. Leaving WAL needs the file to itself: a reader that has it open
+    makes the change fail at once, and the busy timeout does not apply, so try again for a
+    moment, then give up and say which mode the store is in.
+    """
+    for attempt in range(_MODE_ATTEMPTS):
+        try:
+            return str(
+                db.execute(f"PRAGMA journal_mode = {wanted}").fetchone()[0]
+            ).lower()
+        except sqlite3.OperationalError:
+            if attempt + 1 < _MODE_ATTEMPTS:
+                time.sleep(_MODE_PAUSE)
+    return str(db.execute("PRAGMA journal_mode").fetchone()[0]).lower()
+
+
 _NOT_A_DATABASE: Final = frozenset({"SQLITE_NOTADB", "SQLITE_CORRUPT"})
 _HOT_JOURNAL: Final = frozenset(
     {"SQLITE_READONLY_ROLLBACK", "SQLITE_READONLY_RECOVERY"}
@@ -489,13 +512,20 @@ class ProjectStore:
     @staticmethod
     def _configure(db: sqlite3.Connection, *, network: bool) -> None:
         db.execute("PRAGMA foreign_keys = ON")
-        if network:
-            # WAL needs shared memory that network file systems do not give.
-            db.execute("PRAGMA journal_mode = DELETE")
-            db.execute("PRAGMA synchronous = FULL")
-        else:
-            db.execute("PRAGMA journal_mode = WAL")
-            db.execute("PRAGMA synchronous = NORMAL")
+        # WAL needs shared memory that network file systems do not give.
+        wanted = "delete" if network else "wal"
+        mode = _set_journal_mode(db, wanted)
+        if mode != wanted:
+            # Studio never refuses a folder for this: it goes on in the mode the file has.
+            log.warning(
+                "The journal mode of a project store is %s, not %s as asked: other "
+                "connections have the file open, or its file system does not allow it",
+                mode,
+                wanted,
+            )
+        db.execute(
+            "PRAGMA synchronous = FULL" if network else "PRAGMA synchronous = NORMAL"
+        )
 
     @staticmethod
     def _upgrade(db: sqlite3.Connection) -> None:

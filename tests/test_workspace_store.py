@@ -684,3 +684,71 @@ def test_an_owner_killed_in_a_write_with_a_wal_leaves_every_commit_readable(
     assert info is not None and info.rev == 1
     reader = ProjectStore.open_reader(folder)
     assert reader.rev == 1 and reader.state()[1] == {}
+
+
+def test_a_journal_mode_that_cannot_be_changed_yet_is_waited_for_then_given_up(
+    folder: Path, lock: OwnerLock, caplog: pytest.LogCaptureFixture
+) -> None:
+    ProjectStore.open_owner(folder, lock).close()  # a WAL store
+    reader = sqlite3.connect(
+        store_module._uri(db_path(folder), "ro"), uri=True, isolation_level=None
+    )
+    reader.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()  # idle, but open
+    try:
+        with caplog.at_level("WARNING"):
+            store = ProjectStore.open_owner(folder, lock, network=True)
+        try:
+            # Studio does not refuse the folder: it goes on in the mode the file has, and
+            # says so, with the stronger setting that a rollback journal would have had.
+            assert store.journal_mode == "wal" and store.synchronous == 2
+            assert "journal mode" in caplog.text
+            commit_one(store)
+        finally:
+            store.close()
+    finally:
+        reader.close()
+
+
+def test_a_journal_mode_change_that_waits_a_moment_for_a_reader_still_happens(
+    folder: Path, lock: OwnerLock
+) -> None:
+    import threading
+
+    ProjectStore.open_owner(folder, lock).close()
+    reader = sqlite3.connect(
+        store_module._uri(db_path(folder), "ro"),
+        uri=True,
+        isolation_level=None,
+        check_same_thread=False,
+    )
+    reader.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()
+    timer = threading.Timer(0.25, reader.close)
+    timer.start()
+    try:
+        store = ProjectStore.open_owner(folder, lock, network=True)
+        assert store.journal_mode == "delete"
+        store.close()
+    finally:
+        timer.join()
+
+
+def test_a_file_system_that_keeps_the_old_journal_mode_is_noticed_not_trusted(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """SQLite answers with the mode in effect; on a file system without shared memory a
+    request for WAL can be answered ``delete``."""
+
+    class Answer:
+        def __init__(self, value: object) -> None:
+            self.value = value
+
+        def fetchone(self) -> tuple[object]:
+            return (self.value,)
+
+    class Refuses:
+        def execute(self, sql: str) -> Answer:
+            return Answer("delete" if "journal_mode" in sql else 0)
+
+    with caplog.at_level("WARNING"):
+        ProjectStore._configure(Refuses(), network=False)  # type: ignore[arg-type]
+    assert "journal mode" in caplog.text and "delete" in caplog.text
