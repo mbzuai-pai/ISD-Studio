@@ -16,16 +16,19 @@ from typing import Final
 __all__ = ["sync_file", "sync_folder"]
 
 _MACOS: Final = sys.platform == "darwin"  # a name of its own, so a test can say it is
+_FULL_FLUSH: Final = "F_FULLFSYNC"
+"""The command, by name: Python gives ``fcntl`` this one on macOS only, and the type checker
+reads the branch that uses it for every platform, since a test can switch it on."""
 
 
 def sync_file(descriptor: int) -> None:
     """Flush an open file to the disk, and the drive's cache too where macOS has one."""
     os.fsync(descriptor)
-    if _MACOS:
+    if _MACOS and sys.platform != "win32":  # the second half is for the type checker
         import fcntl
 
         try:
-            fcntl.fcntl(descriptor, fcntl.F_FULLFSYNC)
+            fcntl.fcntl(descriptor, getattr(fcntl, _FULL_FLUSH))
         except OSError:
             pass  # a file system that does not support it (a network volume, say)
 
