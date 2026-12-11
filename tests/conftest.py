@@ -41,11 +41,18 @@ def private_data_directory(
 
     def refuse_projects() -> Path:
         raise AssertionError(
-            "A test reached the account's own projects folder. Give the registry a "
-            "migration parent, or the test a temporary one."
+            "A test reached the account's own projects folder: it unset "
+            "ISD_STUDIO_PROJECTS_DIR or asked for the default. Give the test a temporary "
+            "folder."
         )
 
     monkeypatch.setattr("isd_studio.paths.default_projects_directory", refuse_projects)
+    # Projects a test makes, or migrates, go into a folder of its own, and so do those of a
+    # service the test starts, which inherits the variable. The registry's own choice, if a
+    # test makes one, comes first.
+    monkeypatch.setenv(
+        "ISD_STUDIO_PROJECTS_DIR", str(tmp_path_factory.mktemp("studio-projects"))
+    )
     return data
 
 

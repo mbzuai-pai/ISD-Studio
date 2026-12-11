@@ -1065,20 +1065,50 @@ def test_the_first_use_migrates_into_the_folder_the_person_chose_and_later_ones_
         reopened.close()
 
 
-def test_without_a_chosen_folder_the_projects_folder_of_the_home_folder_is_used(
-    v1: V1Data, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_without_a_chosen_folder_the_projects_folder_variable_is_used_then_the_home_folder(
+    v1: V1Data, parent: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The default folder is Studio's to make, at the first project that goes into it."""
     from isd_studio.workspace.projects import Projects
 
+    monkeypatch.setenv("ISD_STUDIO_PROJECTS_DIR", str(parent))
+    projects = Projects(v1.data_dir)
+    try:
+        assert projects.migration_parent() == parent
+        assert projects.use(v1.ids["beta"]).folder.parent == parent.resolve()
+        # The person's own choice, in the registry, comes before the variable.
+        chosen = parent.parent / "chosen"
+        Registry(v1.data_dir).set_migration_parent(chosen)
+        assert projects.migration_parent() == chosen.resolve()
+    finally:
+        projects.close()
+    monkeypatch.delenv("ISD_STUDIO_PROJECTS_DIR")
+    Registry(v1.data_dir).set_migration_parent(None)
     default = tmp_path / "home" / "ISD Studio Projects"  # not there yet
     monkeypatch.setattr("isd_studio.paths.default_projects_directory", lambda: default)
     projects = Projects(v1.data_dir)
     try:
         assert projects.migration_parent() == default
-        assert projects.use(v1.ids["beta"]).folder.parent == default.resolve()
+        assert projects.use(v1.ids["alpha"]).folder.parent == default.resolve()
     finally:
         projects.close()
+
+
+def test_a_folder_that_the_variable_names_and_is_not_there_is_not_made(
+    v1: V1Data, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from isd_studio.workspace.projects import Projects, ProjectsFolderMissing
+
+    named = tmp_path / "drive" / "Projects"
+    monkeypatch.setenv("ISD_STUDIO_PROJECTS_DIR", str(named))
+    projects = Projects(v1.data_dir)
+    try:
+        with pytest.raises(ProjectsFolderMissing) as refused:
+            projects.use(v1.ids["alpha"])
+        assert refused.value.folder == named.resolve()
+    finally:
+        projects.close()
+    assert not named.parent.exists()
 
 
 def test_a_chosen_folder_that_is_not_there_is_not_made(
@@ -1148,9 +1178,12 @@ def test_a_file_where_the_folder_for_projects_is_needed_is_named(
     assert Registry(v1.data_dir).entry(v1.ids["alpha"]) is None
 
 
-def test_a_test_that_names_no_folder_cannot_reach_the_real_one(v1: V1Data) -> None:
+def test_a_test_that_names_no_folder_cannot_reach_the_real_one(
+    v1: V1Data, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from isd_studio.workspace.projects import Projects
 
+    monkeypatch.delenv("ISD_STUDIO_PROJECTS_DIR")
     projects = Projects(v1.data_dir)
     try:
         with pytest.raises(AssertionError, match="projects folder"):

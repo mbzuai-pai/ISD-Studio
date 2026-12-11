@@ -23,9 +23,19 @@ def test_a_test_without_a_data_folder_fails_instead_of_using_the_real_one(
         data_directory()
 
 
-def test_a_test_without_a_projects_folder_fails_instead_of_using_the_home_folder() -> (
-    None
-):
+def test_a_test_has_a_private_projects_folder(private_data_directory: Path) -> None:
+    folder = paths.projects_directory()
+    assert folder.is_dir() and not any(folder.iterdir())
+    assert not folder.is_relative_to(Path.home() / "ISD Studio Projects")
+    assert folder != private_data_directory
+
+
+def test_a_test_without_a_projects_folder_fails_instead_of_using_the_home_folder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("ISD_STUDIO_PROJECTS_DIR")
+    with pytest.raises(AssertionError, match="projects folder"):
+        paths.projects_directory()
     with pytest.raises(AssertionError, match="projects folder"):
         paths.default_projects_directory()  # called through the module, as code must
 

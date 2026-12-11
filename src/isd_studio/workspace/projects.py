@@ -811,9 +811,10 @@ class Projects:
         return project
 
     def migration_parent(self) -> Path:
-        """The folder version 1.0's projects are migrated into: the one the person chose,
-        or ``ISD Studio Projects`` in the home folder."""
-        return self.registry.migration_parent() or paths.default_projects_directory()
+        """The folder version 1.0's projects are migrated into and new projects are made in:
+        the one the person chose, else ``ISD_STUDIO_PROJECTS_DIR``, else ``ISD Studio
+        Projects`` in the home folder."""
+        return self.registry.migration_parent() or paths.projects_directory()
 
     def _migration(self) -> "Migrator":
         from isd_studio.workspace.migrate import Migrator  # which imports this module
