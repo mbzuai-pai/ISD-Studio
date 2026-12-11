@@ -63,19 +63,29 @@ def commit(project: project_module.Project, op: str = "files.changed") -> None:
 
 
 def tree_digest(folder: Path, *, skip: tuple[str, ...] = ()) -> dict[str, str]:
-    """Every file under ``folder`` (links as links) with a digest of its content."""
+    """Every file under ``folder`` (links as links) with a digest of its content.
+
+    ``skip`` names files, exactly, whose content may change (the lock's text, a store that
+    its owner writes). They are still listed, so a name that appears next to one (a ``-wal``
+    or a ``-shm``) or goes is a difference.
+    """
     found = {}
     for path in sorted(folder.rglob("*")):
         relative = path.relative_to(folder).as_posix()
-        if any(relative.startswith(prefix) for prefix in skip):
-            continue
-        if path.is_symlink():
+        if relative in skip:
+            found[relative] = "skipped"
+        elif path.is_symlink():
             found[relative] = f"link:{path.readlink()}"
         elif path.is_file():
             found[relative] = hashlib.sha256(path.read_bytes()).hexdigest()
         else:
             found[relative] = "dir"
     return found
+
+
+def persons(tree: dict[str, str]) -> dict[str, str]:
+    """A tree without ``.isd/``, which is Studio's and not the person's."""
+    return {k: v for k, v in tree.items() if k != ".isd" and not k.startswith(".isd/")}
 
 
 def person_files(folder: Path) -> Path:
@@ -130,10 +140,10 @@ def test_an_existing_folder_is_registered_and_the_persons_files_are_not_touched(
     before = tree_digest(folder)
     project = projects.open(folder)
     assert project.events == ["created"] and project.info.name == "thesis"
-    assert tree_digest(folder, skip=(".isd",)) == {k: v for k, v in before.items()}
+    assert persons(tree_digest(folder)) == before
     assert (folder / "data.csv").read_text() == "a,b\n1,2\n"
     projects.close()
-    assert tree_digest(folder, skip=(".isd",)) == before
+    assert persons(tree_digest(folder)) == before
 
 
 def test_a_folder_is_opened_once_and_keeps_its_identity_across_opens(
@@ -630,24 +640,14 @@ def test_a_folder_a_newer_studio_made_is_read_and_never_written(
     commit(project)
     projects.close()
     edit_project_json(project.folder, format=2, sub_projects=["x"])
-    before = tree_digest(project.folder, skip=(".isd/lock", ".isd/studio.sqlite3"))
-    store_before = hashlib.sha256(
-        (project.folder / ".isd" / "studio.sqlite3").read_bytes()
-    )
+    before = tree_digest(project.folder, skip=(".isd/lock",))
     again = projects.open(project.folder)
     assert (
         not again.owner and again.read_only_reason == "not_owner" and again.lock is None
     )
     assert again.store.rev == 1 and again.events == []
-    assert (
-        tree_digest(project.folder, skip=(".isd/lock", ".isd/studio.sqlite3")) == before
-    )
-    assert (
-        hashlib.sha256(
-            (project.folder / ".isd" / "studio.sqlite3").read_bytes()
-        ).digest()
-        == store_before.digest()
-    )
+    # Every file, the store's bytes included, and no name beside it: a read made no -wal.
+    assert tree_digest(project.folder, skip=(".isd/lock",)) == before
     with pytest.raises(ProjectError, match="read-only"):
         projects.rename(project.project_id, "x")
     assert json.loads(project_json(project.folder).read_text())["sub_projects"] == ["x"]
@@ -864,7 +864,7 @@ def test_a_folder_whose_file_system_has_no_locks_opens_for_reading_only_and_says
     made = projects.create("lab", work)
     folder = made.folder
     projects.close()
-    before = tree_digest(folder, skip=(".isd/studio.sqlite3",))
+    before = tree_digest(folder)
 
     def refuse(descriptor: int, operation: int) -> None:
         raise OSError(errno.ENOTSUP, os.strerror(errno.ENOTSUP))
@@ -878,7 +878,7 @@ def test_a_folder_whose_file_system_has_no_locks_opens_for_reading_only_and_says
     with pytest.raises(StoreReadOnly):
         commit(seen)
     projects.close()
-    assert tree_digest(folder, skip=(".isd/studio.sqlite3",)) == before
+    assert tree_digest(folder) == before  # not one byte, not one new name
 
 
 @pytest.mark.skipif(os.name == "nt", reason="the POSIX lock")
