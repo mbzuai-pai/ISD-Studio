@@ -21,15 +21,21 @@ that lacks a column it has never heard of.
 
 **Replacement.** Inside each write transaction (after ``BEGIN IMMEDIATE``, so that nothing
 slips between the check and the write) the owner checks that the file at the path is the one
-it opened (device and inode), that nothing wrote into it (size and times, which only the
-owner's own commits and checkpoints change), and that no other connection has committed to it
-(``PRAGMA data_version`` does not change for the connection's own commits). If any fails, or
-the lock it was given is no longer held, the owner writes nothing more and reports the
-project read-only (:class:`StoreReadOnly`); it can still read. A tool that only changes the
-file's times is taken for an overwrite: the owner stops writing until the project is opened
-again, which is the safer of the two mistakes. When a file that was replaced is closed, the
+it opened (device and inode), that nothing wrote into it, and that no other connection has
+committed to it (``PRAGMA data_version`` does not change for the connection's own commits).
+"Nothing wrote into it" is a size and a modification time that only the owner's own commits
+and checkpoints change; when they differ, the file's SHA-256 is compared with the one kept from
+the owner's last change (at open, and after each commit that moved the stamp, which is when
+SQLite checkpointed into the file). The same bytes with new times are a ``touch``, which a sync
+client or a backup tool does: the stamp is taken again and the owner goes on. Change time is not
+part of the stamp, because an extended attribute, a permission or a link count changes it and
+never the bytes. Other bytes, another file at the path, or none, and a lock that is no longer
+held make the owner write nothing more and report the project read-only
+(:class:`StoreReadOnly`); it can still read. When a file that was replaced is closed, the
 owner's ``-wal`` is moved aside (``studio.sqlite3-wal.replaced-<UTC time>``) and never
-checkpointed into it. An owner that is killed after a restore cannot do this.
+checkpointed into it. An owner that is killed after a restore cannot do this. A reader of
+another process that has the deleted ``-shm`` mapped keeps a stale index until it connects again
+(``ProjectStore``'s readers connect for each call).
 
 **Commands.** A command's result is stored with the revision it made, in the same
 transaction (:meth:`Transaction.save_command`), also for one that waited for approval. A
@@ -53,6 +59,7 @@ truncation and leaves WAL mode (a reader of a closed WAL store would leave ``-sh
 owner asks for WAL again.
 """
 
+import hashlib
 import json
 import logging
 import os
@@ -291,6 +298,15 @@ class StoreInfo:
     writers_from: int
 
 
+def _sha256(path: Path) -> str:
+    """The SHA-256 of a file's bytes."""
+    digest = hashlib.sha256()
+    with path.open("rb") as file:
+        for block in iter(lambda: file.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
 def _file_uri(path: PurePath) -> str:
     """A ``file:`` URI that SQLite opens: never with an authority.
 
@@ -512,12 +528,13 @@ class ProjectStore:
         self._on_commit = on_commit
         self._lock = threading.RLock()
         self._identity: tuple[int, int] | None = None
-        self._stamp: tuple[int, int, int] | None = None
+        self._stamp: tuple[int, int] | None = None
+        self._digest: str | None = None
         self._wal_identity: tuple[int, int] | None = None
         self._data_version: int | None = None
         if db is not None:
             self._identity = self._stat_identity()
-            self._stamp = self._stat_stamp()
+            self._remember_the_file()
             self._wal_identity = self._stat_wal()
             self._data_version = self._read_data_version()
 
@@ -749,12 +766,26 @@ class ProjectStore:
         info = os.stat(self.path)
         return info.st_dev, info.st_ino
 
-    def _stat_stamp(self) -> tuple[int, int, int]:
-        """What the file looked like when this store last wrote it: size, modification and
-        change time. In WAL mode only the owner's checkpoints write the main file, and the
-        owner takes the stamp again after each one, so any other change shows."""
+    def _stat_stamp(self) -> tuple[int, int]:
+        """What the file looked like when this store last wrote it: size and modification
+        time. In WAL mode only the owner's checkpoints write the main file, and the owner
+        takes the stamp again after each one, so a change in either shows. The change time
+        is not in it: an extended attribute or a permission changes that and not the bytes."""
         info = os.stat(self.path)
-        return info.st_size, info.st_mtime_ns, info.st_ctime_ns
+        return info.st_size, info.st_mtime_ns
+
+    def _remember_the_file(self) -> None:
+        """Keep the stamp of the main file and the SHA-256 of its bytes, taken together.
+
+        The stamp is read before and after the bytes, and again if it moved: a write that
+        lands in between is then in neither or in both, and never in the digest alone.
+        """
+        for _ in range(3):
+            before = self._stat_stamp()
+            digest = _sha256(self.path)
+            if self._stat_stamp() == before:
+                break
+        self._stamp, self._digest = before, digest
 
     def _stat_wal(self) -> tuple[int, int] | None:
         """Device and inode of the write-ahead log, which is the owner's while it is open."""
@@ -785,8 +816,16 @@ class ProjectStore:
             return "replaced: the file is gone"
         if identity != self._identity:
             return "replaced: another file is at its path"
-        if self._stat_stamp() != self._stamp:
-            return "replaced: the file was overwritten in place"
+        try:
+            stamp = self._stat_stamp()
+            if stamp != self._stamp:
+                if _sha256(self.path) != self._digest:
+                    return "replaced: the file was overwritten in place"
+                self._stamp = stamp  # a touch: the same bytes with new times
+        except FileNotFoundError:
+            return "replaced: the file is gone"
+        except OSError:
+            return "replaced: the file cannot be read"
         if self._read_data_version() != self._data_version:
             return "modified: another connection wrote to it"
         return None
@@ -822,7 +861,10 @@ class ProjectStore:
                 db.execute("ROLLBACK")
                 raise
             db.execute("COMMIT")
-            self._stamp = self._stat_stamp()  # a commit can checkpoint into the file
+            if (
+                self._stat_stamp() != self._stamp
+            ):  # a commit can checkpoint into the file
+                self._remember_the_file()
             self._wal_identity = self._stat_wal() or self._wal_identity
 
     @contextmanager

@@ -954,6 +954,88 @@ def test_a_file_overwritten_in_place_stops_the_owner(
     store.close()
 
 
+def set_an_attribute(path: Path) -> None:
+    """Change the file's change time and nothing else: an extended attribute, as Finder and
+    sync clients write them. Skipped where the file system refuses attributes."""
+    try:
+        if sys.platform == "darwin":
+            subprocess.run(
+                [
+                    "/usr/bin/xattr",
+                    "-w",
+                    "com.example.sync-state",
+                    "uploaded",
+                    str(path),
+                ],
+                check=True,
+                capture_output=True,
+            )
+        else:
+            os.setxattr(path, "user.sync-state", b"uploaded")  # type: ignore[attr-defined,unused-ignore]
+    except (OSError, subprocess.CalledProcessError, AttributeError) as exc:
+        pytest.skip(f"extended attributes are not available here: {exc}")
+
+
+@pytest.mark.parametrize("how", ["touch", "attribute", "touch_and_attribute"])
+def test_a_touch_or_an_attribute_does_not_stop_the_owner_or_cost_it_a_commit(
+    folder: Path, lock: OwnerLock, how: str
+) -> None:
+    """Sync clients and backup tools touch the file and write attributes on it. The bytes
+    are the owner's own, so nothing is replaced: it goes on writing, and a close that follows
+    keeps every revision (a replaced file's log is set aside, and its commits with it)."""
+    store = ProjectStore.open_owner(folder, lock)
+    for _ in range(5):
+        commit_one(store)
+    path = db_path(folder)
+    before = path.stat()
+    if "attribute" in how:
+        set_an_attribute(path)
+        assert path.stat().st_ctime_ns != before.st_ctime_ns  # the case is real
+    if "touch" in how:
+        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns + 5_000_000_000))
+        assert path.stat().st_mtime_ns != before.st_mtime_ns
+    assert store.check() is None
+    for _ in range(3):
+        commit_one(store)  # writes go on
+    assert store.check() is None and store.rev == 8
+    store.close()
+    lock.release()
+    assert not list((folder / ".isd").glob("studio.sqlite3-wal.replaced-*"))
+    again = OwnerLock(folder)
+    again.acquire()
+    reopened = ProjectStore.open_owner(folder, again)
+    assert reopened.rev == 8 and len(reopened.revisions()) == 8
+    reopened.close()
+    again.release()
+
+
+def test_a_file_changed_after_a_touch_is_still_taken_for_an_overwrite(
+    folder: Path, tmp_path: Path, lock: OwnerLock
+) -> None:
+    store = ProjectStore.open_owner(folder, lock)
+    commit_one(store)
+    path = db_path(folder)
+    stat = path.stat()
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 5_000_000_000))
+    commit_one(store)  # the touch is taken in: new stamp, same bytes
+    other = tmp_path / "other"
+    other.mkdir()
+    create_layout(other)
+    other_lock = OwnerLock(other)
+    other_lock.acquire()
+    other_store = ProjectStore.open_owner(other, other_lock)
+    commit_one(other_store)
+    other_store.close()
+    other_lock.release()
+    with db_path(other).open("rb") as source, path.open("r+b") as target:
+        target.write(source.read())
+        target.truncate()
+    with pytest.raises(StoreReadOnly) as refused:
+        commit_one(store)
+    assert refused.value.reason == "replaced"
+    store.close()
+
+
 def test_the_owners_own_checkpoints_are_not_taken_for_an_overwrite(
     folder: Path, store: ProjectStore
 ) -> None:
@@ -1024,7 +1106,7 @@ def live_owner(
     if checkpoint_midway:
         assert owner._db is not None
         owner._db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
-        owner._stamp = owner._stat_stamp()  # a checkpoint outside a commit, as a test
+        owner._remember_the_file()  # a checkpoint outside a commit, as a test
     with owner.change_state() as change:
         for number in range(0, 200, 40):
             change.put(f"k{number:03}", {"v": "W" * 300})
