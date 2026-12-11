@@ -438,7 +438,15 @@ class Projects:
         info = read_info(folder)
         if info is not None and info.newer:
             return self._open_newer(folder, info)
-        hazards = self._detect(folder)
+        try:
+            hazards = self._detect(folder)
+        except Exception:  # detection is best effort and never refuses
+            log.warning(
+                "Could not tell whether %s is synced or on a network",
+                folder,
+                exc_info=True,
+            )
+            hazards = []
         if info is None:
             try:
                 create_layout(folder)

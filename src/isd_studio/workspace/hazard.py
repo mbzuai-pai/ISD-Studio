@@ -7,10 +7,15 @@ offers another folder, and never refuses: version 1.0 projects migrated into one
 opening, detection can only be best effort, and refusing would lock people out of their
 own data. On a network file system the store uses a rollback journal instead of WAL.
 
-``detect`` looks at the path (the names that sync clients give their folders), at marker
-files, at the sync roots Windows names in the environment, and at the mount table. It
-changes nothing. Every source it reads can be passed in, so the tests read none of this
-computer's.
+``detect`` looks at the path (the names that sync clients give their folders, and every
+folder under macOS's ``Library/CloudStorage/``, which is where File Provider clients put
+theirs), at marker files, at the sync roots Windows names in the environment, and at the mount
+table. It changes nothing. Every source it reads can be passed in, so the tests read none of
+this computer's, and the marker search can be told where to stop.
+
+What it does not recognise, because the path does not say: iCloud's Desktop and Documents
+sync, whose folders stay ``~/Desktop`` and ``~/Documents``; FUSE on macOS (``macfuse``); and
+any client that puts its folder somewhere it does not name. Those open without a warning.
 """
 
 import os
@@ -61,10 +66,11 @@ _MARKERS: Final = {".dropbox": "Dropbox", ".dropbox.cache": "Dropbox"}
 _FOLDER_NAMES: Final = (
     (re.compile(r"dropbox( \(.*\))?"), "Dropbox"),
     (re.compile(r"onedrive([ -].*)?"), "OneDrive"),
-    (re.compile(r"icloud drive|com~apple~clouddocs"), "iCloud Drive"),
+    (re.compile(r"icloud ?drive|com~apple~clouddocs"), "iCloud Drive"),
     (re.compile(r"google ?drive(-.*)?|my drive"), "Google Drive"),
-    (re.compile(r"box( sync)?|box-box"), "Box"),
+    (re.compile(r"box sync|box-box"), "Box"),  # a folder that is only named box is not
     (re.compile(r"pcloud( drive)?"), "pCloud"),
+    (re.compile(r"nextcloud"), "Nextcloud"),
 )
 _SYNC_ENVIRONMENT: Final = (
     ("OneDrive", "OneDrive"),
@@ -116,13 +122,16 @@ def detect(
     *,
     mounts: Sequence[Mount] | None = None,
     environment: Mapping[str, str] | None = None,
+    stop_at: Path | None = None,
 ) -> list[Hazard]:
     """Every hazard Studio recognises for ``folder``, cloud first. Best effort.
 
     ``mounts`` and ``environment`` default to this computer's; tests pass their own.
+    The search for marker files stops at ``stop_at`` when that is an ancestor of the
+    folder, and goes to the root otherwise.
     """
     found: list[Hazard] = []
-    cloud = _cloud(folder, os.environ if environment is None else environment)
+    cloud = _cloud(folder, os.environ if environment is None else environment, stop_at)
     if cloud is not None:
         found.append(Hazard("cloud", cloud))
     network = _network(folder, mount_table() if mounts is None else mounts)
@@ -131,7 +140,9 @@ def detect(
     return found
 
 
-def _cloud(folder: Path, environment: Mapping[str, str]) -> str | None:
+def _cloud(
+    folder: Path, environment: Mapping[str, str], stop_at: Path | None
+) -> str | None:
     paths = {folder, folder.resolve()}
     for path in paths:
         parts = path.parts
@@ -140,21 +151,33 @@ def _cloud(folder: Path, environment: Mapping[str, str]) -> str | None:
             for pattern, name in _FOLDER_NAMES:
                 if pattern.fullmatch(lowered):
                     return name
-            if (
-                lowered == "mobile documents"
-                and index > 0
-                and parts[index - 1] == "Library"
-            ):
-                return "iCloud Drive"
+            if index > 0 and parts[index - 1] == "Library":
+                if lowered == "mobile documents":
+                    return "iCloud Drive"
+                if lowered == "cloudstorage" and index + 1 < len(parts):
+                    # File Provider clients each get a folder here, named
+                    # ``<Provider>-<account>``: every one of them is synced.
+                    return _provider(parts[index + 1])
         for ancestor in (path, *path.parents):
             for marker, name in _MARKERS.items():
                 if (ancestor / marker).exists():
                     return name
+            if stop_at is not None and ancestor == stop_at:
+                break
     for variable, name in _SYNC_ENVIRONMENT:
         root = environment.get(variable)
         if root and _inside(folder.resolve(), Path(root)):
             return name
     return None
+
+
+def _provider(name: str) -> str:
+    """The provider of a ``Library/CloudStorage/<Provider>-<account>`` folder."""
+    provider = name.partition("-")[0].strip() or name
+    for pattern, known in _FOLDER_NAMES:
+        if pattern.fullmatch(provider.lower()):
+            return known
+    return provider
 
 
 def _inside(path: Path, root: Path) -> bool:
@@ -171,8 +194,11 @@ def _network(folder: Path, mounts: Sequence[Mount]) -> str | None:
         return _network_windows(resolved)
     best: Mount | None = None
     for mount in mounts:
-        if _inside(resolved, Path(mount.point)) and (
-            best is None or len(Path(mount.point).parts) > len(Path(best.point).parts)
+        # By the text of the mount point, never by resolving it: that would ask the file
+        # system, and a mount whose server is gone does not answer.
+        point = PurePath(mount.point)
+        if resolved.is_relative_to(point) and (
+            best is None or len(point.parts) > len(PurePath(best.point).parts)
         ):
             best = mount
     if best is not None and _is_network(best.fstype):

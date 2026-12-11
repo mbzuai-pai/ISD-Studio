@@ -1190,3 +1190,20 @@ def test_a_folder_that_is_not_registered_and_cannot_be_written_is_refused_by_nam
             projects.open(other.folder)
     finally:
         other.folder.chmod(0o755)
+
+
+def test_a_detector_that_fails_does_not_keep_a_project_from_opening(
+    data_dir: Path, work: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    def broken(folder: Path) -> list[Hazard]:
+        raise OSError("a mount that does not answer")
+
+    service = Projects(data_dir, port=4100, detector=broken)
+    try:
+        with caplog.at_level(logging.WARNING, logger="isd_studio.workspace.projects"):
+            project = service.create("lab", work)
+        assert project.owner and project.hazards == [] and project.warnings == []
+        assert any("synced or on a network" in r.getMessage() for r in caplog.records)
+        assert service.open(project.folder).owner
+    finally:
+        service.close()
