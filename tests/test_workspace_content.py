@@ -1,8 +1,11 @@
-"""Version 1's routes over the project store (ADR 0003, sections 2 and 7).
+"""Version 1's eight workspace functions over the project store (ADR 0003, sections 2 and 7).
 
 The first test runs one scenario against version 1.0's own functions and against the content
-API and compares every answer, including the errors: this is how "the SDK, the CLI and the
-MCP server behave as before" is shown without them.
+API and compares every answer, including the errors; three more compare several projects with
+odd names, the reads of a migrated project, and concurrent imports. This compares
+*functions*. It does not show that the routes, the SDK, the CLI or the MCP server behave as
+before, because none of them calls these functions in this test: that needs the routes
+served from this API, in separate processes, against `main`.
 """
 
 import errno
