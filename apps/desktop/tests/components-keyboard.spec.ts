@@ -805,6 +805,13 @@ test.describe("reference chips and peeks", () => {
 		});
 		await page.clock.fastForward(500);
 		await expect(tooltip(page)).toHaveCount(0);
+		// Nor is ten pixels: past the few that the first Escape holds the pointer to, it is the Escape itself (that the person
+		// asked for the peek to go) that keeps the peek closed while the pointer is still on the chip.
+		await page.mouse.move(box.x + box.width / 2 + 10, box.y + box.height / 2, {
+			steps: 3,
+		});
+		await page.clock.fastForward(500);
+		await expect(tooltip(page)).toHaveCount(0);
 		await page.mouse.move(2, 2, { steps: 4 });
 		await chip.hover();
 		await expect(tooltip(page)).toBeVisible();
@@ -2475,10 +2482,10 @@ test.describe("confirm dialog", () => {
 		}
 	});
 
-	test("in a window of 320 by 450 a dialog is as tall as its room: its text scrolls and its buttons stay in sight", async ({
+	test("in a window of 320 by 256, the smallest there is, a dialog is as tall as its room: its text scrolls and its buttons stay in sight; where it fits, it does not scroll", async ({
 		page,
 	}) => {
-		await page.setViewportSize({ width: 320, height: 450 });
+		await page.setViewportSize({ width: 320, height: 256 });
 		await openGallery(page);
 		const dialogs = section(page, DARK, "Confirm dialog");
 		// The tallest of the real ones: a subject, three sentences, an undo line and a failure's alert would not fit either.
@@ -2511,6 +2518,8 @@ test.describe("confirm dialog", () => {
 		expect(room.top).toBeGreaterThanOrEqual(0);
 		expect(room.bottom).toBeLessThanOrEqual(room.height);
 		expect(room.overflowY).toBe("auto");
+		// Here the dialog needs more than the window has, so what is held back is held by its body, which scrolls.
+		expect(room.scrolls).toBe(true);
 		expect(room.buttonsInSight).toBe(true);
 		// The words it holds are all there: its body scrolls to the end, and the last of them can be reached.
 		await dialog.locator('[data-slot="confirm-body"]').evaluate((el) => {
@@ -2522,6 +2531,21 @@ test.describe("confirm dialog", () => {
 		await expect(
 			dialog.getByRole("button", { name: "Try again" }),
 		).toBeInViewport();
+		// With room enough, it is not held back: all of it is shown and nothing scrolls.
+		await page.setViewportSize({ width: 320, height: 450 });
+		await expect
+			.poll(() =>
+				dialog.evaluate((el) => {
+					const body = el.querySelector(
+						'[data-slot="confirm-body"]',
+					) as HTMLElement;
+					return {
+						scrolls: body.scrollHeight > body.clientHeight,
+						inside: el.getBoundingClientRect().bottom <= window.innerHeight,
+					};
+				}),
+			)
+			.toEqual({ scrolls: false, inside: true });
 	});
 
 	test("Enter on the first button, and a press outside, are the safe choice", async ({
