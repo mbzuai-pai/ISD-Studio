@@ -233,16 +233,16 @@ Measured contrast (WCAG 2 ratio) against ground, surface, well and pressed well,
 
 | Colour | Dark | Light | Needs |
 | --- | --- | --- | --- |
-| Words | 16.8, 15.9, 14.6, 13.2 | 16.2, 18.0, 15.0, 13.4 | 4.5 |
+| Words | 16.8, 15.9, 14.6, 13.2 | 16.2, 18.0, 14.9, 13.4 | 4.5 |
 | Quieter words | 8.0, 7.5, 6.9, 6.2 | 6.0, 6.7, 5.6, 5.0 | 4.5 |
-| `--accent-2` | 7.9, 7.5, 6.9, 6.2 | 5.6, 6.3, 5.2, 4.7 | 4.5 |
+| `--accent-2` | 7.9, 7.5, 6.9, 6.2 | 5.6, 6.2, 5.2, 4.7 | 4.5 |
 | Success | 8.6, 8.1, 7.5, 6.8 | 5.6, 6.2, 5.1, 4.6 | 4.5 |
 | Warning | 9.4, 8.9, 8.1, 7.3 | 5.7, 6.3, 5.3, 4.7 | 4.5 |
 | Danger | 6.9, 6.5, 6.0, 5.4 | 5.6, 6.2, 5.2, 4.6 | 4.5 |
-| Agent tone | 8.6, 8.1, 7.5, 6.7 | 6.6, 7.3, 6.0, 5.4 | 4.5 |
+| Agent tone | 8.6, 8.1, 7.5, 6.7 | 6.5, 7.2, 6.0, 5.4 | 4.5 |
 | Control outline | 4.1, 3.9, 3.6, 3.2 | 3.8, 4.3, 3.5, 3.2 | 3 |
 | Focus ring, solid | at least 10.7 | at least 4.6 | 3 |
-| Words on `--accent`, its hovered fill and its pressed fill | 5.3, 8.5, 5.9 | 5.3, 5.9, 4.8 | 4.5 |
+| Words on `--accent`, its hovered fill and its pressed fill | 5.2, 8.5, 5.9 | 5.2, 5.9, 4.8 | 4.5 |
 
 Words and quieter words also pass on both washes (quieter words on the light washes: 5.7 and 5.8).
 
@@ -251,7 +251,7 @@ Five things follow from the measurements:
 - `--outline` is new because the v1 input outline, `--line-2`, measures 2.0:1 on the surface, under the 3:1 that a control's boundary needs. Inputs, checkboxes and other controls whose edge is their only boundary take `--outline`; `--line-2` stays for popover edges, which a shadow also marks.
 - `--on-accent` is new because v1 writes the primary action's label in `--ink`, which becomes a light colour in the light theme.
 - `--accent-hover` and `--accent-press` are new because v1's button names ramp steps directly, and the light pressed step, `--ramp-4`, would leave its label at 4.2:1.
-- The primary action's fill measures 3.6:1 on the light surface and less on the light wells. That is acceptable because its label, at 5.3:1, identifies it; a control drawn only as a ramp-coloured shape uses `--select` instead.
+- The primary action's fill measures 3.6:1 on the light surface and less on the light wells. That is acceptable because its label, at 5.2:1, identifies it; a control drawn only as a ramp-coloured shape uses `--select` instead.
 - The two washes are close to their surfaces and to each other, so a wash never carries meaning alone (section 5.3).
 
 **States every control has.** Hovered: the well, or `--ink-4` on a well. Pressed: `--ink-4`. Disabled: quieter words on the well, a hairline edge, the not-allowed cursor, and its reason beside it or in its description; it stays focusable (`aria-disabled`) so that the reason can be read. On, for a toggle: the well, a 2 px bar in `--select` on one edge, and `aria-pressed`; never the wash alone. Text selection (`::selection`) is `--accent` at 38 % in both themes, as in v1.

@@ -59,9 +59,10 @@ A component that draws on a canvas, or reads tokens in script, calls `useTheme()
   on or inside a control), `focusWithRing` for a viewer that focus is sent to, and `ignoreActivationKeys` on that viewer for the
   following second.
 - Shortcuts are written as in the document's table (`Mod+Shift+A`, `Ctrl+Tab`, `F6`, `Alt++`). `matchesShortcut` matches the modifiers
-  exactly, except Shift with a character key (`+`, `=`, `0`), which the character already tells; with Option held on macOS it matches the
-  physical key, because Option changes the character; and it never matches while text is being composed (`isComposing`, or WebKit's
-  `keyCode` 229). `spokenShortcut` spells a shortcut for an announcement ("Shift Command R", "Option Left Arrow").
+  exactly, except Shift with a character key (`+`, `=`, `0`), which the character already tells; it never matches while text is being
+  composed (`isComposing`, or WebKit's `keyCode` 229). With Option held on macOS it matches by US key position, because Option changes the
+  character: on another layout the key labelled `+` may not be the one that matches. That is an open question for the shell, not solved
+  here. `spokenShortcut` spells a shortcut for an announcement ("Shift Command R", "Option Left Arrow").
 
 ## Tests
 

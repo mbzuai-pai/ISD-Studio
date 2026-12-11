@@ -400,8 +400,7 @@ for (const theme of themes) {
 			const c = await colours(page, "plain");
 			const ground = ["--ink", "--ink-2", "--ink-3", "--ink-4"];
 			// Section 5.1, "Measured contrast": against ground, surface, well and pressed well, in that order. The document
-			// prints one decimal and, for six of its figures, rounds twice (6.247 appears as 6.3), so a figure is checked
-			// to 0.06. The one that read 6.3 for 6.246 is corrected in the document; the others are listed in the report.
+			// prints one decimal, so a figure is checked to 0.05.
 			const table: Record<Theme, Record<string, number[]>> = {
 				dark: {
 					"--chalk": [16.8, 15.9, 14.6, 13.2],
@@ -414,13 +413,13 @@ for (const theme of themes) {
 					"--outline": [4.1, 3.9, 3.6, 3.2],
 				},
 				light: {
-					"--chalk": [16.2, 18.0, 15.0, 13.4],
+					"--chalk": [16.2, 18.0, 14.9, 13.4],
 					"--quiet": [6.0, 6.7, 5.6, 5.0],
-					"--accent-2": [5.6, 6.3, 5.2, 4.7],
+					"--accent-2": [5.6, 6.2, 5.2, 4.7],
 					"--success": [5.6, 6.2, 5.1, 4.6],
 					"--warning": [5.7, 6.3, 5.3, 4.7],
 					"--danger": [5.6, 6.2, 5.2, 4.6],
-					"--agent": [6.6, 7.3, 6.0, 5.4],
+					"--agent": [6.5, 7.2, 6.0, 5.4],
 					"--outline": [3.8, 4.3, 3.5, 3.2],
 				},
 			};
@@ -428,16 +427,16 @@ for (const theme of themes) {
 			for (const [fg, figures] of Object.entries(table[theme]))
 				ground.forEach((bg, i) => {
 					const got = contrast(c[fg], c[bg]);
-					if (Math.abs(got - figures[i]) > 0.06)
+					if (Math.abs(got - figures[i]) > 0.05)
 						differs.push(
 							`${fg} on ${bg}: ${got.toFixed(2)}, the document says ${figures[i]}`,
 						);
 				});
 			// Words on the primary action, its hovered fill and its pressed fill.
-			const onAccent = { dark: [5.3, 8.5, 5.9], light: [5.3, 5.9, 4.8] }[theme];
+			const onAccent = { dark: [5.2, 8.5, 5.9], light: [5.2, 5.9, 4.8] }[theme];
 			["--accent", "--accent-hover", "--accent-press"].forEach((bg, i) => {
 				const got = contrast(c["--on-accent"], c[bg]);
-				if (Math.abs(got - onAccent[i]) > 0.06)
+				if (Math.abs(got - onAccent[i]) > 0.05)
 					differs.push(
 						`--on-accent on ${bg}: ${got.toFixed(2)}, the document says ${onAccent[i]}`,
 					);
