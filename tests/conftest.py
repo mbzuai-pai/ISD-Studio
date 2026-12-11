@@ -37,6 +37,14 @@ def private_data_directory(
     # A test that removes the variable fails here instead of using the account's own
     # data. Only the function in isd_studio.paths is replaced.
     monkeypatch.setattr("isd_studio.paths.default_data_directory", refuse)
+
+    def refuse_projects() -> Path:
+        raise AssertionError(
+            "A test reached the account's own projects folder. Give the registry a "
+            "migration parent, or the test a temporary one."
+        )
+
+    monkeypatch.setattr("isd_studio.paths.default_projects_directory", refuse_projects)
     return data
 
 
