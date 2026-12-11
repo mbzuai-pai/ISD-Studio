@@ -406,6 +406,9 @@ class AdapterContract:
         self, tmp_path: Path
     ) -> None:
         _, adapter, info, stream = await self.open(tmp_path)
+        # What the start itself emitted (section 6: the runtime-config notice) is not
+        # the interrupt's; let the stream take it before the interrupt.
+        await stream.quiet_for(0.05)
         await adapter.interrupt(info.session_id)
         assert await stream.quiet_for(0.05) == []
 

@@ -1,0 +1,373 @@
+"""Approvals through the Codex adapter (ADR 0002, section 8): what each answer sends back."""
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+from agent_bridge_codex_support import ask, cleanup, only, opened, server_pids
+from agent_bridge_contract import turn
+from agent_bridge_process_support import process_is_alive, scenario, wait_until
+
+from isd_agent_bridge import AdapterError, ApprovalReply, UnknownApprovalError
+
+
+def options(request: Any) -> set[str]:
+    return {option.id for option in request.options}
+
+
+@scenario
+async def test_a_command_request_offers_three_answers_and_none_that_codex_would_remember(
+    tmp_path: Path,
+) -> None:
+    fake, adapter, info, stream = await opened(tmp_path)
+    try:
+        request = await ask(fake, adapter, info, stream, {"ask": "command"})
+        assert request.kind == "command"
+        assert options(request) == {"allow-once", "deny", "deny-and-stop"}
+        assert request.detail["command"] == "touch one.txt"
+        assert request.detail["reason"]
+        assert request.raw["method"] == "item/commandExecution/requestApproval"
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+@pytest.mark.parametrize(
+    ("kind", "option", "decision"),
+    [
+        ("command", "allow-once", "accept"),
+        ("command", "deny", "decline"),
+        ("file-change", "allow-once", "accept"),
+        ("file-change", "deny", "decline"),
+    ],
+)
+@scenario
+async def test_a_command_or_file_change_is_answered_with_codexs_decision(
+    tmp_path: Path, kind: str, option: str, decision: str
+) -> None:
+    fake, adapter, info, stream = await opened(tmp_path)
+    try:
+        request = await ask(fake, adapter, info, stream, {"ask": kind}, {"say": "ok"})
+        await adapter.reply(
+            ApprovalReply(approval_id=request.approval_id, option=option)
+        )
+        resolved = await stream.kind("approval.resolved")
+        assert resolved.data["source"] == "person"
+        assert resolved.data["option"] == option
+        assert resolved.data["approval_id"] == request.approval_id
+        assert (await stream.kind("turn.ended")).data["status"] == "completed"
+        assert fake.events("answered")[0]["decision"] == decision
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+@pytest.mark.parametrize("kind", ["command", "file-change"])
+@scenario
+async def test_deny_and_stop_cancels_the_request_and_the_turn_ends_interrupted(
+    tmp_path: Path, kind: str
+) -> None:
+    fake, adapter, info, stream = await opened(tmp_path)
+    try:
+        request = await ask(fake, adapter, info, stream, {"ask": kind}, {"say": "no"})
+        await adapter.reply(
+            ApprovalReply(approval_id=request.approval_id, option="deny-and-stop")
+        )
+        assert (await stream.kind("turn.ended")).data["status"] == "interrupted"
+        assert fake.events("answered")[0]["decision"] == "cancel"
+        # Codex ended the turn by itself (A02): no turn/interrupt, and the process stays
+        assert fake.received("turn/interrupt") == []
+        assert process_is_alive(server_pids(fake)[0])
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+@scenario
+async def test_permissions_are_granted_as_asked_for_the_turn_or_the_session(
+    tmp_path: Path,
+) -> None:
+    fake, adapter, info, stream = await opened(tmp_path)
+    try:
+        request = await ask(fake, adapter, info, stream, {"ask": "permissions"})
+        assert options(request) == {
+            "allow-once",
+            "allow-session",
+            "deny",
+            "deny-and-stop",
+        }
+        await adapter.reply(
+            ApprovalReply(approval_id=request.approval_id, option="allow-session")
+        )
+        await stream.kind("turn.ended")
+        (answered,) = fake.events("answered")
+        assert answered["answer"]["permissions"] == {
+            "network": {"enabled": True},
+            "fileSystem": {"write": ["<project>/out"]},
+        }
+        assert answered["answer"]["scope"] == "session"
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+@scenario
+async def test_a_grant_may_be_narrower_than_the_request_and_never_wider(
+    tmp_path: Path,
+) -> None:
+    fake, adapter, info, stream = await opened(tmp_path)
+    try:
+        request = await ask(fake, adapter, info, stream, {"ask": "permissions"})
+        wider = ApprovalReply(
+            approval_id=request.approval_id,
+            option="allow-once",
+            granted={"network": {"enabled": True}, "fileSystem": {"write": ["/"]}},
+        )
+        with pytest.raises(AdapterError):
+            await adapter.reply(wider)
+        # it is still pending, and a narrower grant is taken
+        await adapter.reply(
+            ApprovalReply(
+                approval_id=request.approval_id,
+                option="allow-once",
+                granted={"network": {"enabled": True}},
+            )
+        )
+        await stream.kind("turn.ended")
+        (answered,) = fake.events("answered")
+        assert answered["answer"] == {
+            "permissions": {"network": {"enabled": True}},
+            "scope": "turn",
+        }
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+@scenario
+async def test_a_denied_permission_request_grants_nothing(tmp_path: Path) -> None:
+    fake, adapter, info, stream = await opened(tmp_path)
+    try:
+        request = await ask(fake, adapter, info, stream, {"ask": "permissions"})
+        await adapter.reply(
+            ApprovalReply(approval_id=request.approval_id, option="deny")
+        )
+        await stream.kind("turn.ended")
+        assert fake.events("answered")[0]["answer"] == {
+            "permissions": {},
+            "scope": "turn",
+        }
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+@pytest.mark.parametrize(
+    ("option", "answer"),
+    [
+        ("allow-once", {"action": "accept", "content": None}),
+        ("deny", {"action": "decline", "content": None}),
+    ],
+)
+@scenario
+async def test_an_mcp_tool_request_is_accepted_or_declined_and_never_remembered(
+    tmp_path: Path, option: str, answer: dict[str, Any]
+) -> None:
+    fake, adapter, info, stream = await opened(tmp_path)
+    try:
+        request = await ask(
+            fake, adapter, info, stream, {"ask": "mcp-elicitation"}, {"say": "ok"}
+        )
+        assert request.kind == "mcp-elicitation"
+        assert options(request) == {"allow-once", "deny", "deny-and-stop"}
+        await adapter.reply(
+            ApprovalReply(approval_id=request.approval_id, option=option)
+        )
+        await stream.kind("turn.ended")
+        assert fake.events("answered")[0]["answer"] == answer
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+@scenario
+async def test_deny_and_stop_on_an_mcp_request_cancels_it_and_interrupts_the_turn(
+    tmp_path: Path,
+) -> None:
+    fake, adapter, info, stream = await opened(tmp_path)
+    try:
+        request = await ask(
+            fake, adapter, info, stream, {"ask": "mcp-elicitation"}, {"hang": True}
+        )
+        await adapter.reply(
+            ApprovalReply(approval_id=request.approval_id, option="deny-and-stop")
+        )
+        assert (await stream.kind("turn.ended")).data["status"] == "interrupted"
+        assert fake.events("answered")[0]["answer"] == {
+            "action": "cancel",
+            "content": None,
+        }
+        assert (
+            len(fake.received("turn/interrupt")) == 1
+        )  # a cancel alone does not end it
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+@scenario
+async def test_a_question_is_answered_with_the_persons_words(tmp_path: Path) -> None:
+    fake, adapter, info, stream = await opened(tmp_path)
+    try:
+        request = await ask(fake, adapter, info, stream, {"ask": "user-input"})
+        assert options(request) == {"allow-once", "deny-and-stop"}  # it blocks the turn
+        await adapter.reply(
+            ApprovalReply(
+                approval_id=request.approval_id,
+                option="allow-once",
+                answers={"q1": ["blue"]},
+            )
+        )
+        await stream.kind("turn.ended")
+        assert fake.events("answered")[0]["answer"] == {
+            "answers": {"q1": {"answers": ["blue"]}}
+        }
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+@scenario
+async def test_a_question_that_does_not_block_may_be_skipped(tmp_path: Path) -> None:
+    fake, adapter, info, stream = await opened(tmp_path)
+    try:
+        request = await ask(
+            fake, adapter, info, stream, {"ask": "user-input", "blocking": False}
+        )
+        assert options(request) == {"allow-once", "deny", "deny-and-stop"}
+        await adapter.reply(
+            ApprovalReply(approval_id=request.approval_id, option="deny")
+        )
+        await stream.kind("turn.ended")
+        assert fake.events("answered")[0]["answer"] == {"answers": {}}
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+@scenario
+async def test_a_request_the_runtime_made_that_studio_does_not_answer_is_refused_at_once(
+    tmp_path: Path,
+) -> None:
+    fake, adapter, info, stream = await opened(tmp_path)
+    try:
+        fake.play({"ask": "tool-call"}, {"say": "carried on"})
+        await adapter.send(info.session_id, turn("go"))
+        assert (await stream.kind("turn.ended")).data["status"] == "completed"
+        (response,) = fake.events("response")
+        assert response["error"]["code"] == -32601
+        assert not only(stream.seen, "approval.requested")  # nobody is asked
+        provider = [
+            e
+            for e in only(stream.seen, "provider")
+            if e.data["method"] == "item/tool/call"
+        ]
+        assert provider
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+@scenario
+async def test_an_answer_that_was_not_offered_or_an_unknown_request_is_refused(
+    tmp_path: Path,
+) -> None:
+    fake, adapter, info, stream = await opened(tmp_path)
+    try:
+        request = await ask(fake, adapter, info, stream, {"ask": "user-input"})
+        with pytest.raises(AdapterError):
+            await adapter.reply(
+                ApprovalReply(approval_id=request.approval_id, option="deny")
+            )
+        with pytest.raises(UnknownApprovalError):
+            await adapter.reply(ApprovalReply(approval_id="nope", option="deny"))
+        await adapter.reply(
+            ApprovalReply(approval_id=request.approval_id, option="deny-and-stop")
+        )
+        await stream.kind("turn.ended")
+        with pytest.raises(UnknownApprovalError):  # answered once
+            await adapter.reply(
+                ApprovalReply(approval_id=request.approval_id, option="deny-and-stop")
+            )
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+@scenario
+async def test_an_interrupt_voids_the_request_in_the_form_the_runtime_accepts(
+    tmp_path: Path,
+) -> None:
+    fake, adapter, info, stream = await opened(tmp_path)
+    try:
+        request = await ask(
+            fake, adapter, info, stream, {"ask": "mcp-elicitation"}, {"hang": True}
+        )
+        await adapter.interrupt(info.session_id)
+        resolved = await stream.kind("approval.resolved")
+        assert resolved.data == {
+            "approval_id": request.approval_id,
+            "source": "void",
+            "option": None,
+        }
+        assert (await stream.kind("turn.ended")).data["status"] == "interrupted"
+        assert fake.events("answered")[0]["answer"] == {
+            "action": "cancel",
+            "content": None,
+        }
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+@scenario
+async def test_closing_voids_what_is_pending_and_ends_the_process(
+    tmp_path: Path,
+) -> None:
+    fake, adapter, info, stream = await opened(tmp_path)
+    try:
+        request = await ask(fake, adapter, info, stream, {"ask": "command"})
+        await adapter.close(info.session_id)
+        resolved = only(stream.seen, "approval.resolved")
+        assert [e.data["approval_id"] for e in resolved] == [request.approval_id]
+        assert resolved[0].data["source"] == "void"
+        await wait_until(
+            lambda: not process_is_alive(server_pids(fake)[0]), what="the exit"
+        )
+        with pytest.raises(AdapterError):
+            await adapter.reply(
+                ApprovalReply(approval_id=request.approval_id, option="deny")
+            )
+    finally:
+        cleanup(fake)
+
+
+@scenario
+async def test_a_state_follows_the_turn_and_its_requests(tmp_path: Path) -> None:
+    fake, adapter, info, stream = await opened(tmp_path)
+    try:
+        request = await ask(
+            fake, adapter, info, stream, {"ask": "command"}, {"say": "x"}
+        )
+        await adapter.reply(
+            ApprovalReply(approval_id=request.approval_id, option="deny")
+        )
+        await stream.kind("turn.ended")
+        await wait_until(
+            lambda: stream.seen[-1].kind == "session.state", what="the last state"
+        )
+        states = [e.data["state"] for e in only(stream.seen, "session.state")]
+        assert states == ["running", "awaiting-approval", "running", "idle"]
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
