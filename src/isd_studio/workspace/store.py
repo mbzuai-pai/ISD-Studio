@@ -981,19 +981,6 @@ class ProjectStore:
             ).fetchall()
         return [_revision(row, lineage) for row in rows]
 
-    def state(self) -> tuple[int, dict[str, Any]]:
-        """``state_rev`` and every key of the workspace state, parsed, in one snapshot."""
-        with self._reading() as db:
-            db.execute("BEGIN")
-            try:
-                counter = _state_rev(db)
-                rows = db.execute(
-                    "SELECT key, value FROM state ORDER BY key"
-                ).fetchall()
-            finally:
-                db.execute("COMMIT")
-        return counter, {row["key"]: json.loads(row["value"]) for row in rows}
-
     def snapshot(self) -> Snapshot:
         """Lineage, revision, ``state_rev`` and the workspace state from one moment.
 

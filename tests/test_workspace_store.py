@@ -68,6 +68,12 @@ def store(folder: Path, lock: OwnerLock) -> Iterator[ProjectStore]:
     owned.close()
 
 
+def state_of(store: ProjectStore) -> tuple[int, dict[str, Any]]:
+    """``state_rev`` and the workspace state, from one snapshot (which names its lineage)."""
+    snap = store.snapshot()
+    return snap.state_rev, snap.state
+
+
 def db_path(folder: Path) -> Path:
     return folder / ".isd" / "studio.sqlite3"
 
@@ -167,7 +173,7 @@ def test_a_block_that_fails_makes_nothing(store: ProjectStore) -> None:
     ):
         tx.db.execute("INSERT INTO state(key, value) VALUES ('x', '1')")
         raise RuntimeError("boom")
-    assert store.rev == 0 and store.state() == (0, {})
+    assert store.rev == 0 and state_of(store) == (0, {})
     commit_one(store)
     assert store.rev == 1  # the failed attempt used no number
 
@@ -376,7 +382,7 @@ def test_the_state_changes_by_key_and_leaves_the_others_byte_for_byte(
     assert json.loads(after["focus"]) == {"uri": "isd:cell/10"}
     assert json.loads(after["open"]) == [{**opened[0], "viewer": "table"}]  # split kept
     assert store.rev == 0  # a view operation makes no revision
-    counter, parsed = store.state()
+    counter, parsed = state_of(store)
     assert (
         counter == 2 and parsed["selection"] == selection and parsed["marks"] == marks
     )
@@ -397,7 +403,7 @@ def test_a_failed_state_change_leaves_the_counter(store: ProjectStore) -> None:
     with pytest.raises(RuntimeError), store.change_state() as change:
         change.put("focus", 1)
         raise RuntimeError("no")
-    assert store.state() == (0, {})
+    assert state_of(store) == (0, {})
 
 
 def test_the_state_methods_work_on_any_json(store: ProjectStore) -> None:
@@ -405,7 +411,7 @@ def test_the_state_methods_work_on_any_json(store: ProjectStore) -> None:
     with store.change_state() as change:
         for key, value in values.items():
             change.put(key, value)
-    assert store.state() == (1, values)
+    assert state_of(store) == (1, values)
 
 
 def test_a_reader_sees_what_the_owner_committed_and_writes_nothing(
@@ -417,7 +423,7 @@ def test_a_reader_sees_what_the_owner_committed_and_writes_nothing(
     with store.change_state() as change:
         change.put("focus", {"uri": "x"})
     assert reader.rev == 1 and reader.lineage == store.lineage
-    assert reader.state() == (1, {"focus": {"uri": "x"}})
+    assert state_of(reader) == (1, {"focus": {"uri": "x"}})
     assert [r.op for r in reader.revisions()] == ["files.changed"]
     attempts: list[Callable[[], object]] = [
         lambda: reader.transaction(STUDIO, "files.changed").__enter__(),
@@ -716,7 +722,7 @@ def test_a_copy_of_a_closed_project_is_a_whole_project(
     copy = tmp_path / "copy"
     shutil.copytree(folder, copy)
     reader = ProjectStore.open_reader(copy)
-    assert reader.rev == 1 and reader.state() == (1, {"focus": {"uri": "x"}})
+    assert reader.rev == 1 and state_of(reader) == (1, {"focus": {"uri": "x"}})
     original = peek(folder)
     assert original is not None and reader.lineage == original.lineage
 
@@ -832,7 +838,7 @@ def test_an_owner_killed_in_a_write_on_a_network_folder_does_not_lock_the_projec
     lock.acquire(port=2)
     try:
         store = ProjectStore.open_owner(folder, lock, network=True)
-        assert store.rev == 1 and store.state()[1] == {}
+        assert store.rev == 1 and state_of(store)[1] == {}
         assert not journal.exists()
         assert peek(folder) is not None
         store.close()
@@ -851,7 +857,7 @@ def test_an_owner_killed_in_a_write_with_a_wal_leaves_every_commit_readable(
     info = peek(folder)
     assert info is not None and info.rev == 1
     reader = ProjectStore.open_reader(folder)
-    assert reader.rev == 1 and reader.state()[1] == {}
+    assert reader.rev == 1 and state_of(reader)[1] == {}
 
 
 @pytest.mark.skipif(
@@ -887,7 +893,7 @@ def test_an_interrupted_write_that_cannot_be_undone_says_so_and_is_undone_later(
             assert digest(folder) == before  # nothing was changed
         target.chmod(0o644 if where == "file" else 0o755)  # the account can write again
         store = ProjectStore.open_owner(folder, lock, network=True)
-        assert store.rev == 1 and store.state()[1] == {}
+        assert store.rev == 1 and state_of(store)[1] == {}
         assert not journal.exists()
         store.close()
     finally:
@@ -1516,9 +1522,8 @@ def test_a_checkpoint_that_does_not_move_the_stamp_is_still_known_to_the_owner(
     again = OwnerLock(folder)
     again.acquire()
     reopened = ProjectStore.open_owner(folder, again)
-    assert reopened.state_rev == number and reopened.state()[1]["k"]["v"].startswith(
-        f"{number:06}"
-    )
+    kept = reopened.snapshot()
+    assert kept.state_rev == number and kept.state["k"]["v"].startswith(f"{number:06}")
     reopened.close()
     again.release()
 
@@ -2323,7 +2328,7 @@ def live_owner(
 
 def values(folder: Path) -> dict[str, int]:
     seen: dict[str, int] = {}
-    for value in ProjectStore.open_reader(folder).state()[1].values():
+    for value in state_of(ProjectStore.open_reader(folder))[1].values():
         seen[value["v"][0]] = seen.get(value["v"][0], 0) + 1
     return seen
 
@@ -2367,7 +2372,7 @@ def test_a_restored_backup_is_not_undone_or_mixed_by_the_owners_leftover_wal(
     again = ProjectStore.open_owner(
         folder, lock
     )  # the next owner sees the backup, whole
-    assert again.lineage == lineage and again.state()[1]["k000"]["v"][0] == "B"
+    assert again.lineage == lineage and state_of(again)[1]["k000"]["v"][0] == "B"
     again.close()
 
 
@@ -2483,7 +2488,7 @@ def test_reading_a_closed_project_leaves_nothing_behind(
     for _ in range(2):
         assert peek(folder) is not None
         reader = ProjectStore.open_reader(folder)
-        assert reader.rev == 1 and reader.state()[0] == 0
+        assert reader.rev == 1 and state_of(reader)[0] == 0
     # A cloud client syncs these files and a copy carries them: a closed project's state
     # is studio.sqlite3 alone, whoever has looked at it.
     assert store_files(folder) == ["studio.sqlite3"]
@@ -2679,11 +2684,11 @@ def test_a_value_that_is_not_json_is_refused_and_changes_nothing(
 ) -> None:
     with store.change_state() as change:
         change.put("layout", {"zoom": 1})
-    before = store.state()
+    before = state_of(store)
     with pytest.raises(ValueError, match="JSON"), store.change_state() as change:
         change.put("layout", {"zoom": 2})
         change.put("view", {"zoom": bad})
-    assert store.state() == before
+    assert state_of(store) == before
     with (
         pytest.raises(ValueError, match="JSON"),
         store.transaction(PERSON, "workspace.label") as tx,
@@ -2790,7 +2795,7 @@ def test_a_reader_cannot_write(folder: Path, lock: OwnerLock) -> None:
             db.execute("INSERT INTO state(key, value) VALUES ('k', '1')")
         with pytest.raises(sqlite3.OperationalError, match="readonly"):
             db.execute("UPDATE meta SET value = 'x' WHERE key = 'lineage'")
-    assert reader.state() == (0, {})
+    assert state_of(reader) == (0, {})
 
 
 # A folder this account cannot write --------------------------------------------------------
@@ -2877,3 +2882,11 @@ def test_a_snapshot_is_one_moment_even_when_the_owner_writes_during_it(
     assert done and (snap.state_rev, snap.state["focus"]) == (1, {"uri": "a"})
     monkeypatch.undo()
     assert store.snapshot().state["focus"] == {"uri": "b"}  # and the next one has it
+
+
+def test_the_state_is_only_handed_out_with_its_lineage(store: ProjectStore) -> None:
+    """A client that kept the state without the lineage would go on from the wrong place
+    after a copy or a restore: the one way to read it is the snapshot, which names it."""
+    assert not hasattr(ProjectStore, "state")
+    snap = store.snapshot()
+    assert LINEAGE.fullmatch(snap.lineage) and snap.lineage == store.lineage
