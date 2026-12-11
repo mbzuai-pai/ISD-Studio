@@ -428,6 +428,15 @@ class Migrator:
         else:
             services = self._services()
         for service in services:
+            if service.pid is None:
+                # A record that cannot be read, with a Studio answering on its port.
+                raise ServiceRunning(
+                    f"A Studio service may be running on {self.data_dir}: its record, "
+                    f"{self.data_dir / 'run' / service.name}, cannot be read, and a "
+                    "Studio answers on the port it names. If a Studio of version 1.0 is "
+                    "open, close it, then use the project again. If none is open, the "
+                    "record is left over and can be deleted"
+                )
             if service.workspace is None:
                 raise ServiceRunning(
                     f"A Studio service of version 1.0 may be running on {self.data_dir} "

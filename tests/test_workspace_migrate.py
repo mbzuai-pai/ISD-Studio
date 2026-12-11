@@ -8,9 +8,11 @@ version 1.0's files before and after: the queue and the artifact files byte for 
 import csv
 import errno
 import hashlib
+import http.server
 import json
 import os
 import shutil
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -520,8 +522,11 @@ def test_a_record_that_cannot_be_understood_stops_it_too(
     v1: V1Data, parent: Path
 ) -> None:
     record(v1.data_dir, 43202).write_bytes(b"not json")
-    with pytest.raises(ServiceRunning, match="service-43202.json"):
+    with pytest.raises(ServiceRunning, match="service-43202.json") as raised:
         migrate(v1, parent)
+    message = str(raised.value)
+    assert str(v1.data_dir / "run" / "service-43202.json") in message  # which file
+    assert "cannot be read" in message and "can be deleted" in message  # and what to do
 
 
 def test_a_service_of_this_version_does_not(v1: V1Data, parent: Path) -> None:
@@ -1735,3 +1740,60 @@ def test_the_digest_sees_what_a_migration_reads_and_nothing_of_another_project(
     (v1.data_dir / "artifacts" / str(beta) / "file.txt").write_text("x")
     assert reader.digest(alpha) == before  # nor is another project's file
     assert reader.digest(beta) != other
+
+
+# A record whose service is gone does not block every project of version 1.0 --------------
+
+
+def free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return int(probe.getsockname()[1])
+
+
+def test_a_record_of_a_service_that_a_crash_ended_does_not_stop_a_migration(
+    v1: V1Data, parent: Path
+) -> None:
+    """Its process ID is this test's own, as one that another program has reused is alive
+    too; nothing listens on its port. Before: every project of version 1.0 was refused
+    until someone deleted the file."""
+    port = free_port()
+    record(v1.data_dir, port)
+    done = Migrator(v1.data_dir, answers=service_secret.studio_answers).migrate(
+        v1.ids["alpha"], parent
+    )
+    assert done.created
+    assert (v1.data_dir / "run" / f"service-{port}.json").exists()  # and not removed
+
+
+def test_a_record_of_a_service_that_answers_as_studio_does(
+    v1: V1Data, parent: Path
+) -> None:
+    class Studio(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            body = b'{"status": "ok", "service": "isd-studio"}'
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Studio)
+    thread = threading.Thread(
+        target=lambda: server.serve_forever(poll_interval=0.01), daemon=True
+    )
+    thread.start()
+    try:
+        port = server.server_address[1]
+        record(v1.data_dir, port)
+        with pytest.raises(ServiceRunning, match=f"service-{port}.json"):
+            Migrator(v1.data_dir, answers=service_secret.studio_answers).migrate(
+                v1.ids["alpha"], parent
+            )
+        nothing_was_made(v1, parent)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
