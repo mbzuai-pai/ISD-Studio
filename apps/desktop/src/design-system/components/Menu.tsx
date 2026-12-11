@@ -1,16 +1,20 @@
 // Menus: a dropdown from a button and a context menu from a row or a tab (docs/design/design-system.md, sections 5.4, 6 and
 // 8). Both draw the same entries on Radix's menu primitives, which bring the arrow keys, Home, End, type-ahead, the roving
 // focus and the focus return. This file adds what the design system asks of them: the shortcut hint written for the
-// person's platform (at least 12 px), a check item that shows a check glyph while it is on and nothing in its place while it
-// is off (no bar), an item that is unavailable and says why under its label, and the loading, empty and error states.
+// person's platform (at least 12 px), a check item and a radio item that show a check glyph while they are on and nothing in
+// their place while they are off (no bar), an item that is unavailable and says why under its label, the loading, empty and
+// error states (a menu in one of them is busy, or described by its message, so that it is read when it is entered), and a
+// menu that never leaves the screen: it is at most as tall as the room it has, 8 px clear of the window's edge, and scrolls
+// inside that, with the focused item in view.
 import * as ContextPrimitive from "@radix-ui/react-context-menu";
 import * as DropdownPrimitive from "@radix-ui/react-dropdown-menu";
 import { Slot } from "@radix-ui/react-slot";
 import { Check, type LucideIcon } from "lucide-react";
 import type * as React from "react";
+import { useEffect, useId, useRef } from "react";
 import { cn } from "@/lib/utils";
 import { detectPlatform, formatShortcut, parseShortcut } from "../shortcuts";
-import { ErrorLine, LoadingWord } from "./marks";
+import { ErrorLine } from "./marks";
 import { usePortalContainer } from "./portal";
 import { useDelayedFlag } from "./useDelayedFlag";
 
@@ -38,6 +42,12 @@ export type MenuEntry =
 			type: "check";
 			checked: boolean;
 			onCheckedChange?: (checked: boolean) => void;
+	  })
+	/** One choice among several: a run of radio entries is one group, and exactly the one with `checked` is on. */
+	| (EntryBase & {
+			type: "radio";
+			checked: boolean;
+			onSelect?: () => void;
 	  })
 	| { type: "separator"; id: string }
 	/** A heading that names what follows ("Run 7 · opened by Agent 1"). Not an item: it takes no focus. */
@@ -77,7 +87,7 @@ const platformKeys = (shortcut: string) => {
 const itemClass = cn(
 	"relative flex min-h-[30px] cursor-default select-none items-center gap-2 rounded-sm px-2.5 py-0.5 text-sm text-chalk",
 	"data-[highlighted]:bg-ink-3",
-	"aria-disabled:text-quiet",
+	"aria-disabled:cursor-not-allowed aria-disabled:text-quiet",
 );
 
 function Entry({ entry, P }: { entry: MenuEntry; P: Primitive }) {
@@ -91,6 +101,7 @@ function Entry({ entry, P }: { entry: MenuEntry; P: Primitive }) {
 		);
 	const Icon = entry.icon;
 	const unavailable = Boolean(entry.unavailable);
+	const marked = entry.type === "check" || entry.type === "radio";
 	const common = {
 		// An unavailable entry stays focusable, so that the reason in its place can be read; choosing it does nothing.
 		"aria-disabled": unavailable || undefined,
@@ -99,12 +110,16 @@ function Entry({ entry, P }: { entry: MenuEntry; P: Primitive }) {
 			: undefined,
 		className: cn(
 			itemClass,
-			entry.type !== "check" && entry.danger && !unavailable && "text-danger",
+			!marked &&
+				"danger" in entry &&
+				entry.danger &&
+				!unavailable &&
+				"text-danger",
 		),
 	};
 	const body = (
 		<>
-			{entry.type === "check" && (
+			{marked && (
 				// The check glyph while it is on, and an empty place of the same width while it is off, so that labels line up.
 				<span className="inline-flex size-4 shrink-0 items-center justify-center">
 					<P.ItemIndicator>
@@ -146,6 +161,16 @@ function Entry({ entry, P }: { entry: MenuEntry; P: Primitive }) {
 				{body}
 			</P.CheckboxItem>
 		);
+	if (entry.type === "radio")
+		return (
+			<P.RadioItem
+				{...common}
+				value={entry.id}
+				onSelect={unavailable ? (event) => event.preventDefault() : undefined}
+			>
+				{body}
+			</P.RadioItem>
+		);
 	return (
 		<P.Item
 			{...common}
@@ -159,38 +184,118 @@ function Entry({ entry, P }: { entry: MenuEntry; P: Primitive }) {
 	);
 }
 
+/**
+ * One run of radio entries, in a group of its own (a radio item must be in one). On opening, focus goes to the one that is on (the
+ * open tab in the list of all tabs) and the menu is scrolled to show it, where it is long; Radix focuses the first item, so this
+ * waits a frame, and then for the menu to have its place and its height.
+ */
+function RadioRun({
+	run,
+	P,
+}: {
+	run: Extract<MenuEntry, { type: "radio" }>[];
+	P: Primitive;
+}) {
+	const group = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		const item = group.current?.querySelector<HTMLElement>(
+			'[role="menuitemradio"][aria-checked="true"]',
+		);
+		const content = group.current?.closest<HTMLElement>('[role="menu"]');
+		if (!item || !content) return;
+		const centre = () => {
+			const room = content.getBoundingClientRect();
+			const at = item.getBoundingClientRect();
+			content.scrollTop += at.top - room.top - (room.height - at.height) / 2;
+		};
+		let second = 0;
+		const first = requestAnimationFrame(() => {
+			item.focus({ preventScroll: true });
+			second = requestAnimationFrame(centre);
+		});
+		return () => {
+			cancelAnimationFrame(first);
+			cancelAnimationFrame(second);
+		};
+	}, []);
+	return (
+		<P.RadioGroup
+			ref={group}
+			value={run.find((r) => r.checked)?.id ?? ""}
+			onValueChange={(id) => {
+				const chosen = run.find((r) => r.id === id);
+				if (chosen && !chosen.unavailable) chosen.onSelect?.();
+			}}
+		>
+			{run.map((r) => (
+				<Entry key={r.id} entry={r} P={P} />
+			))}
+		</P.RadioGroup>
+	);
+}
+
+/** The entries, with each run of radio entries in a group of its own. */
+function Entries({ entries, P }: { entries: MenuEntry[]; P: Primitive }) {
+	const out: React.ReactNode[] = [];
+	for (let at = 0; at < entries.length; ) {
+		const entry = entries[at];
+		if (entry.type !== "radio") {
+			out.push(<Entry key={entry.id} entry={entry} P={P} />);
+			at++;
+			continue;
+		}
+		const run: Extract<MenuEntry, { type: "radio" }>[] = [];
+		while (at < entries.length) {
+			const next = entries[at];
+			if (next.type !== "radio") break;
+			run.push(next);
+			at++;
+		}
+		out.push(<RadioRun key={`radios-${run[0].id}`} run={run} P={P} />);
+	}
+	return out;
+}
+
 function MenuBody({
 	entries,
 	P,
+	messageId,
 	status = "ready",
 	emptyText = "Nothing to show.",
 	emptyAction,
 	error,
 	onRetry,
-}: { entries: MenuEntry[]; P: Primitive } & MenuStateProps) {
+}: { entries: MenuEntry[]; P: Primitive; messageId: string } & MenuStateProps) {
 	const skeleton = useDelayedFlag(status === "loading");
 	if (status === "loading")
 		return (
-			<div role="status" aria-label="Loading" className="grid gap-1 p-1">
-				{skeleton && (
-					<>
-						{[0, 1, 2].map((n) => (
+			<>
+				{/* A menu has items, so a menu that is loading has one, unavailable: "Loading…" is what a screen reader finds. */}
+				<P.Item
+					aria-disabled
+					onSelect={(event) => event.preventDefault()}
+					className={itemClass}
+				>
+					Loading…
+				</P.Item>
+				{/* The room the rows will need is there from the first frame; the pulse comes after a moment. */}
+				<div aria-hidden className="grid h-[60px] content-start gap-1 p-1">
+					{skeleton &&
+						[0, 1].map((n) => (
 							<div
 								key={n}
-								aria-hidden
-								className="h-[30px] animate-pulse rounded-sm bg-ink-3 forced-colors:hidden"
+								className="h-[22px] animate-pulse rounded-sm bg-ink-3 forced-colors:hidden"
 							/>
 						))}
-						<LoadingWord className="px-1.5 py-1.5 text-xs" />
-					</>
-				)}
-				{!skeleton && <div className="h-[30px]" aria-hidden />}
-			</div>
+				</div>
+			</>
 		);
 	if (status === "empty")
 		return (
 			<>
-				<p className="px-2.5 py-1.5 text-xs text-quiet">{emptyText}</p>
+				<p id={messageId} className="px-2.5 py-1.5 text-xs text-quiet">
+					{emptyText}
+				</p>
 				{emptyAction && <Entry entry={emptyAction} P={P} />}
 			</>
 		);
@@ -198,6 +303,7 @@ function MenuBody({
 		return (
 			<>
 				<ErrorLine
+					id={messageId}
 					className="px-2.5 py-1.5 text-xs"
 					glyphClassName="mt-px size-3.5"
 				>
@@ -215,14 +321,23 @@ function MenuBody({
 				)}
 			</>
 		);
-	return entries.map((entry) => <Entry key={entry.id} entry={entry} P={P} />);
+	return <Entries entries={entries} P={P} />;
 }
 
+// At most as tall as the room the menu has on the side it opened (Radix's measure, which keeps the window's 8 px margin), and
+// scrolling inside that: a menu that grows with its entries (the list of all tabs) never leaves the screen. Both strings are
+// written out so that the stylesheet scanner finds them.
 const contentClass = cn(
-	"z-50 min-w-[200px] max-w-[min(360px,calc(100vw-16px))] rounded-lg border border-line-2 bg-ink-2 p-1 text-chalk shadow-[var(--shadow-pop)] outline-none",
+	"z-50 min-w-[200px] max-w-[min(360px,calc(100vw-16px))] overflow-y-auto overscroll-contain rounded-lg border border-line-2 bg-ink-2 p-1 text-chalk shadow-[var(--shadow-pop)] outline-none",
 	"forced-colors:[&_svg]:text-[color:CanvasText]",
 	"data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 duration-150",
 );
+const dropdownRoom = "max-h-(--radix-dropdown-menu-content-available-height)";
+const contextRoom = "max-h-(--radix-context-menu-content-available-height)";
+
+/** A menu with nothing in it is described by its message, so that entering it reads it. */
+const describedBy = (status: MenuStatus | undefined, messageId: string) =>
+	status === "empty" || status === "error" ? messageId : undefined;
 
 export type DropdownMenuProps = MenuStateProps & {
 	entries: MenuEntry[];
@@ -251,6 +366,7 @@ export function DropdownMenu({
 	...state
 }: DropdownMenuProps) {
 	const container = usePortalContainer();
+	const messageId = useId();
 	return (
 		<DropdownPrimitive.Root open={open} onOpenChange={onOpenChange}>
 			<DropdownPrimitive.Trigger asChild>{children}</DropdownPrimitive.Trigger>
@@ -264,10 +380,17 @@ export function DropdownMenu({
 					sideOffset={4}
 					collisionPadding={8}
 					loop
+					aria-describedby={describedBy(state.status, messageId)}
+					aria-busy={state.status === "loading" || undefined}
 					onCloseAutoFocus={onCloseAutoFocus}
-					className={contentClass}
+					className={cn(contentClass, dropdownRoom)}
 				>
-					<MenuBody entries={entries} P={DropdownPrimitive} {...state} />
+					<MenuBody
+						entries={entries}
+						P={DropdownPrimitive}
+						messageId={messageId}
+						{...state}
+					/>
 				</DropdownPrimitive.Content>
 			</DropdownPrimitive.Portal>
 		</DropdownPrimitive.Root>
@@ -297,6 +420,7 @@ export function ContextMenu({
 	...state
 }: ContextMenuProps) {
 	const container = usePortalContainer();
+	const messageId = useId();
 	const onKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
 		const menuKey =
 			event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey);
@@ -322,10 +446,17 @@ export function ContextMenu({
 					aria-label={label}
 					collisionPadding={8}
 					loop
+					aria-describedby={describedBy(state.status, messageId)}
+					aria-busy={state.status === "loading" || undefined}
 					onCloseAutoFocus={onCloseAutoFocus}
-					className={contentClass}
+					className={cn(contentClass, contextRoom)}
 				>
-					<MenuBody entries={entries} P={ContextPrimitive} {...state} />
+					<MenuBody
+						entries={entries}
+						P={ContextPrimitive}
+						messageId={messageId}
+						{...state}
+					/>
 				</ContextPrimitive.Content>
 			</ContextPrimitive.Portal>
 		</ContextPrimitive.Root>

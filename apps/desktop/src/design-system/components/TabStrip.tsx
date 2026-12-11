@@ -229,13 +229,19 @@ export function TabStrip({
 			: []),
 	];
 
+	// The list of all tabs is one choice among several: radio items, the open tab checked. After a choice focus goes to the chosen
+	// tab, not back to the list's button.
+	const chosen = useRef<string | null>(null);
 	const overflowEntries: MenuEntry[] = tabs.map((tab) => ({
-		type: "check",
+		type: "radio",
 		id: tab.id,
 		label: tab.name,
 		icon: kindInfo[tab.kind].icon,
 		checked: tab.id === selectedId,
-		onCheckedChange: () => onSelect(tab.id),
+		onSelect: () => {
+			chosen.current = tab.id;
+			onSelect(tab.id);
+		},
 		trailing: tab.unseen ? (
 			<UnseenMark actor={tab.unseen.actor} verb={tab.unseen.verb} />
 		) : undefined,
@@ -388,7 +394,29 @@ export function TabStrip({
 				</div>
 			)}
 			{overflowing && (
-				<DropdownMenu entries={overflowEntries} label="All tabs" align="end">
+				<DropdownMenu
+					entries={overflowEntries}
+					label="All tabs"
+					align="end"
+					onCloseAutoFocus={(event) => {
+						const id = chosen.current;
+						chosen.current = null;
+						const list = listRef.current;
+						const tab =
+							id && list
+								? tabButtons(list).find(
+										(button) =>
+											button.closest<HTMLElement>("[data-tab-id]")?.dataset
+												.tabId === id,
+									)
+								: undefined;
+						// Back to the list's button when nothing was chosen (Escape); to the chosen tab when something was.
+						if (tab) {
+							event.preventDefault();
+							focusWithRing(tab);
+						}
+					}}
+				>
 					<button
 						type="button"
 						aria-label="List all tabs"

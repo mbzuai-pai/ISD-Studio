@@ -24,13 +24,17 @@ export function ErrorLine({
 	children,
 	className,
 	glyphClassName,
+	id,
 }: {
 	children: ReactNode;
 	className?: string;
 	glyphClassName?: string;
+	/** For a container that is described by this message (`aria-describedby`). */
+	id?: string;
 }) {
 	return (
 		<p
+			id={id}
 			role="alert"
 			className={cn("flex items-start gap-1.5 text-danger", className)}
 		>

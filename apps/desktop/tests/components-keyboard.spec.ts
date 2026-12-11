@@ -1,4 +1,4 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
 	DEV,
 	focused,
@@ -742,13 +742,18 @@ test.describe("tab strip", () => {
 		await page.keyboard.press("Enter");
 		const menu = page.getByRole("menu", { name: "All tabs" });
 		await expect(menu).toBeVisible();
-		await expect(menu.getByRole("menuitemcheckbox")).toHaveCount(10);
+		// One choice among several: radio items, the open tab checked and focused when the menu opens.
+		await expect(menu.getByRole("menuitemradio")).toHaveCount(10);
+		await expect(menu.getByRole("menuitemcheckbox")).toHaveCount(0);
 		await expect(
-			menu.getByRole("menuitemcheckbox", { name: /rfam-pilot/ }),
+			menu.getByRole("menuitemradio", { name: /rfam-pilot/ }),
 		).toHaveAttribute("aria-checked", "true");
 		await expect
 			.poll(() => focused(page))
-			.toMatchObject({ role: "menuitemcheckbox" });
+			.toMatchObject({
+				role: "menuitemradio",
+				text: expect.stringContaining("rfam-pilot"),
+			});
 		await page.keyboard.press("End");
 		await expect
 			.poll(() => focused(page))
@@ -756,6 +761,28 @@ test.describe("tab strip", () => {
 		await page.keyboard.press("Enter");
 		const job = strip.getByRole("tab", { name: /Job 14/ });
 		await expect(job).toHaveAttribute("aria-selected", "true");
+		// After a choice focus is on the chosen tab, not back on the list's button.
+		await expect(menu).toHaveCount(0);
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({ role: "tab", text: expect.stringContaining("Job 14") });
+		// Opening it again puts focus on the tab that is open now, which is the one chosen.
+		await button.focus();
+		await page.keyboard.press("Enter");
+		await expect(
+			page
+				.getByRole("menu", { name: "All tabs" })
+				.getByRole("menuitemradio", { name: /Job 14/ }),
+		).toHaveAttribute("aria-checked", "true");
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({ text: expect.stringContaining("Job 14") });
+		await page.keyboard.press("Escape");
+		// Escape chooses nothing: focus goes back to the button.
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({ text: "List all tabs" });
+		await strip.getByRole("tab", { name: /Job 14/ }).focus();
 		await expect
 			.poll(async () => {
 				const [tab, list] = await Promise.all([
@@ -912,28 +939,160 @@ test.describe("menus", () => {
 			.toMatchObject({ text: "Dataset actions" });
 	});
 
+	test("every menu fits the room it has: at 720 × 450 and shorter it stays 8 px inside the window, scrolls inside, and shows the focused item", async ({
+		page,
+	}) => {
+		await page.setViewportSize({ width: 720, height: 450 });
+		await openGallery(page);
+		const inside = async (menu: Locator, what: string) => {
+			const [box, view] = await Promise.all([
+				menu.boundingBox(),
+				page.evaluate(() => ({
+					width: window.innerWidth,
+					height: window.innerHeight,
+				})),
+			]);
+			if (!box) throw new Error(`${what} has no box`);
+			expect(box.y, `${what}: top`).toBeGreaterThanOrEqual(7);
+			expect(box.x, `${what}: left`).toBeGreaterThanOrEqual(7);
+			expect(box.y + box.height, `${what}: bottom`).toBeLessThanOrEqual(
+				view.height - 7,
+			);
+			expect(box.x + box.width, `${what}: right`).toBeLessThanOrEqual(
+				view.width - 7,
+			);
+		};
+		const focusedItemShown = async (menu: Locator, what: string) => {
+			const result = await menu.evaluate((el) => {
+				const item = document.activeElement as HTMLElement | null;
+				if (!item || !el.contains(item)) return null;
+				const room = el.getBoundingClientRect();
+				const at = item.getBoundingClientRect();
+				return {
+					inMenu: at.top >= room.top - 1 && at.bottom <= room.bottom + 1,
+					inWindow: at.top >= 0 && at.bottom <= window.innerHeight,
+				};
+			});
+			expect(result, `${what}: focus is in the menu`).not.toBeNull();
+			expect(result?.inMenu, `${what}: the item is in the menu's box`).toBe(
+				true,
+			);
+			expect(result?.inWindow, `${what}: the item is on the screen`).toBe(true);
+		};
+
+		// The list of all tabs, which grows with the tabs: the case the reader found.
+		const narrow = section(page, DARK, "Tab strip")
+			.locator('[data-slot="tab-strip"]')
+			.filter({
+				has: page.getByRole("tablist", { name: "Narrow canvas tabs" }),
+			});
+		const list = narrow.getByRole("button", { name: "List all tabs" });
+		await list.focus();
+		await page.keyboard.press("Enter");
+		const all = page.getByRole("menu", { name: "All tabs" });
+		await expect(all).toBeVisible();
+		await page.waitForTimeout(300);
+		await inside(all, "list of all tabs");
+		await focusedItemShown(all, "list of all tabs");
+		await page.keyboard.press("End");
+		await focusedItemShown(all, "list of all tabs, at the end");
+		await page.keyboard.press("Home");
+		await focusedItemShown(all, "list of all tabs, at the start");
+		await page.keyboard.press("Escape");
+
+		// The dropdown, whose "Dataset" label was cut by 27 px.
+		const actions = section(page, DARK, "Menu").getByRole("button", {
+			name: "Dataset actions",
+		});
+		await actions.focus();
+		await page.keyboard.press("Enter");
+		const dataset = page.getByRole("menu", { name: "Dataset actions" });
+		await expect(dataset).toBeVisible();
+		await page.waitForTimeout(300);
+		await inside(dataset, "Dataset actions");
+		await expect(dataset.getByText("Dataset", { exact: true })).toBeVisible();
+		await page.keyboard.press("Escape");
+
+		// A window so short that no menu fits whole: it scrolls inside its room, and every item can be reached.
+		await page.setViewportSize({ width: 720, height: 240 });
+		await actions.focus();
+		await page.keyboard.press("Enter");
+		await expect(dataset).toBeVisible();
+		await page.waitForTimeout(300);
+		await inside(dataset, "Dataset actions in a short window");
+		expect(
+			await dataset.evaluate((el) => el.scrollHeight > el.clientHeight),
+		).toBe(true);
+		await page.keyboard.press("End");
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({ text: expect.stringContaining("Remove…") });
+		await focusedItemShown(dataset, "Dataset actions in a short window");
+		await page.keyboard.press("Escape");
+
+		// A context menu opened low in the window.
+		await page.setViewportSize({ width: 720, height: 450 });
+		const row = section(page, DARK, "Menu").getByRole("button", {
+			name: "rfam-pilot.csv",
+		});
+		await row.scrollIntoViewIfNeeded();
+		await row.click({ button: "right" });
+		const rowMenu = page.getByRole("menu", { name: "Row actions" });
+		await expect(rowMenu).toBeVisible();
+		await page.waitForTimeout(300);
+		await inside(rowMenu, "Row actions");
+	});
+
+	test("an entry that cannot be used shows the not-allowed cursor, and choosing it keeps the menu open", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		await section(page, DARK, "Menu")
+			.getByRole("button", { name: "Dataset actions" })
+			.click();
+		const menu = page.getByRole("menu", { name: "Dataset actions" });
+		const item = menu.getByRole("menuitem", { name: /^Export…/ });
+		await expect(item).toHaveAttribute("aria-disabled", "true");
+		expect(await item.evaluate((el) => getComputedStyle(el).cursor)).toBe(
+			"not-allowed",
+		);
+		await item.focus();
+		await page.keyboard.press("Enter");
+		await expect(menu).toBeVisible();
+		await expect(said(page, "Menu")).toHaveText("Last action: none");
+	});
+
 	test("loading, empty and error menus", async ({ page }) => {
 		await openGallery(page);
 		const menus = section(page, DARK, "Menu");
 
 		await menus.getByRole("button", { name: "Loading menu" }).click();
 		const loading = page.getByRole("menu", { name: "Loading menu" });
-		await expect(
-			loading.getByRole("status", { name: "Loading" }),
-		).toBeVisible();
+		// A menu has items: a menu that is loading is busy and has one, unavailable, that says so.
+		await expect(loading).toHaveAttribute("aria-busy", "true");
+		const wait = loading.getByRole("menuitem", { name: "Loading…" });
+		await expect(wait).toHaveAttribute("aria-disabled", "true");
+		await expect(loading.getByRole("menuitem")).toHaveCount(1);
 		// The skeleton shows after 200 ms.
-		await expect(loading.locator(".animate-pulse")).toHaveCount(3);
+		await expect(loading.locator(".animate-pulse")).toHaveCount(2);
+		await page.keyboard.press("Enter");
+		await expect(loading).toBeVisible();
 		await page.keyboard.press("Escape");
 
 		await menus.getByRole("button", { name: "Empty menu" }).click();
 		const empty = page.getByRole("menu", { name: "Empty menu" });
 		await expect(empty.getByText("No sessions yet.")).toBeVisible();
+		// An empty menu and one that failed are described by their message: it is read on entering.
+		await expect(empty).toHaveAccessibleDescription("No sessions yet.");
 		await empty.getByRole("menuitem", { name: "New session" }).click();
 		await expect(said(page, "Menu")).toHaveText("Last action: New session");
 
 		await menus.getByRole("button", { name: "Menu that failed" }).click();
 		const failed = page.getByRole("menu", { name: "Menu that failed" });
 		await expect(failed.getByRole("alert")).toHaveText(
+			"The session list could not be read.",
+		);
+		await expect(failed).toHaveAccessibleDescription(
 			"The session list could not be read.",
 		);
 		await failed.getByRole("menuitem", { name: "Retry" }).click();
