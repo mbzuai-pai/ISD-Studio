@@ -153,7 +153,11 @@ def write_info(
     legacy_id: int | None = None,
     copied_from: str | None = None,
 ) -> ProjectInfo:
-    """Write the first ``project.json`` of a folder; refuse to replace one."""
+    """Write the first ``project.json`` of a folder; refuse to replace one.
+
+    The refusal is made by the file system, not by a check before the write: the finished
+    file is linked into place, which fails if another writer got there first.
+    """
     create_layout(folder)
     document: dict[str, Any] = {
         "uuid": uuid,
@@ -166,7 +170,7 @@ def write_info(
     info = _info(project_json(folder), document)
     if project_json(folder).exists():
         raise ProjectFileError(f"{project_json(folder)} already exists")
-    _replace(folder, document)
+    _replace(folder, document, replace=False)
     return info
 
 
@@ -186,7 +190,7 @@ def update_info(folder: Path, **keys: Any) -> ProjectInfo:
     return info
 
 
-def _replace(folder: Path, document: dict[str, Any]) -> None:
+def _replace(folder: Path, document: dict[str, Any], *, replace: bool = True) -> None:
     root = isd_folder(folder)
     _require_folder(root)
     text = json.dumps(document, indent=2, ensure_ascii=False) + "\n"
@@ -196,11 +200,33 @@ def _replace(folder: Path, document: dict[str, Any]) -> None:
             file.write(text)
             file.flush()
             os.fsync(file.fileno())
-        os.replace(temporary, project_json(folder))
+        if replace:
+            os.replace(temporary, project_json(folder))
+        else:
+            _link(temporary, project_json(folder), text)
     except BaseException:
         temporary.unlink(missing_ok=True)
         raise
+    temporary.unlink(missing_ok=True)  # after a link, the temporary name remains
     _sync_folder(root)
+
+
+def _link(temporary: Path, target: Path, text: str) -> None:
+    """Put a finished file in place if, and only if, nothing is there."""
+    try:
+        os.link(temporary, target)
+    except FileExistsError as exc:
+        raise ProjectFileError(f"{target} already exists") from exc
+    except OSError:
+        # A file system without hard links: create the file exclusively. A reader that
+        # sees it half written reports it and leaves it alone.
+        try:
+            with target.open("x", encoding="utf-8") as file:
+                file.write(text)
+                file.flush()
+                os.fsync(file.fileno())
+        except FileExistsError as exc:
+            raise ProjectFileError(f"{target} already exists") from exc
 
 
 def _sync_folder(root: Path) -> None:

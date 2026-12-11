@@ -1,5 +1,6 @@
 """The ``.isd/`` folder and project.json (ADR 0003, section 2)."""
 
+import errno
 import json
 import os
 from pathlib import Path
@@ -194,3 +195,47 @@ def test_a_file_where_the_folder_should_be_is_refused(tmp_path: Path) -> None:
     with pytest.raises(ProjectFileError, match="not a folder"):
         create_layout(tmp_path)
     assert (tmp_path / ".isd").read_text() == "not a folder"
+
+
+def test_a_second_first_write_between_the_check_and_the_rename_is_not_overwritten(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    create_layout(tmp_path)
+    real_fsync = os.fsync
+    other = b'{"uuid": "the other writer won"}\n'
+
+    def a_second_writer_gets_in(descriptor: int) -> None:
+        real_fsync(descriptor)
+        if not project_json(tmp_path).exists():  # after this writer's own check
+            project_json(tmp_path).write_bytes(other)
+
+    monkeypatch.setattr(os, "fsync", a_second_writer_gets_in)
+    with pytest.raises(ProjectFileError, match="already exists"):
+        make(tmp_path)
+    assert project_json(tmp_path).read_bytes() == other
+    assert not list((tmp_path / ".isd").glob(".project-*.tmp"))
+
+
+def test_a_file_system_without_hard_links_still_writes_the_first_file_exclusively(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def no_links(source: object, target: object) -> None:
+        raise OSError(errno.ENOTSUP, "Operation not supported")
+
+    monkeypatch.setattr(os, "link", no_links)
+    info = make(tmp_path)
+    assert read_info(tmp_path) == info
+    assert not list((tmp_path / ".isd").glob(".project-*.tmp"))
+    before = project_json(tmp_path).read_bytes()
+    project_json(tmp_path).unlink()
+    real_exists = Path.exists
+    # The first-write check passes, then another writer creates the file.
+    monkeypatch.setattr(
+        Path,
+        "exists",
+        lambda self: False if self == project_json(tmp_path) else real_exists(self),
+    )
+    project_json(tmp_path).write_bytes(before)
+    with pytest.raises(ProjectFileError, match="already exists"):
+        make(tmp_path)
+    assert project_json(tmp_path).read_bytes() == before
