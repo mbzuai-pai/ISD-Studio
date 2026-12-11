@@ -2112,7 +2112,9 @@ test.describe("menus", () => {
 		await size.click({ force: true });
 		await pin.click({ force: true });
 		await share.click({ force: true });
-		await step(page, "ArrowDown", "Share…");
+		// Where the pointer left focus depends on where it moved last, so the key starts from an entry of the test's own choosing.
+		await share.focus();
+		await step(page, "ArrowUp", "Pin to the top");
 		await unchanged();
 		// An entry that can be used still works, and closes the menu.
 		await menu.getByRole("menuitemradio", { name: /^Sort by date/ }).click();
