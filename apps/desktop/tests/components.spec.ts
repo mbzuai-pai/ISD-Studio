@@ -253,7 +253,7 @@ test.describe("names and sizes", () => {
 			).toBeAttached();
 			await expect(
 				section(page, name, "List row").getByRole("option", {
-					name: "Figure-2 v4 Changed by Agent 1 · not yet viewed",
+					name: "Figure-2 v4 changed by Agent 1, not yet viewed",
 				}),
 			).toBeVisible();
 
@@ -475,43 +475,62 @@ for (const { name } of themes) {
 			}
 		});
 
-		test("a change shows as the dot before the name and the actor's glyph at the end, and nothing on the trailing edge", async ({
+		test("a change shows once, as the mark before the name: the agent's glyph for a session, a dot for anyone else", async ({
 			page,
 		}) => {
 			await openGallery(page);
 			const list = section(page, name, "List row").getByRole("listbox", {
 				name: "Explorer",
 			});
-			// No bar anywhere in a row.
+			// No bar anywhere in a row, and no glyph at its end.
 			await expect(list.locator('[data-slot="change-marker"]')).toHaveCount(0);
-			for (const [row, words] of [
-				["Figure-2", "Changed by Agent 1 · not yet viewed"],
-				["notes.md", "Changed outside Studio · not yet viewed"],
+			await expect(list.locator('[data-slot="change-glyph"]')).toHaveCount(0);
+			for (const [row, words, tip, shape] of [
+				[
+					"Figure-2",
+					"changed by Agent 1, not yet viewed",
+					"Changed by Agent 1 · not yet viewed",
+					"glyph",
+				],
+				[
+					"notes.md",
+					"changed outside Studio, not yet viewed",
+					"Changed outside Studio · not yet viewed",
+					"dot",
+				],
 			] as const) {
 				const option = list.getByRole("option", {
 					name: new RegExp(`^${row}`),
 				});
-				const glyph = option.locator('[data-slot="change-glyph"]');
-				await expect(glyph).toHaveAttribute("aria-label", words);
-				await expect(glyph).toHaveAttribute("title", words);
-				// The dot is drawn and is not announced a second time.
-				const dot = option.locator('[data-slot="unseen-dot"]');
-				await expect(dot).toHaveCount(1);
-				await expect(dot).toHaveAttribute("aria-hidden", "true");
-				// The glyph is the last thing in the row, and the row has no pseudo-element on that edge.
-				const last = await option.evaluate((el) => {
-					const g = el.querySelector(
-						'[data-slot="change-glyph"]',
+				// The row's name carries the words once, and the mark is the only place they are drawn.
+				await expect(option).toHaveAccessibleName(
+					new RegExp(`^${row}.*${words}`),
+				);
+				const marks = option.locator('[data-slot="unseen-mark"]');
+				await expect(marks).toHaveCount(1);
+				await expect(marks).toHaveAttribute("aria-label", words);
+				await expect(marks).toHaveAttribute("title", tip);
+				await expect(marks).toHaveAttribute("data-shape", shape);
+				// The mark is the first thing in the row, before the name, and nothing is drawn after the meta.
+				const where = await option.evaluate((el) => {
+					const mark = el.querySelector(
+						'[data-slot="unseen-mark"]',
 					) as HTMLElement;
-					const box = g.getBoundingClientRect();
-					const row = el.getBoundingClientRect();
+					const label = [...el.querySelectorAll("span")].find((s) =>
+						s.classList.contains("truncate"),
+					) as HTMLElement;
 					return {
-						rightGap: row.right - box.right,
+						markBeforeName:
+							mark.getBoundingClientRect().right <=
+							label.getBoundingClientRect().left,
 						after: getComputedStyle(el, "::after").content,
+						glyphs: el.querySelectorAll("svg").length,
 					};
 				});
-				expect(last.after).toBe("none");
-				expect(last.rightGap).toBeLessThan(12);
+				expect(where.markBeforeName).toBe(true);
+				expect(where.after).toBe("none");
+				// The kind's glyph, and the agent's sparkle when the mark is a glyph.
+				expect(where.glyphs).toBe(shape === "glyph" ? 2 : 1);
 			}
 		});
 
@@ -806,7 +825,7 @@ for (const { name } of themes) {
 			const all = await probe(panel(page, name));
 			const count = (what: RegExp) =>
 				all.graphics.filter((g) => what.test(g.what)).length;
-			expect(count(/^unseen-dot/)).toBeGreaterThanOrEqual(4);
+			expect(count(/unseen-mark/)).toBeGreaterThanOrEqual(4);
 			expect(count(/^change-marker/)).toBeGreaterThanOrEqual(2);
 			// A selected row (three), the selected tab, the chip that follows, a pinned chip.
 			expect(count(/^bar of list-row/)).toBeGreaterThanOrEqual(3);
@@ -819,6 +838,56 @@ for (const { name } of themes) {
 			expect(
 				count(/a tab in the list has not been looked at/),
 			).toBeGreaterThanOrEqual(1);
+		});
+
+		test("the unseen mark tells the actor by shape, and the shape stays under forced colours", async ({
+			page,
+		}) => {
+			await page.emulateMedia({ forcedColors: "active" });
+			await openGallery(page);
+			const marks = section(page, name, "Marks").locator(
+				'[data-slot="unseen-mark"]',
+			);
+			// An agent's session and a change a session's runtime reported are sparkles; every other actor is a dot.
+			const shapes = await marks.evaluateAll((els) =>
+				els.map((el) => ({
+					label: el.getAttribute("aria-label"),
+					shape: el.getAttribute("data-shape"),
+					glyphFilled: el.querySelector("svg")
+						? getComputedStyle(el.querySelector("svg") as SVGElement).fill
+						: null,
+					colour: el.querySelector("svg")
+						? getComputedStyle(el.querySelector("svg") as SVGElement).color
+						: getComputedStyle(el).backgroundColor,
+				})),
+			);
+			const by = (label: string) => {
+				const found = shapes.find((m) => m.label === label);
+				if (!found) throw new Error(`no mark "${label}"`);
+				return found;
+			};
+			expect(by("changed by Agent 1, not yet viewed").shape).toBe("glyph");
+			expect(by("changed, reported by Agent 1, not yet viewed").shape).toBe(
+				"glyph",
+			);
+			for (const label of [
+				"changed by You, not yet viewed",
+				"changed by Local tool · isd CLI, not yet viewed",
+				"changed by Studio · job 14, not yet viewed",
+				"changed outside Studio, not yet viewed",
+			])
+				expect(by(label).shape, label).toBe("dot");
+			// Under forced colours every one of them takes the system's text colour.
+			const canvasText = await page.evaluate(() => {
+				const probe = document.createElement("span");
+				probe.style.color = "CanvasText";
+				document.body.append(probe);
+				const colour = getComputedStyle(probe).color;
+				probe.remove();
+				return colour;
+			});
+			for (const mark of shapes)
+				expect(mark.colour, mark.label ?? "").toBe(canvasText);
 		});
 
 		test("a checked menu item, a dialog's action and a loading placeholder keep their shape", async ({

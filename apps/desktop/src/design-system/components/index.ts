@@ -40,7 +40,6 @@ export {
 	type MenuStatus,
 } from "./Menu";
 export {
-	ChangeGlyph,
 	ChangeMarker,
 	type ChangeVerb,
 	changedTitle,
@@ -48,7 +47,7 @@ export {
 	ErrorLine,
 	HighlightBadge,
 	LoadingWord,
-	UnseenDot,
+	UnseenMark,
 	unseenName,
 } from "./marks";
 export {

@@ -1,11 +1,10 @@
-// The marks that say "somebody else did this" (docs/design/design-system.md, sections 5.3 and 6): the unseen dot before a
-// tab's or a row's name, the badge on what an agent pointed at, the actor's glyph at the end of a changed row, and the
-// change marker, a bar for a track or a panel in a data view (never on a list row: the first readers took a bar on a
-// row's trailing edge for a scrollbar, a flag or a second selection). All of them name their actor in words for assistive
-// technology; the glyph and the agent tone are the sighted person's
-// second signal beside the colour. Forced colours drops backgrounds, so the dot and the bar redraw in the system colour
+// The marks that say "somebody else did this" (docs/design/design-system.md, sections 5.3 and 6): the unseen mark before a
+// tab's or a row's name, the badge on what an agent pointed at, and the change marker, a bar for a track or a panel in a data
+// view (never on a list row: the first readers took a bar on a row's trailing edge for a scrollbar, a flag or a second
+// selection; and one fact is shown once, so a row has no glyph at its end either). All of them name their actor in words for
+// assistive technology; the shape and the agent tone are the sighted person's second signal beside the colour. Forced colours drops backgrounds, so the dot and the bar redraw in the system colour
 // CanvasText there: the state stays, and the glyph beside it and the name say who.
-import { TriangleAlert } from "lucide-react";
+import { Sparkles, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import {
@@ -78,12 +77,12 @@ export function changeName(actor: Actor, verb: ChangeVerb = "changed"): string {
 	return `${verb} by ${actorLabel(actor)}`;
 }
 
-/** The accessible name of an unseen dot: "changed by Agent 1, not yet viewed". */
+/** The accessible name of an unseen mark: "changed by Agent 1, not yet viewed". */
 export function unseenName(actor: Actor, verb: ChangeVerb = "changed"): string {
 	return `${changeName(actor, verb)}, not yet viewed`;
 }
 
-/** The name and tooltip of the glyph at the end of a changed row: "Changed by Agent 1 · not yet viewed". */
+/** The name and tooltip of an unseen mark: "Changed by Agent 1 · not yet viewed", "Opened by Agent 1 · not yet viewed". */
 export function changedTitle(
 	actor: Actor,
 	options: { unseen?: boolean; verb?: ChangeVerb } = {},
@@ -93,36 +92,60 @@ export function changedTitle(
 	return options.unseen ? `${sentence} · not yet viewed` : sentence;
 }
 
+/** Whether the actor's unseen mark is a glyph: a session's, or a change that a session's runtime reported. */
+const hasGlyphMark = (actor: Actor) =>
+	actor.kind === "agent" ||
+	(actor.kind === "outside" && Boolean(actor.reportedBy));
+
 /**
- * A 6 px dot before a tab's or an Explorer row's name: another actor changed or opened it and the person has not looked.
- * In the agent tone for a session, in quiet words for anyone else. Its accessible name says who and what.
+ * The mark before a tab's or an Explorer row's name: another actor changed or opened it and the person has not looked. It
+ * carries the actor by shape as well as by colour (two dots of two colours were told apart by colour alone, and not at all
+ * under forced colours): an agent's session is the `Sparkles` glyph, filled, 12 px, in the agent tone; a change that a
+ * session's runtime reported keeps its own form from the actors table, the outlined `Sparkles` in quieter words, at the same
+ * size; anyone else's (a job, a tool, a change outside Studio) is a 6 px dot in quieter words. Under forced colours the shapes
+ * stay and take the system's text colour. Its name is "changed by Agent 1, not yet viewed", which reads on in a row's or a tab's name, and its tooltip the same words as a sentence: "Changed by Agent 1 · not yet viewed".
  */
-export function UnseenDot({
+export function UnseenMark({
 	actor,
 	verb = "changed",
-	named = true,
 	className,
 }: {
 	actor: Actor;
 	verb?: ChangeVerb;
-	/** False where a glyph beside it already says the same words (a changed list row): the dot is then not announced. */
-	named?: boolean;
 	className?: string;
 }) {
-	const shape = cn(
-		"inline-block size-[6px] shrink-0 rounded-full",
-		actorFillClass(actor),
-		"forced-colors:bg-[color:CanvasText]",
-		className,
-	);
-	if (!named)
-		return <span aria-hidden data-slot="unseen-dot" className={shape} />;
+	const title = changedTitle(actor, { unseen: true, verb });
+	const name = unseenName(actor, verb);
+	if (hasGlyphMark(actor))
+		return (
+			<span
+				role="img"
+				aria-label={name}
+				title={title}
+				data-slot="unseen-mark"
+				data-shape="glyph"
+				className={cn("inline-flex shrink-0", className)}
+			>
+				<Sparkles
+					aria-hidden
+					className={cn(
+						"size-3 forced-colors:text-[color:CanvasText]",
+						actor.kind === "agent" ? "fill-current text-agent" : "text-quiet",
+					)}
+				/>
+			</span>
+		);
 	return (
 		<span
 			role="img"
-			aria-label={unseenName(actor, verb)}
-			data-slot="unseen-dot"
-			className={shape}
+			aria-label={name}
+			title={title}
+			data-slot="unseen-mark"
+			data-shape="dot"
+			className={cn(
+				"inline-block size-[6px] shrink-0 rounded-full bg-quiet forced-colors:bg-[color:CanvasText]",
+				className,
+			)}
 		/>
 	);
 }
@@ -154,36 +177,6 @@ export function HighlightBadge({
 		>
 			<ActorGlyph actor={actor} className="size-3" />
 			<span aria-hidden>{short ? actor.number : agentName(actor.number)}</span>
-		</span>
-	);
-}
-
-/**
- * The actor's glyph at the end of a changed list row. Its name and tooltip say who changed it and, while the row's unseen dot
- * shows, that it is not yet viewed: "Changed by Agent 1 · not yet viewed". It stands in for the bar that earlier versions drew
- * on the row's trailing edge.
- */
-export function ChangeGlyph({
-	actor,
-	unseen = false,
-	verb,
-	className,
-}: {
-	actor: Actor;
-	unseen?: boolean;
-	verb?: ChangeVerb;
-	className?: string;
-}) {
-	const title = changedTitle(actor, { unseen, verb });
-	return (
-		<span
-			role="img"
-			aria-label={title}
-			title={title}
-			data-slot="change-glyph"
-			className={cn("inline-flex shrink-0", className)}
-		>
-			<ActorGlyph actor={actor} className="size-3.5" />
 		</span>
 	);
 }

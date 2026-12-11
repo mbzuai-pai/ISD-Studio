@@ -237,3 +237,18 @@ export function spokenShortcut(
 		.filter(Boolean)
 		.join(" ");
 }
+
+/**
+ * Whether a key event removes the focused row of a list: Delete on every system, and Command+Backspace on macOS, as the Finder
+ * and editors do (the key labelled "delete" on a Mac sends `Backspace`, and Delete itself needs the fn key). A tab closes by
+ * Delete alone: Mod+W is the shell's (docs/design/workspace-interaction.md, section 11).
+ */
+export function removeKey(
+	event: KeyEventLike,
+	platform: Platform = detectPlatform(),
+): boolean {
+	return (
+		matchesShortcut(event, "Delete", platform) ||
+		(platform === "mac" && matchesShortcut(event, "Mod+Backspace", platform))
+	);
+}

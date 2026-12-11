@@ -7,7 +7,6 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { SegmentedControl } from "@/components";
 import {
 	type Actor,
-	ChangeGlyph,
 	ChangeMarker,
 	type ConfirmContent,
 	ConfirmDialog,
@@ -25,11 +24,13 @@ import {
 	RefChip,
 	type RefChipProps,
 	RefChipTray,
+	type ResourceKind,
 	refPeekNote,
 	type TabItem,
 	TabStrip,
-	UnseenDot,
+	UnseenMark,
 } from "./components";
+import { removalCandidates } from "./focus";
 import {
 	readThemePreference,
 	setThemePreference,
@@ -135,26 +136,19 @@ function Marks() {
 	];
 	return (
 		<Section title="Marks">
-			<Row label="Unseen dot, 6 px, before a name: changed">
+			<Row label="Unseen mark before a name: an agent's session is the filled sparkle (12 px), a change its runtime reported the outlined sparkle, anyone else the 6 px dot. Hover for the words.">
 				{actors.map(([name, actor]) => (
 					<span key={name} className="inline-flex items-center gap-1.5 text-sm">
-						<UnseenDot actor={actor} />
+						<UnseenMark actor={actor} />
 						{name}
 					</span>
 				))}
 			</Row>
-			<Row label="Unseen dot: opened">
+			<Row label="Unseen mark: opened">
 				<span className="inline-flex items-center gap-1.5 text-sm">
-					<UnseenDot actor={agent} verb="opened" />
+					<UnseenMark actor={agent} verb="opened" />
 					Figure-2
 				</span>
-			</Row>
-			<Row label="Changed, at the end of a list row: the actor's glyph (hover for its words)">
-				{actors.slice(0, 5).map(([name, actor]) => (
-					<span key={name} className="inline-flex items-center gap-1.5 text-sm">
-						{name} <ChangeGlyph actor={actor} unseen />
-					</span>
-				))}
 			</Row>
 			<Row label="Highlight badge">
 				<span className="inline-flex items-center gap-1.5 text-sm">
@@ -564,7 +558,7 @@ function Strip({
 function Tabs() {
 	return (
 		<Section title="Tab strip">
-			<Row label="Kind icon, unseen dot, name, close button; a filled dot named “Unsaved changes” while there are unsaved edits. Closing such a tab always asks: the strip only reports the close and the host asks (this gallery’s host does not)">
+			<Row label="Kind icon, unseen mark, name, close button; a filled dot named “Unsaved changes” while there are unsaved edits. Closing such a tab always asks: the strip only reports the close and the host asks (this gallery’s host does not)">
 				<Strip label="Canvas tabs" initial={firstTabs} />
 			</Row>
 			<Row label="Too many for the width: it scrolls, and a menu lists them all">
@@ -747,17 +741,20 @@ function Menus() {
 // Both outcomes are written, the acting button is never the filled accent, and the object is a row, not a field. Removing an
 // artifact archives it and deletes its file, and a restore brings it back (ADR 0003, section 6); replacing another actor's
 // version is what a restore does.
-const removeContent: ConfirmContent = {
-	title: "Remove notes.md from this project?",
-	subject: { kind: "file", name: "notes.md" },
-	consequence:
-		"notes.md leaves the project and its file is deleted from the project folder.",
+const removeContentFor = (
+	name: string,
+	kind: ResourceKind,
+): ConfirmContent => ({
+	title: `Remove ${name} from this project?`,
+	subject: { kind, name },
+	consequence: `${name} leaves the project and its file is deleted from the project folder.`,
 	safeConsequence: "Nothing changes.",
 	undo: "You can bring it back from History.",
 	undoable: true,
 	confirmLabel: "Remove",
 	cancelLabel: "Keep it",
-};
+});
+const removeContent = removeContentFor("notes.md", "file");
 
 const restoreContent: ConfirmContent = {
 	title: "Restore Figure-2 to version 2?",
@@ -927,7 +924,6 @@ type RowSpec = {
 	meta?: string;
 	unseen?: { actor: Actor };
 	pointed?: Extract<Actor, { kind: "agent" }>;
-	changed?: Actor;
 };
 type ListRowKind = NonNullable<React.ComponentProps<typeof ListRow>["kind"]>;
 
@@ -940,7 +936,6 @@ const rowSpecs: RowSpec[] = [
 		kind: "artifact",
 		meta: "v4",
 		unseen: { actor: agent },
-		changed: agent,
 	},
 	{ id: "r4", name: "umap-embedding.csv", kind: "file", pointed: agent },
 	{
@@ -948,7 +943,6 @@ const rowSpecs: RowSpec[] = [
 		name: "notes.md",
 		kind: "file",
 		unseen: { actor: outside },
-		changed: outside,
 	},
 	{ id: "r6", name: "Job 14", kind: "job", meta: "running" },
 ];
@@ -958,6 +952,12 @@ function Rows() {
 	const [selected, setSelected] = useState<string | null>("r2");
 	const [inView, setInView] = useState<string | null>("r1");
 	const [said, setSaid] = useState("none");
+	// Delete on a row asks: the row goes only on "Remove", and focus then goes to the row that took its place.
+	const [asking, setAsking] = useState<RowSpec>(rowSpecs[0]);
+	const [open, setOpen] = useState(false);
+	const removedAt = useRef(0);
+	const explorer = useRef<HTMLDivElement>(null);
+	const explorerSaid = useRef<HTMLParagraphElement>(null);
 	return (
 		<Section title="List row">
 			<div className="grid gap-3 sm:grid-cols-2">
@@ -993,14 +993,22 @@ function Rows() {
 					</div>
 					<div className="text-2xs text-quiet">
 						Unseen (the dot before the name), pointed at, changed (the glyph at
-						the end). Arrows move, Enter opens, Delete removes.
+						the end). Arrows move, Enter opens, Delete (Command+Backspace on a
+						Mac) asks to remove.
 					</div>
-					<div className="rounded-md border border-line bg-ink-2 p-1">
+					<div
+						ref={explorer}
+						className="rounded-md border border-line bg-ink-2 p-1"
+					>
 						<ListRows
 							label="Explorer"
-							onRemove={(id) =>
-								setRows((all) => all.filter((r) => r.id !== id))
-							}
+							onRemove={(id) => {
+								const at = rows.findIndex((r) => r.id === id);
+								if (at === -1) return;
+								removedAt.current = at;
+								setAsking(rows[at]);
+								setOpen(true);
+							}}
 							emptyText="Nothing is open here."
 							status={rows.length === 0 ? "empty" : "ready"}
 							emptyAction={
@@ -1028,7 +1036,46 @@ function Rows() {
 							))}
 						</ListRows>
 					</div>
-					<Said text={said} />
+					<Said text={said} ref={explorerSaid} />
+					<button
+						type="button"
+						className="inline-flex min-h-(--control-min-height-sm) w-fit items-center rounded-md border border-line-2 bg-ink-3 px-2.5 text-xs font-medium text-chalk hover:bg-ink-4"
+						onClick={() =>
+							// The host removes a row without anybody having asked here, as when a file is deleted outside Studio.
+							window.setTimeout(() => {
+								setRows((all) => all.filter((r) => r.id !== "r2"));
+								setSaid("RNA-001 was removed outside Studio");
+							}, 150)
+						}
+					>
+						Remove RNA-001 from outside Studio
+					</button>
+					<ConfirmDialog
+						open={open}
+						content={removeContentFor(asking.name, asking.kind)}
+						returnFocusTo={(how) => {
+							if (how === "cancelled") return null;
+							const box = explorer.current;
+							const list = box?.firstElementChild as HTMLElement | null;
+							if (!box || !list) return explorerSaid.current;
+							return removalCandidates(
+								Array.from(
+									list.querySelectorAll<HTMLElement>('[role="option"]'),
+								),
+								removedAt.current,
+								list,
+							)[0];
+						}}
+						onCancel={() => {
+							setSaid(`kept ${asking.name}`);
+							setOpen(false);
+						}}
+						onConfirm={() => {
+							setRows((all) => all.filter((r) => r.id !== asking.id));
+							setSaid(`removed ${asking.name}`);
+							setOpen(false);
+						}}
+					/>
 				</div>
 				<div className="grid content-start gap-3">
 					<div className="grid gap-1">

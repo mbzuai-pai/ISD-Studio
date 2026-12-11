@@ -4,41 +4,45 @@
 // The row whose resource the front tab shows (`aria-current`) carries the words "in view" after its name, in `--quiet`: no bar
 // and no heavier weight, because readers took a short bar for a glitch and bold for "unread". A row that is both has the
 // selected look and the words. The bar is a pseudo-element, not a shadow, and takes the system colour Highlight under forced
-// colours, where a shadow and a background would be dropped. A change that has not been looked at shows as the unseen dot
-// before the name and the actor's glyph at the end, and nothing on the trailing edge. The row is at least 28 px high.
+// colours, where a shadow and a background would be dropped. A change that has not been looked at shows once, as the unseen
+// mark before the name (the actor's glyph for a session, a dot for anyone else) and nowhere else on the row. The row is at
+// least 28 px high.
 import {
 	createContext,
 	type ReactNode,
 	useCallback,
 	useContext,
+	useId,
 	useLayoutEffect,
 	useRef,
 	useState,
 } from "react";
 import { cn } from "@/lib/utils";
 import { focusAfterRemoval, focusWithRing } from "../focus";
+import { removeKey } from "../shortcuts";
 import type { Actor } from "./actors";
 import { KindIcon, type ResourceKind } from "./kinds";
 import {
-	ChangeGlyph,
 	type ChangeVerb,
 	ErrorLine,
 	HighlightBadge,
 	LoadingWord,
-	UnseenDot,
+	UnseenMark,
 } from "./marks";
 import { useDelayedFlag } from "./useDelayedFlag";
 
 type Roving = {
-	/** The row that has the list's one tab stop. */
+	/** The row that has the list's one tab stop: its `data-row-id`. */
 	stop: string | null;
 	setStop: (id: string) => void;
+	/** A prefix of this list's own, so that the same resource in two lists (Explorer and History) has two DOM ids. */
+	prefix: string;
 };
 
 const RovingContext = createContext<Roving | null>(null);
 
 export type ListRowProps = {
-	/** Unique in its list. */
+	/** Unique in its list. The DOM id is this one behind a prefix of the list's own, and `data-row-id` holds it as it is. */
 	id: string;
 	name: string;
 	kind?: ResourceKind;
@@ -50,22 +54,24 @@ export type ListRowProps = {
 	selected?: boolean;
 	/** The one row whose resource the front tab shows: the words "in view" after its name. No bar, no weight. */
 	inView?: boolean;
-	/** Another actor changed or opened it and the person has not looked: the dot before the name. */
+	/** Another actor changed or opened it and the person has not looked: the unseen mark before the name, and nothing else. */
 	unseen?: { actor: Actor; verb?: ChangeVerb };
 	/** An agent pointed at it: the badge after the name. */
 	pointed?: Extract<Actor, { kind: "agent" }>;
-	/** Changed by this actor: its glyph at the end of the row, named "Changed by Agent 1 · not yet viewed" while `unseen` shows. */
-	changed?: Actor;
-	/** After the name, before the marks: a control or a tag. Controls here are not in the row's name. */
-	trailing?: ReactNode;
+	/**
+	 * After the name and the meta: a tag or a count, as text. Not interactive: an option's children are presentational, so a
+	 * control here is not exposed and would be a second tab stop in every row. A row's actions go in its context menu; a row
+	 * that needs a control belongs in a `grid` or a `treegrid`, not in this list box.
+	 */
+	trailing?: string | number;
 	onActivate?: () => void;
 	className?: string;
 };
 
 /**
  * One row. Used inside `ListRows`, which makes it an option of a list box with a roving tab stop; Enter, Space and a
- * click activate it. Its accessible name is what it shows: the name, "in view", the badge, the meta and the glyph's words
- * ("Changed by Agent 1 · not yet viewed"); a dot beside such a glyph is not announced twice.
+ * click activate it. Its accessible name is what it shows: the name, "in view", the badge, the meta and the unseen mark's
+ * words ("Changed by Agent 1 · not yet viewed").
  */
 export function ListRow({
 	id,
@@ -77,16 +83,17 @@ export function ListRow({
 	inView = false,
 	unseen,
 	pointed,
-	changed,
 	trailing,
 	onActivate,
 	className,
 }: ListRowProps) {
 	const roving = useContext(RovingContext);
+	const ownPrefix = useId();
 	return (
 		<div
 			role="option"
-			id={id}
+			id={`${roving?.prefix ?? ownPrefix}-${id}`}
+			data-row-id={id}
 			aria-selected={selected}
 			aria-current={inView ? "true" : undefined}
 			tabIndex={roving ? (roving.stop === id ? 0 : -1) : 0}
@@ -112,16 +119,8 @@ export function ListRow({
 			)}
 		>
 			{kind ? <KindIcon kind={kind} className="text-quiet" /> : icon}
-			{/* After the name in the page, before it on the screen: assistive technology reads the name first. */}
+			{/* After the mark on the screen, first in the page: assistive technology reads the name first. */}
 			<span className="order-2 min-w-0 truncate">{name}</span>
-			{unseen && (
-				<UnseenDot
-					actor={unseen.actor}
-					verb={unseen.verb}
-					named={!changed}
-					className="order-1"
-				/>
-			)}
 			{inView && (
 				<span
 					data-slot="in-view"
@@ -141,12 +140,12 @@ export function ListRow({
 					{trailing}
 				</span>
 			)}
-			{changed && (
-				<ChangeGlyph
-					actor={changed}
-					unseen={Boolean(unseen)}
-					verb={unseen?.verb}
-					className={cn("order-7", !meta && !trailing && "ml-auto")}
+			{/* Last in the page, first on the screen: the name reads the visible words first and the mark's words after them. */}
+			{unseen && (
+				<UnseenMark
+					actor={unseen.actor}
+					verb={unseen.verb}
+					className="order-1"
 				/>
 			)}
 		</div>
@@ -160,7 +159,11 @@ export type ListRowsProps = {
 	label: string;
 	children?: ReactNode;
 	multiselectable?: boolean;
-	/** Delete on a row asks for its removal. The host removes it; focus then goes to the next row, else the previous, else the list. */
+	/**
+	 * Delete on a row (and Command+Backspace on macOS) asks for its removal, once however long the key is held. It only asks: the
+	 * host decides, and removing an artifact goes through `ConfirmDialog`. When the focused row goes, whoever removes it, focus
+	 * goes to the next row, else the previous, else the list's owner.
+	 */
 	onRemove?: (id: string) => void;
 	/** Where focus lands when the last row goes: the list's owner (a heading). Defaults to the list itself. */
 	owner?: React.RefObject<HTMLElement | null>;
@@ -192,31 +195,41 @@ export function ListRows({
 	className,
 }: ListRowsProps) {
 	const listRef = useRef<HTMLDivElement>(null);
+	const prefix = useId();
 	const [stop, setStop] = useState<string | null>(null);
-	const removed = useRef<number | null>(null);
+	/** The row that last had focus, and the place it had: what to do when it goes, whoever removed it. */
+	const lastFocus = useRef<{ id: string; index: number } | null>(null);
 	const skeleton = useDelayedFlag(status === "loading");
 
-	// The row after one that was removed takes focus once the host has rendered without it.
 	useLayoutEffect(() => {
 		const list = listRef.current;
 		if (!list) return;
 		const rows = rowsOf(list);
-		if (removed.current !== null) {
-			const index = removed.current;
-			removed.current = null;
-			const target = owner?.current ?? list;
-			const landed = focusAfterRemoval(rows, index, target);
-			const landedId = landed.getAttribute("id");
-			if (landed.getAttribute("role") === "option" && landedId)
-				return setStop(landedId);
+		const ids = rows.map((row) => row.dataset.rowId);
+		// The focused row went away, whether by Delete, by the host, or by anyone else, and focus has fallen to the page: it
+		// goes to the next row, else the previous one, else the list's owner. It never falls to the page.
+		const last = lastFocus.current;
+		if (last && !ids.includes(last.id)) {
+			lastFocus.current = null;
+			const active = document.activeElement;
+			if (!active || active === document.body || list.contains(active)) {
+				const landed = focusAfterRemoval(
+					rows,
+					last.index,
+					owner?.current ?? list,
+				);
+				const landedId = landed.dataset.rowId;
+				if (landed.getAttribute("role") === "option" && landedId)
+					return setStop(landedId);
+			}
 		}
-		// The list always has one tab stop: the row that had it, else the current or selected row, else the first.
-		if (rows.some((row) => row.id === stop)) return;
+		// The list always has one tab stop: the row that had it, else the selected row, else the row in view, else the first.
+		if (stop !== null && ids.includes(stop)) return;
 		const first =
-			rows.find((row) => row.getAttribute("aria-current") === "true") ??
 			rows.find((row) => row.getAttribute("aria-selected") === "true") ??
+			rows.find((row) => row.getAttribute("aria-current") === "true") ??
 			rows[0];
-		setStop(first?.id ?? null);
+		setStop(first?.dataset.rowId ?? null);
 	});
 
 	const onKeyDown = useCallback(
@@ -242,12 +255,13 @@ export function ListRows({
 					return move(0);
 				case "End":
 					return move(rows.length - 1);
-				case "Delete":
-					if (!onRemove) return;
-					event.preventDefault();
-					removed.current = at;
-					onRemove(row.id);
-					return;
+			}
+			// Delete (and on macOS Command+Backspace) asks the host to remove the row; a held key asks once.
+			if (removeKey(event.nativeEvent)) {
+				if (!onRemove) return;
+				event.preventDefault();
+				if (event.repeat) return;
+				onRemove(row.dataset.rowId ?? row.id);
 			}
 		},
 		[onRemove],
@@ -267,12 +281,28 @@ export function ListRows({
 				"aria-busy": status === "loading" || undefined,
 			};
 	return (
-		<RovingContext.Provider value={{ stop, setStop }}>
+		<RovingContext.Provider value={{ stop, setStop, prefix }}>
 			{/* biome-ignore lint/a11y/noStaticElementInteractions: the list box handles the arrow keys of its options */}
 			<div
 				ref={listRef}
 				{...roleProps}
 				onKeyDown={onKeyDown}
+				onFocus={(event) => {
+					const list = listRef.current;
+					const row = (event.target as HTMLElement).closest<HTMLElement>(
+						'[role="option"]',
+					);
+					if (list && row?.dataset.rowId)
+						lastFocus.current = {
+							id: row.dataset.rowId,
+							index: rowsOf(list).indexOf(row),
+						};
+				}}
+				onBlur={(event) => {
+					// Focus that went on to something outside the list is not a focused row that went away.
+					const to = event.relatedTarget as Node | null;
+					if (to && !listRef.current?.contains(to)) lastFocus.current = null;
+				}}
 				className={cn(ready ? "grid gap-px" : "grid gap-0.5", className)}
 			>
 				{ready && children}

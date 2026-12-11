@@ -13,7 +13,7 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { LoaderCircle, TriangleAlert } from "lucide-react";
 import { type ReactNode, useEffect, useRef } from "react";
 import { cn } from "@/lib/utils";
-import { focusSettled, focusWithRing } from "../focus";
+import { focusWithRing } from "../focus";
 import { KindIcon, type ResourceKind } from "./kinds";
 import { usePortalContainer } from "./portal";
 
@@ -234,7 +234,8 @@ export type ConfirmDialogProps = {
 	 * element that had focus when the dialog opened, as the dialog pattern asks; give one when that element is about to go (a
 	 * menu item that opened the dialog). After "confirmed" (the action or the third action) it is where the document sends focus
 	 * after Enter: a heading or a line that records the result and does nothing on Enter, never the button that opened the
-	 * dialog, where a second Enter would ask again. The host gives that line; without one focus goes back to the opener.
+	 * dialog, where a second Enter would ask again; or, when the action removed one of a set (a row, a tab, a chip), the next of
+	 * the set. The host gives it; without one focus goes back to the opener.
 	 */
 	returnFocusTo?: (how: "confirmed" | "cancelled") => HTMLElement | null;
 };
@@ -293,14 +294,9 @@ export function ConfirmDialog({
 						// Radix returns focus only to its own trigger; this dialog has none, so it does it itself.
 						event.preventDefault();
 						const target = returnFocusTo?.(how.current) ?? null;
-						if (how.current === "confirmed" && target?.isConnected) {
-							// After Enter on the action: a line of text that does nothing on Enter.
-							if (focusSettled(target)) return;
-						}
-						const back =
-							how.current === "cancelled"
-								? (target ?? opener.current)
-								: opener.current;
+						// The host's target, else what opened the dialog. The host gives, after "confirmed", a line that records
+						// the result and does nothing on Enter, or, after the removal of one of a set, the next of the set.
+						const back = target?.isConnected ? target : opener.current;
 						if (back?.isConnected) focusWithRing(back);
 					}}
 					className="fixed left-1/2 top-[20%] z-50 -translate-x-1/2 outline-none data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 duration-150"

@@ -1,5 +1,5 @@
 // The canvas's tabs (docs/design/design-system.md, sections 5.4, 6 and 8; docs/design/workspace-interaction.md, section 5):
-// kind icon, unseen dot, name, and a close button that shows a filled dot while the tab has unsaved edits. One tab stop with
+// kind icon, unseen mark, name, and a close button that shows a filled dot while the tab has unsaved edits. One tab stop with
 // the arrow keys; the strip scrolls when the tabs do not fit and lists them in a menu; a tab's own menu holds Close and the
 // moves, so that nothing depends on dragging. Reordering and splitting by drag are not part of this piece.
 import { ChevronDown, X } from "lucide-react";
@@ -22,7 +22,7 @@ import {
 	ErrorLine,
 	HighlightBadge,
 	LoadingWord,
-	UnseenDot,
+	UnseenMark,
 } from "./marks";
 import { useDelayedFlag } from "./useDelayedFlag";
 
@@ -237,7 +237,7 @@ export function TabStrip({
 		checked: tab.id === selectedId,
 		onCheckedChange: () => onSelect(tab.id),
 		trailing: tab.unseen ? (
-			<UnseenDot actor={tab.unseen.actor} verb={tab.unseen.verb} />
+			<UnseenMark actor={tab.unseen.actor} verb={tab.unseen.verb} />
 		) : undefined,
 	}));
 
@@ -304,7 +304,7 @@ export function TabStrip({
 									{/* After the name in the page, before it on the screen: assistive technology reads the name first. */}
 									<span className="order-2 min-w-0 truncate">{tab.name}</span>
 									{tab.unseen && (
-										<UnseenDot
+										<UnseenMark
 											actor={tab.unseen.actor}
 											verb={tab.unseen.verb}
 											className="order-1"

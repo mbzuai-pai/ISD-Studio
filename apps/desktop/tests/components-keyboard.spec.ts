@@ -1025,8 +1025,9 @@ test.describe("list rows", () => {
 		await openGallery(page);
 		const list = explorer(page);
 		await expect(list.locator('[role="option"][tabindex="0"]')).toHaveCount(1);
+		// Tab enters the list on the selected row (RNA-001), not on the row in view (rfam-pilot.csv) or the first.
 		await expect(list.locator('[role="option"][tabindex="0"]')).toContainText(
-			"rfam-pilot.csv",
+			"RNA-001",
 		);
 		await list.getByRole("option").first().focus();
 		await page.keyboard.press("ArrowUp");
@@ -1069,14 +1070,58 @@ test.describe("list rows", () => {
 		await expect(list.locator('[role="option"][tabindex="0"]')).toHaveCount(1);
 	});
 
-	test("Delete removes a row; focus goes to the next row, else the previous, else the list", async ({
+	// Delete on a row asks, as removing anything else does: the dialog opens with "Keep it" focused, and Tab leads to "Remove".
+	const removeFocused = async (page: Page) => {
+		await page.keyboard.press("Delete");
+		await expect(page.getByRole("alertdialog")).toBeVisible();
+		await expect.poll(() => focused(page)).toMatchObject({ text: "Keep it" });
+		await page.keyboard.press("Tab");
+		await page.keyboard.press("Enter");
+		await expect(page.getByRole("alertdialog")).toHaveCount(0);
+	};
+
+	test("Delete asks first: the row stays until the person says Remove, and Keep it changes nothing", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const list = explorer(page);
+		const figure = list.getByRole("option", { name: /^Figure-2/ });
+		await figure.focus();
+		await page.keyboard.press("Delete");
+		const dialog = page.getByRole("alertdialog", {
+			name: "Remove Figure-2 from this project?",
+		});
+		await expect(dialog).toBeVisible();
+		await expect(dialog).toContainText("You can bring it back from History.");
+		// The row is still there while the question is open (the list is hidden from assistive technology behind it).
+		await expect(
+			page.locator(
+				'section[data-theme="dark"] [aria-label="Explorer"] [role="option"]',
+			),
+		).toHaveCount(6);
+		await page.keyboard.press("Enter");
+		await expect(dialog).toHaveCount(0);
+		await expect(list.getByRole("option")).toHaveCount(6);
+		await expect(said(page, "List row")).toHaveText(
+			"Last action: kept Figure-2",
+		);
+		// Keeping it puts focus back on the row, with its ring.
+		await expect.poll(() => focused(page)).toMatchObject({ role: "option" });
+		await expect(figure).toBeFocused();
+		expect((await ring(page.locator(":focus"))).style).toBe("solid");
+	});
+
+	test("confirming removes the row; focus goes to the row that took its place, else the previous, else the list", async ({
 		page,
 	}) => {
 		await openGallery(page);
 		const list = explorer(page);
 		await list.getByRole("option", { name: /^Figure-2/ }).focus();
-		await page.keyboard.press("Delete");
+		await removeFocused(page);
 		await expect(list.getByRole("option")).toHaveCount(5);
+		await expect(said(page, "List row")).toHaveText(
+			"Last action: removed Figure-2",
+		);
 		await expect
 			.poll(() => focused(page))
 			.toMatchObject({
@@ -1085,14 +1130,14 @@ test.describe("list rows", () => {
 		expect((await ring(page.locator(":focus"))).style).toBe("solid");
 
 		await page.keyboard.press("End");
-		await page.keyboard.press("Delete");
+		await removeFocused(page);
 		await expect
 			.poll(() => focused(page))
 			.toMatchObject({
 				text: expect.stringContaining("notes.md"),
 			});
 
-		for (let n = 0; n < 4; n++) await page.keyboard.press("Delete");
+		for (let n = 0; n < 4; n++) await removeFocused(page);
 		const group = section(page, DARK, "List row").getByRole("group", {
 			name: "Explorer",
 		});
@@ -1104,6 +1149,57 @@ test.describe("list rows", () => {
 				text: "Explorer",
 			});
 		expect((await ring(page.locator(":focus"))).style).toBe("solid");
+	});
+
+	test("a held Delete asks once; on a Mac Command+Backspace asks too, and Backspace alone does nothing", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const list = explorer(page);
+		const row = list.getByRole("option", { name: /^RNA-001/ });
+		await row.focus();
+		// A key held down repeats keydown: the repeats are not asks.
+		await row.evaluate((el) => {
+			for (let n = 0; n < 3; n++)
+				el.dispatchEvent(
+					new KeyboardEvent("keydown", {
+						key: "Delete",
+						repeat: true,
+						bubbles: true,
+						cancelable: true,
+					}),
+				);
+		});
+		await expect(page.getByRole("alertdialog")).toHaveCount(0);
+		await page.keyboard.press("Backspace");
+		await expect(page.getByRole("alertdialog")).toHaveCount(0);
+		const mac = await page.evaluate(() => /Mac/.test(navigator.platform));
+		await page.keyboard.press("Meta+Backspace");
+		await expect(page.getByRole("alertdialog")).toHaveCount(mac ? 1 : 0);
+		if (mac) {
+			await page.keyboard.press("Enter");
+			await expect(page.getByRole("alertdialog")).toHaveCount(0);
+			await expect(list.getByRole("option")).toHaveCount(6);
+		}
+	});
+
+	test("when the host removes the focused row, focus goes to the next row and never to the page", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const list = explorer(page);
+		// The host's own removal, with nobody asking: the row goes after a moment, as when a file is deleted outside Studio.
+		await list.getByRole("option", { name: /^RNA-001/ }).focus();
+		await section(page, DARK, "List row")
+			.getByRole("button", { name: "Remove RNA-001 from outside Studio" })
+			.evaluate((el) => (el as HTMLButtonElement).click());
+		await expect(list.getByRole("option")).toHaveCount(5);
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({
+				role: "option",
+				text: expect.stringContaining("Figure-2"),
+			});
 	});
 
 	test("loading, empty and error", async ({ page }) => {
