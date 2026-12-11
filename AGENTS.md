@@ -19,9 +19,10 @@ ISD Studio is a local-first workspace for interpretable AI and scientific discov
 
 | Path | Contents |
 | --- | --- |
-| `apps/desktop/` | Desktop app: React and TypeScript in `src/`, the Tauri shell in `src-tauri/`, Playwright tests in `tests/` |
+| `apps/desktop/` | Desktop app: React and TypeScript in `src/` (`src/workspace-protocol/` holds the workspace protocol's generated types and its reference parser), the Tauri shell in `src-tauri/`, Playwright tests in `tests/` |
 | `src/isd_studio/` | Python package: the local service, providers, jobs, workspace, CLI and MCP server |
-| `tests/` | Python tests; `tests/scientific/` holds reference comparisons |
+| `src/isd_workspace_protocol/` | Python package: the workspace protocol's models, reference parser and JSON Schema ([ADR 0003](docs/adr/0003-workspace-protocol.md), [how it is built](docs/development/workspace-protocol.md)). It imports nothing from `isd_studio` and needs pydantic, which only the `runtime` and `mcp` extras bring |
+| `tests/` | Python tests; `tests/scientific/` holds reference comparisons; `tests/fixtures/workspace-protocol/` holds the reference vectors that the Python and TypeScript parsers share |
 | `packaging/` | Sidecar build, package, release and offline checks, scientific validation scripts and bundled licence texts |
 | `prototypes/` | Throw-away prototypes that drive an agent runtime (`prototypes/agent/codex/` for Codex, and the next one beside it), each with a README. They are linted and tested by CI, not packaged, and `src/`, `apps/` and `packaging/` do not import them. Their findings go in `docs/agent/` and their scrubbed recordings in `tests/fixtures/agent/` |
 | `examples/` | Example projects and their checks |
@@ -43,8 +44,10 @@ uv sync --locked --extra runtime --python 3.11
 uv run --no-sync ruff check
 uv run --no-sync ruff format --check
 uv run --no-sync mypy
+uv run --no-sync python packaging/generate_workspace_protocol.py --check
 uv run --no-sync pytest
 uv build --no-sources
+uv run --no-project python packaging/check_wheel_packages.py dist/*.whl
 ```
 
 Desktop frontend:
@@ -82,7 +85,7 @@ CI also runs these. Run them when your change touches what they cover, and if yo
 - **Interface changes.** Build from the component kit ([its README](apps/desktop/src/components/README.md)) and, once they exist, the specifications in `docs/design/`. Attach before and after captures to the pull request.
 - **Decisions.** A choice that later work depends on goes in an ADR ([how](docs/adr/README.md)). Do not rewrite an accepted decision in place; write a new ADR that supersedes it.
 - **Dependencies.** When you add or change one, update the lockfile in the same pull request and check that its licence is compatible with Apache-2.0 distribution ([licensing](docs/development/licensing.md)).
-- **Generated files.** Regenerate them; do not edit them by hand: `uv.lock` (`uv lock`), `apps/desktop/package-lock.json` (npm), `apps/desktop/src-tauri/Cargo.lock` (cargo), `docs/requirements.txt` (the command in its first lines), `examples/train/gc-content.csv` (`examples/train/make_dataset.py`), `examples/bench/reports/yeast-gc/` (`examples/bench/reports/regenerate.py`) and the guide's screenshots in `docs/user/desktop/img/` ([CONTRIBUTING.md](CONTRIBUTING.md)). The version changes only for a release, through `packaging/set_version.py` (rule 3).
+- **Generated files.** Regenerate them; do not edit them by hand: `uv.lock` (`uv lock`), `apps/desktop/package-lock.json` (npm), `apps/desktop/src-tauri/Cargo.lock` (cargo), `docs/requirements.txt` (the command in its first lines), the protocol's `src/isd_workspace_protocol/schema/` and `apps/desktop/src/workspace-protocol/types.ts` (`packaging/generate_workspace_protocol.py`), `examples/train/gc-content.csv` (`examples/train/make_dataset.py`), `examples/bench/reports/yeast-gc/` (`examples/bench/reports/regenerate.py`) and the guide's screenshots in `docs/user/desktop/img/` ([CONTRIBUTING.md](CONTRIBUTING.md)). The version changes only for a release, through `packaging/set_version.py` (rule 3).
 - **Keep heavy and third-party material out.** Never commit model weights, checkpoints, SAEs, datasets other than the small example inputs, caches or build output. RiboLoop's code and weights, PyTorch and NVIDIA libraries belong to the optional provider. They never enter this repository or Studio's wheel, sidecar or installers ([licensing](docs/development/licensing.md)).
 - **Branches, commits and pull request titles.** Name branches `<area>/<short-name>`, for example `docs/c01-workspace-protocol`. A commit message or pull request title is one imperative sentence that says what changed, with the plan ID in parentheses when there is one: `Define the workspace protocol (C01)`. A prefix such as `docs:` or `ci:` is fine. Pull requests are squash-merged, so the title becomes the commit on `main`. Put the reason in the body.
 - **Writing.** Documentation and interface text are plain and direct: say what a thing does and what the reader should do. Use the terms in the [glossary](docs/user/glossary.md).

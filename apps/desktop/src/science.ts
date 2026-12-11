@@ -1,4 +1,17 @@
 import { invoke } from "@tauri-apps/api/core";
+import type {
+	Artifact,
+	Dataset,
+	ProjectDetail as Detail,
+	Experiment,
+	Job,
+	Project,
+	DatasetRecord as Row,
+} from "./workspace-protocol/types";
+
+// Version 1's resource shapes come from the service's models (src/isd_workspace_protocol/v1.py), so the
+// frontend cannot drift from the database again.
+export type { Artifact, Dataset, Detail, Experiment, Job, Project, Row };
 
 export type PageName =
 	| "Projects"
@@ -19,31 +32,6 @@ export const pages: PageName[] = [
 	"Compare",
 ];
 export type Params = Record<string, unknown>;
-export type Project = { id: number; name: string };
-export type Dataset = {
-	id: number;
-	name: string;
-	source: string;
-	record_count: number;
-};
-export type Artifact = { id: number; name: string; kind: string; path: string };
-export type Experiment = {
-	id: number;
-	name: string;
-	dataset_id: number | null;
-	artifacts: Artifact[];
-};
-export type Detail = Project & {
-	datasets: Dataset[];
-	experiments: Experiment[];
-};
-export type Row = {
-	id: string;
-	sequence: string;
-	target?: string | number | null;
-	group?: string | null;
-	split?: string | null;
-};
 export type Model = {
 	id: string;
 	source: string;
@@ -73,18 +61,6 @@ export type Workflow = {
 	setup_command: string | null;
 };
 export type Device = { id: string; name: string };
-export type Job = {
-	id: number;
-	project_id: number | null;
-	operation: string;
-	device: string;
-	status: "queued" | "running" | "succeeded" | "failed" | "cancelled";
-	progress: number;
-	message: string;
-	result: Params | null;
-	error: string | null;
-	parameters?: Params;
-};
 export type Submit = (
 	operation: string,
 	parameters: Params,

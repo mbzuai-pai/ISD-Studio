@@ -7,6 +7,13 @@
 // function's source into the page. Types may live outside it, and data it needs from a file comes in through its
 // options: fixtureOptions adds the demo's recorded comparisons (comparisons.json).
 
+import type {
+	DatasetRecord,
+	Project,
+	Artifact as V1Artifact,
+	Dataset as V1Dataset,
+	Job as V1Job,
+} from "../workspace-protocol/types";
 import comparisons from "./comparisons.json" with { type: "json" };
 
 export type FixtureProvider = {
@@ -56,7 +63,7 @@ export type Recorded = {
 		job_ids: number[];
 		name: string;
 		unit: string;
-		status: string;
+		status: V1Job["status"];
 	}[];
 	/**
 	 * By `${unit}:${job_ids}`, with `@${seed}` where a p-value was estimated from random sign patterns: indices into
@@ -118,42 +125,14 @@ export function fixtureOptions(options: FixtureOptions = {}): FixtureOptions {
 
 export function installFixture(options: FixtureOptions = {}) {
 	type Row = Record<string, unknown>;
-	type Rec = {
-		id: string;
-		sequence: string;
-		target: string | null;
-		split: string | null;
-		group: string | null;
-	};
-	type Job = {
-		id: number;
-		operation: string;
-		parameters: Row;
-		project_id: number | null;
-		device: string;
-		progress: number;
-		message: string;
-		status: string;
-		error: string | null;
-		result: Row | null;
-		hold?: boolean;
-	};
-	type Dataset = {
-		id: number;
-		project_id: number;
-		name: string;
-		source: string;
-		record_count: number;
-	};
-	type Artifact = {
-		id: number;
-		project_id: number;
-		name: string;
-		kind: string;
-		path: string;
-	};
+	// The shapes the service returns for version 1's routes, from the protocol's models; the store adds what a
+	// real service keeps elsewhere.
+	type Rec = DatasetRecord;
+	type Job = V1Job & { hold?: boolean };
+	type Dataset = V1Dataset & { project_id: number };
+	type Artifact = V1Artifact & { project_id: number };
 	type Store = {
-		projects: { id: number; name: string }[];
+		projects: Project[];
 		datasets: Dataset[];
 		records: Record<string, Rec[]>;
 		jobs: Job[];

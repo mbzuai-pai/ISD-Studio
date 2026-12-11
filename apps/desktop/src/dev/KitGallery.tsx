@@ -92,6 +92,7 @@ const job = (
 	message: status === "running" ? "Embedding records · 22 / 36" : "",
 	result: null,
 	error: null,
+	parameters: {},
 	...extra,
 });
 

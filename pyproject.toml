@@ -13,12 +13,15 @@ isd-studio-mcp = "isd_studio.mcp:main"
 
 [project.optional-dependencies]
 cli = ["typer>=0.29,<1"]
-mcp = ["mcp>=2.3,<3"]
-runtime = ["fastapi", "uvicorn"]
+mcp = ["mcp>=2.3,<3", "pydantic>=2.7,<3"]
+runtime = ["fastapi", "uvicorn", "pydantic>=2.7,<3"]
 
 [build-system]
 requires = ["uv_build>=0.11.2,<0.12"]
 build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = ["isd_studio", "isd_workspace_protocol"]
 
 [dependency-groups]
 dev = ["mypy", "pytest", "ruff", "typer>=0.29,<1", "mcp>=2.3,<3"]
