@@ -224,8 +224,9 @@ export type WorkspaceState = {
 	/** The person's; the only current selection. */
 	selection: WorkspaceSelection | null;
 	/**
-	 * The marks that have not been dismissed. A dismissed mark leaves the state; the
-	 * revision that dismissed it stays in the log.
+	 * The marks that have not been dismissed. A dismissed mark leaves the state but
+	 * still resolves, and `workspace.get` lists it with its resource, so the person can
+	 * show it again.
 	 */
 	marks: Mark[];
 };

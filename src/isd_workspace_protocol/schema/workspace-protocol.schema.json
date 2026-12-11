@@ -811,7 +811,7 @@
           "description": "The person's; the only current selection."
         },
         "marks": {
-          "description": "The marks that have not been dismissed. A dismissed mark leaves the state; the\nrevision that dismissed it stays in the log.",
+          "description": "The marks that have not been dismissed. A dismissed mark leaves the state but\nstill resolves, and `workspace.get` lists it with its resource, so the person can\nshow it again.",
           "items": {
             "$ref": "#/$defs/Mark"
           },

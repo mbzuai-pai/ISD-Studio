@@ -102,8 +102,9 @@ class WorkspaceState(ProtocolModel):
     selection: WorkspaceSelection | None
     """The person's; the only current selection."""
     marks: list[Mark]
-    """The marks that have not been dismissed. A dismissed mark leaves the state; the
-    revision that dismissed it stays in the log."""
+    """The marks that have not been dismissed. A dismissed mark leaves the state but
+    still resolves, and `workspace.get` lists it with its resource, so the person can
+    show it again."""
 
 
 class WorkspaceView(ProtocolModel):
