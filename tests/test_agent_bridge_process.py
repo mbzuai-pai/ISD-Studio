@@ -541,7 +541,7 @@ async def test_a_child_that_ignores_sigterm_is_ended_when_the_runtime_exits_clea
 
 @scenario
 async def test_a_runtime_that_exits_at_once_is_a_runtime_that_exited_not_a_job_error(
-    tmp_path: Path, cleanup: Cleanup
+    tmp_path: Path, cleanup: Cleanup, capsys: pytest.CaptureFixture[str]
 ) -> None:
     # On Windows a runtime that has gone before it is put in its job object cannot be
     # assigned to it. It is not an error of the job: the caller reads the exit code and
@@ -559,6 +559,11 @@ async def test_a_runtime_that_exits_at_once_is_a_runtime_that_exited_not_a_job_e
     cleanup.runtime(process)
     assert await process.wait() == 3
     await wait_until(lambda: "bad option" in process.stderr_tail(), what="its message")
+    with capsys.disabled():  # for the log of the Windows job, which passes either way
+        print(
+            f"\na runtime that exited at once was put in its job: {process.in_job}",
+            flush=True,
+        )
 
 
 @scenario
