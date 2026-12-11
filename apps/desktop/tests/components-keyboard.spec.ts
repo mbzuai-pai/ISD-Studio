@@ -1,0 +1,971 @@
+import { expect, type Page, test } from "@playwright/test";
+import {
+	DEV,
+	focused,
+	openGallery,
+	ring,
+	section,
+	type sections,
+} from "./components-page";
+
+// Each component of the gallery operated with the keyboard alone, with real key events, and where focus lands afterwards
+// (docs/design/design-system.md section 8, docs/design/workspace-interaction.md section 11). The dark panel is used throughout:
+// nothing here depends on the theme.
+
+test.use({ baseURL: DEV });
+test.setTimeout(60_000);
+
+test.beforeAll(async ({ browser }) => {
+	const page = await browser.newPage({ baseURL: DEV });
+	await page.goto("/?components");
+	await page.waitForLoadState("networkidle");
+	await page.close();
+});
+
+const DARK = "Dark theme" as const;
+
+/** Press a key, then wait for focus to land where it should: a key that arrives before the last move has landed is lost. */
+async function step(page: Page, key: string, text: string) {
+	await page.keyboard.press(key);
+	await expect
+		.poll(() => focused(page), { message: `${key} → ${text}` })
+		.toMatchObject({ text: expect.stringContaining(text) });
+}
+const tooltip = (page: Page) => page.getByRole("tooltip");
+// The page behind an open menu or dialog is hidden from assistive technology, so this reads the output by structure.
+const said = (page: Page, title: (typeof sections)[number]) =>
+	page
+		.locator(
+			`section[aria-label="${DARK}"] section[aria-label="${title}"] output[aria-label="Last action"]`,
+		)
+		.first();
+
+test.describe("reference chips and peeks", () => {
+	test("a chip is one focus stop, and Enter is a click", async ({ page }) => {
+		await openGallery(page);
+		const chips = section(page, DARK, "Reference chips");
+		const chip = chips.getByRole("button", { name: "RNA-001:35–52" }).first();
+		await chip.focus();
+		await page.keyboard.press("Enter");
+		await expect(said(page, "Reference chips")).toHaveText(
+			"Last action: opened RNA-001:35–52",
+		);
+		await page.keyboard.press("Tab");
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({
+				tag: "button",
+				text: expect.stringContaining("Figure-2"),
+			});
+	});
+
+	test("a peek opens when a navigation key brings focus, never takes focus, and Escape closes it for good", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const chips = section(page, DARK, "Reference chips");
+		const chip = chips.getByRole("button", { name: "RNA-007:35–52" });
+
+		// Focus put there by script (what a closing menu does) opens nothing.
+		await chip.focus();
+		await page.waitForTimeout(500);
+		await expect(tooltip(page)).toHaveCount(0);
+
+		await page.keyboard.press("Shift+Tab");
+		await page.keyboard.press("Tab");
+		await expect(tooltip(page)).toBeVisible();
+		await expect(tooltip(page)).toContainText("Sent as a reference");
+		await expect(chip).toHaveAttribute("aria-describedby", /.+/);
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({
+				text: expect.stringContaining("RNA-007"),
+			});
+
+		await page.keyboard.press("Escape");
+		await expect(tooltip(page)).toHaveCount(0);
+		await page.waitForTimeout(500);
+		await expect(tooltip(page)).toHaveCount(0);
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({
+				text: expect.stringContaining("RNA-007"),
+			});
+
+		// Until focus has moved on: away and back.
+		await page.keyboard.press("Shift+Tab");
+		await page.keyboard.press("Tab");
+		await expect(tooltip(page)).toBeVisible();
+		// And it closes when focus moves under it.
+		await page.keyboard.press("Shift+Tab");
+		await expect(tooltip(page)).toHaveCount(0);
+	});
+
+	test("a peek opens on hover after a delay, stays while the pointer is on it, takes no click, and goes when the pointer does", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const chip = section(page, DARK, "Reference chips").getByRole("button", {
+			name: "RNA-007:35–52",
+		});
+		await chip.hover();
+		await expect(tooltip(page)).toHaveCount(0);
+		await expect(tooltip(page)).toBeVisible();
+		expect(
+			await tooltip(page).evaluate((el) => getComputedStyle(el).pointerEvents),
+		).toBe("none");
+
+		const card = await tooltip(page).boundingBox();
+		if (!card) throw new Error("the peek has no box");
+		const x = card.x + card.width / 2;
+		const y = card.y + 20;
+		await page.mouse.move(x, y, { steps: 8 });
+		await page.waitForTimeout(500);
+		await expect(tooltip(page)).toBeVisible();
+		// The pointer passes through: what is under it is not the card.
+		expect(
+			await page.evaluate(
+				([px, py]) =>
+					document.elementFromPoint(px, py)?.closest('[role="tooltip"]') !==
+					null,
+				[x, y],
+			),
+		).toBe(false);
+		// It never took focus.
+		await expect.poll(() => focused(page)).toBeNull();
+
+		await page.mouse.move(2, 2, { steps: 6 });
+		await expect(tooltip(page)).toHaveCount(0);
+	});
+
+	test("after Escape a hover peek stays closed until the pointer has left and come back", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const chip = section(page, DARK, "Reference chips").getByRole("button", {
+			name: "RNA-007:35–52",
+		});
+		await chip.hover();
+		await expect(tooltip(page)).toBeVisible();
+		await page.keyboard.press("Escape");
+		await expect(tooltip(page)).toHaveCount(0);
+		await page.waitForTimeout(600);
+		await expect(tooltip(page)).toHaveCount(0);
+		await page.mouse.move(2, 2, { steps: 4 });
+		await chip.hover();
+		await expect(tooltip(page)).toBeVisible();
+	});
+
+	test("focus handed back by a menu does not open the peek, and opening the menu closes it", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const peeks = section(page, DARK, "Peek card");
+		const button = peeks.getByRole("button", {
+			name: "Resource with a peek and a menu",
+		});
+		await button.focus();
+		await page.keyboard.press("Shift+Tab");
+		await page.keyboard.press("Tab");
+		await expect(tooltip(page)).toBeVisible();
+
+		await page.keyboard.press("Enter");
+		const menu = page.getByRole("menu", { name: "Resource actions" });
+		await expect(menu).toBeVisible();
+		await expect(tooltip(page)).toHaveCount(0);
+
+		await page.keyboard.press("Escape");
+		await expect(menu).toHaveCount(0);
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({
+				text: "Resource with a peek and a menu",
+			});
+		await page.waitForTimeout(600);
+		await expect(tooltip(page)).toHaveCount(0);
+
+		// Choosing an item hands focus back as well.
+		await page.keyboard.press("Enter");
+		await expect(menu).toBeVisible();
+		await page.keyboard.press("Enter");
+		await expect(said(page, "Peek card")).toHaveText(
+			"Last action: Open (peek and menu)",
+		);
+		await page.waitForTimeout(600);
+		await expect(tooltip(page)).toHaveCount(0);
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({
+				text: "Resource with a peek and a menu",
+			});
+	});
+
+	test("removing a chip moves focus to the next chip, else the previous one, else the heading", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const chips = section(page, DARK, "Reference chips");
+		const tray = chips.locator("section").filter({
+			has: page.getByRole("heading", { name: "Context" }),
+		});
+		const remove = (label: string) =>
+			tray.getByRole("button", { name: `Remove ${label} from the message` });
+
+		// The middle one: the next takes focus.
+		await remove("Figure-2").focus();
+		await page.keyboard.press("Enter");
+		await expect(tray.getByRole("listitem")).toHaveCount(2);
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({
+				tag: "button",
+				text: expect.stringContaining("rfam-pilot.csv"),
+			});
+		expect((await ring(page.locator(":focus"))).style).toBe("solid");
+
+		// The last one: the previous takes focus.
+		await remove("rfam-pilot.csv").focus();
+		await page.keyboard.press("Enter");
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({
+				tag: "button",
+				text: expect.stringContaining("RNA-001:35–52"),
+			});
+
+		// The only one: the tray's heading, never the page.
+		await remove("RNA-001:35–52").focus();
+		await page.keyboard.press("Enter");
+		await expect(
+			tray.getByText("Nothing is attached to this message."),
+		).toBeVisible();
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({ tag: "h3", text: "Context" });
+		expect((await ring(page.locator(":focus"))).style).toBe("solid");
+	});
+});
+
+test.describe("tab strip", () => {
+	test("one tab stop; arrows, Home and End move focus and wrap; Enter selects", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const strip = section(page, DARK, "Tab strip").getByRole("tablist", {
+			name: "Canvas tabs",
+			exact: true,
+		});
+		await expect(strip.locator('[role="tab"][tabindex="0"]')).toHaveCount(1);
+		await expect(strip.locator('[role="tab"][tabindex="-1"]')).toHaveCount(3);
+
+		await strip.getByRole("tab", { name: /rfam-pilot/ }).focus();
+		await page.keyboard.press("ArrowRight");
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({
+				role: "tab",
+				text: expect.stringContaining("RNA-001"),
+			});
+		// Moving focus does not select.
+		await expect(
+			strip.getByRole("tab", { name: /rfam-pilot/ }),
+		).toHaveAttribute("aria-selected", "true");
+		await page.keyboard.press("ArrowLeft");
+		await page.keyboard.press("ArrowLeft");
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({
+				text: expect.stringContaining("Run 7"),
+			});
+		await page.keyboard.press("ArrowRight");
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({
+				text: expect.stringContaining("rfam-pilot"),
+			});
+		await page.keyboard.press("End");
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({
+				text: expect.stringContaining("Run 7"),
+			});
+		await page.keyboard.press("Home");
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({
+				text: expect.stringContaining("rfam-pilot"),
+			});
+
+		await page.keyboard.press("ArrowRight");
+		await page.keyboard.press("Enter");
+		await expect(strip.getByRole("tab", { name: /RNA-001/ })).toHaveAttribute(
+			"aria-selected",
+			"true",
+		);
+		await expect(strip.locator('[role="tab"][tabindex="0"]')).toHaveCount(1);
+		// Tab leaves the strip for what follows it, not for the next tab.
+		await page.keyboard.press("Tab");
+		expect(
+			await strip.evaluate((el) => el.contains(document.activeElement)),
+		).toBe(false);
+	});
+
+	test("Delete closes the tab; focus goes to the next tab, else the previous, else the strip", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const strip = section(page, DARK, "Tab strip").getByRole("tablist", {
+			name: "Canvas tabs",
+			exact: true,
+		});
+		await strip.getByRole("tab", { name: /RNA-001/ }).focus();
+		await page.keyboard.press("Delete");
+		await expect(strip.getByRole("tab")).toHaveCount(3);
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({
+				role: "tab",
+				text: expect.stringContaining("Figure-2"),
+			});
+		expect((await ring(page.locator(":focus"))).style).toBe("solid");
+
+		await page.keyboard.press("End");
+		await page.keyboard.press("Delete");
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({
+				role: "tab",
+				text: expect.stringContaining("Figure-2"),
+			});
+
+		await page.keyboard.press("Delete");
+		await page.keyboard.press("Delete");
+		await expect(strip.getByRole("tab")).toHaveCount(0);
+		await expect.poll(() => focused(page)).toMatchObject({ role: "tablist" });
+		expect((await ring(page.locator(":focus"))).style).toBe("solid");
+	});
+
+	test("the close button is there for the pointer: 24 px, outside the tab order, and says when edits are unsaved", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const strip = section(page, DARK, "Tab strip").getByRole("tablist", {
+			name: "Canvas tabs",
+			exact: true,
+		});
+		const close = strip.getByRole("button", {
+			name: "Close RNA-001, unsaved changes",
+		});
+		await expect(close).toHaveAttribute("tabindex", "-1");
+		const box = await close.boundingBox();
+		expect(box?.width).toBe(24);
+		expect(box?.height).toBe(24);
+		// Unsaved edits show a filled dot that gives way to the × when the tab is pointed at.
+		const dot = close.locator("span");
+		await expect(dot).toBeVisible();
+		await strip.getByRole("tab", { name: /RNA-001/ }).hover();
+		await expect(dot).toBeHidden();
+		await strip
+			.getByRole("button", { name: "Close RNA-001, unsaved changes" })
+			.click();
+		await expect(strip.getByRole("tab", { name: /RNA-001/ })).toHaveCount(0);
+	});
+
+	test("the Menu key and Shift+F10 open the tab's menu; it says who opened the tab and holds Close and the moves", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const tabs = section(page, DARK, "Tab strip");
+		const strip = tabs.getByRole("tablist", {
+			name: "Canvas tabs",
+			exact: true,
+		});
+		const figure = strip.getByRole("tab", { name: /Figure-2/ });
+		const menu = page.getByRole("menu", { name: "Figure-2, tab menu" });
+
+		await figure.focus();
+		await page.keyboard.press("ContextMenu");
+		await expect(menu).toBeVisible();
+		await expect(menu.getByText("Opened by Agent · s1")).toBeVisible();
+		for (const item of [
+			"Close",
+			"Close other tabs",
+			"Split to the right",
+			"Move to a new group",
+		])
+			await expect(
+				menu.getByRole("menuitem", { name: item, exact: true }),
+			).toBeVisible();
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({
+				role: "menuitem",
+				text: expect.stringContaining("Close"),
+			});
+		// The shortcut is shown for the platform and announced as the item's key shortcut.
+		await expect(
+			menu.getByRole("menuitem", { name: "Close", exact: true }),
+		).toHaveAttribute("aria-keyshortcuts", /W$/);
+
+		// Arrow keys wrap.
+		await step(page, "ArrowUp", "Move to a new group");
+		await step(page, "ArrowDown", "Close");
+
+		await page.keyboard.press("Escape");
+		await expect(menu).toHaveCount(0);
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({
+				role: "tab",
+				text: expect.stringContaining("Figure-2"),
+			});
+
+		await page.keyboard.press("Shift+F10");
+		await expect(menu).toBeVisible();
+		await step(page, "ArrowDown", "Close other tabs");
+		await step(page, "ArrowDown", "Split to the right");
+		await page.keyboard.press("Enter");
+		await expect(said(page, "Tab strip")).toHaveText(
+			"Last action: split t3 to the right",
+		);
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({
+				role: "tab",
+				text: expect.stringContaining("Figure-2"),
+			});
+	});
+
+	test("Close in the tab's menu closes it and focus goes to the next tab; Close other tabs says why it cannot when it cannot", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const strip = section(page, DARK, "Tab strip").getByRole("tablist", {
+			name: "Canvas tabs",
+			exact: true,
+		});
+		await strip.getByRole("tab", { name: /RNA-001/ }).focus();
+		await page.keyboard.press("ContextMenu");
+		await expect(
+			page.getByRole("menu", { name: "RNA-001, tab menu" }),
+		).toBeVisible();
+		await page.keyboard.press("Enter");
+		await expect(strip.getByRole("tab")).toHaveCount(3);
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({
+				role: "tab",
+				text: expect.stringContaining("Figure-2"),
+			});
+
+		// Close other tabs: one tab is left and has focus.
+		await expect(page.getByRole("menu")).toHaveCount(0);
+		await page.keyboard.press("ContextMenu");
+		await expect(
+			page.getByRole("menu", { name: "Figure-2, tab menu" }),
+		).toBeVisible();
+		await step(page, "ArrowDown", "Close other tabs");
+		await page.keyboard.press("Enter");
+		await expect(strip.getByRole("tab")).toHaveCount(1);
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({
+				role: "tab",
+				text: expect.stringContaining("Figure-2"),
+			});
+
+		// Now it cannot: the item stays, can be reached, and says why in its place.
+		await expect(page.getByRole("menu")).toHaveCount(0);
+		await page.keyboard.press("ContextMenu");
+		const menu = page.getByRole("menu", { name: "Figure-2, tab menu" });
+		await expect(menu).toBeVisible();
+		await step(page, "ArrowDown", "Close other tabs");
+		const others = menu.getByRole("menuitem", { name: /Close other tabs/ });
+		await expect(others).toHaveAttribute("aria-disabled", "true");
+		await expect(others).toContainText("No other tabs");
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({
+				text: expect.stringContaining("Close other tabs"),
+			});
+		await page.keyboard.press("Enter");
+		await expect(menu).toBeVisible();
+		// The tabs are hidden from assistive technology while the menu is open, so they are counted by structure.
+		await expect(
+			page.locator(
+				`section[aria-label="${DARK}"] [role="tablist"][aria-label="Canvas tabs"] [role="tab"]`,
+			),
+		).toHaveCount(1);
+	});
+
+	test("too many tabs scroll, and a menu lists them all; choosing one brings it into view", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const narrow = section(page, DARK, "Tab strip")
+			.locator('[data-slot="tab-strip"]')
+			.filter({
+				has: page.getByRole("tablist", { name: "Narrow canvas tabs" }),
+			});
+		const strip = narrow.getByRole("tablist", { name: "Narrow canvas tabs" });
+		const button = narrow.getByRole("button", { name: "List all tabs" });
+		await expect(button).toBeVisible();
+		// A tab that is out of sight and not yet looked at puts a dot on the button, with words.
+		await expect(
+			button.getByRole("img", {
+				name: "a tab in the list has not been looked at",
+			}),
+		).toBeVisible();
+
+		// From the selected tab, Tab goes to the button.
+		await strip.getByRole("tab", { name: /rfam-pilot/ }).focus();
+		await page.keyboard.press("Tab");
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({ text: "List all tabs" });
+		await expect(button).toHaveAttribute("aria-haspopup", "menu");
+
+		await page.keyboard.press("Enter");
+		const menu = page.getByRole("menu", { name: "All tabs" });
+		await expect(menu).toBeVisible();
+		await expect(menu.getByRole("menuitemcheckbox")).toHaveCount(10);
+		await expect(
+			menu.getByRole("menuitemcheckbox", { name: /rfam-pilot/ }),
+		).toHaveAttribute("aria-checked", "true");
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({ role: "menuitemcheckbox" });
+		await page.keyboard.press("End");
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({ text: expect.stringContaining("Job 14") });
+		await page.keyboard.press("Enter");
+		const job = strip.getByRole("tab", { name: /Job 14/ });
+		await expect(job).toHaveAttribute("aria-selected", "true");
+		await expect
+			.poll(async () => {
+				const [tab, list] = await Promise.all([
+					job.boundingBox(),
+					strip.boundingBox(),
+				]);
+				if (!tab || !list) return false;
+				return (
+					tab.x >= list.x - 1 && tab.x + tab.width <= list.x + list.width + 1
+				);
+			})
+			.toBe(true);
+	});
+});
+
+test.describe("menus", () => {
+	test("a dropdown opens from the keyboard, moves and wraps, finds by typing, and gives focus back", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const menus = section(page, DARK, "Menu");
+		const trigger = menus.getByRole("button", { name: "Dataset actions" });
+		const menu = page.getByRole("menu", { name: "Dataset actions" });
+		await trigger.focus();
+		await page.keyboard.press("Enter");
+		await expect(menu).toBeVisible();
+		// While a menu is open the page behind it is hidden from assistive technology, the trigger included.
+		await expect(
+			page.locator('button[aria-haspopup="menu"][aria-expanded="true"]'),
+		).toHaveText("Dataset actions");
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({
+				role: "menuitem",
+				text: expect.stringContaining("Open"),
+			});
+		await expect(menu.getByText("Dataset", { exact: true })).toBeVisible();
+
+		const order = [
+			"Rename…",
+			"Wrap long lines",
+			"Show gridlines",
+			"Export…",
+			"Remove…",
+			"Open",
+		];
+		for (const name of order) {
+			await page.keyboard.press("ArrowDown");
+			await expect
+				.poll(() => focused(page), { message: name })
+				.toMatchObject({
+					text: expect.stringContaining(name),
+				});
+		}
+		await page.keyboard.press("End");
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({
+				text: expect.stringContaining("Remove…"),
+			});
+		await page.keyboard.press("Home");
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({
+				text: expect.stringContaining("Open"),
+			});
+		await page.keyboard.press("r");
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({
+				text: expect.stringContaining("Rename…"),
+			});
+
+		// A shortcut is shown as the platform writes it and announced as the item's key shortcut.
+		await expect(menu.getByRole("menuitem", { name: "Open" })).toHaveAttribute(
+			"aria-keyshortcuts",
+			"Enter",
+		);
+		await expect(
+			menu.getByRole("menuitem", { name: /Remove/ }),
+		).toHaveAttribute("aria-keyshortcuts", /^(Control|Meta)\+Backspace$/);
+		await expect(
+			menu.getByText(/^(⌘Backspace|Ctrl\+Backspace)$/),
+		).toBeVisible();
+
+		await page.keyboard.press("Escape");
+		await expect(menu).toHaveCount(0);
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({ text: "Dataset actions" });
+	});
+
+	test("an item that is unavailable says why in its place, can be reached, and does nothing", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const menus = section(page, DARK, "Menu");
+		await menus.getByRole("button", { name: "Dataset actions" }).focus();
+		await page.keyboard.press("Enter");
+		const menu = page.getByRole("menu", { name: "Dataset actions" });
+		await expect(menu).toBeVisible();
+		await expect.poll(() => focused(page)).toMatchObject({ role: "menuitem" });
+		await step(page, "End", "Remove…");
+		await step(page, "ArrowUp", "Export…");
+		const item = menu.getByRole("menuitem", { name: /Export…/ });
+		await expect(item).toHaveAttribute("aria-disabled", "true");
+		await expect(item).toContainText("Nothing selected");
+		await page.keyboard.press("Enter");
+		await expect(menu).toBeVisible();
+		await expect(said(page, "Menu")).toHaveText("Last action: none");
+	});
+
+	test("a check item has aria-checked and a bar, and choosing an item reaches the host", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const menus = section(page, DARK, "Menu");
+		const trigger = menus.getByRole("button", { name: "Dataset actions" });
+		await trigger.focus();
+		await page.keyboard.press("Enter");
+		const wrap = page.getByRole("menuitemcheckbox", {
+			name: "Wrap long lines",
+		});
+		await expect(wrap).toHaveAttribute("aria-checked", "true");
+		await expect.poll(() => focused(page)).toMatchObject({ role: "menuitem" });
+		expect(
+			await wrap.evaluate((el) => getComputedStyle(el).boxShadow),
+		).toContain("inset");
+		await expect(
+			page.getByRole("menuitemcheckbox", { name: "Show gridlines" }),
+		).toHaveAttribute("aria-checked", "false");
+		await step(page, "ArrowDown", "Rename…");
+		await step(page, "ArrowDown", "Wrap long lines");
+		await page.keyboard.press("Space");
+		// Reopen: the choice was kept.
+		await expect(page.getByRole("menu")).toHaveCount(0);
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({ text: "Dataset actions" });
+		await page.keyboard.press("Enter");
+		await expect(
+			page.getByRole("menuitemcheckbox", { name: "Wrap long lines" }),
+		).toHaveAttribute("aria-checked", "false");
+		await expect.poll(() => focused(page)).toMatchObject({ role: "menuitem" });
+		await page.keyboard.press("Enter");
+		await expect(said(page, "Menu")).toHaveText("Last action: Open");
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({ text: "Dataset actions" });
+	});
+
+	test("loading, empty and error menus", async ({ page }) => {
+		await openGallery(page);
+		const menus = section(page, DARK, "Menu");
+
+		await menus.getByRole("button", { name: "Loading menu" }).click();
+		const loading = page.getByRole("menu", { name: "Loading menu" });
+		await expect(
+			loading.getByRole("status", { name: "Loading" }),
+		).toBeVisible();
+		// The skeleton shows after 200 ms.
+		await expect(loading.locator(".animate-pulse")).toHaveCount(3);
+		await page.keyboard.press("Escape");
+
+		await menus.getByRole("button", { name: "Empty menu" }).click();
+		const empty = page.getByRole("menu", { name: "Empty menu" });
+		await expect(empty.getByText("No sessions yet.")).toBeVisible();
+		await empty.getByRole("menuitem", { name: "New session" }).click();
+		await expect(said(page, "Menu")).toHaveText("Last action: New session");
+
+		await menus.getByRole("button", { name: "Menu that failed" }).click();
+		const failed = page.getByRole("menu", { name: "Menu that failed" });
+		await expect(failed.getByRole("alert")).toHaveText(
+			"The session list could not be read.",
+		);
+		await failed.getByRole("menuitem", { name: "Retry" }).click();
+		await expect(said(page, "Menu")).toHaveText("Last action: Retry");
+	});
+
+	test("a context menu opens from the secondary click, the Menu key and Shift+F10, and gives focus back", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const row = section(page, DARK, "Menu").getByRole("button", {
+			name: "rfam-pilot.csv",
+		});
+		const menu = page.getByRole("menu", { name: "Row actions" });
+		await row.click({ button: "right" });
+		await expect(menu).toBeVisible();
+		await page.keyboard.press("Escape");
+		await expect(menu).toHaveCount(0);
+
+		await row.focus();
+		await page.keyboard.press("ContextMenu");
+		await expect(menu).toBeVisible();
+		await expect.poll(() => focused(page)).toMatchObject({ role: "menuitem" });
+		await page.keyboard.press("Escape");
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({ text: "rfam-pilot.csv" });
+
+		await page.keyboard.press("Shift+F10");
+		await expect(menu).toBeVisible();
+		await page.keyboard.press("Escape");
+		await expect(menu).toHaveCount(0);
+	});
+});
+
+test.describe("confirm dialog", () => {
+	test("the safe choice has focus and its ring; Tab stays inside; Escape is the safe choice and focus goes back", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const dialogs = section(page, DARK, "Confirm dialog");
+		const opener = dialogs.getByRole("button", { name: "Stop a job…" });
+		await opener.click();
+		const dialog = page.getByRole("dialog", { name: "Stop job 14?" });
+		await expect(dialog).toBeVisible();
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({
+				tag: "button",
+				text: "Keep running",
+			});
+		expect((await ring(page.locator(":focus"))).style).toBe("solid");
+		// What will happen, to what, and whether it can be undone.
+		await expect(dialog).toHaveAccessibleDescription(
+			/Job 14 · Train probe.*The job stops now.*cannot be resumed/s,
+		);
+
+		for (let n = 0; n < 6; n++) {
+			await page.keyboard.press("Tab");
+			expect(
+				await page.evaluate(
+					() => !!document.activeElement?.closest('[role="dialog"]'),
+				),
+			).toBe(true);
+		}
+		await page.keyboard.press("Escape");
+		await expect(dialog).toHaveCount(0);
+		await expect(said(page, "Confirm dialog")).toHaveText(
+			"Last action: kept (stop)",
+		);
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({ text: "Stop a job…" });
+	});
+
+	test("Enter on the first button, and a press outside, are the safe choice", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const dialogs = section(page, DARK, "Confirm dialog");
+		await dialogs.getByRole("button", { name: "Remove an artifact…" }).focus();
+		await page.keyboard.press("Enter");
+		const dialog = page.getByRole("dialog", {
+			name: "Remove notes.md from this project?",
+		});
+		await expect(dialog).toBeVisible();
+		await expect(dialog).toContainText("This cannot be undone.");
+		await expect.poll(() => focused(page)).toMatchObject({ text: "Keep it" });
+		await page.keyboard.press("Enter");
+		await expect(dialog).toHaveCount(0);
+		await expect(said(page, "Confirm dialog")).toHaveText(
+			"Last action: kept (remove)",
+		);
+
+		await dialogs.getByRole("button", { name: "Replace a version…" }).click();
+		await expect(
+			page.getByRole("dialog", { name: /Replace Figure-2 v3/ }),
+		).toBeVisible();
+		// A press on the scrim, outside the dialog, once the dialog is ready: the safe choice has focus.
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({ tag: "button", text: expect.any(String) });
+		await page.waitForTimeout(100);
+		await page.mouse.click(4, 4);
+		await expect(page.getByRole("dialog")).toHaveCount(0);
+		await expect(said(page, "Confirm dialog")).toHaveText(
+			"Last action: kept (replace)",
+		);
+	});
+
+	test("confirming runs: it shows it is working, ignores Escape meanwhile, says what failed, and retries", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const dialogs = section(page, DARK, "Confirm dialog");
+		const opener = dialogs.getByRole("button", { name: "Stop a job…" });
+		await opener.focus();
+		await page.keyboard.press("Enter");
+		const dialog = page.getByRole("dialog", { name: "Stop job 14?" });
+		await page.keyboard.press("Tab");
+		await expect.poll(() => focused(page)).toMatchObject({ text: "Stop job" });
+		await page.keyboard.press("Enter");
+		const confirm = dialog.getByRole("button", { name: /Stop job|Retry/ });
+		await expect(confirm).toHaveAttribute("aria-busy", "true");
+		await page.keyboard.press("Escape");
+		await expect(dialog).toBeVisible();
+
+		await expect(dialog.getByRole("alert")).toHaveText(
+			"Job 14 did not answer. It may still be running.",
+		);
+		await expect(dialog.getByRole("button", { name: "Retry" })).toBeVisible();
+		await expect.poll(() => focused(page)).toMatchObject({ text: "Retry" });
+		await page.keyboard.press("Enter");
+		await expect(dialog).toHaveCount(0);
+		await expect(said(page, "Confirm dialog")).toHaveText(
+			"Last action: confirmed (stop)",
+		);
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({ text: "Stop a job…" });
+	});
+});
+
+test.describe("list rows", () => {
+	const explorer = (page: Page) =>
+		section(page, DARK, "List row").getByRole("listbox", { name: "Explorer" });
+
+	test("one tab stop on the current row; arrows, Home and End move and wrap; Enter opens", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const list = explorer(page);
+		await expect(list.locator('[role="option"][tabindex="0"]')).toHaveCount(1);
+		await expect(list.locator('[role="option"][tabindex="0"]')).toContainText(
+			"rfam-pilot.csv",
+		);
+		await list.getByRole("option").first().focus();
+		await page.keyboard.press("ArrowUp");
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({
+				role: "option",
+				text: expect.stringContaining("Job 14"),
+			});
+		await page.keyboard.press("ArrowDown");
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({
+				text: expect.stringContaining("rfam-pilot.csv"),
+			});
+		await page.keyboard.press("End");
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({
+				text: expect.stringContaining("Job 14"),
+			});
+		await page.keyboard.press("Home");
+		await page.keyboard.press("ArrowDown");
+		await page.keyboard.press("ArrowDown");
+		await page.keyboard.press("Enter");
+		const figure = list.getByRole("option", { name: /^Figure-2/ });
+		await expect(figure).toHaveAttribute("aria-selected", "true");
+		await expect(figure).toHaveAttribute("aria-current", "true");
+		await expect(said(page, "List row")).toHaveText(
+			"Last action: opened Figure-2",
+		);
+		// The tab stop follows the focus: Tab out and Shift+Tab back lands on the same row.
+		await page.keyboard.press("Tab");
+		await page.keyboard.press("Shift+Tab");
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({
+				text: expect.stringContaining("Figure-2"),
+			});
+		await expect(list.locator('[role="option"][tabindex="0"]')).toHaveCount(1);
+	});
+
+	test("Delete removes a row; focus goes to the next row, else the previous, else the list", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const list = explorer(page);
+		await list.getByRole("option", { name: /^Figure-2/ }).focus();
+		await page.keyboard.press("Delete");
+		await expect(list.getByRole("option")).toHaveCount(5);
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({
+				text: expect.stringContaining("umap-embedding.csv"),
+			});
+		expect((await ring(page.locator(":focus"))).style).toBe("solid");
+
+		await page.keyboard.press("End");
+		await page.keyboard.press("Delete");
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({
+				text: expect.stringContaining("notes.md"),
+			});
+
+		for (let n = 0; n < 4; n++) await page.keyboard.press("Delete");
+		const group = section(page, DARK, "List row").getByRole("group", {
+			name: "Explorer",
+		});
+		await expect(group.getByText("Nothing is open here.")).toBeVisible();
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({
+				role: "group",
+				text: "Explorer",
+			});
+		expect((await ring(page.locator(":focus"))).style).toBe("solid");
+	});
+
+	test("loading, empty and error", async ({ page }) => {
+		await openGallery(page);
+		const rows = section(page, DARK, "List row");
+		const loading = rows.getByRole("group", { name: "Loading list" });
+		await expect(loading).toHaveAttribute("aria-busy", "true");
+		await expect(loading.locator(".animate-pulse")).toHaveCount(3);
+		await expect(
+			rows
+				.getByRole("group", { name: "Empty list" })
+				.getByText(
+					"No history yet. Changes appear here when somebody makes one.",
+				),
+		).toBeVisible();
+		const failed = rows.getByRole("group", { name: "List that failed" });
+		await expect(failed.getByRole("alert")).toHaveText(
+			"History could not be read: the project folder is locked.",
+		);
+		await expect(failed.getByRole("button", { name: "Retry" })).toBeVisible();
+	});
+});
