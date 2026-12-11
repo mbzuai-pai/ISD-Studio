@@ -395,8 +395,10 @@ export function PeekCard({
 		[clearTimers, stopSettling, close],
 	);
 
-	// While open: where the pointer is, what moved, what was pressed.
-	useEffect(() => {
+	// While open: where the pointer is, what moved, what was pressed. A layout effect, like the placing of the card: it runs
+	// before the frame in which the card is first seen, so that an Escape pressed the moment the card appears is heard (in a
+	// passive effect, which runs after that frame, nothing listened in between).
+	useLayoutEffect(() => {
 		if (!open) return;
 		const onMove = (event: PointerEvent) => {
 			if (opener.current !== "pointer" || selecting.current) return;

@@ -810,6 +810,46 @@ test.describe("reference chips and peeks", () => {
 		await expect(tooltip(page)).toBeVisible();
 	});
 
+	test("an Escape pressed in the frame in which a hover peek first appears closes it", async ({
+		page,
+	}) => {
+		await page.clock.install();
+		await openGallery(page);
+		const chip = section(page, DARK, "Reference chips").getByRole("button", {
+			name: "RNA-007:35–52",
+		});
+		// The page presses Escape itself, in the first task that sees the card in the document: the card is placed and shown
+		// by then (that is in the commit), and the effects that run after the frame have not run. A peek that listens for
+		// Escape only from such an effect has not heard it.
+		await page.evaluate(() => {
+			const seen = window as unknown as { escapedAtFirstSight?: boolean };
+			const watch = new MutationObserver(() => {
+				const card = document.querySelector('[role="tooltip"]');
+				if (!card) return;
+				watch.disconnect();
+				seen.escapedAtFirstSight = true;
+				window.dispatchEvent(
+					new KeyboardEvent("keydown", {
+						key: "Escape",
+						bubbles: true,
+						cancelable: true,
+					}),
+				);
+			});
+			watch.observe(document.body, { childList: true, subtree: true });
+		});
+		await chip.hover();
+		await page.waitForFunction(
+			() =>
+				(window as unknown as { escapedAtFirstSight?: boolean })
+					.escapedAtFirstSight === true,
+		);
+		await expect(tooltip(page)).toHaveCount(0);
+		// And it stays closed: Escape held it back, the pointer has not left.
+		await page.clock.fastForward(600);
+		await expect(tooltip(page)).toHaveCount(0);
+	});
+
 	test("focus handed back by a menu does not open the peek, and opening the menu closes it", async ({
 		page,
 	}) => {
