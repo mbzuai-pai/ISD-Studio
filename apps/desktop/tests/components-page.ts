@@ -137,10 +137,9 @@ export function probe(root: Locator): Promise<Probes> {
 				layers: layersOf(el.parentElement),
 			});
 		}
-		// Selection and state bars (a selected row, the selected tab, a chip that follows, a pinned chip, a checked
-		// menu item) are a pseudo-element drawn over the part's own ground, never a shadow, so that forced colours keeps them.
+		// Selection and state bars (a selected row, the selected tab, a chip that follows, a pinned chip) are a pseudo-element drawn over the part's own ground, never a shadow, so that forced colours keeps them.
 		for (const el of rootElement.querySelectorAll(
-			'[role="option"][aria-selected="true"], [data-selected], [data-slot="ref-chip"][data-following], [aria-pressed="true"], [role="menuitemcheckbox"][aria-checked="true"]',
+			'[role="option"][aria-selected="true"], [data-selected], [data-slot="ref-chip"][data-following], [aria-pressed="true"]',
 		)) {
 			if (!visible(el)) continue;
 			const bar = (["::before", "::after"] as const)

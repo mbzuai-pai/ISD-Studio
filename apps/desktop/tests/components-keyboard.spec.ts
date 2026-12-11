@@ -386,7 +386,7 @@ test.describe("tab strip", () => {
 		await figure.focus();
 		await page.keyboard.press("ContextMenu");
 		await expect(menu).toBeVisible();
-		await expect(menu.getByText("Opened by Agent 1")).toBeVisible();
+		await expect(menu.getByText("Figure-2 · opened by Agent 1")).toBeVisible();
 		for (const item of [
 			"Close",
 			"Close other tabs",
@@ -654,7 +654,7 @@ test.describe("menus", () => {
 		await expect(said(page, "Menu")).toHaveText("Last action: none");
 	});
 
-	test("a check item has aria-checked and a bar, and choosing an item reaches the host", async ({
+	test("a check item has aria-checked and a check glyph when it is on and nothing when it is off, and choosing an item reaches the host", async ({
 		page,
 	}) => {
 		await openGallery(page);
@@ -667,19 +667,14 @@ test.describe("menus", () => {
 		});
 		await expect(wrap).toHaveAttribute("aria-checked", "true");
 		await expect.poll(() => focused(page)).toMatchObject({ role: "menuitem" });
-		// The bar on a checked item is a pseudo-element, 2 px wide and the item's full height.
-		expect(
-			await wrap.evaluate((el) => {
-				const bar = getComputedStyle(el, "::before");
-				return [
-					bar.content !== "none",
-					bar.width,
-					Math.abs(
-						Number.parseFloat(bar.height) - el.getBoundingClientRect().height,
-					) < 1,
-				];
-			}),
-		).toEqual([true, "2px", true]);
+		// On: a check glyph. Off: nothing in its place. Never a bar on the item's edge.
+		const glyphs = (name: string) =>
+			page.getByRole("menuitemcheckbox", { name }).evaluate((el) => ({
+				svgs: el.querySelectorAll("svg").length,
+				bar: getComputedStyle(el, "::before").content,
+			}));
+		expect(await glyphs("Wrap long lines")).toEqual({ svgs: 1, bar: "none" });
+		expect(await glyphs("Show gridlines")).toEqual({ svgs: 0, bar: "none" });
 		await expect(
 			page.getByRole("menuitemcheckbox", { name: "Show gridlines" }),
 		).toHaveAttribute("aria-checked", "false");

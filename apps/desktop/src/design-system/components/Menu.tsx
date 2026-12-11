@@ -1,12 +1,12 @@
 // Menus: a dropdown from a button and a context menu from a row or a tab (docs/design/design-system.md, sections 5.4, 6 and
 // 8). Both draw the same entries on Radix's menu primitives, which bring the arrow keys, Home, End, type-ahead, the roving
 // focus and the focus return. This file adds what the design system asks of them: the shortcut hint written for the
-// person's platform, a check item that has a bar as well as `aria-checked`, an item that is unavailable and says why in its
-// place, and the loading, empty and error states.
+// person's platform (at least 12 px), a check item that shows a check glyph while it is on and nothing in its place while it
+// is off (no bar), an item that is unavailable and says why under its label, and the loading, empty and error states.
 import * as ContextPrimitive from "@radix-ui/react-context-menu";
 import * as DropdownPrimitive from "@radix-ui/react-dropdown-menu";
 import { Slot } from "@radix-ui/react-slot";
-import type { LucideIcon } from "lucide-react";
+import { Check, type LucideIcon } from "lucide-react";
 import type * as React from "react";
 import { cn } from "@/lib/utils";
 import { detectPlatform, formatShortcut, parseShortcut } from "../shortcuts";
@@ -20,7 +20,7 @@ type EntryBase = {
 	icon?: LucideIcon;
 	/** In the document's notation (`Mod+W`); shown as `⌘W` or `Ctrl+W`, and announced as the item's key shortcut. */
 	shortcut?: string;
-	/** Why the entry cannot be used now. The entry stays in the menu and can be reached, and the reason is written in its place. */
+	/** Why the entry cannot be used now. The entry stays in the menu and can be reached, and the reason stands under its label in quieter words. */
 	unavailable?: string;
 	/** After the label: a dot, a count. */
 	trailing?: React.ReactNode;
@@ -39,7 +39,7 @@ export type MenuEntry =
 			onCheckedChange?: (checked: boolean) => void;
 	  })
 	| { type: "separator"; id: string }
-	/** A heading that names what follows ("Opened by Agent 1"). Not an item: it takes no focus. */
+	/** A heading that names what follows ("Run 7 · opened by Agent 1"). Not an item: it takes no focus. */
 	| { type: "heading"; id: string; label: string };
 
 export type MenuStatus = "ready" | "loading" | "empty" | "error";
@@ -74,10 +74,9 @@ const platformKeys = (shortcut: string) => {
 };
 
 const itemClass = cn(
-	"relative flex min-h-[30px] cursor-default select-none items-center gap-2 rounded-sm px-2.5 text-sm text-chalk",
+	"relative flex min-h-[30px] cursor-default select-none items-center gap-2 rounded-sm px-2.5 py-0.5 text-sm text-chalk",
 	"data-[highlighted]:bg-ink-3",
 	"aria-disabled:text-quiet",
-	"data-[state=checked]:font-medium data-[state=checked]:before:absolute data-[state=checked]:before:inset-y-0 data-[state=checked]:before:left-0 data-[state=checked]:before:w-[2px] data-[state=checked]:before:bg-select data-[state=checked]:before:content-[''] forced-colors:data-[state=checked]:before:bg-[color:Highlight]",
 );
 
 function Entry({ entry, P }: { entry: MenuEntry; P: Primitive }) {
@@ -104,16 +103,31 @@ function Entry({ entry, P }: { entry: MenuEntry; P: Primitive }) {
 	};
 	const body = (
 		<>
-			{Icon && <Icon aria-hidden className="size-4 shrink-0 text-quiet" />}
-			<span className="min-w-0 flex-1 truncate">{entry.label}</span>
-			{unavailable && (
-				<span className="shrink-0 text-xs text-quiet">{entry.unavailable}</span>
+			{entry.type === "check" && (
+				// The check glyph while it is on, and an empty place of the same width while it is off, so that labels line up.
+				<span className="inline-flex size-4 shrink-0 items-center justify-center">
+					<P.ItemIndicator>
+						<Check aria-hidden className="size-4" />
+					</P.ItemIndicator>
+				</span>
 			)}
+			{Icon && <Icon aria-hidden className="size-4 shrink-0 text-quiet" />}
+			<span className="min-w-0 flex-1">
+				<span className="block truncate">{entry.label}</span>
+				{unavailable && (
+					<span
+						data-slot="menu-reason"
+						className="block text-xs font-normal text-quiet"
+					>
+						{entry.unavailable}
+					</span>
+				)}
+			</span>
 			{entry.trailing}
 			{entry.shortcut && (
 				<kbd
 					aria-hidden
-					className="ml-2 shrink-0 rounded-xs border border-line-2 px-1 font-mono text-2xs font-normal text-quiet"
+					className="ml-2 shrink-0 rounded-xs border border-line-2 px-1 font-mono text-xs font-normal text-quiet"
 				>
 					{formatShortcut(entry.shortcut)}
 				</kbd>

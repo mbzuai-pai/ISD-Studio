@@ -174,7 +174,7 @@ export function TabStrip({
 		{
 			type: "heading",
 			id: "opened",
-			label: `Opened by ${tab.openedBy ? actorLabel(tab.openedBy) : "You"}`,
+			label: `${tab.name} · opened by ${tab.openedBy ? actorLabel(tab.openedBy) : "You"}`,
 		},
 		{
 			id: "close",

@@ -806,11 +806,30 @@ for (const { name } of themes) {
 			).toBeVisible();
 			const menu = await probe(overlay(page, name));
 			expect(failures(menu)).toEqual([]);
+			// The check glyph is drawn in the system's text colour, and there is no bar.
 			expect(
 				menu.graphics.filter((g) =>
 					/^bar of div "Wrap long lines"/.test(g.what),
 				),
+			).toHaveLength(0);
+			expect(
+				menu.graphics.filter((g) =>
+					/^glyph in .*"Wrap long lines"/.test(g.what),
+				),
 			).toHaveLength(1);
+			const check = await overlay(page, name)
+				.getByRole("menuitemcheckbox", { name: "Wrap long lines" })
+				.locator("svg")
+				.evaluate((el) => getComputedStyle(el).color);
+			const canvasText = await page.evaluate(() => {
+				const probe = document.createElement("i");
+				probe.style.color = "CanvasText";
+				document.body.append(probe);
+				const c = getComputedStyle(probe).color;
+				probe.remove();
+				return c;
+			});
+			expect(check).toBe(canvasText);
 			await page.keyboard.press("Escape");
 			await expect(page.getByRole("menu")).toHaveCount(0);
 
@@ -975,6 +994,82 @@ for (const { name } of themes) {
 					name: "Remove Agent 1 marked RNA-001:35–52 from the message",
 				}),
 			).toBeVisible();
+		});
+	});
+}
+
+// docs/design/design-system.md, section 5.4: a check item shows a check while it is on and nothing while it is off, the reason an
+// item is unavailable stands under its label in quieter words, the shortcut's hint is at least 12 px, and a tab's menu names
+// its tab.
+for (const { name } of themes) {
+	test.describe(`menus (${name})`, () => {
+		test("the reason stands under the label, the hint is 12 px or more, and a check item has a check or nothing", async ({
+			page,
+		}) => {
+			await openGallery(page);
+			await section(page, name, "Menu")
+				.getByRole("button", { name: "Dataset actions" })
+				.click();
+			const menu = page.getByRole("menu", { name: "Dataset actions" });
+			await expect(menu).toBeVisible();
+
+			const read = await menu.evaluate((el) => {
+				const px = (e: Element, p: string) =>
+					Number.parseFloat(getComputedStyle(e).getPropertyValue(p));
+				const item = (label: string) =>
+					[...el.querySelectorAll('[role^="menuitem"]')].find((e) =>
+						e.textContent?.includes(label),
+					) as HTMLElement;
+				const exportItem = item("Export");
+				const reason = exportItem.querySelector('[data-slot="menu-reason"]');
+				const label = exportItem.querySelector("span span");
+				const reasonBox = reason?.getBoundingClientRect();
+				const labelBox = label?.getBoundingClientRect();
+				return {
+					reasonText: reason?.textContent,
+					below: reasonBox && labelBox && reasonBox.top >= labelBox.bottom - 1,
+					sameColumn:
+						reasonBox &&
+						labelBox &&
+						Math.abs(reasonBox.left - labelBox.left) < 1,
+					reasonSize: reason ? px(reason, "font-size") : 0,
+					hints: [...el.querySelectorAll("kbd")].map((k) => px(k, "font-size")),
+					// A reason is never in the shortcut's column: no unavailable item carries a hint.
+					hintOnUnavailable: exportItem.querySelector("kbd") !== null,
+					checked: item("Wrap long lines").querySelectorAll("svg").length,
+					unchecked: item("Show gridlines").querySelectorAll("svg").length,
+					uncheckedPad: item("Show gridlines")
+						.querySelector("span")
+						?.getBoundingClientRect().width,
+					checkedPad: item("Wrap long lines")
+						.querySelector("span")
+						?.getBoundingClientRect().width,
+				};
+			});
+			expect(read.reasonText).toBe("Nothing selected");
+			expect(read.below).toBe(true);
+			expect(read.sameColumn).toBe(true);
+			expect(read.reasonSize).toBeGreaterThanOrEqual(12);
+			expect(read.hints.length).toBeGreaterThanOrEqual(2);
+			for (const size of read.hints) expect(size).toBeGreaterThanOrEqual(12);
+			expect(read.hintOnUnavailable).toBe(false);
+			expect(read.checked).toBe(1);
+			expect(read.unchecked).toBe(0);
+			// Off: nothing in its place, but the place is kept, so that the labels line up.
+			expect(read.uncheckedPad).toBe(read.checkedPad);
+		});
+
+		test("a tab's menu is headed with its tab's name and who opened it", async ({
+			page,
+		}) => {
+			await openGallery(page);
+			await section(page, name, "Tab strip")
+				.getByRole("tab", { name: /Figure-2/ })
+				.first()
+				.click({ button: "right" });
+			const menu = page.getByRole("menu", { name: "Figure-2, tab menu" });
+			await expect(menu).toBeVisible();
+			await expect(menu).toContainText("Figure-2 · opened by Agent 1");
 		});
 	});
 }
