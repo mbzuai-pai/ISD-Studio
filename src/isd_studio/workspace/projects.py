@@ -729,11 +729,11 @@ class Projects:
     def _holds(folder: Path, uuid: str) -> bool:
         """Whether ``folder`` still holds the project ``uuid``. An unreadable
         ``project.json`` counts as holding it: a copy is the safer mistake."""
-        if not folder.is_dir():
-            return False
         try:
+            if not folder.is_dir():
+                return False
             found = read_info(folder)
-        except ProjectFileError:
+        except (ProjectFileError, OSError):
             return True
         return found is not None and found.uuid == uuid
 

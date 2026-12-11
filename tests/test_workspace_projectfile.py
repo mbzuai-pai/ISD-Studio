@@ -345,3 +345,20 @@ def test_a_write_syncs_the_new_file_and_then_the_folder_that_names_it(
         kinds = [(kind, ino) for kind, dev, ino in events if dev == folder.st_dev]
         assert ("file", file.st_ino) in kinds
         assert kinds.index(("folder", folder.st_ino)) > kinds.index((step, file.st_ino))
+
+
+@pytest.mark.skipif(
+    os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    reason="needs an account that permissions apply to",
+)
+def test_an_isd_that_cannot_be_looked_into_is_a_project_file_error(
+    tmp_path: Path,
+) -> None:
+    make(tmp_path)
+    (tmp_path / ".isd").chmod(0o000)
+    try:
+        with pytest.raises(ProjectFileError, match="cannot be read"):
+            read_info(tmp_path)
+    finally:
+        (tmp_path / ".isd").chmod(0o755)
+    assert read_info(tmp_path) is not None

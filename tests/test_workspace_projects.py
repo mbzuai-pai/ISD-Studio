@@ -1207,3 +1207,30 @@ def test_a_detector_that_fails_does_not_keep_a_project_from_opening(
         assert service.open(project.folder).owner
     finally:
         service.close()
+
+
+@pytest.mark.skipif(
+    os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    reason="needs an account that permissions apply to",
+)
+def test_a_copy_opens_when_the_originals_isd_cannot_be_looked_into(
+    projects: Projects, work: Path
+) -> None:
+    original = projects.create("lab", work)
+    commit(original)
+    projects.close()
+    copy_folder = work / "copy"
+    shutil.copytree(original.folder, copy_folder)
+    (original.folder / ".isd").chmod(0o000)
+    try:
+        copy = projects.open(copy_folder)
+        # The original cannot be told from a project that is still there, so this is a copy.
+        assert copy.events == ["copied"] and copy.uuid != original.uuid
+        assert copy.info.copied_from == original.uuid
+        projects.close()
+        with pytest.raises(ProjectError, match="cannot be read"):
+            projects.open(original.folder)
+    finally:
+        (original.folder / ".isd").chmod(0o755)
+    again = projects.open(original.folder)  # nothing was changed in it
+    assert again.events == [] and again.uuid == original.uuid

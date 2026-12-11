@@ -139,6 +139,8 @@ def read_info(folder: Path) -> ProjectInfo | None:
         mode = path.lstat().st_mode
     except FileNotFoundError:
         return None
+    except OSError as exc:  # an ``.isd/`` this account may not look into, say
+        raise ProjectFileError(f"{path} cannot be read: {exc}") from exc
     if not stat.S_ISREG(mode):
         raise ProjectFileError(f"{path} is not a regular file")
     try:
