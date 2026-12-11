@@ -1133,6 +1133,53 @@ def test_a_touch_or_an_attribute_does_not_stop_the_owner_or_cost_it_a_commit(
     again.release()
 
 
+@pytest.mark.parametrize("network", [False, True])
+def test_an_overwrite_that_keeps_the_size_and_puts_the_time_back_is_seen(
+    folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch, network: bool
+) -> None:
+    """No program can set the change time, so a change in it is a reason to compare the
+    bytes even when the size and the modification time are what the owner kept."""
+    monkeypatch.setattr(store_module, "_CHECKPOINT_PAGES", 4)
+    store = ProjectStore.open_owner(folder, lock, network=network)
+    checkpoints = count_checkpoints(store)
+    path = db_path(folder)
+    number = 0
+    while len(checkpoints) < 3 if not network else number < 6:  # the file has its pages
+        number += 1
+        put_a_value(store, number)
+    older = path.read_bytes()
+    for _ in range(40):  # and then the same pages again, many times
+        number += 1
+        put_a_value(store, number)
+    stamp = path.stat()
+    assert stamp.st_size == len(older)  # the case is real: the same size
+    with path.open("r+b") as target:
+        target.write(older)
+    os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))  # the time put back
+    assert (path.stat().st_size, path.stat().st_mtime_ns) == (
+        stamp.st_size,
+        stamp.st_mtime_ns,
+    )
+    assert store.check() == "replaced"
+    store.close()
+
+
+def test_a_touch_is_taken_in_and_not_looked_at_again(
+    folder: Path, store: ProjectStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    commit_one(store)
+    hashes = count_hashes(monkeypatch)
+    path = db_path(folder)
+    before = path.stat()
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns + 5_000_000_000))
+    assert store.check() is None
+    assert len(hashes) == 1  # the same bytes: a touch
+    assert store._stamp == store._stat_stamp()  # and the stamp is the file's again
+    assert store.check() is None
+    commit_one(store)
+    assert len(hashes) == 1  # nothing more to compare
+
+
 def test_a_file_changed_after_a_touch_is_still_taken_for_an_overwrite(
     folder: Path, tmp_path: Path, lock: OwnerLock
 ) -> None:

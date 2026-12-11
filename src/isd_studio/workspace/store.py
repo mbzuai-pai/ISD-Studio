@@ -40,9 +40,12 @@ owner takes the stamp again after each commit and keeps, instead of a hash of th
 header's fingerprint: the change counter, the page count and the SHA-256 of page 1. Another
 copy of the store differs in the counter; a copy that went on to the same counter and page
 count and has the same page 1 is not seen. The same bytes with new times are a ``touch``,
-which a sync client or a backup tool does: the stamp is taken again and the owner goes on. Change time is not
-part of the stamp, because an extended attribute, a permission or a link count changes it and
-never the bytes. Other bytes, another file at the path, or none, and a lock that is no longer
+which a sync client or a backup tool does: the stamp is taken again and the owner goes on. The
+stamp is the size, the modification time and the change time, and a difference in any of them is
+a reason to compare, not a verdict: an extended attribute, a permission or a touch changes the
+times and not the bytes. The change time catches an overwrite that keeps the size and puts the
+modification time back, which no program can do to the change time. (On Windows ``st_ctime``
+is the creation time, which a write does not change, and there it is no help.) Other bytes, another file at the path, or none, and a lock that is no longer
 held make the owner write nothing more and report the project read-only
 (:class:`StoreReadOnly`); it can still read. When a file that was replaced is closed, the
 owner's ``-wal`` is moved aside (``studio.sqlite3-wal.replaced-<UTC time>``) and never
@@ -636,7 +639,7 @@ class ProjectStore:
         self._on_commit = on_commit
         self._lock = threading.RLock()
         self._identity: tuple[int, int] | None = None
-        self._stamp: tuple[int, int] | None = None
+        self._stamp: tuple[int, int, int] | None = None
         self._seal: str | None = None
         self._wal_identity: tuple[int, int] | None = None
         self._data_version: int | None = None
@@ -894,13 +897,14 @@ class ProjectStore:
         info = os.stat(self.path)
         return info.st_dev, info.st_ino
 
-    def _stat_stamp(self) -> tuple[int, int]:
-        """What the file looked like when this store last wrote it: size and modification
-        time. In WAL mode only the owner's checkpoints write the main file, and the owner
-        takes the stamp again after each one, so a change in either shows. The change time
-        is not in it: an extended attribute or a permission changes that and not the bytes."""
+    def _stat_stamp(self) -> tuple[int, int, int]:
+        """What the file looked like when this store last wrote it: size, modification time
+        and change time. The owner takes it again after each of its own writes (a checkpoint,
+        or a commit with a rollback journal), so any difference is somebody else's. It is a
+        reason to compare the bytes, and no more: an extended attribute or a permission
+        changes the change time and not the bytes."""
         info = os.stat(self.path)
-        return info.st_size, info.st_mtime_ns
+        return info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
     def _remember_the_file(self) -> None:
         """Keep the stamp of the main file and what the owner knows of its bytes, taken
