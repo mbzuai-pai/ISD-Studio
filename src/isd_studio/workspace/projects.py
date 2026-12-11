@@ -448,6 +448,8 @@ class Projects:
                     installation=self.installation,
                 )
             else:
+                if not made_store:
+                    self._separate_store(folder, lock, hazards)
                 info = write_info(
                     folder,
                     uuid=str(uuidlib.uuid4()),
@@ -485,6 +487,30 @@ class Projects:
             events=events,
             warnings=self._warn(entry, hazards),
         )
+
+    def _separate_store(
+        self, folder: Path, lock: OwnerLock, hazards: list[Hazard]
+    ) -> None:
+        """Give a store that has no ``project.json`` a lineage of its own, first.
+
+        Studio writes ``project.json`` before it makes a store, so a store that is here
+        without one, in a folder this registry does not know, came from somewhere else: a
+        copy to which the file did not come along, or a person who deleted it. Registering
+        it with the store's lineage would give a copy the original's, and a version would
+        then name two states. The new project gets its own; a crash after this and before
+        ``project.json`` repeats the step.
+        """
+        store = ProjectStore.open_owner(
+            folder, lock, network=uses_network_journal(hazards)
+        )
+        try:
+            if not store.owner:
+                raise ProjectError(
+                    f"{folder} holds a store that a newer Studio made, and no project.json"
+                )
+            store.set_lineage(new_lineage())
+        finally:
+            store.close()
 
     def _settle(
         self,

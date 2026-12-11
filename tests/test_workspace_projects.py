@@ -29,7 +29,7 @@ from isd_studio.workspace.projects import (
     unique_folder,
 )
 from isd_studio.workspace.registry import FolderTaken, Registry, UnknownProject
-from isd_studio.workspace.store import StoreReadOnly
+from isd_studio.workspace.store import StoreReadOnly, peek
 
 STUDIO = {"kind": "studio"}
 
@@ -977,3 +977,50 @@ def test_the_registry_remembers_the_lineages_it_left(
     with closing(sqlite3.connect(projects.registry.path)) as db:
         rows = db.execute("SELECT lineage, last_rev FROM project_lineages").fetchall()
     assert rows == [(first, 2)]  # where it was left
+
+
+def test_a_copy_that_has_no_project_json_does_not_keep_the_originals_lineage(
+    projects: Projects, work: Path
+) -> None:
+    original = projects.create("lab", work)
+    for _ in range(3):
+        commit(original)
+    projects.close()
+    copy_folder = work / "copy"
+    shutil.copytree(original.folder, copy_folder)
+    (copy_folder / ".isd" / "project.json").unlink()  # the file did not come along
+    copy = projects.open(copy_folder)
+    assert copy.events == ["created"] and copy.uuid != original.uuid
+    assert copy.entry.lineage != original.entry.lineage
+    assert copy.entry.lineage == copy.store.lineage and copy.store.rev == 3
+    commit(copy)
+    again = projects.open(original.folder)
+    commit(again)
+    assert copy.store.lineage != again.store.lineage  # no version names two states
+    assert (copy.store.rev, again.store.rev) == (4, 4)
+
+
+def test_the_new_lineage_is_made_before_project_json_and_survives_a_crash_after_it(
+    projects: Projects, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original = projects.create("lab", work)
+    commit(original)
+    projects.close()
+    copy_folder = work / "copy"
+    shutil.copytree(original.folder, copy_folder)
+    (copy_folder / ".isd" / "project.json").unlink()
+
+    def die(*args: object, **kwargs: object) -> None:
+        raise OSError("the process died here")
+
+    monkeypatch.setattr(project_module, "write_info", die)
+    with pytest.raises(OSError, match="died"):
+        projects.open(copy_folder)
+    monkeypatch.undo()
+    assert read_info(copy_folder) is None  # project.json was not written
+    stored = peek(copy_folder)
+    assert stored is not None and stored.lineage != original.entry.lineage
+    assert read_owner(copy_folder) is None  # and the lock is not kept
+    again = projects.open(copy_folder)
+    assert again.events == ["created"] and again.entry.lineage == again.store.lineage
+    assert again.entry.lineage != original.entry.lineage
