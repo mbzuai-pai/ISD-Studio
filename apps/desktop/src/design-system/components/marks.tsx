@@ -1,19 +1,14 @@
 // The marks that say "somebody else did this" (docs/design/design-system.md, sections 5.3 and 6): the unseen mark before a
-// tab's or a row's name, the badge on what an agent pointed at, and the change marker, a bar for a track or a panel in a data
-// view (never on a list row: the first readers took a bar on a row's trailing edge for a scrollbar, a flag or a second
-// selection; and one fact is shown once, so a row has no glyph at its end either). All of them name their actor in words for
-// assistive technology; the shape and the agent tone are the sighted person's second signal beside the colour. Forced colours drops backgrounds, so the dot and the bar redraw in the system colour
-// CanvasText there: the state stays, and the glyph beside it and the name say who.
+// tab's or a row's name, and the badge on what an agent pointed at. (The change marker, a bar for a track or a panel in a data
+// view, is not here: every reader of the first two rounds took the bar for a cursor, a handle or a scrollbar and its corner tag
+// for an "ask the AI" button. It comes back with the first data view that has tracks and panels, drawn and read there.) Both
+// name their actor in words for assistive technology; the shape and the agent tone are the sighted person's second signal
+// beside the colour. Forced colours drops backgrounds, so the dot redraws in the system colour CanvasText there: the state
+// stays, and the glyph beside it and the name say who.
 import { Sparkles, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
-import {
-	ActorGlyph,
-	actorFillClass,
-	actorLabel,
-	agentName,
-	type ShownActor,
-} from "./actors";
+import { ActorGlyph, actorLabel, agentName, type ShownActor } from "./actors";
 
 /**
  * An error line: the warning glyph, then the words, in every theme. The danger colour is the second signal, never the only
@@ -198,50 +193,5 @@ export function HighlightBadge({
 			<ActorGlyph actor={actor} className="size-3" />
 			<span aria-hidden>{short ? actor.number : agentName(actor.number)}</span>
 		</span>
-	);
-}
-
-/**
- * A change marker: the actor's colour as a 3 px bar on the trailing edge of the changed row or line, or, for a figure, a
- * corner tag that also carries the glyph. It is for the tracks and panels of a data view and for a figure, not for a list row.
- * Place it inside a `relative` parent; it is out of the flow. Its accessible name says who changed it.
- */
-export function ChangeMarker({
-	actor,
-	variant = "bar",
-	className,
-}: {
-	actor: ShownActor;
-	variant?: "bar" | "corner";
-	className?: string;
-}) {
-	if (variant === "corner")
-		return (
-			<span
-				role="img"
-				aria-label={changeName(actor)}
-				data-slot="change-marker"
-				data-variant="corner"
-				className={cn(
-					"absolute right-1 top-1 inline-flex size-5 items-center justify-center rounded-xs border border-line-2 bg-ink-2",
-					className,
-				)}
-			>
-				<ActorGlyph actor={actor} className="size-3.5" />
-			</span>
-		);
-	return (
-		<span
-			role="img"
-			aria-label={changeName(actor)}
-			data-slot="change-marker"
-			data-variant="bar"
-			className={cn(
-				"pointer-events-none absolute inset-y-0 right-0 w-[3px]",
-				actorFillClass(actor),
-				"forced-colors:bg-[color:CanvasText]",
-				className,
-			)}
-		/>
 	);
 }

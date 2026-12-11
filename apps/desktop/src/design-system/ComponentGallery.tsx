@@ -6,7 +6,6 @@ import { Download, FolderOpen, Pencil, Trash2 } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { SegmentedControl } from "@/components";
 import {
-	ChangeMarker,
 	type ConfirmContent,
 	ConfirmDialog,
 	ConfirmPanel,
@@ -209,20 +208,6 @@ function Marks() {
 						actor={{ kind: "agent", number: 2, external: true }}
 					/>
 				</span>
-			</Row>
-			<Row label="Change marker, for a track or a panel in a data view and a figure (never on a list row): bar on the trailing edge, and corner tag">
-				<div className="relative h-7 w-48 rounded-sm bg-ink-3 pl-3 text-sm leading-7">
-					umap-embedding.csv
-					<ChangeMarker actor={agent} />
-				</div>
-				<div className="relative h-7 w-48 rounded-sm bg-ink-3 pl-3 text-sm leading-7">
-					notes.md
-					<ChangeMarker actor={tool} />
-				</div>
-				<div className="relative grid h-14 w-28 place-items-center rounded-md border border-line bg-ink-2 text-xs text-quiet">
-					Figure-2
-					<ChangeMarker actor={agent} variant="corner" />
-				</div>
 			</Row>
 		</Section>
 	);

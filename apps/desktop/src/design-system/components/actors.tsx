@@ -65,11 +65,6 @@ export function actorTextClass(actor: ShownActor): string {
 	return "text-quiet";
 }
 
-/** The class that colours the actor's bar or dot. */
-export function actorFillClass(actor: ShownActor): string {
-	return actor.kind === "agent" ? "bg-agent" : "bg-quiet";
-}
-
 /** The actor's Lucide glyph, 16 px by default; `aria-hidden`, because the words always sit beside it. */
 export function ActorGlyph({
 	actor,

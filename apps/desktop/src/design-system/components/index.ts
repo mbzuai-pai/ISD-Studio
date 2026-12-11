@@ -5,7 +5,6 @@
 export {
 	ActorGlyph,
 	ActorLabel,
-	actorFillClass,
 	actorLabel,
 	actorTextClass,
 	isAgentTone,
@@ -40,7 +39,6 @@ export {
 	type MenuStatus,
 } from "./Menu";
 export {
-	ChangeMarker,
 	type ChangeVerb,
 	changedTitle,
 	changeName,

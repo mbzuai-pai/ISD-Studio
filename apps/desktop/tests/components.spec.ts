@@ -357,9 +357,6 @@ test.describe("names and sizes", () => {
 				await expect(
 					marks.getByRole("img", { name: label, exact: true }),
 				).toHaveCount(1);
-			await expect(
-				marks.getByRole("img", { name: "changed by Agent 1", exact: true }),
-			).toHaveCount(2);
 
 			// "s1" is a sample or a supplementary figure to a biologist: an agent is "Agent 1", whole, in every name and every word.
 			const everything = await panel(page, name).evaluate((root) => {
@@ -645,7 +642,6 @@ for (const { name } of themes) {
 				name: "Explorer",
 			});
 			// No bar anywhere in a row, and no glyph at its end.
-			await expect(list.locator('[data-slot="change-marker"]')).toHaveCount(0);
 			await expect(list.locator('[data-slot="change-glyph"]')).toHaveCount(0);
 			for (const [row, words, tip, shape] of [
 				[
@@ -967,12 +963,12 @@ for (const { name } of themes) {
 	});
 }
 
-// docs/design/design-system.md, section 8: outlines, the leading bars, the change markers, the unseen dot and the two-tone
+// docs/design/design-system.md, section 8: outlines, the leading bars, the unseen dot and the two-tone
 // selection survive forced colours. Forced colours drops backgrounds and shadows, so each of these is drawn with a system colour
 // there. The probe reads the same marks as in the normal themes and holds them to the same limits.
 for (const { name } of themes) {
 	test.describe(`forced colours (${name})`, () => {
-		test("the dots, the change markers and every bar are still drawn, in every section", async ({
+		test("the dots and every bar are still drawn, in every section", async ({
 			page,
 		}) => {
 			await page.emulateMedia({ forcedColors: "active" });
@@ -990,7 +986,6 @@ for (const { name } of themes) {
 			const count = (what: RegExp) =>
 				all.graphics.filter((g) => what.test(g.what)).length;
 			expect(count(/unseen-mark/)).toBeGreaterThanOrEqual(4);
-			expect(count(/^change-marker/)).toBeGreaterThanOrEqual(2);
 			// A selected row (three), the selected tab, the chip that follows.
 			expect(count(/^bar of list-row/)).toBeGreaterThanOrEqual(3);
 			expect(count(/^bar of div/)).toBeGreaterThanOrEqual(2);
