@@ -194,6 +194,14 @@ test("each result kind shows its key values in the table and the record inspecto
 		/0\.875$/,
 	]);
 	await expect(value(inspector(page), "Top class")).toHaveText("class A");
+	expect(
+		await inspector(page)
+			.getByRole("table", { name: "Class probabilities" })
+			.locator('tbody th[scope="row"]')
+			.evaluateAll((els) =>
+				els.map((el) => getComputedStyle(el).fontVariantNumeric),
+			),
+	).not.toContain("tabular-nums");
 	await expect(value(inspector(page), "Probability")).toHaveText("0.875");
 	await expect(
 		inspector(page)
@@ -215,6 +223,19 @@ test("each result kind shows its key values in the table and the record inspecto
 			.getByRole("table", { name: "Strongest candidate pairs" })
 			.getByRole("row"),
 	).toHaveText([/Pair/, /1–12\s*0\.900/, /2–11\s*0\.600/]);
+	// The pairs are a column of ranges: tabular figures, so that they line up. The class names in the table above are names,
+	// and keep their natural figures and hyphens.
+	const figures = (scope: Locator) =>
+		scope
+			.locator('tbody th[scope="row"]')
+			.evaluateAll((els) =>
+				els.map((el) => getComputedStyle(el).fontVariantNumeric),
+			);
+	expect(
+		await figures(
+			inspector(page).getByRole("table", { name: "Strongest candidate pairs" }),
+		),
+	).toEqual(["tabular-nums", "tabular-nums"]);
 	// The lookup starts on the strongest pair, 1-based.
 	await expect(inspector(page).locator("output")).toHaveText(
 		/Pair probability \(1, 12\)\s*0\.9$/,

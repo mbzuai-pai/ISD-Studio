@@ -117,6 +117,7 @@ function Structure({ record }: { record: OutputRecord }) {
 						}))}
 						label="Strongest candidate pairs"
 						labelHeader="Pair"
+						numericLabels
 						density="compact"
 					/>
 					{pairs.length > shown.length && (
