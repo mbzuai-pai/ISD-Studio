@@ -21,8 +21,14 @@ next ``open``:
   (``project.json``), then a new integer (registry). A crash after the first leaves the
   folder to be found as a copy again; after the second, it is an unregistered project of
   this installation and is registered with the store's lineage.
-* *restore*: the store's lineage is not the registry's, or its revision is behind the last
-  one the registry saw for the lineage. A new lineage starts: the store, then the registry.
+* *restore*: the store's lineage is one the registry followed before and left, or the
+  registry's own with a revision behind the last one it saw, or the store was deleted and
+  made again. A new lineage starts: the store, then the registry.
+* *followed*: the store's lineage is one the registry has never heard of. Another
+  installation started it (a folder on a share or in a sync client that two computers open in
+  turn), or this one did and died before the registry heard. No client of this installation
+  saw any of its revisions, so it is followed as it is (``followed``), and the lineage it
+  leaves is remembered.
 * *move*: the registry maps the UUID to a folder that no longer holds the project. The
   registry row is pointed at the new folder; nothing else changes.
 * *another installation's folder*: its UUID stays, this registry issues a new integer, and
@@ -68,6 +74,7 @@ from isd_studio.workspace.store import (
     ProjectStore,
     StoredRevision,
     new_lineage,
+    peek,
 )
 
 __all__ = [
@@ -84,7 +91,14 @@ __all__ = [
 log = logging.getLogger(__name__)
 
 Event = Literal[
-    "created", "registered", "reregistered", "copied", "restored", "moved", "caught_up"
+    "created",
+    "registered",
+    "reregistered",
+    "copied",
+    "restored",
+    "followed",
+    "moved",
+    "caught_up",
 ]
 """What opening a project had to do about its identity, for a caller that tells the person."""
 
@@ -420,6 +434,7 @@ class Projects:
     ) -> Project:
         remove_leftovers(folder)
         events: list[Event] = []
+        made_store = peek(folder) is None  # no store yet, or an empty file a crash left
         info = read_info(folder)  # again, now that the project is ours
         if info is not None and info.newer:
             raise ProjectTooNew(f"{folder} was made by a newer Studio")
@@ -453,7 +468,7 @@ class Projects:
             on_commit=follower,
         )
         try:
-            entry, info = self._settle(folder, info, store, events)
+            entry, info = self._settle(folder, info, store, events, made_store)
         except BaseException:
             store.close()
             raise
@@ -472,7 +487,12 @@ class Projects:
         )
 
     def _settle(
-        self, folder: Path, info: ProjectInfo, store: ProjectStore, events: list[Event]
+        self,
+        folder: Path,
+        info: ProjectInfo,
+        store: ProjectStore,
+        events: list[Event],
+        made_store: bool,
     ) -> tuple[Entry, ProjectInfo]:
         """Find out which project this folder is, and make the registry say so."""
         entry = self.registry.by_uuid(info.uuid)
@@ -482,12 +502,12 @@ class Projects:
             if entry.forgotten:
                 entry = self.registry.relocate(entry.project_id, folder)
                 events.append("reregistered")
-            return self._reconcile(entry, store, events), info
+            return self._reconcile(entry, store, events, made_store), info
         if not entry.forgotten and self._holds(entry.folder, entry.uuid):
             return self._copied(folder, entry, info, store, events)
         entry = self.registry.relocate(entry.project_id, folder)
         events.append("moved")
-        return self._reconcile(entry, store, events), info
+        return self._reconcile(entry, store, events, made_store), info
 
     def _register(
         self, folder: Path, info: ProjectInfo, store: ProjectStore, events: list[Event]
@@ -511,10 +531,22 @@ class Projects:
         return entry
 
     def _reconcile(
-        self, entry: Entry, store: ProjectStore, events: list[Event]
+        self, entry: Entry, store: ProjectStore, events: list[Event], made_store: bool
     ) -> Entry:
-        """Compare the store with what the registry saw, and start a lineage if restored."""
+        """Compare the store with what the registry saw: follow a lineage it has never
+        seen, and start a new one if the store was restored."""
         lineage, rev = store.lineage, store.rev
+        if (
+            lineage != entry.lineage
+            and not made_store
+            and not self.registry.followed(entry.project_id, lineage)
+        ):
+            # Another installation started this lineage, or this one did and died before
+            # the registry heard: no client here saw any of its revisions.
+            if not store.owner:
+                return entry
+            events.append("followed")
+            return self.registry.set_lineage(entry.project_id, lineage, rev)
         if lineage != entry.lineage or rev < entry.last_rev:
             if not store.owner:
                 return entry  # read-only: it cannot start a lineage, and says nothing

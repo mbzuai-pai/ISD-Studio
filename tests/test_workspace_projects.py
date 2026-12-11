@@ -390,9 +390,12 @@ def test_an_interrupted_restore_is_repeated(
     with pytest.raises(OSError, match="died"):
         projects.open(project.folder)
     monkeypatch.undo()
-    again = projects.open(project.folder)  # the store's lineage is not the registry's
-    assert again.events == ["restored"]
+    # The store has a fresh lineage that the registry never heard of. It was never handed
+    # out, so it is followed as it is, and the lineage the registry left is remembered.
+    again = projects.open(project.folder)
+    assert again.events == ["followed"]
     assert again.entry.lineage == again.store.lineage != lineage
+    assert projects.registry.followed(again.project_id, lineage)
 
 
 def test_a_folder_from_another_installation_keeps_its_uuid_and_gets_a_new_integer(
@@ -890,3 +893,87 @@ def test_a_folder_that_is_not_registered_and_cannot_be_locked_is_refused_by_name
     monkeypatch.setattr(fcntl, "flock", refuse)
     with pytest.raises(ProjectError, match="cannot hold Studio's lock"):
         projects.open(person_files(work / "net"))
+
+
+# A folder that two installations open in turn, and lineages that come back ---------------
+
+
+def restore_isd(folder: Path, backup: Path) -> None:
+    shutil.rmtree(folder / ".isd")
+    shutil.copytree(backup, folder / ".isd")
+
+
+def test_two_installations_opening_a_folder_in_turn_do_not_start_a_lineage_at_every_open(
+    data_dir: Path, work: Path, tmp_path: Path
+) -> None:
+    one = Projects(data_dir, detector=no_hazard)
+    two = Projects(tmp_path / "other-data", detector=no_hazard)
+    try:
+        first = one.create("shared", work)
+        for _ in range(5):
+            commit(first)
+        folder, original = first.folder, first.entry.lineage
+        one.close()
+        backup = work / "backup"
+        shutil.copytree(folder / ".isd", backup)  # at revision 5
+        second = two.open(folder)
+        for _ in range(3):
+            commit(second)  # revision 8 here
+        two.close()
+        restore_isd(folder, backup)  # a real restore, for the second installation
+        events = []
+        lineages = []
+        for service in (two, one, two, one, two, one):
+            opened = service.open(folder)
+            events.append(opened.events)
+            lineages.append(opened.entry.lineage)
+            assert opened.store.lineage == opened.entry.lineage
+            service.close()
+        assert events == [["restored"], ["followed"], [], [], [], []]
+        assert len(set(lineages)) == 1 and lineages[0] != original
+        assert one.registry.entry(first.project_id).last_rev == 5  # type: ignore[union-attr]
+        assert one.registry.followed(first.project_id, original)
+    finally:
+        one.close()
+        two.close()
+
+
+def test_a_lineage_this_installation_left_that_comes_back_is_a_restore(
+    projects: Projects, work: Path
+) -> None:
+    project = projects.create("lab", work)
+    commit(project)
+    first = project.entry.lineage
+    projects.close()
+    backup = work / "backup"
+    shutil.copytree(project.folder / ".isd", backup)  # the first lineage, at revision 1
+    for path in (project.folder / ".isd").glob("studio.sqlite3*"):
+        path.unlink()  # a deleted store: a restore, and the first lineage is left
+    second = projects.open(project.folder)
+    assert second.events == ["restored"] and second.entry.lineage != first
+    projects.close()
+    restore_isd(project.folder, backup)  # the lineage this installation left, again
+    third = projects.open(project.folder)
+    assert third.events == ["restored"]
+    assert third.entry.lineage not in (first, second.entry.lineage)
+    assert third.entry.lineage == third.store.lineage
+
+
+def test_the_registry_remembers_the_lineages_it_left(
+    projects: Projects, work: Path
+) -> None:
+    project = projects.create("lab", work)
+    commit(project)
+    commit(project)
+    registry, number = projects.registry, project.project_id
+    first = project.entry.lineage
+    assert registry.followed(number, first) and not registry.followed(
+        number, "k7m2q9xd"
+    )
+    registry.set_lineage(number, "k7m2q9xd", 0)
+    assert registry.followed(number, first) and registry.followed(number, "k7m2q9xd")
+    assert not registry.followed(number + 1, first)  # by project
+    assert registry.entry(number).lineage == "k7m2q9xd"  # type: ignore[union-attr]
+    with closing(sqlite3.connect(projects.registry.path)) as db:
+        rows = db.execute("SELECT lineage, last_rev FROM project_lineages").fetchall()
+    assert rows == [(first, 2)]  # where it was left

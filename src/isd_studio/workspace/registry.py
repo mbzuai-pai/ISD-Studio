@@ -5,6 +5,10 @@ module adds to the same database:
 
 * ``registry_meta``: the high-water mark. The table has no ``AUTOINCREMENT``, and an
   integer must never be reused, because a reused integer would inherit old jobs.
+* ``project_lineages``: each lineage the registry followed and left, with the last revision
+  it saw there. A lineage this table has never heard of was started by someone else (another
+  installation sharing the folder), and is followed as it is; one it has heard of coming
+  back is a restore.
 * ``project_registry``: for each integer, the project's UUID, its folder, its lineage
   and the last revision seen. The registry's ``last_rev`` is written after the project
   store commits and never before, so it is never ahead of the store; a store whose
@@ -89,7 +93,22 @@ CREATE TABLE IF NOT EXISTS project_registry (
 );
 """
 
-REGISTRY_STEPS: Final = (RegistryStep(1, _REGISTRY_1, 1),)
+# Step 2 is a table that every writer has to keep: a Studio without it that changes a
+# project's lineage leaves the left lineage unrecorded, and a later restore of it would be
+# followed as a stranger's. So an older writer may read the registry and not write it.
+_REGISTRY_2 = """
+CREATE TABLE IF NOT EXISTS project_lineages (
+    project_id INTEGER NOT NULL REFERENCES project_registry(project_id),
+    lineage TEXT NOT NULL,
+    last_rev INTEGER NOT NULL,
+    PRIMARY KEY (project_id, lineage)
+);
+"""
+
+REGISTRY_STEPS: Final = (
+    RegistryStep(1, _REGISTRY_1, 1),
+    RegistryStep(2, _REGISTRY_2, 2),
+)
 """The registry's schema, step by step. Append; never edit a step that has been released."""
 
 
@@ -444,9 +463,31 @@ class Registry:
             self._update(db, project_id, "name = ?", (name.strip(),))
         return self._required(project_id)
 
+    def followed(self, project_id: int, lineage: str) -> bool:
+        """Whether this registry followed ``lineage`` for the project, now or before."""
+        with self._connect(write=False) as db:
+            return (
+                db.execute(
+                    "SELECT 1 FROM project_registry WHERE project_id = ? AND lineage = ? "
+                    "UNION SELECT 1 FROM project_lineages "
+                    "WHERE project_id = ? AND lineage = ?",
+                    (project_id, lineage, project_id, lineage),
+                ).fetchone()
+                is not None
+            )
+
     def set_lineage(self, project_id: int, lineage: str, last_rev: int) -> Entry:
-        """Start following a new lineage: a copy, or a restored ``.isd/``."""
+        """Start following another lineage: a restored ``.isd/``, or one that another
+        installation started. The lineage left is remembered, so that its coming back is
+        found out."""
         with self._connect(write=True) as db:
+            self._required_row(db, project_id)
+            db.execute(
+                "INSERT OR REPLACE INTO project_lineages(project_id, lineage, last_rev) "
+                "SELECT project_id, lineage, last_rev FROM project_registry "
+                "WHERE project_id = ?",
+                (project_id,),
+            )
             self._update(
                 db, project_id, "lineage = ?, last_rev = ?", (lineage, last_rev)
             )

@@ -400,8 +400,9 @@ def test_a_new_registry_records_its_schema_and_who_may_write(
 ) -> None:
     registry.entries()
     meta = meta_of(registry.path)
-    assert meta["schema"] == str(registry_schema_version())
-    assert meta["writers_from"] == "1"
+    assert registry_schema_version() == 2
+    assert meta["schema"] == "2"
+    assert meta["writers_from"] == "2"  # step 2 is a table that every writer must keep
 
 
 def make_an_early_registry(registry: Registry, tmp_path: Path) -> None:
@@ -449,7 +450,7 @@ def test_a_registry_made_before_the_steps_were_numbered_is_read_and_written(
     other = again.new_project("Next", UUID_B, folder(tmp_path, "b"), "abcdefgh")
     assert other.project_id == 2  # the high-water mark was kept
     meta = meta_of(registry.path)
-    assert (meta["schema"], meta["writers_from"]) == ("1", "1")
+    assert (meta["schema"], meta["writers_from"]) == ("2", "2")
 
 
 def every_write(registry: Registry, tmp_path: Path) -> list[Callable[[], object]]:
@@ -497,32 +498,96 @@ def test_a_later_step_that_older_writers_survive_leaves_them_writing(
     registry: Registry, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     registry.new_project("Alpha", UUID_A, folder(tmp_path, "a"), "k7m2q9xd")
+    ours = registry_schema_version()
     with monkeypatch.context() as newer:
-        with_a_later_step(newer, 2, writers_from=1)
+        with_a_later_step(newer, ours + 1, writers_from=ours)
         newer_studio = Registry(registry.data_dir)
         newer_studio.entries()
-        assert meta_of(registry.path)["schema"] == "2"
-    # This Studio is back at schema 1 and writes to a registry at schema 2.
+        assert meta_of(registry.path)["schema"] == str(ours + 1)
+    # This Studio is back at its own schema and writes to a registry one step ahead.
     registry.rename(1, "Written by the older Studio")
     assert registry.entry(1) is not None
     meta = meta_of(registry.path)
-    assert (meta["schema"], meta["writers_from"]) == ("2", "1")
+    assert (meta["schema"], meta["writers_from"]) == (str(ours + 1), str(ours))
 
 
 def test_a_step_that_older_writers_would_break_stops_them_and_keeps_doing_so(
     registry: Registry, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     registry.new_project("Alpha", UUID_A, folder(tmp_path, "a"), "k7m2q9xd")
+    ours = registry_schema_version()
     with monkeypatch.context() as newer:
-        with_a_later_step(newer, 2, writers_from=2)
+        with_a_later_step(newer, ours + 1, writers_from=ours + 1)
         Registry(registry.data_dir).entries()
-        with_a_later_step(newer, 3, writers_from=1)  # a later step that is safe again
+        # a later step that is safe again
+        with_a_later_step(newer, ours + 2, writers_from=ours)
         Registry(registry.data_dir).entries()
     meta = meta_of(registry.path)
     assert (meta["schema"], meta["writers_from"]) == (
-        "3",
-        "2",
+        str(ours + 2),
+        str(ours + 1),
     )  # the highest, not the last
     assert registry.entry(1) is not None  # read
     with pytest.raises(RegistryReadOnly, match="newer Studio"):
         registry.rename(1, "No")
+
+
+def test_a_registry_that_the_first_step_made_is_upgraded_to_the_lineage_table(
+    registry: Registry, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A registry made by the code of part 1 has schema 1: this Studio brings it to 2 and
+    what it held stays."""
+    with monkeypatch.context() as part_one:
+        part_one.setattr(
+            registry_module, "REGISTRY_STEPS", registry_module.REGISTRY_STEPS[:1]
+        )
+        made = registry.new_project(
+            "Alpha", UUID_A, folder(tmp_path, "a"), "k7m2q9xd", 3
+        )
+        registry.rename(1, "Renamed")
+        assert registry_schema_version() == 1
+        assert meta_of(registry.path)["schema"] == "1"
+        with closing(sqlite3.connect(registry.path)) as db:
+            tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master")}
+        assert "project_lineages" not in tables
+    here = Registry(registry.data_dir)
+    (entry,) = here.entries()
+    assert (entry.project_id, entry.name, entry.lineage, entry.last_rev) == (
+        made.project_id,
+        "Renamed",
+        "k7m2q9xd",
+        3,
+    )
+    meta = meta_of(registry.path)
+    assert (meta["schema"], meta["writers_from"]) == ("2", "2")
+    here.set_lineage(1, "abcdefgh", 0)  # records the lineage it left, in the new table
+    assert here.followed(1, "k7m2q9xd")
+
+
+def test_a_studio_without_the_lineage_table_reads_a_registry_that_has_it_and_writes_nothing(
+    registry: Registry, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    registry.new_project("Alpha", UUID_A, folder(tmp_path, "a"), "k7m2q9xd", 3)
+    registry.set_lineage(1, "abcdefgh", 0)
+    with closing(sqlite3.connect(registry.path)) as db:
+        before = db.execute("SELECT * FROM project_lineages").fetchall()
+    assert before  # the left lineage is recorded
+    with monkeypatch.context() as part_one:
+        part_one.setattr(
+            registry_module, "REGISTRY_STEPS", registry_module.REGISTRY_STEPS[:1]
+        )
+        older = Registry(registry.data_dir)
+        assert [e.lineage for e in older.entries()] == ["abcdefgh"]  # read
+        writes: list[Callable[[], object]] = [
+            lambda: older.set_lineage(1, "k7m2q9xd", 3),  # would skip the table
+            lambda: older.rename(1, "No"),
+            lambda: older.new_project("B", UUID_B, folder(tmp_path, "b"), "abcdefgh"),
+        ]
+        for write in writes:
+            with pytest.raises(RegistryReadOnly) as refused:
+                write()
+            assert (refused.value.needs, refused.value.have) == (2, 1)
+    with closing(sqlite3.connect(registry.path)) as db:
+        assert db.execute("SELECT * FROM project_lineages").fetchall() == before
+    entry = registry.entry(1)
+    assert entry is not None and entry.lineage == "abcdefgh"
