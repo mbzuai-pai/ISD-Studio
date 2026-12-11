@@ -74,7 +74,7 @@ ADR 0002 offers allow, `deny` and `deny-and-stop`, built from what each request 
 
 | Kind | Allow | `deny` / `deny-and-stop` |
 | --- | --- | --- |
-| Codex `command`, `file-change` | `accept` | `decline` / `cancel`, which ends the turn by itself |
+| Codex `command`, `file-change` | `accept` | `decline` / `cancel`, which ends the turn by itself, then the rest of the stop (ADR 0002, section 3), so that any other command of the turn ends too |
 | Codex `permissions` | `{permissions: granted, scope}` | An empty grant / an empty grant and `turn/interrupt` |
 | Codex `mcp-elicitation` | `{action: "accept", content}`; for an MCP tool approval, without a persist choice | `{action: "decline"}` / `{action: "cancel"}`, then `turn/interrupt`; MCP's `cancel` dismisses the request but does not stop the turn |
 | Codex `user-input` (labelled EXPERIMENTAL) | `{answers}` | None; the person answers or stops the turn |
@@ -205,6 +205,8 @@ These Codex statements in ADR 0002 rest on the sources or on a stand-in, not on 
   - The delay with a long job in another process (M4 measured one in the service's process only).
 - **Recovery (section 11)**
   - Opening a session read-only from its event log after its Codex thread was deleted.
+
+How the adapter tells the core about a planned exit, and which turn was open, is for the Codex adapter issue to define (ADR 0002, section 3).
 
 ## Sources
 
