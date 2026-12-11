@@ -826,6 +826,69 @@ def test_an_owner_killed_in_a_write_with_a_wal_leaves_every_commit_readable(
     assert reader.rev == 1 and reader.state()[1] == {}
 
 
+def test_a_file_with_a_damaged_page_is_not_a_store_with_a_good_header(
+    folder: Path, lock: OwnerLock
+) -> None:
+    """``SQLITE_CORRUPT`` (a good header, a bad page) is what the reviewer saw for a copy
+    that a sync client cut short; it maps to ``NotAStore`` as ``SQLITE_NOTADB`` does."""
+    store = ProjectStore.open_owner(folder, lock)
+    commit_one(store)
+    store.close()
+    content = bytearray(db_path(folder).read_bytes())
+    assert content[:16] == b"SQLite format 3\x00"
+    content[100:200] = b"\xff" * 100  # the first page's b-tree header
+    db_path(folder).write_bytes(bytes(content))
+    with pytest.raises(NotAStore, match="malformed") as refused:
+        peek(folder)
+    assert (
+        getattr(refused.value.__cause__, "sqlite_errorname", None) == "SQLITE_CORRUPT"
+    )
+    with pytest.raises(NotAStore):
+        ProjectStore.open_reader(folder)
+    with pytest.raises(NotAStore):
+        ProjectStore.open_owner(folder, lock)
+    assert db_path(folder).read_bytes() == bytes(content)  # left as it is
+
+
+def an_error_named(name: str) -> sqlite3.OperationalError:
+    error = sqlite3.OperationalError("attempt to write a readonly database")
+    error.sqlite_errorname = name
+    return error
+
+
+@pytest.mark.parametrize(
+    "name", ["SQLITE_READONLY_ROLLBACK", "SQLITE_READONLY_RECOVERY"]
+)
+def test_a_store_that_needs_recovery_nobody_here_may_do_is_interrupted_not_unreadable(
+    folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """A WAL whose ``-shm`` needs recovery, read from a folder that cannot be written, gives
+    ``SQLITE_READONLY_RECOVERY`` (the reviewer's case; this SQLite recovers such a file in
+    memory, so the error is made here): like a hot journal it means "the owner can fix it"."""
+    ProjectStore.open_owner(folder, lock).close()
+    real = store_module._read_connection
+    calls: list[int] = []
+
+    def refuse(path: Path) -> sqlite3.Connection:
+        calls.append(1)
+        if len(calls) <= 2:  # the reads of the two ``ask`` calls below
+            raise an_error_named(name)
+        return real(path)
+
+    monkeypatch.setattr(store_module, "_read_connection", refuse)
+    for ask in (lambda: peek(folder), lambda: ProjectStore.open_reader(folder)):
+        with pytest.raises(StoreInterrupted, match="owner"):
+            ask()
+    # The owner, which holds the lock and may write, rolls it back and goes on.
+    rolled: list[Path] = []
+    monkeypatch.setattr(store_module, "_roll_back", rolled.append)
+    calls.clear()
+    calls.append(0)  # the next read is the owner's first, and is refused once
+    store = ProjectStore.open_owner(folder, lock)
+    assert rolled == [db_path(folder)]
+    store.close()
+
+
 def test_a_journal_mode_that_cannot_be_changed_yet_is_waited_for_then_given_up(
     folder: Path, lock: OwnerLock, caplog: pytest.LogCaptureFixture
 ) -> None:
