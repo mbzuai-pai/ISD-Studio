@@ -16,6 +16,7 @@ which run on Ubuntu.
 
 import json
 import os
+import stat
 import sys
 import time
 from dataclasses import dataclass
@@ -32,6 +33,7 @@ LOCK_FILE: Final = "lock"
 _REGION: Final = 1 << 30  # where the Windows lock sits: past any text the file holds
 _RETRIES: Final = 4  # a probe by read_owner holds the lock for an instant
 _PAUSE: Final = 0.02
+_TEXT: Final = 4096  # the owner's text is a few dozen bytes; read no more than this
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,6 +62,25 @@ class NotOwner(RuntimeError):
 
 def _path(folder: Path) -> Path:
     return folder / ISD_FOLDER / LOCK_FILE
+
+
+def _open(path: Path, flags: int) -> int:
+    """Open the lock file itself: never through a link, never a pipe or a device.
+
+    Until the agent bridge sandboxes an agent, an agent can write ``.isd/``, so a link or
+    a pipe where the lock file belongs must be refused here, as ``projectfile`` refuses
+    them for ``project.json``, and not be truncated or waited on.
+    """
+    if not stat.S_ISDIR(path.parent.lstat().st_mode):
+        raise NotADirectoryError(f"{path.parent} is a link or a file, not a folder")
+    if sys.platform == "win32" and path.is_symlink():
+        raise OSError(f"{path} is a link, not Studio's lock file")
+    flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    descriptor = os.open(path, flags, 0o600)
+    if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+        os.close(descriptor)
+        raise OSError(f"{path} is not a regular file, so it is not Studio's lock file")
+    return descriptor
 
 
 def _try_lock(descriptor: int, *, shared: bool = False) -> bool:
@@ -120,9 +141,7 @@ def read_owner(folder: Path) -> Owner | None:
     """
     path = _path(folder)
     try:
-        descriptor = os.open(
-            path, os.O_RDWR if sys.platform == "win32" else os.O_RDONLY
-        )
+        descriptor = _open(path, os.O_RDWR if sys.platform == "win32" else os.O_RDONLY)
     except FileNotFoundError:
         return None
     try:
@@ -130,7 +149,7 @@ def read_owner(folder: Path) -> Owner | None:
             if _try_lock(descriptor, shared=True):
                 _unlock(descriptor)
                 return None
-            text = _read_text(path)
+            text = _read_text(descriptor)
             if text is not None:
                 return _owner(text)
             time.sleep(_PAUSE)
@@ -139,9 +158,11 @@ def read_owner(folder: Path) -> Owner | None:
         os.close(descriptor)
 
 
-def _read_text(path: Path) -> bytes | None:
+def _read_text(descriptor: int) -> bytes | None:
+    """The text, read from the file already opened and checked, not through its path."""
     try:
-        return path.read_bytes()
+        os.lseek(descriptor, 0, os.SEEK_SET)
+        return os.read(descriptor, _TEXT)
     except OSError:
         return None
 
@@ -165,7 +186,7 @@ class OwnerLock:
         if self._descriptor is not None:
             raise RuntimeError(f"This process already holds the lock of {self.folder}")
         path = _path(self.folder)
-        descriptor = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+        descriptor = _open(path, os.O_RDWR | os.O_CREAT)
         try:
             for attempt in range(_RETRIES):
                 if _try_lock(descriptor):

@@ -169,3 +169,60 @@ def test_a_worker_the_owner_started_does_not_keep_the_lock_alive(folder: Path) -
             os.kill(worker, signal.SIGKILL)
         except ProcessLookupError:
             pass
+
+
+# The lock file is Studio's own, not whatever `.isd/lock` points at ------------------------
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs symbolic links")
+def test_a_lock_file_that_is_a_link_is_refused_and_what_it_points_at_is_untouched(
+    folder: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    outside = tmp_path_factory.mktemp("elsewhere") / "persons-file.txt"
+    outside.write_text("the person's file")
+    (folder / ".isd" / "lock").symlink_to(outside)
+    lock = OwnerLock(folder)
+    with pytest.raises(OSError):
+        lock.acquire(port=1)
+    with pytest.raises(OSError):
+        read_owner(folder)
+    assert not lock.held
+    assert outside.read_text() == "the person's file"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs symbolic links")
+def test_an_isd_folder_that_is_a_link_is_refused_and_nothing_is_made_where_it_points(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    target = tmp_path_factory.mktemp("elsewhere")
+    (tmp_path / ".isd").symlink_to(target, target_is_directory=True)
+    with pytest.raises(OSError):
+        OwnerLock(tmp_path).acquire()
+    with pytest.raises(OSError):
+        read_owner(tmp_path)
+    assert list(target.iterdir()) == []
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
+def test_a_lock_file_that_is_a_pipe_is_refused_at_once_and_does_not_hang(
+    folder: Path,
+) -> None:
+    import threading
+
+    os.mkfifo(folder / ".isd" / "lock")
+    outcome: list[BaseException | None] = []
+
+    def ask() -> None:
+        try:
+            read_owner(folder)
+            outcome.append(None)
+        except OSError as exc:
+            outcome.append(exc)
+
+    thread = threading.Thread(target=ask, daemon=True)
+    thread.start()
+    thread.join(5)
+    assert not thread.is_alive(), "read_owner blocked on a named pipe"
+    assert isinstance(outcome[0], OSError)
+    with pytest.raises(OSError):
+        OwnerLock(folder).acquire()
