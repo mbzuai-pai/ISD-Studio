@@ -16,11 +16,11 @@ import { LoaderCircle, TriangleAlert } from "lucide-react";
 import { type ReactNode, useEffect, useRef } from "react";
 import { cn } from "@/lib/utils";
 import { focusWithRing } from "../focus";
-import { KindIcon, type ResourceKind } from "./kinds";
+import { KindIcon, type ShownKind } from "./kinds";
 import { usePortalContainer } from "./portal";
 
 export type ConfirmSubject = {
-	kind: ResourceKind;
+	kind: ShownKind;
 	name: string;
 	detail?: string;
 };

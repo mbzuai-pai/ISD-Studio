@@ -16,7 +16,8 @@ import { cn } from "@/lib/utils";
  * folds a revision's `observed_actor` into "Reported by". Mapping one to the other needs the session list, which the protocol
  * does not hold, so the shell does it: `person` is `user`, `local` is `tool`, `agent` is `agent` with its number and
  * `external` from the list, a `studio` revision of `files.changed` is `outside` (with `reportedBy` only when `observed_actor`
- * is an agent: "probably", never as certain, ADR 0003 section 3) and any other `studio` is `studio`.
+ * is an agent: "probably", never as certain, ADR 0003 section 3) and any other `studio` is `studio`. An actor of a kind the
+ * reader does not know (the protocol accepts any string there, and shows an unknown kind as unknown) is `unknown`.
  */
 export type ShownActor =
 	/** The person. */
@@ -28,14 +29,16 @@ export type ShownActor =
 	/** A job or a migration of Studio: "Studio · job 14". */
 	| { kind: "studio"; detail?: string }
 	/** A change Studio found in the folder: "Reported by Agent 1" when that session's runtime reported it (its number). */
-	| { kind: "outside"; reportedBy?: number };
+	| { kind: "outside"; reportedBy?: number }
+	/** An actor the protocol's reader does not know (a newer Studio's): "Unknown", in quieter words, with the question-mark glyph. */
+	| { kind: "unknown" };
 
 /** An agent session's label: "Agent 1". To a biologist "s1" is a sample or a supplementary figure, so the number is never alone or lettered. */
 export function agentName(number: number): string {
 	return `Agent ${number}`;
 }
 
-/** How an actor is written: "You", "Agent 1", "Local tool", "Studio · job 14", "Reported by Agent 1". */
+/** How an actor is written: "You", "Agent 1", "Local tool", "Studio · job 14", "Reported by Agent 1", "Unknown". */
 export function actorLabel(actor: ShownActor): string {
 	switch (actor.kind) {
 		case "user":
@@ -50,6 +53,8 @@ export function actorLabel(actor: ShownActor): string {
 			return actor.reportedBy
 				? `Reported by ${agentName(actor.reportedBy)}`
 				: "Changed outside Studio";
+		case "unknown":
+			return "Unknown";
 	}
 }
 
@@ -80,6 +85,7 @@ export function ActorGlyph({
 		studio: Cog,
 		outside:
 			actor.kind === "outside" && actor.reportedBy ? Sparkles : FileQuestion,
+		unknown: FileQuestion,
 	}[actor.kind];
 	return (
 		<Glyph

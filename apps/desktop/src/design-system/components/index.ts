@@ -22,6 +22,8 @@ export {
 	kindWord,
 	type ResourceKind,
 	resourceKinds,
+	type ShownKind,
+	shownKind,
 } from "./kinds";
 export {
 	ListRow,

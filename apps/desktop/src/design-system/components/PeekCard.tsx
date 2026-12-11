@@ -27,13 +27,13 @@ import {
 import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
 import { ActorLabel, actorLabel, type ShownActor } from "./actors";
-import { KindIcon, kindWord, type ResourceKind } from "./kinds";
+import { KindIcon, kindWord, type ShownKind } from "./kinds";
 import { ErrorLine, LoadingWord } from "./marks";
 import { usePortalContainer } from "./portal";
 import { useDelayedFlag } from "./useDelayedFlag";
 
 export type PeekContent = {
-	kind: ResourceKind;
+	kind: ShownKind;
 	/** The title: the resource's name. */
 	name: string;
 	/** "v3". */
@@ -82,6 +82,8 @@ function changedBy(actor: ShownActor): string {
 			return actor.reportedBy
 				? `outside Studio, as reported by ${actorLabel({ kind: "agent", number: actor.reportedBy })}`
 				: "outside Studio";
+		case "unknown":
+			return "by an unknown actor";
 		default:
 			return `by ${actorLabel(actor)}`;
 	}

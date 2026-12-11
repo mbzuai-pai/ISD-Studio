@@ -77,7 +77,7 @@ export function unseenWord(verb: ChangeVerb = "changed"): string {
 	return verb === "created" ? "new" : verb;
 }
 
-/** Who did it, as a clause: "changed by Agent 1", "changed outside Studio", "opened by You", "created by Agent 1". */
+/** Who did it, as a clause: "changed by Agent 1", "changed outside Studio", "opened by You", "created by Agent 1", "changed by an unknown actor". */
 export function changeName(
 	actor: ShownActor,
 	verb: ChangeVerb = "changed",
@@ -86,6 +86,8 @@ export function changeName(
 		return actor.reportedBy
 			? `${verb}, reported by ${agentName(actor.reportedBy)}`
 			: `${verb} outside Studio`;
+	// "changed by Unknown" would read as a name.
+	if (actor.kind === "unknown") return `${verb} by an unknown actor`;
 	return `${verb} by ${actorLabel(actor)}`;
 }
 

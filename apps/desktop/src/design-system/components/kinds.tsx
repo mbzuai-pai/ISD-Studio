@@ -9,6 +9,7 @@ import {
 	Crosshair,
 	Dna,
 	File,
+	FileQuestion,
 	FlaskConical,
 	Folder,
 	Library,
@@ -48,10 +49,21 @@ export const resourceKinds = [
 
 export type ResourceKind = (typeof resourceKinds)[number];
 
-export const kindInfo: Record<
-	ResourceKind,
-	{ word: string; icon: LucideIcon }
-> = {
+/**
+ * What a component draws: a kind of the list above, or `unknown`, for a kind the protocol's reader does not know (it accepts
+ * any string there and keeps the reference as unknown). `resourceKinds` stays the protocol's list, so a test can hold the two
+ * equal; "unknown" is a way of showing a kind that is not on it.
+ */
+export type ShownKind = ResourceKind | "unknown";
+
+/** The kind to show for what a reader gave: the kind itself when it is one of the list, else `unknown`. */
+export function shownKind(kind: string): ShownKind {
+	return (resourceKinds as readonly string[]).includes(kind)
+		? (kind as ResourceKind)
+		: "unknown";
+}
+
+export const kindInfo: Record<ShownKind, { word: string; icon: LucideIcon }> = {
 	project: { word: "Project", icon: Folder },
 	dataset: { word: "Dataset", icon: Table2 },
 	record: { word: "Record", icon: Dna },
@@ -71,10 +83,12 @@ export const kindInfo: Record<
 	sae: { word: "Dictionary", icon: Library },
 	feature: { word: "Feature", icon: Waypoints },
 	point: { word: "Point", icon: CircleDot },
+	// The same glyph as an actor that is not known: both say "this is not something Studio can name".
+	unknown: { word: "Unknown kind", icon: FileQuestion },
 };
 
 /** The word for a kind, as a peek and an accessible name write it. */
-export function kindWord(kind: ResourceKind): string {
+export function kindWord(kind: ShownKind): string {
 	return kindInfo[kind].word;
 }
 
@@ -83,7 +97,7 @@ export function KindIcon({
 	kind,
 	className,
 }: {
-	kind: ResourceKind;
+	kind: ShownKind;
 	className?: string;
 }) {
 	const Icon = kindInfo[kind].icon;

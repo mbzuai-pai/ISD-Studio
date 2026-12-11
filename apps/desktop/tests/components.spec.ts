@@ -351,6 +351,7 @@ test.describe("names and sizes", () => {
 				"changed by Local tool · isd CLI, not yet viewed",
 				"changed by Studio · job 14, not yet viewed",
 				"changed outside Studio, not yet viewed",
+				"changed by an unknown actor, not yet viewed",
 				// A name begins with the words that are drawn (WCAG 2.5.3); what it points at follows them.
 				"Agent 1 points here, to umap-embedding.csv",
 				"Agent 2 points here (external), to rfam-pilot.csv",
@@ -358,6 +359,14 @@ test.describe("names and sizes", () => {
 				await expect(
 					marks.getByRole("img", { name: label, exact: true }),
 				).toHaveCount(1);
+			// The kinds row ends with the kind this Studio does not know, with the glyph of an unknown actor.
+			const unknownKind = marks
+				.getByText("Unknown kind", { exact: true })
+				.locator("xpath=..");
+			await expect(unknownKind).toHaveCount(1);
+			await expect(unknownKind.locator("svg.lucide-file-question")).toHaveCount(
+				1,
+			);
 			// A person's own change is never unseen to them: there is no mark for "You".
 			await expect(
 				marks.getByRole("img", { name: /changed by You/ }),
@@ -1153,6 +1162,7 @@ for (const { name } of themes) {
 				"changed by Local tool · isd CLI, not yet viewed",
 				"changed by Studio · job 14, not yet viewed",
 				"changed outside Studio, not yet viewed",
+				"changed by an unknown actor, not yet viewed",
 			])
 				expect(by(label).shape, label).toBe("dot");
 			// Under forced colours every one of them takes the system's text colour.

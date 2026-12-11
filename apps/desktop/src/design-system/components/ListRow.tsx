@@ -23,7 +23,7 @@ import { cn } from "@/lib/utils";
 import { focusAfterRemoval, focusWithRing } from "../focus";
 import { removeKey } from "../shortcuts";
 import type { ShownActor } from "./actors";
-import { KindIcon, type ResourceKind } from "./kinds";
+import { KindIcon, type ShownKind } from "./kinds";
 import {
 	type ChangeVerb,
 	ErrorLine,
@@ -50,7 +50,7 @@ export type ListRowProps = {
 	/** Unique in its list. The DOM id is this one behind a prefix of the list's own, and `data-row-id` holds it as it is. */
 	id: string;
 	name: string;
-	kind?: ResourceKind;
+	kind?: ShownKind;
 	/** A glyph that is not a kind's (a folder that opens). 16 px. */
 	icon?: ReactNode;
 	/** A second, quieter word after the name: a version, a count. */

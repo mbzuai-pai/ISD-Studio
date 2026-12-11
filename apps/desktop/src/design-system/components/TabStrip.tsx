@@ -19,7 +19,7 @@ import {
 import { cn } from "@/lib/utils";
 import { focusAfterRemoval, focusWithRing, removalCandidates } from "../focus";
 import { actorLabel, type ShownActor } from "./actors";
-import { KindIcon, kindInfo, type ResourceKind } from "./kinds";
+import { KindIcon, kindInfo, type ShownKind } from "./kinds";
 import { ContextMenu, DropdownMenu, type MenuEntry } from "./Menu";
 import {
 	type ChangeVerb,
@@ -34,7 +34,7 @@ import { useDelayedFlag } from "./useDelayedFlag";
 
 export type TabItem = {
 	id: string;
-	kind: ResourceKind;
+	kind: ShownKind;
 	name: string;
 	/** Edits that are not saved: the close button shows a filled dot until it is pointed at or focused, and the tab's name says so. */
 	unsaved?: boolean;

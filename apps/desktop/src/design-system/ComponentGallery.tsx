@@ -25,10 +25,10 @@ import {
 	RefChip,
 	type RefChipProps,
 	RefChipTray,
-	type ResourceKind,
 	refPeekNote,
 	resourceKinds,
 	type ShownActor,
+	type ShownKind,
 	type TabCloseRequest,
 	type TabItem,
 	TabStrip,
@@ -49,6 +49,7 @@ const tool = { kind: "tool", name: "isd CLI" } as const;
 const job = { kind: "studio", detail: "job 14" } as const;
 const outside = { kind: "outside" } as const;
 const reported = { kind: "outside", reportedBy: 1 } as const;
+const unknownActor = { kind: "unknown" } as const;
 
 const peekRecord: PeekContent = {
 	kind: "record",
@@ -190,6 +191,12 @@ function Marks() {
 		["a local tool changed it", tool, "changed", "rfam-pilot.csv"],
 		["a job of Studio changed it", job, "changed", "results.csv"],
 		["it changed outside Studio", outside, "changed", "notes.md"],
+		[
+			"an actor this Studio does not know changed it",
+			unknownActor,
+			"changed",
+			"counts.tsv",
+		],
 	];
 	return (
 		<Section title="Marks">
@@ -216,8 +223,8 @@ function Marks() {
 					))}
 				</ul>
 			</div>
-			<Row label="The kinds of resource of ADR 0003, each with its glyph and its word (the project is the root)">
-				{resourceKinds.map((kind) => (
+			<Row label="The kinds of resource of ADR 0003, each with its glyph and its word (the project is the root); the last is a kind this Studio does not know, which the protocol accepts and keeps">
+				{([...resourceKinds, "unknown"] as const).map((kind) => (
 					<span
 						key={kind}
 						className="inline-flex items-center gap-1.5 text-sm text-chalk"
@@ -1003,10 +1010,7 @@ function Menus() {
 // Both outcomes are written, the acting button is never the filled accent, and the object is a row, not a field. The default
 // removal of ADR 0003 (section 6) archives and deletes no file: the resource leaves the project, its file stays in the project
 // folder, and History brings it back. Replacing another actor's version is what a restore does.
-const removeContentFor = (
-	name: string,
-	kind: ResourceKind,
-): ConfirmContent => ({
+const removeContentFor = (name: string, kind: ShownKind): ConfirmContent => ({
 	title: `Remove ${name} from this project?`,
 	subject: { kind, name },
 	consequence: `${name} leaves the project. Its file stays in the project folder.`,
@@ -1051,10 +1055,7 @@ const stopContent: ConfirmContent = {
 
 // A tab with unsaved edits is the one case with a third action: the choice has three outcomes and "Save and close" is neither
 // of the other two.
-const unsavedContentFor = (
-	name: string,
-	kind: ResourceKind,
-): ConfirmContent => ({
+const unsavedContentFor = (name: string, kind: ShownKind): ConfirmContent => ({
 	title: `Close ${name} without saving?`,
 	subject: { kind, name },
 	consequence: `${name} has edits you have not saved. Closing without saving loses them.`,

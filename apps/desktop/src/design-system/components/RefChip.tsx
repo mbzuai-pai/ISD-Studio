@@ -15,7 +15,7 @@ import { type ReactNode, useLayoutEffect, useRef } from "react";
 import { cn } from "@/lib/utils";
 import { focusAfterRemoval } from "../focus";
 import { ActorGlyph, actorLabel, type ShownActor } from "./actors";
-import { KindIcon, type ResourceKind } from "./kinds";
+import { KindIcon, type ShownKind } from "./kinds";
 import { LoadingWord } from "./marks";
 import { PeekCard, type PeekContent, versionWord } from "./PeekCard";
 import { useDelayedFlag } from "./useDelayedFlag";
@@ -154,7 +154,7 @@ export function refConsequence(state: RefState): string | undefined {
 }
 
 export type RefChipProps = {
-	kind: ResourceKind;
+	kind: ShownKind;
 	/** What the reference is called: "RNA-001", "RNA-001 Stem 3 · v1", "Agent 1". */
 	label: string;
 	/**
@@ -212,7 +212,7 @@ export function pairText(range: string): string {
 export function refLabel(
 	label: string,
 	range?: string,
-	kind?: ResourceKind,
+	kind?: ShownKind,
 ): string {
 	if (!range) return label;
 	return `${label}:${kind === "pair" ? pairText(range) : rangeText(range)}`;
@@ -265,7 +265,7 @@ export function RefChip({
 	// A chip and its peek show the same kind icon; a range of a record is a region in both.
 	const isRegion =
 		Boolean(range && kind === "record") || (kind === "selection" && !follows);
-	const iconKind: ResourceKind = peek?.kind ?? (isRegion ? "region" : kind);
+	const iconKind: ShownKind = peek?.kind ?? (isRegion ? "region" : kind);
 	const followsWords = "Follows what you select until you start typing";
 	// The host gives the sentence when it knows more (why a version was not kept); the component only shows it. A reference
 	// that matches nothing has no facts: nothing could make a kind, a version, a path or a last change true of it.
