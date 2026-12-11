@@ -105,21 +105,23 @@ import pytest
 
 from isd_studio import paths
 
-WHERE = [sys.executable, "-c", "from isd_studio.paths import projects_directory; "
-         "print(projects_directory())"]
+WHERE = [sys.executable, "-c", "from isd_studio.paths import data_directory, "
+         "projects_directory; print(projects_directory()); print(data_directory())"]
 
 
 @pytest.fixture(scope="module")
-def early(tmp_path_factory):
-    seen = {"home": Path.home(), "here": paths.projects_directory()}
+def early():
+    seen = {"home": Path.home(), "here": paths.projects_directory(),
+            "data": paths.data_directory()}
     try:
         paths.default_projects_directory()
     except AssertionError:
         seen["refused"] = True
-    seen["child"] = Path(subprocess.run(WHERE, capture_output=True, text=True, check=True)
-                         .stdout.strip())
-    data = tmp_path_factory.mktemp("data")
-    environment = {**os.environ, "ISD_STUDIO_DATA_DIR": str(data), "ISD_STUDIO_PORT": "0"}
+    child = subprocess.run(WHERE, capture_output=True, text=True, check=True)
+    seen["child"], seen["child_data"] = map(Path, child.stdout.split())
+    # The service is given no data folder: it inherits the process's, as one that a
+    # fixture starts without thinking of it does.
+    environment = {**os.environ, "ISD_STUDIO_PORT": "0"}
     secret = secrets.token_hex(32)
     with subprocess.Popen([sys.executable, "-m", "isd_studio.runtime"], env=environment,
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as service:
@@ -148,10 +150,14 @@ def early(tmp_path_factory):
 def test_what_a_module_scoped_fixture_sees(early):
     home = early["home"]
     assert early["status"] == 201
-    assert early["refused"]  # the default folder is refused in this process too
+    assert early["refused"]  # the default projects folder is refused in this process too
     assert not early["here"].is_relative_to(home)
-    assert early["child"] == early["here"]  # a child inherits the folder of the process
+    assert not early["data"].is_relative_to(home)
+    assert early["here"] != early["data"]
+    assert early["child"] == early["here"]  # a child inherits the folders of the process
+    assert early["child_data"] == early["data"]
     assert not (home / "ISD Studio Projects").exists()
+    Path("folders.txt").write_text(f"{early['here']}\\n{early['data']}\\n")
 """
 
 
@@ -195,3 +201,6 @@ def test_a_service_started_before_any_test_makes_its_projects_outside_the_home_f
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert list(home.iterdir()) == []  # the stand-in home folder was not written at all
+    folders = (session / "folders.txt").read_text(encoding="utf-8").split()
+    assert len(folders) == 2
+    assert not any(Path(f).exists() for f in folders)  # the process's own are removed
