@@ -181,9 +181,10 @@ These Codex statements in ADR 0002 rest on the sources or on a stand-in, not on 
   - A04: `approvalsReviewer: "user"` against a real `config.toml` that sets `auto_review` (stood in with `-c`).
 - **Policy (section 7)**
   - A04: The `full` preset.
-  - A04: A write to a temporary folder under `project`. In A02 the prototype sent `workspaceWrite` without excluding the temporary folders, and 0.160.1 answered with `excludeTmpdirEnvVar` and `excludeSlashTmp` both false; no write there was tried.
+  - A04: Under `project`, a write to the session's temporary folder runs without asking and a write to the system's temporary folders is blocked. In A02 the prototype sent `workspaceWrite` without excluding the temporary folders, and 0.160.1 answered with `excludeTmpdirEnvVar` and `excludeSlashTmp` both false; neither exclusion, nor a write to a temporary folder, was tried.
   - F03: Every preset on Linux and Windows.
   - A04: A change of `network` within a session, by resuming the thread in a new process with a new `config`.
+  - A04: A change of preset carried on the next `turn/start`, from `full` to a tighter preset above all; if 0.160.1 keeps the thread's `danger-full-access`, the adapter resumes the thread in a new process with the new `sandbox`, as for `network`.
   - F03: `network_proxy`.
 - **Approvals (section 8)**
   - A04: A `permissions` request: a partial grant and an empty grant.
