@@ -1,0 +1,572 @@
+"""Opening a project: its identity, its owner and its store (ADR 0003, section 2).
+
+``Projects`` is what a service holds for one data directory. ``open`` registers an existing
+folder, with or without ``.isd/``; ``create`` makes a folder for a new project; ``get`` opens
+a registered project by the integer v1 clients use; ``locate``, ``forget`` and ``rename``
+are the other ``projects.*`` operations. An open project is a :class:`Project`: its registry
+entry, its ``project.json``, its store and, when this process owns it, the lock.
+
+**Who writes.** Only the process that holds ``.isd/lock``. Opening a project that someone
+else owns gives a read-only project that says who owns it, and writes nothing, not even to
+the registry, and the hazard warning waits for an owner to tell. A folder that is not registered here and is owned by someone else is refused
+(:class:`~isd_studio.workspace.lock.NotOwner`). Two ``Projects`` in one process conflict
+like two processes do; one ``Projects`` opens a folder once and hands out the same object.
+
+**Folder identity** (the ADR's three rules, and what each does on disk). The order of the
+writes is chosen so that a crash between any two of them is repeated, not lost, by the
+next ``open``:
+
+* *copy*: the registry maps the folder's UUID to another folder that still holds that
+  project. The copy gets a new lineage (store), then a new UUID with ``copied_from``
+  (``project.json``), then a new integer (registry). A crash after the first leaves the
+  folder to be found as a copy again; after the second, it is an unregistered project of
+  this installation and is registered with the store's lineage.
+* *restore*: the store's lineage is not the registry's, or its revision is behind the last
+  one the registry saw for the lineage. A new lineage starts: the store, then the registry.
+* *move*: the registry maps the UUID to a folder that no longer holds the project. The
+  registry row is pointed at the new folder; nothing else changes.
+* *another installation's folder*: its UUID stays, this registry issues a new integer, and
+  its ``legacy_id`` is ignored. Its lineage is accepted as it is.
+
+``legacy_id`` of this installation's own folder is used when the registry lost the row: the
+project is registered again under the integer v1 gave it, if that integer is free.
+
+Nothing in this module reads ``paths.data_directory()``: the data directory is an argument.
+
+The module is ``projects``, not ``project``: v1's ``workspace.project`` is a function that
+the package exports, and importing a submodule named ``project`` would replace it.
+"""
+
+import logging
+import re
+import threading
+import uuid as uuidlib
+from collections.abc import Callable
+from pathlib import Path
+from typing import Final, Literal
+
+from isd_studio.workspace.hazard import Hazard, detect, uses_network_journal
+from isd_studio.workspace.installation import installation_id
+from isd_studio.workspace.lock import NotOwner, Owner, OwnerLock
+from isd_studio.workspace.projectfile import (
+    ProjectFileError,
+    ProjectInfo,
+    create_layout,
+    read_info,
+    remove_leftovers,
+    update_info,
+    write_info,
+)
+from isd_studio.workspace.registry import (
+    Entry,
+    Registry,
+    RegistryError,
+    UnknownProject,
+    same_folder,
+)
+from isd_studio.workspace.store import (
+    ProjectStore,
+    StoredRevision,
+    new_lineage,
+)
+
+__all__ = [
+    "Event",
+    "Project",
+    "ProjectError",
+    "ProjectMissing",
+    "ProjectTooNew",
+    "Projects",
+    "folder_name",
+    "unique_folder",
+]
+
+log = logging.getLogger(__name__)
+
+Event = Literal[
+    "created", "registered", "reregistered", "copied", "restored", "moved", "caught_up"
+]
+"""What opening a project had to do about its identity, for a caller that tells the person."""
+
+_FORBIDDEN: Final = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
+_RESERVED: Final = frozenset(
+    {"con", "prn", "aux", "nul"}
+    | {f"com{n}" for n in range(1, 10)}
+    | {f"lpt{n}" for n in range(1, 10)}
+)
+_NAME_LIMIT: Final = 80
+
+
+class ProjectError(RuntimeError):
+    """A project cannot be opened or changed as asked, and nothing was changed."""
+
+
+class ProjectTooNew(ProjectError):
+    """The folder was made by a newer Studio and is not registered here."""
+
+
+class ProjectMissing(ProjectError):
+    """A registered project's folder is gone; ``locate`` points the registry at it again."""
+
+    def __init__(self, entry: Entry) -> None:
+        super().__init__(
+            f"The folder of project {entry.project_id} is not at {entry.folder}"
+        )
+        self.entry = entry
+
+
+def folder_name(name: str) -> str:
+    """A folder name for a project name: no separators, no characters Windows refuses, no
+    reserved device names, no leading dot, no trailing dot or space, at most 80 characters."""
+    text = _FORBIDDEN.sub("-", name).strip().lstrip(".")
+    text = text[:_NAME_LIMIT].rstrip(". ")
+    if not text or text.split(".")[0].lower() in _RESERVED:
+        return "Project"
+    return text
+
+
+def unique_folder(parent: Path, name: str) -> Path:
+    """Make a new empty folder named after ``name`` in ``parent``; ``Name 2`` if taken.
+
+    The folder is made, not just named, so that two processes cannot get the same one.
+    """
+    parent.mkdir(parents=True, exist_ok=True)
+    base = folder_name(name)
+    for number in range(1, 10_000):
+        path = parent / (base if number == 1 else f"{base} {number}")
+        try:
+            path.mkdir()
+        except FileExistsError:
+            continue
+        return path
+    raise ProjectError(f"No free folder name for {name!r} in {parent}")
+
+
+class _Follower:
+    """Tells the registry the revision a store has committed, after the commit."""
+
+    def __init__(self, registry: Registry, uuid: str) -> None:
+        self.registry = registry
+        self.uuid = uuid
+
+    def __call__(self, revision: StoredRevision) -> None:
+        self.registry.note_revision(self.uuid, revision.lineage, revision.rev)
+
+
+class Project:
+    """An open project."""
+
+    def __init__(
+        self,
+        entry: Entry,
+        info: ProjectInfo,
+        store: ProjectStore,
+        lock: OwnerLock | None,
+        *,
+        hazards: list[Hazard],
+        owner: Owner | None,
+        events: list[Event],
+        warnings: list[str],
+    ) -> None:
+        self.entry = entry
+        self.info = info
+        self.store = store
+        self.lock = lock
+        self.hazards = hazards
+        """Cloud-synced or network folder risks Studio recognised, whether told or not."""
+        self.owner_info = owner
+        """Who owns the project, when this process does not."""
+        self.events = events
+        """What opening it did about its identity (a copy got a new UUID, and so on)."""
+        self.warnings = warnings
+        """Hazard warnings that were new at this open: show them, or they are only logged."""
+
+    @property
+    def folder(self) -> Path:
+        return self.entry.folder
+
+    @property
+    def project_id(self) -> int:
+        return self.entry.project_id
+
+    @property
+    def uuid(self) -> str:
+        return self.entry.uuid
+
+    @property
+    def owner(self) -> bool:
+        """Whether this process owns the project and may write it."""
+        return self.lock is not None and self.store.owner
+
+    @property
+    def read_only_reason(self) -> str | None:
+        """Why this process cannot write the project, or None."""
+        if self.lock is None:
+            return "not_owner"
+        return self.store.read_only_reason
+
+    def close(self) -> None:
+        """Checkpoint the store, then give the project up."""
+        try:
+            self.store.close()
+        finally:
+            if self.lock is not None:
+                self.lock.release()
+
+
+class Projects:
+    """The projects of one data directory, as one service holds them."""
+
+    def __init__(
+        self,
+        data_dir: Path,
+        *,
+        port: int | None = None,
+        detector: Callable[[Path], list[Hazard]] = detect,
+    ) -> None:
+        self.data_dir = data_dir
+        self.registry = Registry(data_dir)
+        self.installation = installation_id(data_dir)
+        self.port = port
+        self._detect = detector
+        self._live: dict[int, Project] = {}
+        self._lock = threading.RLock()
+
+    # The projects.* operations ---------------------------------------------------------
+
+    def entries(self) -> list[Entry]:
+        """The registered projects, forgotten ones excluded."""
+        return self.registry.entries()
+
+    def create(self, name: str, parent: Path) -> Project:
+        """Make a folder for a new project in ``parent`` and open it."""
+        name = name.strip()
+        if not name:
+            raise ValueError("A project name is required")
+        with self._lock:
+            folder = unique_folder(parent.resolve(), name)
+            return self._open(folder, name)
+
+    def open(self, folder: Path) -> Project:
+        """Register an existing folder, with or without ``.isd/``, and open it."""
+        folder = Path(folder).resolve()
+        if not folder.is_dir():
+            raise ProjectError(f"{folder} is not a folder")
+        with self._lock:
+            for live in self._live.values():
+                if same_folder(live.folder, folder):
+                    return live
+            return self._open(folder, None)
+
+    def get(self, project_id: int) -> Project:
+        """Open a registered project by its integer ID.
+
+        Raises :class:`~isd_studio.workspace.registry.UnknownProject` for an integer that
+        is not registered or was forgotten, and :class:`ProjectMissing` when its folder is
+        gone.
+        """
+        with self._lock:
+            live = self._live.get(project_id)
+            if live is not None:
+                return live
+            entry = self.registry.entry(project_id)
+            if entry is None or entry.forgotten:
+                raise UnknownProject(f"Project {project_id} is not registered")
+            if not entry.folder.is_dir():
+                raise ProjectMissing(entry)
+            return self._open(entry.folder, None)
+
+    def locate(self, project_id: int, folder: Path) -> Entry:
+        """Point a registered project at the folder it was moved to.
+
+        The folder must hold this project (its ``project.json`` has the project's UUID).
+        Nothing in either folder changes.
+        """
+        folder = Path(folder).resolve()
+        with self._lock:
+            entry = self.registry.entry(project_id)
+            if entry is None:
+                raise UnknownProject(f"Project {project_id} is not registered")
+            try:
+                info = read_info(folder)
+            except ProjectFileError as exc:
+                raise ProjectError(str(exc)) from exc
+            if info is None or info.uuid != entry.uuid:
+                raise ProjectError(f"{folder} does not hold project {project_id}")
+            self._close_live(project_id)
+            return self.registry.relocate(project_id, folder)
+
+    def forget(self, project_id: int) -> Entry:
+        """Drop a project's registration; its folder is not touched."""
+        with self._lock:
+            self._close_live(project_id)
+            return self.registry.forget(project_id)
+
+    def rename(self, project_id: int, name: str) -> Project:
+        """Rename a project: ``project.json`` first, then the name v1 clients list."""
+        name = name.strip()
+        if not name:
+            raise ValueError("A project name is required")
+        with self._lock:
+            project = self.get(project_id)
+            if project.owner_info is not None:
+                raise NotOwner(project.folder, project.owner_info)
+            if not project.owner:
+                raise ProjectError(
+                    f"Project {project_id} is read-only here ({project.read_only_reason})"
+                )
+            project.info = update_info(project.folder, name=name)
+            project.entry = self.registry.rename(project_id, name)
+            return project
+
+    def set_port(self, port: int) -> None:
+        """Say which port this service listens on, to the projects it owns and later ones."""
+        with self._lock:
+            self.port = port
+            for project in self._live.values():
+                if project.lock is not None:
+                    project.lock.set_port(port)
+
+    def close(self) -> None:
+        """Close every open project: checkpoint each store and release each lock."""
+        with self._lock:
+            for project_id in list(self._live):
+                self._close_live(project_id)
+
+    def _close_live(self, project_id: int) -> None:
+        project = self._live.pop(project_id, None)
+        if project is not None:
+            project.close()
+
+    # Opening -----------------------------------------------------------------------
+
+    def _open(self, folder: Path, name: str | None) -> Project:
+        try:
+            return self._open_folder(folder, name)
+        except ProjectFileError as exc:
+            raise ProjectError(str(exc)) from exc
+
+    def _open_folder(self, folder: Path, name: str | None) -> Project:
+        info = read_info(folder)
+        if info is not None and info.newer:
+            return self._open_newer(folder, info)
+        hazards = self._detect(folder)
+        if info is None:
+            create_layout(folder)
+        lock = OwnerLock(folder)
+        try:
+            lock.acquire(port=self.port)
+        except NotOwner as refused:
+            return self._open_reader(folder, hazards, refused)
+        try:
+            project = self._open_owner(folder, lock, name, hazards)
+        except BaseException:
+            lock.release()
+            raise
+        self._live[project.project_id] = project  # only an owned project is kept open
+        return project
+
+    def _open_newer(self, folder: Path, info: ProjectInfo) -> Project:
+        """A folder a newer Studio made: read it if it is registered, never write it."""
+        entry = self.registry.by_uuid(info.uuid)
+        if entry is None or entry.forgotten or not same_folder(entry.folder, folder):
+            raise ProjectTooNew(
+                f"{folder} was made by a newer Studio (format {info.format}); update Studio "
+                "to register it"
+            )
+        store = ProjectStore.open_reader(folder)
+        return Project(
+            entry, info, store, None, hazards=[], owner=None, events=[], warnings=[]
+        )
+
+    def _open_reader(
+        self, folder: Path, hazards: list[Hazard], refused: NotOwner
+    ) -> Project:
+        """Someone else owns the folder: read it if it is registered here as it is."""
+        info = read_info(folder)
+        entry = None if info is None else self.registry.by_uuid(info.uuid)
+        if (
+            info is None
+            or entry is None
+            or entry.forgotten
+            or not same_folder(entry.folder, folder)
+        ):
+            raise refused
+        store = ProjectStore.open_reader(folder)
+        return Project(
+            entry,
+            info,
+            store,
+            None,
+            hazards=hazards,
+            owner=refused.owner,
+            events=[],
+            warnings=[],  # a reader writes nothing, the registry's flag included
+        )
+
+    def _open_owner(
+        self, folder: Path, lock: OwnerLock, name: str | None, hazards: list[Hazard]
+    ) -> Project:
+        remove_leftovers(folder)
+        events: list[Event] = []
+        info = read_info(folder)  # again, now that the project is ours
+        if info is not None and info.newer:
+            raise ProjectTooNew(f"{folder} was made by a newer Studio")
+        here = self.registry.by_folder(folder)
+        if info is None:
+            if here is not None:  # registered, and the person deleted project.json
+                info = write_info(
+                    folder,
+                    uuid=here.uuid,
+                    name=here.name,
+                    installation=self.installation,
+                )
+            else:
+                info = write_info(
+                    folder,
+                    uuid=str(uuidlib.uuid4()),
+                    name=name or folder.name,
+                    installation=self.installation,
+                )
+                events.append("created")
+        elif here is not None and here.uuid != info.uuid:
+            raise ProjectError(
+                f"{folder} is registered as another project ({here.project_id}); forget it "
+                "first"
+            )
+        follower = _Follower(self.registry, info.uuid)
+        store = ProjectStore.open_owner(
+            folder,
+            lock,
+            network=uses_network_journal(hazards),
+            on_commit=follower,
+        )
+        try:
+            entry, info = self._settle(folder, info, store, events)
+        except BaseException:
+            store.close()
+            raise
+        follower.uuid = entry.uuid
+        if info.name != entry.name and store.owner:
+            entry = self.registry.rename(entry.project_id, info.name)
+        return Project(
+            entry,
+            info,
+            store,
+            lock,
+            hazards=hazards,
+            owner=None,
+            events=events,
+            warnings=self._warn(entry, hazards),
+        )
+
+    def _settle(
+        self, folder: Path, info: ProjectInfo, store: ProjectStore, events: list[Event]
+    ) -> tuple[Entry, ProjectInfo]:
+        """Find out which project this folder is, and make the registry say so."""
+        entry = self.registry.by_uuid(info.uuid)
+        if entry is None:
+            return self._register(folder, info, store, events), info
+        if same_folder(entry.folder, folder):
+            if entry.forgotten:
+                entry = self.registry.relocate(entry.project_id, folder)
+                events.append("reregistered")
+            return self._reconcile(entry, store, events), info
+        if not entry.forgotten and self._holds(entry.folder, entry.uuid):
+            return self._copied(folder, entry, info, store, events)
+        entry = self.registry.relocate(entry.project_id, folder)
+        events.append("moved")
+        return self._reconcile(entry, store, events), info
+
+    def _register(
+        self, folder: Path, info: ProjectInfo, store: ProjectStore, events: list[Event]
+    ) -> Entry:
+        """A folder the registry has never seen, or whose registration was lost."""
+        lineage, rev = store.lineage, store.rev
+        entry = None
+        if info.installation == self.installation and info.legacy_id is not None:
+            try:  # the integer v1 gave it, if it is still free
+                entry = self.registry.adopt(
+                    info.legacy_id, info.uuid, folder, lineage, rev
+                )
+            except RegistryError:
+                entry = None
+        if entry is None:
+            entry = self.registry.new_project(
+                info.name, info.uuid, folder, lineage, rev
+            )
+        if "created" not in events:
+            events.append("registered")
+        return entry
+
+    def _reconcile(
+        self, entry: Entry, store: ProjectStore, events: list[Event]
+    ) -> Entry:
+        """Compare the store with what the registry saw, and start a lineage if restored."""
+        lineage, rev = store.lineage, store.rev
+        if lineage != entry.lineage or rev < entry.last_rev:
+            if not store.owner:
+                return entry  # read-only: it cannot start a lineage, and says nothing
+            fresh = new_lineage()
+            store.set_lineage(fresh)
+            events.append("restored")
+            return self.registry.set_lineage(entry.project_id, fresh, rev)
+        if (
+            rev > entry.last_rev
+        ):  # a crash after the commit, before the registry heard of it
+            self.registry.note_revision(entry.uuid, lineage, rev)
+            events.append("caught_up")
+            return self.registry.entry(entry.project_id) or entry
+        return entry
+
+    def _copied(
+        self,
+        folder: Path,
+        original: Entry,
+        info: ProjectInfo,
+        store: ProjectStore,
+        events: list[Event],
+    ) -> tuple[Entry, ProjectInfo]:
+        """The folder is a copy of a project the registry has elsewhere: a new project."""
+        if not store.owner:
+            raise ProjectError(
+                f"{folder} is a copy of project {original.project_id} and was made by a "
+                "newer Studio; it cannot be given an identity of its own here"
+            )
+        fresh = new_lineage()
+        store.set_lineage(fresh)  # 1. the log: no revision names two states
+        copy_uuid = str(uuidlib.uuid4())
+        info = update_info(  # 2. the folder
+            folder,
+            uuid=copy_uuid,
+            copied_from=original.uuid,
+            legacy_id=None,
+            installation=self.installation,
+        )
+        entry = self.registry.new_project(  # 3. the registry, with a new integer
+            info.name, copy_uuid, folder, fresh, store.rev
+        )
+        events.append("copied")
+        return entry, info
+
+    @staticmethod
+    def _holds(folder: Path, uuid: str) -> bool:
+        """Whether ``folder`` still holds the project ``uuid``. An unreadable
+        ``project.json`` counts as holding it: a copy is the safer mistake."""
+        if not folder.is_dir():
+            return False
+        try:
+            found = read_info(folder)
+        except ProjectFileError:
+            return True
+        return found is not None and found.uuid == uuid
+
+    def _warn(self, entry: Entry, hazards: list[Hazard]) -> list[str]:
+        """The hazard warnings that are new, logged and remembered: once per project."""
+        if not hazards or entry.hazard_warned:
+            return []
+        texts = [hazard.warning for hazard in hazards]
+        for text in texts:
+            log.warning("Project %s: %s", entry.project_id, text)
+        self.registry.mark_warned(entry.project_id)
+        return texts

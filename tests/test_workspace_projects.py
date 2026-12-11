@@ -1,0 +1,849 @@
+"""Opening a project: identity, owner and store (ADR 0003, section 2)."""
+
+import hashlib
+import json
+import logging
+import shutil
+import sqlite3
+import subprocess
+import sys
+from collections.abc import Iterator
+from contextlib import closing
+from pathlib import Path
+
+import pytest
+
+from isd_studio.workspace import projects as project_module
+from isd_studio.workspace.hazard import Hazard
+from isd_studio.workspace.installation import installation_id
+from isd_studio.workspace.lock import NotOwner, read_owner
+from isd_studio.workspace.projectfile import project_json, read_info
+from isd_studio.workspace.projects import (
+    ProjectError,
+    ProjectMissing,
+    Projects,
+    ProjectTooNew,
+    folder_name,
+    unique_folder,
+)
+from isd_studio.workspace.registry import FolderTaken, Registry, UnknownProject
+
+STUDIO = {"kind": "studio"}
+
+
+def no_hazard(folder: Path) -> list[Hazard]:
+    return []
+
+
+@pytest.fixture
+def data_dir(tmp_path: Path) -> Path:
+    return tmp_path / "data"
+
+
+@pytest.fixture
+def work(tmp_path: Path) -> Path:
+    path = tmp_path / "work"
+    path.mkdir()
+    return path
+
+
+@pytest.fixture
+def projects(data_dir: Path) -> Iterator[Projects]:
+    service = Projects(data_dir, port=4100, detector=no_hazard)
+    yield service
+    service.close()
+
+
+def commit(project: project_module.Project, op: str = "files.changed") -> None:
+    with project.store.transaction(STUDIO, op):
+        pass
+
+
+def tree_digest(folder: Path, *, skip: tuple[str, ...] = ()) -> dict[str, str]:
+    """Every file under ``folder`` (links as links) with a digest of its content."""
+    found = {}
+    for path in sorted(folder.rglob("*")):
+        relative = path.relative_to(folder).as_posix()
+        if any(relative.startswith(prefix) for prefix in skip):
+            continue
+        if path.is_symlink():
+            found[relative] = f"link:{path.readlink()}"
+        elif path.is_file():
+            found[relative] = hashlib.sha256(path.read_bytes()).hexdigest()
+        else:
+            found[relative] = "dir"
+    return found
+
+
+def person_files(folder: Path) -> Path:
+    """Put some of the person's own files in a folder."""
+    (folder / "analysis").mkdir(parents=True, exist_ok=True)
+    (folder / "analysis" / "notes.md").write_text("# my notes\n", encoding="utf-8")
+    (folder / "data.csv").write_text("a,b\n1,2\n", encoding="utf-8")
+    return folder
+
+
+# Making and registering -------------------------------------------------------------------
+
+
+def test_a_new_project_is_a_folder_with_a_store_and_a_registration(
+    projects: Projects, work: Path, data_dir: Path
+) -> None:
+    project = projects.create("Whale songs", work)
+    assert project.folder == work.resolve() / "Whale songs"
+    assert project.owner and project.read_only_reason is None
+    assert project.events == ["created"] and project.warnings == []
+    info = read_info(project.folder)
+    assert info is not None
+    assert (info.uuid, info.name, info.installation) == (
+        project.uuid,
+        "Whale songs",
+        installation_id(data_dir),
+    )
+    assert info.legacy_id is None and info.copied_from is None
+    assert (project.folder / ".isd" / ".gitignore").read_text() == "*\n"
+    assert project.project_id == 1 and project.entry.lineage == project.store.lineage
+    assert read_owner(project.folder) is not None
+    assert [e.project_id for e in projects.entries()] == [1]
+    with closing(sqlite3.connect(data_dir / "workspace.sqlite3")) as db:
+        assert db.execute("SELECT id, name FROM projects").fetchall() == [
+            (1, "Whale songs")
+        ]
+
+
+def test_a_second_project_of_the_same_name_gets_its_own_folder(
+    projects: Projects, work: Path
+) -> None:
+    first = projects.create("Lab", work)
+    second = projects.create("Lab", work)
+    assert (first.folder.name, second.folder.name) == ("Lab", "Lab 2")
+    assert (first.project_id, second.project_id) == (1, 2)
+
+
+def test_an_existing_folder_is_registered_and_the_persons_files_are_not_touched(
+    projects: Projects, work: Path
+) -> None:
+    folder = person_files(work / "thesis")
+    before = tree_digest(folder)
+    project = projects.open(folder)
+    assert project.events == ["created"] and project.info.name == "thesis"
+    assert tree_digest(folder, skip=(".isd",)) == {k: v for k, v in before.items()}
+    assert (folder / "data.csv").read_text() == "a,b\n1,2\n"
+    projects.close()
+    assert tree_digest(folder, skip=(".isd",)) == before
+
+
+def test_a_folder_is_opened_once_and_keeps_its_identity_across_opens(
+    projects: Projects, work: Path
+) -> None:
+    folder = person_files(work / "thesis")
+    first = projects.open(folder)
+    commit(first)
+    assert projects.open(folder) is first and projects.get(first.project_id) is first
+    uuid, lineage, project_id = first.uuid, first.entry.lineage, first.project_id
+    projects.close()
+    assert read_owner(folder) is None
+    again = projects.open(folder)
+    assert (again.uuid, again.entry.lineage, again.project_id) == (
+        uuid,
+        lineage,
+        project_id,
+    )
+    assert again.events == [] and again.store.rev == 1 and again.entry.last_rev == 1
+
+
+def test_closing_leaves_the_store_as_one_file_and_releases_the_lock(
+    projects: Projects, work: Path
+) -> None:
+    project = projects.create("p", work)
+    for _ in range(5):
+        commit(project)
+    projects.close()
+    names = sorted(
+        p.name for p in (project.folder / ".isd").iterdir() if "studio" in p.name
+    )
+    assert names == ["studio.sqlite3"]
+    assert read_owner(project.folder) is None
+
+
+def test_a_commit_is_followed_by_the_registry_after_it(
+    projects: Projects, work: Path
+) -> None:
+    project = projects.create("p", work)
+    assert projects.registry.entry(project.project_id).last_rev == 0  # type: ignore[union-attr]
+    commit(project)
+    commit(project)
+    entry = projects.registry.entry(project.project_id)
+    assert entry is not None and entry.last_rev == 2
+
+
+def test_a_registry_that_is_behind_the_store_catches_up_without_a_new_lineage(
+    projects: Projects, work: Path
+) -> None:
+    project = projects.create("p", work)
+    commit(project)
+    commit(project)
+    lineage, project_id = project.entry.lineage, project.project_id
+    projects.close()
+    # A crash between the store's commit and the registry's note leaves the registry behind.
+    projects.registry.set_lineage(project_id, lineage, 0)
+    again = projects.open(project.folder)
+    assert again.events == ["caught_up"]
+    assert again.entry.lineage == lineage and again.entry.last_rev == 2
+
+
+def test_a_folder_that_is_not_there_is_refused(projects: Projects, work: Path) -> None:
+    with pytest.raises(ProjectError, match="not a folder"):
+        projects.open(work / "missing")
+    (work / "file").write_text("x")
+    with pytest.raises(ProjectError, match="not a folder"):
+        projects.open(work / "file")
+    assert projects.entries() == [] and not (work / "missing").exists()
+
+
+def test_a_project_json_that_cannot_be_read_is_refused_and_left_alone(
+    projects: Projects, work: Path
+) -> None:
+    folder = work / "broken"
+    (folder / ".isd").mkdir(parents=True)
+    project_json(folder).write_text("{ this is not json")
+    before = tree_digest(folder)
+    with pytest.raises(ProjectError, match="cannot be read"):
+        projects.open(folder)
+    assert tree_digest(folder) == before and projects.entries() == []
+
+
+def test_an_isd_that_is_a_link_is_refused_and_nothing_is_written_through_it(
+    projects: Projects, work: Path
+) -> None:
+    elsewhere = work / "elsewhere"
+    elsewhere.mkdir()
+    folder = work / "linked"
+    folder.mkdir()
+    (folder / ".isd").symlink_to(elsewhere, target_is_directory=True)
+    with pytest.raises(ProjectError, match="link"):
+        projects.open(folder)
+    assert list(elsewhere.iterdir()) == []
+
+
+def test_project_names_become_safe_folder_names(work: Path) -> None:
+    assert folder_name("Whale songs") == "Whale songs"
+    assert folder_name("a/b\\c:d*e?") == "a-b-c-d-e-"
+    assert folder_name("  .hidden. ") == "hidden"
+    assert folder_name("CON") == "Project" and folder_name("lpt1.txt") == "Project"
+    assert folder_name("///") == "-" and folder_name("") == "Project"
+    assert folder_name("é" * 200) == "é" * 80
+    first, second = unique_folder(work, "x"), unique_folder(work, "x")
+    assert (first.name, second.name) == ("x", "x 2") and second.is_dir()
+
+
+# Identity ---------------------------------------------------------------------------------
+
+
+def test_a_moved_folder_keeps_its_project(projects: Projects, work: Path) -> None:
+    project = projects.create("lab", work)
+    commit(project)
+    uuid, project_id, lineage = project.uuid, project.project_id, project.entry.lineage
+    projects.close()
+    moved = work / "elsewhere"
+    project.folder.rename(moved)
+    (work / "lab").mkdir()  # a new, empty folder where it used to be
+    again = projects.open(moved)
+    assert again.events == ["moved"]
+    assert (again.uuid, again.project_id, again.entry.lineage) == (
+        uuid,
+        project_id,
+        lineage,
+    )
+    assert again.entry.folder == moved.resolve() and len(projects.entries()) == 1
+
+
+def test_a_copy_of_a_project_is_a_new_project(projects: Projects, work: Path) -> None:
+    original = projects.create("lab", work)
+    commit(original)
+    commit(original)
+    projects.close()
+    copy_folder = work / "lab copy"
+    shutil.copytree(original.folder, copy_folder)
+    before = tree_digest(original.folder)
+    copy = projects.open(copy_folder)
+    assert copy.events == ["copied"]
+    assert copy.uuid != original.uuid and copy.project_id != original.project_id
+    assert copy.entry.lineage != original.entry.lineage
+    assert copy.info.copied_from == original.uuid and copy.info.legacy_id is None
+    assert copy.store.rev == 2 and copy.entry.last_rev == 2  # its history came with it
+    assert copy.store.lineage == copy.entry.lineage
+    assert tree_digest(original.folder) == before  # the original is untouched
+    # and the original is still the original, with its own lineage
+    projects.close()
+    again = projects.open(original.folder)
+    assert again.events == [] and again.uuid == original.uuid
+    assert again.project_id == original.project_id
+    assert again.entry.lineage == original.entry.lineage
+
+
+def test_two_copies_of_one_folder_are_two_projects(
+    projects: Projects, work: Path
+) -> None:
+    original = projects.create("lab", work)
+    projects.close()
+    for name in ("one", "two"):
+        shutil.copytree(original.folder, work / name)
+    one, two = projects.open(work / "one"), projects.open(work / "two")
+    assert len({original.uuid, one.uuid, two.uuid}) == 3
+    assert len({original.project_id, one.project_id, two.project_id}) == 3
+    assert len({original.entry.lineage, one.entry.lineage, two.entry.lineage}) == 3
+    assert one.info.copied_from == original.uuid == two.info.copied_from
+
+
+def test_an_interrupted_copy_is_finished_by_the_next_open(
+    projects: Projects, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original = projects.create("lab", work)
+    commit(original)
+    projects.close()
+    copy_folder = work / "copy"
+    shutil.copytree(original.folder, copy_folder)
+
+    real = Registry.new_project
+
+    def die(self: Registry, *args: object, **kwargs: object) -> None:
+        raise OSError("the process died here")
+
+    monkeypatch.setattr(Registry, "new_project", die)
+    with pytest.raises(OSError, match="died"):
+        projects.open(copy_folder)
+    # On disk now: the copy has a new lineage and a new UUID, and the registry has not heard.
+    info = read_info(copy_folder)
+    assert info is not None and info.uuid != original.uuid
+    assert info.copied_from == original.uuid
+    assert read_owner(copy_folder) is None  # the lock is not kept
+    assert len(projects.entries()) == 1
+    monkeypatch.setattr(Registry, "new_project", real)
+
+    again = projects.open(copy_folder)
+    assert again.uuid == info.uuid and again.events == ["registered"]
+    assert again.info.copied_from == original.uuid
+    assert again.entry.lineage != original.entry.lineage and again.store.rev == 1
+    assert len(projects.entries()) == 2
+
+
+def test_a_restored_isd_starts_a_new_lineage(projects: Projects, work: Path) -> None:
+    project = projects.create("lab", work)
+    commit(project)
+    projects.close()
+    backup = work / "backup"
+    shutil.copytree(project.folder / ".isd", backup)  # the person's backup, at rev 1
+    again = projects.open(project.folder)
+    commit(again)
+    commit(again)
+    commit(again)
+    old_lineage = again.entry.lineage
+    projects.close()
+    shutil.rmtree(project.folder / ".isd")
+    shutil.copytree(
+        backup, project.folder / ".isd"
+    )  # restored: rev 1, the registry saw 4
+    restored = projects.open(project.folder)
+    assert restored.events == ["restored"]
+    assert restored.entry.lineage != old_lineage
+    assert restored.store.lineage == restored.entry.lineage
+    assert restored.store.rev == 1 and restored.entry.last_rev == 1
+    assert (restored.uuid, restored.project_id) == (again.uuid, again.project_id)
+    commit(restored)  # it goes on in the new lineage
+    assert projects.registry.entry(restored.project_id).last_rev == 2  # type: ignore[union-attr]
+    assert restored.store.revisions()[-1].version.endswith(restored.entry.lineage)
+
+
+def test_a_store_that_was_deleted_starts_a_new_lineage(
+    projects: Projects, work: Path
+) -> None:
+    project = projects.create("lab", work)
+    commit(project)
+    lineage = project.entry.lineage
+    projects.close()
+    for path in (project.folder / ".isd").glob("studio.sqlite3*"):
+        path.unlink()
+    again = projects.open(project.folder)
+    assert again.events == ["restored"] and again.entry.lineage != lineage
+    assert again.store.rev == 0 and again.entry.last_rev == 0
+
+
+def test_an_interrupted_restore_is_repeated(
+    projects: Projects, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = projects.create("lab", work)
+    commit(project)
+    commit(project)
+    lineage = project.entry.lineage
+    projects.close()
+    for path in (project.folder / ".isd").glob("studio.sqlite3*"):
+        path.unlink()
+
+    def die(self: Registry, *args: object) -> None:
+        raise OSError("the process died here")
+
+    monkeypatch.setattr(Registry, "set_lineage", die)
+    with pytest.raises(OSError, match="died"):
+        projects.open(project.folder)
+    monkeypatch.undo()
+    again = projects.open(project.folder)  # the store's lineage is not the registry's
+    assert again.events == ["restored"]
+    assert again.entry.lineage == again.store.lineage != lineage
+
+
+def test_a_folder_from_another_installation_keeps_its_uuid_and_gets_a_new_integer(
+    projects: Projects, work: Path, tmp_path: Path
+) -> None:
+    other = Projects(tmp_path / "other-data", detector=no_hazard)
+    foreign = other.create("shared", work)
+    commit(foreign)
+    other.close()
+    # Its legacy_id is some other installation's integer and means nothing here.
+    from isd_studio.workspace.projectfile import update_info
+
+    update_info(foreign.folder, legacy_id=7)
+    mine = projects.create("mine", work)  # takes the integer 1
+    opened = projects.open(foreign.folder)
+    assert opened.events == ["registered"]
+    assert opened.uuid == foreign.uuid and opened.project_id == mine.project_id + 1
+    assert opened.info.legacy_id == 7  # recorded as it was, and ignored
+    assert opened.entry.lineage == foreign.entry.lineage  # accepted as it is
+    assert opened.entry.last_rev == 1 and opened.store.rev == 1
+
+
+def test_a_registration_that_was_lost_is_made_again_under_the_integer_v1_gave(
+    projects: Projects, work: Path, data_dir: Path
+) -> None:
+    from isd_studio.workspace.projectfile import update_info, write_info
+
+    registry = Registry(data_dir)
+    registry.entries()  # makes the v1 tables
+    with closing(
+        sqlite3.connect(data_dir / "workspace.sqlite3", isolation_level=None)
+    ) as db:
+        db.execute("INSERT INTO projects(id, name) VALUES (5, 'from v1')")
+    folder = person_files(work / "migrated")
+    write_info(
+        folder,
+        uuid="0e5c6b0a-2d7d-4f0b-9a3e-5d6f7a8b9c0d",
+        name="from v1",
+        installation=installation_id(data_dir),
+        legacy_id=5,
+    )
+    opened = projects.open(folder)
+    assert opened.events == ["registered"] and opened.project_id == 5
+    assert opened.uuid == "0e5c6b0a-2d7d-4f0b-9a3e-5d6f7a8b9c0d"
+    # and where that integer is already taken by another project, a new one is issued
+    other = work / "other"
+    write_info(
+        other,
+        uuid="1f6d7c1b-3e8e-4a1c-8b4f-6e7a8b9c0d1e",
+        name="x",
+        installation=installation_id(data_dir),
+        legacy_id=5,
+    )
+    taken = projects.open(other)
+    assert taken.project_id == 6
+    assert update_info(other, name="x").legacy_id == 5
+
+
+def test_a_forgotten_project_comes_back_under_the_same_integer(
+    projects: Projects, work: Path, data_dir: Path
+) -> None:
+    project = person_files(work / "lab")
+    opened = projects.open(project)
+    commit(opened)
+    project_id, uuid = opened.project_id, opened.uuid
+    projects.close()
+    before = tree_digest(project)
+    entry = projects.forget(project_id)
+    assert entry.forgotten and projects.entries() == []
+    assert tree_digest(project) == before  # the folder is not touched
+    with closing(sqlite3.connect(data_dir / "workspace.sqlite3")) as db:
+        assert db.execute("SELECT COUNT(*) FROM projects").fetchone()[0] == 1
+    with pytest.raises(UnknownProject):
+        projects.get(project_id)
+    back = projects.open(project)
+    assert back.events == ["reregistered"]
+    assert (back.project_id, back.uuid) == (project_id, uuid)
+    assert back.entry.lineage == opened.entry.lineage
+
+
+def test_forgetting_closes_the_project_here(projects: Projects, work: Path) -> None:
+    project = projects.create("lab", work)
+    projects.forget(project.project_id)
+    assert read_owner(project.folder) is None
+    assert project.store.read_only_reason == "closed"
+
+
+def test_a_folder_registered_as_another_project_is_refused(
+    projects: Projects, work: Path
+) -> None:
+    first = projects.create("one", work)
+    second = projects.create("two", work)
+    projects.close()
+    # project.json of "two" replaced by the one of "one": two UUIDs claim one folder
+    shutil.copyfile(project_json(first.folder), project_json(second.folder))
+    before = tree_digest(second.folder)
+    with pytest.raises(ProjectError, match="another project"):
+        projects.open(second.folder)
+    assert tree_digest(second.folder) == before
+
+
+def test_a_project_json_the_person_deleted_is_made_again_from_the_registry(
+    projects: Projects, work: Path
+) -> None:
+    project = projects.create("lab", work)
+    uuid = project.uuid
+    projects.close()
+    project_json(project.folder).unlink()
+    again = projects.open(project.folder)
+    assert again.uuid == uuid and again.info.name == "lab" and again.events == []
+
+
+def test_locating_a_moved_folder(projects: Projects, work: Path) -> None:
+    project = projects.create("lab", work)
+    projects.close()
+    moved = work / "moved"
+    project.folder.rename(moved)
+    with pytest.raises(ProjectMissing) as missing:
+        projects.get(project.project_id)
+    assert missing.value.entry.project_id == project.project_id
+    entry = projects.locate(project.project_id, moved)
+    assert entry.folder == moved.resolve()
+    assert projects.get(project.project_id).events == []  # a locate, not a move at open
+
+
+def test_locating_a_folder_that_is_another_project_changes_nothing(
+    projects: Projects, work: Path
+) -> None:
+    one = projects.create("one", work)
+    two = projects.create("two", work)
+    projects.close()
+    with pytest.raises(ProjectError, match="does not hold"):
+        projects.locate(one.project_id, two.folder)
+    with pytest.raises(ProjectError, match="does not hold"):
+        projects.locate(one.project_id, work)
+    with pytest.raises(UnknownProject):
+        projects.locate(99, one.folder)
+    entry = projects.registry.entry(one.project_id)
+    assert entry is not None and entry.folder == one.folder
+
+
+def test_a_folder_cannot_be_located_where_another_project_is_registered(
+    projects: Projects, work: Path
+) -> None:
+    one = projects.create("one", work)
+    two = projects.create("two", work)
+    projects.close()
+    # two's folder now says it holds project "one": two is registered there
+    shutil.copyfile(project_json(one.folder), project_json(two.folder))
+    with pytest.raises(FolderTaken):
+        projects.locate(one.project_id, two.folder)
+    entry = projects.registry.entry(one.project_id)
+    assert entry is not None and entry.folder == one.folder and not entry.forgotten
+
+
+def test_renaming_changes_project_json_and_the_registry_and_keeps_unknown_keys(
+    projects: Projects, work: Path
+) -> None:
+    project = projects.create("lab", work)
+    document = json.loads(project_json(project.folder).read_text())
+    document["from_the_future"] = {"keep": ["me"]}
+    project_json(project.folder).write_text(json.dumps(document))
+    renamed = projects.rename(project.project_id, "  The lab  ")
+    assert renamed.entry.name == "The lab" and renamed.info.name == "The lab"
+    after = json.loads(project_json(project.folder).read_text())
+    assert after["name"] == "The lab" and after["from_the_future"] == {"keep": ["me"]}
+    assert projects.registry.entry(project.project_id).name == "The lab"  # type: ignore[union-attr]
+    with pytest.raises(ValueError, match="required"):
+        projects.rename(project.project_id, "  ")
+    assert projects.get(project.project_id).info.name == "The lab"
+
+
+def test_a_name_the_person_edited_in_project_json_reaches_the_registry(
+    projects: Projects, work: Path
+) -> None:
+    project = projects.create("lab", work)
+    projects.close()
+    document = json.loads(project_json(project.folder).read_text())
+    document["name"] = "Edited by hand"
+    project_json(project.folder).write_text(json.dumps(document))
+    again = projects.open(project.folder)
+    assert again.entry.name == "Edited by hand"
+
+
+# Warnings ---------------------------------------------------------------------------------
+
+
+def test_a_cloud_synced_folder_is_warned_about_once_per_project(
+    data_dir: Path, work: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    cloud = [Hazard("cloud", "Dropbox")]
+    service = Projects(data_dir, detector=lambda folder: cloud)
+    with caplog.at_level(logging.WARNING, logger=project_module.__name__):
+        first = service.create("lab", work)
+    assert first.hazards == cloud and len(first.warnings) == 1
+    assert "Dropbox" in first.warnings[0] and "Dropbox" in caplog.text
+    assert first.entry.hazard_warned is False  # the snapshot from before it was marked
+    assert service.registry.entry(first.project_id).hazard_warned is True  # type: ignore[union-attr]
+    service.close()
+    second = service.open(first.folder)
+    assert second.hazards == cloud and second.warnings == []  # said once
+    assert (
+        second.store.journal_mode == "wal"
+    )  # a sync client is not a network file system
+    service.close()
+
+
+def test_a_network_folder_gets_a_rollback_journal(data_dir: Path, work: Path) -> None:
+    service = Projects(data_dir, detector=lambda folder: [Hazard("network", "nfs4")])
+    project = service.create("lab", work)
+    assert (
+        project.store.journal_mode == "delete" and "one computer" in project.warnings[0]
+    )
+    commit(project)
+    assert not (project.folder / ".isd" / "studio.sqlite3-wal").exists()
+    service.close()
+
+
+# Newer folders ----------------------------------------------------------------------------
+
+
+def edit_project_json(folder: Path, **keys: object) -> None:
+    document = json.loads(project_json(folder).read_text())
+    document.update(keys)
+    project_json(folder).write_text(json.dumps(document, indent=2))
+
+
+def test_a_folder_a_newer_studio_made_is_read_and_never_written(
+    projects: Projects, work: Path
+) -> None:
+    project = projects.create("lab", work)
+    commit(project)
+    projects.close()
+    edit_project_json(project.folder, format=2, sub_projects=["x"])
+    before = tree_digest(project.folder, skip=(".isd/lock", ".isd/studio.sqlite3"))
+    store_before = hashlib.sha256(
+        (project.folder / ".isd" / "studio.sqlite3").read_bytes()
+    )
+    again = projects.open(project.folder)
+    assert (
+        not again.owner and again.read_only_reason == "not_owner" and again.lock is None
+    )
+    assert again.store.rev == 1 and again.events == []
+    assert (
+        tree_digest(project.folder, skip=(".isd/lock", ".isd/studio.sqlite3")) == before
+    )
+    assert (
+        hashlib.sha256(
+            (project.folder / ".isd" / "studio.sqlite3").read_bytes()
+        ).digest()
+        == store_before.digest()
+    )
+    with pytest.raises(ProjectError, match="read-only"):
+        projects.rename(project.project_id, "x")
+    assert json.loads(project_json(project.folder).read_text())["sub_projects"] == ["x"]
+
+
+def test_a_newer_folder_that_is_not_registered_is_not_registered(
+    projects: Projects, work: Path, tmp_path: Path
+) -> None:
+    other = Projects(tmp_path / "other", detector=no_hazard)
+    foreign = other.create("lab", work)
+    other.close()
+    edit_project_json(foreign.folder, format=2)
+    before = tree_digest(foreign.folder)
+    with pytest.raises(ProjectTooNew):
+        projects.open(foreign.folder)
+    assert tree_digest(foreign.folder) == before and projects.entries() == []
+
+
+def test_a_store_a_newer_studio_made_opens_read_only_and_is_not_changed(
+    projects: Projects, work: Path
+) -> None:
+    project = projects.create("lab", work)
+    commit(project)
+    projects.close()
+    with closing(sqlite3.connect(project.folder / ".isd" / "studio.sqlite3")) as db, db:
+        db.execute("PRAGMA user_version = 9")
+        db.execute("UPDATE meta SET value = '9' WHERE key = 'writers_from'")
+    before = hashlib.sha256(
+        (project.folder / ".isd" / "studio.sqlite3").read_bytes()
+    ).digest()
+    again = projects.open(project.folder)
+    assert (
+        not again.owner and again.read_only_reason == "newer" and again.lock is not None
+    )
+    assert again.store.rev == 1 and again.events == []  # nothing was reconciled
+    projects.close()
+    after = hashlib.sha256(
+        (project.folder / ".isd" / "studio.sqlite3").read_bytes()
+    ).digest()
+    assert after == before
+
+
+# Two owners -------------------------------------------------------------------------------
+
+
+def test_a_second_service_on_the_same_project_reads_and_writes_nothing(
+    projects: Projects, work: Path, data_dir: Path
+) -> None:
+    project = projects.create("lab", work)
+    commit(project)
+    other = Projects(data_dir, port=4200, detector=no_hazard)
+    reader = other.open(project.folder)
+    assert not reader.owner and reader.read_only_reason == "not_owner"
+    assert reader.owner_info is not None and reader.owner_info.port == 4100
+    assert reader.store.rev == 1 and reader.project_id == project.project_id
+    assert other.get(project.project_id).owner is False
+    with pytest.raises(NotOwner):
+        other.rename(project.project_id, "no")
+    before = tree_digest(project.folder, skip=(".isd/studio.sqlite3",))
+    other.close()
+    assert tree_digest(project.folder, skip=(".isd/studio.sqlite3",)) == before
+    commit(project)  # the owner is not disturbed
+    assert reader.store.rev == 2  # and the reader sees it
+    projects.close()
+    assert other.open(project.folder).owner  # once the owner closes, the other may own
+
+
+def test_an_unregistered_folder_someone_else_owns_is_refused(
+    projects: Projects, work: Path, tmp_path: Path
+) -> None:
+    other = Projects(tmp_path / "other", port=4300, detector=no_hazard)
+    foreign = other.create("lab", work)
+    with pytest.raises(NotOwner) as refused:
+        projects.open(foreign.folder)
+    assert refused.value.owner.port == 4300
+    assert projects.entries() == []
+    other.close()
+
+
+SERVE = """
+import sys
+from pathlib import Path
+from isd_studio.workspace.projects import Projects
+service = Projects(Path(sys.argv[1]), port=4400, detector=lambda folder: [])
+project = service.open(Path(sys.argv[2]))
+print("ready", project.project_id, flush=True)
+sys.stdin.readline()
+service.close()
+print("closed", flush=True)
+"""
+
+
+def serve(data_dir: Path, folder: Path) -> subprocess.Popen[str]:
+    process = subprocess.Popen(
+        [sys.executable, "-c", SERVE, str(data_dir), str(folder)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    assert process.stdout is not None
+    assert process.stdout.readline().startswith("ready")
+    return process
+
+
+def test_a_service_in_another_process_owns_the_project_and_reads_stay_possible(
+    projects: Projects, work: Path, data_dir: Path
+) -> None:
+    folder = person_files(work / "lab")
+    owner = serve(data_dir, folder)
+    try:
+        seen = projects.open(folder)
+        assert not seen.owner and seen.owner_info is not None
+        assert seen.owner_info.port == 4400 and seen.owner_info.pid == owner.pid
+        assert seen.store.rev == 0 and seen.project_id == 1
+        before = tree_digest(folder, skip=(".isd/studio.sqlite3",))
+        projects.close()
+        assert tree_digest(folder, skip=(".isd/studio.sqlite3",)) == before
+        assert owner.stdin is not None and owner.stdout is not None
+        owner.stdin.write("\n")
+        owner.stdin.flush()
+        assert owner.stdout.readline().startswith("closed")
+    finally:
+        owner.kill()
+        owner.wait()
+    assert projects.open(folder).owner  # released on a clean close
+
+
+def test_a_service_that_was_killed_leaves_a_project_anyone_can_own(
+    projects: Projects, work: Path, data_dir: Path
+) -> None:
+    folder = person_files(work / "lab")
+    owner = serve(data_dir, folder)
+    owner.kill()
+    owner.wait()
+    assert read_owner(folder) is None
+    taken = projects.open(folder)
+    assert taken.owner and taken.project_id == 1 and taken.events == []
+    commit(taken)
+    assert taken.store.rev == 1
+
+
+def test_the_leftovers_of_a_crash_in_isd_are_removed_by_the_owner(
+    projects: Projects, work: Path
+) -> None:
+    project = projects.create("lab", work)
+    projects.close()
+    leftover = project.folder / ".isd" / ".project-0123456789abcdef.tmp"
+    leftover.write_text("{")
+    projects.open(project.folder)
+    assert not leftover.exists()
+
+
+def test_projects_need_a_data_directory_and_never_look_for_one() -> None:
+    with pytest.raises(TypeError):
+        Projects()  # type: ignore[call-arg]
+    assert not hasattr(project_module, "data_directory")
+
+
+def test_the_registry_hears_of_a_copys_commits_under_the_copys_uuid(
+    projects: Projects, work: Path
+) -> None:
+    original = projects.create("lab", work)
+    projects.close()
+    shutil.copytree(original.folder, work / "copy")
+    copy = projects.open(work / "copy")
+    commit(copy)
+    seen = {e.project_id: e.last_rev for e in projects.entries()}
+    assert seen == {original.project_id: 0, copy.project_id: 1}
+
+
+def test_the_new_modules_do_not_replace_the_names_v1_exports() -> None:
+    """Importing a submodule sets an attribute of the package: ``workspace.project`` is a
+    function of v1 and must stay one."""
+    import importlib
+
+    import isd_studio.workspace as package
+
+    names = {
+        name: getattr(package, name)
+        for name in (
+            "NotFound",
+            "Record",
+            "artifact",
+            "create_project",
+            "dataset_source",
+            "import_dataset",
+            "list_projects",
+            "project",
+            "records",
+            "save_experiment",
+        )
+    }
+    for module in (
+        "installation",
+        "registry",
+        "projectfile",
+        "lock",
+        "store",
+        "hazard",
+        "projects",
+    ):
+        importlib.import_module(f"isd_studio.workspace.{module}")
+    for name, value in names.items():
+        assert getattr(package, name) is value
+    assert callable(package.project) and callable(package.records)
