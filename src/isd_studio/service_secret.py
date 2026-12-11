@@ -20,6 +20,7 @@ import sys
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from typing import BinaryIO
@@ -32,6 +33,14 @@ _SECRET = re.compile(r"[0-9a-f]{64}")
 _CHALLENGE = re.compile(r"[0-9a-f]{32,128}")
 _PROOF_CONTEXT = b"isd-studio service proof v1\x00"
 _RECORD_LIMIT = 4096
+WORKSPACE_GENERATION = 2
+"""The ``workspace`` field of a record: which generation of project storage the service
+uses. A service of version 1.0 writes none, and neither does one of version 2.0 that still
+writes version 1.0's tables. Migration of version 1.0's projects refuses to start while a
+running service has no such field, because a job that finished there would write tables that
+version 2.0 no longer reads. The service writes the field once it serves its routes from the
+project store, and not before: a build that wrote it while it still wrote version 1.0's
+tables would let a migration run beside a service that writes what the migration copies."""
 
 
 class RecordError(RuntimeError):
@@ -385,6 +394,52 @@ def _group_writable(folder: Path, gid: int) -> str:
 
 
 # Client side ------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class RecordedService:
+    """A service record, as far as it can be read, for those who ask who is running."""
+
+    name: str
+    pid: int | None
+    """None when the record could not be read."""
+    workspace: int | None
+    """The record's ``workspace`` field. None for version 1.0, which wrote none."""
+
+
+def running_services() -> list[RecordedService]:
+    """The records in the data folder whose process exists, whoever's version it is.
+
+    Nothing is changed or removed. A record that cannot be read as private, or whose
+    content cannot be understood, is listed with no process ID: it may belong to a
+    running service, and the caller decides what that means. A record of a process that
+    is gone is not listed.
+    """
+    try:
+        names = sorted(
+            entry.name
+            for entry in run_directory().iterdir()
+            if _RECORD_NAME.fullmatch(entry.name)
+        )
+    except (FileNotFoundError, NotADirectoryError):
+        return []
+    services = []
+    for name in names:
+        try:
+            record = json.loads(_read_private_file(name))
+            pid, generation = record["pid"], record.get("workspace")
+            if type(pid) is not int or (
+                generation is not None and type(generation) is not int
+            ):
+                raise ValueError(name)
+        except FileNotFoundError:
+            continue  # it was removed meanwhile
+        except (OSError, ValueError, KeyError, TypeError):
+            services.append(RecordedService(name, None, None))
+            continue
+        if process_alive(pid):
+            services.append(RecordedService(name, pid, generation))
+    return services
 
 
 def read_secret(port: int) -> str:
