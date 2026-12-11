@@ -6,13 +6,14 @@ Nothing reads a credential file or the Keychain: sign-in is asked of `claude aut
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -317,13 +318,31 @@ def inherited_claude_variables() -> list[str]:
 
 # How many times this process has started the executable under test. Every start goes
 # through `discover` (`--version`), `auth_status`, `Harness.run_text` or `start_client`,
-# and each calls `count_start`; a test checks the count against what a stand-in saw.
+# and each counts itself once the spawn has succeeded, so a start that failed (no such
+# program, no such folder) is not counted; a test checks the count against what a
+# stand-in saw.
 claude_starts = 0
 
 
 def count_start() -> None:
     global claude_starts
     claude_starts += 1
+
+
+@contextlib.contextmanager
+def counted_start() -> Iterator[None]:
+    """Count a start made inside the block, unless the spawn itself failed.
+
+    `subprocess.run` raises `OSError` when the program or the folder is missing, before
+    anything runs; any other way out (a timeout, a cancel) comes after the spawn."""
+    try:
+        yield
+    except OSError:
+        raise
+    except BaseException:
+        count_start()
+        raise
+    count_start()
 
 
 def candidate_names() -> list[str]:
@@ -455,17 +474,17 @@ def discover(
     status.installed = True
     status.executable = executable
     status.native_binary = _is_native(executable)
-    count_start()
     try:
-        result = subprocess.run(
-            [str(executable), "--version"],
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=20,
-            stdin=subprocess.DEVNULL,
-            env=dict(env),
-        )
+        with counted_start():
+            result = subprocess.run(
+                [str(executable), "--version"],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=20,
+                stdin=subprocess.DEVNULL,
+                env=dict(env),
+            )
     except (OSError, subprocess.TimeoutExpired) as exc:
         status.problems.append(f"`claude --version` failed: {type(exc).__name__}.")
         return status
@@ -486,16 +505,16 @@ def auth_status(
     executable: Path, env: Mapping[str, str], timeout: float = 20.0
 ) -> AuthStatus:
     """`claude auth status` (JSON), read-only. Exit code 1 means signed out, not failure."""
-    count_start()
-    result = subprocess.run(
-        [str(executable), "auth", "status"],
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        stdin=subprocess.DEVNULL,
-        env=dict(env),
-    )
+    with counted_start():
+        result = subprocess.run(
+            [str(executable), "auth", "status"],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            stdin=subprocess.DEVNULL,
+            env=dict(env),
+        )
     try:
         raw = json.loads(result.stdout)
     except json.JSONDecodeError:

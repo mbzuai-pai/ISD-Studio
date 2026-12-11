@@ -14,6 +14,7 @@ every check on each half.
 
 from __future__ import annotations
 
+import contextlib
 import difflib
 import functools
 import getpass
@@ -24,7 +25,7 @@ import re
 import socket
 import tempfile
 import zoneinfo
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -355,14 +356,35 @@ def environment_identifiers() -> list[str]:
 # Anywhere else they would depend on who runs the test: a developer whose login shell is
 # `bash` would fail a README that has `bash` code fences. So they are off unless the
 # recording machine switches them on: `probe_signed_out`, `rescrub`, the `--record` of the
-# check scripts and `save_fixture` call `enable_machine_checks()`. Everywhere else only the
+# check scripts call `enable_machine_checks()` and `save_fixture` and `save_json` use `machine_checks()`. Everywhere else only the
 # checks by shape run (`SHELL=…`, `/bin/zsh -l`, a local time, a locale name, a zone name).
 MACHINE_CHECKS_VAR = "ISD_A03_RECORDING_MACHINE"
 
 
 def enable_machine_checks() -> None:
-    """Switch the machine-derived checks on, for this process: it makes recordings."""
+    """Switch the machine-derived checks on for the rest of this process.
+
+    For the scripts that are the recording machine's `main` (`probe_signed_out`,
+    `rescrub`). A function that other code, tests included, may call uses `machine_checks`
+    below, which puts the setting back."""
     os.environ[MACHINE_CHECKS_VAR] = "1"
+
+
+@contextlib.contextmanager
+def machine_checks() -> Iterator[None]:
+    """Switch the machine-derived checks on for the length of a call, then restore them.
+
+    `save_fixture` and `save_json` use it, so a test that calls one cannot leave the
+    checks on for the tests that run after it."""
+    previous = os.environ.get(MACHINE_CHECKS_VAR)
+    os.environ[MACHINE_CHECKS_VAR] = "1"
+    try:
+        yield
+    finally:
+        if previous is None:
+            os.environ.pop(MACHINE_CHECKS_VAR, None)
+        else:
+            os.environ[MACHINE_CHECKS_VAR] = previous
 
 
 def machine_checks_enabled() -> bool:
@@ -861,6 +883,24 @@ def forbidden_values() -> list[str]:
     return sorted({v for v in values if len(v) >= 8}, key=len, reverse=True)
 
 
+@dataclass(frozen=True)
+class Asked:
+    """What this machine and its environment forbid, read once for one whole check.
+
+    Reading it walks the environment, the working folder and five paths, so a check that
+    looks at thousands of strings must not do it for each one: `content_problems` and
+    `folder_problems` read it once and hand it down. It is a local value of one call,
+    never kept by this module (a test asserts that nothing here keeps a list of names).
+    """
+
+    forbidden: list[str]
+    people: list[str]
+
+    @classmethod
+    def now(cls) -> Asked:
+        return cls(forbidden_values(), machine_values())
+
+
 def _forms(text: str) -> list[str]:
     """The text as written, and with escaped slashes, `%`-escapes and backslashes undone."""
     return [
@@ -871,14 +911,20 @@ def _forms(text: str) -> list[str]:
     ]
 
 
-def find_leaks(text: str, names: MachineNames | None = None) -> list[str]:
+def find_leaks(
+    text: str, names: MachineNames | None = None, asked: Asked | None = None
+) -> list[str]:
     """Reasons a text is not clean; empty when it is.
 
     With `names` (what `MachineNames.now()` found), the text may also not name this
     machine's login shell, time zone or locale. Programs and apps are checked by
     `machine_name_problems`, which looks at whole names only: a program called `login`
     or `server` is also an ordinary word of the CLI's own text.
+
+    `asked` is what this machine forbids; a caller that checks many texts reads it once
+    (`Asked.now()`) and passes it to each call.
     """
+    asked = asked if asked is not None else Asked.now()
     problems: list[str] = []
 
     def note(reason: str) -> None:
@@ -887,14 +933,14 @@ def find_leaks(text: str, names: MachineNames | None = None) -> list[str]:
 
     for form in _forms(text):
         lowered = form.lower()
-        for value in forbidden_values():
+        for value in asked.forbidden:
             if value.lower() in lowered:
                 note(
                     "a value of this machine or account ("
                     + str(len(value))
                     + " characters)"
                 )
-        for name in machine_values():
+        for name in asked.people:
             if _word(name).search(form):
                 note(
                     "a user, computer or host name (" + str(len(name)) + " characters)"
@@ -1138,7 +1184,9 @@ def structure_problems(document: Any, names: MachineNames | None = None) -> list
 
 
 def stream_problems(
-    messages: list[Any], names: MachineNames | None = None
+    messages: list[Any],
+    names: MachineNames | None = None,
+    asked: Asked | None = None,
 ) -> list[str]:
     """Leaks that only show once the pieces of a stream are joined.
 
@@ -1148,13 +1196,16 @@ def stream_problems(
     for text in joined_texts(messages):
         problems += [
             f"in a text that arrives in pieces: {reason}"
-            for reason in find_leaks(text, names)
+            for reason in find_leaks(text, names, asked)
         ]
     return problems
 
 
 def content_problems(
-    name: str, text: str, names: MachineNames | None = None
+    name: str,
+    text: str,
+    names: MachineNames | None = None,
+    asked: Asked | None = None,
 ) -> list[str]:
     """Everything wrong with the content of one recording: text leaks, then structure.
 
@@ -1164,8 +1215,9 @@ def content_problems(
     result must not depend on who runs it.
     """
     names = names if names is not None else MachineNames.default()
+    asked = asked if asked is not None else Asked.now()  # once for the whole file
     suffix = Path(name).suffix
-    problems = find_leaks(text, names)
+    problems = find_leaks(text, names, asked)
     documents: list[Any] = []
     try:
         if suffix == ".json":
@@ -1179,17 +1231,19 @@ def content_problems(
         # What the file spells in escapes (`\u002f` for a slash) is read as the string it
         # is: the text above saw the escapes, not the strings.
         for string in _strings(document):
-            problems += find_leaks(string, names)
+            problems += find_leaks(string, names, asked)
     if suffix == ".txt" and name not in STATIC_RECORDINGS:
         problems += machine_name_problems(text.splitlines(), names)
     if suffix == ".jsonl":
-        problems += stream_problems(documents, names)
+        problems += stream_problems(documents, names, asked)
     return list(dict.fromkeys(problems))
 
 
-def file_problems(path: Path, names: MachineNames | None = None) -> list[str]:
+def file_problems(
+    path: Path, names: MachineNames | None = None, asked: Asked | None = None
+) -> list[str]:
     """`content_problems` for one file."""
-    return content_problems(path.name, path.read_text(encoding="utf-8"), names)
+    return content_problems(path.name, path.read_text(encoding="utf-8"), names, asked)
 
 
 def folder_problems(
@@ -1197,8 +1251,9 @@ def folder_problems(
 ) -> dict[str, list[str]]:
     """`file_problems` for every file of a folder of recordings; empty when all are clean."""
     names = names if names is not None else MachineNames.default()
+    asked = Asked.now()  # once for the whole folder, not once per string
     found = {
-        path.name: file_problems(path, names)
+        path.name: file_problems(path, names, asked)
         for path in sorted(folder.iterdir())
         if path.is_file()
     }

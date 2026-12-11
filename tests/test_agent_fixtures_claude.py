@@ -1250,7 +1250,30 @@ def test_the_scripts_that_make_recordings_switch_the_machine_checks_on(
     import inspect
 
     source = inspect.getsource(getattr(importlib.import_module(module), function))
-    assert "enable_machine_checks()" in source
+    # The scripts switch it on for the process; the functions other code calls, for the
+    # length of the call (`machine_checks()` puts the setting back).
+    assert "enable_machine_checks()" in source or "machine_checks()" in source
+
+
+def test_saving_a_recording_leaves_the_machine_checks_as_it_found_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A test that calls `save_fixture` or `save_json` must not switch the machine's own
+    checks on for the tests that run after it."""
+    monkeypatch.setattr(harness_module, "FIXTURES", tmp_path)
+    monkeypatch.delenv(scrub.MACHINE_CHECKS_VAR, raising=False)
+    harness_module.save_json("one.json", {"group_members": ["claude", "isd"]})
+    assert not scrub.machine_checks_enabled()
+    assert scrub.MACHINE_CHECKS_VAR not in os.environ
+    monkeypatch.setenv(scrub.MACHINE_CHECKS_VAR, "")
+    harness_module.save_fixture("two.txt", "clean\n")
+    assert os.environ[scrub.MACHINE_CHECKS_VAR] == ""  # exactly as it was
+    monkeypatch.setenv(scrub.MACHINE_CHECKS_VAR, "1")
+    harness_module.save_fixture("three.txt", "clean\n")
+    assert scrub.machine_checks_enabled()
+    with pytest.raises(harness_module.LeakInRecording), scrub.machine_checks():
+        raise harness_module.LeakInRecording("x")
+    assert os.environ[scrub.MACHINE_CHECKS_VAR] == "1"  # restored after an error too
 
 
 def test_a_recording_that_names_a_process_by_its_real_name_is_refused(
@@ -2192,6 +2215,59 @@ def test_discovery_does_not_call_a_refused_version_supported(
         script.write_text(text.replace(number, "2.1.341"), encoding="utf-8")
 
 
+# -- starts are counted when they happen, and nothing is deleted before it is checked ------------
+
+
+def test_a_start_that_failed_is_not_counted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = GuardedWorld(tmp_path, monkeypatch)
+    harness = harness_module.Harness.from_environment()
+    before = runtime.claude_starts
+    broken = harness_module.Harness(
+        harness.test_home,
+        harness.scratch,
+        harness.claude,
+        tmp_path / "no-such-project-folder",  # the spawn fails: no such working folder
+    )
+    with pytest.raises(OSError):
+        broken.run_text(["-p"], stdin="x\n")
+    missing = harness_module.Harness(
+        harness.test_home,
+        harness.scratch,
+        [str(tmp_path / "no-claude")],
+        harness.project,
+    )
+    with pytest.raises(OSError):
+        missing.run_text(["-p"], stdin="x\n")
+    assert runtime.claude_starts == before, "a start that never ran was counted"
+    harness.run_text(["-p"], stdin="x\n")
+    assert runtime.claude_starts == before + 1
+    assert len(world.starts()) >= 2
+
+
+def test_a_folder_is_checked_before_it_is_deleted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`fresh_harness` removes the folder it is about to remake. Whether that folder is
+    somewhere the harness may write comes first."""
+    shell_home = tmp_path / "shell-home"
+    inside_real = shell_home / ".claude" / "scratch"
+    sentinel = inside_real / "fresh" / "notice" / "keep-me.txt"
+    sentinel.parent.mkdir(parents=True)
+    sentinel.write_text("a real configuration's file")
+    monkeypatch.setenv("HOME", str(shell_home))
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    base = harness_module.Harness(
+        tmp_path / "home", inside_real, ["claude"], inside_real / "projects"
+    )
+    with pytest.raises(runtime.UnsafeConfigDir):
+        harness_module.fresh_harness(base, "notice")
+    assert sentinel.read_text() == "a real configuration's file"
+    source = inspect.getsource(probe.record_home_writes)
+    assert source.index("check_scratch(base)") < source.index("shutil.rmtree(base)")
+
+
 # -- the session spec names every flag the report lists ------------------------------------------
 
 
@@ -2342,6 +2418,24 @@ def test_the_figures_on_the_page_are_the_recorded_ones() -> None:
     # The probe says how many times it started `claude`, and the README says where.
     assert results["claude_starts"] > 50
 
+    # The replay figures are on the page twice (the relay row and the measurement rows).
+    replay = json.loads(
+        (FIXTURES / "replay-plumbing-results.json").read_text(encoding="utf-8")
+    )["measurements"]
+    relay = replay["relay_replay_uvicorn_sse"]
+    relay_row = row("Pipes under uvicorn on macOS")
+    for figure in (
+        f"{relay['lines']} lines",
+        f"median {relay['median_ms']:.1f} ms",
+        f"p95 {relay['p95_ms']:.1f} ms",
+        f"p99 {relay['p99_ms']:.1f} ms",
+        f"max {relay['max_ms']:.1f} ms",
+    ):
+        assert figure in relay_row, figure
+    assert f"| {relay['p95_ms']:.1f} ms | {relay['lines']} |" in row("Relay delay, p95")
+    interrupt_ms = round(replay["interrupt_seconds"] * 1000)
+    assert f"| {interrupt_ms} ms |" in row("Interrupt request to the end")
+
 
 # -- the event map: failures, control answers and session state -------------------------------
 
@@ -2375,12 +2469,36 @@ def test_a_failed_request_is_one_error_and_no_agent_text() -> None:
     `is_error`. One `error` in all, no `message.completed`, and the turn still ends."""
     kinds: list[str] = []
     names: dict[str, str] = {}
+    turn_errors: list[str] = []  # what the caller keeps for the turn in progress
     path = FIXTURES / "signed-out-print.stream.jsonl"
     for _, message in stream_lines([path]):
-        kinds += [kind for kind, _ in event_map.normalise(message, names)]
+        mapped = event_map.normalise(message, names, turn_errors=turn_errors)
+        kinds += [kind for kind, _ in mapped]
     assert kinds.count("error") == 1, kinds
     assert "message.completed" not in kinds
     assert kinds.count("turn.ended") == 1
+
+
+def test_a_result_gives_its_error_unless_the_turn_already_gave_one() -> None:
+    """The result's error is dropped because this turn already showed one, not because
+    of its `terminal_reason`: an API error that came with no message of its own is still
+    an error, and the next turn starts with nothing shown."""
+    path = FIXTURES / "signed-out-print.stream.jsonl"
+    messages = [message for _, message in stream_lines([path])]
+    result = next(m for m in messages if m.get("type") == "result")
+    assert result["terminal_reason"] == "api_error" and result["is_error"]
+    # An `api_error` result and nothing before it: the error is not lost.
+    alone = [kind for kind, _ in event_map.normalise(result, turn_errors=[])]
+    assert alone.count("error") == 1
+    # The same turn twice with one list: each turn shows one error, not one in all.
+    names: dict[str, str] = {}
+    turn_errors: list[str] = []
+    kinds: list[str] = []
+    for message in [*messages, *messages]:
+        mapped = event_map.normalise(message, names, turn_errors=turn_errors)
+        kinds += [kind for kind, _ in mapped]
+    assert kinds.count("error") == 2
+    assert turn_errors == []  # a result ends the turn and clears it
 
 
 def test_another_failed_turn_still_has_its_error() -> None:

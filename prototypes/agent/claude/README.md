@@ -57,7 +57,18 @@ that make recordings (`probe_signed_out`, `rescrub`, `save_fixture`, `save_json`
 themselves. It switches on the leak checks that ask this machine for its own names (the
 programs that run, the installed apps, the login shell, the time zone, the locale, the
 computer's names and the owner's full name). It is off in the tests and in CI, so the
-test suite gives the same result on every machine.
+test suite gives the same result on every machine. The scripts set it for the process;
+`save_fixture` and `save_json` set it for the length of one call and put it back.
+
+**Before a push, run the suite once on the recording machine with the variable set:**
+
+```bash
+ISD_A03_RECORDING_MACHINE=1 uv run --no-sync pytest -q tests/test_agent_fixtures_claude.py
+```
+
+Without it, a program, app or computer name typed by hand into a README, the report or
+the code is not found, because the tests plant made-up names instead of reading this
+machine's.
 
 From the repository root, after `uv sync --locked --extra runtime`:
 
@@ -83,7 +94,7 @@ table before it is added.
 | Module | Model turns | Starts `claude`? | Writes, and where | Needs the test folder? | Depends on |
 | --- | --- | --- | --- | --- | --- |
 | `prototypes.agent.claude.runtime mark-test-home` | 0 | No | One file, `.isd-a03-test-home`, in `$ISD_A03_TEST_HOME`. Nothing else. | The folder must exist. It is the step that makes the folder usable. | `ISD_A03_TEST_HOME` only. Run once. |
-| `prototypes.agent.claude.probe_signed_out` | 0 | Yes: `--version`, `auth status`, stdin-only runs, the flag matrix, and the sandbox-notice runs in fresh folders. The count of starts is in `signed-out-results.json` (`claude_starts`). Each exits without a model call because the folder is signed out, and the script asks `claude auth status` again before every phase that sends a message and stops if the answer is no longer "signed out". | **Overwrites the recordings** in `tests/fixtures/agent/claude/`, scrubbed, including `signed-out-results.json`. Raw, unscrubbed results, logs, fake projects and each child's own `HOME` go to `$ISD_A03_SCRATCH`. `claude` itself writes caches into the test folder and into the scratch `HOME`s, never into the real `~/.claude`. At its end it runs the tests' leak check over the recordings it wrote. | Yes: marked, and **signed out**. It refuses to run if `claude auth status` says signed in. | The three variables, a `claude` executable, the marker, `isd_standin_server.py`. |
+| `prototypes.agent.claude.probe_signed_out` | 0 | Yes: `--version`, `auth status`, stdin-only runs, the flag matrix, and the sandbox-notice runs in fresh folders. The count of starts (each counted once its spawn has succeeded) is in `signed-out-results.json` (`claude_starts`). Each exits without a model call because the folder is signed out, and the script asks `claude auth status` again before every phase that sends a message and stops if the answer is no longer "signed out". | **Overwrites the recordings** in `tests/fixtures/agent/claude/`, scrubbed, including `signed-out-results.json`. Raw, unscrubbed results, logs, fake projects and each child's own `HOME` go to `$ISD_A03_SCRATCH`. `claude` itself writes caches into the test folder and into the scratch `HOME`s, never into the real `~/.claude`. At its end it runs the tests' leak check over the recordings it wrote. | Yes: marked, and **signed out**. It refuses to run if `claude auth status` says signed in. | The three variables, a `claude` executable, the marker, `isd_standin_server.py`. |
 | `prototypes.agent.claude.rescrub` | 0 | One `claude --version` (discovery), nothing else | Rewrites the committed recordings in place, only where the scrubber now changes something. At its end it runs the same leak check as the tests, on this machine. | Marked folder, either sign-in state. | The recordings that `probe_signed_out` made, and the three variables. |
 | `prototypes.agent.claude.check_standin` | 0 | No. It starts the stand-in MCP server and talks to it with the MCP client. | Nothing, apart from a temporary folder it deletes. With `--record` it writes `standin-server-results.json` into the recordings. `--long` adds a 65-second tool call. | No | `uv sync --extra runtime`. Nothing from other scripts. |
 | `prototypes.agent.claude.check_plumbing` | 0 | No. It starts the replay stand-in `fake_claude.py`, a Python script, and a local uvicorn on 127.0.0.1 for the relay. Its "SIGKILL the service" check starts `service_standin`, which starts the stand-in in the guarded environment. | Nothing, apart from a temporary folder it deletes. With `--record` it writes `replay-plumbing-results.json` into the recordings. | `ISD_A03_TEST_HOME` and `ISD_A03_SCRATCH`, for the service stand-in; it stops before anything starts if they are not set. | The `replay/synthetic-*.jsonl` files, `fake_claude.py`, `service_standin.py`, `uvicorn`. |

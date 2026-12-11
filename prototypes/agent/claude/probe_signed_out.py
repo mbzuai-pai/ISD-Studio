@@ -697,6 +697,7 @@ async def record_home_writes(harness: Harness, results: Json) -> None:
     """What `claude` writes under HOME, seen from an empty HOME, with and without a
     sandbox block in the settings file (the cause of the writes was not known)."""
     base = harness.scratch / "home-writes"
+    runtime.check_scratch(base)  # before anything under it is deleted
     if base.exists():
         shutil.rmtree(base)  # a folder this script made, under the scratch folder
     scrubber = harness.scrubber()

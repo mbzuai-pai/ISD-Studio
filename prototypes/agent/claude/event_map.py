@@ -212,13 +212,21 @@ def normalise(
     tool_names: dict[str, str] | None = None,
     *,
     strict: bool = True,
+    turn_errors: list[str] | None = None,
 ) -> list[tuple[str, Json]]:
     """Turn one message into (kind, data) pairs. `tool_names` joins tool_result to tool_use.
+
+    `turn_errors` is a list the caller keeps for the turn in progress: the mapper adds to
+    it when a message gives an `error`, and the `result` that ends the turn gives its own
+    `error` only if the list is empty, then clears it. A caller that passes none gets an
+    `error` from every failed `result`, which can repeat one the turn already gave, and
+    never loses one.
 
     With `strict` (the default) a message that the table does not describe raises
     `UnknownMessage`. With `strict=False` it becomes a `provider` event, as in the product.
     """
     tool_names = tool_names if tool_names is not None else {}
+    turn_errors = turn_errors if turn_errors is not None else []
     key = message_key(message)
     kind = key[0]
     if key not in MESSAGE_KINDS:
@@ -252,7 +260,7 @@ def normalise(
             )
         )
     elif kind == "assistant":
-        out += _assistant(message, tool_names, strict)
+        out += _assistant(message, tool_names, strict, turn_errors)
     elif kind == "user":
         out += _user(message, tool_names)
     elif kind == "stream_event":
@@ -287,11 +295,13 @@ def normalise(
                 },
             )
         )
-        # An API failure was announced by its own synthetic assistant message, which gave
-        # the `error`: a second one here would show it twice. Any other failed turn (a
-        # tool that failed, `error_max_turns`, a budget) has no such message.
-        if message.get("is_error") and message.get("terminal_reason") != "api_error":
+        # An API failure is announced by the CLI's own synthetic assistant message, which
+        # already gave the `error` of this turn: a second one here would show it twice.
+        # A turn that failed without such a message (a failed tool, `error_max_turns`, a
+        # budget, an API error that came with no message) has none yet, so this is its.
+        if message.get("is_error") and not turn_errors:
             out.append(("error", {"text": message.get("result")}))
+        turn_errors.clear()
     else:
         for mapped in table_kinds(message):
             out.append((mapped, {"message": message}))
@@ -310,7 +320,10 @@ def _control_response(message: Json) -> list[tuple[str, Json]]:
 
 
 def _assistant(
-    message: Json, tool_names: dict[str, str], strict: bool
+    message: Json,
+    tool_names: dict[str, str],
+    strict: bool,
+    turn_errors: list[str],
 ) -> list[tuple[str, Json]]:
     out: list[tuple[str, Json]] = []
     if message.get("error") or message.get("is_api_error_message"):
@@ -328,6 +341,7 @@ def _assistant(
                 },
             )
         )
+        turn_errors.append("assistant")
         return out
     for block in _blocks(message):
         block_type = block.get("type")

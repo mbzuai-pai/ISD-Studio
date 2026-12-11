@@ -107,8 +107,11 @@ async def check_turn(base: Path) -> None:
     await asyncio.sleep(0.2)
     kinds: list[str] = []
     names: dict[str, str] = {}
+    turn_errors: list[str] = []
     for message in client.seen:
-        for kind, _data in event_map.normalise(message.raw, names):
+        for kind, _data in event_map.normalise(
+            message.raw, names, turn_errors=turn_errors
+        ):
             kinds.append(kind)
     check(
         "every line maps to an ADR event kind",

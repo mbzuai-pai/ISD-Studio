@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from . import runtime
-from .scrub import MachineNames, Scrubber, content_problems, enable_machine_checks
+from .scrub import MachineNames, Scrubber, content_problems, machine_checks
 from .stream_client import ClaudeProcess, SessionSpec, StreamMessage, build_argv
 
 Json = dict[str, Any]
@@ -135,19 +135,19 @@ class Harness:
         extra: dict[str, str] | None = None,
     ) -> tuple[int, str, str, float]:
         """One synchronous run: exit code, stdout, stderr and seconds."""
-        runtime.count_start()
         started = time.monotonic()
-        result = subprocess.run(
-            [*self.claude, *args],
-            check=False,
-            input=stdin,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            cwd=self.project,
-            env=self.env(extra),
-            start_new_session=True,
-        )
+        with runtime.counted_start():
+            result = subprocess.run(
+                [*self.claude, *args],
+                check=False,
+                input=stdin,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                cwd=self.project,
+                env=self.env(extra),
+                start_new_session=True,
+            )
         return (
             result.returncode,
             result.stdout,
@@ -187,9 +187,9 @@ def fresh_harness(base: Harness, name: str) -> Harness:
     `with test_home_is(fresh.test_home):`.
     """
     root = base.scratch / "fresh" / name
+    runtime.check_scratch(root)  # before anything under it is deleted
     if root.exists():
         shutil.rmtree(root)  # a folder this function made, under the scratch folder
-    runtime.check_scratch(root)
     config = root / "config"
     config.mkdir(parents=True)
     project = root / "projects" / "demo"
@@ -204,29 +204,27 @@ def save_fixture(name: str, content: str) -> Path:
 
     Nothing is written when the check finds anything, so a leak never reaches the
     working tree, let alone a commit. Writing a recording means this is the recording
-    machine, so the machine's own checks are switched on (`enable_machine_checks`): the
-    programs that run here, the apps installed here, the shell, time zone, locale and the
-    names a person gave the computer are read now, and none of it is stored.
+    machine, so the machine's own checks are switched on for the call (`machine_checks`,
+    which puts the setting back): the programs that run here, the apps installed here, the
+    shell, time zone, locale and the names a person gave the computer are read now, and
+    none of it is stored.
     """
-    enable_machine_checks()
-    text = content if content.endswith("\n") or not content else content + "\n"
-    problems = content_problems(name, text, MachineNames.now())
-    if problems:
-        raise LeakInRecording(f"{name}: " + "; ".join(problems))
-    FIXTURES.mkdir(parents=True, exist_ok=True)
-    path = FIXTURES / name
-    path.write_text(
-        content if content.endswith("\n") or not content else content + "\n",
-        encoding="utf-8",
-    )
-    return path
+    with machine_checks():
+        text = content if content.endswith("\n") or not content else content + "\n"
+        problems = content_problems(name, text, MachineNames.now())
+        if problems:
+            raise LeakInRecording(f"{name}: " + "; ".join(problems))
+        FIXTURES.mkdir(parents=True, exist_ok=True)
+        path = FIXTURES / name
+        path.write_text(text, encoding="utf-8")
+        return path
 
 
 def save_json(name: str, document: Any, scrubber: Scrubber | None = None) -> Path:
     """Scrub a document, then save it: no JSON recording is written as it came."""
-    enable_machine_checks()
-    cleaner = scrubber if scrubber is not None else Scrubber()
-    return save_fixture(name, json.dumps(cleaner.data(document), indent=2))
+    with machine_checks():  # the default scrubber asks the machine for its names
+        cleaner = scrubber if scrubber is not None else Scrubber()
+        return save_fixture(name, json.dumps(cleaner.data(document), indent=2))
 
 
 def record_checks(name: str, stand_in: str, checks: list[Json], extra: Json) -> Path:
@@ -348,8 +346,8 @@ async def start_client(
         cwd=spec.cwd,
         log_path=harness.raw(log) if log else None,
     )
-    runtime.count_start()
     await client.start()
+    runtime.count_start()  # after the spawn: a start that failed was not a start
     return client
 
 
