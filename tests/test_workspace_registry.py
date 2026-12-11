@@ -324,3 +324,45 @@ def test_a_state_this_studio_does_not_know_is_not_registered(
     # Its folder is free for another project, as a forgotten project's is.
     other = registry.new_project("Beta", UUID_B, where, "abcdefgh")
     assert other.project_id == entry.project_id + 1
+
+
+# Tests for changes of the code that no test noticed -----------------------------------------
+
+
+def test_two_spellings_of_one_existing_folder_are_one_folder(tmp_path: Path) -> None:
+    from isd_studio.workspace.registry import same_folder
+
+    where = folder(tmp_path, "a")
+    other = folder(tmp_path, "b")
+    assert same_folder(tmp_path / "b" / ".." / "a", where)  # == says they differ
+    assert not same_folder(where, other)
+    # A folder that is not there is compared by how it is spelled.
+    assert same_folder(tmp_path / "gone", tmp_path / "gone")
+    assert not same_folder(tmp_path / "gone", tmp_path / "also-gone")
+
+
+def test_a_folder_is_looked_up_by_where_it_is_not_how_it_is_spelled(
+    registry: Registry, tmp_path: Path
+) -> None:
+    import shutil
+
+    where = folder(tmp_path, "proj")
+    entry = registry.new_project("Alpha", UUID_A, where, "k7m2q9xd")
+    shutil.rmtree(where)  # a folder that was deleted can only be compared by spelling
+    assert registry.by_folder(tmp_path / "elsewhere" / ".." / "proj") == entry
+    assert registry.by_folder(tmp_path / "other") is None
+
+
+def test_the_registry_table_cannot_hold_a_row_for_a_project_v1_did_not_make(
+    registry: Registry,
+) -> None:
+    with (
+        pytest.raises(sqlite3.IntegrityError),
+        registry._connect(write=True) as db,
+    ):
+        db.execute(
+            "INSERT INTO project_registry(project_id, uuid, folder, lineage) "
+            "VALUES (99, ?, '/x', 'k7m2q9xd')",
+            (UUID_A,),
+        )
+    assert registry.entries(forgotten=True) == []

@@ -317,3 +317,31 @@ def test_a_lock_released_before_a_fork_is_not_closed_twice(folder: Path) -> None
         os._exit(0)
     _, status = os.waitpid(child, 0)
     assert os.waitstatus_to_exitcode(status) == 0
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the POSIX lock")
+def test_a_readers_probe_that_holds_the_lock_for_an_instant_does_not_refuse_an_owner(
+    folder: Path,
+) -> None:
+    """``read_owner`` takes the lock to test it; an owner arriving then waits a moment."""
+    import fcntl
+    import threading
+
+    path = folder / ".isd" / "lock"
+    path.touch()
+    probe = os.open(path, os.O_RDONLY)
+    fcntl.flock(probe, fcntl.LOCK_SH)
+
+    def let_go() -> None:
+        fcntl.flock(probe, fcntl.LOCK_UN)
+
+    timer = threading.Timer(0.03, let_go)
+    timer.start()
+    lock = OwnerLock(folder)
+    try:
+        lock.acquire()
+        assert lock.held
+    finally:
+        timer.join()
+        os.close(probe)
+        lock.release()

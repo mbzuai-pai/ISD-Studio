@@ -117,3 +117,25 @@ def test_without_hard_links_the_file_it_writes_is_made_durable_too(
     kinds = [(kind, ino) for kind, dev, ino in events if dev == device]
     assert ("file", file) in kinds  # the file made by the exclusive create
     assert ("folder", folder) in kinds
+
+
+def test_a_file_that_another_process_is_still_writing_is_waited_for(
+    tmp_path: Path,
+) -> None:
+    import threading
+    import time
+
+    path = tmp_path / installation.FILE
+    path.touch()  # created, not yet written
+    uuid = "6f1e2a40-3c5b-4d7e-8a19-0b2c4d6e8f10"
+
+    def write() -> None:
+        time.sleep(0.15)
+        path.write_text(json.dumps({"format": 1, "id": uuid}))
+
+    writer = threading.Thread(target=write)
+    writer.start()
+    try:
+        assert installation_id(tmp_path) == uuid
+    finally:
+        writer.join()
