@@ -1338,6 +1338,70 @@ def test_a_network_share_gets_a_uri_without_an_authority() -> None:
     )
 
 
+def flush_pragmas(db: sqlite3.Connection) -> tuple[int, int]:
+    return (
+        db.execute("PRAGMA fullfsync").fetchone()[0],
+        db.execute("PRAGMA checkpoint_fullfsync").fetchone()[0],
+    )
+
+
+@pytest.mark.parametrize("network", [False, True])
+def test_on_macos_the_owners_connection_asks_the_drive_to_flush(
+    folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch, network: bool
+) -> None:
+    """``fsync`` on macOS leaves the drive's cache alone: a power cut can lose a commit that
+    was reported as made. SQLite's ``fullfsync`` and ``checkpoint_fullfsync`` ask for more."""
+    assert store_module.FULL_FLUSH is True  # on by default
+    monkeypatch.setattr(store_module, "_MACOS", True)
+    store = ProjectStore.open_owner(folder, lock, network=network)
+    assert store._db is not None
+    assert flush_pragmas(store._db) == (1, 1)
+    commit_one(store)
+    store.close()
+
+
+def test_the_full_flush_is_asked_for_on_macos_only_and_can_be_turned_off(
+    folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(store_module, "_MACOS", False)
+    elsewhere = ProjectStore.open_owner(folder, lock)
+    assert elsewhere._db is not None and flush_pragmas(elsewhere._db) == (0, 0)
+    elsewhere.close()
+    monkeypatch.setattr(store_module, "_MACOS", True)
+    monkeypatch.setattr(store_module, "FULL_FLUSH", False)
+    off = ProjectStore.open_owner(folder, lock)
+    assert off._db is not None and flush_pragmas(off._db) == (0, 0)
+    off.close()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX signals")
+def test_the_connection_that_rolls_a_journal_back_asks_the_drive_to_flush_too(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    killed = subprocess.run(
+        [sys.executable, "-c", KILLED_IN_A_WRITE, str(folder), "network"], check=False
+    )
+    assert killed.returncode == -9
+    assert db_path(folder).with_name("studio.sqlite3-journal").exists()
+    monkeypatch.setattr(store_module, "_MACOS", True)
+    seen: list[tuple[int, int]] = []
+    real = store_module._full_flush
+
+    def record(db: sqlite3.Connection) -> None:
+        real(db)
+        seen.append(flush_pragmas(db))
+
+    monkeypatch.setattr(store_module, "_full_flush", record)
+    lock = OwnerLock(folder)
+    lock.acquire(port=2)
+    try:
+        ProjectStore.open_owner(folder, lock, network=True).close()
+    finally:
+        lock.release()
+    # The roll-back connection first, the owner's own after it: both asked, both set.
+    assert seen == [(1, 1), (1, 1)]
+
+
 def test_a_path_in_the_extended_form_gets_the_same_uri_as_the_plain_one() -> None:
     """``Path.resolve`` can return ``\\\\?\\UNC\\...`` or ``\\\\?\\C:\\...``, and ``as_uri`` turns the
     ``?`` into a host name: ``file://%3F/UNC/...``, which is no file."""
