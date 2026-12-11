@@ -209,10 +209,11 @@ class ProjectView:
         self._db = db
 
     def records(self, dataset_id: int) -> Iterator[sqlite3.Row]:
-        """A dataset's records in their order, with ``id``, ``sequence``, ``target``,
-        ``group`` and ``split``."""
+        """A dataset's records in their order, with ``position`` as version 1.0 numbered
+        it, ``id``, ``sequence``, ``target``, ``group`` and ``split``."""
         yield from self._db.execute(
-            'SELECT id, sequence, target, "group" AS "group", split FROM records '
+            "SELECT position, id, sequence, target, "
+            '"group" AS "group", split FROM records '
             "WHERE dataset_id = ? ORDER BY position",
             (dataset_id,),
         )

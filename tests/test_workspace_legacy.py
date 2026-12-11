@@ -37,7 +37,9 @@ def test_a_project_is_read_whole_from_one_transaction(v1: V1Data) -> None:
         ]
         rows = [dict(r) for r in view.records(v1.ids["csv_set"])]
         assert [r["id"] for r in rows] == ["r1", "r2", "r3", "r,4"]
+        assert [r["position"] for r in rows] == sorted(r["position"] for r in rows)
         assert rows[0] == {
+            "position": rows[0]["position"],
             "id": "r1",
             "sequence": "ACGU",
             "target": "1.5",
