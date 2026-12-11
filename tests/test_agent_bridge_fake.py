@@ -71,6 +71,18 @@ class TestFakeAdapterThatCannotFork(AdapterContract):
         return FakeHarness(FakeAdapter(capabilities=caps))
 
 
+class TestFakeAdapterOnASystemWithoutProjectFullOrAllowlist(AdapterContract):
+    def make_harness(self, tmp_path: Path) -> Harness:
+        caps = default_capabilities().model_copy(
+            update={
+                "project_preset": False,
+                "full_preset": False,
+                "network_allowlist": False,
+            }
+        )
+        return FakeHarness(FakeAdapter(capabilities=caps))
+
+
 def test_the_fake_is_an_agent_adapter() -> None:
     adapter: AgentAdapter = FakeAdapter("fake-b")  # checked by mypy as well
     assert adapter.provider == "fake-b"
@@ -250,6 +262,9 @@ class TestFakeOnItsOwn:
             info = await fake.start(spec(tmp_path), secrets())
             with pytest.raises(AdapterError):
                 await fake.configure(info.session_id, policy=policy)
+            # what reached the adapter is recorded, refused or not, for the core's tests
+            assert fake.started == [wanted, spec(tmp_path)]
+            assert fake.configured == [policy]
 
     @contract
     async def test_a_model_it_does_not_list_is_refused(self, tmp_path: Path) -> None:

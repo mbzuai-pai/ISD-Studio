@@ -19,7 +19,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 # Files that are not code and that something reads at run time or from outside.
-DATA_FILES = ("isd_workspace_protocol/schema/workspace-protocol.schema.json",)
+DATA_FILES = (
+    "isd_workspace_protocol/schema/workspace-protocol.schema.json",
+    "isd_agent_bridge/schema/bridge.schema.json",
+)
 
 
 def listed_packages(pyproject: Path = ROOT / "pyproject.toml") -> list[str]:

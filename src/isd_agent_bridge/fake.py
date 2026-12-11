@@ -172,6 +172,10 @@ class FakeAdapter:
         self.sent: list[PreparedTurn] = []
         self.replies: list[ApprovalReply] = []
         self.refused: list[str] = []  # requests refused because a stop or a close came
+        # What reached the adapter, whether or not it refused it, so that a test of the
+        # core can assert that a policy it must refuse never got this far.
+        self.started: list[SessionSpec] = []  # every spec of start, resume and fork
+        self.configured: list[ExecutionPolicy] = []  # every policy of configure
 
     # ---- test controls ----------------------------------------------------------
 
@@ -338,6 +342,7 @@ class FakeAdapter:
     ) -> None:
         s = self._session(session_id)
         if policy is not None:
+            self.configured.append(policy)
             self._check_policy(policy)
             s.queued["policy"] = policy
         if model is not None:
@@ -381,6 +386,7 @@ class FakeAdapter:
             raise AdapterError(f"this runtime has no model {model!r}")
 
     def _open(self, native_id: str, spec: SessionSpec) -> SessionInfo:
+        self.started.append(spec)
         if not spec.working_directory.is_absolute():
             raise AdapterError("the working directory is the project root, absolute")
         self._check_policy(spec.policy)

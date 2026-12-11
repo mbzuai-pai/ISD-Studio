@@ -16,22 +16,34 @@ from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import NamedTuple, Protocol
+
+from pydantic import SecretStr
 
 from isd_agent_bridge.interface import ApprovalReply, Json
 from isd_workspace_protocol import Actor, Command, ResourceRef
+
+
+class MintedToken(NamedTuple):
+    """A session token and the owner-only file the service wrote it to (section 3)."""
+
+    token: SecretStr  # SessionSecrets.session_token (section 2)
+    file: Path  # the only thing passed on, as ISD_STUDIO_SESSION_TOKEN_FILE
 
 
 class SessionTokens(Protocol):
     """ADR 0002, section 1: "the functions that mint, renew and revoke session tokens".
 
     The service mints a token when the bridge starts or resumes a session, writes it to
-    an owner-only file and returns that file's path, the only thing the bridge passes on
-    (section 3). The bridge renews it while the session is open and revokes it when the
-    session ends.
+    an owner-only file and returns the token and that file (section 3). The bridge
+    renews it while the session is open and revokes it when the session ends.
+
+    The core puts ``file`` in the ``env`` of the ``isd`` entry of
+    ``SessionSpec.mcp_servers`` (a path is not a secret) and ``token`` in
+    ``SessionSecrets``. An adapter passes on only the file's path.
     """
 
-    async def mint(self, session_id: str, project: ResourceRef) -> Path: ...
+    async def mint(self, session_id: str, project: ResourceRef) -> MintedToken: ...
     async def renew(self, session_id: str) -> None: ...
     async def revoke(self, session_id: str) -> None: ...
 
@@ -88,7 +100,8 @@ class RunRecords(Protocol):
     Every agent session is a run of kind ``session`` (section 11). ``start`` makes the
     run and returns its ID, which ``SessionInfo.run_id`` carries; ``finish`` closes it.
     ``database`` opens the project's ``.isd/studio.sqlite3``, which holds the session
-    index, the table ``agent_sessions``.
+    index, the table ``agent_sessions``: a connection set up as the service's own, and
+    the bridge reads and writes only ``agent_sessions``.
     """
 
     async def start(self, project: ResourceRef, session_id: str) -> str: ...

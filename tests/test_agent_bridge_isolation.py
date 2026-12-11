@@ -8,6 +8,7 @@ function or under ``TYPE_CHECKING`` is not run by the first.
 
 import ast
 import json
+import re
 import subprocess
 import sys
 import textwrap
@@ -76,6 +77,14 @@ def isd_studio_imports(source: str) -> list[str]:
             and (node.module or "").split(".")[0] == "isd_studio"
         ):
             found.append(node.module or "")
+        elif (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and re.fullmatch(r"isd_studio(\.\w+)*", node.value)
+        ):
+            found.append(
+                node.value
+            )  # importlib.import_module("isd_studio.x"), __import__
     return found
 
 
@@ -100,3 +109,15 @@ def test_the_source_check_sees_a_lazy_import_and_one_under_type_checking() -> No
     assert (
         isd_studio_imports("import isd_studio_other\nfrom . import interface\n") == []
     )
+
+
+def test_the_source_check_sees_an_import_by_name() -> None:
+    by_importlib = (
+        "def f():\n    import importlib\n"
+        '    return importlib.import_module("isd_studio.paths")\n'
+    )
+    by_builtin = 'def f():\n    return __import__("isd_studio")\n'
+    assert isd_studio_imports(by_importlib) == ["isd_studio.paths"]
+    assert isd_studio_imports(by_builtin) == ["isd_studio"]
+    # prose that merely mentions it is not an import
+    assert isd_studio_imports('"""Never imports isd_studio."""\n') == []

@@ -321,6 +321,10 @@ def test_a_validation_error_does_not_quote_a_secret() -> None:
     with pytest.raises(ValidationError) as caught:
         SessionSecrets(session_token=12345678)  # type: ignore[arg-type]
     assert "12345678" not in str(caught.value)
+    error = caught.value
+    assert "12345678" not in error.json(include_input=False)
+    assert "12345678" not in str(error.errors(include_input=False))
+    assert "12345678" in str(error.errors())  # the limit the model's comment states
 
 
 def test_attachments_are_told_apart_by_their_type_when_read_back() -> None:

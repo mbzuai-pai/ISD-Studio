@@ -212,7 +212,8 @@ class AdapterContract:
         await adapter.close(info.session_id)
         resumed = await adapter.resume(info.native_id, spec(tmp_path), secrets())
         assert resumed.native_id == info.native_id
-        assert resumed.session_id != info.session_id
+        # The ID an adapter returns names the live session for send, events and the
+        # rest. Studio's own ID survives a resume (section 11); the core maps the two.
         if (await adapter.capabilities()).fork:
             forked = await adapter.fork(info.native_id, spec(tmp_path), secrets())
             assert forked.native_id != info.native_id
@@ -356,7 +357,7 @@ class AdapterContract:
         harness, adapter, info, stream = await self.open(tmp_path)
         with pytest.raises(AdapterError):
             await adapter.reply(ApprovalReply(approval_id="never-made", option="deny"))
-        harness.next_turn_asks("tool")
+        harness.next_turn_asks("command")
         await adapter.send(info.session_id, turn("use it"))
         asked = await stream.kind("approval.requested")
         request = ApprovalRequest.model_validate(asked.data)
@@ -407,6 +408,107 @@ class AdapterContract:
         _, adapter, info, stream = await self.open(tmp_path)
         await adapter.interrupt(info.session_id)
         assert await stream.quiet_for(0.05) == []
+
+    # ---- what the adapter refuses and how a turn ends ------------------------------
+
+    @contract
+    async def test_a_policy_it_does_not_report_is_refused(self, tmp_path: Path) -> None:
+        # Section 7: `project` and `full` only where the adapter reports them on this
+        # system, `allowlist` only where it supports it.
+        _, adapter, info, _ = await self.open(tmp_path)
+        caps = await adapter.capabilities()
+        unreported = [
+            policy
+            for policy, reported in (
+                (ExecutionPolicy(preset="full", network="off"), caps.full_preset),
+                (ExecutionPolicy(preset="project", network="off"), caps.project_preset),
+                (
+                    ExecutionPolicy(
+                        preset="ask",
+                        network="allowlist",
+                        allowed_domains=["example.org"],
+                    ),
+                    caps.network_allowlist,
+                ),
+            )
+            if not reported
+        ]
+        for policy in unreported:
+            refused = spec(tmp_path).model_copy(update={"policy": policy})
+            with pytest.raises(AdapterError):
+                await adapter.start(refused, secrets())
+            with pytest.raises(AdapterError):
+                await adapter.resume(info.native_id, refused, secrets())
+            with pytest.raises(AdapterError):
+                await adapter.configure(info.session_id, policy=policy)
+
+    @contract
+    async def test_each_turn_ends_once_and_its_work_comes_before_the_end(
+        self, tmp_path: Path
+    ) -> None:
+        # One turn.ended per turn. A late provider, usage or notice event is allowed:
+        # Codex sends serverRequest/resolved after turn/completed (Agent runtimes).
+        harness, adapter, info, stream = await self.open(tmp_path)
+        harness.next_turn_says("one")
+        await adapter.send(info.session_id, turn("a", "m1"))
+        await stream.whole_turn()
+        harness.next_turn_asks("command")
+        await adapter.send(info.session_id, turn("b", "m2"))
+        asked = await stream.kind("approval.requested")
+        request = ApprovalRequest.model_validate(asked.data)
+        await adapter.reply(
+            ApprovalReply(approval_id=request.approval_id, option="deny-and-stop")
+        )
+        await stream.kind("turn.ended")
+        await stream.quiet_for(0.05)
+        started = [e.turn_id for e in stream.seen if e.kind == "turn.started"]
+        ends = [e for e in stream.seen if e.kind == "turn.ended"]
+        assert len(started) == len(set(started)) == len(ends) == 2
+        ended_at = {e.turn_id: e.seq for e in ends}
+        assert set(ended_at) == set(started)
+        work = ("message.", "reasoning.", "plan.", "tool.", "command.", "file.")
+        late = [
+            e
+            for e in stream.seen
+            if e.turn_id in ended_at
+            and e.seq > ended_at[e.turn_id]
+            and (e.kind.startswith(work) or e.kind == "approval.requested")
+        ]
+        assert late == []
+
+    @contract
+    async def test_an_answer_the_request_does_not_offer_is_refused(
+        self, tmp_path: Path
+    ) -> None:
+        # Section 8: "Options come from what each request accepts".
+        harness, adapter, info, stream = await self.open(tmp_path)
+        harness.next_turn_asks("command")
+        await adapter.send(info.session_id, turn("run it"))
+        asked = await stream.kind("approval.requested")
+        request = ApprovalRequest.model_validate(asked.data)
+        with pytest.raises(AdapterError):
+            await adapter.reply(
+                ApprovalReply(approval_id=request.approval_id, option="not-offered")
+            )
+        # still pending: an offered answer is taken
+        await adapter.reply(
+            ApprovalReply(approval_id=request.approval_id, option="deny")
+        )
+        await stream.kind("turn.ended")
+
+    @contract
+    async def test_closing_refuses_a_pending_request(self, tmp_path: Path) -> None:
+        # Section 8: "when its session ends, the adapter refuses it".
+        harness, adapter, info, stream = await self.open(tmp_path)
+        harness.next_turn_asks("command")
+        await adapter.send(info.session_id, turn("run it"))
+        asked = await stream.kind("approval.requested")
+        request = ApprovalRequest.model_validate(asked.data)
+        await adapter.close(info.session_id)
+        with pytest.raises(AdapterError):
+            await adapter.reply(
+                ApprovalReply(approval_id=request.approval_id, option="allow-once")
+            )
 
     # ---- secrets -----------------------------------------------------------------
 

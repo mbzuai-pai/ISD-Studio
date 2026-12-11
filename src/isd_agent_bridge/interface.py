@@ -29,11 +29,22 @@ class BridgeModel(BaseModel):
     ``extra="forbid"`` makes a misspelt or unknown field an error instead of a
     silent drop, and keeps ``additionalProperties: false`` in the generated schema.
     That suits what the service validates on the way in: a session spec, a turn, a
-    reply. It does **not** suit the reader of stored events. The event log lives in
-    the project folder (ADR 0002, section 11), and an older Studio may open a project
-    that a newer one wrote, so whatever reads stored events must not fail on a field it
-    does not know. It has to ignore unknown fields, with its own configuration or by
-    reading ``dict`` first. That is decided when the store is built.
+    reply. It does **not** suit what is read back from the project folder, which an
+    older Studio may open after a newer one wrote it (ADR 0002, section 11): the event
+    log (``BridgeEvent``, with ``ApprovalRequest``, ``ApprovalReply`` and ``UserTurn`` in
+    its ``data``) and the session index in ``.isd/studio.sqlite3`` (``SessionInfo``'s
+    fields, ``ExecutionPolicy``, ``McpServer``, ``SessionApproval``). Their reader must
+    ignore unknown fields, and an unknown value of a closed set (``EventKind``,
+    ``ApprovalKind``, ``SessionInfo.state``, ``ExecutionPolicy.preset`` and
+    ``.network``, ``McpServer.origin`` and ``.transport``, ``ApprovalReply.scope``,
+    an attachment's ``type``) must not fail the record: an unknown event kind is
+    shown as a ``provider`` event, and an unknown preset or network setting is never
+    read as a looser one. That reader is decided when the store is built.
+
+    The rule behind it: a model that is read back from a project folder accepts the
+    fields and values it does not know. The strict check stays where Studio creates
+    the value. Nothing is stored yet, so nothing here implements it; the piece that
+    adds the store does.
 
     ``protected_namespaces=()`` lets ``Capabilities.model_listing`` keep the name the
     ADR gives it on every Pydantic 2 release.
@@ -169,7 +180,9 @@ class SessionSpec(BridgeModel):
 class SessionSecrets(BridgeModel):
     """Secrets for one session. Never on a command line, stored, logged or put in raw; sections 3 and 4 say where each goes."""
 
-    # a validation error would otherwise quote the value it rejected, and errors are logged
+    # A validation error's text does not quote the value it rejected; errors() and
+    # json() still carry it, so whoever reports this model's errors passes
+    # include_input=False.
     model_config = ConfigDict(hide_input_in_errors=True)
 
     # ADR 0003; written to an owner-only file, never to an environment

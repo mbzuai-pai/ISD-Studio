@@ -131,3 +131,15 @@ def test_the_adapter_protocol_has_the_adrs_methods_with_the_adrs_signatures() ->
 def test_no_model_declares_a_method_that_is_only_a_signature() -> None:
     # The only bodiless methods are the protocol's.
     assert {name for name, found in OUR_METHODS.items() if found} == {"AgentAdapter"}
+
+
+def test_no_model_renames_a_field_on_the_wire() -> None:
+    # The ADR's field names are the JSON names: no alias and no alias generator.
+    for name in ADR_CLASSES:
+        cls = getattr(interface, name)
+        if not hasattr(cls, "model_fields"):
+            continue
+        assert cls.model_config.get("alias_generator") is None, name
+        for field_name, field in cls.model_fields.items():
+            assert field.alias in (None, field_name), (name, field_name)
+            assert field.serialization_alias in (None, field_name), (name, field_name)

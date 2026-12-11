@@ -10,12 +10,14 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
+from pydantic import SecretStr
 
 from isd_agent_bridge import (
     ApprovalReply,
     Authorize,
     BridgeHost,
     Json,
+    MintedToken,
     References,
     RunRecords,
     SessionTokens,
@@ -94,9 +96,11 @@ class Tokens:
         self.directory = directory
         self.live: set[str] = set()
 
-    async def mint(self, session_id: str, project: ResourceRef) -> Path:
+    async def mint(self, session_id: str, project: ResourceRef) -> MintedToken:
         self.live.add(session_id)
-        return self.directory / f"{session_id}.token"
+        return MintedToken(
+            SecretStr(f"{session_id}-token"), self.directory / f"{session_id}.token"
+        )
 
     async def renew(self, session_id: str) -> None:
         assert session_id in self.live
@@ -177,8 +181,10 @@ def test_a_host_built_from_doubles_is_used_through_its_protocols(
 ) -> None:
     async def use() -> None:
         host = make_host(tmp_path)
-        token_file = await host.tokens.mint("s1", PROJECT)
-        assert token_file.parent == host.data_dir
+        minted = await host.tokens.mint("s1", PROJECT)
+        assert minted.file.parent == host.data_dir
+        assert minted.token.get_secret_value() == "s1-token"
+        assert "s1-token" not in repr(minted)  # the token does not show in a log line
         await host.tokens.renew("s1")
         await host.tokens.revoke("s1")
 
