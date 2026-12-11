@@ -1423,9 +1423,14 @@ def test_the_core_emitted_kinds_are_the_ones_section_9_lists() -> None:
         "input.held",
         "input.withdrawn",
         "approval.resolved",
+        "turn.ended",
         "session.configured",
     }
-    assert from_adr - {"notice"} <= set(event_map.CORE_EMITTED)
+    # The adapter emits `notice` and `turn.ended` as well. The core adds the
+    # `runtime-config` notice, and closes a turn that a stop or a crash left open.
+    shared_with_the_adapter = {"notice", "turn.ended"}
+    assert from_adr - shared_with_the_adapter <= set(event_map.CORE_EMITTED)
+    assert not shared_with_the_adapter & set(event_map.CORE_EMITTED)
 
 
 def test_no_row_produces_a_kind_that_only_the_core_emits() -> None:
