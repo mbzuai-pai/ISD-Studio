@@ -566,6 +566,12 @@ for (const theme of themes) {
 						`--warning against ${name}, simulated deficiency`,
 					).toBeGreaterThanOrEqual(8);
 				}
+				// The document gives these four figures ("18 from danger and 16 from success, at least 12 and 10"),
+				// so a change of the tokens has to change that sentence too.
+				expect(Math.round(danger.normal)).toBe(18);
+				expect(Math.round(success.normal)).toBe(16);
+				expect(Math.floor(danger.deficient)).toBe(12);
+				expect(Math.floor(success.deficient)).toBe(10);
 			} else {
 				// The light theme cannot keep them apart: every status colour must be dark enough for 4.5:1. The document
 				// gives these two figures as the reason the glyph and the word may never be missing, so a change of the
