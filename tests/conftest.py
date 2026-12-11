@@ -12,9 +12,20 @@ def private_data_directory(
 
     Services started by a test inherit this folder and record their secret there, so
     the SDK, CLI and MCP server in the test find it as they would on a user's computer.
+
+    What the guard covers: this process, through ``isd_studio.paths``. A child process has
+    its own copy of that function, so the variables that decide its default folder when it
+    is given no ``ISD_STUDIO_DATA_DIR`` are pointed at an empty trap too: ``XDG_DATA_HOME``
+    on Linux and ``LOCALAPPDATA`` on Windows. macOS decides by ``HOME`` alone, which a test
+    cannot move for a child without moving what the child itself needs, so a test that
+    builds the environment of a child from scratch passes ``ISD_STUDIO_DATA_DIR`` or sets
+    ``HOME``.
     """
     data = tmp_path_factory.mktemp("studio-data")
     monkeypatch.setenv("ISD_STUDIO_DATA_DIR", str(data))
+    trap = tmp_path_factory.mktemp("trap-for-children")
+    monkeypatch.setenv("XDG_DATA_HOME", str(trap))
+    monkeypatch.setenv("LOCALAPPDATA", str(trap))
 
     def refuse() -> Path:
         raise AssertionError(

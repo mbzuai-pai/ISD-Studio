@@ -1,5 +1,8 @@
 """A test never reaches the data folder of the account that runs it."""
 
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -28,3 +31,38 @@ def test_the_riboloop_root_follows_the_same_guard_as_every_other_data_folder(
     monkeypatch.delenv("ISD_STUDIO_DATA_DIR")
     with pytest.raises(AssertionError, match="real data folder"):
         riboloop.data_root()
+
+
+@pytest.mark.skipif(
+    sys.platform == "darwin",
+    reason="macOS decides the default folder by HOME alone, which a test cannot move for "
+    "a child without moving what the child itself needs",
+)
+def test_a_child_that_is_given_no_data_folder_lands_in_a_trap_not_the_real_one() -> (
+    None
+):
+    """The guard replaces a function of this process; a child of a test has its own copy."""
+    environment = {k: v for k, v in os.environ.items() if k != "ISD_STUDIO_DATA_DIR"}
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "from isd_studio.paths import data_directory; print(data_directory())",
+        ],
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    trap = os.environ["LOCALAPPDATA" if sys.platform == "win32" else "XDG_DATA_HOME"]
+    assert Path(result.stdout.strip()).is_relative_to(trap)
+
+
+def test_the_variables_that_decide_a_childs_default_folder_point_at_an_empty_trap(
+    private_data_directory: Path,
+) -> None:
+    for name in ("XDG_DATA_HOME", "LOCALAPPDATA"):
+        trap = Path(os.environ[name])
+        assert trap.is_dir() and not any(trap.iterdir())
+        assert trap != private_data_directory
+        assert not trap.is_relative_to(Path.home())
