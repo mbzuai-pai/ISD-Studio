@@ -18,7 +18,7 @@ An ADR records one decision that later work depends on: what was decided, why, a
 | Superseded by NNNN | Replaced by a later ADR. Kept for the record. |
 | Rejected | Not adopted. Kept so that the question is not reopened without new evidence. |
 
-An ADR becomes Accepted in a pull request that changes its status line. That pull request follows the review rule in [AGENTS.md](../../AGENTS.md) (rule 2): someone other than the author reviews it, and the maintainer, or whoever the maintainer has given that job, merges it. To change an accepted decision, write a new ADR that supersedes it, and edit the old one only to update its status line. An ADR may be accepted with named parts left provisional: its header lists them in a **Provisional** line, work does not start from them, and a later ADR settles them.
+An ADR becomes Accepted in a pull request that changes its status line. That pull request follows the review rule in [AGENTS.md](../../AGENTS.md) (rule 2): someone other than the author reviews it, and the maintainer, or whoever the maintainer has given that job, merges it. To change an accepted decision, write a new ADR that supersedes it, and edit the old one only to update its status line. An ADR may be accepted with named parts left provisional: its header lists them in a **Provisional** line, work does not start from them, and a later ADR settles them. The pull request that accepts that later ADR also updates the old one's Provisional line to name it; that is the one other edit an accepted ADR allows.
 
 ## Template
 
