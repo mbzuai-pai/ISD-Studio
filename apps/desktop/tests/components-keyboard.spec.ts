@@ -754,6 +754,73 @@ test.describe("menus", () => {
 	});
 });
 
+test.describe("a menu and a dialog form one stack", () => {
+	test("a menu item that opens the confirmation: focus is in the dialog, Escape closes only the dialog, and the page takes clicks afterwards", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const menus = section(page, DARK, "Menu");
+		const trigger = menus.getByRole("button", { name: "Dataset actions" });
+		await trigger.focus();
+		await page.keyboard.press("Enter");
+		const menu = page.getByRole("menu", { name: "Dataset actions" });
+		await expect(menu).toBeVisible();
+		await menu.getByRole("menuitem", { name: /^Remove…/ }).click();
+		const dialog = page.getByRole("dialog", {
+			name: "Remove notes.md from this project?",
+		});
+		await expect(dialog).toBeVisible();
+		// Where focus is 600 ms later: on the safe choice, with its ring, and inside the modal. With two copies of the layer and
+		// focus internals it stayed on the menu's trigger, outside the modal.
+		await page.waitForTimeout(600);
+		await expect.poll(() => focused(page)).toMatchObject({ text: "Keep it" });
+		expect(
+			await page.evaluate(
+				() => document.activeElement?.closest("[role=dialog]") !== null,
+			),
+		).toBe(true);
+		expect((await ring(page.locator(":focus"))).style).toBe("solid");
+
+		// One Escape closes the dialog and nothing else, and focus goes to what opened the menu.
+		await page.keyboard.press("Escape");
+		await expect(dialog).toHaveCount(0);
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({ text: "Dataset actions" });
+		await expect(said(page, "Menu")).toHaveText("Last action: kept (remove)");
+
+		// The page takes clicks: no `pointer-events: none` is left on the body, and a plain button outside answers.
+		expect(await page.evaluate(() => document.body.style.pointerEvents)).toBe(
+			"",
+		);
+		await menus.getByRole("button", { name: "Empty menu" }).click();
+		await expect(page.getByRole("menu", { name: "Empty menu" })).toBeVisible();
+		await page.keyboard.press("Escape");
+		await menus.getByRole("button", { name: "Menu that failed" }).click();
+		await expect(
+			page.getByRole("menu", { name: "Menu that failed" }),
+		).toBeVisible();
+	});
+
+	test("confirming from the menu item leaves no layer behind", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const menus = section(page, DARK, "Menu");
+		await menus.getByRole("button", { name: "Dataset actions" }).focus();
+		await page.keyboard.press("Enter");
+		await page.getByRole("menuitem", { name: /^Remove…/ }).click();
+		await expect(page.getByRole("dialog")).toBeVisible();
+		await page.keyboard.press("Enter");
+		// "Keep it" has focus: Enter keeps, and the layers are gone.
+		await expect(page.getByRole("dialog")).toHaveCount(0);
+		await expect(page.getByRole("menu")).toHaveCount(0);
+		expect(await page.evaluate(() => document.body.style.pointerEvents)).toBe(
+			"",
+		);
+	});
+});
+
 test.describe("confirm dialog", () => {
 	test("the safe choice has focus and its ring; Tab stays inside; Escape is the safe choice and focus goes back", async ({
 		page,

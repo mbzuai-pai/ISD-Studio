@@ -595,7 +595,14 @@ function Menus() {
 	const [said, setSaid] = useState("none");
 	const [wrap, setWrap] = useState(true);
 	const [grid, setGrid] = useState(false);
-	const entries: MenuEntry[] = [
+	// "Remove…" asks first: the menu item opens the confirmation, and focus goes back to what opened the menu.
+	const [removing, setRemoving] = useState(false);
+	const dropdownTrigger = useRef<HTMLButtonElement>(null);
+	const contextTrigger = useRef<HTMLButtonElement>(null);
+	const returnTo = useRef<HTMLElement | null>(null);
+	const entriesFor = (
+		from: React.RefObject<HTMLElement | null>,
+	): MenuEntry[] => [
 		{ type: "heading", id: "view", label: "Dataset" },
 		{
 			id: "open",
@@ -639,11 +646,16 @@ function Menus() {
 			icon: Trash2,
 			danger: true,
 			shortcut: "Mod+Backspace",
-			onSelect: () => setSaid("Remove"),
+			onSelect: () => {
+				returnTo.current = from.current;
+				setRemoving(true);
+			},
 		},
 	];
-	const trigger = (name: string) => (
+	const entries = entriesFor(dropdownTrigger);
+	const trigger = (name: string, ref?: React.Ref<HTMLButtonElement>) => (
 		<button
+			ref={ref}
 			type="button"
 			className="inline-flex min-h-(--control-min-height) items-center rounded-md border border-line-2 bg-ink-3 px-3 text-sm font-medium text-chalk hover:bg-ink-4"
 		>
@@ -654,7 +666,7 @@ function Menus() {
 		<Section title="Menu">
 			<Row label="Dropdown, and every state">
 				<DropdownMenu entries={entries} label="Dataset actions">
-					{trigger("Dataset actions")}
+					{trigger("Dataset actions", dropdownTrigger)}
 				</DropdownMenu>
 				<DropdownMenu entries={[]} status="loading" label="Loading menu">
 					{trigger("Loading menu")}
@@ -683,8 +695,9 @@ function Menus() {
 				</DropdownMenu>
 			</Row>
 			<Row label="Context menu: secondary click, long press, the Menu key or Shift+F10 on the box">
-				<ContextMenu entries={entries} label="Row actions">
+				<ContextMenu entries={entriesFor(contextTrigger)} label="Row actions">
 					<button
+						ref={contextTrigger}
 						type="button"
 						className="flex min-h-(--row-min-height) w-64 items-center rounded-sm border border-dashed border-line-2 px-3 text-left text-sm text-quiet hover:bg-ink-3"
 					>
@@ -693,6 +706,19 @@ function Menus() {
 				</ContextMenu>
 			</Row>
 			<Said text={said} />
+			<ConfirmDialog
+				open={removing}
+				content={removeContent}
+				returnFocusTo={() => returnTo.current}
+				onCancel={() => {
+					setSaid("kept (remove)");
+					setRemoving(false);
+				}}
+				onConfirm={() => {
+					setSaid("confirmed (remove)");
+					setRemoving(false);
+				}}
+			/>
 		</Section>
 	);
 }

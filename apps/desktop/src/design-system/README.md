@@ -69,6 +69,8 @@ A component that draws on a canvas, or reads tokens in script, calls `useTheme()
 
 ## Components
 
+**The two menu packages are pinned exactly**, `@radix-ui/react-dropdown-menu` to 2.2.1 and `@radix-ui/react-context-menu` to 2.4.1, with no caret. Their `react-menu` (2.2.1) uses the same versions of the layer and focus internals (`react-dismissable-layer`, `react-focus-scope`, `react-focus-guards`, and the rest of the family) that the dialog, the popover and the tooltip already use. A newer menu brings a second copy of them under itself, and those three keep their stack of open layers in module state: with two copies a menu and a dialog are two stacks, a menu item that opens the confirmation leaves focus outside it, `pointer-events: none` stays on the page after the dialog closes, and one Escape closes a menu and the popover around it. `npm update` or a caret would bring the second copy back; `tests/dependencies.spec.ts` fails when the lock file holds more than one, and a keyboard test runs the menu-to-dialog case. Move the whole Radix family together, in one change, when it is moved.
+
 Import from `@/design-system/components`. Each is built from tokens only, shows its focus ring from `focus.css`, can be operated with
 the keyboard alone, and has the states of design system section 6: ready, loading (a skeleton after 200 ms; under forced colours the word "Loading…" in the system's grey text), empty (one sentence and
 the action that fills it) and error (what failed, with the warning glyph before it, and Retry). `ErrorLine` and `LoadingWord` draw those two for a part that has its own.
