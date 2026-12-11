@@ -10,8 +10,9 @@ import subprocess
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import closing
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
+from urllib.parse import quote
 
 import pytest
 
@@ -1208,3 +1209,32 @@ def test_a_store_that_does_not_say_who_may_write_is_read_only_to_an_older_studio
     store = ProjectStore.open_owner(folder, lock)
     assert store.read_only_reason == "newer"
     store.close()
+
+
+def test_a_network_share_gets_a_uri_without_an_authority() -> None:
+    unc = PureWindowsPath(r"\\server\share\My Project\.isd\studio.sqlite3")
+    assert unc.as_uri().startswith("file://server/")  # what SQLite refuses
+    assert (
+        store_module._file_uri(unc)
+        == "file:////server/share/My%20Project/.isd/studio.sqlite3"
+    )
+    drive = PureWindowsPath(r"C:\Projects\a b\.isd\studio.sqlite3")
+    assert (
+        store_module._file_uri(drive) == "file:///C:/Projects/a%20b/.isd/studio.sqlite3"
+    )
+    posix = PurePosixPath("/Network/data/a#b%/.isd/studio.sqlite3")
+    assert (
+        store_module._file_uri(posix)
+        == "file:///Network/data/a%23b%25/.isd/studio.sqlite3"
+    )
+
+
+def test_sqlite_opens_the_form_without_an_authority(tmp_path: Path) -> None:
+    """The shape a UNC path gets (an empty authority, the path after it) is read as a path."""
+    database = tmp_path / "plain.sqlite3"
+    with closing(sqlite3.connect(database)) as db:
+        db.execute("CREATE TABLE t (x)")
+        db.commit()
+    uri = "file://" + quote("/" + str(database)) + "?mode=ro"
+    with closing(sqlite3.connect(uri, uri=True)) as db:
+        assert db.execute("SELECT COUNT(*) FROM t").fetchone()[0] == 0

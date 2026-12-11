@@ -48,8 +48,9 @@ from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePath, PureWindowsPath
 from typing import TYPE_CHECKING, Any, Final
+from urllib.parse import quote
 
 from isd_studio.workspace.lock import OwnerLock
 from isd_studio.workspace.projectfile import ISD_FOLDER
@@ -271,8 +272,23 @@ class StoreInfo:
     writers_from: int
 
 
+def _file_uri(path: PurePath) -> str:
+    """A ``file:`` URI that SQLite opens: never with an authority.
+
+    ``PureWindowsPath.as_uri`` gives ``file://server/share/...`` for a UNC path, which SQLite
+    refuses (``invalid uri authority``) unless it was built with
+    ``SQLITE_ALLOW_URI_AUTHORITY``. The quoted POSIX form with an empty authority,
+    ``file:////server/share/...``, is accepted. (Not run on Windows.)
+    """
+    if isinstance(path, PureWindowsPath) and path.drive.startswith("\\\\"):
+        share = path.drive[2:].replace("\\", "/")
+        rest = "/".join(path.parts[1:])
+        return "file://" + quote(f"//{share}/{rest}")
+    return path.as_uri()
+
+
 def _uri(path: Path, mode: str) -> str:
-    return f"{path.resolve().as_uri()}?mode={mode}"
+    return f"{_file_uri(path.resolve())}?mode={mode}"
 
 
 def _read_connection(path: Path) -> sqlite3.Connection:
