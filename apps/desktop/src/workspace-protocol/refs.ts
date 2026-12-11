@@ -4,15 +4,25 @@
 // This file and src/isd_workspace_protocol/refs.py are two implementations of one specification, and both
 // pass the vectors in tests/fixtures/workspace-protocol/refs.json. Neither removes dot segments, so neither
 // uses the WHATWG URL parser, which treats ".", "..", "%2e" and "%2e%2e" alike. Keep the files in step: a rule
-// changed here changes there and in the vectors. The Python file explains the rules.
+// changed here changes there and in the vectors. The Python file explains the rules, among them the
+// two checks: a reference is checked in full where it is created (parseRef, formatRef, canonicalRef) and for
+// spelling only where it is read (readRef), so that a kind, a nesting or a version form a newer Studio adds
+// does not stop an older reader.
 
 export type Segment = { kind: string; id: string };
 
-/** A reference taken apart: the project's UUID (null for an installation resource), its kind/ID pairs and its version. */
+/**
+ * A reference taken apart: the project's UUID (null for an installation resource), its kind/ID pairs and its
+ * version. `unknown` is true for a reference that was read, is spelled right and fails the full grammar: the
+ * reader does not understand it and resolves it as unresolved. Its parts, those of known kinds included, are
+ * unchecked text: never resolve them. It cannot be written back (`formatRef` throws a RefError with the
+ * reason "unknown"): keep the text that was read.
+ */
 export type ParsedRef = {
 	project: string | null;
 	path: Segment[];
 	version: string | null;
+	unknown: boolean;
 };
 
 /** A reference that is invalid. `reason` is a short stable code, shared with the Python parser and the vectors. */
@@ -43,6 +53,9 @@ const RESIDUE_RANGE_RE = new RegExp(
 const LINEAGE = "[0-9a-hjkmnp-tv-z]{8}";
 const REVISION_RE = new RegExp(`^r(${INT})\\.(${LINEAGE})$`);
 const SHA256_RE = /^sha256:[0-9a-f]{64}$/;
+// How a reader spells a kind it may not know, and a version in a form it may not know.
+const KIND_RE = /^[a-z][a-z0-9_-]*$/;
+const VERSION_RAW = /^(?:[A-Za-z0-9._~:-]|%[0-9A-Fa-f]{2})+$/;
 const LONE_SURROGATE =
 	/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
@@ -109,6 +122,11 @@ function decode(raw: string, what: string): string {
 			"bad_encoding",
 			`${what} ${JSON.stringify(raw)} has a character that must be percent-encoded, or a bad escape`,
 		);
+	return decodeEscapes(raw, what);
+}
+
+/** The text of `raw` with its escapes decoded; `raw` is already known to be spelled right. */
+function decodeEscapes(raw: string, what: string): string {
 	const bytes: number[] = [];
 	for (let i = 0; i < raw.length; i++) {
 		if (raw[i] === "%") {
@@ -183,7 +201,11 @@ function checkId(kind: string, value: string) {
 	} else if (kind === "file") {
 		checkFilePath(value);
 		ok = true;
-	} else ok = value !== ""; // record, model, sae: any non-empty text (see refs.py)
+	} else if (kind === "model" || kind === "sae")
+		// the short name, never a path
+		ok =
+			value !== "" && value !== "." && value !== ".." && !/[/\\]/.test(value);
+	else ok = value !== ""; // record: any non-empty text
 	if (!ok)
 		throw new RefError(
 			"bad_id",
@@ -247,8 +269,48 @@ function checkPath(project: string | null, path: Segment[]) {
 	});
 }
 
-/** Take a reference apart, or throw a RefError (the reference is invalid). */
-export function parseRef(text: string): ParsedRef {
+/** What a reader checks of a path: its spelling, and no place outside the project. */
+function checkSpelling(project: string | null, path: Segment[]) {
+	if (project !== null && !UUID_RE.test(project))
+		throw new RefError(
+			"bad_project",
+			`A project is a lowercase UUID, not ${JSON.stringify(project)}`,
+		);
+	if (project === null && path.length === 0)
+		throw new RefError(
+			"bad_form",
+			"An installation reference names a resource",
+		);
+	for (const segment of path) {
+		if (!KIND_RE.test(segment.kind))
+			throw new RefError(
+				"bad_path",
+				`${JSON.stringify(segment.kind)} is not spelled like a kind`,
+			);
+		if (segment.kind === "file")
+			checkFilePath(segment.id); // wherever it stands: a path never leaves the folder
+		else if (segment.id.includes("\0"))
+			throw new RefError(
+				"bad_id",
+				`An ID has no NUL character: ${JSON.stringify(segment.id)}`,
+			);
+	}
+}
+
+/** A version in any form: unreserved characters, colons and escapes; no NUL. */
+function readVersion(raw: string): string {
+	if (!VERSION_RAW.test(raw))
+		throw new RefError(
+			"bad_encoding",
+			`A version ${JSON.stringify(raw)} has a character that must be percent-encoded, or a bad escape`,
+		);
+	const text = decodeEscapes(raw, "A version");
+	if (text.includes("\0"))
+		throw new RefError("bad_version", "A version has no NUL");
+	return text;
+}
+
+function scan(text: string, created: boolean): ParsedRef {
 	if (!text.startsWith(SCHEME))
 		throw new RefError("bad_scheme", `A reference starts with '${SCHEME}'`);
 	if (text.includes("#"))
@@ -257,8 +319,11 @@ export function parseRef(text: string): ParsedRef {
 	const question = body.indexOf("?");
 	const rest = question < 0 ? body : body.slice(0, question);
 	const query = question < 0 ? "" : body.slice(question + 1);
-	if (question >= 0 && (!query.startsWith("v=") || query.length === 2))
-		throw new RefError("bad_query", "The only query is ?v=<version>");
+	if (
+		question >= 0 &&
+		(!query.startsWith("v=") || query.length === 2 || query.includes("&"))
+	)
+		throw new RefError("bad_query", "The only query is one ?v=<version>");
 	let project: string | null = null;
 	let rawSegments: string[];
 	if (rest.startsWith("//")) {
@@ -283,35 +348,75 @@ export function parseRef(text: string): ParsedRef {
 	for (let i = 0; i < rawSegments.length; i += 2) {
 		const kind = rawSegments[i];
 		const rawId = rawSegments[i + 1];
+		const colon = rawId.indexOf(":");
 		let id: string;
-		if (kind === "residue") {
+		if (kind === "residue" && colon >= 0) {
 			// The colon after the chain is a delimiter: decode the two sides apart, so that a colon inside a
 			// chain ID is written %3A.
-			const colon = rawId.indexOf(":");
-			if (colon < 0)
-				throw new RefError(
-					"bad_id",
-					`A residue is <chain>:<from>-<to>: ${JSON.stringify(rawId)}`,
-				);
 			const chain = decode(rawId.slice(0, colon), "A chain ID");
 			const range = decode(rawId.slice(colon + 1), "A range");
-			if (range.includes(":"))
+			if (created && range.includes(":"))
 				throw new RefError(
 					"bad_id",
 					`A residue is <chain>:<from>-<to>: ${JSON.stringify(rawId)}`,
 				);
 			id = `${chain}:${range}`;
+		} else if (kind === "residue" && created) {
+			throw new RefError(
+				"bad_id",
+				`A residue is <chain>:<from>-<to>: ${JSON.stringify(rawId)}`,
+			);
 		} else id = decode(rawId, "An ID");
 		path.push({ kind, id });
 	}
-	checkPath(project, path);
-	const version =
-		question >= 0 ? checkVersion(path, query.slice(2), true) : null;
-	return { project, path, version };
+	let version: string | null = null;
+	if (created) {
+		checkPath(project, path);
+		if (question >= 0) version = checkVersion(path, query.slice(2), true);
+	} else {
+		checkSpelling(project, path);
+		if (question >= 0) version = readVersion(query.slice(2));
+	}
+	return { project, path, version, unknown: !created };
 }
 
-/** The canonical spelling of a reference; throws a RefError if it is not valid. */
-export function formatRef(ref: ParsedRef): string {
+/**
+ * Take a reference apart with the full grammar, or throw a RefError. This is the check for a reference that
+ * is being created; to read one that a newer Studio may have written, use readRef.
+ */
+export function parseRef(text: string): ParsedRef {
+	return scan(text, true);
+}
+
+/**
+ * Take a reference apart for reading: spelling only. A reference that passes parseRef is returned as it
+ * parses; one that does not, but is spelled right, comes back with `unknown` set, and the reader keeps its text.
+ * A spelling error, or a file path that could leave the folder, throws a RefError.
+ */
+export function readRef(text: string): ParsedRef {
+	try {
+		return scan(text, true);
+	} catch (error) {
+		if (!(error instanceof RefError)) throw error;
+		return scan(text, false);
+	}
+}
+
+/**
+ * The canonical spelling of a reference; throws a RefError if it is not valid.
+ *
+ * A reference read as `unknown` is never written, even when its parts pass the grammar
+ * (a residue whose colon was escaped would name another chain): keep the text that was
+ * read.
+ */
+export function formatRef(
+	ref: Omit<ParsedRef, "unknown"> & { unknown?: boolean },
+): string {
+	if (ref.unknown)
+		throw new RefError(
+			"unknown",
+			"A reference read as unknown is kept as it was read, never rewritten",
+		);
 	checkPath(ref.project, ref.path);
 	const pairs = ref.path.map((segment) => {
 		if (segment.kind === "residue") {

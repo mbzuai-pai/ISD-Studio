@@ -42,6 +42,7 @@ from isd_workspace_protocol.refs import (
     format_revision,
     parse_ref,
     parse_revision,
+    read_ref,
 )
 from isd_workspace_protocol.revisions import Revision
 from isd_workspace_protocol.state import (
@@ -50,6 +51,7 @@ from isd_workspace_protocol.state import (
     Mark,
     OpenTab,
     SelectionShape,
+    ShapeType,
     WorkspaceSelection,
     WorkspaceState,
     WorkspaceView,
@@ -97,6 +99,7 @@ __all__ = [
     "Revision",
     "Segment",
     "SelectionShape",
+    "ShapeType",
     "Target",
     "Ulid",
     "WorkspaceSelection",
@@ -109,4 +112,5 @@ __all__ = [
     "load_schema",
     "parse_ref",
     "parse_revision",
+    "read_ref",
 ]

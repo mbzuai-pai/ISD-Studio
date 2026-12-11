@@ -86,6 +86,21 @@ def literal(value: Any) -> str:
     return json.dumps(value)
 
 
+# A string that also allows any other string, written so that TypeScript keeps the listed
+# literals in its hints (a bare ``string`` would absorb them).
+OPEN_STRING = "(string & Record<never, never>)"
+
+
+def is_literal_strings(node: dict[str, Any]) -> bool:
+    return ("enum" in node or "const" in node) and node.get(
+        "type", "string"
+    ) == "string"
+
+
+def is_plain_string(node: dict[str, Any]) -> bool:
+    return node.get("type") == "string" and not {"enum", "const", "$ref"} & set(node)
+
+
 def union(parts: list[str]) -> str:
     unique = list(dict.fromkeys(p for p in parts if p != "null"))
     if "null" in parts:
@@ -140,7 +155,16 @@ def type_of(node: dict[str, Any], where: str, indent: str = "") -> str:
             raise ValueError(f"{where}: allOf with several schemas is unsupported")
         return type_of(node["allOf"][0], where, indent)
     if "anyOf" in node:
-        return union([type_of(n, where, indent) for n in node["anyOf"]])
+        alternatives = node["anyOf"]
+        texts = [type_of(n, where, indent) for n in alternatives]
+        if any(map(is_literal_strings, alternatives)):
+            # A closed set that a reader treats as open: the values the protocol lists, or
+            # any other string.
+            texts = [
+                OPEN_STRING if is_plain_string(n) else t
+                for n, t in zip(alternatives, texts, strict=True)
+            ]
+        return union(texts)
     if "const" in node:
         return literal(node["const"])
     if "enum" in node:

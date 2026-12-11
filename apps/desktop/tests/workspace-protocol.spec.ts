@@ -10,16 +10,25 @@ import {
 	parseRef,
 	parseRevision,
 	RefError,
+	readRef,
 } from "../src/workspace-protocol/refs";
 
 // The vectors tests/test_workspace_protocol_refs.py reads too: both parsers must agree on every one.
+// Each has two outcomes: created (the full grammar: parseRef) and read (spelling only: readRef). An invalid
+// reference is read as its `read` says, and as its `reason` when it has none: refused with that reason, refused
+// with another reason (a string), or accepted and unknown (the parts).
 type Parts = {
 	project: string | null;
 	path: [string, string][];
 	version: string | null;
 };
 type Valid = Parts & { name: string; input: string; canonical: string };
-type Invalid = { name: string; input: string; reason: string };
+type Invalid = {
+	name: string;
+	input: string;
+	reason: string;
+	read?: string | Parts;
+};
 type FormatInvalid = Parts & { name: string; reason: string };
 const vectors = JSON.parse(
 	readFileSync(
@@ -41,11 +50,12 @@ const vectors = JSON.parse(
 	};
 };
 
-function parts(vector: Parts): ParsedRef {
+function parts(vector: Parts, unknown = false): ParsedRef {
 	return {
 		project: vector.project,
 		path: vector.path.map(([kind, id]) => ({ kind, id })),
 		version: vector.version,
+		unknown,
 	};
 }
 
@@ -69,9 +79,26 @@ test.describe("the reference parser, on the vectors shared with Python", () => {
 			expect(parseRef(vector.canonical)).toEqual(parsed);
 		});
 	}
+	for (const vector of vectors.valid) {
+		test(`read as itself: ${vector.name}`, () => {
+			expect(readRef(vector.input)).toEqual(parts(vector));
+		});
+	}
 	for (const vector of vectors.invalid) {
 		test(`invalid: ${vector.name}`, () => {
 			expect(reasonOf(() => parseRef(vector.input))).toBe(vector.reason);
+		});
+		test(`read: ${vector.name}`, () => {
+			const outcome = vector.read ?? vector.reason;
+			if (typeof outcome === "string")
+				expect(reasonOf(() => readRef(vector.input))).toBe(outcome);
+			else {
+				expect(readRef(vector.input)).toEqual(parts(outcome, true));
+				// Its parts may pass the grammar and, re-spelled, name another reference.
+				expect(reasonOf(() => formatRef(readRef(vector.input)))).toBe(
+					"unknown",
+				);
+			}
 		});
 	}
 	for (const vector of vectors.format_invalid) {
