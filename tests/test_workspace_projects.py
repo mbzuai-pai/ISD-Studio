@@ -1556,3 +1556,32 @@ def test_a_copy_opened_while_the_original_is_out_of_reach_takes_its_identity(
     move_aside(away, original.folder)  # the drive is back
     back = projects.open(original.folder)
     assert back.events == ["copied"] and back.project_id != original.project_id
+
+
+def test_one_project_that_cannot_be_closed_does_not_keep_the_others_open(
+    projects: Projects,
+    work: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    first = projects.create("one", work)
+    second = projects.create("two", work)
+    third = projects.create("three", work)
+    close = ProjectStore.close
+
+    def fail_for_the_first(self: ProjectStore) -> None:
+        close(self)
+        if self.folder == first.folder:
+            raise OSError("the disk went away")
+
+    monkeypatch.setattr(ProjectStore, "close", fail_for_the_first)
+    with (
+        caplog.at_level(logging.ERROR, logger="isd_studio.workspace.projects"),
+        pytest.raises(OSError, match="disk went away"),
+    ):
+        projects.close()
+    assert [r for r in caplog.records if "could not be closed" in r.getMessage()]
+    for project in (first, second, third):  # every lock was given up
+        assert read_owner(project.folder) is None
+    monkeypatch.undo()
+    assert projects.open(second.folder).events == []  # and nothing is left half open

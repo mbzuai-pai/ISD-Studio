@@ -413,10 +413,21 @@ class Projects:
                     project.lock.set_port(port)
 
     def close(self) -> None:
-        """Close every open project: checkpoint each store and release each lock."""
+        """Close every open project: checkpoint each store and release each lock.
+
+        One project that fails to close does not keep the others open and locked: each is
+        closed, each failure is logged, and the first one is raised after the last project.
+        """
+        failures: list[Exception] = []
         with self._lock:
             for project_id in list(self._live):
-                self._close_live(project_id)
+                try:
+                    self._close_live(project_id)
+                except Exception as exc:
+                    log.exception("Project %s could not be closed cleanly", project_id)
+                    failures.append(exc)
+        if failures:
+            raise failures[0]
 
     def _still_ours(self, live: Project) -> bool:
         """Whether the open project may be handed out again. One whose store was replaced
