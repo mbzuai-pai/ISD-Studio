@@ -16,7 +16,7 @@ import signal
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Coroutine, Iterable
+from collections.abc import Callable, Coroutine, Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -161,23 +161,39 @@ class Cleanup:
         self._others.append((pid, _posix.start_token(pid)))
 
     def end_all(self) -> None:
-        for process in self._runtimes:
-            process.kill()
-        for popen in self._popens:
-            with contextlib.suppress(OSError):
-                popen.kill()
-            with contextlib.suppress(OSError, subprocess.TimeoutExpired):
-                popen.wait(timeout=5)
-        for pid, token in self._others:
-            end_if_the_same(pid, token)
+        with real_signals():
+            for process in self._runtimes:
+                process.kill()
+            for popen in self._popens:
+                with contextlib.suppress(OSError):
+                    popen.kill()
+                with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+                    popen.wait(timeout=5)
+            for pid, token in self._others:
+                end_if_the_same(pid, token)
 
 
 # The calls that end what a test left. They are bound when this module is imported, before
-# any test replaces ``os.kill`` or ``os.killpg`` to forbid a signal (``forbid_signals``), so
-# that a test that fails with the replacement still in place does not leave its processes
-# running because the cleanup is refused too.
+# any test replaces ``os.kill`` or ``os.killpg`` to forbid a signal (``forbid_signals``). A
+# test that fails with the replacement still in place must not have its cleanup refused too,
+# or its processes run on until they end by themselves: ``Cleanup.end_all`` runs with these.
 _REAL_KILL = os.kill
 _REAL_KILLPG = getattr(os, "killpg", None)
+
+
+@contextlib.contextmanager
+def real_signals() -> Iterator[None]:
+    """Run with ``os.kill`` and ``os.killpg`` as they were when this module was imported."""
+    forbidding = (os.kill, getattr(os, "killpg", None))
+    os.kill = _REAL_KILL
+    if _REAL_KILLPG is not None:
+        os.killpg = _REAL_KILLPG
+    try:
+        yield
+    finally:
+        os.kill = forbidding[0]
+        if forbidding[1] is not None:
+            os.killpg = forbidding[1]
 
 
 def end_if_the_same(pid: int, token: str | None) -> None:
@@ -189,10 +205,10 @@ def end_if_the_same(pid: int, token: str | None) -> None:
     if _posix.start_token(pid) != token:
         return  # a later process has the number
     try:
-        if os.getsid(pid) == pid and _REAL_KILLPG is not None:
-            _REAL_KILLPG(pid, signal.SIGKILL)
+        if os.getsid(pid) == pid:
+            os.killpg(pid, signal.SIGKILL)
         else:
-            _REAL_KILL(pid, signal.SIGKILL)
+            os.kill(pid, signal.SIGKILL)
     except (ProcessLookupError, PermissionError):
         pass
 
