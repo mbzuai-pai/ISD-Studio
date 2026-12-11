@@ -1474,3 +1474,28 @@ def test_a_copy_of_another_installations_project_belongs_to_this_one_and_has_no_
     assert copy.events == ["copied"] and original.info.legacy_id == 9
     assert copy.info.legacy_id is None
     assert copy.info.installation == projects.installation != OTHER_INSTALLATION
+
+
+def test_a_folder_that_holds_another_project_than_the_one_registered_there_says_so(
+    projects: Projects, work: Path, tmp_path: Path
+) -> None:
+    moved = projects.create("lab", work)
+    projects.close()
+    old = moved.folder
+    move_aside(old, work / "moved")  # the registry still says: at the old path
+    other = Projects(tmp_path / "other-data", detector=no_hazard)
+    try:
+        stranger = other.create("stranger", tmp_path)
+        other.close()
+        shutil.move(stranger.folder, old)
+        with pytest.raises(
+            ProjectError,
+            match=rf"project {moved.project_id} was registered here and is not here now; "
+            "open its new folder, or forget it",
+        ):
+            projects.open(old)
+        assert projects.registry.entry(moved.project_id).folder == old.resolve()  # type: ignore[union-attr]
+        assert projects.open(work / "moved").events == ["moved"]  # clears it
+        assert projects.open(old).events == ["registered"]
+    finally:
+        other.close()

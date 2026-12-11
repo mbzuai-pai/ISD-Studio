@@ -566,8 +566,9 @@ class Projects:
                 events.append("created")
         elif here is not None and here.uuid != info.uuid:
             raise ProjectError(
-                f"{folder} is registered as another project ({here.project_id}); forget it "
-                "first"
+                f"{folder} holds another project than project {here.project_id}: project "
+                f"{here.project_id} was registered here and is not here now; open its new "
+                "folder, or forget it"
             )
         follower = _Follower(self.registry, info.uuid)
         store = ProjectStore.open_owner(
