@@ -47,7 +47,7 @@ from typing import Final, Literal
 
 from isd_studio.workspace.hazard import Hazard, detect, uses_network_journal
 from isd_studio.workspace.installation import installation_id
-from isd_studio.workspace.lock import NotOwner, Owner, OwnerLock
+from isd_studio.workspace.lock import LockUnavailable, NotOwner, Owner, OwnerLock
 from isd_studio.workspace.projectfile import (
     ProjectFileError,
     ProjectInfo,
@@ -356,7 +356,7 @@ class Projects:
         lock = OwnerLock(folder)
         try:
             lock.acquire(port=self.port)
-        except NotOwner as refused:
+        except (NotOwner, LockUnavailable) as refused:
             return self._open_reader(folder, hazards, refused)
         try:
             project = self._open_owner(folder, lock, name, hazards)
@@ -380,9 +380,12 @@ class Projects:
         )
 
     def _open_reader(
-        self, folder: Path, hazards: list[Hazard], refused: NotOwner
+        self, folder: Path, hazards: list[Hazard], refused: NotOwner | LockUnavailable
     ) -> Project:
-        """Someone else owns the folder: read it if it is registered here as it is."""
+        """Read the folder if it is registered here as it is, when someone else owns it
+        (``NotOwner``) or when its file system cannot hold the owner lock
+        (``LockUnavailable``): then nobody can be told apart from an owner, so nothing is
+        written, and every open says so in the project's warnings."""
         info = read_info(folder)
         entry = None if info is None else self.registry.by_uuid(info.uuid)
         if (
@@ -391,17 +394,25 @@ class Projects:
             or entry.forgotten
             or not same_folder(entry.folder, folder)
         ):
+            if isinstance(refused, LockUnavailable):
+                raise ProjectError(str(refused)) from refused
             raise refused
         store = ProjectStore.open_reader(folder)
+        warnings: list[
+            str
+        ] = []  # a reader writes nothing, the registry's flag included
+        if isinstance(refused, LockUnavailable):
+            warnings.append(f"{refused}. The project is open for reading only.")
+            log.warning("%s: %s", folder, warnings[0])
         return Project(
             entry,
             info,
             store,
             None,
             hazards=hazards,
-            owner=refused.owner,
+            owner=refused.owner if isinstance(refused, NotOwner) else None,
             events=[],
-            warnings=[],  # a reader writes nothing, the registry's flag included
+            warnings=warnings,
         )
 
     def _open_owner(

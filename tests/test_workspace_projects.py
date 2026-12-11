@@ -1,8 +1,10 @@
 """Opening a project: identity, owner and store (ADR 0003, section 2)."""
 
+import errno
 import hashlib
 import json
 import logging
+import os
 import shutil
 import sqlite3
 import subprocess
@@ -27,6 +29,7 @@ from isd_studio.workspace.projects import (
     unique_folder,
 )
 from isd_studio.workspace.registry import FolderTaken, Registry, UnknownProject
+from isd_studio.workspace.store import StoreReadOnly
 
 STUDIO = {"kind": "studio"}
 
@@ -847,3 +850,43 @@ def test_the_new_modules_do_not_replace_the_names_v1_exports() -> None:
     for name, value in names.items():
         assert getattr(package, name) is value
     assert callable(package.project) and callable(package.records)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the POSIX lock")
+def test_a_folder_whose_file_system_has_no_locks_opens_for_reading_only_and_says_so(
+    projects: Projects, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import fcntl
+
+    made = projects.create("lab", work)
+    folder = made.folder
+    projects.close()
+    before = tree_digest(folder, skip=(".isd/studio.sqlite3",))
+
+    def refuse(descriptor: int, operation: int) -> None:
+        raise OSError(errno.ENOTSUP, os.strerror(errno.ENOTSUP))
+
+    monkeypatch.setattr(fcntl, "flock", refuse)
+    seen = projects.open(folder)
+    assert not seen.owner and seen.owner_info is None and seen.lock is None
+    assert seen.read_only_reason == "not_owner" and seen.store.rev == 0
+    assert len(seen.warnings) == 1 and "cannot hold Studio's lock" in seen.warnings[0]
+    assert projects.open(folder).warnings  # every open says it, not once
+    with pytest.raises(StoreReadOnly):
+        commit(seen)
+    projects.close()
+    assert tree_digest(folder, skip=(".isd/studio.sqlite3",)) == before
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the POSIX lock")
+def test_a_folder_that_is_not_registered_and_cannot_be_locked_is_refused_by_name(
+    projects: Projects, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import fcntl
+
+    def refuse(descriptor: int, operation: int) -> None:
+        raise OSError(errno.ENOLCK, os.strerror(errno.ENOLCK))
+
+    monkeypatch.setattr(fcntl, "flock", refuse)
+    with pytest.raises(ProjectError, match="cannot hold Studio's lock"):
+        projects.open(person_files(work / "net"))
