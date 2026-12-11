@@ -10,6 +10,7 @@ import { Check, type LucideIcon } from "lucide-react";
 import type * as React from "react";
 import { cn } from "@/lib/utils";
 import { detectPlatform, formatShortcut, parseShortcut } from "../shortcuts";
+import { ErrorLine, LoadingWord } from "./marks";
 import { usePortalContainer } from "./portal";
 import { useDelayedFlag } from "./useDelayedFlag";
 
@@ -171,14 +172,18 @@ function MenuBody({
 	if (status === "loading")
 		return (
 			<div role="status" aria-label="Loading" className="grid gap-1 p-1">
-				{skeleton &&
-					[0, 1, 2].map((n) => (
-						<div
-							key={n}
-							aria-hidden
-							className="h-[30px] animate-pulse rounded-sm bg-ink-3 forced-colors:border forced-colors:border-dashed"
-						/>
-					))}
+				{skeleton && (
+					<>
+						{[0, 1, 2].map((n) => (
+							<div
+								key={n}
+								aria-hidden
+								className="h-[30px] animate-pulse rounded-sm bg-ink-3 forced-colors:hidden"
+							/>
+						))}
+						<LoadingWord className="px-1.5 py-1.5 text-xs" />
+					</>
+				)}
 				{!skeleton && <div className="h-[30px]" aria-hidden />}
 			</div>
 		);
@@ -192,9 +197,12 @@ function MenuBody({
 	if (status === "error")
 		return (
 			<>
-				<p role="alert" className="px-2.5 py-1.5 text-xs text-danger">
+				<ErrorLine
+					className="px-2.5 py-1.5 text-xs"
+					glyphClassName="mt-px size-3.5"
+				>
 					{error ?? "Could not load this menu."}
-				</p>
+				</ErrorLine>
 				{onRetry && (
 					<Entry
 						entry={{

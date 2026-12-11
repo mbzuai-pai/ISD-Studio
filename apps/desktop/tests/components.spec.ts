@@ -249,9 +249,7 @@ test.describe("names and sizes", () => {
 					.first(),
 			).toBeVisible();
 			await expect(
-				tabs
-					.getByRole("button", { name: "Close RNA-001, unsaved changes" })
-					.first(),
+				tabs.getByRole("img", { name: "Unsaved changes" }).first(),
 			).toBeAttached();
 			await expect(
 				section(page, name, "List row").getByRole("option", {
@@ -844,17 +842,45 @@ for (const { name } of themes) {
 			expect(buttons.length).toBeGreaterThan(6);
 			expect(buttons.every((w) => w >= 1)).toBe(true);
 
-			// A placeholder is an outline, not a fill.
+			// A placeholder is not drawn as boxes, dashed or filled: the word "Loading…" in the system's grey text stands for it.
 			await page.waitForTimeout(500);
-			const placeholders = await panel(page, name)
+			const boxes = await panel(page, name)
 				.locator(".animate-pulse")
 				.evaluateAll((els) =>
-					els.map((el) =>
-						Number.parseFloat(getComputedStyle(el).borderTopWidth),
-					),
+					els.map((el) => ({
+						display: getComputedStyle(el).display,
+						border: Number.parseFloat(getComputedStyle(el).borderTopWidth),
+					})),
 				);
-			expect(placeholders.length).toBeGreaterThan(4);
-			expect(placeholders.every((w) => w >= 1)).toBe(true);
+			expect(boxes.length).toBeGreaterThan(4);
+			for (const box of boxes) {
+				expect(box.display).toBe("none");
+				expect(box.border).toBe(0);
+			}
+			const grey = await page.evaluate(() => {
+				const probe = document.createElement("i");
+				probe.style.color = "GrayText";
+				document.body.append(probe);
+				const c = getComputedStyle(probe).color;
+				probe.remove();
+				return c;
+			});
+			const words = await panel(page, name)
+				.locator('[data-slot="loading-word"]')
+				.evaluateAll((els) =>
+					els.map((el) => ({
+						text: el.textContent,
+						colour: getComputedStyle(el).color,
+						display: getComputedStyle(el).display,
+					})),
+				);
+			// A tab strip, a menu's list, a list, a peek and a reference each have one.
+			expect(words.length).toBeGreaterThanOrEqual(4);
+			for (const word of words) {
+				expect(word.text).toBe("Loading…");
+				expect(word.display).not.toBe("none");
+				expect(word.colour).toBe(grey);
+			}
 		});
 	});
 }
@@ -1070,6 +1096,146 @@ for (const { name } of themes) {
 			const menu = page.getByRole("menu", { name: "Figure-2, tab menu" });
 			await expect(menu).toBeVisible();
 			await expect(menu).toContainText("Figure-2 · opened by Agent 1");
+		});
+	});
+}
+
+// docs/design/design-system.md, sections 5.3, 5.4 and 8: the small things the first readers named. An error is never told by
+// colour alone; a hyphen in a name is the natural one; the last change separates who and when; the peek's words for an
+// error and for nothing to show are the ones the document gives; a placeholder is a word under forced colours; the
+// agent's badge keeps its outline there.
+for (const { name } of themes) {
+	test.describe(`small things (${name})`, () => {
+		test("every error line has the warning glyph before its words", async ({
+			page,
+		}) => {
+			await openGallery(page);
+			await section(page, name, "Menu")
+				.getByRole("button", { name: "Menu that failed" })
+				.click();
+			await expect(
+				page.getByRole("menu", { name: "Menu that failed" }),
+			).toBeVisible();
+			const alerts = await page.locator('[role="alert"]').evaluateAll((els) =>
+				els.map((el) => ({
+					text: el.textContent,
+					glyphFirst:
+						el.querySelector("svg") !== null &&
+						// The glyph comes before the first word in the document's order.
+						(el
+							.querySelector("svg")
+							?.compareDocumentPosition(el.querySelector("span") ?? el) ?? 0) &
+							Node.DOCUMENT_POSITION_FOLLOWING
+							? true
+							: el.firstElementChild?.tagName.toLowerCase() === "svg",
+				})),
+			);
+			// The list's, the tab strip's, the menu's and the dialog's error lines.
+			expect(alerts.length).toBeGreaterThanOrEqual(4);
+			for (const alert of alerts)
+				expect(alert.glyphFirst, alert.text ?? "").toBe(true);
+		});
+
+		test("names and prose keep the natural hyphen: tabular figures are for columns, counts and timers", async ({
+			page,
+		}) => {
+			await openGallery(page);
+			const read = await panel(page, name).evaluate(async (el) => {
+				await document.fonts.ready;
+				const variant = (e: Element) => getComputedStyle(e).fontVariantNumeric;
+				const width = (text: string, variantValue: string, from: Element) => {
+					const s = document.createElement("span");
+					const cs = getComputedStyle(from);
+					s.style.cssText = `position:absolute;visibility:hidden;white-space:pre;font:${cs.font};font-variant-numeric:${variantValue}`;
+					s.textContent = text;
+					el.append(s);
+					const w = s.getBoundingClientRect().width;
+					s.remove();
+					return w;
+				};
+				const row = el.querySelector('[data-slot="list-row"]') as HTMLElement;
+				const rowName = row.querySelector("span") as HTMLElement;
+				const chip = el.querySelector(
+					'[data-slot="ref-chip-main"]',
+				) as HTMLElement;
+				const meta = [
+					...el.querySelectorAll('[data-slot="list-row"] span'),
+				].find((e) => /^\d+ ?(min|h|d)/.test(e.textContent ?? ""));
+				return {
+					body: variant(document.body),
+					row: variant(rowName),
+					chip: variant(chip),
+					meta: meta ? variant(meta) : "none",
+					// The width of a name as drawn equals its width with natural figures, and tabular ones would be wider.
+					drawn: rowName.getBoundingClientRect().width,
+					natural: width(rowName.textContent ?? "", "normal", rowName),
+					tabular: width(rowName.textContent ?? "", "tabular-nums", rowName),
+					text: rowName.textContent,
+				};
+			});
+			expect(read.body).toBe("normal");
+			expect(read.row).toBe("normal");
+			expect(read.chip).toBe("normal");
+			// A name that has a hyphen or a digit is wider with tabular figures; the drawn one is not.
+			if (/[-0-9]/.test(read.text ?? "")) {
+				expect(read.tabular).toBeGreaterThan(read.natural);
+				expect(Math.abs(read.drawn - read.natural)).toBeLessThan(1);
+			}
+			if (read.meta !== "none") expect(read.meta).toBe("tabular-nums");
+		});
+
+		test("the peek says who and when apart, and says what it has to say in the document's words", async ({
+			page,
+		}) => {
+			await openGallery(page);
+			const bodies = section(page, name, "Peek card").locator(
+				'[data-slot="peek-card-body"]',
+			);
+			const lastChanges = await bodies.evaluateAll((els) =>
+				els
+					.map((el) => {
+						const dt = [...el.querySelectorAll("dt")].find(
+							(d) => d.textContent === "Last change",
+						);
+						return dt?.nextElementSibling?.textContent ?? null;
+					})
+					.filter((t): t is string => t !== null),
+			);
+			expect(lastChanges).toContain("Agent 1 · 2 min ago");
+			expect(lastChanges).toContain("You · yesterday");
+			expect(lastChanges).toContain("Outside Studio · today");
+			for (const t of lastChanges) expect(t).toMatch(/ · /);
+			const texts = await bodies.evaluateAll((els) =>
+				els.map((el) => el.textContent ?? ""),
+			);
+			expect(
+				texts.some((t) =>
+					t.includes("No preview for this kind of file. Open it to see it."),
+				),
+			).toBe(true);
+			expect(
+				texts.some((t) =>
+					t.includes("Studio could not load the preview in time."),
+				),
+			).toBe(true);
+		});
+
+		test("under forced colours the agent's badge keeps a border, and in the normal themes a placeholder has no word", async ({
+			page,
+		}) => {
+			await openGallery(page);
+			const badge = () =>
+				section(page, name, "Marks")
+					.locator('[data-slot="highlight-badge"]')
+					.first()
+					.evaluate((el) => getComputedStyle(el).borderTopWidth);
+			expect(await badge()).toBe("0px");
+			const word = await panel(page, name)
+				.locator('[data-slot="loading-word"]')
+				.evaluateAll((els) => els.map((el) => getComputedStyle(el).display));
+			for (const display of word) expect(display).toBe("none");
+			await page.emulateMedia({ forcedColors: "active" });
+			expect(Number.parseFloat(await badge())).toBeGreaterThanOrEqual(1);
 		});
 	});
 }

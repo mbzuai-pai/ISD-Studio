@@ -96,15 +96,18 @@ export function ActorGlyph({
 export function ActorLabel({
 	actor,
 	className,
+	label,
 }: {
 	actor: Actor;
 	className?: string;
+	/** Other words than `actorLabel(actor)`, where the place has said "changed" already ("Outside Studio" under "Last change"). */
+	label?: string;
 }) {
 	return (
 		<span className={cn("inline-flex items-center gap-1", className)}>
 			<ActorGlyph actor={actor} className="size-3.5" />
 			<span className={cn("min-w-0", actorTextClass(actor))}>
-				{actorLabel(actor)}
+				{label ?? actorLabel(actor)}
 			</span>
 		</span>
 	);

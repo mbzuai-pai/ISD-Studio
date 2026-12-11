@@ -26,7 +26,7 @@ in `src/app`; pages live in `src/pages`.
 - **Status is never colour alone.** `success`, `warning` and `danger` always come with an icon or a word
   (StatusPill, Callout, Badge with text).
 - **Type.** Body 13px (`text-sm`), captions 12px (`text-xs`), eyebrows 11px (`eyebrow`), page title 20px
-  (`title-page`), section title 13px/500 (`title-section`). Numbers are tabular everywhere; sequences, IDs, hashes and
+  (`title-page`), section title 13px/500 (`title-section`). Numbers in columns, counts and timers are tabular (`tabular-nums`); names and running text keep Inter's natural figures and hyphen; sequences, IDs, hashes and
   commands use `font-mono`.
 - **Shape.** Panels 14px (`rounded-xl`), menus 10px (`rounded-lg`), controls 8px (`rounded-md`), chips 6px
   (`rounded-sm`). Controls are 32px high (`h-8`), 28px in tables and toolbars (`size="sm"`). Spacing is on an 8px grid.

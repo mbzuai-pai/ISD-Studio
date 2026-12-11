@@ -345,7 +345,7 @@ test.describe("tab strip", () => {
 		expect((await ring(page.locator(":focus"))).style).toBe("solid");
 	});
 
-	test("the close button is there for the pointer: 24 px, outside the tab order, and says when edits are unsaved", async ({
+	test("the close button is there for the pointer: 24 px, outside the tab order, and the unsaved dot has its own name and tooltip", async ({
 		page,
 	}) => {
 		await openGallery(page);
@@ -353,21 +353,20 @@ test.describe("tab strip", () => {
 			name: "Canvas tabs",
 			exact: true,
 		});
-		const close = strip.getByRole("button", {
-			name: "Close RNA-001, unsaved changes",
-		});
+		const close = strip.getByRole("button", { name: "Close RNA-001" });
 		await expect(close).toHaveAttribute("tabindex", "-1");
 		const box = await close.boundingBox();
 		expect(box?.width).toBe(24);
 		expect(box?.height).toBe(24);
-		// Unsaved edits show a filled dot that gives way to the × when the tab is pointed at.
-		const dot = close.locator("span");
+		// Unsaved edits show a filled dot, named "Unsaved changes", that gives way to the × when the tab is pointed at.
+		const dot = strip.getByRole("img", { name: "Unsaved changes" });
+		await expect(dot).toHaveCount(1);
+		await expect(dot).toHaveAttribute("title", "Unsaved changes");
+		await expect(close).toHaveAttribute("title", "Unsaved changes");
 		await expect(dot).toBeVisible();
 		await strip.getByRole("tab", { name: /RNA-001/ }).hover();
 		await expect(dot).toBeHidden();
-		await strip
-			.getByRole("button", { name: "Close RNA-001, unsaved changes" })
-			.click();
+		await strip.getByRole("button", { name: "Close RNA-001" }).click();
 		await expect(strip.getByRole("tab", { name: /RNA-001/ })).toHaveCount(0);
 	});
 

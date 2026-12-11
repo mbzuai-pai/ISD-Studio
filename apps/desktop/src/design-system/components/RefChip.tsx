@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 import { focusAfterRemoval } from "../focus";
 import { type Actor, ActorGlyph, actorLabel } from "./actors";
 import { KindIcon, type ResourceKind } from "./kinds";
+import { LoadingWord } from "./marks";
 import { PeekCard, type PeekContent } from "./PeekCard";
 import { useDelayedFlag } from "./useDelayedFlag";
 
@@ -178,10 +179,13 @@ export function RefChip({
 				)}
 			>
 				{late && (
-					<span
-						aria-hidden
-						className="inline-block h-full w-28 animate-pulse rounded-sm bg-ink-3 forced-colors:border forced-colors:border-dashed"
-					/>
+					<>
+						<span
+							aria-hidden
+							className="inline-block h-full w-28 animate-pulse rounded-sm bg-ink-3 forced-colors:hidden"
+						/>
+						<LoadingWord className="self-center px-1.5 text-xs" />
+					</>
 				)}
 			</span>
 		);

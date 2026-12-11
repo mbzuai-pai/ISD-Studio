@@ -49,7 +49,7 @@ const peekRecord: PeekContent = {
 	name: "RNA-008 · tRNA-Phe",
 	version: "v3",
 	path: "data/rfam-pilot.csv · row 1",
-	lastChange: { when: "2 minutes ago", actor: agent },
+	lastChange: { when: "2 min ago", actor: agent },
 	firstLines: [
 		">RNA-008 tRNA-Phe",
 		"GCGGAUUUAGCUCAGUUGGGAGAGCGCCAGACUGAAGAUCUGGAGGUCCUGUGUUCGAUCCACAGAAUUCGCACCA",
@@ -394,7 +394,6 @@ function Peeks() {
 						{
 							...peekRecord,
 							status: "error" as const,
-							error: "the service did not answer in time",
 						},
 					],
 					[
@@ -549,7 +548,7 @@ function Strip({
 function Tabs() {
 	return (
 		<Section title="Tab strip">
-			<Row label="Kind icon, unseen dot, name, close button; a filled dot while there are unsaved edits">
+			<Row label="Kind icon, unseen dot, name, close button; a filled dot named “Unsaved changes” while there are unsaved edits. Closing such a tab always asks: the strip only reports the close and the host asks (this gallery’s host does not)">
 				<Strip label="Canvas tabs" initial={firstTabs} />
 			</Row>
 			<Row label="Too many for the width: it scrolls, and a menu lists them all">

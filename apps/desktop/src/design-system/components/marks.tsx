@@ -5,6 +5,8 @@
 // technology; the glyph and the agent tone are the sighted person's
 // second signal beside the colour. Forced colours drops backgrounds, so the dot and the bar redraw in the system colour
 // CanvasText there: the state stays, and the glyph beside it and the name say who.
+import { TriangleAlert } from "lucide-react";
+import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import {
 	type Actor,
@@ -13,6 +15,57 @@ import {
 	actorLabel,
 	agentName,
 } from "./actors";
+
+/**
+ * An error line: the warning glyph, then the words, in every theme. The danger colour is the second signal, never the only
+ * one: under forced colours it is dropped, and for a person who cannot tell it from the words around it the glyph is what
+ * says "this went wrong". It names itself as an alert.
+ */
+export function ErrorLine({
+	children,
+	className,
+	glyphClassName,
+}: {
+	children: ReactNode;
+	className?: string;
+	glyphClassName?: string;
+}) {
+	return (
+		<p
+			role="alert"
+			className={cn("flex items-start gap-1.5 text-danger", className)}
+		>
+			<TriangleAlert
+				aria-hidden
+				className={cn(
+					"mt-px size-4 shrink-0 forced-colors:text-[color:CanvasText]",
+					glyphClassName,
+				)}
+			/>
+			<span>{children}</span>
+		</p>
+	);
+}
+
+/**
+ * What stands for a loading placeholder under forced colours: the word "Loading…" in the system's grey text. The placeholder's
+ * fill and pulse are dropped there and an outline would read as a box with nothing in it, so the boxes are hidden
+ * (`forced-colors:hidden`) and this word takes their place. In the normal themes it is not drawn.
+ */
+export function LoadingWord({ className }: { className?: string }) {
+	return (
+		<span
+			aria-hidden
+			data-slot="loading-word"
+			className={cn(
+				"hidden text-[color:GrayText] forced-colors:block",
+				className,
+			)}
+		>
+			Loading…
+		</span>
+	);
+}
 
 export type ChangeVerb = "changed" | "opened";
 
@@ -94,7 +147,8 @@ export function HighlightBadge({
 			aria-label={`pointed out by ${actorLabel(actor)}`}
 			data-slot="highlight-badge"
 			className={cn(
-				"inline-flex h-4 shrink-0 items-center gap-0.5 rounded-xs bg-agent-wash px-1 text-2xs font-medium leading-none text-agent",
+				// Under forced colours the wash is dropped, so the badge keeps its outline.
+				"inline-flex h-4 shrink-0 items-center gap-0.5 rounded-xs bg-agent-wash px-1 text-2xs font-medium leading-none text-agent forced-colors:border",
 				className,
 			)}
 		>

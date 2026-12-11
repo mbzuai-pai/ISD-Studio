@@ -9,7 +9,6 @@
 // - It closes when focus moves under it or the person scrolls, presses anywhere, or presses Escape. After Escape it stays
 //   closed until focus or the pointer has moved on. Escape closes it before it closes anything below it.
 import { Slot } from "@radix-ui/react-slot";
-import { TriangleAlert } from "lucide-react";
 import {
 	type ReactNode,
 	useCallback,
@@ -23,6 +22,7 @@ import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
 import { type Actor, ActorLabel } from "./actors";
 import { KindIcon, kindWord, type ResourceKind } from "./kinds";
+import { ErrorLine, LoadingWord } from "./marks";
 import { usePortalContainer } from "./portal";
 import { useDelayedFlag } from "./useDelayedFlag";
 
@@ -72,37 +72,31 @@ export function PeekCardBody({
 						<>
 							<div
 								aria-hidden
-								className="h-2.5 w-4/5 animate-pulse rounded-xs bg-ink-3 forced-colors:border forced-colors:border-dashed"
+								className="h-2.5 w-4/5 animate-pulse rounded-xs bg-ink-3 forced-colors:hidden"
 							/>
 							<div
 								aria-hidden
-								className="h-2.5 w-3/5 animate-pulse rounded-xs bg-ink-3 forced-colors:border forced-colors:border-dashed"
+								className="h-2.5 w-3/5 animate-pulse rounded-xs bg-ink-3 forced-colors:hidden"
 							/>
 							<div
 								aria-hidden
-								className="h-2.5 w-2/3 animate-pulse rounded-xs bg-ink-3 forced-colors:border forced-colors:border-dashed"
+								className="h-2.5 w-2/3 animate-pulse rounded-xs bg-ink-3 forced-colors:hidden"
 							/>
+							<LoadingWord />
 						</>
 					)}
 				</div>
 			)}
 			{status === "empty" && (
 				<p className="rounded-sm border border-line bg-ink p-1.5 text-quiet">
-					There is nothing to preview for this resource. Open it to see it.
+					No preview for this kind of file. Open it to see it.
 				</p>
 			)}
 			{status === "error" && (
 				<div className="grid gap-1.5 rounded-sm border border-line bg-ink p-1.5">
-					<p className="flex items-start gap-1.5 text-danger">
-						<TriangleAlert
-							aria-hidden
-							className="mt-px size-4 shrink-0 forced-colors:text-[color:CanvasText]"
-						/>
-						<span>
-							Could not load the preview
-							{content.error ? `: ${content.error}` : "."}
-						</span>
-					</p>
+					<ErrorLine>
+						{content.error ?? "Studio could not load the preview in time."}
+					</ErrorLine>
 					{onRetry && (
 						<button
 							type="button"
@@ -138,7 +132,7 @@ export function PeekCardBody({
 				{content.version && (
 					<>
 						<dt className="text-quiet">Version</dt>
-						<dd>{content.version}</dd>
+						<dd className="tabular-nums">{content.version}</dd>
 					</>
 				)}
 				{content.path && (
@@ -152,9 +146,21 @@ export function PeekCardBody({
 				{content.lastChange && (
 					<>
 						<dt className="text-quiet">Last change</dt>
-						<dd className="flex flex-wrap items-center gap-x-1.5">
-							<ActorLabel actor={content.lastChange.actor} />
-							<span className="text-quiet">{content.lastChange.when}</span>
+						<dd>
+							{/* Who, then when, with a separator in the words, so that "Agent 1" and "2 min ago" never run together. */}
+							<ActorLabel
+								actor={content.lastChange.actor}
+								// Under "Last change" the word "changed" is already said.
+								label={
+									content.lastChange.actor.kind === "outside" &&
+									!content.lastChange.actor.reportedBy
+										? "Outside Studio"
+										: undefined
+								}
+							/>
+							<span className="tabular-nums text-quiet">
+								{` · ${content.lastChange.when}`}
+							</span>
 						</dd>
 					</>
 				)}

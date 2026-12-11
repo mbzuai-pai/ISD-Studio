@@ -45,7 +45,9 @@ export {
 	type ChangeVerb,
 	changedTitle,
 	changeName,
+	ErrorLine,
 	HighlightBadge,
+	LoadingWord,
 	UnseenDot,
 	unseenName,
 } from "./marks";

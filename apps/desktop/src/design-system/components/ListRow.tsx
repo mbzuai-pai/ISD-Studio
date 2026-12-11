@@ -22,7 +22,9 @@ import { KindIcon, type ResourceKind } from "./kinds";
 import {
 	ChangeGlyph,
 	type ChangeVerb,
+	ErrorLine,
 	HighlightBadge,
+	LoadingWord,
 	UnseenDot,
 } from "./marks";
 import { useDelayedFlag } from "./useDelayedFlag";
@@ -130,7 +132,7 @@ export function ListRow({
 			)}
 			{pointed && <HighlightBadge actor={pointed} className="order-4" />}
 			{meta && (
-				<span className="order-5 ml-auto shrink-0 pl-2 text-2xs font-normal text-quiet">
+				<span className="order-5 ml-auto shrink-0 pl-2 text-2xs font-normal tabular-nums text-quiet">
 					{meta}
 				</span>
 			)}
@@ -274,15 +276,18 @@ export function ListRows({
 				className={cn(ready ? "grid gap-px" : "grid gap-0.5", className)}
 			>
 				{ready && children}
-				{status === "loading" &&
-					skeleton &&
-					[0, 1, 2].map((n) => (
-						<div
-							key={n}
-							aria-hidden
-							className="h-(--row-min-height) animate-pulse rounded-sm bg-ink-3 forced-colors:border forced-colors:border-dashed"
-						/>
-					))}
+				{status === "loading" && skeleton && (
+					<>
+						{[0, 1, 2].map((n) => (
+							<div
+								key={n}
+								aria-hidden
+								className="h-(--row-min-height) animate-pulse rounded-sm bg-ink-3 forced-colors:hidden"
+							/>
+						))}
+						<LoadingWord className="px-3 py-2 text-sm" />
+					</>
+				)}
 				{status === "empty" && (
 					<div className="grid gap-2 px-3 py-2 text-sm">
 						<p className="text-quiet">{emptyText}</p>
@@ -291,9 +296,7 @@ export function ListRows({
 				)}
 				{status === "error" && (
 					<div className="grid gap-2 px-3 py-2 text-sm">
-						<p role="alert" className="text-danger">
-							{error ?? "Could not load the list."}
-						</p>
+						<ErrorLine>{error ?? "Could not load the list."}</ErrorLine>
 						{onRetry && (
 							<button
 								type="button"

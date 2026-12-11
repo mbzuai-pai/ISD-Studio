@@ -17,7 +17,13 @@ import { focusAfterRemoval, focusWithRing } from "../focus";
 import { type Actor, actorFillClass, actorLabel } from "./actors";
 import { KindIcon, kindInfo, type ResourceKind } from "./kinds";
 import { ContextMenu, DropdownMenu, type MenuEntry } from "./Menu";
-import { type ChangeVerb, HighlightBadge, UnseenDot } from "./marks";
+import {
+	type ChangeVerb,
+	ErrorLine,
+	HighlightBadge,
+	LoadingWord,
+	UnseenDot,
+} from "./marks";
 import { useDelayedFlag } from "./useDelayedFlag";
 
 export type TabItem = {
@@ -309,32 +315,42 @@ export function TabStrip({
 									)}
 								</button>
 							</ContextMenu>
-							<button
-								type="button"
-								tabIndex={-1}
-								aria-label={
-									tab.unsaved
-										? `Close ${tab.name}, unsaved changes`
-										: `Close ${tab.name}`
-								}
-								onClick={() => close(tab.id, index)}
-								className="group/close mr-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-quiet hover:bg-ink-4 hover:text-chalk"
-							>
-								{tab.unsaved && (
-									<span
+							<span className="relative mr-0.5 inline-flex size-6 shrink-0">
+								<button
+									type="button"
+									tabIndex={-1}
+									aria-label={`Close ${tab.name}`}
+									// The tooltip of a tab with unsaved edits: closing it always asks.
+									title={tab.unsaved ? "Unsaved changes" : undefined}
+									onClick={() => close(tab.id, index)}
+									className="group/close peer/close inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-quiet hover:bg-ink-4 hover:text-chalk"
+								>
+									<X
 										aria-hidden
-										className="size-2 rounded-full bg-chalk forced-colors:bg-[color:CanvasText] group-hover/close:hidden group-hover/tab:hidden group-focus-visible/close:hidden"
+										className={cn(
+											"size-3",
+											tab.unsaved &&
+												"hidden group-hover/close:block group-hover/tab:block group-focus-visible/close:block",
+										)}
 									/>
+								</button>
+								{tab.unsaved && (
+									// In the close button's place, as a filled dot that gives way to the ×. It is a picture with its own
+									// name, outside the button (a button's children are not exposed), and it lets the pointer through.
+									<span
+										role="img"
+										aria-label="Unsaved changes"
+										title="Unsaved changes"
+										data-slot="unsaved-dot"
+										className="pointer-events-none absolute inset-0 flex items-center justify-center peer-hover/close:hidden peer-focus-visible/close:hidden group-hover/tab:hidden"
+									>
+										<span
+											aria-hidden
+											className="size-2 rounded-full bg-chalk forced-colors:bg-[color:CanvasText]"
+										/>
+									</span>
 								)}
-								<X
-									aria-hidden
-									className={cn(
-										"size-3",
-										tab.unsaved &&
-											"hidden group-hover/close:block group-hover/tab:block group-focus-visible/close:block",
-									)}
-								/>
-							</button>
+							</span>
 						</div>
 					);
 				})}
@@ -344,9 +360,12 @@ export function TabStrip({
 						<div
 							key={n}
 							aria-hidden
-							className="h-7 w-28 shrink-0 animate-pulse rounded-md bg-ink-3 forced-colors:border forced-colors:border-dashed"
+							className="h-7 w-28 shrink-0 animate-pulse rounded-md bg-ink-3 forced-colors:hidden"
 						/>
 					))}
+				{status === "loading" && skeleton && (
+					<LoadingWord className="self-center px-2 text-sm" />
+				)}
 			</div>
 			{status === "empty" && (
 				<div className="flex items-center gap-3 px-3 text-sm text-quiet">
@@ -356,9 +375,7 @@ export function TabStrip({
 			)}
 			{status === "error" && (
 				<div className="flex items-center gap-3 px-3 text-sm">
-					<p role="alert" className="text-danger">
-						{error ?? "Could not restore the tabs."}
-					</p>
+					<ErrorLine>{error ?? "Could not restore the tabs."}</ErrorLine>
 					{onRetry && (
 						<button
 							type="button"
