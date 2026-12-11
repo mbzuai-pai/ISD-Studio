@@ -106,6 +106,7 @@ from isd_studio.workspace.store import ProjectStore, StoreError, Transaction, pe
 
 __all__ = [
     "STEPS",
+    "JobStillRunning",
     "Migrated",
     "MigrationError",
     "MigrationInProgress",
@@ -169,6 +170,11 @@ class MigrationInProgress(MigrationError):
     out. Nothing is wrong and nothing was changed: the call can be made again, and a route
     answers it with "try again" (``503`` and ``Retry-After``), not with the refusal that a
     permanent :class:`MigrationError` is."""
+
+
+class JobStillRunning(MigrationError):
+    """A job of the project is queued or running in a process that is alive. A run is the
+    record of a job that has ended, so the project waits for it: use it again when it has."""
 
 
 class ServiceRunning(MigrationError):
@@ -342,6 +348,7 @@ class Migrator:
             entry = self.registry.adopt(project_id, info_uuid, folder, lineage, rev)
             self._step("registered")
             return Migrated(entry, True, warnings)
+        self._refuse_while_a_job_runs(project_id)
         temp = parent / temporary_name(
             self.installation, project_id, secrets.token_hex(6)
         )
@@ -362,6 +369,18 @@ class Migrator:
     def _step(self, name: str) -> None:
         if self._hook is not None:
             self._hook(name)
+
+    def _refuse_while_a_job_runs(self, project_id: int) -> None:
+        """A job that is queued or running, in a process that is alive, has no run to be
+        copied into yet: it would be frozen as running for good. One whose process is gone
+        is what version 1.0's own recovery calls failed, and is copied so."""
+        for job in self.reader.jobs(project_id):
+            if job.status in ("queued", "running") and self._alive(job.owner):
+                raise JobStillRunning(
+                    f"Project {project_id} was not migrated: job {job.id} "
+                    f"({job.operation}) is still {job.status}, in process {job.owner}. "
+                    "Use the project again when it has finished"
+                )
 
     # Version 1.0 services ------------------------------------------------------------
 
@@ -661,6 +680,8 @@ class Migrator:
             "job": job.id,
             "operation": job.operation,
             "status": status,
+            "progress": job.progress,
+            "message": job.message,
             "started": None,
             "finished": None,
             "inputs": [],

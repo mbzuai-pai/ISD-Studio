@@ -39,6 +39,7 @@ from isd_studio.workspace.installation import installation_id
 from isd_studio.workspace.legacy import LegacyReader
 from isd_studio.workspace.migrate import (
     STEPS,
+    JobStillRunning,
     Migrated,
     MigrationError,
     MigrationInProgress,
@@ -245,16 +246,49 @@ def test_every_job_of_the_project_gets_a_run_and_other_jobs_none(
     assert all(d["actor"] == {"kind": "unknown"} for d in documents)
 
 
-def test_a_job_whose_process_is_alive_keeps_its_status(
+def test_a_job_that_is_still_running_in_a_live_process_is_waited_for(
+    v1: V1Data, parent: Path
+) -> None:
+    """Before: it was copied as a run that stayed ``running`` for good, though the job went on
+    in a process that would write its result to version 1.0's queue, where no run reads it."""
+    with closing(sqlite3.connect(v1.jobs_db)) as db, db:
+        db.execute("UPDATE jobs SET owner = ? WHERE status = 'running'", (os.getpid(),))
+    with pytest.raises(
+        JobStillRunning, match=r"job 3 \(models.train_probe\) is still running"
+    ):
+        migrate(v1, parent)
+    nothing_was_made(v1, parent)
+    with closing(sqlite3.connect(v1.jobs_db)) as db, db:  # a queued one as well
+        db.execute("UPDATE jobs SET status = 'queued' WHERE status = 'running'")
+    with pytest.raises(JobStillRunning, match="still queued"):
+        migrate(v1, parent)
+    with closing(sqlite3.connect(v1.jobs_db)) as db, db:
+        db.execute(
+            "UPDATE jobs SET status = 'succeeded' WHERE owner = ?", (os.getpid(),)
+        )
+    done = migrate(v1, parent)  # the same call, once the job has finished
+    third = sorted((done.entry.folder / ".isd" / "runs").iterdir())[2]
+    assert json.loads((third / "run.json").read_text())["status"] == "succeeded"
+
+
+def test_a_job_keeps_its_progress_and_its_last_message_in_its_run(
     v1: V1Data, parent: Path
 ) -> None:
     with closing(sqlite3.connect(v1.jobs_db)) as db, db:
-        db.execute("UPDATE jobs SET owner = ? WHERE status = 'running'", (os.getpid(),))
+        db.execute(
+            "UPDATE jobs SET progress = 0.75, message = 'Epoch 3 of 4: loss 0.12' "
+            "WHERE status = 'succeeded'"
+        )
     folder = migrate(v1, parent).entry.folder
-    third = sorted((folder / ".isd" / "runs").iterdir())[2]
-    document = json.loads((third / "run.json").read_text())
-    assert document["status"] == "running" and document["result"] is None
-    assert not (third / "result.json").exists()
+    documents = [
+        json.loads((run / "run.json").read_text())
+        for run in sorted((folder / ".isd" / "runs").iterdir())
+    ]
+    assert (documents[0]["progress"], documents[0]["message"]) == (
+        0.75,
+        "Epoch 3 of 4: loss 0.12",
+    )
+    assert all("progress" in d and "message" in d for d in documents)
 
 
 def test_revision_1_is_the_migration_by_studio_and_its_references_parse(
