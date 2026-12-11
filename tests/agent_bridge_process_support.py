@@ -77,8 +77,35 @@ def process_is_alive(pid: int) -> bool:
     return bool(state) and not state.startswith("Z")
 
 
-def describe(pid: int) -> str:
-    """What the system says of a process, for the message of a test that failed."""
+SIGNAL_NAMES = {int(each): each.name for each in signal.Signals}
+
+
+def signal_names(mask: str) -> str:
+    """The signals set in a mask of ``/proc/<pid>/status`` (hexadecimal), by name."""
+    bits = int(mask, 16)
+    names = [SIGNAL_NAMES.get(n, f"#{n}") for n in range(1, 65) if bits >> (n - 1) & 1]
+    return ",".join(names) or "none"
+
+
+def signal_state(status: str) -> str:
+    """Which signals a process has pending, blocked, ignored and caught, from its status text."""
+    shown = []
+    for line in status.splitlines():
+        name, _, value = line.partition(":")
+        if name in ("ShdPnd", "SigPnd", "SigBlk", "SigIgn", "SigCgt"):
+            shown.append(f"{name}={signal_names(value.strip())}")
+        elif name in ("State", "Threads"):
+            shown.append(f"{name}={value.strip()}")
+    return " ".join(shown)
+
+
+def describe(pid: int, stacks: Path | None = None) -> str:
+    """What the system says of a process, for the message of a test that failed.
+
+    On Linux also its signals (a signal that is pending or blocked is not a signal that
+    was ignored), what the kernel has it waiting on, and, if the stand-in was started with
+    ``FAKE_RUNTIME_STACKS`` set to ``stacks``, where its threads are.
+    """
     if ON_WINDOWS:
         return f"process {pid}: alive={process_is_alive(pid)}"
     shown = subprocess.run(
@@ -87,9 +114,16 @@ def describe(pid: int) -> str:
         text=True,
         check=False,
     ).stdout.strip()
-    return (
-        f"{platform.system()} {platform.release()}; {shown or f'process {pid} is gone'}"
-    )
+    more = ""
+    if platform.system() == "Linux":
+        try:
+            more += "; " + signal_state(Path(f"/proc/{pid}/status").read_text())
+            more += f" wchan={Path(f'/proc/{pid}/wchan').read_text().strip() or '-'}"
+        except OSError:
+            more += "; /proc has nothing of it"
+    if stacks is not None and stacks.exists() and stacks.stat().st_size:
+        more += "\nits stacks:\n" + stacks.read_text(errors="replace")[-3000:]
+    return f"{platform.system()} {platform.release()}; {shown or f'process {pid} is gone'}{more}"
 
 
 def can_be_signalled_by_number(pid: int) -> bool:

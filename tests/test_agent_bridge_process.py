@@ -30,6 +30,7 @@ from agent_bridge_process_support import (
     process_is_alive,
     runtime_environment,
     scenario,
+    signal_state,
     start_fake,
     wait_until,
 )
@@ -368,27 +369,83 @@ def gone(pid: int) -> Callable[[], bool]:
     return lambda: not process_is_alive(pid)
 
 
+# What reaches a runtime when its service dies: the input closes and, on Linux, the kernel
+# sends the parent-death SIGTERM once for each thread of the service that its runtime was
+# handed to as its parent exits, so more than one can come. In what order and how far apart
+# is the kernel's.
+SIGNAL_ORDERS = (
+    ("close", "term"),
+    ("term", "close"),
+    ("term", "term"),
+    ("close", "term", "term"),
+    ("term", "term", "close"),
+    ("term", "close", "term"),
+)
+
+
 @scenario
 @pytest.mark.skipif(ON_WINDOWS, reason="there is no SIGTERM on Windows")
-async def test_a_closed_input_and_a_sigterm_together_always_end_the_stand_in(
+async def test_signals_that_arrive_together_always_end_the_stand_in(
     tmp_path: Path, cleanup: Cleanup
 ) -> None:
-    # A killed service gives its runtime both at once: the pipe closes and, on Linux, the
-    # parent-death SIGTERM comes. A stand-in whose SIGTERM handler waited for its command
-    # hung when it interrupted the wait that the closed input had started (Linux CI saw
-    # the runtime alive 15 s after the service was killed, in 1 run of 2 and 7 times in 100
-    # on macOS). This holds the stand-in to ending every time.
-    for attempt in range(25):
-        fake = await start_fake(tmp_path, cleanup, "--command")
-        fake.process.close_input()
-        await asyncio.sleep(0.01 * (attempt % 5))  # the order and the gap vary
-        _posix.signal_group(fake.process.pid, signal.SIGTERM)
+    # A stand-in whose SIGTERM handler waited for its command hung when a second signal, or
+    # the end of its input, came while the first was in that wait: Popen.wait() holds a
+    # lock that is not reentrant, so the second wait never returned. Linux CI saw the
+    # runtime alive 15 s after the service was killed, in 3 runs of 3 on Python 3.11 (two
+    # different tests, both with a command); on macOS two SIGTERMs 0 to 2 ms apart hung
+    # 3 of 200 and a closed input with a SIGTERM 10 of 150. This holds the stand-in to
+    # ending every time, whatever the order.
+    for attempt in range(60):
+        order = SIGNAL_ORDERS[attempt % len(SIGNAL_ORDERS)]
+        fake = await start_fake(tmp_path, cleanup, "--command", "--ignore-eof")
+        for step, kind in enumerate(order):
+            if step:
+                await asyncio.sleep(0.0004 * (attempt % 5))
+            if kind == "close":
+                fake.process.close_input()
+            else:
+                _posix.signal_group(fake.process.pid, signal.SIGTERM)
         try:
-            await asyncio.wait_for(fake.process.wait(), 3)
+            await asyncio.wait_for(fake.process.wait(), 5)
         except TimeoutError:
             raise AssertionError(
-                f"the stand-in did not end on attempt {attempt}: {describe(fake.process.pid)}"
+                f"the stand-in did not end on attempt {attempt} ({order}): "
+                + describe(fake.process.pid)
             ) from None
+
+
+def test_the_signal_state_of_a_process_is_shown_by_the_names_of_its_signals() -> None:
+    status = (
+        "Name:\tpython\nState:\tS (sleeping)\nThreads:\t1\nSigPnd:\t0000000000000000\n"
+        "ShdPnd:\t0000000000004000\nSigBlk:\t0000000000004000\nSigIgn:\t0000000000000000\n"
+        "SigCgt:\t0000000000004002\n"
+    )
+    assert signal_state(status) == (
+        "State=S (sleeping) Threads=1 SigPnd=none ShdPnd=SIGTERM SigBlk=SIGTERM "
+        "SigIgn=none SigCgt=SIGINT,SIGTERM"
+    )
+
+
+@scenario
+async def test_a_runtime_that_is_stuck_can_be_asked_where(
+    tmp_path: Path, cleanup: Cleanup
+) -> None:
+    # The stand-in writes the stacks of its threads to the file named in its environment
+    # while it lives; a failing test prints them, which says where a runtime that should
+    # have ended is waiting.
+    stacks = tmp_path / STACKS
+    fake = await start_fake(
+        tmp_path,
+        cleanup,
+        "--ignore-eof",
+        env={**runtime_environment(), "FAKE_RUNTIME_STACKS": str(stacks)},
+    )
+    await wait_until(
+        lambda: stacks.exists() and " in main" in stacks.read_text(errors="replace"),
+        what="the stand-in's stacks",
+    )
+    assert "most recent call first" in describe(fake.process.pid, stacks)
+    await fake.process.stop()
 
 
 @scenario
@@ -703,6 +760,11 @@ SERVICE = textwrap.dedent(
 )
 
 
+STACKS = (
+    "runtime-stacks.txt"  # where the stand-in writes its threads' stacks, for a failure
+)
+
+
 async def run_service(
     folder: Path, cleanup: Cleanup, *flags: str
 ) -> tuple["subprocess.Popen[bytes]", dict[str, Any]]:
@@ -715,7 +777,9 @@ async def run_service(
             SERVICE,
             str(FAKE_RUNTIME),
             json.dumps(list(flags)),
-            json.dumps(runtime_environment()),
+            json.dumps(
+                {**runtime_environment(), "FAKE_RUNTIME_STACKS": str(folder / STACKS)}
+            ),
         ],
         cwd=folder,
         stdout=subprocess.PIPE,
@@ -744,7 +808,7 @@ async def test_the_runtime_and_its_command_end_when_the_service_is_killed(
     await wait_until(
         lambda: not process_is_alive(made["runtime"]),
         what="the runtime's end",
-        detail=lambda: describe(made["runtime"]),
+        detail=lambda: describe(made["runtime"], tmp_path / STACKS),
     )
     await wait_until(
         lambda: not process_is_alive(made["command"]),
@@ -788,7 +852,7 @@ async def test_on_linux_the_runtime_gets_sigterm_when_the_service_is_killed_even
     await wait_until(
         lambda: not process_is_alive(made["runtime"]),
         what="the runtime's end",
-        detail=lambda: describe(made["runtime"]),
+        detail=lambda: describe(made["runtime"], tmp_path / STACKS),
     )
     await wait_until(
         lambda: not process_is_alive(made["command"]),
@@ -816,7 +880,7 @@ async def test_the_parent_death_signal_is_sigterm_never_sigkill(
     await wait_until(
         note.exists,
         what="the SIGTERM that the kernel sends when the service dies",
-        detail=lambda: describe(made["runtime"]),
+        detail=lambda: describe(made["runtime"], tmp_path / STACKS),
     )
     await asyncio.sleep(0.5)
     assert process_is_alive(made["runtime"]), "the runtime was ended, not told"

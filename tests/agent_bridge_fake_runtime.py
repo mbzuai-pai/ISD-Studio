@@ -15,6 +15,8 @@ It does what the layer cares about in Codex's app-server and nothing else:
   command is a group leader that starts a member in its own group and exits, so the group
   outlives its leader) and ``--hold-stdout`` (a child, in a session of its own, that keeps
   the runtime's standard output open);
+* with ``FAKE_RUNTIME_STACKS`` set in its environment it writes where each of its threads is
+  to that file every second, so that a test can tell where a runtime that did not end is stuck;
 * the word ``pdeathsig`` asks it for its parent-death signal, which it reads from the
   kernel (``PR_GET_PDEATHSIG``, Linux).
 
@@ -125,8 +127,23 @@ def note_term(signum: int, frame: object) -> None:
         handle.write("term")
 
 
+def dump_stacks_while_alive() -> None:
+    """With FAKE_RUNTIME_STACKS set, write every thread's stack to that file every second.
+
+    A failing test reads the file to see where a runtime that should have ended is stuck.
+    faulthandler does it from a thread of its own in C, so it works when the main thread
+    is blocked, and it uses no signal.
+    """
+    path = os.environ.get("FAKE_RUNTIME_STACKS")
+    if path:
+        import faulthandler
+
+        faulthandler.dump_traceback_later(1, repeat=True, file=open(path, "w"))  # noqa: SIM115
+
+
 def main() -> None:
     global COMMAND
+    dump_stacks_while_alive()
     if sys.platform != "win32":
         handler: object = on_term
         if "--ignore-term" in ARGS:
