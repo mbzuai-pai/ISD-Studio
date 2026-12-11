@@ -1,6 +1,6 @@
 # Project registry, folder and store
 
-[ADR 0003](../adr/0003-workspace-protocol.md), section 2, says where a project lives and who may write it. This page says how `src/isd_studio/workspace/` does that, what the code does when a process dies at each step, and what the tests do not cover. [Workspace protocol package](workspace-protocol.md) covers the models; nothing here reads a version 1 database yet (migration is a later piece).
+[ADR 0003](../adr/0003-workspace-protocol.md), section 2, says where a project lives and who may write it. This page says how `src/isd_studio/workspace/` does that, what the code does when a process dies at each step, and what the tests do not cover. [Workspace protocol package](workspace-protocol.md) covers the models. The last section but one is how a project of version 1.0 is copied into a folder.
 
 ## Where it lives
 
@@ -12,11 +12,14 @@
 | `installation.py` | The installation ID, a UUID in `installation.json` in the data directory, made once and race-free. |
 | `registry.py` | The project registry in `workspace.sqlite3`. |
 | `projectfile.py` | `.isd/`, its `.gitignore` and `project.json`. |
-| `lock.py` | The owner lock on `.isd/lock`, and the lock on a project's identity in the data directory. |
+| `lock.py` | The owner lock on `.isd/lock`, the lock on a project's identity in the data directory, and `FileLock`, the same operating-system lock on a file of its own that can wait. |
 | `store.py` | The project store, `.isd/studio.sqlite3`. |
 | `hazard.py` | Recognising cloud-synced and network folders. |
-| `projects.py` | `Projects`, what a service holds for one data directory: `open`, `create`, `get`, `locate`, `forget`, `rename`, and the folder identity rules. |
+| `projects.py` | `Projects`, what a service holds for one data directory: `open`, `create`, `get`, `use`, `locate`, `forget`, `rename`, and the folder identity rules. |
 | `words.py` | Every sentence a person is told about a project folder, each with a code. |
+| `ids.py` | ULIDs, for runs and commands. |
+| `legacy.py` | `LegacyReader`: version 1.0's tables and queue, read and never written. |
+| `migrate.py` | `Migrator`: one project of version 1.0, copied into a folder. |
 
 **What a person is told is in one place.** An error that reaches a person is a `Said` and a warning on an open project is a `Notice` (a `str`); both carry a `code` that does not change, the project's `name`, the `folder` and a `detail`, which is for the log and which an interface does not show first. A window and a command line show the same sentence, and tests compare codes and not words. A sentence says whether anything changed and what to do next, and has no reason code, error number or parser message in it. A process number is told only when the holder is on this computer (the lock file records the computer's name).
 
@@ -120,7 +123,7 @@ Work on copies. The `.isd` folder in a project's folder is hidden; in the macOS 
 
 ## The store
 
-The schema is a numbered list in `store.py`. `application_id` is `ISDS` and `user_version` is the schema version, so a file that is not a Studio store is refused and left as it is. The first schema has four tables:
+The schema is a numbered list in `store.py`. `application_id` is `ISDS` and `user_version` is the schema version, so a file that is not a Studio store is refused and left as it is. Schema 1 has four tables:
 
 | Table | Holds | Never |
 | --- | --- | --- |
@@ -131,7 +134,16 @@ The schema is a numbered list in `store.py`. `application_id` is `ISDS` and `use
 A command that waited for approval is applied in one transaction, like any other: `Transaction.save_command` finds its `pending_approval` row (same ID and digest) and updates it with the status, the revision and the result, in the same commit as the revision. A second use of an ID, with the same digest or another, raises `CommandExists` and writes nothing, so two threads that apply one command end with one revision and one error that the loser answers by reading the stored command and replaying it. `decide_command` stores only a rejection, which makes no revision; an expiry is a rejection with the code `expired` (ADR 0003, section 3).
 | `state` | The workspace state, one row for each top-level key. | |
 
-The cap of 100 references in a revision is provisional (ADR 0003, open question 2).
+Schema 2 adds the project's content, in tables that only add to schema 1, so a Studio that has only schema 1 still opens and writes the project (`writers_from` stays 1) and leaves them alone:
+
+| Table | Holds |
+| --- | --- |
+| `datasets` | `id`, `name`, `source`, `version` (the fingerprint of its records), `file` (its copy under `data/`, relative to the project) and `created`, which is empty for a migrated dataset because version 1.0 did not say. |
+| `records` | One row for each record of a dataset: `position`, `id`, `sequence`, `target`, `group`, `split`. Unique by position and by ID within the dataset. |
+| `experiments` | `id`, the dataset it used, `name`, `created`. |
+| `artifacts` | `id`, the experiment, `name`, `kind`, `path` (relative to the project when `storage` is `project`, absolute when it is `external`), `state` (`present` or `missing`), `hash` (`sha256:` of the file, empty for a folder or a file that is missing) and `created`. |
+
+`datasets`, `experiments` and `artifacts` have `AUTOINCREMENT` keys, so an ID is never reused within a project, and a migrated project keeps the IDs version 1.0 gave. The cap of 100 references in a revision is provisional (ADR 0003, open question 2).
 
 **An older Studio does not erase what a newer one wrote.** The rules the store follows, and tests for each:
 
@@ -151,6 +163,47 @@ A store in a folder that Studio recognises as a network file system uses a rollb
 Values are strict JSON: `NaN` and `Infinity` are refused (`ValueError`) before anything is written. `revisions()`, `version` and `snapshot()` each read inside one read transaction, so a commit or a new lineage in between is not mixed into one answer. A block of `transaction()` or `change_state()` holds the write lock for as long as it runs, so slow work belongs outside it; `on_commit` runs after the lock is released, and two writing threads can see their callbacks out of order. SQLite opens a UNC path through the quoted form `file:////server/share/...` (an empty authority), because it refuses `file://server/share/...`.
 
 `ProjectStore.snapshot()` hands the lineage out with the state, in one read transaction: after a copy or a restore the same revision number names another state, and a client that kept only the number would go on from the wrong place.
+
+## Projects of version 1.0
+
+ADR 0003 migrates a project the first time any client uses it, by copying. `Projects.use(project_id)` is the call a v1 route makes: a registered project opens as `get` opens it, and a project that only version 1.0 has is migrated first and then opened. Listing projects and `get` migrate nothing. The folder is the one the person chose (`registry.set_migration_parent`) or else `ISD Studio Projects` in the home folder, so a headless service, the SDK and the CLI never need a dialog. A forgotten project is not migrated again.
+
+**Version 1.0's files are only read.** `LegacyReader` opens `workspace.sqlite3` and `jobs.sqlite3` through a URI with `mode=ro` and `query_only`, reads a project's rows and records in one read transaction, and reads `artifacts/` by listing and reading. It creates no journal and takes no lock that outlives a read. A database that only a writer can recover (a crash left a rollback journal) or that is not a database is an error and is left as it is. The registry's `adopt` is the one write, and it is a new row in a table version 2.0 added.
+
+**One project is built whole and registered last.** For project `P` migrated into `parent`, `T` is `parent/.isd-migrating-<P>-<random>` and `F` the final folder:
+
+| Step | Hook | What happened | A crash here leaves |
+| --- | --- | --- | --- |
+| 1 | `locked` | The lock `migration/<P>.lock` in the data directory is held. | The empty lock file. |
+| 2 | `cleaned` | A `T` of this project that an earlier run left is removed, if its name and the marker inside say migration made it. | Nothing. |
+| 3 | `folder_made` | `T` and `T/.isd/migrating.json`. | An unregistered `T`. |
+| 4 | `identified` | `project.json`: a new UUID, this installation, `legacy_id`. | The same. |
+| 5 | `data_written` | In one transaction on `T`'s own store: datasets, records, experiments, and `data/<id>-<name>.csv` for each dataset. | The same, with an uncommitted transaction that SQLite rolls back. |
+| 6 | `results_copied` | `results/`, copied from `artifacts/<P>/`, and the artifact rows. | The same. |
+| 7 | `runs_written` | One run in `.isd/runs/` for each job of the project. | The same. |
+| 8 | `store_committed` | The transaction commits: revision 1, by Studio, `projects.migrate`. | The same, with revision 1. |
+| 9 | `store_closed` | The WAL is checkpointed and the store closed. | The same. |
+| 10 | `synced` | Every file and folder of `T` is flushed. | The same. |
+| 11 | `renamed` | `T` becomes `F`. | A complete `F` that no registry row names. |
+| 12 | `marker_removed` | `F/.isd/migrating.json` is removed. | The same. |
+| 13 | `registered` | The registry row: the integer version 1.0 gave, the UUID, `F`, the lineage, revision 1. | A registered project. |
+
+The next call removes a `T` it recognises, or finds a complete `F` by its `project.json` (this installation, `legacy_id` of this project, a store with a revision) and only registers it, or builds again. Before the rename it checks again for a version 1.0 service, because one may have started meanwhile. `tests/test_workspace_migrate.py` runs the migration in a child process killed at each of the thirteen hooks, and again with an error raised there, and checks after each that the queue and every artifact file are byte for byte as they were, that every row of version 1.0's tables is the same, that `workspace.sqlite3` is byte for byte the same until step 13, and that the next call leaves one folder and one registry row.
+
+**What is copied, and what each case becomes.**
+
+- *Records.* Each dataset keeps its ID and its records keep their positions, IDs and fields. The dataset's version is `bench.dataset_fingerprint` of the records, the function a later import uses, so the same records have the same version. The CSV under `data/` has version 1.0's five columns and `\n` line ends; an empty cell is a value version 1.0 did not have or had empty, and the store is authoritative.
+- *Files under `artifacts/<P>/`.* All of them are copied to `results/` with their structure and hashed, registered or not (`comparison-*` folders keep their layout, since `report.md` links `figure.svg` relatively). Links and special files are not copied and are listed in the warnings, because following a link could leave the folder. A file that cannot be read is listed too; the artifact that names it is `missing`.
+- *Artifacts.* One inside the folder is `project` storage with a path under `results/`. One registered elsewhere stays there, `external`, with its hash. A path that no longer exists, or cannot be read, is `missing`: a state, not a failure. If the data directory moved, a stored path that names `artifacts/<P>/…` is found under the folder as it is now, when it exists there.
+- *Jobs.* Each job whose `project_id` is `P` gets a run with its operation, status, parameters, device and result as stored, the actor `unknown` (version 1.0 did not record one), and no start or finish time for the same reason. A job that was queued or running when its process died is `failed`, as version 1.0's own recovery marks it. Jobs with no project, or one that does not exist, stay in the queue without a run.
+- *Names.* The folder is named after the project, `folder_name` replacing separators and characters Windows refuses, and ` (<P>)` is added when a folder of that name exists. A folder of the person's is never reused or touched. If another name is also taken, ` (<P>) 2` and on.
+- *Inconsistent data.* An experiment that uses a dataset of another project, or an artifact of an experiment of another project, stops the migration with a message naming it. Nothing is registered.
+
+**What stays behind.** All of version 1.0's data directory: its tables, the queue and the files, so version 1.0 can still open it. What version 1.0 writes there after a project was migrated is not read.
+
+**Several callers.** `FileLock` on `migration/<P>.lock` lets threads and processes migrate one project one at a time; a caller that waited finds the project registered. The lock is not in `run/`, which holds the service records and is checked for permissions.
+
+**A version 1.0 service.** Migration refuses to start while a record in `run/` has no `workspace` field (version 2.0's service writes `"workspace": 2`) and its process exists, or the record cannot be read or is not private. A job that finished in a version 1.0 service after the copy would write results that version 2.0 no longer reads. The records are read from the data directory of the process (`ISD_STUDIO_DATA_DIR`), so a `Migrator` for another directory refuses rather than check the wrong one.
 
 ## Folders that sync or share
 
@@ -180,5 +233,8 @@ Nothing in this list has been run by anyone. What each run must show is written 
 - **Windows names and detection.** A run must show that a project on `\\server\share` and on a mapped drive is flagged as a network folder; that `GetDriveTypeW` answers for the anchor of a path that `resolve()` turned into `\\?\C:\...` (`DRIVE_NO_ROOT_DIR` or `DRIVE_UNKNOWN` would make every such folder look local); that the OneDrive variables of the environment match after `resolve()`; and that `folder_name` refuses `COM¹` and `CON .txt`.
 - **Real sync clients and network mounts.** The detection reads fixtures: folder names, marker files and mount tables as text. No test needs one, and none opens a real one. The rollback journal and the recovery of a hot journal were run on a local folder with `SIGKILL`, not on a network file system.
 - **A power cut.** Tests kill the owner with `SIGKILL`, which leaves the operating system's cache intact; a lost `fsync` was not simulated. The tests record the calls and their order (the file, then its folder; `FULL`), not what a drive does with them.
+- **A version 1.0 service that starts after the second check.** Both checks and the migration's read of the queue are not one operation; a service that starts in the few milliseconds between the last check and the registry row, and finishes a job there, writes a result that is not read. The window is the rename and one SQLite insert.
+- **A folder made at the same moment.** The rename refuses a name that exists, but on POSIX it replaces an empty folder. A folder the person creates with the target's name in the instant between the check and the rename, and leaves empty, is replaced.
+- **A changed migration folder.** A `T` that a crash left in a folder the person has since stopped using stays there; the next run only looks in the current one.
 - **Hot copies.** Copy a closed project. A copy made while the owner has it open takes the database and the log at different moments, and can be behind by some commits or damaged. A folder that is new to this installation, or at a new path, is checked before it is registered and refused when the check fails; one that passes may still be behind. A test damages a copy's pages; nobody produced a torn pair in the tests (the reviewer did, with a checkpoint between the two copies).
 - **A file system that does not give `flock` or `fcntl` locks** (some network mounts). `LockUnavailable` says so and the project opens for reading; a network mount that grants a lock which does not exclude another computer cannot be told from one that does, and the warning for network folders says to open a project on one computer at a time.
