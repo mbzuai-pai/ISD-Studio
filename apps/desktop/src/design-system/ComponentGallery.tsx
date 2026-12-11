@@ -25,6 +25,7 @@ import {
 	RefChip,
 	type RefChipProps,
 	RefChipTray,
+	refPeekNote,
 	type TabItem,
 	TabStrip,
 	UnseenDot,
@@ -63,8 +64,20 @@ const peekSent: PeekContent = {
 	path: "data/rfam-pilot.csv · row 1",
 	lastChange: { when: "yesterday", actor: you },
 	firstLines: ["CUGAAGAUCUGGAGGUCC"],
-	note: "Sent as a reference. The agent reads it through Studio, and each read is shown.",
 };
+
+/** The peek of a chip in a state: the card says the state's one sentence itself (RefChip adds it). */
+const peekFor = (
+	kind: PeekContent["kind"],
+	name: string,
+	version?: string,
+): PeekContent => ({
+	kind,
+	name,
+	version,
+	path: kind === "file" ? "notes.md" : "data/rfam-pilot.csv · row 1",
+	lastChange: { when: "yesterday", actor: you },
+});
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
 	return (
@@ -177,11 +190,13 @@ function Chips() {
 	);
 	return (
 		<Section title="Reference chips">
-			<Row label="The five states of ADR 0003">
+			<Row label="The five states of ADR 0003, in plain words: quiet and dashed while the agent can still read what was attached, a warning when it cannot. Point at a chip for its peek.">
 				<RefChip
 					kind="record"
 					label="RNA-001"
 					range="35–52"
+					version="v3"
+					peek={peekFor("region", "RNA-001:35–52", "v3")}
 					onActivate={() => setSaid("opened RNA-001:35–52")}
 				/>
 				<RefChip
@@ -190,6 +205,7 @@ function Chips() {
 					state="stale"
 					version="v2"
 					latest="v4"
+					peek={peekFor("artifact", "Figure-2", "v2")}
 				/>
 				<RefChip
 					kind="artifact"
@@ -197,19 +213,29 @@ function Chips() {
 					state="stale"
 					version="v2"
 					latest="deleted"
+					peek={peekFor("artifact", "Figure-2", "v2")}
 				/>
-				<RefChip kind="artifact" label="Figure-2" state="gone" version="v2" />
+				<RefChip
+					kind="artifact"
+					label="Figure-2"
+					state="gone"
+					version="v2"
+					peek={peekFor("artifact", "Figure-2", "v2")}
+				/>
 				<RefChip
 					kind="file"
 					label="notes.md"
 					state="missing"
-					onRetry={() => setSaid("retry notes.md")}
+					peek={peekFor("file", "notes.md")}
+					onRetry={() => setSaid("looked for notes.md again")}
 				/>
 				<RefChip
 					kind="region"
 					label="RNA-009"
 					range="1–20"
 					state="unresolved"
+					peek={peekFor("region", "RNA-009:1–20")}
+					onRetry={() => setSaid("looked for RNA-009:1–20 again")}
 				/>
 			</Row>
 			<Said text={said} />
@@ -230,7 +256,7 @@ function Chips() {
 					changed it.
 				</p>
 			</Row>
-			<Row label="Selection that follows, with its pin; one that was frozen; an agent's mark">
+			<Row label="Selection that follows, with its pin; one that was frozen; an agent's mark, in its one form">
 				<RefChip
 					kind="selection"
 					label="RNA-001"
@@ -245,12 +271,18 @@ function Chips() {
 					label="RNA-001 Stem 3 · v1"
 					onRemove={() => undefined}
 				/>
-				<RefChip kind="mark" label="Agent 1 · 35–52" actor={agent} />
 				<RefChip
 					kind="mark"
-					label="Agent mark · RNA-001"
-					range="35-52"
+					label="RNA-001"
+					range="35–52"
 					actor={agent}
+					onRemove={() => undefined}
+				/>
+				<RefChip
+					kind="mark"
+					label="RNA-004"
+					range="3–21"
+					actor={{ kind: "agent", number: 2, external: true }}
 					onRemove={() => undefined}
 				/>
 			</Row>
@@ -326,7 +358,35 @@ function Peeks() {
 			<div className="grid gap-3 sm:grid-cols-2">
 				{[
 					["Ready, first lines", peekRecord],
-					["Ready, for a chip in the tray", peekSent],
+					[
+						"Ready, for a chip in the tray",
+						{
+							...peekSent,
+							note: refPeekNote("current", {
+								label: "RNA-007:35–52",
+								version: "v3",
+							}),
+						},
+					],
+					...(
+						[
+							["Older: a newer version exists", "stale", "v4"],
+							["Older: deleted since", "stale", "deleted"],
+							["No longer kept", "gone", undefined],
+							["File not found", "missing", undefined],
+							["Not found in this project", "unresolved", undefined],
+						] as const
+					).map(([label, state, latest]) => [
+						`Chip peek, ${label.toLowerCase()}`,
+						{
+							...peekFor("artifact", "Figure-2", "v2"),
+							note: refPeekNote(state, {
+								label: state === "unresolved" ? "RNA-009:1–20" : "Figure-2",
+								version: "v2",
+								latest,
+							}),
+						},
+					]),
 					["Loading", { ...peekRecord, status: "loading" as const }],
 					["Empty", { ...peekRecord, status: "empty" as const }],
 					[

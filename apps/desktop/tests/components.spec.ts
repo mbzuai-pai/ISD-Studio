@@ -259,28 +259,29 @@ test.describe("names and sizes", () => {
 				}),
 			).toBeVisible();
 
-			// A reference that is not current says so in text, in its name.
+			// A reference that is not current says so in plain words, in its name.
 			const chips = section(page, name, "Reference chips");
 			for (const label of [
-				"Figure-2 , stale · v2, now v4",
-				"Figure-2 , stale · v2, now deleted",
-				"Figure-2 , gone · v2 not kept",
-				"notes.md , missing",
-				"RNA-009:1–20 , unresolved",
+				"Figure-2 , older · v2, now v4",
+				"Figure-2 , v2 · deleted since",
+				"Figure-2 , v2 no longer kept",
+				"notes.md , file not found",
+				"RNA-009:1–20 , not found in this project",
 			])
 				await expect(
 					chips.getByRole("button", { name: label }).first(),
 				).toBeVisible();
 			await expect(
 				chips.getByRole("button", {
-					name: /^Following the selection\. Selection · RNA-001:35–52/,
+					name: /^Follows your selection until you start typing\. Selection · RNA-001:35–52/,
 				}),
 			).toBeVisible();
 			await expect(
-				chips.getByRole("button", {
-					name: "Pin: keep this selection when the selection changes",
-				}),
+				chips.getByRole("button", { name: "Keep this range" }),
 			).toHaveAttribute("aria-pressed", "false");
+			await expect(
+				chips.getByRole("button", { name: "Look for notes.md again" }),
+			).toHaveAttribute("title", "Look for notes.md again");
 		});
 
 		test(`targets are at least 24 px, and the minimum sizes are minimums (${name})`, async ({
@@ -659,7 +660,9 @@ for (const { name } of themes) {
 			// A selected row (three), the selected tab, the chip that follows, a pinned chip.
 			expect(count(/^bar of list-row/)).toBeGreaterThanOrEqual(3);
 			expect(count(/^bar of div/)).toBeGreaterThanOrEqual(2);
-			expect(count(/^bar of ref-chip .*Selection/)).toBeGreaterThanOrEqual(1);
+			expect(
+				count(/^bar of ref-chip .*Follows your selection/),
+			).toBeGreaterThanOrEqual(1);
 			// The unsaved dot on a tab's close button, and the dot on the overflow button.
 			expect(count(/^span ""/)).toBeGreaterThanOrEqual(1);
 			expect(
@@ -710,6 +713,145 @@ for (const { name } of themes) {
 				);
 			expect(placeholders.length).toBeGreaterThan(4);
 			expect(placeholders.every((w) => w >= 1)).toBe(true);
+		});
+	});
+}
+
+// docs/design/design-system.md, section 6: a reference chip writes its state in plain words. One the agent can still read as
+// pinned is quiet and dashed; one it cannot read is a warning with the warning glyph; the peek says in one sentence what that
+// means and which version the agent reads.
+for (const { name } of themes) {
+	test.describe(`reference chips in plain words (${name})`, () => {
+		const states = [
+			// words, unreadable (a warning), dashed
+			["older · v2, now v4", false, true],
+			["v2 · deleted since", false, true],
+			["v2 no longer kept", true, false],
+			["file not found", true, false],
+			["not found in this project", true, false],
+		] as const;
+
+		test("the five states keep their words and their looks: quiet and dashed, or a warning with its glyph", async ({
+			page,
+		}) => {
+			await openGallery(page);
+			const chips = section(page, name, "Reference chips");
+			const chipsText = await chips.textContent();
+			// Nothing of the protocol's vocabulary reaches the screen.
+			expect(chipsText).not.toMatch(/\b(stale|gone|unresolved|missing)\b/i);
+			for (const [words, unreadable, dashed] of states) {
+				const chip = chips
+					.locator('[data-slot="ref-chip"]')
+					.filter({ hasText: words })
+					.first();
+				await expect(chip, words).toBeVisible();
+				const look = await chip.evaluate((el) => {
+					const s = getComputedStyle(el);
+					const em = el.querySelector("em") as HTMLElement;
+					return {
+						border: s.borderTopStyle,
+						glyphs: el.querySelectorAll("em svg").length,
+						wordsColour: getComputedStyle(em).color,
+						borderColour: s.borderTopColor,
+					};
+				});
+				expect(look.border, words).toBe(dashed ? "dashed" : "solid");
+				expect(look.glyphs, `${words}: the warning glyph`).toBe(
+					unreadable ? 1 : 0,
+				);
+				// A warning is drawn in the danger colour; what the agent can still read is quiet.
+				const want = await panel(page, name).evaluate(
+					(root, token) =>
+						getComputedStyle(root).getPropertyValue(token).trim(),
+					unreadable ? "--danger" : "--quiet",
+				);
+				expect(parseColour(look.wordsColour).rgb, words).toEqual(
+					parseColour(want).rgb,
+				);
+			}
+			// A chip that is current has no state words and no warning.
+			const current = chips
+				.locator('[data-slot="ref-chip"][data-state="current"]')
+				.first();
+			await expect(current.locator("em")).toHaveCount(0);
+		});
+
+		test("a chip and its peek show the same kind icon, and every peek says one sentence about the reference", async ({
+			page,
+		}) => {
+			await openGallery(page);
+			const chips = section(page, name, "Reference chips");
+			const peeks: [RegExp, RegExp][] = [
+				[
+					/RNA-001:35–52/,
+					/^Attached as a link, not a copy\. The agent reads version 3 through Studio/,
+				],
+				[
+					/older · v2/,
+					/^The agent reads version 2, the one you attached\. Version 4 is the newest\.$/,
+				],
+				[
+					/v2 · deleted since/,
+					/deleted after you attached it\. The agent reads version 2/,
+				],
+				[/v2 no longer kept/, /no longer kept, so the agent cannot read it/],
+				[
+					/file not found/,
+					/Studio cannot find notes\.md in the project folder, so the agent cannot read it/,
+				],
+				[
+					/not found in this project/,
+					/RNA-009:1–20 is not in this project, so the agent cannot read it/,
+				],
+			];
+			for (const [chipText, sentence] of peeks) {
+				const chip = chips
+					.locator('[data-slot="ref-chip"]')
+					.filter({ hasText: chipText })
+					.first();
+				const main = chip.locator('[data-slot="ref-chip-main"]');
+				await main.hover();
+				const card = overlay(page, name).getByRole("tooltip");
+				await expect(card, String(chipText)).toBeVisible();
+				await expect(card.locator("p").last()).toHaveText(sentence);
+				// The icon of the chip's kind and the icon in the peek's heading are the same glyph.
+				const icons = [
+					await main
+						.locator("svg")
+						.first()
+						.evaluate((el) => el.getAttribute("class") ?? ""),
+					await card
+						.locator("h4 svg")
+						.evaluate((el) => el.getAttribute("class") ?? ""),
+				].map((c) => c.split(/\s+/).find((n) => n.startsWith("lucide-")));
+				expect(icons[0], String(chipText)).toBeTruthy();
+				expect(icons[0], String(chipText)).toBe(icons[1]);
+				await page.mouse.move(0, 0);
+				await expect(card).toHaveCount(0);
+			}
+		});
+
+		test("an agent's mark has one form, with the record's ID, and ranges use one dash", async ({
+			page,
+		}) => {
+			await openGallery(page);
+			const chips = section(page, name, "Reference chips");
+			for (const label of [
+				"Agent 1 marked RNA-001:35–52",
+				"Agent 2 (external) marked RNA-004:3–21",
+			])
+				await expect(
+					chips.getByRole("button", { name: label, exact: true }),
+				).toBeVisible();
+			// Every range on the page has an en dash, and no digit is joined to a digit with a hyphen.
+			const text = await panel(page, name).textContent();
+			expect(text).not.toMatch(/\d-\d/);
+			// A tray chip of a mark can be removed.
+			await expect(
+				chips.getByRole("button", {
+					name: "Remove Agent 1 marked RNA-001:35–52 from the message",
+				}),
+			).toBeVisible();
 		});
 	});
 }

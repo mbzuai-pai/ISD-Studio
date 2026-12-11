@@ -74,7 +74,7 @@ test.describe("reference chips and peeks", () => {
 		await page.keyboard.press("Shift+Tab");
 		await page.keyboard.press("Tab");
 		await expect(tooltip(page)).toBeVisible();
-		await expect(tooltip(page)).toContainText("Sent as a reference");
+		await expect(tooltip(page)).toContainText("Attached as a link, not a copy");
 		await expect(chip).toHaveAttribute("aria-describedby", /.+/);
 		await expect
 			.poll(() => focused(page))

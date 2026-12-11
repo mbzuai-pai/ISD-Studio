@@ -62,8 +62,11 @@ export {
 	RefChipTray,
 	type RefChipTrayProps,
 	type RefState,
+	rangeText,
 	refLabel,
+	refPeekNote,
 	refStateText,
+	refUnreadable,
 } from "./RefChip";
 export { type TabItem, TabStrip, type TabStripProps } from "./TabStrip";
 export { useDelayedFlag } from "./useDelayedFlag";
