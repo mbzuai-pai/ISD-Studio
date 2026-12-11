@@ -116,7 +116,7 @@ export function ConfirmPanel({
 		<div
 			data-slot="confirm-dialog"
 			className={cn(
-				"flex w-[min(520px,100%)] flex-col gap-3 rounded-xl border border-line-2 bg-ink-2 p-4 text-chalk shadow-[var(--shadow-pop)] forced-colors:[&_svg]:text-[color:CanvasText]",
+				"flex w-[min(520px,100%)] flex-col gap-3 rounded-xl border border-line-2 bg-ink-2 p-4 text-chalk shadow-[var(--shadow-pop)] [overflow-wrap:anywhere] forced-colors:[&_svg]:text-[color:CanvasText]",
 				className,
 			)}
 		>
@@ -140,9 +140,7 @@ export function ConfirmPanel({
 									className="flex min-w-0 items-start gap-2"
 								>
 									<KindIcon kind={subject.kind} className="mt-0.5 text-quiet" />
-									<span className="min-w-0 [overflow-wrap:anywhere]">
-										{subject.name}
-									</span>
+									<span className="min-w-0">{subject.name}</span>
 									{subject.detail && (
 										<span className="shrink-0 font-normal text-quiet">
 											{subject.detail}

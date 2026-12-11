@@ -1310,9 +1310,9 @@ function Dialogs() {
 						{ ...stopContent, error: stopFailed },
 					],
 					[
-						"A long name wraps and is never cut",
+						"A long name with no hyphen or space to break at wraps and is never cut",
 						removeContentFor(
-							"rfam-pilot-umap-embedding-all-samples-final-review-copy-for-the-whole-group.csv",
+							"rfam_pilot_umap_embedding_all_samples_final_review_copy_for_the_whole_group.csv",
 							"dataset",
 						),
 					],

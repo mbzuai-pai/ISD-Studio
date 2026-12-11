@@ -1101,8 +1101,10 @@ for (const { name } of themes) {
 			const face = section(page, name, "Confirm dialog")
 				.locator('[data-slot="confirm-dialog"]')
 				.nth(6);
+			// File names often have no hyphen or space: this one has nothing to break at but its letters, so only
+			// `overflow-wrap: anywhere` keeps it inside the dialog.
 			const long =
-				"rfam-pilot-umap-embedding-all-samples-final-review-copy-for-the-whole-group.csv";
+				"rfam_pilot_umap_embedding_all_samples_final_review_copy_for_the_whole_group.csv";
 			const subject = face.locator('[data-slot="confirm-subject"]');
 			await expect(subject).toContainText(long);
 			const read = await subject.evaluate((el) => {
@@ -1119,12 +1121,32 @@ for (const { name } of themes) {
 						(
 							el.closest('[data-slot="confirm-dialog"]') as HTMLElement
 						).getBoundingClientRect().right,
+					// The name is said in the title and in the lines about what happens too: none of them reaches past the dialog,
+					// and the body does not scroll sideways to hold them.
+					...(() => {
+						const dialog = el.closest(
+							'[data-slot="confirm-dialog"]',
+						) as HTMLElement;
+						const body = dialog.querySelector(
+							'[data-slot="confirm-body"]',
+						) as HTMLElement;
+						const limit = dialog.getBoundingClientRect().right;
+						const past = [...body.querySelectorAll("*")]
+							.filter((e) => e.getBoundingClientRect().right > limit + 1)
+							.map((e) => e.tagName.toLowerCase());
+						return {
+							past,
+							sideways: body.scrollWidth > body.clientWidth,
+						};
+					})(),
 				};
 			});
 			expect(read.overflow).not.toBe("ellipsis");
 			expect(read.nowrap).toBe(false);
 			expect(read.cut).toBe(false);
 			expect(read.insideDialog).toBe(true);
+			expect(read.past).toEqual([]);
+			expect(read.sideways).toBe(false);
 			// It needs more than one line at the dialog's width, so the test is of a name that had to wrap.
 			expect(read.lines).toBeGreaterThan(1);
 		});
