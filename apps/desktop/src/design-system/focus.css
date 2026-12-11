@@ -1,0 +1,27 @@
+/* Shared focus styles (docs/design/design-system.md, section 8). Plain CSS, so that the token tests can load it as it is.
+
+   Focus is a solid outline in --ring with a gap, drawn as an outline and not as a shadow, so that it survives forced
+   colours (a browser removes shadows there and keeps outlines). A component that sets `outline: none` to draw its own
+   ring has to draw an outline of the same width, offset and colour instead. */
+
+@layer base {
+	:focus-visible {
+		outline: var(--focus-width) solid var(--ring);
+		outline-offset: var(--focus-offset);
+	}
+
+	/* "Focus that Studio moved always shows its ring": after a pointer press the browser would not match
+	   :focus-visible on an element that script focuses. focus.ts sets the attribute while such an element has focus. */
+	[data-focus-moved]:focus {
+		outline: var(--focus-width) solid var(--ring);
+		outline-offset: var(--focus-offset);
+	}
+}
+
+@layer components {
+	/* A part that scrolls or clips leaves room for the ring of what touches its edge: width plus gap on every side. */
+	.focus-room {
+		padding: calc(var(--focus-width) + var(--focus-offset));
+		scroll-padding: calc(var(--focus-width) + var(--focus-offset));
+	}
+}

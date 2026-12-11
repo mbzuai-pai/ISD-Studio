@@ -131,15 +131,16 @@ export function tickText(n: number) {
 	return `${mantissa}e${exp}`;
 }
 
+// Five of the design system's seven heat tokens (section 7), so that the scale follows the theme and the project.
 const stops = [
-	"var(--ink-3)",
-	"var(--ramp-6)",
-	"var(--ramp-4)",
-	"var(--ramp-2)",
-	"var(--ramp-1)",
+	"var(--heat-0)",
+	"var(--heat-1)",
+	"var(--heat-3)",
+	"var(--heat-5)",
+	"var(--heat-6)",
 ];
 
-/** The sequential heat ramp: ink-3 at 0 through the deep ramp to its bright end at 1. */
+/** The sequential heat ramp: the lowest heat token at 0 to the highest at 1. */
 export function heat(t: number) {
 	const x = Math.min(1, Math.max(0, t)) * (stops.length - 1);
 	const i = Math.min(stops.length - 2, Math.floor(x));

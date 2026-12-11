@@ -1,18 +1,19 @@
 import { type RefObject, useLayoutEffect, useState } from "react";
+import { useTheme } from "@/design-system/theme";
 
-// The sequential scale for Atlas heat cells (activation and stage tracks) and the attention map. On the ink ground
-// low values recede and high values are bright: ink-3 at zero, through the deep end of the ramp, to its pale end at
-// the maximum. Colours come from the design tokens, read where the figure is drawn, so a project's own ramp applies.
+// The sequential scale for Atlas heat cells (activation and stage tracks) and the attention map: the design system's
+// heat tokens (section 7), low values nearest the surface. Colours are read where the figure is drawn, so a project's
+// own ramp and the theme apply.
 
 /** Token stops of the scale, from zero to the maximum. */
 export const heatTokens = [
-	"--ink-3",
-	"--ramp-6",
-	"--ramp-5",
-	"--ramp-4",
-	"--ramp-3",
-	"--ramp-2",
-	"--ramp-1",
+	"--heat-0",
+	"--heat-1",
+	"--heat-2",
+	"--heat-3",
+	"--heat-4",
+	"--heat-5",
+	"--heat-6",
 ] as const;
 
 /** The scale as a CSS gradient, for keys. */
@@ -64,14 +65,16 @@ export function rgbText([r, g, b]: Rgb) {
 }
 
 /**
- * The palette at an element, read once when it mounts. Known limit: if the tokens change while the figure is shown
- * (another `data-project` ramp around it, a theme switch), the canvas and heat cells keep the old colours until the
- * result is opened again. The app sets one ramp and one theme today, so nothing triggers this yet.
+ * The palette at an element, read when it mounts and again when the theme changes. Known limit: if the tokens change
+ * for another reason while the figure is shown (a different `data-project` ramp around it), the canvas and heat cells
+ * keep the old colours until the result is opened again.
  */
 export function usePalette(ref: RefObject<Element | null>) {
+	const theme = useTheme();
 	const [palette, setPalette] = useState<Palette | null>(null);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the theme is why the tokens are read again
 	useLayoutEffect(() => {
 		if (ref.current) setPalette(readPalette(ref.current));
-	}, [ref]);
+	}, [ref, theme]);
 	return palette;
 }

@@ -17,7 +17,7 @@ export const buttonVariants = cva(
 			variant: {
 				/** The single primary action of a view. Uses the ramp: one per view. */
 				primary: [
-					"bg-primary text-primary-foreground hover:bg-ramp-2 active:bg-ramp-3",
+					"bg-primary text-primary-foreground hover:bg-primary-hover active:bg-primary-press",
 					"disabled:bg-ink-3 disabled:text-quiet disabled:opacity-100 disabled:shadow-[inset_0_0_0_1px_var(--line)]",
 				],
 				/** Any other action. */

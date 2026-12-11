@@ -234,7 +234,7 @@ Measured contrast (WCAG 2 ratio) against ground, surface, well and pressed well,
 | Colour | Dark | Light | Needs |
 | --- | --- | --- | --- |
 | Words | 16.8, 15.9, 14.6, 13.2 | 16.2, 18.0, 15.0, 13.4 | 4.5 |
-| Quieter words | 8.0, 7.5, 6.9, 6.3 | 6.0, 6.7, 5.6, 5.0 | 4.5 |
+| Quieter words | 8.0, 7.5, 6.9, 6.2 | 6.0, 6.7, 5.6, 5.0 | 4.5 |
 | `--accent-2` | 7.9, 7.5, 6.9, 6.2 | 5.6, 6.3, 5.2, 4.7 | 4.5 |
 | Success | 8.6, 8.1, 7.5, 6.8 | 5.6, 6.2, 5.1, 4.6 | 4.5 |
 | Warning | 9.4, 8.9, 8.1, 7.3 | 5.7, 6.3, 5.3, 4.7 | 4.5 |
@@ -428,7 +428,7 @@ The target is WCAG 2.2 level AA in both themes, checked in every interface issue
   - the fixed dark settings: the `dark` class and `color-scheme` on the page, the toaster's theme, the popover shadow and the scrims;
   - the primary action's label and the checkbox tick, which are drawn in `--ink` and take `--on-accent`, and placeholders, which take the full `--quiet`;
   - the data table's selected row and the Predict probability bar, which draw with the ramp and take the selection treatment and the heat tokens;
-  - the danger badge and the brand badge, whose words fall under 4.5:1 on their tints over `--ink-4` in light (4.15 and 4.02): their tints are lightened until the words reach 4.5:1 over `--ink-4`, and both pairs join the token test.
+  - the danger badge and the brand badge, whose words fall under 4.5:1 on their tints over `--ink-4` in light (4.02 and 4.15): their tints are lightened until the words reach 4.5:1 over `--ink-4`, and both pairs join the token test.
 - **Interface zoom** is new: v1 has none. B03 adds it at the window level and stores the level with the application's settings.
 - **Risks to settle early.** `Workbench` inside a tab (section 4). `SandboxFrame`: the application's content security policy has no frame source, and a generated page needs its own origin, so B05 starts with a spike on a custom protocol and proves that a frame cannot reach the application, the service or the network. The terminal, the code editor, the structure viewer and the chart viewers each bring dependencies; the issue that adds one chooses it and checks its licence (AGENTS.md).
 - **Order of work.** B02 builds the shell, one conversation and the linked sequence, 2D and 3D views as a prototype on these tokens. B03 ships the shell, the light theme, the interface zoom and the v1 fixes above. B04 ships the conversation components. B05 and B06 ship the viewer frame, the first viewers, the inspector and Explorer. D09 ships the 2D and 3D structure viewers on that frame. B07 ships the terminal and History. B08 and B09 ship references and selection, once each viewer's selection items are defined (ADR 0003). B10 audits accessibility and adds onboarding.

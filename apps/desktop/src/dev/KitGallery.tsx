@@ -50,6 +50,11 @@ import {
 	toast,
 	Workbench,
 } from "@/components";
+import {
+	readThemePreference,
+	setThemePreference,
+	type ThemePreference,
+} from "@/design-system/theme";
 import type { Job } from "@/science";
 
 const features = [
@@ -111,6 +116,7 @@ export function KitGallery() {
 	const [selected, setSelected] = useState("rrn5-0420");
 	const [file, setFile] = useState<File | null>(null);
 	const [checked, setChecked] = useState(true);
+	const [theme, setTheme] = useState<ThemePreference>(readThemePreference());
 	return (
 		<TooltipProvider delayDuration={200}>
 			<div
@@ -121,7 +127,24 @@ export function KitGallery() {
 					eyebrow="Development"
 					title="Component kit"
 					description="Every component of src/components in its states. See src/components/README.md for props and when to use each."
-					actions={<Lockup size={18} />}
+					actions={
+						<>
+							<SegmentedControl
+								aria-label="Theme"
+								value={theme}
+								onValueChange={(v) => {
+									setTheme(v);
+									setThemePreference(v);
+								}}
+								items={[
+									{ value: "system", label: "System" },
+									{ value: "dark", label: "Dark" },
+									{ value: "light", label: "Light" },
+								]}
+							/>
+							<Lockup size={18} />
+						</>
+					}
 				/>
 				<Group title="Brand">
 					<div className="flex items-end gap-8">

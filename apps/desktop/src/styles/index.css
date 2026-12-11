@@ -3,10 +3,12 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "sonner/dist/styles.css";
-@import "./tokens.css";
+@import "../design-system/tokens.css";
+@import "../design-system/focus.css";
 @import "./fonts.css";
 
-@custom-variant dark (&:where(.dark, .dark *));
+/* The dark variant follows the theme attribute (design system, section 5.1). */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
 /* Only ISD colours exist: Tailwind's default palette is removed, so `bg-red-500` and friends do not compile. */
 @theme {
@@ -97,6 +99,15 @@
 	--color-quiet: var(--quiet);
 	--color-line: var(--line);
 	--color-line-2: var(--line-2);
+	--color-outline: var(--outline);
+	--color-on-accent: var(--on-accent);
+	--color-select: var(--select);
+	--color-select-wash: var(--select-wash);
+	--color-agent: var(--agent);
+	--color-agent-wash: var(--agent-wash);
+	--color-scrim: var(--scrim);
+	--color-on-data-light: var(--on-data-light);
+	--color-on-data-dark: var(--on-data-dark);
 	--color-ramp-1: var(--ramp-1);
 	--color-ramp-2: var(--ramp-2);
 	--color-ramp-3: var(--ramp-3);
@@ -105,6 +116,31 @@
 	--color-ramp-6: var(--ramp-6);
 	--color-brand: var(--accent);
 	--color-brand-2: var(--accent-2);
+	/* The primary action's hovered and pressed fills (`bg-primary-hover`, `bg-primary-press`). */
+	--color-primary-hover: var(--accent-hover);
+	--color-primary-press: var(--accent-press);
+
+	--color-chart-1: var(--chart-1);
+	--color-chart-2: var(--chart-2);
+	--color-chart-3: var(--chart-3);
+	--color-chart-4: var(--chart-4);
+	--color-chart-5: var(--chart-5);
+	--color-chart-6: var(--chart-6);
+	--color-heat-0: var(--heat-0);
+	--color-heat-1: var(--heat-1);
+	--color-heat-2: var(--heat-2);
+	--color-heat-3: var(--heat-3);
+	--color-heat-4: var(--heat-4);
+	--color-heat-5: var(--heat-5);
+	--color-heat-6: var(--heat-6);
+	--color-div-neg-4: var(--div-neg-4);
+	--color-div-neg-3: var(--div-neg-3);
+	--color-div-neg-2: var(--div-neg-2);
+	--color-div-neg-1: var(--div-neg-1);
+	--color-div-pos-1: var(--div-pos-1);
+	--color-div-pos-2: var(--div-pos-2);
+	--color-div-pos-3: var(--div-pos-3);
+	--color-div-pos-4: var(--div-pos-4);
 
 	--color-success: var(--success);
 	--color-warning: var(--warning);
@@ -113,7 +149,6 @@
 
 @layer base {
 	html {
-		color-scheme: dark;
 		background: var(--background);
 	}
 	body {
@@ -138,10 +173,6 @@
 	::selection {
 		background: color-mix(in oklab, var(--accent) 38%, transparent);
 		color: var(--chalk);
-	}
-	:focus-visible {
-		outline: 2px solid var(--ring);
-		outline-offset: 2px;
 	}
 	code,
 	kbd,
@@ -216,7 +247,7 @@
 }
 
 /* Sonner toasts in ISD colours. */
-[data-sonner-toaster][data-sonner-theme="dark"] {
+[data-sonner-toaster][data-sonner-theme] {
 	--normal-bg: var(--ink-3);
 	--normal-bg-hover: var(--ink-4);
 	--normal-border: var(--line-2);
@@ -231,7 +262,7 @@
 	gap: 10px;
 }
 /* Sonner sets the description colour inline per theme. */
-[data-sonner-toaster][data-sonner-theme="dark"]
+[data-sonner-toaster][data-sonner-theme]
 	[data-sonner-toast]
 	[data-description] {
 	color: var(--quiet);
