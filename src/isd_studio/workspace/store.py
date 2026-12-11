@@ -31,7 +31,9 @@ power cut must not drop a commit whose revision number is then issued again unde
 same lineage, and commits are small and happen at the pace of a person, so each costs one
 sync of the log. (On macOS, ``fsync`` does not flush the drive's own cache; SQLite's
 ``fullfsync`` is not turned on.) Closing an owned store checkpoints the WAL with
-truncation, so that a closed project's state is ``studio.sqlite3`` alone.
+truncation and leaves WAL mode (a reader of a closed WAL store would leave ``-shm`` and
+``-wal`` behind), so that a closed project's state is ``studio.sqlite3`` alone; the next
+owner asks for WAL again.
 """
 
 import json
@@ -871,8 +873,8 @@ class ProjectStore:
             replaced = reason is not None and reason.startswith("replaced")
             holder = self._hold_a_snapshot() if replaced else None
             try:
-                if reason is None:
-                    self._truncate_wal(db)
+                if reason is None and self._truncate_wal(db):
+                    self._leave_wal_mode(db)
             finally:
                 self._db = None
                 self._reason = self._reason or "closed"
@@ -922,19 +924,33 @@ class ProjectStore:
             aside.name,
         )
 
-    def _truncate_wal(self, db: sqlite3.Connection) -> None:
+    def _leave_wal_mode(self, db: sqlite3.Connection) -> None:
+        """Make the closed project ``studio.sqlite3`` alone for those who only read it.
+
+        A read-only connection to a WAL store makes ``-shm`` and ``-wal`` and cannot remove
+        them, and a cloud client syncs them and a copy carries them. In the rollback
+        journal mode a reader makes nothing. The owner asks for WAL again when it opens.
+        Best effort: with a reader open the change is refused, and the store stays as it is.
+        """
+        try:
+            db.execute("PRAGMA journal_mode = DELETE")
+        except sqlite3.OperationalError:
+            log.info("%s stays in WAL mode: a reader has it open", self.path)
+
+    def _truncate_wal(self, db: sqlite3.Connection) -> bool:
         # The connection's busy timeout (10 s) applies to each of the tries below while a
         # reader holds an older snapshot: twenty tries then took more than three minutes.
         db.execute(f"PRAGMA busy_timeout = {_CLOSE_BUSY_MS}")
         for _ in range(_CLOSE_TRIES):
             if not db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
-                return
+                return True
             time.sleep(_CLOSE_PAUSE)
         log.warning(
             "The write-ahead log of %s could not be truncated because a reader holds "
             "it: the project is not studio.sqlite3 alone until it is closed again",
             self.path,
         )
+        return False
 
 
 def _lineage(db: sqlite3.Connection) -> str:

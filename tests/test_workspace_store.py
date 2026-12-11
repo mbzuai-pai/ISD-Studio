@@ -76,6 +76,20 @@ def digest(folder: Path) -> str:
     return hashlib.sha256(db_path(folder).read_bytes()).hexdigest()
 
 
+def dump(folder: Path) -> str:
+    """Everything the store holds, as SQL, whatever its journal mode."""
+    with closing(
+        sqlite3.connect(f"{db_path(folder).as_uri()}?mode=ro", uri=True)
+    ) as db:
+        return "\n".join(db.iterdump())
+
+
+def make_wal(folder: Path) -> None:
+    """A store that is in WAL mode while no one has it open, as a crashed owner leaves it."""
+    with closing(raw(folder)) as db:
+        assert db.execute("PRAGMA journal_mode = WAL").fetchone()[0] == "wal"
+
+
 def commit_one(store: ProjectStore, op: str = "files.changed") -> None:
     with store.transaction(STUDIO, op):
         pass
@@ -528,12 +542,14 @@ def test_a_failed_upgrade_changes_nothing(
     folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ProjectStore.open_owner(folder, lock).close()
-    before = digest(folder)
+    before = dump(folder)
     step = Migration(2, "CREATE TABLE a (x);\nCREATE TABLE a (x);", 1)
     monkeypatch.setattr(store_module, "MIGRATIONS", (*store_module.MIGRATIONS, step))
     with pytest.raises(sqlite3.OperationalError):
         ProjectStore.open_owner(folder, lock)
-    assert digest(folder) == before
+    assert (
+        dump(folder) == before
+    )  # opening asks for WAL again, which is not the content
 
 
 def test_a_script_must_end_with_a_complete_statement() -> None:
@@ -689,7 +705,8 @@ def test_an_owner_killed_in_a_write_with_a_wal_leaves_every_commit_readable(
 def test_a_journal_mode_that_cannot_be_changed_yet_is_waited_for_then_given_up(
     folder: Path, lock: OwnerLock, caplog: pytest.LogCaptureFixture
 ) -> None:
-    ProjectStore.open_owner(folder, lock).close()  # a WAL store
+    ProjectStore.open_owner(folder, lock).close()
+    make_wal(folder)
     reader = sqlite3.connect(
         store_module._uri(db_path(folder), "ro"), uri=True, isolation_level=None
     )
@@ -715,6 +732,7 @@ def test_a_journal_mode_change_that_waits_a_moment_for_a_reader_still_happens(
     import threading
 
     ProjectStore.open_owner(folder, lock).close()
+    make_wal(folder)
     reader = sqlite3.connect(
         store_module._uri(db_path(folder), "ro"),
         uri=True,
@@ -1001,3 +1019,47 @@ def test_a_commit_is_synced_before_it_is_acknowledged_in_either_journal_mode(
     assert network.journal_mode == "delete" and network.synchronous == 2
     network.close()
     held.release()
+
+
+def store_files(folder: Path) -> list[str]:
+    return sorted(
+        p.name for p in (folder / ".isd").iterdir() if p.name.startswith("studio")
+    )
+
+
+def test_reading_a_closed_project_leaves_nothing_behind(
+    folder: Path, lock: OwnerLock
+) -> None:
+    store = ProjectStore.open_owner(folder, lock)
+    commit_one(store)
+    store.close()
+    before = db_path(folder).read_bytes()
+    for _ in range(2):
+        assert peek(folder) is not None
+        reader = ProjectStore.open_reader(folder)
+        assert reader.rev == 1 and reader.state()[0] == 0
+    # A cloud client syncs these files and a copy carries them: a closed project's state
+    # is studio.sqlite3 alone, whoever has looked at it.
+    assert store_files(folder) == ["studio.sqlite3"]
+    assert db_path(folder).read_bytes() == before
+    again = ProjectStore.open_owner(folder, lock)  # and the next owner has WAL again
+    assert again.journal_mode == "wal" and again.rev == 1
+    commit_one(again)
+    again.close()
+    assert store_files(folder) == ["studio.sqlite3"]
+
+
+def test_a_reader_that_is_open_keeps_the_log_and_the_next_close_cleans_up(
+    folder: Path, lock: OwnerLock
+) -> None:
+    store = ProjectStore.open_owner(folder, lock)
+    commit_one(store)
+    reader = sqlite3.connect(
+        store_module._uri(db_path(folder), "ro"), uri=True, isolation_level=None
+    )
+    reader.execute("SELECT COUNT(*) FROM revisions").fetchone()
+    store.close()  # still a reader: the journal mode cannot change, and nothing fails
+    reader.close()
+    again = ProjectStore.open_owner(folder, lock)
+    again.close()
+    assert store_files(folder) == ["studio.sqlite3"]
