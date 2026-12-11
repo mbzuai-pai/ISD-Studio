@@ -39,6 +39,7 @@ from isd_studio.workspace.words import Said, who
 
 __all__ = [
     "LOCK_FILE",
+    "FileLock",
     "IdentityLock",
     "LockFileRefused",
     "LockUnavailable",
@@ -53,7 +54,7 @@ _REGION: Final = 1 << 30  # where the Windows lock sits: past any text the file 
 _RETRIES: Final = 4  # a probe by read_owner holds the lock for an instant
 _PAUSE: Final = 0.02
 _HELD: set[int] = set()  # the descriptors this process holds a lock on
-_LOCKS: "weakref.WeakSet[OwnerLock]" = weakref.WeakSet()  # the locks that hold one
+_LOCKS: "weakref.WeakSet[OwnerLock | FileLock]" = weakref.WeakSet()  # those holding one
 _TEXT: Final = 4096  # the owner's text is a few dozen bytes; read no more than this
 
 
@@ -439,3 +440,64 @@ class IdentityLock(OwnerLock):
         # Not empty, and no two alike: a tool that links identical files would otherwise make
         # one file of all of them, and a lock file with other names is refused.
         return json.dumps({"project": self.uuid}).encode()
+
+
+class FileLock:
+    """An advisory lock on a file of its own, for work that one process at a time may do.
+
+    It is the same operating-system lock as the owner's: released by the system when the
+    process dies, and in conflict between two handles of one process. The file stays where
+    it is, empty. Unlike ``OwnerLock`` it can wait. A file system that has no locks raises
+    :class:`LockUnavailable`, which is not a timeout. A child that this process forks does
+    not keep the lock alive: it closes its copy of the descriptor.
+    """
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._descriptor: int | None = None
+
+    @property
+    def held(self) -> bool:
+        return self._descriptor is not None
+
+    def acquire(self, timeout: float = 0.0) -> None:
+        """Take the lock, waiting up to ``timeout`` seconds; raise ``TimeoutError``."""
+        if self._descriptor is not None:
+            raise RuntimeError(f"This handle already holds {self.path}")
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        descriptor = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
+        deadline = time.monotonic() + timeout
+        try:
+            while not _try_lock(descriptor):
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(f"{self.path} is locked by another process")
+                time.sleep(_PAUSE)
+        except BaseException:
+            os.close(descriptor)
+            raise
+        _HELD.add(descriptor)
+        _LOCKS.add(self)
+        self._descriptor = descriptor
+
+    def release(self) -> None:
+        if self._descriptor is None:
+            return
+        descriptor, self._descriptor = self._descriptor, None
+        _HELD.discard(descriptor)
+        _LOCKS.discard(self)
+        try:
+            _unlock(descriptor)
+        finally:
+            os.close(descriptor)
+
+    def __enter__(self) -> Self:
+        self.acquire()
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        self.release()

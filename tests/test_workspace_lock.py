@@ -14,6 +14,7 @@ import pytest
 
 from isd_studio.workspace import lock as lock_module
 from isd_studio.workspace.lock import (
+    FileLock,
     LockFileRefused,
     LockUnavailable,
     NotOwner,
@@ -178,6 +179,58 @@ def test_a_worker_the_owner_started_does_not_keep_the_lock_alive(folder: Path) -
             os.kill(worker, signal.SIGKILL)
         except ProcessLookupError:
             pass
+
+
+FILE_HOLD = (
+    "import sys, time\n"
+    "from pathlib import Path\n"
+    "from isd_studio.workspace.lock import FileLock\n"
+    "lock = FileLock(Path(sys.argv[1]))\n"
+    "lock.acquire()\n"
+    "print('held', flush=True)\n"
+    "time.sleep(120)\n"
+)
+
+
+def test_a_file_lock_excludes_another_handle_until_it_is_released(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "a" / "b" / "work.lock"  # the folders are made
+    first, second = FileLock(path), FileLock(path)
+    first.acquire()
+    assert first.held and not second.held
+    started = time.monotonic()
+    with pytest.raises(TimeoutError, match="locked"):
+        second.acquire(timeout=0.2)
+    assert time.monotonic() - started >= 0.2 and not second.held
+    with pytest.raises(RuntimeError, match="already holds"):
+        first.acquire()
+    first.release()
+    first.release()  # twice is fine
+    second.acquire()
+    assert second.held
+    second.release()
+    assert path.exists() and path.read_bytes() == b""
+
+
+def test_a_file_lock_waits_for_its_holder_and_a_killed_holder_frees_it(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "work.lock"
+    child = subprocess.Popen(
+        [sys.executable, "-c", FILE_HOLD, str(path)], stdout=subprocess.PIPE, text=True
+    )
+    try:
+        assert child.stdout is not None and child.stdout.readline().strip() == "held"
+        with pytest.raises(TimeoutError):
+            FileLock(path).acquire(timeout=0.1)
+        child.send_signal(signal.SIGKILL)
+        child.wait(timeout=30)
+        with FileLock(path) as lock:  # the system released it with the process
+            assert lock.held
+    finally:
+        child.kill()
+        child.wait()
 
 
 # The lock file is Studio's own, not whatever `.isd/lock` points at ------------------------
@@ -520,3 +573,92 @@ def test_a_junction_where_the_isd_folder_belongs_is_refused_by_the_lock(
         OwnerLock(folder).acquire()
     with pytest.raises(NotADirectoryError, match="link or a file"):
         read_owner(folder)
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs fork")
+def test_a_forked_child_of_a_file_lock_holder_does_not_keep_the_lock_alive(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "work.lock"
+    script = (
+        "import os, sys, time\n"
+        "from pathlib import Path\n"
+        "from isd_studio.workspace.lock import FileLock\n"
+        "lock = FileLock(Path(sys.argv[1]))\n"
+        "lock.acquire()\n"
+        "child = os.fork()\n"
+        "if child == 0:\n"
+        "    time.sleep(60)\n"
+        "    os._exit(0)\n"
+        "print(child, flush=True)\n"
+        "time.sleep(120)\n"
+    )
+    holder = subprocess.Popen(
+        [sys.executable, "-c", script, str(path)], stdout=subprocess.PIPE, text=True
+    )
+    assert holder.stdout is not None
+    forked = int(holder.stdout.readline())
+    try:
+        with pytest.raises(TimeoutError):  # the holder has it
+            FileLock(path).acquire(timeout=0.1)
+        os.kill(holder.pid, signal.SIGKILL)
+        holder.wait()
+        os.kill(forked, 0)  # the forked child is still running
+        lock = FileLock(path)
+        lock.acquire(timeout=5)  # a copy of the descriptor does not hold it
+        lock.release()
+    finally:
+        try:
+            os.kill(forked, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs fork")
+def test_a_forked_child_that_releases_a_file_lock_does_not_touch_a_file_of_its_own(
+    tmp_path: Path,
+) -> None:
+    """As for the owner's lock: the child forgot its copy of the lock with its descriptor, and
+    a ``release()`` that it reaches must not unlock or close what now has that number."""
+    lock = FileLock(tmp_path / "work.lock")
+    lock.acquire()
+    number = lock._descriptor
+    assert number is not None
+    mine = tmp_path / "childs-file.txt"
+    child = os.fork()
+    if child == 0:
+        code = 1
+        try:
+            descriptor = os.open(mine, os.O_RDWR | os.O_CREAT, 0o600)
+            os.dup2(descriptor, number)
+            os.write(number, b"the child's data")
+            lock.release()
+            os.write(number, b" and more")  # the number is still the child's file
+            code = 0
+        finally:
+            os._exit(code)
+    _, status = os.waitpid(child, 0)
+    assert os.waitstatus_to_exitcode(status) == 0
+    assert mine.read_text() == "the child's data and more"
+    assert lock.held
+    with pytest.raises(TimeoutError):  # the parent still has it
+        FileLock(tmp_path / "work.lock").acquire(timeout=0.1)
+    lock.release()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the POSIX lock")
+@pytest.mark.parametrize("code", [errno.ENOTSUP, errno.ENOLCK])
+def test_a_file_lock_on_a_file_system_without_locks_says_so_and_does_not_wait(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int
+) -> None:
+    import fcntl
+
+    def refuse(descriptor: int, operation: int) -> None:
+        raise OSError(code, os.strerror(code))
+
+    monkeypatch.setattr(fcntl, "flock", refuse)
+    lock = FileLock(tmp_path / "work.lock")
+    started = time.monotonic()
+    with pytest.raises(LockUnavailable, match=os.strerror(code)):
+        lock.acquire(timeout=30)
+    assert time.monotonic() - started < 5 and not lock.held
