@@ -1366,3 +1366,16 @@ def test_the_marker_is_written_whole_under_another_name_before_anything_else_is_
     assert seen == [
         ("migrating.json.part", "migrating.json", [".isd", ".isd/migrating.json.part"])
     ]
+
+
+@pytest.mark.parametrize("where", ["", "Projects", "migration", "a/b"])
+def test_a_folder_inside_the_data_folder_is_refused_before_anything_is_made(
+    v1: V1Data, where: str
+) -> None:
+    parent = v1.data_dir / where if where else v1.data_dir
+    installation_id(v1.data_dir)  # made by the first Migrator of any data folder
+    before = tree_hashes(v1.data_dir)
+    with pytest.raises(MigrationError, match="inside Studio's data folder"):
+        migrate(v1, parent)
+    assert tree_hashes(v1.data_dir) == before  # not a folder, not a lock file
+    assert Registry(v1.data_dir).entry(v1.ids["alpha"]) is None

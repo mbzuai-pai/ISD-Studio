@@ -215,6 +215,21 @@ def _at_one_path(listed: Path, folder: Path) -> bool:
     ) == _folded(str(folder.parent))
 
 
+def inside_data_folder(folder: Path, data_dir: Path) -> bool:
+    """Whether ``folder`` is the data folder or in it, after links are followed."""
+    resolved = folder.expanduser().resolve()
+    data = data_dir.expanduser().resolve()
+    return resolved == data or data in resolved.parents
+
+
+def parent_inside_data_message(folder: Path, data_dir: Path) -> str:
+    return (
+        f"{folder} is inside Studio's data folder, {data_dir}: the folder for migrated "
+        "projects must be outside it, because deleting or backing up the data folder "
+        "would delete or leave out the projects. Choose another folder"
+    )
+
+
 class Registry:
     """The registry of one data directory. Each call opens its own connection."""
 
@@ -423,7 +438,14 @@ class Registry:
         return None if row is None else Path(row["value"])
 
     def set_migration_parent(self, folder: Path | None) -> None:
-        """Choose the folder that version 1.0 projects are migrated into; None clears it."""
+        """Choose the folder that version 1.0 projects are migrated into; None clears it.
+
+        A folder inside the data folder is refused: the data folder is what a person deletes
+        "to remove everything" or backs up as one thing, and a project folder in it is lost
+        or left out with it, which is what moving projects out of it was for.
+        """
+        if folder is not None and inside_data_folder(folder, self.data_dir):
+            raise RegistryError(parent_inside_data_message(folder, self.data_dir))
         with self._connect(write=True) as db:
             if folder is None:
                 db.execute("DELETE FROM registry_meta WHERE key = 'migration_parent'")

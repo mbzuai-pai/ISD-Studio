@@ -92,7 +92,13 @@ from isd_studio.workspace.projectfile import (
     write_info,
 )
 from isd_studio.workspace.projects import folder_name
-from isd_studio.workspace.registry import Entry, Registry, UnknownProject
+from isd_studio.workspace.registry import (
+    Entry,
+    Registry,
+    UnknownProject,
+    inside_data_folder,
+    parent_inside_data_message,
+)
 from isd_studio.workspace.store import ProjectStore, StoreError, Transaction, peek
 
 __all__ = [
@@ -227,6 +233,11 @@ class Migrator:
         name = self.registry.v1_project(project_id)
         if name is None:
             raise UnknownProject(f"Project {project_id} does not exist")
+        if inside_data_folder(parent, self.data_dir):
+            raise MigrationError(
+                f"Project {project_id} was not migrated: "
+                + parent_inside_data_message(parent, self.data_dir)
+            )
         self._refuse_while_v1_runs()
         lock = FileLock(self.data_dir / LOCK_FOLDER / f"{project_id}.lock")
         try:

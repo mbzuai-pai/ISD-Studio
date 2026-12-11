@@ -15,6 +15,7 @@ from isd_studio.workspace import registry as registry_module
 from isd_studio.workspace.registry import (
     FolderTaken,
     Registry,
+    RegistryError,
     RegistryReadOnly,
     RegistryStep,
     UnknownProject,
@@ -777,3 +778,23 @@ def test_the_registry_says_whether_this_studio_may_write_it(
     assert isinstance(refusal, RegistryReadOnly)
     assert (refusal.needs, refusal.have) == (99, registry_schema_version())
     assert [e.name for e in registry.entries()] == ["Alpha"]  # asking changed nothing
+
+
+def test_a_folder_for_migrated_projects_inside_the_data_folder_is_refused(
+    tmp_path: Path,
+) -> None:
+    data = tmp_path / "data"
+    registry = Registry(data)
+    registry.set_migration_parent(tmp_path / "Projects")
+    link = tmp_path / "link-into-data"
+    data.mkdir(exist_ok=True)
+    link.symlink_to(data, target_is_directory=True)
+    for inside in (data, data / "Projects", data / "a" / "b", link, link / "Projects"):
+        with pytest.raises(RegistryError, match="inside Studio's data folder"):
+            registry.set_migration_parent(inside)
+    assert registry.migration_parent() == (tmp_path / "Projects").resolve()  # unchanged
+    for outside in (tmp_path / "data-2", tmp_path / "datafolder", tmp_path):
+        registry.set_migration_parent(
+            outside
+        )  # a name that only starts the same is fine
+        assert registry.migration_parent() == outside.resolve()
