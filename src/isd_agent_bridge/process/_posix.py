@@ -246,8 +246,8 @@ def command_groups_below(root: int, table: list[ProcessRow] | None = None) -> se
     """The groups, other than ``root``'s own, that hold a process below ``root``.
 
     A Codex command runs in a group of its own, so it is not reached by signalling the
-    app-server's group. This is the scan that finds it when its ``processId`` is not known
-    (ADR 0002, section 3).
+    app-server's group. This is the scan that finds it; the command's ``processId`` is not
+    used (ADR 0002, section 3, as ADR 0005 proposes to change it).
     """
     rows = table if table is not None else process_table()
     own = next((r.pgid for r in rows if r.pid == root), None)
