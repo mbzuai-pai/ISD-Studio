@@ -784,6 +784,9 @@ test.describe("reference chips and peeks", () => {
 	test("after Escape a hover peek stays closed until the pointer has left and come back", async ({
 		page,
 	}) => {
+		// The page's own clock, which runs as usual and can be jumped forward: a pause is a jump over the time in which a timer
+		// that was set would fire, and not a stretch of real time that a busy machine can stretch or squeeze.
+		await page.clock.install();
 		await openGallery(page);
 		const chip = section(page, DARK, "Reference chips").getByRole("button", {
 			name: "RNA-007:35–52",
@@ -792,7 +795,7 @@ test.describe("reference chips and peeks", () => {
 		await expect(tooltip(page)).toBeVisible();
 		await page.keyboard.press("Escape");
 		await expect(tooltip(page)).toHaveCount(0);
-		await page.waitForTimeout(600);
+		await page.clock.fastForward(600);
 		await expect(tooltip(page)).toHaveCount(0);
 		// A pixel of movement inside the chip is not the pointer having come back.
 		const box = await chip.boundingBox();
@@ -800,7 +803,7 @@ test.describe("reference chips and peeks", () => {
 		await page.mouse.move(box.x + box.width / 2 + 1, box.y + box.height / 2, {
 			steps: 2,
 		});
-		await page.waitForTimeout(500);
+		await page.clock.fastForward(500);
 		await expect(tooltip(page)).toHaveCount(0);
 		await page.mouse.move(2, 2, { steps: 4 });
 		await chip.hover();
