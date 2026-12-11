@@ -15,6 +15,16 @@ def private_data_directory(
     """
     data = tmp_path_factory.mktemp("studio-data")
     monkeypatch.setenv("ISD_STUDIO_DATA_DIR", str(data))
+
+    def refuse() -> Path:
+        raise AssertionError(
+            "A test reached the real data folder: it unset ISD_STUDIO_DATA_DIR or "
+            "asked for the default. Give the test a temporary folder."
+        )
+
+    # A test that removes the variable fails here instead of using the account's own
+    # data. Only the function in isd_studio.paths is replaced.
+    monkeypatch.setattr("isd_studio.paths.default_data_directory", refuse)
     return data
 
 
