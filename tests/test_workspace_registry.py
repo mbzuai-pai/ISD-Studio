@@ -122,6 +122,7 @@ def test_forgetting_keeps_the_row_the_integer_and_the_folder(
     assert registry.by_uuid(UUID_A) == forgotten  # identity still finds it
     assert (where / "keep.txt").read_text() == "the person's file"
     assert [p["id"] for p in workspace.list_projects()] == [entry.project_id]
+    assert registry.listing() == []  # what a client lists leaves it out
     # The same folder registers again under the same integer.
     again = registry.relocate(entry.project_id, where)
     assert not again.forgotten and again.project_id == entry.project_id
@@ -297,6 +298,26 @@ def test_a_project_of_v1_is_known_by_its_integer(registry: Registry) -> None:
         db.execute("INSERT INTO projects(id, name) VALUES (4, 'from v1')")
     assert registry.v1_project(4) == "from v1" and registry.v1_project(5) is None
     assert registry.entry(4) is None  # known to v1, not registered
+
+
+def test_the_listing_is_version_1s_table_without_the_forgotten_ones(
+    private_data_directory: Path, tmp_path: Path
+) -> None:
+    registry = Registry(private_data_directory)
+    assert registry.listing() == []
+    old = workspace.create_project("From version 1.0")[
+        "id"
+    ]  # no registry row: not migrated
+    made = registry.new_project("Alpha", UUID_A, folder(tmp_path, "a"), "k7m2q9xd")
+    other = registry.new_project("Beta", UUID_B, folder(tmp_path, "b"), "abcdefgh")
+    assert registry.listing() == [
+        (old, "From version 1.0"),
+        (made.project_id, "Alpha"),
+        (other.project_id, "Beta"),
+    ]
+    registry.rename(made.project_id, "Gamma")
+    registry.forget(other.project_id)
+    assert registry.listing() == [(old, "From version 1.0"), (made.project_id, "Gamma")]
 
 
 def test_a_rename_leaves_every_v1_row(

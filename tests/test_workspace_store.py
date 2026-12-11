@@ -4135,3 +4135,59 @@ def test_a_read_that_starts_while_a_close_waits_costs_the_next_owner_nothing(
     assert following.check() is None and the_log(folder).exists()
     assert "during" in following.snapshot().state
     following.close()
+
+
+# What version 1's routes read and write with ------------------------------------------
+
+
+def test_read_gives_one_snapshot_of_the_committed_state_and_cannot_write(
+    store: ProjectStore,
+) -> None:
+    commit_one(store)
+    with store.read() as db:
+        before = db.execute("SELECT COUNT(*) FROM revisions").fetchone()[0]
+        commit_one(store)  # a commit while the block is open is not seen by it
+        assert db.execute("SELECT COUNT(*) FROM revisions").fetchone()[0] == before
+        with pytest.raises(sqlite3.OperationalError):
+            db.execute("DELETE FROM state")
+    with store.read() as db:
+        assert db.execute("SELECT COUNT(*) FROM revisions").fetchone()[0] == before + 1
+
+
+def test_read_works_for_a_reader_and_a_closed_store_starts_none(
+    folder: Path, lock: OwnerLock
+) -> None:
+    owner = ProjectStore.open_owner(folder, lock)
+    with owner.transaction(STUDIO, "files.changed") as tx:
+        tx.db.execute(
+            "INSERT INTO datasets(name, source, version, file) VALUES ('a', 'a', 'v', 'f')"
+        )
+    reader = ProjectStore.open_reader(folder)
+    try:
+        for each in (owner, reader):
+            with each.read() as db:
+                assert db.execute("SELECT name FROM datasets").fetchall()[0][0] == "a"
+        owner.close()
+        with pytest.raises(StoreReadOnly) as refused, owner.read():
+            pass
+        assert refused.value.code == "closed"
+        with reader.read() as db:  # the reader's store is its own, and still open
+            assert db.execute("SELECT COUNT(*) FROM datasets").fetchone()[0] == 1
+    finally:
+        reader.close()
+
+
+def test_a_transaction_knows_the_version_its_revision_will_have(
+    store: ProjectStore,
+) -> None:
+    with store.transaction(STUDIO, "files.changed") as tx:
+        assert tx.pending_version() == f"r1.{store.lineage}"
+    with store.transaction(STUDIO, "files.changed") as tx:
+        assert tx.pending_version() == f"r2.{store.lineage}"
+    assert store.version == f"r2.{store.lineage}"
+
+
+def test_the_timestamp_is_utc_to_the_millisecond() -> None:
+    assert re.fullmatch(
+        r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}\+00:00", store_module.timestamp()
+    )

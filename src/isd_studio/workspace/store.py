@@ -163,6 +163,7 @@ __all__ = [
     "new_lineage",
     "peek",
     "schema_version",
+    "timestamp",
 ]
 
 log = logging.getLogger(__name__)
@@ -375,7 +376,8 @@ def _json(value: object) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
 
 
-def _now() -> str:
+def timestamp() -> str:
+    """The time as the store writes it: ISO 8601, UTC, to the millisecond."""
     return datetime.now(UTC).isoformat(timespec="milliseconds")
 
 
@@ -1057,6 +1059,15 @@ class Transaction:
             {"uri": uri} if label is None else {"uri": uri, "label": label}
         )
 
+    def pending_version(self) -> str:
+        """The version this transaction's revision will have, ``r<rev>.<lineage>``, for a
+        reference to what it changes. The transaction holds the write lock, so no other
+        revision can come first."""
+        rev = self.db.execute(
+            "SELECT COALESCE(MAX(rev), 0) + 1 FROM revisions"
+        ).fetchone()[0]
+        return format_revision(int(rev), _lineage(self.db))
+
     def save_command(
         self, command_id: str, digest: str, status: str, result: dict[str, Any]
     ) -> None:
@@ -1304,7 +1315,7 @@ class ProjectStore:
                     db.execute(
                         "INSERT INTO meta(key, value) VALUES ('lineage', ?), "
                         "('created', ?), ('state_rev', '0')",
-                        (new_lineage(), _now()),
+                        (new_lineage(), timestamp()),
                     )
         except BaseException:
             db.execute("ROLLBACK")
@@ -1365,6 +1376,17 @@ class ProjectStore:
                 yield db
             finally:
                 db.execute("COMMIT")
+
+    @contextmanager
+    def read(self) -> Iterator[sqlite3.Connection]:
+        """A read-only connection on the committed state, one snapshot for the block.
+
+        It works for the owner and for a reader alike; a store that was closed starts
+        none (:class:`StoreReadOnly`, ``closed``). Plain SQL on the content tables; nothing
+        it does can write.
+        """
+        with self._snapshot() as db:
+            yield db
 
     @property
     def lineage(self) -> str:
@@ -1715,7 +1737,7 @@ class ProjectStore:
             waiting = tx._command is not None and _is_waiting(db, *tx._command[:2])
             listed = tx.refs[:REVISION_REF_CAP]
             more = len(tx.refs) - len(listed)
-            now = _now()
+            now = timestamp()
             cursor = db.execute(
                 "INSERT INTO revisions"
                 "(time, actor, command, op, refs, more, observed_actor) "
@@ -1808,7 +1830,7 @@ class ProjectStore:
             db.execute(
                 "INSERT INTO commands(id, digest, status, rev, result, time) "
                 "VALUES (?, ?, ?, NULL, ?, ?)",
-                (command_id, digest, status, _json(result), _now()),
+                (command_id, digest, status, _json(result), timestamp()),
             )
 
     def set_lineage(self, lineage: str) -> None:

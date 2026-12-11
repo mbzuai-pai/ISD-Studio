@@ -489,6 +489,19 @@ class Registry:
         ours = registry_schema_version()
         return RegistryReadOnly(writers_from, ours) if writers_from > ours else None
 
+    def listing(self) -> list[tuple[int, str]]:
+        """Every project a client may use, by integer: the ``projects`` table that version
+        1.0 lists from, without the projects that were forgotten, under the name a rename
+        gave (the registry's own column; version 1.0's row is never updated). Projects of
+        version 1.0 that have not been migrated are in it, so listing never migrates one."""
+        with self._connect(write=False) as db:
+            rows = db.execute(
+                "SELECT p.id, COALESCE(r.name, p.name) AS name FROM projects p "
+                "LEFT JOIN project_registry r ON r.project_id = p.id "
+                "WHERE r.state IS NULL OR r.state != 'forgotten' ORDER BY p.id"
+            ).fetchall()
+        return [(int(row["id"]), str(row["name"])) for row in rows]
+
     def migration_parent(self) -> Path | None:
         """The folder the person chose for migrated projects, or None."""
         with self._connect(write=False) as db:
