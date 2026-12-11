@@ -289,6 +289,13 @@ class Project:
             if self.lock is not None:
                 self.lock.release()
 
+    def release_lock(self) -> None:
+        """Release the lock of a project this Studio can only read, and say why it does."""
+        self._reason = self.store.read_only_reason or self._reason
+        lock, self.lock = self.lock, None
+        if lock is not None:
+            lock.release()
+
 
 class Projects:
     """The projects of one data directory, as one service holds them."""
@@ -485,6 +492,11 @@ class Projects:
         except BaseException:
             lock.release()
             raise
+        if not project.store.owner:
+            # A store that a newer Studio made: this one writes nothing here, and holding the
+            # lock would leave a newer Studio on this computer with nothing but a read.
+            project.release_lock()
+            return project
         self._live[project.project_id] = project  # only an owned project is kept open
         return project
 

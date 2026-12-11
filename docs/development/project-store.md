@@ -50,7 +50,7 @@ A copy, a restore and a move are found when a folder is opened. The writes are o
   - A forgotten project is no copy source: after `forget`, a copy that is opened first takes the forgotten project's integer and lineage (`moved`), and the original is then the copy. It is the same rule, and no registration protects a folder the person said to forget.
   - Opening the other folder first, or `locate`, puts the identity where the person wants it.
 
-A folder whose `project.json` says it was made by a newer format, or whose store a newer Studio made and an older one may not write, opens read-only and nothing is reconciled. A newer folder that is not registered is refused (`ProjectTooNew`), because registering it needs the lineage rules of the newer format.
+A folder whose `project.json` says it was made by a newer format, or whose store a newer Studio made and an older one may not write, opens read-only and nothing is reconciled, and an older Studio does not hold the lock of a store it cannot write (the reason is `newer`, `owner_info` is none), so a newer Studio on the same computer can own it. A newer folder that is not registered is refused (`ProjectTooNew`), because registering it needs the lineage rules of the newer format.
 
 ## Two processes on one project
 

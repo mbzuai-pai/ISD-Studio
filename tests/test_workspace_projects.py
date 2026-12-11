@@ -679,10 +679,12 @@ def test_a_store_a_newer_studio_made_opens_read_only_and_is_not_changed(
         (project.folder / ".isd" / "studio.sqlite3").read_bytes()
     ).digest()
     again = projects.open(project.folder)
-    assert (
-        not again.owner and again.read_only_reason == "newer" and again.lock is not None
-    )
+    assert not again.owner and again.read_only_reason == "newer" and again.lock is None
     assert again.store.rev == 1 and again.events == []  # nothing was reconciled
+    assert read_owner(project.folder) is None  # and the project is not held
+    newer = OwnerLock(project.folder)  # a newer Studio on this computer may own it
+    newer.acquire(port=4300)
+    newer.release()
     projects.close()
     after = hashlib.sha256(
         (project.folder / ".isd" / "studio.sqlite3").read_bytes()
