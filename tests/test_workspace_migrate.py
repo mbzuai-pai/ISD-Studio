@@ -6,6 +6,7 @@ version 1.0's files before and after: the queue and the artifact files byte for 
 """
 
 import csv
+import errno
 import hashlib
 import json
 import os
@@ -820,3 +821,20 @@ def test_a_version_1_service_stops_the_first_use_with_nothing_changed(
     finally:
         projects.close()
     assert not parent.exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the POSIX lock")
+@pytest.mark.parametrize("code", [errno.ENOTSUP, errno.ENOLCK])
+def test_a_data_directory_without_locks_is_a_migration_error_and_changes_nothing(
+    v1: V1Data, parent: Path, monkeypatch: pytest.MonkeyPatch, code: int
+) -> None:
+    import fcntl
+
+    def refuse(descriptor: int, operation: int) -> None:
+        raise OSError(code, os.strerror(code))
+
+    monkeypatch.setattr(fcntl, "flock", refuse)
+    with pytest.raises(MigrationError, match=os.strerror(code)):
+        migrate(v1, parent)
+    assert folders(parent) == []
+    assert Registry(v1.data_dir).entry(v1.ids["alpha"]) is None

@@ -70,7 +70,7 @@ from isd_studio.workspace.legacy import (
     LegacyProject,
     LegacyReader,
 )
-from isd_studio.workspace.lock import FileLock, OwnerLock
+from isd_studio.workspace.lock import FileLock, LockUnavailable, OwnerLock
 from isd_studio.workspace.projectfile import (
     ISD_FOLDER,
     ProjectFileError,
@@ -208,6 +208,10 @@ class Migrator:
         except TimeoutError as exc:
             raise MigrationError(
                 f"Project {project_id} is being migrated by another process"
+            ) from exc
+        except LockUnavailable as exc:  # the data directory's file system has no locks
+            raise MigrationError(
+                f"Project {project_id} was not migrated: {exc}"
             ) from exc
         try:
             existing = self.registry.entry(project_id)
