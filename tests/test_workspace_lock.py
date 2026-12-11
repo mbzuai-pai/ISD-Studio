@@ -445,3 +445,15 @@ def test_a_readers_probe_that_holds_the_lock_for_an_instant_does_not_refuse_an_o
         timer.join()
         os.close(probe)
         lock.release()
+
+
+def test_a_junction_where_the_isd_folder_belongs_is_refused_by_the_lock(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Python 3.11 reports a Windows junction as a folder; ``is_link_or_junction`` says what it
+    is, and the lock refuses it as it refuses a link. Run only by the stand-in here."""
+    monkeypatch.setattr(lock_module, "is_link_or_junction", lambda status: True)
+    with pytest.raises(NotADirectoryError, match="link or a file"):
+        OwnerLock(folder).acquire()
+    with pytest.raises(NotADirectoryError, match="link or a file"):
+        read_owner(folder)

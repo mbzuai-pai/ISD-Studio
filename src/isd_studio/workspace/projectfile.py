@@ -17,6 +17,7 @@ import os
 import re
 import secrets
 import stat
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
@@ -30,6 +31,7 @@ __all__ = [
     "ProjectFileError",
     "ProjectInfo",
     "create_layout",
+    "is_link_or_junction",
     "isd_folder",
     "project_json",
     "read_info",
@@ -44,6 +46,7 @@ FORMAT: Final = 1
 GITIGNORE: Final = "*\n"
 _UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _TEMPORARY = ".project-*.tmp"
+_WINDOWS: Final = sys.platform == "win32"  # a name of its own, so a test can say it is
 
 
 class ProjectFileError(RuntimeError):
@@ -98,9 +101,34 @@ def create_layout(folder: Path) -> Path:
     return root
 
 
+def is_link_or_junction(status: os.stat_result) -> bool:
+    """Whether an ``lstat`` result is a symbolic link, or on Windows a junction.
+
+    Python 3.11 reports a junction as a folder: ``S_ISLNK`` is false for it. On Windows the
+    tag of the reparse point says what it is (``st_reparse_tag``, which is there when
+    ``st_file_attributes`` has ``FILE_ATTRIBUTE_REPARSE_POINT``; the ``stat`` names
+    ``IO_REPARSE_TAG_SYMLINK`` and ``IO_REPARSE_TAG_MOUNT_POINT``, new in 3.8). Only these two
+    tags are refused: a cloud folder's placeholders are reparse points too, and a project in
+    one must stay usable. The Windows branch is written to Python's documentation and has not
+    been executed; the tests give it a stand-in for the result.
+    """
+    if stat.S_ISLNK(status.st_mode):
+        return True
+    if not _WINDOWS:
+        return False
+    attributes = getattr(status, "st_file_attributes", 0)
+    if not attributes & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0):
+        return False
+    tags = {
+        getattr(stat, "IO_REPARSE_TAG_SYMLINK", None),
+        getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", None),
+    } - {None}
+    return getattr(status, "st_reparse_tag", None) in tags
+
+
 def _require_folder(root: Path) -> None:
-    mode = root.lstat().st_mode
-    if not stat.S_ISDIR(mode):
+    status = root.lstat()
+    if not stat.S_ISDIR(status.st_mode) or is_link_or_junction(status):
         raise ProjectFileError(f"{root} is a link or a file, not a folder")
 
 

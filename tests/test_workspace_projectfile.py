@@ -3,6 +3,7 @@
 import errno
 import json
 import os
+import stat
 from pathlib import Path
 from typing import Any
 
@@ -188,6 +189,88 @@ def test_a_link_in_place_of_the_folder_or_the_file_is_refused(tmp_path: Path) ->
     with pytest.raises(ProjectFileError, match="not a regular file"):
         read_info(other)
     assert real.read_text() == "{}"
+
+
+class FakeStatus:
+    """Stands in for the ``os.lstat`` result of a Windows folder: nobody can run one here."""
+
+    def __init__(
+        self, *, attributes: int | None = None, tag: int | None = None
+    ) -> None:
+        self.st_mode = stat.S_IFDIR | 0o755  # a junction is a folder to ``S_ISLNK``
+        if attributes is not None:
+            self.st_file_attributes = attributes
+        if tag is not None:
+            self.st_reparse_tag = tag
+
+
+# The names are Python's (``stat`` documents IO_REPARSE_TAG_SYMLINK, IO_REPARSE_TAG_MOUNT_POINT
+# and IO_REPARSE_TAG_APPEXECLINK, and FILE_ATTRIBUTE_REPARSE_POINT); a Windows run gives the
+# real values, and here they are only distinct numbers.
+REPARSE = 0x400
+SYMLINK_TAG, MOUNT_POINT_TAG, APPEXEC_TAG, CLOUD_TAG = (
+    0xA000000C,
+    0xA0000003,
+    0x8000001B,
+    0x9000001A,
+)
+
+
+@pytest.fixture
+def windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(projectfile, "_WINDOWS", True)
+    for name, value in (
+        ("FILE_ATTRIBUTE_REPARSE_POINT", REPARSE),
+        ("IO_REPARSE_TAG_SYMLINK", SYMLINK_TAG),
+        ("IO_REPARSE_TAG_MOUNT_POINT", MOUNT_POINT_TAG),
+    ):
+        monkeypatch.setattr(stat, name, value, raising=False)
+
+
+@pytest.mark.parametrize(
+    ("status", "refused"),
+    [
+        (FakeStatus(attributes=REPARSE, tag=MOUNT_POINT_TAG), True),  # a junction
+        (FakeStatus(attributes=REPARSE, tag=SYMLINK_TAG), True),  # a link to a folder
+        (FakeStatus(attributes=REPARSE, tag=CLOUD_TAG), False),  # a cloud placeholder
+        (
+            FakeStatus(attributes=REPARSE, tag=APPEXEC_TAG),
+            False,
+        ),  # another reparse point
+        (FakeStatus(attributes=REPARSE), False),  # no tag to read
+        (
+            FakeStatus(attributes=0, tag=MOUNT_POINT_TAG),
+            False,
+        ),  # a tag without the flag
+        (FakeStatus(), False),  # an ordinary folder
+    ],
+)
+def test_on_windows_only_a_junction_or_a_link_is_not_a_folder_to_use(
+    windows: None, status: FakeStatus, refused: bool
+) -> None:
+    """A cloud folder's placeholders are reparse points too: a project in one stays usable."""
+    assert projectfile.is_link_or_junction(status) is refused  # type: ignore[arg-type]
+
+
+def test_off_windows_a_reparse_point_means_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(projectfile, "_WINDOWS", False)
+    junction = FakeStatus(attributes=REPARSE, tag=MOUNT_POINT_TAG)
+    assert projectfile.is_link_or_junction(junction) is False  # type: ignore[arg-type]
+    link = os.lstat(".")  # a real status: a folder, not a link
+    assert projectfile.is_link_or_junction(link) is False
+
+
+def test_a_junction_where_the_isd_folder_belongs_is_refused_by_the_writer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / ".isd").mkdir()  # a folder to ``S_ISDIR``, as a junction is
+    monkeypatch.setattr(projectfile, "is_link_or_junction", lambda status: True)
+    with pytest.raises(ProjectFileError, match="not a folder"):
+        create_layout(tmp_path)
+    with pytest.raises(ProjectFileError, match="not a folder"):
+        write_info(tmp_path, uuid=UUID, name="A", installation=INSTALLATION)
 
 
 def test_a_file_where_the_folder_should_be_is_refused(tmp_path: Path) -> None:

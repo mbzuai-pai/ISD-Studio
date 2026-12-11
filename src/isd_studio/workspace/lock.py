@@ -14,7 +14,10 @@ is forked (``os.register_at_fork``), and the lock then ends with the process tha
 whether that child execs or not. On Windows it is a byte-range lock on one byte past any
 text the file will hold, so that readers can still read the text. The Windows branch is
 written to the documentation of ``msvcrt.locking`` and has not been run by the tests,
-which run on Ubuntu.
+which run on Ubuntu. Two things a run on Windows has to show: a region that another handle
+holds raises ``PermissionError`` from ``msvcrt.locking`` (it is read as "someone else owns
+it"), and a junction in place of ``.isd`` is refused (:func:`is_link_or_junction`, whose
+branch the tests give a stand-in for the ``lstat`` result).
 """
 
 import json
@@ -29,7 +32,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import Final, Self
 
-from isd_studio.workspace.projectfile import ISD_FOLDER
+from isd_studio.workspace.projectfile import ISD_FOLDER, is_link_or_junction
 
 __all__ = [
     "LOCK_FILE",
@@ -119,7 +122,8 @@ def _open(path: Path, flags: int) -> int:
     a pipe where the lock file belongs must be refused here, as ``projectfile`` refuses
     them for ``project.json``, and not be truncated or waited on.
     """
-    if not stat.S_ISDIR(path.parent.lstat().st_mode):
+    parent = path.parent.lstat()
+    if not stat.S_ISDIR(parent.st_mode) or is_link_or_junction(parent):
         raise NotADirectoryError(f"{path.parent} is a link or a file, not a folder")
     if sys.platform == "win32" and path.is_symlink():
         raise LockFileRefused(f"{path} is a link, not Studio's lock file")
