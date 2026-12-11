@@ -14,6 +14,8 @@ import sqlite3
 import subprocess
 import sys
 import threading
+import time
+import tracemalloc
 from collections.abc import Iterator
 from contextlib import closing
 from pathlib import Path
@@ -31,6 +33,7 @@ from legacy_data import (
 
 from isd_studio import service_secret
 from isd_studio.bench import dataset_fingerprint
+from isd_studio.workspace import migrate as migrate_module
 from isd_studio.workspace.legacy import LegacyReader
 from isd_studio.workspace.migrate import (
     STEPS,
@@ -39,7 +42,7 @@ from isd_studio.workspace.migrate import (
     Migrator,
     ServiceRunning,
 )
-from isd_studio.workspace.registry import Registry, UnknownProject
+from isd_studio.workspace.registry import Registry, RegistryError, UnknownProject
 from isd_studio.workspace.store import ProjectStore
 from isd_workspace_protocol import Revision, parse_ref
 
@@ -838,3 +841,113 @@ def test_a_data_directory_without_locks_is_a_migration_error_and_changes_nothing
         migrate(v1, parent)
     assert folders(parent) == []
     assert Registry(v1.data_dir).entry(v1.ids["alpha"]) is None
+
+
+# Reading a project does not hold version 1.0's file or the memory ------------------------
+
+
+def test_the_registry_can_be_written_while_a_project_is_being_built(
+    v1: V1Data, parent: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The file is the registry's too. A reader that kept its transaction open for the whole
+    build made a registry write wait its 10 s and fail with ``database is locked``: that was
+    13.5 s for a project of 3 x 1,000,000 records."""
+    outcome: dict[str, object] = {}
+    real = migrate_module._fingerprint
+
+    def write_meanwhile(rows: Any) -> str:
+        if not outcome:
+            started = time.monotonic()
+            try:
+                Registry(v1.data_dir).set_migration_parent(parent / "elsewhere")
+                outcome["error"] = None
+            except (RegistryError, sqlite3.Error) as exc:
+                outcome["error"] = exc
+            outcome["seconds"] = time.monotonic() - started
+        return real(rows)
+
+    monkeypatch.setattr(migrate_module, "_fingerprint", write_meanwhile)
+    assert migrate(v1, parent).created
+    assert outcome["error"] is None
+    assert isinstance(outcome["seconds"], float) and outcome["seconds"] < 2
+
+
+def test_the_fingerprint_taken_one_record_at_a_time_is_the_one_bench_takes() -> None:
+    rows = [
+        {"id": name, "sequence": seq, "target": target, "group": group, "split": split}
+        for name, seq, target, group, split in [
+            ("b", "ACGU", "1.5", "g1", "train"),
+            ("a", "GGCC", None, "g1", "test"),
+            ("\u00e9", "UUAA", "2", None, None),
+            ("B", "ACGUACGU", "0.25", "", "validation"),
+            ("\U0001f9ec", "AC", "-1e-3", "g\u00e9", "train"),
+            ("10", "A", "0", "g", "train"),
+            ("9", "A", "0", "g", "train"),
+            ('quote"d, id', "A", "0", "g", "train"),
+        ]
+    ]
+    in_id_order = sorted(rows, key=lambda row: str(row["id"]))
+    assert migrate_module._fingerprint(in_id_order) == dataset_fingerprint(rows)  # type: ignore[arg-type]
+    assert migrate_module._fingerprint(iter(in_id_order)) == dataset_fingerprint(
+        list(reversed(rows))  # type: ignore[arg-type]
+    )
+    assert migrate_module._fingerprint([]) == dataset_fingerprint([])
+
+
+def test_a_big_project_is_migrated_one_record_at_a_time(
+    v1: V1Data, parent: Path
+) -> None:
+    """Version 1.0 data of 20,000 records: holding them in lists takes ~20 MB at the least
+    (a million took 1.4 GB); streamed, the peak is a few."""
+    from isd_studio import workspace
+
+    lines = "\n".join(
+        f"r{n},{'ACGU' * 15},{n % 7},g{n % 11},train" for n in range(20_000)
+    )
+    big = workspace.create_project("Big")["id"]
+    assert isinstance(big, int)
+    workspace.import_dataset(
+        big,
+        filename="big.csv",
+        text="id,sequence,target,group,split\n" + lines + "\n",
+        target_column="target",
+        group_column="group",
+        split_column="split",
+    )
+    tracemalloc.start()
+    try:
+        done = Migrator(v1.data_dir, answers=lambda port: True).migrate(big, parent)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert done.created
+    assert len(rows(done.entry.folder, "SELECT 1 FROM records")) == 20_000
+    assert peak < 6_000_000, f"{peak / 1e6:.1f} MB at the peak"
+
+
+def test_a_private_copy_a_killed_run_left_is_removed_by_the_next_and_only_this_projects(
+    v1: V1Data, parent: Path
+) -> None:
+    scratch = v1.data_dir / "migration"
+    mine = scratch / f"read-{v1.ids['alpha']}-leftover"
+    other = scratch / f"read-{v1.ids['beta']}-leftover"
+    for folder in (mine, other):
+        folder.mkdir(parents=True)
+        (folder / "project.sqlite3").write_bytes(b"x" * 100)
+    assert migrate(v1, parent).created
+    assert not mine.exists() and other.exists()
+    assert sorted(p.name for p in scratch.iterdir() if p.name.startswith("read-")) == [
+        other.name
+    ]  # and none of this run's own
+
+
+def test_a_run_that_fails_leaves_no_private_copy_behind(
+    v1: V1Data, parent: Path
+) -> None:
+    def hook(name: str) -> None:
+        if name == "runs_written":
+            raise RuntimeError("stopped")
+
+    with pytest.raises(RuntimeError, match="stopped"):
+        migrate(v1, parent, hook=hook)
+    assert [p.name for p in (v1.data_dir / "migration").glob("read-*")] == []

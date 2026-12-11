@@ -53,10 +53,10 @@ import secrets
 import shutil
 import stat
 import uuid as uuidlib
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Any, Final, cast
+from typing import Any, Final
 
 from isd_studio import service_secret
 from isd_studio.paths import data_directory
@@ -69,6 +69,7 @@ from isd_studio.workspace.legacy import (
     LegacyJob,
     LegacyProject,
     LegacyReader,
+    copy_folder_prefix,
 )
 from isd_studio.workspace.lock import FileLock, LockUnavailable, OwnerLock
 from isd_studio.workspace.projectfile import (
@@ -81,9 +82,6 @@ from isd_studio.workspace.projectfile import (
 from isd_studio.workspace.projects import folder_name
 from isd_studio.workspace.registry import Entry, Registry, UnknownProject
 from isd_studio.workspace.store import ProjectStore, StoreError, Transaction, peek
-
-if TYPE_CHECKING:
-    from isd_studio.workspace import Record
 
 __all__ = [
     "STEPS",
@@ -235,6 +233,7 @@ class Migrator:
     ) -> Migrated:
         parent = parent.resolve()
         parent.mkdir(parents=True, exist_ok=True)
+        self._remove_copies(project_id)
         self._remove_stale(parent, project_id, warnings)
         self._step("cleaned")
         built = self._complete_folder(parent, project_id, name)
@@ -331,6 +330,18 @@ class Migrator:
                 continue
             shutil.rmtree(path)
 
+    def _remove_copies(self, project_id: int) -> None:
+        """Remove the private copies of this project's rows that a killed run left in the
+        data folder (``migration/read-<project>-…``). The project's lock is held."""
+        scratch = self.data_dir / LOCK_FOLDER
+        prefix = copy_folder_prefix(project_id)
+        try:
+            leftovers = [p for p in scratch.iterdir() if p.name.startswith(prefix)]
+        except OSError:
+            return
+        for path in leftovers:
+            shutil.rmtree(path, ignore_errors=True)
+
     @staticmethod
     def _ours(path: Path, project_id: int) -> bool:
         try:
@@ -407,35 +418,20 @@ class Migrator:
         refs: list[tuple[str, str]] = []
         base = f"isd://{project_uuid}"
         db = tx.db
-        with self.reader.read(project_id) as view:
+        with self.reader.read(project_id, self.data_dir / LOCK_FOLDER) as view:
+            # What is read now is a private copy: version 1.0's file is not locked, and a
+            # dataset is read one record at a time, whatever its size.
             project = view.project
             _check(project)
             for dataset in project.datasets:
-                rows = [dict(row) for row in view.records(dataset.id)]
-                version = _fingerprint(rows)
+                version = _fingerprint(view.records_by_id(dataset.id))
                 file = f"data/{dataset.id}-{folder_name(PurePosixPath(dataset.name).stem)}.csv"
-                _write_csv(temp / file, rows)
                 db.execute(
                     "INSERT INTO datasets(id, name, source, version, file, created) "
                     "VALUES (?, ?, ?, ?, ?, NULL)",
                     (dataset.id, dataset.name, dataset.source, version, file),
                 )
-                db.executemany(
-                    "INSERT INTO records(dataset_id, position, id, sequence, target, "
-                    '"group", split) VALUES (?, ?, ?, ?, ?, ?, ?)',
-                    (
-                        (
-                            dataset.id,
-                            row["position"],
-                            row["id"],
-                            row["sequence"],
-                            row["target"],
-                            row["group"],
-                            row["split"],
-                        )
-                        for row in rows
-                    ),
-                )
+                _write_dataset(db, temp / file, dataset.id, view.records(dataset.id))
                 refs.append((f"{base}/dataset/{dataset.id}?v={version}", dataset.name))
             for experiment in project.experiments:
                 db.execute(
@@ -572,24 +568,53 @@ def _check(project: LegacyProject) -> None:
             )
 
 
-def _fingerprint(rows: list[dict[str, Any]]) -> str:
-    from isd_studio.bench import dataset_fingerprint  # a heavy module, needed here only
+def _fingerprint(rows: Iterable[Any]) -> str:
+    """The fingerprint of a dataset whose records come in the order of their ``id``: what
+    ``isd_studio.bench.dataset_fingerprint`` gives for any order of the same records, taken
+    one record at a time (that function sorts a list, which holds the whole dataset; a
+    million records took 1.4 GB). A test holds the two to the same answer."""
+    digest = hashlib.sha256()
+    for row in rows:
+        fields = [row["id"], row["sequence"], row["target"], row["group"], row["split"]]
+        digest.update(
+            json.dumps(fields, ensure_ascii=False, separators=(",", ":")).encode(
+                "utf-8"
+            )
+            + b"\n"
+        )
+    return "sha256:" + digest.hexdigest()
 
-    return dataset_fingerprint(cast("list[Record]", rows))
 
-
-def _write_csv(path: Path, rows: list[dict[str, Any]]) -> None:
+def _write_dataset(db: Any, path: Path, dataset_id: int, rows: Iterable[Any]) -> None:
+    """Write a dataset's CSV and its rows of the store, in one pass over ``rows``."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8", newline="") as stream:
         writer = csv.writer(stream, lineterminator="\n")
         writer.writerow(["id", "sequence", "target", "group", "split"])
-        for row in rows:
-            writer.writerow(
-                [
-                    "" if row[key] is None else row[key]
-                    for key in ("id", "sequence", "target", "group", "split")
-                ]
-            )
+
+        def inserts() -> Iterator[tuple[Any, ...]]:
+            for row in rows:
+                writer.writerow(
+                    [
+                        "" if row[key] is None else row[key]
+                        for key in ("id", "sequence", "target", "group", "split")
+                    ]
+                )
+                yield (
+                    dataset_id,
+                    row["position"],
+                    row["id"],
+                    row["sequence"],
+                    row["target"],
+                    row["group"],
+                    row["split"],
+                )
+
+        db.executemany(
+            "INSERT INTO records(dataset_id, position, id, sequence, target, "
+            '"group", split) VALUES (?, ?, ?, ?, ?, ?, ?)',
+            inserts(),
+        )
 
 
 def _copy_results(
