@@ -11,7 +11,14 @@ from pathlib import Path
 
 import pytest
 
-from isd_studio.workspace.lock import LockUnavailable, NotOwner, OwnerLock, read_owner
+from isd_studio.workspace import lock as lock_module
+from isd_studio.workspace.lock import (
+    LockFileRefused,
+    LockUnavailable,
+    NotOwner,
+    OwnerLock,
+    read_owner,
+)
 from isd_studio.workspace.projectfile import create_layout
 
 HOLD = (
@@ -224,9 +231,70 @@ def test_a_lock_file_that_is_a_pipe_is_refused_at_once_and_does_not_hang(
     thread.start()
     thread.join(5)
     assert not thread.is_alive(), "read_owner blocked on a named pipe"
-    assert isinstance(outcome[0], OSError)
-    with pytest.raises(OSError):
+    # By the message, so that the check is what refuses it on every system: on macOS a
+    # ``flock`` on a pipe fails too, and any ``OSError`` would pass without the check.
+    assert isinstance(outcome[0], LockFileRefused)
+    assert "not a regular file" in str(outcome[0])
+    with pytest.raises(LockFileRefused, match="not a regular file"):
         OwnerLock(folder).acquire()
+
+
+@pytest.mark.skipif(not hasattr(os, "link"), reason="needs hard links")
+def test_a_lock_file_that_is_a_hard_link_is_refused_and_the_other_name_is_untouched(
+    folder: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """``O_NOFOLLOW`` does not see a hard link: it is the file. A snapshot made with hard
+    links (``rsync --link-dest``) shares ``.isd/lock`` with the original folder, and an
+    agent can link any file of the person's on the same disk."""
+    outside = tmp_path_factory.mktemp("elsewhere") / "persons-file.txt"
+    outside.write_text("the person's file")
+    try:
+        os.link(outside, folder / ".isd" / "lock")
+    except OSError as exc:
+        pytest.skip(f"hard links are not available here: {exc}")
+    lock = OwnerLock(folder)
+    with pytest.raises(LockFileRefused) as refused:
+        lock.acquire(port=1)
+    message = str(refused.value)
+    assert "other names" in message and "another copy of this folder" in message
+    assert "delete .isd/lock in this folder" in message  # what the person does
+    with pytest.raises(LockFileRefused):
+        read_owner(folder)
+    assert not lock.held
+    assert outside.read_text() == "the person's file"  # not written, not truncated
+    (folder / ".isd" / "lock").unlink()  # what the message says to do
+    fresh = OwnerLock(folder)
+    fresh.acquire(port=2)
+    assert read_owner(folder) is not None
+    fresh.release()
+    assert outside.read_text() == "the person's file"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the POSIX lock")
+def test_the_owners_text_is_read_from_the_file_that_was_checked_not_from_its_path(
+    folder: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    owner = OwnerLock(folder)
+    owner.acquire(port=4242)
+    outside = tmp_path_factory.mktemp("elsewhere") / "persons-file.txt"
+    outside.write_text(json.dumps({"pid": 1, "port": 1}))
+    real = lock_module._try_lock
+    swapped: list[bool] = []
+
+    def swap_then_try(descriptor: int, *, shared: bool = False) -> bool:
+        if not swapped:  # after the open and the checks, before the text is read
+            swapped.append(True)
+            link = folder / ".isd" / "swap"
+            link.symlink_to(outside)
+            os.replace(link, folder / ".isd" / "lock")
+        return real(descriptor, shared=shared)
+
+    monkeypatch.setattr(lock_module, "_try_lock", swap_then_try)
+    seen = read_owner(folder)
+    assert swapped and seen is not None and seen.port == 4242  # not the link's text
+    owner.release()
 
 
 # A file system without locks is not a project someone else owns -----------------------------
@@ -308,6 +376,38 @@ def test_a_forked_child_of_the_owner_does_not_keep_the_lock_alive(folder: Path) 
 
 
 @pytest.mark.skipif(not hasattr(os, "fork"), reason="needs fork")
+def test_a_forked_child_that_releases_does_not_empty_a_file_of_its_own(
+    folder: Path, tmp_path: Path
+) -> None:
+    """The child closed its copy of the descriptor, and may open a file that gets the same
+    number. A ``release()`` that it then reaches (a ``finally``, an ``atexit``) must not
+    truncate that file, and the parent must keep the project."""
+    lock = OwnerLock(folder)
+    lock.acquire(port=4242)
+    number = lock._descriptor
+    assert number is not None
+    mine = tmp_path / "childs-file.txt"
+    child = os.fork()
+    if child == 0:
+        code = 1
+        try:
+            descriptor = os.open(mine, os.O_RDWR | os.O_CREAT, 0o600)
+            os.dup2(descriptor, number)  # the number the lock had is now this file's
+            os.write(number, b"the child's data")
+            lock.release()  # must forget the lock, not truncate what is at that number
+            code = 0
+        finally:
+            os._exit(code)
+    _, status = os.waitpid(child, 0)
+    assert os.waitstatus_to_exitcode(status) == 0
+    assert mine.read_text() == "the child's data"
+    assert lock.held
+    owner = read_owner(folder)
+    assert owner is not None and owner.pid == os.getpid()
+    lock.release()
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs fork")
 def test_a_lock_released_before_a_fork_is_not_closed_twice(folder: Path) -> None:
     lock = OwnerLock(folder)
     lock.acquire()
@@ -345,3 +445,15 @@ def test_a_readers_probe_that_holds_the_lock_for_an_instant_does_not_refuse_an_o
         timer.join()
         os.close(probe)
         lock.release()
+
+
+def test_a_junction_where_the_isd_folder_belongs_is_refused_by_the_lock(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Python 3.11 reports a Windows junction as a folder; ``is_link_or_junction`` says what it
+    is, and the lock refuses it as it refuses a link. Run only by the stand-in here."""
+    monkeypatch.setattr(lock_module, "is_link_or_junction", lambda status: True)
+    with pytest.raises(NotADirectoryError, match="link or a file"):
+        OwnerLock(folder).acquire()
+    with pytest.raises(NotADirectoryError, match="link or a file"):
+        read_owner(folder)

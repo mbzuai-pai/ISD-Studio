@@ -14,7 +14,10 @@ is forked (``os.register_at_fork``), and the lock then ends with the process tha
 whether that child execs or not. On Windows it is a byte-range lock on one byte past any
 text the file will hold, so that readers can still read the text. The Windows branch is
 written to the documentation of ``msvcrt.locking`` and has not been run by the tests,
-which run on Ubuntu.
+which run on Ubuntu. Two things a run on Windows has to show: a region that another handle
+holds raises ``PermissionError`` from ``msvcrt.locking`` (it is read as "someone else owns
+it"), and a junction in place of ``.isd`` is refused (:func:`is_link_or_junction`, whose
+branch the tests give a stand-in for the ``lstat`` result).
 """
 
 import json
@@ -22,16 +25,18 @@ import os
 import stat
 import sys
 import time
+import weakref
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from types import TracebackType
 from typing import Final, Self
 
-from isd_studio.workspace.projectfile import ISD_FOLDER
+from isd_studio.workspace.projectfile import ISD_FOLDER, is_link_or_junction
 
 __all__ = [
     "LOCK_FILE",
+    "LockFileRefused",
     "LockUnavailable",
     "NotOwner",
     "Owner",
@@ -44,6 +49,7 @@ _REGION: Final = 1 << 30  # where the Windows lock sits: past any text the file 
 _RETRIES: Final = 4  # a probe by read_owner holds the lock for an instant
 _PAUSE: Final = 0.02
 _HELD: set[int] = set()  # the descriptors this process holds a lock on
+_LOCKS: "weakref.WeakSet[OwnerLock]" = weakref.WeakSet()  # the locks that hold one
 _TEXT: Final = 4096  # the owner's text is a few dozen bytes; read no more than this
 
 
@@ -79,8 +85,20 @@ class LockUnavailable(OSError):
     """
 
 
+class LockFileRefused(OSError):
+    """``.isd/lock`` is not a file Studio may lock: a link, a pipe, a device, or a file with
+    other names. Nothing was written to it or through it. The message says what to do."""
+
+
 def _close_in_child() -> None:
-    """A forked child is not an owner: let go of the copies of the locks' descriptors."""
+    """A forked child is not an owner: let go of the copies of the locks' descriptors.
+
+    The child forgets the locks as well as the descriptors: it may open a file that gets the
+    same number, and a ``release()`` that it then reaches would truncate that file.
+    """
+    for lock in list(_LOCKS):
+        lock._descriptor = None
+    _LOCKS.clear()
     for descriptor in list(_HELD):
         try:
             os.close(descriptor)
@@ -104,15 +122,31 @@ def _open(path: Path, flags: int) -> int:
     a pipe where the lock file belongs must be refused here, as ``projectfile`` refuses
     them for ``project.json``, and not be truncated or waited on.
     """
-    if not stat.S_ISDIR(path.parent.lstat().st_mode):
+    parent = path.parent.lstat()
+    if not stat.S_ISDIR(parent.st_mode) or is_link_or_junction(parent):
         raise NotADirectoryError(f"{path.parent} is a link or a file, not a folder")
     if sys.platform == "win32" and path.is_symlink():
-        raise OSError(f"{path} is a link, not Studio's lock file")
+        raise LockFileRefused(f"{path} is a link, not Studio's lock file")
     flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     descriptor = os.open(path, flags, 0o600)
-    if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+    status = os.fstat(descriptor)
+    if not stat.S_ISREG(status.st_mode):
         os.close(descriptor)
-        raise OSError(f"{path} is not a regular file, so it is not Studio's lock file")
+        raise LockFileRefused(
+            f"{path} is not a regular file, so it is not Studio's lock file"
+        )
+    if status.st_nlink > 1:
+        # O_NOFOLLOW does not see a hard link: it is the file. Opening it created and
+        # truncated nothing, and writing the owner's text into it would write into a file
+        # elsewhere. Not unlinked and made again: two services racing to do that could each
+        # end up holding a different file.
+        os.close(descriptor)
+        raise LockFileRefused(
+            f"{path} has other names on this disk, so it is not used as Studio's lock "
+            "file: another copy of this folder shares it, as a snapshot made with hard "
+            "links leaves it. Close the project wherever it is open, delete .isd/lock in "
+            "this folder, and open it again."
+        )
     return descriptor
 
 
@@ -242,6 +276,7 @@ class OwnerLock:
                 raise NotOwner(self.folder, read_owner(self.folder) or Owner())
             self._descriptor = descriptor
             _HELD.add(descriptor)
+            _LOCKS.add(self)
             self._write(port)
         except BaseException:
             _HELD.discard(descriptor)
@@ -270,6 +305,7 @@ class OwnerLock:
             return
         descriptor, self._descriptor = self._descriptor, None
         _HELD.discard(descriptor)
+        _LOCKS.discard(self)
         try:
             os.ftruncate(descriptor, 0)
             _unlock(descriptor)
