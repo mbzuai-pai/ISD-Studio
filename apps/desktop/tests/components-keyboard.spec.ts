@@ -124,8 +124,15 @@ test.describe("reference chips and peeks", () => {
 		// Focus put there by script opens nothing; Enter shows it at once, and the pointer elsewhere does not close it.
 		await gone.focus();
 		await expect(tooltip(page)).toHaveCount(0);
+		// It is a disclosure: it says whether its peek is open, and which element the peek is (it exists only while open).
+		await expect(gone).toHaveAttribute("aria-expanded", "false");
+		await expect(gone).not.toHaveAttribute("aria-controls");
 		await page.keyboard.press("Enter");
 		await expect(tooltip(page)).toBeVisible();
+		await expect(gone).toHaveAttribute("aria-expanded", "true");
+		const peekId = await tooltip(page).getAttribute("id");
+		expect(peekId).toBeTruthy();
+		await expect(gone).toHaveAttribute("aria-controls", peekId ?? "");
 		await expect(tooltip(page)).toContainText("was not kept");
 		await page.mouse.move(2, 2);
 		await page.waitForTimeout(600);
@@ -137,11 +144,14 @@ test.describe("reference chips and peeks", () => {
 		await page.keyboard.press("Escape");
 		await expect(tooltip(page)).toHaveCount(0);
 		await expect(gone).toBeFocused();
+		await expect(gone).toHaveAttribute("aria-expanded", "false");
+		await expect(gone).not.toHaveAttribute("aria-controls");
 		await page.keyboard.press("Enter");
 		await expect(tooltip(page)).toBeVisible();
 		// Activating it once more closes it.
 		await page.keyboard.press("Enter");
 		await expect(tooltip(page)).toHaveCount(0);
+		await expect(gone).toHaveAttribute("aria-expanded", "false");
 
 		// A press elsewhere closes it.
 		await missing.click();
@@ -470,6 +480,23 @@ test.describe("reference chips and peeks", () => {
 		).toHaveAccessibleDescription(
 			"File. Last changed by you, yesterday. The agent cannot read it.",
 		);
+		// Only a chip that opens its peek on activation is a disclosure; the others say nothing of the kind.
+		await expect(chip).not.toHaveAttribute("aria-expanded");
+		await expect(chip).not.toHaveAttribute("aria-controls");
+		// The descriptions are `hidden`, not visually hidden: aria-describedby reads them, and a screen reader's browse mode
+		// does not read them as loose sentences at the end of the page.
+		const loose = await page.evaluate(() => {
+			const spans = [
+				...document.querySelectorAll('[id$="-description"]'),
+			] as HTMLElement[];
+			return {
+				count: spans.length,
+				notHidden: spans.filter((el) => !el.hidden).length,
+				srOnly: spans.filter((el) => el.classList.contains("sr-only")).length,
+			};
+		});
+		expect(loose.count).toBeGreaterThan(10);
+		expect(loose).toMatchObject({ notHidden: 0, srOnly: 0 });
 		// A reference that matches nothing has no facts to say: nothing could make a kind or a last change true of it.
 		await expect(
 			chips.getByRole("button", {

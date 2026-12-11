@@ -307,7 +307,8 @@ export type PeekCardProps = {
 	content: PeekContent;
 	/**
 	 * Activating the anchor (a click, Enter or Space, a tap) shows the card at once and keeps it until Escape, a press elsewhere
-	 * or focus leaving; activating it again closes it. For what has nothing to open: it is how its peek is reached by touch.
+	 * or focus leaving; activating it again closes it. For what has nothing to open: it is how its peek is reached by touch. The
+	 * anchor then has `aria-expanded`, and `aria-controls` the card while it is open.
 	 */
 	openOnActivate?: boolean;
 	/** Extra classes for the card. */
@@ -541,6 +542,10 @@ export function PeekCard({
 			<Slot
 				ref={anchor}
 				aria-describedby={descriptionId}
+				// An anchor that opens its peek on activation is a disclosure: it says whether the peek is open and which element it
+				// is, so that a screen reader hears that something happened when it is activated. The card is there only while open.
+				aria-expanded={openOnActivate ? open : undefined}
+				aria-controls={openOnActivate && open ? id : undefined}
 				onClick={() => {
 					if (!openOnActivate) return;
 					if (open && opener.current === "activate") close();
@@ -586,8 +591,10 @@ export function PeekCard({
 			</Slot>
 			{createPortal(
 				<>
-					{/* The anchor's description: one short sentence, always there. The card itself is for the eye. */}
-					<span id={descriptionId} className="sr-only">
+					{/* The anchor's description: a few short sentences, always there. The card itself is for the eye. It is `hidden`, not
+					    visually hidden: aria-describedby reads it either way, and a screen reader's browse mode no longer reads it as
+					    loose sentences at the end of the page. */}
+					<span id={descriptionId} hidden>
 						{peekDescription(content)}
 					</span>
 					{open && (
