@@ -58,6 +58,16 @@ export function actorLabel(actor: ShownActor): string {
 	}
 }
 
+/**
+ * How an actor is written in the middle of a line, after "by": "you" and "an unknown actor", where `actorLabel` is written for
+ * the start of one ("You", "Unknown"). The rest read the same in both places.
+ */
+export function actorInLine(actor: ShownActor): string {
+	if (actor.kind === "user") return "you";
+	if (actor.kind === "unknown") return "an unknown actor";
+	return actorLabel(actor);
+}
+
 /** Whether the actor takes the agent tone: only a session does, and only together with its glyph or the word "Agent". */
 export function isAgentTone(actor: ShownActor): boolean {
 	return actor.kind === "agent";

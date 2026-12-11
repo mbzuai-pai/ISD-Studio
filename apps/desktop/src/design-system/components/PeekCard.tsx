@@ -26,7 +26,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
-import { ActorLabel, actorLabel, type ShownActor } from "./actors";
+import { ActorLabel, actorInLine, actorLabel, type ShownActor } from "./actors";
 import { KindIcon, kindWord, type ShownKind } from "./kinds";
 import { ErrorLine, LoadingWord } from "./marks";
 import { usePortalContainer } from "./portal";
@@ -76,16 +76,12 @@ export const versionWord = (version?: string) =>
 /** Who last changed it, as a clause: "by Agent 1", "by you", "outside Studio". */
 function changedBy(actor: ShownActor): string {
 	switch (actor.kind) {
-		case "user":
-			return "by you";
 		case "outside":
 			return actor.reportedBy
 				? `outside Studio, as reported by ${actorLabel({ kind: "agent", number: actor.reportedBy })}`
 				: "outside Studio";
-		case "unknown":
-			return "by an unknown actor";
 		default:
-			return `by ${actorLabel(actor)}`;
+			return `by ${actorInLine(actor)}`;
 	}
 }
 

@@ -8,7 +8,7 @@
 import { Sparkles, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
-import { ActorGlyph, actorLabel, agentName, type ShownActor } from "./actors";
+import { ActorGlyph, actorInLine, agentName, type ShownActor } from "./actors";
 
 /**
  * An error line: the warning glyph, then the words, in every theme. The danger colour is the second signal, never the only
@@ -77,7 +77,7 @@ export function unseenWord(verb: ChangeVerb = "changed"): string {
 	return verb === "created" ? "new" : verb;
 }
 
-/** Who did it, as a clause: "changed by Agent 1", "changed outside Studio", "opened by You", "created by Agent 1", "changed by an unknown actor". */
+/** Who did it, as a clause: "changed by Agent 1", "changed outside Studio", "opened by you", "created by Agent 1", "changed by an unknown actor". */
 export function changeName(
 	actor: ShownActor,
 	verb: ChangeVerb = "changed",
@@ -86,9 +86,7 @@ export function changeName(
 		return actor.reportedBy
 			? `${verb}, reported by ${agentName(actor.reportedBy)}`
 			: `${verb} outside Studio`;
-	// "changed by Unknown" would read as a name.
-	if (actor.kind === "unknown") return `${verb} by an unknown actor`;
-	return `${verb} by ${actorLabel(actor)}`;
+	return `${verb} by ${actorInLine(actor)}`;
 }
 
 /** The accessible name of an unseen mark: "changed by Agent 1, not yet viewed", "created by Agent 1, not yet viewed". */

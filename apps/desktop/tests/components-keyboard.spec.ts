@@ -1460,6 +1460,30 @@ test.describe("tab strip", () => {
 		).toHaveCount(1);
 	});
 
+	test('the tab menu says "you" in the middle of a line, and "Agent 1" as it is', async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const tabs = strip(page);
+		// A person who opened a tab is "you" after "opened by", not "You": the label is written for the start of a line.
+		await tabs
+			.getByRole("tab", { name: /^rfam-pilot/ })
+			.click({ button: "right" });
+		const own = page.getByRole("menu", { name: "rfam-pilot.csv, tab menu" });
+		await expect(own.getByText("rfam-pilot.csv · opened by you")).toBeVisible();
+		await expect(own.getByText(/opened by You/)).toHaveCount(0);
+		await page.keyboard.press("Escape");
+		await expect(own).toHaveCount(0);
+		await tabs
+			.getByRole("tab", { name: /^Figure-2/ })
+			.click({ button: "right" });
+		await expect(
+			page
+				.getByRole("menu", { name: "Figure-2, tab menu" })
+				.getByText("Figure-2 · opened by Agent 1"),
+		).toBeVisible();
+	});
+
 	test("the list of all tabs stays while it is open, even when the tabs come to fit; focus never falls to the page", async ({
 		page,
 	}) => {
@@ -2560,30 +2584,6 @@ test.describe("list rows", () => {
 			});
 	});
 
-	test("loading, empty and error", async ({ page }) => {
-		await openGallery(page);
-		const rows = section(page, DARK, "List row");
-		const loading = rows.getByRole("group", { name: "Loading list" });
-		await expect(loading).toHaveAttribute("aria-busy", "true");
-		await expect(loading.locator(".animate-pulse")).toHaveCount(3);
-		await expect(
-			rows
-				.getByRole("group", { name: "Empty list" })
-				.getByText(
-					"No history yet. Changes appear here when somebody makes one.",
-				),
-		).toBeVisible();
-		const failed = rows.getByRole("group", { name: "List that failed" });
-		await expect(failed.getByRole("alert")).toHaveText(
-			"History could not be read: another program is using the project folder.",
-		);
-		await expect(failed.getByRole("button", { name: "Retry" })).toBeVisible();
-	});
-});
-
-// A placeholder keeps its room from the first frame (docs/design/design-system.md, section 6: a skeleton of its own shape after
-// 200 ms). The skeleton is drawn after 200 ms, so these read what follows at about 60 ms, before it, and at 450 ms, after it.
-// A run that stalled past 150 ms before the first reading says nothing and is made again.
 	test("a count of 0 after a row's name is drawn and named; a count never leaves a bare digit beside the name", async ({
 		page,
 	}) => {
@@ -2621,6 +2621,30 @@ test.describe("list rows", () => {
 		expect(parts.rowRight - parts.slotRight).toBeLessThan(16);
 	});
 
+	test("loading, empty and error", async ({ page }) => {
+		await openGallery(page);
+		const rows = section(page, DARK, "List row");
+		const loading = rows.getByRole("group", { name: "Loading list" });
+		await expect(loading).toHaveAttribute("aria-busy", "true");
+		await expect(loading.locator(".animate-pulse")).toHaveCount(3);
+		await expect(
+			rows
+				.getByRole("group", { name: "Empty list" })
+				.getByText(
+					"No history yet. Changes appear here when somebody makes one.",
+				),
+		).toBeVisible();
+		const failed = rows.getByRole("group", { name: "List that failed" });
+		await expect(failed.getByRole("alert")).toHaveText(
+			"History could not be read: another program is using the project folder.",
+		);
+		await expect(failed.getByRole("button", { name: "Retry" })).toBeVisible();
+	});
+});
+
+// A placeholder keeps its room from the first frame (docs/design/design-system.md, section 6: a skeleton of its own shape after
+// 200 ms). The skeleton is drawn after 200 ms, so these read what follows at about 60 ms, before it, and at 450 ms, after it.
+// A run that stalled past 150 ms before the first reading says nothing and is made again.
 test.describe("loading keeps its room", () => {
 	type Reading = { early: Box; late: Box; waited: number };
 	type Box = {

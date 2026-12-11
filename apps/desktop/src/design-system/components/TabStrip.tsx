@@ -18,7 +18,7 @@ import {
 } from "react";
 import { cn } from "@/lib/utils";
 import { focusAfterRemoval, focusWithRing, removalCandidates } from "../focus";
-import { actorLabel, type ShownActor } from "./actors";
+import { actorInLine, type ShownActor } from "./actors";
 import { KindIcon, kindInfo, type ShownKind } from "./kinds";
 import { ContextMenu, DropdownMenu, type MenuEntry } from "./Menu";
 import {
@@ -238,7 +238,7 @@ export function TabStrip({
 		{
 			type: "heading",
 			id: "opened",
-			label: `${tab.name} · opened by ${tab.openedBy ? actorLabel(tab.openedBy) : "You"}`,
+			label: `${tab.name} · opened by ${tab.openedBy ? actorInLine(tab.openedBy) : "you"}`,
 		},
 		{
 			id: "close",

@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import {
+	actorInLine,
 	actorLabel,
 	isAgentTone,
 } from "../src/design-system/components/actors";
@@ -51,4 +52,19 @@ test("an actor the protocol does not know is shown as unknown, in quieter words,
 	expect(isAgentTone(unknown)).toBe(false);
 	expect(changeName(unknown)).toBe("changed by an unknown actor");
 	expect(changeName(unknown, "created")).toBe("created by an unknown actor");
+});
+
+// "You" is written for the start of a line; after "by" it is "you" (the tab menu's "opened by you", a peek's "by you").
+test("an actor in the middle of a line is written in lower case where a name is not, and the rest do not change", () => {
+	expect(actorLabel({ kind: "user" })).toBe("You");
+	expect(actorInLine({ kind: "user" })).toBe("you");
+	expect(actorInLine({ kind: "agent", number: 1 })).toBe("Agent 1");
+	expect(actorInLine({ kind: "agent", number: 2, external: true })).toBe(
+		"Agent 2 (external)",
+	);
+	expect(actorInLine({ kind: "tool", name: "isd CLI" })).toBe(
+		"Local tool · isd CLI",
+	);
+	expect(actorInLine({ kind: "unknown" })).toBe("an unknown actor");
+	expect(changeName({ kind: "user" }, "opened")).toBe("opened by you");
 });
