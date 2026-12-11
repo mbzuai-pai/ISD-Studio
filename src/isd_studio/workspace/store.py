@@ -683,24 +683,32 @@ class ProjectStore:
             return "modified: another connection wrote to it"
         return None
 
+    def _refused(self, reason: str) -> StoreReadOnly:
+        name, _, detail = reason.partition(":")
+        return StoreReadOnly(name, f"{self.folder} is read-only ({name}){detail}")
+
     @contextmanager
     def _writing(self) -> Iterator[sqlite3.Connection]:
-        """The write connection inside ``BEGIN IMMEDIATE``, after the checks."""
+        """The write connection inside ``BEGIN IMMEDIATE``, after the checks.
+
+        The checks come after the write lock is taken, not before: inside it no other
+        connection can commit, so ``data_version`` is exact, and a commit that landed
+        between a check and the lock cannot be built upon.
+        """
         with self._lock:
-            if self._reason is None and self._db is not None:
-                self._reason = self._find_replacement()
             if self._reason is not None or self._db is None:
-                reason, _, detail = (self._reason or "closed").partition(":")
-                raise StoreReadOnly(
-                    reason, f"{self.folder} is read-only ({reason}){detail}"
-                )
-            self._db.execute("BEGIN IMMEDIATE")
+                raise self._refused(self._reason or "closed")
+            db = self._db
+            db.execute("BEGIN IMMEDIATE")
             try:
-                yield self._db
+                self._reason = self._find_replacement()
+                if self._reason is not None:
+                    raise self._refused(self._reason)
+                yield db
             except BaseException:
-                self._db.execute("ROLLBACK")
+                db.execute("ROLLBACK")
                 raise
-            self._db.execute("COMMIT")
+            db.execute("COMMIT")
 
     @contextmanager
     def transaction(

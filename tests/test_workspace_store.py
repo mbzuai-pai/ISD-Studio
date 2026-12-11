@@ -752,3 +752,39 @@ def test_a_file_system_that_keeps_the_old_journal_mode_is_noticed_not_trusted(
     with caplog.at_level("WARNING"):
         ProjectStore._configure(Refuses(), network=False)  # type: ignore[arg-type]
     assert "journal mode" in caplog.text and "delete" in caplog.text
+
+
+class Racing:
+    """The owner's connection, with another connection's commit slipped in just before the
+    owner's ``BEGIN IMMEDIATE``: the moment between a check made first and the write lock."""
+
+    def __init__(self, db: sqlite3.Connection, race: Callable[[], None]) -> None:
+        self._db = db
+        self._race = race
+        self._done = False
+
+    def execute(self, sql: str, *args: Any) -> sqlite3.Cursor:
+        if sql == "BEGIN IMMEDIATE" and not self._done:
+            self._done = True
+            self._race()
+        return self._db.execute(sql, *args)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._db, name)
+
+
+def test_a_commit_by_another_connection_just_before_the_write_lock_is_not_built_upon(
+    folder: Path, store: ProjectStore
+) -> None:
+    commit_one(store)
+
+    def foreign_commit() -> None:
+        with closing(raw(folder)) as db:
+            db.execute("INSERT INTO state(key, value) VALUES ('sneaked', '1')")
+
+    store._db = Racing(store._db, foreign_commit)  # type: ignore[assignment, arg-type]
+    with pytest.raises(StoreReadOnly) as refused:
+        commit_one(store)
+    assert refused.value.reason == "modified"
+    store._db = store._db._db  # type: ignore[union-attr]
+    assert store.rev == 1  # the owner wrote nothing on top of the foreign commit
