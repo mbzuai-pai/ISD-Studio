@@ -222,6 +222,63 @@ def _table(
         raise ValueError(f"{source}: line {reader.line_num}: {exc}") from exc
 
 
+def dataset_input(
+    path: Path | None, filename: str | None, text: str | None
+) -> tuple[Path, str]:
+    """The file an import names and the ``source`` it is stored under.
+
+    A local path, or a filename with its text. Raises ``ValueError`` for anything else
+    and for a file of another kind. Shared with version 2.0's content API, so that both
+    refuse the same input with the same message.
+    """
+    if path is not None and filename is None and text is None:
+        file = path.expanduser().resolve()
+    elif path is None and filename and text is not None:
+        file = Path(filename)
+    else:
+        raise ValueError("Provide a local path or both filename and text")
+    suffix = file.suffix.lower()
+    if suffix not in {".fa", ".fasta", ".fna", ".faa", ".csv", ".tsv"}:
+        raise ValueError(f"{file}: expected a FASTA, CSV or TSV file")
+    return file, str(file) if path is not None else file.name
+
+
+@contextmanager
+def open_input(file: Path, text: str | None) -> Iterator[TextIO]:
+    """The text of an import, as version 1.0 reads it: UTF-8, a byte order mark dropped."""
+    if text is None:
+        with file.open(encoding="utf-8-sig", newline="") as stream:
+            yield stream
+    else:
+        with io.StringIO(text.removeprefix("\ufeff"), newline="") as stream:
+            yield stream
+
+
+def parse_records(
+    stream: TextIO,
+    source: str,
+    suffix: str,
+    id_column: str = "id",
+    sequence_column: str = "sequence",
+    target_column: str | None = None,
+    group_column: str | None = None,
+    split_column: str | None = None,
+) -> Iterator[Record]:
+    """The records of a FASTA, CSV or TSV file; ``ValueError`` names what is wrong."""
+    if suffix in {".csv", ".tsv"}:
+        return _table(
+            stream,
+            source,
+            "," if suffix == ".csv" else "\t",
+            id_column,
+            sequence_column,
+            target_column,
+            group_column,
+            split_column,
+        )
+    return _fasta(stream, source)
+
+
 def import_dataset(
     project_id: int,
     *,
@@ -234,16 +291,8 @@ def import_dataset(
     group_column: str | None = None,
     split_column: str | None = None,
 ) -> dict[str, object]:
-    if path is not None and filename is None and text is None:
-        file = path.expanduser().resolve()
-    elif path is None and filename and text is not None:
-        file = Path(filename)
-    else:
-        raise ValueError("Provide a local path or both filename and text")
+    file, source = dataset_input(path, filename, text)
     suffix = file.suffix.lower()
-    if suffix not in {".fa", ".fasta", ".fna", ".faa", ".csv", ".tsv"}:
-        raise ValueError(f"{file}: expected a FASTA, CSV or TSV file")
-    source = str(file) if path is not None else file.name
     with _database() as db:
         _require_project(db, project_id)
         key = _insert(
@@ -252,24 +301,16 @@ def import_dataset(
             (project_id, file.name, source),
         )
         try:
-            with (
-                file.open(encoding="utf-8-sig", newline="")
-                if text is None
-                else io.StringIO(text.removeprefix("\ufeff"), newline="") as stream
-            ):
-                rows = (
-                    _table(
-                        stream,
-                        source,
-                        "," if suffix == ".csv" else "\t",
-                        id_column,
-                        sequence_column,
-                        target_column,
-                        group_column,
-                        split_column,
-                    )
-                    if suffix in {".csv", ".tsv"}
-                    else _fasta(stream, source)
+            with open_input(file, text) as stream:
+                rows = parse_records(
+                    stream,
+                    source,
+                    suffix,
+                    id_column,
+                    sequence_column,
+                    target_column,
+                    group_column,
+                    split_column,
                 )
                 count = 0
                 for count, record in enumerate(rows, 1):
