@@ -7,10 +7,13 @@ says on its pipes: the adapters do.
 """
 
 from isd_agent_bridge.process.commands import CommandGroup
+from isd_agent_bridge.process.groups import command_groups, own_group
 from isd_agent_bridge.process.records import CleanupReport, ProcessRegistry
 from isd_agent_bridge.process.runtime import (
     EXIT_GRACE,
     INTERRUPT_GRACE,
+    KILL_WAIT,
+    OUTPUT_WAIT,
     InputClosed,
     LineStream,
     LineTooLong,
@@ -24,6 +27,8 @@ from isd_agent_bridge.process.runtime import (
 __all__ = [
     "EXIT_GRACE",
     "INTERRUPT_GRACE",
+    "KILL_WAIT",
+    "OUTPUT_WAIT",
     "CleanupReport",
     "CommandGroup",
     "InputClosed",
@@ -35,4 +40,6 @@ __all__ = [
     "StopReport",
     "UnsupportedExecutable",
     "check_executable",
+    "command_groups",
+    "own_group",
 ]

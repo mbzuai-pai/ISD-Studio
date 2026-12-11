@@ -769,11 +769,12 @@ async def test_a_turn_that_does_not_end_after_the_interrupt_closes_the_runtime(
     assert not process_is_alive(fake.process.pid)
 
 
-def test_the_exit_grace_is_the_one_the_prototype_used() -> None:
-    # 3 s is the prototype's (ADR 0002, section 3). INTERRUPT_GRACE is a guess that the
-    # Codex adapter measures; nothing here depends on how it compares with EXIT_GRACE.
+def test_the_default_grace_periods_are_the_ones_measured_on_codex() -> None:
+    # EXIT_GRACE is the prototype's 3 s (ADR 0002, section 3). INTERRUPT_GRACE is 1 s: A04
+    # saw a turn end 30 ms after the request at the slowest (docs/development/agent-runtimes.md).
+    # A change of either is a change of what that page says, so it fails here.
     assert EXIT_GRACE == 3.0
-    assert INTERRUPT_GRACE > 0
+    assert INTERRUPT_GRACE == 1.0
 
 
 # ---- the parent-death signal that cannot be set ----------------------------------
