@@ -69,12 +69,13 @@
 	--radius-control: 8px;
 	--radius-chip: 6px;
 
-	/* Space is on an 8 px grid. These are minimums, so a row grows when a person's text-spacing settings need it. */
+	/* Space is on an 8 px grid. The sizes below are minimums (use them as min-height, never as height), so that a row grows
+	   when a person's text-spacing settings need it (WCAG 1.4.12). */
 	--space-unit: 8px; /* named here, with the minimums below */
-	--control-height: 32px;
-	--control-height-sm: 28px;
-	--row-height: 28px; /* Explorer and History */
-	--tab-height: 36px; /* tab strips */
+	--control-min-height: 32px;
+	--control-min-height-sm: 28px;
+	--row-min-height: 28px; /* Explorer and History */
+	--tab-min-height: 36px; /* tab strips */
 	--target-min: 24px; /* pointer targets, a close or remove button around a smaller glyph included */
 
 	/* Motion: 150 ms ease-out for state changes. prefers-reduced-motion turns every animation and transition off. */
@@ -232,9 +233,8 @@
 [data-project] {
 	--accent-hover: var(--ramp-2); /* the primary action, hovered */
 	--accent-press: var(--ramp-3); /* the primary action, pressed */
-	--select: var(
-		--ramp-1
-	); /* the person's selection and active state on the interface */
+	/* The person's selection and active state on the interface. */
+	--select: var(--ramp-1);
 	--ring: var(--ramp-1); /* the focus ring */
 
 	--chart-1: var(--accent);
@@ -259,7 +259,7 @@
 [data-theme="light"],
 [data-theme="light"] [data-project] {
 	--accent-hover: var(--ramp-3);
-	--accent-press: #d25766;
+	--accent-press: #d25766; /* RiboLoop's value; a project with its own ramp gives its own, as for --heat-2 */
 	--select: var(--ramp-5);
 	--ring: var(--ramp-5);
 

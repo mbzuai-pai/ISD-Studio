@@ -18,49 +18,52 @@ export function nextFocusIndex(
 /**
  * Focus an element that Studio moved focus to, and show its ring: after a pointer press a browser would not match
  * `:focus-visible`, and "focus that Studio moved always shows its ring". An element that cannot take focus (a heading,
- * a line of text) is given `tabindex="-1"`.
+ * a line of text) is given `tabindex="-1"`. Returns whether the element has focus; when it does not (it is disabled,
+ * hidden or gone), the element is left as it was found, with no ring marker that a later pointer focus would show.
  */
 export function focusWithRing(
 	element: HTMLElement,
 	options?: FocusOptions,
 ): boolean {
-	if (
+	const addTabindex =
 		!element.hasAttribute("tabindex") &&
 		!element.matches(
 			'a[href], button, input, select, textarea, summary, [contenteditable]:not([contenteditable="false"])',
-		)
-	)
-		element.setAttribute("tabindex", "-1");
+		);
+	if (addTabindex) element.setAttribute("tabindex", "-1");
+	const clear = () => element.removeAttribute("data-focus-moved");
 	element.setAttribute("data-focus-moved", "");
-	element.addEventListener(
-		"blur",
-		() => element.removeAttribute("data-focus-moved"),
-		{ once: true },
-	);
+	element.addEventListener("blur", clear, { once: true });
 	element.focus(options);
-	return element.ownerDocument.activeElement === element;
+	if (element.ownerDocument.activeElement === element) return true;
+	element.removeEventListener("blur", clear);
+	clear();
+	if (addTabindex) element.removeAttribute("tabindex");
+	return false;
 }
 
 /**
  * Move focus after the person pressed Enter or Space on something (an answer given, a chip removed, a dialog
- * confirmed). It lands on a heading or a line of text that does nothing on Enter, never in the message field and never
- * on a button, so that a second press does no harm. Anything a person can operate is refused and focus stays where it
- * is; the caller then picks a heading. Returns whether focus moved.
+ * confirmed). It lands on what the document names, a heading or a line of text that does nothing on Enter, never in the
+ * message field and never on a button, so that a second press does no harm. Anything else is refused, and so is
+ * anything inside something a person can operate (a `span` in a button whose handler reacts to Enter). Focus then stays
+ * where it is and the caller picks a heading. Returns whether focus moved.
  */
 export function focusSettled(element: HTMLElement): boolean {
-	if (
-		element.matches(
-			'a[href], button, input, select, textarea, summary, [contenteditable]:not([contenteditable="false"]), [role="button"], [role="link"], [role="menuitem"], [role="checkbox"], [role="switch"], [role="tab"], [role="textbox"], [role="combobox"]',
-		)
-	)
-		return false;
+	const text =
+		'h1, h2, h3, h4, h5, h6, [role="heading"], p, li, [role="status"], [role="note"]';
+	const control =
+		'a[href], button, input, select, textarea, summary, [contenteditable]:not([contenteditable="false"]), [role="button"], [role="link"], [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="checkbox"], [role="radio"], [role="switch"], [role="tab"], [role="textbox"], [role="searchbox"], [role="combobox"], [role="listbox"], [role="option"], [role="treeitem"], [role="gridcell"], [role="row"], [role="slider"], [role="spinbutton"], [role="scrollbar"]';
+	if (!element.matches(text) || element.closest(control)) return false;
 	return focusWithRing(element);
 }
 
 /**
  * Move focus after the focused control went away: to the next item of the same kind, else the previous one, else the
- * control that owns the list (the tray's heading for chips, the tab strip for tabs). It never falls to the page.
- * `remaining` are the items left, in order; `removedIndex` is the place the removed one had.
+ * control that owns the list (the tray's heading for chips, the tab strip for tabs). It never falls to the page: an item
+ * that cannot take focus (disabled, hidden, gone in the same render) is skipped, the earlier ones are tried in reverse
+ * order, and the owner last. `remaining` are the items left, in order; `removedIndex` is the place the removed one had.
+ * Returns the element that has focus, which is `document.body` only when not even the owner could take it.
  */
 export function focusAfterRemoval(
 	remaining: readonly HTMLElement[],
@@ -68,9 +71,19 @@ export function focusAfterRemoval(
 	owner: HTMLElement,
 ): HTMLElement {
 	const index = nextFocusIndex(remaining.length, removedIndex);
-	const target = index === -1 ? owner : remaining[index];
-	focusWithRing(target);
-	return target;
+	const candidates: HTMLElement[] = [];
+	if (index !== -1) {
+		candidates.push(remaining[index]);
+		for (let earlier = index - 1; earlier >= 0; earlier--)
+			candidates.push(remaining[earlier]);
+	}
+	candidates.push(owner);
+	for (const candidate of candidates)
+		if (focusWithRing(candidate)) return candidate;
+	return (
+		(owner.ownerDocument.activeElement as HTMLElement | null) ??
+		owner.ownerDocument.body
+	);
 }
 
 /**

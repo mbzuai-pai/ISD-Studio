@@ -193,21 +193,142 @@ test.describe("focus helpers", () => {
 		expect(nextFocusIndex(0, 0)).toBe(-1);
 	});
 
+	test("an item that cannot take focus is skipped: earlier ones in reverse order, then the owner", async ({
+		page,
+	}) => {
+		await load(
+			page,
+			`<h3 id="owner">Tray</h3><ul><li><button id="a">a</button></li><li><button id="b" disabled>b</button></li><li><button id="c" disabled>c</button></li><li><button id="d" style="display:none">d</button></li><li><button id="e">e</button></li></ul>`,
+		);
+		const after = (removedIndex: number, ids: string[]) =>
+			page.evaluate(
+				({ removedIndex, ids }) => {
+					const h = window as unknown as Helpers;
+					const remaining = ids.map(
+						(id) => document.getElementById(id) as HTMLElement,
+					);
+					const got = h.focusAfterRemoval(
+						remaining,
+						removedIndex,
+						document.getElementById("owner") as HTMLElement,
+					);
+					return {
+						returned: got.tagName === "BODY" ? "body" : got.id,
+						active: document.activeElement?.id || "body",
+						marked: [...document.querySelectorAll("[data-focus-moved]")].map(
+							(e) => e.id,
+						),
+					};
+				},
+				{ removedIndex, ids },
+			);
+		// The next item is disabled: the one before it takes the focus, and the disabled one is never marked.
+		expect(await after(1, ["a", "c", "e"])).toEqual({
+			returned: "a",
+			active: "a",
+			marked: ["a"],
+		});
+		// The next one is hidden and the two before it disabled: the earlier ones are tried in reverse order.
+		expect(await after(3, ["a", "b", "c", "d"])).toEqual({
+			returned: "a",
+			active: "a",
+			marked: ["a"],
+		});
+		// Nothing left can take focus: the owner, and focus is not on the page.
+		expect(await after(1, ["b", "c", "d"])).toEqual({
+			returned: "owner",
+			active: "owner",
+			marked: ["owner"],
+		});
+		// Not even the owner: the helper returns what really has focus, the page, and marks nothing.
+		await page.evaluate(() => {
+			(document.activeElement as HTMLElement).blur();
+			(document.getElementById("owner") as HTMLElement).style.display = "none";
+		});
+		expect(await after(0, ["b"])).toEqual({
+			returned: "body",
+			active: "body",
+			marked: [],
+		});
+	});
+
+	test("focus that did not move leaves no ring marker and no tabindex behind", async ({
+		page,
+	}) => {
+		await load(
+			page,
+			`<h3 id="h" style="display:none">Hidden heading</h3><button id="b" disabled>Off</button><h4 id="shown">Shown</h4>`,
+		);
+		expect(await call(page, "focusWithRing", "#h")).toBe(false);
+		expect(await call(page, "focusWithRing", "#b")).toBe(false);
+		expect(
+			await page.evaluate(() =>
+				["h", "b"].map((id) => {
+					const e = document.getElementById(id) as HTMLElement;
+					return [
+						e.hasAttribute("data-focus-moved"),
+						e.hasAttribute("tabindex"),
+					];
+				}),
+			),
+		).toEqual([
+			[false, false],
+			[false, false],
+		]);
+		// An element that does take focus is marked until it loses focus.
+		expect(await call(page, "focusWithRing", "#shown")).toBe(true);
+		expect(
+			await page.evaluate(() =>
+				document.getElementById("shown")?.hasAttribute("data-focus-moved"),
+			),
+		).toBe(true);
+		await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+		expect(
+			await page.evaluate(() =>
+				document.getElementById("shown")?.hasAttribute("data-focus-moved"),
+			),
+		).toBe(false);
+	});
+
 	test("after Enter or Space, focus lands on a heading and never on a control", async ({
 		page,
 	}) => {
 		await load(
 			page,
-			`<h2 id="h">Answered</h2><button id="b">Allow</button><textarea id="t"></textarea><a id="a" href="#x">Go</a><div id="r" role="button" tabindex="0">r</div><p id="p">You allowed this once</p>`,
+			`<h2 id="h">Answered</h2><button id="b">Allow</button><textarea id="t"></textarea><a id="a" href="#x">Go</a><div id="r" role="button" tabindex="0">r</div><p id="p">You allowed this once</p>
+			<ul id="tree" role="tree"><li id="ti" role="treeitem" tabindex="0">chapter</li></ul>
+			<ul role="listbox"><li id="o" role="option" tabindex="0">one</li></ul>
+			<div role="radiogroup"><span id="rd" role="radio" tabindex="0">r</span></div>
+			<div id="sl" role="slider" tabindex="0"></div><input id="sp" type="number"><div id="sb" role="searchbox" tabindex="0"></div>
+			<div role="grid"><div role="row"><span id="gc" role="gridcell" tabindex="0">cell</span></div></div>
+			<button id="inb"><span id="sp1">Allow once</span></button><a href="#y"><h3 id="inh">A heading in a link</h3></a>
+			<div id="plain">a div does nothing, but the document names none</div>
+			<ul><li id="li">An item of a plain list</li></ul><div id="st" role="status">Saved</div><div id="nt" role="note">A note</div>`,
 		);
 		await page.locator("#b").focus();
-		for (const refused of ["#b", "#t", "#a", "#r"])
-			expect(await call(page, "focusSettled", refused), refused).toBe(false);
+		const refused = [
+			"#b",
+			"#t",
+			"#a",
+			"#r",
+			"#ti", // a tree item: Enter opens it
+			"#o",
+			"#rd",
+			"#sl",
+			"#sp",
+			"#sb",
+			"#gc",
+			"#sp1", // a span inside a button whose handler reacts to Enter
+			"#inh", // a heading inside a link
+			"#plain", // not an element the document names
+		];
+		for (const selector of refused)
+			expect(await call(page, "focusSettled", selector), selector).toBe(false);
 		expect(await active(page)).toBe("b");
-		expect(await call(page, "focusSettled", "#p")).toBe(true);
-		expect(await active(page)).toBe("p");
-		expect(await call(page, "focusSettled", "#h")).toBe(true);
-		expect(await active(page)).toBe("h");
+		for (const selector of ["#p", "#h", "#li", "#st", "#nt"]) {
+			expect(await call(page, "focusSettled", selector), selector).toBe(true);
+			expect(await active(page)).toBe(selector.slice(1));
+		}
 	});
 
 	test("a viewer that focus was sent to ignores Enter and Space for a while", async ({
@@ -244,7 +365,7 @@ test.describe("shortcuts", () => {
 				"ctrlKey" | "metaKey" | "altKey" | "shiftKey" | "isComposing",
 				boolean
 			>
-		> = {},
+		> & { code?: string; keyCode?: number } = {},
 	) => ({
 		key: k,
 		ctrlKey: false,
@@ -300,7 +421,111 @@ test.describe("shortcuts", () => {
 		expect(
 			matchesShortcut(key("Enter", { isComposing: true }), "Enter", "mac"),
 		).toBe(false);
+		// WebKit sends the Enter that commits the text after compositionend: isComposing is false, keyCode is 229.
+		expect(
+			matchesShortcut(key("Enter", { keyCode: 229 }), "Enter", "mac"),
+		).toBe(false);
+		expect(
+			matchesShortcut(
+				key("Enter", { metaKey: true, keyCode: 229 }),
+				"Mod+Enter",
+				"mac",
+			),
+		).toBe(false);
+		expect(matchesShortcut(key("Enter", { keyCode: 13 }), "Enter", "mac")).toBe(
+			true,
+		);
 		expect(matchesShortcut(key("Enter"), "Enter", "mac")).toBe(true);
+	});
+
+	test("a character key does not depend on Shift: + is typed with it, and the keypad's + is not", () => {
+		// A US keyboard types + with Shift, the keypad without; Alt++ and a bare + must match both.
+		const typed = key("+", { shiftKey: true, altKey: true, code: "Equal" });
+		const keypad = key("+", { altKey: true, code: "NumpadAdd" });
+		for (const platform of ["other", "mac"] as const) {
+			expect(matchesShortcut(typed, "Alt++", platform), platform).toBe(true);
+			expect(matchesShortcut(keypad, "Alt++", platform), platform).toBe(true);
+		}
+		expect(matchesShortcut(key("+", { shiftKey: true }), "+", "other")).toBe(
+			true,
+		);
+		expect(matchesShortcut(key("+"), "+", "other")).toBe(true);
+		expect(matchesShortcut(key("-"), "Alt+-", "other")).toBe(false); // Alt is needed
+		expect(
+			matchesShortcut(
+				key("-", { altKey: true, code: "Minus" }),
+				"Alt+-",
+				"other",
+			),
+		).toBe(true);
+		expect(
+			matchesShortcut(
+				key("0", { altKey: true, code: "Digit0" }),
+				"Alt+0",
+				"other",
+			),
+		).toBe(true);
+		// = and + are different characters: Mod+= is not Mod+Shift+=, which types +.
+		expect(matchesShortcut(key("=", { metaKey: true }), "Mod+=", "mac")).toBe(
+			true,
+		);
+		expect(
+			matchesShortcut(
+				key("+", { metaKey: true, shiftKey: true }),
+				"Mod+=",
+				"mac",
+			),
+		).toBe(false);
+		// A named key and a letter still match Shift exactly.
+		expect(
+			matchesShortcut(
+				key("ArrowLeft", { altKey: true, shiftKey: true }),
+				"Alt+ArrowLeft",
+				"other",
+			),
+		).toBe(false);
+		expect(
+			matchesShortcut(
+				key("ArrowLeft", { altKey: true }),
+				"Alt+ArrowLeft",
+				"mac",
+			),
+		).toBe(true);
+	});
+
+	test("on macOS, Option changes the character, so Alt+-, Alt++ and Alt+0 match the physical key", () => {
+		// What a Mac types with Option held on a US layout.
+		const minus = key("–", { altKey: true, code: "Minus" });
+		const plus = key("±", { altKey: true, shiftKey: true, code: "Equal" });
+		const reset = key("º", { altKey: true, code: "Digit0" });
+		expect(matchesShortcut(minus, "Alt+-", "mac")).toBe(true);
+		expect(matchesShortcut(plus, "Alt++", "mac")).toBe(true);
+		expect(matchesShortcut(reset, "Alt+0", "mac")).toBe(true);
+		// Each only matches its own key.
+		expect(matchesShortcut(minus, "Alt+0", "mac")).toBe(false);
+		expect(matchesShortcut(minus, "Alt++", "mac")).toBe(false);
+		expect(matchesShortcut(reset, "Alt+-", "mac")).toBe(false);
+		// Option+= types ≠ and is not Alt++, which needs Shift on the = key.
+		const equals = key("≠", { altKey: true, code: "Equal" });
+		expect(matchesShortcut(equals, "Alt++", "mac")).toBe(false);
+		expect(matchesShortcut(equals, "Alt+=", "mac")).toBe(true);
+		// Not on other platforms, where Alt does not change the character; and not without Option.
+		expect(matchesShortcut(minus, "Alt+-", "other")).toBe(false);
+		expect(matchesShortcut(key("–", { code: "Minus" }), "Alt+-", "mac")).toBe(
+			false,
+		);
+		// The modifiers are still exact: Command with Option is another shortcut.
+		expect(
+			matchesShortcut(
+				key("–", { altKey: true, metaKey: true, code: "Minus" }),
+				"Alt+-",
+				"mac",
+			),
+		).toBe(false);
+		// A letter keeps its Shift: Option+A types å.
+		const a = key("å", { altKey: true, code: "KeyA" });
+		expect(matchesShortcut(a, "Alt+A", "mac")).toBe(true);
+		expect(matchesShortcut(a, "Alt+Shift+A", "mac")).toBe(false);
 	});
 
 	test("the keys of the document's table parse", () => {
@@ -328,6 +553,20 @@ test.describe("shortcuts", () => {
 		expect(parseShortcut("Alt++")).toMatchObject({ key: "+", alt: true });
 	});
 
+	test("Shift is written with a letter or a named key, not with a character", () => {
+		expect(() => parseShortcut("Shift+=")).toThrow(/Shift with a character/);
+		expect(() => parseShortcut("Mod+Shift+1")).toThrow(
+			/Shift with a character/,
+		);
+		for (const text of [
+			"Mod+Shift+A",
+			"Shift+F6",
+			"Shift+Enter",
+			"Shift+Space",
+		])
+			expect(() => parseShortcut(text), text).not.toThrow();
+	});
+
 	test("no shortcut uses Control and Alt together", () => {
 		expect(() => parseShortcut("Ctrl+Alt+K")).toThrow(/Control and Alt/);
 		expect(() => parseShortcut("Mod+Alt+K")).toThrow(/Control and Alt/);
@@ -343,6 +582,11 @@ test.describe("shortcuts", () => {
 		expect(spokenShortcut("Mod+Shift+R", "mac")).toBe("Shift Command R");
 		expect(spokenShortcut("Mod+Shift+R", "other")).toBe("Control Shift R");
 		expect(spokenShortcut("Mod+.", "mac")).toBe("Command period");
-		expect(spokenShortcut("Alt+ArrowLeft", "mac")).toBe("Option ArrowLeft");
+		// Keys are spelled in words: an arrow is "Left Arrow", not its code name.
+		expect(spokenShortcut("Alt+ArrowLeft", "mac")).toBe("Option Left Arrow");
+		expect(spokenShortcut("Alt+ArrowUp", "other")).toBe("Alt Up Arrow");
+		expect(spokenShortcut("Alt+ArrowRight", "other")).toBe("Alt Right Arrow");
+		expect(spokenShortcut("Alt+ArrowDown", "mac")).toBe("Option Down Arrow");
+		expect(spokenShortcut("Alt++", "mac")).toBe("Option plus");
 	});
 });

@@ -366,6 +366,11 @@ for (const theme of themes) {
 				};
 			});
 			rows.push(...letters);
+			// Pure white and pure black always reach 4.58 on one side, so the limit of 4.5 above cannot fail. The document
+			// gives the lowest figure, 4.65:1 on light slot 6: a change to the letter colours or to a fill must show here.
+			expect(Math.min(...letters.map((l) => l.ratio))).toBeGreaterThanOrEqual(
+				4.64,
+			);
 
 			const failing = rows
 				.filter((r) => r.ratio < r.needs)
@@ -395,11 +400,12 @@ for (const theme of themes) {
 			const c = await colours(page, "plain");
 			const ground = ["--ink", "--ink-2", "--ink-3", "--ink-4"];
 			// Section 5.1, "Measured contrast": against ground, surface, well and pressed well, in that order. The document
-			// rounds twice (6.246 appears as 6.3), so a figure is checked to 0.06.
+			// prints one decimal and, for six of its figures, rounds twice (6.247 appears as 6.3), so a figure is checked
+			// to 0.06. The one that read 6.3 for 6.246 is corrected in the document; the others are listed in the report.
 			const table: Record<Theme, Record<string, number[]>> = {
 				dark: {
 					"--chalk": [16.8, 15.9, 14.6, 13.2],
-					"--quiet": [8.0, 7.5, 6.9, 6.3],
+					"--quiet": [8.0, 7.5, 6.9, 6.2],
 					"--accent-2": [7.9, 7.5, 6.9, 6.2],
 					"--success": [8.6, 8.1, 7.5, 6.8],
 					"--warning": [9.4, 8.9, 8.1, 7.3],
@@ -447,7 +453,7 @@ for (const theme of themes) {
 				const washes = ["--select-wash", "--agent-wash"].map((bg) =>
 					contrast(c["--quiet"], c[bg]),
 				);
-				if (washes.some((w, i) => Math.abs(w - [5.7, 5.8][i]) > 0.06))
+				if (washes.some((w, i) => Math.abs(w - [5.7, 5.8][i]) > 0.05))
 					differs.push(
 						`quieter words on the light washes: ${washes.map((w) => w.toFixed(2))}`,
 					);
@@ -567,4 +573,70 @@ test("switching the theme attribute changes every themed token without a reload"
 	// Without the attribute the dark theme applies.
 	for (const name of colourNames)
 		expect(hex(bare[name]), name).toBe(hex(before[name]));
+});
+
+test("each Tailwind colour points at the token it is named for", () => {
+	// styles/index.css maps the tokens to utilities (`bg-primary-hover`). The README tells components to use these names,
+	// so a slip such as `primary-hover` pointing at the pressed token must fail here and not in the app.
+	const index = readFileSync(
+		new URL("../src/styles/index.css", import.meta.url),
+		"utf8",
+	);
+	const block = /@theme inline \{([^}]*)\}/.exec(index)?.[1] ?? "";
+	const mapped = new Map(
+		[...block.matchAll(/--color-([a-z0-9-]+):\s*var\(--([a-z0-9-]+)\);/g)].map(
+			(m) => [m[1], m[2]],
+		),
+	);
+	// A colour is named after the token it reads, except these.
+	const exceptions: Record<string, string> = {
+		accent: "ink-3", // shadcn's accent is a hover wash; ISD's --accent is the brand colour (see index.css)
+		"accent-foreground": "chalk",
+		brand: "accent",
+		"brand-2": "accent-2",
+		"primary-hover": "accent-hover",
+		"primary-press": "accent-press",
+	};
+	const wrong = [...mapped]
+		.filter(([name, token]) => token !== (exceptions[name] ?? name))
+		.map(([name, token]) => `bg-${name} reads --${token}`);
+	expect(wrong).toEqual([]);
+	// Every name the README and the document use is mapped.
+	const required = [
+		"ink",
+		"ink-2",
+		"ink-3",
+		"ink-4",
+		"chalk",
+		"quiet",
+		"line",
+		"line-2",
+		"outline",
+		"on-accent",
+		"select",
+		"select-wash",
+		"agent",
+		"agent-wash",
+		"scrim",
+		"on-data-light",
+		"on-data-dark",
+		"primary-hover",
+		"primary-press",
+		"success",
+		"warning",
+		"danger",
+		...[1, 2, 3, 4, 5, 6].map((n) => `chart-${n}`),
+		...[0, 1, 2, 3, 4, 5, 6].map((n) => `heat-${n}`),
+		...[1, 2, 3, 4].flatMap((n) => [`div-neg-${n}`, `div-pos-${n}`]),
+	];
+	expect(required.filter((name) => !mapped.has(name))).toEqual([]);
+	// And every token a colour reads is declared in tokens.css.
+	const declared = new Set(
+		[...css.matchAll(/(--[a-z0-9-]+)\s*:/g)].map((m) => m[1]),
+	);
+	expect(
+		[...new Set(mapped.values())]
+			.filter((token) => !declared.has(`--${token}`))
+			.map((token) => `--${token}`),
+	).toEqual([]);
 });
