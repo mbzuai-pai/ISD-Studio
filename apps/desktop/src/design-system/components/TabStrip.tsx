@@ -144,9 +144,6 @@ export function TabStrip({
 	const [overflowing, setOverflowing] = useState(false);
 	/** The list of all tabs has been opened and has not finished closing: its button stays, whether or not the tabs still overflow. */
 	const [listKept, setListKept] = useState(false);
-	const [hiddenUnseen, setHiddenUnseen] = useState<TabItem["unseen"] | null>(
-		null,
-	);
 	const skeleton = useDelayedFlag(status === "loading");
 	const stopId = tabs.some((tab) => tab.id === selectedId)
 		? selectedId
@@ -166,21 +163,13 @@ export function TabStrip({
 			focusAfterRemoval(tabButtons(list), last.index, tabStripOwner(strip));
 	});
 
-	// Whether the tabs fit, and whether one that has not been looked at is out of sight.
+	// Whether the tabs fit. More tabs, or a longer name, change what overflows without changing the list's own size, so a change
+	// in the tabs measures again.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `tabs` is not read here; its change is the reason to measure again
 	const measure = useCallback(() => {
 		const list = listRef.current;
 		if (!list) return;
 		setOverflowing(list.scrollWidth > list.clientWidth + 1);
-		const box = list.getBoundingClientRect();
-		const hidden = Array.from(
-			list.querySelectorAll<HTMLElement>("[data-unseen]"),
-		).find((tab) => {
-			const at = tab.getBoundingClientRect();
-			return at.right > box.right + 1 || at.left < box.left - 1;
-		});
-		setHiddenUnseen(
-			tabs.find((tab) => tab.id === hidden?.dataset.tabId)?.unseen ?? null,
-		);
 	}, [tabs]);
 	useEffect(() => {
 		const list = listRef.current;
@@ -349,7 +338,6 @@ export function TabStrip({
 						<div
 							key={tab.id}
 							data-tab-id={tab.id}
-							data-unseen={tab.unseen ? "" : undefined}
 							data-selected={selected || undefined}
 							className={cn(
 								"group/tab relative flex min-h-(--control-min-height-sm) shrink-0 items-center rounded-md text-sm",
@@ -556,7 +544,9 @@ export function TabStrip({
 					<button
 						type="button"
 						data-slot="tab-list-button"
-						// A true count, the visible words first: "All 7 tabs, 3 not yet viewed". The mark and the number are pictures of it.
+						// A true count, the visible words first: "All 7 tabs, 3 not yet viewed". The button shows the number and the
+						// chevron and no mark: "✦ 10" was read as "10 agent items" and "ten agent notifications", and before it the sparkle as an
+						// "AI menu". The count of what has not been viewed is in its name, and each entry of the list has its own mark.
 						aria-label={
 							unseenCount > 0
 								? `All ${tabs.length} tabs, ${unseenCount} not yet viewed`
@@ -565,14 +555,6 @@ export function TabStrip({
 						title="List all tabs"
 						className="m-0.5 inline-flex h-7 min-w-7 shrink-0 items-center justify-center gap-1 self-center rounded-md px-1.5 text-xs text-quiet hover:bg-ink-3 hover:text-chalk"
 					>
-						{/* A sparkle in the chevron's place read as an AI menu: the chevron is always there, and the mark stands before the number. */}
-						{hiddenUnseen && (
-							<UnseenMark
-								decorative
-								actor={hiddenUnseen.actor}
-								verb={hiddenUnseen.verb}
-							/>
-						)}
 						<span data-slot="tab-count" className="tabular-nums">
 							{tabs.length}
 						</span>

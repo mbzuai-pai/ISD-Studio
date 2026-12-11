@@ -1696,29 +1696,24 @@ test.describe("tab strip", () => {
 		const strip = narrow.getByRole("tablist", { name: "Narrow canvas tabs" });
 		const button = narrow.getByRole("button", { name: /^All \d+ tabs/ });
 		await expect(button).toBeVisible();
-		// The button shows how many tabs there are and always its chevron: with a sparkle in the chevron's place two readers of
-		// three took it for an AI menu. A tab that is out of sight and not yet looked at puts its mark before the number. The name
-		// is a true count, the visible words first: three of the ten are unseen, and it says three.
+		// The button shows how many tabs there are and its chevron, and nothing else: "✦ 10" was read as "10 agent items" and "ten
+		// agent notifications", and before that the sparkle in the chevron's place as an AI menu. The name is a true count, the
+		// visible words first: three of the ten are unseen, and it says three.
 		await expect(button).toHaveAccessibleName("All 10 tabs, 3 not yet viewed");
 		await expect(button.locator('[data-slot="tab-count"]')).toHaveText("10");
 		await expect(button.locator("svg.lucide-chevron-down")).toHaveCount(1);
+		await expect(button.locator('[data-slot="unseen-mark"]')).toHaveCount(0);
+		await expect(button.locator("svg")).toHaveCount(1);
+		await expect(button.getByRole("img")).toHaveCount(0);
 		const order = await button.evaluate((el) => {
 			const at = (s: string) =>
 				el.querySelector(s)?.getBoundingClientRect().left ?? Number.NaN;
 			return {
-				mark: at('[data-slot="unseen-mark"]'),
 				count: at('[data-slot="tab-count"]'),
 				chevron: at("svg.lucide-chevron-down"),
 			};
 		});
-		expect(order.mark).toBeLessThan(order.count);
 		expect(order.count).toBeLessThan(order.chevron);
-		await expect(button.locator('[data-slot="unseen-mark"]')).toBeVisible();
-		await expect(button.locator('[data-slot="unseen-mark"]')).toHaveAttribute(
-			"aria-hidden",
-			"true",
-		);
-		await expect(button.getByRole("img")).toHaveCount(0);
 		// From the selected tab, Tab goes to the button.
 		await strip.getByRole("tab", { name: /rfam-pilot/ }).focus();
 		await page.keyboard.press("Tab");

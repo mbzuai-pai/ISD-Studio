@@ -1116,15 +1116,18 @@ for (const { name } of themes) {
 			).toBeGreaterThanOrEqual(1);
 			// The unsaved dot on a tab's close button.
 			expect(count(/^span ""/)).toBeGreaterThanOrEqual(1);
-			// The mark on the list button of a strip whose unseen tab is out of sight is drawn too.
+			// The list button of a strip whose unseen tabs are out of sight draws the number and the chevron, and no mark: its name
+			// says three are not yet viewed, and the entries of its menu carry their own marks.
 			const listButton = await probe(
 				section(page, name, "Tab strip").getByRole("button", {
 					name: /^All 10 tabs, 3 not yet viewed/,
 				}),
 			);
-			expect(
-				listButton.graphics.some((g) => /unseen-mark|glyph/.test(g.what)),
-			).toBe(true);
+			expect(listButton.graphics.some((g) => /unseen-mark/.test(g.what))).toBe(
+				false,
+			);
+			// The chevron is drawn.
+			expect(listButton.graphics.some((g) => /^glyph/.test(g.what))).toBe(true);
 		});
 
 		test("the unseen mark tells the actor by shape, and the shape stays under forced colours", async ({
