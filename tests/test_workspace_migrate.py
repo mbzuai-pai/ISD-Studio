@@ -1,0 +1,721 @@
+"""Migrating a project of version 1.0 (ADR 0003, section 2, "v1.0 projects").
+
+The first rule is that nothing of the person's is lost, so most of these tests look at
+version 1.0's files before and after: the queue and the artifact files byte for byte, and
+``workspace.sqlite3`` byte for byte until the registry row is written, row for row after.
+"""
+
+import csv
+import hashlib
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import threading
+from collections.abc import Iterator
+from contextlib import closing
+from pathlib import Path
+from typing import Any
+
+import pytest
+from legacy_data import (
+    V1Data,
+    build_v1,
+    tree_hashes,
+    v1_dump,
+    v1_files,
+    workspace_digest,
+)
+
+from isd_studio import service_secret
+from isd_studio.bench import dataset_fingerprint
+from isd_studio.workspace.legacy import LegacyReader
+from isd_studio.workspace.migrate import (
+    STEPS,
+    Migrated,
+    MigrationError,
+    Migrator,
+    ServiceRunning,
+)
+from isd_studio.workspace.registry import Registry, UnknownProject
+from isd_studio.workspace.store import ProjectStore
+from isd_workspace_protocol import Revision, parse_ref
+
+
+@pytest.fixture
+def v1(private_data_directory: Path, tmp_path: Path) -> V1Data:
+    data = build_v1(private_data_directory, tmp_path / "outside")
+    Registry(
+        data.data_dir
+    ).entries()  # the registry's own tables, before anything is hashed
+    return data
+
+
+@pytest.fixture
+def parent(tmp_path: Path) -> Path:
+    return tmp_path / "Projects"
+
+
+def rows(folder: Path, sql: str, *args: object) -> list[sqlite3.Row]:
+    with closing(
+        sqlite3.connect(
+            f"{(folder / '.isd' / 'studio.sqlite3').as_uri()}?mode=ro", uri=True
+        )
+    ) as db:
+        db.row_factory = sqlite3.Row
+        return db.execute(sql, args).fetchall()
+
+
+def folders(parent: Path) -> list[str]:
+    return sorted(p.name for p in parent.iterdir()) if parent.exists() else []
+
+
+def migrate(v1: V1Data, parent: Path, name: str = "alpha", **kwargs: Any) -> Migrated:
+    """As if a Studio answered on every port a record names, which no test starts."""
+    kwargs.setdefault("answers", lambda port: True)
+    return Migrator(v1.data_dir, **kwargs).migrate(v1.ids[name], parent)
+
+
+# What a migrated project holds -------------------------------------------------------
+
+
+def test_a_project_is_migrated_whole(v1: V1Data, parent: Path) -> None:
+    done = migrate(v1, parent)
+    entry = done.entry
+    assert done.created and entry.project_id == v1.ids["alpha"]
+    folder = entry.folder
+    assert folder == (parent / "Alpha").resolve() and folders(parent) == ["Alpha"]
+    assert entry.last_rev == 1 and entry.name == "Alpha"
+
+    info = json.loads((folder / ".isd" / "project.json").read_text())
+    assert info["legacy_id"] == v1.ids["alpha"] and info["uuid"] == entry.uuid
+    assert info["name"] == "Alpha" and info["copied_from"] is None
+    assert not (folder / ".isd" / "migrating.json").exists()
+    assert not (folder / ".isd" / "studio.sqlite3-wal").exists()  # checkpointed, closed
+
+
+def test_datasets_keep_their_ids_records_and_get_a_version_and_a_file(
+    v1: V1Data, parent: Path
+) -> None:
+    folder = migrate(v1, parent).entry.folder
+    datasets = rows(folder, "SELECT * FROM datasets ORDER BY id")
+    assert [(d["id"], d["name"], d["source"]) for d in datasets] == [
+        (v1.ids["csv_set"], "train.csv", "train.csv"),
+        (v1.ids["fasta_set"], "reads.fasta", "reads.fasta"),
+    ]
+    reader = LegacyReader(v1.data_dir)
+    for dataset in datasets:
+        with reader.read(v1.ids["alpha"]) as view:
+            original = [dict(r) for r in view.records(dataset["id"])]
+        stored = rows(
+            folder,
+            "SELECT * FROM records WHERE dataset_id = ? ORDER BY position",
+            dataset["id"],
+        )
+        assert [dict(r) for r in stored] == [
+            {"dataset_id": dataset["id"], **r} for r in original
+        ]
+        assert dataset["version"] == dataset_fingerprint(original)  # type: ignore[arg-type]
+        assert dataset["created"] is None
+        written = (folder / dataset["file"]).read_bytes()
+        assert b"\r" not in written
+        table = list(csv.reader(written.decode().splitlines()))
+        assert table[0] == ["id", "sequence", "target", "group", "split"]
+        assert [row[0] for row in table[1:]] == [r["id"] for r in original]
+    assert (folder / "data" / f"{v1.ids['csv_set']}-train.csv").is_file()
+    assert (folder / "data" / f"{v1.ids['fasta_set']}-reads.csv").is_file()
+    assert (
+        '"r,4",ACGUACGU,0.25,,validation'
+        in (folder / "data" / f"{v1.ids['csv_set']}-train.csv").read_text()
+    )
+
+
+def test_experiments_and_artifacts_keep_their_ids_and_files_are_copied(
+    v1: V1Data, parent: Path
+) -> None:
+    done = migrate(v1, parent)
+    folder = done.entry.folder
+    experiments = rows(folder, "SELECT * FROM experiments")
+    assert [(e["id"], e["dataset_id"], e["name"]) for e in experiments] == [
+        (v1.ids["experiment"], v1.ids["csv_set"], "First probe")
+    ]
+    by_name = {
+        a["name"]: a for a in rows(folder, "SELECT * FROM artifacts ORDER BY id")
+    }
+    assert [a["id"] for a in by_name.values()] == sorted(
+        a["id"] for a in by_name.values()
+    )
+    probe = by_name["probe"]
+    assert (probe["id"], probe["storage"], probe["state"], probe["path"]) == (
+        v1.ids["artifact_probe"],
+        "project",
+        "present",
+        "results/probe-xyz.json",
+    )
+    expected = "sha256:" + hashlib.sha256(v1.paths["probe"].read_bytes()).hexdigest()
+    assert probe["hash"] == expected
+    assert (folder / probe["path"]).read_bytes() == v1.paths["probe"].read_bytes()
+    report = by_name["report"]
+    assert report["path"] == "results/comparison-abc123/report.md"
+    for name in ("report.md", "figure.svg", "notes-not-registered.txt"):
+        original = (
+            v1.data_dir
+            / "artifacts"
+            / str(v1.ids["alpha"])
+            / "comparison-abc123"
+            / name
+        )
+        assert (
+            folder / "results" / "comparison-abc123" / name
+        ).read_bytes() == original.read_bytes()
+    gone = by_name["gone"]  # inside the folder, deleted since
+    assert (gone["storage"], gone["state"], gone["hash"]) == (
+        "project",
+        "missing",
+        None,
+    )
+    elsewhere = by_name[
+        "analysis.py"
+    ]  # registered from outside: stays there, marked external
+    assert (elsewhere["storage"], elsewhere["state"], elsewhere["path"]) == (
+        "external",
+        "present",
+        str(v1.paths["elsewhere"]),
+    )
+    assert (
+        elsewhere["hash"]
+        == "sha256:" + hashlib.sha256(v1.paths["elsewhere"].read_bytes()).hexdigest()
+    )
+    vanished = by_name["vanished"]
+    assert (vanished["storage"], vanished["state"], vanished["hash"]) == (
+        "external",
+        "missing",
+        None,
+    )
+    assert v1.paths["elsewhere"].exists()  # never moved
+    assert (
+        sorted(done.warnings) == sorted(w for w in done.warnings if "is missing" in w)
+        and len(done.warnings) == 2
+    )
+    assert not (folder / "results" / "probe-gone.json").exists()
+
+
+def test_every_job_of_the_project_gets_a_run_and_other_jobs_none(
+    v1: V1Data, parent: Path
+) -> None:
+    folder = migrate(v1, parent).entry.folder
+    runs = sorted((folder / ".isd" / "runs").iterdir())
+    assert len(runs) == 3  # the jobs of no project and of project 99 have none
+    documents = [json.loads((r / "run.json").read_text()) for r in runs]
+    assert (
+        [d["id"] for d in documents]
+        == [r.name for r in runs]
+        == sorted(r.name for r in runs)
+    )
+    first, second, third = documents
+    assert (first["job"], first["operation"], first["status"]) == (
+        1,
+        "bench.split",
+        "succeeded",
+    )
+    assert first["kind"] == "job" and first["replayable"] is True
+    assert first["config"] == {"parameters": {"dataset_id": 1}, "device": "cpu"}
+    assert first["result"] == "result.json"
+    assert (
+        runs[0] / "result.json"
+    ).read_text() == '{"ok": 1}'  # as version 1.0 stored it
+    assert (second["status"], second["result"]) == ("failed", "result.json")
+    assert json.loads((runs[1] / "result.json").read_text()) == {"error": "boom"}
+    # A job that was running when its process died is what version 1.0's recovery makes it.
+    assert (third["status"], third["config"]["parameters"]) == ("failed", {"seed": 5})
+    assert json.loads((runs[2] / "result.json").read_text()) == {
+        "error": "Runtime stopped before completion"
+    }
+    assert all(d["actor"] == {"kind": "unknown"} for d in documents)
+
+
+def test_a_job_whose_process_is_alive_keeps_its_status(
+    v1: V1Data, parent: Path
+) -> None:
+    with closing(sqlite3.connect(v1.jobs_db)) as db, db:
+        db.execute("UPDATE jobs SET owner = ? WHERE status = 'running'", (os.getpid(),))
+    folder = migrate(v1, parent).entry.folder
+    third = sorted((folder / ".isd" / "runs").iterdir())[2]
+    document = json.loads((third / "run.json").read_text())
+    assert document["status"] == "running" and document["result"] is None
+    assert not (third / "result.json").exists()
+
+
+def test_revision_1_is_the_migration_by_studio_and_its_references_parse(
+    v1: V1Data, parent: Path
+) -> None:
+    entry = migrate(v1, parent).entry
+    store = ProjectStore.open_reader(entry.folder)
+    revisions = store.revisions()
+    assert [r.rev for r in revisions] == [1]
+    first = revisions[0]
+    assert first.actor == {"kind": "studio"} and first.op == "projects.migrate"
+    assert first.lineage == entry.lineage and store.version == f"r1.{entry.lineage}"
+    protocol = first.as_protocol()
+    assert isinstance(protocol, Revision) and protocol.more == 0
+    kinds = [parse_ref(r.uri).kind for r in protocol.refs]
+    assert kinds.count("dataset") == 2 and kinds.count("experiment") == 1
+    assert kinds.count("artifact") == 6 and kinds.count("run") == 3
+    assert all(r.uri.startswith(f"isd://{entry.uuid}/") for r in protocol.refs)
+    assert all("?v=sha256:" in r.uri for r in protocol.refs if "/dataset/" in r.uri)
+    store.close()
+
+
+def test_the_project_is_the_registry_and_opens_as_an_owned_project(
+    v1: V1Data, parent: Path
+) -> None:
+    from isd_studio.workspace.projects import Projects
+
+    entry = migrate(v1, parent).entry
+    registered = Registry(v1.data_dir).entry(v1.ids["alpha"])
+    assert registered == entry
+    projects = Projects(v1.data_dir)
+    try:
+        project = projects.get(v1.ids["alpha"])
+        assert (
+            project.owner and project.events == []
+        )  # nothing about its identity to repair
+        assert project.info.legacy_id == v1.ids["alpha"]
+        assert project.store.rev == 1
+    finally:
+        projects.close()
+
+
+# Version 1.0's files -----------------------------------------------------------------
+
+
+def test_version_1_files_are_unchanged_and_the_workspace_database_only_gains_a_row(
+    v1: V1Data, parent: Path
+) -> None:
+    files, dump = v1_files(v1.data_dir), v1_dump(v1.data_dir)
+    digest = workspace_digest(v1.data_dir)
+    migrate(v1, parent)
+    assert v1_files(v1.data_dir) == files  # the queue and every artifact, byte for byte
+    assert v1_dump(v1.data_dir) == dump  # every row version 1.0 wrote
+    assert workspace_digest(v1.data_dir) != digest  # the registry row, and only that
+    with closing(sqlite3.connect(v1.workspace_db)) as db:
+        assert db.execute("SELECT COUNT(*) FROM project_registry").fetchone()[0] == 1
+
+
+def test_other_projects_are_left_for_when_they_are_used(
+    v1: V1Data, parent: Path
+) -> None:
+    migrator = Migrator(v1.data_dir)
+    assert migrator.pending() == [v1.ids["alpha"], v1.ids["beta"], v1.ids["twin"]]
+    migrator.migrate(v1.ids["beta"], parent)
+    assert migrator.pending() == [v1.ids["alpha"], v1.ids["twin"]]
+    assert folders(parent) == ["Beta- the sequel - part 2"]
+
+
+def test_a_second_call_finds_the_project_registered(v1: V1Data, parent: Path) -> None:
+    first = migrate(v1, parent)
+    again = migrate(v1, parent)
+    assert (
+        not again.created
+        and again.entry == first.entry
+        and folders(parent) == ["Alpha"]
+    )
+    other_parent = parent.parent / "elsewhere"
+    assert not migrate(v1, other_parent).created and not other_parent.exists()
+
+
+def test_a_project_version_1_does_not_have_is_unknown(v1: V1Data, parent: Path) -> None:
+    with pytest.raises(UnknownProject):
+        Migrator(v1.data_dir).migrate(99, parent)
+    assert not parent.exists()
+
+
+# Names --------------------------------------------------------------------------------
+
+
+def test_the_project_name_becomes_a_folder_name_and_a_collision_adds_the_integer(
+    v1: V1Data, parent: Path
+) -> None:
+    migrator = Migrator(v1.data_dir)
+    migrator.migrate(v1.ids["alpha"], parent)
+    migrator.migrate(v1.ids["twin"], parent)
+    migrator.migrate(v1.ids["beta"], parent)
+    assert folders(parent) == [
+        "Alpha",
+        f"Alpha ({v1.ids['twin']})",
+        "Beta- the sequel - part 2",
+    ]
+    names = {e.project_id: e.name for e in Registry(v1.data_dir).entries()}
+    assert (
+        names[v1.ids["beta"]] == "Beta: the sequel / part 2"
+    )  # the name is not changed
+
+
+def test_a_folder_of_the_person_with_that_name_is_never_touched(
+    v1: V1Data, parent: Path
+) -> None:
+    (parent / "Alpha").mkdir(parents=True)
+    (parent / "Alpha" / "thesis.tex").write_text("mine")
+    (parent / "Alpha (1)" / "sub").mkdir(parents=True)
+    (parent / "Alpha (1)" / "sub" / "x").write_text("also mine")
+    before = tree_hashes(parent)
+    entry = migrate(v1, parent).entry
+    assert (
+        entry.folder.name == f"Alpha ({v1.ids['alpha']}) 2"
+        or entry.folder.name == "Alpha (1) 2"
+    )
+    after = tree_hashes(parent)
+    assert {k: v for k, v in after.items() if k in before} == before
+
+
+def test_a_forgotten_project_is_not_migrated_again(v1: V1Data, parent: Path) -> None:
+    migrator = Migrator(v1.data_dir)
+    entry = migrator.migrate(v1.ids["alpha"], parent).entry
+    Registry(v1.data_dir).forget(entry.project_id)
+    assert not migrator.migrate(v1.ids["alpha"], parent).created
+    assert folders(parent) == ["Alpha"]
+
+
+def test_a_data_directory_that_moved_still_finds_its_artifacts(
+    v1: V1Data, parent: Path
+) -> None:
+    folder = v1.data_dir / "artifacts" / str(v1.ids["alpha"])
+    old = f"/Network/old-home/studio/artifacts/{v1.ids['alpha']}/probe-xyz.json"
+    with closing(sqlite3.connect(v1.workspace_db)) as db, db:
+        db.execute(
+            "UPDATE artifacts SET path = ? WHERE id = ?",
+            (old, v1.ids["artifact_probe"]),
+        )
+    probe = next(
+        a
+        for a in rows(migrate(v1, parent).entry.folder, "SELECT * FROM artifacts")
+        if a["name"] == "probe"
+    )
+    assert (probe["storage"], probe["state"], probe["path"]) == (
+        "project",
+        "present",
+        "results/probe-xyz.json",
+    )
+    assert folder.is_dir()
+
+
+def test_a_link_in_the_artifact_folder_is_not_followed(
+    v1: V1Data, parent: Path
+) -> None:
+    secret = v1.outside / "private.txt"
+    secret.write_text("not part of any project")
+    folder = v1.data_dir / "artifacts" / str(v1.ids["alpha"])
+    (folder / "link.txt").symlink_to(secret)
+    (folder / "linked-folder").symlink_to(v1.outside)
+    done = migrate(v1, parent)
+    results = done.entry.folder / "results"
+    assert (
+        not (results / "link.txt").exists() and not (results / "linked-folder").exists()
+    )
+    assert not list(done.entry.folder.rglob("private.txt"))
+    assert any("link.txt" in w and "link" in w for w in done.warnings)
+    assert any("linked-folder" in w for w in done.warnings)
+
+
+def test_an_unreadable_file_is_missing_not_a_failure(v1: V1Data, parent: Path) -> None:
+    if os.geteuid() == 0:
+        pytest.skip("root reads everything")
+    v1.paths["probe"].chmod(0)
+    try:
+        done = migrate(v1, parent)
+    finally:
+        v1.paths["probe"].chmod(0o600)
+    by_name = {a["name"]: a for a in rows(done.entry.folder, "SELECT * FROM artifacts")}
+    assert (by_name["probe"]["state"], by_name["probe"]["hash"]) == ("missing", None)
+    assert any("probe-xyz.json" in w for w in done.warnings)
+    assert not (done.entry.folder / "results" / "probe-xyz.json").exists()
+
+
+def test_data_that_cannot_be_put_into_the_project_stops_the_migration(
+    v1: V1Data, parent: Path
+) -> None:
+    with closing(sqlite3.connect(v1.workspace_db)) as db, db:
+        db.execute(
+            "UPDATE experiments SET dataset_id = ? WHERE id = ?",
+            (v1.ids["beta_set"], v1.ids["experiment"]),
+        )
+    dump = v1_dump(v1.data_dir)
+    with pytest.raises(MigrationError, match="Experiment .* uses dataset"):
+        migrate(v1, parent)
+    assert [p for p in parent.iterdir()] == [] and Registry(v1.data_dir).entry(
+        v1.ids["alpha"]
+    ) is None
+    assert v1_dump(v1.data_dir) == dump
+
+
+# A version 1.0 service -----------------------------------------------------------------
+
+
+def record(data: Path, port: int, **fields: object) -> Path:
+    run = data / "run"
+    run.mkdir(mode=0o700, exist_ok=True)
+    path = run / f"service-{port}.json"
+    path.write_text(
+        json.dumps({"port": port, "pid": os.getpid(), "secret": "0" * 64, **fields})
+    )
+    path.chmod(0o600)
+    return path
+
+
+def test_a_running_version_1_service_stops_the_migration(
+    v1: V1Data, parent: Path
+) -> None:
+    record(v1.data_dir, 43201)  # no generation field: version 1.0 wrote this
+    with pytest.raises(ServiceRunning, match="version 1.0"):
+        migrate(v1, parent)
+    assert not parent.exists() and Registry(v1.data_dir).entry(v1.ids["alpha"]) is None
+
+
+def test_a_record_that_cannot_be_understood_stops_it_too(
+    v1: V1Data, parent: Path
+) -> None:
+    record(v1.data_dir, 43202).write_bytes(b"not json")
+    with pytest.raises(ServiceRunning, match="service-43202.json"):
+        migrate(v1, parent)
+
+
+def test_a_service_of_this_version_does_not(v1: V1Data, parent: Path) -> None:
+    record(v1.data_dir, 43203, workspace=service_secret.WORKSPACE_GENERATION)
+    assert migrate(v1, parent).created
+
+
+def test_a_stale_record_does_not(v1: V1Data, parent: Path) -> None:
+    record(v1.data_dir, 43204, pid=2**22 - 3)
+    assert migrate(v1, parent).created
+
+
+def test_a_version_1_service_that_starts_while_the_project_is_built_stops_it(
+    v1: V1Data, parent: Path
+) -> None:
+    def hook(step: str) -> None:
+        if step == "synced":
+            record(v1.data_dir, 43205)
+
+    with pytest.raises(ServiceRunning):
+        migrate(v1, parent, hook=hook)
+    assert (
+        folders(parent) == [] and Registry(v1.data_dir).entry(v1.ids["alpha"]) is None
+    )
+    (v1.data_dir / "run" / "service-43205.json").unlink()
+    assert migrate(v1, parent).created  # after it stops, the project is migrated
+
+
+def test_the_services_of_another_data_directory_are_not_asked(
+    v1: V1Data, parent: Path, tmp_path: Path
+) -> None:
+    other = tmp_path / "other"
+    other.mkdir()
+    Registry(other).entries()  # makes its database
+    with closing(sqlite3.connect(other / "workspace.sqlite3")) as db, db:
+        db.execute("INSERT INTO projects(id, name) VALUES (1, 'Elsewhere')")
+    with pytest.raises(MigrationError, match="Cannot tell which services"):
+        Migrator(other).migrate(1, parent)
+    assert not parent.exists()
+
+
+# Failure at every step ------------------------------------------------------------------
+
+CHILD = """
+import os, sys
+from pathlib import Path
+from isd_studio.workspace.migrate import Migrator
+
+step = sys.argv[3]
+def hook(name):
+    if name == step:
+        os._exit(9)
+
+Migrator(Path(sys.argv[1]), hook=hook).migrate(int(sys.argv[2]), Path(sys.argv[4]))
+"""
+
+
+def crash(v1: V1Data, parent: Path, step: str) -> None:
+    child = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            CHILD,
+            str(v1.data_dir),
+            str(v1.ids["alpha"]),
+            step,
+            str(parent),
+        ],
+        capture_output=True,
+        timeout=120,
+        check=False,
+    )
+    assert child.returncode == 9, child.stderr.decode()
+
+
+def check_finished(v1: V1Data, parent: Path, done: Migrated) -> None:
+    """One folder, one registry row, and the content complete."""
+    assert folders(parent) == ["Alpha"]
+    entries = Registry(v1.data_dir).entries()
+    assert [e.project_id for e in entries] == [v1.ids["alpha"]]
+    folder = done.entry.folder
+    assert not list(parent.glob(".isd-migrating-*"))
+    assert not (folder / ".isd" / "migrating.json").exists()
+    assert len(rows(folder, "SELECT * FROM datasets")) == 2
+    assert len(rows(folder, "SELECT * FROM artifacts")) == 6
+    assert len(list((folder / ".isd" / "runs").iterdir())) == 3
+    assert [r["rev"] for r in rows(folder, "SELECT rev FROM revisions")] == [1]
+    assert entries[0].last_rev == 1 and entries[0].lineage == done.entry.lineage
+
+
+@pytest.mark.parametrize("step", STEPS)
+def test_killed_at_any_step_nothing_is_lost_and_the_next_call_finishes(
+    v1: V1Data, parent: Path, step: str
+) -> None:
+    files, dump, digest = (
+        v1_files(v1.data_dir),
+        v1_dump(v1.data_dir),
+        workspace_digest(v1.data_dir),
+    )
+    outside = tree_hashes(v1.outside)
+    crash(v1, parent, step)
+    assert v1_files(v1.data_dir) == files  # the queue and artifact files: byte for byte
+    assert v1_dump(v1.data_dir) == dump
+    if (
+        step != "registered"
+    ):  # only the registry row changes the file, and not yet written
+        assert workspace_digest(v1.data_dir) == digest
+    done = migrate(v1, parent)
+    assert done.created or step == "registered"
+    check_finished(v1, parent, done)
+    assert v1_files(v1.data_dir) == files and v1_dump(v1.data_dir) == dump
+    assert tree_hashes(v1.outside) == outside
+
+
+@pytest.mark.parametrize("step", STEPS)
+def test_an_error_at_any_step_leaves_no_half_built_folder_before_the_rename(
+    v1: V1Data, parent: Path, step: str
+) -> None:
+    files, dump = v1_files(v1.data_dir), v1_dump(v1.data_dir)
+
+    def hook(name: str) -> None:
+        if name == step:
+            raise RuntimeError(f"stopped at {name}")
+
+    with pytest.raises(RuntimeError, match=f"stopped at {step}"):
+        migrate(v1, parent, hook=hook)
+    if STEPS.index(step) < STEPS.index("renamed"):
+        assert (
+            folders(parent) == []
+            and Registry(v1.data_dir).entry(v1.ids["alpha"]) is None
+        )
+    assert v1_files(v1.data_dir) == files and v1_dump(v1.data_dir) == dump
+    done = migrate(v1, parent)
+    check_finished(v1, parent, done)
+
+
+def test_a_folder_a_crash_left_between_the_rename_and_the_row_is_registered_not_rebuilt(
+    v1: V1Data, parent: Path
+) -> None:
+    crash(v1, parent, "renamed")
+    folder = parent / "Alpha"
+    stamp = (folder / ".isd" / "studio.sqlite3").stat().st_mtime_ns
+    done = migrate(v1, parent)
+    assert done.created and done.entry.folder == folder.resolve()
+    assert (
+        folder / ".isd" / "studio.sqlite3"
+    ).stat().st_mtime_ns == stamp  # not built again
+    check_finished(v1, parent, done)
+
+
+def test_a_temporary_folder_of_another_project_or_made_by_someone_else_is_left_alone(
+    v1: V1Data, parent: Path
+) -> None:
+    parent.mkdir()
+    other = parent / f".isd-migrating-{v1.ids['beta']}-0123456789ab"
+    other.mkdir()
+    (other / "file").write_text("x")
+    lookalike = parent / f".isd-migrating-{v1.ids['alpha']}-0123456789ab"
+    (lookalike / "papers").mkdir(parents=True)
+    (lookalike / "papers" / "mine.txt").write_text("mine")
+    done = migrate(v1, parent)
+    assert (other / "file").read_text() == "x"  # another project's, whoever made it
+    assert (
+        lookalike / "papers" / "mine.txt"
+    ).read_text() == "mine"  # no marker, not empty
+    assert any(".isd-migrating-" in w for w in done.warnings)
+
+
+# Several callers --------------------------------------------------------------------------
+
+
+def test_two_threads_migrating_one_project_make_one_folder(
+    v1: V1Data, parent: Path
+) -> None:
+    results: list[Migrated] = []
+    errors: list[BaseException] = []
+    barrier = threading.Barrier(4)
+
+    def run() -> None:
+        try:
+            barrier.wait()
+            results.append(Migrator(v1.data_dir).migrate(v1.ids["alpha"], parent))
+        except BaseException as exc:  # noqa: BLE001 - reported below
+            errors.append(exc)
+
+    threads = [threading.Thread(target=run) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(120)
+    assert errors == [] and len(results) == 4
+    assert sum(r.created for r in results) == 1
+    assert len({r.entry.uuid for r in results}) == 1 and folders(parent) == ["Alpha"]
+
+
+def test_two_processes_migrating_one_project_make_one_folder(
+    v1: V1Data, parent: Path
+) -> None:
+    script = (
+        "from pathlib import Path; import sys\n"
+        "from isd_studio.workspace.migrate import Migrator\n"
+        "done = Migrator(Path(sys.argv[1])).migrate(int(sys.argv[2]), Path(sys.argv[3]))\n"
+        "print(done.created, done.entry.uuid)\n"
+    )
+    children = [
+        subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                script,
+                str(v1.data_dir),
+                str(v1.ids["alpha"]),
+                str(parent),
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        for _ in range(3)
+    ]
+    outputs = []
+    for child in children:
+        out, err = child.communicate(timeout=180)
+        assert child.returncode == 0, err
+        outputs.append(out.split())
+    assert sorted(o[0] for o in outputs) == ["False", "False", "True"]
+    assert len({o[1] for o in outputs}) == 1 and folders(parent) == ["Alpha"]
+
+
+def test_the_lock_is_in_the_data_directory_beside_nothing_of_version_1(
+    v1: V1Data, parent: Path
+) -> None:
+    migrate(v1, parent)
+    assert (v1.data_dir / "migration" / f"{v1.ids['alpha']}.lock").is_file()
+    assert not (
+        v1.data_dir / "run"
+    ).exists()  # the service records' folder is not touched
+
+
+def projects(parent: Path) -> Iterator[Path]:
+    yield from parent.iterdir()

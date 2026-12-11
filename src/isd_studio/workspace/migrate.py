@@ -1,0 +1,744 @@
+"""Migrating a project of version 1.0 into a project folder (ADR 0003, section 2).
+
+Migration **copies and never moves**: version 1.0's data directory is only read (see
+``legacy.py``), so version 1.0 can still open it. A project is built whole in a temporary
+folder beside its target, renamed into place, and registered last, so that an interrupted
+migration is simply redone.
+
+What is on disk after each step, for a project ``P`` migrated into the folder ``parent``
+(``T`` is ``parent/.isd-migrating-<P>-<random>``, ``F`` is the final folder):
+
+====  ===============================================  ======================================
+Step  What happened                                    A crash here leaves
+====  ===============================================  ======================================
+1     the lock ``<data>/migration/<P>.lock`` is held    only the empty lock file
+2     leftovers of a crashed run are removed           nothing of the person's, only ``T``
+3     ``T`` and ``T/.isd/migrating.json`` are made      an unregistered ``T``
+4     ``project.json``, with a new UUID                 an unregistered ``T``
+5     datasets, records, experiments (one SQLite       the same, a store with no revision
+      transaction on ``T``'s own store) and ``data/``
+6     ``results/`` (copied from ``artifacts/<P>/``) and the artifact rows
+7     one run per job in ``.isd/runs/``
+8     the transaction commits: revision 1               the same, with revision 1
+9     the store is checkpointed and closed             the same
+10    the tree is fsynced                              the same
+11    ``T`` is renamed to ``F``                         ``F`` complete, not registered
+12    ``F/.isd/migrating.json`` is removed             ``F`` complete, not registered
+13    the registry row is written                       a registered project
+====  ===============================================  ======================================
+
+The next run removes a ``T`` it recognises (its name, and a marker naming the project),
+finds a complete ``F`` that is not registered by its ``project.json`` (this installation,
+``legacy_id`` of this project) and only registers it, or builds again. Nothing is deleted
+that migration did not make, and a folder with a name migration might have chosen that
+holds something else is left alone: another name is chosen.
+
+**What is not read.** A v1 service writes while it runs, so migration refuses to start,
+and checks again before the rename, while a record of a running service without the
+``workspace`` generation field exists (``service_secret.running_services``).
+
+**What stays behind.** Everything in version 1.0's data directory: its tables, its job
+queue and the files under ``artifacts/``. The data-directory copies of probes and reports
+remain where the stored job results point.
+"""
+
+import csv
+import errno
+import hashlib
+import json
+import logging
+import os
+import re
+import secrets
+import shutil
+import stat
+import uuid as uuidlib
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING, Any, Final, cast
+
+from isd_studio import service_secret
+from isd_studio.paths import data_directory
+from isd_studio.service_secret import RecordedService, process_alive
+from isd_studio.workspace.hazard import Hazard, detect, uses_network_journal
+from isd_studio.workspace.ids import new_ulid
+from isd_studio.workspace.installation import installation_id
+from isd_studio.workspace.legacy import (
+    LegacyError,
+    LegacyJob,
+    LegacyProject,
+    LegacyReader,
+)
+from isd_studio.workspace.lock import FileLock, OwnerLock
+from isd_studio.workspace.projectfile import (
+    ISD_FOLDER,
+    ProjectFileError,
+    create_layout,
+    read_info,
+    write_info,
+)
+from isd_studio.workspace.projects import folder_name
+from isd_studio.workspace.registry import Entry, Registry, UnknownProject
+from isd_studio.workspace.store import ProjectStore, StoreError, Transaction, peek
+
+if TYPE_CHECKING:
+    from isd_studio.workspace import Record
+
+__all__ = [
+    "STEPS",
+    "Migrated",
+    "MigrationError",
+    "Migrator",
+    "ServiceRunning",
+]
+
+log = logging.getLogger(__name__)
+
+STEPS: Final = (
+    "locked",
+    "cleaned",
+    "folder_made",
+    "identified",
+    "data_written",
+    "results_copied",
+    "runs_written",
+    "store_committed",
+    "store_closed",
+    "synced",
+    "renamed",
+    "marker_removed",
+    "registered",
+)
+"""The points at which :class:`Migrator` calls its hook, in the order it reaches them."""
+
+LOCK_FOLDER: Final = "migration"
+MARKER: Final = "migrating.json"
+_TEMPORARY = re.compile(r"\.isd-migrating-(\d+)-[0-9a-f]{12}")
+_COPY_BLOCK: Final = 1 << 20
+_STUDIO: Final = {"kind": "studio"}
+_UNKNOWN: Final = {"kind": "unknown"}
+"""Version 1.0 did not record who started a job."""
+RUNTIME_STOPPED: Final = "Runtime stopped before completion"
+"""What version 1.0's own recovery writes for a job whose process is gone."""
+_CANDIDATES: Final = 99
+
+
+class MigrationError(RuntimeError):
+    """A project could not be migrated. Version 1.0's data is as it was."""
+
+
+class ServiceRunning(MigrationError):
+    """A service of version 1.0 is running on the data directory, or may be."""
+
+
+@dataclass(frozen=True, slots=True)
+class Migrated:
+    """The outcome of :meth:`Migrator.migrate`."""
+
+    entry: Entry
+    created: bool
+    """False when the project was already migrated and nothing was built now."""
+    warnings: list[str] = field(default_factory=list)
+    """What the person should be told: files that were not copied, artifacts that are
+    missing. Nothing in them is lost: the files stay in version 1.0's data directory."""
+
+
+@dataclass(slots=True)
+class _Built:
+    uuid: str
+    lineage: str
+
+
+class Migrator:
+    """Migrates the projects of one version 1.0 data directory, one at a time."""
+
+    def __init__(
+        self,
+        data_dir: Path,
+        *,
+        installation: str | None = None,
+        registry: Registry | None = None,
+        detector: Callable[[Path], list[Hazard]] = detect,
+        hook: Callable[[str], None] | None = None,
+        services: Callable[[], list[RecordedService]] | None = None,
+        answers: Callable[[int], bool] | None = None,
+        alive: Callable[[int], bool] = process_alive,
+        wait: float = 60.0,
+    ) -> None:
+        self.data_dir = data_dir
+        self.reader = LegacyReader(data_dir)
+        self.registry = registry or Registry(data_dir)
+        self.installation = installation or installation_id(data_dir)
+        self._detect = detector
+        self._hook = hook
+        self._services = services
+        self._answers = answers
+        self._alive = alive
+        self._wait = wait
+
+    # Finding what is left ------------------------------------------------------------
+
+    def pending(self) -> list[int]:
+        """The projects version 1.0 has that are not registered yet, by integer."""
+        return [
+            number
+            for number in self.reader.project_ids()
+            if self.registry.entry(number) is None
+        ]
+
+    # Migrating -----------------------------------------------------------------------
+
+    def migrate(self, project_id: int, parent: Path) -> Migrated:
+        """Migrate a project into a new folder in ``parent``, or return what was done.
+
+        Safe to call again, and from several processes: a second caller waits for the
+        first and finds the project registered.
+        """
+        existing = self.registry.entry(project_id)
+        if existing is not None:
+            return Migrated(existing, False)
+        name = self.registry.v1_project(project_id)
+        if name is None:
+            raise UnknownProject(f"Project {project_id} does not exist")
+        self._refuse_while_v1_runs()
+        lock = FileLock(self.data_dir / LOCK_FOLDER / f"{project_id}.lock")
+        try:
+            lock.acquire(timeout=self._wait)
+        except TimeoutError as exc:
+            raise MigrationError(
+                f"Project {project_id} is being migrated by another process"
+            ) from exc
+        try:
+            existing = self.registry.entry(project_id)
+            if existing is not None:  # the one that held the lock did it
+                return Migrated(existing, False)
+            self._step("locked")
+            warnings: list[str] = []
+            try:
+                return self._migrate(project_id, name, parent.expanduser(), warnings)
+            except (MigrationError, UnknownProject):
+                raise
+            except (LegacyError, OSError, ProjectFileError, ValueError) as exc:
+                raise MigrationError(
+                    f"Project {project_id} was not migrated: {exc}"
+                ) from exc
+        finally:
+            lock.release()
+
+    def _migrate(
+        self, project_id: int, name: str, parent: Path, warnings: list[str]
+    ) -> Migrated:
+        parent = parent.resolve()
+        parent.mkdir(parents=True, exist_ok=True)
+        self._remove_stale(parent, project_id, warnings)
+        self._step("cleaned")
+        built = self._complete_folder(parent, project_id, name)
+        if built is not None:
+            folder, info_uuid, lineage, rev = built
+            entry = self.registry.adopt(project_id, info_uuid, folder, lineage, rev)
+            self._step("registered")
+            return Migrated(entry, True, warnings)
+        temp = parent / f".isd-migrating-{project_id}-{secrets.token_hex(6)}"
+        try:
+            made = self._build(temp, project_id, name, parent, warnings)
+            self._refuse_while_v1_runs()  # one may have started while this was built
+            folder = self._place(temp, parent, name, project_id)
+        except Exception:
+            self._discard(temp, project_id)
+            raise
+        self._step("renamed")
+        (folder / ISD_FOLDER / MARKER).unlink(missing_ok=True)
+        self._step("marker_removed")
+        entry = self.registry.adopt(project_id, made.uuid, folder, made.lineage, 1)
+        self._step("registered")
+        return Migrated(entry, True, warnings)
+
+    def _step(self, name: str) -> None:
+        if self._hook is not None:
+            self._hook(name)
+
+    # Version 1.0 services ------------------------------------------------------------
+
+    def _refuse_while_v1_runs(self) -> None:
+        if self._services is None:
+            if data_directory().resolve() != self.data_dir.resolve():
+                raise MigrationError(
+                    f"Cannot tell which services run on {self.data_dir}: service "
+                    "records are read from the data directory of this process"
+                )
+            services = service_secret.running_services(
+                self._answers or service_secret.studio_answers
+            )
+        else:
+            services = self._services()
+        for service in services:
+            if service.workspace is None:
+                raise ServiceRunning(
+                    f"A Studio service of version 1.0 may be running on {self.data_dir} "
+                    f"({service.name}). Stop it, then use the project again: it would "
+                    "write results that version 2.0 no longer reads."
+                )
+
+    # Recognising what an earlier run left --------------------------------------------
+
+    @staticmethod
+    def _candidates(name: str, project_id: int) -> Iterator[str]:
+        base = folder_name(name)
+        yield base
+        yield f"{base} ({project_id})"
+        for number in range(2, _CANDIDATES):
+            yield f"{base} ({project_id}) {number}"
+
+    def _complete_folder(
+        self, parent: Path, project_id: int, name: str
+    ) -> tuple[Path, str, str, int] | None:
+        """A finished folder of this project that only lacks its registry row."""
+        for candidate in self._candidates(name, project_id):
+            folder = parent / candidate
+            if not os.path.lexists(folder):
+                continue
+            try:
+                info = read_info(folder)
+                store = peek(folder)
+            except (ProjectFileError, StoreError, OSError, ValueError):
+                log.info("%s is not a project of this installation: left alone", folder)
+                continue
+            if (
+                info is not None
+                and store is not None
+                and store.rev >= 1
+                and info.legacy_id == project_id
+                and info.installation == self.installation
+                and self.registry.by_uuid(info.uuid) is None
+            ):
+                (folder / ISD_FOLDER / MARKER).unlink(missing_ok=True)
+                return folder, info.uuid, store.lineage, store.rev
+        return None
+
+    def _remove_stale(self, parent: Path, project_id: int, warnings: list[str]) -> None:
+        """Remove temporary folders of this project that a crashed run left."""
+        for path in sorted(parent.iterdir()):
+            found = _TEMPORARY.fullmatch(path.name)
+            if found is None or int(found.group(1)) != project_id:
+                continue
+            if not self._ours(path, project_id):
+                warnings.append(f"{path} was left alone: it is not what migration made")
+                continue
+            shutil.rmtree(path)
+
+    @staticmethod
+    def _ours(path: Path, project_id: int) -> bool:
+        try:
+            if not stat.S_ISDIR(path.lstat().st_mode):
+                return False
+            marker = path / ISD_FOLDER / MARKER
+            if marker.is_file() and not marker.is_symlink():
+                document = json.loads(marker.read_text(encoding="utf-8"))
+                return bool(document.get("legacy_id") == project_id)
+            # No marker yet: a crash between making the folder and writing it.
+            return not any(files for _, _, files in os.walk(path, followlinks=False))
+        except (OSError, ValueError, AttributeError):
+            return False
+
+    def _discard(self, temp: Path, project_id: int) -> None:
+        """Remove the folder this run made, when it failed and it is still there."""
+        try:
+            if temp.exists() and self._ours(temp, project_id):
+                shutil.rmtree(temp)
+        except OSError:
+            log.warning("Could not remove %s; the next run does", temp, exc_info=True)
+
+    # Building ------------------------------------------------------------------------
+
+    def _build(
+        self, temp: Path, project_id: int, name: str, parent: Path, warnings: list[str]
+    ) -> _Built:
+        temp.mkdir()
+        create_layout(temp)
+        marker = temp / ISD_FOLDER / MARKER
+        with marker.open("x", encoding="utf-8") as stream:
+            json.dump({"legacy_id": project_id, "pid": os.getpid()}, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        self._step("folder_made")
+        project_uuid = str(uuidlib.uuid4())
+        write_info(
+            temp,
+            uuid=project_uuid,
+            name=name,
+            installation=self.installation,
+            legacy_id=project_id,
+        )
+        self._step("identified")
+        owner = OwnerLock(temp)
+        owner.acquire()
+        try:
+            store = ProjectStore.open_owner(
+                temp, owner, network=uses_network_journal(self._detect(parent))
+            )
+            try:
+                lineage = store.lineage
+                with store.transaction(_STUDIO, "projects.migrate") as tx:
+                    self._fill(tx, temp, project_id, project_uuid, lineage, warnings)
+                self._step("store_committed")
+            finally:
+                store.close()
+        finally:
+            owner.release()
+        self._step("store_closed")
+        _sync_tree(temp)
+        self._step("synced")
+        return _Built(project_uuid, lineage)
+
+    def _fill(
+        self,
+        tx: Transaction,
+        temp: Path,
+        project_id: int,
+        project_uuid: str,
+        lineage: str,
+        warnings: list[str],
+    ) -> None:
+        refs: list[tuple[str, str]] = []
+        base = f"isd://{project_uuid}"
+        db = tx.db
+        with self.reader.read(project_id) as view:
+            project = view.project
+            _check(project)
+            for dataset in project.datasets:
+                rows = [dict(row) for row in view.records(dataset.id)]
+                version = _fingerprint(rows)
+                file = f"data/{dataset.id}-{folder_name(PurePosixPath(dataset.name).stem)}.csv"
+                _write_csv(temp / file, rows)
+                db.execute(
+                    "INSERT INTO datasets(id, name, source, version, file, created) "
+                    "VALUES (?, ?, ?, ?, ?, NULL)",
+                    (dataset.id, dataset.name, dataset.source, version, file),
+                )
+                db.executemany(
+                    "INSERT INTO records(dataset_id, position, id, sequence, target, "
+                    '"group", split) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                    (
+                        (
+                            dataset.id,
+                            row["position"],
+                            row["id"],
+                            row["sequence"],
+                            row["target"],
+                            row["group"],
+                            row["split"],
+                        )
+                        for row in rows
+                    ),
+                )
+                refs.append((f"{base}/dataset/{dataset.id}?v={version}", dataset.name))
+            for experiment in project.experiments:
+                db.execute(
+                    "INSERT INTO experiments(id, dataset_id, name, created) "
+                    "VALUES (?, ?, ?, NULL)",
+                    (experiment.id, experiment.dataset_id, experiment.name),
+                )
+                refs.append(
+                    (
+                        f"{base}/experiment/{experiment.id}?v=r1.{lineage}",
+                        experiment.name,
+                    )
+                )
+        self._step("data_written")
+        copied = _copy_results(self.reader.artifact_folder(project_id), temp, warnings)
+        for artifact in project.artifacts:
+            storage, path, state, digest = _classify(
+                artifact.path,
+                self.reader.artifact_folder(project_id),
+                project_id,
+                copied,
+            )
+            if state == "missing":
+                warnings.append(
+                    f"Artifact {artifact.id} ({artifact.name}) is missing: {artifact.path}"
+                )
+            db.execute(
+                "INSERT INTO artifacts(id, experiment_id, name, kind, path, storage, "
+                "state, hash, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)",
+                (
+                    artifact.id,
+                    artifact.experiment_id,
+                    artifact.name,
+                    artifact.kind,
+                    path,
+                    storage,
+                    state,
+                    digest,
+                ),
+            )
+            pin = "" if digest is None else f"?v={digest}"
+            refs.append((f"{base}/artifact/{artifact.id}{pin}", artifact.name))
+        self._step("results_copied")
+        for job in self.reader.jobs(project_id):
+            run_id = self._write_run(temp, job)
+            refs.append((f"{base}/run/{run_id}", f"{job.operation} (job {job.id})"))
+        self._step("runs_written")
+        for uri, label in refs:
+            tx.changed(uri, label)
+
+    def _write_run(self, temp: Path, job: LegacyJob) -> str:
+        """The run of one version 1.0 job: its parameters and what it produced."""
+        status, error = job.status, job.error
+        if status in ("queued", "running") and not self._alive(job.owner):
+            status, error = "failed", RUNTIME_STOPPED  # as version 1.0 recovers it
+        run_id = new_ulid()
+        folder = temp / ISD_FOLDER / "runs" / run_id
+        folder.mkdir(parents=True)
+        result: str | None
+        if job.result is not None:
+            result = (
+                job.result if _is_json(job.result) else json.dumps({"text": job.result})
+            )
+        elif error is not None:
+            result = json.dumps({"error": error}, ensure_ascii=False)
+        else:
+            result = None
+        document: dict[str, Any] = {
+            "id": run_id,
+            "kind": "job",
+            "replayable": True,
+            "actor": _UNKNOWN,
+            "job": job.id,
+            "operation": job.operation,
+            "status": status,
+            "started": None,
+            "finished": None,
+            "inputs": [],
+            "models": [],
+            "config": {
+                "parameters": _parse(job.parameters),
+                "device": job.device,
+            },
+            "code": [],
+            "result": None if result is None else "result.json",
+            "logs": [],
+            "events": None,
+            "outputs": [],
+        }
+        if result is not None:
+            (folder / "result.json").write_text(result, encoding="utf-8")
+        (folder / "run.json").write_text(
+            json.dumps(document, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+        )
+        return run_id
+
+    # Placing -------------------------------------------------------------------------
+
+    def _place(self, temp: Path, parent: Path, name: str, project_id: int) -> Path:
+        """Rename the finished folder to the first name that is free."""
+        for candidate in self._candidates(name, project_id):
+            folder = parent / candidate
+            if os.path.lexists(folder):
+                continue
+            try:
+                os.rename(temp, folder)
+            except OSError as exc:
+                if exc.errno in (errno.EEXIST, errno.ENOTEMPTY, errno.ENOTDIR):
+                    continue  # taken in the meantime
+                raise
+            _sync_folder(parent)
+            return folder
+        raise MigrationError(f"No free folder name for {name!r} in {parent}")
+
+
+# Helpers -----------------------------------------------------------------------------
+
+
+def _check(project: LegacyProject) -> None:
+    """Refuse data that cannot be put into a project whole, naming what is wrong."""
+    datasets = {dataset.id for dataset in project.datasets}
+    experiments = {experiment.id for experiment in project.experiments}
+    for experiment in project.experiments:
+        if experiment.dataset_id not in datasets:
+            raise MigrationError(
+                f"Experiment {experiment.id} of project {project.id} uses dataset "
+                f"{experiment.dataset_id}, which is not in the project"
+            )
+    for artifact in project.artifacts:
+        if artifact.experiment_id not in experiments:
+            raise MigrationError(
+                f"Artifact {artifact.id} of project {project.id} belongs to experiment "
+                f"{artifact.experiment_id}, which is not in the project"
+            )
+
+
+def _fingerprint(rows: list[dict[str, Any]]) -> str:
+    from isd_studio.bench import dataset_fingerprint  # a heavy module, needed here only
+
+    return dataset_fingerprint(cast("list[Record]", rows))
+
+
+def _write_csv(path: Path, rows: list[dict[str, Any]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.writer(stream, lineterminator="\n")
+        writer.writerow(["id", "sequence", "target", "group", "split"])
+        for row in rows:
+            writer.writerow(
+                [
+                    "" if row[key] is None else row[key]
+                    for key in ("id", "sequence", "target", "group", "split")
+                ]
+            )
+
+
+def _copy_results(
+    source: Path, temp: Path, warnings: list[str]
+) -> dict[str, str | None]:
+    """Copy ``artifacts/<project>/`` into ``results/``; return what arrived.
+
+    The result maps each copied path, relative to the folder and with ``/``, to the
+    SHA-256 of a file, or to None for a folder. Links and special files are not copied
+    and are listed in ``warnings``: following a link could leave the folder.
+    """
+    copied: dict[str, str | None] = {}
+    results = temp / "results"
+    results.mkdir(exist_ok=True)
+    try:
+        top = source.lstat()
+    except FileNotFoundError:
+        return copied
+    if not stat.S_ISDIR(top.st_mode):
+        warnings.append(f"{source} is not a folder, so nothing was copied from it")
+        return copied
+    for current, folders, files in os.walk(source, followlinks=False):
+        here = Path(current)
+        relative = here.relative_to(source)
+        for name in sorted(folders):
+            path = here / name
+            if path.is_symlink():
+                warnings.append(f"{path} is a link and was not copied")
+                folders.remove(name)
+                continue
+            (results / relative / name).mkdir(parents=True, exist_ok=True)
+            copied[(relative / name).as_posix()] = None
+        for name in sorted(files):
+            path = here / name
+            target = results / relative / name
+            try:
+                mode = path.lstat().st_mode
+                if not stat.S_ISREG(mode):
+                    warnings.append(f"{path} is not a regular file and was not copied")
+                    continue
+                digest = _copy_hashed(path, target)
+            except OSError as exc:
+                warnings.append(f"{path} could not be copied: {exc}")
+                target.unlink(missing_ok=True)
+                continue
+            copied[(relative / name).as_posix()] = digest
+    return copied
+
+
+def _copy_hashed(source: Path, target: Path) -> str:
+    digest = hashlib.sha256()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with source.open("rb") as reading, target.open("xb") as writing:
+        while block := reading.read(_COPY_BLOCK):
+            digest.update(block)
+            writing.write(block)
+    info = source.stat()
+    os.utime(target, ns=(info.st_atime_ns, info.st_mtime_ns))
+    return "sha256:" + digest.hexdigest()
+
+
+def _classify(
+    text: str, folder: Path, project_id: int, copied: dict[str, str | None]
+) -> tuple[str, str, str, str | None]:
+    """An artifact's storage, path, state and hash."""
+    relative = _inside(text, folder, project_id)
+    if relative is not None:
+        stored = "/".join(relative.parts)
+        if stored in copied:
+            return "project", f"results/{stored}", "present", copied[stored]
+        return "project", f"results/{stored}", "missing", None
+    path = Path(text)
+    try:
+        if path.is_file():
+            return "external", text, "present", _hash_file(path)
+        if path.is_dir():
+            return "external", text, "present", None
+    except OSError:
+        pass
+    return "external", text, "missing", None
+
+
+def _inside(text: str, folder: Path, project_id: int) -> PurePosixPath | None:
+    """The path of an artifact relative to the project's artifact folder, or None.
+
+    Version 1.0 stored absolute paths. If the data directory has moved since, the stored
+    path points nowhere but still names ``artifacts/<project>/…``; that is taken for the
+    same file when it exists under the folder as it is now.
+    """
+    path = Path(text)
+    try:
+        real = Path(os.path.realpath(path))
+        relative = real.relative_to(Path(os.path.realpath(folder)))
+        if relative.parts:
+            return PurePosixPath(*relative.parts)
+    except (ValueError, OSError):
+        pass
+    parts = path.parts
+    if path.exists():
+        return None
+    for index in range(len(parts) - 1):
+        if parts[index : index + 2] == ("artifacts", str(project_id)):
+            rest = parts[index + 2 :]
+            if rest and ".." not in rest and (folder.joinpath(*rest)).exists():
+                return PurePosixPath(*rest)
+    return None
+
+
+def _hash_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        while block := stream.read(_COPY_BLOCK):
+            digest.update(block)
+    return "sha256:" + digest.hexdigest()
+
+
+def _is_json(text: str) -> bool:
+    try:
+        json.loads(text)
+    except ValueError:
+        return False
+    return True
+
+
+def _parse(text: str) -> Any:
+    try:
+        return json.loads(text)
+    except ValueError:
+        return {"text": text}
+
+
+def _sync_tree(root: Path) -> None:
+    """Flush the files and folders of a finished tree, so the rename publishes them."""
+    for current, _folders, files in os.walk(root, followlinks=False):
+        for name in files:
+            _sync_file(Path(current) / name)
+        _sync_folder(Path(current))
+
+
+def _sync_file(path: Path) -> None:
+    try:
+        descriptor = os.open(path, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(descriptor)
+    except OSError:
+        pass
+    finally:
+        os.close(descriptor)
+
+
+def _sync_folder(path: Path) -> None:
+    if os.name == "nt":
+        return
+    _sync_file(path)
