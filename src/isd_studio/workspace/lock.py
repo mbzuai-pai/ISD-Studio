@@ -8,7 +8,10 @@ describes nobody, however much it says. SQLite's exclusive locking mode is not u
 because it would stop others from reading.
 
 On POSIX the lock is ``flock``, which belongs to the open file and so conflicts between
-two handles in one process too. On Windows it is a byte-range lock on one byte past any
+two handles in one process too. A forked child shares that open file, so it would keep the
+lock after its parent died: a child closes its copies of the descriptors held here as it
+is forked (``os.register_at_fork``), and the lock then ends with the process that took it,
+whether that child execs or not. On Windows it is a byte-range lock on one byte past any
 text the file will hold, so that readers can still read the text. The Windows branch is
 written to the documentation of ``msvcrt.locking`` and has not been run by the tests,
 which run on Ubuntu.
@@ -40,6 +43,7 @@ LOCK_FILE: Final = "lock"
 _REGION: Final = 1 << 30  # where the Windows lock sits: past any text the file holds
 _RETRIES: Final = 4  # a probe by read_owner holds the lock for an instant
 _PAUSE: Final = 0.02
+_HELD: set[int] = set()  # the descriptors this process holds a lock on
 _TEXT: Final = 4096  # the owner's text is a few dozen bytes; read no more than this
 
 
@@ -73,6 +77,20 @@ class LockUnavailable(OSError):
     It is not :class:`NotOwner`: nobody holds anything. Which fallback to take (open the
     project read-only and say why) is the caller's.
     """
+
+
+def _close_in_child() -> None:
+    """A forked child is not an owner: let go of the copies of the locks' descriptors."""
+    for descriptor in list(_HELD):
+        try:
+            os.close(descriptor)
+        except OSError:
+            pass
+    _HELD.clear()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_close_in_child)
 
 
 def _path(folder: Path) -> Path:
@@ -223,8 +241,10 @@ class OwnerLock:
             else:
                 raise NotOwner(self.folder, read_owner(self.folder) or Owner())
             self._descriptor = descriptor
+            _HELD.add(descriptor)
             self._write(port)
         except BaseException:
+            _HELD.discard(descriptor)
             os.close(descriptor)
             self._descriptor = None
             raise
@@ -249,6 +269,7 @@ class OwnerLock:
         if self._descriptor is None:
             return
         descriptor, self._descriptor = self._descriptor, None
+        _HELD.discard(descriptor)
         try:
             os.ftruncate(descriptor, 0)
             _unlock(descriptor)

@@ -266,3 +266,54 @@ def test_a_lock_that_is_held_is_still_an_owner_and_not_a_missing_feature(
         assert owner is not None and owner.port == 7
     finally:
         first.release()
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs fork")
+def test_a_forked_child_of_the_owner_does_not_keep_the_lock_alive(folder: Path) -> None:
+    script = (
+        "import os, sys, time\n"
+        "from pathlib import Path\n"
+        "from isd_studio.workspace.lock import OwnerLock\n"
+        "lock = OwnerLock(Path(sys.argv[1]))\n"
+        "lock.acquire(port=1)\n"
+        "child = os.fork()  # as multiprocessing and ProcessPoolExecutor do on Linux\n"
+        "if child == 0:\n"
+        "    time.sleep(60)\n"
+        "    os._exit(0)\n"
+        "print(child, flush=True)\n"
+        "time.sleep(120)\n"
+    )
+    owner = subprocess.Popen(
+        [sys.executable, "-c", script, str(folder)], stdout=subprocess.PIPE, text=True
+    )
+    assert owner.stdout is not None
+    forked = int(owner.stdout.readline())
+    try:
+        assert read_owner(folder) is not None
+        os.kill(owner.pid, signal.SIGKILL)
+        owner.wait()
+        os.kill(forked, 0)  # the forked child is still running
+        deadline = time.monotonic() + 5
+        while read_owner(folder) is not None and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert read_owner(folder) is None  # a copy of the descriptor is not the owner
+        lock = OwnerLock(folder)
+        lock.acquire()
+        lock.release()
+    finally:
+        try:
+            os.kill(forked, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs fork")
+def test_a_lock_released_before_a_fork_is_not_closed_twice(folder: Path) -> None:
+    lock = OwnerLock(folder)
+    lock.acquire()
+    lock.release()
+    child = os.fork()
+    if child == 0:  # a forked child must not close a descriptor that is not its own
+        os._exit(0)
+    _, status = os.waitpid(child, 0)
+    assert os.waitstatus_to_exitcode(status) == 0
