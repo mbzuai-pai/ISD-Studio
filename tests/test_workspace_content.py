@@ -1,0 +1,410 @@
+"""Version 1's routes over the project store (ADR 0003, sections 2 and 7).
+
+The first test runs one scenario against version 1.0's own functions and against the content
+API and compares every answer, including the errors: this is how "the SDK, the CLI and the
+MCP server behave as before" is shown without them.
+"""
+
+import os
+import shutil
+import sqlite3
+from collections.abc import Callable, Iterator
+from contextlib import closing
+from pathlib import Path
+from typing import Any
+
+import pytest
+from legacy_data import CSV, FASTA, V1Data, build_v1, tree_hashes
+
+from isd_studio.bench import dataset_fingerprint
+from isd_studio.workspace import v1
+from isd_studio.workspace.content import LOCAL, Content
+from isd_studio.workspace.lock import NotOwner
+from isd_studio.workspace.projects import Projects
+from isd_studio.workspace.registry import Registry
+from isd_studio.workspace.store import StoreReadOnly
+from isd_workspace_protocol import Revision, parse_ref
+
+Outcome = tuple[str, Any]
+
+
+def attempt(call: Callable[[], Any]) -> Outcome:
+    """What a call returned, or the kind and text of what it raised."""
+    try:
+        return "ok", call()
+    except Exception as exc:  # noqa: BLE001 - the error is the answer being compared
+        return "raised", (type(exc).__name__, str(exc))
+
+
+class Surface:
+    """The eight functions, version 1.0's or the content API's."""
+
+    def __init__(self, source: Any) -> None:
+        self.source = source
+
+    def __getattr__(self, name: str) -> Callable[..., Any]:
+        return getattr(self.source, name)  # type: ignore[no-any-return]
+
+
+def scenario(api: Surface, work: Path) -> list[Outcome]:
+    """Everything the routes can do, in an order that makes each answer depend on the last."""
+    outside = work / "outside"
+    outside.mkdir(parents=True, exist_ok=True)
+    on_disk = outside / "table.tsv"
+    on_disk.write_text("name\tseq\tlabel\nx1\tAC GU\t1\nx2\tGGCC\t\n", encoding="utf-8")
+    probe = outside / "probe.json"
+    probe.write_text("{}", encoding="utf-8")
+    report = outside / "report.md"
+    report.write_text("# r", encoding="utf-8")
+    steps: list[Callable[[], Any]] = [
+        api.list_projects,
+        lambda: api.create_project("  Alpha  "),
+        lambda: api.create_project("   "),
+        lambda: api.project(1),
+        lambda: api.project(99),
+        lambda: api.import_dataset(
+            1,
+            filename="a.csv",
+            text=CSV,
+            target_column="target",
+            group_column="group",
+            split_column="split",
+        ),
+        lambda: api.import_dataset(1, filename="reads.fasta", text=FASTA),
+        lambda: api.import_dataset(
+            1,
+            path=on_disk,
+            id_column="name",
+            sequence_column="seq",
+            target_column="label",
+        ),
+        lambda: api.import_dataset(
+            1, filename="bom.csv", text="\ufeffid,sequence\nb1,ACGU\n"
+        ),
+        lambda: api.import_dataset(
+            1, filename="dup.csv", text="id,sequence\nd,AC\nd,GU\n"
+        ),
+        lambda: api.import_dataset(1, filename="empty.csv", text="id,sequence\n"),
+        lambda: api.import_dataset(1, filename="gap.csv", text="id,sequence\n,AC\n"),
+        lambda: api.import_dataset(1, filename="cols.csv", text="id,seq\nz,AC\n"),
+        lambda: api.import_dataset(
+            1, filename="odd.csv", text="id,sequence\nz,AC,extra\n"
+        ),
+        lambda: api.import_dataset(1, filename="notes.txt", text="id,sequence\nz,AC\n"),
+        lambda: api.import_dataset(1, filename="a.csv"),
+        lambda: api.import_dataset(1, path=on_disk, filename="a.csv", text="x"),
+        lambda: api.import_dataset(1, path=work / "missing.csv"),
+        lambda: api.import_dataset(99, filename="a.csv", text=CSV),
+        lambda: api.import_dataset(1, filename="broken.fasta", text="ACGU\n"),
+        lambda: api.import_dataset(
+            1, filename="after-errors.csv", text="id,sequence\nq,AC\n"
+        ),
+        lambda: api.records(1, 1),
+        lambda: api.records(1, 1, limit=2),
+        lambda: api.records(1, 1, limit=2, offset=1),
+        lambda: api.records(1, 1, offset=3),
+        lambda: api.records(1, 1, limit=0),
+        lambda: api.records(1, 2),
+        lambda: api.records(1, 3),
+        lambda: api.records(1, 77),
+        lambda: api.records(99, 1),
+        lambda: api.dataset_source(1, 1),
+        lambda: api.dataset_source(1, 3),
+        lambda: api.dataset_source(1, 77),
+        lambda: api.save_experiment(
+            1, 1, "First", [("probe", "probe", probe), ("report", "report", report)]
+        ),
+        lambda: api.save_experiment(
+            1,
+            1,
+            "Broken",
+            [("probe", "probe", probe), ("gone", "file", outside / "nope")],
+        ),
+        lambda: api.save_experiment(1, 77, "No dataset", []),
+        lambda: api.save_experiment(99, 1, "No project", []),
+        lambda: api.save_experiment(1, 2, "Second", []),
+        lambda: api.artifact(1, 1),
+        lambda: api.artifact(1, 2),
+        lambda: api.artifact(1, 3),
+        lambda: api.artifact(99, 1),
+        lambda: api.project(1),
+        api.list_projects,
+    ]
+    return [attempt(step) for step in steps]
+
+
+def test_both_generations_answer_every_call_alike(
+    private_data_directory: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    old_answers = scenario(Surface(v1), tmp_path / "work")
+    data = tmp_path / "new-data"
+    Registry(data).set_migration_parent(tmp_path / "projects")
+    content = Content(Projects(data))
+    try:
+        new_answers = scenario(Surface(content), tmp_path / "work")
+    finally:
+        content.close()
+    assert len(old_answers) == len(new_answers) > 40
+    for number, (old, new) in enumerate(zip(old_answers, new_answers, strict=True)):
+        assert new == old, (
+            f"call {number}: version 2.0 answered {new}, version 1.0 {old}"
+        )
+    assert (
+        sum(1 for kind, _ in new_answers if kind == "raised") > 12
+    )  # the errors are compared too
+    assert os.environ["ISD_STUDIO_DATA_DIR"] == str(private_data_directory)
+
+
+# What is not the same, on purpose ------------------------------------------------------
+
+
+@pytest.fixture
+def parent(tmp_path: Path) -> Path:
+    return tmp_path / "Projects"
+
+
+@pytest.fixture
+def content(private_data_directory: Path, parent: Path) -> Iterator[Content]:
+    Registry(private_data_directory).set_migration_parent(parent)
+    opened = Content(Projects(private_data_directory))
+    yield opened
+    opened.close()
+
+
+def revisions(content: Content, project_id: int) -> list[Revision]:
+    project = content.projects.get(project_id)
+    return [r.as_protocol() for r in project.store.revisions()]
+
+
+def test_a_new_project_is_a_folder_and_its_creation_is_revision_1(
+    content: Content, parent: Path
+) -> None:
+    made = content.create_project("  Whale songs ")
+    assert made == {"id": 1, "name": "Whale songs"}
+    folder = parent / "Whale songs"
+    assert (folder / ".isd" / "project.json").is_file()
+    [first] = revisions(content, 1)
+    assert first.actor.kind == "local" and first.op == "projects.create"
+    assert [parse_ref(r.uri).kind for r in first.refs] == ["project"]
+    assert first.refs[0].label == "Whale songs"
+    assert content.create_project("Whale songs")["id"] == 2
+    assert (parent / "Whale songs 2").is_dir()  # a name already taken gets a number
+
+
+def test_each_write_is_one_revision_that_a_failure_does_not_make(
+    content: Content, tmp_path: Path
+) -> None:
+    content.create_project("Alpha")
+    artifact = tmp_path / "out.json"
+    artifact.write_text("{}")
+    imported = content.import_dataset(
+        1, filename="a.csv", text=CSV, target_column="target"
+    )
+    with pytest.raises(ValueError):
+        content.import_dataset(1, filename="bad.csv", text="id,sequence\nd,AC\nd,GU\n")
+    key, ids = content.save_experiment(1, 1, "First", [("out", "file", artifact)])
+    with pytest.raises(ValueError):
+        content.save_experiment(1, 1, "Broken", [("out", "file", tmp_path / "nope")])
+    log = revisions(content, 1)
+    assert [r.op for r in log] == [
+        "projects.create",
+        "datasets.import",
+        "experiments.create",
+    ]
+    assert all(r.actor.kind == "local" for r in log)
+    assert [parse_ref(r.uri).kind for r in log[2].refs] == ["experiment", "artifact"]
+    assert imported["id"] == 1 and key == 1 and ids == [1]
+    with content.projects.get(1).store.read() as db:
+        version = db.execute("SELECT version FROM datasets").fetchone()[0]
+    assert [r.uri.rpartition("?v=")[2] for r in log[1].refs] == [version]
+    assert parse_ref(log[1].refs[0].uri).kind == "dataset"
+    assert log[2].refs[0].uri.endswith(f"?v=r3.{log[2].lineage}")  # pinned to itself
+
+
+def test_ids_belong_to_the_project(content: Content) -> None:
+    content.create_project("A")
+    content.create_project("B")
+    first = content.import_dataset(1, filename="a.csv", text=CSV)
+    second = content.import_dataset(2, filename="b.csv", text=CSV)
+    assert first["id"] == 1 and second["id"] == 1  # version 1.0 would have said 2
+    assert content.records(2, 1)[0]["id"] == "r1"
+    with pytest.raises(v1.NotFound, match="Dataset 2 does not exist in project 2"):
+        content.records(2, 2)
+
+
+def test_a_dataset_has_a_version_a_copy_in_the_folder_and_positions_from_1(
+    content: Content, parent: Path
+) -> None:
+    content.create_project("Alpha")
+    content.import_dataset(1, filename="train.csv", text=CSV, target_column="target")
+    project = content.projects.get(1)
+    with project.store.read() as db:
+        row = db.execute("SELECT * FROM datasets").fetchone()
+        positions = [
+            r[0] for r in db.execute("SELECT position FROM records ORDER BY position")
+        ]
+    assert positions == [1, 2, 3, 4]
+    assert row["version"] == dataset_fingerprint(content.records(1, 1))
+    assert row["file"] == "data/1-train.csv" and row["created"]
+    text = (parent / "Alpha" / "data" / "1-train.csv").read_text()
+    assert text.splitlines()[0] == "id,sequence,target,group,split"
+    assert '"r,4",ACGUACGU,0.25,,' in text
+
+
+def test_an_artifact_inside_the_folder_is_the_projects_and_one_outside_is_external(
+    content: Content, parent: Path, tmp_path: Path
+) -> None:
+    content.create_project("Alpha")
+    content.import_dataset(1, filename="a.csv", text=CSV)
+    folder = (parent / "Alpha").resolve()
+    (folder / "results").mkdir()
+    inside = folder / "results" / "probe.json"
+    inside.write_text('{"a": 1}')
+    hidden = folder / ".isd" / "secret"
+    hidden.write_text("x")
+    outside = tmp_path / "elsewhere.txt"
+    outside.write_text("y")
+    content.save_experiment(
+        1,
+        1,
+        "E",
+        [("in", "probe", inside), ("hid", "file", hidden), ("out", "file", outside)],
+    )
+    with content.projects.get(1).store.read() as db:
+        rows = {r["name"]: dict(r) for r in db.execute("SELECT * FROM artifacts")}
+    assert (rows["in"]["storage"], rows["in"]["path"]) == (
+        "project",
+        "results/probe.json",
+    )
+    assert (rows["hid"]["storage"], rows["hid"]["path"]) == ("external", str(hidden))
+    assert (rows["out"]["storage"], rows["out"]["path"]) == (
+        "external",
+        str(outside.resolve()),
+    )
+    assert all(
+        r["state"] == "present" and r["hash"].startswith("sha256:")
+        for r in rows.values()
+    )
+    found = content.project(1)["experiments"][0]["artifacts"]  # type: ignore[index]
+    assert [a["path"] for a in found] == [
+        str(inside),
+        str(hidden),
+        str(outside.resolve()),
+    ]
+    assert content.artifact(1, 1)["path"] == str(inside)
+
+
+def test_listing_shows_a_project_of_version_1_without_migrating_it_and_hides_forgotten_ones(
+    content: Content, tmp_path: Path, parent: Path
+) -> None:
+    data = build_v1(content.projects.data_dir, tmp_path / "outside")
+    assert [p["name"] for p in content.list_projects()] == [
+        "Alpha",
+        "Beta: the sequel / part 2",
+        "Alpha",
+    ]
+    assert not parent.exists()
+    content.create_project("New one")  # a project of version 2.0 has the next integer
+    assert [p["id"] for p in content.list_projects()] == [
+        *sorted(data.ids[k] for k in ("alpha", "beta", "twin")),
+        4,
+    ]
+    content.project(data.ids["beta"])  # a project is forgotten once it is a folder
+    content.projects.forget(data.ids["beta"])
+    assert data.ids["beta"] not in [p["id"] for p in content.list_projects()]
+    with pytest.raises(v1.NotFound):
+        content.project(data.ids["beta"])
+
+
+def test_the_first_use_of_a_project_of_version_1_migrates_it_and_nothing_is_lost(
+    content: Content, tmp_path: Path, parent: Path
+) -> None:
+    data = build_v1(content.projects.data_dir, tmp_path / "outside")
+    alpha, csv_set = data.ids["alpha"], data.ids["csv_set"]
+    old_records = v1.records(alpha, csv_set)
+    old_source = v1.dataset_source(alpha, csv_set)
+    old_datasets = [
+        (d["id"], d["name"], d["record_count"]) for d in _datasets(v1.project(alpha))
+    ]
+    old_probe = Path(str(v1.artifact(alpha, data.ids["artifact_probe"])["path"]))
+    before = tree_hashes(data.data_dir / "artifacts")
+    assert content.records(alpha, csv_set) == old_records
+    assert content.dataset_source(alpha, csv_set) == old_source
+    assert [
+        (d["id"], d["name"], d["record_count"])
+        for d in _datasets(content.project(alpha))
+    ] == old_datasets
+    moved = Path(str(content.artifact(alpha, data.ids["artifact_probe"])["path"]))
+    assert moved == (parent / "Alpha").resolve() / "results" / "probe-xyz.json"
+    assert moved.read_bytes() == old_probe.read_bytes()
+    assert tree_hashes(data.data_dir / "artifacts") == before
+    assert content.create_project("After")["id"] == 4  # the integers go on from 1.0's
+
+
+def test_a_write_on_a_project_another_service_owns_is_refused_and_a_read_is_not(
+    content: Content, private_data_directory: Path
+) -> None:
+    content.create_project("Alpha")
+    content.import_dataset(1, filename="a.csv", text=CSV)
+    other = Content(Projects(private_data_directory))
+    try:
+        assert other.records(1, 1) == content.records(1, 1)
+        assert other.project(1)["name"] == "Alpha"
+        for write in (
+            lambda: other.import_dataset(1, filename="b.csv", text=CSV),
+            lambda: other.save_experiment(1, 1, "E", []),
+        ):
+            with pytest.raises((NotOwner, StoreReadOnly)):
+                write()
+        assert [r.op for r in revisions(content, 1)] == [
+            "projects.create",
+            "datasets.import",
+        ]
+    finally:
+        other.close()
+
+
+def test_a_project_whose_folder_is_gone_is_not_found_and_says_where_it_was(
+    content: Content, parent: Path
+) -> None:
+    content.create_project("Alpha")
+    content.projects.close()
+    shutil.rmtree(parent / "Alpha")
+    with pytest.raises(v1.NotFound, match="The folder of project 1 is not at"):
+        content.project(1)
+
+
+def test_the_actor_of_a_route_is_local() -> None:
+    assert LOCAL == {"kind": "local"}
+
+
+def test_the_database_of_version_1_gets_only_registry_rows(
+    content: Content, tmp_path: Path
+) -> None:
+    data = build_v1(content.projects.data_dir, tmp_path / "outside")
+    before = _v1_rows(data)
+    content.records(data.ids["alpha"], data.ids["csv_set"])
+    content.create_project("New")
+    after = _v1_rows(data)
+    assert {k: v for k, v in after.items() if k != "projects"} == {
+        k: v for k, v in before.items() if k != "projects"
+    }
+    assert (
+        after["projects"][: len(before["projects"])] == before["projects"]
+    )  # only a row is added
+
+
+def _v1_rows(data: V1Data) -> dict[str, list[tuple[object, ...]]]:
+    with closing(sqlite3.connect(data.workspace_db)) as db:
+        return {
+            table: [
+                tuple(r) for r in db.execute(f"SELECT * FROM {table} ORDER BY 1, 2")
+            ]
+            for table in ("projects", "datasets", "records", "experiments", "artifacts")
+        }
+
+
+def _datasets(shown: dict[str, object]) -> list[dict[str, Any]]:
+    datasets = shown["datasets"]
+    assert isinstance(datasets, list)
+    return datasets

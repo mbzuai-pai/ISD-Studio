@@ -2470,13 +2470,13 @@ def test_a_database_of_studios_that_is_an_artifact_is_not_read(
             "UPDATE artifacts SET path = ? WHERE name = 'analysis.py'", (str(linked),)
         )
     hashed: list[Path] = []
-    real = migrate_module._hash_file
+    real = migrate_module.hash_file
 
-    def hash_file(path: Path) -> str:
+    def recording(path: Path) -> str:
         hashed.append(path)
         return real(path)
 
-    monkeypatch.setattr(migrate_module, "_hash_file", hash_file)
+    monkeypatch.setattr(migrate_module, "hash_file", recording)
     folder = migrate(v1, parent).entry.folder
     for name, stored in (("vanished", v1.workspace_db), ("analysis.py", linked)):
         row = rows(folder, "SELECT * FROM artifacts WHERE name = ?", name)[0]

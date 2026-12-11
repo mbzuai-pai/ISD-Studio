@@ -92,6 +92,7 @@ from typing import Any, Final
 from isd_studio import service_secret
 from isd_studio.paths import data_directory
 from isd_studio.service_secret import RecordedService
+from isd_studio.workspace.datafiles import dataset_file, hash_file
 from isd_studio.workspace.hazard import Hazard, detect, uses_network_journal
 from isd_studio.workspace.ids import new_ulid
 from isd_studio.workspace.installation import installation_id
@@ -729,7 +730,7 @@ class Migrator:
             self._require_room(temp, view.copy_bytes, project_id, project.name)
             for dataset in project.datasets:
                 version = _fingerprint(view.records_by_id(dataset.id))
-                file = f"data/{dataset.id}-{folder_name(PurePosixPath(dataset.name).stem)}.csv"
+                file = dataset_file(dataset.id, dataset.name)
                 db.execute(
                     "INSERT INTO datasets(id, name, source, version, file, created) "
                     "VALUES (?, ?, ?, ?, ?, NULL)",
@@ -1215,11 +1216,10 @@ def _classify(
     path = Path(text)
     try:
         if path.is_file():
-            if is_studio_database(
-                path, data_dir
-            ):  # reading it would drop SQLite's locks
+            # Not one of Studio's own databases: reading it would drop SQLite's locks.
+            if is_studio_database(path, data_dir):
                 return "external", text, "present", None
-            return "external", text, "present", _hash_file(path)
+            return "external", text, "present", hash_file(path)
         if path.is_dir():
             return "external", text, "present", None
     except OSError:
@@ -1251,14 +1251,6 @@ def _inside(text: str, folder: Path, project_id: int) -> PurePosixPath | None:
             if rest and ".." not in rest and (folder.joinpath(*rest)).exists():
                 return PurePosixPath(*rest)
     return None
-
-
-def _hash_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        while block := stream.read(_COPY_BLOCK):
-            digest.update(block)
-    return "sha256:" + digest.hexdigest()
 
 
 def _is_json(text: str) -> bool:
