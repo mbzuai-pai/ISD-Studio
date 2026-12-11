@@ -55,6 +55,7 @@ from isd_agent_bridge.process import (
     EXIT_GRACE,
     INTERRUPT_GRACE,
     OUTPUT_WAIT,
+    CommandGroup,
     ProcessRegistry,
     StopReport,
     command_groups,
@@ -320,11 +321,8 @@ class CodexSession:
         link.server = server
         self._link = link
         # a command group that outlived an earlier process of this session is still owed
-        # its end: a new record would drop it
-        left = self._recorded_groups()
+        # its end: the registry keeps it, with the token and time it was recorded with
         self.ctx.registry.runtime_started(self.session_id, server.process)
-        for pgid in left:
-            self.ctx.registry.command_started(self.session_id, pgid)
         try:
             await server.initialize(self.ctx.version)
             config_read = await server.request(
@@ -465,7 +463,7 @@ class CodexSession:
             with contextlib.suppress(Exception):
                 await server.process.stop(grace=min(1.0, self.ctx.exit_grace))
         self.ctx.registry.runtime_ended(
-            self.session_id, commands_left=self._recorded_groups()
+            self.session_id, commands_left=self._recorded_group_ids()
         )
         if self._link is link:
             self._link = None
@@ -756,12 +754,12 @@ class CodexSession:
             if not item.approvals and not item.refused:
                 found = await asyncio.to_thread(command_groups, server.process.pid)
                 for pgid in sorted(found - self._attributed):
-                    self._record_group(link, item, pgid)
+                    await self._record_group(link, item, pgid)
             await asyncio.sleep(
                 SCAN_EVERY if loop.time() - began < SCAN_FOR else SCAN_SLOW
             )
 
-    def _record_group(self, link: _Link, item: _Item, pgid: int | None) -> None:
+    async def _record_group(self, link: _Link, item: _Item, pgid: int | None) -> None:
         if pgid is None or pgid <= 1 or pgid == own_group() or link.ended:
             return
         if pgid in self._attributed:
@@ -772,7 +770,10 @@ class CodexSession:
         if item.completed and not item.groups:
             return
         with contextlib.suppress(Exception):
-            self.ctx.registry.command_started(self.session_id, pgid)
+            # on macOS the leader's start token is read with ps: not on the event loop
+            await asyncio.to_thread(
+                self.ctx.registry.command_started, self.session_id, pgid
+            )
             item.groups.add(pgid)
 
     def _spawn(self, coro: "Any") -> None:
@@ -970,11 +971,14 @@ class CodexSession:
             self._settle_state(self._marker("void"))
         return cancelled
 
-    def _recorded_groups(self) -> tuple[int, ...]:
+    def _recorded_groups(self) -> tuple[CommandGroup, ...]:
         try:
             return self.ctx.registry.commands(self.session_id)
         except Exception:  # noqa: BLE001 - no record is no groups
             return ()
+
+    def _recorded_group_ids(self) -> tuple[int, ...]:
+        return tuple(group.pgid for group in self._recorded_groups())
 
     async def _stop_process(self, link: _Link) -> StopReport | None:
         """Close the app-server: close its input, ``SIGTERM`` its group, ``SIGKILL`` later."""
@@ -1013,7 +1017,7 @@ class CodexSession:
             # nobody asked it to end: its commands may be running still, so keep them recorded
             with contextlib.suppress(Exception):
                 self.ctx.registry.runtime_ended(
-                    self.session_id, commands_left=self._recorded_groups()
+                    self.session_id, commands_left=self._recorded_group_ids()
                 )
         rc = link.server.process.returncode if link.server else None
         marker = self._marker("output-ended", returncode=rc, planned=link.planned)

@@ -15,7 +15,6 @@ from agent_bridge_codex_support import (
 )
 from agent_bridge_contract import PROJECT, secrets, spec, turn
 from agent_bridge_process_support import (
-    force_end,
     process_is_alive,
     scenario,
     wait_until,
@@ -474,10 +473,11 @@ async def test_a_runtime_that_ends_by_itself_fails_the_turn_and_the_next_message
 ) -> None:
     fake, adapter, info, stream = await opened(tmp_path)
     try:
-        fake.next_turn_does_not_end()
+        fake.play(
+            {"die": 9}
+        )  # the app-server ends by itself, in the middle of the turn
         await adapter.send(info.session_id, turn("go"))
         await stream.kind("turn.started")
-        force_end(server_pids(fake)[0])
         ended = await stream.kind("turn.ended")
         assert ended.data["status"] == "failed"
         error = await stream.kind("error")
@@ -502,7 +502,7 @@ async def test_the_runtime_is_recorded_while_it_runs_and_forgotten_when_it_ends(
 ) -> None:
     fake, adapter, info, _stream = await opened(tmp_path)
     try:
-        record = tmp_path / "data" / "run" / "processes" / f"{info.session_id}.json"
+        record = adapter.registry.record_path(info.session_id)
         assert record.exists()
         await adapter.close(info.session_id)
         assert not record.exists()

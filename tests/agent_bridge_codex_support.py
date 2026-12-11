@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from agent_bridge_contract import Stream, secrets, spec, turn
-from agent_bridge_process_support import force_end, runtime_environment
+from agent_bridge_process_support import ON_WINDOWS, Cleanup, runtime_environment
 from test_agent_bridge_host import make_host
 
 from isd_agent_bridge import (
@@ -23,6 +23,9 @@ from isd_agent_bridge import (
     SessionInfo,
 )
 from isd_agent_bridge.codex import CodexAdapter
+
+if not ON_WINDOWS:
+    from isd_agent_bridge.process import _posix
 
 FAKE_CODEX = Path(__file__).with_name("agent_bridge_fake_codex.py")
 
@@ -40,6 +43,9 @@ class FakeCodex:
     ) -> None:
         self.state = tmp_path / "fake-codex-state"
         self.state.mkdir(parents=True, exist_ok=True)
+        # what the fake started, held by number and start token from when it was first seen
+        self.held = Cleanup()
+        self._adopted: set[int] = set()
         extra = environment or {}
         env = {
             **runtime_environment(),
@@ -88,7 +94,30 @@ class FakeCodex:
         path = self.state / "log.jsonl"
         if not path.exists():
             return []
-        return [json.loads(line) for line in path.read_text().splitlines() if line]
+        entries = [json.loads(line) for line in path.read_text().splitlines() if line]
+        self._adopt(entries)
+        return entries
+
+    def _adopt(self, entries: list[dict[str, Any]]) -> None:
+        """Hold each process the fake says it started, if the number is still that process's.
+
+        A process that started later than its own log line, give or take the clocks' slack,
+        is not the one the line is about: its number was reused.
+        """
+        if ON_WINDOWS:
+            return  # the job of each runtime ends what it started
+        for entry in entries:
+            pid = entry.get("pid")
+            if entry.get("event") not in ("started", "command") or not isinstance(
+                pid, int
+            ):
+                continue
+            if pid in self._adopted:
+                continue
+            self._adopted.add(pid)
+            began = _posix.start_time(pid)
+            if began is not None and began <= float(entry["time"]) + 2.0:
+                self.held.process(pid)
 
     def received(self, method: str) -> list[dict[str, Any]]:
         return [
@@ -119,6 +148,11 @@ async def opened(
     return fake, fake.adapter, info, Stream(fake.adapter, info.session_id)
 
 
+def recorded_groups(adapter: CodexAdapter, session_id: str) -> list[int]:
+    """The IDs of the command groups recorded for a session."""
+    return [group.pgid for group in adapter.registry.commands(session_id)]
+
+
 def kinds(events: list[BridgeEvent]) -> list[str]:
     return [event.kind for event in events]
 
@@ -132,10 +166,9 @@ def server_pids(fake: FakeCodex) -> list[int]:
 
 
 def cleanup(fake: FakeCodex) -> None:
-    for pid in server_pids(fake):
-        force_end(pid)
-    for entry in fake.events("command"):
-        force_end(int(entry["pid"]))
+    """End what the fake started and is still alive: only what it can still tell is the same process."""
+    fake.log()  # holds what was not seen yet
+    fake.held.end_all()
 
 
 async def ask(

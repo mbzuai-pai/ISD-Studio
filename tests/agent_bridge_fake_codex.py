@@ -32,6 +32,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -48,7 +49,9 @@ def log(entry: Json) -> None:
     if STATE is None:
         return
     with (STATE / "log.jsonl").open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps({"pid": os.getpid(), **entry}) + "\n")
+        handle.write(
+            json.dumps({"pid": os.getpid(), "time": time.time(), **entry}) + "\n"
+        )
 
 
 def new_id() -> str:
@@ -391,6 +394,10 @@ class Server:
         elif step.get("hang"):
             await self.interrupted.wait()
             return "interrupted"
+        elif "die" in step:
+            # the runtime ends by itself, with this exit code, and nothing says why
+            log({"event": "died", "code": int(step["die"])})
+            os._exit(int(step["die"]))
         elif "fail" in step:
             self.notify(
                 "error",
@@ -598,14 +605,23 @@ class Server:
     def spawn(self, seconds: float) -> "subprocess.Popen[bytes]":
         """A command that runs: a real child, in a session of its own, as Codex starts one."""
         code = f"import time; time.sleep({seconds})"
+        # its own pipes: one that held the app-server's output open would keep it from ending
+        null = subprocess.DEVNULL
         if sys.platform == "win32":
             child = subprocess.Popen(
                 [sys.executable, "-c", code],
                 creationflags=0x00000200,  # CREATE_NEW_PROCESS_GROUP
+                stdin=null,
+                stdout=null,
+                stderr=null,
             )
         else:
             child = subprocess.Popen(
-                [sys.executable, "-c", code], start_new_session=True
+                [sys.executable, "-c", code],
+                start_new_session=True,
+                stdin=null,
+                stdout=null,
+                stderr=null,
             )
         self.children.append(child)
         log({"event": "command", "pid": child.pid})
@@ -636,6 +652,11 @@ class Server:
             "durationMs": None,
         }
         self.item(turn_id, item, True)
+        if "die_after" in step:
+            # the app-server dies with its command running, and the command lives on
+            await asyncio.sleep(float(step["die_after"]))
+            log({"event": "died", "code": 9})
+            os._exit(9)
         await self.wait_for(child, bool(step.get("survives_interrupt", True)))
         self.item(
             turn_id,

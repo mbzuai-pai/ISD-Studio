@@ -5,6 +5,7 @@ The fake (``agent_bridge_fake_codex.py``) answers as A02 recorded Codex 0.160.1 
 """
 
 import asyncio
+import contextlib
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,7 @@ from agent_bridge_codex_support import (
     kinds,
     only,
     opened,
+    recorded_groups,
     server_pids,
 )
 from agent_bridge_contract import (
@@ -56,7 +58,7 @@ async def test_a_running_command_is_stopped_by_closing_the_app_server(
         (first_server,) = server_pids(fake)
         if not ON_WINDOWS:
             await wait_until(
-                lambda: child in adapter.registry.commands(info.session_id),
+                lambda: child in recorded_groups(adapter, info.session_id),
                 what="the record of the command's group",
             )
 
@@ -155,7 +157,7 @@ async def test_an_app_server_that_will_not_exit_is_killed_with_its_commands(
         await wait_until(lambda: bool(fake.events("command")), what="the command")
         child = int(fake.events("command")[0]["pid"])
         await wait_until(
-            lambda: child in adapter.registry.commands(info.session_id),
+            lambda: child in recorded_groups(adapter, info.session_id),
             what="the record of the command's group",
         )
         await adapter.interrupt(info.session_id)
@@ -164,6 +166,47 @@ async def test_an_app_server_that_will_not_exit_is_killed_with_its_commands(
         assert not process_is_alive(child)  # its group was ended from the record
     finally:
         await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+@pytest.mark.skipif(ON_WINDOWS, reason="process groups are POSIX")
+@pytest.mark.skipif(ON_WINDOWS, reason="process groups are POSIX")
+@scenario
+async def test_a_group_that_a_dead_app_server_left_is_kept_as_it_was_recorded(
+    tmp_path: Path,
+) -> None:
+    # The first app-server dies with a command running. The next one in the same session
+    # must not re-record that group: a new entry would carry the token and the time of
+    # whatever has the group's ID by then, which is the check the entry exists for.
+    fake, adapter, info, stream = await opened(tmp_path)
+    try:
+        fake.play({"command": True, "seconds": 60, "die_after": 1.0})
+        await adapter.send(info.session_id, turn("run it"))
+        await wait_until(lambda: bool(fake.events("command")), what="the command")
+        child = int(fake.events("command")[0]["pid"])
+        await wait_until(
+            lambda: child in recorded_groups(adapter, info.session_id),
+            what="the record of the command's group",
+        )
+        (before,) = adapter.registry.commands(info.session_id)
+        assert before.leader is not None  # its leader was alive when it was recorded
+        assert (await stream.kind("turn.ended")).data["status"] == "failed"
+        assert process_is_alive(child)  # the command outlived its app-server
+        assert adapter.registry.commands(info.session_id) == (before,)
+
+        fake.next_turn_says("recovered")
+        await adapter.send(info.session_id, turn("again"))
+        await stream.whole_turn()
+        assert adapter.registry.commands(info.session_id) == (before,)  # the same entry
+        await adapter.close(info.session_id)
+        # a clean exit reports a group that outlived it and does not end it (ADR 0002,
+        # section 3 leaves that to the adapter): the entry stays recorded as it was
+        assert adapter.registry.commands(info.session_id) == (before,)
+    finally:
+        with contextlib.suppress(
+            Exception
+        ):  # closed above, unless the test failed first
+            await adapter.close(info.session_id)
         cleanup(fake)
 
 
@@ -185,7 +228,7 @@ async def test_the_group_of_an_approved_command_is_found_before_its_process_id_i
         await wait_until(lambda: bool(fake.events("command")), what="the command")
         child = int(fake.events("command")[0]["pid"])
         await wait_until(
-            lambda: child in adapter.registry.commands(info.session_id),
+            lambda: child in recorded_groups(adapter, info.session_id),
             what="the record of the command's group",
         )
         await adapter.interrupt(info.session_id)
