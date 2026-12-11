@@ -1,0 +1,196 @@
+"""The ``.isd/`` folder and project.json (ADR 0003, section 2)."""
+
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from isd_studio.workspace import projectfile
+from isd_studio.workspace.projectfile import (
+    ProjectFileError,
+    create_layout,
+    project_json,
+    read_info,
+    remove_leftovers,
+    update_info,
+    write_info,
+)
+
+UUID = "6f1e2a40-3c5b-4d7e-8a19-0b2c4d6e8f10"
+OTHER = "9a0b1c2d-3e4f-4a5b-8c6d-7e8f90a1b2c3"
+INSTALLATION = "11111111-2222-4333-8444-555555555555"
+
+
+def make(folder: Path, **keys: Any) -> projectfile.ProjectInfo:
+    return write_info(
+        folder, uuid=UUID, name="Alpha", installation=INSTALLATION, **keys
+    )
+
+
+def test_a_new_layout_has_a_gitignore_that_ignores_everything(tmp_path: Path) -> None:
+    root = create_layout(tmp_path)
+    assert root == tmp_path / ".isd"
+    assert (root / ".gitignore").read_text() == "*\n"
+
+
+def test_an_existing_gitignore_is_left_alone(tmp_path: Path) -> None:
+    (tmp_path / ".isd").mkdir()
+    (tmp_path / ".isd" / ".gitignore").write_text("custom\n")
+    create_layout(tmp_path)
+    assert (tmp_path / ".isd" / ".gitignore").read_text() == "custom\n"
+
+
+def test_a_folder_without_the_file_has_no_info(tmp_path: Path) -> None:
+    assert read_info(tmp_path) is None
+    create_layout(tmp_path)
+    assert read_info(tmp_path) is None
+
+
+def test_the_first_write_is_read_back(tmp_path: Path) -> None:
+    written = make(tmp_path, legacy_id=3)
+    assert read_info(tmp_path) == written
+    assert written.format == 1 and not written.newer
+    assert (written.uuid, written.name, written.legacy_id) == (UUID, "Alpha", 3)
+    assert written.copied_from is None and written.installation == INSTALLATION
+    assert [
+        p.name for p in (tmp_path / ".isd").iterdir() if p.name != ".gitignore"
+    ] == ["project.json"]
+
+
+def test_the_first_write_never_replaces_a_file(tmp_path: Path) -> None:
+    make(tmp_path)
+    before = project_json(tmp_path).read_bytes()
+    with pytest.raises(ProjectFileError, match="already exists"):
+        write_info(tmp_path, uuid=OTHER, name="Beta", installation=INSTALLATION)
+    assert project_json(tmp_path).read_bytes() == before
+
+
+def test_a_change_sets_its_keys_and_keeps_every_other_key(tmp_path: Path) -> None:
+    make(tmp_path)
+    document = json.loads(project_json(tmp_path).read_text())
+    document.update(
+        layout={"panes": [1, 2, {"deep": [None, 1.5, "é"]}]}, note="from a newer Studio"
+    )
+    project_json(tmp_path).write_text(json.dumps(document))
+    changed = update_info(tmp_path, name="Gamma", copied_from=OTHER)
+    assert (changed.name, changed.copied_from) == ("Gamma", OTHER)
+    after = json.loads(project_json(tmp_path).read_text())
+    assert after == {**document, "name": "Gamma", "copied_from": OTHER}
+    assert list(after) == list(document)  # the order of keys is kept too
+    assert read_info(tmp_path) == changed
+
+
+def test_a_folder_a_newer_studio_made_is_read_and_not_changed(tmp_path: Path) -> None:
+    make(tmp_path)
+    document = json.loads(project_json(tmp_path).read_text())
+    document["format"] = 2
+    project_json(tmp_path).write_text(json.dumps(document))
+    info = read_info(tmp_path)
+    assert info is not None and info.newer
+    before = project_json(tmp_path).read_bytes()
+    with pytest.raises(ProjectFileError, match="newer Studio"):
+        update_info(tmp_path, name="Gamma")
+    assert project_json(tmp_path).read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"uuid": "6F1E2A40-3C5B-4D7E-8A19-0B2C4D6E8F10"}, "uuid"),
+        ({"uuid": None}, "uuid"),
+        ({"name": 7}, "name"),
+        ({"format": "1"}, "format"),
+        ({"format": 0}, "format"),
+        ({"format": True}, "format"),
+        ({"installation": None}, "installation"),
+        ({"legacy_id": "3"}, "legacy_id"),
+        ({"copied_from": "nope"}, "copied_from"),
+    ],
+)
+def test_a_file_that_is_not_what_it_says_is_reported_and_left_alone(
+    tmp_path: Path, change: dict[str, object], message: str
+) -> None:
+    make(tmp_path)
+    document = {**json.loads(project_json(tmp_path).read_text()), **change}
+    project_json(tmp_path).write_text(json.dumps(document))
+    before = project_json(tmp_path).read_bytes()
+    with pytest.raises(ProjectFileError, match=message):
+        read_info(tmp_path)
+    with pytest.raises(ProjectFileError):
+        update_info(tmp_path, name="Gamma")
+    assert project_json(tmp_path).read_bytes() == before
+
+
+@pytest.mark.parametrize("content", [b"", b"[]", b"{", b"\xff\xfe"])
+def test_text_that_is_not_a_json_object_is_reported(
+    tmp_path: Path, content: bytes
+) -> None:
+    create_layout(tmp_path)
+    project_json(tmp_path).write_bytes(content)
+    with pytest.raises(ProjectFileError):
+        read_info(tmp_path)
+    assert project_json(tmp_path).read_bytes() == content
+
+
+def test_a_change_that_would_make_the_file_invalid_is_refused(tmp_path: Path) -> None:
+    make(tmp_path)
+    before = project_json(tmp_path).read_bytes()
+    with pytest.raises(ProjectFileError, match="uuid"):
+        update_info(tmp_path, uuid="not-a-uuid")
+    assert project_json(tmp_path).read_bytes() == before
+
+
+def test_a_crash_while_writing_leaves_the_old_file_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    make(tmp_path)
+    before = project_json(tmp_path).read_bytes()
+
+    def die(*args: object) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(os, "replace", die)
+    with pytest.raises(KeyboardInterrupt):
+        update_info(tmp_path, name="Gamma")
+    assert project_json(tmp_path).read_bytes() == before
+    assert not list((tmp_path / ".isd").glob(".project-*.tmp"))
+
+
+def test_the_temporary_file_a_hard_crash_leaves_is_removed(tmp_path: Path) -> None:
+    make(tmp_path)
+    leftover = tmp_path / ".isd" / ".project-0123456789abcdef.tmp"
+    leftover.write_text("{")
+    assert remove_leftovers(tmp_path) == [leftover]
+    assert not leftover.exists() and read_info(tmp_path) is not None
+    assert remove_leftovers(tmp_path) == []
+
+
+@pytest.mark.skipif(os.name == "nt", reason="links need privileges on Windows")
+def test_a_link_in_place_of_the_folder_or_the_file_is_refused(tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / ".isd").symlink_to(outside, target_is_directory=True)
+    with pytest.raises(ProjectFileError, match="not a folder"):
+        create_layout(project)
+    with pytest.raises(ProjectFileError, match="not a folder"):
+        write_info(project, uuid=UUID, name="A", installation=INSTALLATION)
+    assert list(outside.iterdir()) == []
+    other = tmp_path / "other"
+    create_layout(other)
+    real = tmp_path / "real.json"
+    real.write_text("{}")
+    project_json(other).symlink_to(real)
+    with pytest.raises(ProjectFileError, match="not a regular file"):
+        read_info(other)
+    assert real.read_text() == "{}"
+
+
+def test_a_file_where_the_folder_should_be_is_refused(tmp_path: Path) -> None:
+    (tmp_path / ".isd").write_text("not a folder")
+    with pytest.raises(ProjectFileError, match="not a folder"):
+        create_layout(tmp_path)
+    assert (tmp_path / ".isd").read_text() == "not a folder"

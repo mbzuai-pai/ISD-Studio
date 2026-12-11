@@ -1,0 +1,228 @@
+"""The ``.isd/`` folder of a project and its ``project.json`` (ADR 0003, section 2).
+
+Only the owning service writes ``.isd/``; the person and agents own the rest of the
+folder. ``project.json`` holds the project's UUID, its name, the format version, the
+installation that made it, ``legacy_id`` (the integer a v1.0 project had) and
+``copied_from`` (the UUID of the project this folder was copied from).
+
+A change to the file sets the keys it names and keeps every other key as it was, those
+this Studio does not know included: a newer Studio may have written them, and an older
+one must not erase them. The write is atomic: the new text is written whole beside the
+file and renamed over it, so a reader sees the old file or the new one and a crash leaves
+the old one.
+"""
+
+import json
+import os
+import re
+import secrets
+import stat
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Final
+
+__all__ = [
+    "FORMAT",
+    "GITIGNORE",
+    "ISD_FOLDER",
+    "ProjectFileError",
+    "ProjectInfo",
+    "create_layout",
+    "isd_folder",
+    "project_json",
+    "read_info",
+    "remove_leftovers",
+    "update_info",
+    "write_info",
+]
+
+ISD_FOLDER: Final = ".isd"
+FORMAT: Final = 1
+"""The folder format this Studio writes. A folder with a higher one is read-only here."""
+GITIGNORE: Final = "*\n"
+_UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+_TEMPORARY = ".project-*.tmp"
+
+
+class ProjectFileError(RuntimeError):
+    """``.isd/`` or ``project.json`` cannot be used, and is left as it is."""
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectInfo:
+    """What ``project.json`` says."""
+
+    uuid: str
+    name: str
+    format: int
+    installation: str
+    legacy_id: int | None = None
+    copied_from: str | None = None
+    raw: dict[str, Any] = field(default_factory=dict, compare=False, repr=False)
+    """The whole document as read, keys this Studio does not know included."""
+
+    @property
+    def newer(self) -> bool:
+        """Whether a newer Studio made the folder format: read it, do not write it."""
+        return self.format > FORMAT
+
+
+def isd_folder(folder: Path) -> Path:
+    return folder / ISD_FOLDER
+
+
+def project_json(folder: Path) -> Path:
+    return isd_folder(folder) / "project.json"
+
+
+def create_layout(folder: Path) -> Path:
+    """Make ``.isd/`` and its ``.gitignore`` where they are missing; return ``.isd/``.
+
+    An existing ``.gitignore`` stays as it is. A ``.isd`` that is not a real folder (a
+    link or a file) is refused: a write through a link would leave the project folder.
+    """
+    root = isd_folder(folder)
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+    except FileExistsError as exc:
+        raise ProjectFileError(f"{root} exists and is not a folder") from exc
+    _require_folder(root)
+    ignore = root / ".gitignore"
+    try:
+        with ignore.open("x", encoding="utf-8") as file:
+            file.write(GITIGNORE)
+    except FileExistsError:
+        pass
+    return root
+
+
+def _require_folder(root: Path) -> None:
+    mode = root.lstat().st_mode
+    if not stat.S_ISDIR(mode):
+        raise ProjectFileError(f"{root} is a link or a file, not a folder")
+
+
+def read_info(folder: Path) -> ProjectInfo | None:
+    """The folder's ``project.json``, or None when it has none."""
+    path = project_json(folder)
+    try:
+        mode = path.lstat().st_mode
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(mode):
+        raise ProjectFileError(f"{path} is not a regular file")
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ProjectFileError(f"{path} cannot be read: {exc}") from exc
+    return _info(path, document)
+
+
+def _info(path: Path, document: object) -> ProjectInfo:
+    if not isinstance(document, dict):
+        raise ProjectFileError(f"{path} does not hold a JSON object")
+    uuid = document.get("uuid")
+    name = document.get("name")
+    version = document.get("format")
+    installation = document.get("installation")
+    legacy = document.get("legacy_id")
+    copied = document.get("copied_from")
+    if not (isinstance(uuid, str) and _UUID_RE.fullmatch(uuid)):
+        raise ProjectFileError(f"{path}: uuid is not a lowercase UUID")
+    if not isinstance(name, str):
+        raise ProjectFileError(f"{path}: name is not text")
+    if not isinstance(version, int) or isinstance(version, bool) or version < 1:
+        raise ProjectFileError(f"{path}: format is not a version number")
+    if not isinstance(installation, str):
+        raise ProjectFileError(f"{path}: installation is not text")
+    if legacy is not None and (not isinstance(legacy, int) or isinstance(legacy, bool)):
+        raise ProjectFileError(f"{path}: legacy_id is not an integer")
+    if copied is not None and not (
+        isinstance(copied, str) and _UUID_RE.fullmatch(copied)
+    ):
+        raise ProjectFileError(f"{path}: copied_from is not a lowercase UUID")
+    return ProjectInfo(uuid, name, version, installation, legacy, copied, document)
+
+
+def write_info(
+    folder: Path,
+    *,
+    uuid: str,
+    name: str,
+    installation: str,
+    legacy_id: int | None = None,
+    copied_from: str | None = None,
+) -> ProjectInfo:
+    """Write the first ``project.json`` of a folder; refuse to replace one."""
+    create_layout(folder)
+    document: dict[str, Any] = {
+        "uuid": uuid,
+        "name": name,
+        "format": FORMAT,
+        "installation": installation,
+        "legacy_id": legacy_id,
+        "copied_from": copied_from,
+    }
+    info = _info(project_json(folder), document)
+    if project_json(folder).exists():
+        raise ProjectFileError(f"{project_json(folder)} already exists")
+    _replace(folder, document)
+    return info
+
+
+def update_info(folder: Path, **keys: Any) -> ProjectInfo:
+    """Set the named keys of ``project.json`` and keep every other key as it was."""
+    current = read_info(folder)
+    if current is None:
+        raise ProjectFileError(f"{project_json(folder)} does not exist")
+    if current.newer:
+        raise ProjectFileError(
+            f"{project_json(folder)} was made by a newer Studio (format {current.format}) "
+            "and is not changed by this one"
+        )
+    document = {**current.raw, **keys}
+    info = _info(project_json(folder), document)
+    _replace(folder, document)
+    return info
+
+
+def _replace(folder: Path, document: dict[str, Any]) -> None:
+    root = isd_folder(folder)
+    _require_folder(root)
+    text = json.dumps(document, indent=2, ensure_ascii=False) + "\n"
+    temporary = root / f".project-{secrets.token_hex(8)}.tmp"
+    try:
+        with temporary.open("x", encoding="utf-8") as file:
+            file.write(text)
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(temporary, project_json(folder))
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+    _sync_folder(root)
+
+
+def _sync_folder(root: Path) -> None:
+    """Make the rename durable where the platform allows it."""
+    if os.name == "nt":
+        return
+    try:
+        descriptor = os.open(root, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(descriptor)
+    except OSError:
+        pass
+    finally:
+        os.close(descriptor)
+
+
+def remove_leftovers(folder: Path) -> list[Path]:
+    """Delete temporary files that a crash left in ``.isd/``; return what was removed."""
+    removed = []
+    for path in isd_folder(folder).glob(_TEMPORARY):
+        path.unlink(missing_ok=True)
+        removed.append(path)
+    return removed
