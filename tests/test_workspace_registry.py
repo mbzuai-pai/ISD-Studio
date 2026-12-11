@@ -1,0 +1,267 @@
+"""The project registry in workspace.sqlite3 (ADR 0003, section 2, "IDs")."""
+
+import hashlib
+import sqlite3
+import subprocess
+import sys
+from contextlib import closing
+from pathlib import Path
+
+import pytest
+
+from isd_studio import workspace
+from isd_studio.workspace import registry as registry_module
+from isd_studio.workspace.registry import (
+    FolderTaken,
+    Registry,
+    UnknownProject,
+)
+
+UUID_A = "6f1e2a40-3c5b-4d7e-8a19-0b2c4d6e8f10"
+UUID_B = "9a0b1c2d-3e4f-4a5b-8c6d-7e8f90a1b2c3"
+UUID_C = "11111111-2222-4333-8444-555555555555"
+
+
+@pytest.fixture
+def registry(tmp_path: Path) -> Registry:
+    return Registry(tmp_path / "data")
+
+
+def folder(tmp_path: Path, name: str) -> Path:
+    path = tmp_path / name
+    path.mkdir(exist_ok=True)
+    return path
+
+
+def v1_rows(path: Path) -> dict[str, list[tuple[object, ...]]]:
+    """Every row of v1's tables, to compare before and after."""
+    with closing(sqlite3.connect(path)) as db:
+        return {
+            table: db.execute(f"SELECT * FROM {table} ORDER BY 1, 2").fetchall()
+            for table in ("projects", "datasets", "records", "experiments", "artifacts")
+        }
+
+
+def test_a_new_project_gets_the_next_integer_and_is_listed(
+    registry: Registry, tmp_path: Path
+) -> None:
+    a = registry.new_project("Alpha", UUID_A, folder(tmp_path, "a"), "k7m2q9xd")
+    b = registry.new_project("Beta", UUID_B, folder(tmp_path, "b"), "abcdefgh", 3)
+    assert (a.project_id, b.project_id) == (1, 2)
+    assert (a.name, a.uuid, a.lineage, a.last_rev) == ("Alpha", UUID_A, "k7m2q9xd", 0)
+    assert (b.last_rev, b.forgotten, b.hazard_warned) == (3, False, False)
+    assert registry.entries() == [a, b]
+    assert registry.entry(2) == b and registry.by_uuid(UUID_A) == a
+    assert registry.by_folder(tmp_path / "a") == a
+    assert registry.entry(9) is None and registry.by_uuid(UUID_C) is None
+
+
+def test_v1_lists_a_project_made_in_v2_and_v2_continues_after_v1(
+    private_data_directory: Path, tmp_path: Path
+) -> None:
+    registry = Registry(private_data_directory)
+    first = workspace.create_project("made in v1")
+    assert isinstance(first["id"], int)
+    entry = registry.new_project(
+        "made in v2", UUID_A, folder(tmp_path, "a"), "k7m2q9xd"
+    )
+    assert entry.project_id == first["id"] + 1
+    assert [p["name"] for p in workspace.list_projects()] == [
+        "made in v1",
+        "made in v2",
+    ]
+    assert workspace.project(entry.project_id)["datasets"] == []
+
+
+def test_an_integer_is_never_reused_after_its_row_is_gone(
+    registry: Registry, tmp_path: Path
+) -> None:
+    for number, uuid in enumerate((UUID_A, UUID_B, UUID_C), 1):
+        registry.new_project(
+            f"P{number}", uuid, folder(tmp_path, str(number)), "k7m2q9xd"
+        )
+    with closing(sqlite3.connect(registry.path)) as db, db:
+        db.execute("DELETE FROM project_registry WHERE project_id = 3")
+        db.execute("DELETE FROM projects WHERE id = 3")
+    assert registry.high_water() == 3
+    again = registry.new_project(
+        "P4", "22222222-3333-4444-8555-666666666666", folder(tmp_path, "4"), "k7m2q9xd"
+    )
+    assert again.project_id == 4
+
+
+def test_the_high_water_mark_also_follows_the_projects_v1_made(
+    private_data_directory: Path,
+) -> None:
+    registry = Registry(private_data_directory)
+    for name in ("a", "b", "c"):
+        workspace.create_project(name)
+    assert registry.high_water() == 3
+
+
+def test_forgetting_keeps_the_row_the_integer_and_the_folder(
+    private_data_directory: Path, tmp_path: Path
+) -> None:
+    registry = Registry(private_data_directory)
+    where = folder(tmp_path, "a")
+    (where / "keep.txt").write_text("the person's file")
+    entry = registry.new_project("Alpha", UUID_A, where, "k7m2q9xd")
+    forgotten = registry.forget(entry.project_id)
+    assert forgotten.forgotten and forgotten.project_id == entry.project_id
+    assert registry.entries() == [] and registry.entries(forgotten=True) == [forgotten]
+    assert registry.by_folder(where) is None
+    assert registry.by_uuid(UUID_A) == forgotten  # identity still finds it
+    assert (where / "keep.txt").read_text() == "the person's file"
+    assert [p["id"] for p in workspace.list_projects()] == [entry.project_id]
+    # The same folder registers again under the same integer.
+    again = registry.relocate(entry.project_id, where)
+    assert not again.forgotten and again.project_id == entry.project_id
+    next_one = registry.new_project("Beta", UUID_B, folder(tmp_path, "b"), "abcdefgh")
+    assert next_one.project_id == entry.project_id + 1
+
+
+def test_a_moved_folder_is_pointed_at_again(registry: Registry, tmp_path: Path) -> None:
+    entry = registry.new_project("Alpha", UUID_A, folder(tmp_path, "old"), "k7m2q9xd")
+    moved = registry.relocate(entry.project_id, folder(tmp_path, "new"))
+    assert moved.folder == (tmp_path / "new").resolve() and moved.uuid == UUID_A
+    assert registry.by_folder(tmp_path / "old") is None
+
+
+def test_two_projects_never_share_a_folder(registry: Registry, tmp_path: Path) -> None:
+    where = folder(tmp_path, "a")
+    registry.new_project("Alpha", UUID_A, where, "k7m2q9xd")
+    with pytest.raises(FolderTaken):
+        registry.new_project("Beta", UUID_B, where, "abcdefgh")
+    other = registry.new_project("Beta", UUID_B, folder(tmp_path, "b"), "abcdefgh")
+    with pytest.raises(FolderTaken):
+        registry.relocate(other.project_id, where)
+    # No integer was spent on the refused project.
+    assert registry.high_water() == other.project_id == 2
+
+
+def test_a_folder_spelled_through_a_symlink_is_the_same_folder(
+    registry: Registry, tmp_path: Path
+) -> None:
+    where = folder(tmp_path, "real")
+    link = tmp_path / "link"
+    link.symlink_to(where, target_is_directory=True)
+    entry = registry.new_project("Alpha", UUID_A, link, "k7m2q9xd")
+    assert registry.by_folder(where) == entry and registry.by_folder(link) == entry
+    with pytest.raises(FolderTaken):
+        registry.new_project("Beta", UUID_B, where, "abcdefgh")
+
+
+def test_the_last_revision_seen_only_rises_and_only_within_its_lineage(
+    registry: Registry, tmp_path: Path
+) -> None:
+    entry = registry.new_project("Alpha", UUID_A, folder(tmp_path, "a"), "k7m2q9xd")
+    assert registry.note_revision(UUID_A, "k7m2q9xd", 5)
+    assert not registry.note_revision(UUID_A, "k7m2q9xd", 5)
+    assert not registry.note_revision(UUID_A, "k7m2q9xd", 4)
+    assert not registry.note_revision(UUID_A, "other000", 9)
+    assert not registry.note_revision(UUID_B, "k7m2q9xd", 9)
+    assert registry.entry(entry.project_id) is not None
+    assert registry.entry(entry.project_id).last_rev == 5  # type: ignore[union-attr]
+    changed = registry.set_lineage(entry.project_id, "newlinea", 2)
+    assert (changed.lineage, changed.last_rev) == ("newlinea", 2)
+
+
+def test_rename_and_the_warning_flag(registry: Registry, tmp_path: Path) -> None:
+    entry = registry.new_project("Alpha", UUID_A, folder(tmp_path, "a"), "k7m2q9xd")
+    assert registry.rename(entry.project_id, "  Gamma ").name == "Gamma"
+    with pytest.raises(ValueError, match="name is required"):
+        registry.rename(entry.project_id, "  ")
+    registry.mark_warned(entry.project_id)
+    assert registry.entries()[0].hazard_warned
+    for call in (
+        lambda: registry.forget(99),
+        lambda: registry.rename(99, "x"),
+        lambda: registry.relocate(99, tmp_path),
+        lambda: registry.set_lineage(99, "k7m2q9xd", 0),
+        lambda: registry.mark_warned(99),
+    ):
+        with pytest.raises(UnknownProject):
+            call()
+
+
+def test_a_registry_row_needs_a_project_row(registry: Registry, tmp_path: Path) -> None:
+    with pytest.raises(UnknownProject):
+        registry.adopt(7, UUID_A, folder(tmp_path, "a"), "k7m2q9xd", 1)
+    assert registry.entries() == []
+
+
+def test_a_v1_project_is_adopted_under_its_own_integer(
+    private_data_directory: Path, tmp_path: Path
+) -> None:
+    registry = Registry(private_data_directory)
+    made = workspace.create_project("v1 project")
+    assert isinstance(made["id"], int)
+    entry = registry.adopt(made["id"], UUID_A, folder(tmp_path, "a"), "k7m2q9xd", 1)
+    assert (entry.project_id, entry.name, entry.last_rev) == (
+        made["id"],
+        "v1 project",
+        1,
+    )
+    with pytest.raises(registry_module.RegistryError, match="already registered"):
+        registry.adopt(made["id"], UUID_B, folder(tmp_path, "b"), "k7m2q9xd", 1)
+
+
+def test_v1s_data_and_jobs_are_never_changed(
+    private_data_directory: Path, tmp_path: Path
+) -> None:
+    project = workspace.create_project("v1 project")
+    assert isinstance(project["id"], int)
+    workspace.import_dataset(
+        project["id"], filename="a.csv", text="id,sequence\ns1,ACGU\ns2,GGCC\n"
+    )
+    jobs = private_data_directory / "jobs.sqlite3"
+    jobs.write_bytes(b"stands in for the queue")
+    jobs_hash = hashlib.sha256(jobs.read_bytes()).hexdigest()
+    before = v1_rows(private_data_directory / "workspace.sqlite3")
+    registry = Registry(private_data_directory)
+    entry = registry.adopt(project["id"], UUID_A, folder(tmp_path, "a"), "k7m2q9xd", 1)
+    registry.relocate(entry.project_id, folder(tmp_path, "b"))
+    registry.forget(entry.project_id)
+    registry.new_project("made in v2", UUID_B, folder(tmp_path, "c"), "abcdefgh")
+    after = v1_rows(private_data_directory / "workspace.sqlite3")
+    assert after["datasets"] == before["datasets"]
+    assert after["records"] == before["records"]
+    assert after["experiments"] == before["experiments"]
+    assert after["artifacts"] == before["artifacts"]
+    assert after["projects"][: len(before["projects"])] == before["projects"]
+    assert hashlib.sha256(jobs.read_bytes()).hexdigest() == jobs_hash
+    # v1 still reads its project, with its dataset, after all of it.
+    assert len(workspace.project(project["id"])["datasets"]) == 1  # type: ignore[arg-type]
+
+
+def test_processes_that_issue_integers_together_never_issue_one_twice(
+    tmp_path: Path,
+) -> None:
+    script = (
+        "import sys, uuid\n"
+        "from pathlib import Path\n"
+        "from isd_studio.workspace.registry import Registry\n"
+        "registry = Registry(Path(sys.argv[1]))\n"
+        "for number in range(8):\n"
+        "    folder = Path(sys.argv[2]) / f'{sys.argv[3]}-{number}'\n"
+        "    folder.mkdir()\n"
+        "    entry = registry.new_project('p', str(uuid.uuid4()), folder, 'k7m2q9xd')\n"
+        "    print(entry.project_id)\n"
+    )
+    data = tmp_path / "data"
+    children = [
+        subprocess.Popen(
+            [sys.executable, "-c", script, str(data), str(tmp_path), str(n)],
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        for n in range(4)
+    ]
+    issued = [
+        int(line)
+        for child in children
+        for line in child.communicate(timeout=120)[0].split()
+    ]
+    assert all(child.returncode == 0 for child in children)
+    assert sorted(issued) == list(range(1, 33))
+    assert [e.project_id for e in Registry(data).entries()] == list(range(1, 33))
