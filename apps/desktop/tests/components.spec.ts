@@ -137,7 +137,7 @@ for (const { theme, name } of themes) {
 
 			await dialogs.getByRole("button", { name: "Stop a job…" }).click();
 			await expect(
-				page.getByRole("dialog", { name: "Stop job 14?" }),
+				page.getByRole("alertdialog", { name: "Stop job 14?" }),
 			).toBeVisible();
 			probes = await probe(area);
 			expect(probes.text.length).toBeGreaterThan(4);
@@ -609,10 +609,11 @@ for (const { name } of themes) {
 						};
 					}),
 				);
-			// Remove and Restore (can be undone), Stop, Working, Failed (cannot).
+			// Remove and Restore (can be undone), Stop, Unsaved tab, Working, Failed (cannot).
 			expect(lines.map((l) => l.undoable)).toEqual([
 				"true",
 				"true",
+				"false",
 				"false",
 				"false",
 				"false",
@@ -712,6 +713,35 @@ for (const { name } of themes) {
 			}
 		});
 
+		test("a tab with unsaved edits is the one dialog with a third action: ordinary, between the other two", async ({
+			page,
+		}) => {
+			await openGallery(page);
+			const face = section(page, name, "Confirm dialog")
+				.locator('[data-slot="confirm-dialog"]')
+				.nth(3);
+			await expect(face.getByRole("heading")).toHaveText(
+				"Close RNA-001 without saving?",
+			);
+			await expect(face).toContainText(
+				"RNA-001 has edits you have not saved. Closing without saving loses them, and this cannot be undone.",
+			);
+			await expect(face.getByRole("button")).toHaveText([
+				"Keep editing",
+				"Save and close",
+				"Close without saving",
+			]);
+			const looks = await face.getByRole("button").evaluateAll((els) =>
+				els.map((el) => ({
+					border: getComputedStyle(el).borderTopColor,
+					colour: getComputedStyle(el).color,
+				})),
+			);
+			// The third action looks like the safe choice (an ordinary button); only the acting one is the danger outline.
+			expect(looks[1]).toEqual(looks[0]);
+			expect(looks[2].border).not.toBe(looks[0].border);
+		});
+
 		test("working keeps Close usable and says closing does not cancel; failed has Close and Try again and says where to look", async ({
 			page,
 		}) => {
@@ -719,15 +749,15 @@ for (const { name } of themes) {
 			const faces = section(page, name, "Confirm dialog").locator(
 				'[data-slot="confirm-dialog"]',
 			);
-			const working = faces.nth(3);
+			const working = faces.nth(4);
 			await expect(
-				working.getByRole("button", { name: "Close" }),
+				working.getByRole("button", { name: "Close", exact: true }),
 			).toBeVisible();
 			await expect(
-				working.getByRole("button", { name: "Close" }),
+				working.getByRole("button", { name: "Close", exact: true }),
 			).not.toHaveAttribute("aria-disabled", "true");
 			await expect(
-				working.getByRole("button", { name: "Stop job" }),
+				working.getByRole("button", { name: "Stopping…" }),
 			).toHaveAttribute("aria-disabled", "true");
 			await expect(working.locator('[data-slot="confirm-busy"]')).toHaveText(
 				"You can close this window. Closing it does not cancel what was started.",
@@ -737,7 +767,7 @@ for (const { name } of themes) {
 				0,
 			);
 
-			const failed = faces.nth(4);
+			const failed = faces.nth(5);
 			await expect(failed.getByRole("button")).toHaveText([
 				"Close",
 				"Try again",

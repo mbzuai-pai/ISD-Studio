@@ -98,11 +98,27 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 }
 
 /** One line of what the last action was, so that a reader and a test can see a choice reach the host. */
-function Said({ text }: { text: string }) {
+/**
+ * The line that records the last action. It is a status that can take focus (`tabindex="-1"`) and does nothing on Enter: where
+ * focus goes after a dialog is confirmed, so that a second Enter does no harm (design system, section 8).
+ */
+function Said({
+	text,
+	ref,
+}: {
+	text: string;
+	ref?: React.Ref<HTMLParagraphElement>;
+}) {
 	return (
-		<output className="text-xs text-quiet" aria-label="Last action">
+		<p
+			ref={ref}
+			role="status"
+			aria-label="Last action"
+			tabIndex={-1}
+			className="w-fit text-xs text-quiet"
+		>
 			Last action: {text}
-		</output>
+		</p>
 	);
 }
 
@@ -600,6 +616,7 @@ function Menus() {
 	const dropdownTrigger = useRef<HTMLButtonElement>(null);
 	const contextTrigger = useRef<HTMLButtonElement>(null);
 	const returnTo = useRef<HTMLElement | null>(null);
+	const menuSaid = useRef<HTMLParagraphElement>(null);
 	const entriesFor = (
 		from: React.RefObject<HTMLElement | null>,
 	): MenuEntry[] => [
@@ -705,11 +722,13 @@ function Menus() {
 					</button>
 				</ContextMenu>
 			</Row>
-			<Said text={said} />
+			<Said text={said} ref={menuSaid} />
 			<ConfirmDialog
 				open={removing}
 				content={removeContent}
-				returnFocusTo={() => returnTo.current}
+				returnFocusTo={(how) =>
+					how === "confirmed" ? menuSaid.current : returnTo.current
+				}
 				onCancel={() => {
 					setSaid("kept (remove)");
 					setRemoving(false);
@@ -768,7 +787,26 @@ const stopContent: ConfirmContent = {
 	undo: "This cannot be undone: a stopped job cannot be resumed. Start a new one.",
 	undoable: false,
 	confirmLabel: "Stop job",
+	workingLabel: "Stopping…",
 	cancelLabel: "Keep running",
+};
+
+// A tab with unsaved edits is the one case with a third action: the choice has three outcomes and "Save and close" is neither
+// of the other two.
+const unsavedContent: ConfirmContent = {
+	title: "Close RNA-001 without saving?",
+	subject: { kind: "record", name: "RNA-001" },
+	consequence:
+		"RNA-001 has edits you have not saved. Closing without saving loses them, and this cannot be undone.",
+	safeConsequence: "The tab stays open with your edits.",
+	extra: {
+		label: "Save and close",
+		consequence: "Saves your edits as a new version, then closes the tab.",
+	},
+	undo: "This cannot be undone.",
+	undoable: false,
+	confirmLabel: "Close without saving",
+	cancelLabel: "Keep editing",
 };
 
 const stopFailed =
@@ -781,6 +819,7 @@ function Dialogs() {
 	const [said, setSaid] = useState("none");
 	const shown = useRef(false);
 	shown.current = open === "stop";
+	const saidLine = useRef<HTMLParagraphElement>(null);
 	const contents = {
 		remove: removeContent,
 		restore: restoreContent,
@@ -817,6 +856,10 @@ function Dialogs() {
 					],
 					["Stopping a job: cannot be undone", stopContent],
 					[
+						"Closing a tab with unsaved edits: one third action",
+						unsavedContent,
+					],
+					[
 						"Working: Close stays usable, and closing does not cancel",
 						{ ...stopContent, busy: true },
 					],
@@ -836,11 +879,15 @@ function Dialogs() {
 				{launch("restore", "Restore a version…")}
 				{launch("stop", "Stop a job…")}
 			</Row>
-			<Said text={said} />
+			<Said text={said} ref={saidLine} />
 			{content && (
 				<ConfirmDialog
 					open
 					content={content}
+					// After the action, focus goes to the line that records it (it does nothing on Enter); after a cancel, to the opener.
+					returnFocusTo={(how) =>
+						how === "confirmed" ? saidLine.current : null
+					}
 					onCancel={() => {
 						// Closing while the stop runs does not cancel it: the timer below carries on.
 						setSaid(busy ? "closed (the stop carries on)" : `kept (${open})`);

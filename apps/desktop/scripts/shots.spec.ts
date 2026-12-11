@@ -183,9 +183,9 @@ test("capture the version 2.0 components", async ({ page }) => {
 		await page.mouse.move(0, 0);
 
 		await panel.getByRole("button", { name: "Stop a job…" }).click();
-		await expect(page.getByRole("dialog")).toBeVisible();
+		await expect(page.getByRole("alertdialog")).toBeVisible();
 		await shot(page, `64-components-dialog-${theme}`, false);
 		await page.keyboard.press("Escape");
-		await expect(page.getByRole("dialog")).toHaveCount(0);
+		await expect(page.getByRole("alertdialog")).toHaveCount(0);
 	}
 });

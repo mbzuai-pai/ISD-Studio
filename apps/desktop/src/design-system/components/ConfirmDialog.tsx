@@ -4,12 +4,16 @@
 // has to guess what "Keep" leaves. The acting button is never the filled accent: an ordinary button when the action can be
 // undone, the danger outline when it cannot. The safe choice has focus when the dialog opens, and Escape, a press outside and
 // the close are the safe choice. While the action runs the safe button reads "Close" and stays usable: closing does not cancel
-// what was started, and a line says so.
+// what was started, and a line says so. The dialog is an `alertdialog`: it interrupts, and its message is read on opening.
+// Working is announced once (the acting button takes the host's word, "Stopping…", the dialog is `aria-busy`, and a polite
+// status says it); a press outside while it works does nothing and moves no focus; a failure puts focus on "Close", the safe
+// button, and the alert reads the message. One optional third action, an ordinary button, serves the case of a tab with
+// unsaved edits ("Save and close").
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { LoaderCircle, TriangleAlert } from "lucide-react";
-import { type ReactNode, useRef } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import { cn } from "@/lib/utils";
-import { focusWithRing } from "../focus";
+import { focusSettled, focusWithRing } from "../focus";
 import { KindIcon, type ResourceKind } from "./kinds";
 import { usePortalContainer } from "./portal";
 
@@ -39,6 +43,13 @@ export type ConfirmContent = {
 	confirmLabel: string;
 	/** The words of the safe choice: "Keep running", "Keep it", "Keep version 3". */
 	cancelLabel: string;
+	/**
+	 * One optional third action, for the case of a tab with unsaved edits only: an ordinary button between the two, with what
+	 * it does. It closes the dialog and calls `onExtra`; it has no working state of its own.
+	 */
+	extra?: { label: string; consequence: ReactNode };
+	/** The acting button's words while it works, in the host's words: "Stopping…". Defaults to `confirmLabel`. */
+	workingLabel?: string;
 	/** The action is running: the safe button reads "Close" and stays usable, and `busyNote` says closing does not cancel it. */
 	busy?: boolean;
 	/** The line shown while it runs. Defaults to saying that closing the window does not cancel what was started. */
@@ -67,6 +78,7 @@ export function ConfirmPanel({
 	inDialog = false,
 	onConfirm,
 	onCancel,
+	onExtra,
 	cancelRef,
 	className,
 }: {
@@ -75,6 +87,7 @@ export function ConfirmPanel({
 	inDialog?: boolean;
 	onConfirm?: () => void;
 	onCancel?: () => void;
+	onExtra?: () => void;
 	cancelRef?: React.Ref<HTMLButtonElement>;
 	className?: string;
 }) {
@@ -82,7 +95,11 @@ export function ConfirmPanel({
 	// An action that cannot be undone is the danger outline; one that can is an ordinary button, never the filled accent.
 	const danger = !content.undoable;
 	const safeLabel = busy || error ? "Close" : content.cancelLabel;
-	const actLabel = error ? "Try again" : content.confirmLabel;
+	const actLabel = error
+		? "Try again"
+		: busy
+			? (content.workingLabel ?? content.confirmLabel)
+			: content.confirmLabel;
 	const Title = inDialog ? DialogPrimitive.Title : "h2";
 	const Description = inDialog ? DialogDescription : "div";
 	return (
@@ -127,6 +144,12 @@ export function ConfirmPanel({
 								</span>
 							</dd>
 						</div>
+						{!busy && !error && content.extra && (
+							<div data-slot="confirm-extra" className="grid gap-0.5">
+								<dt className="font-medium">{content.extra.label}</dt>
+								<dd>{content.extra.consequence}</dd>
+							</div>
+						)}
 						{!busy && !error && (
 							<div data-slot="confirm-safe" className="grid gap-0.5">
 								<dt className="font-medium">{content.cancelLabel}</dt>
@@ -142,6 +165,10 @@ export function ConfirmPanel({
 					)}
 				</Description>
 			</div>
+			{/* The one polite announcement that it is working: the region is always there, so that a change in it is read. */}
+			<span role="status" className="sr-only" data-slot="confirm-status">
+				{busy ? (content.workingLabel ?? "Working…") : ""}
+			</span>
 			{error && (
 				<p
 					role="alert"
@@ -160,6 +187,18 @@ export function ConfirmPanel({
 				>
 					{safeLabel}
 				</button>
+				{content.extra && !busy && !error && (
+					<button
+						type="button"
+						onClick={onExtra}
+						className={cn(
+							button,
+							"border border-line-2 bg-ink-3 hover:bg-ink-4",
+						)}
+					>
+						{content.extra.label}
+					</button>
+				)}
 				<button
 					type="button"
 					aria-disabled={busy || undefined}
@@ -187,12 +226,17 @@ export type ConfirmDialogProps = {
 	 */
 	onCancel: () => void;
 	onConfirm: () => void;
+	/** The third action, when the content has one: the dialog closes and the host acts. */
+	onExtra?: () => void;
 	content: ConfirmContent;
 	/**
-	 * Where focus goes when the dialog closes. Defaults to the element that had focus when it opened; give one when that
-	 * element is about to go (a menu item that opened the dialog).
+	 * Where focus goes when the dialog closes. After "cancelled" (Escape, a press outside, the safe button) it defaults to the
+	 * element that had focus when the dialog opened, as the dialog pattern asks; give one when that element is about to go (a
+	 * menu item that opened the dialog). After "confirmed" (the action or the third action) it is where the document sends focus
+	 * after Enter: a heading or a line that records the result and does nothing on Enter, never the button that opened the
+	 * dialog, where a second Enter would ask again. The host gives that line; without one focus goes back to the opener.
 	 */
-	returnFocusTo?: () => HTMLElement | null;
+	returnFocusTo?: (how: "confirmed" | "cancelled") => HTMLElement | null;
 };
 
 /** A modal that asks first. Focus starts on the safe choice, stays inside, and goes back to what opened the dialog. */
@@ -200,23 +244,43 @@ export function ConfirmDialog({
 	open,
 	onCancel,
 	onConfirm,
+	onExtra,
 	content,
 	returnFocusTo,
 }: ConfirmDialogProps) {
 	const container = usePortalContainer();
 	const safe = useRef<HTMLButtonElement>(null);
 	const opener = useRef<HTMLElement | null>(null);
+	const how = useRef<"confirmed" | "cancelled">("cancelled");
+	// A failure puts focus on "Close", the safe button, whatever had it while the action worked.
+	const failed = Boolean(content.error);
+	useEffect(() => {
+		if (open && failed && safe.current) focusWithRing(safe.current);
+	}, [open, failed]);
 	return (
 		<DialogPrimitive.Root
 			open={open}
 			onOpenChange={(next) => {
-				if (!next) onCancel();
+				if (!next) {
+					how.current = "cancelled";
+					onCancel();
+				}
 			}}
 		>
 			<DialogPrimitive.Portal container={container}>
-				<DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-scrim data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 duration-150" />
+				<DialogPrimitive.Overlay
+					// A press on the scrim moves no focus: while the action works it does nothing at all.
+					onMouseDown={(event) => event.preventDefault()}
+					className="fixed inset-0 z-50 bg-scrim data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 duration-150"
+				/>
 				<DialogPrimitive.Content
+					role="alertdialog"
+					aria-busy={content.busy || undefined}
+					onPointerDownOutside={(event) => {
+						if (content.busy) event.preventDefault();
+					}}
 					onOpenAutoFocus={(event) => {
+						how.current = "cancelled";
 						// The safe choice, never the action. What had focus until now is where focus goes back to.
 						event.preventDefault();
 						opener.current =
@@ -228,7 +292,15 @@ export function ConfirmDialog({
 					onCloseAutoFocus={(event) => {
 						// Radix returns focus only to its own trigger; this dialog has none, so it does it itself.
 						event.preventDefault();
-						const back = returnFocusTo?.() ?? opener.current;
+						const target = returnFocusTo?.(how.current) ?? null;
+						if (how.current === "confirmed" && target?.isConnected) {
+							// After Enter on the action: a line of text that does nothing on Enter.
+							if (focusSettled(target)) return;
+						}
+						const back =
+							how.current === "cancelled"
+								? (target ?? opener.current)
+								: opener.current;
 						if (back?.isConnected) focusWithRing(back);
 					}}
 					className="fixed left-1/2 top-[20%] z-50 -translate-x-1/2 outline-none data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 duration-150"
@@ -237,8 +309,18 @@ export function ConfirmDialog({
 					<ConfirmPanel
 						inDialog
 						content={content}
-						onConfirm={onConfirm}
-						onCancel={onCancel}
+						onConfirm={() => {
+							how.current = "confirmed";
+							onConfirm();
+						}}
+						onCancel={() => {
+							how.current = "cancelled";
+							onCancel();
+						}}
+						onExtra={() => {
+							how.current = "confirmed";
+							onExtra?.();
+						}}
 						cancelRef={safe}
 						className="w-full"
 					/>

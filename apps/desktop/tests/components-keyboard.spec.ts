@@ -36,7 +36,7 @@ const tooltip = (page: Page) => page.getByRole("tooltip");
 const said = (page: Page, title: (typeof sections)[number]) =>
 	page
 		.locator(
-			`section[aria-label="${DARK}"] section[aria-label="${title}"] output[aria-label="Last action"]`,
+			`section[aria-label="${DARK}"] section[aria-label="${title}"] [role="status"][aria-label="Last action"]`,
 		)
 		.first();
 
@@ -766,7 +766,7 @@ test.describe("a menu and a dialog form one stack", () => {
 		const menu = page.getByRole("menu", { name: "Dataset actions" });
 		await expect(menu).toBeVisible();
 		await menu.getByRole("menuitem", { name: /^Remove…/ }).click();
-		const dialog = page.getByRole("dialog", {
+		const dialog = page.getByRole("alertdialog", {
 			name: "Remove notes.md from this project?",
 		});
 		await expect(dialog).toBeVisible();
@@ -776,7 +776,7 @@ test.describe("a menu and a dialog form one stack", () => {
 		await expect.poll(() => focused(page)).toMatchObject({ text: "Keep it" });
 		expect(
 			await page.evaluate(
-				() => document.activeElement?.closest("[role=dialog]") !== null,
+				() => document.activeElement?.closest("[role=alertdialog]") !== null,
 			),
 		).toBe(true);
 		expect((await ring(page.locator(":focus"))).style).toBe("solid");
@@ -810,10 +810,10 @@ test.describe("a menu and a dialog form one stack", () => {
 		await menus.getByRole("button", { name: "Dataset actions" }).focus();
 		await page.keyboard.press("Enter");
 		await page.getByRole("menuitem", { name: /^Remove…/ }).click();
-		await expect(page.getByRole("dialog")).toBeVisible();
+		await expect(page.getByRole("alertdialog")).toBeVisible();
 		await page.keyboard.press("Enter");
 		// "Keep it" has focus: Enter keeps, and the layers are gone.
-		await expect(page.getByRole("dialog")).toHaveCount(0);
+		await expect(page.getByRole("alertdialog")).toHaveCount(0);
 		await expect(page.getByRole("menu")).toHaveCount(0);
 		expect(await page.evaluate(() => document.body.style.pointerEvents)).toBe(
 			"",
@@ -829,7 +829,7 @@ test.describe("confirm dialog", () => {
 		const dialogs = section(page, DARK, "Confirm dialog");
 		const opener = dialogs.getByRole("button", { name: "Stop a job…" });
 		await opener.click();
-		const dialog = page.getByRole("dialog", { name: "Stop job 14?" });
+		const dialog = page.getByRole("alertdialog", { name: "Stop job 14?" });
 		await expect(dialog).toBeVisible();
 		await expect
 			.poll(() => focused(page))
@@ -847,7 +847,7 @@ test.describe("confirm dialog", () => {
 			await page.keyboard.press("Tab");
 			expect(
 				await page.evaluate(
-					() => !!document.activeElement?.closest('[role="dialog"]'),
+					() => !!document.activeElement?.closest('[role="alertdialog"]'),
 				),
 			).toBe(true);
 		}
@@ -868,7 +868,7 @@ test.describe("confirm dialog", () => {
 		const dialogs = section(page, DARK, "Confirm dialog");
 		await dialogs.getByRole("button", { name: "Remove an artifact…" }).focus();
 		await page.keyboard.press("Enter");
-		const dialog = page.getByRole("dialog", {
+		const dialog = page.getByRole("alertdialog", {
 			name: "Remove notes.md from this project?",
 		});
 		await expect(dialog).toBeVisible();
@@ -882,7 +882,7 @@ test.describe("confirm dialog", () => {
 
 		await dialogs.getByRole("button", { name: "Restore a version…" }).click();
 		await expect(
-			page.getByRole("dialog", { name: "Restore Figure-2 to version 2?" }),
+			page.getByRole("alertdialog", { name: "Restore Figure-2 to version 2?" }),
 		).toBeVisible();
 		// A press on the scrim, outside the dialog, once the dialog is ready: the safe choice has focus.
 		await expect
@@ -890,13 +890,13 @@ test.describe("confirm dialog", () => {
 			.toMatchObject({ tag: "button", text: expect.any(String) });
 		await page.waitForTimeout(100);
 		await page.mouse.click(4, 4);
-		await expect(page.getByRole("dialog")).toHaveCount(0);
+		await expect(page.getByRole("alertdialog")).toHaveCount(0);
 		await expect(said(page, "Confirm dialog")).toHaveText(
 			"Last action: kept (restore)",
 		);
 	});
 
-	test("confirming runs: it shows it is working, keeps Close usable, says what failed and where to look, and tries again", async ({
+	test("confirming runs: it is announced, Close stays usable, a press outside does nothing, a failure puts focus on Close, and trying again ends on the line that records it", async ({
 		page,
 	}) => {
 		await openGallery(page);
@@ -904,35 +904,87 @@ test.describe("confirm dialog", () => {
 		const opener = dialogs.getByRole("button", { name: "Stop a job…" });
 		await opener.focus();
 		await page.keyboard.press("Enter");
-		const dialog = page.getByRole("dialog", { name: "Stop job 14?" });
+		const dialog = page.getByRole("alertdialog", { name: "Stop job 14?" });
 		await page.keyboard.press("Tab");
 		await expect.poll(() => focused(page)).toMatchObject({ text: "Stop job" });
 		await page.keyboard.press("Enter");
-		const confirm = dialog.getByRole("button", { name: "Stop job" });
-		await expect(confirm).toHaveAttribute("aria-busy", "true");
+		// Working: the acting button takes the host's word, the dialog is busy, and a polite status says it once.
+		const working = dialog.getByRole("button", { name: "Stopping…" });
+		await expect(working).toHaveAttribute("aria-busy", "true");
+		await expect(dialog).toHaveAttribute("aria-busy", "true");
+		await expect(dialog.getByRole("status")).toHaveText("Stopping…");
 		// While it works the safe button reads "Close" and is usable, and a line says closing does not cancel.
 		const close = dialog.getByRole("button", { name: "Close" });
 		await expect(close).toBeVisible();
 		await expect(close).not.toHaveAttribute("aria-disabled", "true");
 		await expect(dialog).toContainText("Closing it does not cancel");
+		// A press outside during that time does nothing and moves no focus.
+		await page.mouse.click(4, 4);
+		await expect(dialog).toBeVisible();
+		expect(await focused(page)).toMatchObject({ text: "Stopping…" });
 
+		// Failed: the alert reads the message, and focus goes to "Close", the safe button.
 		await expect(dialog.getByRole("alert")).toHaveText(
 			"Studio did not hear back from Job 14. It may still be running. Its row in Jobs shows its state.",
 		);
-		// Failed: Close and Try again.
 		await expect(
 			dialog.getByRole("button", { name: "Try again" }),
 		).toBeVisible();
-		await expect(dialog.getByRole("button", { name: "Close" })).toBeVisible();
+		await expect.poll(() => focused(page)).toMatchObject({ text: "Close" });
+		await page.keyboard.press("Tab");
 		await expect.poll(() => focused(page)).toMatchObject({ text: "Try again" });
 		await page.keyboard.press("Enter");
 		await expect(dialog).toHaveCount(0);
 		await expect(said(page, "Confirm dialog")).toHaveText(
 			"Last action: confirmed (stop)",
 		);
+		// After the action, focus is on the line that records it, which does nothing on Enter, not on the button that opened it.
 		await expect
 			.poll(() => focused(page))
-			.toMatchObject({ text: "Stop a job…" });
+			.toMatchObject({ tag: "p", text: "Last action" });
+		await page.keyboard.press("Enter");
+		await expect(page.getByRole("alertdialog")).toHaveCount(0);
+	});
+
+	test("the dialog is an alertdialog: its message is read when it opens", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		await section(page, DARK, "Confirm dialog")
+			.getByRole("button", { name: "Remove an artifact…" })
+			.click();
+		const dialog = page.getByRole("alertdialog", {
+			name: "Remove notes.md from this project?",
+		});
+		await expect(dialog).toBeVisible();
+		await expect(dialog).toHaveAccessibleDescription(
+			/notes\.md leaves the project.*bring it back from History/s,
+		);
+		await expect(dialog).not.toHaveAttribute("aria-busy");
+	});
+
+	test("confirming and cancelling send focus to different places", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const dialogs = section(page, DARK, "Confirm dialog");
+		const remove = dialogs.getByRole("button", { name: "Remove an artifact…" });
+		// Cancelled: back to the button that opened it.
+		await remove.focus();
+		await page.keyboard.press("Enter");
+		await page.keyboard.press("Enter");
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({ text: "Remove an artifact…" });
+		// Confirmed: to the line that records the result.
+		await page.keyboard.press("Enter");
+		await page.keyboard.press("Tab");
+		await expect.poll(() => focused(page)).toMatchObject({ text: "Remove" });
+		await page.keyboard.press("Enter");
+		await expect(page.getByRole("alertdialog")).toHaveCount(0);
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({ tag: "p", text: "Last action" });
 	});
 
 	test("Escape while the action works closes the window and does not cancel what was started", async ({
@@ -942,11 +994,11 @@ test.describe("confirm dialog", () => {
 		const dialogs = section(page, DARK, "Confirm dialog");
 		await dialogs.getByRole("button", { name: "Stop a job…" }).focus();
 		await page.keyboard.press("Enter");
-		const dialog = page.getByRole("dialog", { name: "Stop job 14?" });
+		const dialog = page.getByRole("alertdialog", { name: "Stop job 14?" });
 		await page.keyboard.press("Tab");
 		await page.keyboard.press("Enter");
 		await expect(
-			dialog.getByRole("button", { name: "Stop job" }),
+			dialog.getByRole("button", { name: "Stopping…" }),
 		).toHaveAttribute("aria-busy", "true");
 		await page.keyboard.press("Escape");
 		await expect(dialog).toHaveCount(0);
