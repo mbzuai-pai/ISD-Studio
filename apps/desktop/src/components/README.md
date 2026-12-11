@@ -45,11 +45,16 @@ in `src/app`; pages live in `src/pages`.
 | `border`, `line` / `input`, `line-2`    | `--line` / `--line-2`     | hairlines / input and menu edges                    |
 | `primary`, `brand` / `brand-2`          | `--accent` / `--accent-2` | primary action, selection / small pink words        |
 | `ramp-1` … `ramp-6`, `bg-ramp`          | `--ramp-*`, `--ramp`      | data, selection bars, progress                      |
-| `ring`                                  | `--ramp-1`                | focus rings                                         |
+| `ring`                                  | `--ring`                  | focus rings                                         |
 | `success`, `warning`, `danger`          | status tokens             | with an icon or label only                          |
 
+The design system's other tokens (the light theme, `outline`, `select`, `select-wash`, `agent`, `scrim`, the chart, heat and
+signed-value stops, `primary-hover` and `primary-press`) are defined in `src/design-system/tokens.css` and described in
+[`src/design-system/README.md`](../design-system/README.md).
+Every Tailwind colour above follows the theme (`data-theme` on the root element), so a component needs no light or dark variant.
+
 `accent` is shadcn's hover surface (ink-3), not ISD's `--accent`: ISD's salmon is `primary` or `brand`. Colours
-resolve where they are used, so a `data-project="…"` block (see `src/styles/tokens.css`) can bring its own ramp.
+resolve where they are used, so a `data-project="…"` block (see `src/design-system/tokens.css`) can bring its own ramp.
 
 ## Page pattern
 
