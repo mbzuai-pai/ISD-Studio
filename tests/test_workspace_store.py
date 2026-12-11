@@ -831,8 +831,9 @@ def test_an_owner_killed_in_a_write_with_a_wal_leaves_every_commit_readable(
     os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
     reason="needs an account that file permissions apply to",
 )
+@pytest.mark.parametrize("where", ["file", "folder"])
 def test_an_interrupted_write_that_cannot_be_undone_says_so_and_is_undone_later(
-    folder: Path,
+    folder: Path, where: str
 ) -> None:
     killed = subprocess.run(
         [sys.executable, "-c", KILLED_IN_A_WRITE, str(folder), "network"], check=False
@@ -841,22 +842,29 @@ def test_an_interrupted_write_that_cannot_be_undone_says_so_and_is_undone_later(
     journal = db_path(folder).with_name("studio.sqlite3-journal")
     assert journal.exists()
     before = digest(folder)
-    db_path(folder).chmod(0o444)  # the roll-back must write the file back
     lock = OwnerLock(folder)
     lock.acquire(port=2)
+    # A read-only file: nothing is written. A read-only folder: SQLite writes the file back
+    # and cannot delete the journal, so the file has changed, and the next owner finishes.
+    target = db_path(folder) if where == "file" else folder / ".isd"
+    target.chmod(0o444 if where == "file" else 0o555)
     try:
         with pytest.raises(StoreError, match="could not be undone") as refused:
             ProjectStore.open_owner(folder, lock, network=True)
         assert not isinstance(refused.value, StoreInterrupted)
         assert isinstance(refused.value.__cause__, sqlite3.OperationalError)
-        assert journal.exists() and digest(folder) == before  # nothing was changed
-        db_path(folder).chmod(0o644)  # the account can write again
+        assert "may be partly undone" in str(refused.value)
+        assert "finishes it" in str(refused.value)
+        assert journal.exists()
+        if where == "file":
+            assert digest(folder) == before  # nothing was changed
+        target.chmod(0o644 if where == "file" else 0o755)  # the account can write again
         store = ProjectStore.open_owner(folder, lock, network=True)
         assert store.rev == 1 and store.state()[1] == {}
         assert not journal.exists()
         store.close()
     finally:
-        db_path(folder).chmod(0o644)
+        target.chmod(0o644 if where == "file" else 0o755)
         lock.release()
 
 
@@ -1113,6 +1121,9 @@ def test_a_touch_or_an_attribute_does_not_stop_the_owner_or_cost_it_a_commit(
     path = db_path(folder)
     before = path.stat()
     if "attribute" in how:
+        time.sleep(
+            0.01
+        )  # a coarse clock (Linux before 6.13) must tick between the writes
         set_an_attribute(path)
         assert path.stat().st_ctime_ns != before.st_ctime_ns  # the case is real
     if "touch" in how:
@@ -1153,6 +1164,7 @@ def test_an_overwrite_that_keeps_the_size_and_puts_the_time_back_is_seen(
         put_a_value(store, number)
     stamp = path.stat()
     assert stamp.st_size == len(older)  # the case is real: the same size
+    time.sleep(0.01)  # a coarse clock must tick between the owner's write and this one
     with path.open("r+b") as target:
         target.write(older)
     os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))  # the time put back
@@ -1647,6 +1659,150 @@ def test_the_header_fingerprint_reads_a_page_of_65536_bytes_when_the_header_says
     beyond[66_000] = 1
     path.write_bytes(beyond)
     assert store_module._header_fingerprint(path) == fingerprint
+
+
+# The retry that reads the file again, and the file that cannot be read -----------------------
+
+
+def test_the_file_is_read_again_when_the_stamp_moves_while_it_is_read(
+    folder: Path, store: ProjectStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = db_path(folder)
+    real = store._read_seal
+    calls: list[int] = []
+
+    def moving() -> str:
+        calls.append(1)
+        if len(calls) == 1:
+            stat = path.stat()
+            os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 5_000_000_000))
+        return real()
+
+    monkeypatch.setattr(store, "_read_seal", moving)
+    store._remember_the_file()
+    assert len(calls) == 2  # the second read saw a stamp that stood still
+    assert store._stamp == store._stat_stamp()
+
+
+def test_a_file_that_moves_under_all_three_reads_keeps_the_stamp_from_before_the_last(
+    folder: Path, store: ProjectStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = db_path(folder)
+    real = store._read_seal
+    calls: list[int] = []
+
+    def moving() -> str:
+        calls.append(1)
+        stat = path.stat()
+        os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 5_000_000_000))
+        return real()
+
+    monkeypatch.setattr(store, "_read_seal", moving)
+    store._remember_the_file()
+    assert len(calls) == 3  # it gives up
+    assert (
+        store._stamp != store._stat_stamp()
+    )  # older than the file: a later look compares
+    monkeypatch.undo()
+    assert store.check() is None  # and the bytes were the same: a touch
+
+
+def test_a_file_that_cannot_be_read_is_taken_for_a_replaced_one(
+    folder: Path, store: ProjectStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    commit_one(store)
+    path = db_path(folder)
+    stat = path.stat()
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 5_000_000_000))
+
+    def unreadable(path: Path) -> str:
+        raise PermissionError(13, "Permission denied", str(path))
+
+    monkeypatch.setattr(store_module, "_sha256", unreadable)
+    assert store.check() == "replaced"
+    with pytest.raises(StoreReadOnly, match="cannot be read"):
+        commit_one(store)
+
+
+@pytest.mark.parametrize("gone", ["at_the_identity", "at_the_stamp"])
+def test_a_file_that_is_gone_is_taken_for_a_replaced_one(
+    folder: Path, store: ProjectStore, monkeypatch: pytest.MonkeyPatch, gone: str
+) -> None:
+    commit_one(store)
+    if gone == "at_the_identity":
+        db_path(folder).unlink()
+    else:  # it is there for the identity and gone when the stamp is taken
+        monkeypatch.setattr(
+            store, "_stat_stamp", lambda: (_ for _ in ()).throw(FileNotFoundError())
+        )
+    assert store.check() == "replaced"
+    with pytest.raises(StoreReadOnly, match="the file is gone"):
+        commit_one(store)
+
+
+# Notes: what is synced, in what order, and the extended Windows forms ---------------------
+
+
+def test_the_folder_is_synced_after_the_log_is_set_aside(
+    folder: Path, lock: OwnerLock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Or a power cut can lose the new name, and the next owner finds the old log beside the
+    restored file."""
+    backup, _, _ = make_backup(tmp_path, "B")
+    owner = live_owner(folder, lock, checkpoint_midway=False)
+    restore_by_rename(backup, folder, tmp_path)
+    events: list[str] = []
+    real_replace = os.replace
+
+    def replace(source: Any, target: Any) -> None:
+        events.append("replace")
+        real_replace(source, target)
+
+    monkeypatch.setattr(os, "replace", replace)
+    monkeypatch.setattr(store_module, "sync_folder", lambda f: events.append(f.name))
+    owner.close()
+    assert events == ["replace", ".isd"]
+
+
+def test_the_kept_log_is_synced_before_the_open_one_is_emptied(
+    folder: Path, lock: OwnerLock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    backup, _, _ = make_backup(tmp_path, "B")
+    owner = owner_whose_log_has_no_page_1(folder, lock)
+    restore_in_place(backup, folder)
+    events: list[str] = []
+    real_truncate = os.truncate
+
+    def truncate(path: Any, length: int) -> None:
+        events.append("truncate")
+        real_truncate(path, length)
+
+    monkeypatch.setattr(os, "truncate", truncate)
+    monkeypatch.setattr(
+        store_module, "sync_file", lambda descriptor: events.append("file")
+    )
+    monkeypatch.setattr(store_module, "sync_folder", lambda f: events.append("folder"))
+    owner.close()
+    assert events == ["file", "folder", "truncate", "folder"]
+
+
+def test_the_full_flush_is_asked_for_before_the_switch_to_wal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The switch writes the file's header, and that is synced as the rest is."""
+    monkeypatch.setattr(store_module, "_MACOS", True)
+    seen: list[str] = []
+    with closing(sqlite3.connect(tmp_path / "x.sqlite3", isolation_level=None)) as db:
+        db.set_trace_callback(seen.append)
+        ProjectStore._configure(db, network=False)
+    assert seen.index("PRAGMA fullfsync = ON") < seen.index("PRAGMA journal_mode = wal")
+
+
+def test_the_extended_unc_prefix_is_read_in_any_case() -> None:
+    plain = store_module._file_uri(PureWindowsPath(r"\\server\share\x\y.db"))
+    for prefix in (r"\\?\UNC", r"\\?\unc", r"\\?\Unc"):
+        path = PureWindowsPath(prefix + r"\server\share\x\y.db")
+        assert store_module._file_uri(path) == plain
 
 
 def test_a_file_overwritten_after_the_commit_is_not_checkpointed_into(

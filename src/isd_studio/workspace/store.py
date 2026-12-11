@@ -111,6 +111,7 @@ from pathlib import Path, PurePath, PureWindowsPath
 from typing import TYPE_CHECKING, Any, Final
 from urllib.parse import quote
 
+from isd_studio.workspace.durable import sync_file, sync_folder
 from isd_studio.workspace.lock import OwnerLock
 from isd_studio.workspace.projectfile import ISD_FOLDER
 from isd_workspace_protocol import format_revision
@@ -369,7 +370,9 @@ def _header_fingerprint(path: Path) -> str:
     return f"{counter}:{pages}:{hashlib.sha256(first).hexdigest()}"
 
 
-_EXTENDED_UNC = re.compile(r"\\\\\?\\UNC\\")  # \\?\UNC\server\share
+_EXTENDED_UNC = re.compile(
+    r"\\\\\?\\UNC\\", re.IGNORECASE
+)  # \\?\UNC\server\share, in any case
 _EXTENDED_DRIVE = re.compile(r"\\\\\?\\([A-Za-z]:)")  # \\?\C:
 
 
@@ -382,7 +385,9 @@ def _file_uri(path: PurePath) -> str:
     ``file:////server/share/...``, is accepted. A path in the extended form that
     ``Path.resolve`` can return (``\\?\UNC\server\share\...`` and ``\\?\C:\...``) is taken
     back to the plain share or drive first: ``as_uri`` turns the ``?`` into a host.
-    (Not run on Windows; the tests give it Windows paths.)
+    ``\\?\Volume{GUID}\...``, which ``resolve`` can return for a volume with no drive letter, is
+    left as it is: a valid path, and not run. (Not run on Windows; the tests give it Windows
+    paths.)
     """
     if isinstance(path, PureWindowsPath):
         path = _without_the_extended_prefix(path)
@@ -394,15 +399,17 @@ def _file_uri(path: PurePath) -> str:
 
 
 def _without_the_extended_prefix(path: PureWindowsPath) -> PureWindowsPath:
-    r"""``\\?\UNC\server\share\x`` as ``\\server\share\x`` and ``\\?\C:\x`` as ``C:\x``."""
-    drive = path.drive
-    if _EXTENDED_UNC.match(drive):
-        plain = "\\\\" + drive[len("\\\\?\\UNC\\") :]
-    elif found := _EXTENDED_DRIVE.fullmatch(drive):
-        plain = found.group(1)
-    else:
-        return path
-    return PureWindowsPath(plain + "\\", *path.parts[1:])
+    r"""``\\?\UNC\server\share\x`` as ``\\server\share\x`` and ``\\?\C:\x`` as ``C:\x``.
+
+    It reads the whole path as text: how ``pathlib`` splits a lower-case ``\\?\unc\`` into a
+    drive and the rest differs between Python versions.
+    """
+    text = str(path)
+    if found := _EXTENDED_UNC.match(text):
+        return PureWindowsPath("\\\\" + text[found.end() :])
+    if found := _EXTENDED_DRIVE.match(text):
+        return PureWindowsPath(found.group(1) + text[found.end() :])
+    return path
 
 
 def _uri(path: Path, mode: str) -> str:
@@ -530,8 +537,9 @@ def _roll_back(path: Path) -> None:
     except sqlite3.Error as exc:
         raise StoreError(
             f"{path} was left half written by an owner that was interrupted, and that "
-            f"write could not be undone here ({exc}). Nothing was changed: the project "
-            "can be opened for writing once this account can write the file and its folder."
+            f"write could not be undone here ({exc}). The write may be partly undone; the "
+            "next owner that can write finishes it: the project can be opened for writing "
+            "once this account can write the file and its folder."
         ) from exc
     log.warning("Rolled back a write that an owner of %s did not finish", path)
 
@@ -738,6 +746,8 @@ class ProjectStore:
         # so that it knows when the file was written. SQLite's own checkpoint at 1,000 pages
         # would write it behind the owner's back.
         db.execute("PRAGMA wal_autocheckpoint = 0")
+        # The switch to WAL writes the file's header, and that must reach the drive too.
+        _full_flush(db)
         # WAL needs shared memory that network file systems do not give.
         wanted = "delete" if network else "wal"
         mode = _set_journal_mode(db, wanted)
@@ -750,7 +760,6 @@ class ProjectStore:
                 wanted,
             )
         db.execute("PRAGMA synchronous = FULL")
-        _full_flush(db)
 
     @staticmethod
     def _upgrade(db: sqlite3.Connection) -> None:
@@ -911,8 +920,14 @@ class ProjectStore:
         together: the SHA-256 of all of them in WAL mode, and the header's fingerprint with a
         rollback journal (:func:`_header_fingerprint`).
 
-        The stamp is read before and after the bytes, and again if it moved: a write that
-        lands in between is then in neither or in both, and never in the digest alone.
+        The stamp is read before and after the bytes, and again if it moved, up to three
+        times: a write that lands in between is then in neither or in both, and never in the
+        digest alone. That holds when a try succeeds. If the file moves under all three, the
+        owner keeps the stamp from before the last read and what that read found: the pair
+        can disagree, and a write that landed between the last ``stat`` and the last read is
+        taken in as the owner's. Under repeated touches the digest is right and the next
+        check adopts the touch; under repeated writes the next check says ``replaced``,
+        which is right.
         """
         for _ in range(3):
             before = self._stat_stamp()
@@ -1292,6 +1307,9 @@ class ProjectStore:
         kept: Path | None = aside
         try:
             shutil.copyfile(wal, aside)
+            with aside.open("rb") as copy:
+                sync_file(copy.fileno())
+            sync_folder(aside.parent)  # the copy is safe before the log is emptied
         except OSError:
             # The restored file comes before the owner's last commits: they are lost.
             log.exception("Could not keep a copy of %s", wal)
@@ -1322,6 +1340,9 @@ class ProjectStore:
             else:
                 wal.unlink()  # what is left is empty: its frames are in ``kept``
             wal.with_name(STORE_FILE + "-shm").unlink(missing_ok=True)
+            # The new name must outlive a power cut: the next owner would otherwise find
+            # the old log beside the restored file, which is round 1's finding 2.
+            sync_folder(wal.parent)
         except OSError:
             log.exception("Could not move %s aside", wal)
             return
