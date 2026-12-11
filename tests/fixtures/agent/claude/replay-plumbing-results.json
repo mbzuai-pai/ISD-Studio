@@ -1,0 +1,139 @@
+{
+  "what_ran": "check_plumbing against the replay stand-in `fake_claude.py`, not Claude Code; the relay consumer runs in the same process as the server, so it is not the panel",
+  "checks": [
+    {
+      "name": "every line maps to an ADR event kind",
+      "passed": true,
+      "detail": "['command.ended', 'command.started', 'message.completed', 'message.delta', 'provider', 'reasoning.completed', 'reasoning.delta', 'session.state', 'tool.updated', 'turn.ended', 'turn.started', 'usage']"
+    },
+    {
+      "name": "turn correlated by the message UUID (command_lifecycle)",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "turn correlated by the replayed user message",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "a result ends the turn",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "interrupt request answered with a receipt",
+      "passed": true,
+      "detail": "{'still_queued': []}"
+    },
+    {
+      "name": "interrupted turn ends with a result",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "the process keeps reading stdin after the interrupt",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "SIGINT ends the turn, not the process",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "SIGTERM exits with 143 and no result",
+      "passed": true,
+      "detail": "143"
+    },
+    {
+      "name": "a command started by the runtime is in the runtime's group",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "killing only the leader leaves its command running",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "signalling the group ends the command too",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "a pipe-holding command keeps asyncio's wait() from returning",
+      "passed": true,
+      "detail": "wait() timed out"
+    },
+    {
+      "name": "stop() still ends the group",
+      "passed": true,
+      "detail": "0.1 s"
+    },
+    {
+      "name": "[finish] service started a runtime",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "[finish] the runtime's group outlives the killed service",
+      "passed": true,
+      "detail": "leader alive: True"
+    },
+    {
+      "name": "[finish] reap_orphans ends the group",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "[finish] nothing is appended after the cleanup",
+      "passed": true,
+      "detail": "819 -> 819"
+    },
+    {
+      "name": "[exit] service started a runtime",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "[exit] the runtime's group outlives the killed service",
+      "passed": true,
+      "detail": "leader alive: False"
+    },
+    {
+      "name": "[exit] reap_orphans ends the group",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "[exit] nothing is appended after the cleanup",
+      "passed": true,
+      "detail": "819 -> 819"
+    },
+    {
+      "name": "every line reached the consumer through uvicorn",
+      "passed": true,
+      "detail": "{'lines': 3000, 'median_ms': 0.6, 'p95_ms': 1.1, 'p99_ms': 1.1, 'max_ms': 1.2}"
+    }
+  ],
+  "measurements": {
+    "interrupt_seconds": 0.002,
+    "wait_after_leader_killed_with_pipe_holder": false,
+    "service_kill_finish": {
+      "runtime_survived": true,
+      "command_survived": true
+    },
+    "service_kill_exit": {
+      "runtime_survived": false,
+      "command_survived": true
+    },
+    "relay_replay_uvicorn_sse": {
+      "lines": 3000,
+      "median_ms": 0.6,
+      "p95_ms": 1.1,
+      "p99_ms": 1.1,
+      "max_ms": 1.2
+    }
+  }
+}

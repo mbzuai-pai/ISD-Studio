@@ -1,0 +1,5 @@
+{"type":"control_request","request_id":"req_000000000000000000000001","request":{"subtype":"initialize"}}
+{"type":"control_request","request_id":"req_000000000000000000000002","request":{"subtype":"interrupt"}}
+{"type":"control_request","request_id":"req_000000000000000000000003","request":{"subtype":"interrupt","cancel_queued":true}}
+{"type":"control_request","request_id":"req_000000000000000000000004","request":{"subtype":"mcp_status"}}
+{"type":"control_request","request_id":"req_000000000000000000000005","request":{"subtype":"no_such_request"}}

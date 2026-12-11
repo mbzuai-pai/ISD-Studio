@@ -1,0 +1,425 @@
+{
+  "inherited_claude_variables_dropped": 35,
+  "version": "2.1.341 (Claude Code)",
+  "auth_status": {
+    "auth-status": {
+      "exit": 1,
+      "seconds": 0.05,
+      "stderr_empty": true
+    },
+    "auth-status-json-flag": {
+      "exit": 1,
+      "seconds": 0.05,
+      "stderr_empty": true
+    },
+    "auth-status-text": {
+      "exit": 1,
+      "seconds": 0.06,
+      "stderr_empty": true
+    }
+  },
+  "auth_status_parsed": {
+    "state": "signed-out",
+    "method": null,
+    "subscription": false,
+    "api_provider": "firstParty",
+    "exit_code": 1,
+    "raw_keys": [
+      "analyticsDisabled",
+      "apiProvider",
+      "authMethod",
+      "consoleProfileSignInOffered",
+      "loggedIn",
+      "loginExpiresAt"
+    ]
+  },
+  "discovery": {
+    "finder-path": {
+      "installed": false,
+      "version": null,
+      "native_binary": null
+    },
+    "configured-path": {
+      "installed": true,
+      "version": "2.1.341 (Claude Code)",
+      "native_binary": true
+    },
+    "path-with-install-folder": {
+      "installed": true,
+      "version": "2.1.341 (Claude Code)",
+      "native_binary": true
+    }
+  },
+  "no_verbose": {
+    "exit": 1,
+    "stdout_bytes": 0,
+    "stderr": "Error: When using --print, --output-format=stream-json requires --verbose"
+  },
+  "help": {
+    "exit": 0,
+    "lines": 319,
+    "stderr": ""
+  },
+  "print_attempt": {
+    "exit": 1,
+    "seconds": 0.71,
+    "stderr": "",
+    "types": [
+      [
+        "command_lifecycle",
+        "queued"
+      ],
+      [
+        "command_lifecycle",
+        "started"
+      ],
+      [
+        "system",
+        "init"
+      ],
+      [
+        "assistant",
+        null
+      ],
+      [
+        "result",
+        "success"
+      ],
+      [
+        "command_lifecycle",
+        "cancelled"
+      ]
+    ],
+    "result": {
+      "subtype": "success",
+      "is_error": true,
+      "terminal_reason": "api_error",
+      "api_error": "no_credential",
+      "result": "Not logged in \u00b7 Please run /login",
+      "total_cost_usd": 0,
+      "duration_ms": 66
+    }
+  },
+  "mcp_standin": {
+    "mcp_status_after_seconds": 0.25,
+    "mcp_status": [
+      {
+        "name": "isd",
+        "status": "connected",
+        "serverInfo": {
+          "name": "isd-standin",
+          "version": ""
+        },
+        "config": {
+          "type": "stdio",
+          "command": "<path>",
+          "args": [
+            "<path>",
+            "--project-id",
+            "p1",
+            "--agent-session",
+            "s-signed-out"
+          ]
+        },
+        "transport": "stdio",
+        "scope": "dynamic",
+        "source": "dynamic",
+        "tools": [
+          {
+            "name": "workspace_state",
+            "annotations": {}
+          },
+          {
+            "name": "workspace.get",
+            "annotations": {}
+          },
+          {
+            "name": "workspace_slow",
+            "annotations": {}
+          },
+          {
+            "name": "permission_prompt",
+            "annotations": {}
+          }
+        ]
+      }
+    ],
+    "claude_command_line": "<path> -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --replay-user-messages --model claude-haiku-5-5 --permission-mode default --settings <scratch>/token-dir/s-signed-out.settings.json --setting-sources project,local --mcp-config <scratch>/token-dir/s-signed-out.mcp.json --strict-mcp-config --allowedTools mcp__isd__* --permission-prompt-tool mcp__isd__permission_prompt",
+    "claude_argv_has_token_file": false,
+    "claude_argv_has_token": false,
+    "claude_argv_has_mcp_config_path": true,
+    "group_members": [
+      "claude",
+      "python"
+    ],
+    "group_rss_sum_mb": 243.1,
+    "memory_method": "ps resident size added up over the process group: it counts pages that processes share in each of them, so it is an upper bound, not the footprint",
+    "init": {
+      "mcp_servers": [
+        {
+          "name": "isd",
+          "status": "connected",
+          "source": "dynamic"
+        }
+      ],
+      "mcp_tools": [
+        "mcp__isd__workspace_get",
+        "mcp__isd__workspace_slow",
+        "mcp__isd__workspace_state"
+      ],
+      "permissionMode": "default",
+      "sandbox_enabled": true
+    },
+    "standin_log": [
+      {
+        "pid": 9369,
+        "event": "start",
+        "project_id": "p1",
+        "agent_session": "s-signed-out",
+        "argv_length": 5,
+        "environment_names": [
+          "AI_AGENT",
+          "CLAUDECODE",
+          "CLAUDE_CODE_CHILD_NOTES_DIR",
+          "CLAUDE_CODE_ENTRYPOINT",
+          "CLAUDE_CODE_LAUNCHED_BY_SESSION_IDS",
+          "CLAUDE_CODE_MESSAGING_SOCKET",
+          "CLAUDE_CODE_MESSAGING_TOKEN",
+          "CLAUDE_CODE_SESSION_ID",
+          "CLAUDE_CONFIG_DIR",
+          "CLAUDE_PROJECT_DIR",
+          "COREPACK_ENABLE_AUTO_PIN",
+          "HOME",
+          "ISD_STANDIN_ANSWER_DIR",
+          "ISD_STANDIN_LOG",
+          "ISD_STUDIO_SESSION_TOKEN_FILE",
+          "LANG",
+          "NoDefaultCurrentDirectoryInExePath",
+          "PATH",
+          "TMPDIR"
+        ],
+        "ppid": 9362,
+        "token_file_var_set": true,
+        "token_read": true,
+        "token_length": 64,
+        "token_sha256_prefix": "44d7ced6",
+        "token_file_mode": "0o600",
+        "token_in_environment": false,
+        "token_path_in_argv": false,
+        "token_in_argv": false
+      },
+      {
+        "pid": 9369,
+        "event": "signal",
+        "name": "SIGINT"
+      }
+    ],
+    "token_file_owner_only": "0o600",
+    "config_file_owner_only": "0o600"
+  },
+  "mcp_standin-simple": {
+    "mcp_status_after_seconds": 0.25,
+    "mcp_status": [
+      {
+        "name": "isd",
+        "status": "connected",
+        "serverInfo": {
+          "name": "isd-standin",
+          "version": ""
+        },
+        "config": {
+          "type": "stdio",
+          "command": "<path>",
+          "args": [
+            "<path>",
+            "--project-id",
+            "p1",
+            "--agent-session",
+            "s-signed-out-simple"
+          ]
+        },
+        "transport": "stdio",
+        "scope": "dynamic",
+        "source": "dynamic",
+        "tools": [
+          {
+            "name": "workspace_state",
+            "annotations": {}
+          },
+          {
+            "name": "workspace.get",
+            "annotations": {}
+          },
+          {
+            "name": "workspace_slow",
+            "annotations": {}
+          },
+          {
+            "name": "permission_prompt",
+            "annotations": {}
+          }
+        ]
+      }
+    ],
+    "claude_command_line": "<path> -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --replay-user-messages --model claude-haiku-5-5 --permission-mode default --settings <scratch>/token-dir/s-signed-out-simple.settings.json --setting-sources project,local --mcp-config <scratch>/token-dir/s-signed-out-simple.mcp.json --strict-mcp-config --allowedTools mcp__isd__* --permission-prompt-tool mcp__isd__permission_prompt",
+    "claude_argv_has_token_file": false,
+    "claude_argv_has_token": false,
+    "claude_argv_has_mcp_config_path": true,
+    "group_members": [
+      "claude",
+      "python"
+    ],
+    "group_rss_sum_mb": 237.7,
+    "memory_method": "ps resident size added up over the process group: it counts pages that processes share in each of them, so it is an upper bound, not the footprint",
+    "init": {
+      "mcp_servers": [
+        {
+          "name": "isd",
+          "status": "connected",
+          "source": "dynamic"
+        }
+      ],
+      "mcp_tools": [
+        "mcp__isd__workspace_get",
+        "mcp__isd__workspace_slow",
+        "mcp__isd__workspace_state"
+      ],
+      "permissionMode": "default",
+      "sandbox_enabled": true
+    },
+    "standin_log": [
+      {
+        "pid": 9386,
+        "event": "start",
+        "project_id": "p1",
+        "agent_session": "s-signed-out-simple",
+        "argv_length": 5,
+        "environment_names": [
+          "AI_AGENT",
+          "CLAUDECODE",
+          "CLAUDE_CODE_CHILD_NOTES_DIR",
+          "CLAUDE_CODE_ENTRYPOINT",
+          "CLAUDE_CODE_LAUNCHED_BY_SESSION_IDS",
+          "CLAUDE_CODE_SESSION_ID",
+          "CLAUDE_CODE_SIMPLE",
+          "CLAUDE_CONFIG_DIR",
+          "CLAUDE_PROJECT_DIR",
+          "COREPACK_ENABLE_AUTO_PIN",
+          "HOME",
+          "ISD_STANDIN_ANSWER_DIR",
+          "ISD_STANDIN_LOG",
+          "ISD_STUDIO_SESSION_TOKEN_FILE",
+          "LANG",
+          "NoDefaultCurrentDirectoryInExePath",
+          "PATH",
+          "TMPDIR"
+        ],
+        "ppid": 9380,
+        "token_file_var_set": true,
+        "token_read": true,
+        "token_length": 64,
+        "token_sha256_prefix": "5ba46f8e",
+        "token_file_mode": "0o600",
+        "token_in_environment": false,
+        "token_path_in_argv": false,
+        "token_in_argv": false
+      },
+      {
+        "pid": 9386,
+        "event": "signal",
+        "name": "SIGINT"
+      }
+    ],
+    "token_file_owner_only": "0o600",
+    "config_file_owner_only": "0o600"
+  },
+  "strict_mcp": {
+    "not-strict": [
+      [
+        "isd",
+        "connected",
+        "dynamic"
+      ],
+      [
+        "project-server",
+        "connected",
+        "project"
+      ]
+    ],
+    "strict": [
+      [
+        "isd",
+        "connected",
+        "dynamic"
+      ]
+    ],
+    "not-strict-user-sources": [
+      [
+        "isd",
+        "connected",
+        "dynamic"
+      ],
+      [
+        "project-server",
+        "connected",
+        "project"
+      ]
+    ]
+  },
+  "home_writes": {
+    "claim": "with CLAUDE_CONFIG_DIR set, claude still writes under HOME",
+    "sandbox_in_settings": true,
+    "created_under_empty_home": [
+      ".claude/",
+      ".claude/ssh/",
+      ".config/",
+      ".config/anthropic/",
+      ".npm/",
+      ".npm/_logs/",
+      ".npm/_logs/<timestamped file>",
+      "Library/",
+      "Library/Caches/",
+      "Library/Caches/claude-cli-nodejs/"
+    ]
+  },
+  "signals_idle": {
+    "SIGINT": {
+      "exit": 0,
+      "seconds": 0.3,
+      "group_gone": true
+    },
+    "SIGTERM": {
+      "exit": 143,
+      "seconds": 0.31,
+      "group_gone": true
+    },
+    "SIGHUP": {
+      "exit": 129,
+      "seconds": 0.45,
+      "group_gone": true
+    },
+    "SIGTERM-group": {
+      "exit": 143,
+      "seconds": 0.51,
+      "group_gone": true
+    },
+    "stdin-closed": {
+      "exit": 0,
+      "seconds": 0.29,
+      "group_gone": true
+    }
+  },
+  "start_time": {
+    "runs": 20,
+    "initialize_seconds": {
+      "median": 0.093,
+      "p95_nearest_rank": 0.097,
+      "max": 0.098
+    },
+    "memory_method": "ps resident size added up over the process group: it counts pages that processes share in each of them, so it is an upper bound, not the footprint",
+    "idle_group_rss_sum_mb": {
+      "median": 152.3,
+      "max": 152.7
+    }
+  }
+}
