@@ -265,3 +265,36 @@ def test_processes_that_issue_integers_together_never_issue_one_twice(
     assert all(child.returncode == 0 for child in children)
     assert sorted(issued) == list(range(1, 33))
     assert [e.project_id for e in Registry(data).entries()] == list(range(1, 33))
+
+
+def test_a_rename_leaves_every_v1_row(
+    private_data_directory: Path, tmp_path: Path
+) -> None:
+    db = private_data_directory / "workspace.sqlite3"
+    v1 = workspace.create_project("Thesis data")
+    workspace.create_project("Other")
+    registry = Registry(private_data_directory)
+    v1_id = v1["id"]
+    assert isinstance(v1_id, int)
+    adopted = registry.adopt(v1_id, UUID_A, folder(tmp_path, "a"), "k7m2q9xd", 1)
+    made = registry.new_project("Made here", UUID_B, folder(tmp_path, "b"), "k7m2q9xd")
+    before = v1_rows(db)
+    assert registry.rename(adopted.project_id, " Renamed ").name == "Renamed"
+    assert registry.rename(made.project_id, "Also renamed").name == "Also renamed"
+    assert v1_rows(db) == before  # v1.0 keeps the names it gave
+    assert [p["name"] for p in workspace.list_projects()] == [
+        "Thesis data",
+        "Other",
+        "Made here",
+    ]
+    assert [e.name for e in registry.entries()] == ["Renamed", "Also renamed"]
+    assert registry.entry(adopted.project_id) == registry.by_uuid(UUID_A)
+
+
+def test_a_rename_that_is_blank_is_refused_and_changes_nothing(
+    registry: Registry, tmp_path: Path
+) -> None:
+    entry = registry.new_project("Alpha", UUID_A, folder(tmp_path, "a"), "k7m2q9xd")
+    with pytest.raises(ValueError, match="name is required"):
+        registry.rename(entry.project_id, "   ")
+    assert registry.entry(entry.project_id) == entry

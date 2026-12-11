@@ -12,9 +12,10 @@ module adds to the same database:
 
 This is the one place where v2.0 writes to a database that v1.0 made. It creates its own
 two tables and adds a ``projects`` row for each project made in v2.0. It never updates or
-deletes a row that v1.0 wrote, except that ``rename`` changes the name of a project the
-person renames, and it never opens ``jobs.sqlite3``. v1.0 ignores the tables and lists
-the new projects, without datasets. ``forget`` keeps the ``projects`` row: v1's datasets
+deletes a row that v1.0 wrote, and it never opens ``jobs.sqlite3``. A rename is kept in
+``project_registry`` and read from there first, so v1.0 goes on listing the name it gave
+and never sees a change made in v2.0. v1.0 ignores the tables and lists the new
+projects, without datasets. ``forget`` keeps the ``projects`` row: v1's datasets
 refer to it, and the registry row tells migration that the project was already copied.
 
 The data directory is an argument. Nothing here asks ``paths.data_directory()``.
@@ -52,7 +53,8 @@ CREATE TABLE IF NOT EXISTS project_registry (
     lineage TEXT NOT NULL,
     last_rev INTEGER NOT NULL DEFAULT 0,
     state TEXT NOT NULL DEFAULT 'registered' CHECK (state IN ('registered', 'forgotten')),
-    hazard_warned INTEGER NOT NULL DEFAULT 0
+    hazard_warned INTEGER NOT NULL DEFAULT 0,
+    name TEXT
 );
 """
 """The tables this module adds to v1's database."""
@@ -125,7 +127,8 @@ class Registry:
     # Reading -------------------------------------------------------------------------
 
     _SELECT = """
-        SELECT r.project_id, r.uuid, p.name, r.folder, r.lineage, r.last_rev,
+        SELECT r.project_id, r.uuid, COALESCE(r.name, p.name) AS name, r.folder,
+               r.lineage, r.last_rev,
                r.state, r.hazard_warned
         FROM project_registry r JOIN projects p ON p.id = r.project_id
     """
@@ -278,14 +281,12 @@ class Registry:
         return self._required(project_id)
 
     def rename(self, project_id: int, name: str) -> Entry:
-        """Change the name v1 clients list. The one update of a row v1.0 wrote."""
+        """Rename a project. The new name is the registry's own: v1's ``projects`` row
+        keeps the name v1 gave it, and v1.0 never sees the change."""
         if not name.strip():
             raise ValueError("A project name is required")
         with self._connect(write=True) as db:
-            self._required_row(db, project_id)
-            db.execute(
-                "UPDATE projects SET name = ? WHERE id = ?", (name.strip(), project_id)
-            )
+            self._update(db, project_id, "name = ?", (name.strip(),))
         return self._required(project_id)
 
     def set_lineage(self, project_id: int, lineage: str, last_rev: int) -> Entry:
