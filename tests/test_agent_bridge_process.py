@@ -559,11 +559,14 @@ async def test_a_runtime_that_exits_at_once_is_a_runtime_that_exited_not_a_job_e
     cleanup.runtime(process)
     assert await process.wait() == 3
     await wait_until(lambda: "bad option" in process.stderr_tail(), what="its message")
-    with capsys.disabled():  # for the log of the Windows job, which passes either way
-        print(
-            f"\na runtime that exited at once was put in its job: {process.in_job}",
-            flush=True,
-        )
+    # Only Windows has jobs, so only its log gets the line (it passes either way); elsewhere
+    # the answer is always False and says nothing.
+    if ON_WINDOWS:
+        with capsys.disabled():
+            print(
+                f"\na runtime that exited at once was put in its job: {process.in_job}",
+                flush=True,
+            )
 
 
 @scenario
@@ -1004,11 +1007,11 @@ async def test_how_many_sigterms_a_killed_service_sends_its_runtime(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     # The experiment on Linux (the kernel's reparenting sends the parent-death signal when
-    # each thread that the runtime was handed to exits). The stand-in service has the
-    # threads of the real one: the event loop, the spawner and a thread for each pipe. A
-    # count above 1 means a real runtime can get the signal more than once; every count at
-    # 1 would leave the failures of the --ignore-eof test unexplained. The counts are
-    # printed so that they show in the log of a run that passes.
+    # each thread that the runtime was handed to exits). The stand-in service has its main
+    # thread and the threads the layer makes, the spawner and one for each pipe; a real
+    # service has more. A count above 1 means a real runtime can get the signal more than
+    # once; every count at 1 would leave the failures of the --ignore-eof test unexplained.
+    # The counts are printed so that they show in the log of a run that passes.
     counts: list[int] = []
     for attempt in range(20):
         folder = tmp_path / str(attempt)
