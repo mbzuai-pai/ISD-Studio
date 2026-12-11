@@ -388,7 +388,9 @@ class Projects:
             return self.registry.forget(project_id)
 
     def rename(self, project_id: int, name: str) -> Project:
-        """Rename a project: ``project.json`` first, then the name v1 clients list."""
+        """Rename a project: ``project.json`` first, then the registry's own name.
+
+        v1's ``projects`` row keeps the name v1 gave it: v1 clients never see a rename."""
         name = name.strip()
         if not name:
             raise ValueError("A project name is required")
