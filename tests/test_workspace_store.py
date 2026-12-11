@@ -1258,3 +1258,36 @@ def test_a_value_that_is_not_json_is_refused_and_changes_nothing(
         tx.changed("isd://x")
         tx.save_command(ULID, "d", "applied", {"status": "applied", "zoom": bad})
     assert store.rev == 0 and store.command(ULID) is None
+
+
+def test_the_revisions_and_the_version_come_from_one_snapshot(
+    store: ProjectStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    commit_one(store)
+    first = store.lineage
+    real = store_module._lineage
+    interleave: list[str] = []  # "after" or "before" the lineage is read, once
+
+    def writer_in_between() -> None:
+        commit_one(store)
+        store.set_lineage(store_module.new_lineage())
+
+    def lineage(db: sqlite3.Connection) -> str:
+        if interleave == ["before"]:
+            interleave.clear()
+            writer_in_between()
+        found = real(db)
+        if interleave == ["after"]:
+            interleave.clear()
+            writer_in_between()
+        return found
+
+    monkeypatch.setattr(store_module, "_lineage", lineage)
+    interleave.append("after")  # `revisions` reads the lineage first, then the rows
+    rows = store.revisions()
+    assert [r.rev for r in rows] == [1] and {r.lineage for r in rows} == {first}
+    second = store.lineage
+    assert store.rev == 2 and second != first
+    interleave.append("before")  # `version` reads the rev first, then the lineage
+    assert store.version == f"r2.{second}"  # not r2 with the lineage of revision 3
+    assert store.rev == 3 and store.lineage != second

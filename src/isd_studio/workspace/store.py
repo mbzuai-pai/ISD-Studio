@@ -649,6 +649,16 @@ class ProjectStore:
         with closing(_read_connection(self.path)) as db:
             yield db
 
+    @contextmanager
+    def _snapshot(self) -> Iterator[sqlite3.Connection]:
+        """A read connection inside one read transaction, for reads that must agree."""
+        with self._reading() as db:
+            db.execute("BEGIN")
+            try:
+                yield db
+            finally:
+                db.execute("COMMIT")
+
     @property
     def lineage(self) -> str:
         """The name of the log. A client with another lineage must read again."""
@@ -664,7 +674,7 @@ class ProjectStore:
     @property
     def version(self) -> str | None:
         """The project's latest version, ``r<rev>.<lineage>``; None before revision 1."""
-        with self._reading() as db:
+        with self._snapshot() as db:
             rev = db.execute("SELECT MAX(rev) FROM revisions").fetchone()[0]
             return None if rev is None else format_revision(rev, _lineage(db))
 
@@ -676,8 +686,9 @@ class ProjectStore:
     def revisions(
         self, after: int = 0, limit: int | None = None
     ) -> list[StoredRevision]:
-        """The revisions after ``after``, oldest first."""
-        with self._reading() as db:
+        """The revisions after ``after``, oldest first, with the lineage they belong to
+        (one snapshot: a commit or a new lineage in between is not mixed in)."""
+        with self._snapshot() as db:
             lineage = _lineage(db)
             rows = db.execute(
                 "SELECT * FROM revisions WHERE rev > ? ORDER BY rev LIMIT ?",
