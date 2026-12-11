@@ -135,6 +135,8 @@ def count_term_signals() -> None:
     the C-level handler for each delivery, and a thread of its own counts those, so the
     count does not depend on what the main thread is doing.
     """
+    if sys.platform == "win32":
+        return  # there is no SIGTERM to count
     path = value_of("--count-term")
     read_end, write_end = os.pipe()
     os.set_blocking(write_end, False)

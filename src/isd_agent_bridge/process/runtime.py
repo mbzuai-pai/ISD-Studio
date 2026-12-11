@@ -260,6 +260,11 @@ class RuntimeProcess:
             try:
                 job = _put_in_job(popen.pid)
             except OSError as error:
+                if popen.poll() is not None:
+                    # it has exited already (a bad option, a missing library): there is
+                    # nothing to hold, and its exit code and standard error are what the
+                    # caller should read, not a message about a job object
+                    return cls(popen, loop, None, max_line, started)
                 await asyncio.to_thread(_discard, popen)
                 raise ProcessError(
                     f"cannot start {Path(argv[0]).name}: it cannot be put in a job object ({error})"
@@ -616,7 +621,11 @@ def _end_abandoned(
     popen, _ = spawning.result()
     if sys.platform != "win32":
         _posix.signal_group(popen.pid, signal.SIGKILL)
-    _discard(popen)
+    try:
+        # this runs in the loop's thread, and waiting for the exit is not for it
+        spawning.get_loop().run_in_executor(None, _discard, popen)
+    except RuntimeError:  # the loop is closing: there is nobody to keep waiting for
+        _discard(popen)
 
 
 def _discard(popen: "subprocess.Popen[bytes]") -> None:

@@ -7,6 +7,7 @@ section 3).
 """
 
 import asyncio
+import calendar
 import ctypes
 import os
 import signal
@@ -257,7 +258,8 @@ def start_token(pid: int) -> str | None:
     """What identifies this process and no later one with the same ID, or None if it is gone.
 
     The token is meant to be compared with an earlier reading of the same function. On
-    Linux it is the boot and the start tick; elsewhere the start time that ``ps`` prints.
+    Linux it is the boot and the start tick; elsewhere the start time that ``ps`` prints,
+    in UTC, so that a change of time zone does not make a process look like another one.
     """
     if sys.platform == "linux":
         ticks = _linux_start_ticks(pid)
@@ -308,7 +310,7 @@ def start_time(pid: int) -> float | None:
     if text is None:
         return None
     try:
-        return time.mktime(time.strptime(text, "%a %b %d %H:%M:%S %Y"))
+        return float(calendar.timegm(time.strptime(text, "%a %b %d %H:%M:%S %Y")))
     except (ValueError, OverflowError):
         return None
 
@@ -321,7 +323,9 @@ def _ps_start_text(pid: int) -> str | None:
             capture_output=True,
             text=True,
             timeout=PS_TIMEOUT,
-            env={**os.environ, "LC_ALL": "C"},
+            # ps prints the start in the time zone it is given, and a token that changes
+            # with the zone would make a runtime unrecognisable after the zone changed
+            env={**os.environ, "LC_ALL": "C", "TZ": "UTC0"},
         ).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return None  # as if it were gone: nothing then treats it as the process it was

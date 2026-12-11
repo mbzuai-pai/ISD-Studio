@@ -509,6 +509,24 @@ async def test_a_start_token_is_what_the_process_had_at_its_start_and_the_start_
     assert _posix.start_time(first.process.pid) is None
 
 
+@scenario
+@posix_only
+async def test_a_start_token_does_not_change_with_the_time_zone(
+    tmp_path: Path, cleanup: Cleanup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # ps prints a start in the zone it is given. A token that followed the zone would make
+    # a runtime unrecognisable after the zone changed, and the cleanup would leave it
+    # running while its session resumed in a new one.
+    fake = await start_fake(tmp_path, cleanup, "--ignore-eof")
+    tokens: set[str | None] = set()
+    for zone in ("UTC0", "Asia/Tokyo", "America/Los_Angeles"):
+        monkeypatch.setenv("TZ", zone)
+        tokens.add(_posix.start_token(fake.process.pid))
+        started = _posix.start_time(fake.process.pid)
+        assert started is not None and abs(time.time() - started) < 120, zone
+    assert len(tokens) == 1 and None not in tokens
+
+
 # ---- S1-S4: records that fail, keep and refuse -----------------------------------
 
 

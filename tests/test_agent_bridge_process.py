@@ -540,6 +540,28 @@ async def test_a_child_that_ignores_sigterm_is_ended_when_the_runtime_exits_clea
 
 
 @scenario
+async def test_a_runtime_that_exits_at_once_is_a_runtime_that_exited_not_a_job_error(
+    tmp_path: Path, cleanup: Cleanup
+) -> None:
+    # On Windows a runtime that has gone before it is put in its job object cannot be
+    # assigned to it. It is not an error of the job: the caller reads the exit code and
+    # what it wrote, as for any other exit. Elsewhere this holds anyway; the Windows job is
+    # where it shows which way the system goes.
+    process = await RuntimeProcess.start(
+        [
+            sys.executable,
+            "-c",
+            "import sys; sys.stderr.write('bad option'); sys.exit(3)",
+        ],
+        cwd=tmp_path,
+        env=runtime_environment(),
+    )
+    cleanup.runtime(process)
+    assert await process.wait() == 3
+    await wait_until(lambda: "bad option" in process.stderr_tail(), what="its message")
+
+
+@scenario
 @pytest.mark.skipif(ON_WINDOWS, reason="process groups are not on Windows")
 async def test_a_child_that_ignores_sigterm_is_ended_by_a_forced_stop(
     tmp_path: Path, cleanup: Cleanup
