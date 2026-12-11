@@ -6,10 +6,11 @@
 export type Actor = {
 	/**
 	 * `person` (the desktop), `local` (the service secret: CLI, SDK, raw REST),
-	 * `agent` (a session token) or `studio` (the service's own work).
+	 * `agent` (a session token) or `studio` (the service's own work), or a kind a newer
+	 * Studio added: a reader accepts any string. An unknown kind is shown as unknown.
 	 */
-	kind: "person" | "local" | "agent" | "studio";
-	/** The agent session's ID. Present for `agent` and for no other kind. */
+	kind: "person" | "local" | "agent" | "studio" | (string & Record<never, never>);
+	/** The agent session's ID. Present for `agent` and for no other known kind. */
 	session?: string | null;
 };
 
@@ -37,7 +38,11 @@ export type Command = {
 
 /** Why a command was rejected. */
 export type CommandError = {
-	code: "invalid" | "not_found" | "stale" | "gone" | "conflict" | "not_owner" | "denied" | "expired" | "unavailable";
+	/**
+	 * One of the codes of protocol 1, or one a newer Studio added: a reader accepts any
+	 * string. An unknown code is still a rejection: the command did not take effect.
+	 */
+	code: "invalid" | "not_found" | "stale" | "gone" | "conflict" | "not_owner" | "denied" | "expired" | "unavailable" | (string & Record<never, never>);
 	message: string;
 	/**
 	 * What the caller needs to try again, such as the targets' current versions
@@ -120,8 +125,13 @@ export type ProjectDetail = {
 /**
  * A reference on the wire: its URI and the text to show for it.
  *
- * The URI is the identity. It is checked on input and stored in canonical spelling
- * (the escapes are rewritten, nothing else changes). The label is only for display.
+ * The URI is the identity. This model is the reader's: it checks spelling and what
+ * could name a place outside the project, and no more (`docs/development/workspace-protocol.md`
+ * has the rule). A reference it understands is stored in canonical spelling (the
+ * escapes are rewritten, nothing else changes); one it does not understand, such as a
+ * kind a newer Studio added, is kept exactly as written. The parsed reference says
+ * `unknown` for such a reference, and it resolves as `unresolved`. The label is only
+ * for display.
  */
 export type ResourceRef = {
 	/** `isd://<project>/<kind>/<id>[…][?v=<version>]` or `isd:<kind>/<id>[…]`. */
@@ -135,7 +145,12 @@ export type Result = {
 	protocol?: 1;
 	/** The command's ID. */
 	command: string;
-	status: "applied" | "rejected" | "pending_approval";
+	/**
+	 * `applied`, `rejected` or `pending_approval`, or a status a newer Studio
+	 * added: a reader accepts any string. An unknown status means the command is not known
+	 * to have applied, so the client reads the state again.
+	 */
+	status: "applied" | "rejected" | "pending_approval" | (string & Record<never, never>);
 	/** The revision the command made, when it made one. */
 	rev: number | null;
 	/** The resources it made or changed, pinned. */
@@ -181,14 +196,25 @@ export type Revision = {
  * For an image the coordinates are its pixels.
  */
 export type SelectionShape = {
-	type: "range" | "rect" | "lasso";
+	/**
+	 * `range`, `rect` or `lasso`, or a shape a newer Studio added: a reader accepts
+	 * any string. In a `WorkspaceSelection` an unknown shape is read as no shape, because
+	 * its other fields are the newer shape's own.
+	 */
+	type: "range" | "rect" | "lasso" | (string & Record<never, never>);
 	/** The names of the axes the coordinates are on. */
 	axes: string[];
 	/** Numbers, or for a lasso a list of points; the viewer defines them. */
 	coords: (number | number[])[];
 };
 
-/** A reference in a command: unknown fields are errors here, as in the command. */
+/**
+ * A reference in a command: it is being created, so it is checked in full.
+ *
+ * A kind, a nesting or a version form that protocol 1 does not have is `invalid`
+ * here, and so is an unknown field, as in the command. Every other reference in the
+ * protocol is read, and is checked for spelling only.
+ */
 export type Target = {
 	/** `isd://<project>/<kind>/<id>[…][?v=<version>]` or `isd:<kind>/<id>[…]`. */
 	uri: string;
@@ -204,6 +230,10 @@ export type WorkspaceSelection = {
 	source: ResourceRef;
 	/** Records, regions, pairs, residues, features, rows and points. */
 	items: ResourceRef[];
+	/**
+	 * The shape, for a selection that cannot list its items. A shape of a type this
+	 * reader does not know is no shape.
+	 */
 	shape: SelectionShape | null;
 	summary: string;
 };

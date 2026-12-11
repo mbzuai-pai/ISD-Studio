@@ -30,8 +30,20 @@ ProtocolVersion = Literal[1]
 class ProtocolModel(BaseModel):
     """A message or a resource the service sends.
 
-    A reader ignores fields it does not know: the protocol changes by adding fields
-    within a major version, so a newer service may send more than an older client knows.
+    The protocol changes by adding within a major version, so a newer Studio may send
+    more than an older reader knows, and a reader accepts it:
+
+    * A field it does not know is ignored.
+    * A value in a closed set it does not know (an error code, a result status, an actor
+      kind, a selection shape) is accepted as any string. Each field says what a reader
+      then does with it.
+    * A reference is checked for spelling only (``ResourceRef``): a kind, a nesting or a
+      version form it does not know is accepted, kept as written, and resolved as
+      ``unresolved``. The full grammar is checked where a reference is created
+      (``Target`` in a command, ``parse_ref``).
+
+    A message the service validates before it acts on it is the opposite: see
+    :class:`RequestModel`.
     """
 
     model_config = ConfigDict(extra="ignore", use_attribute_docstrings=True)

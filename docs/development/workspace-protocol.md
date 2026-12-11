@@ -8,7 +8,7 @@ The import package `isd_workspace_protocol` is in `src/` beside `isd_studio` and
 
 | Path | Contents |
 | --- | --- |
-| `src/isd_workspace_protocol/refs.py` | The grammar of resource references, the parser, the canonical spelling and `ResourceRef`, the wire form `{"uri", "label"}`. |
+| `src/isd_workspace_protocol/refs.py` | The grammar of resource references, the two ways to check one (created and read), the canonical spelling and `ResourceRef`, the wire form `{"uri", "label"}`. |
 | `src/isd_workspace_protocol/state.py` | `Actor`, `WorkspaceState`, `WorkspaceView` and what they hold (tabs, selection, marks). |
 | `src/isd_workspace_protocol/commands.py` | `Command` and its `Target`, `Result`, `CommandError` and the error codes with their HTTP statuses. |
 | `src/isd_workspace_protocol/revisions.py` | `Revision`, one entry of a project's log. |
@@ -21,6 +21,17 @@ The import package `isd_workspace_protocol` is in `src/` beside `isd_studio` and
 
 The package imports nothing from `isd_studio` or `isd_agent_bridge`, and a test checks that. It needs pydantic, which is in the `runtime` and `mcp` extras and not in the base install, so `isd_studio.client` and `isd_studio.cli` never import it; a test checks that too.
 
+## Readers accept what they do not know
+
+Changes within protocol version 1 only add (ADR 0003, section 7), and a folder that a newer Studio wrote has to open in an older one, with what the older one does not know shown as unknown, not failing as a whole. The ADR says that `invalid` applies only to spelling and to checks made when a reference is created (section 1). The models follow from that:
+
+- **A reference is checked in full where it is created, and for spelling only where it is read.** *Created* is `Target` in a command, `parse_ref` (`parseRef`), `format_ref`, `canonical_ref`, and every operation that makes a reference: a kind, a nesting, an ID or a version form outside protocol 1 is `invalid`. *Read* is `ResourceRef` in every other model and `read_ref` (`readRef`): the scheme, the project's UUID, `<kind>/<id>` pairs, the escapes and at most one `v`. A reader accepts a kind it does not know with any non-empty ID, any nesting under it and any version form. It keeps the text exactly as written, never rewrites it, and the parsed result says `unknown`; the service resolves such a reference as `unresolved`. A reference the reader understands is still stored in canonical spelling.
+- **Reading is never looser about a place outside the project.** The file-path rules apply to every `file` segment, wherever it stands, and no ID holds a NUL character.
+- **The four closed sets accept any string when read:** error codes, result statuses, actor kinds and selection shapes. The schema and the TypeScript types still list the known values, so a client sees them. An unknown error code is still a rejection. An unknown result status means the command is not known to have applied, so the client reads the state again. An unknown actor kind is shown as unknown. An unknown selection shape is no shape (`WorkspaceSelection.shape` reads it as `null`, because its other fields are the newer shape's own).
+- **`Command` stays strict in every part,** as the one message the service validates before it acts: its targets are `Target`s, and it refuses unknown fields, a `protocol` other than 1 and an operation that is not spelled `<area>.<name>`.
+
+So a new error code, status, actor kind, shape, kind, nesting or version form is a change that only adds. One condition keeps it readable by an older reader: what it writes is spelled as protocol 1 spells references. IDs use unreserved characters and escapes, and a version uses those and colons.
+
 ## Changing a model
 
 The Pydantic models are the source. After you change one, regenerate the two committed outputs and commit them with the change:
@@ -31,17 +42,17 @@ uv run --no-sync python packaging/generate_workspace_protocol.py
 
 CI runs the same script with `--check` and fails when either file differs from what the models generate, so the desktop's types cannot drift from the service's. The script writes the TypeScript from the committed schema with its own small generator. It stops, instead of guessing a type, at any JSON Schema keyword it does not know and at a node that puts a reference, a union or a constant beside the structure of an object or an array. Teach it the case, with a test, before you use one.
 
-Changes within protocol version 1 only add: a new field is optional or has a default, and a reader ignores fields it does not know (`ProtocolModel`). A message that the service validates before it acts, such as `Command` and its `Target`, refuses unknown fields.
+Changes within protocol version 1 only add: a new field is optional or has a default, and a reader ignores fields it does not know (`ProtocolModel`). A message that the service validates before it acts, such as `Command` and its `Target`, refuses unknown fields. The rule above covers values.
 
 ## Changing the reference grammar
 
 References have two parsers, `refs.py` and `refs.ts`, and one specification (ADR 0003, section 1, and the details' "Reference spelling and validity"). Neither parser uses a general URL parser, because those remove dot segments.
 
-A change to a rule is a change to both files and to `tests/fixtures/workspace-protocol/refs.json`. The vectors give, for each valid reference, the parts it parses to and its canonical spelling, and for each invalid one a stable reason code, so that a parser cannot pass by failing for the wrong cause. Python reads them in `tests/test_workspace_protocol_refs.py` and TypeScript in `apps/desktop/tests/workspace-protocol.spec.ts`. Write the expected values by hand: a vector computed by one of the parsers tests nothing.
+A change to a rule is a change to both files and to `tests/fixtures/workspace-protocol/refs.json`. The vectors give each reference two outcomes, created and read. For a valid reference they are the parts it parses to and its canonical spelling, the same when read. For an invalid one, a stable reason code for the created check, so that a parser cannot pass by failing for the wrong cause, and a `read` for the reader: the parts of the unknown reference it accepts, or the reason it still refuses it for when that is not the created one. Python reads them in `tests/test_workspace_protocol_refs.py` and TypeScript in `apps/desktop/tests/workspace-protocol.spec.ts`. Write the expected values by hand: a vector computed by one of the parsers tests nothing.
 
 The parser decodes percent-escapes in either case and accepts escapes of unreserved characters in an ID or a model's or SAE's version (a revision, a fingerprint and `absent` are written exactly), and writes the canonical spelling back (uppercase hex, escaping exactly the characters outside RFC 3986's unreserved set). Everything else that differs from the canonical spelling is invalid: an uppercase UUID, a leading zero, a trailing slash. It does not check what needs the project: that a record or region exists, or that a file path stays inside the folder after symlinks are resolved.
 
-No ID holds a NUL character. A file path is written with `/` only, has no drive (`C:`) and is relative, so that it means the same on every system: on Windows a backslash or a drive names an absolute path or another folder, and a reference is read on other machines than the one that wrote it. A model's or SAE's ID is any non-empty text, because Studio's own IDs for them (`10M-Alpha`, `RiboLoop-SAE-10M16X-Final`) are names, not paths. Whatever resolves one looks it up among the installed models or the SAE catalogue and never builds a path from it.
+No ID holds a NUL character. A file path is written with `/` only, has no drive (`C:`) and is relative, so that it means the same on every system: on Windows a backslash or a drive names an absolute path or another folder, and a reference is read on other machines than the one that wrote it. A model's or SAE's ID in a reference is the short name that version 1 uses (`10M-Alpha`, `RiboLoop-SAE-10M16X-Final`), not the Hugging Face repository ID: when a reference is created it holds no `/` or `\` and is not `.` or `..`. When one is read it is any non-empty text, so whatever resolves it looks it up among the installed models or the SAE catalogue and never builds a path from it.
 
 ## The wheel
 

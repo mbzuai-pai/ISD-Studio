@@ -3,13 +3,22 @@ TypeScript generator says what it does not understand instead of guessing."""
 
 import importlib
 import json
+import re
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 import pytest
 
-from isd_workspace_protocol import MODELS, build_schema, load_schema
+from isd_workspace_protocol import (
+    MODELS,
+    ActorKind,
+    ErrorCode,
+    ResultStatus,
+    ShapeType,
+    build_schema,
+    load_schema,
+)
 
 PACKAGING = Path(__file__).resolve().parents[1] / "packaging"
 
@@ -111,6 +120,32 @@ def test_the_schema_requires_what_the_adr_examples_always_send() -> None:
             "{ [key: string]: number }",
         ),
         ({"allOf": [{"$ref": "#/$defs/Actor"}], "description": "x"}, "Actor"),
+        (
+            # A set a reader treats as open: the listed values, or any string.
+            {"anyOf": [{"enum": ["a", "b"], "type": "string"}, {"type": "string"}]},
+            '"a" | "b" | (string & Record<never, never>)',
+        ),
+        (
+            {"anyOf": [{"const": "a", "type": "string"}, {"type": "string"}]},
+            '"a" | (string & Record<never, never>)',
+        ),
+        (
+            {
+                "anyOf": [
+                    {"enum": ["a"], "type": "string"},
+                    {"type": "string"},
+                    {"type": "null"},
+                ]
+            },
+            '"a" | (string & Record<never, never>) | null',
+        ),
+        (
+            {
+                "type": "array",
+                "items": {"anyOf": [{"enum": ["a"]}, {"type": "string"}]},
+            },
+            '("a" | (string & Record<never, never>))[]',
+        ),
     ],
 )
 def test_the_typescript_of_one_schema(node: dict[str, Any], expected: str) -> None:
@@ -169,3 +204,31 @@ def test_the_schema_file_is_plain_json_with_a_draft_2020_12_marker() -> None:
     schema = json.loads(generator().schema_text())
     assert schema["$schema"] == "https://json-schema.org/draft/2020-12/schema"
     assert "$defs" in schema
+
+
+@pytest.mark.parametrize(
+    "model,field,known",
+    [
+        ("CommandError", "code", get_args(ErrorCode)),
+        ("Result", "status", get_args(ResultStatus)),
+        ("Actor", "kind", get_args(ActorKind)),
+        ("SelectionShape", "type", get_args(ShapeType)),
+    ],
+)
+def test_a_closed_set_a_reader_accepts_any_value_of_lists_its_known_values(
+    model: str, field: str, known: tuple[str, ...]
+) -> None:
+    """A client still sees the values (the schema and the types list them) and may read others."""
+    node = load_schema()["$defs"][model]["properties"][field]
+    listed = [alt for alt in node["anyOf"] if "enum" in alt]
+    assert [alt["enum"] for alt in listed] == [list(known)]
+    assert {"type": "string"} in node["anyOf"]
+    types = generator().TYPES_PATH.read_text(encoding="utf-8")
+    declared = re.search(
+        rf"export type {model} = .*?\n\t{field}\??: ([^;]+);", types, re.DOTALL
+    )
+    assert declared is not None
+    parts = declared.group(1).split(" | ")
+    assert parts == [json.dumps(value) for value in known] + [
+        "(string & Record<never, never>)"
+    ]

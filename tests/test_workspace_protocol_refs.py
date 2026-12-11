@@ -2,6 +2,12 @@
 
 ``tests/fixtures/workspace-protocol/refs.json`` is read by this file and by
 ``apps/desktop/tests/workspace-protocol.spec.ts``; a case added there is tested in both.
+
+Each vector has two outcomes. *Created*: the full grammar (``parse_ref``, ``Target``).
+*Read*: spelling only (``read_ref``, ``ResourceRef``). A valid reference reads as itself.
+An invalid one is read as its ``read`` says, and as its ``reason`` when it has none:
+refused with that reason, or refused with another reason (a string), or accepted and
+unknown (an object with the parts).
 """
 
 import json
@@ -16,11 +22,13 @@ from isd_workspace_protocol import (
     RefError,
     ResourceRef,
     Segment,
+    Target,
     canonical_ref,
     format_ref,
     format_revision,
     parse_ref,
     parse_revision,
+    read_ref,
 )
 
 VECTORS: dict[str, Any] = json.loads(
@@ -30,11 +38,12 @@ VECTORS: dict[str, Any] = json.loads(
 )
 
 
-def parts(vector: dict[str, Any]) -> ParsedRef:
+def parts(vector: dict[str, Any], unknown: bool = False) -> ParsedRef:
     return ParsedRef(
         vector["project"],
         tuple(Segment(kind, value) for kind, value in vector["path"]),
         vector["version"],
+        unknown,
     )
 
 
@@ -55,11 +64,42 @@ def test_a_valid_reference_is_taken_apart_and_written_canonically(
     assert str(parsed) == vector["canonical"]
 
 
+@pytest.mark.parametrize("vector", named(VECTORS["valid"]))
+def test_a_valid_reference_reads_as_itself_and_is_understood(
+    vector: dict[str, Any],
+) -> None:
+    assert read_ref(vector["input"]) == parts(vector)
+    assert not read_ref(vector["input"]).unknown
+    assert ResourceRef(uri=vector["input"]).uri == vector["canonical"]
+    assert Target(uri=vector["input"]).uri == vector["canonical"]
+
+
 @pytest.mark.parametrize("vector", named(VECTORS["invalid"]))
 def test_an_invalid_reference_is_refused_for_its_reason(vector: dict[str, Any]) -> None:
     with pytest.raises(RefError) as refused:
         parse_ref(vector["input"])
     assert refused.value.reason == vector["reason"]
+    with pytest.raises(ValidationError, match=vector["reason"]):
+        Target(uri=vector["input"])  # a reference being created is checked in full
+
+
+@pytest.mark.parametrize("vector", named(VECTORS["invalid"]))
+def test_a_reference_the_grammar_refuses_is_read_as_its_vector_says(
+    vector: dict[str, Any],
+) -> None:
+    outcome = vector.get("read", vector["reason"])
+    if isinstance(outcome, dict):
+        parsed = read_ref(vector["input"])
+        assert parsed == parts(outcome, unknown=True)
+        model = ResourceRef(uri=vector["input"])
+        assert model.uri == vector["input"]  # kept as written, never rewritten
+        assert model.parsed() == parsed and model.parsed().unknown
+    else:
+        with pytest.raises(RefError) as refused:
+            read_ref(vector["input"])
+        assert refused.value.reason == outcome
+        with pytest.raises(ValidationError, match=outcome):
+            ResourceRef(uri=vector["input"])
 
 
 @pytest.mark.parametrize("vector", named(VECTORS["format_invalid"]))
@@ -67,6 +107,22 @@ def test_parts_that_break_a_rule_are_not_written(vector: dict[str, Any]) -> None
     with pytest.raises(RefError) as refused:
         format_ref(parts(vector))
     assert refused.value.reason == vector["reason"]
+
+
+def test_the_vectors_cover_every_way_a_read_ends() -> None:
+    reads = [case.get("read") for case in VECTORS["invalid"]]
+    assert any(r is None for r in reads)  # refused for the same reason
+    assert any(isinstance(r, str) for r in reads)  # refused for another
+    assert any(isinstance(r, dict) for r in reads)  # accepted, unknown
+    accepted = [r for r in reads if isinstance(r, dict)]
+    # A reader gets through what a later issue may add: a kind, a nesting, a version form.
+    kinds = {segment[0] for r in accepted for segment in r["path"]}
+    assert {"cell", "widget"} <= kinds
+    assert any(r["version"] and r["version"].startswith("blake3:") for r in accepted)
+    assert any(
+        r["path"] and r["path"][-1][0] == "row" and r["path"][-2][0] == "dataset"
+        for r in accepted
+    )
 
 
 def test_the_vectors_cover_every_reason_and_every_kind() -> None:
@@ -109,6 +165,7 @@ def test_a_malformed_revision_is_refused(text: str) -> None:
 
 
 def test_the_resource_ref_model_keeps_the_canonical_uri_and_the_label() -> None:
+    # A reference the reader understands is stored in canonical spelling.
     ref = ResourceRef(
         uri="isd://6f1e2a40-3c5b-4d7e-8a19-0b2c4d6e8f10/file/a%2fb.csv/row/17",
         label="row 17",
