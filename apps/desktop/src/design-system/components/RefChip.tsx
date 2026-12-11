@@ -35,7 +35,7 @@ export function refStateText(
 
 export type RefChipProps = {
 	kind: ResourceKind;
-	/** What the reference is called: "RNA-001", "RNA-001 Stem 3 · v1", "Agent · s1". */
+	/** What the reference is called: "RNA-001", "RNA-001 Stem 3 · v1", "Agent 1". */
 	label: string;
 	/** The range after the label, with an en dash: "35–52". Shown as "RNA-001:35–52". */
 	range?: string;

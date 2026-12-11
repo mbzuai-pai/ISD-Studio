@@ -13,29 +13,34 @@ import { cn } from "@/lib/utils";
 export type Actor =
 	/** The person. */
 	| { kind: "user" }
-	/** An agent session. The tag ("s1") is always part of the label; `external` marks a session of an agent outside Studio. */
-	| { kind: "agent"; tag: string; external?: boolean }
+	/** An agent session, by its number: 1 is written "Agent 1", always, with one session as with two. `external` marks a session of an agent outside Studio. */
+	| { kind: "agent"; number: number; external?: boolean }
 	/** The CLI, the Python client, the REST interface, an MCP server outside a session. */
 	| { kind: "tool"; name?: string }
 	/** A job or a migration of Studio: "Studio · job 14". */
 	| { kind: "studio"; detail?: string }
-	/** A change Studio found in the folder: "Reported by Agent · s1" when that session's runtime reported it. */
-	| { kind: "outside"; reportedBy?: string };
+	/** A change Studio found in the folder: "Reported by Agent 1" when that session's runtime reported it (its number). */
+	| { kind: "outside"; reportedBy?: number };
 
-/** How an actor is written: "You", "Agent · s1", "Local tool", "Studio · job 14", "Reported by Agent · s1". */
+/** An agent session's label: "Agent 1". To a biologist "s1" is a sample or a supplementary figure, so the number is never alone or lettered. */
+export function agentName(number: number): string {
+	return `Agent ${number}`;
+}
+
+/** How an actor is written: "You", "Agent 1", "Local tool", "Studio · job 14", "Reported by Agent 1". */
 export function actorLabel(actor: Actor): string {
 	switch (actor.kind) {
 		case "user":
 			return "You";
 		case "agent":
-			return `Agent · ${actor.tag}${actor.external ? " (external)" : ""}`;
+			return `${agentName(actor.number)}${actor.external ? " (external)" : ""}`;
 		case "tool":
 			return actor.name ? `Local tool · ${actor.name}` : "Local tool";
 		case "studio":
 			return actor.detail ? `Studio · ${actor.detail}` : "Studio";
 		case "outside":
 			return actor.reportedBy
-				? `Reported by Agent · ${actor.reportedBy}`
+				? `Reported by ${agentName(actor.reportedBy)}`
 				: "Changed outside Studio";
 	}
 }

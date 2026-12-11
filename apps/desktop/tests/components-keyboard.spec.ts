@@ -386,7 +386,7 @@ test.describe("tab strip", () => {
 		await figure.focus();
 		await page.keyboard.press("ContextMenu");
 		await expect(menu).toBeVisible();
-		await expect(menu.getByText("Opened by Agent · s1")).toBeVisible();
+		await expect(menu.getByText("Opened by Agent 1")).toBeVisible();
 		for (const item of [
 			"Close",
 			"Close other tabs",

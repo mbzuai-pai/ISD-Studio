@@ -6,15 +6,21 @@
 // second signal beside the colour. Forced colours drops backgrounds, so the dot and the bar redraw in the system colour
 // CanvasText there: the state stays, and the glyph beside it and the name say who.
 import { cn } from "@/lib/utils";
-import { type Actor, ActorGlyph, actorFillClass, actorLabel } from "./actors";
+import {
+	type Actor,
+	ActorGlyph,
+	actorFillClass,
+	actorLabel,
+	agentName,
+} from "./actors";
 
 export type ChangeVerb = "changed" | "opened";
 
-/** Who did it, as a clause: "changed by Agent · s1", "changed outside Studio", "opened by You". */
+/** Who did it, as a clause: "changed by Agent 1", "changed outside Studio", "opened by You". */
 export function changeName(actor: Actor, verb: ChangeVerb = "changed"): string {
 	if (actor.kind === "outside")
 		return actor.reportedBy
-			? `${verb}, reported by Agent · ${actor.reportedBy}`
+			? `${verb}, reported by ${agentName(actor.reportedBy)}`
 			: `${verb} outside Studio`;
 	return `${verb} by ${actorLabel(actor)}`;
 }
@@ -70,13 +76,16 @@ export function UnseenDot({
 
 /**
  * The badge on a tab and an Explorer row that an agent pointed at (`workspace.highlight`). It moves nothing and goes when
- * the person shows the resource. The glyph and the session's tag are visible; the name says "pointed out by Agent · s1".
+ * the person shows the resource. The sparkle and the session's name, "Agent 1", are visible; `short` leaves the word out and
+ * shows the sparkle and "1", only where there is no room. The name says "pointed out by Agent 1".
  */
 export function HighlightBadge({
 	actor,
+	short = false,
 	className,
 }: {
 	actor: Extract<Actor, { kind: "agent" }>;
+	short?: boolean;
 	className?: string;
 }) {
 	return (
@@ -90,7 +99,7 @@ export function HighlightBadge({
 			)}
 		>
 			<ActorGlyph actor={actor} className="size-3" />
-			<span aria-hidden>{actor.tag}</span>
+			<span aria-hidden>{short ? actor.number : agentName(actor.number)}</span>
 		</span>
 	);
 }

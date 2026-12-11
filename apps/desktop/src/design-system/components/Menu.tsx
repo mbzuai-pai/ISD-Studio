@@ -39,7 +39,7 @@ export type MenuEntry =
 			onCheckedChange?: (checked: boolean) => void;
 	  })
 	| { type: "separator"; id: string }
-	/** A heading that names what follows ("Opened by Agent · s1"). Not an item: it takes no focus. */
+	/** A heading that names what follows ("Opened by Agent 1"). Not an item: it takes no focus. */
 	| { type: "heading"; id: string; label: string };
 
 export type MenuStatus = "ready" | "loading" | "empty" | "error";

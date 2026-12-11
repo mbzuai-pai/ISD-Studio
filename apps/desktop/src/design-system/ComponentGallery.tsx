@@ -36,12 +36,12 @@ import {
 	type ThemePreference,
 } from "./theme";
 
-const agent = { kind: "agent", tag: "s1" } as const;
+const agent = { kind: "agent", number: 1 } as const;
 const you = { kind: "user" } as const;
 const tool = { kind: "tool", name: "isd CLI" } as const;
 const job = { kind: "studio", detail: "job 14" } as const;
 const outside = { kind: "outside" } as const;
-const reported = { kind: "outside", reportedBy: "s1" } as const;
+const reported = { kind: "outside", reportedBy: 1 } as const;
 
 const peekRecord: PeekContent = {
 	kind: "record",
@@ -134,7 +134,7 @@ function Marks() {
 				<span className="inline-flex items-center gap-1.5 text-sm">
 					rfam-pilot.csv{" "}
 					<HighlightBadge
-						actor={{ kind: "agent", tag: "s2", external: true }}
+						actor={{ kind: "agent", number: 2, external: true }}
 					/>
 				</span>
 			</Row>
@@ -245,7 +245,7 @@ function Chips() {
 					label="RNA-001 Stem 3 · v1"
 					onRemove={() => undefined}
 				/>
-				<RefChip kind="mark" label="Agent · s1 · 35–52" actor={agent} />
+				<RefChip kind="mark" label="Agent 1 · 35–52" actor={agent} />
 				<RefChip
 					kind="mark"
 					label="Agent mark · RNA-001"
@@ -642,9 +642,9 @@ function Menus() {
 
 const replaceContent: ConfirmContent = {
 	title: "Replace Figure-2 v3 with your version?",
-	subject: "Figure-2 · v3 · made by Agent · s1",
+	subject: "Figure-2 · v3 · made by Agent 1",
 	consequence:
-		"Your edit becomes version 4. Agent · s1 had changed this figure since you opened it.",
+		"Your edit becomes version 4. Agent 1 had changed this figure since you opened it.",
 	undo: "You can undo this: v3 stays in History.",
 	undoable: true,
 	confirmLabel: "Replace",

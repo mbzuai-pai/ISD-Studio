@@ -205,29 +205,46 @@ test.describe("names and sizes", () => {
 
 			const marks = section(page, name, "Marks");
 			for (const label of [
-				"changed by Agent · s1, not yet viewed",
+				"changed by Agent 1, not yet viewed",
 				"changed by You, not yet viewed",
 				"changed by Local tool · isd CLI, not yet viewed",
 				"changed by Studio · job 14, not yet viewed",
 				"changed outside Studio, not yet viewed",
-				"changed, reported by Agent · s1, not yet viewed",
-				"opened by Agent · s1, not yet viewed",
-				"pointed out by Agent · s1",
-				"pointed out by Agent · s2 (external)",
+				"changed, reported by Agent 1, not yet viewed",
+				"opened by Agent 1, not yet viewed",
+				"pointed out by Agent 1",
+				"pointed out by Agent 2 (external)",
 			])
 				await expect(
 					marks.getByRole("img", { name: label, exact: true }),
 				).toHaveCount(1);
 			await expect(
-				marks.getByRole("img", { name: "changed by Agent · s1", exact: true }),
+				marks.getByRole("img", { name: "changed by Agent 1", exact: true }),
 			).toHaveCount(2);
+
+			// "s1" is a sample or a supplementary figure to a biologist: an agent is "Agent 1", whole, in every name and every word.
+			const everything = await panel(page, name).evaluate((root) => {
+				const words = [root.textContent ?? ""];
+				for (const el of root.querySelectorAll("[aria-label], [title]"))
+					words.push(
+						el.getAttribute("aria-label") ?? "",
+						el.getAttribute("title") ?? "",
+					);
+				return words.join("\n");
+			});
+			expect(everything).not.toMatch(/\bs[0-9]\b|Agent ·/);
+			expect(everything).toMatch(/Agent 1/);
+			// The badge shows the sparkle and the whole name.
+			await expect(
+				marks.locator('[data-slot="highlight-badge"]').first(),
+			).toHaveText("Agent 1");
 
 			// Tabs and rows read the name first, then who changed it.
 			const tabs = section(page, name, "Tab strip");
 			await expect(
 				tabs
 					.getByRole("tab", {
-						name: "Figure-2 opened by Agent · s1, not yet viewed",
+						name: "Figure-2 opened by Agent 1, not yet viewed",
 					})
 					.first(),
 			).toBeVisible();
@@ -238,7 +255,7 @@ test.describe("names and sizes", () => {
 			).toBeAttached();
 			await expect(
 				section(page, name, "List row").getByRole("option", {
-					name: "Figure-2 v4 Changed by Agent · s1 · not yet viewed",
+					name: "Figure-2 v4 Changed by Agent 1 · not yet viewed",
 				}),
 			).toBeVisible();
 
@@ -469,7 +486,7 @@ for (const { name } of themes) {
 			// No bar anywhere in a row.
 			await expect(list.locator('[data-slot="change-marker"]')).toHaveCount(0);
 			for (const [row, words] of [
-				["Figure-2", "Changed by Agent · s1 · not yet viewed"],
+				["Figure-2", "Changed by Agent 1 · not yet viewed"],
 				["notes.md", "Changed outside Studio · not yet viewed"],
 			] as const) {
 				const option = list.getByRole("option", {
