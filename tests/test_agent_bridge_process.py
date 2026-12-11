@@ -1071,7 +1071,15 @@ async def test_a_stop_never_signals_a_group_number_that_reaches_more_than_one_gr
     fake = await start_fake(tmp_path, cleanup, "--ignore-eof", "--ignore-term")
     numbers = [0, 1, -1, -decoy.process.pid, os.getpid(), os.getpgrp()]
     refused = forbid_signals(monkeypatch, numbers)
-    groups = [CommandGroup(number, None, time.time()) for number in numbers]
+    # each with the token its number has now, so that the guard alone stands between the
+    # stop and the signal: with no leader recorded, the rule for leaderless groups would
+    # refuse a number that a process has before the guard is asked
+    groups = [
+        CommandGroup(
+            number, _posix.start_token(number) if number > 0 else None, time.time()
+        )
+        for number in numbers
+    ]
     report = await fake.process.stop(grace=0.3, command_groups=groups)
     assert report.outcome == "killed"
     assert report.commands_ended == () and report.commands_left == ()
