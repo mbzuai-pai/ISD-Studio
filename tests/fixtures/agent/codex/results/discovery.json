@@ -1,0 +1,65 @@
+{
+  "row": "discovery",
+  "claims": [
+    {
+      "claim": "codex on the shell PATH",
+      "result": "Works",
+      "evidence": "PATH"
+    },
+    {
+      "claim": "codex on the system PATH of a Finder-started app (simulated with env -i)",
+      "result": "Fails",
+      "evidence": "not found: the install folder is not on the system PATH"
+    },
+    {
+      "claim": "login shell (-l -c)",
+      "result": "Works",
+      "evidence": "found"
+    },
+    {
+      "claim": "interactive login shell (-l -i -c)",
+      "result": "Works",
+      "evidence": "found"
+    },
+    {
+      "claim": "well-known folders",
+      "result": "Works",
+      "evidence": "found"
+    },
+    {
+      "claim": "discover(): PATH, login shell, then well-known folders, from the stripped environment",
+      "result": "Works with a change",
+      "evidence": "found by: login shell"
+    },
+    {
+      "claim": "a real launch from the Finder",
+      "result": "Not tested",
+      "evidence": "needs an app bundle opened with the Finder or `open`; the stripped environment above stands in for it"
+    },
+    {
+      "claim": "codex --version",
+      "result": "Works",
+      "evidence": "codex-cli 0.160.1"
+    },
+    {
+      "claim": "version range check",
+      "result": "Works",
+      "evidence": "0.160.1 supported=True; 0.177.0 supported=False; 0.159.9 supported=False; garbage supported=False"
+    },
+    {
+      "claim": "initialize: userAgent and codexHome",
+      "result": "Works",
+      "evidence": "keys=['codexHome', 'platformFamily', 'platformOs', 'userAgent']; userAgent starts with isd_studio/0.160.1"
+    },
+    {
+      "claim": "frozen Linux service: library path restored for the child",
+      "result": "Not tested",
+      "evidence": "child_env() logic checked on macOS with made-up variables: True; needs a Linux machine and the frozen service"
+    }
+  ],
+  "data": {
+    "version_text": "codex-cli 0.160.1",
+    "binary_is_symlink": true,
+    "startup_ms": 29
+  }
+}

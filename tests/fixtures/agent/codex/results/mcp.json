@@ -1,0 +1,137 @@
+{
+  "row": "mcp",
+  "claims": [
+    {
+      "claim": "thread/start config: mcp_servers.isd.env gives each thread its own server and token file",
+      "result": "Works",
+      "evidence": "one app-server process, two threads, two server processes ([71178, 71199]); token files ['session-1.token', 'session-2.token']; agent sessions ['session-1', 'session-2']"
+    },
+    {
+      "claim": "thread/fork config: the fork's server reads its own token file",
+      "result": "Works",
+      "evidence": "fork saw session-3.token and agent session session-3"
+    },
+    {
+      "claim": "the token file's path stays off Codex's command line and out of Codex's own environment",
+      "result": "Works",
+      "evidence": "codex argv has the token path=False; codex environment has the variable=False; server argv has the path=False; server environment has the variable=True"
+    },
+    {
+      "claim": "thread/resume config: the resumed thread's server reads the new token file",
+      "result": "Works",
+      "evidence": "resumed thread saw session-4.token and agent session session-4"
+    },
+    {
+      "claim": "a required server that cannot start stops thread/start",
+      "result": "Works",
+      "evidence": "thread/start failed: error creating thread: Fatal error: Failed to initialize session: required MCP servers failed to initialize: isd: No such file or directory ..."
+    },
+    {
+      "claim": "the same server marked not required: the thread still starts",
+      "result": "Works",
+      "evidence": "thread started; startup status notices seen: []"
+    },
+    {
+      "claim": "Studio configuration only, ADR recipe: enabled = false for each server of the user's config.toml, per thread",
+      "result": "Works with a change",
+      "evidence": "a user configuration that starts MCP servers of its own. Running (user servers, other servers, isd): normal thread user servers some, other servers some, isd yes; recipe user servers none, other servers some, isd yes. The servers that stay come from plugins and the built-in apps connector, which the recipe does not name"
+    },
+    {
+      "claim": "Studio configuration only, with features.apps = false and features.plugins = false added",
+      "result": "Works",
+      "evidence": "running (user servers, other servers, isd) = user servers none, other servers none, isd yes: only Studio's own server is left"
+    },
+    {
+      "claim": "a dot in a tool name, called by the model (ADR 0003, open question 3)",
+      "result": "Works",
+      "evidence": "mcpToolCall items [('workspace.get', 'completed'), ('workspace_get', 'completed')]; the server received ['workspace.get', 'workspace_get']; agent said 'workspace.get: `{\"uri\":\"isd://p/x\",\"value\":\"dotted\"}`; workspace_get: `{\"uri\":\"isd://p/x\",\"value\":\"GGGAAACCCUUUGGGAAACCC\",\"note\":\"made-up\"}`'"
+    },
+    {
+      "claim": "default_tools_approval_mode = approve runs both ISD tools without a prompt (preset read-only)",
+      "result": "Works",
+      "evidence": "requests that reached the client=0; completed tools ['workspace_get', 'workspace_command']; turn completed"
+    },
+    {
+      "claim": "default_tools_approval_mode = approve runs both ISD tools without a prompt (preset ask)",
+      "result": "Works",
+      "evidence": "requests that reached the client=0; completed tools ['workspace_get', 'workspace_command']; turn completed"
+    },
+    {
+      "claim": "default_tools_approval_mode = approve runs both ISD tools without a prompt (preset project)",
+      "result": "Works",
+      "evidence": "requests that reached the client=0; completed tools ['workspace_get', 'workspace_command']; turn completed"
+    },
+    {
+      "claim": "without the approval mode, a write tool asks (control for the rows above)",
+      "result": "Works",
+      "evidence": "1 request(s); kinds ['mcp_tool_call']; completed tools ['workspace_get', 'workspace_command']"
+    },
+    {
+      "claim": "a tool call longer than 60 s with tool_timeout_sec = 120",
+      "result": "Works",
+      "evidence": "70 s call: [('completed', 'None')]; 77 s turn; server events ['sleepy.start', 'sleepy.end']"
+    },
+    {
+      "claim": "the documented 60 s default limit ends the same call when tool_timeout_sec is not set",
+      "result": "Fails",
+      "evidence": "observed: a 70 s call completed with no tool_timeout_sec (78 s turn), so no 60 s default applied to it"
+    },
+    {
+      "claim": "an explicit tool_timeout_sec is enforced (30 s limit, 40 s call, mcpServer/tool/call)",
+      "result": "Works",
+      "evidence": "failed: tool call failed for `isd/sleepy`: timed out awaiting tools/call after 30s after 30 s"
+    },
+    {
+      "claim": "with no tool_timeout_sec a 190 s call completes (mcpServer/tool/call)",
+      "result": "Works",
+      "evidence": "completed after 191 s; the docs name a 60 s default, which was not observed"
+    },
+    {
+      "claim": "a dot in a tool name, called straight through mcpServer/tool/call",
+      "result": "Works",
+      "evidence": "results {'workspace.get': '{\"uri\": \"isd://p/x\", \"value\": \"dotted\"}', 'workspace_get': '{\"uri\": \"isd://p/x\", \"value\": \"GGGAAACCCUUUGGGAAACCC\", \"note...'}"
+    },
+    {
+      "claim": "a server secret passed in the thread config's env is not written to anything Codex persists (empty test home)",
+      "result": "Works with a change",
+      "evidence": "server reached=True; 11343 file(s) in the test home after a non-ephemeral thread and a turn (turn accepted); files containing the secret=0; 122 credential file(s) were not opened (matched by name); the home is signed out, so the turn stopped at the service (401) before it reached a model; checked in an empty home because the signed-in home is off limits, so what a signed-in home adds (a rules file, a state database) is not covered"
+    }
+  ],
+  "data": {
+    "per_thread_mcp_server_processes": true,
+    "default_mode_request_sample": {
+      "threadId": "00000000-0000-4000-8000-000000000001",
+      "turnId": "00000000-0000-4000-8000-000000000002",
+      "serverName": "isd",
+      "mode": "form",
+      "_meta": {
+        "codex_approval_kind": "mcp_tool_call",
+        "persist": [
+          "session",
+          "always"
+        ],
+        "tool_description": "A change to the project. The prototype only logs it.",
+        "tool_params": {
+          "command": "tag",
+          "target": "RNA-001"
+        },
+        "tool_params_display": [
+          {
+            "name": "command",
+            "value": "tag",
+            "display_name": "command"
+          },
+          {
+            "name": "target",
+            "value": "RNA-001",
+            "display_name": "target"
+          }
+        ]
+      },
+      "requestedSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    }
+  }
+}

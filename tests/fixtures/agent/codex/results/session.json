@@ -1,0 +1,140 @@
+{
+  "row": "session",
+  "claims": [
+    {
+      "claim": "initialize with clientInfo.name isd_studio and no experimental API",
+      "result": "Works",
+      "evidence": "sent keys ['clientInfo']; clientInfo.name=isd_studio; userAgent begins isd_studio/0.160.1"
+    },
+    {
+      "claim": "model/list: id, displayName, isDefault, supportedReasoningEfforts",
+      "result": "Works",
+      "evidence": "6 visible models; gpt-6-luna offers efforts ['low', 'medium', 'high', 'xhigh', 'max']; default flag on ['gpt-6.1-terra']"
+    },
+    {
+      "claim": "config/read with includeLayers: each layer and the origin of each setting",
+      "result": "Works",
+      "evidence": "2 layers ['user', 'system']; 76 settings with an origin; config keys ['agents', 'allow_login_shell', 'allow_symlinked_codex_home', 'analytics', 'approval_policy', 'approvals_reviewer', 'apps', 'apps_mcp_product_sku', 'audio', 'auto_review', 'background_terminal_max_timeout', 'browser_use']"
+    },
+    {
+      "claim": "thread/start echoes approvalsReviewer, sandbox and approvalPolicy as sent",
+      "result": "Works",
+      "evidence": "approvalsReviewer=user, sandbox=workspaceWrite, approvalPolicy=on-request, reasoningEffort=low, model=gpt-6-luna"
+    },
+    {
+      "claim": "turn/start then turn/completed on a started thread",
+      "result": "Works",
+      "evidence": "status=completed, 4.2 s, 19 notifications: ['account/rateLimits/updated', 'account/updated', 'item/agentMessage/delta', 'item/completed', 'item/started', 'mcpServer/startupStatus/updated', 'thread/status/changed', 'thread/tokenUsage/updated', 'turn/completed', 'turn/started']"
+    },
+    {
+      "claim": "thread/list filtered by cwd (native_sessions)",
+      "result": "Works",
+      "evidence": "1 thread(s) for the project folder; ours listed=True"
+    },
+    {
+      "claim": "thread/resume in a new process with excludeTurns and approvalsReviewer user",
+      "result": "Works",
+      "evidence": "same id=True; turns returned=0; approvalsReviewer=user"
+    },
+    {
+      "claim": "thread/turns/list after resume",
+      "result": "Works",
+      "evidence": "1 turn(s); item types ['userMessage', 'agentMessage']"
+    },
+    {
+      "claim": "the resumed thread keeps its context",
+      "result": "Works",
+      "evidence": "status=completed; the agent answered 'ok'"
+    },
+    {
+      "claim": "thread/fork with approvalsReviewer user",
+      "result": "Works",
+      "evidence": "new id=True; forkedFromId matches=True; approvalsReviewer=user"
+    },
+    {
+      "claim": "a turn on the forked thread",
+      "result": "Works",
+      "evidence": "status=completed, 2.7 s"
+    },
+    {
+      "claim": "thread/list shows the original and the fork",
+      "result": "Works",
+      "evidence": "2 thread(s) for the project folder"
+    }
+  ],
+  "data": {
+    "startup_ms_first": 25,
+    "rss_kib_after_initialize": [
+      [
+        "codex",
+        115392
+      ]
+    ],
+    "config_layer_types": [
+      "user",
+      "system"
+    ],
+    "thread_path_is_set": true,
+    "thread_path_shape": "<codex home>/sessions/YYYY/MM/DD/rollout-<time>-<thread id>.jsonl",
+    "thread_keys": [
+      "agentNickname",
+      "agentRole",
+      "canAcceptDirectInput",
+      "cliVersion",
+      "createdAt",
+      "cwd",
+      "daybreakEnabled",
+      "environments",
+      "ephemeral",
+      "extra",
+      "forkedFromId",
+      "gitInfo",
+      "historyMode",
+      "id",
+      "model",
+      "modelProvider",
+      "name",
+      "originator",
+      "parentThreadId",
+      "path",
+      "preview",
+      "projectId",
+      "reasoningEffort",
+      "recencyAt",
+      "section",
+      "sectionEnteredAt",
+      "sessionId",
+      "source",
+      "status",
+      "threadSource",
+      "turns",
+      "updatedAt"
+    ],
+    "rss_kib_after_turn": [
+      [
+        "codex",
+        252336
+      ],
+      [
+        "child-1",
+        32
+      ],
+      [
+        "user-server-5",
+        20816
+      ],
+      [
+        "user-server-5",
+        20976
+      ],
+      [
+        "child-2",
+        193920
+      ]
+    ],
+    "thread_ids": [
+      "00000000-0000-4000-8000-000000000001",
+      "00000000-0000-4000-8000-000000000002"
+    ]
+  }
+}

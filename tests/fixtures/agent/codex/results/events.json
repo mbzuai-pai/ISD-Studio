@@ -1,0 +1,76 @@
+{
+  "row": "events",
+  "claims": [
+    {
+      "claim": "command output as it arrives, the file change item and the per-turn diff",
+      "result": "Works",
+      "evidence": "outputDelta x2; turn/diff/updated x4; fileChange items 1; patchUpdated x0; fileChange outputDelta x0"
+    },
+    {
+      "claim": "an invalid model id: how the failure reaches the client",
+      "result": "Works",
+      "evidence": "turn failed; notifications ['warning', 'error', 'turn/completed']"
+    },
+    {
+      "claim": "turn/plan/updated: a plan with steps and statuses",
+      "result": "Not tested",
+      "evidence": "turn/plan/updated x0; item/plan/delta x0; plan items 0; two turns that asked for a plan produced no plan event and no tool item, so the default mode offers no plan tool (plan events belong to Plan mode, which is behind the experimental API); the mapping rests on the schema"
+    },
+    {
+      "claim": "reasoning events at the lowest effort with summary auto",
+      "result": "Not tested",
+      "evidence": "reasoning notifications {}; reasoning items 0; none arrived at effort low, so the schema is the only evidence for the reasoning mapping"
+    },
+    {
+      "claim": "every notification and server request seen maps to a kind or to provider",
+      "result": "Works",
+      "evidence": "in the raw recordings of every run: 2649 server messages, 23 distinct methods, unmapped {}; kinds seen {'approval.requested': 19, 'approval.resolved': 18, 'command.ended': 15, 'command.output': 122, 'command.started': 18, 'error': 1, 'file.changed': 16, 'message.completed': 50, 'message.delta': 1115, 'notice': 540, 'provider': 233, 'session.state': 203, 'tool.ended': 18, 'tool.started': 18, 'turn.ended': 42, 'turn.started': 44, 'usage': 177}"
+    }
+  ],
+  "data": {
+    "methods_seen": {
+      "account/login/completed": 3,
+      "account/rateLimits/updated": "<plan-details>",
+      "account/updated": 52,
+      "configWarning": 6,
+      "error": 1,
+      "item/agentMessage/delta": 1065,
+      "item/commandExecution/outputDelta": 122,
+      "item/commandExecution/requestApproval": 11,
+      "item/completed": 132,
+      "item/fileChange/requestApproval": 3,
+      "item/started": 135,
+      "mcpServer/elicitation/request": 5,
+      "mcpServer/startupStatus/updated": 533,
+      "remoteControl/status/changed": 83,
+      "serverRequest/resolved": 18,
+      "thread/goal/cleared": 5,
+      "thread/started": 76,
+      "thread/status/changed": 127,
+      "thread/tokenUsage/updated": 90,
+      "turn/completed": 42,
+      "turn/diff/updated": 8,
+      "turn/started": 44,
+      "warning": 1
+    },
+    "kinds_seen": {
+      "approval.requested": 19,
+      "approval.resolved": 18,
+      "command.ended": 15,
+      "command.output": 122,
+      "command.started": 18,
+      "error": 1,
+      "file.changed": 16,
+      "message.completed": 50,
+      "message.delta": 1115,
+      "notice": 540,
+      "provider": 233,
+      "session.state": 203,
+      "tool.ended": 18,
+      "tool.started": 18,
+      "turn.ended": 42,
+      "turn.started": 44,
+      "usage": 177
+    }
+  }
+}

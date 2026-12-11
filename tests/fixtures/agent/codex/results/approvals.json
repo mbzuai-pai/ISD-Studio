@@ -1,0 +1,121 @@
+{
+  "row": "approvals",
+  "claims": [
+    {
+      "claim": "mcp-elicitation request: accept with content, decline",
+      "result": "Works",
+      "evidence": "2 requests; server saw ['start', 'accept', 'start', 'decline']; request keys ['_meta', 'message', 'mode', 'requestedSchema', 'serverName', 'threadId', 'turnId']; message 'Pick a colour'"
+    },
+    {
+      "claim": "mcp-elicitation request: cancel dismisses the request, the turn goes on",
+      "result": "Works",
+      "evidence": "turn completed; server saw ['start', 'cancel']"
+    },
+    {
+      "claim": "acceptForSession keeps a repeated identical command from asking again (Codex's own cache)",
+      "result": "Works",
+      "evidence": "1 request(s) for two identical commands; replies [{'decision': 'acceptForSession'}]"
+    },
+    {
+      "claim": "a session approval kept by the bridge answers a later identical request (accept, not acceptForSession)",
+      "result": "Works",
+      "evidence": "2 request(s) reached the bridge; its log ['approval.resolved source=person', 'approval.resolved source=session-approval']"
+    },
+    {
+      "claim": "turn/interrupt with a command request pending ends the turn as interrupted",
+      "result": "Works",
+      "evidence": "pending requests when interrupted=1; turn status interrupted"
+    },
+    {
+      "claim": "Codex clears a pending request itself when its turn is interrupted (serverRequest/resolved)",
+      "result": "Works with a change",
+      "evidence": "serverRequest/resolved received after turn/completed and before any answer=1; after the late answer=1 in total. It follows turn/completed by under a millisecond, so the turn end, not the notification, is the signal that the request is void"
+    },
+    {
+      "claim": "a late answer to a request of an interrupted turn is harmless",
+      "result": "Works",
+      "evidence": "no error from Codex; the command did not run (file exists=False)"
+    },
+    {
+      "claim": "a request made void by a closed session",
+      "result": "Not tested",
+      "evidence": "closing the process while a request is pending is covered by the Interrupt and recovery row (SIGKILL of the harness)"
+    },
+    {
+      "claim": "command approval answered accept and decline",
+      "result": "Works",
+      "evidence": "kinds ['item/commandExecution/requestApproval']; answers ['accept', 'decline']; item statuses [('commandExecution', 'completed'), ('commandExecution', 'declined')]; serverRequest/resolved x2; an accepted command ran outside the read-only sandbox"
+    },
+    {
+      "claim": "availableDecisions on a command request (the stable wire, no experimental opt-in)",
+      "result": "Works with a change",
+      "evidence": "present on 0.160.1 without the experimental API; the offer was ['accept', 'acceptWithExecpolicyAmendment', 'cancel'], which lacks decline and acceptForSession although both were accepted as answers; keys ['availableDecisions', 'command', 'commandActions', 'cwd', 'environmentId', 'itemId', 'kind', 'proposedExecpolicyAmendment', 'reason', 'startedAtMs', 'threadId', 'turnId']"
+    },
+    {
+      "claim": "command approval answered cancel",
+      "result": "Works",
+      "evidence": "answers ['cancel']; item [('commandExecution', 'declined')]; the turn ended ['interrupted'], so a later turn/interrupt is redundant"
+    },
+    {
+      "claim": "command approval answered acceptForSession",
+      "result": "Works",
+      "evidence": "1 request(s) for two identical commands; both ran; answers ['acceptForSession']"
+    },
+    {
+      "claim": "file change approval answered accept and decline",
+      "result": "Works",
+      "evidence": "kinds ['item/fileChange/requestApproval']; request keys ['grantRoot', 'itemId', 'reason', 'startedAtMs', 'threadId', 'turnId']; answers ['accept', 'decline']; item statuses [('fileChange', 'completed'), ('fileChange', 'declined')]"
+    },
+    {
+      "claim": "file change approval answered cancel",
+      "result": "Works",
+      "evidence": "answers ['cancel']; the turn ended ['interrupted']; item statuses [('fileChange', 'failed')]"
+    },
+    {
+      "claim": "a permissions request and a user-input request",
+      "result": "Not tested",
+      "evidence": "a prompt that asked for extra permissions and a question produced 0 request(s); the request_permissions and request_user_input tools sit behind feature flags marked under development, so the kinds could not be provoked in the stable configuration; the mapping rests on the schema (item/permissions/requestApproval, item/tool/requestUserInput)"
+    },
+    {
+      "claim": "a partial permissions grant",
+      "result": "Not tested",
+      "evidence": "there was no permissions request to answer (previous claim)"
+    },
+    {
+      "claim": "acceptWithExecpolicyAmendment and applyNetworkPolicyAmendment stay within the session",
+      "result": "Not tested",
+      "evidence": "Codex stores an execution-policy amendment in a rules file in the owner's Codex home, which this test may not change; the requests carry proposedExecpolicyAmendment (seen) so the ADR rule 'offer only if shown to stay within the session' stays unmet"
+    },
+    {
+      "claim": "a workspace approval answered through the service",
+      "result": "Not tested",
+      "evidence": "the service and its authorize hook do not exist yet; the runtime side (an ISD tool that never asks Codex) is covered by the MCP row"
+    },
+    {
+      "claim": "a request made void by a closed session or a service restart",
+      "result": "Works",
+      "evidence": "the Interrupt and recovery row killed the client with a request pending: the app-server exited, the command did not run and thread/resume showed the turn as interrupted (fixtures kill-mid-turn and kill-resume)"
+    }
+  ],
+  "data": {
+    "elicitation_params_sample": {
+      "threadId": "00000000-0000-4000-8000-000000000001",
+      "turnId": "00000000-0000-4000-8000-000000000002",
+      "serverName": "isd",
+      "mode": "form",
+      "_meta": null,
+      "message": "<text>",
+      "requestedSchema": {
+        "type": "object",
+        "properties": {
+          "answer": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "answer"
+        ]
+      }
+    }
+  }
+}

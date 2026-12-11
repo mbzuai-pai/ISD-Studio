@@ -1,0 +1,41 @@
+{
+  "row": "context",
+  "claims": [
+    {
+      "claim": "the context block as a second text input, and a reference read through workspace_get",
+      "result": "Works",
+      "evidence": "turn completed; the agent called workspace_get with ['isd://00000000-0000-4000-8000-000000000001/records/RNA-002', 'isd://00000000-0000-4000-8000-000000000001/records/RNA-001']; its answer 'RNA-001 correspond à RNA-002. Sa séquence est **GGGAAACCCUUUGGGAAACCC**.'"
+    },
+    {
+      "claim": "text_elements with UTF-8 byte ranges are kept with the message",
+      "result": "Works",
+      "evidence": "sent byte ranges [{'start': 9, 'end': 17}, {'start': 26, 'end': 34}] (a character index would have been start 8, the byte offset is 9); the completed userMessage item returns [{'start': 9, 'end': 17}, {'start': 26, 'end': 34}]; the second text input carries []"
+    },
+    {
+      "claim": "a text_elements range past the end of the text",
+      "result": "Works with a change",
+      "evidence": "accepted; the adapter must check ranges itself"
+    },
+    {
+      "claim": "an image as localImage",
+      "result": "Works",
+      "evidence": "turn completed; answer 'Red ZZ-INSTR'"
+    },
+    {
+      "claim": "developerInstructions are added to the runtime's prompt",
+      "result": "Works",
+      "evidence": "the answer ends with the token asked for: True"
+    },
+    {
+      "claim": "a mention input naming a file outside the project reaches the model",
+      "result": "Fails",
+      "evidence": "turn completed; answer 'I don’t see a mentioned file.'; the agent ran 0 command(s), naming the file in 0; it read the file itself rather than receiving its content: False"
+    },
+    {
+      "claim": "a mention input naming a file inside the project reaches the model",
+      "result": "Fails",
+      "evidence": "turn completed; answer 'I can’t identify a mentioned file in your message.'; the agent ran 1 command(s), naming the file in 0; it read the file itself rather than receiving its content: False"
+    }
+  ],
+  "data": {}
+}
