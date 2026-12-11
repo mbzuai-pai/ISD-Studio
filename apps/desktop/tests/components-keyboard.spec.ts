@@ -427,6 +427,84 @@ test.describe("reference chips and peeks", () => {
 		await expect(tooltip(page)).toHaveCount(0);
 	});
 
+	test("a press inside a held peek gives focus back to its chip, so that Tab goes on from the chip and the peek closes; the text stays selected", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const chips = section(page, DARK, "Reference chips");
+		const gone = chips.getByRole("button", {
+			name: "Figure-2, version 2 not kept",
+			exact: true,
+		});
+		await gone.focus();
+		await page.keyboard.press("Enter");
+		await expect(tooltip(page)).toBeVisible();
+		// A triple click on a line of the card selects it.
+		await tooltip(page).locator("p").last().click({ clickCount: 3 });
+		expect(
+			await page.evaluate(() => window.getSelection()?.toString()),
+		).toContain("Version 2 was not kept");
+		// The card did not keep the focus, and nothing went to the page: the chip has it, and the peek is still open.
+		await expect(gone).toBeFocused();
+		await expect(tooltip(page)).toBeVisible();
+		// Tab goes on from the chip (to the next chip), not from the end of the page; focus leaving closes the peek.
+		await page.keyboard.press("Tab");
+		await expect(
+			chips.getByRole("button", { name: "notes.md, file not found" }),
+		).toBeFocused();
+		await expect(tooltip(page)).toHaveCount(0);
+
+		// The same for a peek the pointer opened: a press in it hands focus to its chip.
+		const hover = chips.getByRole("button", { name: "RNA-007:35–52" });
+		await hover.hover();
+		await expect(tooltip(page)).toBeVisible();
+		await tooltip(page).getByText("data/rfam-pilot.csv · row 1").click();
+		await expect(hover).toBeFocused();
+		await expect(tooltip(page)).toBeVisible();
+	});
+
+	test("Escape on a peek that the pointer is holding opens no peek for the chip that was under it, until the pointer moves", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const chips = section(page, DARK, "Reference chips");
+		const tray = chips.locator("section").filter({
+			has: page.getByRole("heading", { name: "Attached to this message" }),
+		});
+		// The card of this chip covers a chip of the tray: the case the operator found.
+		const under = tray.getByRole("button", {
+			name: "RNA-001:35–52",
+			exact: true,
+		});
+		await chips.getByRole("button", { name: "RNA-007:35–52" }).hover();
+		await expect(tooltip(page)).toBeVisible();
+		const card = await tooltip(page).boundingBox();
+		const chip = await under.boundingBox();
+		if (!card || !chip) throw new Error("no box");
+		const x = chip.x + chip.width / 2;
+		const y = chip.y + chip.height / 2;
+		expect(x).toBeGreaterThan(card.x);
+		expect(x).toBeLessThan(card.x + card.width);
+		expect(y).toBeGreaterThan(card.y);
+		expect(y).toBeLessThan(card.y + card.height);
+		// The pointer goes onto the card (it is above the tray's chip), which stays open; Escape takes it away.
+		await page.mouse.move(x, y, { steps: 8 });
+		await page.waitForTimeout(400);
+		await expect(tooltip(page)).toBeVisible();
+		await page.keyboard.press("Escape");
+		await expect(tooltip(page)).toHaveCount(0);
+		// The pointer has not moved: it is under the tray's chip now, and that chip's peek stays shut.
+		await page.waitForTimeout(700);
+		await expect(tooltip(page)).toHaveCount(0);
+		await page.mouse.move(x + 1, y, { steps: 2 });
+		await page.waitForTimeout(500);
+		await expect(tooltip(page)).toHaveCount(0);
+		// The pointer moves: that is pointing at the chip again.
+		await page.mouse.move(x + 8, y + 2, { steps: 4 });
+		await expect(tooltip(page)).toBeVisible();
+		await expect(tooltip(page)).toContainText("RNA-001:35–52");
+	});
+
 	test("what assistive technology hears is one short sentence, with no heading in the peek, and an error or a load is told", async ({
 		page,
 	}) => {
@@ -463,7 +541,8 @@ test.describe("reference chips and peeks", () => {
 		// for a chip the agent cannot read, what that means for it (a state read twice was a finding).
 		const stale = chips
 			.locator("button[aria-describedby]")
-			.filter({ hasText: /^Figure-2.*older/ });
+			.filter({ hasText: /^Figure-2.*older/ })
+			.first();
 		await expect(stale).toHaveAccessibleName(
 			"Figure-2, older, version 2, now version 4",
 		);

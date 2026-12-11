@@ -85,7 +85,10 @@ const peekSent: PeekContent = {
 	firstLines: ["CUGAAGAUCUGGAGGUCC"],
 };
 
-/** The peek of a chip in a state: the card says the state's one sentence itself (RefChip adds it). */
+/**
+ * The peek of a chip in a state: the card says the state's one sentence itself (RefChip adds it). Its facts are true of what
+ * the card is about: a row of a dataset has a path with a row in it, a file is its own path, a figure has none to show.
+ */
 const peekFor = (
 	kind: PeekContent["kind"],
 	name: string,
@@ -94,7 +97,14 @@ const peekFor = (
 	kind,
 	name,
 	version,
-	path: kind === "file" ? "notes.md" : "data/rfam-pilot.csv · row 1",
+	path:
+		kind === "file"
+			? name
+			: kind === "region" || kind === "record"
+				? "data/rfam-pilot.csv · row 1"
+				: kind === "dataset"
+					? "data/rfam-pilot.csv"
+					: undefined,
 	lastChange: { when: "yesterday", actor: you },
 });
 
@@ -255,6 +265,14 @@ function Chips() {
 				kind: "record",
 				label: "RNA-001",
 				range: "35–52",
+				// What the tray's chips will send is in their peek, as the readers asked.
+				peek: {
+					...peekFor("region", "RNA-001:35–52", "v3"),
+					note: refPeekNote("current", {
+						label: "RNA-001:35–52",
+						version: "v3",
+					}),
+				},
 				onActivate: opened("RNA-001:35–52"),
 			},
 			{
@@ -264,12 +282,14 @@ function Chips() {
 				state: "stale",
 				version: "v2",
 				latest: "v4",
+				peek: peekFor("artifact", "Figure-2", "v2"),
 				onActivate: opened("Figure-2", "v2", false),
 			},
 			{
 				id: "c",
 				kind: "dataset",
 				label: "rfam-pilot.csv",
+				peek: peekFor("dataset", "rfam-pilot.csv", "v2"),
 				onActivate: opened("rfam-pilot.csv"),
 			},
 		],
@@ -443,12 +463,14 @@ function Chips() {
 											kind: "record",
 											label: "RNA-001",
 											range: "35–52",
+											peek: peekFor("region", "RNA-001:35–52", "v3"),
 											onActivate: opened("RNA-001:35–52"),
 										},
 										{
 											id: "b",
 											kind: "dataset",
 											label: "rfam-pilot.csv",
+											peek: peekFor("dataset", "rfam-pilot.csv", "v2"),
 											onActivate: opened("rfam-pilot.csv"),
 										},
 									])
@@ -534,21 +556,34 @@ function Peeks() {
 					...(
 						[
 							["Older: a newer version exists", "stale", "v4"],
-							["Older: deleted since", "stale", "deleted"],
-							["No longer kept", "gone", undefined],
+							["Older: removed since", "stale", "deleted"],
+							["Version not kept", "gone", undefined],
 							["File not found", "missing", undefined],
 							["Not found in this project", "unresolved", undefined],
 						] as const
 					).map(([label, state, latest]) => [
 						`Chip peek, ${label.toLowerCase()}`,
-						{
-							...peekFor("artifact", "Figure-2", "v2"),
-							note: refPeekNote(state, {
-								label: state === "unresolved" ? "RNA-009:1–20" : "Figure-2",
-								version: "v2",
-								latest,
-							}),
-						},
+						// What each card is about: a figure, a file that is not there, a range that matches nothing (no facts at all).
+						state === "missing"
+							? {
+									...peekFor("file", "notes.md"),
+									note: refPeekNote(state, { label: "notes.md" }),
+								}
+							: state === "unresolved"
+								? {
+										kind: "region" as const,
+										name: "RNA-009:1–20",
+										unmatched: true,
+										note: refPeekNote(state, { label: "RNA-009:1–20" }),
+									}
+								: {
+										...peekFor("artifact", "Figure-2", "v2"),
+										note: refPeekNote(state, {
+											label: "Figure-2",
+											version: "v2",
+											latest,
+										}),
+									},
 					]),
 					["Loading", { ...peekRecord, status: "loading" as const }],
 					["Empty", { ...peekRecord, status: "empty" as const }],
@@ -560,11 +595,13 @@ function Peeks() {
 						},
 					],
 					[
-						"Last change by someone else",
+						"No preview: a file of a format Studio does not draw, changed by someone else",
 						{
-							...peekRecord,
+							kind: "file" as const,
+							name: "plate-reader-export.xlsx",
+							version: "v1",
+							path: "exports/plate-reader-export.xlsx",
 							lastChange: { when: "today", actor: outside },
-							firstLines: undefined,
 						},
 					],
 				].map(([label, content]) => (

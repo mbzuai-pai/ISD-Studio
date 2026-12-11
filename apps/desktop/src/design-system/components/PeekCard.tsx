@@ -278,6 +278,11 @@ const navigationKeys = new Set([
 const modifierKeys = new Set(["Shift", "Control", "Alt", "Meta"]);
 
 let lastNavigationKey = Number.NEGATIVE_INFINITY;
+/** Where the pointer last was; and where it was when Escape closed a peek, until it has moved on from there. */
+let pointerAt = { x: Number.NaN, y: Number.NaN };
+let silencedAt: { x: number; y: number } | null = null;
+/** How far the pointer moves before it is a person pointing again (a resting hand moves a pixel or two). */
+const MOVED = 4;
 let trackers = 0;
 function trackKey(event: KeyboardEvent) {
 	if (modifierKeys.has(event.key)) return;
@@ -285,10 +290,25 @@ function trackKey(event: KeyboardEvent) {
 		? performance.now()
 		: Number.NEGATIVE_INFINITY;
 }
-function trackNavigationKeys() {
-	if (trackers++ === 0) window.addEventListener("keydown", trackKey, true);
+function trackPointer(event: PointerEvent) {
+	pointerAt = { x: event.clientX, y: event.clientY };
+	if (
+		silencedAt &&
+		Math.hypot(pointerAt.x - silencedAt.x, pointerAt.y - silencedAt.y) > MOVED
+	)
+		silencedAt = null;
+}
+function trackInput() {
+	if (trackers++ === 0) {
+		window.addEventListener("keydown", trackKey, true);
+		window.addEventListener("pointermove", trackPointer, true);
+	}
 	return () => {
-		if (--trackers === 0) window.removeEventListener("keydown", trackKey, true);
+		if (--trackers === 0) {
+			window.removeEventListener("keydown", trackKey, true);
+			window.removeEventListener("pointermove", trackPointer, true);
+			silencedAt = null;
+		}
 	};
 }
 
@@ -343,11 +363,13 @@ export function PeekCard({
 	const scriptFocusAt = useRef(Number.NEGATIVE_INFINITY);
 	/** The person has pressed on the card, to select its text: it stays open until the press ends. */
 	const selecting = useRef(false);
+	/** A press gave the card focus: when it ends, focus goes back to the anchor. */
+	const refocus = useRef(false);
 	const settling = useRef<(() => void) | null>(null);
 	/** Where the anchor was when the card was last placed: a scroll that moves it closes the card. */
 	const placedAt = useRef<DOMRect | null>(null);
 
-	useEffect(trackNavigationKeys, []);
+	useEffect(trackInput, []);
 
 	const clearTimers = useCallback(() => {
 		window.clearTimeout(timers.current.open);
@@ -397,6 +419,9 @@ export function PeekCard({
 			event.stopImmediatePropagation();
 			event.preventDefault();
 			dismissed.current = true;
+			// Closing it can put another chip under a pointer that has not moved (the card was covering it): no peek opens for any
+			// chip until the pointer has moved.
+			if (!Number.isNaN(pointerAt.x)) silencedAt = { ...pointerAt };
 			close();
 		};
 		const onFocusIn = (event: FocusEvent) => {
@@ -414,6 +439,10 @@ export function PeekCard({
 		};
 		const onRelease = () => {
 			selecting.current = false;
+			if (refocus.current) {
+				refocus.current = false;
+				anchor.current?.focus({ preventScroll: true });
+			}
 		};
 		// Scrolling that takes the anchor away closes it. A scroll event arrives a frame after the scroll itself, so one that
 		// the focus caused just before the card opened finds the anchor where the card was placed and changes nothing.
@@ -491,6 +520,8 @@ export function PeekCard({
 		// Activating it is asking for it: Escape or a press before does not hold it back.
 		if (by === "activate") dismissed.current = false;
 		if (dismissed.current) return;
+		// Escape closed a peek and the pointer has not moved since: it is not pointing at this one.
+		if (by === "pointer" && silencedAt) return;
 		// The pointer of a menu that has just closed, resting on the anchor: not a person pointing at it.
 		if (
 			by === "pointer" &&
@@ -530,6 +561,14 @@ export function PeekCard({
 		wait();
 	};
 
+	const armHover = () => {
+		if (!open && timers.current.open === undefined)
+			timers.current.open = window.setTimeout(() => {
+				timers.current.open = undefined;
+				show("pointer");
+			}, OPEN_DELAY);
+	};
+
 	const target = anchor.current?.closest("[data-theme]");
 	const host =
 		container ??
@@ -558,11 +597,13 @@ export function PeekCard({
 					if (event.pointerType === "touch") return;
 					window.clearTimeout(timers.current.close);
 					timers.current.close = undefined;
-					if (!open && timers.current.open === undefined)
-						timers.current.open = window.setTimeout(() => {
-							timers.current.open = undefined;
-							show("pointer");
-						}, OPEN_DELAY);
+					armHover();
+				}}
+				// The pointer that arrived while Escape was holding peeks back is pointing again when it moves.
+				onPointerMove={(event: React.PointerEvent) => {
+					if (event.pointerType === "touch" || open || dismissed.current)
+						return;
+					armHover();
 				}}
 				onPointerLeave={() => {
 					window.clearTimeout(timers.current.open);
@@ -609,6 +650,12 @@ export function PeekCard({
 							onPointerDown={(event) => {
 								selecting.current = true;
 								event.stopPropagation();
+							}}
+							// A press on the card gives it focus (that is how the browser selects its text); when the press ends, focus goes
+							// back to the chip it belongs to, so that Tab goes on from the chip and the peek closes when focus leaves it.
+							// Moving it during the press would end the selection; moving it after leaves the selection as it is.
+							onFocus={(event) => {
+								if (event.target === card.current) refocus.current = true;
 							}}
 							onPointerUp={keep}
 							onMouseDown={keep}

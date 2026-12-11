@@ -1338,6 +1338,59 @@ for (const { name } of themes) {
 			await expect(card.locator("dl")).toHaveCount(1);
 		});
 
+		test("the facts on every peek card are true of what the card is about: no row on a figure, a file that has no preview, no facts for what matches nothing", async ({
+			page,
+		}) => {
+			await openGallery(page);
+			const cards = await section(page, name, "Peek card").evaluate((root) =>
+				Object.fromEntries(
+					[...root.querySelectorAll(".grid.min-w-0 > .text-2xs")].map((l) => [
+						l.textContent ?? "",
+						{
+							text: l.nextElementSibling?.textContent ?? "",
+							preview: Boolean(
+								l.nextElementSibling?.querySelector(
+									'[data-slot="peek-preview"]',
+								),
+							),
+						},
+					]),
+				),
+			);
+			const card = (label: RegExp) => {
+				const found = Object.entries(cards).find(([k]) => label.test(k));
+				if (!found) throw new Error(`no card ${label}`);
+				return found[1];
+			};
+			// A figure has no row of a dataset to be a path of.
+			for (const label of [
+				/^Chip peek, older: a newer/,
+				/^Chip peek, older: removed/,
+				/^Chip peek, version not kept/,
+			]) {
+				const figure = card(label);
+				expect(figure.text, String(label)).toContain("Artifact");
+				expect(figure.text, String(label)).not.toContain("row 1");
+				expect(figure.text, String(label)).not.toContain("Path");
+			}
+			// A file that is not there is a file, at its own path, and not a figure.
+			const missing = card(/^Chip peek, file not found/);
+			expect(missing.text).toMatch(/KindFilePathnotes\.md/);
+			expect(missing.text).not.toContain("Figure-2");
+			// A range that matches nothing has no kind, version, path or last change: nothing could make them true of it.
+			const nothing = card(/^Chip peek, not found in this project/);
+			expect(nothing.text).toContain("RNA-009:1–20 is not in this project");
+			for (const word of ["Kind", "Version", "Path", "Last change", "Artifact"])
+				expect(nothing.text, word).not.toContain(word);
+			// The card with a preview is a record that has one; the one without is a file of a format Studio does not draw.
+			expect(card(/^Ready, first lines/).preview).toBe(true);
+			const plain = card(/^No preview/);
+			expect(plain.preview).toBe(false);
+			expect(plain.text).toMatch(/KindFile/);
+			expect(plain.text).toContain("plate-reader-export.xlsx");
+			expect(plain.text).not.toContain("row 1");
+		});
+
 		test("a chip and its peek show the same kind icon, and every peek says one sentence about the reference", async ({
 			page,
 		}) => {
