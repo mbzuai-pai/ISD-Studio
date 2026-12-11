@@ -242,7 +242,15 @@ def _replace(folder: Path, document: dict[str, Any], *, replace: bool = True) ->
 
 
 def _link(temporary: Path, target: Path, text: str) -> None:
-    """Put a finished file in place if, and only if, nothing is there."""
+    """Put a finished file in place if, and only if, nothing is there.
+
+    On a file system that has no hard links (exFAT, for one) the file is created exclusively
+    and written in place. That is the price of refusing a second writer without ``link``, and
+    its one gap is a crash in the middle of the write: a half-written ``project.json`` stays
+    and every later open refuses the folder as unreadable. What the person does about it
+    depends on what is in ``.isd/`` (the caller says so): with no store the folder never became
+    a project, and with one the file is restored from a backup, never simply deleted.
+    """
     try:
         os.link(temporary, target)
     except FileExistsError as exc:
