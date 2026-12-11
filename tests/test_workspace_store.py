@@ -8,6 +8,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Iterator
 from contextlib import closing
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -1159,16 +1160,321 @@ def test_a_file_changed_after_a_touch_is_still_taken_for_an_overwrite(
     store.close()
 
 
+class Around:
+    """The owner's connection, with a function that runs each statement: it can look at the
+    file before and after, or do something to it in between."""
+
+    def __init__(
+        self,
+        db: sqlite3.Connection,
+        around: Callable[[str, Callable[[], sqlite3.Cursor]], sqlite3.Cursor],
+    ) -> None:
+        self._db = db
+        self._around = around
+
+    def execute(self, sql: str, *args: Any) -> sqlite3.Cursor:
+        return self._around(sql, lambda: self._db.execute(sql, *args))
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._db, name)
+
+
+def count_checkpoints(store: ProjectStore) -> list[str]:
+    """Each checkpoint the owner asks for, from now on."""
+    asked: list[str] = []
+
+    def around(sql: str, run: Callable[[], sqlite3.Cursor]) -> sqlite3.Cursor:
+        if "wal_checkpoint" in sql:
+            asked.append(sql)
+        return run()
+
+    store._db = Around(store._db, around)  # type: ignore[assignment, arg-type]
+    return asked
+
+
+def count_hashes(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+    """Each read of a whole file for its hash that the store makes, from now on."""
+    real = store_module._sha256
+    made: list[Path] = []
+
+    def counting(path: Path) -> str:
+        made.append(path)
+        return real(path)
+
+    monkeypatch.setattr(store_module, "_sha256", counting)
+    return made
+
+
+def put_a_value(store: ProjectStore, number: int) -> None:
+    """A commit that rewrites the same pages with the same number of bytes."""
+    with store.change_state() as change:
+        change.put("k", {"v": f"{number:06}" * 50})
+
+
 def test_the_owners_own_checkpoints_are_not_taken_for_an_overwrite(
-    folder: Path, store: ProjectStore
+    folder: Path, store: ProjectStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    assert store._db is not None
-    store._db.execute("PRAGMA wal_autocheckpoint = 4")  # a checkpoint writes the file
+    monkeypatch.setattr(store_module, "_CHECKPOINT_PAGES", 4)
+    checkpoints = count_checkpoints(store)
     for number in range(30):
         with store.change_state() as change:
             change.put(f"k{number}", {"v": "x" * 2000})
         commit_one(store)
+    assert len(checkpoints) > 5  # the case is real: the file was written many times
     assert store.check() is None and store.rev == 30
+
+
+def test_the_file_is_written_when_and_only_when_the_owner_checkpoints(
+    folder: Path, store: ProjectStore
+) -> None:
+    """SQLite's own checkpoint at 1,000 pages would write the file when the owner does not
+    know of it, so the connection has none (``wal_autocheckpoint`` is 0)."""
+    assert store._db is not None
+    assert store._db.execute("PRAGMA wal_autocheckpoint").fetchone()[0] == 0
+    store._db.execute("PRAGMA synchronous = OFF")  # the writes are tested, not the sync
+    checkpoints = count_checkpoints(store)
+    path = db_path(folder)
+    last = path.stat().st_mtime_ns
+    for number in range(700):  # about 1,400 pages of log
+        asked = len(checkpoints)
+        put_a_value(store, number)
+        now = path.stat().st_mtime_ns
+        assert (now != last) == (len(checkpoints) > asked)
+        last = now
+    assert checkpoints  # and it did, once the log passed 1,000 pages
+
+
+def test_a_checkpoint_that_does_not_move_the_stamp_is_still_known_to_the_owner(
+    folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Where times count whole seconds (HFS+, FAT, and Linux's coarse clock) a checkpoint
+    that rewrites the same pages leaves the size and the modification time as they were.
+    The owner then still takes the digest again, so that a touch after it is a touch and
+    the commits that follow it are not set aside as an overwrite's."""
+    monkeypatch.setattr(store_module, "_CHECKPOINT_PAGES", 4)
+    store = ProjectStore.open_owner(folder, lock)
+    path = db_path(folder)
+
+    def frozen_clock(sql: str, run: Callable[[], sqlite3.Cursor]) -> sqlite3.Cursor:
+        if "wal_checkpoint" not in sql:
+            return run()
+        before = path.stat()
+        cursor = run()
+        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+        return cursor
+
+    store._db = Around(store._db, frozen_clock)  # type: ignore[assignment, arg-type]
+    checkpoints = count_checkpoints(store)
+    number = 0
+    while (
+        len(checkpoints) < 4
+    ):  # the first gives the file its pages, the rest rewrite them
+        number += 1
+        put_a_value(store, number)
+    stamp = path.stat()
+    before = len(checkpoints)
+    while len(checkpoints) == before:
+        number += 1
+        put_a_value(store, number)
+    assert (path.stat().st_size, path.stat().st_mtime_ns) == (
+        stamp.st_size,
+        stamp.st_mtime_ns,
+    )  # the stamp did not move, though the file was written
+    os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns + 5_000_000_000))  # a touch
+    number += 1
+    put_a_value(store, number)  # the commit after the touch is not refused
+    assert store.check() is None
+    store.close()
+    lock.release()
+    assert not list((folder / ".isd").glob("studio.sqlite3-wal.replaced-*"))
+    again = OwnerLock(folder)
+    again.acquire()
+    reopened = ProjectStore.open_owner(folder, again)
+    assert reopened.state_rev == number and reopened.state()[1]["k"]["v"].startswith(
+        f"{number:06}"
+    )
+    reopened.close()
+    again.release()
+
+
+def test_ten_thousand_small_commits_keep_the_log_short_and_read_the_file_once_a_checkpoint(
+    folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(store_module, "_CHECKPOINT_PAGES", 50)
+    hashes = count_hashes(monkeypatch)
+    store = ProjectStore.open_owner(folder, lock)
+    assert store._db is not None
+    store._db.execute("PRAGMA synchronous = OFF")  # the count is tested, not the sync
+    checkpoints = count_checkpoints(store)
+    wal = folder / ".isd" / "studio.sqlite3-wal"
+    longest = 0
+    for number in range(10_000):
+        put_a_value(store, number)
+        longest = max(longest, wal.stat().st_size)
+    frame = 4096 + 24
+    assert longest <= 32 + (50 + 20) * frame  # the threshold and one commit's frames
+    assert len(checkpoints) > 100
+    assert len(hashes) == 1 + len(checkpoints)  # at open, and one for each checkpoint
+    assert store.check() is None
+    store.close()
+
+
+def test_a_reader_that_holds_a_snapshot_does_not_cost_a_checkpoint_at_every_commit(
+    folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A reader's snapshot keeps the log from being truncated. The owner then waits until the
+    log has grown by another threshold, and takes the digest again only if a try moved
+    frames that an earlier one had not."""
+    monkeypatch.setattr(store_module, "_CHECKPOINT_PAGES", 6)
+    hashes = count_hashes(monkeypatch)
+    store = ProjectStore.open_owner(folder, lock)
+    put_a_value(store, 0)
+    wal = folder / ".isd" / "studio.sqlite3-wal"
+    reader = sqlite3.connect(
+        store_module._uri(db_path(folder), "ro"), uri=True, isolation_level=None
+    )
+    try:
+        reader.execute("BEGIN")
+        reader.execute("SELECT COUNT(*) FROM state").fetchone()
+        checkpoints = count_checkpoints(store)
+        start = wal.stat().st_size
+        started = time.monotonic()
+        for number in range(1, 51):
+            put_a_value(store, number)
+        assert (
+            time.monotonic() - started < 5
+        )  # a try does not wait for the reader (10 s)
+        assert store._db is not None
+        assert store._db.execute("PRAGMA busy_timeout").fetchone()[0] == 10_000
+        grown = (wal.stat().st_size - start) / (4096 + 24)
+        assert grown > 60  # the case is real: far more than six pages
+        assert len(checkpoints) <= grown / 6 + 1  # one try for each six pages, no more
+        assert len(hashes) <= 2  # at open, and when the first try moved frames
+        assert store.check() is None
+    finally:
+        reader.close()
+    before = len(hashes)
+    for number in range(51, 101):
+        put_a_value(store, number)
+    assert len(hashes) > before  # the reader is gone: a try moves the rest
+    assert wal.stat().st_size < 30 * (4096 + 24)  # and the log is short again
+    assert store.check() is None and store.state_rev == 101
+    store.close()
+
+
+def test_frames_moved_are_counted_afresh_when_the_log_starts_again(
+    folder: Path, lock: OwnerLock
+) -> None:
+    """A busy checkpoint says how many frames of the log's whole life are in the file. The
+    same count is nothing new in the same log, and something new in a log that SQLite has
+    started again (its salts change), whatever the number."""
+    store = ProjectStore.open_owner(folder, lock)
+    put_a_value(store, 1)
+    real = store._db
+    assert real is not None
+
+    def busy_with_seven(sql: str, run: Callable[[], sqlite3.Cursor]) -> sqlite3.Cursor:
+        if "wal_checkpoint" in sql:
+            return real.execute("SELECT 1, 10, 7")  # busy, 10 frames, 7 of them moved
+        return run()
+
+    faked: Any = Around(real, busy_with_seven)
+    assert store._checkpoint(faked) is True  # 7 frames the file had not got
+    assert store._checkpoint(faked) is False  # the same 7: nothing new
+    wal = folder / ".isd" / "studio.sqlite3-wal"
+    with wal.open("r+b") as log_file:
+        log_file.seek(16)
+        log_file.write(b"\x01" * 8)  # new salts: a log that was started again
+    assert store._checkpoint(faked) is True  # seven in a new log are new
+    assert store._checkpoint(faked) is False
+
+
+def test_a_checkpoint_that_fails_may_have_moved_frames_and_the_wait_is_put_back(
+    folder: Path, lock: OwnerLock
+) -> None:
+    store = ProjectStore.open_owner(folder, lock)
+    put_a_value(store, 1)
+    real = store._db
+    assert real is not None
+
+    def fails(sql: str, run: Callable[[], sqlite3.Cursor]) -> sqlite3.Cursor:
+        if "wal_checkpoint" in sql:
+            raise sqlite3.OperationalError("disk I/O error")
+        return run()
+
+    faked: Any = Around(real, fails)
+    assert store._checkpoint(faked) is True  # how far it got is not known
+    assert real.execute("PRAGMA busy_timeout").fetchone()[0] == 10_000
+
+
+def test_a_log_that_is_shorter_than_it_was_is_counted_from_where_it_is(
+    folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The log is started again, or removed: its size must not be read against the size it
+    had, or no checkpoint would be made until it grew past that again."""
+    monkeypatch.setattr(store_module, "_CHECKPOINT_PAGES", 4)
+    store = ProjectStore.open_owner(folder, lock)
+    checkpoints = count_checkpoints(store)
+    store._wal_floor = 10**9
+    for number in range(20):
+        put_a_value(store, number)
+    assert checkpoints
+    store.close()
+
+
+def test_a_file_overwritten_after_the_commit_is_not_checkpointed_into(
+    folder: Path, lock: OwnerLock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The check just before a checkpoint: pages moved into a file that is a restored backup
+    would mix the owner's log into it."""
+    backup, lineage, rev = make_backup(tmp_path, "B")
+    monkeypatch.setattr(store_module, "_CHECKPOINT_PAGES", 1)  # every commit is due
+    store = ProjectStore.open_owner(folder, lock)
+    put_a_value(store, 1)
+    armed: list[bool] = [True]
+
+    def restore_after_the_commit(
+        sql: str, run: Callable[[], sqlite3.Cursor]
+    ) -> sqlite3.Cursor:
+        cursor = run()
+        if sql == "COMMIT" and armed:
+            armed.clear()
+            restore_in_place(backup, folder)
+        return cursor
+
+    store._db = Around(store._db, restore_after_the_commit)  # type: ignore[assignment, arg-type]
+    checkpoints = count_checkpoints(store)
+    put_a_value(
+        store, 2
+    )  # its commit stands, and the file under it is then overwritten
+    assert not checkpoints  # no checkpoint was asked for
+    assert db_path(folder).read_bytes() == backup.read_bytes()  # the backup, as it was
+    assert store.read_only_reason == "replaced"
+    store.close()
+    info = peek(folder)
+    assert info is not None and (info.lineage, info.rev) == (lineage, rev)
+    assert values(folder) == {"B": 200}
+
+
+def test_a_file_that_cannot_be_read_after_a_checkpoint_stops_the_owner(
+    folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What the owner knows of the file would be older than the file: it writes nothing more
+    until it is opened again. The commit that was made stands."""
+    monkeypatch.setattr(store_module, "_CHECKPOINT_PAGES", 1)
+    store = ProjectStore.open_owner(folder, lock)
+    put_a_value(store, 1)
+
+    def unreadable(path: Path) -> str:
+        raise PermissionError(13, "Permission denied", str(path))
+
+    monkeypatch.setattr(store_module, "_sha256", unreadable)
+    put_a_value(store, 2)
+    assert store.read_only_reason == "replaced"
+    with pytest.raises(StoreReadOnly):
+        put_a_value(store, 3)
+    assert store.state_rev == 2  # the second commit stands
+    store.close()
 
 
 def test_closing_does_not_wait_for_a_reader_and_says_when_the_wal_stayed(

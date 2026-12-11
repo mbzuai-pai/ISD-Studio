@@ -23,10 +23,18 @@ that lacks a column it has never heard of.
 slips between the check and the write) the owner checks that the file at the path is the one
 it opened (device and inode), that nothing wrote into it, and that no other connection has
 committed to it (``PRAGMA data_version`` does not change for the connection's own commits).
-"Nothing wrote into it" is a size and a modification time that only the owner's own commits
-and checkpoints change; when they differ, the file's SHA-256 is compared with the one kept from
-the owner's last change (at open, and after each commit that moved the stamp, which is when
-SQLite checkpointed into the file). The same bytes with new times are a ``touch``, which a sync
+"Nothing wrote into it" is a size and a modification time that only the owner's own writes
+change; when they differ, the file's SHA-256 is compared with the one kept from the owner's
+last write. In WAL mode the owner's only write to the file is its checkpoint, and the owner
+makes its own: SQLite's automatic checkpoint is off, the owner checkpoints with truncation
+(without waiting for readers) when the log has grown by 1,000 pages, and it takes the stamp
+and the digest again after any checkpoint that moved a frame, whatever the stamp says: a file
+system whose times count whole seconds does not move them for a write. Just before a
+checkpoint it looks for a replaced file and writes nothing into one; a write that lands
+between that look and the checkpoint is taken in as the owner's, which no check can prevent.
+A reader's snapshot can keep a checkpoint from finishing: the next try waits until the log has
+grown by another 1,000 pages, so one reader does not cost a checkpoint, and a read of the
+whole store, at every commit. The same bytes with new times are a ``touch``, which a sync
 client or a backup tool does: the stamp is taken again and the owner goes on. Change time is not
 part of the stamp, because an extended attribute, a permission or a link count changes it and
 never the bytes. Other bytes, another file at the path, or none, and a lock that is no longer
@@ -406,6 +414,10 @@ def _inspect(path: Path) -> StoreInfo | None:
         raise NotAStore(f"{path} has no usable lineage") from exc
 
 
+_CHECKPOINT_PAGES: Final = 1000
+"""How far the log may grow before the owner checkpoints: SQLite's own number."""
+_WAL_HEADER: Final = 32
+_FRAME_HEADER: Final = 24
 _CLOSE_BUSY_MS: Final = 50
 _CLOSE_TRIES: Final = 10
 _CLOSE_PAUSE: Final = 0.05
@@ -594,10 +606,25 @@ class ProjectStore:
         self._digest: str | None = None
         self._wal_identity: tuple[int, int] | None = None
         self._data_version: int | None = None
+        self._wal_mode = False
+        self._frame_bytes = 0  # what one page of the log takes in the log file
+        self._wal_floor = (
+            0  # the log's size when it was last checkpointed, or looked at
+        )
+        self._log_seen: tuple[bytes, int] | None = (
+            None  # which log, how far it was moved
+        )
         if db is not None:
+            self._wal_mode = (
+                str(db.execute("PRAGMA journal_mode").fetchone()[0]).lower() == "wal"
+            )
+            self._frame_bytes = (
+                int(db.execute("PRAGMA page_size").fetchone()[0]) + _FRAME_HEADER
+            )
             self._identity = self._stat_identity()
             self._remember_the_file()
             self._wal_identity = self._stat_wal()
+            self._wal_floor = self._wal_size()
             self._data_version = self._read_data_version()
 
     # Opening -------------------------------------------------------------------------
@@ -670,6 +697,10 @@ class ProjectStore:
     @staticmethod
     def _configure(db: sqlite3.Connection, *, network: bool) -> None:
         db.execute("PRAGMA foreign_keys = ON")
+        # The owner decides when the log is moved into the file (``_checkpoint_when_due``),
+        # so that it knows when the file was written. SQLite's own checkpoint at 1,000 pages
+        # would write it behind the owner's back.
+        db.execute("PRAGMA wal_autocheckpoint = 0")
         # WAL needs shared memory that network file systems do not give.
         wanted = "delete" if network else "wal"
         mode = _set_journal_mode(db, wanted)
@@ -858,6 +889,85 @@ class ProjectStore:
             return None
         return info.st_dev, info.st_ino
 
+    def _wal_size(self) -> int:
+        try:
+            return os.stat(self.path.with_name(STORE_FILE + "-wal")).st_size
+        except OSError:
+            return 0
+
+    def _log_generation(self) -> bytes:
+        """The log's checkpoint sequence and salts: they change when SQLite starts the log
+        again, and then the count of frames moved starts at nought."""
+        try:
+            with self.path.with_name(STORE_FILE + "-wal").open("rb") as log_file:
+                return log_file.read(_WAL_HEADER)[12:24]
+        except OSError:
+            return b""
+
+    def _after_a_commit(self, db: sqlite3.Connection) -> None:
+        """The owner knows when it writes the main file, and does not infer it from the
+        times, which a file system that counts whole seconds does not move for a write. In
+        WAL mode only its own checkpoint writes the file; with a rollback journal each commit
+        does."""
+        try:
+            if self._wal_mode:
+                self._checkpoint_when_due(db)
+            elif self._stat_stamp() != self._stamp:
+                self._remember_the_file()
+        except OSError:
+            # What it knows of the file is then older than the file, and a later look at the
+            # times could take that for the same file.
+            log.exception("The file of %s could not be read after a commit", self.path)
+            self._reason = "replaced: the file cannot be read"
+        self._wal_identity = self._stat_wal() or self._wal_identity
+
+    def _checkpoint_when_due(self, db: sqlite3.Connection) -> None:
+        """Move the log into the file once it has grown by ``_CHECKPOINT_PAGES``, and take
+        the stamp and the digest again after any checkpoint that moved a frame.
+
+        Just before it, the file is checked: one that was replaced is not written into. A
+        write that lands between that check and the checkpoint is taken in as the owner's,
+        and nothing can close that window; the check only makes it short.
+
+        The log is measured by its file's size, and the checkpoint truncates it: after a
+        passive checkpoint the file keeps its length, and the size then says nothing of how
+        much is in it. When a reader's snapshot keeps the log from being truncated, the next
+        try waits until the log has grown by another ``_CHECKPOINT_PAGES``, so that one reader
+        does not make a checkpoint, and a read of the whole store, at every commit.
+        """
+        size = self._wal_size()
+        # A log that is shorter than it was has been started again, or removed.
+        self._wal_floor = min(self._wal_floor, size)
+        if size - self._wal_floor < _CHECKPOINT_PAGES * self._frame_bytes:
+            return
+        reason = self._find_replacement()
+        if reason is not None:
+            self._reason = reason
+            return
+        moved = self._checkpoint(db)
+        self._wal_floor = self._wal_size()
+        if moved:
+            self._remember_the_file()
+
+    def _checkpoint(self, db: sqlite3.Connection) -> bool:
+        """Checkpoint with truncation, without waiting for a reader; whether a frame may
+        have been moved into the file."""
+        wait = db.execute("PRAGMA busy_timeout").fetchone()[0]
+        db.execute("PRAGMA busy_timeout = 0")
+        try:
+            busy, _, moved = db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+        except sqlite3.Error:
+            return True  # how far it got is not known
+        finally:
+            db.execute(f"PRAGMA busy_timeout = {int(wait)}")
+        if not busy:
+            self._log_seen = None  # the log is empty, and starts again at nought
+            return True
+        # A reader keeps the log: the checkpoint moved what the reader's snapshot allowed, and
+        # the count is of the log's whole life, so only a count that rose is new.
+        seen, self._log_seen = self._log_seen, (self._log_generation(), moved)
+        return moved != 0 and seen != self._log_seen
+
     def _read_data_version(self) -> int:
         assert self._db is not None
         return int(self._db.execute("PRAGMA data_version").fetchone()[0])
@@ -929,11 +1039,7 @@ class ProjectStore:
                 if db.in_transaction:
                     db.execute("ROLLBACK")
                 raise
-            if (
-                self._stat_stamp() != self._stamp
-            ):  # a commit can checkpoint into the file
-                self._remember_the_file()
-            self._wal_identity = self._stat_wal() or self._wal_identity
+            self._after_a_commit(db)
 
     @contextmanager
     def transaction(
