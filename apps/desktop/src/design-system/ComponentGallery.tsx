@@ -1507,7 +1507,7 @@ function Panel({ theme }: { theme: Theme }) {
 		<section
 			aria-label={theme === "dark" ? "Dark theme" : "Light theme"}
 			data-theme={theme}
-			className="grid min-w-0 content-start gap-7 rounded-xl border border-line bg-ink p-6 text-chalk"
+			className="grid min-w-0 content-start gap-7 rounded-xl border border-line bg-ink p-4 text-chalk"
 		>
 			<h2 className="title-section">
 				{theme === "dark" ? "Dark theme" : "Light theme"}
@@ -1532,7 +1532,7 @@ export function ComponentGallery() {
 		readThemePreference(),
 	);
 	return (
-		<div className="mx-auto grid max-w-[1400px] gap-6 px-6 py-8">
+		<div className="mx-auto grid max-w-[1400px] gap-6 px-4 py-8">
 			<header className="flex flex-wrap items-end justify-between gap-4">
 				<div className="grid gap-1">
 					<span className="eyebrow">Development</span>

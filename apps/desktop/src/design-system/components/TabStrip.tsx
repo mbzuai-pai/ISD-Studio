@@ -350,7 +350,10 @@ export function TabStrip({
 							data-unseen={tab.unseen ? "" : undefined}
 							data-selected={selected || undefined}
 							className={cn(
-								"group/tab relative flex min-h-(--control-min-height-sm) max-w-[220px] shrink-0 items-center rounded-md text-sm",
+								"group/tab relative flex min-h-(--control-min-height-sm) shrink-0 items-center rounded-md text-sm",
+								// A tab that carries the badge has room for its words: the name is not squeezed to its first letters and the
+								// close button is not pushed out of the tab.
+								tab.pointed ? "max-w-[300px]" : "max-w-[220px]",
 								selected
 									? // The bar under the selected tab is a pseudo-element, so that forced colours can redraw it.
 										"bg-ink-2 font-medium text-chalk after:absolute after:inset-x-1 after:bottom-0 after:h-[2px] after:bg-select after:content-[''] forced-colors:after:bg-[color:Highlight]"

@@ -1753,6 +1753,66 @@ for (const { name } of themes) {
 // agent's badge keeps its outline there.
 for (const { name } of themes) {
 	test.describe(`small things (${name})`, () => {
+		test("a tab that carries the badge shows its name, the badge's words and its close button, and a long row stays in its column", async ({
+			page,
+		}) => {
+			// Two things that came with the badge's words: a tab squeezed the name to "Ru…" and pushed the close button out, and a
+			// row with its badge and version ran out of its column over the words next to it.
+			for (const size of [
+				{ width: 1280, height: 720 },
+				{ width: 1440, height: 900 },
+			]) {
+				await page.setViewportSize(size);
+				await openGallery(page);
+				const tab = section(page, name, "Tab strip")
+					.getByRole("tablist", { name: "Canvas tabs", exact: true })
+					.getByRole("tab", { name: /^Run 7/ });
+				const fit = await tab.evaluate((el) => {
+					const box = el.closest("[data-tab-id]") as HTMLElement;
+					const strip = box.parentElement as HTMLElement;
+					const edge = box.getBoundingClientRect().right;
+					const name = box.querySelector("span.truncate") as HTMLElement;
+					const badge = box.querySelector(
+						'[data-slot="highlight-badge"]',
+					) as HTMLElement;
+					const close = box.querySelector("button") as HTMLElement;
+					return {
+						nameCut: name.scrollWidth > name.clientWidth,
+						badgeCut: badge.scrollWidth > badge.clientWidth,
+						badgeRight: badge.getBoundingClientRect().right,
+						closeRight: close.getBoundingClientRect().right,
+						edge,
+						stripEdge: strip.getBoundingClientRect().right,
+					};
+				});
+				const where = JSON.stringify({ size, fit });
+				expect(fit.nameCut, where).toBe(false);
+				expect(fit.badgeCut, where).toBe(false);
+				expect(fit.badgeRight, where).toBeLessThanOrEqual(fit.edge + 0.5);
+				expect(fit.closeRight, where).toBeLessThanOrEqual(fit.edge + 0.5);
+
+				// Every row of the list section stays inside its column of the section.
+				const outside = await section(page, name, "List row")
+					.locator('[role="option"]')
+					.evaluateAll((rows) =>
+						rows
+							.map((row) => {
+								const column = row.closest(
+									".sm\\:grid-cols-2 > *",
+								) as HTMLElement;
+								return {
+									row: row.getAttribute("aria-label"),
+									over:
+										row.getBoundingClientRect().right -
+										column.getBoundingClientRect().right,
+								};
+							})
+							.filter((r) => r.over > 0.5),
+					);
+				expect(outside, JSON.stringify(size)).toEqual([]);
+			}
+		});
+
 		test("every error line has the warning glyph before its words", async ({
 			page,
 		}) => {

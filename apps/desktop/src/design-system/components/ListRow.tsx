@@ -346,7 +346,9 @@ export function ListRows({
 					if (to && !listRef.current?.contains(to)) lastFocus.current = null;
 				}}
 				className={cn(
-					"relative",
+					// One column that can be narrower than its widest row, whose name then shortens: the default column is as wide
+					// as the row would be unshortened, and a row that is wider than its place runs out of it.
+					"relative grid-cols-[minmax(0,1fr)]",
 					ready ? "grid gap-px" : "grid gap-0.5",
 					className,
 				)}
