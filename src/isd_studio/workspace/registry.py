@@ -190,7 +190,14 @@ class Registry:
     def new_project(
         self, name: str, uuid: str, folder: Path, lineage: str, last_rev: int = 0
     ) -> Entry:
-        """Issue the next integer and register a project made in v2.0."""
+        """Issue the next integer and register a project made in v2.0.
+
+        The name is stripped and must not be blank, as ``workspace.create_project`` of
+        v1.0 has it, because v1.0 lists the name of this row.
+        """
+        if not name.strip():
+            raise ValueError("A project name is required")
+        name = name.strip()
         folder = folder.resolve()
         with self._connect(write=True) as db:
             self._require_free(db, folder, None)

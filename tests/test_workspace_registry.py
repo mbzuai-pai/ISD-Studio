@@ -298,3 +298,14 @@ def test_a_rename_that_is_blank_is_refused_and_changes_nothing(
     with pytest.raises(ValueError, match="name is required"):
         registry.rename(entry.project_id, "   ")
     assert registry.entry(entry.project_id) == entry
+
+
+def test_a_project_name_is_stripped_and_a_blank_one_refused_as_v1_does(
+    registry: Registry, tmp_path: Path
+) -> None:
+    made = registry.new_project(" Alpha ", UUID_A, folder(tmp_path, "a"), "k7m2q9xd")
+    assert made.name == "Alpha"
+    with pytest.raises(ValueError, match="name is required"):
+        registry.new_project("   ", UUID_B, folder(tmp_path, "b"), "k7m2q9xd")
+    assert [e.name for e in registry.entries()] == ["Alpha"]
+    assert registry.high_water() == 1  # a refused name issues no integer
