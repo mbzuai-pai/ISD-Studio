@@ -4,16 +4,23 @@ The review of pull request 174 broke the adapter on purpose and a test found and
 real ``codex``, because the fake was started with the runner's own ``PATH`` and ``HOME``.
 Three things stop that now (see ``agent_bridge_codex_support``): the fake gets a ``PATH`` that
 holds nothing and a ``HOME`` and ``CODEX_HOME`` of the test; the test process's own ``HOME`` is
-a folder of the tests; and ``subprocess.Popen`` refuses every program but the test
-interpreter, a file under the tests' folder, and the process layer's ``ps`` and ``sysctl``.
-These tests keep each of the three from being taken out without a test failing.
+a folder of the tests for the whole run, not for each test; and every route by which this
+interpreter starts a program (``subprocess.Popen``, with ``executable=`` too, ``os.posix_spawn``
+and ``posix_spawnp``, ``os.system``, the ``os.spawn*`` and ``os.exec*`` families) refuses
+every program but the test interpreter, a file under the tests' folder, and the process
+layer's ``ps`` and ``sysctl``. A child of the test interpreter is not guarded (the last test
+says what it has instead). These tests keep each of the three from being taken out without a
+test failing (review round 2, S13).
 """
 
 import asyncio
 import os
 import subprocess
 import sys
+import threading
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 from agent_bridge_codex_support import (
@@ -132,3 +139,137 @@ def test_an_adapter_with_no_path_set_finds_nothing_it_may_run(tmp_path: Path) ->
     # would be refused above, which fails the test rather than runs it
     result = asyncio.run(status())
     assert result.installed is False
+
+
+# -- every route that starts a program (S13)
+
+REFUSED = "tried to start"
+
+
+def test_popen_refuses_a_program_given_as_executable_too() -> None:
+    # Popen([interpreter, ...], executable=<program>) runs the program
+    for call in (
+        lambda: subprocess.Popen(
+            [sys.executable, "-c", "pass"], executable=str(elsewhere())
+        ),
+        lambda: subprocess.Popen([sys.executable], -1, str(elsewhere())),  # positional
+        lambda: subprocess.run(
+            [sys.executable, "-c", "pass"], executable=str(elsewhere()), check=False
+        ),
+    ):
+        with pytest.raises(AssertionError, match=REFUSED):
+            call()
+    done = subprocess.run(
+        [sys.executable, "-c", "pass"], executable=sys.executable, check=False
+    )
+    assert done.returncode == 0
+
+
+@pytest.mark.skipif(ON_WINDOWS, reason="POSIX spawn calls")
+def test_posix_spawn_and_the_spawn_family_refuse_a_program_of_the_runner() -> None:
+    other = str(elsewhere())
+    calls: list[Callable[[], object]] = [
+        lambda: os.posix_spawn(other, [other], {}),
+        lambda: os.posix_spawnp("codex", ["codex"], {}),  # a name for the PATH
+        lambda: os.spawnv(os.P_NOWAIT, other, [other]),
+        lambda: os.spawnve(os.P_NOWAIT, other, [other], {}),
+        lambda: os.spawnvp(os.P_NOWAIT, "codex", ["codex"]),
+        lambda: os.spawnl(os.P_NOWAIT, other, other),  # through spawnv
+    ]
+    for call in calls:
+        with pytest.raises(AssertionError, match=REFUSED):
+            call()
+    argv = [sys.executable, "-c", "pass"]
+    pid = os.posix_spawn(sys.executable, argv, dict(os.environ))
+    assert os.waitpid(pid, 0)[1] == 0
+    assert os.spawnv(os.P_WAIT, sys.executable, argv) == 0
+
+
+def test_os_system_is_refused() -> None:
+    with pytest.raises(AssertionError, match=REFUSED):
+        os.system("codex --version")
+
+
+@pytest.mark.skipif(ON_WINDOWS, reason="fork is POSIX")
+def test_a_forked_child_cannot_exec_a_program_of_the_runner() -> None:
+    # in the child an exception would go on running the test there, so the guard ends it
+    pid = os.fork()
+    if pid == 0:  # pragma: no cover - the child
+        try:
+            os.execv(str(elsewhere()), [str(elsewhere())])
+        finally:
+            os._exit(
+                1
+            )  # only reached if the guard let it through and the program is absent
+    _, status = os.waitpid(pid, 0)
+    assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 126
+    with pytest.raises(AssertionError, match=REFUSED):
+        os.execv(
+            str(elsewhere()), [str(elsewhere())]
+        )  # in this process: an error, not a replacement
+
+
+@pytest.fixture(scope="module")
+def home_when_the_module_began() -> dict[str, str]:
+    return {
+        name: os.environ.get(name, "") for name in ("HOME", "USERPROFILE", "CODEX_HOME")
+    }
+
+
+def test_a_fixture_of_a_wider_scope_had_the_stand_in_home(
+    home_when_the_module_began: dict[str, str],
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    base = tmp_path_factory.getbasetemp().resolve()
+    for name, value in home_when_the_module_began.items():
+        assert value and base in Path(value).resolve().parents, name
+
+
+LEFT_BEHIND: dict[str, Any] = {}
+
+
+def test_a_thread_left_by_a_test_starts_with_the_stand_in_home_for_the_next() -> None:
+    release = threading.Event()
+    LEFT_BEHIND["release"] = release
+    LEFT_BEHIND["seen"] = seen = {}
+
+    def later() -> None:
+        release.wait(10)
+        seen.update({name: os.environ.get(name) for name in ("HOME", "CODEX_HOME")})
+
+    LEFT_BEHIND["thread"] = thread = threading.Thread(target=later, daemon=True)
+    thread.start()
+
+
+def test_what_the_left_thread_saw_after_its_test_was_over(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    # runs after the test that left the thread: that test's own settings are undone by now
+    LEFT_BEHIND["release"].set()
+    LEFT_BEHIND["thread"].join(10)
+    base = tmp_path_factory.getbasetemp().resolve()
+    for name, value in LEFT_BEHIND["seen"].items():
+        assert value and base in Path(value).resolve().parents, name
+
+
+def test_a_child_of_the_test_interpreter_is_not_guarded_and_has_the_stand_in_home(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    # what is left unguarded, stated so that nobody takes it for covered: the child
+    # runs any code, and what it inherits is the stand-in home and nothing else
+    code = (
+        "import os, subprocess, sys;"
+        "print(os.environ['HOME']);"
+        "subprocess.run(['/usr/bin/true'], check=False); print('started')"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=False
+    )
+    home, started = (
+        done.stdout.split()[:2] if len(done.stdout.split()) >= 2 else ("", "")
+    )
+    base = tmp_path_factory.getbasetemp().resolve()
+    assert base in Path(home).resolve().parents
+    assert (
+        started == "started" or ON_WINDOWS
+    )  # the child's own subprocess call is not refused

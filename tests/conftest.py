@@ -1,7 +1,6 @@
-import os
 import secrets
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -29,6 +28,38 @@ def launch_secret() -> str:
 CODEX_TEST_MODULES = "test_agent_bridge_codex"
 
 
+def _is_codex_module(name: str) -> bool:
+    return name.startswith(CODEX_TEST_MODULES)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def codex_run_has_a_home_of_its_own(
+    request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
+) -> Iterator[None]:
+    """A test run that includes a test of the Codex adapter has a stand-in home throughout.
+
+    ``HOME``, ``USERPROFILE`` and ``CODEX_HOME`` are folders of the tests from the run's
+    first test to its last, not for the length of each Codex test: a fixture of a wider
+    scope, or a thread that a test left behind and that runs after it, would otherwise have
+    the runner's. The review of pull request 174 found both starting a program with the
+    runner's home.
+    """
+    from agent_bridge_codex_support import HOME_VARIABLES
+
+    names = {
+        getattr(getattr(item, "module", None), "__name__", "")
+        for item in request.session.items
+    }
+    if not any(_is_codex_module(name) for name in names):
+        yield
+        return
+    home = tmp_path_factory.mktemp("process-home")
+    with pytest.MonkeyPatch.context() as patch:
+        for name in HOME_VARIABLES:
+            patch.setenv(name, str(home))
+        yield
+
+
 @pytest.fixture(autouse=True)
 def codex_tests_start_only_the_fake(
     request: pytest.FixtureRequest,
@@ -37,43 +68,19 @@ def codex_tests_start_only_the_fake(
 ) -> None:
     """The tests of the Codex adapter can neither find nor start a program of the runner's.
 
-    Every program this process starts goes through ``subprocess.Popen``, which is replaced
-    here by a check (``start_is_allowed``): the test interpreter, a file under the tests'
-    temporary folder, or one of the two system tools the process layer reads the process
-    table with. The real ``codex`` on a developer's ``PATH`` or in an installer's folder is
-    none of those, so a test that would run it fails instead. The process's own ``HOME`` is a
-    folder of the tests as well. The review of pull request 174 saw a test run the real
-    ``codex`` under a deliberate break, writing into the home it was given.
+    Every route by which this interpreter starts a program checks it first
+    (``refuse_other_starts``, which lists the routes): the test interpreter, a file under the
+    tests' temporary folder, or one of the two system tools the process layer reads the
+    process table with. The real ``codex`` on a developer's ``PATH`` or in an installer's
+    folder is none of those, so a test that would run it fails instead. A child of the test
+    interpreter is not checked; it has the stand-in home of ``codex_run_has_a_home_of_its_own``
+    and nothing more. The review of pull request 174 saw a test run the real ``codex`` under
+    a deliberate break, writing into the home it was given.
 
     It applies to the test modules whose names begin ``test_agent_bridge_codex``.
     """
-    if not request.module.__name__.startswith(CODEX_TEST_MODULES):
+    if not _is_codex_module(request.module.__name__):
         return
-    import subprocess
+    from agent_bridge_codex_support import refuse_other_starts
 
-    from agent_bridge_codex_support import (
-        HOME_VARIABLES,
-        start_is_allowed,
-    )
-
-    base = tmp_path_factory.getbasetemp()
-    home = tmp_path_factory.mktemp("process-home")
-    for name in HOME_VARIABLES:
-        monkeypatch.setenv(name, str(home))
-
-    real_init: Any = subprocess.Popen.__init__
-
-    def guarded(self: Any, args: Any, *rest: Any, **options: Any) -> None:
-        first = (
-            args if isinstance(args, str | bytes | os.PathLike) else next(iter(args))
-        )
-        program = os.fsdecode(first)
-        if not start_is_allowed(program, base):
-            raise AssertionError(
-                f"a test of the Codex adapter tried to start {program}, which is "
-                "neither the test interpreter, a file under the tests' folder, "
-                "nor a system tool the process layer uses"
-            )
-        real_init(self, args, *rest, **options)
-
-    monkeypatch.setattr(subprocess.Popen, "__init__", guarded)
+    refuse_other_starts(monkeypatch, tmp_path_factory.getbasetemp())

@@ -10,21 +10,35 @@ account's home is the one thing these tests must never reach (the review of pull
 
 * the environment the fake gets has a ``PATH`` with nothing in it, and a ``HOME`` and a
   ``CODEX_HOME`` inside the test's folder (``isolated_environment``);
-* the tests of the Codex adapter run with the test process's own ``HOME`` in a folder of the
-  tests as well, and with ``subprocess.Popen``, through which every program this process
-  starts goes, refusing any program but the test interpreter, one under the tests' temporary
-  folder, and the process layer's ``ps`` and ``sysctl`` (``codex_tests_start_only_the_fake``
-  in ``conftest.py``, which uses ``start_is_allowed``);
+* a run that includes a test of the Codex adapter has the test process's own ``HOME`` (and
+  ``USERPROFILE`` and ``CODEX_HOME``) in a folder of the tests from its first test to its
+  last, so that a fixture of a wider scope or a thread a test left behind has it too; and
+  every route by which this interpreter starts a program refuses any program but the test
+  interpreter, one under the tests' temporary folder, and the process layer's ``ps`` and
+  ``sysctl`` (``codex_tests_start_only_the_fake`` in ``conftest.py``, which uses
+  ``refuse_other_starts``);
 * ``test_agent_bridge_codex_isolation.py`` tests both, including that a ``codex`` found by
   every route of the adapter's search is refused.
+
+**What is refused:** ``subprocess.Popen`` (so ``subprocess.run`` and asyncio's subprocesses
+too), whether the program is the first argument or ``executable=``; ``os.posix_spawn`` and
+``os.posix_spawnp``; ``os.system``; the ``os.spawn*`` family; and the ``os.exec*`` family
+(from a forked child, which then ends). **What is not:** a child of the test interpreter
+(``multiprocessing``, an interpreter the test starts and its own code) is not guarded, and
+neither is a program found through the user database (``pwd.getpwuid(...).pw_dir``,
+``~user``), which gives the account's home whatever ``HOME`` says. A child inherits the
+stand-in home, and that is all that stops it.
 """
 
 import json
+import os
+import subprocess
 import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
+import pytest
 from agent_bridge_contract import Stream, secrets, spec, turn
 from agent_bridge_process_support import ON_WINDOWS, Cleanup, runtime_environment
 from test_agent_bridge_host import make_host
@@ -88,6 +102,8 @@ def start_is_allowed(program: str | Path, tests_folder: Path) -> bool:
     text = str(program)
     if text in PROCESS_LAYER_TOOLS:
         return True
+    if os.sep not in text and (os.altsep is None or os.altsep not in text):
+        return False  # a bare name is left to the PATH, which may hold the runner's program
     interpreter = Path(sys.executable)
     try:
         resolved = Path(text).resolve()
@@ -96,6 +112,90 @@ def start_is_allowed(program: str | Path, tests_folder: Path) -> bool:
         )
     except OSError:
         return False
+
+
+def refuse_other_starts(monkeypatch: pytest.MonkeyPatch, tests_folder: Path) -> None:
+    """Make every route by which this interpreter starts a program check ``start_is_allowed``.
+
+    The module's docstring says which routes: ``subprocess.Popen`` (the first argument and
+    ``executable=``), ``os.posix_spawn``, ``os.posix_spawnp``, ``os.system``, the
+    ``os.spawn*`` family and the ``os.exec*`` family. In a forked child the exec family ends
+    the child (code 126) instead of raising, since an exception there would go on running
+    the test in the child.
+    """
+    refused = (
+        "a test of the Codex adapter tried to start {program} by {route}, which is "
+        "neither the test interpreter, a file under the tests' folder, nor a system "
+        "tool the process layer uses"
+    )
+    main_process = os.getpid()
+
+    def check(program: Any, route: str, *, exec_family: bool = False) -> None:
+        text = os.fsdecode(program)
+        if start_is_allowed(text, tests_folder):
+            return
+        message = refused.format(program=text, route=route)
+        if exec_family and os.getpid() != main_process:
+            os.write(2, (message + "\n").encode())
+            os._exit(126)
+        raise AssertionError(message)
+
+    real_init: Any = subprocess.Popen.__init__
+
+    def popen(self: Any, args: Any, *rest: Any, **options: Any) -> None:
+        first = (
+            args if isinstance(args, str | bytes | os.PathLike) else next(iter(args))
+        )
+        check(first, "subprocess.Popen")
+        executable = options.get("executable")
+        if executable is None and len(rest) >= 2:
+            executable = rest[1]  # Popen(args, bufsize, executable, ...)
+        if executable is not None:
+            check(executable, "subprocess.Popen(executable=)")
+        real_init(self, args, *rest, **options)
+
+    monkeypatch.setattr(subprocess.Popen, "__init__", popen)
+
+    def refuse_system(command: Any) -> int:
+        raise AssertionError(
+            refused.format(program=os.fsdecode(command), route="os.system")
+        )
+
+    monkeypatch.setattr(os, "system", refuse_system)
+
+    def wrap(name: str, route: str, *, exec_family: bool = False) -> None:
+        real = getattr(os, name, None)
+        if real is None:  # not on this system
+            return
+
+        def guarded(program: Any, *args: Any, **options: Any) -> Any:
+            check(program, route, exec_family=exec_family)
+            return real(program, *args, **options)
+
+        monkeypatch.setattr(os, name, guarded)
+
+    for name in ("posix_spawn", "posix_spawnp"):
+        wrap(name, f"os.{name}")
+    for name in ("spawnv", "spawnve", "spawnvp", "spawnvpe"):
+        # spawn*(mode, file, ...): the program is the second argument
+        real_spawn = getattr(os, name, None)
+        if real_spawn is None:
+            continue
+
+        def guarded_spawn(
+            mode: int,
+            program: Any,
+            *args: Any,
+            _real: Any = real_spawn,
+            _name: str = name,
+            **options: Any,
+        ) -> Any:
+            check(program, f"os.{_name}")
+            return _real(mode, program, *args, **options)
+
+        monkeypatch.setattr(os, name, guarded_spawn)
+    for name in ("execv", "execve", "execvp", "execvpe"):
+        wrap(name, f"os.{name}", exec_family=True)
 
 
 def environment_is_isolated(env: Mapping[str, str], tmp_path: Path) -> bool:
