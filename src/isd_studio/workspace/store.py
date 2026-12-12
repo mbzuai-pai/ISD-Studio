@@ -511,6 +511,9 @@ def _read_connection(path: Path, *, needs_content: bool = False) -> sqlite3.Conn
         if log_file.exists() and log_file.stat().st_size > 0:
             raise
         return _connect_read(_uri(path, "ro") + "&immutable=1")
+    except BaseException:
+        db.close()  # "malformed" is not an OperationalError: the handle must not outlive it
+        raise
     return db
 
 

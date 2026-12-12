@@ -2711,6 +2711,37 @@ def test_a_log_that_cannot_be_copied_is_kept_whole_when_a_snapshot_can_be_held(
     assert "is kept in" in caplog.text and "could not be kept" not in caplog.text
 
 
+def test_a_read_connection_that_fails_on_its_first_read_is_closed(
+    folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A database that SQLite finds damaged ("malformed") raised a ``DatabaseError`` that is
+    not an ``OperationalError``, and the handle was left open until the garbage collector
+    came: the owner's switch to WAL, in the same process, then failed with "database is
+    locked". Found by the case of note 4."""
+    ProjectStore.open_owner(folder, lock).close()
+    opened: list[sqlite3.Connection] = []
+
+    class Failing(sqlite3.Connection):
+        def execute(self, sql: str, *args: Any) -> sqlite3.Cursor:
+            if sql == "PRAGMA schema_version":
+                raise sqlite3.DatabaseError("database disk image is malformed")
+            return super().execute(sql, *args)
+
+    def connect(uri: str) -> sqlite3.Connection:
+        db = sqlite3.connect(
+            uri, uri=True, timeout=10, isolation_level=None, factory=Failing
+        )
+        opened.append(db)
+        return db
+
+    monkeypatch.setattr(store_module, "_connect_read", connect)
+    with pytest.raises(sqlite3.DatabaseError):
+        store_module._read_connection(db_path(folder))
+    assert len(opened) == 1
+    with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+        opened[0].cursor()
+
+
 def test_a_commit_is_synced_before_it_is_acknowledged_in_either_journal_mode(
     folder: Path, tmp_path: Path, lock: OwnerLock
 ) -> None:
