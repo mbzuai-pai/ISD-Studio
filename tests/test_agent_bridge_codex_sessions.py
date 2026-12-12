@@ -579,22 +579,36 @@ async def test_the_answer_of_discover_is_kept_for_a_few_seconds(
 
 
 @scenario
-async def test_a_thread_the_runtime_no_longer_holds_is_refused_on_resume(
+async def test_a_thread_the_runtime_holds_no_record_of_is_started_again_on_resume(
     tmp_path: Path,
 ) -> None:
-    adapter = FakeCodex(tmp_path).adapter
-    with pytest.raises(AdapterError, match="no longer holds"):
-        await adapter.resume(
-            "00000000-0000-4000-8000-000000000000", spec(tmp_path), secrets()
-        )
+    # Codex answers "no rollout found" for a thread that never had a turn and for one that
+    # was deleted, and a new service cannot tell which: a new thread takes its place, and
+    # the session reports its ID and says so (N1; tests/test_agent_bridge_codex_threads.py)
+    fake = FakeCodex(tmp_path)
+    gone = "00000000-0000-4000-8000-000000000000"
+    info = await fake.adapter.resume(gone, spec(tmp_path), secrets())
+    try:
+        assert info.native_id != gone
+        (resume,) = fake.received("thread/resume")
+        assert resume["threadId"] == gone
+        assert len(fake.received("thread/start")) == 1
+    finally:
+        await fake.adapter.close(info.session_id)
+        cleanup(fake)
 
 
 @scenario
 async def test_native_sessions_are_the_threads_of_the_project_folder(
     tmp_path: Path,
 ) -> None:
-    fake, adapter, info, _stream = await opened(tmp_path)
+    fake, adapter, info, stream = await opened(tmp_path)
     try:
+        # Codex lists a thread once it has a record, which it writes at the first turn
+        assert await adapter.native_sessions(tmp_path) == []
+        fake.next_turn_says("one")
+        await adapter.send(info.session_id, turn("a", "m1"))
+        await stream.whole_turn()
         found = await adapter.native_sessions(tmp_path)
         assert [s["native_id"] for s in found] == [info.native_id]
         assert await adapter.native_sessions(tmp_path / "elsewhere") == []
@@ -605,8 +619,11 @@ async def test_native_sessions_are_the_threads_of_the_project_folder(
 
 @scenario
 async def test_a_fork_is_a_new_thread_of_its_own_session(tmp_path: Path) -> None:
-    fake, adapter, info, _stream = await opened(tmp_path)
+    fake, adapter, info, stream = await opened(tmp_path)
     try:
+        fake.next_turn_says("one")
+        await adapter.send(info.session_id, turn("a", "m1"))
+        await stream.whole_turn()  # a thread with no turn has no record to fork
         forked = await adapter.fork(info.native_id, spec(tmp_path), secrets())
         assert forked.native_id != info.native_id
         assert forked.session_id != info.session_id

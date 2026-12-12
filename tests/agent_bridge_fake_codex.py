@@ -18,6 +18,10 @@ Everything it needs comes from the environment of the process:
     what the request asks and does not say so (``turn/interrupt`` ends the turn, and the
     caller is not told); with ``NEVER`` it does not even do that (the request is only
     logged). Codex 0.160.1 answers every request, but a stuck app-server would not.
+``FAKE_CODEX_NEVER_ONCE``
+    Like ``NEVER`` for the first time the methods are asked of any process of the state
+    folder, then answered as usual: a request that timed out once, and the next one that is
+    answered.
 ``FAKE_CODEX_LEAVE_COMMANDS``
     On a clean exit (a closed input, ``SIGTERM``) leave the commands it started running:
     the app-server of the review's runs of 0.160.1 did not end a command that had yielded.
@@ -213,6 +217,11 @@ class Server:
             return
         if str(method) in listed("FAKE_CODEX_NEVER"):
             return  # logged, not acted on, not answered
+        if str(method) in listed("FAKE_CODEX_NEVER_ONCE") and STATE is not None:
+            marker = STATE / f"never-once-{str(method).replace('/', '-')}"
+            if not marker.exists():
+                marker.write_text("asked")
+                return
         slow = dict(
             pair.split("=", 1)
             for pair in os.environ.get("FAKE_CODEX_SLOW", "").split(",")
@@ -352,7 +361,9 @@ class Server:
                 "data": [
                     {**t, "id": tid}
                     for tid, t in threads().items()
-                    if cwd in (None, t.get("cwd"))
+                    # Codex lists a thread that has a record, which it writes at the
+                    # thread's first turn (0.160.1)
+                    if t.get("rollout") and cwd in (None, t.get("cwd"))
                 ],
                 "nextCursor": None,
             }
@@ -377,17 +388,27 @@ class Server:
         store = threads()
         if method == "thread/start":
             thread_id = new_id()
-            store[thread_id] = {"cwd": params.get("cwd"), "model": params.get("model")}
+            # Codex 0.160.1 writes a thread's record, its "rollout", at the thread's first
+            # turn: a thread that has had none cannot be resumed or forked
+            store[thread_id] = {
+                "cwd": params.get("cwd"),
+                "model": params.get("model"),
+                "rollout": False,
+            }
         elif method == "thread/resume":
             thread_id = params["threadId"]
-            if thread_id not in store:
+            if not store.get(thread_id, {}).get("rollout"):
                 raise RpcFailure(f"no rollout found for thread id {thread_id}")
         else:
             source = params["threadId"]
-            if source not in store:
+            if not store.get(source, {}).get("rollout"):
                 raise RpcFailure(f"no rollout found for thread id {source}")
             thread_id = new_id()
-            store[thread_id] = {**store[source], "forkedFromId": source}
+            store[thread_id] = {
+                **store[source],
+                "forkedFromId": source,
+                "rollout": True,  # a fork copies its source's record
+            }
         save_threads(store)
         self.thread_id = thread_id
         if os.environ.get("FAKE_CODEX_HELPER") and not self.helper_started:
@@ -421,6 +442,10 @@ class Server:
                 text = part.get("text", "")
                 break
         steps = next_script() or [{"say": f"echo: {text}"}]
+        store = threads()
+        if self.thread_id in store and not store[self.thread_id].get("rollout"):
+            store[self.thread_id]["rollout"] = True  # written at the first turn
+            save_threads(store)
         self.turn_id = new_id()
         self.interrupted = asyncio.Event()
         turn: Json = {

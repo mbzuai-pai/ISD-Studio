@@ -208,7 +208,12 @@ class AdapterContract:
     async def test_a_session_resumes_and_forks_what_the_runtime_holds(
         self, tmp_path: Path
     ) -> None:
-        _, adapter, info, _ = await self.open(tmp_path)
+        harness, adapter, info, stream = await self.open(tmp_path)
+        # a runtime keeps a session that has had a turn (Codex writes the thread's record
+        # at the first one): a session that had none has nothing to resume
+        harness.next_turn_says("something to keep")
+        await adapter.send(info.session_id, turn("hello"))
+        await stream.whole_turn()
         await adapter.close(info.session_id)
         resumed = await adapter.resume(info.native_id, spec(tmp_path), secrets())
         assert resumed.native_id == info.native_id

@@ -209,6 +209,11 @@ class CodexSession:
         self.queued: dict[str, Any] = {}  # model and effort
         self.queued_policy: ExecutionPolicy | None = None
         self.restart_needed = False  # the process ended; the next message starts one
+        # Codex 0.160.1 writes a thread's record at its first turn, and cannot resume a
+        # thread that has none: "no rollout found". So the session remembers whether a
+        # turn was asked for and whether Codex answered it.
+        self._turn_asked = False  # a turn/start was sent on this thread
+        self._turn_confirmed = False  # Codex answered one, or reported a turn started
         self.info: SessionInfo | None = None
         self.closing = False
         self.closed = False
@@ -415,20 +420,43 @@ class CodexSession:
             config = settings.thread_config(
                 self.spec, self.root, servers=self._servers, user_servers=user_servers
             )
-            params = settings.thread_params(
-                self.spec,
-                self.root,
-                config,
-                thread_id=None if mode == "start" else thread_id,
-                fork=mode == "fork",
-            )
+
+            def params_for(how: str) -> Json:
+                return settings.thread_params(
+                    self.spec,
+                    self.root,
+                    config,
+                    thread_id=None if how == "start" else thread_id,
+                    fork=how == "fork",
+                )
+
+            # A thread that has had no turn has no record to resume (N1). Within this
+            # session's own life that is known: a restart starts a new thread. After a
+            # service restart it is not (a deleted thread says the same), so the resume is
+            # tried and, on "no rollout found", a new thread is started.
+            again: str | None = None  # the thread that a new one replaced
+            nothing_lost = False  # no turn was ever asked of that thread
+            if mode == "resume" and not first and not self._turn_asked:
+                again, mode, nothing_lost = self.native_id, "start", True
             method = {
                 "start": "thread/start",
                 "resume": "thread/resume",
                 "fork": "thread/fork",
             }[mode]
             self._not_closing()
-            started = await server.request(method, params)
+            try:
+                started = await server.request(method, params_for(mode))
+            except RpcError as error:
+                if not (
+                    mode == "resume"
+                    and _no_record(error)
+                    and (first or not self._turn_confirmed)
+                ):
+                    raise
+                self._not_closing()
+                again, mode = thread_id, "start"
+                nothing_lost = not first and not self._turn_asked
+                started = await server.request("thread/start", params_for("start"))
             self._not_closing()
             thread = started.get("thread") or {}
             if not isinstance(thread.get("id"), str):
@@ -442,6 +470,10 @@ class CodexSession:
             raise
         self.restart_needed = False
         self._thread_policy = self.policy
+        # what the thread now has: a resumed one has its record; a new one has none until
+        # its first turn; a fork's is not known to
+        self._turn_asked = mode != "start"
+        self._turn_confirmed = mode == "resume"
         self._watch_link(link)
         if first:
             now = self.ctx.clock()
@@ -461,8 +493,39 @@ class CodexSession:
             )
             self.state = "idle"
             self._runtime_notice(config_read, started, await self._mcp_status(server))
+            if again is not None:
+                self._thread_started_again(again, nothing_lost)
         else:
+            if again is not None:
+                self._thread_started_again(again, nothing_lost)
             self._settle_state(self._marker("resumed", thread=self.native_id))
+
+    def _thread_started_again(self, previous: str | None, nothing_lost: bool) -> None:
+        """A new thread took the place of one that Codex has no record of (N1).
+
+        The core keeps the session's ID; ``native_id`` is the new thread's, which the
+        runtime's own resume needs from now on.
+        """
+        message = (
+            "Codex writes a thread's record at its first turn, and this session had "
+            "not had one, so the thread could not be resumed. A new thread was started "
+            "in its place; nothing was lost."
+            if nothing_lost
+            else "Codex holds no record of this session's thread: it had no turn, or it "
+            "was deleted. A new thread was started in its place, without any earlier "
+            "conversation."
+        )
+        self._emit(
+            "notice",
+            raw=self._marker("thread-started-again", thread=self.native_id),
+            data={
+                "code": "thread-started-again",
+                "message": message,
+                "native_id": self.native_id,
+                "previous_native_id": previous,
+                "nothing_lost": nothing_lost,
+            },
+        )
 
     def _not_closing(self) -> None:
         if self.closed or self.closing:
@@ -629,6 +692,7 @@ class CodexSession:
             assert link is not None
             server = self._server(link)
             self._apply_queued()
+            self._turn_asked = True  # asked, whether or not Codex answers
             try:
                 started = await server.request(
                     "turn/start",
@@ -652,6 +716,7 @@ class CodexSession:
             turn_id = str((started.get("turn") or {}).get("id") or "")
             if not turn_id:
                 raise AdapterError("Codex started a turn without an ID")
+            self._turn_confirmed = True
             self._note_turn(turn_id)
             return turn_id
 
@@ -768,6 +833,7 @@ class CodexSession:
         if not turn_id or turn_id in self._announced:
             return
         self._announced.add(turn_id)
+        self._turn_confirmed = self._turn_asked = True
         self.turn_id = turn_id
         self._turn_over.clear()
         self._emit(
@@ -1465,14 +1531,18 @@ def _item_of(params: Json) -> str | None:
     return str(value) if value else None
 
 
+def _no_record(error: RpcError) -> bool:
+    """Codex has no record of the thread: it never had a turn, or it was deleted."""
+    text = error.message.lower()
+    return "not found" in text or "no rollout" in text
+
+
 def _reason(error: Exception, doing: str) -> str:
     if isinstance(error, TimeoutError):
         return f"Codex did not answer during {doing}"
     if isinstance(error, RpcError):
         text = error.message
-        if doing in ("resume", "fork") and (
-            "not found" in text.lower() or "no rollout" in text.lower()
-        ):
+        if doing in ("resume", "fork") and _no_record(error):
             return "the runtime no longer holds that session"
         return f"Codex refused {error.method}: {text}"
     return f"the Codex process ended during {doing}"
