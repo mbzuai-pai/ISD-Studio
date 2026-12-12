@@ -54,7 +54,7 @@ function memory(): StorageLike & { map: Map<string, string> } {
 }
 
 test.describe("the five windows of the table", () => {
-	test("1360 × 860, the new default: wide, canvas 664, and the inspector pushes so that the viewer keeps 364", () => {
+	test("1360 × 860, the new default: wide, canvas 664, and the inspector pushes: the canvas keeps 364 beside it", () => {
 		const shown = at(1360, 860, { inspectorOpen: true });
 		expect(shown.band).toBe("wide");
 		expect(shown.rail.width).toBe(48);
@@ -316,7 +316,7 @@ test.describe("every boundary", () => {
 		});
 	});
 
-	test("the inspector pushes while the viewer keeps 360 and not a pixel less", () => {
+	test("the inspector pushes while the canvas keeps 360 beside it and not a pixel less", () => {
 		// 960: canvas 512; a 152 px inspector is not offered, so find the window where canvas − 300 is 360.
 		const exact = at(1360 - 4, 860, { inspectorOpen: true });
 		expect(exact.canvas.width).toBe(660);

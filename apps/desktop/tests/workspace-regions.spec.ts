@@ -26,12 +26,17 @@ const topbar = (page: Page) => region(page, "topbar");
 const button = (page: Page, name: string | RegExp) =>
 	topbar(page).getByRole("button", { name, exact: typeof name === "string" });
 
-/** Where focus is: the region it is in, and a name for the element. */
 /** The Agent half of the Canvas | Agent switch, and not the agent panel's own buttons. */
 const agentPart = (page: Page) =>
 	page
 		.getByRole("group", { name: "Canvas or agent" })
 		.getByRole("button", { name: /^Agent/ });
+
+/** The inspector's toggle: in the toolbar of the viewer, in the tab group it belongs to. */
+const inspectorToggle = (page: Page) =>
+	page.locator('[data-tab-group] [data-toggle="inspector"]');
+
+/** Where focus is: the region it is in, and a name for the element. */
 
 async function focusAt(page: Page) {
 	return page.evaluate(() => {
@@ -63,16 +68,29 @@ test.describe("toggles for the sidebar, the dock, the inspector and the agent pa
 		},
 	] as const;
 
-	test("pressed-state buttons in the top bar, named for the region they open", async ({
+	test("pressed-state buttons, named for the region they open: three in the top bar, and the inspector's in the viewer's toolbar", async ({
 		page,
 	}) => {
 		await openShell(page, { width: 1360, height: 860 });
 		for (const t of toggles) {
-			const el = button(page, t.label);
+			const el =
+				t.name === "inspector" ? inspectorToggle(page) : button(page, t.label);
 			await expect(el, t.name).toBeVisible();
 			await expect(el, t.name).toHaveAttribute("aria-pressed", String(t.on));
 			await expect(el, t.name).toHaveAttribute("data-toggle", t.name);
+			await expect(el, t.name).toHaveAccessibleName(t.label);
 		}
+		// The top bar has three; the inspector's is not among them.
+		await expect(topbar(page).locator("[data-toggle]")).toHaveCount(3);
+		await expect(topbar(page).locator('[data-toggle="inspector"]')).toHaveCount(
+			0,
+		);
+		// It is in the viewer's toolbar, which is above the viewer's body and in its tab group.
+		const group = page.locator("[data-tab-group]");
+		await expect(group.locator('[data-toggle="inspector"]')).toHaveCount(1);
+		const at = await inspectorToggle(page).boundingBox();
+		const body = await page.locator("[data-viewer-body]").boundingBox();
+		expect((at?.y ?? 0) + (at?.height ?? 0)).toBeLessThanOrEqual(body?.y ?? 0);
 	});
 
 	for (const t of toggles) {
@@ -80,7 +98,8 @@ test.describe("toggles for the sidebar, the dock, the inspector and the agent pa
 			page,
 		}) => {
 			await openShell(page, { width: 1360, height: 860 });
-			const el = button(page, t.label);
+			const el =
+				t.name === "inspector" ? inspectorToggle(page) : button(page, t.label);
 			const shown = async () => (await box(page, t.name)) !== null;
 			expect(await shown()).toBe(t.on);
 			await el.click();
@@ -98,6 +117,49 @@ test.describe("toggles for the sidebar, the dock, the inspector and the agent pa
 			expect(await windowScrolls(page)).toEqual({ x: 0, y: 0 });
 		});
 	}
+
+	test("the inspector's toggle focuses the viewer's tab group, whether or not the pointer focused the button", async ({
+		page,
+	}) => {
+		await openShell(page, { width: 1360, height: 860 });
+		// Focus is elsewhere: in the agent panel's composer. WebKit does not focus a button that a pointer presses, so the click is
+		// delivered without focusing it.
+		await page.getByLabel("Stand-in composer").focus();
+		await inspectorToggle(page).dispatchEvent("click");
+		await expect(region(page, "inspector")).toBeVisible();
+		await expect(inspectorToggle(page)).toBeFocused();
+		expect(
+			await page.evaluate(() =>
+				Boolean(document.activeElement?.closest("[data-tab-group]")),
+			),
+		).toBe(true);
+		// And closing it does the same.
+		await page.getByLabel("Stand-in composer").focus();
+		await inspectorToggle(page).dispatchEvent("click");
+		await expect(region(page, "inspector")).toBeHidden();
+		await expect(inspectorToggle(page)).toBeFocused();
+	});
+
+	test("with no viewer open the key has nothing to open", async ({ page }) => {
+		await openShell(page, { width: 1360, height: 860, holds: "start" });
+		await expect(inspectorToggle(page)).toHaveCount(0);
+		await page.keyboard.press(`${MOD}+I`);
+		expect(await box(page, "inspector")).toBeNull();
+		expect((await storedLayout(page))?.inspectorOpen ?? false).toBe(false);
+	});
+
+	test("with no inspector view there is no toggle in the toolbar", async ({
+		page,
+	}) => {
+		await openShell(page, {
+			width: 1360,
+			height: 860,
+			hosted: ["sidebar", "dock", "agent"],
+		});
+		await expect(inspectorToggle(page)).toHaveCount(0);
+		await page.keyboard.press(`${MOD}+I`);
+		expect(await box(page, "inspector")).toBeNull();
+	});
 
 	test("a region that is closed takes no room, and comes back with the size it had", async ({
 		page,

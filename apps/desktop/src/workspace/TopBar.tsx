@@ -1,31 +1,13 @@
 // The top bar (docs/design/design-system.md, section 4): 40 px, on the ground. The project switcher and the search and
 // command field are the host's (piece C builds the field); the shell draws the toggles, the Canvas | Agent switch below
 // 868 px, and the one menu button the bar is left with when the window is narrow.
-import {
-	Menu as MenuIcon,
-	MessageSquare,
-	PanelBottom,
-	PanelLeft,
-	PanelRight,
-} from "lucide-react";
+import { Menu as MenuIcon } from "lucide-react";
 import type { ReactNode } from "react";
-import { Kbd } from "@/components/ui/kbd";
-import { Tooltip } from "@/components/ui/tooltip";
 import { DropdownMenu, type MenuEntry } from "@/design-system/components";
-import { formatShortcut } from "@/design-system/shortcuts";
 import { cn } from "@/lib/utils";
 import type { ToggleRegion } from "./context";
-import { TOGGLE_KEYS } from "./keys";
 import type { Main, ShownLayout } from "./layout";
-
-const toggleInfo = {
-	sidebar: { name: "Sidebar", icon: PanelLeft },
-	dock: { name: "Dock", icon: PanelBottom },
-	inspector: { name: "Inspector", icon: PanelRight },
-	agent: { name: "Agent panel", icon: MessageSquare },
-} as const;
-
-export type ToggleState = { offered: boolean; pressed: boolean };
+import { ToggleButton, type ToggleState } from "./ToggleButton";
 
 export type TopBarProps = {
 	shown: ShownLayout;
@@ -43,42 +25,6 @@ export type TopBarProps = {
 	menuEntries: MenuEntry[];
 	showMenu: boolean;
 };
-
-function Toggle({
-	region,
-	state,
-	onToggle,
-}: {
-	region: ToggleRegion;
-	state: ToggleState;
-	onToggle: (region: ToggleRegion, opener: HTMLElement) => void;
-}) {
-	const { name, icon: Icon } = toggleInfo[region];
-	return (
-		<Tooltip
-			content={name}
-			shortcut={<Kbd>{formatShortcut(TOGGLE_KEYS[region])}</Kbd>}
-			side="bottom"
-		>
-			<button
-				type="button"
-				aria-label={name}
-				aria-pressed={state.pressed}
-				aria-keyshortcuts={TOGGLE_KEYS[region].replace("Mod", "Control")}
-				data-toggle={region}
-				onClick={(event) => onToggle(region, event.currentTarget)}
-				className={cn(
-					"relative inline-flex size-7 shrink-0 items-center justify-center rounded-md text-quiet hover:bg-ink-3 hover:text-chalk",
-					// A toggle that is on has a bar and `aria-pressed`.
-					state.pressed &&
-						"text-chalk after:absolute after:inset-x-1.5 after:-bottom-[3px] after:h-0.5 after:bg-select forced-colors:after:bg-[Highlight]",
-				)}
-			>
-				<Icon aria-hidden className="size-4" />
-			</button>
-		</Tooltip>
-	);
-}
 
 function SwitchPart({
 	label,
@@ -132,7 +78,8 @@ export function TopBar({
 	const { topbar } = shown;
 	const compact = topbar.tier === "compact";
 	// In the narrow layouts the agent panel is the switch's second half, not a toggle.
-	const ordered: ToggleRegion[] = ["sidebar", "dock", "inspector", "agent"];
+	// The inspector's toggle is not here: it is in each viewer's toolbar.
+	const ordered: ToggleRegion[] = ["sidebar", "dock", "agent"];
 	return (
 		<section
 			data-region="topbar"
@@ -178,7 +125,7 @@ export function TopBar({
 								!(region === "agent" && topbar.switch),
 						)
 						.map((region) => (
-							<Toggle
+							<ToggleButton
 								key={region}
 								region={region}
 								state={toggles[region]}

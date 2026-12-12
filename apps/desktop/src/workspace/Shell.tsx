@@ -47,6 +47,7 @@ import {
 	type StorageLike,
 	writeLayout,
 } from "./storage";
+import type { ToggleState } from "./ToggleButton";
 import { TopBar } from "./TopBar";
 import { useWindowSize } from "./useWindowSize";
 import { useViews, type ViewRegistry, viewRegistry } from "./views";
@@ -302,7 +303,9 @@ export function Shell({
 				}
 				return;
 			}
-			// The inspector.
+			// The inspector. Its toggle is in a viewer's toolbar, and it is drawn in a viewer's body: with no viewer open (Start) the key
+			// has nothing to open.
+			if (!root.current?.querySelector("[data-viewer-body]")) return;
 			if (narrow) {
 				if (sheet === "inspector") closeSheet();
 				else {
@@ -485,6 +488,33 @@ export function Shell({
 		};
 	}, [sheet, element]);
 
+	const toggles: Record<ToggleRegion, ToggleState> = useMemo(
+		() => ({
+			sidebar: {
+				offered: hosted.sidebar,
+				pressed:
+					shown.band === "wide" ? stored.sidebarOpen : sheet === "sidebar",
+			},
+			dock: {
+				offered: hosted.dock,
+				pressed: shown.band === "narrow" ? sheet === "dock" : stored.dockOpen,
+			},
+			inspector: {
+				offered: hosted.inspector,
+				pressed:
+					shown.band === "narrow"
+						? sheet === "inspector"
+						: stored.inspectorOpen,
+			},
+			agent: {
+				offered: hosted.agent,
+				pressed:
+					shown.band === "narrow" ? shown.main === "agent" : stored.agentOpen,
+			},
+		}),
+		[hosted, shown.band, shown.main, stored, sheet],
+	);
+
 	const api: ShellApi = useMemo(
 		() => ({
 			shown,
@@ -497,7 +527,8 @@ export function Shell({
 					update({ main: "canvas" });
 				closeSheet();
 			},
-			toggle: (region) => toggle(region, null),
+			toggle: (region, opener) => toggle(region, opener ?? null),
+			toggles,
 			setMain,
 			resetLayout: reset,
 			setAgentSide: (side) => update({ agentSide: side }),
@@ -510,6 +541,7 @@ export function Shell({
 			sheet,
 			closeSheet,
 			toggle,
+			toggles,
 			setMain,
 			reset,
 			update,
@@ -828,18 +860,6 @@ export function Shell({
 		...(compact
 			? ([
 					{ type: "separator", id: "sep-toggles" },
-					...(hosted.inspector
-						? [
-								{
-									id: "inspector",
-									type: "check" as const,
-									label: "Inspector",
-									shortcut: TOGGLE_KEYS.inspector,
-									checked: sheet === "inspector",
-									onCheckedChange: () => toggle("inspector", null),
-								},
-							]
-						: []),
 					...(hosted.dock
 						? [
 								{
@@ -855,31 +875,6 @@ export function Shell({
 				] as MenuEntry[])
 			: []),
 	];
-
-	const toggles: Record<ToggleRegion, { offered: boolean; pressed: boolean }> =
-		{
-			sidebar: {
-				offered: hosted.sidebar,
-				pressed:
-					shown.band === "wide" ? stored.sidebarOpen : sheet === "sidebar",
-			},
-			dock: {
-				offered: hosted.dock,
-				pressed: shown.band === "narrow" ? sheet === "dock" : stored.dockOpen,
-			},
-			inspector: {
-				offered: hosted.inspector,
-				pressed:
-					shown.band === "narrow"
-						? sheet === "inspector"
-						: stored.inspectorOpen,
-			},
-			agent: {
-				offered: hosted.agent,
-				pressed:
-					shown.band === "narrow" ? shown.main === "agent" : stored.agentOpen,
-			},
-		};
 
 	return (
 		<ShellContext.Provider value={{ ...api, inspector: inspectorEl || null }}>

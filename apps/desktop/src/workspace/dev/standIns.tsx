@@ -15,6 +15,7 @@ import {
 import { useState } from "react";
 import { clearBottom, clearX } from "../clearance";
 import { useShell, ViewerBody } from "../context";
+import { InspectorToggle } from "../InspectorToggle";
 import type { StatusItem } from "../StatusBar";
 import type { View, ViewRegion, ViewRegistry } from "../views";
 
@@ -188,6 +189,8 @@ export function ViewerStandIn() {
 	return (
 		<div
 			data-stand-in="Viewer"
+			// The tab group the inspector's toggle in the toolbar belongs to.
+			data-tab-group
 			data-canvas-short={shown.canvas.short || undefined}
 			className="flex min-h-0 flex-1 flex-col"
 		>
@@ -218,6 +221,10 @@ export function ViewerStandIn() {
 					placeholder="Stand-in editor"
 					className="h-6 w-24 rounded-sm border border-line-2 bg-ink-3 px-1 text-xs"
 				/>
+				{/* Every viewer's toolbar has the inspector's toggle, at its end. */}
+				<span className="ml-auto flex items-center">
+					<InspectorToggle />
+				</span>
 			</div>
 			<ViewerBody>
 				<div data-viewer-scroll className="focus-room h-full overflow-auto">

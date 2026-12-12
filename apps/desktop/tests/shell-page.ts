@@ -28,6 +28,8 @@ export type OpenOptions = {
 	hosted?: Hosted[];
 	/** The agent panel on the left of the sidebar and the canvas. */
 	agent?: "left";
+	/** What the canvas holds: a viewer (the default) or Start, which has no viewer and so no inspector. */
+	holds?: "start";
 	/** A value to put in the layout's storage before the page loads, by project key. */
 	stored?: Record<string, unknown>;
 };
@@ -44,6 +46,7 @@ export async function openShell(page: Page, options: OpenOptions) {
 		hosted,
 		stored,
 		agent,
+		holds,
 	} = options;
 	await page.setViewportSize({ width, height });
 	if (stored) {
@@ -59,6 +62,7 @@ export async function openShell(page: Page, options: OpenOptions) {
 	if (project) query.set("project", project);
 	if (hosted) query.set("hosted", hosted.join(","));
 	if (agent) query.set("agent", agent);
+	if (holds) query.set("canvas", holds);
 	await page.goto(`/?${query.toString().replace("shell=", "shell")}`);
 	await expect(page.locator("[data-shell]")).toBeVisible({ timeout: 30_000 });
 	await expect(page.locator('[data-region="canvas"]')).toBeVisible();

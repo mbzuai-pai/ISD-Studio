@@ -1,7 +1,7 @@
 // The development page for the workspace shell's frame: `npm run dev`, then open /?shell. Not in the production build.
 //
 // Query: `project` (the project key; default alpha), `hosted` (the regions that have a view, comma separated, from sidebar,
-// inspector, dock and agent; default all), `agent=left`, `theme=light|dark`. `window.shellDev` lets a test register and take
+// inspector, dock and agent; default all), `agent=left`, `canvas=start` (a canvas with no viewer, as Start has), `theme=light|dark`. `window.shellDev` lets a test register and take
 // away the views of a region while the page runs, and read the stored layout.
 import { Settings } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -101,7 +101,13 @@ export function ShellPage() {
 						<Settings aria-hidden className="size-4" />
 					</button>
 				}
-				canvas={<ViewerStandIn />}
+				canvas={
+					query.get("canvas") === "start" ? (
+						<p className="p-4 text-sm text-quiet">Stand-in Start: no viewer</p>
+					) : (
+						<ViewerStandIn />
+					)
+				}
 				composerStrip={
 					<button
 						type="button"

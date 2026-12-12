@@ -89,7 +89,7 @@ test.describe("the five windows of the table", () => {
 		});
 	}
 
-	test("the inspector pushes the viewer at 1360: the viewer keeps 364", async ({
+	test("the inspector pushes at 1360: the canvas keeps 364 beside it", async ({
 		page,
 	}) => {
 		await openShell(page, { width: 1360, height: 860 });

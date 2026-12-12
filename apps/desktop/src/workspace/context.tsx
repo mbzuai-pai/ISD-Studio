@@ -5,6 +5,7 @@ import { createContext, type ReactNode, useContext } from "react";
 import { cn } from "@/lib/utils";
 import { clearanceOf } from "./clearance";
 import type { Main, ShownLayout, StoredLayout } from "./layout";
+import type { ToggleState } from "./ToggleButton";
 
 export type SheetName = "sidebar" | "inspector" | "dock";
 export type ToggleRegion = "sidebar" | "dock" | "inspector" | "agent";
@@ -19,8 +20,10 @@ export type ShellApi = {
 	closeSheet: () => void;
 	/** A resource was opened from a sheet: the sheet closes, and Canvas is shown if Agent was (below 868 px). */
 	resourceOpened: () => void;
-	/** The same as the toggle in the top bar and its key. */
-	toggle: (region: ToggleRegion) => void;
+	/** The same as the region's toggle and its key. `opener` is the control that was pressed, where focus returns to. */
+	toggle: (region: ToggleRegion, opener?: HTMLElement | null) => void;
+	/** Whether each region has a view, and whether it is open (a sheet shows as pressed while it is open). */
+	toggles: Record<ToggleRegion, ToggleState>;
 	/** Below 868 px, show Canvas or Agent. */
 	setMain: (main: Main) => void;
 	/** `Reset layout`: forget what the person set for this project. The command field calls it (piece C). */
