@@ -58,11 +58,16 @@ which a write does not change, and there it is no help.) Other bytes, another fi
 path, or none, and a lock that is no longer
 held make the owner write nothing more and report the project read-only
 (:class:`StoreReadOnly`); it can still read. When a file that was replaced is closed, the
-owner's ``-wal`` is moved aside (``studio.sqlite3-wal.replaced-<UTC time>``) and never
-checkpointed into it: a snapshot is held across the close so that SQLite, which checkpoints
-when its last connection closes, does not; where the restored file and the log cannot be
-read together (it has more pages than the owner's) no snapshot can be held, and the log is
-copied aside and emptied instead. An owner that is killed after a restore cannot do this. A reader of
+owner's ``-wal`` is copied aside first (``studio.sqlite3-wal.replaced-<UTC time>``, before
+any other connection is made: SQLite deletes the log when a new connection first reads a
+database of no pages, which an owner's reads do not do, as they refuse a file with no
+content) and never checkpointed into it: a snapshot is held across the close so that SQLite,
+which checkpoints when its last connection closes, does not; where the restored file and the
+log cannot be read together (it has more pages than the owner's) no snapshot can be held, and
+the log is emptied instead. A file that could not be read is looked at again at the close,
+and closes as normal if it can be read and is the owner's. An owner that is killed after a
+restore cannot do this, and the next one sets the log aside if a kept copy has its bytes
+(:class:`StoreLeftHalfClosed`). A reader of
 another process that has the deleted ``-shm`` mapped keeps a stale index until it connects again
 (``ProjectStore``'s readers connect for each call).
 
