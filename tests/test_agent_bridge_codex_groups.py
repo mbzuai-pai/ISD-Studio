@@ -42,6 +42,7 @@ from isd_agent_bridge.codex import session as session_module
 from isd_agent_bridge.process import COMMAND, HELPER, RuntimeProcess
 from isd_agent_bridge.process import groups as groups_module
 from isd_agent_bridge.process import records as records_module
+from isd_agent_bridge.process.commands import UNREADABLE
 
 pytestmark = pytest.mark.skipif(ON_WINDOWS, reason="process groups are POSIX")
 
@@ -623,9 +624,7 @@ async def test_a_close_that_could_not_check_a_group_names_it_and_keeps_its_recor
         )
         assert (await stream.kind("turn.ended")).data["status"] == "failed"
         # the table cannot be read when the session closes
-        monkeypatch.setattr(
-            records_module, "why_not", lambda group: records_module.UNREADABLE
-        )
+        monkeypatch.setattr(records_module, "why_not", lambda group: UNREADABLE)
         await adapter.close(info.session_id)
         notice = await stream.until(
             lambda e: (
