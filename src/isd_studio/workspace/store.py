@@ -1,0 +1,1516 @@
+"""The project store: ``.isd/studio.sqlite3`` (ADR 0003, sections 2, 3 and 5).
+
+One service owns a project (``lock.py``) and writes its store; any other process reads it.
+A ``studio.sqlite3`` that has other names on the disk (a folder copied with hard links) is
+refused, to the owner and to a reader, before anything is written: one database with two
+journals is one of the ways SQLite lists to corrupt it.
+:meth:`ProjectStore.open_owner` needs the held :class:`~isd_studio.workspace.lock.OwnerLock`,
+:meth:`ProjectStore.open_reader` opens read-only and never changes the file.
+
+**What it holds.** ``meta`` (the lineage, the schema's compatibility, ``state_rev``);
+``revisions``, the log, which is never truncated or changed; ``commands``, the result of
+every command, which a retry replays as stored; ``state``, the workspace state with one
+row for each top-level key. Later issues add tables (datasets, artifacts, labels,
+selections, marks, the agent session index) as numbered migrations.
+
+**An older Studio never erases what a newer one wrote.** Rows are updated by column and
+stored JSON by key: ``state`` has a row for each key, so changing ``focus`` leaves
+``selection`` and ``marks`` byte for byte, and a row for a key this Studio does not know
+stays. Inside a key an operation edits the parsed JSON (:meth:`StateChange.edit`), never a
+protocol model, which would drop the fields it does not know. Every migration says the
+lowest schema version that may still write once it is applied (``writers_from``). A Studio
+whose schema is lower opens the project read-only and says why, so it cannot insert a row
+that lacks a column it has never heard of.
+
+**Replacement.** Inside each write transaction (after ``BEGIN IMMEDIATE``, so that nothing
+slips between the check and the write) the owner checks that the file at the path is the one
+it opened (device and inode), that nothing wrote into it, and that no other connection has
+committed to it (``PRAGMA data_version`` does not change for the connection's own commits).
+"Nothing wrote into it" is a size and a modification time that only the owner's own writes
+change; when they differ, the file is compared with what the owner kept from its last write
+(the SHA-256 of all of it in WAL mode, a page's worth with a rollback journal; see below).
+In WAL mode the owner's only write to the file is its checkpoint, and the owner
+makes its own: SQLite's automatic checkpoint is off, the owner checkpoints with truncation
+(it waits 50 ms for the readers that are inside the log when it starts, and not for one that
+holds an older snapshot) when the log has grown by 1,000 pages, and it takes the stamp
+and the digest again after any checkpoint that moved a frame, whatever the stamp says: a file
+system whose times count whole seconds does not move them for a write. Just before a
+checkpoint it looks for a replaced file and writes nothing into one; a write that lands
+between that look and the checkpoint is taken in as the owner's, which no check can prevent.
+A reader's snapshot can keep a checkpoint from finishing: the next try waits until the log has
+grown by another 1,000 pages, so one reader does not cost a checkpoint, and a read of the
+whole store, at every commit. With a rollback journal every commit writes the file, so the
+owner takes the stamp again after each commit and keeps, instead of a hash of the file, its
+header's fingerprint: the change counter, the page count, the size of the file and the SHA-256
+of page 1. Another copy of the store differs in the counter, and a file cut or extended
+differs in the size. **A write that leaves page 1 and the size as they were is not seen**,
+whatever it wrote: a twin (a copy of the same project that made as many commits since)
+written over the owner's, or pages 2 onwards of an older copy written in place
+(:func:`_header_fingerprint` has the measured cases). The same bytes with new times are a
+``touch``, which a sync client or a backup tool does: the stamp is taken again and the owner
+goes on. The stamp is the size, the modification time and the change time, and a difference in
+any of them is a reason to compare, not a verdict: an extended attribute, a permission or a
+touch changes the times and not the bytes. The change time catches an overwrite that keeps the
+size and puts the modification time back, which no program can do to the change time where it
+is finer than a second; on HFS+ it counts whole seconds, and an overwrite in the same second
+as the owner's last write is not seen there. (On Windows ``st_ctime`` is the creation time,
+which a write does not change, and there it is no help.) Other bytes, another file at the
+path, or none, and a lock that is no longer
+held make the owner write nothing more and report the project read-only
+(:class:`StoreReadOnly`); it can still read. When a file that was replaced is closed, the
+owner's ``-wal`` is moved aside (``studio.sqlite3-wal.replaced-<UTC time>``) and never
+checkpointed into it: a snapshot is held across the close so that SQLite, which checkpoints
+when its last connection closes, does not; where the restored file and the log cannot be
+read together (it has more pages than the owner's) no snapshot can be held, and the log is
+copied aside and emptied instead. An owner that is killed after a restore cannot do this. A reader of
+another process that has the deleted ``-shm`` mapped keeps a stale index until it connects again
+(``ProjectStore``'s readers connect for each call).
+
+**Commands.** A command's result is stored with the revision it made, in the same
+transaction (:meth:`Transaction.save_command`), also for one that waited for approval. A
+second use of an ID raises :class:`CommandExists`; the caller reads the stored command and
+replays it.
+
+**Threads.** One lock serialises the owner's writes and holds SQLite's write lock for the
+caller's whole block of :meth:`ProjectStore.transaction` or
+:meth:`ProjectStore.change_state`: prepare outside the block and do no slow work inside it.
+Reads use their own connections: under WAL they do not wait for it, and in the rollback
+journal of a network folder a read waits for a write that is in progress.
+
+**Journal.** WAL, so that readers do not wait. A project in a folder that Studio recognises
+as a network file system uses a rollback journal instead. Both use ``synchronous=FULL``: a
+power cut must not drop a commit whose revision number is then issued again under the
+same lineage, and commits are small and happen at the pace of a person, so each costs one
+sync of the log. On macOS ``fsync`` does not make the drive flush its own cache, so a power
+cut could still lose a commit that was reported as made: the store also sets SQLite's
+``fullfsync`` and ``checkpoint_fullfsync`` (``F_FULLFSYNC``; ``FULL_FLUSH`` turns it off).
+Measured on the internal drive of an Apple-silicon Mac over 200 commits each, the median
+commit takes 4.0 ms and the 95th percentile 5.0 ms in WAL mode, and 12.8 ms and 15.0 ms with
+a rollback journal, against 0.06 and 0.08 ms, and 0.4 and 0.6 ms, without it; the whole test
+suite takes 12 s longer (184 s to 196 s).
+
+**What knowing the file costs.** In WAL mode the owner reads the whole store at open and at
+each checkpoint (the log grows by 1,000 pages between two): 0.37 s a GB with the file in
+memory and 1.3 s when it has to be read from the drive, on that Mac. The commit that
+checkpoints takes that long; at 1 GB the longest of 1,000 commits took 0.38 s, against a
+median of 2.6 ms, and 1,000 commits of 4 KB each made 3 reads of the file. With a rollback
+journal it reads one page: at 1 GB, 50 commits took a median of 8.5 ms and made none, and
+the open took 1 ms, against 372 ms a commit and 1.3 s at open when each hashed the file; a
+network share is slower than the drive in both. Closing an owned store checkpoints the WAL with
+truncation and leaves WAL mode (a reader of a closed WAL store would leave ``-shm`` and
+``-wal`` behind), so that a closed project's state is ``studio.sqlite3`` alone; the next
+owner asks for WAL again.
+"""
+
+import hashlib
+import json
+import logging
+import os
+import re
+import secrets
+import shutil
+import sqlite3
+import stat
+import sys
+import threading
+import time
+from collections.abc import Callable, Iterator
+from contextlib import closing, contextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path, PurePath, PureWindowsPath
+from typing import TYPE_CHECKING, Any, Final
+from urllib.parse import quote
+
+from isd_studio.workspace.durable import sync_file, sync_folder
+from isd_studio.workspace.lock import OwnerLock
+from isd_studio.workspace.projectfile import ISD_FOLDER
+from isd_workspace_protocol import format_revision
+from isd_workspace_protocol.refs import LINEAGE_PATTERN
+
+if TYPE_CHECKING:
+    from isd_workspace_protocol import Revision
+
+__all__ = [
+    "APPLICATION_ID",
+    "FULL_FLUSH",
+    "MIGRATIONS",
+    "REVISION_REF_CAP",
+    "CommandExists",
+    "Migration",
+    "NeedsMigration",
+    "NotAStore",
+    "ProjectStore",
+    "StateChange",
+    "StoreError",
+    "StoreHasOtherNames",
+    "StoreInfo",
+    "StoreInterrupted",
+    "StoreReadOnly",
+    "StoredCommand",
+    "StoredRevision",
+    "Transaction",
+    "new_lineage",
+    "peek",
+    "schema_version",
+]
+
+log = logging.getLogger(__name__)
+
+FULL_FLUSH: bool = True
+"""Whether, on macOS, SQLite asks the drive to flush its own cache at each sync (``PRAGMA
+fullfsync`` and ``checkpoint_fullfsync``); elsewhere it does nothing. It is a name of its
+own so that a test, or a machine whose drive makes it too slow, can turn it off."""
+_MACOS: Final = sys.platform == "darwin"  # a name of its own, so a test can say it is
+
+STORE_FILE: Final = "studio.sqlite3"
+APPLICATION_ID: Final = 0x49534453  # "ISDS"
+REVISION_REF_CAP: Final = 100
+"""References a revision lists; the rest are counted in ``more``. Provisional (ADR 0003,
+open question 2: the cap on references per revision event is C02's)."""
+_LINEAGE_ALPHABET: Final = "0123456789abcdefghjkmnpqrstvwxyz"
+
+
+class StoreError(RuntimeError):
+    """The store cannot be opened or used as asked."""
+
+
+class NotAStore(StoreError):
+    """The file at the store's path is not a project store. It is left as it is."""
+
+
+class StoreHasOtherNames(StoreError):
+    """``studio.sqlite3`` is one file with more than one name on this disk, as a copy of the
+    folder made with hard links leaves it. SQLite lists several links to one database among
+    the ways to corrupt it: the two names have two journals for one database, and a change
+    through one is a change to the other."""
+
+
+class StoreInterrupted(StoreError):
+    """An owner was interrupted in the middle of a write, and only an owner can undo it.
+
+    On a rollback-journal store (a network folder) a killed writer leaves a hot journal,
+    which only a connection that may write can roll back. The next owner does so when it
+    opens the project, before it reads anything; a reader can only say this.
+    """
+
+
+class CommandExists(StoreError):
+    """A command with this ID is already stored, and storing it again would change it.
+
+    The first writer won. What the caller does next is to read the stored command
+    (:meth:`ProjectStore.command`) and replay its result when ``same_digest``, or to answer
+    that the ID is taken by another request when it is not. This is how two threads that
+    apply one command ID end: one applies it, the other gets this error and nothing of its
+    own is written.
+    """
+
+    def __init__(self, command_id: str, status: str, same_digest: bool) -> None:
+        super().__init__(
+            f"command {command_id} is already stored ({status}"
+            + ("" if same_digest else ", with another digest")
+            + ")"
+        )
+        self.command_id = command_id
+        self.status = status
+        self.same_digest = same_digest
+
+
+class NeedsMigration(StoreError):
+    """The store's schema is older than this Studio's, and only its owner upgrades it."""
+
+
+class StoreReadOnly(StoreError):
+    """The store is open for reading only, and ``reason`` says why.
+
+    ``not_owner``: another service owns the project. ``newer``: a newer Studio made the
+    schema, and this one may not write it. ``replaced``: the file at the path is not the
+    one that was opened. ``modified``: another connection committed to it. ``closed``.
+    """
+
+    def __init__(self, reason: str, message: str) -> None:
+        super().__init__(message)
+        self.reason = reason
+
+
+@dataclass(frozen=True, slots=True)
+class Migration:
+    """One step of the schema."""
+
+    version: int
+    script: str
+    writers_from: int
+    """The lowest schema version that may write once this step is applied: an older
+    writer is safe when the step only adds tables and columns with defaults."""
+
+
+_SCHEMA_1 = """
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
+CREATE TABLE revisions (
+    rev INTEGER PRIMARY KEY,
+    time TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    command TEXT,
+    op TEXT NOT NULL,
+    refs TEXT NOT NULL DEFAULT '[]',
+    more INTEGER NOT NULL DEFAULT 0,
+    observed_actor TEXT
+);
+CREATE TRIGGER revisions_are_never_changed BEFORE UPDATE ON revisions
+BEGIN SELECT RAISE(ABORT, 'a revision is never changed'); END;
+CREATE TRIGGER revisions_are_never_deleted BEFORE DELETE ON revisions
+BEGIN SELECT RAISE(ABORT, 'the revision log is never truncated'); END;
+CREATE TABLE commands (
+    id TEXT PRIMARY KEY,
+    digest TEXT NOT NULL,
+    status TEXT NOT NULL,
+    rev INTEGER,
+    result TEXT NOT NULL,
+    time TEXT NOT NULL
+) WITHOUT ROWID;
+CREATE TRIGGER decided_commands_are_never_changed BEFORE UPDATE ON commands
+WHEN OLD.status != 'pending_approval'
+BEGIN SELECT RAISE(ABORT, 'a stored result is replayed as stored'); END;
+CREATE TRIGGER commands_are_never_deleted BEFORE DELETE ON commands
+BEGIN SELECT RAISE(ABORT, 'a stored result is never deleted'); END;
+CREATE TABLE state (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
+"""
+
+MIGRATIONS: tuple[Migration, ...] = (Migration(1, _SCHEMA_1, 1),)
+"""The schema, step by step. Append; never edit a step that has been released."""
+
+
+def schema_version() -> int:
+    """The schema version this Studio writes."""
+    return MIGRATIONS[-1].version
+
+
+def new_lineage() -> str:
+    """Eight lowercase Crockford base32 characters, the name of a log."""
+    return "".join(secrets.choice(_LINEAGE_ALPHABET) for _ in range(8))
+
+
+def _json(value: object) -> str:
+    """The compact JSON text of a value. ``NaN`` and ``Infinity`` are not JSON, and a strict
+    client fails on them, so they are refused (``ValueError``) instead of stored."""
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat(timespec="milliseconds")
+
+
+@dataclass(frozen=True, slots=True)
+class StoredRevision:
+    """One row of the log, its JSON parts parsed and not interpreted."""
+
+    rev: int
+    lineage: str
+    time: str
+    actor: dict[str, Any]
+    command: str | None
+    op: str
+    refs: list[dict[str, Any]]
+    more: int
+    observed_actor: dict[str, Any] | None
+
+    @property
+    def version(self) -> str:
+        """``r<rev>.<lineage>``, as a reference's ``?v=`` writes it."""
+        return format_revision(self.rev, self.lineage)
+
+    def as_protocol(self) -> "Revision":
+        """The protocol's model of it, for the stream."""
+        from isd_workspace_protocol import Revision
+
+        return Revision.model_validate(
+            {
+                "rev": self.rev,
+                "lineage": self.lineage,
+                "time": self.time,
+                "actor": self.actor,
+                "command": self.command,
+                "op": self.op,
+                "refs": self.refs,
+                "more": self.more,
+                "observed_actor": self.observed_actor,
+            }
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class StoredCommand:
+    """A command's stored result."""
+
+    id: str
+    digest: str
+    status: str
+    rev: int | None
+    result: dict[str, Any]
+    time: str
+
+
+@dataclass(frozen=True, slots=True)
+class StoreInfo:
+    """What a store file says about itself, read without opening it for writing."""
+
+    lineage: str
+    rev: int
+    schema_version: int
+    writers_from: int
+
+
+def _sha256(path: Path) -> str:
+    """The SHA-256 of a file's bytes."""
+    digest = hashlib.sha256()
+    with path.open("rb") as file:
+        for block in iter(lambda: file.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _header_fingerprint(path: Path) -> str:
+    """What a rollback journal's owner keeps of its file instead of a hash of all of it: the
+    file change counter (bytes 24 to 27 of the header), the page count (28 to 31), the size
+    of the file and the SHA-256 of page 1. SQLite raises the counter at every commit, so
+    another copy of the store, an older one above all, differs in it; a touch keeps all of
+    them. Reading it costs one page, where the hash costs the file. (The counter and the page
+    count are on page 1, so its hash holds them too; they are kept so that a difference can be
+    told by name.)
+
+    The size is in it because a file cut or extended by another process keeps the counter,
+    the page count and page 1 as they were, and the owner would take the change for a touch
+    and fail at the next ``PRAGMA data_version``. With a rollback journal only the owner's own
+    commits change the size, and each takes the fingerprint again.
+
+    **What it does not see:** any write by another process that leaves page 1 and the size as
+    they were. Two cases were measured. A twin, a copy of the same project that made as many
+    commits since, has the same counter and the same page count, and its bytes replace the
+    owner's acknowledged commits. Pages 2 onwards of an older copy, written in place, undo the
+    owner's newest values. Both leave ``PRAGMA integrity_check`` ok. They need another
+    process to write the file while its owner is open, which the owner's lock is there to
+    prevent; a hash of all of the file would see them, at the price this function was made to
+    avoid.
+    """
+    with path.open("rb") as file:
+        header = file.read(100)
+        page_size = int.from_bytes(header[16:18], "big")
+        file.seek(0)
+        first = file.read(65536 if page_size == 1 else max(page_size, len(header)))
+        size = os.fstat(file.fileno()).st_size
+    counter = int.from_bytes(header[24:28], "big")
+    pages = int.from_bytes(header[28:32], "big")
+    return f"{counter}:{pages}:{size}:{hashlib.sha256(first).hexdigest()}"
+
+
+_EXTENDED_UNC = re.compile(
+    r"\\\\\?\\UNC\\", re.IGNORECASE
+)  # \\?\UNC\server\share, in any case
+_EXTENDED_DRIVE = re.compile(r"\\\\\?\\([A-Za-z]:)")  # \\?\C:
+
+
+def _file_uri(path: PurePath) -> str:
+    r"""A ``file:`` URI that SQLite opens: never with an authority.
+
+    ``PureWindowsPath.as_uri`` gives ``file://server/share/...`` for a UNC path, which SQLite
+    refuses (``invalid uri authority``) unless it was built with
+    ``SQLITE_ALLOW_URI_AUTHORITY``. The quoted POSIX form with an empty authority,
+    ``file:////server/share/...``, is accepted. A path in the extended form that
+    ``Path.resolve`` can return (``\\?\UNC\server\share\...`` and ``\\?\C:\...``) is taken
+    back to the plain share or drive first: ``as_uri`` turns the ``?`` into a host.
+    ``\\?\Volume{GUID}\...``, which ``resolve`` can return for a volume with no drive letter, is
+    left as it is: a valid path, and not run. (Not run on Windows; the tests give it Windows
+    paths.)
+    """
+    if isinstance(path, PureWindowsPath):
+        path = _without_the_extended_prefix(path)
+    if isinstance(path, PureWindowsPath) and path.drive.startswith("\\\\"):
+        share = path.drive[2:].replace("\\", "/")
+        rest = "/".join(path.parts[1:])
+        return "file://" + quote(f"//{share}/{rest}")
+    return path.as_uri()
+
+
+def _without_the_extended_prefix(path: PureWindowsPath) -> PureWindowsPath:
+    r"""``\\?\UNC\server\share\x`` as ``\\server\share\x`` and ``\\?\C:\x`` as ``C:\x``.
+
+    It reads the whole path as text: how ``pathlib`` splits a lower-case ``\\?\unc\`` into a
+    drive and the rest differs between Python versions.
+    """
+    text = str(path)
+    if found := _EXTENDED_UNC.match(text):
+        return PureWindowsPath("\\\\" + text[found.end() :])
+    if found := _EXTENDED_DRIVE.match(text):
+        return PureWindowsPath(found.group(1) + text[found.end() :])
+    return path
+
+
+def _uri(path: Path, mode: str) -> str:
+    return f"{_file_uri(path.resolve())}?mode={mode}"
+
+
+def _read_connection(path: Path) -> sqlite3.Connection:
+    db = sqlite3.connect(_uri(path, "ro"), uri=True, timeout=10, isolation_level=None)
+    db.row_factory = sqlite3.Row
+    return db
+
+
+def how_to_make_a_real_copy(platform: str = sys.platform) -> str:
+    """How a person copies a folder so that the copy has files of its own, in the words of
+    their system: Finder is not on Windows, and ``cp`` is not there either."""
+    if platform == "win32":
+        return "copy and paste it in File Explorer, or run robocopy with /E"
+    if platform == "darwin":
+        return "Finder's Duplicate, or cp -R"
+    return "your file manager's copy, or cp -R"
+
+
+def _inspect(path: Path) -> StoreInfo | None:
+    """The file's identity, or None for a file that has no content yet.
+
+    Raises :class:`NotAStore` for a file that is not ours, and :class:`StoreHasOtherNames`
+    for one that is, with other names.
+    """
+    try:
+        status = os.stat(path)
+    except FileNotFoundError:
+        return None
+    if stat.S_ISREG(status.st_mode) and status.st_nlink > 1:
+        raise StoreHasOtherNames(
+            f"{path} has {status.st_nlink - 1} other "
+            f"{'name' if status.st_nlink == 2 else 'names'} on this disk, as a copy of the "
+            "folder made with hard links leaves it. A change made through one name is a "
+            "change to the others, and opening two of them can damage the store. Make a "
+            f"real copy of the folder ({how_to_make_a_real_copy()}) and open that, or remove "
+            "the other copy."
+        )
+    try:
+        with closing(_read_connection(path)) as db:
+            tables = {
+                row[0]
+                for row in db.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+                )
+            }
+            application = db.execute("PRAGMA application_id").fetchone()[0]
+            version = db.execute("PRAGMA user_version").fetchone()[0]
+            if not tables and application == 0 and version == 0:
+                return None  # created and never filled: a crash while it was made
+            if application != APPLICATION_ID or "meta" not in tables:
+                raise NotAStore(f"{path} is not a Studio project store")
+            meta = {
+                row["key"]: row["value"]
+                for row in db.execute("SELECT key, value FROM meta")
+            }
+            top = db.execute("SELECT MAX(rev) FROM revisions").fetchone()[0] or 0
+    except sqlite3.DatabaseError as exc:
+        raise _unreadable(path, exc) from exc
+    try:
+        return StoreInfo(
+            meta["lineage"], top, version, int(meta.get("writers_from", version))
+        )
+    except (KeyError, ValueError) as exc:
+        raise NotAStore(f"{path} has no usable lineage") from exc
+
+
+_CHECKPOINT_PAGES: Final = 1000
+"""How far the log may grow before the owner checkpoints: SQLite's own number."""
+_WAL_HEADER: Final = 32
+_FRAME_HEADER: Final = 24
+_CLOSE_BUSY_MS: Final = 50
+_CHECKPOINT_BUSY_MS: Final = 50
+"""How long the owner's truncating checkpoint waits for the readers that are inside the log
+when it starts. With no wait, one that is inside a read transaction, even at the latest
+snapshot, makes it busy after it has moved every frame; the next commit then starts the log
+again inside the old file, which keeps its length, and the floor is set to that length, so
+each checkpoint that a reader catches adds ``_CHECKPOINT_PAGES`` to the next interval: 66 MB
+over 8,000 commits under a reader that polls as a client of the service does. SQLite waits
+only for the readers that are already in the log, and a reader that starts in the meantime
+reads from the file. A reader on an older snapshot still makes the checkpoint busy, and the
+back-off applies."""
+_CLOSE_TRIES: Final = 10
+_CLOSE_PAUSE: Final = 0.05
+_MODE_ATTEMPTS: Final = 10
+_MODE_PAUSE: Final = 0.1
+
+
+def _set_journal_mode(db: sqlite3.Connection, wanted: str) -> str:
+    """Ask for a journal mode and return the one in effect.
+
+    SQLite answers with the mode it is in, which is not the one asked for on a file system
+    without shared memory. Leaving WAL needs the file to itself: a reader that has it open
+    makes the change fail at once, and the busy timeout does not apply, so try again for a
+    moment, then give up and say which mode the store is in.
+    """
+    for attempt in range(_MODE_ATTEMPTS):
+        try:
+            return str(
+                db.execute(f"PRAGMA journal_mode = {wanted}").fetchone()[0]
+            ).lower()
+        except sqlite3.OperationalError:
+            if attempt + 1 < _MODE_ATTEMPTS:
+                time.sleep(_MODE_PAUSE)
+    return str(db.execute("PRAGMA journal_mode").fetchone()[0]).lower()
+
+
+_NOT_A_DATABASE: Final = frozenset({"SQLITE_NOTADB", "SQLITE_CORRUPT"})
+_HOT_JOURNAL: Final = frozenset(
+    {"SQLITE_READONLY_ROLLBACK", "SQLITE_READONLY_RECOVERY"}
+)
+
+
+def _unreadable(path: Path, exc: sqlite3.DatabaseError) -> StoreError:
+    """What a failed read of the store means. Only a file SQLite says is not a database,
+    or is damaged, is "not a store"; a file that is locked or cannot be opened is another
+    problem, and says what SQLite said. A hot journal is a third thing again."""
+    name = getattr(exc, "sqlite_errorname", "")
+    if name in _NOT_A_DATABASE:
+        return NotAStore(f"{path} is not a Studio project store ({exc})")
+    if name in _HOT_JOURNAL:
+        return StoreInterrupted(
+            f"{path} was left half written by an owner that was interrupted, and can "
+            "only be repaired by the next owner, when it opens the project"
+        )
+    return StoreError(f"{path} cannot be read ({exc})")
+
+
+def _full_flush(db: sqlite3.Connection) -> None:
+    """On macOS, ``fsync`` does not make the drive flush its own cache, and a power cut can
+    then lose a commit that was reported as made. SQLite's ``F_FULLFSYNC`` does, for the
+    journal or log (``fullfsync``) and for a checkpoint into the file (``checkpoint_fullfsync``).
+    """
+    if _MACOS and FULL_FLUSH:
+        db.execute("PRAGMA fullfsync = ON")
+        db.execute("PRAGMA checkpoint_fullfsync = ON")
+
+
+def _roll_back(path: Path) -> None:
+    """Roll a hot journal back. Only a connection that may write can; the caller holds the
+    owner lock, so no other writer is at the file.
+
+    Raises :class:`StoreError` when it cannot be done (a read-only file or folder, a disk
+    that is full): the journal stays, and the next owner that can write will roll it back."""
+    try:
+        with closing(
+            sqlite3.connect(
+                _uri(path, "rw"), uri=True, timeout=10, isolation_level=None
+            )
+        ) as db:
+            # The rollback writes the file back, and that must reach the disk.
+            _full_flush(db)
+            db.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()
+    except sqlite3.Error as exc:
+        raise StoreError(
+            f"{path} was left half written by an owner that was interrupted, and that "
+            f"write could not be undone here ({exc}). The write may be partly undone; the "
+            "next owner that can write finishes it: the project can be opened for writing "
+            "once this account can write the file and its folder."
+        ) from exc
+    log.warning("Rolled back a write that an owner of %s did not finish", path)
+
+
+def peek(folder: Path) -> StoreInfo | None:
+    """What the project's store says about itself (its lineage and revision), or None.
+
+    It opens the file read-only and changes nothing, so any process may ask.
+    """
+    return _inspect(folder / ISD_FOLDER / STORE_FILE)
+
+
+class Transaction:
+    """One write transaction of :meth:`ProjectStore.transaction`."""
+
+    def __init__(self, db: sqlite3.Connection) -> None:
+        self.db = db
+        """The connection, inside ``BEGIN IMMEDIATE``. Use plain SQL on it."""
+        self.refs: list[dict[str, Any]] = []
+        self._command: tuple[str, str, str, dict[str, Any]] | None = None
+        self.revision: StoredRevision | None = None
+        """The revision this transaction made; set once it has committed."""
+
+    def changed(self, uri: str, label: str | None = None) -> None:
+        """List a pinned reference this transaction changed, in the revision."""
+        self.refs.append(
+            {"uri": uri} if label is None else {"uri": uri, "label": label}
+        )
+
+    def save_command(
+        self, command_id: str, digest: str, status: str, result: dict[str, Any]
+    ) -> None:
+        """Store the command's result, with the revision this transaction makes.
+
+        A command that was recorded as ``pending_approval`` (:meth:`ProjectStore.record_command`)
+        and has the same digest is applied in this one transaction: its row takes the
+        status, the revision and the result. A command that is stored in any other way, or
+        with another digest, raises :class:`CommandExists` when the block ends, and nothing
+        is written.
+        """
+        self._command = (command_id, digest, status, result)
+
+
+class StateChange:
+    """A change of the workspace state, by key (:meth:`ProjectStore.change_state`)."""
+
+    def __init__(self, db: sqlite3.Connection) -> None:
+        self._db = db
+        self.changed = False
+        """Whether any row changed; the counter ``state_rev`` rises only then."""
+
+    def keys(self) -> list[str]:
+        return [
+            row[0] for row in self._db.execute("SELECT key FROM state ORDER BY key")
+        ]
+
+    def get(self, key: str) -> Any:
+        """The parsed value of one key, or None."""
+        row = self._db.execute(
+            "SELECT value FROM state WHERE key = ?", (key,)
+        ).fetchone()
+        return None if row is None else json.loads(row[0])
+
+    def put(self, key: str, value: Any) -> None:
+        """Replace one key. A value that serialises to the stored text changes nothing."""
+        text = _json(value)
+        row = self._db.execute(
+            "SELECT value FROM state WHERE key = ?", (key,)
+        ).fetchone()
+        if row is not None and row[0] == text:
+            return
+        self._db.execute(
+            "INSERT INTO state(key, value) VALUES (?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (key, text),
+        )
+        self.changed = True
+
+    def edit(self, key: str, change: Callable[[Any], Any]) -> None:
+        """Change a key by editing its parsed JSON in place.
+
+        ``change`` gets the value (None when the key is absent) and returns the new one. It
+        works on plain ``dict`` and ``list``, so that a field nobody here knows stays.
+        """
+        self.put(key, change(self.get(key)))
+
+
+class ProjectStore:
+    """One project's ``studio.sqlite3``: the owner's, or a reader's."""
+
+    def __init__(
+        self,
+        folder: Path,
+        db: sqlite3.Connection | None,
+        *,
+        read_only: str | None,
+        on_commit: Callable[[StoredRevision], None] | None,
+        lock: OwnerLock | None = None,
+    ) -> None:
+        self.folder = folder
+        self._owner_lock = lock
+        self.path = folder / ISD_FOLDER / STORE_FILE
+        self._db = db
+        self._reason = read_only
+        self._on_commit = on_commit
+        self._lock = threading.RLock()
+        self._identity: tuple[int, int] | None = None
+        self._stamp: tuple[int, int, int] | None = None
+        self._seal: str | None = None
+        self._wal_identity: tuple[int, int] | None = None
+        self._data_version: int | None = None
+        self._wal_mode = False
+        self._frame_bytes = 0  # what one page of the log takes in the log file
+        self._wal_floor = (
+            0  # the log's size when it was last checkpointed, or looked at
+        )
+        self._log_seen: tuple[bytes, int] | None = (
+            None  # which log, how far it was moved
+        )
+        if db is not None:
+            self._wal_mode = (
+                str(db.execute("PRAGMA journal_mode").fetchone()[0]).lower() == "wal"
+            )
+            self._frame_bytes = (
+                int(db.execute("PRAGMA page_size").fetchone()[0]) + _FRAME_HEADER
+            )
+            self._identity = self._stat_identity()
+            self._remember_the_file()
+            self._wal_identity = self._stat_wal()
+            self._wal_floor = self._wal_size()
+            self._data_version = self._read_data_version()
+
+    # Opening -------------------------------------------------------------------------
+
+    @classmethod
+    def open_owner(
+        cls,
+        folder: Path,
+        lock: OwnerLock,
+        *,
+        network: bool = False,
+        on_commit: Callable[[StoredRevision], None] | None = None,
+    ) -> "ProjectStore":
+        """Open the store of a project this process owns, making it if it has none.
+
+        ``lock`` is the held lock of ``folder``. ``network`` says that the folder is on a
+        file system where WAL is unsafe. ``on_commit`` is called, after the commit, with
+        each revision, after the write lock is released (two threads' callbacks can arrive out of
+        order); if it fails the failure is logged and the commit stands.
+        """
+        if not lock.held or lock.folder != folder:
+            raise StoreError(f"The lock of {folder} is not held by this process")
+        path = folder / ISD_FOLDER / STORE_FILE
+        try:
+            info = _inspect(path)
+        except StoreInterrupted:
+            _roll_back(path)
+            info = _inspect(path)
+        latest = schema_version()
+        if (
+            info is not None
+            and info.schema_version > latest
+            and info.writers_from > latest
+        ):
+            return cls(
+                folder,
+                None,
+                read_only=f"newer: schema {info.schema_version}",
+                on_commit=on_commit,
+            )
+        db = sqlite3.connect(
+            _uri(path, "rwc"),
+            uri=True,
+            timeout=10,
+            isolation_level=None,
+            check_same_thread=False,
+        )
+        db.row_factory = sqlite3.Row
+        try:
+            cls._configure(db, network=network)
+            cls._upgrade(db)
+        except BaseException:
+            db.close()
+            raise
+        return cls(folder, db, read_only=None, on_commit=on_commit, lock=lock)
+
+    @classmethod
+    def open_reader(cls, folder: Path) -> "ProjectStore":
+        """Open a project's store for reading, whoever owns it. Nothing is written."""
+        info = _inspect(folder / ISD_FOLDER / STORE_FILE)
+        if info is None:
+            raise StoreError(f"{folder} has no project store")
+        if info.schema_version < schema_version():
+            raise NeedsMigration(
+                f"{folder}: schema {info.schema_version} is older than "
+                f"{schema_version()}, and only the owner upgrades it"
+            )
+        return cls(folder, None, read_only="not_owner", on_commit=None)
+
+    @staticmethod
+    def _configure(db: sqlite3.Connection, *, network: bool) -> None:
+        db.execute("PRAGMA foreign_keys = ON")
+        # The owner decides when the log is moved into the file (``_checkpoint_when_due``),
+        # so that it knows when the file was written. SQLite's own checkpoint at 1,000 pages
+        # would write it behind the owner's back.
+        db.execute("PRAGMA wal_autocheckpoint = 0")
+        # The switch to WAL writes the file's header, and that must reach the drive too.
+        _full_flush(db)
+        # WAL needs shared memory that network file systems do not give.
+        wanted = "delete" if network else "wal"
+        mode = _set_journal_mode(db, wanted)
+        if mode != wanted:
+            # Studio never refuses a folder for this: it goes on in the mode the file has.
+            log.warning(
+                "The journal mode of a project store is %s, not %s as asked: other "
+                "connections have the file open, or its file system does not allow it",
+                mode,
+                wanted,
+            )
+        db.execute("PRAGMA synchronous = FULL")
+
+    @staticmethod
+    def _upgrade(db: sqlite3.Connection) -> None:
+        """Bring the schema up to this Studio's version, in one transaction."""
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            current = db.execute("PRAGMA user_version").fetchone()[0]
+            for step in MIGRATIONS:
+                if step.version <= current:
+                    continue
+                for statement in _statements(step.script):
+                    db.execute(statement)
+                db.execute(f"PRAGMA user_version = {step.version}")
+                # The highest, not the latest: once a step is applied that an older writer
+                # would break, a later step that only adds a table does not make it safe.
+                db.execute(
+                    "INSERT INTO meta(key, value) VALUES ('writers_from', ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = CAST(MAX("
+                    "CAST(meta.value AS INTEGER), CAST(excluded.value AS INTEGER)) AS TEXT)",
+                    (str(step.writers_from),),
+                )
+                if step.version == 1:
+                    db.execute(f"PRAGMA application_id = {APPLICATION_ID}")
+                    db.execute(
+                        "INSERT INTO meta(key, value) VALUES ('lineage', ?), "
+                        "('created', ?), ('state_rev', '0')",
+                        (new_lineage(), _now()),
+                    )
+        except BaseException:
+            db.execute("ROLLBACK")
+            raise
+        db.execute("COMMIT")
+
+    # What it knows about itself ----------------------------------------------------------
+
+    @property
+    def owner(self) -> bool:
+        """Whether this store may write, as far as it knows."""
+        return self._reason is None
+
+    @property
+    def read_only_reason(self) -> str | None:
+        """Why the store is read-only (``not_owner``, ``newer``, ``replaced``,
+        ``modified``, ``closed``), or None."""
+        return None if self._reason is None else self._reason.partition(":")[0]
+
+    @property
+    def journal_mode(self) -> str:
+        with self._reading() as db:
+            return str(db.execute("PRAGMA journal_mode").fetchone()[0])
+
+    @property
+    def synchronous(self) -> int | None:
+        """The owner's ``synchronous`` setting (2 is FULL), None for a reader."""
+        with self._lock:
+            if self._db is None:
+                return None
+            return int(self._db.execute("PRAGMA synchronous").fetchone()[0])
+
+    @contextmanager
+    def _reading(self) -> Iterator[sqlite3.Connection]:
+        with closing(_read_connection(self.path)) as db:
+            yield db
+
+    @contextmanager
+    def _snapshot(self) -> Iterator[sqlite3.Connection]:
+        """A read connection inside one read transaction, for reads that must agree."""
+        with self._reading() as db:
+            db.execute("BEGIN")
+            try:
+                yield db
+            finally:
+                db.execute("COMMIT")
+
+    @property
+    def lineage(self) -> str:
+        """The name of the log. A client with another lineage must read again."""
+        with self._reading() as db:
+            return _lineage(db)
+
+    @property
+    def rev(self) -> int:
+        """The latest revision, 0 for a project with none."""
+        with self._reading() as db:
+            return int(db.execute("SELECT MAX(rev) FROM revisions").fetchone()[0] or 0)
+
+    @property
+    def version(self) -> str | None:
+        """The project's latest version, ``r<rev>.<lineage>``; None before revision 1."""
+        with self._snapshot() as db:
+            rev = db.execute("SELECT MAX(rev) FROM revisions").fetchone()[0]
+            return None if rev is None else format_revision(rev, _lineage(db))
+
+    @property
+    def state_rev(self) -> int:
+        with self._reading() as db:
+            return _state_rev(db)
+
+    def revisions(
+        self, after: int = 0, limit: int | None = None
+    ) -> list[StoredRevision]:
+        """The revisions after ``after``, oldest first, with the lineage they belong to
+        (one snapshot: a commit or a new lineage in between is not mixed in)."""
+        with self._snapshot() as db:
+            lineage = _lineage(db)
+            rows = db.execute(
+                "SELECT * FROM revisions WHERE rev > ? ORDER BY rev LIMIT ?",
+                (after, -1 if limit is None else limit),
+            ).fetchall()
+        return [_revision(row, lineage) for row in rows]
+
+    def state(self) -> tuple[int, dict[str, Any]]:
+        """``state_rev`` and every key of the workspace state, parsed, in one snapshot."""
+        with self._reading() as db:
+            db.execute("BEGIN")
+            try:
+                counter = _state_rev(db)
+                rows = db.execute(
+                    "SELECT key, value FROM state ORDER BY key"
+                ).fetchall()
+            finally:
+                db.execute("COMMIT")
+        return counter, {row["key"]: json.loads(row["value"]) for row in rows}
+
+    def command(self, command_id: str) -> StoredCommand | None:
+        with self._reading() as db:
+            row = db.execute(
+                "SELECT * FROM commands WHERE id = ?", (command_id,)
+            ).fetchone()
+        if row is None:
+            return None
+        return StoredCommand(
+            row["id"],
+            row["digest"],
+            row["status"],
+            row["rev"],
+            json.loads(row["result"]),
+            row["time"],
+        )
+
+    # Writing -------------------------------------------------------------------------
+
+    def _stat_identity(self) -> tuple[int, int]:
+        info = os.stat(self.path)
+        return info.st_dev, info.st_ino
+
+    def _stat_stamp(self) -> tuple[int, int, int]:
+        """What the file looked like when this store last wrote it: size, modification time
+        and change time. The owner takes it again after each of its own writes (a checkpoint,
+        or a commit with a rollback journal), so any difference is somebody else's. It is a
+        reason to compare the bytes, and no more: an extended attribute or a permission
+        changes the change time and not the bytes."""
+        info = os.stat(self.path)
+        return info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+    def _remember_the_file(self) -> None:
+        """Keep the stamp of the main file and what the owner knows of its bytes, taken
+        together: the SHA-256 of all of them in WAL mode, and the header's fingerprint with a
+        rollback journal (:func:`_header_fingerprint`).
+
+        The stamp is read before and after the bytes, and again if it moved, up to three
+        times: a write that lands in between is then in neither or in both, and never in the
+        digest alone. That holds when a try succeeds. If the file moves under all three, the
+        owner keeps the stamp from before the last read and what that read found: the pair
+        can disagree, and a write that landed between the last ``stat`` and the last read is
+        taken in as the owner's. Under repeated touches the digest is right and the next
+        check adopts the touch; under repeated writes the next check says ``replaced``,
+        which is right.
+        """
+        for _ in range(3):
+            before = self._stat_stamp()
+            seal = self._read_seal()
+            if self._stat_stamp() == before:
+                break
+        self._stamp, self._seal = before, seal
+
+    def _read_seal(self) -> str:
+        return _sha256(self.path) if self._wal_mode else _header_fingerprint(self.path)
+
+    def _stat_wal(self) -> tuple[int, int] | None:
+        """Device and inode of the write-ahead log, which is the owner's while it is open."""
+        try:
+            info = os.stat(self.path.with_name(STORE_FILE + "-wal"))
+        except FileNotFoundError:
+            return None
+        return info.st_dev, info.st_ino
+
+    def _wal_size(self) -> int:
+        try:
+            return os.stat(self.path.with_name(STORE_FILE + "-wal")).st_size
+        except OSError:
+            return 0
+
+    def _log_generation(self) -> bytes:
+        """The log's checkpoint sequence and salts: they change when SQLite starts the log
+        again, and then the count of frames moved starts at nought."""
+        try:
+            with self.path.with_name(STORE_FILE + "-wal").open("rb") as log_file:
+                return log_file.read(_WAL_HEADER)[12:24]
+        except OSError:
+            return b""
+
+    def _after_a_commit(self, db: sqlite3.Connection) -> None:
+        """The owner knows when it writes the main file, and does not infer it from the
+        times, which a file system that counts whole seconds does not move for a write. In
+        WAL mode only its own checkpoint writes the file; with a rollback journal each commit
+        does."""
+        try:
+            if self._wal_mode:
+                self._checkpoint_when_due(db)
+            else:
+                self._remember_the_file()  # every commit wrote the file: one page to read
+        except OSError:
+            # What it knows of the file is then older than the file, and a later look at the
+            # times could take that for the same file.
+            log.exception("The file of %s could not be read after a commit", self.path)
+            self._reason = "replaced: the file cannot be read"
+        self._wal_identity = self._stat_wal() or self._wal_identity
+
+    def _checkpoint_when_due(self, db: sqlite3.Connection) -> None:
+        """Move the log into the file once it has grown by ``_CHECKPOINT_PAGES``, and take
+        the stamp and the digest again after any checkpoint that moved a frame.
+
+        Just before it, the file is checked: one that was replaced is not written into. A
+        write that lands between that check and the checkpoint is taken in as the owner's,
+        and nothing can close that window; the check only makes it short.
+
+        The log is measured by its file's size, and the checkpoint truncates it: after a
+        passive checkpoint the file keeps its length, and the size then says nothing of how
+        much is in it. The checkpoint waits a moment for the readers that are inside the log
+        (``_CHECKPOINT_BUSY_MS``), because one that polls, as the service's clients do, is
+        inside it much of the time, and a checkpoint that finds it busy leaves the log as
+        long as it was. When a reader's snapshot keeps the log from being truncated, the next
+        try waits until the log has grown by another ``_CHECKPOINT_PAGES``, so that one reader
+        does not make a checkpoint, and a read of the whole store, at every commit.
+        """
+        size = self._wal_size()
+        # A log that is shorter than it was has been started again, or removed.
+        self._wal_floor = min(self._wal_floor, size)
+        if size - self._wal_floor < _CHECKPOINT_PAGES * self._frame_bytes:
+            return
+        reason = self._find_replacement()
+        if reason is not None:
+            self._reason = reason
+            return
+        moved = self._checkpoint(db)
+        self._wal_floor = self._wal_size()
+        if moved:
+            self._remember_the_file()
+
+    def _checkpoint(self, db: sqlite3.Connection) -> bool:
+        """Checkpoint with truncation, waiting ``_CHECKPOINT_BUSY_MS`` for the readers that
+        are inside the log (and not for one that holds an older snapshot, which keeps it
+        busy); whether a frame may have been moved into the file."""
+        wait = db.execute("PRAGMA busy_timeout").fetchone()[0]
+        db.execute(f"PRAGMA busy_timeout = {_CHECKPOINT_BUSY_MS}")
+        try:
+            busy, _, moved = db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+        except sqlite3.Error:
+            return True  # how far it got is not known
+        finally:
+            db.execute(f"PRAGMA busy_timeout = {int(wait)}")
+        if not busy:
+            self._log_seen = None  # the log is empty, and starts again at nought
+            return True
+        # A reader keeps the log: the checkpoint moved what the reader's snapshot allowed, and
+        # the count is of the log's whole life, so only a count that rose is new.
+        seen, self._log_seen = self._log_seen, (self._log_generation(), moved)
+        return moved != 0 and seen != self._log_seen
+
+    def _read_data_version(self) -> int:
+        assert self._db is not None
+        return int(self._db.execute("PRAGMA data_version").fetchone()[0])
+
+    def check(self) -> str | None:
+        """Look for a replaced or modified file; return the read-only reason, or None.
+
+        The first problem found is kept: the store writes nothing more.
+        """
+        with self._lock:
+            if self._reason is None and self._db is not None:
+                self._reason = self._find_replacement()
+            return self.read_only_reason
+
+    def _find_replacement(self) -> str | None:
+        try:
+            identity = self._stat_identity()
+        except FileNotFoundError:
+            return "replaced: the file is gone"
+        if identity != self._identity:
+            return "replaced: another file is at its path"
+        try:
+            stamp = self._stat_stamp()
+            if stamp != self._stamp:
+                if self._read_seal() != self._seal:
+                    return "replaced: the file was overwritten in place"
+                self._stamp = stamp  # a touch: the same bytes with new times
+        except FileNotFoundError:
+            return "replaced: the file is gone"
+        except OSError:
+            return "replaced: the file cannot be read"
+        try:
+            version = self._read_data_version()
+        except sqlite3.DatabaseError:
+            # A file cut to fewer pages than its header says, or written over with pages
+            # that are not this database's: SQLite's own "malformed" or "I/O error" would
+            # otherwise come out of ``check``, of every write and of ``close``.
+            return "replaced: the file cannot be read"
+        if version != self._data_version:
+            return "modified: another connection wrote to it"
+        return None
+
+    def _refused(self, reason: str) -> StoreReadOnly:
+        name, _, detail = reason.partition(":")
+        return StoreReadOnly(name, f"{self.folder} is read-only ({name}){detail}")
+
+    @contextmanager
+    def _writing(self) -> Iterator[sqlite3.Connection]:
+        """The write connection inside ``BEGIN IMMEDIATE``, after the checks.
+
+        The checks come after the write lock is taken, not before: inside it no other
+        connection can commit, so ``data_version`` is exact, and a commit that landed
+        between a check and the lock cannot be built upon.
+        """
+        with self._lock:
+            if self._reason is not None or self._db is None:
+                raise self._refused(self._reason or "closed")
+            if self._owner_lock is not None and not self._owner_lock.held:
+                # Someone else may own the project now, and its first write would then be
+                # refused as "modified" because of ours.
+                self._reason = "not_owner: the lock of the project was released"
+                raise self._refused(self._reason)
+            db = self._db
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                self._reason = self._find_replacement()
+                if self._reason is not None:
+                    raise self._refused(self._reason)
+                yield db
+                db.execute("COMMIT")
+            except BaseException:
+                # A COMMIT can fail and leave the transaction open: with a rollback journal
+                # it needs the file to itself, and a reader's lock makes it wait and give up
+                # ("database is locked"). The next write would then find the connection
+                # still inside a transaction. Nothing was made, so nothing is kept.
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
+            self._after_a_commit(db)
+
+    @contextmanager
+    def transaction(
+        self,
+        actor: dict[str, Any],
+        op: str,
+        *,
+        command: str | None = None,
+        observed_actor: dict[str, Any] | None = None,
+    ) -> Iterator[Transaction]:
+        """One write transaction that appends one revision when the block ends.
+
+        ``actor`` is the credential's actor, such as ``{"kind": "studio"}``. If the block
+        raises, nothing is written and no revision is made.
+
+        The block holds the write lock, so do no slow work inside it (no file or network
+        access, nothing that waits for a person). ``on_commit`` is called after the lock is
+        released: with two writing threads, the callbacks can arrive out of order. A
+        subscriber keeps the highest revision it has seen (``Registry.note_revision`` never
+        lowers) and does not assume an order.
+        """
+        if not isinstance(actor.get("kind"), str):
+            raise TypeError("An actor has a kind")
+        revision: StoredRevision
+        with self._writing() as db:
+            tx = Transaction(db)
+            yield tx
+            waiting = tx._command is not None and _is_waiting(db, *tx._command[:2])
+            listed = tx.refs[:REVISION_REF_CAP]
+            more = len(tx.refs) - len(listed)
+            now = _now()
+            cursor = db.execute(
+                "INSERT INTO revisions"
+                "(time, actor, command, op, refs, more, observed_actor) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    now,
+                    _json(actor),
+                    command,
+                    op,
+                    _json(listed),
+                    more,
+                    None if observed_actor is None else _json(observed_actor),
+                ),
+            )
+            rev = cursor.lastrowid
+            assert rev is not None
+            if tx._command is not None:
+                command_id, digest, status, result = tx._command
+                if waiting:
+                    db.execute(
+                        "UPDATE commands SET status = ?, rev = ?, result = ? WHERE id = ?",
+                        (status, rev, _json(result), command_id),
+                    )
+                else:
+                    db.execute(
+                        "INSERT INTO commands(id, digest, status, rev, result, time) "
+                        "VALUES (?, ?, ?, ?, ?, ?)",
+                        (command_id, digest, status, rev, _json(result), now),
+                    )
+            revision = StoredRevision(
+                rev, _lineage(db), now, actor, command, op, listed, more, observed_actor
+            )
+            tx.revision = revision
+        if self._on_commit is not None:
+            try:
+                self._on_commit(revision)
+            except Exception:
+                log.exception(
+                    "The commit of revision %s was not reported", revision.rev
+                )
+
+    @contextmanager
+    def change_state(self) -> Iterator[StateChange]:
+        """Change the workspace state by key. It makes no revision; ``state_rev`` rises
+        by one if any row changed. The block holds the write lock: do no slow work inside it."""
+        with self._writing() as db:
+            change = StateChange(db)
+            yield change
+            if change.changed:
+                db.execute(
+                    "UPDATE meta SET value = CAST(value AS INTEGER) + 1 "
+                    "WHERE key = 'state_rev'"
+                )
+
+    def decide_command(
+        self, command_id: str, status: str, result: dict[str, Any]
+    ) -> None:
+        """Store the rejection of a command that was ``pending_approval``: the person
+        denied it, or it expired (``rejected`` with the code ``expired``, ADR 0003,
+        section 3). Only such a command changes; a decided one is replayed as stored (the
+        schema refuses).
+
+        An outcome that makes a revision is not stored here: apply the command in one
+        :meth:`transaction` that calls :meth:`Transaction.save_command`, so that the
+        revision and the result commit together or not at all.
+        """
+        if status != "rejected":
+            raise ValueError(
+                f"{status!r} cannot be decided here: only a rejection makes no revision"
+            )
+        with self._writing() as db:
+            changed = db.execute(
+                "UPDATE commands SET status = ?, result = ? WHERE id = ?",
+                (status, _json(result), command_id),
+            ).rowcount
+            if changed != 1:
+                raise KeyError(command_id)
+
+    def record_command(
+        self, command_id: str, digest: str, status: str, result: dict[str, Any]
+    ) -> None:
+        """Store a result that made no revision: a rejection, or a command awaiting
+        approval. A known ID raises :class:`CommandExists`."""
+        with self._writing() as db:
+            known = db.execute(
+                "SELECT digest, status FROM commands WHERE id = ?", (command_id,)
+            ).fetchone()
+            if known is not None:
+                raise CommandExists(command_id, known[1], known[0] == digest)
+            db.execute(
+                "INSERT INTO commands(id, digest, status, rev, result, time) "
+                "VALUES (?, ?, ?, NULL, ?, ?)",
+                (command_id, digest, status, _json(result), _now()),
+            )
+
+    def set_lineage(self, lineage: str) -> None:
+        """Start a new lineage: the folder was copied, or ``.isd/`` restored."""
+        if not re.fullmatch(LINEAGE_PATTERN, lineage):
+            raise ValueError(f"{lineage!r} is not a lineage")
+        with self._writing() as db:
+            db.execute("UPDATE meta SET value = ? WHERE key = 'lineage'", (lineage,))
+
+    # Closing -------------------------------------------------------------------------
+
+    def close(self) -> None:
+        """Checkpoint the WAL with truncation, so that the project is ``studio.sqlite3``
+        alone, and close.
+
+        It does not wait for readers: a reader that holds an older snapshot keeps the WAL
+        from being truncated, which is logged, and the next owner's close tries again.
+
+        A file that was replaced, or overwritten in place, is not the one this WAL belongs
+        to, and the WAL must not be written into it, which SQLite does when the last
+        connection closes. Another read transaction is held while the connection closes,
+        so that SQLite does not take its connection for the last one, and then the WAL is
+        moved aside (kept, under a name SQLite does not use) so that no reader pairs it
+        with the restored file. Where no snapshot can be held (the restored file has more
+        pages than the log says the owner's has, and a read then finds the pair damaged),
+        the log is copied aside and emptied first (:meth:`_empty_the_wal`).
+        """
+        with self._lock:
+            db = self._db
+            if db is None:
+                return
+            try:
+                reason = self._reason or self._find_replacement()
+            except Exception:
+                # Whatever the check raised, the connection is closed and the log is kept
+                # (and not written into the file, which may be another one).
+                log.exception("The file of %s could not be checked at close", self.path)
+                reason = "replaced: the file cannot be read"
+            replaced = reason is not None and reason.startswith("replaced")
+            holder = self._hold_a_snapshot() if replaced else None
+            kept = self._empty_the_wal() if replaced and holder is None else None
+            try:
+                if reason is None and self._truncate_wal(db):
+                    self._leave_wal_mode(db)
+            finally:
+                self._db = None
+                self._reason = self._reason or "closed"
+                try:
+                    db.close()
+                finally:
+                    if holder is not None:
+                        holder.close()
+            if replaced:
+                self._set_the_wal_aside(kept)
+
+    def _hold_a_snapshot(self) -> sqlite3.Connection | None:
+        """A read-only connection inside a read transaction, or None if there is none to
+        have. Whoever holds one keeps another connection's close from checkpointing."""
+        try:
+            db = _read_connection(self.path)
+        except sqlite3.Error:
+            return None
+        try:
+            db.execute("BEGIN")
+            db.execute("PRAGMA schema_version").fetchone()
+        except sqlite3.Error:
+            db.close()
+            return None
+        return db
+
+    def _empty_the_wal(self) -> Path | None:
+        """Keep the owner's log under the name it is set aside by, and empty the open one.
+
+        When the last connection closes, SQLite reads the log's frames and writes them into
+        the file. For a file that was replaced that must not happen, and a held snapshot
+        prevents it only where the pair of file and log can be read. An empty log has no
+        frames: the checkpoint finds nothing to read and writes nothing. Returns where the
+        log was kept, or None if there was none of the owner's to keep.
+        """
+        wal = self.path.with_name(STORE_FILE + "-wal")
+        try:
+            info = os.stat(wal)
+        except OSError:
+            return None
+        if self._wal_identity != (info.st_dev, info.st_ino):
+            # Not the owner's own: the person restored the log with the file.
+            return None
+        aside = self._aside_name(wal)
+        kept: Path | None = aside
+        try:
+            shutil.copyfile(wal, aside)
+            with aside.open("rb") as copy:
+                sync_file(copy.fileno())
+            sync_folder(aside.parent)  # the copy is safe before the log is emptied
+        except OSError:
+            # The restored file comes before the owner's last commits: they are lost.
+            log.exception("Could not keep a copy of %s", wal)
+            kept = None
+        try:
+            os.truncate(wal, 0)
+        except OSError:
+            log.exception("Could not empty %s", wal)
+        return kept
+
+    @staticmethod
+    def _aside_name(wal: Path) -> Path:
+        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
+        return wal.with_name(f"{wal.name}.replaced-{stamp}")
+
+    def _set_the_wal_aside(self, kept: Path | None = None) -> None:
+        wal = self.path.with_name(STORE_FILE + "-wal")
+        try:
+            info = os.stat(wal)
+        except FileNotFoundError:
+            return
+        if self._wal_identity != (info.st_dev, info.st_ino):
+            return  # not the owner's own: the person restored the log with the file
+        aside = kept or self._aside_name(wal)
+        try:
+            if kept is None:
+                os.replace(wal, aside)
+            else:
+                wal.unlink()  # what is left is empty: its frames are in ``kept``
+            wal.with_name(STORE_FILE + "-shm").unlink(missing_ok=True)
+            # The new name must outlive a power cut: the next owner would otherwise find
+            # the old log beside the restored file, which is round 1's finding 2.
+            sync_folder(wal.parent)
+        except OSError:
+            log.exception("Could not move %s aside", wal)
+            return
+        log.warning(
+            "The store of %s was replaced while it was open. What its owner had not yet "
+            "written to the file is kept in %s and is not part of the project",
+            self.folder,
+            aside.name,
+        )
+
+    def _leave_wal_mode(self, db: sqlite3.Connection) -> None:
+        """Make the closed project ``studio.sqlite3`` alone for those who only read it.
+
+        A read-only connection to a WAL store makes ``-shm`` and ``-wal`` and cannot remove
+        them, and a cloud client syncs them and a copy carries them. In the rollback
+        journal mode a reader makes nothing. The owner asks for WAL again when it opens.
+        Best effort: with a reader open the change is refused, and the store stays as it is.
+        """
+        try:
+            db.execute("PRAGMA journal_mode = DELETE")
+        except sqlite3.OperationalError:
+            log.info("%s stays in WAL mode: a reader has it open", self.path)
+
+    def _truncate_wal(self, db: sqlite3.Connection) -> bool:
+        # The connection's busy timeout (10 s) applies to each of the tries below while a
+        # reader holds an older snapshot: twenty tries then took more than three minutes.
+        db.execute(f"PRAGMA busy_timeout = {_CLOSE_BUSY_MS}")
+        for _ in range(_CLOSE_TRIES):
+            if not db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
+                return True
+            time.sleep(_CLOSE_PAUSE)
+        log.warning(
+            "The write-ahead log of %s could not be truncated because a reader holds "
+            "it: the project is not studio.sqlite3 alone until it is closed again",
+            self.path,
+        )
+        return False
+
+
+def _is_waiting(db: sqlite3.Connection, command_id: str, digest: str) -> bool:
+    """Whether the command is stored as ``pending_approval`` with this digest, so that its
+    row is to be updated; False if it is not stored. Any other stored command raises
+    :class:`CommandExists`. Called inside the write transaction, so it cannot race."""
+    row = db.execute(
+        "SELECT digest, status FROM commands WHERE id = ?", (command_id,)
+    ).fetchone()
+    if row is None:
+        return False
+    if row[1] != "pending_approval" or row[0] != digest:
+        raise CommandExists(command_id, row[1], row[0] == digest)
+    return True
+
+
+def _lineage(db: sqlite3.Connection) -> str:
+    return str(db.execute("SELECT value FROM meta WHERE key = 'lineage'").fetchone()[0])
+
+
+def _state_rev(db: sqlite3.Connection) -> int:
+    return int(
+        db.execute("SELECT value FROM meta WHERE key = 'state_rev'").fetchone()[0]
+    )
+
+
+def _revision(row: sqlite3.Row, lineage: str) -> StoredRevision:
+    observed = row["observed_actor"]
+    return StoredRevision(
+        row["rev"],
+        lineage,
+        row["time"],
+        json.loads(row["actor"]),
+        row["command"],
+        row["op"],
+        json.loads(row["refs"]),
+        row["more"],
+        None if observed is None else json.loads(observed),
+    )
+
+
+def _statements(script: str) -> Iterator[str]:
+    """The statements of a script. A trigger holds ``;`` inside its body, so a statement
+    ends where SQLite says it is complete."""
+    buffer = ""
+    for line in script.splitlines(keepends=True):
+        buffer += line
+        if sqlite3.complete_statement(buffer):
+            yield buffer.strip()
+            buffer = ""
+    if buffer.strip():
+        raise ValueError("The migration ends inside a statement")
