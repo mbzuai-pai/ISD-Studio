@@ -299,6 +299,21 @@ def notification_data(method: str, params: Json) -> Json:
             "will_retry": params.get("willRetry"),
             "info": error.get("codexErrorInfo"),
         }
+    if method == "mcpServer/startupStatus/updated":
+        # the notice names the server and says how its start went: neither is in the
+        # params under a key that ``_notice_text`` reads
+        name = params.get("name")
+        status = params.get("status")
+        reason = params.get("failureReason") or params.get("error")
+        text = f"MCP server {name}: {status}"
+        if isinstance(reason, str) and reason:
+            text += f" ({reason})"
+        return {
+            "code": method,
+            "message": text,
+            "server": name,
+            "status": status,
+        }
     if NOTIFICATION_KINDS.get(method) == "notice":
         return {
             "code": method,

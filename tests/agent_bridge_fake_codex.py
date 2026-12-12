@@ -50,8 +50,9 @@ A ``command`` request (``{"ask": "command"}``) with ``clears_itself`` (seconds) 
 the runtime itself after that long, with ``serverRequest/resolved`` and no answer, and the
 command then runs for ``then_run`` seconds.
 
-The steps of a turn: ``say``, ``ask`` (a kind of approval request, then the turn goes on
-or ends as the answer says), ``abandon_request`` (a command's approval request, and the turn
+The steps of a turn: ``notify`` (a notification of the given method and params), ``say``,
+``ask`` (a kind of approval request, then the turn goes on or ends as the answer says),
+``abandon_request`` (a command's approval request, and the turn
 ends with it unanswered and no ``serverRequest/resolved``), ``stray_response`` (an answer to
 a request nobody made), ``command`` (a real child in a session of its own, which runs
 until the process is closed or its time is up), ``commands`` (several at once), ``hang``,
@@ -536,6 +537,13 @@ class Server:
                         "cwd": "<project>",
                     },
                 }
+            )
+        elif "notify" in step:
+            # a notification of the runtime's own: ``{"notify": {"method": ..., "params": {...}}}``
+            spec = step["notify"]
+            self.notify(
+                str(spec["method"]),
+                {"threadId": self.thread_id, **dict(spec.get("params") or {})},
             )
         elif "stray_response" in step:
             self.write({"id": int(step["stray_response"]), "result": {}})

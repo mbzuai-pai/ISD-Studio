@@ -482,3 +482,57 @@ async def test_a_request_the_runtime_clears_itself_wakes_the_scan_too(
     finally:
         await adapter.close(info.session_id)
         cleanup(fake)
+
+
+# -- a stop that leaves a command of an earlier turn running says so (note 14)
+
+
+@scenario
+async def test_a_stop_that_leaves_a_command_of_an_earlier_turn_says_how_many(
+    tmp_path: Path,
+) -> None:
+    fake, adapter, info, stream = await opened(tmp_path, environment=LEAVES)
+    try:
+        fake.play({"command": True, "seconds": 60, "outlives_turn": True})
+        await adapter.send(info.session_id, turn("run it"))
+        await stream.kind("turn.ended")
+        await wait_until(lambda: bool(fake.events("command")), what="the command")
+        (child,) = children(fake)
+
+        fake.next_turn_does_not_end()
+        await adapter.send(info.session_id, turn("think"))
+        await stream.kind("turn.started")
+        await adapter.interrupt(info.session_id)
+        assert (await stream.kind("turn.ended")).data["status"] == "interrupted"
+        notice = await stream.until(
+            lambda e: e.kind == "notice" and e.data.get("code") == "commands-left"
+        )
+        assert notice.data["count"] == 1
+        assert notice.data["earlier_turn"] is True
+        assert "1 command of an earlier turn is still running" in notice.data["message"]
+        assert process_is_alive(child)
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+@scenario
+async def test_a_stop_with_no_command_left_says_nothing_of_commands(
+    tmp_path: Path,
+) -> None:
+    fake, adapter, info, stream = await opened(tmp_path)
+    try:
+        fake.next_turn_does_not_end()
+        await adapter.send(info.session_id, turn("think"))
+        await stream.kind("turn.started")
+        await adapter.interrupt(info.session_id)
+        assert (await stream.kind("turn.ended")).data["status"] == "interrupted"
+        await asyncio.sleep(0.3)
+        assert [
+            e
+            for e in stream.seen
+            if e.kind == "notice" and e.data.get("code") == "commands-left"
+        ] == []
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)

@@ -717,3 +717,68 @@ def test_the_fake_is_started_as_a_script_so_that_windows_can_run_it() -> None:
     assert FAKE_CODEX.exists() and sys.executable
     unused: Any = None
     assert unused is None
+
+
+# -- the states and notices a session reports (review round 2, notes 11 and 12)
+
+
+@scenario
+async def test_a_session_that_failed_reports_failed_until_it_is_closed(
+    tmp_path: Path,
+) -> None:
+    fake, adapter, info, stream = await opened(tmp_path)
+    try:
+        fake.play({"die": 9})
+        await adapter.send(info.session_id, turn("go"))
+        await stream.kind("turn.ended")
+        await wait_until(
+            lambda: only(stream.seen, "session.state")[-1].data["state"] == "failed",
+            what="the failed state",
+        )
+        before = len(only(stream.seen, "session.state"))
+        await adapter.close(info.session_id)
+        await wait_until(
+            lambda: only(stream.seen, "session.state")[-1].data["state"] == "closed",
+            what="the closed state",
+        )
+        after = [e.data["state"] for e in only(stream.seen, "session.state")[before:]]
+        # not idle first: a close finds nothing pending and used to settle the state
+        assert after == ["closed"]
+    finally:
+        cleanup(fake)
+
+
+@scenario
+async def test_the_start_notice_of_an_mcp_server_names_it_and_says_how_it_went(
+    tmp_path: Path,
+) -> None:
+    fake, adapter, info, stream = await opened(tmp_path)
+    try:
+        fake.play(
+            {
+                "notify": {
+                    "method": "mcpServer/startupStatus/updated",
+                    "params": {
+                        "name": "isd",
+                        "status": "failed",
+                        "error": None,
+                        "failureReason": "timed out",
+                    },
+                }
+            },
+            {"say": "ok"},
+        )
+        await adapter.send(info.session_id, turn("go"))
+        notice = await stream.until(
+            lambda e: (
+                e.kind == "notice"
+                and e.data.get("code") == "mcpServer/startupStatus/updated"
+            )
+        )
+        assert notice.data["server"] == "isd"
+        assert notice.data["status"] == "failed"
+        assert notice.data["message"] == "MCP server isd: failed (timed out)"
+        await stream.kind("turn.ended")
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)

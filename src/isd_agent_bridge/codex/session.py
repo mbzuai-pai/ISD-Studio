@@ -1247,10 +1247,12 @@ class CodexSession:
                 "turn/interrupt", {"threadId": self.native_id, "turnId": turn_id}
             )
         )
+        closed_the_process = False
         try:
             await asyncio.wait_for(self._turn_over.wait(), self.ctx.interrupt_grace)
         except TimeoutError:
             # the turn did not end after turn/interrupt: close the app-server as in step 2
+            closed_the_process = True
             await self._stop_process(link)
         finally:
             if not asked.done():
@@ -1260,6 +1262,43 @@ class CodexSession:
             ):
                 # "already ended" and a closed process are harmless
                 await asked
+        if not closed_the_process:
+            self._say_earlier_commands_left(turn_id)
+
+    def _say_earlier_commands_left(self, stopped_turn: str) -> None:
+        """A stop interrupted a turn and left commands of earlier turns running: say how many.
+
+        Codex does not touch such a command on ``turn/interrupt``, and the stop does not
+        close the app-server for it (ADR 0002, section 3): the person is told, and the close
+        of the session ends it.
+        """
+        left = [
+            item
+            for item in self.items.values()
+            if item.open_command and item.turn_id not in (stopped_turn, None)
+        ]
+        if not left:
+            return
+        count = len(left)
+        plural = count > 1
+        self._emit(
+            "notice",
+            raw=self._marker("groups-left", by="a stop of the turn"),
+            data={
+                "code": "commands-left",
+                "message": (
+                    f"After a stop of the turn: {count} command{'s' if plural else ''} of "
+                    f"an earlier turn {'are' if plural else 'is'} still running; the "
+                    "close of the session ends "
+                    f"{'them' if plural else 'it'}."
+                ),
+                "commands": [],
+                "helpers": [],
+                "not_ended": [],
+                "count": count,
+                "earlier_turn": True,
+            },
+        )
 
     async def _void_pending(self) -> bool:
         """Refuse each pending request in the form it accepts. True if one was a cancel."""
@@ -1280,7 +1319,9 @@ class CodexSession:
             self._resolved_event(
                 entry.request, "void", None, self._marker("void", method=entry.method)
             )
-        if self.pending == {}:
+        if self.pending == {} and self.state != "failed":
+            # a session that failed reports ``failed`` until it closes, not ``idle``
+            # because a close found nothing pending
             self._settle_state(self._marker("void"))
         return cancelled
 
