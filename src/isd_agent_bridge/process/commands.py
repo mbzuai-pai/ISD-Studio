@@ -43,6 +43,13 @@ GONE = "no process is in the group"
 # still be there and still the one that was recorded, so its record is kept.
 UNREADABLE = "the process table could not be read"
 
+# What a recorded group is. A command is what the person's agent ran; a helper is a process
+# group that the runtime started for itself below it (an MCP server, say). A record written
+# without a kind is a command: the reader's default, so that an older record is read as it
+# always was, and a helper is only ever named so by the adapter that saw it start.
+COMMAND = "command"
+HELPER = "helper"
+
 
 @dataclasses.dataclass(frozen=True)
 class CommandGroup:
@@ -55,17 +62,29 @@ class CommandGroup:
     # that came later, or the leader itself
     leader: str | None
     recorded: float  # seconds since the epoch
+    kind: str = COMMAND  # COMMAND or HELPER; the same rule ends both
 
     @classmethod
     def capture(
-        cls, pgid: int, *, clock: Callable[[], float] = time.time
+        cls,
+        pgid: int,
+        *,
+        clock: Callable[[], float] = time.time,
+        kind: str = COMMAND,
     ) -> "CommandGroup":
         """Record a group now, with the start token of the process that has its ID."""
         leader = None if sys.platform == "win32" else _posix.start_token(pgid)
-        return cls(pgid, leader, clock())
+        return cls(pgid, leader, clock(), kind)
 
     def to_json(self) -> dict[str, Any]:
-        return {"pgid": self.pgid, "leader": self.leader, "recorded": self.recorded}
+        entry: dict[str, Any] = {
+            "pgid": self.pgid,
+            "leader": self.leader,
+            "recorded": self.recorded,
+        }
+        if self.kind != COMMAND:
+            entry["kind"] = self.kind  # a command's entry is what it always was
+        return entry
 
     @classmethod
     def from_json(cls, raw: object) -> "CommandGroup | None":
@@ -83,7 +102,10 @@ class CommandGroup:
             return None
         if isinstance(recorded, bool) or not isinstance(recorded, int | float):
             return None
-        return cls(pgid, leader, float(recorded))
+        kind = raw.get("kind", COMMAND)
+        if kind not in (COMMAND, HELPER):
+            return None
+        return cls(pgid, leader, float(recorded), kind)
 
 
 def why_not(group: CommandGroup, *, slack: float = CLOCK_SLACK) -> str | None:
@@ -118,3 +140,19 @@ def why_not(group: CommandGroup, *, slack: float = CLOCK_SLACK) -> str | None:
     except (OSError, subprocess.SubprocessError):
         return UNREADABLE
     return "no member started before the group was recorded"
+
+
+def is_alive(group: CommandGroup, *, slack: float = CLOCK_SLACK) -> bool | None:
+    """Whether ``group`` still has a live member, by the rule of :func:`why_not`.
+
+    True if it is still the group that was recorded and has members; False if it is gone, or
+    its ID is another group's now (a record of either is of nothing); None if that could not
+    be told, so that the record stays. Reads the process table: an async caller runs it in
+    a thread.
+    """
+    reason = why_not(group, slack=slack)
+    if reason is None:
+        return True
+    if reason == UNREADABLE:
+        return None
+    return False

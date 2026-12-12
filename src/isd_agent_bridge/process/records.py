@@ -14,18 +14,26 @@ the service exited, so a cleanup there only clears the records.
 """
 
 import asyncio
+import contextlib
 import dataclasses
 import json
 import os
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
 from isd_agent_bridge.process import _posix, _windows
-from isd_agent_bridge.process.commands import GONE, UNREADABLE, CommandGroup, why_not
+from isd_agent_bridge.process.commands import (
+    COMMAND,
+    GONE,
+    UNREADABLE,
+    CommandGroup,
+    why_not,
+)
 from isd_agent_bridge.process.runtime import EXIT_GRACE, ProcessError, RuntimeProcess
 
 # Version 2: each command group carries its leader's start token and the time it was
@@ -46,6 +54,17 @@ class CleanupReport:
 
 
 @dataclasses.dataclass
+class GroupsEnded:
+    """What :meth:`ProcessRegistry.end_commands` did with the groups recorded for a session."""
+
+    ended: list[CommandGroup] = dataclasses.field(default_factory=list)
+    # alive, still the recorded group, and still alive after the end: the record stays
+    left: list[CommandGroup] = dataclasses.field(default_factory=list)
+    # not ended, with why: its record is dropped unless the check could not be made
+    skipped: list[tuple[CommandGroup, str]] = dataclasses.field(default_factory=list)
+
+
+@dataclasses.dataclass
 class _Record:
     session_id: str
     service: dict[str, Any]  # {"pid", "start"} of the service that wrote it
@@ -56,13 +75,21 @@ class _Record:
 
 
 class ProcessRegistry:
-    """The records of one data directory. Create one when the service starts."""
+    """The records of one data directory. Create one when the service starts.
+
+    Every change of a record is read, changed and written again while holding one lock,
+    whichever thread makes it, so that two changes that overlap (a group recorded while
+    another is ended, an event loop and a worker thread) never write each other's old
+    copy back. A record that leaves a group out while it runs is the failure this
+    prevents: the group is then not ended when its runtime is.
+    """
 
     def __init__(
         self, data_dir: Path, *, clock: Callable[[], float] = time.time
     ) -> None:
         self.directory = data_dir / "run" / "processes"
         self._clock = clock
+        self._lock = threading.RLock()
         self._service = {"pid": os.getpid(), "start": _start_token(os.getpid())}
         self._boot = None if sys.platform == "win32" else _posix.boot_id()
 
@@ -74,31 +101,39 @@ class ProcessRegistry:
         The groups of commands that an earlier runtime of this session left alive stay
         recorded: they are still to be ended.
         """
-        existing = self._read(self._path(session_id))
-        self._write(
-            session_id,
-            {"pid": process.pid, "start": process.started},
-            commands=existing.commands if existing else [],
-        )
+        with self._lock:
+            existing = self._read(self._path(session_id))
+            self._write(
+                session_id,
+                {"pid": process.pid, "start": process.started},
+                commands=existing.commands if existing else [],
+            )
 
-    def command_started(self, session_id: str, pgid: int) -> None:
-        """Record the group of a command that is in progress, with its leader's start token.
+    def command_started(
+        self, session_id: str, pgid: int, *, kind: str = COMMAND
+    ) -> CommandGroup:
+        """Record a process group of a runtime, with its leader's start token, and return it.
 
-        A number that is not an ID a group can have (0, 1, a negative, not an integer) is
-        refused: it would be written down and signalled later. On macOS this runs ``ps``.
+        ``kind`` says whether it is a command or a helper (``commands.HELPER``); both are
+        ended by the same rule. A number that is not an ID a group can have (0, 1, a
+        negative, not an integer) is refused: it would be written down and signalled
+        later. On macOS this runs ``ps``, before the lock is taken.
         """
         if not _is_id(pgid):
             raise ProcessError(f"{pgid!r} is not the ID of a process group")
-        record = self._require(session_id)
-        group = CommandGroup.capture(pgid, clock=self._clock)
-        # a new record of the same number replaces the old: the ID may have been reused
-        commands = [g for g in record.commands if g.pgid != pgid] + [group]
-        self._write(session_id, record.runtime, commands=commands)
+        group = CommandGroup.capture(pgid, clock=self._clock, kind=kind)
+        with self._lock:
+            record = self._require(session_id)
+            # a new record of the same number replaces the old: the ID may have been reused
+            commands = [g for g in record.commands if g.pgid != pgid] + [group]
+            self._write(session_id, record.runtime, commands=commands)
+        return group
 
     def command_ended(self, session_id: str, pgid: int) -> None:
-        record = self._require(session_id)
-        commands = [g for g in record.commands if g.pgid != pgid]
-        self._write(session_id, record.runtime, commands=commands)
+        with self._lock:
+            record = self._require(session_id)
+            commands = [g for g in record.commands if g.pgid != pgid]
+            self._write(session_id, record.runtime, commands=commands)
 
     def commands(self, session_id: str) -> tuple[CommandGroup, ...]:
         """The groups recorded for a session, to give ``RuntimeProcess.stop``."""
@@ -110,17 +145,49 @@ class ProcessRegistry:
     ) -> None:
         """Forget a runtime that has exited; keep the command groups that outlived it."""
         left = set(commands_left)
-        existing = self._read(self._path(session_id))
-        known = {g.pgid: g for g in existing.commands} if existing else {}
-        kept = [
-            known.get(pgid) or CommandGroup.capture(pgid, clock=self._clock)
-            for pgid in sorted(left)
-            if _is_id(pgid)
-        ]
-        if kept:
-            self._write(session_id, None, commands=kept)
-        else:
-            self._path(session_id).unlink(missing_ok=True)
+        with self._lock:
+            existing = self._read(self._path(session_id))
+            known = {g.pgid: g for g in existing.commands} if existing else {}
+            kept = [
+                known.get(pgid) or CommandGroup.capture(pgid, clock=self._clock)
+                for pgid in sorted(left)
+                if _is_id(pgid)
+            ]
+            if kept:
+                self._write(session_id, None, commands=kept)
+            else:
+                self._path(session_id).unlink(missing_ok=True)
+
+    async def end_commands(
+        self, session_id: str, *, grace: float = EXIT_GRACE
+    ) -> GroupsEnded:
+        """End the groups recorded for a session whose runtime is no longer running.
+
+        Each group is ended only if it passes ``commands.why_not``, as at a stop and at a
+        restart. The record of one that was ended, or is gone, or whose ID is another
+        process's now, is removed; a group that could not be checked or is alive after
+        the end stays recorded. Nothing is ended on Windows, where the job of each runtime
+        did it.
+        """
+        report = GroupsEnded()
+        if sys.platform == "win32":
+            return report
+        for group in self.commands(session_id):
+            reason = await asyncio.to_thread(why_not, group)
+            if reason is None:
+                if await _posix.end_group(group.pgid, grace=grace):
+                    report.ended.append(group)
+                else:
+                    report.left.append(group)
+                    continue
+            elif reason == UNREADABLE:
+                report.skipped.append((group, reason))
+                continue
+            elif reason != GONE:
+                report.skipped.append((group, reason))
+            with contextlib.suppress(ProcessError):
+                self.command_ended(session_id, group.pgid)
+        return report
 
     # ---- after a restart --------------------------------------------------------
 

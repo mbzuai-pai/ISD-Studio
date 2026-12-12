@@ -10,6 +10,7 @@ import os
 import stat
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -25,7 +26,13 @@ from agent_bridge_process_support import (
     wait_until,
 )
 
-from isd_agent_bridge.process import ProcessError, ProcessRegistry
+from isd_agent_bridge.process import (
+    COMMAND,
+    HELPER,
+    CommandGroup,
+    ProcessError,
+    ProcessRegistry,
+)
 from isd_agent_bridge.process import records as records_module
 from isd_agent_bridge.process.records import VERSION
 
@@ -115,6 +122,99 @@ async def test_a_record_holds_the_runtime_and_its_command_groups(
     assert [group.pgid for group in registry.commands("session-1")] == [4343]
     assert record["service"]["pid"] == os.getpid()
     await fake.process.stop()
+
+
+@scenario
+async def test_changes_made_at_once_by_several_threads_are_all_kept(
+    tmp_path: Path, cleanup: Cleanup
+) -> None:
+    # The review of pull request 174 saw two groups recorded from two threads at once leave
+    # one of them out: each read the record, added its group and wrote the record back, and
+    # the later write lost the earlier. The registry takes one change at a time.
+    registry = ProcessRegistry(tmp_path)
+    fake = await start_fake(tmp_path, cleanup)
+    registry.runtime_started("s", fake.process)
+    groups = list(range(900_001, 900_025))
+    gate = threading.Barrier(len(groups))
+
+    def record(pgid: int) -> None:
+        gate.wait()
+        registry.command_started("s", pgid)
+
+    threads = [threading.Thread(target=record, args=(g,)) for g in groups]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert sorted(g.pgid for g in registry.commands("s")) == groups
+
+    # and ending them from as many threads leaves none
+    gate = threading.Barrier(len(groups))
+
+    def forget(pgid: int) -> None:
+        gate.wait()
+        registry.command_ended("s", pgid)
+
+    threads = [threading.Thread(target=forget, args=(g,)) for g in groups]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert registry.commands("s") == ()
+    await fake.process.stop()
+
+
+@scenario
+async def test_a_group_is_a_command_or_a_helper_and_an_older_record_reads_as_a_command(
+    tmp_path: Path, cleanup: Cleanup
+) -> None:
+    registry = ProcessRegistry(tmp_path)
+    fake = await start_fake(tmp_path, cleanup)
+    registry.runtime_started("s", fake.process)
+    assert registry.command_started("s", 4242).kind == COMMAND
+    assert registry.command_started("s", 4343, kind=HELPER).kind == HELPER
+    kinds = {g.pgid: g.kind for g in registry.commands("s")}
+    assert kinds == {4242: COMMAND, 4343: HELPER}
+    # a command's entry is what it always was; only a helper's says so
+    entries = json.loads(record_file(registry, "s").read_text())["commands"]
+    assert {e["pgid"]: e.get("kind") for e in entries} == {4242: None, 4343: HELPER}
+    assert "kind" not in next(e for e in entries if e["pgid"] == 4242)
+    # a record written before the field existed, and one with a kind nobody knows
+    assert CommandGroup.from_json({"pgid": 5, "leader": None, "recorded": 1.0}) == (
+        CommandGroup(5, None, 1.0, COMMAND)
+    )
+    assert (
+        CommandGroup.from_json(
+            {"pgid": 5, "leader": None, "recorded": 1.0, "kind": "daemon"}
+        )
+        is None
+    )
+    await fake.process.stop()
+
+
+@scenario
+@posix_only
+async def test_the_commands_of_a_session_with_no_runtime_are_ended_when_they_pass_the_check(
+    tmp_path: Path, cleanup: Cleanup
+) -> None:
+    registry = ProcessRegistry(tmp_path)
+    runtime = await start_fake(tmp_path, cleanup, "--command", "--leave-command")
+    registry.runtime_started("s", runtime.process)
+    registry.command_started("s", runtime.command)  # alive: ended
+    registry.command_started("s", 900_123)  # nothing has the number: gone
+    registry.command_started("s", os.getpid(), kind=HELPER)  # not ours to end
+    await runtime.process.stop()  # the runtime exits; its command may outlive it
+    registry.runtime_ended("s", commands_left=[g.pgid for g in registry.commands("s")])
+
+    done = await registry.end_commands("s", grace=0.3)
+
+    assert [g.pgid for g in done.ended] == [runtime.command]
+    assert not process_is_alive(runtime.command)
+    assert [g.pgid for g, _ in done.skipped] == [os.getpid()]
+    assert not any(g.pgid == 900_123 for g in done.ended + done.left)
+    # what was ended and what is gone left the record; a refusal for a reason that says
+    # the number is another process's now left it too: it is not the group recorded
+    assert registry.commands("s") == ()
 
 
 @scenario

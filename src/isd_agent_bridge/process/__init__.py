@@ -6,9 +6,9 @@ directory and ends what a previous service left behind. Nothing here knows what 
 says on its pipes: the adapters do.
 """
 
-from isd_agent_bridge.process.commands import CommandGroup
+from isd_agent_bridge.process.commands import COMMAND, HELPER, CommandGroup, is_alive
 from isd_agent_bridge.process.groups import command_groups, own_group
-from isd_agent_bridge.process.records import CleanupReport, ProcessRegistry
+from isd_agent_bridge.process.records import CleanupReport, GroupsEnded, ProcessRegistry
 from isd_agent_bridge.process.runtime import (
     EXIT_GRACE,
     INTERRUPT_GRACE,
@@ -25,12 +25,15 @@ from isd_agent_bridge.process.runtime import (
 )
 
 __all__ = [
+    "COMMAND",
     "EXIT_GRACE",
+    "HELPER",
     "INTERRUPT_GRACE",
     "KILL_WAIT",
     "OUTPUT_WAIT",
     "CleanupReport",
     "CommandGroup",
+    "GroupsEnded",
     "InputClosed",
     "LineStream",
     "LineTooLong",
@@ -41,5 +44,6 @@ __all__ = [
     "UnsupportedExecutable",
     "check_executable",
     "command_groups",
+    "is_alive",
     "own_group",
 ]
