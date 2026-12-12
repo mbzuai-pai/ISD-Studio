@@ -16,6 +16,7 @@ import type { MenuEntry } from "@/design-system/components";
 import { focusWithRing } from "@/design-system/focus";
 import { detectPlatform, matchesShortcut } from "@/design-system/shortcuts";
 import { cn } from "@/lib/utils";
+import { clearanceOf } from "./clearance";
 import {
 	type SheetName,
 	type ShellApi,
@@ -532,7 +533,7 @@ export function Shell({
 			className={cn(
 				"flex flex-col bg-ink",
 				sidebar.placement === "docked" &&
-					"relative flex-none border-r border-line pr-3",
+					"relative flex-none border-r border-line",
 				modal("sidebar") &&
 					"fixed z-40 border-r border-line shadow-pop motion-safe:animate-in motion-safe:slide-in-from-left motion-safe:duration-150",
 			)}
@@ -540,7 +541,10 @@ export function Shell({
 				modal("sidebar")
 					? { ...sheetOffsets, left: shown.rail.width, width: sidebar.width }
 					: sidebar.placement === "docked"
-						? { width: sidebar.width }
+						? {
+								width: sidebar.width,
+								...clearanceOf({ start: false, end: true }),
+							}
 						: undefined
 			}
 		>
@@ -612,11 +616,16 @@ export function Shell({
 				"relative flex min-h-0 flex-col bg-ink-2",
 				shown.band === "narrow" ? "min-w-0 flex-1" : "flex-none",
 				shown.band !== "narrow" &&
-					(agentOnLeft
-						? "border-r border-line pr-3"
-						: "border-l border-line pl-3"),
+					(agentOnLeft ? "border-r border-line" : "border-l border-line"),
 			)}
-			style={shown.band === "narrow" ? undefined : { width: agent.width }}
+			style={
+				shown.band === "narrow"
+					? undefined
+					: {
+							width: agent.width,
+							...clearanceOf({ start: !agentOnLeft, end: agentOnLeft }),
+						}
+			}
 		>
 			{!agentOnLeft && agentDivider}
 			<RegionHeader
@@ -654,10 +663,10 @@ export function Shell({
 				"flex min-h-0 flex-col bg-ink-2",
 				inspector.placement === "docked" &&
 					inspector.pushes &&
-					"relative flex-none border-l border-line pl-3",
+					"relative flex-none border-l border-line",
 				inspector.placement === "docked" &&
 					!inspector.pushes &&
-					"absolute inset-y-0 right-0 z-20 border-l border-line pl-3 shadow-pop",
+					"absolute inset-y-0 right-0 z-20 border-l border-line shadow-pop",
 				modal("inspector") &&
 					"fixed z-40 border-l border-line shadow-pop motion-safe:animate-in motion-safe:slide-in-from-right motion-safe:duration-150",
 			)}
@@ -668,7 +677,11 @@ export function Shell({
 							right: 0,
 							width: Math.min(inspector.width, win.width),
 						}
-					: { width: inspector.width }
+					: {
+							width: inspector.width,
+							// Its divider is on its left edge; its right edge is the canvas's, whose clearance it inherits.
+							...clearanceOf({ start: inspector.placement === "docked" }),
+						}
 			}
 		>
 			{inspector.placement === "docked" && (
@@ -720,7 +733,7 @@ export function Shell({
 			className={cn(
 				"flex min-h-0 flex-col bg-ink-2",
 				dock.placement === "docked" &&
-					"relative flex-none border-t border-line pt-3",
+					"relative flex-none border-t border-line",
 				modal("dock") &&
 					"fixed inset-x-0 z-40 border-t border-line shadow-pop motion-safe:animate-in motion-safe:slide-in-from-bottom motion-safe:duration-150",
 			)}
@@ -733,8 +746,11 @@ export function Shell({
 						}
 					: {
 							height: dock.height,
-							paddingLeft: leftDivider ? 12 : 0,
-							paddingRight: rightDivider ? 12 : 0,
+							...clearanceOf({
+								start: leftDivider,
+								end: rightDivider,
+								top: dock.placement === "docked",
+							}),
 						}
 			}
 		>
@@ -905,11 +921,11 @@ export function Shell({
 								data-short={shown.canvas.short || undefined}
 								data-split={shown.splitOffered || undefined}
 								className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-ink-2"
-								style={{
-									paddingLeft: leftDivider ? 12 : 0,
-									paddingRight: rightDivider ? 12 : 0,
-									paddingBottom: dockDocked ? 12 : 0,
-								}}
+								style={clearanceOf({
+									start: leftDivider,
+									end: rightDivider,
+									bottom: dockDocked,
+								})}
 							>
 								<div className="flex min-h-0 min-w-0 flex-1 flex-col">
 									{canvas}

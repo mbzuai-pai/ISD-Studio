@@ -4,6 +4,7 @@
 import { Ellipsis, X } from "lucide-react";
 import { DropdownMenu, type MenuEntry } from "@/design-system/components";
 import { cn } from "@/lib/utils";
+import { clearTop, clearX } from "./clearance";
 import { type Sizable, sizeOf } from "./layout";
 import type { View } from "./views";
 
@@ -61,9 +62,11 @@ export function RegionHeader({
 		<div
 			data-slot="region-header"
 			className={cn(
-				"flex min-h-8 shrink-0 items-center gap-1 border-b border-line px-1.5 py-1 text-sm",
+				"flex min-h-8 shrink-0 items-center gap-1 border-b border-line text-sm",
 				className,
 			)}
+			// The rule runs to the region's edge; what is in the header keeps clear of the dividers round it.
+			style={{ ...clearX(6), ...clearTop(4), paddingBottom: 4 }}
 		>
 			{tabs ? (
 				<div

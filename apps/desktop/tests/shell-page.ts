@@ -26,6 +26,8 @@ export type OpenOptions = {
 	project?: string;
 	/** The regions that have a view; all of them when left out. */
 	hosted?: Hosted[];
+	/** The agent panel on the left of the sidebar and the canvas. */
+	agent?: "left";
 	/** A value to put in the layout's storage before the page loads, by project key. */
 	stored?: Record<string, unknown>;
 };
@@ -34,7 +36,15 @@ export const layoutKey = (project: string) => `isd.layout.v2:${project}`;
 
 /** Open the frame at a window size and wait until it has drawn. */
 export async function openShell(page: Page, options: OpenOptions) {
-	const { width, height, theme = "dark", project, hosted, stored } = options;
+	const {
+		width,
+		height,
+		theme = "dark",
+		project,
+		hosted,
+		stored,
+		agent,
+	} = options;
 	await page.setViewportSize({ width, height });
 	if (stored) {
 		await page.addInitScript((entries) => {
@@ -48,6 +58,7 @@ export async function openShell(page: Page, options: OpenOptions) {
 	const query = new URLSearchParams({ shell: "", theme });
 	if (project) query.set("project", project);
 	if (hosted) query.set("hosted", hosted.join(","));
+	if (agent) query.set("agent", agent);
 	await page.goto(`/?${query.toString().replace("shell=", "shell")}`);
 	await expect(page.locator("[data-shell]")).toBeVisible({ timeout: 30_000 });
 	await expect(page.locator('[data-region="canvas"]')).toBeVisible();

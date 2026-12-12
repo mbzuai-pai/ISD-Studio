@@ -224,6 +224,114 @@ test.describe("grounds, surfaces and hairlines", () => {
 	}
 });
 
+test.describe("rules run to the region's edge", () => {
+	/**
+	 * Every rule inside a region: an element with a border on its top or bottom and none on its sides (a button has all four),
+	 * measured against the region's own inner edges, and what is not in it: the controls keep 12 px from a divider, the rules do not.
+	 */
+	async function rules(page: Page) {
+		return page.evaluate(() => {
+			const out: {
+				owner: string;
+				rule: string;
+				left: number;
+				right: number;
+			}[] = [];
+			for (const owner of document.querySelectorAll<HTMLElement>(
+				"[data-region]",
+			)) {
+				if (owner.closest("[hidden]") || owner.getClientRects().length === 0)
+					continue;
+				const o = owner.getBoundingClientRect();
+				const cs = getComputedStyle(owner);
+				const left = o.left + Number.parseFloat(cs.borderLeftWidth);
+				const right = o.right - Number.parseFloat(cs.borderRightWidth);
+				for (const el of owner.querySelectorAll<HTMLElement>("*")) {
+					// A region inside this one (the inspector in the canvas) has its own edges.
+					if (el.closest("[data-region]") !== owner) continue;
+					const r = el.getBoundingClientRect();
+					if (r.width === 0 || r.height === 0) continue;
+					const s = getComputedStyle(el);
+					const has = (side: string) =>
+						Number.parseFloat(s.getPropertyValue(`border-${side}-width`)) > 0 &&
+						s.getPropertyValue(`border-${side}-style`) !== "none";
+					if (!(has("top") || has("bottom")) || has("left") || has("right"))
+						continue;
+					out.push({
+						owner: owner.dataset.region ?? "",
+						rule: `${el.tagName.toLowerCase()} ${(el.getAttribute("aria-label") ?? el.getAttribute("data-slot") ?? el.textContent ?? "").slice(0, 24)}`,
+						left: Math.round((r.left - left) * 100) / 100,
+						right: Math.round((right - r.right) * 100) / 100,
+					});
+				}
+			}
+			return out;
+		});
+	}
+
+	const open = async (
+		page: Page,
+		width: number,
+		height: number,
+		more: { agent?: "left" } = {},
+	) => {
+		await openShell(page, { width, height, ...more });
+		if (await toggle(page, "inspector").isVisible())
+			await toggle(page, "inspector").click();
+		if (await toggle(page, "dock").isVisible())
+			await toggle(page, "dock").click();
+		await settle(page);
+	};
+
+	for (const [width, height, owners, more] of [
+		// Everything docked: the header of the sidebar, the agent panel, the inspector and the dock, the viewer's toolbar and
+		// selection bar, and the agent's composer.
+		[1360, 860, ["sidebar", "agent", "canvas", "dock", "inspector"], {}],
+		[
+			1360,
+			860,
+			["sidebar", "agent", "canvas", "dock", "inspector"],
+			{ agent: "left" },
+		],
+		// The inspector over the viewer's body.
+		[1280, 800, ["sidebar", "agent", "canvas", "dock", "inspector"], {}],
+		// The sheets of the medium layout.
+		[900, 640, ["agent", "canvas", "dock"], {}],
+	] as const) {
+		test(`every rule is as wide as its region at ${width} × ${height}${"agent" in more ? ", the agent panel on the left" : ""}`, async ({
+			page,
+		}) => {
+			await open(page, width, height, more);
+			const found = await rules(page);
+			// It must have found the rules it is about.
+			for (const owner of owners)
+				expect(
+					found.filter((r) => r.owner === owner).length,
+					owner,
+				).toBeGreaterThan(0);
+			expect(found.length).toBeGreaterThanOrEqual(6);
+			for (const r of found) {
+				expect(Math.abs(r.left), `${r.owner}: ${r.rule}, left`).toBeLessThan(
+					0.51,
+				);
+				expect(Math.abs(r.right), `${r.owner}: ${r.rule}, right`).toBeLessThan(
+					0.51,
+				);
+			}
+		});
+	}
+
+	test("a sheet's rules run to its edges too", async ({ page }) => {
+		await openShell(page, { width: 780, height: 700 });
+		await toggle(page, "sidebar").click();
+		await settle(page);
+		const found = (await rules(page)).filter((r) => r.owner === "sidebar");
+		expect(found.length).toBeGreaterThan(0);
+		for (const r of found)
+			expect(Math.abs(r.left) + Math.abs(r.right)).toBeLessThan(1);
+	});
+});
+
 test.describe("the window never scrolls", () => {
 	const sizes = [
 		[640, 512],

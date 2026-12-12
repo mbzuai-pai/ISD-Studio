@@ -3,6 +3,7 @@
 // and whether it is short (the agent panel under 480 px of height, the canvas under 360).
 import { createContext, type ReactNode, useContext } from "react";
 import { cn } from "@/lib/utils";
+import { clearanceOf } from "./clearance";
 import type { Main, ShownLayout, StoredLayout } from "./layout";
 
 export type SheetName = "sidebar" | "inspector" | "dock";
@@ -57,6 +58,8 @@ export function ViewerBody({
 		<div data-viewer-body className="relative flex min-h-0 min-w-0 flex-1">
 			<div
 				className={cn("min-h-0 min-w-0 flex-1", pushed && "pr-3", className)}
+				// Beside an inspector that pushes, this padding is the clearance: what is inside does not add the canvas's.
+				style={pushed ? clearanceOf({ end: false }) : undefined}
 			>
 				{children}
 			</div>
