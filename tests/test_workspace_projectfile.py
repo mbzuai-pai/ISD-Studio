@@ -208,23 +208,19 @@ class FakeStatus:
 # and IO_REPARSE_TAG_APPEXECLINK, and FILE_ATTRIBUTE_REPARSE_POINT); a Windows run gives the
 # real values, and here they are only distinct numbers.
 REPARSE = 0x400
-SYMLINK_TAG, MOUNT_POINT_TAG, APPEXEC_TAG, CLOUD_TAG = (
+SYMLINK_TAG, MOUNT_POINT_TAG, APPEXEC_TAG, CLOUD_TAG, WSL_LINK_TAG = (
     0xA000000C,
     0xA0000003,
     0x8000001B,
     0x9000001A,
+    0xA000001D,
 )
 
 
 @pytest.fixture
 def windows(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(projectfile, "_WINDOWS", True)
-    for name, value in (
-        ("FILE_ATTRIBUTE_REPARSE_POINT", REPARSE),
-        ("IO_REPARSE_TAG_SYMLINK", SYMLINK_TAG),
-        ("IO_REPARSE_TAG_MOUNT_POINT", MOUNT_POINT_TAG),
-    ):
-        monkeypatch.setattr(stat, name, value, raising=False)
+    monkeypatch.setattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", REPARSE, raising=False)
 
 
 @pytest.mark.parametrize(
@@ -232,6 +228,8 @@ def windows(monkeypatch: pytest.MonkeyPatch) -> None:
     [
         (FakeStatus(attributes=REPARSE, tag=MOUNT_POINT_TAG), True),  # a junction
         (FakeStatus(attributes=REPARSE, tag=SYMLINK_TAG), True),  # a link to a folder
+        (FakeStatus(attributes=REPARSE, tag=WSL_LINK_TAG), True),  # a WSL link
+        (FakeStatus(attributes=REPARSE, tag=0x2000FFFF), True),  # any name surrogate
         (FakeStatus(attributes=REPARSE, tag=CLOUD_TAG), False),  # a cloud placeholder
         (
             FakeStatus(attributes=REPARSE, tag=APPEXEC_TAG),
@@ -243,6 +241,8 @@ def windows(monkeypatch: pytest.MonkeyPatch) -> None:
             False,
         ),  # a tag without the flag
         (FakeStatus(), False),  # an ordinary folder
+        (FakeStatus(attributes=REPARSE, tag=0x1FFFFFFF), False),  # no bit 29: any other
+        (FakeStatus(attributes=REPARSE, tag=0xDFFFFFFF), False),  # every bit but 29
     ],
 )
 def test_on_windows_only_a_junction_or_a_link_is_not_a_folder_to_use(
@@ -250,6 +250,25 @@ def test_on_windows_only_a_junction_or_a_link_is_not_a_folder_to_use(
 ) -> None:
     """A cloud folder's placeholders are reparse points too: a project in one stays usable."""
     assert projectfile.is_link_or_junction(status) is refused  # type: ignore[arg-type]
+
+
+def test_the_link_test_comes_first_whatever_the_platform_says_of_the_rest(
+    windows: None,
+) -> None:
+    """``S_ISLNK`` is true for a link whether or not a reparse tag can be read."""
+    link = FakeStatus()
+    link.st_mode = stat.S_IFLNK | 0o777
+    assert projectfile.is_link_or_junction(link) is True  # type: ignore[arg-type]
+
+
+def test_a_name_surrogate_is_the_bit_that_lstat_itself_refuses() -> None:
+    """Python opens a reparse point that is a name surrogate itself (3.8 on): the bit is 29,
+    and the tags of the two kinds the code knew of have it."""
+    assert projectfile._NAME_SURROGATE == 1 << 29 == 0x20000000
+    for tag in (SYMLINK_TAG, MOUNT_POINT_TAG, WSL_LINK_TAG):
+        assert tag & projectfile._NAME_SURROGATE
+    for tag in (CLOUD_TAG, APPEXEC_TAG):
+        assert not tag & projectfile._NAME_SURROGATE
 
 
 def test_off_windows_a_reparse_point_means_nothing(
