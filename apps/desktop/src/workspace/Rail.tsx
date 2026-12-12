@@ -21,9 +21,11 @@ export function Rail({
 	/** Settings, at the foot. */
 	foot?: ReactNode;
 }) {
+	// F6 lands on the view the sidebar shows (or would show), else the first.
+	const landing = views.find((view) => view.id === current) ?? views[0];
 	return (
 		<nav
-			aria-label="Rail"
+			aria-label="Sidebar views"
 			data-region="rail"
 			className="flex w-12 shrink-0 flex-col items-center gap-1 border-r border-line bg-ink py-2"
 		>
@@ -37,6 +39,7 @@ export function Rail({
 							aria-label={view.title}
 							aria-pressed={pressed}
 							data-rail-view={view.id}
+							data-initial-focus={view.id === landing?.id || undefined}
 							onClick={(event) => onPick(view, event.currentTarget)}
 							className={cn(
 								"relative inline-flex size-8 items-center justify-center rounded-md text-quiet hover:bg-ink-3 hover:text-chalk",

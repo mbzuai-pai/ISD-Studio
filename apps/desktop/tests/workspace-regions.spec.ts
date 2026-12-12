@@ -27,6 +27,12 @@ const button = (page: Page, name: string | RegExp) =>
 	topbar(page).getByRole("button", { name, exact: typeof name === "string" });
 
 /** Where focus is: the region it is in, and a name for the element. */
+/** The Agent half of the Canvas | Agent switch, and not the agent panel's own buttons. */
+const agentPart = (page: Page) =>
+	page
+		.getByRole("group", { name: "Canvas or agent" })
+		.getByRole("button", { name: /^Agent/ });
+
 async function focusAt(page: Page) {
 	return page.evaluate(() => {
 		const el = document.activeElement as HTMLElement | null;
@@ -193,7 +199,7 @@ test.describe("each region is a named landmark", () => {
 		await page.keyboard.press(`${MOD}+J`);
 		const named = [
 			["region", "Top bar"],
-			["navigation", "Rail"],
+			["navigation", "Sidebar views"],
 			["complementary", "Sidebar"],
 			["main", "Canvas"],
 			["region", "Inspector"],
@@ -266,9 +272,91 @@ test.describe("F6 and Shift+F6", () => {
 			"status",
 			"topbar",
 		]);
+		// A sidebar that is closed is still the sidebar's stop, and lands on the rail (below).
 		await page.keyboard.press(`${MOD}+B`);
 		await page.keyboard.press("F6");
+		expect((await focusAt(page))?.region).toBe("rail");
+		await page.keyboard.press("F6");
 		expect((await focusAt(page))?.region).toBe("canvas");
+	});
+
+	test("the rail belongs to the sidebar's stop: with the sidebar open the stop is the sidebar, the rail is before it, and F6 goes on", async ({
+		page,
+	}) => {
+		await openShell(page, { width: 1360, height: 860 });
+		await page.evaluate(() =>
+			(document.activeElement as HTMLElement | null)?.blur(),
+		);
+		await visit(page, 2);
+		expect((await focusAt(page))?.region).toBe("sidebar");
+		// The rail's buttons are before the sidebar's header in the order of Tab.
+		await page.keyboard.press("Shift+Tab");
+		await page.keyboard.press("Shift+Tab");
+		expect((await focusAt(page))?.region).toBe("rail");
+		// F6 from the rail is from the sidebar's stop: it goes on to the canvas.
+		await page.keyboard.press("F6");
+		expect((await focusAt(page))?.region).toBe("canvas");
+	});
+
+	test("with the sidebar closed the stop lands on the rail, on the view the sidebar shows, and keeps the person's own place", async ({
+		page,
+	}) => {
+		await openShell(page, { width: 1360, height: 860 });
+		await page.keyboard.press(`${MOD}+B`);
+		await page.evaluate(() =>
+			(document.activeElement as HTMLElement | null)?.blur(),
+		);
+		expect(await visit(page, 6)).toEqual([
+			"topbar",
+			"rail",
+			"canvas",
+			"agent",
+			"status",
+			"topbar",
+		]);
+		// Shift+F6 from the canvas comes back to it, on Explorer, which the sidebar would show.
+		await page.keyboard.press("F6");
+		await page.keyboard.press("F6");
+		await page.keyboard.press("Shift+F6");
+		expect((await focusAt(page))?.region).toBe("rail");
+		expect((await focusAt(page))?.name).toBe("Explorer");
+		// The person goes to Tools; away and back, it is Tools.
+		await page.getByRole("button", { name: "Tools" }).focus();
+		await page.keyboard.press("F6");
+		await page.keyboard.press("Shift+F6");
+		expect((await focusAt(page))?.name).toBe("Tools");
+	});
+
+	for (const width of [1000, 720]) {
+		test(`the rail is the stop at ${width} px, where the sidebar is a sheet that is shut`, async ({
+			page,
+		}) => {
+			await openShell(page, { width, height: 800 });
+			await page.evaluate(() =>
+				(document.activeElement as HTMLElement | null)?.blur(),
+			);
+			const seen = await visit(page, width === 1000 ? 5 : 4);
+			expect(seen).toEqual(
+				width === 1000
+					? ["topbar", "rail", "canvas", "agent", "status"]
+					: ["topbar", "rail", "canvas", "status"],
+			);
+		});
+	}
+
+	test("below 720 the rail is folded into the menu and F6 has no stop for it", async ({
+		page,
+	}) => {
+		await openShell(page, { width: 700, height: 800 });
+		await page.evaluate(() =>
+			(document.activeElement as HTMLElement | null)?.blur(),
+		);
+		expect(await visit(page, 4)).toEqual([
+			"topbar",
+			"canvas",
+			"status",
+			"topbar",
+		]);
 	});
 
 	test("land on a sensible element of each region", async ({ page }) => {
@@ -572,11 +660,8 @@ test.describe("below 868: one main region at a time", () => {
 		await page.locator("[data-viewer-scroll]").evaluate((el) => {
 			el.scrollTop = 300;
 		});
-		await page.getByRole("button", { name: /^Agent/ }).click();
-		await expect(page.getByRole("button", { name: /^Agent/ })).toHaveAttribute(
-			"aria-pressed",
-			"true",
-		);
+		await agentPart(page).click();
+		await expect(agentPart(page)).toHaveAttribute("aria-pressed", "true");
 		expect(await box(page, "canvas")).toBeNull();
 		expect(await widthOf(page, "agent")).toBe(780 - 48);
 		await page.getByLabel("Stand-in composer").fill("half a message");
@@ -585,7 +670,7 @@ test.describe("below 868: one main region at a time", () => {
 		expect(
 			await page.locator("[data-viewer-scroll]").evaluate((el) => el.scrollTop),
 		).toBe(300);
-		await page.getByRole("button", { name: /^Agent/ }).click();
+		await agentPart(page).click();
 		await expect(page.getByLabel("Stand-in composer")).toHaveValue(
 			"half a message",
 		);
@@ -595,7 +680,7 @@ test.describe("below 868: one main region at a time", () => {
 		page,
 	}) => {
 		await openShell(page, sizes);
-		const agent = page.getByRole("button", { name: /^Agent/ });
+		const agent = agentPart(page);
 		await expect(agent).toHaveAccessibleName("Agent, a request is waiting");
 		await expect(agent.locator("[data-slot=attention-dot]")).toBeVisible();
 		await expect(
@@ -613,7 +698,7 @@ test.describe("below 868: one main region at a time", () => {
 		await expect(strip).toBeVisible();
 		const [s, c] = [await strip.boundingBox(), await box(page, "canvas")];
 		expect((s?.y ?? 0) + (s?.height ?? 0)).toBe((c?.y ?? 0) + (c?.height ?? 0));
-		await page.getByRole("button", { name: /^Agent/ }).click();
+		await agentPart(page).click();
 		await expect(strip).toBeHidden();
 		// Wider windows have no strip.
 		await resizeTo(page, 1000, 700);
@@ -677,7 +762,7 @@ test.describe("below 868: one main region at a time", () => {
 		page,
 	}) => {
 		await openShell(page, sizes);
-		await page.getByRole("button", { name: /^Agent/ }).click();
+		await agentPart(page).click();
 		await toggle(page, "sidebar").click();
 		await expect(sheet(page, "Sidebar")).toBeVisible();
 		await sheet(page, "Sidebar")
@@ -689,7 +774,7 @@ test.describe("below 868: one main region at a time", () => {
 			"canvas",
 		);
 		// A sheet of the dock or the inspector shows over Canvas: it asks for it.
-		await page.getByRole("button", { name: /^Agent/ }).click();
+		await agentPart(page).click();
 		await toggle(page, "dock").click();
 		await expect(page.locator("[data-shell]")).toHaveAttribute(
 			"data-main",

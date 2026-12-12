@@ -487,16 +487,10 @@ test.describe("F6", () => {
 			"agent",
 			"status",
 		]);
-		// A region that is closed, not hosted, or a sheet is not visited.
+		// A region that is closed or not hosted is not visited.
 		expect(f6Order(at(1360, 860))).toEqual([
 			"topbar",
 			"sidebar",
-			"canvas",
-			"agent",
-			"status",
-		]);
-		expect(f6Order(at(960, 860))).toEqual([
-			"topbar",
 			"canvas",
 			"agent",
 			"status",
@@ -506,7 +500,41 @@ test.describe("F6", () => {
 			"canvas",
 			"status",
 		]);
-		expect(f6Order(at(700, 800))).toEqual(["topbar", "canvas", "status"]);
+	});
+
+	test("the rail belongs to the sidebar's stop: with the sidebar closed, or a sheet that is shut, the stop is still there", () => {
+		// The sidebar closed: the stop lands on the rail, in the same place of the order.
+		expect(f6Order(at(1360, 860, { sidebarOpen: false }))).toEqual([
+			"topbar",
+			"sidebar",
+			"canvas",
+			"agent",
+			"status",
+		]);
+		// A sheet that is shut, in the medium and in the narrow layout, while the rail is there.
+		expect(f6Order(at(960, 860))).toEqual([
+			"topbar",
+			"sidebar",
+			"canvas",
+			"agent",
+			"status",
+		]);
+		expect(f6Order(at(720, 800))).toEqual([
+			"topbar",
+			"sidebar",
+			"canvas",
+			"status",
+		]);
+		// The rail folds into the top bar's menu below 720: there is no rail to land on.
+		expect(f6Order(at(719, 800))).toEqual(["topbar", "canvas", "status"]);
+		// A sidebar with no view has no rail and no stop.
+		expect(
+			f6Order(at(1360, 860, {}, { ...everything, sidebar: false })),
+		).toEqual(["topbar", "canvas", "agent", "status"]);
+		// With the agent panel on the left it still comes before the sidebar's stop.
+		expect(
+			f6Order(at(1360, 860, { agentSide: "left", sidebarOpen: false })),
+		).toEqual(["topbar", "agent", "sidebar", "canvas", "status"]);
 	});
 
 	test("goes on and back, and wraps at the ends", () => {

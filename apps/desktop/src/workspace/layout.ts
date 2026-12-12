@@ -502,7 +502,8 @@ export type Region =
 /**
  * The regions F6 visits, in reading order: top bar, sidebar, canvas, inspector, dock, agent panel, status bar; with the
  * agent panel on the left it comes before the sidebar. Only a region that is in the window and not a sheet that is shut
- * is visited.
+ * is visited. The rail belongs to the sidebar's stop: where the sidebar is not drawn (closed, or a sheet that is shut) the
+ * stop is still there while the rail is, and lands on the rail.
  */
 export function f6Order(shown: ShownLayout): Region[] {
 	const there = (placement: Placement) => placement === "docked";
@@ -510,7 +511,7 @@ export function f6Order(shown: ShownLayout): Region[] {
 	const agentLeft = shown.agent.side === "left";
 	if (agentLeft && there(shown.agent.placement) && shown.band !== "narrow")
 		order.push("agent");
-	if (there(shown.sidebar.placement)) order.push("sidebar");
+	if (there(shown.sidebar.placement) || shown.rail.shown) order.push("sidebar");
 	if (!shown.canvas.hidden) order.push("canvas");
 	if (there(shown.inspector.placement)) order.push("inspector");
 	if (there(shown.dock.placement)) order.push("dock");

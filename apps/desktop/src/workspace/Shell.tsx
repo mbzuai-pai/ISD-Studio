@@ -198,7 +198,7 @@ export function Shell({
 	const opener = useRef<HTMLElement | null>(null);
 	// Where focus goes after the next render: the region to land in, or the control of a toggle.
 	const [land, setLand] = useState<string | null>(null);
-	const lastFocus = useRef<Partial<Record<Region, HTMLElement>>>({});
+	const lastFocus = useRef<Partial<Record<string, HTMLElement>>>({});
 
 	const element = useCallback(
 		(region: string) =>
@@ -363,24 +363,29 @@ export function Shell({
 	// F6 and Shift+F6 go through the visible regions; the toggles' keys reach Studio from anywhere.
 	const focusRegion = useCallback(
 		(region: Region) => {
-			const el = element(region);
+			// The rail belongs to the sidebar's stop: where the sidebar is not drawn, the stop lands on the rail.
+			const target =
+				region === "sidebar" && shown.sidebar.placement !== "docked"
+					? "rail"
+					: region;
+			const el = element(target);
 			if (!el) return;
-			const last = lastFocus.current[region];
+			const last = lastFocus.current[target];
 			if (last?.isConnected && shows(last) && el.contains(last)) {
 				focusWithRing(last);
 				return;
 			}
 			focusWithRing(landing(el));
 		},
-		[element],
+		[element, shown.sidebar.placement],
 	);
 
 	useEffect(() => {
 		const onFocusIn = (event: FocusEvent) => {
 			const target = event.target;
 			if (!(target instanceof HTMLElement)) return;
-			const region = target.closest<HTMLElement>("[data-region]")?.dataset
-				.region as Region | undefined;
+			const region =
+				target.closest<HTMLElement>("[data-region]")?.dataset.region;
 			if (region && target.dataset.slot !== "divider")
 				lastFocus.current[region] = target;
 		};
@@ -400,11 +405,14 @@ export function Shell({
 					event.stopPropagation();
 					// While a sheet is open the window behind it is out of reach.
 					if (sheet) return;
-					const from =
-						(document.activeElement instanceof HTMLElement
-							? (document.activeElement.closest<HTMLElement>("[data-region]")
-									?.dataset.region as Region | undefined)
-							: undefined) ?? null;
+					const where =
+						document.activeElement instanceof HTMLElement
+							? document.activeElement.closest<HTMLElement>("[data-region]")
+									?.dataset.region
+							: undefined;
+					// The rail is part of the sidebar's stop.
+					const from = ((where === "rail" ? "sidebar" : where) ??
+						null) as Region | null;
 					focusRegion(
 						nextRegion(f6Order(shown), from, key.id === "region.previous"),
 					);
