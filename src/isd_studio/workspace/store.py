@@ -41,9 +41,9 @@ A reader's snapshot can keep a checkpoint from finishing: the next try waits unt
 grown by another 1,000 pages, so one reader does not cost a checkpoint, and a read of the
 whole store, at every commit. With a rollback journal every commit writes the file, so the
 owner takes the stamp again after each commit and keeps, instead of a hash of the file, its
-header's fingerprint: the change counter, the page count and the SHA-256 of page 1. Another
-copy of the store differs in the counter; a copy that went on to the same counter and page
-count and has the same page 1 is not seen. The same bytes with new times are a ``touch``,
+header's fingerprint: the change counter, the page count, the size of the file and the SHA-256
+of page 1. Another copy of the store differs in the counter, and a file cut or extended
+differs in the size. The same bytes with new times are a ``touch``,
 which a sync client or a backup tool does: the stamp is taken again and the owner goes on. The
 stamp is the size, the modification time and the change time, and a difference in any of them is
 a reason to compare, not a verdict: an extended attribute, a permission or a touch changes the
@@ -365,22 +365,27 @@ def _sha256(path: Path) -> str:
 
 def _header_fingerprint(path: Path) -> str:
     """What a rollback journal's owner keeps of its file instead of a hash of all of it: the
-    file change counter (bytes 24 to 27 of the header), the page count (28 to 31) and the
-    SHA-256 of page 1. SQLite raises the counter at every commit, so another copy of the
-    store, an older one above all, differs in it; a touch keeps all three. Reading it costs one
-    page, where the hash costs the file. (Both numbers are on page 1, so its hash holds them
-    too.) A copy that went on to the same counter and page count and has the same page 1
-    is not told apart from the file; a copy that is the same file with one page changed
-    is not either, until the counter moves.
+    file change counter (bytes 24 to 27 of the header), the page count (28 to 31), the size
+    of the file and the SHA-256 of page 1. SQLite raises the counter at every commit, so
+    another copy of the store, an older one above all, differs in it; a touch keeps all of
+    them. Reading it costs one page, where the hash costs the file. (The counter and the page
+    count are on page 1, so its hash holds them too; they are kept so that a difference can be
+    told by name.)
+
+    The size is in it because a file cut or extended by another process keeps the counter,
+    the page count and page 1 as they were, and the owner would take the change for a touch
+    and fail at the next ``PRAGMA data_version``. With a rollback journal only the owner's own
+    commits change the size, and each takes the fingerprint again.
     """
     with path.open("rb") as file:
         header = file.read(100)
-        size = int.from_bytes(header[16:18], "big")
+        page_size = int.from_bytes(header[16:18], "big")
         file.seek(0)
-        first = file.read(65536 if size == 1 else max(size, len(header)))
+        first = file.read(65536 if page_size == 1 else max(page_size, len(header)))
+        size = os.fstat(file.fileno()).st_size
     counter = int.from_bytes(header[24:28], "big")
     pages = int.from_bytes(header[28:32], "big")
-    return f"{counter}:{pages}:{hashlib.sha256(first).hexdigest()}"
+    return f"{counter}:{pages}:{size}:{hashlib.sha256(first).hexdigest()}"
 
 
 _EXTENDED_UNC = re.compile(
@@ -1096,7 +1101,14 @@ class ProjectStore:
             return "replaced: the file is gone"
         except OSError:
             return "replaced: the file cannot be read"
-        if self._read_data_version() != self._data_version:
+        try:
+            version = self._read_data_version()
+        except sqlite3.DatabaseError:
+            # A file cut to fewer pages than its header says, or written over with pages
+            # that are not this database's: SQLite's own "malformed" or "I/O error" would
+            # otherwise come out of ``check``, of every write and of ``close``.
+            return "replaced: the file cannot be read"
+        if version != self._data_version:
             return "modified: another connection wrote to it"
         return None
 
@@ -1292,7 +1304,13 @@ class ProjectStore:
             db = self._db
             if db is None:
                 return
-            reason = self._reason or self._find_replacement()
+            try:
+                reason = self._reason or self._find_replacement()
+            except Exception:
+                # Whatever the check raised, the connection is closed and the log is kept
+                # (and not written into the file, which may be another one).
+                log.exception("The file of %s could not be checked at close", self.path)
+                reason = "replaced: the file cannot be read"
             replaced = reason is not None and reason.startswith("replaced")
             holder = self._hold_a_snapshot() if replaced else None
             kept = self._empty_the_wal() if replaced and holder is None else None

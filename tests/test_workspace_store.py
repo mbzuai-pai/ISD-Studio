@@ -1862,6 +1862,92 @@ def test_another_project_written_over_a_rollback_journal_store_stops_the_owner(
     store.close()
 
 
+def a_rollback_journal_owner_with_pages(folder: Path, lock: OwnerLock) -> ProjectStore:
+    store = ProjectStore.open_owner(folder, lock, network=True)
+    for number in range(30):
+        with store.change_state() as change:
+            change.put(f"k{number}", {"v": "x" * 1500})
+    assert db_path(folder).stat().st_size > 8 * 4096
+    return store
+
+
+@pytest.mark.parametrize(
+    "how", ["a page cut off", "the file cut to its first page", "a page added"]
+)
+def test_a_file_cut_or_extended_under_a_rollback_journal_owner_is_replaced_and_can_be_closed(
+    folder: Path, lock: OwnerLock, how: str
+) -> None:
+    """R4-2. The fingerprint (the counter, the page count, page 1) is the same for a file
+    that another process cut or extended, so the change was taken for a touch, and then
+    ``PRAGMA data_version`` raised SQLite's own "malformed" out of ``check``, out of every
+    write and out of ``close``, which never closed."""
+    store = a_rollback_journal_owner_with_pages(folder, lock)
+    connection = store._db
+    path = db_path(folder)
+    size = path.stat().st_size
+    with path.open("r+b") as file:
+        file.truncate(
+            {"a page cut off": size - 4096, "a page added": size + 4096}.get(how, 4096)
+        )
+    changed = path.read_bytes()
+    assert store.check() == "replaced"  # and not an exception from SQLite
+    assert store._reason is not None and "overwritten in place" in store._reason
+    with pytest.raises(StoreReadOnly) as refused:
+        commit_one(store)
+    assert refused.value.reason == "replaced"
+    store.close()
+    store.close()  # a second close is nothing, and not another exception
+    assert store._db is None and connection is not None
+    with pytest.raises(sqlite3.ProgrammingError):
+        connection.execute("SELECT 1")  # the connection is closed
+    assert path.read_bytes() == changed  # and the owner wrote nothing into the file
+
+
+def test_a_data_version_that_cannot_be_read_is_a_file_that_cannot_be_read(
+    folder: Path, store: ProjectStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R4-2, second part: whatever left the size and the fingerprint as they were, a file
+    that SQLite then cannot read is a reason to stop writing, and not an exception."""
+    commit_one(store)
+    assert store.check() is None
+
+    def malformed() -> int:
+        raise sqlite3.DatabaseError("database disk image is malformed")
+
+    monkeypatch.setattr(store, "_read_data_version", malformed)
+    assert store.check() == "replaced"
+    assert store._reason == "replaced: the file cannot be read"
+    with pytest.raises(StoreReadOnly):
+        commit_one(store)
+    monkeypatch.undo()
+    store.close()
+
+
+def test_close_closes_the_connection_whatever_the_check_raises(
+    folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R4-2, third part: ``close`` ran the check before its ``try``, so an exception from it
+    left the connection open, and every later ``close`` raised again."""
+    store = ProjectStore.open_owner(folder, lock)
+    commit_one(store)
+    connection = store._db
+    path = db_path(folder)
+    before = hashlib.sha256(path.read_bytes()).hexdigest()
+
+    def broken() -> str:
+        raise sqlite3.DatabaseError("database disk image is malformed")
+
+    monkeypatch.setattr(store, "_find_replacement", broken)
+    store.close()  # does not raise
+    store.close()
+    assert store._db is None and connection is not None
+    with pytest.raises(sqlite3.ProgrammingError):
+        connection.execute("SELECT 1")
+    assert (
+        hashlib.sha256(path.read_bytes()).hexdigest() == before
+    )  # nothing was written
+
+
 def test_the_header_fingerprint_is_the_counter_the_page_count_and_the_hash_of_page_1(
     tmp_path: Path,
 ) -> None:
@@ -1873,7 +1959,9 @@ def test_the_header_fingerprint_is_the_counter_the_page_count_and_the_hash_of_pa
     path = tmp_path / "file"
     path.write_bytes(header)
     fingerprint = store_module._header_fingerprint(path)
-    assert fingerprint == f"7:3:{hashlib.sha256(bytes(header[:page])).hexdigest()}"
+    assert fingerprint == (
+        f"7:3:{page * 3}:{hashlib.sha256(bytes(header[:page])).hexdigest()}"
+    )
     counter = bytearray(header)
     counter[27] = 8  # the counter alone
     path.write_bytes(counter)
@@ -1890,6 +1978,12 @@ def test_the_header_fingerprint_is_the_counter_the_page_count_and_the_hash_of_pa
     second[page] = 1  # page 2: not read, and the limit that the docstring names
     path.write_bytes(second)
     assert store_module._header_fingerprint(path) == fingerprint
+    cut = header[: page * 2]  # the same pages, one fewer
+    path.write_bytes(cut)
+    assert store_module._header_fingerprint(path) != fingerprint
+    extended = header + bytes(page)  # and one more, of zeros
+    path.write_bytes(extended)
+    assert store_module._header_fingerprint(path) != fingerprint
 
 
 def test_the_header_fingerprint_reads_a_page_of_65536_bytes_when_the_header_says_1(
