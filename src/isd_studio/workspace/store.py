@@ -580,6 +580,9 @@ def _inspect(path: Path) -> StoreInfo | None:
 
 _CHECKPOINT_PAGES: Final = 1000
 """How far the log may grow before the owner checkpoints: SQLite's own number."""
+_UNREADABLE: Final = "replaced: the file cannot be read"
+"""The reason for a file that could not be read when the owner looked. It is a reason to stop
+writing and not proof of a replacement: the close looks again."""
 _WAL_HEADER: Final = 32
 _FRAME_HEADER: Final = 24
 _CLOSE_BUSY_MS: Final = 50
@@ -1121,7 +1124,7 @@ class ProjectStore:
             # What it knows of the file is then older than the file, and a later look at the
             # times could take that for the same file.
             log.exception("The file of %s could not be read after a commit", self.path)
-            self._reason = "replaced: the file cannot be read"
+            self._reason = _UNREADABLE
         self._wal_identity = self._stat_wal() or self._wal_identity
 
     def _checkpoint_when_due(self, db: sqlite3.Connection) -> None:
@@ -1205,14 +1208,14 @@ class ProjectStore:
         except FileNotFoundError:
             return "replaced: the file is gone"
         except OSError:
-            return "replaced: the file cannot be read"
+            return _UNREADABLE
         try:
             version = self._read_data_version()
         except sqlite3.DatabaseError:
             # A file cut to fewer pages than its header says, or written over with pages
             # that are not this database's: SQLite's own "malformed" or "I/O error" would
             # otherwise come out of ``check``, of every write and of ``close``.
-            return "replaced: the file cannot be read"
+            return _UNREADABLE
         if version != self._data_version:
             return "modified: another connection wrote to it"
         return None
@@ -1407,18 +1410,16 @@ class ProjectStore:
         held (the restored file has more pages than the log says the owner's has, and a read
         then finds the pair damaged, or it has no content), the log is emptied instead
         (:meth:`_empty_the_wal`).
+
+        A file that could not be read when the owner looked is not taken for a replaced one
+        because of that: the close looks again, and closes as normal if the file can be read
+        and is the owner's.
         """
         with self._lock:
             db = self._db
             if db is None:
                 return
-            try:
-                reason = self._reason or self._find_replacement()
-            except Exception:
-                # Whatever the check raised, the connection is closed and the log is kept
-                # (and not written into the file, which may be another one).
-                log.exception("The file of %s could not be checked at close", self.path)
-                reason = "replaced: the file cannot be read"
+            reason = self._the_file_at_close()
             replaced = reason is not None and reason.startswith("replaced")
             wal = self._the_owners_log() if replaced else None
             kept = self._copy_the_log(wal) if wal is not None else None
@@ -1438,6 +1439,28 @@ class ProjectStore:
                         holder.close()
             if replaced:
                 self._set_the_wal_aside(kept)
+
+    def _the_file_at_close(self) -> str | None:
+        """What is wrong with the file, as far as the close can tell, or None.
+
+        An earlier "cannot be read" is looked at again. It was a reason to stop writing
+        (a permission or an access list changed for a moment, too many open files, a sharing
+        violation) and not proof of a replacement; setting the log aside for it put five
+        acknowledged commits outside the project. A file that is found replaced, or that
+        still cannot be read, is not the owner's to write into. What cannot be told apart:
+        a file that the owner's own checkpoint wrote and that could not be read after it
+        has a stamp and a digest older than itself, and is found overwritten.
+        """
+        try:
+            reason = self._reason or self._find_replacement()
+            if reason == _UNREADABLE and self._reason is not None:
+                reason = self._find_replacement()
+            return reason
+        except Exception:
+            # Whatever the check raised, the connection is closed and the log is kept (and
+            # not written into the file, which may be another one).
+            log.exception("The file of %s could not be checked at close", self.path)
+            return _UNREADABLE
 
     def _hold_a_snapshot(self) -> sqlite3.Connection | None:
         """A read-only connection inside a read transaction, or None if there is none to

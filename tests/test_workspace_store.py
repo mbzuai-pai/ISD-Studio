@@ -2556,6 +2556,106 @@ def test_the_close_copies_the_log_before_any_read_connection_is_made(
     assert len(kept) == 1 and kept[0].read_bytes() == owners_log
 
 
+# R4-4: a file that cannot be read for a moment is not a replaced one -----------------------
+
+
+def an_owner_whose_file_could_not_be_read(
+    folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch
+) -> tuple[ProjectStore, dict[str, bool]]:
+    """Five acknowledged commits, all in the log. The file is touched, so that the owner
+    reads it, and the read fails: the write is refused."""
+    owner = ProjectStore.open_owner(folder, lock)
+    for _ in range(5):
+        commit_one(owner)
+    path = db_path(folder)
+    stat = path.stat()
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 5_000_000_000))
+    real = store_module._sha256
+    state = {"fail": True}
+
+    def unreadable(file: Path) -> str:
+        if state["fail"]:
+            raise PermissionError(13, "Permission denied", str(file))
+        return real(file)
+
+    monkeypatch.setattr(store_module, "_sha256", unreadable)
+    with pytest.raises(StoreReadOnly, match="cannot be read") as refused:
+        commit_one(owner)
+    assert refused.value.reason == "replaced"
+    return owner, state
+
+
+def test_a_file_that_could_be_read_again_by_the_close_is_closed_as_normal(
+    folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R4-4. "Cannot be read" is a reason to stop writing and not proof of a replacement.
+    The close set the log aside for it, and the five acknowledged commits were outside the
+    project."""
+    owner, state = an_owner_whose_file_could_not_be_read(folder, lock, monkeypatch)
+    state["fail"] = False
+    assert owner.check() == "replaced"  # the first reason is kept: it writes no more
+    owner.close()
+    assert not list((folder / ".isd").glob("studio.sqlite3-wal.replaced-*"))
+    assert store_files(folder) == [
+        "studio.sqlite3"
+    ]  # checkpointed, and out of WAL mode
+    reopened = ProjectStore.open_owner(folder, lock)
+    assert reopened.rev == 5  # every one
+    reopened.close()
+
+
+def test_a_file_that_still_cannot_be_read_at_the_close_is_set_aside_as_before(
+    folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    owner, _ = an_owner_whose_file_could_not_be_read(folder, lock, monkeypatch)
+    owners_log = the_log(folder).read_bytes()
+    owner.close()
+    kept = list((folder / ".isd").glob("studio.sqlite3-wal.replaced-*"))
+    assert len(kept) == 1 and kept[0].read_bytes() == owners_log
+    assert not the_log(folder).exists()
+
+
+def test_a_file_found_replaced_at_the_close_is_set_aside_though_it_could_be_read(
+    folder: Path, lock: OwnerLock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    backup, lineage, rev = make_backup(tmp_path, "B")
+    owner, state = an_owner_whose_file_could_not_be_read(folder, lock, monkeypatch)
+    owners_log = the_log(folder).read_bytes()
+    restore_in_place(backup, folder)
+    state["fail"] = False
+    owner.close()
+    kept = list((folder / ".isd").glob("studio.sqlite3-wal.replaced-*"))
+    assert len(kept) == 1 and kept[0].read_bytes() == owners_log
+    assert db_path(folder).read_bytes() == backup.read_bytes()  # the backup, as it was
+    info = peek(folder)
+    assert info is not None and (info.lineage, info.rev) == (lineage, rev)
+
+
+@pytest.mark.skipif(
+    os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    reason="needs an account that permissions bind",
+)
+def test_a_file_that_was_unreadable_by_permission_for_a_moment_is_closed_as_normal(
+    folder: Path, lock: OwnerLock
+) -> None:
+    """The reviewer's case: ``chmod 000``, a refused write, ``chmod 644``, close."""
+    owner = ProjectStore.open_owner(folder, lock)
+    for _ in range(5):
+        commit_one(owner)
+    path = db_path(folder)
+    path.chmod(0o000)
+    try:
+        with pytest.raises(StoreReadOnly, match="cannot be read"):
+            commit_one(owner)
+    finally:
+        path.chmod(0o644)
+    owner.close()
+    assert not list((folder / ".isd").glob("studio.sqlite3-wal.replaced-*"))
+    reopened = ProjectStore.open_owner(folder, lock)
+    assert reopened.rev == 5
+    reopened.close()
+
+
 def test_a_commit_is_synced_before_it_is_acknowledged_in_either_journal_mode(
     folder: Path, tmp_path: Path, lock: OwnerLock
 ) -> None:
