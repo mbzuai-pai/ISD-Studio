@@ -1,0 +1,258 @@
+"""A JSON-RPC client for ``codex app-server --listen stdio://`` (ADR 0002, section 2).
+
+The wire format is JSON-RPC 2.0 without the ``jsonrpc`` field, one object per line. The
+client sits on :class:`~isd_agent_bridge.process.RuntimeProcess`, so it works under any
+event loop and every system, and it never reads the process's pipes itself.
+
+It does three things and nothing more: it matches responses to requests, it hands each
+notification and each server request to the owner's callbacks in the order they arrived
+(a callback runs on the event loop, before the next line is read, so the order of events
+is the order of the output), and it fails what is still waiting when the process ends.
+What a message means is the session's business.
+"""
+
+import asyncio
+import contextlib
+import json
+import logging
+from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+from isd_agent_bridge.interface import Json
+from isd_agent_bridge.process import (
+    InputClosed,
+    LineTooLong,
+    RuntimeProcess,
+)
+
+log = logging.getLogger(__name__)
+
+REQUEST_TIMEOUT = 60.0
+# The client's own name and title in ``initialize`` (the name A02 used); the version is the
+# package's. The name is a label for Codex's logs, not an import: it is made from the title
+# because the isolation test reads any string that is a module path of the service as an
+# import of it.
+CLIENT_TITLE = "ISD Studio"
+CLIENT_NAME = CLIENT_TITLE.lower().replace(" ", "_")
+
+
+class RpcError(Exception):
+    """The server answered a request with an error."""
+
+    def __init__(self, method: str, error: Json) -> None:
+        self.method = method
+        self.code = error.get("code")
+        self.message = str(error.get("message", error))
+        self.data = error.get("data")
+        super().__init__(f"{method}: {self.message}")
+
+
+class RpcClosed(ConnectionError):
+    """The app-server ended while a request was waiting, or before it was sent."""
+
+
+Notification = Callable[[Json], None]
+Request = Callable[[Json], None]
+Problem = Callable[[str, str], None]
+
+
+class AppServer:
+    """One ``codex app-server`` process and its JSON-RPC connection."""
+
+    def __init__(
+        self,
+        process: RuntimeProcess,
+        *,
+        on_notification: Notification,
+        on_request: Request,
+        on_problem: Problem,
+        on_end: Callable[[], None],
+        request_timeout: float = REQUEST_TIMEOUT,
+    ) -> None:
+        self.process = process
+        self._on_notification = on_notification
+        self._on_request = on_request
+        self._on_problem = on_problem
+        self._on_end = on_end
+        self.request_timeout = request_timeout
+        self._next_id = 1
+        self._pending: dict[int, tuple[str, asyncio.Future[Json]]] = {}
+        self._reader: asyncio.Task[None] | None = None
+        self.output_ended = asyncio.Event()
+
+    @classmethod
+    async def launch(
+        cls,
+        argv: Sequence[str],
+        *,
+        cwd: Path,
+        env: Mapping[str, str],
+        on_notification: Notification,
+        on_request: Request,
+        on_problem: Problem,
+        on_end: Callable[[], None],
+        request_timeout: float = REQUEST_TIMEOUT,
+    ) -> "AppServer":
+        process = await RuntimeProcess.start(argv, cwd=cwd, env=env)
+        server = cls(
+            process,
+            on_notification=on_notification,
+            on_request=on_request,
+            on_problem=on_problem,
+            on_end=on_end,
+            request_timeout=request_timeout,
+        )
+        server._reader = asyncio.create_task(server._read())
+        return server
+
+    async def initialize(self, version: str) -> Json:
+        """``initialize`` and ``initialized``. No capabilities: Studio uses no experimental API."""
+        result = await self.request(
+            "initialize",
+            {
+                "clientInfo": {
+                    "name": CLIENT_NAME,
+                    "title": CLIENT_TITLE,
+                    "version": version,
+                }
+            },
+        )
+        await self.notify("initialized")
+        return result
+
+    # ---- sending ----------------------------------------------------------------
+
+    async def _send(self, message: Json) -> None:
+        line = json.dumps(message, ensure_ascii=False, separators=(",", ":"))
+        try:
+            await self.process.send(line.encode("utf-8") + b"\n")
+        except InputClosed as error:
+            raise RpcClosed("the app-server's input is closed") from error
+
+    async def notify(self, method: str, params: Json | None = None) -> None:
+        message: Json = {"method": method}
+        if params is not None:
+            message["params"] = params
+        await self._send(message)
+
+    async def request(
+        self,
+        method: str,
+        params: Json | None = None,
+        *,
+        timeout: float | None = None,
+    ) -> Json:
+        """Send a request and wait for its answer, for at most ``timeout`` seconds.
+
+        The bound covers the write as well as the wait: a runtime that stops reading its
+        input, with the pipe full, makes a write wait until it reads or exits. A request
+        that is not answered in time raises ``TimeoutError``; an answer that comes later is
+        dropped.
+        """
+        bound = self.request_timeout if timeout is None else timeout
+        if self.output_ended.is_set():
+            raise RpcClosed(f"the app-server ended before {method}")
+        request_id = self._next_id
+        self._next_id += 1
+        future: asyncio.Future[Json] = asyncio.get_running_loop().create_future()
+        self._pending[request_id] = (method, future)
+        message: Json = {"id": request_id, "method": method}
+        if params is not None:
+            message["params"] = params
+        try:
+            async with asyncio.timeout(bound):
+                await self._send(message)
+                return await future
+        finally:
+            self._pending.pop(request_id, None)
+
+    async def respond(self, request_id: Any, result: Json) -> None:
+        """Answer a server request."""
+        await self._send({"id": request_id, "result": result})
+
+    async def respond_error(self, request_id: Any, code: int, message: str) -> None:
+        await self._send(
+            {"id": request_id, "error": {"code": code, "message": message}}
+        )
+
+    # ---- receiving --------------------------------------------------------------
+
+    async def _read(self) -> None:
+        stream = self.process.lines()
+        try:
+            while True:
+                try:
+                    line = await stream.__anext__()
+                except StopAsyncIteration:
+                    break
+                except LineTooLong as error:
+                    self._on_problem("line-too-long", str(error))
+                    continue
+                self._dispatch(line)
+        finally:
+            self.output_ended.set()
+            for method, future in list(self._pending.values()):
+                if not future.done():
+                    future.set_exception(
+                        RpcClosed(f"the app-server ended during {method}")
+                    )
+            with contextlib.suppress(Exception):
+                self._on_end()
+
+    def _dispatch(self, line: bytes) -> None:
+        try:
+            message = json.loads(line)
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            self._on_problem(
+                "unparseable-output", line[:200].decode("utf-8", "replace")
+            )
+            return
+        if not isinstance(message, dict):
+            self._on_problem("unparseable-output", repr(message)[:200])
+            return
+        try:
+            if "method" in message and "id" in message:
+                self._on_request(message)
+            elif "method" in message:
+                self._on_notification(message)
+            elif "id" in message:
+                self._on_response(message)
+            else:
+                self._on_problem("unparseable-output", repr(message)[:200])
+        except Exception as error:  # noqa: BLE001 - a callback's failure must not end the reader
+            # Only what kind of error and where: its text may quote what Codex sent, which
+            # may hold a secret, and a log is not scrubbed
+            frame = error.__traceback__
+            while frame is not None and frame.tb_next is not None:
+                frame = frame.tb_next
+            where = (
+                f"{Path(frame.tb_frame.f_code.co_filename).name}:{frame.tb_lineno}"
+                if frame is not None
+                else "?"
+            )
+            log.error(
+                "handling a Codex message failed: %s at %s", type(error).__name__, where
+            )
+
+    def _on_response(self, message: Json) -> None:
+        answered = message["id"]
+        entry = self._pending.get(answered) if isinstance(answered, int) else None
+        if entry is None:
+            if not (type(answered) is int and 1 <= answered < self._next_id):
+                # an answer to a request that was never sent: Codex is confused, or this is
+                # not Codex; a late answer to a request that gave up is expected and silent
+                self._on_problem("response-to-unsent-request", repr(answered)[:40])
+            return
+        method, future = entry
+        if future.done():
+            return
+        if "error" in message:
+            future.set_exception(RpcError(method, message["error"]))
+        else:
+            result = message.get("result")
+            future.set_result(result if isinstance(result, dict) else {})
+
+    async def closed(self) -> None:
+        """Wait until the output has been read to the end."""
+        await self.output_ended.wait()

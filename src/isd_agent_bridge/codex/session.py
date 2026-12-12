@@ -1,0 +1,1636 @@
+"""One Codex session: its app-server process, its thread, its turn and its event stream.
+
+A session owns what ADR 0002 gives to the adapter for one runtime process: the events it
+makes from the app-server's messages (section 9), the approval requests it hands out and
+the answers it sends back (section 8), and the stop of section 3.
+
+The process is not the session. A stop that closes the app-server (a command was
+running) leaves the session open with no process; the next message starts one and
+resumes the thread (the *planned exit* of section 3: the session is then ``idle``, never
+``failed`` or ``closed``, and the stream and its ``seq`` go on). A change of preset or
+network is applied the same way, by resuming the thread in a new process.
+
+Events are emitted from the loop, in the order the output arrived: the client calls the
+handlers of this class before it reads the next line.
+"""
+
+import asyncio
+import contextlib
+import functools
+import itertools
+import logging
+import shutil
+import subprocess
+import sys
+import tempfile
+import uuid
+from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Literal
+
+from isd_agent_bridge.codex import events as mapping
+from isd_agent_bridge.codex import settings
+from isd_agent_bridge.codex.rpc import REQUEST_TIMEOUT, AppServer, RpcClosed, RpcError
+from isd_agent_bridge.codex.scrub import Scrubber
+from isd_agent_bridge.errors import (
+    AdapterError,
+    UnknownApprovalError,
+)
+from isd_agent_bridge.host import BridgeHost
+from isd_agent_bridge.interface import (
+    ApprovalKind,
+    ApprovalOption,
+    ApprovalReply,
+    ApprovalRequest,
+    BridgeEvent,
+    EventKind,
+    ExecutionPolicy,
+    Json,
+    PreparedTurn,
+    SessionInfo,
+    SessionSpec,
+)
+from isd_agent_bridge.process import (
+    COMMAND,
+    EXIT_GRACE,
+    HELPER,
+    OUTPUT_WAIT,
+    CommandGroup,
+    GroupsEnded,
+    ProcessError,
+    ProcessRegistry,
+    StopReport,
+    command_groups,
+    is_alive,
+    own_group,
+)
+from isd_agent_bridge.process.commands import UNREADABLE
+
+log = logging.getLogger(__name__)
+
+PROVIDER = "codex"
+
+# After a refusal that ends the turn by itself (`cancel` of a command or a file change
+# did, in A02, within milliseconds), how long to wait before also sending turn/interrupt.
+CANCEL_SETTLE = 0.25
+# How the adapter finds the groups below the app-server: one scan of its descendants per
+# process, every SCAN_EVERY seconds for the first SCAN_FOR seconds after the process starts
+# and after each command starts (or is approved), every SCAN_SLOW seconds after that while
+# a command runs, and every SCAN_IDLE seconds while only recorded groups are alive. A
+# command's ``processId`` is not used: in 0.160.1 it is not the ID of any process (A04
+# measured it), so it could name an unrelated one. The scan sleeps when no command is open
+# and no recorded group is alive. ADR 0005 (proposed) records this and what a change to it
+# needs.
+SCAN_FOR = 3.0
+SCAN_EVERY = 0.05
+SCAN_SLOW = 0.5
+SCAN_IDLE = 2.0
+# One look at the process table before the app-server's input is closed, so that a group
+# started since the last look is in the record when the stop begins; it is bounded, because a
+# stop must not wait on a slow ``ps``.
+SCAN_BEFORE_STOP = 2.0
+# A command's process group is there before Codex says the command started (0.092 s against
+# 0.177 s on 0.160.1 on macOS): a group first seen no longer than this before a command's item
+# started is that command's, not a helper's.
+CLAIM_WINDOW = 1.0
+# How long the session start waits for the runtime to say which MCP servers it loaded. The
+# answer lists every tool of every server (1.8 million characters for five servers in A04's
+# recording, in about a second): it is read for the names and statuses only.
+MCP_STATUS_TIMEOUT = 5.0
+# Events that came before anyone listened are kept for the first listener, up to this many;
+# past that the deltas (text, reasoning and command output as they stream) are left out
+# and a notice says how many.
+BACKLOG = 2000
+DELTA_KINDS = frozenset({"message.delta", "reasoning.delta", "command.output"})
+
+REQUEST_KINDS: dict[str, ApprovalKind] = {
+    "item/commandExecution/requestApproval": "command",
+    "item/fileChange/requestApproval": "file-change",
+    "item/permissions/requestApproval": "permissions",
+    "mcpServer/elicitation/request": "mcp-elicitation",
+    "item/tool/requestUserInput": "user-input",
+}
+
+ALLOW = ApprovalOption(id="allow-once", label="Allow once")
+ALLOW_SESSION = ApprovalOption(id="allow-session", label="Allow for this session")
+DENY = ApprovalOption(id="deny", label="Deny")
+DENY_AND_STOP = ApprovalOption(id="deny-and-stop", label="Deny and stop the turn")
+ANSWER = ApprovalOption(id="allow-once", label="Answer")
+SKIP = ApprovalOption(id="deny", label="Skip")
+
+
+@dataclass
+class Context:
+    """What the adapter hands each session; the same for every session of one adapter."""
+
+    codex: Path
+    prefix: tuple[str, ...]
+    host: BridgeHost
+    registry: ProcessRegistry
+    version: str  # this package's, for ``initialize``
+    clock: Callable[[], datetime]
+    temp_root: Path
+    interrupt_grace: float  # the adapter's own (``adapter.INTERRUPT_GRACE``)
+    exit_grace: float = EXIT_GRACE
+    tool_timeout: int = settings.STUDIO_TOOL_TIMEOUT
+    request_timeout: float = REQUEST_TIMEOUT
+
+
+@dataclass
+class _Item:
+    id: str
+    type: str
+    turn_id: str | None
+    completed: bool = False
+    approvals: set[str] = field(default_factory=set)  # pending request IDs
+    refused: bool = False  # the bridge answered decline or cancel: it will not run
+
+    @property
+    def open_command(self) -> bool:
+        """A command that runs now: started, not completed, and not waiting for approval.
+
+        A command's ``item/started`` comes before its approval request, so an item in
+        progress is not yet a command in progress (ADR 0002, section 3). One that the
+        bridge refused will not run.
+        """
+        return (
+            self.type == "commandExecution"
+            and not self.completed
+            and not self.approvals
+            and not self.refused
+        )
+
+
+@dataclass
+class _Pending:
+    request: ApprovalRequest
+    rpc_id: Any
+    method: str
+    params: Json
+    link: "_Link"
+
+
+class _Link:
+    """One app-server process of a session, and what the session knows of its end."""
+
+    def __init__(self, generation: int) -> None:
+        self.generation = generation
+        self.server: AppServer | None = None
+        self.planned = False
+        self.ended = False
+        self.report: StopReport | None = None
+        self.stopping: asyncio.Future[StopReport | None] | None = None
+        self.wake = asyncio.Event()  # the scan of this process looks now
+        self.fast_until = 0.0  # loop time until which the scan looks every SCAN_EVERY
+
+
+class CodexSession:
+    def __init__(
+        self,
+        ctx: Context,
+        session_id: str,
+        spec: SessionSpec,
+        scrub: Scrubber,
+        *,
+        native_id: str = "",
+    ) -> None:
+        self.ctx = ctx
+        self.session_id = session_id
+        self.spec = spec
+        self.root = spec.working_directory
+        self.scrub = scrub
+        self.native_id = native_id
+        self.model = spec.model
+        self.effort = spec.reasoning_effort
+        self.policy = spec.policy
+        self._thread_policy = spec.policy  # what the current thread was opened with
+        self.queued: dict[str, Any] = {}  # model and effort
+        self.queued_policy: ExecutionPolicy | None = None
+        self.restart_needed = False  # the process ended; the next message starts one
+        self.info: SessionInfo | None = None
+        self.closing = False
+        self.closed = False
+        # the process
+        self._link: _Link | None = None
+        self._generation = itertools.count(1)
+        self._temp_dir: Path | None = None
+        self._servers: Json = {}
+        self.withheld: list[Json] = []
+        self._stopper: asyncio.Task[None] | None = None
+        self._send_lock = asyncio.Lock()
+        # the turn
+        self.turn_id: str | None = None
+        self._announced: set[str] = set()  # turns whose turn.started was emitted
+        self._turn_over = asyncio.Event()
+        self._turn_over.set()
+        self.state: str = "starting"
+        self.items: dict[str, _Item] = {}
+        self.pending: dict[str, _Pending] = {}
+        # the groups recorded for this session and what each is (a command or a helper),
+        # as the registry holds them: a group stays here until a scan shows no member alive
+        self._groups: dict[int, CommandGroup] = {}
+        self._seen_at: dict[
+            int, float
+        ] = {}  # when each recorded group was first recorded
+        self._answered: set[str] = (
+            set()
+        )  # str(rpc id) the bridge has answered or voided
+        self._background: set[asyncio.Task[None]] = set()
+        # the stream
+        self._seq = 0
+        self._subscribers: list[asyncio.Queue[BridgeEvent | None]] = []
+        self._backlog: list[BridgeEvent] | None = []
+        self._backlog_dropped = 0
+
+    # ---- the stream -------------------------------------------------------------
+
+    def events(self) -> AsyncIterator[BridgeEvent]:
+        queue: asyncio.Queue[BridgeEvent | None] = asyncio.Queue()
+        if self._backlog is not None:
+            if self._backlog_dropped:
+                self._emit(
+                    "notice",
+                    raw=self._marker("backlog", left_out=self._backlog_dropped),
+                    data={
+                        "code": "events-left-out",
+                        "message": (
+                            f"{self._backlog_dropped} text and output events that came "
+                            f"before anyone listened were left out; the other events are "
+                            f"all here"
+                        ),
+                        "left_out": self._backlog_dropped,
+                    },
+                )
+            for event in self._backlog:
+                queue.put_nowait(event)
+            self._backlog = None
+        if self.closed:
+            queue.put_nowait(None)
+        self._subscribers.append(queue)  # at the call, not at the first iteration
+        return self._stream(queue)
+
+    async def _stream(
+        self, queue: "asyncio.Queue[BridgeEvent | None]"
+    ) -> AsyncIterator[BridgeEvent]:
+        try:
+            while (event := await queue.get()) is not None:
+                yield event
+        finally:
+            if queue in self._subscribers:
+                self._subscribers.remove(queue)
+
+    def _emit(
+        self,
+        kind: EventKind,
+        *,
+        raw: list[Json],
+        turn_id: str | None = None,
+        item_id: str | None = None,
+        data: Json | None = None,
+    ) -> BridgeEvent:
+        self._seq += 1
+        event = BridgeEvent(
+            seq=self._seq,
+            session_id=self.session_id,
+            turn_id=turn_id,
+            item_id=item_id,
+            at=self.ctx.clock(),
+            kind=kind,
+            data=self.scrub(data or {}),
+            provider=PROVIDER,
+            raw=[self.scrub(message) for message in raw],
+        )
+        if self._backlog is not None:
+            if len(self._backlog) < BACKLOG or kind not in DELTA_KINDS:
+                self._backlog.append(event)  # only the deltas wait outside the bound
+            else:
+                self._backlog_dropped += 1
+        for queue in self._subscribers:
+            queue.put_nowait(event)
+        return event
+
+    def _marker(self, what: str, **fields: Any) -> list[Json]:
+        """``raw`` for an event the adapter makes without a provider message."""
+        return [{"adapter": PROVIDER, "event": what, **fields}]
+
+    def _set_state(
+        self,
+        state: Literal[
+            "starting", "idle", "running", "awaiting-approval", "closed", "failed"
+        ],
+        raw: list[Json],
+        turn_id: str | None = None,
+    ) -> None:
+        if state == self.state:
+            return
+        self.state = state
+        if self.info is not None:
+            self.info = self.info.model_copy(
+                update={"state": state, "updated_at": self.ctx.clock()}
+            )
+        self._emit("session.state", raw=raw, turn_id=turn_id, data={"state": state})
+
+    def _settle_state(self, raw: list[Json]) -> None:
+        if self.closed:
+            return
+        if self.pending:
+            self._set_state("awaiting-approval", raw, self.turn_id)
+        elif self.turn_id is not None:
+            self._set_state("running", raw, self.turn_id)
+        else:
+            self._set_state("idle", raw)
+
+    # ---- opening ----------------------------------------------------------------
+
+    async def open(
+        self, mode: Literal["start", "resume", "fork"], thread_id: str | None
+    ) -> SessionInfo:
+        """Start the process and the thread. ``thread_id`` names the thread to resume or fork."""
+        await self._launch(mode, thread_id, first=True)
+        assert self.info is not None
+        return self.info
+
+    async def _launch(
+        self,
+        mode: Literal["start", "resume", "fork"],
+        thread_id: str | None,
+        *,
+        first: bool = False,
+    ) -> None:
+        self._not_closing()
+        self._apply_queued()
+        link = _Link(next(self._generation))
+        env = settings.process_environment(
+            self.ctx.host.child_environment(), self._session_temp()
+        )
+        argv = [
+            str(self.ctx.codex),
+            *self.ctx.prefix,
+            "app-server",
+            "--listen",
+            "stdio://",
+        ]
+        try:
+            server = await AppServer.launch(
+                argv,
+                cwd=self.root,
+                env=env,
+                on_notification=functools.partial(self._on_notification, link),
+                on_request=functools.partial(self._on_request, link),
+                on_problem=functools.partial(self._on_problem, link),
+                on_end=functools.partial(self._on_end, link),
+                request_timeout=self.ctx.request_timeout,
+            )
+        except Exception as error:
+            raise AdapterError(f"cannot start Codex: {error}") from error
+        link.server = server
+        self._link = link
+        # a command group that outlived an earlier process of this session is still owed
+        # its end: the registry keeps it, with the token and time it was recorded with
+        self.ctx.registry.runtime_started(self.session_id, server.process)
+        try:
+            # a close that came while the process started ends it: nothing is started once
+            # the session is closing, so each step looks again
+            self._not_closing()
+            await server.initialize(self.ctx.version)
+            self._not_closing()
+            config_read = await server.request(
+                "config/read", {"cwd": str(self.root), "includeLayers": True}
+            )
+            self._not_closing()
+            user_servers = list(
+                ((config_read.get("config") or {}).get("mcp_servers") or {}).keys()
+            )
+            self._servers, self.withheld = settings.mcp_entries(
+                self.spec.mcp_servers, tool_timeout=self.ctx.tool_timeout
+            )
+            for entry in self.withheld:
+                if entry["required"]:
+                    raise AdapterError(
+                        f"the MCP server {entry['server']!r} is required, "
+                        "but its secrets are not passed to Codex yet"
+                    )
+            config = settings.thread_config(
+                self.spec, self.root, servers=self._servers, user_servers=user_servers
+            )
+            params = settings.thread_params(
+                self.spec,
+                self.root,
+                config,
+                thread_id=None if mode == "start" else thread_id,
+                fork=mode == "fork",
+            )
+            method = {
+                "start": "thread/start",
+                "resume": "thread/resume",
+                "fork": "thread/fork",
+            }[mode]
+            self._not_closing()
+            started = await server.request(method, params)
+            self._not_closing()
+            thread = started.get("thread") or {}
+            if not isinstance(thread.get("id"), str):
+                raise AdapterError("Codex answered without a thread")
+            self.native_id = thread["id"]
+        except (RpcError, RpcClosed, TimeoutError) as error:
+            await self._abandon(link)
+            raise AdapterError(self.scrub.text(_reason(error, mode))) from error
+        except BaseException:
+            await self._abandon(link)
+            raise
+        self.restart_needed = False
+        self._thread_policy = self.policy
+        self._watch_link(link)
+        if first:
+            now = self.ctx.clock()
+            self.info = SessionInfo(
+                session_id=self.session_id,
+                run_id="",  # the core's: an adapter is not told the run it belongs to
+                provider=PROVIDER,
+                native_id=self.native_id,
+                project=self.spec.project,
+                title=thread.get("name")
+                if isinstance(thread.get("name"), str)
+                else None,
+                created_at=now,
+                updated_at=now,
+                state="idle",
+                resumable=not bool(thread.get("ephemeral")),
+            )
+            self.state = "idle"
+            self._runtime_notice(config_read, started, await self._mcp_status(server))
+        else:
+            self._settle_state(self._marker("resumed", thread=self.native_id))
+
+    def _not_closing(self) -> None:
+        if self.closed or self.closing:
+            raise AdapterError("the session is closed")
+
+    def _apply_queued(self) -> None:
+        """Take up what ``configure`` queued: it applies from the next turn."""
+        if "model" in self.queued:
+            self.model = self.queued.pop("model")
+        if "effort" in self.queued:
+            self.effort = self.queued.pop("effort")
+        if self.queued_policy is not None:
+            self.policy = self.queued_policy
+            self.spec = self.spec.model_copy(update={"policy": self.policy})
+            self.queued_policy = None
+
+    def _restart_needed(self) -> bool:
+        """A change of preset or network is applied by resuming the thread in a new process.
+
+        ``turn/start`` carries the sandbox policy, but ``web_search`` and the thread's own
+        sandbox mode live in the thread (ADR 0002, section 7).
+        """
+        link = self._link
+        if link is None or link.ended or self.restart_needed:
+            return True
+        queued, now = self.queued_policy, self._thread_policy
+        return queued is not None and (
+            queued.network != now.network
+            or queued.preset != now.preset
+            or queued.extra_writable != now.extra_writable
+        )
+
+    async def _mcp_status(self, server: AppServer) -> list[Json] | None:
+        """The MCP servers the runtime reports loaded for the thread, or None if it did not say.
+
+        ADR 0002, section 6, has the notice list what the runtime reports it loaded, not only
+        what the configuration names. The call is bounded: a runtime that is slow to
+        answer must not hold the first message back.
+        """
+        self._not_closing()  # a close that came while the process started ends this too
+        try:
+            result = await server.request(
+                "mcpServerStatus/list",
+                {"threadId": self.native_id},
+                timeout=MCP_STATUS_TIMEOUT,
+            )
+        except (RpcError, RpcClosed, TimeoutError):
+            return None
+        data = result.get("data")
+        if not isinstance(data, list):
+            return None
+        return [
+            {"name": str(entry.get("name")), "status": entry.get("runtimeStatus")}
+            for entry in data
+            if isinstance(entry, dict)
+        ]
+
+    def _runtime_notice(
+        self, config_read: Json, started: Json, loaded: list[Json] | None = None
+    ) -> None:
+        """ADR 0002, section 6: what of the user's runtime configuration applies.
+
+        Only the adapter can read it, so the adapter makes this notice. It lists the
+        layers, the MCP servers the configuration names and the ones the runtime reports
+        loaded (``loaded``, None if it did not say), and says what "Studio configuration
+        only" leaves in force.
+        """
+        layers = [
+            {"name": layer.get("name"), "disabled": layer.get("disabledReason")}
+            for layer in config_read.get("layers") or []
+            if isinstance(layer, dict)
+        ]
+        servers = sorted(
+            ((config_read.get("config") or {}).get("mcp_servers") or {}).keys()
+        )
+        studio_only = not self.spec.use_runtime_config
+        data: Json = {
+            "code": "runtime-config",
+            "message": (
+                "Studio configuration only: the user's MCP servers, apps and plugins "
+                "are off for this session. Everything else in Codex's own configuration "
+                "may still apply: `notify` (a program Codex runs when a turn ends) and "
+                "`shell_environment_policy` (what commands see in their environment) "
+                "among it, and their rules, hooks and profiles, and a project's own "
+                ".codex/config.toml in a folder Codex trusts, may still apply."
+                + (
+                    ""
+                    if loaded is not None
+                    else " The runtime did not say which MCP servers it loaded."
+                )
+                if studio_only
+                else "This session runs the user's Codex configuration: their rules, "
+                "hooks, plugins and MCP servers apply, and approvals they decide never "
+                "reach Studio."
+            ),
+            "studio_config_only": "partial" if studio_only else None,
+            "layers": layers,
+            "mcp_servers": servers,
+            # what the runtime says it loaded: None when it did not answer in time
+            "mcp_loaded": loaded,
+            "withheld": self.withheld,
+            "model": started.get("model"),
+        }
+        self._emit(
+            "notice",
+            raw=[{"method": "config/read", "result": _config_summary(config_read)}],
+            data=data,
+        )
+
+    async def _abandon(self, link: _Link) -> None:
+        """End a process whose start did not finish."""
+        link.planned = True
+        link.wake.set()
+        server = link.server
+        if server is not None:
+            with contextlib.suppress(Exception):
+                await self._stop_process(link, grace=min(1.0, self.ctx.exit_grace))
+        with contextlib.suppress(Exception):
+            self.ctx.registry.runtime_ended(
+                self.session_id, commands_left=self._recorded_group_ids()
+            )
+        if self._link is link:
+            self._link = None
+
+    def _session_temp(self) -> Path | None:
+        """The session's own temporary folder, for ``project`` (ADR 0002, section 7)."""
+        if self.policy.preset != "project":
+            return None
+        if self._temp_dir is None:
+            self.ctx.temp_root.mkdir(parents=True, exist_ok=True)
+            # a folder of its own, owner-only, outside the project and the data directory;
+            # resolved, because the sandbox matches real paths (macOS /var is a link)
+            self._temp_dir = Path(
+                tempfile.mkdtemp(prefix="isd-agent-", dir=self.ctx.temp_root)
+            ).resolve()
+        return self._temp_dir
+
+    # ---- sending ----------------------------------------------------------------
+
+    async def send(self, turn: PreparedTurn) -> str:
+        await self._settled()
+        async with self._send_lock:
+            self._not_closing()
+            link = self._link
+            if self.turn_id is not None and link is not None and not link.ended:
+                server = self._server(link)
+                try:
+                    done = await server.request(
+                        "turn/steer",
+                        {
+                            "threadId": self.native_id,
+                            "expectedTurnId": self.turn_id,
+                            "input": settings.turn_input(turn),
+                        },
+                    )
+                except (RpcError, RpcClosed, TimeoutError) as error:
+                    raise AdapterError(
+                        self.scrub.text(_reason(error, "steer"))
+                    ) from error
+                return str(done.get("turnId") or self.turn_id)
+            await self._ensure_process()
+            self._not_closing()  # a close that came during the restart ends it here
+            link = self._link
+            assert link is not None
+            server = self._server(link)
+            self._apply_queued()
+            try:
+                started = await server.request(
+                    "turn/start",
+                    settings.turn_params(
+                        self.native_id,
+                        turn,
+                        model=self.model,
+                        effort=self.effort,
+                        policy=self.policy,
+                        temp_dir=self._session_temp(),
+                    ),
+                )
+            except (RpcError, RpcClosed) as error:
+                raise AdapterError(self.scrub.text(_reason(error, "turn"))) from error
+            except TimeoutError as error:
+                # Codex may or may not have started the turn: the process is closed, and
+                # the next message resumes the thread in a new one
+                with contextlib.suppress(Exception):
+                    await self._stop_process(link)
+                raise AdapterError(self.scrub.text(_reason(error, "turn"))) from error
+            turn_id = str((started.get("turn") or {}).get("id") or "")
+            if not turn_id:
+                raise AdapterError("Codex started a turn without an ID")
+            self._note_turn(turn_id)
+            return turn_id
+
+    async def _ensure_process(self) -> None:
+        if not self._restart_needed():
+            return
+        link = self._link
+        if link is not None and not link.ended:
+            await self._stop_process(link)  # a change of preset or network
+        await self._launch("resume", self.native_id)
+
+    def _server(self, link: _Link) -> AppServer:
+        if link.server is None or link.ended:
+            raise AdapterError("the Codex process has ended")
+        return link.server
+
+    async def _settled(self) -> None:
+        """Wait for a stop that is still running, so that a new turn does not meet it."""
+        stopper = self._stopper
+        if stopper is not None and not stopper.done():
+            await asyncio.shield(stopper)
+
+    # ---- configuration ----------------------------------------------------------
+
+    def configure(
+        self,
+        *,
+        model: str | None,
+        reasoning_effort: str | None,
+        policy: ExecutionPolicy | None,
+    ) -> None:
+        """Queue a change; it applies from the next turn."""
+        if model is not None:
+            self.queued["model"] = model
+        if reasoning_effort is not None:
+            self.queued["effort"] = reasoning_effort
+        if policy is not None:
+            self.queued_policy = policy
+
+    # ---- messages from the app-server -------------------------------------------
+
+    def _live(self, link: _Link) -> bool:
+        return link is self._link and not self.closed
+
+    def _on_problem(self, link: _Link, code: str, text: str) -> None:
+        if not self._live(link):
+            return
+        self._emit(
+            "error",
+            raw=[{"problem": code, "text": text}],
+            turn_id=self.turn_id,
+            data={
+                "code": code,
+                "message": f"Codex sent output that could not be read ({code})",
+            },
+        )
+
+    def _on_notification(self, link: _Link, message: Json) -> None:
+        if not self._live(link):
+            return
+        method = str(message.get("method"))
+        params = message.get("params") or {}
+        if not isinstance(params, dict):
+            params = {}
+        if method == "turn/started":
+            turn = params.get("turn") or {}
+            self._turn_begins(str(turn.get("id") or ""), [message])
+        elif method == "turn/completed":
+            self._turn_completes(params, message)
+        elif method in ("item/started", "item/completed"):
+            self._on_item(link, method, params, message)
+        elif method == "serverRequest/resolved":
+            self._on_resolved(params, message)
+        elif method == "thread/name/updated" and self.info is not None:
+            name = params.get("threadName")
+            if isinstance(name, str):
+                self.info = self.info.model_copy(update={"title": name})
+            self._provider(method, message, params)
+        else:
+            self._plain(method, message, params)
+
+    def _provider(self, method: str, message: Json, params: Json) -> None:
+        self._emit(
+            "provider",
+            raw=[message],
+            turn_id=_turn_of(params) or self.turn_id,
+            item_id=_item_of(params),
+            data={"method": method},
+        )
+
+    def _plain(self, method: str, message: Json, params: Json) -> None:
+        kind = mapping.NOTIFICATION_KINDS.get(method)
+        if kind is None or method in mapping.PROVIDER_ONLY:
+            self._provider(method, message, params)
+            return
+        self._emit(
+            kind,
+            raw=[message],
+            turn_id=_turn_of(params) or self.turn_id,
+            item_id=_item_of(params),
+            data=mapping.notification_data(method, params),
+        )
+
+    # -- turns
+
+    def _note_turn(self, turn_id: str) -> None:
+        """The answer of ``turn/start`` names the turn; ``turn/started`` announces it."""
+        if turn_id and self.turn_id is None and turn_id not in self._announced:
+            self.turn_id = turn_id
+            self._turn_over.clear()
+
+    def _turn_begins(self, turn_id: str, raw: list[Json]) -> None:
+        """``turn/started``: the turn is open."""
+        if not turn_id or turn_id in self._announced:
+            return
+        self._announced.add(turn_id)
+        self.turn_id = turn_id
+        self._turn_over.clear()
+        self._emit(
+            "turn.started",
+            raw=raw,
+            turn_id=turn_id,
+            data={"status": "inProgress", "model": self.model, "effort": self.effort},
+        )
+        self._settle_state(raw)
+
+    def _turn_completes(self, params: Json, message: Json) -> None:
+        turn = params.get("turn") or {}
+        turn_id = str(turn.get("id") or self.turn_id or "")
+        status = str(turn.get("status") or "completed")
+        self._turn_begins(turn_id, [message])  # a turn nobody announced still pairs
+        for approval_id, entry in list(self.pending.items()):
+            if entry.request.turn_id in (turn_id, None):
+                # a request that the bridge never answered before its turn ended: what it
+                # asked for will not run
+                self._drop_pending(approval_id)
+                if entry.request.kind in ("command", "file-change"):
+                    item = self.items.get(entry.request.item_id or "")
+                    if item is not None:
+                        item.refused = True
+                self._resolved_event(entry.request, "runtime", None, [message])
+        self._end_turn(turn_id, status, turn.get("error"), [message])
+
+    def _end_turn(self, turn_id: str, status: str, error: Any, raw: list[Json]) -> None:
+        self._emit(
+            "turn.ended",
+            raw=raw,
+            turn_id=turn_id,
+            data={"status": status, "error": error},
+        )
+        # A command that is still running stays tracked: Codex 0.160.1 ends the turn of a
+        # command that yielded with the command alive, and reports ``item/completed`` when
+        # the command exits, which may be long after (ADR 0005, point 3).
+        for item_id in [
+            i
+            for i, it in self.items.items()
+            if it.turn_id == turn_id and not it.open_command
+        ]:
+            self.items.pop(item_id, None)
+        if self.turn_id == turn_id:
+            self.turn_id = None
+        self._announced.discard(turn_id)
+        self._turn_over.set()
+        self._settle_state(raw)
+
+    # -- items
+
+    def _on_item(self, link: _Link, method: str, params: Json, message: Json) -> None:
+        item = params.get("item") or {}
+        item_id = str(item.get("id") or "")
+        type_ = str(item.get("type") or "")
+        tracked = self.items.get(item_id)
+        # an item that completes after its turn ended is filed under its own turn
+        turn_id = _turn_of(params) or (tracked.turn_id if tracked else None)
+        turn_id = turn_id or self.turn_id
+        if method == "item/started" and item_id and tracked is None:
+            tracked = self.items[item_id] = _Item(item_id, type_, turn_id)
+        if method == "item/completed" and tracked is not None:
+            tracked.completed = True
+        if (
+            type_ == "commandExecution"
+            and method == "item/started"
+            and tracked is not None
+            and tracked.open_command
+        ):
+            self._command_opens(link)
+        self._emit(
+            mapping.item_kind(method, item),
+            raw=[message],
+            turn_id=turn_id,
+            item_id=item_id or None,
+            data=mapping.item_data(method, item),
+        )
+        if method == "item/completed" and tracked is not None:
+            # the item is done; the group of its command is not, until a scan finds
+            # nobody alive in it: a command may leave a process that runs on
+            self.items.pop(item_id, None)
+
+    def _running_commands(self) -> list[_Item]:
+        """Commands of the turn now open that run now (ADR 0002, section 3).
+
+        A command of an earlier turn that runs on is not the turn's: stopping the turn
+        interrupts it, as Codex does, and leaves that command to the close of the session.
+        """
+        return [
+            item
+            for item in self.items.values()
+            if item.open_command and item.turn_id in (self.turn_id, None)
+        ]
+
+    # -- process groups below the app-server
+    #
+    # One scan per process looks at the app-server's descendants (ADR 0005). Every group it
+    # finds is recorded, as a command if a command item is open when it is found and as a
+    # helper (an MCP server, say) if not, and stays recorded until a scan finds nobody
+    # alive in it, whatever the item that started it did: the record belongs to the group.
+
+    def _watch_link(self, link: _Link) -> None:
+        """Start the scan of a process whose thread is open."""
+        if sys.platform == "win32" or link.server is None:
+            return  # the job object of the process holds everything it started
+        self._look_now(link)
+        self._spawn(self._watch(link))
+
+    def _look_now(self, link: _Link) -> None:
+        """A command opens, or the process starts: look often for a while."""
+        link.fast_until = asyncio.get_running_loop().time() + SCAN_FOR
+        link.wake.set()
+
+    def _command_opens(self, link: _Link) -> None:
+        """A command's item started, or its approval was allowed: look now, and claim its group."""
+        self._look_now(link)
+        self._spawn(self._claim_recent())
+
+    async def _claim_recent(self) -> None:
+        """The groups recorded as helpers just before a command opened are the command's."""
+        now = asyncio.get_running_loop().time()
+        for pgid, group in list(self._groups.items()):
+            if (
+                group.kind == HELPER
+                and now - self._seen_at.get(pgid, float("-inf")) <= CLAIM_WINDOW
+            ):
+                await self._promote(pgid)
+
+    async def _promote(self, pgid: int) -> None:
+        """Record a group again as a command (a new record of the same number replaces the old)."""
+        try:
+            group = await asyncio.to_thread(
+                self.ctx.registry.command_started,
+                self.session_id,
+                pgid,
+                kind=COMMAND,
+            )
+        except Exception:
+            log.debug(
+                "a process group could not be recorded as a command", exc_info=True
+            )
+            return
+        if pgid in self._groups:
+            self._groups[pgid] = group
+
+    async def _watch(self, link: _Link) -> None:
+        server = link.server
+        assert server is not None
+        loop = asyncio.get_running_loop()
+        checked = loop.time()
+        while not link.ended and not self.closed:
+            now = loop.time()
+            opened = any(item.open_command for item in self.items.values())
+            if not opened and not self._groups and now >= link.fast_until:
+                link.wake.clear()
+                await link.wake.wait()  # a command opens, or the process ends
+                continue
+            found = await self._scan(link, server.process.pid)
+            if found is not None and loop.time() - checked >= SCAN_SLOW:
+                checked = loop.time()
+                await self._forget_gone(found)
+            period = (
+                SCAN_EVERY
+                if now < link.fast_until
+                else (SCAN_SLOW if opened else SCAN_IDLE)
+            )
+            link.wake.clear()
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(link.wake.wait(), period)
+
+    async def _scan(self, link: _Link, root: int) -> set[int] | None:
+        """Look once, and record each group not yet recorded. None if the table could not be read."""
+        try:
+            found = await asyncio.to_thread(command_groups, root)
+        except (OSError, subprocess.SubprocessError, ValueError) as error:
+            # a slow or failed ``ps`` is one look lost, not the end of the scan
+            log.debug("the scan of the process table failed: %s", type(error).__name__)
+            return None
+        kind = COMMAND if any(i.open_command for i in self.items.values()) else HELPER
+        for pgid in sorted(found):
+            if link.ended:
+                break
+            if pgid in self._groups or pgid <= 1 or pgid in (root, own_group()):
+                continue
+            await self._record_group(pgid, kind)
+        return found
+
+    async def _record_group(self, pgid: int, kind: str) -> None:
+        try:
+            # on macOS the leader's start token is read with ps: not on the event loop
+            group = await asyncio.to_thread(
+                self.ctx.registry.command_started, self.session_id, pgid, kind=kind
+            )
+        except Exception:
+            log.debug("a process group could not be recorded", exc_info=True)
+            return
+        self._groups[pgid] = group
+        self._seen_at[pgid] = asyncio.get_running_loop().time()
+        if kind == HELPER and any(i.open_command for i in self.items.values()):
+            # a command's item started while the group was being written
+            await self._promote(pgid)
+
+    async def _forget_gone(self, found: set[int]) -> None:
+        """Drop the record of a group that a scan shows nobody alive in."""
+        for pgid, group in list(self._groups.items()):
+            if pgid in found:
+                continue  # below the app-server: alive
+            alive = await asyncio.to_thread(is_alive, group)
+            if alive is False:
+                try:
+                    self.ctx.registry.command_ended(self.session_id, pgid)
+                except ProcessError:
+                    pass  # no record of the session: there is nothing to forget
+                except OSError:
+                    continue  # the record could not be written: try again at the next look
+                self._groups.pop(pgid, None)
+                self._seen_at.pop(pgid, None)
+
+    def _resync_groups(self) -> None:
+        """Read the groups back from the registry after something else wrote them."""
+        self._groups = {g.pgid: g for g in self._recorded_groups()}
+        self._seen_at = {p: t for p, t in self._seen_at.items() if p in self._groups}
+
+    def _spawn(self, coro: "Any") -> None:
+        task = asyncio.ensure_future(coro)
+        self._background.add(task)
+        task.add_done_callback(self._background.discard)
+        task.add_done_callback(_log_failure)
+
+    # ---- approvals --------------------------------------------------------------
+
+    def _on_request(self, link: _Link, message: Json) -> None:
+        if not self._live(link):
+            return
+        method = str(message.get("method"))
+        kind = REQUEST_KINDS.get(method)
+        if kind is None:
+            # dynamic tools, token refresh, attestation, the legacy v1 approvals: Studio
+            # answers none of them, and a request left open would hang the turn
+            self._provider(method, message, message.get("params") or {})
+            self._spawn(self._refuse_unsupported(link, message))
+            return
+        params = message.get("params") or {}
+        rpc_id = message["id"]
+        turn_id = _turn_of(params) or self.turn_id
+        item_id = _item_of(params)
+        request = ApprovalRequest(
+            approval_id=f"codex-approval-{uuid.uuid4().hex[:12]}",
+            session_id=self.session_id,
+            turn_id=turn_id,
+            item_id=item_id,
+            kind=kind,
+            title=_title(kind, params),
+            detail=self.scrub(_detail(kind, params, self.items.get(item_id or ""))),
+            options=_options(kind, params),
+            raw=self.scrub({"method": method, "params": params}),
+        )
+        self.pending[request.approval_id] = _Pending(
+            request, rpc_id, method, params, link
+        )
+        item = self.items.get(item_id or "")
+        if item is not None:
+            item.approvals.add(request.approval_id)
+        self._emit(
+            "approval.requested",
+            raw=[message],
+            turn_id=turn_id,
+            item_id=item_id,
+            data=request.model_dump(mode="json"),
+        )
+        self._settle_state([message])
+
+    async def _refuse_unsupported(self, link: _Link, message: Json) -> None:
+        server = link.server
+        if server is None or link.ended:
+            return
+        with contextlib.suppress(RpcClosed):
+            await server.respond_error(
+                message["id"], -32601, "Studio does not answer this request"
+            )
+
+    def _on_resolved(self, params: Json, message: Json) -> None:
+        """``serverRequest/resolved``: Codex cleared a request, or confirms an answer."""
+        rpc_id = str(params.get("requestId"))
+        if rpc_id in self._answered:
+            self._provider("serverRequest/resolved", message, params)
+            return
+        for approval_id, entry in list(self.pending.items()):
+            if str(entry.rpc_id) == rpc_id:
+                # still pending in the middle of a turn: the runtime cleared it
+                self._drop_pending(approval_id)
+                self._resolved_event(entry.request, "runtime", None, [message])
+                self._settle_state([message])
+                return
+        self._provider("serverRequest/resolved", message, params)
+
+    def _drop_pending(self, approval_id: str) -> _Pending | None:
+        entry = self.pending.pop(approval_id, None)
+        if entry is not None:
+            item = self.items.get(entry.request.item_id or "")
+            if item is not None:
+                item.approvals.discard(approval_id)
+        return entry
+
+    def _resolved_event(
+        self, request: ApprovalRequest, source: str, option: str | None, raw: list[Json]
+    ) -> None:
+        self._emit(
+            "approval.resolved",
+            raw=raw,
+            turn_id=request.turn_id,
+            item_id=request.item_id,
+            data={
+                "approval_id": request.approval_id,
+                "source": source,
+                "option": option,
+            },
+        )
+
+    async def reply(self, reply: ApprovalReply) -> None:
+        entry = self.pending.get(reply.approval_id)
+        if entry is None:
+            raise UnknownApprovalError(f"no request {reply.approval_id!r} is pending")
+        request = entry.request
+        if reply.option not in {option.id for option in request.options}:
+            raise AdapterError(f"the request does not offer {reply.option!r}")
+        result = _result(request.kind, entry.params, reply)
+        self._drop_pending(reply.approval_id)
+        self._answered.add(str(entry.rpc_id))
+        refused = reply.option in ("deny", "deny-and-stop")
+        item = self.items.get(request.item_id or "")
+        if item is not None and refused and request.kind in ("command", "file-change"):
+            item.refused = True
+        server = entry.link.server
+        if server is not None and not entry.link.ended:
+            with contextlib.suppress(RpcClosed):
+                await server.respond(entry.rpc_id, result)
+        if item is not None and item.open_command:
+            self._command_opens(entry.link)  # the command that was waiting runs now
+        self._resolved_event(
+            request, "person", reply.option, self._marker("reply", option=reply.option)
+        )
+        self._settle_state(self._marker("reply"))
+        if reply.option == "deny-and-stop":
+            self._start_stop(settle=request.kind in ("command", "file-change"))
+
+    # ---- stopping ---------------------------------------------------------------
+
+    def _start_stop(self, *, settle: bool) -> None:
+        self._stopper = asyncio.ensure_future(self.stop_turn(settle=settle))
+        self._stopper.add_done_callback(_log_failure)
+
+    async def interrupt(self) -> None:
+        if self.closed:
+            return
+        if self._send_lock.locked():
+            # A message is on its way: the turn it starts is the one to stop, so a Stop
+            # that comes before the turn has an ID waits for it (bounded by the request's
+            # own timeout) and is not lost.
+            async with self._send_lock:
+                pass
+        if self.turn_id is None and not self.pending:
+            return
+        await self._settled()
+        await self.stop_turn(settle=False)
+
+    async def stop_turn(self, *, settle: bool) -> None:
+        """ADR 0002, section 3: the stop of a turn, in three steps."""
+        link = self._link
+        if link is None or link.ended or self.turn_id is None and not self.pending:
+            return
+        turn_id = self.turn_id
+        # A command runs if it has started, has not completed and had no approval
+        # request pending: decided before the requests are refused.
+        running = self._running_commands()
+        # 1. refuse every pending request
+        waited_for_cancel = await self._void_pending()
+        server = link.server
+        assert server is not None
+        # 2. a command is running: close the app-server, which ends its commands
+        if running:
+            await self._stop_process(link)
+            return
+        # 3. otherwise interrupt the turn, and close the app-server if it does not end
+        if turn_id is None or self._turn_over.is_set():
+            return
+        if settle or waited_for_cancel:
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self._turn_over.wait(), CANCEL_SETTLE)
+            if self._turn_over.is_set():
+                return
+        # The request is sent and not waited for: what ends the step is the turn's end or
+        # the grace, whichever comes first, never the reply, which a stuck app-server may
+        # never send (the request's own timeout is 60 s).
+        asked = asyncio.ensure_future(
+            server.request(
+                "turn/interrupt", {"threadId": self.native_id, "turnId": turn_id}
+            )
+        )
+        try:
+            await asyncio.wait_for(self._turn_over.wait(), self.ctx.interrupt_grace)
+        except TimeoutError:
+            # the turn did not end after turn/interrupt: close the app-server as in step 2
+            await self._stop_process(link)
+        finally:
+            if not asked.done():
+                asked.cancel()
+            with contextlib.suppress(
+                asyncio.CancelledError, RpcError, RpcClosed, TimeoutError
+            ):
+                # "already ended" and a closed process are harmless
+                await asked
+
+    async def _void_pending(self) -> bool:
+        """Refuse each pending request in the form it accepts. True if one was a cancel."""
+        cancelled = False
+        for approval_id, entry in list(self.pending.items()):
+            self._drop_pending(approval_id)
+            self._answered.add(str(entry.rpc_id))
+            result = _void_result(entry.request.kind)
+            if entry.request.kind in ("command", "file-change"):
+                cancelled = True
+                item = self.items.get(entry.request.item_id or "")
+                if item is not None:
+                    item.refused = True
+            server = entry.link.server
+            if server is not None and not entry.link.ended:
+                with contextlib.suppress(RpcClosed):
+                    await server.respond(entry.rpc_id, result)
+            self._resolved_event(
+                entry.request, "void", None, self._marker("void", method=entry.method)
+            )
+        if self.pending == {}:
+            self._settle_state(self._marker("void"))
+        return cancelled
+
+    def _recorded_groups(self) -> tuple[CommandGroup, ...]:
+        try:
+            return self.ctx.registry.commands(self.session_id)
+        except Exception:  # noqa: BLE001 - no record is no groups
+            return ()
+
+    def _recorded_group_ids(self) -> tuple[int, ...]:
+        return tuple(group.pgid for group in self._recorded_groups())
+
+    async def _stop_process(
+        self, link: _Link, *, grace: float | None = None
+    ) -> StopReport | None:
+        """Close the app-server: close its input, ``SIGTERM`` its group, ``SIGKILL`` later.
+
+        A process is stopped once: a second caller (a close that comes while a message
+        restarts the process) waits for the stop that is running and gets its report.
+        """
+        server = link.server
+        if server is None or link.ended:
+            return None
+        if link.stopping is None:
+            link.planned = True
+            link.stopping = asyncio.ensure_future(
+                self._do_stop(link, server, grace or self.ctx.exit_grace)
+            )
+            link.stopping.add_done_callback(_log_failure)
+        return await asyncio.shield(link.stopping)
+
+    async def _do_stop(
+        self, link: _Link, server: AppServer, grace: float
+    ) -> StopReport | None:
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(
+                self._scan(link, server.process.pid), SCAN_BEFORE_STOP
+            )
+        recorded = self._recorded_groups()
+        report = await server.process.stop(grace=grace, command_groups=recorded)
+        link.report = report
+        await self._after_stop(link, report, recorded)
+        return report
+
+    async def _after_stop(
+        self, link: _Link, report: StopReport, recorded: tuple[CommandGroup, ...]
+    ) -> None:
+        server = link.server
+        assert server is not None
+        # once the output has been read to the end the turn's own end, if any, is seen
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(server.closed(), OUTPUT_WAIT + 1.0)
+        if not link.ended:
+            self._on_end(link)
+        with contextlib.suppress(Exception):
+            self.ctx.registry.runtime_ended(
+                self.session_id, commands_left=report.commands_left
+            )
+        self._resync_groups()
+        self._say_what_was_left(
+            [g for g in recorded if g.pgid in report.commands_left],
+            [
+                (g, why)
+                for g in recorded
+                for p, why in report.commands_skipped
+                if g.pgid == p
+            ],
+            "a stop of the Codex process",
+        )
+
+    def _say_what_was_left(
+        self,
+        left: list[CommandGroup],
+        refused: list[tuple[CommandGroup, str]],
+        what: str,
+    ) -> None:
+        """A notice naming the commands and the helpers that ``what`` did not end.
+
+        A helper (an MCP server, say) left running is not called a command left running.
+        """
+        if not left and not refused:
+            return
+        commands = [g.pgid for g in left if g.kind == COMMAND]
+        helpers = [g.pgid for g in left if g.kind == HELPER]
+        parts: list[str] = []
+        if commands:
+            parts.append(
+                f"{len(commands)} command{'s' if len(commands) > 1 else ''} "
+                f"(process group{'s' if len(commands) > 1 else ''} "
+                f"{', '.join(map(str, commands))}) may still be running"
+            )
+        if helpers:
+            parts.append(
+                f"{len(helpers)} helper process{'es' if len(helpers) > 1 else ''} of "
+                f"Codex (an MCP server, say; group{'s' if len(helpers) > 1 else ''} "
+                f"{', '.join(map(str, helpers))}) may still be running"
+            )
+        if refused:
+            parts.append(
+                f"{len(refused)} recorded group{'s were' if len(refused) > 1 else ' was'} "
+                "not ended because the number is another process's now"
+            )
+        self._emit(
+            "notice",
+            raw=self._marker("groups-left", by=what),
+            data={
+                "code": "commands-left",
+                "message": f"After {what}: " + "; ".join(parts) + ".",
+                "commands": commands,
+                "helpers": helpers,
+                "not_ended": [g.pgid for g, _ in refused],
+            },
+        )
+
+    def _on_end(self, link: _Link) -> None:
+        """The app-server's output ended (the reader reached the end of the stream)."""
+        if link.ended:
+            return
+        link.ended = True
+        link.wake.set()  # the scan of this process stops
+        if link is not self._link or self.closed:
+            return
+        if link.server is not None and not link.planned:
+            # nobody asked it to end: its commands may be running still, so keep them recorded
+            with contextlib.suppress(Exception):
+                self.ctx.registry.runtime_ended(
+                    self.session_id, commands_left=self._recorded_group_ids()
+                )
+            self._spawn(self._say_which_survived(link))
+            if link.server.process.in_job:
+                # Windows: the job object holds what the app-server started, and nothing
+                # closes it but a stop; a stop of a process that has exited only closes it
+                self._spawn(self._close_job(link.server))
+        rc = link.server.process.returncode if link.server else None
+        marker = self._marker("output-ended", returncode=rc, planned=link.planned)
+        for approval_id, entry in list(self.pending.items()):
+            self._drop_pending(approval_id)
+            self._resolved_event(entry.request, "runtime", None, marker)
+        self.items = {i: it for i, it in self.items.items() if it.completed}
+        if link.planned:
+            # a stop closed the process and the output ended before Codex reported the
+            # turn's end: the adapter reports it, as ADR 0002, section 3, says
+            if self.turn_id is not None:
+                self._end_turn(self.turn_id, "interrupted", None, marker)
+            self._turn_over.set()
+            if not self.closing:
+                self._settle_state(marker)
+            return
+        # the process ended without being asked to
+        text = (link.server.process.stderr_tail() if link.server else "")[-300:]
+        if self.turn_id is not None:
+            self._end_turn(
+                self.turn_id,
+                "failed",
+                {"message": "the Codex process ended during the turn"},
+                marker,
+            )
+        self._emit(
+            "error",
+            raw=[{**marker[0], "stderr": text}],
+            data={
+                "code": "process-ended",
+                "message": "The Codex process ended without being asked to",
+                "returncode": rc,
+            },
+        )
+        self.restart_needed = True
+        self._set_state("failed", marker)
+
+    async def _close_job(self, server: AppServer) -> None:
+        """Close the job of an app-server that ended by itself, which ends what it started."""
+        try:
+            await server.process.stop(grace=self.ctx.exit_grace)
+        except Exception:
+            log.debug(
+                "the job of an app-server that ended could not be closed", exc_info=True
+            )
+
+    async def _say_which_survived(self, link: _Link) -> None:
+        """After an end nobody asked for: the recorded groups that are alive, named in a notice."""
+        recorded = self._recorded_groups()
+        alive = [
+            g for g in recorded if await asyncio.to_thread(is_alive, g) is not False
+        ]
+        self._say_what_was_left(alive, [], "the Codex process ended by itself")
+
+    # ---- closing ----------------------------------------------------------------
+
+    async def close(self) -> None:
+        """Refuse every pending request, then close the process (ADR 0002, sections 3 and 8).
+
+        What a message that is starting a process meets is ended too: nothing starts once
+        the session is closing (``_not_closing``), and what started is stopped here or by
+        the message that started it. Recorded groups that outlived an earlier process
+        of the session are ended last, each only if it passes ``commands.why_not``.
+        """
+        if self.closed:
+            return
+        self.closing = True
+        await self._settled()
+        link = self._link
+        await self._void_pending()
+        if link is not None and not link.ended:
+            await self._stop_process(link)
+        # a message that was starting a process looks at ``closing`` before each step and
+        # stops what it started; wait for it, so that nothing is left starting
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(self.ctx.exit_grace + OUTPUT_WAIT + 2.0):
+                async with self._send_lock:
+                    pass
+        late = self._link
+        if late is not None and late is not link and not late.ended:
+            await self._stop_process(late)
+        for task in list(self._background):
+            task.cancel()
+        await self._end_what_was_left()
+        self.closed = True
+        marker = self._marker("closed")
+        if self.state != "closed":
+            self.state = "closed"
+            if self.info is not None:
+                self.info = self.info.model_copy(update={"state": "closed"})
+            self._emit("session.state", raw=marker, data={"state": "closed"})
+        for queue in list(self._subscribers):
+            queue.put_nowait(None)
+        if self._temp_dir is not None:
+            shutil.rmtree(self._temp_dir, ignore_errors=True)
+
+    async def _end_what_was_left(self) -> None:
+        """End the recorded groups that no process of the session holds any more."""
+        try:
+            ended: GroupsEnded = await self.ctx.registry.end_commands(
+                self.session_id, grace=self.ctx.exit_grace
+            )
+        except Exception:
+            log.debug("the groups left by a process could not be ended", exc_info=True)
+            return
+        with contextlib.suppress(Exception):
+            self.ctx.registry.runtime_ended(
+                self.session_id,
+                commands_left=[g.pgid for g in ended.left]
+                + [g.pgid for g, why in ended.skipped if why == UNREADABLE],
+            )
+        self._resync_groups()
+        self._say_what_was_left(
+            ended.left + [g for g, why in ended.skipped if why == UNREADABLE],
+            [(g, why) for g, why in ended.skipped if why != UNREADABLE],
+            "the close of the session",
+        )
+
+
+# ---- helpers ------------------------------------------------------------------------
+
+
+def _turn_of(params: Json) -> str | None:
+    value = params.get("turnId") or (params.get("turn") or {}).get("id")
+    return str(value) if value else None
+
+
+def _item_of(params: Json) -> str | None:
+    value = params.get("itemId") or (params.get("item") or {}).get("id")
+    return str(value) if value else None
+
+
+def _reason(error: Exception, doing: str) -> str:
+    if isinstance(error, TimeoutError):
+        return f"Codex did not answer during {doing}"
+    if isinstance(error, RpcError):
+        text = error.message
+        if doing in ("resume", "fork") and (
+            "not found" in text.lower() or "no rollout" in text.lower()
+        ):
+            return "the runtime no longer holds that session"
+        return f"Codex refused {error.method}: {text}"
+    return f"the Codex process ended during {doing}"
+
+
+def _log_failure(task: "asyncio.Future[Any]") -> None:
+    if not task.cancelled() and task.exception() is not None:
+        log.error(
+            "a background task of a Codex session failed", exc_info=task.exception()
+        )
+
+
+def _config_summary(config_read: Json) -> Json:
+    """The part of ``config/read`` worth keeping in ``raw``: its layers and server names."""
+    config = config_read.get("config") or {}
+    return {
+        "layers": [
+            {"name": layer.get("name"), "disabledReason": layer.get("disabledReason")}
+            for layer in config_read.get("layers") or []
+            if isinstance(layer, dict)
+        ],
+        "mcp_servers": sorted((config.get("mcp_servers") or {}).keys()),
+    }
+
+
+def _title(kind: ApprovalKind, params: Json) -> str:
+    if kind == "command":
+        command = str(params.get("command") or "a command")
+        return "Run: " + (command if len(command) <= 120 else command[:117] + "...")
+    if kind == "file-change":
+        return "Apply file changes"
+    if kind == "permissions":
+        return "Grant extra permissions"
+    if kind == "mcp-elicitation":
+        return str(params.get("message") or "An MCP server asks for input")
+    return "Codex asks a question"
+
+
+def _detail(kind: ApprovalKind, params: Json, item: "_Item | None") -> Json:
+    if kind == "command":
+        return {
+            "command": params.get("command"),
+            "cwd": params.get("cwd"),
+            "reason": params.get("reason"),
+            "actions": params.get("commandActions"),
+            "network": params.get("networkApprovalContext"),
+        }
+    if kind == "file-change":
+        return {"reason": params.get("reason"), "grant_root": params.get("grantRoot")}
+    if kind == "permissions":
+        return {
+            "permissions": params.get("permissions"),
+            "reason": params.get("reason"),
+            "cwd": params.get("cwd"),
+        }
+    if kind == "mcp-elicitation":
+        return {
+            "server": params.get("serverName"),
+            "mode": params.get("mode"),
+            "message": params.get("message"),
+            "schema": params.get("requestedSchema"),
+            "url": params.get("url"),
+            "meta": params.get("_meta"),
+        }
+    return {
+        "questions": params.get("questions"),
+        "blocking": params.get("isBlocking", True),
+    }
+
+
+def _options(kind: ApprovalKind, params: Json) -> list[ApprovalOption]:
+    """What each request accepts (ADR 0002, section 8).
+
+    A command or file-change request has three answers, fixed: ``availableDecisions`` is
+    kept in ``raw`` and not used, because 0.160.1 leaves out answers that Codex accepts.
+    Studio offers no amendment and no ``always``, and keeps session approvals itself.
+    """
+    if kind == "permissions":
+        return [ALLOW, ALLOW_SESSION, DENY, DENY_AND_STOP]
+    if kind == "user-input":
+        # no deny: the person answers or stops the turn; a request that does not block
+        # the turn may be skipped
+        if params.get("isBlocking", True):
+            return [ANSWER, DENY_AND_STOP]
+        return [ANSWER, SKIP, DENY_AND_STOP]
+    return [ALLOW, DENY, DENY_AND_STOP]
+
+
+def _subset(granted: Any, asked: Any) -> bool:
+    if granted in (None, False, [], {}):
+        return True
+    if isinstance(granted, dict):
+        return isinstance(asked, dict) and all(
+            key in asked and _subset(value, asked[key])
+            for key, value in granted.items()
+        )
+    if isinstance(granted, list):
+        return isinstance(asked, list) and all(item in asked for item in granted)
+    return bool(granted == asked)
+
+
+def _result(kind: ApprovalKind, params: Json, reply: ApprovalReply) -> Json:
+    """The JSON-RPC result that answers a request with the option the person chose."""
+    option = reply.option
+    if kind in ("command", "file-change"):
+        return {
+            "decision": {
+                "allow-once": "accept",
+                "deny": "decline",
+                "deny-and-stop": "cancel",
+            }[option]
+        }
+    if kind == "permissions":
+        if option in ("deny", "deny-and-stop"):
+            return {"permissions": {}, "scope": "turn"}
+        asked = params.get("permissions") or {}
+        granted = asked if reply.granted is None else reply.granted
+        if not _subset(granted, asked):
+            raise AdapterError("the grant is wider than what Codex asked for")
+        # Codex is always answered with one grant for the turn. "Allow for this session"
+        # is the bridge's to keep and to apply (ADR 0002, section 8): the next request
+        # for the same thing is answered by the bridge, which Codex then sees as a new
+        # single grant, so that the person's choice is not Codex's to remember.
+        return {"permissions": granted, "scope": "turn"}
+    if kind == "mcp-elicitation":
+        if option == "allow-once":
+            # an MCP tool approval is answered without a persist choice: Studio keeps
+            # session approvals itself, and `always` would write to the user's Codex home
+            return {"action": "accept", "content": reply.answers}
+        return {
+            "action": "decline" if option == "deny" else "cancel",
+            "content": None,
+        }
+    # user-input
+    if option == "allow-once":
+        return {"answers": _answers(reply.answers)}
+    return {"answers": {}}
+
+
+def _answers(answers: Json | None) -> Json:
+    """Codex's ``answers``: each question ID maps to ``{"answers": [text, ...]}``."""
+    out: Json = {}
+    for question, value in (answers or {}).items():
+        if isinstance(value, dict) and "answers" in value:
+            out[question] = value
+        elif isinstance(value, list):
+            out[question] = {"answers": [str(v) for v in value]}
+        else:
+            out[question] = {"answers": [str(value)]}
+    return out
+
+
+def _void_result(kind: ApprovalKind) -> Json:
+    """The refusal of a request that became void (Agent runtimes, "When a request becomes void")."""
+    if kind in ("command", "file-change"):
+        return {"decision": "cancel"}
+    if kind == "permissions":
+        return {"permissions": {}, "scope": "turn"}
+    if kind == "mcp-elicitation":
+        return {"action": "cancel", "content": None}
+    return {"answers": {}}

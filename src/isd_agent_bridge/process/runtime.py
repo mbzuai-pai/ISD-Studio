@@ -32,12 +32,15 @@ from isd_agent_bridge.process import _posix, _windows
 from isd_agent_bridge.process.commands import GONE, CommandGroup, why_not
 
 # The grace period for a runtime to exit after its input is closed and its group signalled.
-# The prototype used 3 s and A02 saw the app-server end a command within 0.3 s on macOS
-# (ADR 0002, section 3); this keeps 3 s.
+# The prototype used 3 s. A04 measured Codex 0.160.1 on macOS ending 19 ms, 0.33 s and 0.56 s
+# after the close, with a command running, a request pending and a turn in progress
+# (docs/development/agent-runtimes.md); 3 s is five times the slowest of them.
 EXIT_GRACE = 3.0
 # The grace period for a turn to end after ``turn/interrupt`` before the runtime is closed.
-# A02 saw ``turn/completed`` 2 ms after the request during a command. What a long MCP tool
-# call does has not been seen on a real Codex, so this is a guess that a real turn settles.
+# 5 s is a guess, not a measurement: a runtime's own number belongs to its adapter, which
+# measures it and passes it as the grace of its stop (the Codex adapter's is 1 s, measured on
+# 0.160.1). A turn that has not ended after this long is stuck, and closing the runtime
+# costs only a resume (ADR 0002, section 3).
 INTERRUPT_GRACE = 5.0
 # How long to wait for the exit after the final kill, and for the output to be read to the end.
 KILL_WAIT = 2.0
