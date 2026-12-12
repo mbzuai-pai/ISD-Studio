@@ -43,6 +43,10 @@ def program(path: Path) -> Path:
     return path
 
 
+# a name that no PATH holds: were a guard taken out, the call that uses it would find nothing to run
+NO_SUCH = "isd-test-no-such-program"
+
+
 def elsewhere() -> Path:
     """A program of the runner's: not the interpreter, not under the tests' folder."""
     return Path(Path(sys.executable).anchor) / "elsewhere" / "codex"
@@ -94,7 +98,7 @@ def test_popen_refuses_a_program_of_the_runner_and_starts_the_interpreter() -> N
     with pytest.raises(AssertionError, match="tried to start"):
         subprocess.Popen([str(elsewhere())])
     with pytest.raises(AssertionError, match="tried to start"):
-        subprocess.run(["codex", "--version"], check=False)
+        subprocess.run([NO_SUCH, "--version"], check=False)
     done = subprocess.run([sys.executable, "-c", "pass"], check=False)
     assert done.returncode == 0
 
@@ -170,10 +174,10 @@ def test_posix_spawn_and_the_spawn_family_refuse_a_program_of_the_runner() -> No
     other = str(elsewhere())
     calls: list[Callable[[], object]] = [
         lambda: os.posix_spawn(other, [other], {}),
-        lambda: os.posix_spawnp("codex", ["codex"], {}),  # a name for the PATH
+        lambda: os.posix_spawnp(NO_SUCH, [NO_SUCH], {}),  # a name for the PATH
         lambda: os.spawnv(os.P_NOWAIT, other, [other]),
         lambda: os.spawnve(os.P_NOWAIT, other, [other], {}),
-        lambda: os.spawnvp(os.P_NOWAIT, "codex", ["codex"]),
+        lambda: os.spawnvp(os.P_NOWAIT, NO_SUCH, [NO_SUCH]),
         lambda: os.spawnl(os.P_NOWAIT, other, other),  # through spawnv
     ]
     for call in calls:
@@ -187,7 +191,7 @@ def test_posix_spawn_and_the_spawn_family_refuse_a_program_of_the_runner() -> No
 
 def test_os_system_is_refused() -> None:
     with pytest.raises(AssertionError, match=REFUSED):
-        os.system("codex --version")
+        os.system(f"{NO_SUCH} --version")
 
 
 @pytest.mark.skipif(ON_WINDOWS, reason="fork is POSIX")
@@ -273,3 +277,15 @@ def test_a_child_of_the_test_interpreter_is_not_guarded_and_has_the_stand_in_hom
     assert (
         started == "started" or ON_WINDOWS
     )  # the child's own subprocess call is not refused
+
+
+def test_a_bare_name_is_refused_even_when_the_working_folder_is_the_tests(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # a bare name is looked up on the PATH, not in the working folder: read as a path
+    # against a working folder under the tests' folder it would pass, and start the runner's
+    base = tmp_path_factory.getbasetemp()
+    monkeypatch.chdir(base)
+    assert not start_is_allowed("codex", base)
+    assert not start_is_allowed("claude", base)
+    assert start_is_allowed("ps", base)
