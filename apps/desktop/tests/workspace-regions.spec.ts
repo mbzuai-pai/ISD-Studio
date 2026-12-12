@@ -380,6 +380,31 @@ test.describe("F6 and Shift+F6", () => {
 		expect((await focusAt(page))?.region).toBe("canvas");
 	});
 
+	test("the stop on the rail is the view the sidebar shows, and not the rail's first", async ({
+		page,
+	}) => {
+		for (const width of [1360, 1000]) {
+			await openShell(page, {
+				width,
+				height: 860,
+				stored: {
+					[layoutKey("alpha")]: {
+						version: 1,
+						sidebarOpen: false,
+						sidebarView: "tools",
+					},
+				},
+			});
+			await page.evaluate(() =>
+				(document.activeElement as HTMLElement | null)?.blur(),
+			);
+			await page.keyboard.press("F6");
+			await page.keyboard.press("F6");
+			expect((await focusAt(page))?.region).toBe("rail");
+			expect((await focusAt(page))?.name).toBe("Tools");
+		}
+	});
+
 	test("with the sidebar closed the stop lands on the rail, on the view the sidebar shows, and keeps the person's own place", async ({
 		page,
 	}) => {
@@ -1011,6 +1036,52 @@ test.describe("below 720: the rail folds into a menu button", () => {
 		await page.keyboard.press("Escape");
 		await expect(sheet).toBeHidden();
 		await expect(menuButton).toBeFocused();
+	});
+});
+
+test.describe("the rail's current view", () => {
+	for (const width of [1180, 1360])
+		test(`at ${width} px pressing it closes the sidebar, and pressing it again opens it`, async ({
+			page,
+		}) => {
+			await openShell(page, { width, height: 860 });
+			await expect(region(page, "sidebar")).toBeVisible();
+			const current = page.getByRole("button", {
+				name: "Explorer",
+				exact: true,
+			});
+			await expect(current).toHaveAttribute("aria-pressed", "true");
+			await current.click();
+			await expect(region(page, "sidebar")).toBeHidden();
+			expect((await storedLayout(page))?.sidebarOpen).toBe(false);
+			await current.click();
+			await expect(region(page, "sidebar")).toBeVisible();
+			// Another view while it is open: the sidebar stays, and shows that one.
+			await page.getByRole("button", { name: "Tools", exact: true }).click();
+			await expect(region(page, "sidebar")).toBeVisible();
+			expect((await storedLayout(page))?.sidebarView).toBe("tools");
+		});
+});
+
+test.describe("the inspector's sheet is limited to the window", () => {
+	test("at 400 px wide, with 640 stored, it is 400 px and the window does not scroll", async ({
+		page,
+	}) => {
+		await openShell(page, {
+			width: 400,
+			height: 800,
+			stored: {
+				[layoutKey("alpha")]: { version: 1, inspectorWidth: 640 },
+			},
+		});
+		await toggle(page, "inspector").first().click();
+		await settle(page);
+		const sheet = await box(page, "inspector");
+		expect(sheet).not.toBeNull();
+		expect(sheet?.x).toBeGreaterThanOrEqual(0);
+		expect((sheet?.x ?? 0) + (sheet?.width ?? 0)).toBeLessThanOrEqual(400);
+		expect(sheet?.width).toBeLessThanOrEqual(400);
+		expect(await windowScrolls(page)).toEqual({ x: 0, y: 0 });
 	});
 });
 

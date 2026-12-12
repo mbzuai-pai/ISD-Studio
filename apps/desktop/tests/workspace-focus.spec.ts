@@ -367,4 +367,24 @@ test.describe("where focus stays and where it lands", () => {
 		expect(await body.evaluate((el) => el.scrollTop)).toBe(at);
 		await expect(row).toBeFocused();
 	});
+
+	test("Escape pressed elsewhere does not close the inspector that lies over the viewer", async ({
+		page,
+	}) => {
+		await openShell(page, { width: 1280, height: 800 });
+		await page.keyboard.press(`${MOD}+I`);
+		await expect(region(page, "inspector")).toBeVisible();
+		await page
+			.getByRole("button", { name: "Sidebar menu", exact: true })
+			.focus();
+		await page.keyboard.press("Escape");
+		await expect(region(page, "inspector")).toBeVisible();
+		// From inside it, Escape closes it and focus goes to the toggle that opened it.
+		await region(page, "inspector").locator("button").first().focus();
+		await page.keyboard.press("Escape");
+		await expect(region(page, "inspector")).toBeHidden();
+		await expect(
+			page.locator('[data-tab-group] [data-toggle="inspector"]'),
+		).toBeFocused();
+	});
 });

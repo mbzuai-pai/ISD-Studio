@@ -336,6 +336,25 @@ test.describe("every boundary", () => {
 		expect(at(720, 900).splitOffered).toBe(true);
 	});
 
+	test("a split is offered at 641 px of viewer and not at 640: each group keeps 320 and the seam is one", () => {
+		// Find the window that gives the viewer exactly 641 px, and the one before it.
+		let width = 1000;
+		while (at(width, 860).viewerWidth < 641) width++;
+		expect(at(width, 860).viewerWidth).toBe(641);
+		expect(at(width, 860).splitOffered).toBe(true);
+		expect(at(width - 1, 860).viewerWidth).toBe(640);
+		expect(at(width - 1, 860).splitOffered).toBe(false);
+		// The same with the inspector pushing: the viewer is what it leaves.
+		let pushed = 1360;
+		while (at(pushed, 860, { inspectorOpen: true }).viewerWidth < 641) pushed++;
+		const there = at(pushed, 860, { inspectorOpen: true });
+		expect(there.viewerWidth).toBe(641);
+		expect(there.splitOffered).toBe(true);
+		expect(at(pushed - 1, 860, { inspectorOpen: true }).splitOffered).toBe(
+			false,
+		);
+	});
+
 	test("the top bar and the status bar change at their widths", () => {
 		expect(at(1360, 860).topbar).toMatchObject({
 			tier: "full",
