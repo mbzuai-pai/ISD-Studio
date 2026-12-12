@@ -3,11 +3,25 @@
 Nothing here starts a real ``codex``. The adapter is pointed at ``agent_bridge_fake_codex.py``
 through ``launch_prefix`` (a script is not a program on Windows) and told what each turn
 does through files in the state folder that the fake reads.
+
+Three things keep it that way, because a program found on the runner's ``PATH`` or in the
+account's home is the one thing these tests must never reach (the review of pull request
+174 saw one of them run the real ``codex`` under a deliberate break):
+
+* the environment the fake gets has a ``PATH`` with nothing in it, and a ``HOME`` and a
+  ``CODEX_HOME`` inside the test's folder (``isolated_environment``);
+* the tests of the Codex adapter run with the test process's own ``HOME`` in a folder of the
+  tests as well, and with ``subprocess.Popen``, through which every program this process
+  starts goes, refusing any program but the test interpreter, one under the tests' temporary
+  folder, and the process layer's ``ps`` and ``sysctl`` (``codex_tests_start_only_the_fake``
+  in ``conftest.py``, which uses ``start_is_allowed``);
+* ``test_agent_bridge_codex_isolation.py`` tests both, including that a ``codex`` found by
+  every route of the adapter's search is refused.
 """
 
 import json
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +44,69 @@ if not ON_WINDOWS:
 FAKE_CODEX = Path(__file__).with_name("agent_bridge_fake_codex.py")
 
 
+HOME_VARIABLES = ("HOME", "USERPROFILE", "CODEX_HOME")
+
+
+def isolated_environment(tmp_path: Path) -> dict[str, str]:
+    """What the fake ``codex`` is started with: nothing of the runner's own ``PATH`` or home.
+
+    ``PATH`` names one empty folder, and the fake is started by its absolute interpreter, so
+    nothing on the runner's ``PATH`` can be found by a search. ``HOME`` and ``CODEX_HOME`` are
+    folders of the test: a program that wrote to its home writes there.
+    """
+    home = tmp_path / "home"
+    codex_home = tmp_path / "codex-home"
+    nothing = tmp_path / "empty-path"
+    for folder in (home, codex_home, nothing):
+        folder.mkdir(parents=True, exist_ok=True)
+    env = {
+        name: value
+        for name, value in runtime_environment().items()
+        if name not in ("PATH", "HOME")
+    }
+    env.update(
+        PATH=str(nothing),
+        HOME=str(home),
+        USERPROFILE=str(home),
+        CODEX_HOME=str(codex_home),
+    )
+    return env
+
+
+# The tools the process layer reads the process table and the boot session with, by name.
+PROCESS_LAYER_TOOLS = frozenset({"ps", "sysctl"})
+
+
+def start_is_allowed(program: str | Path, tests_folder: Path) -> bool:
+    """Whether a test of the Codex adapter may start ``program``.
+
+    Only the interpreter that runs the tests (the fake is a script it runs), a file under the
+    tests' temporary folder, and ``ps`` and ``sysctl`` by their bare names, which the process
+    layer starts to read the process table. A ``codex`` on the runner's ``PATH``, in the
+    account's home or in an installer's folder is none of these.
+    """
+    text = str(program)
+    if text in PROCESS_LAYER_TOOLS:
+        return True
+    interpreter = Path(sys.executable)
+    try:
+        resolved = Path(text).resolve()
+        return resolved == interpreter.resolve() or (
+            tests_folder.resolve() in resolved.parents
+        )
+    except OSError:
+        return False
+
+
+def environment_is_isolated(env: Mapping[str, str], tmp_path: Path) -> bool:
+    """True if ``env`` holds a home and a ``PATH`` that lie in the test's folder."""
+    base = tmp_path.resolve()
+    return all(
+        Path(env[name]).resolve() == base or base in Path(env[name]).resolve().parents
+        for name in ("HOME", "CODEX_HOME", "PATH")
+    )
+
+
 class FakeCodex:
     """A folder the fake ``codex`` reads and writes, an adapter on it, and the means to script it."""
 
@@ -47,8 +124,9 @@ class FakeCodex:
         self.held = Cleanup()
         self._adopted: set[int] = set()
         extra = environment or {}
-        env = {
-            **runtime_environment(),
+        self.tmp_path = tmp_path
+        env = self.environment = {
+            **isolated_environment(tmp_path),
             "FAKE_CODEX_STATE": str(self.state),
             "REPLAY_STATE": str(self.state),
             **extra,

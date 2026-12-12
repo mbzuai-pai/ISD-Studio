@@ -48,12 +48,12 @@ def test_the_tested_range_is_the_one_release_line_a02_and_a04_ran() -> None:
         assert is_supported(parse_version(text)) is supported, text
 
 
-def test_the_version_is_read_by_running_the_program() -> None:
+def test_the_version_is_read_by_running_the_program(tmp_path: Path) -> None:
     text = discovery.read_version(
         Path(sys.executable), runtime_environment(), (str(FAKE_CODEX),)
     )
     assert text == "codex-cli 0.160.1"
-    assert discovery.read_version(Path("no-such-program"), {}) is None
+    assert discovery.read_version(tmp_path / "no-such-program", {}) is None
 
 
 # -- finding it (ADR 0002, section 3)
