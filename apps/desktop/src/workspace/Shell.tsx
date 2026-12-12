@@ -557,6 +557,7 @@ export function Shell({
 				column={shown.columnHeight}
 				limitsMax={sidebar.limits.max}
 				resizable={sidebar.placement === "docked"}
+				viewEntries={sidebarView.menu}
 				onResize={(size) => setSize("sidebar", size, true)}
 				onClose={modal("sidebar") ? closeSheet : undefined}
 			/>
@@ -637,6 +638,7 @@ export function Shell({
 				column={shown.columnHeight}
 				limitsMax={agent.limits.max}
 				resizable={shown.band !== "narrow"}
+				viewEntries={agentViews[0].menu}
 				onResize={(size) => setSize("agent", size, true)}
 			/>
 			<div data-region-body className="min-h-0 flex-1 overflow-hidden">
@@ -706,6 +708,7 @@ export function Shell({
 				column={shown.columnHeight}
 				limitsMax={inspector.limits.max}
 				resizable={inspector.placement === "docked"}
+				viewEntries={inspectorViews[0].menu}
 				onResize={(size) => setSize("inspector", size, true)}
 				onClose={() =>
 					modal("inspector") ? closeSheet() : toggle("inspector", null)
@@ -777,6 +780,7 @@ export function Shell({
 				column={shown.columnHeight}
 				limitsMax={dock.limits.max}
 				resizable={dock.placement === "docked"}
+				viewEntries={dockView.menu}
 				onResize={(size) => setSize("dock", size, true)}
 				onClose={modal("dock") ? closeSheet : undefined}
 			/>

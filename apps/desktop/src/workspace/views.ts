@@ -3,6 +3,7 @@
 // dock's are its tabs, and the inspector and the agent panel each hold one.
 import type { LucideIcon } from "lucide-react";
 import { type ReactNode, useSyncExternalStore } from "react";
+import type { MenuEntry } from "@/design-system/components";
 
 export type ViewRegion = "sidebar" | "inspector" | "dock" | "agent";
 
@@ -16,6 +17,8 @@ export type View = {
 	icon?: LucideIcon;
 	/** Where it sits among the others of its region, from the first. */
 	order?: number;
+	/** What it adds to the region's one menu, before the Resize group. A header never has a second "···". */
+	menu?: readonly MenuEntry[];
 	render: () => ReactNode;
 };
 

@@ -261,6 +261,17 @@ export const STAND_IN_REGIONS = [
 	"agent",
 ] as const;
 
+/** What a hosted view adds to its region's one menu: here a single stand-in item that leaves a trace for the tests. */
+const action = (region: ViewRegion): View["menu"] => [
+	{
+		id: `stand-in-${region}-action`,
+		label: "Stand-in action",
+		onSelect: () => {
+			document.body.dataset.standInAction = region;
+		},
+	},
+];
+
 const standIns: View[] = [
 	{
 		id: "explorer",
@@ -268,6 +279,7 @@ const standIns: View[] = [
 		title: "Explorer",
 		icon: Folder,
 		order: 0,
+		menu: action("sidebar"),
 		render: () => <ExplorerStandIn />,
 	},
 	{
@@ -290,6 +302,7 @@ const standIns: View[] = [
 		id: "inspector",
 		region: "inspector",
 		title: "Inspector",
+		menu: action("inspector"),
 		render: () => <InspectorStandIn />,
 	},
 	{
@@ -297,6 +310,7 @@ const standIns: View[] = [
 		region: "dock",
 		title: "Jobs",
 		order: 0,
+		menu: action("dock"),
 		render: () => <Lines name="Jobs" count={30} />,
 	},
 	{
@@ -306,12 +320,14 @@ const standIns: View[] = [
 		order: 1,
 		render: () => (
 			<div>
-				<input
-					data-key-scope="terminal"
-					aria-label="Stand-in terminal"
-					placeholder="Stand-in terminal"
-					className="m-1.5 h-6 w-40 rounded-sm border border-line-2 bg-ink-3 px-1 text-xs"
-				/>
+				<div className="py-1.5" style={clearX(6)}>
+					<input
+						data-key-scope="terminal"
+						aria-label="Stand-in terminal"
+						placeholder="Stand-in terminal"
+						className="h-6 w-40 rounded-sm border border-line-2 bg-ink-3 px-1 text-xs"
+					/>
+				</div>
 				<Lines name="Stand-in tab" count={30} />
 			</div>
 		),
@@ -320,6 +336,7 @@ const standIns: View[] = [
 		id: "agent",
 		region: "agent",
 		title: "Agent panel",
+		menu: action("agent"),
 		render: () => <AgentStandIn />,
 	},
 ];

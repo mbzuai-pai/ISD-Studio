@@ -1,5 +1,5 @@
 // The dividers of the workspace shell (docs/design/design-system.md, section 4, "Rules"): dragging without animation, a
-// double click for the default, the arrow keys by 16 px, Home and End, the "Resize…" menu, the grab area, the clearance
+// double click for the default, the arrow keys by 16 px, Home and End, the Resize group of the header's menu, the grab area, the clearance
 // round it, and each divider as a focus stop with a role, an orientation, a value, limits and a name.
 import { expect, type Page, test } from "@playwright/test";
 import { DEFAULT_LAYOUT, shownLayout } from "../src/workspace/layout";
@@ -420,46 +420,92 @@ test.describe("the Resize menu of a region's header", () => {
 		{ name: "Dock menu", region: "dock", min: 120, def: 240 },
 	] as const;
 	for (const m of menus) {
-		test(`${m.region}: minimum, default and maximum`, async ({ page }) => {
+		test(`${m.region}: the one menu holds what the view adds, then Resize: three commands, each with its size`, async ({
+			page,
+		}) => {
 			await openAll(page);
 			const d = DIVIDERS.find((x) => x.region === m.region);
 			if (!d) throw new Error("no such divider");
 			const limits = model(1360, 860)[m.region].limits;
-			const button = region(page, m.region).getByRole("button", {
-				name: m.name,
-			});
+			const header = region(page, m.region);
+			// There is one menu in a header, never a second "···".
+			await expect(header.getByRole("button", { name: /menu$/i })).toHaveCount(
+				1,
+			);
+			const button = header.getByRole("button", { name: m.name });
 			// With the keyboard alone.
 			await button.focus();
 			await page.keyboard.press("Enter");
-			const menu = page.getByRole("menu", { name: "Resize" });
+			const menu = page.getByRole("menu", { name: m.name });
 			await expect(menu).toBeVisible();
-			await expect(menu.getByText("Resize…")).toBeVisible();
-			const items = menu.getByRole("menuitemradio");
-			await expect(items).toHaveCount(3);
-			await expect(items.nth(0)).toContainText("Minimum");
-			await expect(items.nth(1)).toContainText("Default");
-			await expect(items.nth(2)).toContainText("Maximum");
-			await expect(items.nth(0)).toContainText(`${limits.min} px`);
-			await expect(items.nth(1)).toContainText(`${m.def} px`);
-			await expect(items.nth(1)).toHaveAttribute("aria-checked", "true");
-			// Opened with the keyboard, focus is on the item that is checked (Default); one step up is Minimum.
-			await expect(items.nth(1)).toBeFocused();
-			await page.keyboard.press("ArrowUp");
+			// What the view adds, a separator, the heading, and three commands: plain items, none of them a marked choice.
+			const items = menu.getByRole("menuitem");
+			await expect(menu.getByRole("menuitemradio")).toHaveCount(0);
+			await expect(items).toHaveCount(4);
+			await expect(items.nth(0)).toHaveText("Stand-in action");
+			await expect(menu.getByRole("separator")).toHaveCount(1);
+			await expect(menu.getByText("Resize", { exact: true })).toBeVisible();
+			await expect(menu.getByText("Resize…")).toHaveCount(0);
+			await expect(items.nth(1)).toContainText("Minimum");
+			await expect(items.nth(2)).toContainText("Default");
+			await expect(items.nth(3)).toContainText("Maximum");
+			await expect(items.nth(1)).toContainText(`${limits.min} px`);
+			await expect(items.nth(2)).toContainText(`${m.def} px`);
+			await expect(items.nth(3)).toContainText(`${limits.max} px`);
+			// The region is at its default: that command is unavailable and says why; the others are not.
+			await expect(items.nth(2)).toHaveAttribute("aria-disabled", "true");
+			await expect(items.nth(2)).toContainText("Already this size");
+			await expect(items.nth(1)).not.toHaveAttribute("aria-disabled", "true");
+			await expect(items.nth(3)).not.toHaveAttribute("aria-disabled", "true");
+			// Opened with the keyboard, focus is on the first item; two steps down is Minimum.
 			await expect(items.nth(0)).toBeFocused();
+			await page.keyboard.press("ArrowDown");
+			await expect(items.nth(1)).toBeFocused();
 			await page.keyboard.press("Enter");
 			await expect(menu).toBeHidden();
 			expect(await sizeOf(page, d)).toBe(m.min);
 			// Focus is back on the button that opened it.
 			await expect(button).toBeFocused();
+			// Now Minimum is the size, and Default is offered again.
 			await button.click();
-			await page.getByRole("menuitemradio", { name: /Maximum/ }).click();
+			await expect(items.nth(1)).toHaveAttribute("aria-disabled", "true");
+			await expect(items.nth(2)).not.toHaveAttribute("aria-disabled", "true");
+			// An unavailable command can be reached and does nothing.
+			await items.nth(1).click({ force: true });
+			await expect(menu).toBeVisible();
+			expect(await sizeOf(page, d)).toBe(m.min);
+			await items.nth(3).click();
 			expect(await sizeOf(page, d)).toBe(limits.max);
 			await button.click();
-			await page.getByRole("menuitemradio", { name: /Default/ }).click();
+			await items.nth(2).click();
 			expect(await sizeOf(page, d)).toBe(m.def);
 			expect(await storedSize(page, d)).toBe(m.def);
+			// What the view added is its own: it runs, and changes no size.
+			await button.click();
+			await items.nth(0).click();
+			await expect(menu).toBeHidden();
+			await expect(page.locator("body")).toHaveAttribute(
+				"data-stand-in-action",
+				m.region,
+			);
+			expect(await sizeOf(page, d)).toBe(m.def);
 		});
 	}
+
+	test("a sheet's menu has what the view adds and no Resize", async ({
+		page,
+	}) => {
+		await openShell(page, { width: 1000, height: 700 });
+		await page.getByRole("button", { name: "Explorer" }).click();
+		const sheet = page.getByRole("dialog", { name: "Sidebar" });
+		await expect(sheet).toBeVisible();
+		await settle(page);
+		await sheet.getByRole("button", { name: "Sidebar menu" }).click();
+		const menu = page.getByRole("menu", { name: "Sidebar menu" });
+		await expect(menu.getByRole("menuitem")).toHaveText(["Stand-in action"]);
+		await expect(menu.getByText("Resize", { exact: true })).toHaveCount(0);
+		await expect(menu.getByRole("separator")).toHaveCount(0);
+	});
 });
 
 test.describe("the grab area and what is round it", () => {

@@ -1,6 +1,7 @@
-// The header of a resizable region: its title (or, for the dock, its tabs), the menu that lets a person who does not drag
-// resize it, and a close button where the region lies over the main region. "Each resizable region's header has a menu with
-// Resize…, which offers the minimum, the default and the maximum" (docs/design/design-system.md, section 4).
+// The header of a region: its title (or, for the dock, its tabs), its one menu, and a close button where the region lies over
+// the main region. The menu holds what the hosted view adds to it, and then a "Resize" group of three commands, Minimum,
+// Default and Maximum, each with its size, for people who do not drag (docs/design/design-system.md, section 4). They are
+// commands and not a choice that stays marked: the one that is the size now is unavailable and says so.
 import { Ellipsis, X } from "lucide-react";
 import { DropdownMenu, type MenuEntry } from "@/design-system/components";
 import { cn } from "@/lib/utils";
@@ -23,6 +24,8 @@ export type RegionHeaderProps = {
 	/** Whether the region can be resized now: it is docked, not a sheet. */
 	resizable: boolean;
 	onResize: (size: number) => void;
+	/** What the current view adds to the region's menu. They come first; the Resize group follows. There is never a second menu. */
+	viewEntries?: readonly MenuEntry[];
 	/** A close button, for a region that lies over the main region. */
 	onClose?: () => void;
 	/** Keep this far from the divider's edge: the first control is never within 12 px of its centre. */
@@ -40,22 +43,38 @@ export function RegionHeader({
 	limitsMax,
 	resizable,
 	onResize,
+	viewEntries = [],
 	onClose,
 	className,
 }: RegionHeaderProps) {
 	// The minimum and the default are the region's own; the maximum is what this window lets it reach.
 	const size = (which: "min" | "default" | "max") =>
 		which === "max" ? limitsMax : sizeOf(region, which, column);
+	const resize: MenuEntry[] = resizable
+		? [
+				{ type: "heading", id: "resize", label: "Resize" },
+				...(["min", "default", "max"] as const).map((which): MenuEntry => {
+					const px = size(which);
+					return {
+						id: which,
+						label: { min: "Minimum", default: "Default", max: "Maximum" }[
+							which
+						],
+						trailing: <span className="text-quiet">{px} px</span>,
+						// A size is a number and not a mode: the one the region has now is not offered again, and says why.
+						unavailable:
+							Math.round(shown) === px ? "Already this size" : undefined,
+						onSelect: () => onResize(px),
+					};
+				}),
+			]
+		: [];
 	const entries: MenuEntry[] = [
-		{ type: "heading", id: "resize", label: "Resize…" },
-		...(["min", "default", "max"] as const).map((which) => ({
-			id: which,
-			type: "radio" as const,
-			label: { min: "Minimum", default: "Default", max: "Maximum" }[which],
-			trailing: <span className="text-quiet">{size(which)} px</span>,
-			checked: Math.round(shown) === size(which),
-			onSelect: () => onResize(size(which)),
-		})),
+		...viewEntries,
+		...(viewEntries.length > 0 && resize.length > 0
+			? [{ type: "separator", id: "sep-resize" } as MenuEntry]
+			: []),
+		...resize,
 	];
 	const tabs = region === "dock" && views.length > 1;
 	return (
@@ -116,8 +135,8 @@ export function RegionHeader({
 					{views.find((v) => v.id === current)?.title ?? name}
 				</h2>
 			)}
-			{resizable && (
-				<DropdownMenu entries={entries} label="Resize" align="end">
+			{entries.length > 0 && (
+				<DropdownMenu entries={entries} label={`${name} menu`} align="end">
 					<button
 						type="button"
 						aria-label={`${name} menu`}
