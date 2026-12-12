@@ -523,31 +523,51 @@ test.describe("F6", () => {
 });
 
 test.describe("sizes the person sets", () => {
-	test("a divider moved in a squeezed window changes the stored size by what the person moved, not by what the window took", () => {
-		// At 900 the agent panel is stored at 400 and shown at 372. A person who drags it 20 px bigger has asked for 420: that
-		// is stored, and the window still shows 372.
-		const shown = at(900, 640);
-		expect(shown.agent.width).toBe(372);
-		const bigger = resized("agent", 400, 20);
-		expect(bigger).toBe(420);
-		expect(at(900, 640, { agentWidth: bigger }).agent.width).toBe(372);
-		// Smaller by 40 is stored as 360, and the window now shows it.
-		const smaller = resized("agent", 400, -40);
-		expect(smaller).toBe(360);
-		expect(at(900, 640, { agentWidth: smaller }).agent.width).toBe(360);
-		// Never from the shown size: a move from 400 by −10 is 390, and not 362.
-		expect(resized("agent", 400, -10)).toBe(390);
+	test("a divider moved in a squeezed window starts from the size shown and moves the line by what the person moved", () => {
+		// At 1250 the sidebar is stored at 400 and the window shows 322 of it; the canvas has nothing to spare.
+		const squeezed = at(1250, 860, { sidebarWidth: 400 });
+		expect(squeezed.sidebar.width).toBe(322);
+		expect(squeezed.sidebar.limits.max).toBe(322);
+		// 10 px smaller is 312, as the person sees it: the line goes where the pointer goes, and 312 is what is stored.
+		const smaller = resized(
+			squeezed.sidebar.width,
+			-10,
+			squeezed.sidebar.limits,
+		);
+		expect(smaller).toBe(312);
+		const after = at(1250, 860, { sidebarWidth: smaller });
+		expect(after.sidebar.width).toBe(312);
+		// The 10 px the window had taken are now the canvas's to give: 10 px bigger again is 322, and so on both ways.
+		expect(after.sidebar.limits.max).toBe(322);
+		expect(resized(after.sidebar.width, 10, after.sidebar.limits)).toBe(322);
+		expect(resized(after.sidebar.width, -10, after.sidebar.limits)).toBe(302);
+		// Bigger than the window shows is not possible, and the move stops there instead of storing what is not shown.
+		expect(resized(squeezed.sidebar.width, 10, squeezed.sidebar.limits)).toBe(
+			322,
+		);
+		// The window grows afterwards: what the person left is shown, and the old 400 does not come back.
+		expect(at(1500, 860, { sidebarWidth: smaller }).sidebar.width).toBe(312);
+	});
+
+	test("another region's divider moved beside a squeezed one leaves what is stored of the squeezed one", () => {
+		// The agent panel takes 10 px more at 1250: the sidebar, which is the first to give way, shows 10 px less, and is
+		// still stored at 400.
+		const squeezed = at(1250, 860, { sidebarWidth: 400 });
+		expect(squeezed.agent.limits.max).toBe(400 + (322 - 200));
+		const agentWidth = resized(squeezed.agent.width, 10, squeezed.agent.limits);
+		const shown = at(1250, 860, { sidebarWidth: 400, agentWidth });
+		expect(shown.agent.width).toBe(410);
+		expect(shown.sidebar.width).toBe(312);
 	});
 
 	test("every size stays in its range", () => {
-		expect(resized("sidebar", 248, -1000)).toBe(200);
-		expect(resized("sidebar", 248, 1000)).toBe(400);
-		expect(resized("agent", 400, -1000)).toBe(340);
-		expect(resized("agent", 400, 1000)).toBe(640);
-		expect(resized("inspector", 300, -1000)).toBe(260);
-		expect(resized("inspector", 300, 1000)).toBe(420);
-		expect(resized("dock", 240, -1000, 796)).toBe(120);
-		expect(resized("dock", 240, 1000, 796)).toBe(477);
+		expect(resized(248, -1000, { min: 200, max: 400 })).toBe(200);
+		expect(resized(248, 1000, { min: 200, max: 400 })).toBe(400);
+		expect(resized(400, -1000, { min: 340, max: 640 })).toBe(340);
+		expect(resized(400, 1000, { min: 340, max: 640 })).toBe(640);
+		// And not past what the window lets it reach.
+		expect(resized(372, 20, at(900, 640).agent.limits)).toBe(372);
+		expect(resized(372, -50, at(900, 640).agent.limits)).toBe(340);
 		expect(sizeOf("agent", "min")).toBe(340);
 		expect(sizeOf("agent", "default")).toBe(400);
 		expect(sizeOf("agent", "max")).toBe(640);

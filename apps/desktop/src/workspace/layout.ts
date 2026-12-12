@@ -4,8 +4,8 @@
 // Two things are kept apart. The STORED layout is what the person set: the size they dragged a divider to, which toggles are
 // on, which side the agent panel is on. The SHOWN layout is a function of the stored layout, the window and what has a view
 // to show: `shownLayout()` returns everything the frame draws. A window that squeezes a region changes nothing that is
-// stored, so the size comes back when the window grows; and a divider that is dragged in a squeezed window changes the stored
-// size by what the person moved, never by what the window took (`resized()`).
+// stored, so the size comes back when the window grows. Only the person changes a stored size, by moving that region's divider
+// or choosing from its menu; a move starts from the size that is shown (`resized()`), so a line never lags the pointer.
 
 /** Sizes, in CSS px, from the table of section 4. */
 export const SIZES = {
@@ -455,28 +455,20 @@ export function shownLayout(
 }
 
 /**
- * The stored size after the person moved a divider by `delta` px (positive makes the region bigger), from the stored size
- * when the move began. Never from the shown size: a window that squeezed the region took nothing from what is stored.
+ * The stored size after the person moved a divider by `delta` px (positive makes the region bigger). A move starts from the
+ * size that is shown, so the line follows the pointer in a window that has taken room from its region: the first move takes
+ * the shown size as the stored size and goes on from there. It stops at what this window lets the region reach. Only a move
+ * of that divider, a key on it or its menu changes a stored size; the window alone never does.
  */
 export function resized(
-	region: Sizable,
-	startStored: number,
+	startShown: number,
 	delta: number,
-	column = Number.POSITIVE_INFINITY,
+	limits: Limits,
 ): number {
-	const range =
-		region === "dock"
-			? {
-					min: SIZES.dock.min,
-					max: Number.isFinite(column)
-						? dockMax(column)
-						: Number.POSITIVE_INFINITY,
-				}
-			: SIZES[region];
-	return Math.round(clamp(startStored + delta, range.min, range.max));
+	return Math.round(clamp(startShown + delta, limits.min, limits.max));
 }
 
-/** The size that a "Resize…" menu entry or Home and End give: the minimum, the default or the maximum of the region's range. */
+/** The size that a Resize command of the region's menu or Home and End give: the minimum, the default or the maximum of the region's range. */
 export function sizeOf(
 	region: Sizable,
 	which: "min" | "default" | "max",

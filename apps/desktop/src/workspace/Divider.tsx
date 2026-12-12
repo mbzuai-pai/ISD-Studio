@@ -24,11 +24,9 @@ export type DividerProps = {
 	edge: "left" | "right" | "top";
 	/** What it resizes, in words: "Sidebar width". */
 	label: string;
-	/** The size shown now, and what this window lets it reach. */
+	/** The size shown now, and what this window lets it reach. A drag and the keys start from the size shown. */
 	value: number;
 	limits: Limits;
-	/** The size that is stored now. A drag starts from this, never from what the window shows. */
-	stored: number;
 	/** The height of the column, for the dock's maximum. */
 	column: number;
 	/** While the pointer moves: show the size without keeping it. */
@@ -45,7 +43,6 @@ export function Divider({
 	label,
 	value,
 	limits,
-	stored,
 	column,
 	onPreview,
 	onCommit,
@@ -87,15 +84,13 @@ export function Divider({
 			onPointerDown={(event) => {
 				if (event.button !== 0) return;
 				event.currentTarget.setPointerCapture(event.pointerId);
-				drag.current = { at: along(event), from: stored };
+				drag.current = { at: along(event), from: value };
 				setDragging(true);
 			}}
 			onPointerMove={(event) => {
 				const d = drag.current;
 				if (!d) return;
-				onPreview(
-					resized(region, d.from, grows * (along(event) - d.at), column),
-				);
+				onPreview(resized(d.from, grows * (along(event) - d.at), limits));
 			}}
 			onPointerUp={(event) => {
 				if (!drag.current) return;

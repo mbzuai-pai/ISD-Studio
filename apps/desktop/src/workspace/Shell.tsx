@@ -569,7 +569,6 @@ export function Shell({
 					label="Sidebar width"
 					value={sidebar.width}
 					limits={sidebar.limits}
-					stored={stored.sidebarWidth}
 					column={shown.columnHeight}
 					onPreview={(size) => setSize("sidebar", size, false)}
 					onCommit={commit}
@@ -596,7 +595,6 @@ export function Shell({
 			label="Agent panel width"
 			value={agent.width}
 			limits={agent.limits}
-			stored={stored.agentWidth}
 			column={shown.columnHeight}
 			onPreview={(size) => setSize("agent", size, false)}
 			onCommit={commit}
@@ -680,7 +678,6 @@ export function Shell({
 					label="Inspector width"
 					value={inspector.width}
 					limits={inspector.limits}
-					stored={stored.inspectorWidth}
 					column={shown.columnHeight}
 					onPreview={(size) => setSize("inspector", size, false)}
 					onCommit={commit}
@@ -748,7 +745,6 @@ export function Shell({
 					label="Dock height"
 					value={dock.height}
 					limits={dock.limits}
-					stored={stored.dockHeight}
 					column={shown.columnHeight}
 					onPreview={(size) => setSize("dock", size, false)}
 					onCommit={commit}

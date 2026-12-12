@@ -318,30 +318,68 @@ test.describe("dragging", () => {
 });
 
 test.describe("what the person set, and what the window shows", () => {
-	test("a divider moved in a squeezed window stores what the person moved, not what the window took", async ({
+	test("a drag in a squeezed window starts from the size shown: 10 px moves the line 10 px either way, and widening the window does not jump back to the old size", async ({
 		page,
 	}) => {
-		// 900 wide: the agent panel is stored at 400 and shows 372.
+		await openShell(page, { width: 1360, height: 860 });
+		const d = DIVIDERS[0];
+		// The sidebar as wide as it goes (400), then a window that takes 78 px of it.
+		await divider(page, "sidebar").focus();
+		await page.keyboard.press("End");
+		await resizeTo(page, 1250, 860);
+		expect(await widthOf(page, "sidebar")).toBe(322);
+		expect(await storedSize(page, d)).toBe(400);
+		const drag = async (dx: number) => {
+			const c = await centre(page, d);
+			await page.mouse.move(c.x, c.y);
+			await page.mouse.down();
+			await page.mouse.move(c.x + dx, c.y, { steps: 3 });
+			await page.mouse.up();
+			return (await centre(page, d)).x - c.x;
+		};
+		// 10 px to the left: the sidebar is 10 px narrower, the line is where the pointer left it, and that is stored.
+		expect(await drag(-10)).toBe(-10);
+		expect(await widthOf(page, "sidebar")).toBe(312);
+		expect(await storedSize(page, d)).toBe(312);
+		// The 10 px the window had taken are the canvas's to give now: 10 px to the right is 10 px wider.
+		expect(await drag(10)).toBe(10);
+		expect(await widthOf(page, "sidebar")).toBe(322);
+		expect(await storedSize(page, d)).toBe(322);
+		expect(await drag(-30)).toBe(-30);
+		expect(await widthOf(page, "sidebar")).toBe(292);
+		// The window grows: what the person left, and not the 400 that was stored before.
+		await resizeTo(page, 1500, 860);
+		expect(await widthOf(page, "sidebar")).toBe(292);
+		// The window alone changes nothing that is stored.
+		await resizeTo(page, 1250, 860);
+		await resizeTo(page, 1500, 860);
+		expect(await storedSize(page, d)).toBe(292);
+	});
+
+	test("a window that gives the region nothing: a drag towards smaller moves the line, and a drag towards bigger stops at what the window shows", async ({
+		page,
+	}) => {
+		// 900 wide: the agent panel is stored at 400 and shows 372, which is as much as the canvas's 480 allows.
 		await openShell(page, { width: 900, height: 640 });
 		expect(await widthOf(page, "agent")).toBe(372);
 		const d = DIVIDERS[1];
 		const c = await centre(page, d);
 		await page.mouse.move(c.x, c.y);
 		await page.mouse.down();
-		// The person drags the line 20 px to the left: the panel would be 20 px wider than it was stored.
 		await page.mouse.move(c.x - 20, c.y, { steps: 3 });
 		await page.mouse.up();
-		// The window gives it nothing: the canvas keeps 480.
 		expect(await widthOf(page, "agent")).toBe(372);
 		expect(await widthOf(page, "canvas")).toBe(480);
-		expect(await storedSize(page, d)).toBe(420);
-		// The window grows and the stored size is there.
+		expect(await storedSize(page, d)).toBe(372);
+		const c2 = await centre(page, d);
+		await page.mouse.move(c2.x, c2.y);
+		await page.mouse.down();
+		await page.mouse.move(c2.x + 10, c2.y, { steps: 3 });
+		await page.mouse.up();
+		expect(await widthOf(page, "agent")).toBe(362);
+		expect((await centre(page, d)).x - c2.x).toBe(10);
 		await resizeTo(page, 1100, 700);
-		expect(await widthOf(page, "agent")).toBe(420);
-		// A window shrinks again: the panel gives way, and nothing is stored by that.
-		await resizeTo(page, 900, 640);
-		expect(await widthOf(page, "agent")).toBe(372);
-		expect(await storedSize(page, d)).toBe(420);
+		expect(await widthOf(page, "agent")).toBe(362);
 	});
 
 	test("the sidebar gives way first and the agent panel second, and both come back", async ({
