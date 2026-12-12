@@ -1,5 +1,6 @@
 """The project store, studio.sqlite3 (ADR 0003, sections 2, 3 and 5)."""
 
+import errno
 import hashlib
 import json
 import os
@@ -2654,6 +2655,60 @@ def test_a_file_that_was_unreadable_by_permission_for_a_moment_is_closed_as_norm
     reopened = ProjectStore.open_owner(folder, lock)
     assert reopened.rev == 5
     reopened.close()
+
+
+# Note 3: a log that could not be copied -------------------------------------------------
+
+
+def a_copy_that_runs_out_of_room(src: Any, dst: Any, *args: Any, **kwargs: Any) -> None:
+    Path(dst).write_bytes(b"a part of it")  # what a full disk leaves
+    raise OSError(errno.ENOSPC, "No space left on device")
+
+
+def test_a_log_that_cannot_be_copied_for_want_of_room_is_said_to_be_lost(
+    folder: Path,
+    lock: OwnerLock,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The warning said what the owner had not written "is kept in" a file that was empty,
+    or a part of the copy. It says the commits could not be kept, and leaves no file that
+    looks like a copy."""
+    backup, _, _ = make_backup(tmp_path, "B")
+    owner = owner_whose_log_has_no_page_1(folder, lock)
+    restore_in_place(backup, folder)  # larger: no snapshot can be held
+    monkeypatch.setattr(shutil, "copyfile", a_copy_that_runs_out_of_room)
+    with caplog.at_level("WARNING"):
+        owner.close()
+    warning = [
+        r.getMessage() for r in caplog.records if "was replaced" in r.getMessage()
+    ]
+    assert len(warning) == 1
+    assert "could not be kept" in warning[0] and "in no file" in warning[0]
+    assert "is kept in" not in warning[0]
+    assert not list((folder / ".isd").glob("studio.sqlite3-wal.replaced-*"))
+    assert not the_log(folder).exists()
+    assert db_path(folder).read_bytes() == backup.read_bytes()
+
+
+def test_a_log_that_cannot_be_copied_is_kept_whole_when_a_snapshot_can_be_held(
+    folder: Path,
+    lock: OwnerLock,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Nothing was emptied, so the log is moved aside whole, and "is kept in" is true."""
+    owner = live_owner(folder, lock, checkpoint_midway=False)
+    owners_log = the_log(folder).read_bytes()
+    restore_by_rename(make_backup(tmp_path, "B")[0], folder, tmp_path)
+    monkeypatch.setattr(shutil, "copyfile", a_copy_that_runs_out_of_room)
+    with caplog.at_level("WARNING"):
+        owner.close()
+    kept = list((folder / ".isd").glob("studio.sqlite3-wal.replaced-*"))
+    assert len(kept) == 1 and kept[0].read_bytes() == owners_log
+    assert "is kept in" in caplog.text and "could not be kept" not in caplog.text
 
 
 def test_a_commit_is_synced_before_it_is_acknowledged_in_either_journal_mode(

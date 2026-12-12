@@ -1424,8 +1424,7 @@ class ProjectStore:
             wal = self._the_owners_log() if replaced else None
             kept = self._copy_the_log(wal) if wal is not None else None
             holder = self._hold_a_snapshot() if replaced else None
-            if wal is not None and holder is None:
-                self._empty_the_wal(wal)
+            emptied = wal is not None and holder is None and self._empty_the_wal(wal)
             try:
                 if reason is None and self._truncate_wal(db):
                     self._leave_wal_mode(db)
@@ -1438,7 +1437,7 @@ class ProjectStore:
                     if holder is not None:
                         holder.close()
             if replaced:
-                self._set_the_wal_aside(kept)
+                self._set_the_wal_aside(kept, lost=emptied and kept is None)
 
     def _the_file_at_close(self) -> str | None:
         """What is wrong with the file, as far as the close can tell, or None.
@@ -1491,7 +1490,7 @@ class ProjectStore:
     def _copy_the_log(self, wal: Path) -> Path | None:
         """Copy the owner's log to the name it is set aside by, and make the copy safe on the
         drive before anything is done to the log. Returns the copy, or None if it could not
-        be made (a full disk is the one that happens)."""
+        be made (a full disk is the one that happens), without a part of one left behind."""
         aside = self._aside_name(wal)
         try:
             shutil.copyfile(wal, aside)
@@ -1500,6 +1499,10 @@ class ProjectStore:
             sync_folder(aside.parent)
         except OSError:
             log.exception("Could not keep a copy of %s", wal)
+            try:
+                aside.unlink(missing_ok=True)  # a part of the log is not the log
+            except OSError:
+                log.exception("Could not remove the part of a copy at %s", aside)
             return None
         return aside
 
@@ -1521,10 +1524,11 @@ class ProjectStore:
         stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
         return wal.with_name(f"{wal.name}.replaced-{stamp}")
 
-    def _set_the_wal_aside(self, kept: Path | None) -> None:
+    def _set_the_wal_aside(self, kept: Path | None, *, lost: bool) -> None:
         """Take the owner's log away from the restored file. ``kept`` is the copy that was
         made first, and the log is then only removed. With no copy the log is moved aside
-        whole."""
+        whole, unless it was emptied (``lost``): the copy could not be made, and the
+        commits are in no file at all."""
         wal = self.path.with_name(STORE_FILE + "-wal")
         try:
             info = os.stat(wal)
@@ -1532,18 +1536,28 @@ class ProjectStore:
             return
         if self._wal_identity != (info.st_dev, info.st_ino):
             return  # not the owner's own: the person restored the log with the file
-        aside = kept or self._aside_name(wal)
+        aside: Path | None = kept
         try:
-            if kept is None:
+            if kept is None and not lost:
+                aside = self._aside_name(wal)
                 os.replace(wal, aside)
             else:
-                wal.unlink()  # its frames are in ``kept``
+                wal.unlink()  # empty, or its frames are in ``kept``
             wal.with_name(STORE_FILE + "-shm").unlink(missing_ok=True)
             # The new name must outlive a power cut: the next owner would otherwise find
             # the old log beside the restored file, which is round 1's finding 2.
             sync_folder(wal.parent)
         except OSError:
             log.exception("Could not move %s aside", wal)
+            return
+        if aside is None:
+            log.warning(
+                "The store of %s was replaced while it was open. What its owner had not yet "
+                "written to the file could not be kept: a copy of its write-ahead log could "
+                "not be made (the error before this one says why), so those commits are "
+                "in no file and are not part of the project",
+                self.folder,
+            )
             return
         log.warning(
             "The store of %s was replaced while it was open. What its owner had not yet "
