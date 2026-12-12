@@ -351,14 +351,14 @@ test.describe("where focus stays and where it lands", () => {
 		const rows = region(page, "sidebar").getByRole("button", {
 			name: /^Resource/,
 		});
-		// Use a control well down the list, then scroll further.
+		// Use the control at the top of the list, then scroll it out of view: landing on it would scroll the body back.
+		const row = rows.first();
+		await row.focus();
 		await body.evaluate((el) => {
 			el.scrollTop = 120;
 		});
-		const row = rows.nth(6);
-		await row.focus();
 		const at = await body.evaluate((el) => el.scrollTop);
-		expect(at).toBeGreaterThan(0);
+		expect(at).toBe(120);
 		await page.keyboard.press("Escape");
 		await expect(region(page, "sidebar")).toBeHidden();
 		await page.getByRole("button", { name: "Explorer", exact: true }).click();
@@ -386,5 +386,82 @@ test.describe("where focus stays and where it lands", () => {
 		await expect(
 			page.locator('[data-tab-group] [data-toggle="inspector"]'),
 		).toBeFocused();
+	});
+});
+
+test.describe("focus is looked for again where nothing tells the frame that it went", () => {
+	test("a control that is hidden while it has focus, with no resize and no render: focus goes to the canvas", async ({
+		page,
+	}) => {
+		await openShell(page, { width: 1360, height: 860 });
+		const composer = page.getByLabel("Stand-in composer");
+		await composer.focus();
+		expect((await where(page)).region).toBe("agent");
+		await composer.evaluate((el) => {
+			(el as HTMLElement).hidden = true;
+		});
+		await expectFocusNotLost(page);
+		expect((await where(page)).region).toBe("canvas");
+	});
+
+	// WebKit, which the desktop app runs in on macOS, does not tell the page (no `focusout`) when a focused control is removed.
+	// These run in Chromium with those events held back from the page.
+	test.describe("in an engine that fires no focusout when a focused control goes", () => {
+		test.beforeEach(async ({ page }) => {
+			await page.addInitScript(() => {
+				window.addEventListener(
+					"focusout",
+					(event) => {
+						if (!event.relatedTarget) event.stopImmediatePropagation();
+					},
+					true,
+				);
+			});
+		});
+
+		test("1. a sheet that its window takes away", async ({ page }) => {
+			await openShell(page, {
+				width: 1000,
+				height: 800,
+				stored: { [layoutKey("alpha")]: { version: 1, sidebarOpen: false } },
+			});
+			await page.keyboard.press(`${MOD}+B`);
+			await settle(page);
+			expect((await where(page)).region).toBe("sidebar");
+			await resizeTo(page, 1300, 800);
+			await expect(region(page, "sidebar")).toBeHidden();
+			await expectFocusNotLost(page);
+		});
+
+		test("4. the agent panel that goes with the window", async ({ page }) => {
+			await openShell(page, { width: 1000, height: 800 });
+			await page.getByLabel("Stand-in composer").focus();
+			await resizeTo(page, 700, 800);
+			await expectFocusNotLost(page);
+			expect((await where(page)).region).toBe("canvas");
+		});
+
+		test("6b. the status bar's More is open at 330 px and the window grows to 1400", async ({
+			page,
+		}) => {
+			await openShell(page, { width: 330, height: 800 });
+			await menuOf(page, "More").click();
+			await expect(page.getByRole("menu", { name: "More" })).toBeVisible();
+			await resizeTo(page, 1400, 800);
+			await expect(menuOf(page, "More")).toHaveCount(0);
+			await expectFocusNotLost(page);
+		});
+
+		test("9. a region's views are taken away while focus is in it", async ({
+			page,
+		}) => {
+			await openShell(page, { width: 1360, height: 860 });
+			await page.keyboard.press(`${MOD}+J`);
+			await expect(region(page, "dock")).toBeVisible();
+			await focusFirstIn(page, "dock");
+			await page.evaluate(() => window.shellDev?.hide("dock"));
+			await expect(region(page, "dock")).toHaveCount(0);
+			await expectFocusNotLost(page);
+		});
 	});
 });
