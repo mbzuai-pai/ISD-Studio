@@ -100,4 +100,32 @@ test.describe("where focus stays and where it lands", () => {
 			page.locator('[data-tab-group] [data-toggle="inspector"]'),
 		).toBeFocused();
 	});
+
+	test("a sheet that is always a sheet keeps where the list was scrolled to, and the last control used in it", async ({
+		page,
+	}) => {
+		await openShell(page, { width: 1000, height: 600 });
+		const body = region(page, "sidebar").locator("[data-region-body]");
+		await page.getByRole("button", { name: "Explorer", exact: true }).click();
+		await settle(page);
+		await expect(region(page, "sidebar")).toBeVisible();
+		const rows = region(page, "sidebar").getByRole("button", {
+			name: /^Resource/,
+		});
+		// Use a control well down the list, then scroll further.
+		await body.evaluate((el) => {
+			el.scrollTop = 120;
+		});
+		const row = rows.nth(6);
+		await row.focus();
+		const at = await body.evaluate((el) => el.scrollTop);
+		expect(at).toBeGreaterThan(0);
+		await page.keyboard.press("Escape");
+		await expect(region(page, "sidebar")).toBeHidden();
+		await page.getByRole("button", { name: "Explorer", exact: true }).click();
+		await settle(page);
+		await expect(region(page, "sidebar")).toBeVisible();
+		expect(await body.evaluate((el) => el.scrollTop)).toBe(at);
+		await expect(row).toBeFocused();
+	});
 });

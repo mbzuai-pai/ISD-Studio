@@ -248,9 +248,17 @@ export function Shell({
 			return;
 		}
 		if (land.startsWith("sheet:")) {
-			const region = element(land.slice(6));
+			const name = land.slice(6);
+			const region = element(name);
 			if (!region) return;
-			focusWithRing(landing(region));
+			// The control the person last used in it, when it is still there, else the first one; and where the list was scrolled to
+			// stays: a sheet that is always a sheet (868 to 1179 px) would otherwise lose the person's place at every opening.
+			const last = lastFocus.current[name];
+			const target =
+				last?.isConnected && shows(last) && region.contains(last)
+					? last
+					: landing(region);
+			focusWithRing(target, { preventScroll: true });
 			return;
 		}
 		if (land.startsWith("toggle:")) {
