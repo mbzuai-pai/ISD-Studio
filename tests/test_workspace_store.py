@@ -8,6 +8,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import closing
@@ -313,8 +314,6 @@ def test_only_a_rejection_is_decided_without_a_revision(store: ProjectStore) -> 
 def test_two_threads_applying_one_command_id_make_one_revision(
     store: ProjectStore,
 ) -> None:
-    import threading
-
     outcomes: list[str] = []
     gate = threading.Barrier(2)
 
@@ -1534,6 +1533,140 @@ def test_a_reader_that_holds_a_snapshot_does_not_cost_a_checkpoint_at_every_comm
     assert len(hashes) > before  # the reader is gone: a try moves the rest
     assert wal.stat().st_size < 30 * (4096 + 24)  # and the log is short again
     assert store.check() is None and store.state_rev == 101
+    store.close()
+
+
+def a_reader_that_stays_a_moment(
+    folder: Path, inside: threading.Event, stay: float
+) -> threading.Thread:
+    """A reader in its own thread that is inside a read transaction (so inside the log) when
+    ``inside`` is set, and leaves ``stay`` seconds later."""
+
+    def read() -> None:
+        reader = sqlite3.connect(
+            store_module._uri(db_path(folder), "ro"), uri=True, isolation_level=None
+        )
+        try:
+            reader.execute("BEGIN")
+            reader.execute("SELECT COUNT(*) FROM state").fetchone()
+            inside.set()
+            time.sleep(stay)
+            reader.execute("COMMIT")
+        finally:
+            reader.close()
+
+    thread = threading.Thread(target=read)
+    thread.start()
+    return thread
+
+
+def test_a_checkpoint_waits_a_moment_for_a_reader_that_is_inside_the_log(
+    folder: Path, lock: OwnerLock
+) -> None:
+    """R4-1. A truncating checkpoint with no wait is busy whenever a reader is inside a read
+    transaction, even at the latest snapshot: it moves every frame and cannot start the log
+    again, and the log keeps its length."""
+    store = ProjectStore.open_owner(folder, lock)
+    for number in range(20):
+        put_a_value(store, number)
+    wal = folder / ".isd" / "studio.sqlite3-wal"
+    assert wal.stat().st_size > 20 * (4096 + 24)  # the case is real: a log to truncate
+    inside = threading.Event()
+    reader = a_reader_that_stays_a_moment(folder, inside, 0.01)
+    assert inside.wait(5)
+    assert store._db is not None
+    moved = store._checkpoint(store._db)  # the reader is in the log as it starts
+    reader.join()
+    assert moved is True
+    assert wal.stat().st_size == 0  # and it is empty: the checkpoint truncated it
+    assert store._db.execute("PRAGMA busy_timeout").fetchone()[0] == 10_000
+    store._remember_the_file()  # what the owner does after a checkpoint that moved frames
+    assert store.check() is None
+    store.close()
+
+
+def test_a_checkpoint_does_not_wait_longer_than_a_moment_for_a_reader_that_stays(
+    folder: Path, lock: OwnerLock
+) -> None:
+    """A reader on an older snapshot keeps the log, and the wait is the short one, not the
+    connection's ten seconds."""
+    store = ProjectStore.open_owner(folder, lock)
+    for number in range(20):
+        put_a_value(store, number)
+    inside = threading.Event()
+    reader = a_reader_that_stays_a_moment(folder, inside, 1.5)
+    assert inside.wait(5)
+    put_a_value(store, 21)  # a snapshot older than the log's end
+    assert store._db is not None
+    started = time.monotonic()
+    store._checkpoint(store._db)
+    waited = time.monotonic() - started
+    reader.join()
+    assert store._wal_size() > 0  # the reader kept the log
+    assert waited < 1.0  # about 50 ms, and nothing like ten seconds
+    assert store._db.execute("PRAGMA busy_timeout").fetchone()[0] == 10_000
+    store.close()
+
+
+def test_a_reader_that_polls_does_not_make_the_log_grow_by_a_threshold_at_each_checkpoint(
+    folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R4-1. A client that polls the service has a reader inside the log much of the time. Each
+    checkpoint that it caught added the threshold to the next interval: 66 MB over 8,000
+    commits, with the real threshold. Here the threshold is 40 pages, and the log must stay
+    within a few of them through thousands of commits."""
+    monkeypatch.setattr(store_module, "_CHECKPOINT_PAGES", 40)
+    store = ProjectStore.open_owner(folder, lock)
+    assert store._db is not None
+    store._db.execute("PRAGMA synchronous = OFF")  # the log is tested, not the sync
+    checkpoints = count_checkpoints(store)
+    stop = threading.Event()
+    reads: list[int] = []
+    failures: list[BaseException] = []
+
+    def poll() -> None:
+        try:
+            while not stop.is_set():
+                reader = sqlite3.connect(
+                    store_module._uri(db_path(folder), "ro"),
+                    uri=True,
+                    isolation_level=None,
+                )
+                try:
+                    reader.execute("BEGIN")
+                    reader.execute("SELECT COUNT(*) FROM state").fetchone()
+                    time.sleep(0.002)  # a read transaction of a few milliseconds
+                    reader.execute("COMMIT")
+                finally:
+                    reader.close()
+                reads.append(1)
+                time.sleep(0.001)
+        except BaseException as exc:  # noqa: BLE001 - reported below, from the main thread
+            failures.append(exc)
+
+    poller = threading.Thread(target=poll)
+    poller.start()
+    wal = folder / ".isd" / "studio.sqlite3-wal"
+    frame = 4096 + 24
+    longest = 0
+    try:
+        number = 0
+        # 4,000 commits at least, and for as long as it takes the reader to have read 300 times:
+        # the commits are quicker than the reads on a fast machine, and the reader is then
+        # hardly there at all.
+        while (number < 4_000 or len(reads) < 300) and number < 100_000:
+            put_a_value(store, number)
+            longest = max(longest, wal.stat().st_size)
+            number += 1
+    finally:
+        stop.set()
+        poller.join()
+    assert not failures
+    assert len(reads) >= 300 and len(checkpoints) > 100  # the case is real
+    assert (
+        longest <= 32 + (3 * 40 + 20) * frame
+    )  # the threshold, a few caught, one commit
+    assert store.check() is None
     store.close()
 
 

@@ -31,7 +31,8 @@ change; when they differ, the file is compared with what the owner kept from its
 (the SHA-256 of all of it in WAL mode, a page's worth with a rollback journal; see below).
 In WAL mode the owner's only write to the file is its checkpoint, and the owner
 makes its own: SQLite's automatic checkpoint is off, the owner checkpoints with truncation
-(without waiting for readers) when the log has grown by 1,000 pages, and it takes the stamp
+(it waits 50 ms for the readers that are inside the log when it starts, and not for one that
+holds an older snapshot) when the log has grown by 1,000 pages, and it takes the stamp
 and the digest again after any checkpoint that moved a frame, whatever the stamp says: a file
 system whose times count whole seconds does not move them for a write. Just before a
 checkpoint it looks for a replaced file and writes nothing into one; a write that lands
@@ -487,6 +488,16 @@ _CHECKPOINT_PAGES: Final = 1000
 _WAL_HEADER: Final = 32
 _FRAME_HEADER: Final = 24
 _CLOSE_BUSY_MS: Final = 50
+_CHECKPOINT_BUSY_MS: Final = 50
+"""How long the owner's truncating checkpoint waits for the readers that are inside the log
+when it starts. With no wait, one that is inside a read transaction, even at the latest
+snapshot, makes it busy after it has moved every frame; the next commit then starts the log
+again inside the old file, which keeps its length, and the floor is set to that length, so
+each checkpoint that a reader catches adds ``_CHECKPOINT_PAGES`` to the next interval: 66 MB
+over 8,000 commits under a reader that polls as a client of the service does. SQLite waits
+only for the readers that are already in the log, and a reader that starts in the meantime
+reads from the file. A reader on an older snapshot still makes the checkpoint busy, and the
+back-off applies."""
 _CLOSE_TRIES: Final = 10
 _CLOSE_PAUSE: Final = 0.05
 _MODE_ATTEMPTS: Final = 10
@@ -1013,7 +1024,10 @@ class ProjectStore:
 
         The log is measured by its file's size, and the checkpoint truncates it: after a
         passive checkpoint the file keeps its length, and the size then says nothing of how
-        much is in it. When a reader's snapshot keeps the log from being truncated, the next
+        much is in it. The checkpoint waits a moment for the readers that are inside the log
+        (``_CHECKPOINT_BUSY_MS``), because one that polls, as the service's clients do, is
+        inside it much of the time, and a checkpoint that finds it busy leaves the log as
+        long as it was. When a reader's snapshot keeps the log from being truncated, the next
         try waits until the log has grown by another ``_CHECKPOINT_PAGES``, so that one reader
         does not make a checkpoint, and a read of the whole store, at every commit.
         """
@@ -1032,10 +1046,11 @@ class ProjectStore:
             self._remember_the_file()
 
     def _checkpoint(self, db: sqlite3.Connection) -> bool:
-        """Checkpoint with truncation, without waiting for a reader; whether a frame may
-        have been moved into the file."""
+        """Checkpoint with truncation, waiting ``_CHECKPOINT_BUSY_MS`` for the readers that
+        are inside the log (and not for one that holds an older snapshot, which keeps it
+        busy); whether a frame may have been moved into the file."""
         wait = db.execute("PRAGMA busy_timeout").fetchone()[0]
-        db.execute("PRAGMA busy_timeout = 0")
+        db.execute(f"PRAGMA busy_timeout = {_CHECKPOINT_BUSY_MS}")
         try:
             busy, _, moved = db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
         except sqlite3.Error:
