@@ -13,11 +13,13 @@ message that the runtime cannot take during a turn, or make ``input.sent`` and
 
 import asyncio
 import contextlib
+import functools
 import importlib.metadata
 import sys
 import tempfile
+import time
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -25,7 +27,7 @@ from typing import Any
 from pydantic import SecretStr
 
 from isd_agent_bridge.codex import discovery, settings
-from isd_agent_bridge.codex.rpc import AppServer, RpcClosed, RpcError
+from isd_agent_bridge.codex.rpc import REQUEST_TIMEOUT, AppServer, RpcClosed, RpcError
 from isd_agent_bridge.codex.scrub import Scrubber
 from isd_agent_bridge.codex.session import PROVIDER, CodexSession, Context
 from isd_agent_bridge.errors import (
@@ -50,13 +52,20 @@ from isd_agent_bridge.interface import (
 )
 from isd_agent_bridge.process import (
     EXIT_GRACE,
-    INTERRUPT_GRACE,
     CleanupReport,
     ProcessRegistry,
 )
 
 SIGN_IN_METHODS = ("chatgpt", "chatgptDeviceCode", "apiKey")
 HELPER_TIMEOUT = 30.0
+# How long the answer of ``discover`` is kept: long enough that opening several sessions
+# runs the search once, short enough that an install the person just made is seen.
+DISCOVER_CACHE = 5.0
+# Codex 0.160.1 ended a turn 11 to 30 ms after turn/interrupt in 16 of 16 runs (A04), with the
+# reply held, a command running, an approval pending and an MCP tool call waiting. 1 s is
+# thirty times the slowest; a turn that takes longer is stuck. This is Codex's own number: the
+# process layer's default (``INTERRUPT_GRACE``) is a guess that belongs to no runtime.
+INTERRUPT_GRACE = 1.0
 
 
 def package_version() -> str:
@@ -82,6 +91,7 @@ class CodexAdapter:
         interrupt_grace: float = INTERRUPT_GRACE,
         exit_grace: float = EXIT_GRACE,
         tool_timeout: int = settings.STUDIO_TOOL_TIMEOUT,
+        request_timeout: float = REQUEST_TIMEOUT,
         allow_untested_version: bool = False,
     ) -> None:
         """``executable`` is the path set in Studio. ``launch_prefix`` goes between it and
@@ -95,25 +105,58 @@ class CodexAdapter:
         self._interrupt_grace = interrupt_grace
         self._exit_grace = exit_grace
         self._tool_timeout = tool_timeout
+        self._request_timeout = request_timeout
         self._allow_untested = allow_untested_version
         self.registry = ProcessRegistry(host.data_dir)
         self._sessions: dict[str, CodexSession] = {}
         self._recovered: CleanupReport | None = None
         self._recovery = asyncio.Lock()
         self._found: discovery.Found | None = None
+        self._discovered: (
+            tuple[tuple[Path | None, str, Path | None], float, RuntimeStatus] | None
+        ) = None
         self._version: discovery.Version | None = None
         self._version_text: str | None = None
         # a sign-in that has been started and not completed
         self._login: Json | None = None
         self._login_error: str | None = None
         self._login_server: AppServer | None = None
+        # Reads that are using the sign-in's process, and a process whose sign-in is over but
+        # that a read still uses: it is ended when the last read lets go of it, not under it.
+        self._login_users = 0
+        self._retired: list[AppServer] = []
 
     # ---- the runtime ------------------------------------------------------------
 
-    async def discover(self) -> RuntimeStatus:
+    async def discover(self, project_root: Path | None = None) -> RuntimeStatus:
+        """Find ``codex`` and judge its version. The answer is kept for a few seconds.
+
+        Finding it runs a login shell and ``codex --version``, and every session opened,
+        every sign-in and every model list asks. ``project_root`` is where a ``codex`` found
+        by searching is refused (a repository could plant one).
+        """
         env = self.host.child_environment()
+        key = (self._configured, env.get("PATH", env.get("Path", "")), project_root)
+        now = time.monotonic()
+        cached = self._discovered
+        if cached is not None and cached[0] == key and now - cached[1] < DISCOVER_CACHE:
+            return cached[2]
+        status = await self._discover(env, project_root)
+        self._discovered = (key, now, status)
+        return status
+
+    async def _discover(
+        self, env: Mapping[str, str], project_root: Path | None
+    ) -> RuntimeStatus:
         problems: list[str] = []
-        found = await asyncio.to_thread(discovery.find_codex, self._configured, env)
+        found = await asyncio.to_thread(
+            functools.partial(
+                discovery.find_codex,
+                self._configured,
+                env,
+                refuse_under=project_root,
+            )
+        )
         self._found = found
         if found is None:
             where = (
@@ -152,8 +195,8 @@ class CodexAdapter:
             problems=problems,
         )
 
-    async def _install(self) -> Path:
-        status = await self.discover()
+    async def _install(self, project_root: Path | None = None) -> Path:
+        status = await self.discover(project_root)
         if not status.installed or status.executable is None:
             raise AdapterError("; ".join(status.problems) or "Codex is not installed")
         if not status.supported and not self._allow_untested:
@@ -232,7 +275,14 @@ class CodexAdapter:
     async def _short(self) -> AsyncIterator[AppServer]:
         server = self._login_server
         if server is not None and not server.output_ended.is_set():
-            yield server  # the sign-in's process answers too: it stays until completed
+            # the sign-in's process answers too: it stays until the sign-in completes and
+            # no read is using it
+            self._login_users += 1
+            try:
+                yield server
+            finally:
+                self._login_users -= 1
+                await self._end_retired()
             return
         server = await self._helper()
         try:
@@ -240,11 +290,29 @@ class CodexAdapter:
         finally:
             await self._end_helper(server)
 
-    async def _ask(self, server: AppServer, method: str, params: Json) -> Json:
+    async def _end_retired(self) -> None:
+        """End the processes of sign-ins that are over, unless a read is still using them."""
+        if self._login_users:
+            return  # the last read to let go does it
+        retired, self._retired = self._retired, []
+        for server in retired:
+            await self._end_helper(server)
+
+    async def _ask(
+        self,
+        server: AppServer,
+        method: str,
+        params: Json,
+        *,
+        secrets: tuple[str, ...] = (),
+    ) -> Json:
+        """A request of a short-lived process. What Codex says in an error is scrubbed, with
+        ``secrets`` (the key of an API-key sign-in) among what is removed."""
         try:
             return await server.request(method, params, timeout=HELPER_TIMEOUT)
         except RpcError as error:
-            raise AdapterError(f"Codex refused {method}: {error.message}") from error
+            said = Scrubber(secrets).text(error.message)
+            raise AdapterError(f"Codex refused {method}: {said}") from error
         except (RpcClosed, TimeoutError) as error:
             raise AdapterError(f"Codex did not answer {method}") from error
 
@@ -287,7 +355,12 @@ class CodexAdapter:
             assert api_key is not None
             params["apiKey"] = api_key.get_secret_value()
         try:
-            result = await self._ask(server, "account/login/start", params)
+            result = await self._ask(
+                server,
+                "account/login/start",
+                params,
+                secrets=(api_key.get_secret_value(),) if api_key else (),
+            )
         except BaseException:
             await self._end_helper(server)
             raise
@@ -313,21 +386,28 @@ class CodexAdapter:
         if not self._login:
             return
         self._login_error = (
-            None if params.get("success") else str(params.get("error") or "cancelled")
+            None
+            if params.get("success")
+            else Scrubber().text(str(params.get("error") or "cancelled"))
         )
         self._login = None
         server, self._login_server = self._login_server, None
         if server is not None:
-            asyncio.ensure_future(self._end_helper(server))
+            self._retired.append(server)
+            asyncio.ensure_future(self._end_retired())
 
     async def sign_out(self) -> None:
         """Cancel a pending sign-in, else sign out (ADR 0002, section 4)."""
         if self._login is not None and self._login_server is not None:
-            await self._ask(
-                self._login_server,
-                "account/login/cancel",
-                {"loginId": self._login["login_id"]},
-            )
+            # the cancel makes the runtime say that the sign-in completed, before it answers:
+            # the process is this call's until it has the answer
+            login_id, server = self._login["login_id"], self._login_server
+            self._login_users += 1
+            try:
+                await self._ask(server, "account/login/cancel", {"loginId": login_id})
+            finally:
+                self._login_users -= 1
+                await self._end_retired()
             return
         async with self._short() as server:
             await self._ask(server, "account/logout", {})
@@ -411,7 +491,7 @@ class CodexAdapter:
         secrets: SessionSecrets,
     ) -> SessionInfo:
         await self._check_spec(spec)
-        codex = await self._install()
+        codex = await self._install(spec.working_directory)
         await self.recover()
         session_id = f"codex-{uuid.uuid4().hex[:12]}"
         scrub = Scrubber(_secret_values(secrets))
@@ -426,6 +506,7 @@ class CodexAdapter:
             interrupt_grace=self._interrupt_grace,
             exit_grace=self._exit_grace,
             tool_timeout=self._tool_timeout,
+            request_timeout=self._request_timeout,
         )
         session = CodexSession(ctx, session_id, spec, scrub, native_id=native_id or "")
         self._sessions[session_id] = session

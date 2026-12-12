@@ -99,6 +99,94 @@ def test_the_login_shells_path_is_asked_when_the_given_one_has_none(
     assert found is not None and found.path == where and found.how == "login shell"
 
 
+@pytest.mark.skipif(ON_WINDOWS, reason="POSIX shebang programs")
+def test_a_relative_folder_on_the_path_is_never_searched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A `codex` in the folder the service happens to run in, or in a relative PATH entry,
+    # is a program the person did not choose: it may be the project's own.
+    here = tmp_path / "here"
+    program(here / "codex")
+    program(here / "bin" / "codex")
+    monkeypatch.chdir(here)
+    for path_value in (".", "bin", f".{os.pathsep}bin", ""):
+        assert find_codex(None, {"PATH": path_value}, home=tmp_path / "x") is None
+    # an absolute entry after a relative one is still searched
+    absolute = program(tmp_path / "abs" / "codex")
+    found = find_codex(None, {"PATH": f".{os.pathsep}{absolute.parent}"}, home=tmp_path)
+    assert found is not None and found.path == absolute
+
+
+@pytest.mark.skipif(ON_WINDOWS, reason="POSIX symbolic links")
+def test_the_answer_is_the_resolved_path_so_that_a_later_search_cannot_swap_it(
+    tmp_path: Path,
+) -> None:
+    real = program(tmp_path / "real" / "codex")
+    link = tmp_path / "bin" / "codex"
+    link.parent.mkdir()
+    link.symlink_to(real)
+    found = find_codex(None, {"PATH": str(link.parent)}, home=tmp_path / "x")
+    assert found is not None and found.path == real.resolve()
+    assert found.path.is_absolute()
+
+
+@pytest.mark.skipif(ON_WINDOWS, reason="POSIX shebang programs")
+def test_a_program_inside_the_project_folder_is_refused(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    inside = program(project / "node_modules" / ".bin" / "codex")
+    outside = program(tmp_path / "tools" / "codex")
+    path_value = f"{inside.parent}{os.pathsep}{outside.parent}"
+    taken = find_codex(
+        None, {"PATH": path_value}, home=tmp_path / "x", refuse_under=project
+    )
+    assert (
+        taken is not None and taken.path == outside
+    )  # the project's own is passed over
+    assert (
+        find_codex(
+            None,
+            {"PATH": str(inside.parent)},
+            home=tmp_path / "x",
+            refuse_under=project,
+        )
+        is None
+    )
+    # a path the person set in Studio is theirs, wherever it is
+    chosen = find_codex(inside, {}, home=tmp_path / "x", refuse_under=project)
+    assert chosen is not None and chosen.path == inside
+
+
+@pytest.mark.parametrize(
+    ("machine", "wanted"),
+    [
+        ("AMD64", "x86_64"),
+        ("x86_64", "x86_64"),
+        ("ARM64", "aarch64"),
+        ("arm64", "aarch64"),
+    ],
+)
+def test_the_native_program_for_this_machine_is_the_one_taken(
+    tmp_path: Path, machine: str, wanted: str
+) -> None:
+    shim = tmp_path / "npm" / "codex.cmd"
+    shim.parent.mkdir()
+    shim.write_text("@echo off\n")
+    for triple in ("aarch64-pc-windows-msvc", "x86_64-pc-windows-msvc"):
+        build = (
+            shim.parent
+            / "node_modules"
+            / "@openai"
+            / f"codex-win32-{triple}"
+            / "codex.exe"
+        )
+        build.parent.mkdir(parents=True)
+        build.write_bytes(b"MZ")
+    found = discovery.native_beside_shim(shim, machine=machine)
+    assert found is not None and wanted in str(found)
+    # none for an architecture the package has no build for
+    assert discovery.native_beside_shim(shim, machine="riscv64") is None
+
+
 def test_on_windows_the_npm_shim_is_never_started_but_its_native_program_is(
     tmp_path: Path,
 ) -> None:
@@ -234,6 +322,37 @@ def test_the_account_and_the_sessions_secrets_do_not_survive_scrubbing() -> None
         "message": "use <secret> now, and x is not hidden",
         "nested": [{"<secret>": 1}],
     }
+
+
+def test_the_shapes_tokens_have_are_removed_without_the_session_knowing_the_value() -> (
+    None
+):
+    scrub = Scrubber([])
+    jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdEFGH1234"
+    said = (
+        "bad key sk-proj-AbCdEf0123456789AbCdEf01234567 and "
+        "Authorization: Bearer abc123.def456_ghi789 and "
+        f"a token {jwt} too"
+    )
+    out = scrub(said)
+    assert "AbCdEf0123456789" not in out
+    assert "abc123.def456_ghi789" not in out
+    assert jwt not in out and "eyJhbGci" not in out
+    # what is not a secret stays: a word that only begins like one, a short value
+    kept = "the task-force had risk-free ideas; a bearer of news; sk-short"
+    assert scrub(kept) == kept
+
+
+def test_codexs_own_interrupt_grace_is_the_adapters_and_the_layers_default_is_a_guess() -> (
+    None
+):
+    # A04 measured 11 to 30 ms for turn/interrupt on Codex; that number belongs to the Codex
+    # adapter. The process layer's default is not a measurement and is not 1 s.
+    from isd_agent_bridge.codex import adapter as adapter_module
+    from isd_agent_bridge.process import runtime as runtime_module
+
+    assert adapter_module.INTERRUPT_GRACE == 1.0
+    assert runtime_module.INTERRUPT_GRACE == 5.0
 
 
 def test_the_fake_codex_script_exists_where_the_tests_expect_it() -> None:

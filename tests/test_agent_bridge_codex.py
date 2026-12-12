@@ -198,10 +198,12 @@ async def test_a_group_that_a_dead_app_server_left_is_kept_as_it_was_recorded(
         await adapter.send(info.session_id, turn("again"))
         await stream.whole_turn()
         assert adapter.registry.commands(info.session_id) == (before,)  # the same entry
+        # a stop reports a group that outlived a clean exit and does not end it (ADR 0002,
+        # section 3 leaves that to the adapter); the close of the session ends it, because
+        # it still passes the check that it is the group that was recorded
         await adapter.close(info.session_id)
-        # a clean exit reports a group that outlived it and does not end it (ADR 0002,
-        # section 3 leaves that to the adapter): the entry stays recorded as it was
-        assert adapter.registry.commands(info.session_id) == (before,)
+        assert not process_is_alive(child)
+        assert adapter.registry.commands(info.session_id) == ()
     finally:
         with contextlib.suppress(
             Exception

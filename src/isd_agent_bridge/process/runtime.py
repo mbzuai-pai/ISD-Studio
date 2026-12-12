@@ -37,11 +37,11 @@ from isd_agent_bridge.process.commands import GONE, CommandGroup, why_not
 # (docs/development/agent-runtimes.md); 3 s is five times the slowest of them.
 EXIT_GRACE = 3.0
 # The grace period for a turn to end after ``turn/interrupt`` before the runtime is closed.
-# A04 measured Codex 0.160.1 ending the turn 11 to 30 ms after the request, 16 times, with the
-# model's reply held, a command running, an approval pending and an MCP tool call waiting.
-# 1 s is more than thirty times the slowest of them; a turn that takes longer is stuck, and
-# closing the runtime costs only a resume (ADR 0002, section 3).
-INTERRUPT_GRACE = 1.0
+# 5 s is a guess, not a measurement: a runtime's own number belongs to its adapter, which
+# measures it and passes it as the grace of its stop (the Codex adapter's is 1 s, measured on
+# 0.160.1). A turn that has not ended after this long is stuck, and closing the runtime
+# costs only a resume (ADR 0002, section 3).
+INTERRUPT_GRACE = 5.0
 # How long to wait for the exit after the final kill, and for the output to be read to the end.
 KILL_WAIT = 2.0
 OUTPUT_WAIT = 2.0

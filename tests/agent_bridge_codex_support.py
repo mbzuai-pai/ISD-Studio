@@ -186,9 +186,11 @@ class FakeCodex:
             return  # the job of each runtime ends what it started
         for entry in entries:
             pid = entry.get("pid")
-            if entry.get("event") not in ("started", "command") or not isinstance(
-                pid, int
-            ):
+            if entry.get("event") not in (
+                "started",
+                "command",
+                "helper",
+            ) or not isinstance(pid, int):
                 continue
             if pid in self._adopted:
                 continue

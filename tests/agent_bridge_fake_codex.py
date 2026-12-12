@@ -13,6 +13,28 @@ Everything it needs comes from the environment of the process:
     process received and what it did, for the tests to read.
 ``FAKE_CODEX_IGNORE_TERM``, ``FAKE_CODEX_IGNORE_EOF``, ``FAKE_CODEX_IGNORE_INTERRUPT``
     Make the process ignore ``SIGTERM``, a closed input, or ``turn/interrupt``.
+``FAKE_CODEX_NO_REPLY``, ``FAKE_CODEX_NEVER``
+    Comma-separated request methods the process never answers: with ``NO_REPLY`` it does
+    what the request asks and does not say so (``turn/interrupt`` ends the turn, and the
+    caller is not told); with ``NEVER`` it does not even do that (the request is only
+    logged). Codex 0.160.1 answers every request, but a stuck app-server would not.
+``FAKE_CODEX_LEAVE_COMMANDS``
+    On a clean exit (a closed input, ``SIGTERM``) leave the commands it started running:
+    the app-server of the review's runs of 0.160.1 did not end a command that had yielded.
+``FAKE_CODEX_HELPER``
+    Start one helper process in a group of its own when the first thread opens, as Codex
+    starts an MCP server (``{"event": "helper"}`` in the log).
+``FAKE_CODEX_DEAF_AFTER``
+    Comma-separated request methods after which the process reads no more input, so that the
+    pipe fills and a write to it waits.
+``FAKE_CODEX_SLOW``
+    ``method=seconds,...``: answer these requests late.
+``FAKE_CODEX_NO_MCP_STATUS``
+    Refuse ``mcpServerStatus/list``.
+``FAKE_CODEX_LOGIN_ERROR``
+    What a cancelled sign-in says in ``account/login/completed``.
+``FAKE_CODEX_ECHO_KEY``
+    Refuse an API-key sign-in and quote the key in the error.
 ``FAKE_CODEX_VERSION``
     What ``--version`` prints; the default is the tested release.
 ``FAKE_CODEX_ACCOUNT``
@@ -21,8 +43,25 @@ Everything it needs comes from the environment of the process:
     Comma-separated names of MCP servers that the user's own configuration "has".
 
 The steps of a turn: ``say``, ``ask`` (a kind of approval request, then the turn goes on
-or ends as the answer says), ``command`` (a real child in a session of its own, which runs
-until the process is closed or its time is up), ``hang``, ``fail``, ``pause`` (seconds).
+or ends as the answer says), ``abandon_request`` (a command's approval request, and the turn
+ends with it unanswered and no ``serverRequest/resolved``), ``stray_response`` (an answer to
+a request nobody made), ``command`` (a real child in a session of its own, which runs
+until the process is closed or its time is up), ``commands`` (several at once), ``hang``,
+``fail``, ``pause`` (seconds).
+
+A ``command`` step has the shapes Codex 0.160.1 showed that A02 and A04 had not met (the
+review of pull request 174 measured them with a real Codex):
+
+``outlives_turn``
+    The turn ends with the command still running; ``item/completed`` comes later, when the
+    command exits, after ``turn/completed`` (a command that yielded).
+``ends_on_interrupt``
+    ``turn/interrupt`` ends the turn with the command still running and no
+    ``item/completed`` for it (the command is not touched by the interrupt).
+``process_id``
+    What the item says its ``processId`` is: a string, or false for none. Codex's
+    ``processId`` is not an operating-system process ID, and with two commands at once the
+    second one's was the lower number; ``commands`` takes one ``process_id`` for each.
 """
 
 import asyncio
@@ -52,6 +91,11 @@ def log(entry: Json) -> None:
         handle.write(
             json.dumps({"pid": os.getpid(), "time": time.time(), **entry}) + "\n"
         )
+
+
+def listed(variable: str) -> set[str]:
+    """The comma-separated names an environment variable holds."""
+    return {name for name in os.environ.get(variable, "").split(",") if name}
 
 
 def new_id() -> str:
@@ -97,6 +141,7 @@ class Server:
         self.children: list[subprocess.Popen[bytes]] = []
         self.next_request_id = 0
         self.stopping = False
+        self.helper_started = False
 
     # ---- output -----------------------------------------------------------------
 
@@ -112,6 +157,8 @@ class Server:
     # ---- lifecycle --------------------------------------------------------------
 
     def end_children(self) -> None:
+        if os.environ.get("FAKE_CODEX_LEAVE_COMMANDS"):
+            return  # a clean exit that leaves what it started running
         for child in self.children:
             if child.poll() is None:
                 try:
@@ -159,6 +206,15 @@ class Server:
         log({"event": "received", "method": method, "params": params})
         if request_id is None:
             return
+        if str(method) in listed("FAKE_CODEX_NEVER"):
+            return  # logged, not acted on, not answered
+        slow = dict(
+            pair.split("=", 1)
+            for pair in os.environ.get("FAKE_CODEX_SLOW", "").split(",")
+            if "=" in pair
+        )
+        if str(method) in slow:
+            await asyncio.sleep(float(slow[str(method)]))
         try:
             result = await self.dispatch(str(method), params)
         except RpcFailure as failure:
@@ -169,6 +225,8 @@ class Server:
                 }
             )
             return
+        if str(method) in listed("FAKE_CODEX_NO_REPLY"):
+            return  # done, not answered
         self.write({"id": request_id, "result": result})
 
     async def dispatch(self, method: str, params: Json) -> Json:
@@ -244,6 +302,9 @@ class Server:
                     "verificationUrl": "https://example.invalid/device",
                     "userCode": "ABCD-EFGH",
                 }
+            if os.environ.get("FAKE_CODEX_ECHO_KEY"):
+                # a runtime that refuses a key and quotes it back in the error
+                raise RpcFailure(f"cannot use the key {params.get('apiKey')}")
             # an API key: Codex does not check it, and says it is done
             self.loop.call_later(
                 0.05,
@@ -258,11 +319,28 @@ class Server:
                 0.05,
                 self.notify,
                 "account/login/completed",
-                {"loginId": login_id, "success": False, "error": "cancelled"},
+                {
+                    "loginId": login_id,
+                    "success": False,
+                    "error": os.environ.get("FAKE_CODEX_LOGIN_ERROR", "cancelled"),
+                },
             )
             return {"status": "canceled"}
         if method == "account/logout":
             return {}
+        if method == "mcpServerStatus/list":
+            if os.environ.get("FAKE_CODEX_NO_MCP_STATUS"):
+                raise RpcFailure("method not found: mcpServerStatus/list", -32601)
+            names = ["isd"] + [
+                n for n in os.environ.get("FAKE_CODEX_USER_SERVERS", "").split(",") if n
+            ]
+            return {
+                "data": [
+                    {"name": name, "runtimeStatus": "connected", "tools": {}}
+                    for name in names
+                ],
+                "nextCursor": None,
+            }
         if method == "thread/list":
             cwd = params.get("cwd")
             return {
@@ -307,6 +385,9 @@ class Server:
             store[thread_id] = {**store[source], "forkedFromId": source}
         save_threads(store)
         self.thread_id = thread_id
+        if os.environ.get("FAKE_CODEX_HELPER") and not self.helper_started:
+            self.helper_started = True
+            self.spawn(3600, "helper")
         thread = {
             "id": thread_id,
             "cwd": params.get("cwd"),
@@ -391,6 +472,45 @@ class Server:
             return await self.ask(turn_id, str(step["ask"]), step)
         elif "command" in step:
             return await self.command(turn_id, step)
+        elif "abandon_request" in step:
+            # a request nobody answers before the turn ends, and Codex never clears
+            item_id = f"exec-{new_id()[-8:]}"
+            item = {
+                "type": "commandExecution",
+                "id": item_id,
+                "command": "touch one.txt",
+                "cwd": "<project>",
+                "commandActions": [{"type": "unknown", "command": "touch one.txt"}],
+                "status": "inProgress",
+                "processId": None,
+                "source": "agent",
+                "aggregatedOutput": None,
+                "exitCode": None,
+                "durationMs": None,
+            }
+            self.item(turn_id, item, True)
+            self.next_request_id += 1
+            self.write(
+                {
+                    "method": "item/commandExecution/requestApproval",
+                    "id": self.next_request_id,
+                    "params": {
+                        "threadId": self.thread_id,
+                        "turnId": turn_id,
+                        "itemId": item_id,
+                        "command": "touch one.txt",
+                        "cwd": "<project>",
+                    },
+                }
+            )
+        elif "stray_response" in step:
+            self.write({"id": int(step["stray_response"]), "result": {}})
+        elif "commands" in step:
+            # several at once: their items start in the order given, and each runs on
+            outcomes = await asyncio.gather(
+                *(self.command(turn_id, dict(one)) for one in step["commands"])
+            )
+            return next((o for o in outcomes if o is not None), None)
         elif step.get("hang"):
             await self.interrupted.wait()
             return "interrupted"
@@ -602,7 +722,9 @@ class Server:
             return "interrupted"  # a cancel ends the turn by itself (A02)
         return None
 
-    def spawn(self, seconds: float) -> "subprocess.Popen[bytes]":
+    def spawn(
+        self, seconds: float, event: str = "command"
+    ) -> "subprocess.Popen[bytes]":
         """A command that runs: a real child, in a session of its own, as Codex starts one."""
         code = f"import time; time.sleep({seconds})"
         # its own pipes: one that held the app-server's output open would keep it from ending
@@ -624,7 +746,7 @@ class Server:
                 stderr=null,
             )
         self.children.append(child)
-        log({"event": "command", "pid": child.pid})
+        log({"event": event, "pid": child.pid})
         return child
 
     async def wait_for(
@@ -635,9 +757,22 @@ class Server:
                 break
             await asyncio.sleep(0.05)
 
+    async def complete_later(
+        self, turn_id: str, item: Json, child: "subprocess.Popen[bytes]"
+    ) -> None:
+        """``item/completed`` of a command that outlived its turn: when the command exits."""
+        while child.poll() is None:
+            await asyncio.sleep(0.05)
+        self.item(
+            turn_id,
+            {**item, "status": "completed", "exitCode": child.returncode or 0},
+            False,
+        )
+
     async def command(self, turn_id: str, step: Json) -> str | None:
         item_id = f"exec-{new_id()[-8:]}"
         child = self.spawn(float(step.get("seconds", 60)))
+        process_id = step.get("process_id", True)
         item = {
             "type": "commandExecution",
             "id": item_id,
@@ -645,7 +780,9 @@ class Server:
             "cwd": "<project>",
             "commandActions": [{"type": "unknown", "command": "sleep"}],
             "status": "inProgress",
-            "processId": "424242" if step.get("process_id", True) else None,
+            "processId": "424242"
+            if process_id is True
+            else (str(process_id) if process_id else None),
             "source": "agent",
             "aggregatedOutput": None,
             "exitCode": None,
@@ -657,7 +794,19 @@ class Server:
             await asyncio.sleep(float(step["die_after"]))
             log({"event": "died", "code": 9})
             os._exit(9)
-        await self.wait_for(child, bool(step.get("survives_interrupt", True)))
+        if step.get("outlives_turn"):
+            # the turn goes on to its end and the command runs past it
+            self.loop.create_task(self.complete_later(turn_id, item, child))
+            return None
+        if step.get("ends_on_interrupt"):
+            while child.poll() is None:
+                if self.interrupted.is_set():
+                    return (
+                        "interrupted"  # the turn ends; the command and its item do not
+                    )
+                await asyncio.sleep(0.05)
+        else:
+            await self.wait_for(child, bool(step.get("survives_interrupt", True)))
         self.item(
             turn_id,
             {**item, "status": "completed", "exitCode": child.returncode or 0},
@@ -690,6 +839,8 @@ def read_stdin(loop: asyncio.AbstractEventLoop, queue: "asyncio.Queue[Any]") -> 
         except json.JSONDecodeError:
             continue
         loop.call_soon_threadsafe(queue.put_nowait, message)
+        if str(message.get("method")) in listed("FAKE_CODEX_DEAF_AFTER"):
+            threading.Event().wait()  # reads nothing more: the pipe fills up
     loop.call_soon_threadsafe(queue.put_nowait, None)
 
 

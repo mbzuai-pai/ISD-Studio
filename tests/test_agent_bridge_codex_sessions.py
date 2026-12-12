@@ -1,5 +1,6 @@
 """Discovery, sign-in, models, and what a Codex session sends the runtime (ADR 0002, sections 4 to 7)."""
 
+import asyncio
 import sys
 from pathlib import Path
 from typing import Any
@@ -13,7 +14,7 @@ from agent_bridge_codex_support import (
     opened,
     server_pids,
 )
-from agent_bridge_contract import PROJECT, secrets, spec, turn
+from agent_bridge_contract import PROJECT, Stream, secrets, spec, turn
 from agent_bridge_process_support import (
     process_is_alive,
     scenario,
@@ -26,7 +27,9 @@ from isd_agent_bridge import (
     McpServer,
     PreparedTurn,
 )
-from isd_agent_bridge.codex import CodexAdapter
+from isd_agent_bridge.codex import CodexAdapter, discovery
+from isd_agent_bridge.codex import adapter as adapter_module
+from isd_agent_bridge.codex import session as session_module
 
 
 def studio_server() -> McpServer:
@@ -215,6 +218,51 @@ async def test_studio_configuration_only_switches_the_users_servers_off(
         assert notice.data["code"] == "runtime-config"
         assert notice.data["studio_config_only"] == "partial"
         assert notice.data["mcp_servers"] == ["docs", "maps"]
+        # what the runtime reports it loaded, not only what its configuration names
+        assert [e["name"] for e in notice.data["mcp_loaded"]] == ["isd", "docs", "maps"]
+        # S9: it says what is switched off and that the rest of config.toml may still apply
+        message = notice.data["message"]
+        assert "MCP servers, apps and plugins" in message
+        assert "notify" in message and "shell_environment_policy" in message
+        assert "may still apply" in message
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+@scenario
+async def test_a_user_server_with_the_name_of_studios_own_is_not_switched_off(
+    tmp_path: Path,
+) -> None:
+    # The two entries are merged by name: a user's `isd` switched off would switch Studio's off.
+    one = spec(tmp_path).model_copy(
+        update={"use_runtime_config": False, "mcp_servers": [studio_server()]}
+    )
+    fake, adapter, info, _stream = await opened(
+        tmp_path, session=one, environment={"FAKE_CODEX_USER_SERVERS": "isd,docs"}
+    )
+    try:
+        servers = fake.received("thread/start")[0]["config"]["mcp_servers"]
+        assert servers["docs"] == {"enabled": False}
+        assert "enabled" not in servers["isd"]
+        assert servers["isd"]["command"] == "isd-runtime"
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+@scenario
+async def test_a_runtime_that_does_not_report_its_loaded_servers_is_said_not_to(
+    tmp_path: Path,
+) -> None:
+    one = spec(tmp_path).model_copy(update={"use_runtime_config": False})
+    fake, adapter, info, stream = await opened(
+        tmp_path, session=one, environment={"FAKE_CODEX_NO_MCP_STATUS": "1"}
+    )
+    try:
+        notice = await stream.kind("notice")
+        assert notice.data["mcp_loaded"] is None
+        assert "did not say which MCP servers it loaded" in notice.data["message"]
     finally:
         await adapter.close(info.session_id)
         cleanup(fake)
@@ -398,6 +446,8 @@ async def test_a_change_of_network_is_applied_by_resuming_the_thread_in_a_new_pr
         await wait_until(lambda: not process_is_alive(first_pid), what="the old exit")
         (resume,) = fake.received("thread/resume")
         assert resume["threadId"] == info.native_id
+        # a long thread's turns would all come back in one line on every resume
+        assert resume["excludeTurns"] is True
         assert "web_search" not in resume["config"]  # the network is on now
         second = fake.received("turn/start")[1]
         assert second["sandboxPolicy"] == {"type": "readOnly", "networkAccess": True}
@@ -420,6 +470,109 @@ async def test_a_change_of_model_alone_takes_no_new_process(tmp_path: Path) -> N
     finally:
         await adapter.close(info.session_id)
         cleanup(fake)
+
+
+@pytest.mark.skipif(
+    sys.platform != "darwin", reason="the project preset is reported only on macOS"
+)
+@scenario
+async def test_the_sessions_temporary_folder_is_removed_when_it_closes(
+    tmp_path: Path,
+) -> None:
+    one = spec(tmp_path).model_copy(
+        update={"policy": ExecutionPolicy(preset="project", network="off")}
+    )
+    fake, adapter, info, _stream = await opened(tmp_path, session=one)
+    try:
+        folders = list((tmp_path / "tmp").glob("isd-agent-*"))
+        assert len(folders) == 1 and folders[0].is_dir()
+        await adapter.close(info.session_id)
+        assert list((tmp_path / "tmp").glob("isd-agent-*")) == []
+    finally:
+        cleanup(fake)
+
+
+@scenario
+async def test_a_status_read_is_not_ended_under_it_when_the_sign_in_completes(
+    tmp_path: Path,
+) -> None:
+    # The sign-in's process answers the reads that come while it waits. Its end (the
+    # runtime says the sign-in completed) used to end it under a read that was in flight, and
+    # the read failed; the reviewer saw it 5 times in 18 runs with other work going.
+    fake = FakeCodex(
+        tmp_path,
+        environment={
+            "FAKE_CODEX_ACCOUNT": "none",
+            "FAKE_CODEX_SLOW": "account/read=0.4",
+        },
+    )
+    adapter = fake.adapter
+    await adapter.sign_in("chatgptDeviceCode")
+    reading = asyncio.ensure_future(adapter.auth_status())
+    await asyncio.sleep(
+        0.1
+    )  # the read is out; the cancel's `completed` comes 50 ms later
+    await adapter.sign_out()
+    status = await reading
+    assert status.state == "signed-out"
+    # afterwards the sign-in is over and the process it used is gone
+    await wait_until(
+        lambda: all(not process_is_alive(pid) for pid in server_pids(fake)),
+        what="the exit of the sign-in's process",
+    )
+    assert (await adapter.auth_status()).error == "cancelled"
+    cleanup(fake)
+
+
+@scenario
+async def test_what_comes_before_anyone_listens_is_kept_but_for_the_text_when_it_is_too_much(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(session_module, "BACKLOG", 40)
+    fake = FakeCodex(tmp_path)
+    info = await fake.adapter.start(spec(tmp_path), secrets())
+    try:
+        words = " ".join(f"w{n}" for n in range(300))
+        fake.play({"say": words})
+        await fake.adapter.send(info.session_id, turn("go"))
+        await wait_until(lambda: bool(fake.events("turn-ended")), what="the turn")
+        await asyncio.sleep(0.2)
+        stream = Stream(fake.adapter, info.session_id)  # the first listener
+        await stream.quiet_for(0.3)
+        kinds_seen = [e.kind for e in stream.seen]
+        for kept in ("turn.started", "message.completed", "turn.ended", "notice"):
+            assert kept in kinds_seen, kept  # nothing but the text is left out
+        deltas = kinds_seen.count("message.delta")
+        assert 0 < deltas < 300
+        notice = next(e for e in stream.seen if e.data.get("code") == "events-left-out")
+        assert notice.data["left_out"] == 300 - deltas
+        assert [e.seq for e in stream.seen if e.kind != "notice"] == sorted(
+            e.seq for e in stream.seen if e.kind != "notice"
+        )
+    finally:
+        await fake.adapter.close(info.session_id)
+        cleanup(fake)
+
+
+@scenario
+async def test_the_answer_of_discover_is_kept_for_a_few_seconds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runs: list[Path] = []
+    real = discovery.read_version
+
+    def counting(path: Path, *args: Any, **options: Any) -> str | None:
+        runs.append(path)
+        return real(path, *args, **options)
+
+    monkeypatch.setattr(discovery, "read_version", counting)
+    adapter = FakeCodex(tmp_path).adapter
+    first = await adapter.discover()
+    again = await adapter.discover()
+    assert first == again and len(runs) == 1  # the second was the first's answer
+    monkeypatch.setattr(adapter_module, "DISCOVER_CACHE", 0.0)
+    await adapter.discover()
+    assert len(runs) == 2  # once it is stale it is asked again
 
 
 # -- threads

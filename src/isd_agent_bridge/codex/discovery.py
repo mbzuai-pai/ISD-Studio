@@ -9,9 +9,15 @@ is used.
 
 Nothing here starts ``codex app-server``: reading the version runs ``codex --version``
 and nothing else.
+
+What is found by searching is never a relative path (a ``PATH`` entry such as ``.`` would
+mean the folder the service happens to run in), is returned as an absolute, resolved path,
+and is never a program inside the project's own folder, which a repository could plant. A
+path the person set in Studio is theirs: it is used as it is, if it can be started.
 """
 
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -72,18 +78,43 @@ def _is_shim(path: Path) -> bool:
     return path.suffix.lower() in {".cmd", ".bat", ".ps1"}
 
 
-def native_beside_shim(shim: Path) -> Path | None:
+# What a machine's name looks like in the folder of a native build, by the names
+# ``platform.machine()`` gives on Windows (``AMD64``, ``ARM64``) and elsewhere.
+_ARCHITECTURES = {
+    "amd64": "x86_64",
+    "x86_64": "x86_64",
+    "x64": "x86_64",
+    "arm64": "aarch64",
+    "aarch64": "aarch64",
+}
+_BUILD_NAMES = ("x86_64", "aarch64")
+
+
+def native_beside_shim(shim: Path, *, machine: str | None = None) -> Path | None:
     """The ``codex.exe`` that npm installed next to its ``codex.cmd`` shim, if there is one.
 
     npm keeps the native program inside the package's own ``node_modules``; the layout
     differs between releases, so the search is by name, a few levels down, not by a fixed
-    path. Not run on Windows when it was written.
+    path. A package that holds builds for more than one architecture names each in its
+    folder (``x86_64-pc-windows-msvc``): the one for this machine is taken, and none if there
+    is no build for it. Not run on Windows when it was written.
     """
     base = shim.parent / "node_modules" / "@openai"
     if not base.is_dir():
         return None
-    for candidate in sorted(base.glob("**/codex.exe")):
-        if len(candidate.relative_to(base).parts) <= 8 and candidate.is_file():
+    ours = _ARCHITECTURES.get((machine or platform.machine()).lower())
+    candidates = [
+        candidate
+        for candidate in sorted(base.glob("**/codex.exe"))
+        if len(candidate.relative_to(base).parts) <= 8 and candidate.is_file()
+    ]
+    named = [c for c in candidates if any(n in str(c) for n in _BUILD_NAMES)]
+    if not named:
+        return (
+            candidates[0] if candidates else None
+        )  # builds that say nothing of their kind
+    for candidate in named:
+        if ours is not None and ours in str(candidate):
             return candidate
     return None
 
@@ -100,15 +131,42 @@ def _executable(path: Path, windows: bool) -> Path | None:
     return None
 
 
-def _in_path(path_value: str, windows: bool) -> Path | None:
+def _in_path(
+    path_value: str, windows: bool, refuse_under: Path | None = None
+) -> Path | None:
+    """The first ``codex`` on the ``PATH``, looking only in absolute folders outside the project.
+
+    A folder that is relative is skipped, not read against the folder the service runs in; one
+    that lies inside ``refuse_under`` is skipped too, and the search goes on to the next.
+    """
     names = ("codex.exe", "codex.cmd") if windows else ("codex",)
-    for name in names:
-        hit = shutil.which(name, path=path_value)
-        if hit:
-            found = _executable(Path(hit), windows)
+    separator = ";" if windows else os.pathsep
+    for folder in path_value.split(separator):
+        if not folder or not Path(folder).is_absolute():
+            continue
+        for name in names:
+            hit = shutil.which(name, path=folder)
+            if not hit:
+                continue
+            found = _outside(_executable(Path(hit), windows), refuse_under)
             if found:
                 return found
     return None
+
+
+def _outside(path: Path | None, refuse_under: Path | None) -> Path | None:
+    """``path``, resolved, unless it lies inside ``refuse_under`` (the project's folder)."""
+    if path is None:
+        return None
+    try:
+        resolved = path.resolve()
+        if refuse_under is not None:
+            root = refuse_under.resolve()
+            if resolved == root or root in resolved.parents:
+                return None
+    except OSError:
+        return None
+    return resolved
 
 
 def _in_login_shell(
@@ -137,31 +195,33 @@ def find_codex(
     *,
     windows: bool | None = None,
     home: Path | None = None,
+    refuse_under: Path | None = None,
 ) -> Found | None:
     """The first ``codex`` the ADR's order finds, or None.
 
     A path set in Studio is the only candidate when there is one: if it cannot be started
-    the answer is None rather than another ``codex`` the person did not choose.
+    the answer is None rather than another ``codex`` the person did not choose. A program
+    that the search finds inside ``refuse_under`` (the project's folder) is not used.
     """
     windows = sys.platform == "win32" if windows is None else windows
     base = home or Path.home()
     if configured is not None:
         found = _executable(configured, windows)
         return Found(found, "configured") if found else None
-    hit = _in_path(env.get("PATH", env.get("Path", "")), windows)
+    hit = _in_path(env.get("PATH", env.get("Path", "")), windows, refuse_under)
     if hit:
         return Found(hit, "PATH")
     shell = env.get("SHELL")
     if shell and not windows:
         for interactive in (False, True):
-            hit = _in_login_shell(shell, env, interactive)
+            hit = _outside(_in_login_shell(shell, env, interactive), refuse_under)
             if hit:
                 return Found(hit, "login shell")
     for text in WELL_KNOWN_WINDOWS if windows else WELL_KNOWN_POSIX:
         candidate = Path(text)
         if text.startswith("~/"):
             candidate = base / text[2:]
-        hit = _executable(candidate, windows)
+        hit = _outside(_executable(candidate, windows), refuse_under)
         if hit:
             return Found(hit, "well-known folder")
     return None

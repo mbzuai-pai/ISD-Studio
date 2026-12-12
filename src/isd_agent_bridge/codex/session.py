@@ -20,6 +20,7 @@ import functools
 import itertools
 import logging
 import shutil
+import subprocess
 import sys
 import tempfile
 import uuid
@@ -31,7 +32,7 @@ from typing import Any, Literal
 
 from isd_agent_bridge.codex import events as mapping
 from isd_agent_bridge.codex import settings
-from isd_agent_bridge.codex.rpc import AppServer, RpcClosed, RpcError
+from isd_agent_bridge.codex.rpc import REQUEST_TIMEOUT, AppServer, RpcClosed, RpcError
 from isd_agent_bridge.codex.scrub import Scrubber
 from isd_agent_bridge.errors import (
     AdapterError,
@@ -52,15 +53,20 @@ from isd_agent_bridge.interface import (
     SessionSpec,
 )
 from isd_agent_bridge.process import (
+    COMMAND,
     EXIT_GRACE,
-    INTERRUPT_GRACE,
+    HELPER,
     OUTPUT_WAIT,
     CommandGroup,
+    GroupsEnded,
+    ProcessError,
     ProcessRegistry,
     StopReport,
     command_groups,
+    is_alive,
     own_group,
 )
+from isd_agent_bridge.process.commands import UNREADABLE
 
 log = logging.getLogger(__name__)
 
@@ -69,16 +75,31 @@ PROVIDER = "codex"
 # After a refusal that ends the turn by itself (`cancel` of a command or a file change
 # did, in A02, within milliseconds), how long to wait before also sending turn/interrupt.
 CANCEL_SETTLE = 0.25
-# How the adapter finds the group of a running command: by looking at the app-server's
-# descendants, every SCAN_EVERY seconds for the first SCAN_FOR seconds of the command and
-# every SCAN_SLOW seconds after that. A command's ``processId`` is not used: in 0.160.1 it
-# is not the ID of any process (A04 measured it), so it could name an unrelated one. ADR
-# 0005 (proposed) records this and what a change to it needs.
+# How the adapter finds the groups below the app-server: one scan of its descendants per
+# process, every SCAN_EVERY seconds for the first SCAN_FOR seconds after the process starts
+# and after each command starts (or is approved), every SCAN_SLOW seconds after that while
+# a command runs, and every SCAN_IDLE seconds while only recorded groups are alive. A
+# command's ``processId`` is not used: in 0.160.1 it is not the ID of any process (A04
+# measured it), so it could name an unrelated one. The scan sleeps when no command is open
+# and no recorded group is alive. ADR 0005 (proposed) records this and what a change to it
+# needs.
 SCAN_FOR = 3.0
 SCAN_EVERY = 0.05
 SCAN_SLOW = 0.5
-# Events that came before anyone listened are kept for the first listener, up to this many.
+SCAN_IDLE = 2.0
+# One look at the process table before the app-server's input is closed, so that a group
+# started since the last look is in the record when the stop begins; it is bounded, because a
+# stop must not wait on a slow ``ps``.
+SCAN_BEFORE_STOP = 2.0
+# How long the session start waits for the runtime to say which MCP servers it loaded. The
+# answer lists every tool of every server (1.8 million characters for five servers in A04's
+# recording, in about a second): it is read for the names and statuses only.
+MCP_STATUS_TIMEOUT = 5.0
+# Events that came before anyone listened are kept for the first listener, up to this many;
+# past that the deltas (text, reasoning and command output as they stream) are left out
+# and a notice says how many.
 BACKLOG = 2000
+DELTA_KINDS = frozenset({"message.delta", "reasoning.delta", "command.output"})
 
 REQUEST_KINDS: dict[str, ApprovalKind] = {
     "item/commandExecution/requestApproval": "command",
@@ -107,9 +128,10 @@ class Context:
     version: str  # this package's, for ``initialize``
     clock: Callable[[], datetime]
     temp_root: Path
-    interrupt_grace: float = INTERRUPT_GRACE
+    interrupt_grace: float  # the adapter's own (``adapter.INTERRUPT_GRACE``)
     exit_grace: float = EXIT_GRACE
     tool_timeout: int = settings.STUDIO_TOOL_TIMEOUT
+    request_timeout: float = REQUEST_TIMEOUT
 
 
 @dataclass
@@ -120,7 +142,21 @@ class _Item:
     completed: bool = False
     approvals: set[str] = field(default_factory=set)  # pending request IDs
     refused: bool = False  # the bridge answered decline or cancel: it will not run
-    groups: set[int] = field(default_factory=set)
+
+    @property
+    def open_command(self) -> bool:
+        """A command that runs now: started, not completed, and not waiting for approval.
+
+        A command's ``item/started`` comes before its approval request, so an item in
+        progress is not yet a command in progress (ADR 0002, section 3). One that the
+        bridge refused will not run.
+        """
+        return (
+            self.type == "commandExecution"
+            and not self.completed
+            and not self.approvals
+            and not self.refused
+        )
 
 
 @dataclass
@@ -141,6 +177,9 @@ class _Link:
         self.planned = False
         self.ended = False
         self.report: StopReport | None = None
+        self.stopping: asyncio.Future[StopReport | None] | None = None
+        self.wake = asyncio.Event()  # the scan of this process looks now
+        self.fast_until = 0.0  # loop time until which the scan looks every SCAN_EVERY
 
 
 class CodexSession:
@@ -185,9 +224,9 @@ class CodexSession:
         self.state: str = "starting"
         self.items: dict[str, _Item] = {}
         self.pending: dict[str, _Pending] = {}
-        self._attributed: set[int] = (
-            set()
-        )  # command groups already recorded for an item
+        # the groups recorded for this session and what each is (a command or a helper),
+        # as the registry holds them: a group stays here until a scan shows no member alive
+        self._groups: dict[int, CommandGroup] = {}
         self._answered: set[str] = (
             set()
         )  # str(rpc id) the bridge has answered or voided
@@ -196,12 +235,27 @@ class CodexSession:
         self._seq = 0
         self._subscribers: list[asyncio.Queue[BridgeEvent | None]] = []
         self._backlog: list[BridgeEvent] | None = []
+        self._backlog_dropped = 0
 
     # ---- the stream -------------------------------------------------------------
 
     def events(self) -> AsyncIterator[BridgeEvent]:
         queue: asyncio.Queue[BridgeEvent | None] = asyncio.Queue()
         if self._backlog is not None:
+            if self._backlog_dropped:
+                self._emit(
+                    "notice",
+                    raw=self._marker("backlog", left_out=self._backlog_dropped),
+                    data={
+                        "code": "events-left-out",
+                        "message": (
+                            f"{self._backlog_dropped} text and output events that came "
+                            f"before anyone listened were left out; the other events are "
+                            f"all here"
+                        ),
+                        "left_out": self._backlog_dropped,
+                    },
+                )
             for event in self._backlog:
                 queue.put_nowait(event)
             self._backlog = None
@@ -241,8 +295,11 @@ class CodexSession:
             provider=PROVIDER,
             raw=[self.scrub(message) for message in raw],
         )
-        if self._backlog is not None and len(self._backlog) < BACKLOG:
-            self._backlog.append(event)
+        if self._backlog is not None:
+            if len(self._backlog) < BACKLOG or kind not in DELTA_KINDS:
+                self._backlog.append(event)  # only the deltas wait outside the bound
+            else:
+                self._backlog_dropped += 1
         for queue in self._subscribers:
             queue.put_nowait(event)
         return event
@@ -295,6 +352,7 @@ class CodexSession:
         *,
         first: bool = False,
     ) -> None:
+        self._not_closing()
         self._apply_queued()
         link = _Link(next(self._generation))
         env = settings.process_environment(
@@ -316,6 +374,7 @@ class CodexSession:
                 on_request=functools.partial(self._on_request, link),
                 on_problem=functools.partial(self._on_problem, link),
                 on_end=functools.partial(self._on_end, link),
+                request_timeout=self.ctx.request_timeout,
             )
         except Exception as error:
             raise AdapterError(f"cannot start Codex: {error}") from error
@@ -325,10 +384,15 @@ class CodexSession:
         # its end: the registry keeps it, with the token and time it was recorded with
         self.ctx.registry.runtime_started(self.session_id, server.process)
         try:
+            # a close that came while the process started ends it: nothing is started once
+            # the session is closing, so each step looks again
+            self._not_closing()
             await server.initialize(self.ctx.version)
+            self._not_closing()
             config_read = await server.request(
                 "config/read", {"cwd": str(self.root), "includeLayers": True}
             )
+            self._not_closing()
             user_servers = list(
                 ((config_read.get("config") or {}).get("mcp_servers") or {}).keys()
             )
@@ -356,19 +420,22 @@ class CodexSession:
                 "resume": "thread/resume",
                 "fork": "thread/fork",
             }[mode]
+            self._not_closing()
             started = await server.request(method, params)
+            self._not_closing()
             thread = started.get("thread") or {}
             if not isinstance(thread.get("id"), str):
                 raise AdapterError("Codex answered without a thread")
             self.native_id = thread["id"]
-        except (RpcError, RpcClosed) as error:
+        except (RpcError, RpcClosed, TimeoutError) as error:
             await self._abandon(link)
-            raise AdapterError(_reason(error, mode)) from error
+            raise AdapterError(self.scrub.text(_reason(error, mode))) from error
         except BaseException:
             await self._abandon(link)
             raise
         self.restart_needed = False
         self._thread_policy = self.policy
+        self._watch_link(link)
         if first:
             now = self.ctx.clock()
             self.info = SessionInfo(
@@ -386,9 +453,13 @@ class CodexSession:
                 resumable=not bool(thread.get("ephemeral")),
             )
             self.state = "idle"
-            self._runtime_notice(config_read, started)
+            self._runtime_notice(config_read, started, await self._mcp_status(server))
         else:
             self._settle_state(self._marker("resumed", thread=self.native_id))
+
+    def _not_closing(self) -> None:
+        if self.closed or self.closing:
+            raise AdapterError("the session is closed")
 
     def _apply_queued(self) -> None:
         """Take up what ``configure`` queued: it applies from the next turn."""
@@ -417,12 +488,40 @@ class CodexSession:
             or queued.extra_writable != now.extra_writable
         )
 
-    def _runtime_notice(self, config_read: Json, started: Json) -> None:
+    async def _mcp_status(self, server: AppServer) -> list[Json] | None:
+        """The MCP servers the runtime reports loaded for the thread, or None if it did not say.
+
+        ADR 0002, section 6, has the notice list what the runtime reports it loaded, not only
+        what the configuration names. The call is bounded: a runtime that is slow to
+        answer must not hold the first message back.
+        """
+        try:
+            self._not_closing()
+            result = await server.request(
+                "mcpServerStatus/list",
+                {"threadId": self.native_id},
+                timeout=MCP_STATUS_TIMEOUT,
+            )
+        except (AdapterError, RpcError, RpcClosed, TimeoutError):
+            return None
+        data = result.get("data")
+        if not isinstance(data, list):
+            return None
+        return [
+            {"name": str(entry.get("name")), "status": entry.get("runtimeStatus")}
+            for entry in data
+            if isinstance(entry, dict)
+        ]
+
+    def _runtime_notice(
+        self, config_read: Json, started: Json, loaded: list[Json] | None = None
+    ) -> None:
         """ADR 0002, section 6: what of the user's runtime configuration applies.
 
         Only the adapter can read it, so the adapter makes this notice. It lists the
-        layers and the MCP servers the runtime reports, and says what "Studio
-        configuration only" leaves in force.
+        layers, the MCP servers the configuration names and the ones the runtime reports
+        loaded (``loaded``, None if it did not say), and says what "Studio configuration
+        only" leaves in force.
         """
         layers = [
             {"name": layer.get("name"), "disabled": layer.get("disabledReason")}
@@ -437,8 +536,16 @@ class CodexSession:
             "code": "runtime-config",
             "message": (
                 "Studio configuration only: the user's MCP servers, apps and plugins "
-                "are off; their rules, hooks and profiles, and a project's own "
-                ".codex/config.toml in a folder already trusted, still apply."
+                "are off for this session. Everything else in Codex's own configuration "
+                "may still apply: `notify` (a program Codex runs when a turn ends) and "
+                "`shell_environment_policy` (what commands see in their environment) "
+                "among it, and their rules, hooks and profiles, and a project's own "
+                ".codex/config.toml in a folder Codex trusts, may still apply."
+                + (
+                    ""
+                    if loaded is not None
+                    else " The runtime did not say which MCP servers it loaded."
+                )
                 if studio_only
                 else "This session runs the user's Codex configuration: their rules, "
                 "hooks, plugins and MCP servers apply, and approvals they decide never "
@@ -447,6 +554,8 @@ class CodexSession:
             "studio_config_only": "partial" if studio_only else None,
             "layers": layers,
             "mcp_servers": servers,
+            # what the runtime says it loaded: None when it did not answer in time
+            "mcp_loaded": loaded,
             "withheld": self.withheld,
             "model": started.get("model"),
         }
@@ -459,13 +568,15 @@ class CodexSession:
     async def _abandon(self, link: _Link) -> None:
         """End a process whose start did not finish."""
         link.planned = True
+        link.wake.set()
         server = link.server
         if server is not None:
             with contextlib.suppress(Exception):
-                await server.process.stop(grace=min(1.0, self.ctx.exit_grace))
-        self.ctx.registry.runtime_ended(
-            self.session_id, commands_left=self._recorded_group_ids()
-        )
+                await self._stop_process(link, grace=min(1.0, self.ctx.exit_grace))
+        with contextlib.suppress(Exception):
+            self.ctx.registry.runtime_ended(
+                self.session_id, commands_left=self._recorded_group_ids()
+            )
         if self._link is link:
             self._link = None
 
@@ -487,8 +598,7 @@ class CodexSession:
     async def send(self, turn: PreparedTurn) -> str:
         await self._settled()
         async with self._send_lock:
-            if self.closed or self.closing:
-                raise AdapterError("the session is closed")
+            self._not_closing()
             link = self._link
             if self.turn_id is not None and link is not None and not link.ended:
                 server = self._server(link)
@@ -501,10 +611,13 @@ class CodexSession:
                             "input": settings.turn_input(turn),
                         },
                     )
-                except (RpcError, RpcClosed) as error:
-                    raise AdapterError(_reason(error, "steer")) from error
+                except (RpcError, RpcClosed, TimeoutError) as error:
+                    raise AdapterError(
+                        self.scrub.text(_reason(error, "steer"))
+                    ) from error
                 return str(done.get("turnId") or self.turn_id)
             await self._ensure_process()
+            self._not_closing()  # a close that came during the restart ends it here
             link = self._link
             assert link is not None
             server = self._server(link)
@@ -522,7 +635,13 @@ class CodexSession:
                     ),
                 )
             except (RpcError, RpcClosed) as error:
-                raise AdapterError(_reason(error, "turn")) from error
+                raise AdapterError(self.scrub.text(_reason(error, "turn"))) from error
+            except TimeoutError as error:
+                # Codex may or may not have started the turn: the process is closed, and
+                # the next message resumes the thread in a new one
+                with contextlib.suppress(Exception):
+                    await self._stop_process(link)
+                raise AdapterError(self.scrub.text(_reason(error, "turn"))) from error
             turn_id = str((started.get("turn") or {}).get("id") or "")
             if not turn_id:
                 raise AdapterError("Codex started a turn without an ID")
@@ -659,8 +778,13 @@ class CodexSession:
         self._turn_begins(turn_id, [message])  # a turn nobody announced still pairs
         for approval_id, entry in list(self.pending.items()):
             if entry.request.turn_id in (turn_id, None):
-                # a request that the bridge never answered before its turn ended
+                # a request that the bridge never answered before its turn ended: what it
+                # asked for will not run
                 self._drop_pending(approval_id)
+                if entry.request.kind in ("command", "file-change"):
+                    item = self.items.get(entry.request.item_id or "")
+                    if item is not None:
+                        item.refused = True
                 self._resolved_event(entry.request, "runtime", None, [message])
         self._end_turn(turn_id, status, turn.get("error"), [message])
 
@@ -671,8 +795,15 @@ class CodexSession:
             turn_id=turn_id,
             data={"status": status, "error": error},
         )
-        for item_id in [i for i, it in self.items.items() if it.turn_id == turn_id]:
-            self._forget_item(item_id)
+        # A command that is still running stays tracked: Codex 0.160.1 ends the turn of a
+        # command that yielded with the command alive, and reports ``item/completed`` when
+        # the command exits, which may be long after (ADR 0005, point 3).
+        for item_id in [
+            i
+            for i, it in self.items.items()
+            if it.turn_id == turn_id and not it.open_command
+        ]:
+            self.items.pop(item_id, None)
         if self.turn_id == turn_id:
             self.turn_id = None
         self._announced.discard(turn_id)
@@ -685,20 +816,21 @@ class CodexSession:
         item = params.get("item") or {}
         item_id = str(item.get("id") or "")
         type_ = str(item.get("type") or "")
-        turn_id = _turn_of(params) or self.turn_id
         tracked = self.items.get(item_id)
+        # an item that completes after its turn ended is filed under its own turn
+        turn_id = _turn_of(params) or (tracked.turn_id if tracked else None)
+        turn_id = turn_id or self.turn_id
         if method == "item/started" and item_id and tracked is None:
             tracked = self.items[item_id] = _Item(item_id, type_, turn_id)
         if method == "item/completed" and tracked is not None:
             tracked.completed = True
-            if tracked.groups:
-                self._end_groups(tracked)
         if (
             type_ == "commandExecution"
             and method == "item/started"
             and tracked is not None
+            and tracked.open_command
         ):
-            self._spawn(self._scan_for(link, tracked))
+            self._look_now(link)
         self._emit(
             mapping.item_kind(method, item),
             raw=[message],
@@ -707,75 +839,112 @@ class CodexSession:
             data=mapping.item_data(method, item),
         )
         if method == "item/completed" and tracked is not None:
-            self._forget_item(item_id)
-
-    def _forget_item(self, item_id: str) -> None:
-        item = self.items.pop(item_id, None)
-        if item is not None and item.groups:
-            self._end_groups(item)
-
-    def _end_groups(self, item: _Item) -> None:
-        for pgid in list(item.groups):
-            with contextlib.suppress(Exception):
-                self.ctx.registry.command_ended(self.session_id, pgid)
-        item.groups.clear()
+            # the item is done; the group of its command is not, until a scan finds
+            # nobody alive in it: a command may leave a process that runs on
+            self.items.pop(item_id, None)
 
     def _running_commands(self) -> list[_Item]:
-        """Commands that run now: started, not completed, not waiting for approval.
+        """Commands of the turn now open that run now (ADR 0002, section 3).
 
-        A command's ``item/started`` comes before its approval request, so an item in
-        progress is not yet a command in progress (ADR 0002, section 3). One that the
-        bridge refused will not run.
+        A command of an earlier turn that runs on is not the turn's: stopping the turn
+        interrupts it, as Codex does, and leaves that command to the close of the session.
         """
         return [
             item
             for item in self.items.values()
-            if item.type == "commandExecution"
-            and not item.completed
-            and not item.approvals
-            and not item.refused
+            if item.open_command and item.turn_id in (self.turn_id, None)
         ]
 
-    # -- process groups of commands
+    # -- process groups below the app-server
+    #
+    # One scan per process looks at the app-server's descendants (ADR 0005). Every group it
+    # finds is recorded, as a command if a command item is open when it is found and as a
+    # helper (an MCP server, say) if not, and stays recorded until a scan finds nobody
+    # alive in it, whatever the item that started it did: the record belongs to the group.
 
-    async def _scan_for(self, link: _Link, item: _Item) -> None:
-        """Record the group of the command ``item`` stands for, found among the app-server's children.
+    def _watch_link(self, link: _Link) -> None:
+        """Start the scan of a process whose thread is open."""
+        if sys.platform == "win32" or link.server is None:
+            return  # the job object of the process holds everything it started
+        self._look_now(link)
+        self._spawn(self._watch(link))
 
-        It looks while the command runs: not while it waits for approval or after the
-        bridge refused it, when there is nothing to find. A group found once is never
-        recorded again, so that a daemon that outlived its command is not taken for the
-        next command's.
-        """
+    def _look_now(self, link: _Link) -> None:
+        """A command opens, or the process starts: look often for a while."""
+        link.fast_until = asyncio.get_running_loop().time() + SCAN_FOR
+        link.wake.set()
+
+    async def _watch(self, link: _Link) -> None:
         server = link.server
-        if sys.platform == "win32" or server is None:
-            return
+        assert server is not None
         loop = asyncio.get_running_loop()
-        began = loop.time()
-        while not item.completed and not link.ended and not self.closed:
-            if not item.approvals and not item.refused:
-                found = await asyncio.to_thread(command_groups, server.process.pid)
-                for pgid in sorted(found - self._attributed):
-                    await self._record_group(link, item, pgid)
-            await asyncio.sleep(
-                SCAN_EVERY if loop.time() - began < SCAN_FOR else SCAN_SLOW
+        checked = loop.time()
+        while not link.ended and not self.closed:
+            now = loop.time()
+            opened = any(item.open_command for item in self.items.values())
+            if not opened and not self._groups and now >= link.fast_until:
+                link.wake.clear()
+                await link.wake.wait()  # a command opens, or the process ends
+                continue
+            found = await self._scan(link, server.process.pid)
+            if found is not None and loop.time() - checked >= SCAN_SLOW:
+                checked = loop.time()
+                await self._forget_gone(found)
+            period = (
+                SCAN_EVERY
+                if now < link.fast_until
+                else (SCAN_SLOW if opened else SCAN_IDLE)
             )
+            link.wake.clear()
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(link.wake.wait(), period)
 
-    async def _record_group(self, link: _Link, item: _Item, pgid: int | None) -> None:
-        if pgid is None or pgid <= 1 or pgid == own_group() or link.ended:
-            return
-        if pgid in self._attributed:
-            return
-        self._attributed.add(pgid)
-        if link.server is not None and pgid == link.server.process.pid:
-            return  # the app-server's own group is stopped with it
-        if item.completed and not item.groups:
-            return
-        with contextlib.suppress(Exception):
+    async def _scan(self, link: _Link, root: int) -> set[int] | None:
+        """Look once, and record each group not yet recorded. None if the table could not be read."""
+        try:
+            found = await asyncio.to_thread(command_groups, root)
+        except (OSError, subprocess.SubprocessError, ValueError) as error:
+            # a slow or failed ``ps`` is one look lost, not the end of the scan
+            log.debug("the scan of the process table failed: %s", type(error).__name__)
+            return None
+        kind = COMMAND if any(i.open_command for i in self.items.values()) else HELPER
+        for pgid in sorted(found):
+            if link.ended:
+                break
+            if pgid in self._groups or pgid <= 1 or pgid in (root, own_group()):
+                continue
+            await self._record_group(pgid, kind)
+        return found
+
+    async def _record_group(self, pgid: int, kind: str) -> None:
+        try:
             # on macOS the leader's start token is read with ps: not on the event loop
-            await asyncio.to_thread(
-                self.ctx.registry.command_started, self.session_id, pgid
+            group = await asyncio.to_thread(
+                self.ctx.registry.command_started, self.session_id, pgid, kind=kind
             )
-            item.groups.add(pgid)
+        except Exception:
+            log.debug("a process group could not be recorded", exc_info=True)
+            return
+        self._groups[pgid] = group
+
+    async def _forget_gone(self, found: set[int]) -> None:
+        """Drop the record of a group that a scan shows nobody alive in."""
+        for pgid, group in list(self._groups.items()):
+            if pgid in found:
+                continue  # below the app-server: alive
+            alive = await asyncio.to_thread(is_alive, group)
+            if alive is False:
+                try:
+                    self.ctx.registry.command_ended(self.session_id, pgid)
+                except ProcessError:
+                    pass  # no record of the session: there is nothing to forget
+                except OSError:
+                    continue  # the record could not be written: try again at the next look
+                self._groups.pop(pgid, None)
+
+    def _resync_groups(self) -> None:
+        """Read the groups back from the registry after something else wrote them."""
+        self._groups = {g.pgid: g for g in self._recorded_groups()}
 
     def _spawn(self, coro: "Any") -> None:
         task = asyncio.ensure_future(coro)
@@ -891,6 +1060,8 @@ class CodexSession:
         if server is not None and not entry.link.ended:
             with contextlib.suppress(RpcClosed):
                 await server.respond(entry.rpc_id, result)
+        if item is not None and item.open_command:
+            self._look_now(entry.link)  # the command that was waiting runs now
         self._resolved_event(
             request, "person", reply.option, self._marker("reply", option=reply.option)
         )
@@ -905,7 +1076,15 @@ class CodexSession:
         self._stopper.add_done_callback(_log_failure)
 
     async def interrupt(self) -> None:
-        if self.closed or (self.turn_id is None and not self.pending):
+        if self.closed:
+            return
+        if self._send_lock.locked():
+            # A message is on its way: the turn it starts is the one to stop, so a Stop
+            # that comes before the turn has an ID waits for it (bounded by the request's
+            # own timeout) and is not lost.
+            async with self._send_lock:
+                pass
+        if self.turn_id is None and not self.pending:
             return
         await self._settled()
         await self.stop_turn(settle=False)
@@ -935,19 +1114,27 @@ class CodexSession:
                 await asyncio.wait_for(self._turn_over.wait(), CANCEL_SETTLE)
             if self._turn_over.is_set():
                 return
-        try:
-            await server.request(
+        # The request is sent and not waited for: what ends the step is the turn's end or
+        # the grace, whichever comes first, never the reply, which a stuck app-server may
+        # never send (the request's own timeout is 60 s).
+        asked = asyncio.ensure_future(
+            server.request(
                 "turn/interrupt", {"threadId": self.native_id, "turnId": turn_id}
             )
-        except RpcError:
-            pass  # "already ended" is harmless
-        except RpcClosed:
-            return
+        )
         try:
             await asyncio.wait_for(self._turn_over.wait(), self.ctx.interrupt_grace)
         except TimeoutError:
             # the turn did not end after turn/interrupt: close the app-server as in step 2
             await self._stop_process(link)
+        finally:
+            if not asked.done():
+                asked.cancel()
+            with contextlib.suppress(
+                asyncio.CancelledError, RpcError, RpcClosed, TimeoutError
+            ):
+                # "already ended" and a closed process are harmless
+                await asked
 
     async def _void_pending(self) -> bool:
         """Refuse each pending request in the form it accepts. True if one was a cancel."""
@@ -981,20 +1168,41 @@ class CodexSession:
     def _recorded_group_ids(self) -> tuple[int, ...]:
         return tuple(group.pgid for group in self._recorded_groups())
 
-    async def _stop_process(self, link: _Link) -> StopReport | None:
-        """Close the app-server: close its input, ``SIGTERM`` its group, ``SIGKILL`` later."""
+    async def _stop_process(
+        self, link: _Link, *, grace: float | None = None
+    ) -> StopReport | None:
+        """Close the app-server: close its input, ``SIGTERM`` its group, ``SIGKILL`` later.
+
+        A process is stopped once: a second caller (a close that comes while a message
+        restarts the process) waits for the stop that is running and gets its report.
+        """
         server = link.server
         if server is None or link.ended:
             return None
-        link.planned = True
-        report = await server.process.stop(
-            grace=self.ctx.exit_grace, command_groups=self._recorded_groups()
-        )
+        if link.stopping is None:
+            link.planned = True
+            link.stopping = asyncio.ensure_future(
+                self._do_stop(link, server, grace or self.ctx.exit_grace)
+            )
+            link.stopping.add_done_callback(_log_failure)
+        return await asyncio.shield(link.stopping)
+
+    async def _do_stop(
+        self, link: _Link, server: AppServer, grace: float
+    ) -> StopReport | None:
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(
+                self._scan(link, server.process.pid), SCAN_BEFORE_STOP
+            )
+        recorded = self._recorded_groups()
+        report = await server.process.stop(grace=grace, command_groups=recorded)
         link.report = report
-        await self._after_stop(link, report)
+        await self._after_stop(link, report, recorded)
         return report
 
-    async def _after_stop(self, link: _Link, report: StopReport) -> None:
+    async def _after_stop(
+        self, link: _Link, report: StopReport, recorded: tuple[CommandGroup, ...]
+    ) -> None:
         server = link.server
         assert server is not None
         # once the output has been read to the end the turn's own end, if any, is seen
@@ -1006,12 +1214,68 @@ class CodexSession:
             self.ctx.registry.runtime_ended(
                 self.session_id, commands_left=report.commands_left
             )
+        self._resync_groups()
+        self._say_what_was_left(
+            [g for g in recorded if g.pgid in report.commands_left],
+            [
+                (g, why)
+                for g in recorded
+                for p, why in report.commands_skipped
+                if g.pgid == p
+            ],
+            "a stop of the Codex process",
+        )
+
+    def _say_what_was_left(
+        self,
+        left: list[CommandGroup],
+        refused: list[tuple[CommandGroup, str]],
+        what: str,
+    ) -> None:
+        """A notice naming the commands and the helpers that ``what`` did not end.
+
+        A helper (an MCP server, say) left running is not called a command left running.
+        """
+        if not left and not refused:
+            return
+        commands = [g.pgid for g in left if g.kind == COMMAND]
+        helpers = [g.pgid for g in left if g.kind == HELPER]
+        parts: list[str] = []
+        if commands:
+            parts.append(
+                f"{len(commands)} command{'s' if len(commands) > 1 else ''} "
+                f"(process group{'s' if len(commands) > 1 else ''} "
+                f"{', '.join(map(str, commands))}) may still be running"
+            )
+        if helpers:
+            parts.append(
+                f"{len(helpers)} helper process{'es' if len(helpers) > 1 else ''} of "
+                f"Codex (an MCP server, say; group{'s' if len(helpers) > 1 else ''} "
+                f"{', '.join(map(str, helpers))}) may still be running"
+            )
+        if refused:
+            parts.append(
+                f"{len(refused)} recorded group{'s were' if len(refused) > 1 else ' was'} "
+                "not ended because the number is another process's now"
+            )
+        self._emit(
+            "notice",
+            raw=self._marker("groups-left", by=what),
+            data={
+                "code": "commands-left",
+                "message": f"After {what}: " + "; ".join(parts) + ".",
+                "commands": commands,
+                "helpers": helpers,
+                "not_ended": [g.pgid for g, _ in refused],
+            },
+        )
 
     def _on_end(self, link: _Link) -> None:
         """The app-server's output ended (the reader reached the end of the stream)."""
         if link.ended:
             return
         link.ended = True
+        link.wake.set()  # the scan of this process stops
         if link is not self._link or self.closed:
             return
         if link.server is not None and not link.planned:
@@ -1020,6 +1284,11 @@ class CodexSession:
                 self.ctx.registry.runtime_ended(
                     self.session_id, commands_left=self._recorded_group_ids()
                 )
+            self._spawn(self._say_which_survived(link))
+            if link.server.process.in_job:
+                # Windows: the job object holds what the app-server started, and nothing
+                # closes it but a stop; a stop of a process that has exited only closes it
+                self._spawn(self._close_job(link.server))
         rc = link.server.process.returncode if link.server else None
         marker = self._marker("output-ended", returncode=rc, planned=link.planned)
         for approval_id, entry in list(self.pending.items()):
@@ -1056,10 +1325,33 @@ class CodexSession:
         self.restart_needed = True
         self._set_state("failed", marker)
 
+    async def _close_job(self, server: AppServer) -> None:
+        """Close the job of an app-server that ended by itself, which ends what it started."""
+        try:
+            await server.process.stop(grace=self.ctx.exit_grace)
+        except Exception:
+            log.debug(
+                "the job of an app-server that ended could not be closed", exc_info=True
+            )
+
+    async def _say_which_survived(self, link: _Link) -> None:
+        """After an end nobody asked for: the recorded groups that are alive, named in a notice."""
+        recorded = self._recorded_groups()
+        alive = [
+            g for g in recorded if await asyncio.to_thread(is_alive, g) is not False
+        ]
+        self._say_what_was_left(alive, [], "the Codex process ended by itself")
+
     # ---- closing ----------------------------------------------------------------
 
     async def close(self) -> None:
-        """Refuse every pending request, then close the process (ADR 0002, sections 3 and 8)."""
+        """Refuse every pending request, then close the process (ADR 0002, sections 3 and 8).
+
+        What a message that is starting a process meets is ended too: nothing starts once
+        the session is closing (``_not_closing``), and what started is stopped here or by
+        the message that started it. Recorded groups that outlived an earlier process
+        of the session are ended last, each only if it passes ``commands.why_not``.
+        """
         if self.closed:
             return
         self.closing = True
@@ -1068,8 +1360,18 @@ class CodexSession:
         await self._void_pending()
         if link is not None and not link.ended:
             await self._stop_process(link)
+        # a message that was starting a process looks at ``closing`` before each step and
+        # stops what it started; wait for it, so that nothing is left starting
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(self.ctx.exit_grace + OUTPUT_WAIT + 2.0):
+                async with self._send_lock:
+                    pass
+        late = self._link
+        if late is not None and late is not link and not late.ended:
+            await self._stop_process(late)
         for task in list(self._background):
             task.cancel()
+        await self._end_what_was_left()
         self.closed = True
         marker = self._marker("closed")
         if self.state != "closed":
@@ -1081,6 +1383,28 @@ class CodexSession:
             queue.put_nowait(None)
         if self._temp_dir is not None:
             shutil.rmtree(self._temp_dir, ignore_errors=True)
+
+    async def _end_what_was_left(self) -> None:
+        """End the recorded groups that no process of the session holds any more."""
+        try:
+            ended: GroupsEnded = await self.ctx.registry.end_commands(
+                self.session_id, grace=self.ctx.exit_grace
+            )
+        except Exception:
+            log.debug("the groups left by a process could not be ended", exc_info=True)
+            return
+        with contextlib.suppress(Exception):
+            self.ctx.registry.runtime_ended(
+                self.session_id,
+                commands_left=[g.pgid for g in ended.left]
+                + [g.pgid for g, why in ended.skipped if why == UNREADABLE],
+            )
+        self._resync_groups()
+        self._say_what_was_left(
+            ended.left + [g for g, why in ended.skipped if why == UNREADABLE],
+            [(g, why) for g, why in ended.skipped if why != UNREADABLE],
+            "the close of the session",
+        )
 
 
 # ---- helpers ------------------------------------------------------------------------
@@ -1097,6 +1421,8 @@ def _item_of(params: Json) -> str | None:
 
 
 def _reason(error: Exception, doing: str) -> str:
+    if isinstance(error, TimeoutError):
+        return f"Codex did not answer during {doing}"
     if isinstance(error, RpcError):
         text = error.message
         if doing in ("resume", "fork") and (
@@ -1221,8 +1547,11 @@ def _result(kind: ApprovalKind, params: Json, reply: ApprovalReply) -> Json:
         granted = asked if reply.granted is None else reply.granted
         if not _subset(granted, asked):
             raise AdapterError("the grant is wider than what Codex asked for")
-        scope = "session" if option == "allow-session" else (reply.scope or "turn")
-        return {"permissions": granted, "scope": scope}
+        # Codex is always answered with one grant for the turn. "Allow for this session"
+        # is the bridge's to keep and to apply (ADR 0002, section 8): the next request
+        # for the same thing is answered by the bridge, which Codex then sees as a new
+        # single grant, so that the person's choice is not Codex's to remember.
+        return {"permissions": granted, "scope": "turn"}
     if kind == "mcp-elicitation":
         if option == "allow-once":
             # an MCP tool approval is answered without a persist choice: Studio keeps

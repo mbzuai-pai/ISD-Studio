@@ -7,6 +7,7 @@ home folder), because it knows what the adapter cannot: this is the part only th
 adapter can do, since it sees the message first.
 """
 
+import re
 from collections.abc import Iterable
 from typing import Any
 
@@ -24,6 +25,22 @@ ACCOUNT_KEYS = frozenset(
 REMOVED = "<secret>"
 # A value this short would also hit ordinary words, and no real token is this short.
 MIN_SECRET = 6
+# The shapes tokens usually have, removed whether or not the session knows the value: a
+# runtime's error message may quote a key that was never in the session's secrets (one that
+# was typed in a sign-in, a token in a header). Each pattern keeps what is not secret.
+TOKEN_SHAPES: tuple[tuple[re.Pattern[str], str], ...] = (
+    # an OpenAI-style key: sk-..., sk-proj-...
+    (re.compile(r"(?<![A-Za-z0-9])sk-[A-Za-z0-9_\-]{16,}"), REMOVED),
+    # a bearer credential in a header or a message
+    (re.compile(r"(?i)\b(bearer)\s+[A-Za-z0-9._~+/\-]{8,}=*"), r"\1 " + REMOVED),
+    # a JSON web token: three base64url parts, the first two starting with an object's `{"`
+    (
+        re.compile(
+            r"(?<![A-Za-z0-9_\-])eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{4,}"
+        ),
+        REMOVED,
+    ),
+)
 
 
 class Scrubber:
@@ -52,4 +69,6 @@ class Scrubber:
         for secret in self._secrets:
             if secret in value:
                 value = value.replace(secret, REMOVED)
+        for shape, replacement in TOKEN_SHAPES:
+            value = shape.sub(replacement, value)
         return value

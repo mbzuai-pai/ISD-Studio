@@ -84,9 +84,13 @@ async def test_deny_and_stop_cancels_the_request_and_the_turn_ends_interrupted(
 
 
 @scenario
-async def test_permissions_are_granted_as_asked_for_the_turn_or_the_session(
+async def test_codex_is_always_answered_with_a_grant_for_the_turn(
     tmp_path: Path,
 ) -> None:
+    # ADR 0002, section 8: "allow for this session" is the bridge's to keep. Whichever of
+    # the two allows the person chose, and whatever scope the reply names, Codex is
+    # answered with one grant for the turn, so that Codex does not remember it in its own
+    # way and the bridge's record is the only one.
     fake, adapter, info, stream = await opened(tmp_path)
     try:
         request = await ask(fake, adapter, info, stream, {"ask": "permissions"})
@@ -97,7 +101,9 @@ async def test_permissions_are_granted_as_asked_for_the_turn_or_the_session(
             "deny-and-stop",
         }
         await adapter.reply(
-            ApprovalReply(approval_id=request.approval_id, option="allow-session")
+            ApprovalReply(
+                approval_id=request.approval_id, option="allow-session", scope="session"
+            )
         )
         await stream.kind("turn.ended")
         (answered,) = fake.events("answered")
@@ -105,7 +111,7 @@ async def test_permissions_are_granted_as_asked_for_the_turn_or_the_session(
             "network": {"enabled": True},
             "fileSystem": {"write": ["<project>/out"]},
         }
-        assert answered["answer"]["scope"] == "session"
+        assert answered["answer"]["scope"] == "turn"
     finally:
         await adapter.close(info.session_id)
         cleanup(fake)

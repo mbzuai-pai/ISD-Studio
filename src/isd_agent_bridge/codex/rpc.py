@@ -68,12 +68,14 @@ class AppServer:
         on_request: Request,
         on_problem: Problem,
         on_end: Callable[[], None],
+        request_timeout: float = REQUEST_TIMEOUT,
     ) -> None:
         self.process = process
         self._on_notification = on_notification
         self._on_request = on_request
         self._on_problem = on_problem
         self._on_end = on_end
+        self.request_timeout = request_timeout
         self._next_id = 1
         self._pending: dict[int, tuple[str, asyncio.Future[Json]]] = {}
         self._reader: asyncio.Task[None] | None = None
@@ -90,6 +92,7 @@ class AppServer:
         on_request: Request,
         on_problem: Problem,
         on_end: Callable[[], None],
+        request_timeout: float = REQUEST_TIMEOUT,
     ) -> "AppServer":
         process = await RuntimeProcess.start(argv, cwd=cwd, env=env)
         server = cls(
@@ -98,6 +101,7 @@ class AppServer:
             on_request=on_request,
             on_problem=on_problem,
             on_end=on_end,
+            request_timeout=request_timeout,
         )
         server._reader = asyncio.create_task(server._read())
         return server
@@ -137,8 +141,16 @@ class AppServer:
         method: str,
         params: Json | None = None,
         *,
-        timeout: float = REQUEST_TIMEOUT,
+        timeout: float | None = None,
     ) -> Json:
+        """Send a request and wait for its answer, for at most ``timeout`` seconds.
+
+        The bound covers the write as well as the wait: a runtime that stops reading its
+        input, with the pipe full, makes a write wait until it reads or exits. A request
+        that is not answered in time raises ``TimeoutError``; an answer that comes later is
+        dropped.
+        """
+        bound = self.request_timeout if timeout is None else timeout
         if self.output_ended.is_set():
             raise RpcClosed(f"the app-server ended before {method}")
         request_id = self._next_id
@@ -149,8 +161,9 @@ class AppServer:
         if params is not None:
             message["params"] = params
         try:
-            await self._send(message)
-            return await asyncio.wait_for(future, timeout)
+            async with asyncio.timeout(bound):
+                await self._send(message)
+                return await future
         finally:
             self._pending.pop(request_id, None)
 
@@ -207,14 +220,29 @@ class AppServer:
                 self._on_response(message)
             else:
                 self._on_problem("unparseable-output", repr(message)[:200])
-        except Exception:
-            log.exception("handling a Codex message failed")
+        except Exception as error:  # noqa: BLE001 - a callback's failure must not end the reader
+            # Only what kind of error and where: its text may quote what Codex sent, which
+            # may hold a secret, and a log is not scrubbed
+            frame = error.__traceback__
+            while frame is not None and frame.tb_next is not None:
+                frame = frame.tb_next
+            where = (
+                f"{Path(frame.tb_frame.f_code.co_filename).name}:{frame.tb_lineno}"
+                if frame is not None
+                else "?"
+            )
+            log.error(
+                "handling a Codex message failed: %s at %s", type(error).__name__, where
+            )
 
     def _on_response(self, message: Json) -> None:
-        entry = (
-            self._pending.get(message["id"]) if isinstance(message["id"], int) else None
-        )
+        answered = message["id"]
+        entry = self._pending.get(answered) if isinstance(answered, int) else None
         if entry is None:
+            if not (type(answered) is int and 1 <= answered < self._next_id):
+                # an answer to a request that was never sent: Codex is confused, or this is
+                # not Codex; a late answer to a request that gave up is expected and silent
+                self._on_problem("response-to-unsent-request", repr(answered)[:40])
             return
         method, future = entry
         if future.done():

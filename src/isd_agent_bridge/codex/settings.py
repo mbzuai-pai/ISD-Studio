@@ -162,7 +162,10 @@ def thread_config(
 
     ``user_servers`` is what ``config/read`` reported for the project folder; it is used
     only under "Studio configuration only", which switches those servers, the apps and the
-    plugins off for this thread. The user's rules, hooks and profiles still apply.
+    plugins off for this thread, except a server whose name Studio passes itself (a user
+    who has a server called ``isd`` must not switch off Studio's own: the two entries are
+    merged by name). The user's rules, hooks and profiles, and the rest of ``config.toml``
+    (``notify``, ``shell_environment_policy``), may still apply.
     """
     config: Json = {
         # Without this entry, a thread with the workspace-write sandbox makes Codex write
@@ -176,7 +179,9 @@ def thread_config(
         config["web_search"] = "disabled"
     if not spec.use_runtime_config:
         config["features"] = {"apps": False, "plugins": False}
-        config["mcp_servers"] = {name: {"enabled": False} for name in user_servers}
+        config["mcp_servers"] = {
+            name: {"enabled": False} for name in user_servers if name not in servers
+        }
     return merge(config, {"mcp_servers": servers} if servers else {})
 
 

@@ -6,9 +6,9 @@ below covers every server notification of the 0.160.1 schema (A02's table, with 
 kinds that the ADR and *Agent runtimes* give). ``data`` is the adapter's own: the ADR
 names the kinds and leaves their fields to the adapter that defines them. The fields are:
 
-=====================  =============================================================
+=====================  ====================================================================================
 kind                   data
-=====================  =============================================================
+=====================  ====================================================================================
 ``turn.started``       ``status``
 ``turn.ended``         ``status`` (``completed``, ``interrupted``, ``failed``), ``error``
 ``message.delta``      ``text``
@@ -19,15 +19,16 @@ kind                   data
 ``tool.started``       ``tool``, ``server``, ``arguments``, plus what the item carries
 ``tool.updated``       ``message`` or ``text``
 ``tool.ended``         ``tool``, ``status``, ``result``, ``error``, ``duration_ms``
-``command.started``    ``command``, ``cwd``, ``process_id``, ``source``, ``actions``
+``command.started``    ``command``, ``cwd``, ``codex_process_id``, ``source``, ``actions``
 ``command.output``     ``text``
-``command.ended``      ``exit_code``, ``status``, ``duration_ms``, ``output``
+``command.ended``      ``exit_code``, ``status``, ``duration_ms``, ``output``, ``codex_process_id``
 ``file.changed``       ``changes`` (``path``, ``kind``, ``diff``), ``status``; or ``diff``
 ``usage``              ``tokens`` (``total``, ``last``, ``context_window``); or ``rate_limits``
-``notice``             ``code``, ``message``
+``notice``             ``code``, ``message``; and by ``code``: ``commands-left`` has
+                       ``commands``, ``helpers``, ``not_ended``; ``events-left-out`` has ``left_out``
 ``error``              ``message``, ``will_retry``, ``info``
 ``provider``           ``method``
-=====================  =============================================================
+=====================  ====================================================================================
 """
 
 from typing import Any
@@ -185,7 +186,7 @@ def item_data(method: str, item: Json) -> Json:
                 {
                     "command": "command",
                     "cwd": "cwd",
-                    "processId": "process_id",
+                    "processId": "codex_process_id",
                     "source": "source",
                     "commandActions": "actions",
                 },
@@ -197,7 +198,7 @@ def item_data(method: str, item: Json) -> Json:
                 "exitCode": "exit_code",
                 "durationMs": "duration_ms",
                 "aggregatedOutput": "output",
-                "processId": "process_id",
+                "processId": "codex_process_id",
             },
         )
     if type_ == "fileChange":
