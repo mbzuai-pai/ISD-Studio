@@ -1,5 +1,7 @@
+import os
 import secrets
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -59,18 +61,19 @@ def codex_tests_start_only_the_fake(
     for name in HOME_VARIABLES:
         monkeypatch.setenv(name, str(home))
 
-    real_init = subprocess.Popen.__init__
+    real_init: Any = subprocess.Popen.__init__
 
-    def guarded(
-        self: "subprocess.Popen[bytes]", args: object, *rest: object, **options: object
-    ) -> None:
-        program = args if isinstance(args, str | bytes | Path) else next(iter(args))  # type: ignore[call-overload]
-        if not start_is_allowed(str(program), base):
+    def guarded(self: Any, args: Any, *rest: Any, **options: Any) -> None:
+        first = (
+            args if isinstance(args, str | bytes | os.PathLike) else next(iter(args))
+        )
+        program = os.fsdecode(first)
+        if not start_is_allowed(program, base):
             raise AssertionError(
                 f"a test of the Codex adapter tried to start {program}, which is "
                 "neither the test interpreter, a file under the tests' folder, "
                 "nor a system tool the process layer uses"
             )
-        real_init(self, args, *rest, **options)  # type: ignore[arg-type]
+        real_init(self, args, *rest, **options)
 
     monkeypatch.setattr(subprocess.Popen, "__init__", guarded)
