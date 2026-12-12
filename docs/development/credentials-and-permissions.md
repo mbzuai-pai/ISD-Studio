@@ -98,6 +98,8 @@ ADR 0001 condition 4 and ADR 0002 open question 8 leave the route to F02. The re
 
 **The decision is the helper**, provisionally, with the rules of the record: with no stored item no helper is passed; when a stored key is in use, the child's environment of a session that uses it loses `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN` and the `CLAUDE_CODE_USE_*` switches and the notice says so; credentials in the person's own settings files are not touched (ADR 0001 condition 4) and are reported through `initialize.account` and `apiKeySource`. The real reason for the helper is that the key stays out of the environment of every command, hook and stdio MCP server, including the person's own hooks and user-authorised third-party servers that the user's configuration loads. It does not hide the key from a process of the same user. The environment route stays in the adapter as a code path for the fallback, never as a setting a person chooses.
 
+**One of three.** A Claude session runs on the person's own sign-in (Studio holds nothing), the stored key, or a chosen provider, never two. The helper is passed only for the stored key; with a provider chosen, Studio passes the provider's non-secret settings and no helper.
+
 **Cloud providers.** Most cloud set-ups keep their secret in the person's own files (AWS profiles and SSO, application-default credentials from `gcloud`, Entra ID), which the SDKs behind `claude` read wherever it starts. What is missing for someone who starts Studio from the Finder, or who uses "Studio configuration only" (which passes `--setting-sources project,local` and so drops the `env` block of the user's settings), is only the non-secret choice, which is therefore a setting. A Bedrock API key (`AWS_BEARER_TOKEN_BEDROCK`) or a Foundry key (`ANTHROPIC_FOUNDRY_API_KEY`) is a secret and comes from the person's own environment only in 2.0, and the user guide says so; if they are wanted in the panel later, they become item kinds within ADR 0001's "at most".
 
 ## 3. Dependencies
@@ -254,7 +256,7 @@ ADR 0003's consequences name the case: `isd-studio serve` beside the desktop. A 
 
 1. **The snapshot is checked for freshness on every decision**: a version number or modification time in the settings file, compared before `decide`. A `stat` for each request is cheap.
 2. **A command is decided once, by the service that applies it, the owner.** The forwarding hop authenticates the caller and passes the actor kind and session; it does not decide. The owner trusts a forwarder only with the forwarding credential that C04 defines. A token never needs the owner to check it, because a write with one is never forwarded.
-3. **Closing or forgetting a project is announced through the data directory**, and every service revokes that project's tokens when it next sees it. The registry's `state` is `registered` or `forgotten` today; a close is not recorded in the data directory, so recording it there is a requirement on the registry (ADR 0006 section 10).
+3. **A forget is announced through the registry**, which records it already (`state` is `registered` or `forgotten`), and every service revokes that project's tokens when it next sees it. Open and closed are a service's own state, not the project's, and a registry row saying "closed" would be wrong for the other service the moment it was written, so nothing announces a close. A token dies on a forget, on its own service's close of the project and on that service's stop, and not on another service's close.
 
 A test runs two services on one data directory. An external session's stable token path is written by one service at a time: the one that last started records its launch in the session's record and a new token, and a service that finds another launch there treats the session's tokens as dead.
 
@@ -301,7 +303,7 @@ Criterion 5 is read as: per command for the service's decisions, per turn for a 
 | The session ends (the bridge's `revoke`) | Row and file removed |
 | Not renewed in time | Rejected; row swept; file removed |
 | The person revokes (an external session; the Agents page) | As above |
-| The project is closed or forgotten, or the person removes the session | All its tokens revoked |
+| The project is forgotten, or closed by the service that minted the token, or the person removes the session | All its tokens revoked. Another service's close of the project does not revoke them. |
 | The service stops or restarts | Every token goes with the process. At the next start every file in `run/sessions/` is deleted, and new tokens are written for the external sessions that stand; the bridge mints a new token for each resumed session (ADR 0002 section 3). |
 | A grant is removed | The token continues with fewer grants. |
 
@@ -363,7 +365,7 @@ Each leaves `main` working and merges alone. "Based on" says what a branch needs
 **What these need of the project store.** "No pull request needs the store's unmerged parts until the eighth" is true for building and testing with fakes, not for use:
 
 - **Pull request 2** has to cope with version 1 integers that the registry on `main` does not know until the migration merges, which the rule for a project that neither the registry nor version 1's data knows settles.
-- **Pull request 3's tokens** name a project UUID that only the store's project layer gives a v2 project, and its revocation "when the project is closed or forgotten" needs that layer's close and forget.
+- **Pull request 3's tokens** name a project UUID that only the store's project layer gives a v2 project, and its revocation on a forget, and on its own service's close, needs that layer's forget and the service's own close.
 - **Pull request 8** needs the command layer (`record_command` with `pending_approval`, `save_command`, the rejection of a pending command, the `actor` and `observed_actor` columns), the command endpoint and `execute()`, and **a per-resource actor** (ADR 0006 section 10).
 - **Textual conflicts.** Pull requests 1, 2 and 3 change `runtime.py`, and so does the switch (the lifespan's close, `set_port`); pull request 3 changes the standard-input protocol beside `service_secret.py`, which the migration extends; pull request 1 also changes `cli/app.py`.
 
@@ -420,7 +422,25 @@ Each leaves `main` working and merges alone. "Based on" says what a branch needs
 11. **ADR 0001 citations.** The plan cited "conditions 3, 4, 5"; the ADR has conditions 1 to 4, and the ones that bear here are 2 (show the active credential; "accepted, not working"; an inherited OAuth token; managed settings) and 4 (the route). `sign_out()` is in ADR 0002 section 4, not 3. The SIWC item needs no new ADR: condition 4 already says that, if OpenAI requires SIWC, Studio adopts it "with tokens in the OS keychain", and ADR 0001's rule is that an answer takes effect as it already says.
 12. **ADR 0002 section 3's sentence on the child's environment** is superseded by ADR 0006 section 3, as ADR 0006 names.
 
-## 11. What was read
+## 11. Alternatives the record did not take
+
+The record keeps a short paragraph for each; this is the table they were cut from, with the detail.
+
+| Alternative | Why not |
+| --- | --- |
+| `keyring`, through three backend classes | 25.7.0 still reads `KEYRING_PROPERTY_*` from the environment into a backend built directly, which can move where the item is kept or make it roam; the Windows backend persists for the enterprise by default; the macOS backend ignores the keychain it is given and deletes before it adds; its status codes cannot tell a refusal from a lock and there is no "no dialog"; and it brings eleven new packages, one of them a first release under two months old. |
+| Our own D-Bus code on Linux with the `plain` algorithm | The riskiest third of our own code, and it sends the secret over the session bus unencrypted. SecretStorage does both for two packages. |
+| No stored key | The person sets `ANTHROPIC_API_KEY` where Studio starts. It contradicts ADR 0001's allowance for anyone who does not live in a shell. It is the fallback if the platform stores wait. |
+| The environment as the key's route | Every command, hook and stdio MCP server inherits the key, and it lands in any transcript that prints an environment. Kept as a code path only. |
+| A file when there is no store | The criterion forbids it and the reading of section 1 depends on it. |
+| A signed, self-describing token | A token stands for current grants, so each call consults the service anyway; it adds a key to keep and a payload for an agent to read. |
+| Tokens that persist across a restart, with a hash and no secret in a file | A token captured while Studio is down would be live at the next start. |
+| `allow` for `local`'s new consequential operations | An agent under Codex can read the service record (ADR 0002, section 7) and then remove or export without anyone seeing it. `ask` puts it in front of the person, labelled `local`. |
+| A per-project `local` policy | It has no route, page or decision in 2.0. |
+| A choice of route that a person sees | Over-built: the person chooses a key, not a mechanism. |
+| Stored cloud secrets | Cloud keys have a far larger blast radius than one Anthropic key, and most cloud set-ups keep their secret in the person's own files, which the SDKs of `claude` read wherever it starts. |
+
+## 12. What was read
 
 Read whole or in the parts F02 touches: ADR 0001 to 0003; `docs/development/agent-runtime-terms.md` (the section on what this means for Studio), `local-interfaces.md` (the threat model), `mcp.md`, `v2.0-plan.md` (sections 10, 11 and Epic F); `docs/design/design-system.md` (Settings pages, the words for preset, grant and limits), `workspace-interaction.md` (sections 3 and 4), `workspace-protocol-details.md` (error codes and the version 1 route map); `isd_agent_bridge/interface.py` and `host.py`; `isd_studio/service_secret.py`, `client.py`, `runtime.py`, `mcp/server.py`, `cli/app.py` and `paths.py`; `.github/workflows/service-secret.yml` and the runners the other workflows use; `pyproject.toml` and `uv.lock` for which libraries are already locked; the desktop shell's `main.rs`, `prediction.rs` and `science.rs`; the project store's registry; Claude Code's settings page and reference, authentication and headless pages and environment-variable reference; PyPI's metadata for `keyring`, its eleven dependencies and `lazy-importer`, and `keyring` 25.7.0's own source at its release tag.
 

@@ -4,9 +4,10 @@
 - **Date:** 2026-12-12
 - **Issue:** F02 (#140)
 - **Supersedes:** two sentences, and nothing else of either record.
-  - [ADR 0003](0003-workspace-protocol.md), section 5, on where the `workspace.view` grant is kept: "It is kept with the session in `agent_sessions` and checked on every call, and a withdrawal takes effect at once on streams already open, which get a new `state` event without those fields." The grant is kept in the data directory (section 5 below). That it is checked on every call, and what a withdrawal does to open streams, stand.
-  - [ADR 0002](0002-agent-adapter-interface.md), section 3, on the child's environment: "The environment of a runtime process is the service's own, with Studio's internal variables removed and, for Claude, the credential variables F02 supplies added when the key goes through the environment (section 4)." Section 3 below replaces it. The rest of section 3 stands.
+  - [ADR 0003](0003-workspace-protocol.md), section 5, on where the `workspace.view` grant is kept: "It is kept with the session in `agent_sessions` and checked on every call, and a withdrawal takes effect at once on streams already open, which get a new `state` event without those fields." The grant is kept in the data directory; section 5 below restates the rest of the sentence.
+  - [ADR 0002](0002-agent-adapter-interface.md), section 3, on the child's environment: "The environment of a runtime process is the service's own, with Studio's internal variables removed and, for Claude, the credential variables F02 supplies added when the key goes through the environment (section 4)." Section 3 below restates it.
 - **Related:** [ADR 0001](0001-agent-runtime-authentication.md), condition 4 and the consequence "F02 stays small" (this record is the "F02 decides"); ADR 0002, sections 4, 7, 8 and 11 and open question 8 (answered by section 3 below); ADR 0003, sections 3 and 8 and open question 2 (answered by section 7 below). Section 4 extends ADR 0003, section 8, from writes to every class of operation, and uses the room that section 3 gives F02 to change the default for `local`.
+- **Provisional:** section 3, how the Claude key reaches `claude` (the helper), until A03's signed-in half shows that `claude -p` runs an `apiKeyHelper` named in `--settings`. Work does not start from it, and a later record settles it.
 - **Evidence:** [Credentials, permissions and session tokens](../development/credentials-and-permissions.md) is the design this record decides on, with its tables and sources. Two readers who had no part in it checked it on 2026-12-12 against ADR 0001 to 0003, version 1's code at `main` and the published sources, and ran two tests; their findings are settled in sections 3 to 10.
 
 ## Context
@@ -22,7 +23,7 @@ On `main` there is one credential, the per-launch service secret. Every route bu
 | Item | Held in v2.0 |
 | --- | --- |
 | The person's own Anthropic API key | **At most one, optional, in the operating system's store.** The person types it in Settings → Agents; the desktop sends it, with the desktop secret. One key for the person, not for a project. Only the person removes it, in Settings, and F02 then deletes the item (the Claude adapter's `sign_out()` changes nothing in Claude Code; ADR 0002, section 4); uninstalling Studio or closing a project does not. |
-| A cloud provider's credentials for Claude | **No stored secret.** Provider, region, project or resource and profile name are an ordinary setting, passed in `claude`'s environment. A Bedrock or Foundry API key comes from the person's own environment only, and the user guide says so. A session uses the stored key only when no provider is chosen for it; with a provider chosen, Studio passes the provider's settings and no helper. |
+| A cloud provider's credentials for Claude | **No stored secret.** Provider, region, project or resource and profile name are an ordinary setting, passed in `claude`'s environment. A Bedrock or Foundry API key comes from the person's own environment only, and the user guide says so. A Claude session runs on one of three, never two: the person's own sign-in (Studio holds nothing), the stored key, or a chosen provider (Studio passes the provider's non-secret settings and no helper). |
 | ChatGPT sign-in tokens | Nothing, unless the gate of ADR 0001, condition 4, closes; F02 then owes a `siwc` item before v2.0.0, and the store's interface leaves room for it. |
 | An OpenAI API key | Nothing: it is passed once through `account/login/start`, and Codex keeps it. |
 | Claude.ai sign-in, subscription or `setup-token` tokens; the runtimes' own credential stores | Never read, copied, proxied or held (ADR 0001). |
@@ -62,7 +63,7 @@ The store reports a state, never an exception text, and every status code the sy
 - **The route is the helper.** Studio names a helper command in the `--settings` JSON: a subcommand of the frozen service that prints the key. The real reason is that the key stays out of the environment of every command the agent runs, every hook and every stdio MCP server, the person's own and third-party ones included, and out of any transcript in which an agent prints its environment. It does not stop a process of the same user from running the helper or reading the item: that is F03's isolation problem, as for the service secret. On Windows the command string runs through `cmd`, so an installed path with spaces is quoted.
 - **The helper never shows a dialog and never waits.** It queries the store with the system's authentication interface set to fail, ends within a time well under ten seconds, and on any failure prints nothing to standard output, at most a fixed code to standard error, and exits non-zero. With no stored item, Studio passes no helper at all: an inherited key then works as in a terminal, and a failing helper cannot hide it.
 - **A removed or replaced key takes effect at the next turn boundary.** Claude Code caches the helper's output for five minutes and reruns it only after that, after a 401 or 403, or when a cached JWT expires. Studio sets `CLAUDE_CODE_API_KEY_HELPER_TTL_MS` in `claude`'s environment (it is not a secret), and when the key is removed or replaced it ends each Claude session's process at the next turn boundary, so that the next turn starts with the new state.
-- **A stored key and an inherited credential.** Claude Code's order, highest first, is the cloud-provider switches, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY` (in `-p` always, when present), the helper's output, `CLAUDE_CODE_OAUTH_TOKEN`. When a session uses the stored key (no cloud provider chosen for it), Studio takes `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN` and the `CLAUDE_CODE_USE_*` switches out of the child's environment, and the `runtime-config` notice says so. A credential in the person's own settings files is not touched (ADR 0001, condition 4: Studio "does not change the user's Claude Code configuration"); the adapter reports it through `initialize.account` and `apiKeySource`. A helper in managed settings replaces Studio's, because Claude Code reads that setting from the highest-priority source only; Studio reports it and does not work around it (ADR 0001, condition 2).
+- **A stored key and an inherited credential.** Claude Code's order, highest first, is the cloud-provider switches, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY` (in `-p` always, when present), the helper's output, `CLAUDE_CODE_OAUTH_TOKEN`. A Claude session runs on one of three, never two: the person's own sign-in, the stored key, or a chosen provider; the helper is passed only for the stored key. When a session uses the stored key, Studio takes `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN` and the `CLAUDE_CODE_USE_*` switches out of the child's environment, and the `runtime-config` notice says so. A credential in the person's own settings files is not touched (ADR 0001, condition 4: Studio "does not change the user's Claude Code configuration"); the adapter reports it through `initialize.account` and `apiKeySource`. A helper in managed settings replaces Studio's, because Claude Code reads that setting from the highest-priority source only; Studio reports it and does not work around it (ADR 0001, condition 2).
 - **The environment of a runtime process** is the service's own, with Studio's internal variables removed and, for Claude, the variables above removed when a stored key is in use. Neither the session token nor a user-authorised server's secret is put in it. On the fallback route only, the key is added.
 
 ### 4. The policy
@@ -105,6 +106,8 @@ Version 1's MCP grants keep version 1's behaviour exactly. A server without a to
 
 **In the data directory, never in the project folder and never in `.isd/`**, which an agent can write under Codex. This is ADR 0002, section 7's rule for the `full` opt-in, extended to every setting the policy reads: the preset that new sessions start with (tighter than `project` or unset), whether `full` is allowed, and each session's preset, grants and origin, with the `workspace.view` grant among them. The file is keyed by the project's UUID, owner-only, written atomically, and keeps fields it does not know. Only the settings routes write it, and they are person-only. The table `agent_sessions` keeps a copy "as applied", as ADR 0002, section 11, lists, for display and history, and it is never read as permission. There is no per-project policy for `local` in 2.0.
 
+The grant is checked on every call, and a withdrawal takes effect at once on streams already open, which get a new `state` event without those fields: this is what ADR 0003's sentence said, and it is unchanged.
+
 | What happens to the project | The settings |
 | --- | --- |
 | The folder is copied | The copy is a new project: it starts with the defaults (`project`, view on, no `full`, no grants). Sessions copied in `agent_sessions` have no grants here. The copy can be looser than the original, and the interface says so where it announces the copy. |
@@ -119,7 +122,7 @@ Version 1's MCP grants keep version 1's behaviour exactly. A server without a to
 
 1. **Settings are checked for freshness on every decision**, by a version number or modification time compared before `decide`, so a change made in one service applies in the other at its next request.
 2. **A command is decided once, by the service that applies it.** The forwarding hop of ADR 0003, section 2, authenticates the caller, passes the actor kind and session, and does not decide; the owner trusts a forwarder only with the credential that C04 defines. A write with a session token is never forwarded (ADR 0003, section 2), so an owner never has to check a token it did not mint.
-3. **Closing or forgetting a project is announced through the data directory**, and every service revokes that project's tokens when it next sees it. A test runs two services on one data directory.
+3. **A forget is announced through the registry**, which records it already, and every service revokes that project's tokens when it next sees it. Open and closed are a service's own state, not the project's, and nothing announces a close. A token dies on a forget, on its own service's close of the project and on that service's stop, and not on another service's close. A test runs two services on one data directory.
 
 An external session is served by one service at a time: the one that last started writes its launch into the session's record and a new token (section 7), and a service that finds another launch there treats that session's tokens as dead.
 
@@ -133,7 +136,7 @@ An external session is served by one service at a time: the one that last starte
 
 **A holder proves the service before it sends its token.** On the connection that will carry the request, it sends `GET /health` with the challenge header of ADR 0003's service proof and its token's id. The service answers with `HMAC-SHA256(sha256(secret), b"isd-studio token proof v1\x00" + challenge)` in hexadecimal, which it computes from the hash it keeps. The holder refuses anything else, never reopens the connection, and reads at most 4 KiB, as a client of the service secret does today. A program that takes the port after a crash cannot answer for a live token, and a dead token it has read is worth nothing at the next start.
 
-**How a token ends.** The session ends (the bridge's `revoke`), it is not renewed in time, the person revokes it, the project is closed or forgotten or the session removed, or the service stops or restarts: its files are removed at the next start, then new ones written for the external sessions that stand. Removing a grant leaves the token valid with fewer grants.
+**How a token ends.** The session ends (the bridge's `revoke`), it is not renewed in time, the person revokes it, the project is forgotten, or closed by the service that minted the token, or the session removed, or the service stops or restarts: its files are removed at the next start, then new ones written for the external sessions that stand. Removing a grant leaves the token valid with fewer grants.
 
 **What a stolen token gives.** The `agent` actor of one session: its current grants in its project until it ends. It cannot mint a token, change a grant or act as `person` or `local`. Only a token file's path reaches a process's environment, never the token. Under Codex, whose reads are not confined, an agent can read every token file and the service record; the record gives `local`, which is more than a token, so tokens add nothing before F03.
 
@@ -169,7 +172,7 @@ Every later pull request is tested against this list, with one canary harness th
 
 ### 10. What the project store must say
 
-Every consequential decision needs "the actor of that version". C02 provides, for each resource, who made its current version (actor, session, revision), not capped: the revision log keeps at most 100 references, and a revision of more than that, the migration for one, would leave most resources with no actor. The registry, which is in the data directory, is where closing and forgetting a project is announced (section 6, rule 3), and it resolves a version 1 integer without opening the project (section 7). F02 consumes both and defines the shape it consumes; the store's author is told before the route layer's tables merge.
+Every consequential decision needs "the actor of that version". C02 provides, for each resource, who made its current version (actor, session, revision), not capped: the revision log keeps at most 100 references, and a revision of more than that, the migration for one, would leave most resources with no actor. The registry already records a forget (section 6, rule 3) and resolves a version 1 integer without opening the project (section 7); F02 consumes both. The shape of the actor that F02 consumes is its own; the store's author is told before the route layer's tables merge.
 
 ### 11. The desktop secret
 
@@ -192,19 +195,29 @@ This record is Accepted before the first code pull request: it is reviewed, and 
 
 ## Alternatives
 
-| Alternative | Why not |
-| --- | --- |
-| `keyring`, through three backend classes | 25.7.0 still reads `KEYRING_PROPERTY_*` from the environment into a backend built directly, which can move where the item is kept or make it roam; the Windows backend persists for the enterprise by default; the macOS backend ignores the keychain it is given and deletes before it adds; its status codes cannot tell a refusal from a lock and there is no "no dialog"; and it brings eleven new packages, one of them a first release under two months old. |
-| Our own D-Bus code on Linux with the `plain` algorithm | The riskiest third of our own code, and it sends the secret over the session bus unencrypted. SecretStorage does both for two packages. |
-| No stored key | The person sets `ANTHROPIC_API_KEY` where Studio starts. It contradicts ADR 0001's allowance for anyone who does not live in a shell. It is the fallback if the platform stores wait. |
-| The environment as the key's route | Every command, hook and stdio MCP server inherits the key, and it lands in any transcript that prints an environment. Kept as a code path only. |
-| A file when there is no store | The criterion forbids it and the reading of section 1 depends on it. |
-| A signed, self-describing token | A token stands for current grants, so each call consults the service anyway; it adds a key to keep and a payload for an agent to read. |
-| Tokens that persist across a restart, with a hash and no secret in a file | A token captured while Studio is down would be live at the next start. |
-| `allow` for `local`'s new consequential operations | An agent under Codex can read the service record (ADR 0002, section 7) and then remove or export without anyone seeing it. `ask` puts it in front of the person, labelled `local`. |
-| A per-project `local` policy | It has no route, page or decision in 2.0. |
-| A choice of route that a person sees | Over-built: the person chooses a key, not a mechanism. |
-| Stored cloud secrets | Cloud keys have a far larger blast radius than one Anthropic key, and most cloud set-ups keep their secret in the person's own files, which the SDKs of `claude` read wherever it starts. |
+The page has the reasons in full.
+
+**`keyring` through three backend classes.** It reads `KEYRING_PROPERTY_*` from the environment, roams on Windows by default, ignores the macOS keychain it is given, and adds eleven packages.
+
+**Our own D-Bus code on Linux.** The riskiest third of our code, with the secret unencrypted on the bus; SecretStorage does it for one package.
+
+**No stored key.** It contradicts ADR 0001's allowance for anyone who does not live in a shell; it is the fallback if the platform stores wait.
+
+**The environment as the key's route.** Every command, hook and stdio MCP server inherits it. Kept as a code path only.
+
+**A file when there is no store.** The criterion forbids it.
+
+**A signed, self-describing token.** Each call consults the service anyway, so it adds only a key to keep and a payload for an agent to read.
+
+**Tokens that persist across a restart, with a hash and no secret in a file.** A token captured while Studio is down would be live at the next start. This is the reader's option that lost.
+
+**`allow` for `local`'s new consequential operations.** An agent under Codex can read the service record (ADR 0002, section 7) and remove or export unseen; `ask` puts it before the person.
+
+**A per-project `local` policy.** It has no route, page or decision in 2.0.
+
+**A choice of route that a person sees.** Over-built: the person chooses a key, not a mechanism.
+
+**Stored cloud secrets.** A far larger blast radius than one Anthropic key, and most cloud set-ups keep their secret in the person's own files.
 
 ## Open questions
 
