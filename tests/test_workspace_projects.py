@@ -21,6 +21,7 @@ from isd_studio.workspace.hazard import Hazard
 from isd_studio.workspace.installation import installation_id
 from isd_studio.workspace.lock import NotOwner, OwnerLock, read_owner
 from isd_studio.workspace.projectfile import (
+    ProjectFileError,
     create_layout,
     project_json,
     read_info,
@@ -1068,6 +1069,112 @@ def test_a_project_json_that_cannot_be_read_says_what_to_do_by_what_is_beside_it
     assert tree_digest(made.folder) == before
     project_json(made.folder).write_text(good, encoding="utf-8")  # the backup
     assert projects.open(made.folder).owner
+
+
+def cannot_use_permissions() -> bool:
+    return os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0)
+
+
+WORDS_THAT_SEND_A_PERSON_TO_DELETE = re.compile(
+    r"delet|remov|trash|restore|create the project", re.IGNORECASE
+)
+
+
+@pytest.mark.skipif(
+    cannot_use_permissions(), reason="needs an account that permissions bind"
+)
+@pytest.mark.parametrize("unreadable", [".isd", "project.json"])
+def test_a_project_this_account_cannot_read_is_not_advised_away(
+    projects: Projects, work: Path, unreadable: str
+) -> None:
+    """The reviewer's third case: ``.isd/`` with mode 000 and a store inside was told "this
+    folder never became a project: delete the .isd folder". A folder whose permissions came
+    from another account (a copy from another computer, a restore under another user ID)
+    looks like this and holds a real project."""
+    made = projects.create("lab", work)
+    commit(made)
+    projects.close()
+    target = made.folder / ".isd" if unreadable == ".isd" else project_json(made.folder)
+    target.chmod(0o000)
+    try:
+        asks: list[Callable[[], object]] = [
+            lambda: projects.open(made.folder),
+            lambda: projects.get(made.project_id),
+        ]
+        for ask in asks:
+            with pytest.raises(ProjectError) as refused:
+                ask()
+            message = str(refused.value)
+            assert "cannot be read" in message
+            assert "This account cannot read it" in message
+            assert "give the account access to the folder" in message
+            assert "open the project as the account that made it" in message
+            assert not WORDS_THAT_SEND_A_PERSON_TO_DELETE.search(
+                message.split("This account cannot read it")[1]
+            )
+    finally:
+        target.chmod(0o700 if unreadable == ".isd" else 0o600)
+    assert projects.open(made.folder).owner  # nothing was changed in it
+
+
+def test_an_isd_that_is_a_file_is_to_be_moved_aside_and_not_deleted(
+    projects: Projects, work: Path
+) -> None:
+    folder = work / "odd"
+    folder.mkdir()
+    (folder / ".isd").write_text("a file of the person's own")
+    before = tree_digest(folder)
+    with pytest.raises(ProjectError) as refused:
+        projects.open(folder)
+    message = str(refused.value)
+    assert "is not a folder" in message and "move it aside" in message
+    assert not WORDS_THAT_SEND_A_PERSON_TO_DELETE.search(message)
+    assert tree_digest(folder) == before and projects.entries() == []
+
+
+def test_any_other_error_on_reading_project_json_gives_no_advice(
+    projects: Projects, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    made = projects.create("lab", work)
+    projects.close()
+
+    def broken(folder: Path) -> object:
+        raise ProjectFileError(
+            f"{project_json(folder)} cannot be read: [Errno 5] Input/output error"
+        ) from OSError(errno.EIO, "Input/output error")
+
+    monkeypatch.setattr(project_module, "read_info", broken)
+    with pytest.raises(ProjectError) as refused:
+        projects.open(made.folder)
+    message = str(refused.value)
+    assert message.endswith("Input/output error")  # the error, and nothing after it
+    assert not WORDS_THAT_SEND_A_PERSON_TO_DELETE.search(message)
+
+
+def test_a_damaged_file_with_a_store_that_cannot_be_looked_at_gives_no_advice(
+    projects: Projects, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ "No store" is what ``lstat`` of the store says with ``FileNotFoundError``, and only
+    that: another error says nothing about whether there is one."""
+    made = projects.create("lab", work)
+    commit(made)
+    projects.close()
+    project_json(made.folder).write_text('{"uuid": "6f1e', encoding="utf-8")
+    store_file = made.folder / ".isd" / "studio.sqlite3"
+    real = os.lstat
+
+    def lstat(path: object, *args: object, **kwargs: object) -> os.stat_result:
+        if str(path) == str(store_file):
+            raise OSError(errno.EIO, "Input/output error")
+        return real(path, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(os, "lstat", lstat)
+    with pytest.raises(ProjectError) as refused:
+        projects.open(made.folder)
+    message = str(refused.value)
+    assert "cannot be read" in message
+    assert "never became a project" not in message and "restore" not in message
+    assert not WORDS_THAT_SEND_A_PERSON_TO_DELETE.search(message)
 
 
 # A registry that a newer Studio upgraded ------------------------------------------------------

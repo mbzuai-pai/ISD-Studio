@@ -206,15 +206,47 @@ def unique_folder(parent: Path, name: str) -> Path:
     raise ProjectError(f"No free folder name for {name!r} in {parent}")
 
 
-def _what_to_do_about(folder: Path) -> str:
-    """What the person does about a ``project.json`` that cannot be read, by what is in
-    ``.isd/``. On a file system without hard links the first one is written in place, and
-    a crash in the middle leaves it half written."""
-    if not os.path.lexists(folder / ISD_FOLDER / STORE_FILE):
+def _what_to_do_about(folder: Path, error: ProjectFileError) -> str | None:
+    """What the person does about a ``project.json`` that cannot be read, decided by *why*
+    it could not be, or None when nothing can be said.
+
+    - A file that was read and is damaged (not JSON, not an object, a key missing, or not a
+      regular file), or one that a crash left half written where there is no hard link to
+      write it through: by what is beside it, as before. With no store, which is when ``lstat``
+      of ``studio.sqlite3`` says there is none (``FileNotFoundError``), the folder never
+      became a project and its ``.isd`` can go. With one, the file is restored and not
+      deleted.
+    - A ``PermissionError``, on the file or on ``.isd/``: the file is whole, this account may
+      not read it, and the person is told that and nothing else. A folder whose permissions
+      came from another account (a copy from another computer, a restore under another user
+      ID) looks exactly like this and holds a real project.
+    - ``.isd`` that is not a folder: it may be a file of the person's own. Move it aside.
+    - Any other ``OSError``, and an ``lstat`` of the store that fails for another reason:
+      nothing is known, so nothing is advised.
+    """
+    cause = error.__cause__
+    if isinstance(cause, PermissionError):
+        return (
+            "This account cannot read it, so nothing here says whether this is a project: "
+            "give the account access to the folder, or open the project as the account "
+            "that made it"
+        )
+    if isinstance(cause, NotADirectoryError):
+        return (
+            f"{folder / ISD_FOLDER} is not a folder, and may be a file of yours: move it "
+            "aside and open the folder again"
+        )
+    if isinstance(cause, OSError):
+        return None
+    try:
+        os.lstat(folder / ISD_FOLDER / STORE_FILE)
+    except FileNotFoundError:
         return (
             "There is no project store beside it, so this folder never became a project: "
             "delete the .isd folder and create the project again"
         )
+    except OSError:
+        return None
     return (
         "A project store is beside it, so this is a project: restore project.json from a "
         "backup and do not delete it, because a folder with a store and no project.json "
@@ -594,7 +626,10 @@ class Projects:
         try:
             info = read_info(folder)
         except ProjectFileError as exc:
-            raise ProjectFileError(f"{exc}. {_what_to_do_about(folder)}") from exc
+            advice = _what_to_do_about(folder, exc)
+            raise ProjectFileError(
+                str(exc) if advice is None else f"{exc}. {advice}"
+            ) from exc
         if info is not None and info.newer:
             return self._open_newer(folder, info)
         try:
