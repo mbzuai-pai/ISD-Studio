@@ -495,14 +495,14 @@ class CodexSession:
         what the configuration names. The call is bounded: a runtime that is slow to
         answer must not hold the first message back.
         """
+        self._not_closing()  # a close that came while the process started ends this too
         try:
-            self._not_closing()
             result = await server.request(
                 "mcpServerStatus/list",
                 {"threadId": self.native_id},
                 timeout=MCP_STATUS_TIMEOUT,
             )
-        except (AdapterError, RpcError, RpcClosed, TimeoutError):
+        except (RpcError, RpcClosed, TimeoutError):
             return None
         data = result.get("data")
         if not isinstance(data, list):

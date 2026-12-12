@@ -190,6 +190,7 @@ class FakeCodex:
                 "started",
                 "command",
                 "helper",
+                "later",
             ) or not isinstance(pid, int):
                 continue
             if pid in self._adopted:

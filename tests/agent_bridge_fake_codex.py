@@ -52,6 +52,8 @@ until the process is closed or its time is up), ``commands`` (several at once), 
 A ``command`` step has the shapes Codex 0.160.1 showed that A02 and A04 had not met (the
 review of pull request 174 measured them with a real Codex):
 
+``later_group_after``
+    Seconds after which the command starts a program of its own in a group of its own.
 ``outlives_turn``
     The turn ends with the command still running; ``item/completed`` comes later, when the
     command exits, after ``turn/completed`` (a command that yielded).
@@ -723,10 +725,28 @@ class Server:
         return None
 
     def spawn(
-        self, seconds: float, event: str = "command"
+        self, seconds: float, event: str = "command", later_group_after: float = 0.0
     ) -> "subprocess.Popen[bytes]":
-        """A command that runs: a real child, in a session of its own, as Codex starts one."""
+        """A command that runs: a real child, in a session of its own, as Codex starts one.
+
+        With ``later_group_after`` the command starts a program of its own in a group of its
+        own after that many seconds, as a command that starts a daemon does, and logs it as
+        ``{"event": "later"}``.
+        """
         code = f"import time; time.sleep({seconds})"
+        if later_group_after:
+            state = os.environ["FAKE_CODEX_STATE"]
+            code = (
+                "import json, subprocess, sys, time\n"
+                f"time.sleep({later_group_after})\n"
+                "kid = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(3600)'],"
+                " start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,"
+                " stderr=subprocess.DEVNULL)\n"
+                f"with open({str(Path(state) / 'log.jsonl')!r}, 'a') as handle:\n"
+                "    handle.write(json.dumps({'event': 'later', 'pid': kid.pid,"
+                " 'time': time.time()}) + chr(10))\n"
+                f"time.sleep({seconds})\n"
+            )
         # its own pipes: one that held the app-server's output open would keep it from ending
         null = subprocess.DEVNULL
         if sys.platform == "win32":
@@ -771,7 +791,10 @@ class Server:
 
     async def command(self, turn_id: str, step: Json) -> str | None:
         item_id = f"exec-{new_id()[-8:]}"
-        child = self.spawn(float(step.get("seconds", 60)))
+        child = self.spawn(
+            float(step.get("seconds", 60)),
+            later_group_after=float(step.get("later_group_after", 0)),
+        )
         process_id = step.get("process_id", True)
         item = {
             "type": "commandExecution",

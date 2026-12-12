@@ -77,6 +77,38 @@ async def test_a_close_during_a_restart_ends_it_and_no_turn_starts_after_the_clo
 
 
 @scenario
+async def test_a_close_that_comes_when_the_restart_is_done_stops_the_message_before_turn_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The close arrives after the last check of the launch and before the message goes on:
+    # the message looks again, and turn/start is not sent.
+    fake, adapter, info, _stream = await opened(tmp_path)
+    try:
+        await adapter.configure(
+            info.session_id,
+            model=None,
+            reasoning_effort=None,
+            policy=ExecutionPolicy(preset="ask", network="on"),
+        )
+        session = adapter._sessions[info.session_id]
+        real = session._ensure_process
+        closing: list[asyncio.Future[None]] = []
+
+        async def then_close() -> None:
+            await real()
+            closing.append(asyncio.ensure_future(adapter.close(info.session_id)))
+            await asyncio.sleep(0)  # the close has begun: the session is closing
+
+        monkeypatch.setattr(session, "_ensure_process", then_close)
+        with pytest.raises(AdapterError):
+            await adapter.send(info.session_id, turn("go"))
+        await closing[0]
+        assert fake.received("turn/start") == []
+    finally:
+        cleanup(fake)
+
+
+@scenario
 async def test_a_message_after_a_close_is_refused(tmp_path: Path) -> None:
     fake, adapter, info, _stream = await opened(tmp_path)
     try:

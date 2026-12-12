@@ -319,3 +319,61 @@ async def test_a_stop_looks_once_at_the_process_table_before_it_closes_the_input
         assert not process_is_alive(child)
     finally:
         cleanup(fake)
+
+
+@scenario
+async def test_a_group_that_a_running_command_starts_after_its_turn_ended_is_a_command(
+    tmp_path: Path,
+) -> None:
+    # The command's item stays open across the end of its turn, so what it starts later is
+    # still what a command started: a command, not a helper.
+    fake, adapter, info, stream = await opened(tmp_path)
+    try:
+        fake.play(
+            {
+                "command": True,
+                "seconds": 60,
+                "outlives_turn": True,
+                "later_group_after": 1.5,
+            }
+        )
+        await adapter.send(info.session_id, turn("run it"))
+        await stream.kind("turn.ended")
+        await wait_until(lambda: bool(fake.events("later")), what="the later group")
+        later = int(fake.events("later")[0]["pid"])
+        await wait_until(
+            lambda: later in recorded_groups(adapter, info.session_id),
+            what="the record of the later group",
+        )
+        kinds = {g.pgid: g.kind for g in adapter.registry.commands(info.session_id)}
+        assert kinds[later] == COMMAND
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+@scenario
+async def test_a_stop_that_has_to_force_the_app_server_ends_the_running_command_too(
+    tmp_path: Path,
+) -> None:
+    # An app-server that ignores SIGTERM and a closed input is ended by force after the
+    # grace, and the group recorded for the command goes with it: before the close.
+    fake, adapter, info, stream = await opened(
+        tmp_path, environment=IGNORES, exit_grace=0.3
+    )
+    try:
+        fake.play({"command": True, "seconds": 60})
+        await adapter.send(info.session_id, turn("run it"))
+        await stream.kind("command.started")
+        await wait_until(lambda: bool(fake.events("command")), what="the command")
+        (child,) = children(fake)
+        await wait_until(
+            lambda: child in recorded_groups(adapter, info.session_id),
+            what="the record of the command's group",
+        )
+        await adapter.interrupt(info.session_id)
+        assert not process_is_alive(child)
+        assert adapter.registry.commands(info.session_id) == ()
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
