@@ -87,7 +87,18 @@ class LockUnavailable(OSError):
 
 class LockFileRefused(OSError):
     """``.isd/lock`` is not a file Studio may lock: a link, a pipe, a device, or a file with
-    other names. Nothing was written to it or through it. The message says what to do."""
+    other names. Nothing was written to it or through it. The message says what to do.
+
+    ``shared`` says it was refused for its other names, and ``holder`` who holds the lock on
+    it when someone does: the caller that knows what else the folder shares can say more.
+    """
+
+    def __init__(
+        self, message: str, *, shared: bool = False, holder: "Owner | None" = None
+    ) -> None:
+        super().__init__(message)
+        self.shared = shared
+        self.holder = holder
 
 
 def _close_in_child() -> None:
@@ -140,12 +151,24 @@ def _open(path: Path, flags: int) -> int:
         # truncated nothing, and writing the owner's text into it would write into a file
         # elsewhere. Not unlinked and made again: two services racing to do that could each
         # end up holding a different file.
-        os.close(descriptor)
+        try:
+            holder = _who_holds(descriptor)  # through the descriptor already opened
+        except LockUnavailable:
+            holder = None
+        finally:
+            os.close(descriptor)
         raise LockFileRefused(
-            f"{path} has other names on this disk, so it is not used as Studio's lock "
-            "file: another copy of this folder shares it, as a snapshot made with hard "
-            "links leaves it. Close the project wherever it is open, delete .isd/lock in "
-            "this folder, and open it again."
+            f"{path}: the lock file has other names on this disk, so it is not used as "
+            "Studio's lock file. A tool that links identical files leaves one that way, "
+            "and so does a copy of this folder made with hard links. "
+            + (
+                f"A Studio holds it ({holder}): close the project there, then delete "
+                if holder is not None
+                else "Delete "
+            )
+            + ".isd/lock in this folder, and open it again.",
+            shared=True,
+            holder=holder,
         )
     return descriptor
 
@@ -222,17 +245,25 @@ def read_owner(folder: Path) -> Owner | None:
     except FileNotFoundError:
         return None
     try:
-        for _ in range(_RETRIES):
-            if _try_lock(descriptor, shared=True):
-                _unlock(descriptor)
-                return None
-            text = _read_text(descriptor)
-            if text is not None:
-                return _owner(text)
-            time.sleep(_PAUSE)
-        return Owner()
+        return _who_holds(descriptor)
     finally:
         os.close(descriptor)
+
+
+def _who_holds(descriptor: int) -> Owner | None:
+    """Who holds the lock of the file open at ``descriptor``, or None when no one does.
+
+    A probe takes the lock shared for an instant, and reads the text only when it could not.
+    """
+    for _ in range(_RETRIES):
+        if _try_lock(descriptor, shared=True):
+            _unlock(descriptor)
+            return None
+        text = _read_text(descriptor)
+        if text is not None:
+            return _owner(text)
+        time.sleep(_PAUSE)
+    return Owner()
 
 
 def _read_text(descriptor: int) -> bytes | None:

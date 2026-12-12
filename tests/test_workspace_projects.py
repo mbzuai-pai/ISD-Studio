@@ -750,8 +750,8 @@ def test_a_lock_file_shared_with_another_copy_is_refused_and_says_what_to_do(
     message = str(refused.value)
     assert not isinstance(refused.value, NotOwner)
     assert message.count(str(lock_file)) == 1  # the file is named once
-    assert "another copy of this folder" in message and "hard links" in message
-    assert "delete .isd/lock in this folder" in message and "open it again" in message
+    assert "the lock file has other names on this disk" in message
+    assert "Delete .isd/lock in this folder, and open it again" in message
     assert tree_digest(snapshot) == before  # nothing written, nothing made
     # The original shares the file as much as the snapshot does, and is refused the same
     # way until one of the two names goes: the message is right for either folder.
