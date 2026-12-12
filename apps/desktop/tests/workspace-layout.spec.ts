@@ -1,0 +1,797 @@
+import { expect, test } from "@playwright/test";
+import {
+	BREAKPOINTS,
+	DEFAULT_LAYOUT,
+	f6Order,
+	HEIGHTS,
+	type Hosted,
+	NOTHING_HOSTED,
+	nextRegion,
+	normalized,
+	resized,
+	type ShownLayout,
+	SIZES,
+	type StoredLayout,
+	shownLayout,
+	sizeOf,
+} from "../src/workspace/layout";
+import { fitStatusItems, type StatusMeasure } from "../src/workspace/status";
+import {
+	layoutKey,
+	readLayout,
+	resetLayout,
+	type StorageLike,
+	writeLayout,
+} from "../src/workspace/storage";
+
+// The layout model of the workspace shell (docs/design/design-system.md, section 4). It is pure, so these tests call it
+// and load nothing else: no page, no browser.
+
+const everything: Hosted = {
+	sidebar: true,
+	inspector: true,
+	dock: true,
+	agent: true,
+};
+const at = (
+	width: number,
+	height: number,
+	stored: Partial<StoredLayout> = {},
+	hosted: Hosted = everything,
+): ShownLayout =>
+	shownLayout({ width, height }, { ...DEFAULT_LAYOUT, ...stored }, hosted);
+
+// A storage that is a plain object, so that the module is tested without a browser.
+function memory(): StorageLike & { map: Map<string, string> } {
+	const map = new Map<string, string>();
+	return {
+		map,
+		getItem: (key) => map.get(key) ?? null,
+		setItem: (key, value) => void map.set(key, String(value)),
+		removeItem: (key) => void map.delete(key),
+	};
+}
+
+test.describe("the five windows of the table", () => {
+	test("1360 × 860, the new default: wide, canvas 664, and the inspector pushes so that the viewer keeps 364", () => {
+		const shown = at(1360, 860, { inspectorOpen: true });
+		expect(shown.band).toBe("wide");
+		expect(shown.rail.width).toBe(48);
+		expect(shown.sidebar).toMatchObject({ placement: "docked", width: 248 });
+		expect(shown.agent).toMatchObject({ placement: "docked", width: 400 });
+		expect(shown.canvas.width).toBe(664);
+		expect(shown.inspector).toMatchObject({
+			placement: "docked",
+			pushes: true,
+			width: 300,
+		});
+		expect(shown.viewerWidth).toBe(364);
+	});
+
+	test("1280 × 800: wide, canvas 584, and the inspector opens over the viewer's body", () => {
+		const shown = at(1280, 800, { inspectorOpen: true });
+		expect(shown.band).toBe("wide");
+		expect(shown.canvas.width).toBe(584);
+		expect(shown.inspector).toMatchObject({
+			placement: "docked",
+			pushes: false,
+		});
+		expect(shown.viewerWidth).toBe(584);
+	});
+
+	test("960 × 1080, half of a 1920 screen: medium, the sidebar a sheet, canvas 512, agent panel 400", () => {
+		const shown = at(960, 1080);
+		expect(shown.band).toBe("medium");
+		expect(shown.sidebar.placement).toBe("sheet");
+		expect(shown.sidebar.takes).toBe(0);
+		expect(shown.canvas.width).toBe(512);
+		expect(shown.agent).toMatchObject({ placement: "docked", width: 400 });
+	});
+
+	test("900 × 640, the version 1 default: medium, canvas 480, the agent panel gives way to 372 and is 576 high", () => {
+		const shown = at(900, 640);
+		expect(shown.band).toBe("medium");
+		expect(shown.canvas.width).toBe(480);
+		expect(shown.agent).toMatchObject({ width: 372, height: 576 });
+		expect(shown.agent.short).toBe(false);
+	});
+
+	test("720 × 900, half of a 1440 screen: narrow, one main region at a time, canvas 672", () => {
+		const shown = at(720, 900);
+		expect(shown.band).toBe("narrow");
+		expect(shown.rail).toMatchObject({ shown: true, folded: false, width: 48 });
+		expect(shown.canvas.width).toBe(672);
+		expect(shown.main).toBe("canvas");
+		expect(shown.agent.placement).toBe("closed");
+		// The sidebar, the inspector and the dock open as sheets.
+		expect(shown.sidebar.placement).toBe("sheet");
+		expect(shown.inspector.placement).toBe("sheet");
+		expect(shown.dock.placement).toBe("sheet");
+	});
+});
+
+test.describe("the give-way order", () => {
+	test("the sidebar gives way first, the agent panel second, each down to its minimum, and the canvas keeps 480", () => {
+		const stored = { sidebarWidth: 400, agentWidth: 640 };
+		// Room for everything: 1360 − 48 − 400 − 640 = 272 is too little for the canvas, so something must give. The sidebar
+		// goes first, all the way to 200, and the agent panel then gives what is still missing.
+		const tight = at(1180, 800, stored);
+		expect(tight.canvas.width).toBe(SIZES.canvasMin);
+		expect(tight.sidebar.takes).toBe(SIZES.sidebar.min);
+		expect(tight.agent.takes).toBe(1180 - 48 - 200 - 480);
+		// A window that needs less: the sidebar alone gives, and the agent panel keeps what it was given.
+		const some = at(1200, 800, { sidebarWidth: 400, agentWidth: 400 });
+		expect(some.canvas.width).toBe(SIZES.canvasMin);
+		expect(some.agent.takes).toBe(400);
+		expect(some.sidebar.takes).toBe(1200 - 48 - 400 - 480);
+		expect(some.sidebar.takes).toBeGreaterThan(SIZES.sidebar.min);
+	});
+
+	test("what is stored is not changed, and comes back when the window grows", () => {
+		const stored: StoredLayout = {
+			...DEFAULT_LAYOUT,
+			sidebarWidth: 320,
+			agentWidth: 520,
+		};
+		const before = JSON.stringify(stored);
+		const small = shownLayout({ width: 1200, height: 800 }, stored, everything);
+		expect(small.sidebar.takes).toBeLessThan(320);
+		expect(JSON.stringify(stored)).toBe(before);
+		const big = shownLayout({ width: 1900, height: 1000 }, stored, everything);
+		expect(big.sidebar.takes).toBe(320);
+		expect(big.agent.takes).toBe(520);
+		// Back and forth in steps gives the same sizes at the same windows, whatever came before.
+		for (const width of [1900, 1200, 1500, 1200, 1900]) {
+			const now = shownLayout({ width, height: 800 }, stored, everything);
+			expect(now).toEqual(
+				shownLayout({ width, height: 800 }, stored, everything),
+			);
+		}
+	});
+
+	test("the agent panel gives way in the medium layout alone, down to 340 at 868", () => {
+		expect(at(868, 700).agent.width).toBe(340);
+		expect(at(868, 700).canvas.width).toBe(480);
+		expect(at(868, 700, { agentWidth: 640 }).agent.width).toBe(340);
+		expect(at(1100, 700, { agentWidth: 640 }).agent.width).toBe(
+			1100 - 48 - 480,
+		);
+	});
+
+	test("in every window the canvas keeps 480 beside what is docked and no region is wider than its range or than what is stored", () => {
+		const hostings: Hosted[] = [];
+		for (let bits = 0; bits < 16; bits++)
+			hostings.push({
+				sidebar: Boolean(bits & 1),
+				inspector: Boolean(bits & 2),
+				dock: Boolean(bits & 4),
+				agent: Boolean(bits & 8),
+			});
+		const storedLayouts: Partial<StoredLayout>[] = [
+			{},
+			{
+				sidebarWidth: 400,
+				agentWidth: 640,
+				inspectorOpen: true,
+				dockOpen: true,
+			},
+			{
+				sidebarWidth: 200,
+				agentWidth: 340,
+				agentSide: "left",
+				dockOpen: true,
+				dockHeight: 900,
+			},
+			{ sidebarOpen: false, agentOpen: false },
+			{ main: "agent", inspectorOpen: true },
+		];
+		// Plain loops that collect what is wrong: tens of thousands of windows are checked, and an assertion for each would
+		// take minutes.
+		const wrong: string[] = [];
+		const check = (ok: boolean, what: string, label: string) => {
+			if (!ok && wrong.length < 10) wrong.push(`${what}: ${label}`);
+		};
+		let windows = 0;
+		for (const hosted of hostings)
+			for (const stored of storedLayouts)
+				for (let width = 320; width <= 2000; width += 13)
+					for (const height of [256, 512, 640, 860, 1200]) {
+						windows += 1;
+						const shown = at(width, height, stored, hosted);
+						const label = JSON.stringify({ width, height, hosted, stored });
+						if (shown.band !== "narrow") {
+							if (shown.sidebar.takes > 0 || shown.agent.takes > 0)
+								check(
+									shown.canvas.width >= SIZES.canvasMin,
+									"canvas keeps 480",
+									label,
+								);
+							// The widths of the side-by-side layouts add up to the window.
+							check(
+								shown.rail.width +
+									shown.sidebar.takes +
+									shown.canvas.width +
+									shown.agent.takes ===
+									width,
+								"widths add up",
+								label,
+							);
+						} else
+							check(
+								shown.canvas.width === width - shown.rail.width,
+								"main region",
+								label,
+							);
+						for (const region of ["sidebar", "agent"] as const) {
+							const r = shown[region];
+							if (r.placement === "docked" && shown.band !== "narrow")
+								check(
+									r.width >= SIZES[region].min && r.width <= SIZES[region].max,
+									`${region} in range`,
+									label,
+								);
+						}
+						check(shown.canvas.height >= 0, "height", label);
+						check(shown.dock.takes <= shown.columnHeight, "dock fits", label);
+					}
+		expect(windows).toBeGreaterThan(50_000);
+		expect(wrong).toEqual([]);
+	});
+});
+
+test.describe("every boundary", () => {
+	test("1180 is the first wide window and 1179 the last medium one", () => {
+		expect(BREAKPOINTS.wide).toBe(1180);
+		expect(at(1180, 800).band).toBe("wide");
+		expect(at(1180, 800).sidebar.placement).toBe("docked");
+		// At 1180 the canvas has 484 with the defaults: 48 + 248 + 400 + 484.
+		expect(at(1180, 800).canvas.width).toBe(484);
+		expect(at(1179, 800).band).toBe("medium");
+		expect(at(1179, 800).sidebar.placement).toBe("sheet");
+	});
+
+	test("868 is the first medium window and 867 the last narrow one", () => {
+		expect(BREAKPOINTS.medium).toBe(868);
+		expect(at(868, 800).band).toBe("medium");
+		expect(at(868, 800).agent.placement).toBe("docked");
+		expect(at(867, 800).band).toBe("narrow");
+		expect(at(867, 800).agent.placement).toBe("closed");
+	});
+
+	test("720 keeps the rail and 719 folds it into a menu button", () => {
+		expect(BREAKPOINTS.railFolds).toBe(720);
+		expect(at(720, 800).rail).toMatchObject({ shown: true, folded: false });
+		expect(at(719, 800).rail).toMatchObject({
+			shown: false,
+			folded: true,
+			width: 0,
+		});
+		// Folded, the main region has the whole window.
+		expect(at(719, 800).canvas.width).toBe(719);
+		// Wide and medium windows are never folded.
+		expect(at(868, 800).rail.folded).toBe(false);
+	});
+
+	test("the agent panel is short below 480 px of height and the canvas below 360, values the frame exposes to what it hosts", () => {
+		expect(HEIGHTS).toEqual({ agentShort: 480, canvasShort: 360 });
+		const chrome = SIZES.topbarHeight + SIZES.statusHeight;
+		expect(at(1360, chrome + 479).agent).toMatchObject({
+			height: 479,
+			short: true,
+		});
+		expect(at(1360, chrome + 480).agent).toMatchObject({
+			height: 480,
+			short: false,
+		});
+		expect(at(1360, chrome + 359).canvas).toMatchObject({
+			height: 359,
+			short: true,
+		});
+		expect(at(1360, chrome + 360).canvas).toMatchObject({
+			height: 360,
+			short: false,
+		});
+		// An open dock takes from the canvas and nothing else: the agent panel keeps the column's whole height.
+		const docked = at(1360, 860, { dockOpen: true });
+		expect(docked.canvas.height).toBe(860 - chrome - 240);
+		expect(docked.agent.height).toBe(860 - chrome);
+		// At 900 × 640 the panel is 576 high and not short; with the dock open the canvas is 336 and is.
+		expect(at(900, 640, { dockOpen: true }).canvas).toMatchObject({
+			height: 336,
+			short: true,
+		});
+	});
+
+	test("the dock is at least 120 and at most 60 % of the column", () => {
+		expect(at(1360, 860, { dockOpen: true, dockHeight: 10 }).dock.height).toBe(
+			120,
+		);
+		expect(
+			at(1360, 860, { dockOpen: true, dockHeight: 9000 }).dock.height,
+		).toBe(Math.floor((860 - 64) * 0.6));
+		expect(at(1360, 860, { dockOpen: true }).dock.limits).toEqual({
+			min: 120,
+			max: Math.floor((860 - 64) * 0.6),
+		});
+	});
+
+	test("the inspector pushes while the viewer keeps 360 and not a pixel less", () => {
+		// 960: canvas 512; a 152 px inspector is not offered, so find the window where canvas − 300 is 360.
+		const exact = at(1360 - 4, 860, { inspectorOpen: true });
+		expect(exact.canvas.width).toBe(660);
+		expect(exact.viewerWidth).toBe(360);
+		expect(exact.inspector.pushes).toBe(true);
+		const less = at(1360 - 5, 860, { inspectorOpen: true });
+		expect(less.canvas.width).toBe(659);
+		expect(less.inspector.pushes).toBe(false);
+		expect(less.viewerWidth).toBe(659);
+	});
+
+	test("a split is offered while each of two groups keeps 320 px", () => {
+		expect(at(1360, 860).splitOffered).toBe(true);
+		expect(at(1280, 800).splitOffered).toBe(false);
+		// The inspector that pushes takes from the viewer, so it takes the split too.
+		expect(at(1360, 860, { inspectorOpen: true }).splitOffered).toBe(false);
+		expect(at(720, 900).splitOffered).toBe(true);
+	});
+
+	test("the top bar and the status bar change at their widths", () => {
+		expect(at(1360, 860).topbar).toMatchObject({
+			tier: "full",
+			switch: false,
+			searchAsButton: false,
+		});
+		expect(at(867, 800).topbar).toMatchObject({
+			tier: "switch",
+			switch: true,
+			searchAsButton: true,
+		});
+		expect(at(559, 800).topbar.tier).toBe("compact");
+		expect(at(560, 800).topbar.tier).toBe("switch");
+		expect(at(399, 800).topbar.projectAsIcon).toBe(true);
+		expect(at(400, 800).topbar.projectAsIcon).toBe(false);
+		expect(at(479, 800).status.iconsOnly).toBe(true);
+		expect(at(480, 800).status.iconsOnly).toBe(false);
+	});
+});
+
+test.describe("a region with no view", () => {
+	test("takes no room and has no toggle: with nothing hosted the canvas has the whole window", () => {
+		for (const size of [
+			[1360, 860],
+			[960, 1080],
+			[720, 900],
+			[640, 512],
+		]) {
+			const shown = at(
+				size[0],
+				size[1],
+				{ inspectorOpen: true, dockOpen: true },
+				NOTHING_HOSTED,
+			);
+			expect(shown.canvas.width).toBe(size[0]);
+			expect(shown.canvas.height).toBe(size[1] - 64);
+			for (const region of ["sidebar", "agent", "inspector", "dock"] as const)
+				expect(shown[region].placement).toBe("none");
+			expect(shown.rail).toMatchObject({
+				offered: false,
+				shown: false,
+				folded: false,
+				width: 0,
+			});
+			expect(shown.topbar.switch).toBe(false);
+		}
+	});
+
+	test("each region that is not hosted is the only one that is missing, and the sums still hold", () => {
+		const without = (region: keyof Hosted) => ({
+			...everything,
+			[region]: false,
+		});
+		const noSidebar = at(1360, 860, {}, without("sidebar"));
+		expect(noSidebar.rail.width).toBe(0);
+		expect(noSidebar.canvas.width).toBe(1360 - 400);
+		expect(noSidebar.sidebar.placement).toBe("none");
+		const noAgent = at(1360, 860, {}, without("agent"));
+		expect(noAgent.canvas.width).toBe(1360 - 48 - 248);
+		expect(noAgent.agent.placement).toBe("none");
+		const noDock = at(1360, 860, { dockOpen: true }, without("dock"));
+		expect(noDock.canvas.height).toBe(860 - 64);
+		const noInspector = at(
+			1360,
+			860,
+			{ inspectorOpen: true },
+			without("inspector"),
+		);
+		expect(noInspector.inspector.placement).toBe("none");
+		expect(noInspector.viewerWidth).toBe(664);
+		// Narrow, with no agent panel: there is only the canvas, and no switch.
+		const narrow = at(700, 800, { main: "agent" }, without("agent"));
+		expect(narrow.main).toBe("canvas");
+		expect(narrow.topbar.switch).toBe(false);
+		expect(narrow.canvas.hidden).toBe(false);
+	});
+
+	test("a region that is closed takes no room, and toggles come back with the same sizes", () => {
+		const closed = at(1360, 860, { sidebarOpen: false, agentOpen: false });
+		expect(closed.sidebar.placement).toBe("closed");
+		expect(closed.agent.placement).toBe("closed");
+		expect(closed.canvas.width).toBe(1360 - 48);
+		const open = at(1360, 860, { sidebarOpen: true, agentOpen: true });
+		expect(open.canvas.width).toBe(664);
+	});
+});
+
+test.describe("below 868: one main region at a time", () => {
+	test("the region that is not shown is kept, and the switch says which shows", () => {
+		const canvas = at(760, 800, { main: "canvas" });
+		expect(canvas.main).toBe("canvas");
+		expect(canvas.canvas.hidden).toBe(false);
+		expect(canvas.agent).toMatchObject({ placement: "closed", takes: 0 });
+		const agent = at(760, 800, { main: "agent" });
+		expect(agent.main).toBe("agent");
+		expect(agent.canvas.hidden).toBe(true);
+		expect(agent.agent).toMatchObject({ placement: "docked", width: 760 - 48 });
+		// A window that grows past 868 shows both.
+		expect(at(900, 800, { main: "agent" }).canvas.hidden).toBe(false);
+		expect(at(900, 800, { main: "agent" }).main).toBe("canvas");
+	});
+
+	test("a sheet is never wider than the main region", () => {
+		expect(at(320, 600).sidebar).toMatchObject({
+			placement: "sheet",
+			width: 248,
+		});
+		expect(at(240, 600).sidebar.width).toBe(240);
+		expect(at(700, 800).sidebar.width).toBe(248);
+	});
+});
+
+test.describe("the agent panel on the left", () => {
+	test("has the same widths and comes before the sidebar in the order of F6", () => {
+		const right = at(1360, 860);
+		const left = at(1360, 860, { agentSide: "left" });
+		expect(left.canvas.width).toBe(right.canvas.width);
+		expect(left.agent).toMatchObject({ side: "left", width: 400 });
+		expect(f6Order(right)).toEqual([
+			"topbar",
+			"sidebar",
+			"canvas",
+			"agent",
+			"status",
+		]);
+		expect(f6Order(left)).toEqual([
+			"topbar",
+			"agent",
+			"sidebar",
+			"canvas",
+			"status",
+		]);
+		// Below 868 the agent panel is a main region and is visited in its turn.
+		expect(f6Order(at(700, 800, { agentSide: "left", main: "agent" }))).toEqual(
+			["topbar", "agent", "status"],
+		);
+	});
+});
+
+test.describe("F6", () => {
+	test("visits the visible regions in reading order: top bar, sidebar, canvas, inspector, dock, agent panel, status bar", () => {
+		const all = at(1360, 860, { inspectorOpen: true, dockOpen: true });
+		expect(f6Order(all)).toEqual([
+			"topbar",
+			"sidebar",
+			"canvas",
+			"inspector",
+			"dock",
+			"agent",
+			"status",
+		]);
+		// A region that is closed, not hosted, or a sheet is not visited.
+		expect(f6Order(at(1360, 860))).toEqual([
+			"topbar",
+			"sidebar",
+			"canvas",
+			"agent",
+			"status",
+		]);
+		expect(f6Order(at(960, 860))).toEqual([
+			"topbar",
+			"canvas",
+			"agent",
+			"status",
+		]);
+		expect(f6Order(at(1360, 860, {}, NOTHING_HOSTED))).toEqual([
+			"topbar",
+			"canvas",
+			"status",
+		]);
+		expect(f6Order(at(700, 800))).toEqual(["topbar", "canvas", "status"]);
+	});
+
+	test("goes on and back, and wraps at the ends", () => {
+		const order = f6Order(at(1360, 860));
+		expect(nextRegion(order, "topbar", false)).toBe("sidebar");
+		expect(nextRegion(order, "status", false)).toBe("topbar");
+		expect(nextRegion(order, "topbar", true)).toBe("status");
+		expect(nextRegion(order, "canvas", true)).toBe("sidebar");
+		// From outside every region: the first, or the last.
+		expect(nextRegion(order, null, false)).toBe("topbar");
+		expect(nextRegion(order, null, true)).toBe("status");
+		expect(nextRegion(order, "inspector", false)).toBe("topbar");
+	});
+});
+
+test.describe("sizes the person sets", () => {
+	test("a divider moved in a squeezed window changes the stored size by what the person moved, not by what the window took", () => {
+		// At 900 the agent panel is stored at 400 and shown at 372. A person who drags it 20 px bigger has asked for 420: that
+		// is stored, and the window still shows 372.
+		const shown = at(900, 640);
+		expect(shown.agent.width).toBe(372);
+		const bigger = resized("agent", 400, 20);
+		expect(bigger).toBe(420);
+		expect(at(900, 640, { agentWidth: bigger }).agent.width).toBe(372);
+		// Smaller by 40 is stored as 360, and the window now shows it.
+		const smaller = resized("agent", 400, -40);
+		expect(smaller).toBe(360);
+		expect(at(900, 640, { agentWidth: smaller }).agent.width).toBe(360);
+		// Never from the shown size: a move from 400 by −10 is 390, and not 362.
+		expect(resized("agent", 400, -10)).toBe(390);
+	});
+
+	test("every size stays in its range", () => {
+		expect(resized("sidebar", 248, -1000)).toBe(200);
+		expect(resized("sidebar", 248, 1000)).toBe(400);
+		expect(resized("agent", 400, -1000)).toBe(340);
+		expect(resized("agent", 400, 1000)).toBe(640);
+		expect(resized("inspector", 300, -1000)).toBe(260);
+		expect(resized("inspector", 300, 1000)).toBe(420);
+		expect(resized("dock", 240, -1000, 796)).toBe(120);
+		expect(resized("dock", 240, 1000, 796)).toBe(477);
+		expect(sizeOf("agent", "min")).toBe(340);
+		expect(sizeOf("agent", "default")).toBe(400);
+		expect(sizeOf("agent", "max")).toBe(640);
+		expect(sizeOf("dock", "max", 796)).toBe(477);
+	});
+
+	test("the divider's limits are what the window lets it reach", () => {
+		// At 900 the canvas has nothing to spare and the sidebar is a sheet: the agent panel cannot grow.
+		expect(at(900, 640).agent.limits).toEqual({ min: 340, max: 372 });
+		// Wide: the agent panel can grow into the canvas's slack and what the sidebar can give.
+		const wide = at(1360, 860);
+		expect(wide.agent.limits.max).toBe(
+			Math.min(640, 400 + (664 - 480) + (248 - 200)),
+		);
+		expect(wide.sidebar.limits.max).toBe(Math.min(400, 248 + (664 - 480)));
+		expect(wide.sidebar.limits.min).toBe(200);
+	});
+});
+
+test.describe("the stored layout", () => {
+	const custom: StoredLayout = {
+		...DEFAULT_LAYOUT,
+		sidebarWidth: 300,
+		agentWidth: 500,
+		inspectorWidth: 360,
+		dockHeight: 200,
+		sidebarOpen: false,
+		agentOpen: true,
+		inspectorOpen: true,
+		dockOpen: true,
+		agentSide: "left",
+		main: "agent",
+		sidebarView: "tools",
+		dockView: "jobs",
+	};
+
+	test("round trip: what is written is what is read, under the key of the project", () => {
+		const storage = memory();
+		writeLayout("p1", custom, storage);
+		expect([...storage.map.keys()]).toEqual(["isd.layout.v2:p1"]);
+		expect(layoutKey("p1")).toBe("isd.layout.v2:p1");
+		expect(readLayout("p1", storage)).toEqual(custom);
+		expect(
+			JSON.parse(storage.map.get("isd.layout.v2:p1") as string).version,
+		).toBe(1);
+	});
+
+	test("one project's layout never shows in another", () => {
+		const storage = memory();
+		writeLayout("p1", custom, storage);
+		expect(readLayout("p2", storage)).toEqual(DEFAULT_LAYOUT);
+		writeLayout(
+			"p2",
+			{ ...custom, agentSide: "right", sidebarWidth: 210 },
+			storage,
+		);
+		expect(readLayout("p1", storage)).toEqual(custom);
+		expect(readLayout("p2", storage).sidebarWidth).toBe(210);
+		// A key that is a prefix of another is another project.
+		expect(readLayout("p", storage)).toEqual(DEFAULT_LAYOUT);
+	});
+
+	test("a damaged value gives the defaults", () => {
+		for (const raw of [
+			"",
+			"{",
+			"not json",
+			"null",
+			"[]",
+			"42",
+			'"text"',
+			"true",
+		]) {
+			const storage = memory();
+			storage.setItem(layoutKey("p"), raw);
+			expect(readLayout("p", storage), raw).toEqual(DEFAULT_LAYOUT);
+		}
+	});
+
+	test("an older or newer version is ignored and the defaults are used", () => {
+		for (const version of [0, 2, 99, "1", null, undefined]) {
+			const storage = memory();
+			storage.setItem(layoutKey("p"), JSON.stringify({ ...custom, version }));
+			expect(readLayout("p", storage), String(version)).toEqual(DEFAULT_LAYOUT);
+		}
+		const storage = memory();
+		const { version: _gone, ...without } = custom;
+		storage.setItem(layoutKey("p"), JSON.stringify(without));
+		expect(readLayout("p", storage)).toEqual(DEFAULT_LAYOUT);
+	});
+
+	test("sizes out of their ranges are clamped when read, and other fields that are wrong take their default", () => {
+		const storage = memory();
+		storage.setItem(
+			layoutKey("p"),
+			JSON.stringify({
+				version: 1,
+				sidebarWidth: 5000,
+				agentWidth: -4,
+				inspectorWidth: "wide",
+				dockHeight: 3,
+				sidebarOpen: "yes",
+				agentOpen: false,
+				agentSide: "top",
+				main: 7,
+				sidebarView: 12,
+			}),
+		);
+		expect(readLayout("p", storage)).toEqual({
+			...DEFAULT_LAYOUT,
+			sidebarWidth: 400,
+			agentWidth: 340,
+			inspectorWidth: 300,
+			dockHeight: 120,
+			agentOpen: false,
+		});
+		expect(normalized({ agentWidth: Number.NaN }).agentWidth).toBe(400);
+		expect(
+			normalized({ agentWidth: Number.POSITIVE_INFINITY }).agentWidth,
+		).toBe(400);
+	});
+
+	test("what is read can always be drawn: every value gives a layout inside the ranges", () => {
+		for (const sidebarWidth of [-1e9, 0, 199, 200, 248, 400, 401, 1e9])
+			for (const agentWidth of [-1e9, 339, 340, 640, 641, 1e9]) {
+				const storage = memory();
+				storage.setItem(
+					layoutKey("p"),
+					JSON.stringify({ version: 1, sidebarWidth, agentWidth }),
+				);
+				const read = readLayout("p", storage);
+				expect(read.sidebarWidth).toBeGreaterThanOrEqual(200);
+				expect(read.sidebarWidth).toBeLessThanOrEqual(400);
+				expect(read.agentWidth).toBeGreaterThanOrEqual(340);
+				expect(read.agentWidth).toBeLessThanOrEqual(640);
+			}
+	});
+
+	test("Reset layout forgets one project's layout and no other", () => {
+		const storage = memory();
+		writeLayout("p1", custom, storage);
+		writeLayout("p2", custom, storage);
+		expect(resetLayout("p1", storage)).toEqual(DEFAULT_LAYOUT);
+		expect(readLayout("p1", storage)).toEqual(DEFAULT_LAYOUT);
+		expect(readLayout("p2", storage)).toEqual(custom);
+	});
+
+	test("storage that is missing or fails does not break the window", () => {
+		expect(readLayout("p", null)).toEqual(DEFAULT_LAYOUT);
+		expect(() => writeLayout("p", custom, null)).not.toThrow();
+		const failing: StorageLike = {
+			getItem: () => {
+				throw new Error("blocked");
+			},
+			setItem: () => {
+				throw new Error("full");
+			},
+			removeItem: () => {
+				throw new Error("blocked");
+			},
+		};
+		expect(readLayout("p", failing)).toEqual(DEFAULT_LAYOUT);
+		expect(() => writeLayout("p", custom, failing)).not.toThrow();
+		expect(() => resetLayout("p", failing)).not.toThrow();
+	});
+});
+
+test.describe("the status bar's narrowing", () => {
+	const items: StatusMeasure[] = [
+		{ id: "service", order: 0, width: 80 },
+		{ id: "jobs", order: 1, width: 70 },
+		{ id: "requests", order: 2, width: 90 },
+		{ id: "runtime", order: 3, width: 150 },
+		{ id: "permissions", order: 4, width: 110 },
+		{ id: "network", order: 5, width: 100 },
+	];
+	const total = items.reduce((sum, item) => sum + item.width, 0) + 5 * 12;
+
+	test("everything fits in a wide bar and nothing is in More", () => {
+		expect(fitStatusItems(total, items, 12, 56)).toEqual({
+			visible: [
+				"service",
+				"jobs",
+				"requests",
+				"runtime",
+				"permissions",
+				"network",
+			],
+			more: [],
+		});
+	});
+
+	test("items leave in the order network, permissions, runtime, jobs, into More", () => {
+		const fit = (width: number) => fitStatusItems(width, items, 12, 56);
+		// The narrowest bar at which each count of items has left: the width that just fits what is left, beside "More".
+		const leftOf = (ids: string[]) =>
+			ids.reduce(
+				(sum, id) => sum + (items.find((i) => i.id === id)?.width ?? 0),
+				0,
+			) +
+			12 * ids.length +
+			56;
+		const steps: [string[], string[]][] = [
+			[["network"], ["service", "jobs", "requests", "runtime", "permissions"]],
+			[
+				["network", "permissions"],
+				["service", "jobs", "requests", "runtime"],
+			],
+			[
+				["network", "permissions", "runtime"],
+				["service", "jobs", "requests"],
+			],
+			[
+				["network", "permissions", "runtime", "jobs"],
+				["service", "requests"],
+			],
+		];
+		for (const [more, visible] of steps) {
+			expect(fit(leftOf(visible)).more).toEqual(
+				// Items keep their own order inside More.
+				items.filter((i) => more.includes(i.id)).map((i) => i.id),
+			);
+			expect(fit(leftOf(visible) - 1).more.length).toBeGreaterThan(
+				more.length - 1,
+			);
+		}
+		// One pixel too few for everything: the network goes first.
+		expect(fit(total - 1).more).toEqual(["network"]);
+		// The requests waiting and the service's state always stay, however narrow the bar.
+		expect(fit(10).visible).toEqual(["service", "requests"]);
+		expect(fit(10).more).toEqual(["jobs", "runtime", "permissions", "network"]);
+	});
+
+	test("the items keep their own order when some are in More", () => {
+		const shuffled = [
+			items[3],
+			items[0],
+			items[5],
+			items[2],
+			items[4],
+			items[1],
+		];
+		expect(fitStatusItems(300, shuffled, 12, 56).visible).toEqual([
+			"service",
+			"requests",
+		]);
+	});
+});
