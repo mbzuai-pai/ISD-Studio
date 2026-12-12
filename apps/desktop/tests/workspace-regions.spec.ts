@@ -421,6 +421,51 @@ test.describe("F6 and Shift+F6", () => {
 		]);
 	});
 
+	test("a region with no element is not a stop: on Start, with the inspector left open, F6 goes all the way round", async ({
+		page,
+	}) => {
+		await openShell(page, {
+			width: 1360,
+			height: 860,
+			holds: "start",
+			stored: { [layoutKey("alpha")]: { version: 1, inspectorOpen: true } },
+		});
+		// The inspector is open in storage and has nowhere to be drawn: there is no viewer.
+		await expect(region(page, "inspector")).toHaveCount(0);
+		await page.evaluate(() =>
+			(document.activeElement as HTMLElement | null)?.blur(),
+		);
+		const around = ["topbar", "sidebar", "canvas", "agent", "status"];
+		expect(await visit(page, 7)).toEqual([...around, "topbar", "sidebar"]);
+		expect(await visit(page, 7, "Shift+F6")).toEqual([
+			"topbar",
+			"status",
+			"agent",
+			"canvas",
+			"sidebar",
+			"topbar",
+			"status",
+		]);
+		// With a viewer open the inspector is a stop again.
+		await openShell(page, {
+			width: 1360,
+			height: 860,
+			stored: { [layoutKey("alpha")]: { version: 1, inspectorOpen: true } },
+		});
+		await page.evaluate(() =>
+			(document.activeElement as HTMLElement | null)?.blur(),
+		);
+		expect(await visit(page, 7)).toEqual([
+			"topbar",
+			"sidebar",
+			"canvas",
+			"inspector",
+			"agent",
+			"status",
+			"topbar",
+		]);
+	});
+
 	test("land on a sensible element of each region", async ({ page }) => {
 		await openShell(page, { width: 1360, height: 860 });
 		await page.keyboard.press(`${MOD}+I`);

@@ -416,9 +416,16 @@ export function Shell({
 					// The rail is part of the sidebar's stop.
 					const from = ((where === "rail" ? "sidebar" : where) ??
 						null) as Region | null;
-					focusRegion(
-						nextRegion(f6Order(shown), from, key.id === "region.previous"),
+					// The order is what can take focus, not what is stored: a region with no element (the inspector, with no viewer
+					// open to draw it in) is not a stop, or F6 would stay where it is.
+					const order = f6Order(shown).filter((region) =>
+						element(
+							region === "sidebar" && shown.sidebar.placement !== "docked"
+								? "rail"
+								: region,
+						),
 					);
+					focusRegion(nextRegion(order, from, key.id === "region.previous"));
 					return;
 				}
 				// A region with no view has no toggle and no key.
