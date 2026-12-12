@@ -321,11 +321,10 @@ export function Shell({
 				return;
 			}
 			if (stored.inspectorOpen) {
+				// Closed from inside it (Escape or its close button), focus returns to the toggle that opened it; closed by its key from
+				// elsewhere, focus stays where the person is.
 				closing(true);
 				update({ inspectorOpen: false });
-				// Closed over the viewer with Escape or its close button: focus returns to the toggle that opened it.
-				if (shown.inspector.placement === "docked" && !shown.inspector.pushes)
-					setLand(`toggle:inspector`);
 			} else {
 				opener.current =
 					from ??
