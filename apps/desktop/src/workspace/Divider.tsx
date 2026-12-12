@@ -1,0 +1,149 @@
+// A divider (docs/design/design-system.md, section 4, "Rules"): a 1 px line, which the region's own border draws, with a
+// transparent grab area centred on it, 8 px wide and 24 px where the primary pointer is coarse. Dragging resizes without
+// animation; a double click restores the default; the arrow keys move it 16 px, and Home and End go to the minimum and the
+// maximum. It is a focus stop between its two regions, a separator with its orientation, value, limits and a name that says
+// what it resizes.
+import { useRef, useState } from "react";
+import { cn } from "@/lib/utils";
+import {
+	clamp,
+	KEY_STEP,
+	type Limits,
+	resized,
+	type Sizable,
+	sizeOf,
+} from "./layout";
+
+// A window splitter (WAI-ARIA authoring practices): a separator that takes focus and has a value and limits. <hr> takes none
+// of them, so the role is written here and not as an attribute that a linter reads as a missing <hr>.
+const SPLITTER = { role: "separator", tabIndex: 0 } as const;
+
+export type DividerProps = {
+	region: Sizable;
+	/** The region's edge the divider is on: it sits on the hairline there. */
+	edge: "left" | "right" | "top";
+	/** What it resizes, in words: "Sidebar width". */
+	label: string;
+	/** The size shown now, and what this window lets it reach. */
+	value: number;
+	limits: Limits;
+	/** The size that is stored now. A drag starts from this, never from what the window shows. */
+	stored: number;
+	/** The height of the column, for the dock's maximum. */
+	column: number;
+	/** While the pointer moves: show the size without keeping it. */
+	onPreview: (size: number) => void;
+	/** Keep what was previewed. */
+	onCommit: () => void;
+	/** The size from the keys, a double click: kept at once. */
+	onSet: (size: number) => void;
+};
+
+export function Divider({
+	region,
+	edge,
+	label,
+	value,
+	limits,
+	stored,
+	column,
+	onPreview,
+	onCommit,
+	onSet,
+}: DividerProps) {
+	const vertical = edge !== "top";
+	const drag = useRef<{ at: number; from: number } | null>(null);
+	const [dragging, setDragging] = useState(false);
+	// Which way the pointer has to move along the axis to make the region bigger: the left region's right edge grows to the
+	// right, the right region's left edge grows to the left, the dock's top edge grows upwards.
+	const grows = edge === "right" ? 1 : -1;
+	const along = (event: { clientX: number; clientY: number }) =>
+		vertical ? event.clientX : event.clientY;
+
+	return (
+		// biome-ignore lint/a11y/noStaticElementInteractions: it is a separator by the role spread below, which the linter cannot read
+		// biome-ignore lint/a11y/useAriaPropsSupportedByRole: a separator that takes focus has a value, limits and an orientation
+		<div
+			{...SPLITTER}
+			data-slot="divider"
+			data-region-divider={region}
+			data-dragging={dragging || undefined}
+			aria-orientation={vertical ? "vertical" : "horizontal"}
+			aria-label={label}
+			aria-valuenow={Math.round(value)}
+			aria-valuemin={limits.min}
+			aria-valuemax={limits.max}
+			aria-valuetext={`${Math.round(value)} px`}
+			className={cn(
+				"group absolute z-10 touch-none outline-offset-0 [--grab:8px] pointer-coarse:[--grab:24px]",
+				vertical
+					? "inset-y-0 w-(--grab) cursor-col-resize"
+					: "inset-x-0 h-(--grab) cursor-row-resize",
+				// The line is the region's own border, which the absolute box measures from inside: half a pixel in.
+				edge === "left" && "left-[calc(var(--grab)/-2-0.5px)]",
+				edge === "right" && "right-[calc(var(--grab)/-2-0.5px)]",
+				edge === "top" && "top-[calc(var(--grab)/-2-0.5px)]",
+			)}
+			onPointerDown={(event) => {
+				if (event.button !== 0) return;
+				event.currentTarget.setPointerCapture(event.pointerId);
+				drag.current = { at: along(event), from: stored };
+				setDragging(true);
+			}}
+			onPointerMove={(event) => {
+				const d = drag.current;
+				if (!d) return;
+				onPreview(
+					resized(region, d.from, grows * (along(event) - d.at), column),
+				);
+			}}
+			onPointerUp={(event) => {
+				if (!drag.current) return;
+				drag.current = null;
+				setDragging(false);
+				if (event.currentTarget.hasPointerCapture(event.pointerId))
+					event.currentTarget.releasePointerCapture(event.pointerId);
+				onCommit();
+			}}
+			onPointerCancel={() => {
+				if (!drag.current) return;
+				drag.current = null;
+				setDragging(false);
+				onCommit();
+			}}
+			onDoubleClick={() => onSet(sizeOf(region, "default", column))}
+			onKeyDown={(event) => {
+				if (event.ctrlKey || event.metaKey || event.altKey) return;
+				const keys: Record<string, number> = vertical
+					? { ArrowRight: 1, ArrowLeft: -1 }
+					: { ArrowDown: 1, ArrowUp: -1 };
+				const direction = keys[event.key];
+				if (direction !== undefined) {
+					event.preventDefault();
+					// A key moves what is shown, so that a press always changes what the person sees; a window that is squeezing the
+					// region has already taken what it took from the stored size.
+					onSet(
+						clamp(value + grows * direction * KEY_STEP, limits.min, limits.max),
+					);
+				} else if (event.key === "Home") {
+					event.preventDefault();
+					onSet(limits.min);
+				} else if (event.key === "End") {
+					event.preventDefault();
+					onSet(limits.max);
+				}
+			}}
+		>
+			{/* The line that shows where it is: it appears on hover, while dragging and under focus, centred on the hairline. */}
+			<span
+				aria-hidden
+				className={cn(
+					"pointer-events-none absolute bg-select opacity-0 group-hover:opacity-60 group-data-[dragging]:opacity-100 group-focus-visible:opacity-100 forced-colors:bg-[Highlight]",
+					vertical
+						? "inset-y-0 left-[calc(50%-1px)] w-0.5"
+						: "inset-x-0 top-[calc(50%-1px)] h-0.5",
+				)}
+			/>
+		</div>
+	);
+}

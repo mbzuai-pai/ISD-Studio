@@ -1,0 +1,324 @@
+// Stand-in views for the development page at /?shell. They are plainly stand-ins: a name, a line of text, and enough rows to
+// scroll. They give the frame something to host until pieces B to D and the later batches register the real views, and they
+// are not in the production build (the page that imports them is loaded under import.meta.env.DEV).
+import {
+	CircleAlert,
+	CircleCheck,
+	Cpu,
+	Folder,
+	Globe,
+	ListChecks,
+	Search,
+	ShieldCheck,
+	Wrench,
+} from "lucide-react";
+import { useState } from "react";
+import { useShell, ViewerBody } from "../context";
+import type { StatusItem } from "../StatusBar";
+import type { View, ViewRegion, ViewRegistry } from "../views";
+
+const rows = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
+
+function Lines({ name, count = 40 }: { name: string; count?: number }) {
+	return (
+		<div data-stand-in={name}>
+			<p className="px-1.5 py-1 text-sm text-quiet">
+				Stand-in: {name}. It holds nothing; it is here to give the frame a view.
+			</p>
+			<ul>
+				{rows(count).map((i) => (
+					<li key={i} className="px-1.5 py-1 text-sm">
+						{name} row {i}
+					</li>
+				))}
+			</ul>
+		</div>
+	);
+}
+
+/** A tree with one folder and some resources: opening a resource closes a sheet, expanding the folder does not. */
+function ExplorerStandIn() {
+	const { resourceOpened } = useShell();
+	const [open, setOpen] = useState(false);
+	const [opened, setOpened] = useState<string | null>(null);
+	return (
+		<div data-stand-in="Explorer">
+			<p className="px-1.5 py-1 text-sm text-quiet">
+				Stand-in: Explorer. A folder and some resources.
+			</p>
+			<button
+				type="button"
+				aria-expanded={open}
+				onClick={() => setOpen((v) => !v)}
+				className="flex w-full items-center gap-1.5 rounded-sm px-1.5 py-1 text-left text-sm hover:bg-ink-3"
+			>
+				<Folder aria-hidden className="size-4" /> A folder
+			</button>
+			{open && (
+				<ul className="pl-4">
+					{rows(3).map((i) => (
+						<li key={i} className="px-1.5 py-1 text-sm">
+							In the folder {i}
+						</li>
+					))}
+				</ul>
+			)}
+			<ul>
+				{rows(40).map((i) => (
+					<li key={i}>
+						<button
+							type="button"
+							onClick={() => {
+								setOpened(`Resource ${i}`);
+								resourceOpened();
+							}}
+							className="w-full rounded-sm px-1.5 py-1 text-left text-sm hover:bg-ink-3"
+						>
+							Resource {i}
+						</button>
+					</li>
+				))}
+			</ul>
+			<p
+				aria-live="polite"
+				className="px-1.5 py-1 text-xs text-quiet"
+				data-opened
+			>
+				{opened ? `Opened: ${opened}` : "Nothing opened"}
+			</p>
+		</div>
+	);
+}
+
+/** A field: typing in it is searching, and it does not close a sheet. */
+function SearchStandIn() {
+	const [query, setQuery] = useState("");
+	return (
+		<div data-stand-in="Search">
+			<p className="px-1.5 py-1 text-sm text-quiet">Stand-in: Search.</p>
+			<input
+				aria-label="Search the project"
+				data-initial-focus
+				value={query}
+				onChange={(e) => setQuery(e.target.value)}
+				className="mx-1.5 my-1 h-7 w-[calc(100%-12px)] rounded-sm border border-line-2 bg-ink-3 px-2 text-sm"
+			/>
+			<ul>
+				{rows(40)
+					.filter((i) => `Match ${i}`.includes(query))
+					.map((i) => (
+						<li key={i} className="px-1.5 py-1 text-sm">
+							Match {i}
+						</li>
+					))}
+			</ul>
+		</div>
+	);
+}
+
+function AgentStandIn() {
+	const { shown } = useShell();
+	return (
+		<div
+			data-stand-in="Agent panel"
+			data-short={shown.agent.short || undefined}
+			className="flex h-full min-h-0 flex-col"
+		>
+			<div className="focus-room min-h-0 flex-1 overflow-y-auto">
+				<p className="px-1.5 py-1 text-sm text-quiet">
+					Stand-in: Agent panel, {shown.agent.short ? "short" : "tall"} (
+					{Math.round(shown.agent.height)} px high).
+				</p>
+				<ul>
+					{rows(40).map((i) => (
+						<li key={i} className="px-1.5 py-1 text-sm">
+							Message {i}
+						</li>
+					))}
+				</ul>
+			</div>
+			<div className="shrink-0 border-t border-line p-1.5">
+				<textarea
+					aria-label="Stand-in composer"
+					rows={shown.agent.short ? 1 : 3}
+					className="w-full resize-none rounded-sm border border-line-2 bg-ink-3 px-2 py-1 text-sm"
+				/>
+			</div>
+		</div>
+	);
+}
+
+function InspectorStandIn() {
+	return (
+		<div data-stand-in="Inspector">
+			<p className="px-1.5 py-1 text-sm text-quiet">Stand-in: Inspector.</p>
+			<button
+				type="button"
+				data-initial-focus
+				className="mx-1.5 my-1 rounded-sm border border-line-2 bg-ink-3 px-2 py-1 text-sm"
+			>
+				Stand-in inspector control
+			</button>
+			<ul>
+				{rows(40).map((i) => (
+					<li key={i} className="px-1.5 py-1 text-sm">
+						Property {i}
+					</li>
+				))}
+			</ul>
+		</div>
+	);
+}
+
+/** The canvas, as one stand-in viewer: a toolbar, a body that holds the inspector, and a selection bar. */
+export function ViewerStandIn() {
+	const { shown, resetLayout } = useShell();
+	return (
+		<div
+			data-stand-in="Viewer"
+			data-canvas-short={shown.canvas.short || undefined}
+			className="flex min-h-0 flex-1 flex-col"
+		>
+			<div className="flex h-8 shrink-0 items-center gap-2 border-b border-line px-2 text-sm">
+				<span className="font-medium">Stand-in viewer</span>
+				<button
+					type="button"
+					data-initial-focus
+					className="rounded-sm border border-line-2 bg-ink-3 px-2 py-0.5 text-xs"
+				>
+					Stand-in tool
+				</button>
+				{/* The command field of piece C calls the same function. */}
+				<button
+					type="button"
+					onClick={resetLayout}
+					className="rounded-sm border border-line-2 bg-ink-3 px-2 py-0.5 text-xs"
+				>
+					Reset layout
+				</button>
+			</div>
+			<ViewerBody>
+				<div data-viewer-scroll className="focus-room h-full overflow-auto">
+					<p className="px-1.5 py-1 text-sm text-quiet">
+						Stand-in: the viewer's body, {Math.round(shown.canvas.width)} px
+						wide
+						{shown.canvas.short ? ", short" : ""}.
+					</p>
+					<ul>
+						{rows(60).map((i) => (
+							<li key={i} className="px-1.5 py-1 text-sm">
+								Viewer row {i}
+							</li>
+						))}
+					</ul>
+				</div>
+			</ViewerBody>
+			<div className="flex h-7 shrink-0 items-center border-t border-line px-2 text-xs text-quiet">
+				Stand-in selection bar
+			</div>
+		</div>
+	);
+}
+
+export const STAND_IN_REGIONS = [
+	"sidebar",
+	"inspector",
+	"dock",
+	"agent",
+] as const;
+
+const standIns: View[] = [
+	{
+		id: "explorer",
+		region: "sidebar",
+		title: "Explorer",
+		icon: Folder,
+		order: 0,
+		render: () => <ExplorerStandIn />,
+	},
+	{
+		id: "tools",
+		region: "sidebar",
+		title: "Tools",
+		icon: Wrench,
+		order: 1,
+		render: () => <Lines name="Tools" />,
+	},
+	{
+		id: "search",
+		region: "sidebar",
+		title: "Search",
+		icon: Search,
+		order: 2,
+		render: () => <SearchStandIn />,
+	},
+	{
+		id: "inspector",
+		region: "inspector",
+		title: "Inspector",
+		render: () => <InspectorStandIn />,
+	},
+	{
+		id: "jobs",
+		region: "dock",
+		title: "Jobs",
+		order: 0,
+		render: () => <Lines name="Jobs" count={30} />,
+	},
+	{
+		id: "output",
+		region: "dock",
+		title: "Stand-in tab",
+		order: 1,
+		render: () => <Lines name="Stand-in tab" count={30} />,
+	},
+	{
+		id: "agent",
+		region: "agent",
+		title: "Agent panel",
+		render: () => <AgentStandIn />,
+	},
+];
+
+/** Register the stand-ins of the regions that are asked for; returns the function that takes them away. */
+export function registerStandIns(
+	registry: ViewRegistry,
+	regions: readonly ViewRegion[],
+) {
+	const undo = standIns
+		.filter((view) => regions.includes(view.region))
+		.map((view) => registry.register(view));
+	return () => {
+		for (const f of undo) f();
+	};
+}
+
+/** The status items of the design: service, jobs, requests, runtime, permissions and network, in that order. */
+export function standInStatus(): StatusItem[] {
+	return [
+		{
+			id: "service",
+			order: 0,
+			icon: CircleCheck,
+			label: "Service",
+			count: "ready",
+		},
+		{ id: "jobs", order: 1, icon: ListChecks, label: "Jobs", count: 2 },
+		{
+			id: "requests",
+			order: 2,
+			icon: CircleAlert,
+			label: "Requests",
+			count: 1,
+		},
+		{ id: "runtime", order: 3, icon: Cpu, label: "Runtime", count: "Codex" },
+		{
+			id: "permissions",
+			order: 4,
+			icon: ShieldCheck,
+			label: "Permissions",
+			count: "Ask",
+		},
+		{ id: "network", order: 5, icon: Globe, label: "Network", count: "Off" },
+	];
+}
