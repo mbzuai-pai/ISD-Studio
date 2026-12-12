@@ -139,6 +139,53 @@ test.describe("toggles for the sidebar, the dock, the inspector and the agent pa
 	});
 });
 
+test.describe("keys that reach Studio from an editor and from a terminal", () => {
+	const isMac = (page: Page) =>
+		page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform));
+
+	test("F6 and the Mod+Shift key always do; Mod+B and Mod+I stay with an editor that binds them", async ({
+		page,
+	}) => {
+		await openShell(page, { width: 1360, height: 860 });
+		await page.getByLabel("Stand-in editor").focus();
+		await page.keyboard.press(`${MOD}+B`);
+		await page.keyboard.press(`${MOD}+I`);
+		await page.keyboard.press(`${MOD}+J`);
+		// The editor has them: nothing opened or closed.
+		expect(await box(page, "sidebar")).not.toBeNull();
+		expect(await box(page, "inspector")).toBeNull();
+		expect(await box(page, "dock")).toBeNull();
+		// Every combination of Mod with Shift, and F6, reach Studio.
+		await page.keyboard.press(`${MOD}+Shift+A`);
+		expect(await box(page, "agent")).toBeNull();
+		await page.getByLabel("Stand-in editor").focus();
+		await page.keyboard.press("F6");
+		expect((await focusAt(page))?.region).not.toBe("canvas");
+		// From the page, outside the editor, the same keys work.
+		await page.keyboard.press(`${MOD}+B`);
+		expect(await box(page, "sidebar")).toBeNull();
+	});
+
+	test("a terminal keeps every key but F6 and the Mod+Shift keys; on macOS the Command keys stay Studio's", async ({
+		page,
+	}) => {
+		await openShell(page, { width: 1360, height: 860 });
+		await page.keyboard.press(`${MOD}+J`);
+		await page.getByRole("tab", { name: "Stand-in tab" }).click();
+		await page.getByLabel("Stand-in terminal").focus();
+		const mac = await isMac(page);
+		await page.keyboard.press(`${MOD}+B`);
+		// On macOS Command+B is Studio's, elsewhere Control+B is the shell's.
+		expect((await box(page, "sidebar")) === null).toBe(mac);
+		await page.getByLabel("Stand-in terminal").focus();
+		await page.keyboard.press("F6");
+		expect((await focusAt(page))?.region).toBe("agent");
+		await page.getByLabel("Stand-in terminal").focus();
+		await page.keyboard.press(`${MOD}+Shift+A`);
+		expect(await box(page, "agent")).toBeNull();
+	});
+});
+
 test.describe("each region is a named landmark", () => {
 	test("eight regions, each with its name", async ({ page }) => {
 		await openShell(page, { width: 1360, height: 860 });
@@ -615,6 +662,26 @@ test.describe("below 868: one main region at a time", () => {
 			"canvas",
 		);
 		await expect(sheet(page, "Dock")).toBeVisible();
+	});
+
+	test("Escape closes the topmost: a menu first, then the sheet under it", async ({
+		page,
+	}) => {
+		await openShell(page, { width: 640, height: 700 });
+		await toggle(page, "dock").click();
+		await expect(sheet(page, "Dock")).toBeVisible();
+		const more = region(page, "status").getByRole("button", {
+			name: "More",
+			exact: true,
+		});
+		await more.click();
+		const menu = page.getByRole("menu", { name: "More" });
+		await expect(menu).toBeVisible();
+		await page.keyboard.press("Escape");
+		await expect(menu).toBeHidden();
+		await expect(sheet(page, "Dock")).toBeVisible();
+		await page.keyboard.press("Escape");
+		await expect(sheet(page, "Dock")).toBeHidden();
 	});
 
 	test("the sidebar's sheet is no wider than the main region", async ({

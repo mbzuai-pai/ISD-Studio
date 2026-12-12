@@ -196,6 +196,13 @@ export function ViewerStandIn() {
 				>
 					Reset layout
 				</button>
+				{/* A view that binds keys of its own marks the part that does: here, as an editor does. */}
+				<input
+					data-key-scope="editor"
+					aria-label="Stand-in editor"
+					placeholder="Stand-in editor"
+					className="h-6 w-24 rounded-sm border border-line-2 bg-ink-3 px-1 text-xs"
+				/>
 			</div>
 			<ViewerBody>
 				<div data-viewer-scroll className="focus-room h-full overflow-auto">
@@ -270,7 +277,17 @@ const standIns: View[] = [
 		region: "dock",
 		title: "Stand-in tab",
 		order: 1,
-		render: () => <Lines name="Stand-in tab" count={30} />,
+		render: () => (
+			<div>
+				<input
+					data-key-scope="terminal"
+					aria-label="Stand-in terminal"
+					placeholder="Stand-in terminal"
+					className="m-1.5 h-6 w-40 rounded-sm border border-line-2 bg-ink-3 px-1 text-xs"
+				/>
+				<Lines name="Stand-in tab" count={30} />
+			</div>
+		),
 	},
 	{
 		id: "agent",

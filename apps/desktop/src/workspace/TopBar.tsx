@@ -15,14 +15,8 @@ import { DropdownMenu, type MenuEntry } from "@/design-system/components";
 import { formatShortcut } from "@/design-system/shortcuts";
 import { cn } from "@/lib/utils";
 import type { ToggleRegion } from "./context";
+import { TOGGLE_KEYS } from "./keys";
 import type { Main, ShownLayout } from "./layout";
-
-export const TOGGLE_KEYS: Record<ToggleRegion, string> = {
-	sidebar: "Mod+B",
-	dock: "Mod+J",
-	inspector: "Mod+I",
-	agent: "Mod+Shift+A",
-};
 
 const toggleInfo = {
 	sidebar: { name: "Sidebar", icon: PanelLeft },

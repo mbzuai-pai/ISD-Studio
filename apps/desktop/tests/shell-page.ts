@@ -48,7 +48,7 @@ export async function openShell(page: Page, options: OpenOptions) {
 	const query = new URLSearchParams({ shell: "", theme });
 	if (project) query.set("project", project);
 	if (hosted) query.set("hosted", hosted.join(","));
-	await page.goto(`${DEV}/?${query.toString().replace("shell=", "shell")}`);
+	await page.goto(`/?${query.toString().replace("shell=", "shell")}`);
 	await expect(page.locator("[data-shell]")).toBeVisible({ timeout: 30_000 });
 	await expect(page.locator('[data-region="canvas"]')).toBeVisible();
 }

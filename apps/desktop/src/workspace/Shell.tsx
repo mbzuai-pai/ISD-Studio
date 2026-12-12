@@ -23,6 +23,7 @@ import {
 	type ToggleRegion,
 } from "./context";
 import { Divider } from "./Divider";
+import { focusKindOf, reachesStudio, SHELL_KEYS, TOGGLE_KEYS } from "./keys";
 import {
 	DEFAULT_LAYOUT,
 	f6Order,
@@ -45,7 +46,7 @@ import {
 	type StorageLike,
 	writeLayout,
 } from "./storage";
-import { TOGGLE_KEYS, TopBar } from "./TopBar";
+import { TopBar } from "./TopBar";
 import { useWindowSize } from "./useWindowSize";
 import { useViews, type ViewRegistry, viewRegistry } from "./views";
 
@@ -110,9 +111,6 @@ const sheetRole = (modal: boolean, otherwise: "complementary" | "region") =>
 	modal
 		? ({ role: "dialog", "aria-modal": true } as const)
 		: ({ role: otherwise } as const);
-
-const isMod = (event: KeyboardEvent, shortcut: string) =>
-	matchesShortcut(event, shortcut, detectPlatform());
 
 function useStoredLayout(
 	projectKey: string,
@@ -390,51 +388,57 @@ export function Shell({
 	}, []);
 
 	useEffect(() => {
+		const platform = detectPlatform();
 		const onKey = (event: KeyboardEvent) => {
-			if (
-				event.key === "F6" &&
-				!event.ctrlKey &&
-				!event.metaKey &&
-				!event.altKey
-			) {
-				event.preventDefault();
-				event.stopPropagation();
-				// While a sheet is open the window behind it is out of reach.
-				if (sheet) return;
-				const from =
-					(document.activeElement instanceof HTMLElement
-						? (document.activeElement.closest<HTMLElement>("[data-region]")
-								?.dataset.region as Region | undefined)
-						: undefined) ?? null;
-				focusRegion(nextRegion(f6Order(shown), from, event.shiftKey));
-				return;
-			}
-			for (const region of Object.keys(TOGGLE_KEYS) as ToggleRegion[]) {
-				if (!isMod(event, TOGGLE_KEYS[region])) continue;
-				// A region with no view has no toggle and no key.
-				const offered = region === "agent" ? hosted.agent : hosted[region];
-				if (!offered) return;
-				event.preventDefault();
-				toggle(region, null);
-				return;
-			}
-			if (event.key === "Escape" && !event.defaultPrevented) {
-				if (sheet) {
+			const focus = focusKindOf(event.target);
+			for (const key of SHELL_KEYS) {
+				if (!matchesShortcut(event, key.keys, platform)) continue;
+				if (!reachesStudio(key.scope, focus, platform)) return;
+				if (key.id === "region.next" || key.id === "region.previous") {
 					event.preventDefault();
-					closeSheet();
-				} else if (
-					shown.inspector.placement === "docked" &&
-					!shown.inspector.pushes &&
-					element("inspector")?.contains(document.activeElement)
-				) {
-					event.preventDefault();
-					toggle("inspector", null);
+					event.stopPropagation();
+					// While a sheet is open the window behind it is out of reach.
+					if (sheet) return;
+					const from =
+						(document.activeElement instanceof HTMLElement
+							? (document.activeElement.closest<HTMLElement>("[data-region]")
+									?.dataset.region as Region | undefined)
+							: undefined) ?? null;
+					focusRegion(
+						nextRegion(f6Order(shown), from, key.id === "region.previous"),
+					);
+					return;
 				}
+				// A region with no view has no toggle and no key.
+				if (!hosted[key.id]) return;
+				event.preventDefault();
+				toggle(key.id, null);
+				return;
 			}
 		};
-		// In the capture phase, so that F6 and the keys reach Studio from inside an editor or a terminal that handles keys.
+		// In the capture phase, so that the keys that always reach Studio do so from inside an editor or a terminal.
 		window.addEventListener("keydown", onKey, true);
-		return () => window.removeEventListener("keydown", onKey, true);
+		// Escape is for the topmost: a menu or a peek that is open takes it first (it has stopped the event by the time it
+		// reaches the window in the bubble phase), then a sheet, then the inspector that lies over the viewer.
+		const onEscape = (event: KeyboardEvent) => {
+			if (event.key !== "Escape" || event.defaultPrevented) return;
+			if (sheet) {
+				event.preventDefault();
+				closeSheet();
+			} else if (
+				shown.inspector.placement === "docked" &&
+				!shown.inspector.pushes &&
+				element("inspector")?.contains(document.activeElement)
+			) {
+				event.preventDefault();
+				toggle("inspector", null);
+			}
+		};
+		window.addEventListener("keydown", onEscape);
+		return () => {
+			window.removeEventListener("keydown", onKey, true);
+			window.removeEventListener("keydown", onEscape);
+		};
 	}, [shown, sheet, hosted, toggle, closeSheet, focusRegion, element]);
 
 	// A sheet holds focus: Tab goes round inside it, and focus that lands outside is brought back.

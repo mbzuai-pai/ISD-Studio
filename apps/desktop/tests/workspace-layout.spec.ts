@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { reachesStudio, SHELL_KEYS, TOGGLE_KEYS } from "../src/workspace/keys";
 import {
 	BREAKPOINTS,
 	DEFAULT_LAYOUT,
@@ -793,5 +794,49 @@ test.describe("the status bar's narrowing", () => {
 			"service",
 			"requests",
 		]);
+	});
+});
+
+test.describe("the keys of the shell, registered once with their scope", () => {
+	test("are exactly the keys of section 11 that the shell owns", () => {
+		expect(SHELL_KEYS.map((k) => [k.id, k.keys])).toEqual([
+			["region.next", "F6"],
+			["region.previous", "Shift+F6"],
+			["sidebar", "Mod+B"],
+			["dock", "Mod+J"],
+			["inspector", "Mod+I"],
+			["agent", "Mod+Shift+A"],
+		]);
+		expect(TOGGLE_KEYS).toEqual({
+			sidebar: "Mod+B",
+			dock: "Mod+J",
+			inspector: "Mod+I",
+			agent: "Mod+Shift+A",
+		});
+		// No key is registered twice.
+		expect(new Set(SHELL_KEYS.map((k) => k.keys)).size).toBe(SHELL_KEYS.length);
+	});
+
+	test("F6 and every combination of Mod with Shift always reach Studio; the other keys have the studio scope", () => {
+		for (const key of SHELL_KEYS) {
+			const always =
+				key.keys.endsWith("F6") ||
+				(key.keys.split("+").includes("Shift") && key.keys.includes("Mod"));
+			expect(key.scope, key.keys).toBe(always ? "always" : "studio");
+		}
+	});
+
+	test("an editor keeps the keys it binds, a terminal keeps all but the Command keys on macOS", () => {
+		for (const platform of ["mac", "other"] as const) {
+			for (const focus of ["editor", "terminal", "other"] as const)
+				expect(
+					reachesStudio("always", focus, platform),
+					`always ${focus} ${platform}`,
+				).toBe(true);
+			expect(reachesStudio("studio", "other", platform)).toBe(true);
+			expect(reachesStudio("studio", "editor", platform)).toBe(false);
+		}
+		expect(reachesStudio("studio", "terminal", "mac")).toBe(true);
+		expect(reachesStudio("studio", "terminal", "other")).toBe(false);
 	});
 });
