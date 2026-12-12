@@ -24,7 +24,13 @@ import {
 	type ToggleRegion,
 } from "./context";
 import { Divider } from "./Divider";
-import { focusKindOf, reachesStudio, SHELL_KEYS, TOGGLE_KEYS } from "./keys";
+import {
+	focusKindOf,
+	keysBoundBy,
+	reachesStudio,
+	SHELL_KEYS,
+	TOGGLE_KEYS,
+} from "./keys";
 import {
 	DEFAULT_LAYOUT,
 	f6Order,
@@ -402,7 +408,10 @@ export function Shell({
 			const focus = focusKindOf(event.target);
 			for (const key of SHELL_KEYS) {
 				if (!matchesShortcut(event, key.keys, platform)) continue;
-				if (!reachesStudio(key.scope, focus, platform)) return;
+				const bound = keysBoundBy(event.target).some((keys) =>
+					matchesShortcut(event, keys, platform),
+				);
+				if (!reachesStudio(key.scope, focus, platform, bound)) return;
 				if (key.id === "region.next" || key.id === "region.previous") {
 					event.preventDefault();
 					event.stopPropagation();

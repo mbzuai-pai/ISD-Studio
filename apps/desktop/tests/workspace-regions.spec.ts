@@ -211,17 +211,25 @@ test.describe("keys that reach Studio from an editor and from a terminal", () =>
 	const isMac = (page: Page) =>
 		page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform));
 
-	test("F6 and the Mod+Shift key always do; Mod+B and Mod+I stay with an editor that binds them", async ({
+	test("F6 and the Mod+Shift key always do; Mod+B and Mod+I stay with an editor that binds them, and every other key reaches Studio", async ({
 		page,
 	}) => {
 		await openShell(page, { width: 1360, height: 860 });
+		// The mark is on a wrapper and focus is on the field inside it, as in a real editor.
+		await expect(page.getByLabel("Stand-in editor")).not.toHaveAttribute(
+			"data-key-scope",
+		);
 		await page.getByLabel("Stand-in editor").focus();
 		await page.keyboard.press(`${MOD}+B`);
 		await page.keyboard.press(`${MOD}+I`);
-		await page.keyboard.press(`${MOD}+J`);
 		// The editor has them: nothing opened or closed.
 		expect(await box(page, "sidebar")).not.toBeNull();
 		expect(await box(page, "inspector")).toBeNull();
+		// Mod+J is not one of the keys it names: it reaches Studio from inside the editor and opens the dock.
+		await page.keyboard.press(`${MOD}+J`);
+		await expect(region(page, "dock")).toBeVisible();
+		await page.keyboard.press(`${MOD}+J`);
+		await expect(region(page, "dock")).toBeHidden();
 		expect(await box(page, "dock")).toBeNull();
 		// Every combination of Mod with Shift, and F6, reach Studio.
 		await page.keyboard.press(`${MOD}+Shift+A`);
@@ -230,6 +238,18 @@ test.describe("keys that reach Studio from an editor and from a terminal", () =>
 		await page.keyboard.press("F6");
 		expect((await focusAt(page))?.region).not.toBe("canvas");
 		// From the page, outside the editor, the same keys work.
+		await page.keyboard.press(`${MOD}+B`);
+		expect(await box(page, "sidebar")).toBeNull();
+	});
+
+	test("an editor that names no keys keeps none of them", async ({ page }) => {
+		await openShell(page, { width: 1360, height: 860 });
+		await page.evaluate(() =>
+			document
+				.querySelector("[data-key-scope=editor]")
+				?.removeAttribute("data-key-binds"),
+		);
+		await page.getByLabel("Stand-in editor").focus();
 		await page.keyboard.press(`${MOD}+B`);
 		expect(await box(page, "sidebar")).toBeNull();
 	});

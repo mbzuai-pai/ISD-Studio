@@ -214,13 +214,15 @@ export function ViewerStandIn() {
 				>
 					Reset layout
 				</button>
-				{/* A view that binds keys of its own marks the part that does: here, as an editor does. */}
-				<input
-					data-key-scope="editor"
-					aria-label="Stand-in editor"
-					placeholder="Stand-in editor"
-					className="h-6 w-24 rounded-sm border border-line-2 bg-ink-3 px-1 text-xs"
-				/>
+				{/* A view that binds keys of its own marks the part that does, and names them, as an editor does: Mod+B and Mod+I are
+				    bold and italic in a document. The mark is on a wrapper and focus is inside it, as in a real editor. */}
+				<span data-key-scope="editor" data-key-binds="Mod+B Mod+I">
+					<input
+						aria-label="Stand-in editor"
+						placeholder="Stand-in editor"
+						className="h-6 w-24 rounded-sm border border-line-2 bg-ink-3 px-1 text-xs"
+					/>
+				</span>
 				{/* Every viewer's toolbar has the inspector's toggle, at its end. */}
 				<span className="ml-auto flex items-center">
 					<InspectorToggle />

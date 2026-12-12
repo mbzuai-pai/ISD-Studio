@@ -882,7 +882,11 @@ test.describe("the keys of the shell, registered once with their scope", () => {
 					`always ${focus} ${platform}`,
 				).toBe(true);
 			expect(reachesStudio("studio", "other", platform)).toBe(true);
-			expect(reachesStudio("studio", "editor", platform)).toBe(false);
+			// Section 11: an editor keeps the keys it binds and no others.
+			expect(reachesStudio("studio", "editor", platform, true)).toBe(false);
+			expect(reachesStudio("studio", "editor", platform, false)).toBe(true);
+			expect(reachesStudio("studio", "editor", platform)).toBe(true);
+			expect(reachesStudio("always", "editor", platform, true)).toBe(true);
 		}
 		expect(reachesStudio("studio", "terminal", "mac")).toBe(true);
 		expect(reachesStudio("studio", "terminal", "other")).toBe(false);
