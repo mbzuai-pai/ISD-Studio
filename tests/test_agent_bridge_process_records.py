@@ -1066,3 +1066,56 @@ async def test_an_unreadable_process_table_makes_the_check_a_refusal_not_an_erro
     group = CommandGroup(999_999, None, 1.0)
     monkeypatch.setattr(_posix, "may_signal", lambda number: True)
     assert why_not(group) == "the process table could not be read"
+
+
+# -- the records of groups, and what an unreadable table does to them (review round 2, S19)
+
+
+@scenario
+async def test_a_group_recorded_again_replaces_its_record_whatever_its_kind(
+    tmp_path: Path, cleanup: Cleanup
+) -> None:
+    # N2: a record of a number that is already recorded replaces it. The tests of the
+    # record read it into a dictionary by number, which hides a second entry, so this reads
+    # the file and the list.
+    registry = ProcessRegistry(tmp_path)
+    fake = await start_fake(tmp_path, cleanup)
+    registry.runtime_started("s", fake.process)
+    registry.command_started("s", 4242, kind=HELPER)
+    registry.command_started("s", 4343, kind=COMMAND)
+    registry.command_started("s", 4242, kind=COMMAND)  # promoted
+    kinds = [(g.pgid, g.kind) for g in registry.commands("s")]
+    assert sorted(kinds) == [(4242, COMMAND), (4343, COMMAND)]
+    stored = json.loads(record_file(registry, "s").read_text())["commands"]
+    assert sorted(entry["pgid"] for entry in stored) == [4242, 4343]
+    await fake.process.stop()
+
+
+@scenario
+@posix_only
+async def test_an_unreadable_process_table_is_not_taken_as_a_group_being_gone(
+    tmp_path: Path, cleanup: Cleanup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # N3 (is_alive) and N4 (end_commands): the record promises that a group stays recorded
+    # until no member is alive, and a table that cannot be read says nothing of that.
+    from isd_agent_bridge.process.commands import UNREADABLE, is_alive
+
+    registry = ProcessRegistry(tmp_path)
+    runtime = await start_fake(tmp_path, cleanup)
+    registry.runtime_started("s", runtime.process)
+    group = registry.command_started("s", 900_123)  # nothing has the number now
+    await runtime.process.stop()
+    registry.runtime_ended("s", commands_left=[900_123])
+
+    def broken(*args: Any, **kwargs: Any) -> Any:
+        raise subprocess.TimeoutExpired("ps", 10)
+
+    monkeypatch.setattr(_posix, "process_table", broken)
+    monkeypatch.setattr(_posix, "group_members", broken)
+    monkeypatch.setattr(_posix, "may_signal", lambda number: True)
+
+    assert is_alive(group) is None  # not False, which says "gone"
+    done = await registry.end_commands("s", grace=0.3)
+    assert done.ended == [] and done.left == []
+    assert [(g.pgid, why) for g, why in done.skipped] == [(900_123, UNREADABLE)]
+    assert [g.pgid for g in registry.commands("s")] == [900_123]  # still recorded

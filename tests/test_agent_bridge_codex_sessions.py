@@ -575,6 +575,28 @@ async def test_the_answer_of_discover_is_kept_for_a_few_seconds(
     assert len(runs) == 2  # once it is stale it is asked again
 
 
+@scenario
+async def test_what_discovery_found_for_one_project_is_not_the_answer_for_another(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A program is refused when it lies inside the project: an answer given for project A,
+    # where it may not, must not be given for project B, where it lies inside (N31).
+    asked: list[Path | None] = []
+    adapter = FakeCodex(tmp_path).adapter
+    real = adapter._discover
+
+    async def noting(env: Any, project_root: Path | None) -> Any:
+        asked.append(project_root)
+        return await real(env, project_root)
+
+    monkeypatch.setattr(adapter, "_discover", noting)
+    one, other = tmp_path / "one", tmp_path / "other"
+    await adapter.discover(one)
+    await adapter.discover(one)
+    await adapter.discover(other)
+    assert asked == [one, other]  # one answer per project, each kept for its own
+
+
 # -- threads
 
 

@@ -60,6 +60,8 @@ async def test_a_close_during_a_restart_ends_it_and_no_turn_starts_after_the_clo
             0.3
         )  # the old process is being ended, and it takes its time
         await adapter.close(info.session_id)
+        # when close() returns no app-server is alive, whatever the message is doing (N20-N22)
+        assert [p for p in server_pids(fake) if process_is_alive(p)] == []
 
         with pytest.raises(AdapterError):
             await sending
@@ -104,6 +106,9 @@ async def test_a_close_that_comes_when_the_restart_is_done_stops_the_message_bef
             await adapter.send(info.session_id, turn("go"))
         await closing[0]
         assert fake.received("turn/start") == []
+        # when close() has returned no app-server is alive, the message's own included (N20-N22)
+        assert len(server_pids(fake)) == 2
+        assert [p for p in server_pids(fake) if process_is_alive(p)] == []
     finally:
         cleanup(fake)
 
