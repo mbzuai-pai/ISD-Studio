@@ -193,8 +193,6 @@ export type ShownLayout = {
 		projectAsIcon: boolean;
 		/** The Canvas | Agent switch is in the top bar's centre. */
 		switch: boolean;
-		/** The search and command field is a button. */
-		searchAsButton: boolean;
 	};
 	status: { height: number; iconsOnly: boolean };
 	rail: {
@@ -405,7 +403,6 @@ export function shownLayout(
 						: "switch",
 			projectAsIcon: width < BREAKPOINTS.projectIcon,
 			switch: band === "narrow" && hosted.agent,
-			searchAsButton: band === "narrow",
 		},
 		status: {
 			height: SIZES.statusHeight,

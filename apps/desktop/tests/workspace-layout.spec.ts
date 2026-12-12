@@ -340,12 +340,10 @@ test.describe("every boundary", () => {
 		expect(at(1360, 860).topbar).toMatchObject({
 			tier: "full",
 			switch: false,
-			searchAsButton: false,
 		});
 		expect(at(867, 800).topbar).toMatchObject({
 			tier: "switch",
 			switch: true,
-			searchAsButton: true,
 		});
 		expect(at(559, 800).topbar.tier).toBe("compact");
 		expect(at(560, 800).topbar.tier).toBe("switch");
