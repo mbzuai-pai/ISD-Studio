@@ -287,6 +287,27 @@ def test_a_name_with_nothing_to_see_is_blank(work: Path) -> None:
     assert folder_name("\u200bA") == "\u200bA"  # a name with something to see is kept
 
 
+def test_a_name_that_is_nothing_to_see_once_it_is_cut_is_blank(work: Path) -> None:
+    """``_visible`` is asked of the text that is left: a dot, or dots and a space, in front
+    of a character that cannot be seen leave a folder that cannot be seen."""
+    for name in (
+        "\u200b.",
+        "....\u200b",
+        "\u200b.",
+        ". \u200b",
+        ". \u200b ",
+        "..\u200b.. ",
+    ):
+        assert folder_name(name) == "Project", repr(name)
+        assert unique_folder(work, name).name.startswith("Project")
+    assert folder_name(".\u200bA") == "\u200bA"  # something to see after the dot stays
+    woman_scientist = "\U0001f469\u200d\U0001f52c"
+    cut = folder_name(
+        woman_scientist * 20
+    )  # a cut may split the sequence: it is not kept whole
+    assert cut and len(cut.encode()) <= 200
+
+
 # Identity ---------------------------------------------------------------------------------
 
 

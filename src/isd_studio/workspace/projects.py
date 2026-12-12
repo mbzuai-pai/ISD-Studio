@@ -176,12 +176,15 @@ def folder_name(name: str) -> str:
     """A folder name for a project name: no separators, no characters Windows refuses, no
     reserved device names, no leading dot, no trailing dot or space, at most 80 characters
     and 200 bytes of UTF-8 (cut on a character, not in the middle of one). A name that has
-    no visible character is blank, and so is ``Project``."""
-    if not _visible(name):
+    no visible character is blank, and so is ``Project``: asked of the name, and again of the
+    text that is left when the forbidden characters, the leading dots and the spaces are
+    gone, because a dot and a zero-width space leave a folder that cannot be seen. A cut can split an emoji
+    sequence joined with ``U+200D``; it is not made to keep one whole."""
+    if not _visible(name):  # control characters would become "-", which can be seen
         return "Project"
     text = _FORBIDDEN.sub("-", name).strip().lstrip(".")
     text = fit_bytes(text[:_NAME_LIMIT]).rstrip(". ")
-    if not text or text.split(".")[0].lower() in _RESERVED:
+    if not _visible(text) or text.split(".")[0].lower() in _RESERVED:
         return "Project"
     return text
 
