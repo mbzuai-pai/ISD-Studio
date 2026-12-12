@@ -102,6 +102,7 @@ truncation and leaves WAL mode (a reader of a closed WAL store would leave ``-sh
 owner asks for WAL again.
 """
 
+import filecmp
 import hashlib
 import json
 import logging
@@ -185,6 +186,14 @@ class StoreHasOtherNames(StoreError):
     folder made with hard links leaves it. SQLite lists several links to one database among
     the ways to corrupt it: the two names have two journals for one database, and a change
     through one is a change to the other."""
+
+
+class StoreLeftHalfClosed(StoreError):
+    """The store's file cannot be read with the ``-wal`` beside it, and that log has the same
+    bytes as a copy that a close of a replaced file kept. An owner that was killed after it
+    copied the log and before it emptied it left it, beside the file that was restored. The
+    next owner of the project removes the log (the copy keeps what it held); a reader only
+    says this."""
 
 
 class StoreInterrupted(StoreError):
@@ -630,12 +639,68 @@ _HOT_JOURNAL: Final = frozenset(
 )
 
 
+def _kept_copy_of(log_file: Path) -> Path | None:
+    """The copy that a close of a replaced file kept of this log, if one is beside it: a file
+    named like it with ``.replaced-`` and a time, with the same bytes. A log has salts of its
+    own, so the same bytes are the same log."""
+    try:
+        size = log_file.stat().st_size
+        if size == 0:
+            return None
+        copies = sorted(log_file.parent.glob(log_file.name + ".replaced-*"))
+    except OSError:
+        return None
+    for copy in copies:
+        try:
+            if copy.stat().st_size == size and filecmp.cmp(
+                copy, log_file, shallow=False
+            ):
+                return copy
+        except OSError:
+            continue
+    return None
+
+
+def _set_aside_a_log_that_is_kept(path: Path) -> None:
+    """Remove the ``-wal`` (and ``-shm``) beside ``path`` when a kept copy has the same
+    bytes. An owner that was killed after it copied the log and before it emptied it leaves
+    the log beside the restored file, which SQLite then reads as that file's, and finds
+    damaged ("malformed") or, where the pages happen to fit, mixes. The copy holds what the
+    log held, so nothing is lost. Called by an owner, which holds the project's lock."""
+    log_file = path.with_name(path.name + "-wal")
+    kept = _kept_copy_of(log_file)
+    if kept is None:
+        return
+    try:
+        log_file.unlink()
+        path.with_name(path.name + "-shm").unlink(missing_ok=True)
+        sync_folder(path.parent)
+    except OSError:
+        log.exception("Could not remove %s, which %s keeps", log_file, kept.name)
+        return
+    log.warning(
+        "The write-ahead log of %s was left beside a file that was restored, by an owner "
+        "that was killed while it set the log aside. %s keeps what it held, so the log is "
+        "removed; those commits are not part of the project",
+        path.parent.parent,
+        kept.name,
+    )
+
+
 def _unreadable(path: Path, exc: sqlite3.DatabaseError) -> StoreError:
     """What a failed read of the store means. Only a file SQLite says is not a database,
     or is damaged, is "not a store"; a file that is locked or cannot be opened is another
     problem, and says what SQLite said. A hot journal is a third thing again."""
     name = getattr(exc, "sqlite_errorname", "")
     if name in _NOT_A_DATABASE:
+        kept = _kept_copy_of(path.with_name(path.name + "-wal"))
+        if kept is not None:
+            return StoreLeftHalfClosed(
+                f"{path} cannot be read with the write-ahead log beside it ({exc}). An "
+                "owner that was killed while it set the log aside left it, and "
+                f"{kept.name} beside it has the same bytes and keeps what it held. The "
+                "next owner of the project removes the log when it opens it"
+            )
         return NotAStore(f"{path} is not a Studio project store ({exc})")
     if name in _HOT_JOURNAL:
         return StoreInterrupted(
@@ -829,6 +894,8 @@ class ProjectStore:
         if not lock.held or lock.folder != folder:
             raise StoreError(f"The lock of {folder} is not held by this process")
         path = folder / ISD_FOLDER / STORE_FILE
+        # A log that a close killed after it copied the log left beside a restored file.
+        _set_aside_a_log_that_is_kept(path)
         try:
             info = _inspect(path)
         except StoreInterrupted:

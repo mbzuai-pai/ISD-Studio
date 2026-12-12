@@ -33,6 +33,7 @@ from isd_studio.workspace.store import (
     StoreError,
     StoreHasOtherNames,
     StoreInterrupted,
+    StoreLeftHalfClosed,
     StoreReadOnly,
     how_to_make_a_real_copy,
     peek,
@@ -2740,6 +2741,95 @@ def test_a_read_connection_that_fails_on_its_first_read_is_closed(
     assert len(opened) == 1
     with pytest.raises(sqlite3.ProgrammingError, match="closed"):
         opened[0].cursor()
+
+
+# Note 4: killed after the copy and before the emptying ----------------------------------
+
+KILLED_AFTER_THE_COPY = r"""
+import os, signal, sys
+from pathlib import Path
+from isd_studio.workspace.lock import OwnerLock
+from isd_studio.workspace.store import ProjectStore
+folder, backup = Path(sys.argv[1]), Path(sys.argv[2])
+lock = OwnerLock(folder); lock.acquire(port=1)
+owner = ProjectStore.open_owner(folder, lock)
+with owner.change_state() as change:
+    change.put("k", {"v": "a" * 100})
+owner._db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+owner._remember_the_file()
+with owner.change_state() as change:
+    change.put("k", {"v": "b" * 100})
+with backup.open("rb") as source, (folder / ".isd" / "studio.sqlite3").open("r+b") as target:
+    target.write(source.read())
+    target.truncate()
+os.truncate = lambda *a, **k: os.kill(os.getpid(), signal.SIGKILL)
+owner.close()
+"""
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs SIGKILL")
+def test_a_log_left_by_a_close_that_was_killed_after_the_copy_is_set_aside_by_the_next_owner(
+    folder: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The restored file is intact. The owner's log and ``-shm`` stay beside it with the kept
+    copy, and the next open refused the folder as "not a Studio project store"."""
+    backup, lineage, rev = make_backup(tmp_path, "B")
+    killed = subprocess.run(
+        [sys.executable, "-c", KILLED_AFTER_THE_COPY, str(folder), str(backup)],
+        check=False,
+    )
+    assert killed.returncode == -9
+    wal = the_log(folder)
+    (kept,) = (folder / ".isd").glob("studio.sqlite3-wal.replaced-*")
+    left = wal.read_bytes()
+    assert (
+        left and kept.read_bytes() == left
+    )  # the copy was made, and the log is still there
+    assert db_path(folder).read_bytes() == backup.read_bytes()
+    for read in (lambda: peek(folder), lambda: ProjectStore.open_reader(folder)):
+        with pytest.raises(StoreLeftHalfClosed) as refused:
+            read()
+        assert not isinstance(refused.value, NotAStore)
+        assert kept.name in str(refused.value)
+        assert "next owner" in str(refused.value)
+    assert wal.read_bytes() == left  # a reader changed nothing
+    lock = OwnerLock(folder)
+    lock.acquire(port=2)
+    try:
+        with caplog.at_level("WARNING"):
+            owner = ProjectStore.open_owner(folder, lock)
+        assert "was left beside a file that was restored" in caplog.text
+        assert (owner.lineage, owner.rev) == (lineage, rev)
+        assert values(folder) == {"B": 200}  # the backup, whole
+        owner.close()
+    finally:
+        lock.release()
+    assert store_files(folder) == ["studio.sqlite3", kept.name]
+    assert kept.read_bytes() == left  # and the copy still has what the log held
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs SIGKILL")
+def test_a_log_that_is_not_the_same_as_a_kept_copy_is_not_removed(
+    folder: Path, tmp_path: Path
+) -> None:
+    backup, _, _ = make_backup(tmp_path, "B")
+    subprocess.run(
+        [sys.executable, "-c", KILLED_AFTER_THE_COPY, str(folder), str(backup)],
+        check=False,
+    )
+    (kept,) = (folder / ".isd").glob("studio.sqlite3-wal.replaced-*")
+    changed = bytearray(kept.read_bytes())
+    changed[-1] ^= 1  # one byte
+    kept.write_bytes(bytes(changed))
+    left = the_log(folder).read_bytes()
+    lock = OwnerLock(folder)
+    lock.acquire(port=2)
+    try:
+        with pytest.raises(NotAStore):  # as before: the log is not one a copy keeps
+            ProjectStore.open_owner(folder, lock)
+    finally:
+        lock.release()
+    assert the_log(folder).read_bytes() == left  # and nothing was removed
 
 
 def test_a_commit_is_synced_before_it_is_acknowledged_in_either_journal_mode(
