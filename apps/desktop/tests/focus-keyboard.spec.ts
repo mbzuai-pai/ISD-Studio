@@ -6,11 +6,13 @@ import {
 	focusWithRing,
 	ignoreActivationKeys,
 	nextFocusIndex,
+	removalCandidates,
 } from "../src/design-system/focus";
 import {
 	formatShortcut,
 	matchesShortcut,
 	parseShortcut,
+	removeKey,
 	spokenShortcut,
 } from "../src/design-system/shortcuts";
 
@@ -32,6 +34,7 @@ const helperSource = [
 	nextFocusIndex,
 	focusWithRing,
 	focusSettled,
+	removalCandidates,
 	focusAfterRemoval,
 	ignoreActivationKeys,
 ]
@@ -61,8 +64,8 @@ const outline = (page: Page, selector: string) =>
 
 test.describe("focus styles", () => {
 	for (const [theme, ring] of [
-		["dark", "rgb(254, 208, 211)"], // --ramp-1
-		["light", "rgb(173, 52, 72)"], // --ramp-5
+		["dark", "rgb(243, 241, 238)"], // --chalk
+		["light", "rgb(24, 22, 27)"], // --chalk
 	] as const) {
 		test(`keyboard focus is a solid 2 px outline in --ring with a 2 px gap (${theme})`, async ({
 			page,
@@ -84,7 +87,7 @@ test.describe("focus styles", () => {
 		await page.evaluate(() =>
 			document.documentElement.setAttribute("data-theme", "light"),
 		);
-		expect((await outline(page, "#b")).colour).toBe("rgb(173, 52, 72)");
+		expect((await outline(page, "#b")).colour).toBe("rgb(24, 22, 27)");
 	});
 
 	test("the ring is an outline, so that it survives forced colours", async ({
@@ -392,6 +395,21 @@ test.describe("shortcuts", () => {
 		expect(
 			matchesShortcut(key("Tab", { ctrlKey: true }), "Ctrl+Tab", "mac"),
 		).toBe(true);
+	});
+
+	test("a row is removed by Delete everywhere, and on macOS also by Command+Backspace", () => {
+		expect(removeKey(key("Delete"), "mac")).toBe(true);
+		expect(removeKey(key("Delete"), "other")).toBe(true);
+		expect(removeKey(key("Backspace", { metaKey: true }), "mac")).toBe(true);
+		// The key labelled "delete" on a Mac sends Backspace: alone it is not a removal, and Control+Backspace is not Command.
+		expect(removeKey(key("Backspace"), "mac")).toBe(false);
+		expect(removeKey(key("Backspace", { ctrlKey: true }), "mac")).toBe(false);
+		// Elsewhere Backspace is not a removal either, and Command is not a key there.
+		expect(removeKey(key("Backspace", { metaKey: true }), "other")).toBe(false);
+		expect(removeKey(key("Backspace", { ctrlKey: true }), "other")).toBe(false);
+		// A modifier turns Delete into another shortcut.
+		expect(removeKey(key("Delete", { shiftKey: true }), "mac")).toBe(false);
+		expect(removeKey(key("Delete", { metaKey: true }), "mac")).toBe(false);
 	});
 
 	test("modifiers match exactly: Mod+Shift+A is never also Mod+A", () => {

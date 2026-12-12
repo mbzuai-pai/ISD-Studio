@@ -160,7 +160,10 @@
 		font-size: 13px;
 		line-height: 1.45;
 		font-weight: 400;
-		font-variant-numeric: tabular-nums;
+		/* Inter's tabular figures also widen the hyphen (0.46 em to 0.65 em in this font) and the digits, so a name such as
+		   "RNA-001" or "rfam-pilot.csv" read as if spaced. Names and prose keep the natural figures; a column of numbers, a
+		   count or a timer says `tabular-nums` itself. */
+		font-variant-numeric: normal;
 		-webkit-font-smoothing: antialiased;
 		-moz-osx-font-smoothing: grayscale;
 		text-rendering: optimizeLegibility;

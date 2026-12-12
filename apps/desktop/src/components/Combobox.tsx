@@ -156,7 +156,7 @@ export function Combobox({
 											/>
 											<span className="min-w-0 flex-1 truncate">{o.label}</span>
 											{o.detail && (
-												<span className="shrink-0 text-xs text-quiet">
+												<span className="shrink-0 text-xs tabular-nums text-quiet">
 													{o.detail}
 												</span>
 											)}

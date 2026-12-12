@@ -57,6 +57,7 @@ export function ProbabilityTable({
 	rows,
 	label,
 	labelHeader = "Class",
+	numericLabels = false,
 	density = "regular",
 	maxHeight,
 	className,
@@ -65,6 +66,8 @@ export function ProbabilityTable({
 	/** Accessible name of the table, e.g. "Ranked probabilities". */
 	label: string;
 	labelHeader?: string;
+	/** The labels are numbers or ranges ("12–45"): they are set in tabular figures so that a column of them lines up. Class names are not. */
+	numericLabels?: boolean;
 	/** `compact` narrows the rank, bar and value columns for a side panel. */
 	density?: "regular" | "compact";
 	/** Scroll inside this height when there are many classes. */
@@ -120,6 +123,7 @@ export function ProbabilityTable({
 								className={cn(
 									cell,
 									"truncate text-left",
+									numericLabels && "tabular-nums",
 									index === 0
 										? "font-medium text-chalk"
 										: "font-normal text-chalk",

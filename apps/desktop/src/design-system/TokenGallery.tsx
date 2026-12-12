@@ -179,7 +179,7 @@ function Panel({ theme }: { theme: Theme }) {
 						className="inline-flex h-8 items-center gap-1.5 px-3 text-sm"
 						style={{ background: "var(--agent-wash)", color: "var(--agent)" }}
 					>
-						Agent · s1
+						Agent 1
 					</span>
 				</div>
 				<div className="flex flex-wrap items-center gap-3">

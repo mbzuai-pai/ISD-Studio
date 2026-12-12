@@ -59,6 +59,27 @@ export function focusSettled(element: HTMLElement): boolean {
 }
 
 /**
+ * Where focus goes when an item goes, in the order it is tried: the item now in the removed one's place, the ones before it
+ * in reverse order, the owner. A host whose removal waits for a dialog (the focus is in the dialog, not on the item) hands
+ * the first of these to the dialog as the place to give focus back to.
+ */
+export function removalCandidates(
+	remaining: readonly HTMLElement[],
+	removedIndex: number,
+	owner: HTMLElement,
+): HTMLElement[] {
+	const index = nextFocusIndex(remaining.length, removedIndex);
+	const candidates: HTMLElement[] = [];
+	if (index !== -1) {
+		candidates.push(remaining[index]);
+		for (let earlier = index - 1; earlier >= 0; earlier--)
+			candidates.push(remaining[earlier]);
+	}
+	candidates.push(owner);
+	return candidates;
+}
+
+/**
  * Move focus after the focused control went away: to the next item of the same kind, else the previous one, else the
  * control that owns the list (the tray's heading for chips, the tab strip for tabs). It never falls to the page: an item
  * that cannot take focus (disabled, hidden, gone in the same render) is skipped, the earlier ones are tried in reverse
@@ -70,15 +91,7 @@ export function focusAfterRemoval(
 	removedIndex: number,
 	owner: HTMLElement,
 ): HTMLElement {
-	const index = nextFocusIndex(remaining.length, removedIndex);
-	const candidates: HTMLElement[] = [];
-	if (index !== -1) {
-		candidates.push(remaining[index]);
-		for (let earlier = index - 1; earlier >= 0; earlier--)
-			candidates.push(remaining[earlier]);
-	}
-	candidates.push(owner);
-	for (const candidate of candidates)
+	for (const candidate of removalCandidates(remaining, removedIndex, owner))
 		if (focusWithRing(candidate)) return candidate;
 	return (
 		(owner.ownerDocument.activeElement as HTMLElement | null) ??

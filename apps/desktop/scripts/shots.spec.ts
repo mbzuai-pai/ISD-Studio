@@ -149,3 +149,43 @@ test("capture every page and state", async ({ page }) => {
 			: "No console errors or warnings.\n",
 	);
 });
+
+// The version 2.0 components (docs/design/design-system.md, section 6) in both themes, side by side, and the overlays they
+// open, in each theme: a menu, a tab's menu, a peek and a confirm dialog. The overlays are the part a still page hides.
+test("capture the version 2.0 components", async ({ page }) => {
+	await page.goto("/?components");
+	await expect(page.getByRole("heading", { name: "Components" })).toBeVisible();
+	await expect(page.getByRole("region", { name: "Light theme" })).toBeVisible();
+	await shot(page, "60-components");
+	for (const [theme, name] of [
+		["dark", "Dark theme"],
+		["light", "Light theme"],
+	] as const) {
+		const panel = page.getByRole("region", { name });
+		await panel.getByRole("button", { name: "Dataset actions" }).click();
+		await expect(
+			page.getByRole("menu", { name: "Dataset actions" }),
+		).toBeVisible();
+		await shot(page, `61-components-menu-${theme}`, false);
+		await page.keyboard.press("Escape");
+
+		await panel
+			.getByRole("tab", { name: /Figure-2/ })
+			.first()
+			.click({ button: "right" });
+		await expect(page.getByRole("menu", { name: /tab menu/ })).toBeVisible();
+		await shot(page, `62-components-tab-menu-${theme}`, false);
+		await page.keyboard.press("Escape");
+
+		await panel.getByRole("button", { name: "RNA-007:35–52" }).hover();
+		await expect(page.getByRole("tooltip")).toBeVisible();
+		await shot(page, `63-components-peek-${theme}`, false);
+		await page.mouse.move(0, 0);
+
+		await panel.getByRole("button", { name: "Stop a job…" }).click();
+		await expect(page.getByRole("alertdialog")).toBeVisible();
+		await shot(page, `64-components-dialog-${theme}`, false);
+		await page.keyboard.press("Escape");
+		await expect(page.getByRole("alertdialog")).toHaveCount(0);
+	}
+});

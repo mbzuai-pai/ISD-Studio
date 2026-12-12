@@ -403,6 +403,14 @@ function ClassBar({
 function RecordPreview({ dataset, rows }: { dataset: Dataset; rows: Row[] }) {
 	const loading = rows.length === 0 && dataset.record_count > 0;
 	const stats = useMemo(() => summary(rows), [rows]);
+	// A target of numbers (a regression's, in decimals) lines up in tabular figures, at the right; a target of classes is names.
+	const targetsAreNumbers = useMemo(() => {
+		const given = rows.filter((r) => r.target != null && r.target !== "");
+		return (
+			given.length > 0 &&
+			given.every((r) => Number.isFinite(Number(String(r.target))))
+		);
+	}, [rows]);
 	const recordColumns: DataTableColumn<Row>[] = [
 		{ key: "id", header: "ID", cell: (r) => r.id, mono: true, width: "16%" },
 		{
@@ -432,6 +440,7 @@ function RecordPreview({ dataset, rows }: { dataset: Dataset; rows: Row[] }) {
 		{
 			key: "target",
 			header: "Target",
+			numeric: targetsAreNumbers,
 			cell: (r) => r.target ?? <span className="text-quiet">—</span>,
 		},
 		{

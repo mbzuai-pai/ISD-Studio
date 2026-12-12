@@ -53,13 +53,13 @@ const documented: Record<Theme, Record<string, string>> = {
 		"--accent-press": r3,
 		"--on-accent": "#111013",
 		"--accent-2": "#f8858d",
-		"--select": r1,
-		"--select-wash": "#2a1f24",
-		"--ring": r1,
+		"--select": "#f3f1ee",
+		"--select-wash": "#322f39",
+		"--ring": "#f3f1ee",
 		"--on-data-light": "#ffffff",
 		"--on-data-dark": "#000000",
 		"--success": "#6fbf8f",
-		"--warning": "#e2ad5a",
+		"--warning": "#e8c547",
 		"--danger": "#f07a4f",
 		"--agent": "#9aa9ff",
 		"--agent-wash": "#1f2030",
@@ -102,9 +102,9 @@ const documented: Record<Theme, Record<string, string>> = {
 		"--accent-press": "#d25766",
 		"--on-accent": "#111013",
 		"--accent-2": "#ad3448",
-		"--select": r5,
-		"--select-wash": "#fbe9ea",
-		"--ring": r5,
+		"--select": "#18161b",
+		"--select-wash": "#e1ded9",
+		"--ring": "#18161b",
 		"--on-data-light": "#ffffff",
 		"--on-data-dark": "#000000",
 		"--success": "#1b6f44",
@@ -235,13 +235,15 @@ for (const theme of themes) {
 			expect(wrong).toEqual([]);
 		});
 
-		test("a project that brings its own ramp gets its own selection, ring, hover and chart stops", async ({
+		test("a project that brings its own ramp gets its own hover and chart stops, and keeps a neutral selection and ring", async ({
 			page,
 		}) => {
 			await load(page, theme);
 			const got = await colours(page, "custom", [
 				"--select",
+				"--select-wash",
 				"--ring",
+				"--chalk",
 				"--accent-hover",
 				"--accent-press",
 				"--chart-1",
@@ -256,8 +258,6 @@ for (const theme of themes) {
 			const expected: Record<string, string> =
 				theme === "dark"
 					? {
-							"--select": step(1),
-							"--ring": step(1),
 							"--accent-hover": step(2),
 							"--accent-press": step(3),
 							"--chart-1": documented.dark["--accent"],
@@ -267,8 +267,6 @@ for (const theme of themes) {
 							"--div-pos-4": step(2),
 						}
 					: {
-							"--select": step(5),
-							"--ring": step(5),
 							"--accent-hover": step(3),
 							"--accent-press": "#d25766",
 							"--chart-1": step(4),
@@ -280,6 +278,14 @@ for (const theme of themes) {
 			const wrong = Object.entries(expected)
 				.filter(([name, value]) => hex(got[name]) !== value)
 				.map(([name, value]) => `${name} is ${hex(got[name])}, not ${value}`);
+			// The person's selection and the focus ring are neutral: no ramp, a project's or the built-in one, reaches them.
+			for (const name of ["--select", "--ring"])
+				if (hex(got[name]) !== hex(got["--chalk"]))
+					wrong.push(`${name} is ${hex(got[name])}, not --chalk`);
+			if (hex(got["--select-wash"]) !== documented[theme]["--select-wash"])
+				wrong.push(
+					`--select-wash is ${hex(got["--select-wash"])}, not ${documented[theme]["--select-wash"]}`,
+				);
 			expect(wrong).toEqual([]);
 		});
 
@@ -400,27 +406,26 @@ for (const theme of themes) {
 			const c = await colours(page, "plain");
 			const ground = ["--ink", "--ink-2", "--ink-3", "--ink-4"];
 			// Section 5.1, "Measured contrast": against ground, surface, well and pressed well, in that order. The document
-			// prints one decimal and, for six of its figures, rounds twice (6.247 appears as 6.3), so a figure is checked
-			// to 0.06. The one that read 6.3 for 6.246 is corrected in the document; the others are listed in the report.
+			// prints one decimal, so a figure is checked to 0.05.
 			const table: Record<Theme, Record<string, number[]>> = {
 				dark: {
 					"--chalk": [16.8, 15.9, 14.6, 13.2],
 					"--quiet": [8.0, 7.5, 6.9, 6.2],
 					"--accent-2": [7.9, 7.5, 6.9, 6.2],
 					"--success": [8.6, 8.1, 7.5, 6.8],
-					"--warning": [9.4, 8.9, 8.1, 7.3],
+					"--warning": [11.3, 10.7, 9.8, 8.9],
 					"--danger": [6.9, 6.5, 6.0, 5.4],
 					"--agent": [8.6, 8.1, 7.5, 6.7],
 					"--outline": [4.1, 3.9, 3.6, 3.2],
 				},
 				light: {
-					"--chalk": [16.2, 18.0, 15.0, 13.4],
+					"--chalk": [16.2, 18.0, 14.9, 13.4],
 					"--quiet": [6.0, 6.7, 5.6, 5.0],
-					"--accent-2": [5.6, 6.3, 5.2, 4.7],
+					"--accent-2": [5.6, 6.2, 5.2, 4.7],
 					"--success": [5.6, 6.2, 5.1, 4.6],
 					"--warning": [5.7, 6.3, 5.3, 4.7],
 					"--danger": [5.6, 6.2, 5.2, 4.6],
-					"--agent": [6.6, 7.3, 6.0, 5.4],
+					"--agent": [6.5, 7.2, 6.0, 5.4],
 					"--outline": [3.8, 4.3, 3.5, 3.2],
 				},
 			};
@@ -428,34 +433,37 @@ for (const theme of themes) {
 			for (const [fg, figures] of Object.entries(table[theme]))
 				ground.forEach((bg, i) => {
 					const got = contrast(c[fg], c[bg]);
-					if (Math.abs(got - figures[i]) > 0.06)
+					if (Math.abs(got - figures[i]) > 0.05)
 						differs.push(
 							`${fg} on ${bg}: ${got.toFixed(2)}, the document says ${figures[i]}`,
 						);
 				});
 			// Words on the primary action, its hovered fill and its pressed fill.
-			const onAccent = { dark: [5.3, 8.5, 5.9], light: [5.3, 5.9, 4.8] }[theme];
+			const onAccent = { dark: [5.2, 8.5, 5.9], light: [5.2, 5.9, 4.8] }[theme];
 			["--accent", "--accent-hover", "--accent-press"].forEach((bg, i) => {
 				const got = contrast(c["--on-accent"], c[bg]);
-				if (Math.abs(got - onAccent[i]) > 0.06)
+				if (Math.abs(got - onAccent[i]) > 0.05)
 					differs.push(
 						`--on-accent on ${bg}: ${got.toFixed(2)}, the document says ${onAccent[i]}`,
 					);
 			});
-			// The focus ring against the four grounds: at least 10.7 (dark) and 4.6 (light).
+			// The focus ring is --chalk: against the four grounds and the two washes, at least 11.6 (dark) and 13.3 (light).
 			const ring = Math.min(
-				...ground.map((bg) => contrast(c["--ring"], c[bg])),
+				...[...ground, "--select-wash", "--agent-wash"].map((bg) =>
+					contrast(c["--ring"], c[bg]),
+				),
 			);
-			if (ring < { dark: 10.7, light: 4.6 }[theme])
+			if (ring < { dark: 11.6, light: 13.3 }[theme])
 				differs.push(`--ring is ${ring.toFixed(2)} at its lowest`);
-			// Quieter words on the washes: 5.7 and 5.8 on the light ones.
-			if (theme === "light") {
+			// Quieter words on the washes: 5.5 and 6.7 (dark), 5.0 and 5.8 (light).
+			{
 				const washes = ["--select-wash", "--agent-wash"].map((bg) =>
 					contrast(c["--quiet"], c[bg]),
 				);
-				if (washes.some((w, i) => Math.abs(w - [5.7, 5.8][i]) > 0.05))
+				const doc = { dark: [5.5, 6.7], light: [5.0, 5.8] }[theme];
+				if (washes.some((w, i) => Math.abs(w - doc[i]) > 0.05))
 					differs.push(
-						`quieter words on the light washes: ${washes.map((w) => w.toFixed(2))}`,
+						`quieter words on the washes: ${washes.map((w) => w.toFixed(2))}`,
 					);
 			}
 			// The primary action's fill on the light surface is 3.6:1: acceptable because its label identifies it.
@@ -533,6 +541,43 @@ for (const theme of themes) {
 					d.deficient,
 					`--agent against ${accent}, simulated deficiency`,
 				).toBeGreaterThanOrEqual(16);
+			}
+		});
+
+		test("warning stays apart from danger and success where the theme can keep it apart (section 5.2)", async ({
+			page,
+		}) => {
+			await load(page, theme);
+			const c = await colours(page, "plain");
+			const danger = smallestDeltaE(c["--warning"], c["--danger"]);
+			const success = smallestDeltaE(c["--warning"], c["--success"]);
+			if (theme === "dark") {
+				// A reader called v1's dark warning and danger "nearly the same colour": 12 ΔE apart, 7 with a deficiency.
+				for (const [name, d] of [
+					["--danger", danger],
+					["--success", success],
+				] as const) {
+					expect(
+						d.normal,
+						`--warning against ${name}, normal vision`,
+					).toBeGreaterThanOrEqual(15);
+					expect(
+						d.deficient,
+						`--warning against ${name}, simulated deficiency`,
+					).toBeGreaterThanOrEqual(8);
+				}
+				// The document gives these four figures ("18 from danger and 16 from success, at least 12 and 10"),
+				// so a change of the tokens has to change that sentence too.
+				expect(Math.round(danger.normal)).toBe(18);
+				expect(Math.round(success.normal)).toBe(16);
+				expect(Math.floor(danger.deficient)).toBe(12);
+				expect(Math.floor(success.deficient)).toBe(10);
+			} else {
+				// The light theme cannot keep them apart: every status colour must be dark enough for 4.5:1. The document
+				// gives these two figures as the reason the glyph and the word may never be missing, so a change of the
+				// tokens has to change that sentence.
+				expect(Math.round(danger.normal)).toBe(10);
+				expect(Math.round(danger.deficient)).toBe(2);
 			}
 		});
 	});

@@ -14,9 +14,10 @@
 
    Four groups of declarations, because of how custom properties inherit:
    1. Values that do not depend on the theme or the project (shape, type, space, motion, the letters on painted data).
-   2. Literal colours of one theme, on `:root` and `[data-theme="dark"]` for dark, on `[data-theme="light"]` for light.
-   3. Colours that name a step of the project's ramp (`--select`, `--ring`, the heat and chart stops …). A custom
-      property that holds `var(--ramp-5)` is resolved where it is declared, so a `[data-project]` block, which brings its
+   2. Literal colours of one theme, on `:root` and `[data-theme="dark"]` for dark, on `[data-theme="light"]` for light, and
+      the two that name `--chalk` (`--select` and `--ring`), which a nested theme must resolve against its own chalk.
+   3. Colours that name a step of the project's ramp (the hover and pressed fills of the primary action, the heat and
+      chart stops …). A custom property that holds `var(--ramp-5)` is resolved where it is declared, so a `[data-project]` block, which brings its
       own ramp, must declare them again. The light ones are declared for `[data-theme="light"]` and for
       `[data-theme="light"] [data-project]`, the dark ones for `[data-project]`. The light block comes last, so that it
       wins on an element that carries both attributes. (A dark subtree with a project block inside a light one is not
@@ -33,8 +34,8 @@
 	--paper: #ffffff;
 
 	/* The colour line: one ramp, from pale to deep. The built-in project is RiboLoop's crimson; every project sets its
-	   own (see [data-project] below). Reserved for data, for the person's selection and active state on the interface,
-	   and for the single primary action of a view (section 5.2). The ramp is the same in both themes. */
+	   own (see [data-project] below). Reserved for data and for the single primary action of a view (section 5.2); the
+	   person's selection and focus on the interface are neutral. The ramp is the same in both themes. */
 	--ramp-1: #fed0d3;
 	--ramp-2: #f79097;
 	--ramp-3: #e26976;
@@ -93,9 +94,10 @@
 	--topbar-height: 48px;
 }
 
-/* A project's own colour line: the ramp, the primary action, and for each theme the small coloured words, the selection
-   wash and the heat stops that the ramp cannot give (the light theme's `--heat-2` is the midpoint of ramp-2 and ramp-3
-   in OKLab). A provider adds a block like these for its own data-project value; it must pass the same checks. */
+/* A project's own colour line: the ramp, the primary action, and for each theme the small coloured words and the heat
+   stops that the ramp cannot give (the light theme's `--heat-2` is the midpoint of ramp-2 and ramp-3 in OKLab). The
+   person's selection and the focus ring are not part of it: they are neutral (`--chalk`, below). A provider adds a
+   block like these for its own data-project value; it must pass the same checks. */
 [data-project="riboloop"] {
 	--ramp-1: #fed0d3;
 	--ramp-2: #f79097;
@@ -105,7 +107,6 @@
 	--ramp-6: #8c2b3b;
 	--accent: #d8606c;
 	--accent-2: #f8858d;
-	--select-wash: #2a1f24;
 }
 
 /* 2. Dark. */
@@ -124,12 +125,17 @@
 	--outline: #77737e; /* the boundary of a control whose edge is its only boundary: 3:1 on the grounds */
 
 	--accent-2: #f8858d; /* small coloured words and links */
-	--select-wash: #2a1f24; /* a pale tint behind a selected row */
+	/* The person's selection and active state on the interface, and the focus ring, are neutral: a rose that marks a
+	   selected row or a ring also reads as an error, as the first readers did (docs/design/design-system.md, section
+	   5.3). The rose stays for the primary action, links, the ramp and text selection. */
+	--select: var(--chalk);
+	--ring: var(--chalk);
+	--select-wash: #322f39; /* a neutral lift behind a selected row; never meaning alone */
 
 	/* Status. At least 4.5:1 on ground, surface, well and pressed well; always shown with an icon or a word, and never
 	   a series colour. */
 	--success: #6fbf8f;
-	--warning: #e2ad5a;
+	--warning: #e8c547; /* v1's #e2ad5a stood 12 ΔE from --danger, and a reader took the two for one colour */
 	--danger: #f07a4f;
 
 	/* The agent tone: what an agent did or is doing. Always with the Sparkles glyph or the word "Agent". */
@@ -169,7 +175,9 @@
 	--outline: #7d7984;
 
 	--accent-2: #ad3448;
-	--select-wash: #fbe9ea;
+	--select: var(--chalk);
+	--ring: var(--chalk);
+	--select-wash: #e1ded9;
 
 	--success: #1b6f44;
 	--warning: #855600;
@@ -233,9 +241,6 @@
 [data-project] {
 	--accent-hover: var(--ramp-2); /* the primary action, hovered */
 	--accent-press: var(--ramp-3); /* the primary action, pressed */
-	/* The person's selection and active state on the interface. */
-	--select: var(--ramp-1);
-	--ring: var(--ramp-1); /* the focus ring */
 
 	--chart-1: var(--accent);
 
@@ -260,9 +265,6 @@
 [data-theme="light"] [data-project] {
 	--accent-hover: var(--ramp-3);
 	--accent-press: #d25766; /* RiboLoop's value; a project with its own ramp gives its own, as for --heat-2 */
-	--select: var(--ramp-5);
-	--ring: var(--ramp-5);
-
 	--chart-1: var(--ramp-4);
 
 	--heat-0: var(--ink-3);
@@ -281,6 +283,5 @@
 
 [data-theme="light"] [data-project="riboloop"] {
 	--accent-2: #ad3448;
-	--select-wash: #fbe9ea;
 	--heat-2: #ed7d86;
 }
