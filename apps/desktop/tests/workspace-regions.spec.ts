@@ -1375,3 +1375,76 @@ test.describe("the toggles say their keys as they are pressed on this platform",
 				);
 		});
 });
+
+test.describe("the layout is written when the person acts, and never otherwise", () => {
+	// A count of the writes to the layout's storage: section 4's "only the person changes a stored size" and the rule that a
+	// drag keeps nothing until the button is up.
+	const count = async (page: Page) =>
+		page.evaluate(() => (window as unknown as { writes: number }).writes);
+	const watch = (page: Page) =>
+		page.addInitScript(() => {
+			(window as unknown as { writes: number }).writes = 0;
+			const set = Storage.prototype.setItem;
+			Storage.prototype.setItem = function (key: string, value: string) {
+				if (key.startsWith("isd.layout"))
+					(window as unknown as { writes: number }).writes += 1;
+				return set.call(this, key, value);
+			};
+		});
+
+	test("nothing is written on load", async ({ page }) => {
+		await watch(page);
+		await openShell(page, { width: 1360, height: 860 });
+		await settle(page);
+		expect(await count(page)).toBe(0);
+	});
+
+	test("nothing is written by a window that changes size, across every band", async ({
+		page,
+	}) => {
+		await watch(page);
+		await openShell(page, { width: 1360, height: 860 });
+		for (const [w, h] of [
+			[1000, 700],
+			[700, 800],
+			[500, 800],
+			[320, 600],
+			[1180, 700],
+			[1920, 1080],
+		] as const)
+			await resizeTo(page, w, h);
+		expect(await count(page)).toBe(0);
+	});
+
+	test("a drag writes nothing while the pointer moves and once when the button is up", async ({
+		page,
+	}) => {
+		await watch(page);
+		await openShell(page, { width: 1360, height: 860 });
+		const b = await divider(page, "sidebar").boundingBox();
+		if (!b) throw new Error("no divider");
+		const x = b.x + b.width / 2;
+		const y = b.y + b.height / 2;
+		await page.mouse.move(x, y);
+		await page.mouse.down();
+		for (let step = 1; step <= 20; step++) {
+			await page.mouse.move(x + step * 3, y);
+			expect(await count(page)).toBe(0);
+		}
+		await page.mouse.up();
+		await expect.poll(() => count(page)).toBe(1);
+		expect((await storedLayout(page))?.sidebarWidth).toBe(308);
+	});
+
+	test("a toggle writes once, and a key that moves a divider once", async ({
+		page,
+	}) => {
+		await watch(page);
+		await openShell(page, { width: 1360, height: 860 });
+		await page.keyboard.press(`${MOD}+J`);
+		await expect.poll(() => count(page)).toBe(1);
+		await divider(page, "sidebar").focus();
+		await page.keyboard.press("ArrowRight");
+		await expect.poll(() => count(page)).toBe(2);
+	});
+});
