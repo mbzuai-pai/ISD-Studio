@@ -66,6 +66,54 @@ export async function openShell(page: Page, options: OpenOptions) {
 	await page.goto(`/?${query.toString().replace("shell=", "shell")}`);
 	await expect(page.locator("[data-shell]")).toBeVisible({ timeout: 30_000 });
 	await expect(page.locator('[data-region="canvas"]')).toBeVisible();
+	await expectOptionsTookEffect(page, options);
+}
+
+/**
+ * Every option a test asks for has changed the page. The page ignores a query it does not read, so a test could pass an option
+ * that did nothing and go on testing the default: `agent=left` was never read, and the frame test "with the agent panel on the
+ * left" ran the right-hand layout a second time. A test can no longer open the page with an option that did nothing.
+ */
+async function expectOptionsTookEffect(page: Page, options: OpenOptions) {
+	const { theme = "dark", project, hosted, agent, holds, stored } = options;
+	await expect(page.locator("html"), "the theme option").toHaveAttribute(
+		"data-theme",
+		theme,
+	);
+	if (project)
+		await expect(
+			page.getByRole("button", { name: `Project ${project}` }),
+			"the project option",
+		).toBeVisible();
+	if (hosted)
+		for (const name of ["sidebar", "dock", "agent"] as const)
+			await expect(
+				page.locator(`[data-region="${name}"]`),
+				`the hosted option: ${name}`,
+			).toHaveCount(hosted.includes(name) ? 1 : 0);
+	if (hosted && !hosted.includes("inspector"))
+		await expect(
+			page.locator('[data-region="inspector"]'),
+			"the hosted option: inspector",
+		).toHaveCount(0);
+	if (agent)
+		await expect(
+			page.locator("[data-shell]"),
+			"the agent option",
+		).toHaveAttribute("data-agent-side", agent);
+	if (holds === "start") {
+		await expect(
+			page.getByText("Stand-in Start"),
+			"the canvas option",
+		).toBeVisible();
+		await expect(page.locator("[data-viewer-body]")).toHaveCount(0);
+	}
+	if (stored)
+		for (const key of Object.keys(stored))
+			expect(
+				await page.evaluate((k) => localStorage.getItem(k), key),
+				`the stored option: ${key}`,
+			).not.toBeNull();
 }
 
 export type RegionName =

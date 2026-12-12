@@ -583,7 +583,14 @@ export function Shell({
 					: sidebar.placement === "docked"
 						? {
 								width: sidebar.width,
-								...clearanceOf({ start: false, end: true }),
+								// Its right edge is its own divider's; with the agent panel on the left its left edge is the agent panel's.
+								...clearanceOf({
+									start:
+										agent.side === "left" &&
+										agent.placement === "docked" &&
+										shown.band !== "narrow",
+									end: true,
+								}),
 							}
 						: undefined
 			}
@@ -883,6 +890,7 @@ export function Shell({
 				data-shell
 				data-band={shown.band}
 				data-main={shown.main}
+				data-agent-side={agent.side}
 				className="fixed inset-0 grid min-w-0 overflow-hidden bg-ink text-chalk"
 				style={{
 					gridTemplateRows: `${shown.topbar.height}px minmax(0, 1fr) ${shown.status.height}px`,

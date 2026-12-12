@@ -565,55 +565,60 @@ test.describe("no other control within 12 px of a divider's centre", () => {
 		[900, 640],
 		[1920, 1080],
 	] as const;
-	for (const [width, height] of windows) {
-		test(`at ${width} × ${height}`, async ({ page }) => {
-			await openAll(page, { width, height });
-			const near = await page.evaluate(() => {
-				const controls = [
-					...document.querySelectorAll<HTMLElement>(
-						'button, a[href], input, select, textarea, summary, [tabindex]:not([tabindex="-1"]), [role=tab], [role=menuitem]',
-					),
-				].filter(
-					(el) => el.getClientRects().length > 0 && !el.closest("[hidden]"),
-				);
-				const out: string[] = [];
-				for (const sep of document.querySelectorAll<HTMLElement>(
-					"[data-slot=divider]",
-				)) {
-					const s = sep.getBoundingClientRect();
-					const vertical = sep.getAttribute("aria-orientation") === "vertical";
-					const line = vertical ? s.x + s.width / 2 : s.y + s.height / 2;
-					for (const el of controls) {
-						// Another divider is not a control that is in its way: the dock's line meets the others.
-						if (
-							el === sep ||
-							sep.contains(el) ||
-							el.matches("[data-slot=divider]")
-						)
-							continue;
-						const r = el.getBoundingClientRect();
-						if (r.width === 0 || r.height === 0) continue;
-						// Only a control that lies alongside the divider can be near it.
-						const alongside = vertical
-							? r.bottom > s.top && r.top < s.bottom
-							: r.right > s.left && r.left < s.right;
-						if (!alongside) continue;
-						const [lo, hi] = vertical ? [r.left, r.right] : [r.top, r.bottom];
-						const distance =
-							line >= lo && line <= hi
-								? 0
-								: Math.min(Math.abs(line - lo), Math.abs(line - hi));
-						if (distance < 12)
-							out.push(
-								`${sep.getAttribute("aria-label")}: ${el.tagName} ${el.getAttribute("aria-label") ?? el.textContent?.slice(0, 20)} at ${distance}`,
-							);
+	// With the agent panel on either side: on the left the sidebar has the agent panel's divider at its left edge.
+	for (const side of [undefined, "left"] as const)
+		for (const [width, height] of windows) {
+			test(`at ${width} × ${height}${side ? ", the agent panel on the left" : ""}`, async ({
+				page,
+			}) => {
+				await openAll(page, { width, height, ...(side && { agent: side }) });
+				const near = await page.evaluate(() => {
+					const controls = [
+						...document.querySelectorAll<HTMLElement>(
+							'button, a[href], input, select, textarea, summary, [tabindex]:not([tabindex="-1"]), [role=tab], [role=menuitem]',
+						),
+					].filter(
+						(el) => el.getClientRects().length > 0 && !el.closest("[hidden]"),
+					);
+					const out: string[] = [];
+					for (const sep of document.querySelectorAll<HTMLElement>(
+						"[data-slot=divider]",
+					)) {
+						const s = sep.getBoundingClientRect();
+						const vertical =
+							sep.getAttribute("aria-orientation") === "vertical";
+						const line = vertical ? s.x + s.width / 2 : s.y + s.height / 2;
+						for (const el of controls) {
+							// Another divider is not a control that is in its way: the dock's line meets the others.
+							if (
+								el === sep ||
+								sep.contains(el) ||
+								el.matches("[data-slot=divider]")
+							)
+								continue;
+							const r = el.getBoundingClientRect();
+							if (r.width === 0 || r.height === 0) continue;
+							// Only a control that lies alongside the divider can be near it.
+							const alongside = vertical
+								? r.bottom > s.top && r.top < s.bottom
+								: r.right > s.left && r.left < s.right;
+							if (!alongside) continue;
+							const [lo, hi] = vertical ? [r.left, r.right] : [r.top, r.bottom];
+							const distance =
+								line >= lo && line <= hi
+									? 0
+									: Math.min(Math.abs(line - lo), Math.abs(line - hi));
+							if (distance < 12)
+								out.push(
+									`${sep.getAttribute("aria-label")}: ${el.tagName} ${el.getAttribute("aria-label") ?? el.textContent?.slice(0, 20)} at ${distance}`,
+								);
+						}
 					}
-				}
-				return out;
+					return out;
+				});
+				expect(near).toEqual([]);
 			});
-			expect(near).toEqual([]);
-		});
-	}
+		}
 });
 
 test("dividers are not drawn where a region is a sheet or is closed", async ({

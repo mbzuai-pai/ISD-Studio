@@ -287,16 +287,24 @@ test.describe("rules run to the region's edge", () => {
 		// Everything docked: the header of the sidebar, the agent panel, the inspector and the dock, the viewer's toolbar and
 		// selection bar, and the agent's composer.
 		[1360, 860, ["sidebar", "agent", "canvas", "dock", "inspector"], {}],
+		// The inspector over the viewer's body.
+		[1280, 800, ["sidebar", "agent", "canvas", "dock", "inspector"], {}],
+		// The sheets of the medium layout.
+		[900, 640, ["agent", "canvas", "dock"], {}],
+		// Each again with the agent panel on the left of the sidebar and the canvas.
 		[
 			1360,
 			860,
 			["sidebar", "agent", "canvas", "dock", "inspector"],
 			{ agent: "left" },
 		],
-		// The inspector over the viewer's body.
-		[1280, 800, ["sidebar", "agent", "canvas", "dock", "inspector"], {}],
-		// The sheets of the medium layout.
-		[900, 640, ["agent", "canvas", "dock"], {}],
+		[
+			1280,
+			800,
+			["sidebar", "agent", "canvas", "dock", "inspector"],
+			{ agent: "left" },
+		],
+		[900, 640, ["agent", "canvas", "dock"], { agent: "left" }],
 	] as const) {
 		test(`every rule is as wide as its region at ${width} × ${height}${"agent" in more ? ", the agent panel on the left" : ""}`, async ({
 			page,
@@ -569,5 +577,67 @@ test.describe("what the frame exposes to what it hosts", () => {
 			"data-main",
 			"canvas",
 		);
+	});
+});
+
+test.describe("the page's options each change the page", () => {
+	// `openShell` also asks the page whether each option it sent took effect; these say so in the open, one by one, and for the
+	// agent panel on the left they say where it is.
+	test("the agent panel on the left is left of the sidebar and the canvas, and the right is the default", async ({
+		page,
+	}) => {
+		await openShell(page, { width: 1360, height: 860, agent: "left" });
+		await expect(page.locator("[data-shell]")).toHaveAttribute(
+			"data-agent-side",
+			"left",
+		);
+		const agent = await box(page, "agent");
+		const sidebar = await box(page, "sidebar");
+		const canvas = await box(page, "canvas");
+		expect((agent?.x ?? 0) + (agent?.width ?? 0)).toBeLessThanOrEqual(
+			sidebar?.x ?? 0,
+		);
+		expect((sidebar?.x ?? 0) + (sidebar?.width ?? 0)).toBeLessThanOrEqual(
+			(canvas?.x ?? 0) + 1,
+		);
+		await openShell(page, { width: 1360, height: 860 });
+		await expect(page.locator("[data-shell]")).toHaveAttribute(
+			"data-agent-side",
+			"right",
+		);
+	});
+
+	test("the project, the hosted regions, the canvas and the theme are each read", async ({
+		page,
+	}) => {
+		await openShell(page, {
+			width: 1360,
+			height: 860,
+			project: "beta",
+			hosted: ["sidebar", "agent"],
+			holds: "start",
+			theme: "light",
+		});
+		await expect(
+			page.getByRole("button", { name: "Project beta" }),
+		).toBeVisible();
+		await expect(region(page, "dock")).toHaveCount(0);
+		await expect(region(page, "sidebar")).toHaveCount(1);
+		await expect(page.getByText("Stand-in Start")).toBeVisible();
+		await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+	});
+
+	test("an option the page does not have is an error in its console, not a quiet default", async ({
+		page,
+	}) => {
+		const errors: string[] = [];
+		page.on("console", (message) => {
+			if (message.type() === "error") errors.push(message.text());
+		});
+		await page.setViewportSize({ width: 1360, height: 860 });
+		await page.goto("/?shell&agnet=left&agent=up");
+		await expect(page.locator("[data-shell]")).toBeVisible();
+		expect(errors.join("\n")).toContain('no option "agnet"');
+		expect(errors.join("\n")).toContain('no agent side "up"');
 	});
 });

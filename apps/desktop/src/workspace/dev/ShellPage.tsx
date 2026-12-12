@@ -8,6 +8,7 @@ import { useEffect, useMemo, useState } from "react";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { setThemePreference } from "@/design-system/theme";
 import { Shell } from "../Shell";
+import type { StorageLike } from "../storage";
 import { createViewRegistry, type ViewRegion } from "../views";
 import { registerStandIns, standInStatus, ViewerStandIn } from "./standIns";
 
@@ -22,8 +23,49 @@ declare global {
 	}
 }
 
+/** The options of the page. A key that is not here is a mistake in a test or a link, and the page says so. */
+const OPTIONS = ["shell", "project", "hosted", "agent", "canvas", "theme"];
+
+/**
+ * The layout's storage with the page's own answer laid over what it reads: `agent=left` puts the agent panel on the left
+ * whatever was stored. Writes go through, so that the person's next act keeps the side.
+ */
+function withAgentSide(storage: Storage, side: "left" | "right"): StorageLike {
+	return {
+		getItem(key) {
+			let value: unknown;
+			try {
+				const raw = storage.getItem(key);
+				value = raw === null ? { version: 1 } : JSON.parse(raw);
+			} catch {
+				return storage.getItem(key);
+			}
+			if (typeof value !== "object" || value === null)
+				return storage.getItem(key);
+			return JSON.stringify({ ...value, agentSide: side });
+		},
+		setItem: (key, value) => storage.setItem(key, value),
+		removeItem: (key) => storage.removeItem(key),
+	};
+}
+
 export function ShellPage() {
 	const query = useMemo(() => new URLSearchParams(location.search), []);
+	useMemo(() => {
+		for (const key of query.keys())
+			if (!OPTIONS.includes(key))
+				console.error(`The shell page has no option "${key}"`);
+		const agent = query.get("agent");
+		if (agent !== null && agent !== "left" && agent !== "right")
+			console.error(`The shell page has no agent side "${agent}"`);
+	}, [query]);
+	const storage = useMemo(
+		() =>
+			query.get("agent") === "left"
+				? withAgentSide(localStorage, "left")
+				: undefined,
+		[query],
+	);
 	const theme = query.get("theme");
 	useMemo(() => {
 		if (theme === "light" || theme === "dark") setThemePreference(theme);
@@ -61,6 +103,7 @@ export function ShellPage() {
 			<Shell
 				projectKey={project}
 				registry={registry}
+				storage={storage}
 				project={(iconOnly) => (
 					<button
 						type="button"
