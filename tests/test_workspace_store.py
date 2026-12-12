@@ -2152,16 +2152,18 @@ def test_the_folder_is_synced_after_the_log_is_set_aside(
     owner = live_owner(folder, lock, checkpoint_midway=False)
     restore_by_rename(backup, folder, tmp_path)
     events: list[str] = []
-    real_replace = os.replace
+    real_unlink = Path.unlink
 
-    def replace(source: Any, target: Any) -> None:
-        events.append("replace")
-        real_replace(source, target)
+    def unlink(self: Path, missing_ok: bool = False) -> None:
+        if self.name == "studio.sqlite3-wal":
+            events.append("the log's name removed")
+        real_unlink(self, missing_ok=missing_ok)
 
-    monkeypatch.setattr(os, "replace", replace)
+    monkeypatch.setattr(Path, "unlink", unlink)
     monkeypatch.setattr(store_module, "sync_folder", lambda f: events.append(f.name))
     owner.close()
-    assert events == ["replace", ".isd"]
+    # The copy is made safe first, then the old name goes, and the folder is synced after it.
+    assert events == [".isd", "the log's name removed", ".isd"]
 
 
 def test_the_kept_log_is_synced_before_the_open_one_is_emptied(
@@ -2451,6 +2453,107 @@ def test_a_log_that_is_not_the_owners_is_left_alone_when_no_snapshot_can_be_held
     assert wal.read_bytes() == expected
     assert db_path(folder).read_bytes() == backup.read_bytes()
     assert not list((folder / ".isd").glob("studio.sqlite3-wal.replaced-*"))
+
+
+# R4-3: a file with no content under an owner ---------------------------------------------
+
+
+def the_log(folder: Path) -> Path:
+    return folder / ".isd" / "studio.sqlite3-wal"
+
+
+def make_the_file_empty(folder: Path, tmp_path: Path, how: str) -> None:
+    """What an interrupted copy over it leaves: in place, or a new empty file at the path."""
+    if how == "in_place":
+        os.truncate(db_path(folder), 0)
+    else:
+        empty = tmp_path / "empty"
+        empty.write_bytes(b"")
+        os.replace(empty, db_path(folder))
+
+
+@pytest.mark.parametrize("read_first", [False, True])
+@pytest.mark.parametrize("how", ["in_place", "rename"])
+def test_a_file_emptied_under_the_owner_does_not_cost_it_its_log(
+    folder: Path, lock: OwnerLock, tmp_path: Path, how: str, read_first: bool
+) -> None:
+    """R4-3. When a connection begins its first read of a database with no pages, SQLite
+    deletes the ``-wal`` beside it, even from a read-only connection. A read through the
+    owner (a GET of the service) did, and the close then had nothing to keep: the commits
+    that were acknowledged and were only in the log were gone, and nothing said so."""
+    owner = live_owner(folder, lock, checkpoint_midway=False)
+    wal = the_log(folder)
+    owners_log = wal.read_bytes()
+    assert owners_log
+    make_the_file_empty(folder, tmp_path, how)
+    if read_first:
+        with pytest.raises(StoreError, match="has no content"):
+            _ = owner.rev  # as a GET of the service reads it
+        assert wal.read_bytes() == owners_log  # the read did not delete it
+    assert owner.check() == "replaced"
+    owner.close()
+    kept = list((folder / ".isd").glob("studio.sqlite3-wal.replaced-*"))
+    assert len(kept) == 1 and kept[0].read_bytes() == owners_log  # what it had, whole
+    assert not wal.exists()
+    assert db_path(folder).stat().st_size == 0  # and the file is as the person left it
+
+
+@pytest.mark.parametrize(
+    "read",
+    [
+        lambda s: s.rev,
+        lambda s: s.lineage,
+        lambda s: s.state_rev,
+        lambda s: s.revisions(),
+        lambda s: s.snapshot(),
+        lambda s: s.command("x"),
+        lambda s: s.journal_mode,
+    ],
+)
+def test_no_read_through_an_owner_connects_to_an_empty_file(
+    folder: Path,
+    lock: OwnerLock,
+    read: Callable[[ProjectStore], object],
+) -> None:
+    owner = live_owner(folder, lock, checkpoint_midway=False)
+    wal = the_log(folder)
+    owners_log = wal.read_bytes()
+    os.truncate(db_path(folder), 0)
+    with pytest.raises(StoreError, match="has no content"):
+        read(owner)
+    assert wal.read_bytes() == owners_log
+    owner.close()
+
+
+def test_a_file_that_is_not_empty_is_read_through_an_owner_as_before(
+    folder: Path, lock: OwnerLock
+) -> None:
+    """The guard is for a file with no bytes, and for an owner. A reader has no log of its own."""
+    owner = live_owner(folder, lock, checkpoint_midway=False)
+    assert owner.rev == 1 and owner.check() is None
+    reader = ProjectStore.open_reader(folder)
+    assert reader.rev == 1
+    owner.close()
+
+
+def test_the_close_copies_the_log_before_any_read_connection_is_made(
+    folder: Path, lock: OwnerLock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The guard leaves a gap between its look at the size and the connection. The copy is
+    what keeps the commits whatever deletes the log after it, as a connection that SQLite
+    finds a database of no pages at does."""
+    owner = live_owner(folder, lock, checkpoint_midway=False)
+    wal = the_log(folder)
+    owners_log = wal.read_bytes()
+    restore_by_rename(make_backup(tmp_path, "B")[0], folder, tmp_path)
+
+    def holding_it_deletes_the_log(self: ProjectStore) -> None:
+        wal.unlink()  # what SQLite does to it
+
+    monkeypatch.setattr(ProjectStore, "_hold_a_snapshot", holding_it_deletes_the_log)
+    owner.close()
+    kept = list((folder / ".isd").glob("studio.sqlite3-wal.replaced-*"))
+    assert len(kept) == 1 and kept[0].read_bytes() == owners_log
 
 
 def test_a_commit_is_synced_before_it_is_acknowledged_in_either_journal_mode(

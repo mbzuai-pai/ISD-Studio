@@ -470,8 +470,16 @@ _CANNOT_SHARE_THE_LOG: Final = frozenset(
 )
 
 
-def _read_connection(path: Path) -> sqlite3.Connection:
+def _read_connection(path: Path, *, needs_content: bool = False) -> sqlite3.Connection:
     """A connection that only reads.
+
+    ``needs_content`` is for a connection made while an owner has the store open: a file with
+    no bytes is refused (:class:`StoreError`), and no connection is made. SQLite deletes the
+    ``-wal`` beside a database of no pages when a new connection begins its first read, even
+    a read-only one, and the owner's log holds the commits that were acknowledged and are
+    not in the file yet. The file of an owner is emptied by an interrupted copy over it, as
+    the reviewer's case did. (The gap between the check and the connection remains, and it
+    is short; the close copies the log aside before any read connection for that.)
 
     In a folder that this account may not write, SQLite cannot make the ``-shm`` file that
     reading a WAL database needs, and gives up. If there is no log with anything in it, the
@@ -480,6 +488,18 @@ def _read_connection(path: Path) -> sqlite3.Connection:
     it is open. A log with content is never ignored, because the file without it can be
     an older state of the project, or none: that stays the error SQLite gave.
     """
+    if needs_content:
+        try:
+            empty = os.stat(path).st_size == 0
+        except OSError:
+            empty = False  # a file that is gone gives the error SQLite gives
+        if empty:
+            raise StoreError(
+                f"{path} has no content: it was emptied while its owner had it open. "
+                "Nothing is read from it, because SQLite deletes the write-ahead log "
+                "beside a database with no pages when it is first read, and that log "
+                "holds the owner's last commits"
+            )
     db = _connect_read(_uri(path, "ro"))
     try:
         db.execute("PRAGMA schema_version").fetchone()
@@ -931,7 +951,10 @@ class ProjectStore:
 
     @contextmanager
     def _reading(self) -> Iterator[sqlite3.Connection]:
-        with closing(_read_connection(self.path)) as db:
+        # An owner's log is its own while it has the store open (``needs_content``).
+        with closing(
+            _read_connection(self.path, needs_content=self._db is not None)
+        ) as db:
             yield db
 
     @contextmanager
@@ -1375,12 +1398,15 @@ class ProjectStore:
 
         A file that was replaced, or overwritten in place, is not the one this WAL belongs
         to, and the WAL must not be written into it, which SQLite does when the last
-        connection closes. Another read transaction is held while the connection closes,
-        so that SQLite does not take its connection for the last one, and then the WAL is
-        moved aside (kept, under a name SQLite does not use) so that no reader pairs it
-        with the restored file. Where no snapshot can be held (the restored file has more
-        pages than the log says the owner's has, and a read then finds the pair damaged),
-        the log is copied aside and emptied first (:meth:`_empty_the_wal`).
+        connection closes. The owner's log is copied aside first, before any other
+        connection is made: a new connection to a file of no pages deletes the log, and the
+        copy is what keeps the commits whatever happens after it. Then another read
+        transaction is held while the connection closes, so that SQLite does not take its
+        connection for the last one, and the log is set aside (under a name SQLite does not
+        use) so that no reader pairs it with the restored file. Where no snapshot can be
+        held (the restored file has more pages than the log says the owner's has, and a read
+        then finds the pair damaged, or it has no content), the log is emptied instead
+        (:meth:`_empty_the_wal`).
         """
         with self._lock:
             db = self._db
@@ -1394,8 +1420,11 @@ class ProjectStore:
                 log.exception("The file of %s could not be checked at close", self.path)
                 reason = "replaced: the file cannot be read"
             replaced = reason is not None and reason.startswith("replaced")
+            wal = self._the_owners_log() if replaced else None
+            kept = self._copy_the_log(wal) if wal is not None else None
             holder = self._hold_a_snapshot() if replaced else None
-            kept = self._empty_the_wal() if replaced and holder is None else None
+            if wal is not None and holder is None:
+                self._empty_the_wal(wal)
             try:
                 if reason is None and self._truncate_wal(db):
                     self._leave_wal_mode(db)
@@ -1412,10 +1441,11 @@ class ProjectStore:
 
     def _hold_a_snapshot(self) -> sqlite3.Connection | None:
         """A read-only connection inside a read transaction, or None if there is none to
-        have. Whoever holds one keeps another connection's close from checkpointing."""
+        have. Whoever holds one keeps another connection's close from checkpointing. None
+        for a file of no pages too: a connection to it deletes the log."""
         try:
-            db = _read_connection(self.path)
-        except sqlite3.Error:
+            db = _read_connection(self.path, needs_content=True)
+        except (sqlite3.Error, StoreError):
             return None
         try:
             db.execute("BEGIN")
@@ -1425,46 +1455,53 @@ class ProjectStore:
             return None
         return db
 
-    def _empty_the_wal(self) -> Path | None:
-        """Keep the owner's log under the name it is set aside by, and empty the open one.
-
-        When the last connection closes, SQLite reads the log's frames and writes them into
-        the file. For a file that was replaced that must not happen, and a held snapshot
-        prevents it only where the pair of file and log can be read. An empty log has no
-        frames: the checkpoint finds nothing to read and writes nothing. Returns where the
-        log was kept, or None if there was none of the owner's to keep.
-        """
+    def _the_owners_log(self) -> Path | None:
+        """The ``-wal`` at the path if it is the one this owner has had open, and None if
+        there is none or it is another (the person restored the log with the file)."""
         wal = self.path.with_name(STORE_FILE + "-wal")
         try:
             info = os.stat(wal)
         except OSError:
             return None
-        if self._wal_identity != (info.st_dev, info.st_ino):
-            # Not the owner's own: the person restored the log with the file.
-            return None
+        return wal if self._wal_identity == (info.st_dev, info.st_ino) else None
+
+    def _copy_the_log(self, wal: Path) -> Path | None:
+        """Copy the owner's log to the name it is set aside by, and make the copy safe on the
+        drive before anything is done to the log. Returns the copy, or None if it could not
+        be made (a full disk is the one that happens)."""
         aside = self._aside_name(wal)
-        kept: Path | None = aside
         try:
             shutil.copyfile(wal, aside)
             with aside.open("rb") as copy:
                 sync_file(copy.fileno())
-            sync_folder(aside.parent)  # the copy is safe before the log is emptied
+            sync_folder(aside.parent)
         except OSError:
-            # The restored file comes before the owner's last commits: they are lost.
             log.exception("Could not keep a copy of %s", wal)
-            kept = None
+            return None
+        return aside
+
+    def _empty_the_wal(self, wal: Path) -> bool:
+        """Empty the owner's open log. When the last connection closes, SQLite reads the log's
+        frames and writes them into the file. For a file that was replaced that must not
+        happen, and a held snapshot prevents it only where the pair of file and log can be
+        read. An empty log has no frames: the checkpoint finds nothing to read and writes
+        nothing. Whether it was emptied."""
         try:
             os.truncate(wal, 0)
         except OSError:
             log.exception("Could not empty %s", wal)
-        return kept
+            return False
+        return True
 
     @staticmethod
     def _aside_name(wal: Path) -> Path:
         stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
         return wal.with_name(f"{wal.name}.replaced-{stamp}")
 
-    def _set_the_wal_aside(self, kept: Path | None = None) -> None:
+    def _set_the_wal_aside(self, kept: Path | None) -> None:
+        """Take the owner's log away from the restored file. ``kept`` is the copy that was
+        made first, and the log is then only removed. With no copy the log is moved aside
+        whole."""
         wal = self.path.with_name(STORE_FILE + "-wal")
         try:
             info = os.stat(wal)
@@ -1477,7 +1514,7 @@ class ProjectStore:
             if kept is None:
                 os.replace(wal, aside)
             else:
-                wal.unlink()  # what is left is empty: its frames are in ``kept``
+                wal.unlink()  # its frames are in ``kept``
             wal.with_name(STORE_FILE + "-shm").unlink(missing_ok=True)
             # The new name must outlive a power cut: the next owner would otherwise find
             # the old log beside the restored file, which is round 1's finding 2.
