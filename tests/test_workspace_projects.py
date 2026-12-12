@@ -1177,6 +1177,45 @@ def test_a_damaged_file_with_a_store_that_cannot_be_looked_at_gives_no_advice(
     assert not WORDS_THAT_SEND_A_PERSON_TO_DELETE.search(message)
 
 
+# An owner that stays open while a newer Studio upgrades the registry -----------------------
+
+
+def test_an_owner_that_stays_open_through_a_registry_upgrade_says_so_once_and_writes_safely(
+    projects: Projects, work: Path, data_dir: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """It opened its project before a newer Studio raised ``writers_from``. It keeps the
+    project until it closes, and what it writes is safe: the newer Studio catches up from the
+    store. The registry refuses to be told, which is logged once for the project, as a
+    warning, and not at every commit with a traceback."""
+    made = projects.create("lab", work)
+    other = projects.create("other", work)
+    commit(made)
+    upgrade_registry_past_this_studio(data_dir)
+    with caplog.at_level(logging.DEBUG):
+        for _ in range(3):
+            commit(made)
+        commit(other)
+    assert made.store.rev == 4 and other.store.rev == 1  # the writes were made
+    assert made.owner and projects.get(made.project_id) is made  # and it is still open
+    reports = [
+        r for r in caplog.records if "newer Studio upgraded the registry" in r.message
+    ]
+    assert len(reports) == 2  # one for each project, and no more
+    assert {r.getMessage().split(": a newer Studio")[0] for r in reports} == {
+        str(made.folder),
+        str(other.folder),
+    }
+    assert all(r.levelno == logging.WARNING and r.exc_info is None for r in reports)
+    assert "stays open and writable until it is closed" in reports[0].getMessage()
+    assert not [r for r in caplog.records if "was not reported" in r.getMessage()]
+    assert not [r for r in caplog.records if r.exc_info]  # no traceback anywhere
+    with closing(sqlite3.connect(data_dir / "workspace.sqlite3")) as db:
+        assert db.execute(
+            "SELECT last_rev FROM project_registry WHERE project_id = ?",
+            (made.project_id,),
+        ).fetchone() == (1,)  # the registry was not written, and catches up later
+
+
 # A registry that a newer Studio upgraded ------------------------------------------------------
 
 

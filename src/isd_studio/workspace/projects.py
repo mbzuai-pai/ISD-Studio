@@ -313,14 +313,35 @@ def _shares_its_files(folder: Path, names: list[str]) -> str:
 
 
 class _Follower:
-    """Tells the registry the revision a store has committed, after the commit."""
+    """Tells the registry the revision a store has committed, after the commit.
 
-    def __init__(self, registry: Registry, uuid: str) -> None:
+    An owner that opened its project before a newer Studio upgraded the registry past this
+    one keeps the project until it closes, and what it writes is safe: the newer Studio
+    catches up from the store at its next open. The registry then refuses to be told, and
+    that is said once for the project, as a warning, and not at every commit with a
+    traceback.
+    """
+
+    def __init__(self, registry: Registry, uuid: str, folder: Path) -> None:
         self.registry = registry
         self.uuid = uuid
+        self.folder = folder
+        self._said = False
 
     def __call__(self, revision: StoredRevision) -> None:
-        self.registry.note_revision(self.uuid, revision.lineage, revision.rev)
+        try:
+            self.registry.note_revision(self.uuid, revision.lineage, revision.rev)
+        except RegistryReadOnly as refused:
+            if not self._said:
+                self._said = True
+                log.warning(
+                    "%s: a newer Studio upgraded the registry, so revisions of this "
+                    "project are no longer reported to it from here (%s); this project "
+                    "stays open and writable until it is closed, and the newer Studio "
+                    "catches up from the store",
+                    self.folder,
+                    refused,
+                )
 
 
 class _Refusal:
@@ -424,8 +445,9 @@ class Project:
         ``not_owner`` (someone else owns it), ``no_lock`` (the file system cannot hold the
         lock, so nobody can be told apart from an owner), ``read_only_folder`` (this
         account may not write the folder) or ``registry_newer`` (a newer Studio upgraded
-        the registry past this one, which then writes no project); the store's own reasons
-        otherwise."""
+        the registry past this one, which then opens no project for writing: one that it
+        already owns stays open until it closes, and writes safely); the store's own
+        reasons otherwise."""
         if self.lock is None:
             return self._reason
         return self.store.read_only_reason
@@ -793,7 +815,7 @@ class Projects:
                 f"{here.project_id} was registered here and is not here now; open its new "
                 "folder, or forget it"
             )
-        follower = _Follower(self.registry, info.uuid)
+        follower = _Follower(self.registry, info.uuid, folder)
         store = ProjectStore.open_owner(
             folder,
             lock,
