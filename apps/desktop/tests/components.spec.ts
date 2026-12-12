@@ -126,6 +126,10 @@ test.describe("colour comes from tokens", () => {
 		const users = files(src).filter((file) => {
 			if (file.includes("/design-system/")) return false;
 			if (file.endsWith("/main.tsx")) return false;
+			// The workspace shell uses the components and is a development page until piece D of #108 makes it the application;
+			// workspace-production.spec.ts holds that nothing shipped imports it, and the bundle strings below still hold that none of
+			// the components is in what ships. Piece D deletes this line.
+			if (file.includes("/src/workspace/")) return false;
 			return /design-system\/components|ComponentGallery/.test(
 				readFileSync(file, "utf8"),
 			);

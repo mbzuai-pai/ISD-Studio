@@ -1,0 +1,631 @@
+// The dividers of the workspace shell (docs/design/design-system.md, section 4, "Rules"): dragging without animation, a
+// double click for the default, the arrow keys by 16 px, Home and End, the Resize group of the header's menu, the grab area, the clearance
+// round it, and each divider as a focus stop with a role, an orientation, a value, limits and a name.
+import { expect, type Page, test } from "@playwright/test";
+import { DEFAULT_LAYOUT, shownLayout } from "../src/workspace/layout";
+import {
+	box,
+	DEV,
+	divider,
+	MOD,
+	openShell,
+	region,
+	resizeTo,
+	settle,
+	storedLayout,
+	toggle,
+	widthOf,
+} from "./shell-page";
+
+test.use({ baseURL: DEV });
+
+const ALL = { sidebar: true, inspector: true, dock: true, agent: true };
+
+/** What the model says the layout is, for the stored values a test gave the page. */
+const model = (
+	width: number,
+	height: number,
+	stored: Partial<typeof DEFAULT_LAYOUT> = {},
+) =>
+	shownLayout(
+		{ width, height },
+		{ ...DEFAULT_LAYOUT, inspectorOpen: true, dockOpen: true, ...stored },
+		ALL,
+	);
+
+const WINDOW = { width: 1360, height: 860 };
+
+/** Open the frame with the inspector and the dock open, so that all four dividers are drawn. */
+async function openAll(page: Page, size = WINDOW) {
+	await openShell(page, size);
+	await page.keyboard.press(`${MOD}+I`);
+	await page.keyboard.press(`${MOD}+J`);
+	await expect(divider(page, "inspector")).toBeVisible();
+	await expect(divider(page, "dock")).toBeVisible();
+	await settle(page);
+}
+
+const DIVIDERS = [
+	{
+		name: "sidebar",
+		label: "Sidebar width",
+		orientation: "vertical",
+		region: "sidebar",
+		def: 248,
+		min: 200,
+		// The key that moves the line towards the region's growing side.
+		grow: "ArrowRight",
+		shrink: "ArrowLeft",
+	},
+	{
+		name: "agent",
+		label: "Agent panel width",
+		orientation: "vertical",
+		region: "agent",
+		def: 400,
+		min: 340,
+		grow: "ArrowLeft",
+		shrink: "ArrowRight",
+	},
+	{
+		name: "inspector",
+		label: "Inspector width",
+		orientation: "vertical",
+		region: "inspector",
+		def: 300,
+		min: 260,
+		grow: "ArrowLeft",
+		shrink: "ArrowRight",
+	},
+	{
+		name: "dock",
+		label: "Dock height",
+		orientation: "horizontal",
+		region: "dock",
+		def: 240,
+		min: 120,
+		grow: "ArrowUp",
+		shrink: "ArrowDown",
+	},
+] as const;
+
+const sizeOf = async (page: Page, d: (typeof DIVIDERS)[number]) => {
+	const b = await box(page, d.region);
+	return d.orientation === "vertical" ? b?.width : b?.height;
+};
+
+/** The size a divider's region has had stored for it. */
+const storedSize = async (page: Page, d: (typeof DIVIDERS)[number]) => {
+	const s = await storedLayout(page);
+	return s?.[
+		{
+			sidebar: "sidebarWidth",
+			agent: "agentWidth",
+			inspector: "inspectorWidth",
+			dock: "dockHeight",
+		}[d.name]
+	];
+};
+
+const centre = async (page: Page, d: (typeof DIVIDERS)[number]) => {
+	const b = await divider(page, d.name).boundingBox();
+	if (!b) throw new Error(`${d.name} divider is not drawn`);
+	return { x: b.x + b.width / 2, y: b.y + b.height / 2, box: b };
+};
+
+test.describe("each divider is a focus stop with a role, an orientation, a value, limits and a name", () => {
+	for (const d of DIVIDERS) {
+		test(`${d.name}: a separator named "${d.label}"`, async ({ page }) => {
+			await openAll(page);
+			const el = divider(page, d.name);
+			const shown = model(1360, 860);
+			const limits = shown[d.name as "sidebar"].limits;
+			await expect(el).toHaveAttribute("role", "separator");
+			await expect(el).toHaveAttribute("aria-orientation", d.orientation);
+			await expect(el).toHaveAttribute("aria-label", d.label);
+			await expect(el).toHaveAttribute("aria-valuenow", String(d.def));
+			await expect(el).toHaveAttribute("aria-valuemin", String(limits.min));
+			await expect(el).toHaveAttribute("aria-valuemax", String(limits.max));
+			expect(limits.min).toBe(d.min);
+			await expect(el).toHaveAttribute("tabindex", "0");
+			await expect(page.getByRole("separator", { name: d.label })).toHaveCount(
+				1,
+			);
+			// It has the size that it says.
+			expect(await sizeOf(page, d)).toBe(d.def);
+		});
+	}
+
+	test("Tab reaches all four, each between its two regions", async ({
+		page,
+	}) => {
+		await openAll(page);
+		const seen: string[] = [];
+		await page.evaluate(() =>
+			(document.activeElement as HTMLElement | null)?.blur(),
+		);
+		// Walk the page with Tab and record what is focused, in the region it is in.
+		for (let i = 0; i < 300 && !seen.includes("status"); i++) {
+			await page.keyboard.press("Tab");
+			const at = await page.evaluate(() => {
+				const el = document.activeElement as HTMLElement | null;
+				if (!el || el === document.body) return null;
+				const r =
+					el.closest<HTMLElement>("[data-region]")?.dataset.region ?? "?";
+				return el.getAttribute("role") === "separator"
+					? `divider:${el.getAttribute("aria-label")}`
+					: r;
+			});
+			if (at) seen.push(at);
+		}
+		const order = seen.filter(
+			(x, i) => x.startsWith("divider:") && seen.indexOf(x) === i,
+		);
+		expect(order).toEqual([
+			"divider:Sidebar width",
+			"divider:Inspector width",
+			"divider:Dock height",
+			"divider:Agent panel width",
+		]);
+		// The sidebar's divider comes after the sidebar and before the canvas; the agent's before the agent's own controls.
+		const at = (x: string) => seen.indexOf(x);
+		expect(seen.indexOf("sidebar")).toBeLessThan(at("divider:Sidebar width"));
+		expect(at("divider:Sidebar width")).toBeLessThan(seen.indexOf("canvas"));
+		expect(at("divider:Agent panel width")).toBeLessThan(seen.indexOf("agent"));
+		expect(at("divider:Dock height")).toBeLessThan(seen.indexOf("dock"));
+	});
+
+	test("a focused divider shows its ring", async ({ page }) => {
+		await openAll(page);
+		await divider(page, "sidebar").focus();
+		await page.keyboard.press("Shift+Tab");
+		await page.keyboard.press("Tab");
+		await expect(divider(page, "sidebar")).toBeFocused();
+		const outline = await divider(page, "sidebar").evaluate((el) => {
+			const s = getComputedStyle(el);
+			return [s.outlineStyle, s.outlineWidth];
+		});
+		expect(outline[0]).toBe("solid");
+		expect(outline[1]).not.toBe("0px");
+	});
+});
+
+test.describe("dragging", () => {
+	for (const d of DIVIDERS) {
+		test(`${d.name}: the pointer resizes without animation and the size is kept`, async ({
+			page,
+		}) => {
+			await openAll(page);
+			const c = await centre(page, d);
+			const vertical = d.orientation === "vertical";
+			// Towards the growing side: the sidebar to the right, the others to the left and the dock up.
+			const sign = d.name === "sidebar" ? 1 : -1;
+			const move = 24;
+			await page.mouse.move(c.x, c.y);
+			await page.mouse.down();
+			await page.mouse.move(
+				vertical ? c.x + sign * move : c.x,
+				vertical ? c.y : c.y + sign * move,
+				{ steps: 4 },
+			);
+			// The next frame already has the size: no transition, no animation.
+			await page.evaluate(
+				() => new Promise((r) => requestAnimationFrame(() => r(null))),
+			);
+			expect(await sizeOf(page, d)).toBe(d.def + move);
+			expect(await page.evaluate(() => document.getAnimations().length)).toBe(
+				0,
+			);
+			expect(
+				await region(page, d.region as "sidebar")
+					.first()
+					.evaluate((el) => getComputedStyle(el).transitionDuration),
+			).toBe("0s");
+			await expect(divider(page, d.name)).toHaveAttribute(
+				"data-dragging",
+				"true",
+			);
+			await page.mouse.up();
+			await expect(divider(page, d.name)).not.toHaveAttribute(
+				"data-dragging",
+				/.*/,
+			);
+			expect(await sizeOf(page, d)).toBe(d.def + move);
+			await expect(divider(page, d.name)).toHaveAttribute(
+				"aria-valuenow",
+				String(d.def + move),
+			);
+			expect(await storedSize(page, d)).toBe(d.def + move);
+			// After a reload the size is where it was left.
+			await page.reload();
+			await expect(region(page, "canvas")).toBeVisible();
+			expect(await sizeOf(page, d)).toBe(d.def + move);
+		});
+
+		test(`${d.name}: a drag past the limits stops at them`, async ({
+			page,
+		}) => {
+			await openAll(page);
+			const c = await centre(page, d);
+			const vertical = d.orientation === "vertical";
+			const sign = d.name === "sidebar" ? 1 : -1;
+			const limits = model(1360, 860)[d.name as "sidebar"].limits;
+			await page.mouse.move(c.x, c.y);
+			await page.mouse.down();
+			await page.mouse.move(
+				vertical ? c.x + sign * 900 : c.x,
+				vertical ? c.y : c.y + sign * 900,
+				{ steps: 6 },
+			);
+			await page.mouse.up();
+			expect(await sizeOf(page, d)).toBe(limits.max);
+			const c2 = await centre(page, d);
+			await page.mouse.move(c2.x, c2.y);
+			await page.mouse.down();
+			await page.mouse.move(
+				vertical ? c2.x - sign * 900 : c2.x,
+				vertical ? c2.y : c2.y - sign * 900,
+				{ steps: 6 },
+			);
+			await page.mouse.up();
+			expect(await sizeOf(page, d)).toBe(d.min);
+			expect(await storedSize(page, d)).toBe(d.min);
+		});
+
+		test(`${d.name}: a double click restores the default`, async ({ page }) => {
+			await openAll(page);
+			await divider(page, d.name).focus();
+			await page.keyboard.press("Home");
+			expect(await sizeOf(page, d)).toBe(d.min);
+			await divider(page, d.name).dblclick();
+			expect(await sizeOf(page, d)).toBe(d.def);
+			expect(await storedSize(page, d)).toBe(d.def);
+		});
+
+		test(`${d.name}: the arrow keys move it 16 px, Home and End go to the limits`, async ({
+			page,
+		}) => {
+			await openAll(page);
+			const limits = model(1360, 860)[d.name as "sidebar"].limits;
+			const el = divider(page, d.name);
+			await el.focus();
+			await page.keyboard.press(d.grow);
+			expect(await sizeOf(page, d)).toBe(d.def + 16);
+			await page.keyboard.press(d.grow);
+			expect(await sizeOf(page, d)).toBe(d.def + 32);
+			await page.keyboard.press(d.shrink);
+			await page.keyboard.press(d.shrink);
+			await page.keyboard.press(d.shrink);
+			expect(await sizeOf(page, d)).toBe(d.def - 16);
+			await expect(el).toHaveAttribute("aria-valuenow", String(d.def - 16));
+			// The keys across the axis do nothing.
+			const across = d.orientation === "vertical" ? "ArrowDown" : "ArrowRight";
+			await page.keyboard.press(across);
+			expect(await sizeOf(page, d)).toBe(d.def - 16);
+			await page.keyboard.press("Home");
+			expect(await sizeOf(page, d)).toBe(limits.min);
+			await expect(el).toHaveAttribute("aria-valuenow", String(limits.min));
+			await page.keyboard.press("End");
+			expect(await sizeOf(page, d)).toBe(limits.max);
+			await expect(el).toHaveAttribute("aria-valuenow", String(limits.max));
+			// The keys stop at the limits.
+			await page.keyboard.press(d.grow);
+			expect(await sizeOf(page, d)).toBe(limits.max);
+			await expect(el).toBeFocused();
+			expect(await storedSize(page, d)).toBe(limits.max);
+		});
+	}
+});
+
+test.describe("what the person set, and what the window shows", () => {
+	test("a drag in a squeezed window starts from the size shown: 10 px moves the line 10 px either way, and widening the window does not jump back to the old size", async ({
+		page,
+	}) => {
+		await openShell(page, { width: 1360, height: 860 });
+		const d = DIVIDERS[0];
+		// The sidebar as wide as it goes (400), then a window that takes 78 px of it.
+		await divider(page, "sidebar").focus();
+		await page.keyboard.press("End");
+		await resizeTo(page, 1250, 860);
+		expect(await widthOf(page, "sidebar")).toBe(322);
+		expect(await storedSize(page, d)).toBe(400);
+		const drag = async (dx: number) => {
+			const c = await centre(page, d);
+			await page.mouse.move(c.x, c.y);
+			await page.mouse.down();
+			await page.mouse.move(c.x + dx, c.y, { steps: 3 });
+			await page.mouse.up();
+			return (await centre(page, d)).x - c.x;
+		};
+		// 10 px to the left: the sidebar is 10 px narrower, the line is where the pointer left it, and that is stored.
+		expect(await drag(-10)).toBe(-10);
+		expect(await widthOf(page, "sidebar")).toBe(312);
+		expect(await storedSize(page, d)).toBe(312);
+		// The 10 px the window had taken are the canvas's to give now: 10 px to the right is 10 px wider.
+		expect(await drag(10)).toBe(10);
+		expect(await widthOf(page, "sidebar")).toBe(322);
+		expect(await storedSize(page, d)).toBe(322);
+		expect(await drag(-30)).toBe(-30);
+		expect(await widthOf(page, "sidebar")).toBe(292);
+		// The window grows: what the person left, and not the 400 that was stored before.
+		await resizeTo(page, 1500, 860);
+		expect(await widthOf(page, "sidebar")).toBe(292);
+		// The window alone changes nothing that is stored.
+		await resizeTo(page, 1250, 860);
+		await resizeTo(page, 1500, 860);
+		expect(await storedSize(page, d)).toBe(292);
+	});
+
+	test("a window that gives the region nothing: a drag towards smaller moves the line, and a drag towards bigger stops at what the window shows", async ({
+		page,
+	}) => {
+		// 900 wide: the agent panel is stored at 400 and shows 372, which is as much as the canvas's 480 allows.
+		await openShell(page, { width: 900, height: 640 });
+		expect(await widthOf(page, "agent")).toBe(372);
+		const d = DIVIDERS[1];
+		const c = await centre(page, d);
+		await page.mouse.move(c.x, c.y);
+		await page.mouse.down();
+		await page.mouse.move(c.x - 20, c.y, { steps: 3 });
+		await page.mouse.up();
+		expect(await widthOf(page, "agent")).toBe(372);
+		expect(await widthOf(page, "canvas")).toBe(480);
+		expect(await storedSize(page, d)).toBe(372);
+		const c2 = await centre(page, d);
+		await page.mouse.move(c2.x, c2.y);
+		await page.mouse.down();
+		await page.mouse.move(c2.x + 10, c2.y, { steps: 3 });
+		await page.mouse.up();
+		expect(await widthOf(page, "agent")).toBe(362);
+		expect((await centre(page, d)).x - c2.x).toBe(10);
+		await resizeTo(page, 1100, 700);
+		expect(await widthOf(page, "agent")).toBe(362);
+	});
+
+	test("the sidebar gives way first and the agent panel second, and both come back", async ({
+		page,
+	}) => {
+		await openShell(page, { width: 1360, height: 860 });
+		// The sidebar as wide as it goes (400), the agent panel at its default (400): 48 + 400 + 480 + 400 fits 1360.
+		await divider(page, "sidebar").focus();
+		await page.keyboard.press("End");
+		expect(await widthOf(page, "sidebar")).toBe(400);
+		expect(await widthOf(page, "agent")).toBe(400);
+		// A narrower window takes from the sidebar and leaves the agent panel and the canvas's 480.
+		await resizeTo(page, 1250, 860);
+		expect(await widthOf(page, "canvas")).toBe(480);
+		expect(await widthOf(page, "agent")).toBe(400);
+		expect(await widthOf(page, "sidebar")).toBe(1250 - 48 - 480 - 400);
+		await resizeTo(page, 1180, 860);
+		expect(await widthOf(page, "sidebar")).toBe(1180 - 48 - 480 - 400);
+		expect(await widthOf(page, "agent")).toBe(400);
+		// The sidebar was never stored narrower.
+		expect((await storedLayout(page)).sidebarWidth).toBe(400);
+		await resizeTo(page, 1360, 860);
+		expect(await widthOf(page, "sidebar")).toBe(400);
+		// With the sidebar as a sheet (below 1180) the agent panel is next: it gives way down to 340 at 868.
+		await resizeTo(page, 868, 860);
+		expect(await widthOf(page, "canvas")).toBe(480);
+		expect(await widthOf(page, "agent")).toBe(340);
+		await resizeTo(page, 1360, 860);
+		expect(await widthOf(page, "agent")).toBe(400);
+	});
+});
+
+test.describe("the Resize menu of a region's header", () => {
+	const menus = [
+		{ name: "Sidebar menu", region: "sidebar", min: 200, def: 248 },
+		{ name: "Agent panel menu", region: "agent", min: 340, def: 400 },
+		{ name: "Inspector menu", region: "inspector", min: 260, def: 300 },
+		{ name: "Dock menu", region: "dock", min: 120, def: 240 },
+	] as const;
+	for (const m of menus) {
+		test(`${m.region}: the one menu holds what the view adds, then Resize: three commands, each with its size`, async ({
+			page,
+		}) => {
+			await openAll(page);
+			const d = DIVIDERS.find((x) => x.region === m.region);
+			if (!d) throw new Error("no such divider");
+			const limits = model(1360, 860)[m.region].limits;
+			const header = region(page, m.region);
+			// There is one menu in a header, never a second "···".
+			await expect(header.getByRole("button", { name: /menu$/i })).toHaveCount(
+				1,
+			);
+			const button = header.getByRole("button", { name: m.name });
+			// With the keyboard alone.
+			await button.focus();
+			await page.keyboard.press("Enter");
+			const menu = page.getByRole("menu", { name: m.name });
+			await expect(menu).toBeVisible();
+			// What the view adds, a separator, the heading, and three commands: plain items, none of them a marked choice.
+			const items = menu.getByRole("menuitem");
+			await expect(menu.getByRole("menuitemradio")).toHaveCount(0);
+			await expect(items).toHaveCount(4);
+			await expect(items.nth(0)).toHaveText("Stand-in action");
+			await expect(menu.getByRole("separator")).toHaveCount(1);
+			await expect(menu.getByText("Resize", { exact: true })).toBeVisible();
+			await expect(menu.getByText("Resize…")).toHaveCount(0);
+			await expect(items.nth(1)).toContainText("Minimum");
+			await expect(items.nth(2)).toContainText("Default");
+			await expect(items.nth(3)).toContainText("Maximum");
+			await expect(items.nth(1)).toContainText(`${limits.min} px`);
+			await expect(items.nth(2)).toContainText(`${m.def} px`);
+			await expect(items.nth(3)).toContainText(`${limits.max} px`);
+			// The region is at its default: that command is unavailable and says why; the others are not.
+			await expect(items.nth(2)).toHaveAttribute("aria-disabled", "true");
+			await expect(items.nth(2)).toContainText("Already this size");
+			await expect(items.nth(1)).not.toHaveAttribute("aria-disabled", "true");
+			await expect(items.nth(3)).not.toHaveAttribute("aria-disabled", "true");
+			// Opened with the keyboard, focus is on the first item; two steps down is Minimum.
+			await expect(items.nth(0)).toBeFocused();
+			await page.keyboard.press("ArrowDown");
+			await expect(items.nth(1)).toBeFocused();
+			await page.keyboard.press("Enter");
+			await expect(menu).toBeHidden();
+			expect(await sizeOf(page, d)).toBe(m.min);
+			// Focus is back on the button that opened it.
+			await expect(button).toBeFocused();
+			// Now Minimum is the size, and Default is offered again.
+			await button.click();
+			await expect(items.nth(1)).toHaveAttribute("aria-disabled", "true");
+			await expect(items.nth(2)).not.toHaveAttribute("aria-disabled", "true");
+			// An unavailable command can be reached and does nothing.
+			await items.nth(1).click({ force: true });
+			await expect(menu).toBeVisible();
+			expect(await sizeOf(page, d)).toBe(m.min);
+			await items.nth(3).click();
+			expect(await sizeOf(page, d)).toBe(limits.max);
+			await button.click();
+			await items.nth(2).click();
+			expect(await sizeOf(page, d)).toBe(m.def);
+			expect(await storedSize(page, d)).toBe(m.def);
+			// What the view added is its own: it runs, and changes no size.
+			await button.click();
+			await items.nth(0).click();
+			await expect(menu).toBeHidden();
+			await expect(page.locator("body")).toHaveAttribute(
+				"data-stand-in-action",
+				m.region,
+			);
+			expect(await sizeOf(page, d)).toBe(m.def);
+		});
+	}
+
+	test("a sheet's menu has what the view adds and no Resize", async ({
+		page,
+	}) => {
+		await openShell(page, { width: 1000, height: 700 });
+		await page.getByRole("button", { name: "Explorer" }).click();
+		const sheet = page.getByRole("dialog", { name: "Sidebar" });
+		await expect(sheet).toBeVisible();
+		await settle(page);
+		await sheet.getByRole("button", { name: "Sidebar menu" }).click();
+		const menu = page.getByRole("menu", { name: "Sidebar menu" });
+		await expect(menu.getByRole("menuitem")).toHaveText(["Stand-in action"]);
+		await expect(menu.getByText("Resize", { exact: true })).toHaveCount(0);
+		await expect(menu.getByRole("separator")).toHaveCount(0);
+	});
+});
+
+test.describe("the grab area and what is round it", () => {
+	for (const d of DIVIDERS) {
+		test(`${d.name}: a grab area 8 px across`, async ({ page }) => {
+			await openAll(page);
+			const c = await centre(page, d);
+			if (d.orientation === "vertical") expect(c.box.width).toBe(8);
+			else expect(c.box.height).toBe(8);
+			// It is centred on the region's edge.
+			const edge = await box(page, d.region);
+			// The 1 px line is the last pixel of the sidebar, the first of the others.
+			if (d.name === "sidebar")
+				expect(c.x).toBeCloseTo((edge?.x ?? 0) + (edge?.width ?? 0) - 0.5, 1);
+			else if (d.name === "dock")
+				expect(c.y).toBeCloseTo((edge?.y ?? 0) + 0.5, 1);
+			else expect(c.x).toBeCloseTo((edge?.x ?? 0) + 0.5, 1);
+			// A pointer 3 px off the line still takes it; 6 px off does not.
+			const grabs = (dx: number) =>
+				page.evaluate(
+					([x, y]) =>
+						document
+							.elementFromPoint(x, y)
+							?.closest("[data-slot=divider]")
+							?.getAttribute("aria-label") ?? null,
+					d.orientation === "vertical" ? [c.x + dx, c.y] : [c.x, c.y + dx],
+				);
+			expect(await grabs(3)).toBe(d.label);
+			expect(await grabs(-3)).toBe(d.label);
+			expect(await grabs(6)).not.toBe(d.label);
+		});
+	}
+});
+
+test.describe("a coarse pointer", () => {
+	test.use({ hasTouch: true });
+	test("the grab area is 24 px", async ({ page }) => {
+		await openAll(page);
+		expect(
+			await page.evaluate(() => matchMedia("(pointer: coarse)").matches),
+		).toBe(true);
+		for (const d of DIVIDERS) {
+			const b = await divider(page, d.name).boundingBox();
+			expect(d.orientation === "vertical" ? b?.width : b?.height, d.name).toBe(
+				24,
+			);
+		}
+	});
+});
+
+test.describe("no other control within 12 px of a divider's centre", () => {
+	const windows = [
+		[1360, 860],
+		[1280, 800],
+		[1180, 700],
+		[1000, 700],
+		[900, 640],
+		[1920, 1080],
+	] as const;
+	for (const [width, height] of windows) {
+		test(`at ${width} × ${height}`, async ({ page }) => {
+			await openAll(page, { width, height });
+			const near = await page.evaluate(() => {
+				const controls = [
+					...document.querySelectorAll<HTMLElement>(
+						'button, a[href], input, select, textarea, summary, [tabindex]:not([tabindex="-1"]), [role=tab], [role=menuitem]',
+					),
+				].filter(
+					(el) => el.getClientRects().length > 0 && !el.closest("[hidden]"),
+				);
+				const out: string[] = [];
+				for (const sep of document.querySelectorAll<HTMLElement>(
+					"[data-slot=divider]",
+				)) {
+					const s = sep.getBoundingClientRect();
+					const vertical = sep.getAttribute("aria-orientation") === "vertical";
+					const line = vertical ? s.x + s.width / 2 : s.y + s.height / 2;
+					for (const el of controls) {
+						// Another divider is not a control that is in its way: the dock's line meets the others.
+						if (
+							el === sep ||
+							sep.contains(el) ||
+							el.matches("[data-slot=divider]")
+						)
+							continue;
+						const r = el.getBoundingClientRect();
+						if (r.width === 0 || r.height === 0) continue;
+						// Only a control that lies alongside the divider can be near it.
+						const alongside = vertical
+							? r.bottom > s.top && r.top < s.bottom
+							: r.right > s.left && r.left < s.right;
+						if (!alongside) continue;
+						const [lo, hi] = vertical ? [r.left, r.right] : [r.top, r.bottom];
+						const distance =
+							line >= lo && line <= hi
+								? 0
+								: Math.min(Math.abs(line - lo), Math.abs(line - hi));
+						if (distance < 12)
+							out.push(
+								`${sep.getAttribute("aria-label")}: ${el.tagName} ${el.getAttribute("aria-label") ?? el.textContent?.slice(0, 20)} at ${distance}`,
+							);
+					}
+				}
+				return out;
+			});
+			expect(near).toEqual([]);
+		});
+	}
+});
+
+test("dividers are not drawn where a region is a sheet or is closed", async ({
+	page,
+}) => {
+	await openShell(page, { width: 1000, height: 700 });
+	await expect(divider(page, "sidebar")).toHaveCount(0);
+	await expect(divider(page, "agent")).toBeVisible();
+	await expect(divider(page, "inspector")).toHaveCount(0);
+	await expect(divider(page, "dock")).toHaveCount(0);
+	await resizeTo(page, 720, 700);
+	await expect(page.locator("[data-slot=divider]")).toHaveCount(0);
+	await toggle(page, "inspector").click();
+	await expect(page.locator("[data-slot=divider]")).toHaveCount(0);
+});
