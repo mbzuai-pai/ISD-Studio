@@ -3,7 +3,7 @@
 // animation; a double click restores the default; the arrow keys move it 16 px, and Home and End go to the minimum and the
 // maximum. It is a focus stop between its two regions, a separator with its orientation, value, limits and a name that says
 // what it resizes.
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import {
 	clamp,
@@ -33,6 +33,8 @@ export type DividerProps = {
 	onPreview: (size: number) => void;
 	/** Keep what was previewed. */
 	onCommit: () => void;
+	/** Drop what was previewed: the drag was cut off (the divider went, or the pointer was taken from it) and not ended by the person. */
+	onCancel: () => void;
 	/** The size from the keys, a double click: kept at once. */
 	onSet: (size: number) => void;
 };
@@ -46,6 +48,7 @@ export function Divider({
 	column,
 	onPreview,
 	onCommit,
+	onCancel,
 	onSet,
 }: DividerProps) {
 	const vertical = edge !== "top";
@@ -56,6 +59,23 @@ export function Divider({
 	const grows = edge === "right" ? 1 : -1;
 	const along = (event: { clientX: number; clientY: number }) =>
 		vertical ? event.clientX : event.clientY;
+	// A drag that loses its divider (a window that changes band takes it away while the button is down) is not the person's act:
+	// what it previewed is dropped, and nothing is stored from it.
+	const cancel = useRef(onCancel);
+	cancel.current = onCancel;
+	useEffect(
+		() => () => {
+			if (drag.current) {
+				drag.current = null;
+				cancel.current();
+			}
+		},
+		[],
+	);
+
+	const set = (size: number) => {
+		if (Math.round(size) !== Math.round(value)) onSet(size);
+	};
 
 	return (
 		// biome-ignore lint/a11y/noStaticElementInteractions: it is a separator by the role spread below, which the linter cannot read
@@ -104,7 +124,14 @@ export function Divider({
 				if (!drag.current) return;
 				drag.current = null;
 				setDragging(false);
-				onCommit();
+				onCancel();
+			}}
+			onLostPointerCapture={() => {
+				// After a release the drag is already over; a capture lost with the button still down is a cut-off drag.
+				if (!drag.current) return;
+				drag.current = null;
+				setDragging(false);
+				onCancel();
 			}}
 			onDoubleClick={() => onSet(sizeOf(region, "default", column))}
 			onKeyDown={(event) => {
@@ -116,16 +143,17 @@ export function Divider({
 				if (direction !== undefined) {
 					event.preventDefault();
 					// A key moves what is shown, so that a press always changes what the person sees; a window that is squeezing the
-					// region has already taken what it took from the stored size.
-					onSet(
+					// region has already taken what it took from the stored size. Where it would move nothing, it does nothing: the
+					// stored size is not the shown size's to overwrite.
+					set(
 						clamp(value + grows * direction * KEY_STEP, limits.min, limits.max),
 					);
 				} else if (event.key === "Home") {
 					event.preventDefault();
-					onSet(limits.min);
+					set(limits.min);
 				} else if (event.key === "End") {
 					event.preventDefault();
-					onSet(limits.max);
+					set(limits.max);
 				}
 			}}
 		>

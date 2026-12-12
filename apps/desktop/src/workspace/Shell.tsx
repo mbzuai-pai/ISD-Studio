@@ -134,11 +134,19 @@ function useStoredLayout(
 		current = { key: projectKey, layout: readLayout(projectKey, storage) };
 		setState(current);
 	}
+	// What the person has kept, as against what a drag is showing: the last layout that was written (or, with no storage, that
+	// an act made).
+	const kept = useRef({ key: current.key, layout: current.layout });
+	if (kept.current.key !== current.key)
+		kept.current = { key: current.key, layout: current.layout };
 	const update = useCallback(
 		(patch: Partial<StoredLayout>, persist = true) => {
 			setState((before) => {
 				const layout = normalized({ ...before.layout, ...patch });
-				if (persist) writeLayout(before.key, layout, storage);
+				if (persist) {
+					writeLayout(before.key, layout, storage);
+					kept.current = { key: before.key, layout };
+				}
 				return { key: before.key, layout };
 			});
 		},
@@ -147,16 +155,26 @@ function useStoredLayout(
 	const commit = useCallback(() => {
 		setState((before) => {
 			writeLayout(before.key, before.layout, storage);
+			kept.current = { key: before.key, layout: before.layout };
 			return before;
 		});
 	}, [storage]);
-	const reset = useCallback(() => {
+	// A drag that was cut off: what it previewed goes, and what was kept is what is shown again.
+	const cancel = useCallback(() => {
 		setState((before) => ({
 			key: before.key,
-			layout: resetLayout(before.key, storage),
+			layout:
+				kept.current.key === before.key ? kept.current.layout : before.layout,
 		}));
+	}, []);
+	const reset = useCallback(() => {
+		setState((before) => {
+			const layout = resetLayout(before.key, storage);
+			kept.current = { key: before.key, layout };
+			return { key: before.key, layout };
+		});
 	}, [storage]);
-	return { stored: current.layout, update, commit, reset };
+	return { stored: current.layout, update, commit, cancel, reset };
 }
 
 export function Shell({
@@ -173,7 +191,7 @@ export function Shell({
 	storage,
 }: ShellProps) {
 	const win = useWindowSize();
-	const { stored, update, commit, reset } = useStoredLayout(
+	const { stored, update, commit, cancel, reset } = useStoredLayout(
 		projectKey,
 		storage,
 	);
@@ -649,6 +667,7 @@ export function Shell({
 					column={shown.columnHeight}
 					onPreview={(size) => setSize("sidebar", size, false)}
 					onCommit={commit}
+					onCancel={cancel}
 					onSet={(size) => setSize("sidebar", size, true)}
 				/>
 			)}
@@ -675,6 +694,7 @@ export function Shell({
 			column={shown.columnHeight}
 			onPreview={(size) => setSize("agent", size, false)}
 			onCommit={commit}
+			onCancel={cancel}
 			onSet={(size) => setSize("agent", size, true)}
 		/>
 	);
@@ -768,6 +788,7 @@ export function Shell({
 					column={shown.columnHeight}
 					onPreview={(size) => setSize("inspector", size, false)}
 					onCommit={commit}
+					onCancel={cancel}
 					onSet={(size) => setSize("inspector", size, true)}
 				/>
 			)}
@@ -839,6 +860,7 @@ export function Shell({
 					column={shown.columnHeight}
 					onPreview={(size) => setSize("dock", size, false)}
 					onCommit={commit}
+					onCancel={cancel}
 					onSet={(size) => setSize("dock", size, true)}
 				/>
 			)}

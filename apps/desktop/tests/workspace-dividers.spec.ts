@@ -7,6 +7,7 @@ import {
 	box,
 	DEV,
 	divider,
+	layoutKey,
 	MOD,
 	openShell,
 	region,
@@ -633,4 +634,108 @@ test("dividers are not drawn where a region is a sheet or is closed", async ({
 	await expect(page.locator("[data-slot=divider]")).toHaveCount(0);
 	await toggle(page, "inspector").click();
 	await expect(page.locator("[data-slot=divider]")).toHaveCount(0);
+});
+
+test.describe("a key that would change nothing that is shown changes nothing that is stored", () => {
+	// 1180 × 860 with 400 and 640 stored: the sidebar is squeezed to 200, where its limits are 200 and 200.
+	const squeezed = {
+		[layoutKey("alpha")]: {
+			version: 1,
+			sidebarWidth: 400,
+			agentWidth: 640,
+		},
+	};
+	for (const key of ["ArrowRight", "ArrowLeft", "Home", "End"]) {
+		test(`${key} on a divider whose limits meet at what is shown leaves the stored size alone`, async ({
+			page,
+		}) => {
+			await openShell(page, { width: 1180, height: 860, stored: squeezed });
+			const sidebar = divider(page, "sidebar");
+			await expect(sidebar).toHaveAttribute("aria-valuenow", "200");
+			await expect(sidebar).toHaveAttribute("aria-valuemin", "200");
+			await expect(sidebar).toHaveAttribute("aria-valuemax", "200");
+			await sidebar.focus();
+			await page.keyboard.press(key);
+			expect(await widthOf(page, "sidebar")).toBe(200);
+			expect((await storedLayout(page))?.sidebarWidth ?? 400).toBe(400);
+			// Nothing was written for it at all.
+			expect(await storedLayout(page)).toEqual(squeezed[layoutKey("alpha")]);
+			// The window grows and the stored size is what comes back, as section 4 says.
+			await resizeTo(page, 1920, 860);
+			expect(await widthOf(page, "sidebar")).toBe(400);
+		});
+	}
+
+	test("a key that does move what is shown is kept, as before", async ({
+		page,
+	}) => {
+		await openShell(page, { width: 1360, height: 860 });
+		await divider(page, "sidebar").focus();
+		await page.keyboard.press("ArrowRight");
+		expect(await widthOf(page, "sidebar")).toBe(264);
+		expect((await storedLayout(page))?.sidebarWidth).toBe(264);
+	});
+});
+
+test.describe("a divider's keys are the divider's alone", () => {
+	for (const modifier of ["Control", "Alt", "Meta"] as const)
+		for (const key of ["ArrowRight", "ArrowLeft", "Home", "End"])
+			test(`${modifier}+${key} does nothing`, async ({ page }) => {
+				await openShell(page, { width: 1360, height: 860 });
+				await divider(page, "sidebar").focus();
+				await page.keyboard.down(modifier);
+				await page.keyboard.press(key);
+				await page.keyboard.up(modifier);
+				expect(await widthOf(page, "sidebar")).toBe(248);
+				expect(await storedLayout(page)).toBeNull();
+			});
+});
+
+test.describe("a drag that loses its divider", () => {
+	test("is dropped: nothing is stored from it, and the next act does not store it either", async ({
+		page,
+	}) => {
+		await openShell(page, { width: 1360, height: 860 });
+		const d = DIVIDERS[0];
+		const c = await centre(page, d);
+		await page.mouse.move(c.x, c.y);
+		await page.mouse.down();
+		await page.mouse.move(c.x + 100, c.y, { steps: 4 });
+		expect(await widthOf(page, "sidebar")).toBe(348);
+		// The window changes band while the button is down: the sidebar is a sheet at 1000 and has no divider.
+		await resizeTo(page, 1000, 860);
+		await expect(divider(page, "sidebar")).toHaveCount(0);
+		await page.mouse.up();
+		expect((await storedLayout(page))?.sidebarWidth ?? 248).toBe(248);
+		// Back to the wide band: what the person had before the drag.
+		await resizeTo(page, 1360, 860);
+		expect(await widthOf(page, "sidebar")).toBe(248);
+		// The next act writes the layout, and the sidebar's width in it is the one the person had.
+		await page.keyboard.press(`${MOD}+J`);
+		expect((await storedLayout(page))?.sidebarWidth ?? 248).toBe(248);
+		expect(await widthOf(page, "sidebar")).toBe(248);
+	});
+
+	test("a drag that ends on its divider is kept, and what was kept before a drag that was cut off stays", async ({
+		page,
+	}) => {
+		await openShell(page, { width: 1360, height: 860 });
+		const d = DIVIDERS[0];
+		let c = await centre(page, d);
+		await page.mouse.move(c.x, c.y);
+		await page.mouse.down();
+		await page.mouse.move(c.x + 40, c.y, { steps: 3 });
+		await page.mouse.up();
+		expect(await widthOf(page, "sidebar")).toBe(288);
+		expect((await storedLayout(page))?.sidebarWidth).toBe(288);
+		c = await centre(page, d);
+		await page.mouse.move(c.x, c.y);
+		await page.mouse.down();
+		await page.mouse.move(c.x + 60, c.y, { steps: 3 });
+		await resizeTo(page, 1000, 860);
+		await page.mouse.up();
+		await resizeTo(page, 1360, 860);
+		expect(await widthOf(page, "sidebar")).toBe(288);
+		expect((await storedLayout(page))?.sidebarWidth).toBe(288);
+	});
 });
