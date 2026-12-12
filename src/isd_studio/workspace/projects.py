@@ -90,6 +90,7 @@ from isd_studio.workspace.store import (
     ProjectStore,
     StoredRevision,
     StoreHasOtherNames,
+    how_to_make_a_real_copy,
     new_lineage,
     peek,
 )
@@ -307,7 +308,7 @@ def _shares_its_files(folder: Path, names: list[str]) -> str:
         f"{folder} shares its files with another copy of this folder, made with hard "
         f"links: {listed} {'has' if len(names) == 1 else 'have'} other names on this "
         "disk. A change made here changes that copy too, and opening both can damage "
-        "the store. Make a real copy of the folder (Finder's Duplicate, or cp -R), open "
+        f"the store. Make a real copy of the folder ({how_to_make_a_real_copy()}), open "
         "that, and leave this one alone."
     )
 

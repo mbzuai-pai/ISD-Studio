@@ -42,7 +42,12 @@ from isd_studio.workspace.registry import (
     RegistryReadOnly,
     UnknownProject,
 )
-from isd_studio.workspace.store import ProjectStore, StoreReadOnly, peek
+from isd_studio.workspace.store import (
+    ProjectStore,
+    StoreReadOnly,
+    how_to_make_a_real_copy,
+    peek,
+)
 
 STUDIO = {"kind": "studio"}
 
@@ -816,9 +821,7 @@ def refused_as_shared(refused: pytest.ExceptionInfo[ProjectError]) -> str:
     message = str(refused.value)
     assert "shares its files with another copy of this folder" in message
     assert "hard links" in message and "other names on this disk" in message
-    assert (
-        "Finder's Duplicate, or cp -R" in message and "leave this one alone" in message
-    )
+    assert how_to_make_a_real_copy() in message and "leave this one alone" in message
     assert not re.search(r"delet|remov|erase", message, re.IGNORECASE)  # of nothing
     return message
 
