@@ -19,6 +19,7 @@ from typing import Any
 import pytest
 from agent_bridge_codex_support import (
     FakeCodex,
+    ask,
     cleanup,
     kinds,
     only,
@@ -34,6 +35,7 @@ from agent_bridge_process_support import (
     wait_until,
 )
 
+from isd_agent_bridge import ApprovalReply
 from isd_agent_bridge.codex import session as session_module
 from isd_agent_bridge.process import COMMAND, HELPER, RuntimeProcess
 from isd_agent_bridge.process import groups as groups_module
@@ -411,6 +413,72 @@ async def test_a_command_whose_group_is_seen_before_its_item_started_is_a_comman
             what="the command's group to be recorded as a command",
         )
         # and a group recorded long before a command opened stays what it was
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+# -- a scan that went to sleep is woken by what lets a command run (S15, S19)
+
+
+def sleeping(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The scan stops looking quickly after a command's item starts, so that it sleeps while
+    an approval waits (the real window, 3 s, is longer than these tests need to wait)."""
+    monkeypatch.setattr(session_module, "SCAN_FOR", 0.2)
+
+
+@scenario
+async def test_an_allow_wakes_a_scan_that_went_to_sleep_while_the_approval_waited(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sleeping(monkeypatch)
+    fake, adapter, info, stream = await opened(tmp_path)
+    try:
+        request = await ask(
+            fake, adapter, info, stream, {"ask": "command", "then_run": 60}
+        )
+        await asyncio.sleep(0.6)  # the fast looks are over, and no group is recorded
+        assert recorded_groups(adapter, info.session_id) == []
+        await adapter.reply(
+            ApprovalReply(approval_id=request.approval_id, option="allow-once")
+        )
+        await wait_until(
+            lambda: bool(fake.events("command")), what="the allowed command"
+        )
+        (child,) = children(fake)
+        # nothing else wakes the scan: the allow does, and the group is recorded
+        await wait_until(
+            lambda: child in recorded_groups(adapter, info.session_id),
+            what="the allowed command's group",
+        )
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+@scenario
+async def test_a_request_the_runtime_clears_itself_wakes_the_scan_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A rule of Codex's own may allow a command whose approval was asked: the runtime clears
+    # the request and the command runs, and no answer of ours wakes the scan (S15)
+    sleeping(monkeypatch)
+    fake, adapter, info, stream = await opened(tmp_path)
+    try:
+        fake.play({"ask": "command", "clears_itself": 0.6, "then_run": 60})
+        await adapter.send(info.session_id, turn("go"))
+        resolved = await stream.kind("approval.resolved")
+        assert resolved.data["source"] == "runtime"
+        await wait_until(
+            lambda: bool(fake.events("command")), what="the command it allowed"
+        )
+        (child,) = children(fake)
+        await wait_until(
+            lambda: child in recorded_groups(adapter, info.session_id),
+            what="the command's group",
+        )
+        by_kind = {g.pgid: g.kind for g in adapter.registry.commands(info.session_id)}
+        assert by_kind[child] == COMMAND
     finally:
         await adapter.close(info.session_id)
         cleanup(fake)

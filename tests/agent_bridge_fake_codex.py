@@ -46,6 +46,10 @@ Everything it needs comes from the environment of the process:
 ``FAKE_CODEX_USER_SERVERS``
     Comma-separated names of MCP servers that the user's own configuration "has".
 
+A ``command`` request (``{"ask": "command"}``) with ``clears_itself`` (seconds) is cleared by
+the runtime itself after that long, with ``serverRequest/resolved`` and no answer, and the
+command then runs for ``then_run`` seconds.
+
 The steps of a turn: ``say``, ``ask`` (a kind of approval request, then the turn goes on
 or ends as the answer says), ``abandon_request`` (a command's approval request, and the turn
 ends with it unanswered and no ``serverRequest/resolved``), ``stray_response`` (an answer to
@@ -579,7 +583,10 @@ class Server:
             await asyncio.sleep(0)
         self.item(turn_id, {**base, "text": text}, False)
 
-    async def request(self, method: str, params: Json) -> Json:
+    async def request(
+        self, method: str, params: Json, clears_after: float | None = None
+    ) -> Json:
+        """Ask the client and wait for the answer; with ``clears_after`` Codex clears it itself."""
         self.next_request_id += 1
         request_id = self.next_request_id
         future: asyncio.Future[Json] = self.loop.create_future()
@@ -588,11 +595,23 @@ class Server:
         # the turn ends if it is interrupted while the request waits
         waiter: asyncio.Future[Any] = asyncio.ensure_future(self.interrupted.wait())
         done, _ = await asyncio.wait(
-            {future, waiter}, return_when=asyncio.FIRST_COMPLETED
+            {future, waiter},
+            timeout=clears_after,
+            return_when=asyncio.FIRST_COMPLETED,
         )
         if future in done:
             waiter.cancel()
             return future.result()
+        if not done:
+            # nobody answered in time: the runtime clears the request itself (a rule it
+            # holds decided it) and goes on, as a command that was allowed would
+            waiter.cancel()
+            self.pending.pop(request_id, None)
+            self.notify(
+                "serverRequest/resolved",
+                {"threadId": self.thread_id, "requestId": request_id},
+            )
+            return {"cleared": True}
         # interrupted: Codex clears the request itself, after the end of the turn
         self.pending.pop(request_id, None)
         self.notify(
@@ -632,7 +651,12 @@ class Server:
                     "commandActions": [{"type": "unknown", "command": "touch one.txt"}],
                     "availableDecisions": ["accept", "cancel"],
                 },
+                clears_after=step.get("clears_itself"),
             )
+            if answer.get("cleared"):
+                return await self.run_child(
+                    turn_id, item, float(step.get("then_run", 30))
+                )
             return await self.after_decision(
                 turn_id, item, answer, "decision", float(step.get("then_run", 0))
             )

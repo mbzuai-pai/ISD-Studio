@@ -454,3 +454,38 @@ async def test_the_log_of_a_failed_callback_says_what_and_where_not_what_the_mes
             cleanup(fake)
     assert "RuntimeError" in caplog.text
     assert "QwErTy" not in caplog.text and "Traceback" not in caplog.text
+
+
+# -- a message that steers a turn the runtime does not answer (S16)
+
+
+@scenario
+async def test_a_steer_nobody_answers_closes_the_process_and_the_next_message_starts_afresh(
+    tmp_path: Path,
+) -> None:
+    fake, adapter, info, stream = await opened(
+        tmp_path,
+        environment={"FAKE_CODEX_NEVER": "turn/steer"},
+        request_timeout=0.5,
+    )
+    try:
+        fake.next_turn_does_not_end()
+        await adapter.send(info.session_id, turn("first", "m1"))
+        await stream.kind("turn.started")
+        with pytest.raises(AdapterError, match="did not answer"):
+            await adapter.send(info.session_id, turn("second", "m2"))
+        (first,) = server_pids(fake)
+        await wait_until(lambda: not process_is_alive(first), what="the process's end")
+        # the turn it was steering is interrupted, and the next message does not try to
+        # steer for another timeout: it starts a turn in a new process
+        assert (await stream.kind("turn.ended")).data["status"] == "interrupted"
+        began = time.monotonic()
+        fake.next_turn_says("fresh")
+        await adapter.send(info.session_id, turn("third", "m3"))
+        await stream.whole_turn()
+        assert time.monotonic() - began < 0.4  # no second wait for a steer
+        assert len(fake.received("turn/steer")) == 1
+        assert len(server_pids(fake)) == 2
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)

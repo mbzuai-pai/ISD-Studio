@@ -681,7 +681,15 @@ class CodexSession:
                             "input": settings.turn_input(turn),
                         },
                     )
-                except (RpcError, RpcClosed, TimeoutError) as error:
+                except (RpcError, RpcClosed) as error:
+                    raise AdapterError(
+                        self.scrub.text(_reason(error, "steer"))
+                    ) from error
+                except TimeoutError as error:
+                    # a runtime that does not answer is not steered again for another
+                    # minute by the next message: the process is closed, as for turn/start
+                    with contextlib.suppress(Exception):
+                        await self._stop_process(link)
                     raise AdapterError(
                         self.scrub.text(_reason(error, "steer"))
                     ) from error
@@ -1127,6 +1135,12 @@ class CodexSession:
                 self._drop_pending(approval_id)
                 self._resolved_event(entry.request, "runtime", None, [message])
                 self._settle_state([message])
+                item = self.items.get(entry.request.item_id or "")
+                if item is not None and item.open_command:
+                    # a rule of its own may have allowed it: the command runs now, and a
+                    # scan that went to sleep because no group was recorded would never
+                    # see it (an answer of ours wakes it in ``reply``)
+                    self._command_opens(entry.link)
                 return
         self._provider("serverRequest/resolved", message, params)
 
