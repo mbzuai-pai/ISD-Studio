@@ -450,6 +450,8 @@ export function Shell({
 		// reaches the window in the bubble phase), then a sheet, then the inspector that lies over the viewer.
 		const onEscape = (event: KeyboardEvent) => {
 			if (event.key !== "Escape" || event.defaultPrevented) return;
+			// In a terminal every key but the ones that always reach Studio goes to the terminal, and a terminal may use Escape.
+			if (focusKindOf(event.target) === "terminal") return;
 			if (sheet) {
 				event.preventDefault();
 				closeSheet();
