@@ -68,7 +68,15 @@ class RegistryStep:
     """SQL statements, each ended by a semicolon, which must not appear anywhere else."""
     writers_from: int
     """The lowest schema that may write once this step is applied: an older writer is safe
-    when the step only adds tables, or columns with defaults, that it never looks at."""
+    when the step only adds tables, or columns with defaults, that it never looks at.
+
+    That is half of the rule. The other half is that the newer Studio must also accept what
+    an older writer leaves behind: rows with no match in a table the step added, a new
+    column's default in the rows the older one inserts, and values the older one does not
+    keep up to date. A step that cannot say so for each of those gives itself a
+    ``writers_from`` of its own version. And an older Studio's own statements must not undo
+    what a newer one has filled in: it updates a row (``ON CONFLICT … DO UPDATE``) and does
+    not replace it, because a replace deletes the row and inserts one with the defaults."""
 
 
 # ``state`` has no CHECK: SQLite cannot add a state to one without rebuilding the table, and
@@ -200,6 +208,13 @@ class Registry:
                 yield db
                 return
             db.execute("BEGIN IMMEDIATE")
+            # The check above was made before the write lock was held, and a newer Studio can
+            # upgrade the registry between the two: it is made again, with the lock, and
+            # nothing is written if the registry has just been closed to this Studio.
+            _, writers_from = self._versions(db)
+            if writers_from > registry_schema_version():
+                db.execute("ROLLBACK")
+                raise RegistryReadOnly(writers_from, registry_schema_version())
             try:
                 yield db
             except BaseException:
@@ -382,9 +397,9 @@ class Registry:
             db.execute(
                 "INSERT INTO projects(id, name) VALUES (?, ?)", (project_id, name)
             )
-            db.execute(
-                "INSERT OR REPLACE INTO registry_meta(key, value) VALUES "
-                "('id_high_water', ?)",
+            db.execute(  # an update, not a replace: a replace drops a newer column's value
+                "INSERT INTO registry_meta(key, value) VALUES ('id_high_water', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 (str(project_id),),
             )
             self._insert(db, project_id, uuid, folder, lineage, last_rev)
@@ -492,10 +507,11 @@ class Registry:
         found out."""
         with self._connect(write=True) as db:
             self._required_row(db, project_id)
-            db.execute(
-                "INSERT OR REPLACE INTO project_lineages(project_id, lineage, last_rev) "
+            db.execute(  # an update, not a replace: see ``new_project``
+                "INSERT INTO project_lineages(project_id, lineage, last_rev) "
                 "SELECT project_id, lineage, last_rev FROM project_registry "
-                "WHERE project_id = ?",
+                "WHERE project_id = ? "
+                "ON CONFLICT(project_id, lineage) DO UPDATE SET last_rev = excluded.last_rev",
                 (project_id,),
             )
             self._update(
