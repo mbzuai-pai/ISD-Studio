@@ -33,6 +33,7 @@ from isd_studio.workspace.store import (
     StoreHasOtherNames,
     StoreInterrupted,
     StoreReadOnly,
+    how_to_make_a_real_copy,
     peek,
 )
 
@@ -924,9 +925,14 @@ def test_a_store_file_with_other_names_is_refused_to_the_owner_and_to_readers(
             f"has {others} other {'name' if others == 1 else 'names'} on this disk"
             in message
         )
-        assert "hard links" in message and "real copy" in message
-        assert "damage" in message
-        assert not re.search(r"delet|erase", message, re.IGNORECASE)  # of nothing here
+        assert "hard links" in message and "damage" in message
+        assert (  # the advice, as one sentence, and not a word of it asked for
+            f"Make a real copy of the folder ({how_to_make_a_real_copy()}) and open "
+            "that, or remove the other copy."
+        ) in message
+        assert not re.search(  # nothing here is to be deleted, removed or erased
+            r"delet|erase|remove (this|the folder|it)", message, re.IGNORECASE
+        )
     assert (
         everything_about(db_path(folder), *copies) == before
     )  # nothing written, anywhere
@@ -937,6 +943,26 @@ def test_a_store_file_with_other_names_is_refused_to_the_owner_and_to_readers(
     assert reopened.rev == 1 and reopened.owner
     reopened.close()
     assert peek(folder) is not None
+
+
+@pytest.mark.parametrize(
+    ("platform", "names", "does_not_name"),
+    [
+        ("darwin", ["Finder", "cp -R"], ["File Explorer", "robocopy"]),
+        ("linux", ["file manager", "cp -R"], ["Finder", "Explorer", "robocopy"]),
+        ("win32", ["File Explorer", "robocopy"], ["Finder", "cp -R", "cp "]),
+    ],
+)
+def test_the_way_to_make_a_real_copy_names_what_the_system_has(
+    platform: str, names: list[str], does_not_name: list[str]
+) -> None:
+    """The advice named Finder and ``cp -R`` on Windows too."""
+    advice = how_to_make_a_real_copy(platform)
+    for name in names:
+        assert name in advice
+    for name in does_not_name:
+        assert name not in advice
+    assert how_to_make_a_real_copy() == how_to_make_a_real_copy(sys.platform)
 
 
 def test_a_store_with_other_names_and_a_journal_is_refused_before_the_journal_is_rolled_back(

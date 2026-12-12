@@ -43,13 +43,19 @@ whole store, at every commit. With a rollback journal every commit writes the fi
 owner takes the stamp again after each commit and keeps, instead of a hash of the file, its
 header's fingerprint: the change counter, the page count, the size of the file and the SHA-256
 of page 1. Another copy of the store differs in the counter, and a file cut or extended
-differs in the size. The same bytes with new times are a ``touch``,
-which a sync client or a backup tool does: the stamp is taken again and the owner goes on. The
-stamp is the size, the modification time and the change time, and a difference in any of them is
-a reason to compare, not a verdict: an extended attribute, a permission or a touch changes the
-times and not the bytes. The change time catches an overwrite that keeps the size and puts the
-modification time back, which no program can do to the change time. (On Windows ``st_ctime``
-is the creation time, which a write does not change, and there it is no help.) Other bytes, another file at the path, or none, and a lock that is no longer
+differs in the size. **A write that leaves page 1 and the size as they were is not seen**,
+whatever it wrote: a twin (a copy of the same project that made as many commits since)
+written over the owner's, or pages 2 onwards of an older copy written in place
+(:func:`_header_fingerprint` has the measured cases). The same bytes with new times are a
+``touch``, which a sync client or a backup tool does: the stamp is taken again and the owner
+goes on. The stamp is the size, the modification time and the change time, and a difference in
+any of them is a reason to compare, not a verdict: an extended attribute, a permission or a
+touch changes the times and not the bytes. The change time catches an overwrite that keeps the
+size and puts the modification time back, which no program can do to the change time where it
+is finer than a second; on HFS+ it counts whole seconds, and an overwrite in the same second
+as the owner's last write is not seen there. (On Windows ``st_ctime`` is the creation time,
+which a write does not change, and there it is no help.) Other bytes, another file at the
+path, or none, and a lock that is no longer
 held make the owner write nothing more and report the project read-only
 (:class:`StoreReadOnly`); it can still read. When a file that was replaced is closed, the
 owner's ``-wal`` is moved aside (``studio.sqlite3-wal.replaced-<UTC time>``) and never
@@ -376,6 +382,15 @@ def _header_fingerprint(path: Path) -> str:
     the page count and page 1 as they were, and the owner would take the change for a touch
     and fail at the next ``PRAGMA data_version``. With a rollback journal only the owner's own
     commits change the size, and each takes the fingerprint again.
+
+    **What it does not see:** any write by another process that leaves page 1 and the size as
+    they were. Two cases were measured. A twin, a copy of the same project that made as many
+    commits since, has the same counter and the same page count, and its bytes replace the
+    owner's acknowledged commits. Pages 2 onwards of an older copy, written in place, undo the
+    owner's newest values. Both leave ``PRAGMA integrity_check`` ok. They need another
+    process to write the file while its owner is open, which the owner's lock is there to
+    prevent; a hash of all of the file would see them, at the price this function was made to
+    avoid.
     """
     with path.open("rb") as file:
         header = file.read(100)
@@ -440,6 +455,16 @@ def _read_connection(path: Path) -> sqlite3.Connection:
     return db
 
 
+def how_to_make_a_real_copy(platform: str = sys.platform) -> str:
+    """How a person copies a folder so that the copy has files of its own, in the words of
+    their system: Finder is not on Windows, and ``cp`` is not there either."""
+    if platform == "win32":
+        return "copy and paste it in File Explorer, or run robocopy with /E"
+    if platform == "darwin":
+        return "Finder's Duplicate, or cp -R"
+    return "your file manager's copy, or cp -R"
+
+
 def _inspect(path: Path) -> StoreInfo | None:
     """The file's identity, or None for a file that has no content yet.
 
@@ -456,7 +481,7 @@ def _inspect(path: Path) -> StoreInfo | None:
             f"{'name' if status.st_nlink == 2 else 'names'} on this disk, as a copy of the "
             "folder made with hard links leaves it. A change made through one name is a "
             "change to the others, and opening two of them can damage the store. Make a "
-            "real copy of the folder (Finder's Duplicate, or cp -R) and open that, or remove "
+            f"real copy of the folder ({how_to_make_a_real_copy()}) and open that, or remove "
             "the other copy."
         )
     try:
