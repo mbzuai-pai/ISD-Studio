@@ -1348,3 +1348,30 @@ test.describe("the layout of each project", () => {
 		});
 	});
 });
+
+test.describe("the toggles say their keys as they are pressed on this platform", () => {
+	const platforms = [
+		{ platform: "MacIntel", mod: "Meta" },
+		{ platform: "Win32", mod: "Control" },
+		{ platform: "Linux x86_64", mod: "Control" },
+	] as const;
+	for (const { platform, mod } of platforms)
+		test(`on ${platform}: ${mod}+B, ${mod}+J, ${mod}+I and ${mod}+Shift+A`, async ({
+			page,
+		}) => {
+			await page.addInitScript((value) => {
+				Object.defineProperty(navigator, "platform", { get: () => value });
+			}, platform);
+			await openShell(page, { width: 1360, height: 860 });
+			for (const [name, keys] of [
+				["sidebar", `${mod}+B`],
+				["dock", `${mod}+J`],
+				["inspector", `${mod}+I`],
+				["agent", `${mod}+Shift+A`],
+			] as const)
+				await expect(toggle(page, name).first()).toHaveAttribute(
+					"aria-keyshortcuts",
+					keys,
+				);
+		});
+});

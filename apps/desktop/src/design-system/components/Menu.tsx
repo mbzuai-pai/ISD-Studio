@@ -75,7 +75,11 @@ export type MenuStateProps = {
 
 type Primitive = typeof DropdownPrimitive | typeof ContextPrimitive;
 
-const platformKeys = (shortcut: string) => {
+/**
+ * A shortcut as `aria-keyshortcuts` spells it, with the keys as they are pressed on this platform: "Meta+J" on a Mac, where
+ * `Mod` is Command, and "Control+J" elsewhere.
+ */
+export const platformKeys = (shortcut: string) => {
 	const s = parseShortcut(shortcut);
 	const mac = detectPlatform() === "mac";
 	const key =

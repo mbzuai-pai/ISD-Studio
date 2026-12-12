@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { Kbd } from "@/components/ui/kbd";
 import { Tooltip } from "@/components/ui/tooltip";
+import { platformKeys } from "@/design-system/components/Menu";
 import { formatShortcut } from "@/design-system/shortcuts";
 import { cn } from "@/lib/utils";
 import type { ToggleRegion } from "./context";
@@ -43,7 +44,7 @@ export function ToggleButton({
 				type="button"
 				aria-label={name}
 				aria-pressed={state.pressed}
-				aria-keyshortcuts={TOGGLE_KEYS[region].replace("Mod", "Control")}
+				aria-keyshortcuts={platformKeys(TOGGLE_KEYS[region])}
 				data-toggle={region}
 				onClick={(event) => onToggle(region, event.currentTarget)}
 				className={cn(
