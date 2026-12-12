@@ -33,6 +33,7 @@ __all__ = [
     "create_layout",
     "is_link_or_junction",
     "isd_folder",
+    "leftover_names",
     "project_json",
     "read_info",
     "remove_leftovers",
@@ -269,6 +270,15 @@ def _link(temporary: Path, target: Path, text: str) -> None:
             raise ProjectFileError(f"{target} already exists") from exc
 
 
+def leftover_names(folder: Path) -> list[Path]:
+    """The temporary names in ``.isd/`` that a write of ``project.json`` has made.
+
+    A first ``project.json`` is a link to one of them, so for a moment, or for good when the
+    writer was killed between the link and the removal, the file has two names.
+    """
+    return list(isd_folder(folder).glob(_TEMPORARY))
+
+
 def remove_leftovers(folder: Path) -> list[Path]:
     """Delete temporary files that a crash left in ``.isd/``; return what was removed.
 
@@ -276,7 +286,7 @@ def remove_leftovers(folder: Path) -> list[Path]:
     temporary file the owner is writing, and the owner's rename then fails.
     """
     removed = []
-    for path in isd_folder(folder).glob(_TEMPORARY):
+    for path in leftover_names(folder):
         path.unlink(missing_ok=True)
         removed.append(path)
     return removed

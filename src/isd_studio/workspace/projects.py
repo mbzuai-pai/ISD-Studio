@@ -47,6 +47,7 @@ import errno
 import logging
 import os
 import re
+import stat
 import threading
 import unicodedata
 import uuid as uuidlib
@@ -69,6 +70,8 @@ from isd_studio.workspace.projectfile import (
     ProjectFileError,
     ProjectInfo,
     create_layout,
+    leftover_names,
+    project_json,
     read_info,
     remove_leftovers,
     update_info,
@@ -86,6 +89,7 @@ from isd_studio.workspace.store import (
     STORE_FILE,
     ProjectStore,
     StoredRevision,
+    StoreHasOtherNames,
     new_lineage,
     peek,
 )
@@ -212,6 +216,64 @@ def _what_to_do_about(folder: Path) -> str:
         "A project store is beside it, so this is a project: restore project.json from a "
         "backup and do not delete it, because a folder with a store and no project.json "
         "is taken for a copy and is given a new identity"
+    )
+
+
+def _shared_files(folder: Path, *, project_json_too: bool) -> list[str]:
+    """The files of ``.isd/`` that have other names on this disk: the store, and
+    ``project.json`` when ``project_json_too``.
+
+    A copy of a folder made with hard links shares them, and so one database has two
+    journals and a change through one name is a change to the other. The lock file's other
+    names are another case, with another advice (``lock.py``).
+
+    ``project_json_too`` is asked only where no one can be writing ``project.json``: the
+    first one is made by linking a temporary file to its name, so for the moment between the
+    link and the removal it has two names, and a writer holds the owner lock. Those places
+    are after this process took the lock and removed the leftovers, and when the lock file
+    is refused (no one can then take the lock to write). A temporary name that a killed
+    writer left is not another copy: it is not counted there either. The store has no such
+    moment: SQLite creates it, it does not link it.
+    """
+    isd = folder / ISD_FOLDER
+    shared = []
+    for name, path in (
+        ("project.json", project_json(folder)),
+        (STORE_FILE, isd / STORE_FILE),
+    ):
+        if name == "project.json" and not project_json_too:
+            continue
+        try:
+            status = os.lstat(path)
+        except OSError:
+            continue
+        if not stat.S_ISREG(status.st_mode):
+            continue
+        ours = 0
+        if name == "project.json":
+            for leftover in leftover_names(folder):
+                try:
+                    if os.path.samestat(os.lstat(leftover), status):
+                        ours += 1
+                except OSError:
+                    continue
+        if status.st_nlink - ours > 1:
+            shared.append(name)
+    return shared
+
+
+def _shares_its_files(folder: Path, names: list[str]) -> str:
+    """What the person is told when the folder shares its files with another copy: the
+    cause, and the way out, which is a copy that shares nothing. It says nothing about
+    deleting: a name is the same file as the other copy's, and what the person made is in
+    both."""
+    listed = " and ".join(f".isd/{name}" for name in names)
+    return (
+        f"{folder} shares its files with another copy of this folder, made with hard "
+        f"links: {listed} {'has' if len(names) == 1 else 'have'} other names on this "
+        "disk. A change made here changes that copy too, and opening both can damage "
+        "the store. Make a real copy of the folder (Finder's Duplicate, or cp -R), open "
+        "that, and leave this one alone."
     )
 
 
@@ -514,6 +576,13 @@ class Projects:
             return self._open_folder(folder, name)
         except ProjectFileError as exc:
             raise ProjectError(str(exc)) from exc
+        except StoreHasOtherNames as exc:  # a reader's or an owner's, whichever met it
+            raise ProjectError(
+                _shares_its_files(
+                    folder,
+                    _shared_files(folder, project_json_too=False) or [STORE_FILE],
+                )
+            ) from exc
         except RegistryReadOnly as exc:
             # Upgraded by a newer Studio between the check and the write.
             raise RegistryTooNew(str(exc)) from exc
@@ -557,6 +626,9 @@ class Projects:
                 folder, PermissionError(errno.EACCES, "the folder is not writable")
             )
             return self._open_reader(folder, hazards, refusal)
+        shared = _shared_files(folder, project_json_too=False)
+        if shared:  # before the lock is touched: nothing is written for a refusal
+            raise ProjectError(_shares_its_files(folder, shared))
         lock = OwnerLock(folder)
         try:
             lock.acquire(port=self.port)
@@ -567,6 +639,13 @@ class Projects:
                 folder, hazards, _Refusal("no_lock", str(unavailable))
             )
         except LockFileRefused as refused:
+            if refused.shared:
+                # The lock file alone has other names (a tool that links identical files),
+                # or the whole folder does (a copy made with hard links): the second needs
+                # other advice, and deleting the lock is no part of it.
+                shared = _shared_files(folder, project_json_too=True)
+                if shared:
+                    raise ProjectError(_shares_its_files(folder, shared)) from refused
             # Its text already names the file and what to do; "cannot be used as Studio's
             # lock" in front of it would say the path twice.
             raise ProjectError(str(refused)) from refused
@@ -643,6 +722,9 @@ class Projects:
         self, folder: Path, lock: OwnerLock, name: str | None, hazards: list[Hazard]
     ) -> Project:
         remove_leftovers(folder)
+        shared = _shared_files(folder, project_json_too=True)  # we hold the lock
+        if shared:
+            raise ProjectError(_shares_its_files(folder, shared))
         events: list[Event] = []
         made_store = peek(folder) is None  # no store yet, or an empty file a crash left
         info = read_info(folder)  # again, now that the project is ours

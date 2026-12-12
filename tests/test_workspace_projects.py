@@ -5,6 +5,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -764,6 +765,250 @@ def test_a_lock_file_shared_with_another_copy_is_refused_and_says_what_to_do(
     opened = projects.open(snapshot)
     assert opened.owner and "copied" in opened.events  # it opens now, as the copy it is
     projects.close()
+
+
+def link_into(copy: Path, original: Path, *names: str) -> None:
+    """Replace files of ``copy``'s ``.isd/`` by hard links to those of ``original``."""
+    for name in names:
+        target = copy / ".isd" / name
+        target.unlink(missing_ok=True)
+        try:
+            os.link(original / ".isd" / name, target)
+        except OSError as exc:
+            pytest.skip(f"hard links are not available here: {exc}")
+
+
+def a_closed_project_and_its_copy(
+    projects: Projects, work: Path, tmp_path: Path
+) -> tuple[Path, Path]:
+    made = projects.create("lab", work)
+    commit(made)
+    folder = made.folder
+    projects.close()
+    copy = tmp_path / "copy"
+    shutil.copytree(folder, copy)  # real copies of every file
+    return folder, copy
+
+
+def refused_as_shared(refused: pytest.ExceptionInfo[ProjectError]) -> str:
+    message = str(refused.value)
+    assert "shares its files with another copy of this folder" in message
+    assert "hard links" in message and "other names on this disk" in message
+    assert (
+        "Finder's Duplicate, or cp -R" in message and "leave this one alone" in message
+    )
+    assert not re.search(r"delet|remov|erase", message, re.IGNORECASE)  # of nothing
+    return message
+
+
+@pytest.mark.skipif(not hasattr(os, "link"), reason="needs hard links")
+def test_a_folder_copied_with_hard_links_is_refused_and_told_to_make_a_real_copy(
+    projects: Projects, work: Path, tmp_path: Path
+) -> None:
+    """The reviewer followed "delete .isd/lock" in such a copy and wrote three revisions
+    into the original's store: the two names are one file."""
+    made = projects.create("lab", work)
+    commit(made)
+    projects.close()
+    copy = tmp_path / "Thesis copy"
+    shutil.copytree(made.folder, copy, copy_function=os.link)  # as cp -al does
+    assert (copy / ".isd" / "studio.sqlite3").stat().st_nlink == 2
+    assert (copy / ".isd" / "project.json").stat().st_nlink == 2
+    assert (copy / ".isd" / "lock").stat().st_nlink == 2  # the lock too
+    before = (tree_digest(copy), os.stat(copy / ".isd" / "studio.sqlite3").st_mtime_ns)
+    for folder in (copy, made.folder):  # the original shares as much as the copy
+        with pytest.raises(ProjectError) as refused:
+            projects.open(folder)
+        message = refused_as_shared(refused)
+        assert ".isd/studio.sqlite3 has other names" in message  # the first it finds
+        assert "lock" not in message  # it is not what the person is to do about
+    after = (tree_digest(copy), os.stat(copy / ".isd" / "studio.sqlite3").st_mtime_ns)
+    assert after == before  # nothing written in either
+    assert [e.project_id for e in projects.entries()] == [1]  # nothing registered
+    # What the message says to do works: a real copy opens, as the copy it is.
+    real = tmp_path / "real copy"
+    shutil.copytree(made.folder, real)
+    opened = projects.open(real)
+    assert opened.owner and "copied" in opened.events
+    projects.close()
+
+
+@pytest.mark.skipif(not hasattr(os, "link"), reason="needs hard links")
+@pytest.mark.parametrize(
+    ("shared", "listed"),
+    [
+        (("studio.sqlite3",), ".isd/studio.sqlite3 has other names"),
+        (("project.json",), ".isd/project.json has other names"),
+        (("project.json", "lock"), ".isd/project.json has other names"),
+    ],
+)
+def test_a_folder_that_shares_only_its_store_or_its_project_json_is_refused_too(
+    projects: Projects, work: Path, tmp_path: Path, shared: tuple[str, ...], listed: str
+) -> None:
+    original, copy = a_closed_project_and_its_copy(projects, work, tmp_path)
+    link_into(copy, original, *shared)
+    before = tree_digest(copy)
+    with pytest.raises(ProjectError) as refused:
+        projects.open(copy)
+    assert listed in refused_as_shared(refused)
+    assert tree_digest(copy) == before  # the lock's text included
+    if "lock" not in shared:  # (a shared lock file cannot be read, nor can it be held)
+        assert read_owner(copy) is None  # and no lock is kept
+    assert projects.entries() == [] or all(e.folder != copy for e in projects.entries())
+
+
+@pytest.mark.skipif(not hasattr(os, "link"), reason="needs hard links")
+def test_a_store_with_other_names_is_refused_before_the_lock_is_taken(
+    projects: Projects,
+    work: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    original, copy = a_closed_project_and_its_copy(projects, work, tmp_path)
+    link_into(copy, original, "studio.sqlite3")
+    taken: list[Path] = []
+    real = OwnerLock.acquire
+
+    def watch(self: OwnerLock, *, port: int | None = None) -> None:
+        taken.append(self.folder)
+        real(self, port=port)
+
+    monkeypatch.setattr(OwnerLock, "acquire", watch)
+    with pytest.raises(ProjectError):
+        projects.open(copy)
+    assert taken == []  # not even to write the owner's text into the lock file
+
+
+@pytest.mark.skipif(not hasattr(os, "link"), reason="needs hard links")
+def test_a_reader_of_a_store_with_other_names_is_refused_the_same_way(
+    projects: Projects, work: Path, tmp_path: Path
+) -> None:
+    """Another service owns the project, so this one only reads: a read through a name
+    that has another name is the store's own refusal, said as the folder's."""
+    original, copy = a_closed_project_and_its_copy(projects, work, tmp_path)
+    projects.open(copy)  # registered here, as the copy it is
+    projects.close()
+    link_into(copy, original, "studio.sqlite3")
+    holder = OwnerLock(copy)
+    holder.acquire(port=4300)
+    try:
+        with pytest.raises(ProjectError) as refused:
+            projects.open(copy)
+        refused_as_shared(refused)
+    finally:
+        holder.release()
+
+
+@pytest.mark.skipif(not hasattr(os, "link"), reason="needs hard links")
+def test_a_lock_file_alone_with_other_names_keeps_its_own_advice_and_names_the_holder(
+    projects: Projects, work: Path, tmp_path: Path
+) -> None:
+    original, copy = a_closed_project_and_its_copy(projects, work, tmp_path)
+    (copy / ".isd" / "lock").unlink(missing_ok=True)
+    holder = OwnerLock(original)
+    holder.acquire(port=4301)  # a Studio holds the original, and the lock is shared
+    try:
+        link_into(copy, original, "lock")
+        with pytest.raises(ProjectError) as refused:
+            projects.open(copy)
+        message = str(refused.value)
+        assert "the lock file has other names on this disk" in message
+        assert f"process {os.getpid()}, port 4301" in message
+        assert "close the project there, then delete .isd/lock" in message
+        assert "shares its files" not in message and "real copy" not in message
+    finally:
+        holder.release()
+
+
+@pytest.mark.skipif(not hasattr(os, "link"), reason="needs hard links")
+def test_the_second_name_a_first_project_json_has_for_a_moment_is_not_a_shared_file(
+    projects: Projects, work: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A first ``project.json`` is a link to a temporary file until that is removed, so it
+    has two names while another Studio creates the project. The check that counts it is made
+    only by the one that holds the lock and has removed the leftovers, and where no one can
+    hold it; a reader does not count it. Here a second service opens the folder in that
+    very moment."""
+    from isd_studio.workspace import projectfile
+
+    other = Projects(tmp_path / "other-data", port=4200, detector=no_hazard)
+    seen: list[str] = []
+    real_unlink = Path.unlink
+
+    def unlink_then_look(self: Path, missing_ok: bool = False) -> None:
+        if self.name.startswith(".project-") and not seen:
+            assert (self.parent / "project.json").stat().st_nlink == 2  # the moment
+            seen.append("moment")
+            try:
+                other.open(self.parent.parent)
+            except (ProjectError, NotOwner) as exc:
+                seen.append(str(exc))
+        real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", unlink_then_look)
+    try:
+        project = projects.create("lab", work)
+    finally:
+        monkeypatch.undo()
+        other.close()
+    assert seen[0] == "moment" and len(seen) == 2  # the second service was refused...
+    assert "shares its files" not in seen[1] and "real copy" not in seen[1]
+    assert "owned by process" in seen[1]  # ...for the reason it should be
+    assert (
+        project.owner
+        and (project.folder / ".isd" / "project.json").stat().st_nlink == 1
+    )
+    assert projectfile.leftover_names(project.folder) == []
+
+
+@pytest.mark.skipif(not hasattr(os, "link"), reason="needs hard links")
+@pytest.mark.parametrize("lock_shared", [False, True])
+def test_a_temporary_name_a_killed_writer_left_is_not_another_copy(
+    projects: Projects, work: Path, tmp_path: Path, lock_shared: bool
+) -> None:
+    """Killed between the link and the removal, a writer leaves ``project.json`` with two
+    names for good. The owner removes the leftover before it counts; where it cannot take
+    the lock it does not count the leftover as a copy."""
+    original, copy = a_closed_project_and_its_copy(projects, work, tmp_path)
+    leftover = copy / ".isd" / ".project-0123456789abcdef.tmp"
+    os.link(copy / ".isd" / "project.json", leftover)
+    assert (copy / ".isd" / "project.json").stat().st_nlink == 2
+    if lock_shared:
+        link_into(copy, original, "lock")
+        (original / ".isd" / "lock").touch()
+        with pytest.raises(ProjectError) as refused:
+            projects.open(copy)
+        message = str(refused.value)
+        assert "the lock file has other names on this disk" in message
+        assert "shares its files" not in message
+        assert leftover.exists()  # the lock was not taken, so nothing was removed
+    else:
+        opened = projects.open(copy)
+        assert opened.owner and "copied" in opened.events
+        assert not leftover.exists()  # removed under the lock, then counted
+        assert (copy / ".isd" / "project.json").stat().st_nlink == 1
+
+
+@pytest.mark.skipif(not hasattr(os, "link"), reason="needs hard links")
+def test_a_reader_does_not_count_the_names_of_project_json(
+    projects: Projects, work: Path, tmp_path: Path
+) -> None:
+    """Reading is safe through any number of names, and while another Studio creates the
+    project the count is two for a moment: only an owner or a folder whose lock is refused
+    looks at it."""
+    _original, copy = a_closed_project_and_its_copy(projects, work, tmp_path)
+    projects.open(copy)
+    projects.close()
+    holder = OwnerLock(copy)
+    holder.acquire(port=4302)
+    other_name = tmp_path / "another-name.json"
+    try:
+        os.link(copy / ".isd" / "project.json", other_name)
+        opened = projects.open(copy)
+        assert not opened.owner and opened.owner_info is not None
+        assert opened.read_only_reason == "not_owner"
+    finally:
+        holder.release()
 
 
 def test_a_project_json_that_cannot_be_read_says_what_to_do_by_what_is_beside_it(
