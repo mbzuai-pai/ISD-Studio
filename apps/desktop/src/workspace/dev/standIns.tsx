@@ -206,6 +206,15 @@ export function ViewerStandIn() {
 			</div>
 			<ViewerBody>
 				<div data-viewer-scroll className="focus-room h-full overflow-auto">
+					{/* A control at the viewer's right edge, where the inspector's divider meets it when the inspector pushes. */}
+					<div className="flex justify-end px-1.5 py-1">
+						<button
+							type="button"
+							className="rounded-sm border border-line-2 bg-ink-3 px-2 py-0.5 text-xs"
+						>
+							Stand-in viewer control
+						</button>
+					</div>
 					<p className="px-1.5 py-1 text-sm text-quiet">
 						Stand-in: the viewer's body, {Math.round(shown.canvas.width)} px
 						wide

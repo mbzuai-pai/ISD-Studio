@@ -477,6 +477,40 @@ test.describe("868 to 1179: the sidebar is a sheet from the rail", () => {
 		expect((await focusAt(page))?.region).toBe("sidebar");
 	});
 
+	test("Tab from the last control of a sheet goes to its first, and Shift+Tab from the first to its last", async ({
+		page,
+	}) => {
+		await open(page);
+		await rail(page, "Explorer").click();
+		await expect(sheet(page)).toBeVisible();
+		const count = await page.evaluate(() => {
+			const root = document.querySelector<HTMLElement>(
+				'[data-region="sidebar"]',
+			);
+			const stops = [
+				...(root?.querySelectorAll<HTMLElement>(
+					'a[href], button, input, select, textarea, summary, [tabindex], [contenteditable="true"]',
+				) ?? []),
+			].filter(
+				(el) =>
+					!el.matches(":disabled") &&
+					el.tabIndex >= 0 &&
+					el.getClientRects().length > 0 &&
+					!el.closest("[hidden]"),
+			);
+			stops[0].setAttribute("data-t", "first");
+			stops[stops.length - 1].setAttribute("data-t", "last");
+			stops[stops.length - 1].focus();
+			return stops.length;
+		});
+		expect(count).toBeGreaterThan(2);
+		await expect(page.locator('[data-t="last"]')).toBeFocused();
+		await page.keyboard.press("Tab");
+		await expect(page.locator('[data-t="first"]')).toBeFocused();
+		await page.keyboard.press("Shift+Tab");
+		await expect(page.locator('[data-t="last"]')).toBeFocused();
+	});
+
 	test("it closes by itself when the window grows to 1180 and the sidebar is docked", async ({
 		page,
 	}) => {
