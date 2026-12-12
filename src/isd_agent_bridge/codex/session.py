@@ -91,6 +91,10 @@ SCAN_IDLE = 2.0
 # started since the last look is in the record when the stop begins; it is bounded, because a
 # stop must not wait on a slow ``ps``.
 SCAN_BEFORE_STOP = 2.0
+# A command's process group is there before Codex says the command started (0.092 s against
+# 0.177 s on 0.160.1 on macOS): a group first seen no longer than this before a command's item
+# started is that command's, not a helper's.
+CLAIM_WINDOW = 1.0
 # How long the session start waits for the runtime to say which MCP servers it loaded. The
 # answer lists every tool of every server (1.8 million characters for five servers in A04's
 # recording, in about a second): it is read for the names and statuses only.
@@ -227,6 +231,9 @@ class CodexSession:
         # the groups recorded for this session and what each is (a command or a helper),
         # as the registry holds them: a group stays here until a scan shows no member alive
         self._groups: dict[int, CommandGroup] = {}
+        self._seen_at: dict[
+            int, float
+        ] = {}  # when each recorded group was first recorded
         self._answered: set[str] = (
             set()
         )  # str(rpc id) the bridge has answered or voided
@@ -830,7 +837,7 @@ class CodexSession:
             and tracked is not None
             and tracked.open_command
         ):
-            self._look_now(link)
+            self._command_opens(link)
         self._emit(
             mapping.item_kind(method, item),
             raw=[message],
@@ -873,6 +880,38 @@ class CodexSession:
         """A command opens, or the process starts: look often for a while."""
         link.fast_until = asyncio.get_running_loop().time() + SCAN_FOR
         link.wake.set()
+
+    def _command_opens(self, link: _Link) -> None:
+        """A command's item started, or its approval was allowed: look now, and claim its group."""
+        self._look_now(link)
+        self._spawn(self._claim_recent())
+
+    async def _claim_recent(self) -> None:
+        """The groups recorded as helpers just before a command opened are the command's."""
+        now = asyncio.get_running_loop().time()
+        for pgid, group in list(self._groups.items()):
+            if (
+                group.kind == HELPER
+                and now - self._seen_at.get(pgid, float("-inf")) <= CLAIM_WINDOW
+            ):
+                await self._promote(pgid)
+
+    async def _promote(self, pgid: int) -> None:
+        """Record a group again as a command (a new record of the same number replaces the old)."""
+        try:
+            group = await asyncio.to_thread(
+                self.ctx.registry.command_started,
+                self.session_id,
+                pgid,
+                kind=COMMAND,
+            )
+        except Exception:
+            log.debug(
+                "a process group could not be recorded as a command", exc_info=True
+            )
+            return
+        if pgid in self._groups:
+            self._groups[pgid] = group
 
     async def _watch(self, link: _Link) -> None:
         server = link.server
@@ -926,6 +965,10 @@ class CodexSession:
             log.debug("a process group could not be recorded", exc_info=True)
             return
         self._groups[pgid] = group
+        self._seen_at[pgid] = asyncio.get_running_loop().time()
+        if kind == HELPER and any(i.open_command for i in self.items.values()):
+            # a command's item started while the group was being written
+            await self._promote(pgid)
 
     async def _forget_gone(self, found: set[int]) -> None:
         """Drop the record of a group that a scan shows nobody alive in."""
@@ -941,10 +984,12 @@ class CodexSession:
                 except OSError:
                     continue  # the record could not be written: try again at the next look
                 self._groups.pop(pgid, None)
+                self._seen_at.pop(pgid, None)
 
     def _resync_groups(self) -> None:
         """Read the groups back from the registry after something else wrote them."""
         self._groups = {g.pgid: g for g in self._recorded_groups()}
+        self._seen_at = {p: t for p, t in self._seen_at.items() if p in self._groups}
 
     def _spawn(self, coro: "Any") -> None:
         task = asyncio.ensure_future(coro)
@@ -1061,7 +1106,7 @@ class CodexSession:
             with contextlib.suppress(RpcClosed):
                 await server.respond(entry.rpc_id, result)
         if item is not None and item.open_command:
-            self._look_now(entry.link)  # the command that was waiting runs now
+            self._command_opens(entry.link)  # the command that was waiting runs now
         self._resolved_event(
             request, "person", reply.option, self._marker("reply", option=reply.option)
         )

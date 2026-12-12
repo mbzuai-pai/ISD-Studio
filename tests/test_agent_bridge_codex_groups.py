@@ -10,6 +10,7 @@ end the command with a close that the app-server leaves its commands through, wi
 that needs the force, and with a stop of the turn.
 """
 
+import asyncio
 import os
 import signal
 from pathlib import Path
@@ -197,6 +198,9 @@ async def test_a_stop_that_leaves_a_command_and_a_helper_says_which_is_which(
             lambda: helper in recorded_groups(adapter, info.session_id),
             what="the record of the helper's group",
         )
+        # a helper recorded just before a command opens would be taken for the command's
+        # group (the claim window): the command comes after it
+        await asyncio.sleep(session_module.CLAIM_WINDOW + 0.3)
         fake.play({"command": True, "seconds": 60, "ends_on_interrupt": True})
         await adapter.send(info.session_id, turn("run it"))
         await stream.kind("command.started")
@@ -283,7 +287,7 @@ async def test_an_app_server_in_a_job_that_ends_by_itself_has_its_job_closed(
     monkeypatch.setattr(RuntimeProcess, "stop", counting)
     try:
         (server,) = server_pids(fake)
-        os.kill(server, signal.SIGKILL)
+        os.kill(server, signal.SIGKILL)  # type: ignore[attr-defined,unused-ignore]
         await wait_until(lambda: len(stops) >= 1, what="the stop that closes the job")
         assert stops == [("grace",)]  # asked for no group to be ended
     finally:
@@ -374,6 +378,39 @@ async def test_a_stop_that_has_to_force_the_app_server_ends_the_running_command_
         await adapter.interrupt(info.session_id)
         assert not process_is_alive(child)
         assert adapter.registry.commands(info.session_id) == ()
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+@scenario
+async def test_a_command_whose_group_is_seen_before_its_item_started_is_a_command(
+    tmp_path: Path,
+) -> None:
+    # On Codex 0.160.1 the process group is there about 85 ms before item/started, and the
+    # scan looks every 50 ms: the group is first recorded as a helper, and the item that
+    # starts a moment later claims it.
+    fake, adapter, info, stream = await opened(tmp_path)
+    try:
+        fake.play({"command": True, "seconds": 60, "item_delay": 0.4})
+        await adapter.send(info.session_id, turn("run it"))
+        await wait_until(lambda: bool(fake.events("command")), what="the command")
+        (child,) = children(fake)
+        await wait_until(
+            lambda: child in recorded_groups(adapter, info.session_id),
+            what="the record of the command's group",
+        )
+        await stream.kind("command.started")
+        await wait_until(
+            lambda: (
+                {
+                    g.pgid: g.kind for g in adapter.registry.commands(info.session_id)
+                }.get(child)
+                == COMMAND
+            ),
+            what="the command's group to be recorded as a command",
+        )
+        # and a group recorded long before a command opened stays what it was
     finally:
         await adapter.close(info.session_id)
         cleanup(fake)

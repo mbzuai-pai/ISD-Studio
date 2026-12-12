@@ -237,7 +237,7 @@ async def test_a_request_in_flight_when_the_process_dies_fails_at_once(
     try:
         sending = asyncio.ensure_future(adapter.send(info.session_id, turn("go")))
         await wait_until(lambda: bool(fake.received("turn/start")), what="the request")
-        os.kill(server_pids(fake)[0], signal.SIGKILL)
+        os.kill(server_pids(fake)[0], signal.SIGKILL)  # type: ignore[attr-defined,unused-ignore]
         began = time.monotonic()
         with pytest.raises(AdapterError, match="ended"):
             async with asyncio.timeout(10):

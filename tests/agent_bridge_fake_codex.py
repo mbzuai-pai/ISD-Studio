@@ -52,6 +52,9 @@ until the process is closed or its time is up), ``commands`` (several at once), 
 A ``command`` step has the shapes Codex 0.160.1 showed that A02 and A04 had not met (the
 review of pull request 174 measured them with a real Codex):
 
+``item_delay``
+    Seconds between the command's process starting and its ``item/started``: on 0.160.1 the
+    process is there about 85 ms before the item is reported.
 ``later_group_after``
     Seconds after which the command starts a program of its own in a group of its own.
 ``outlives_turn``
@@ -796,6 +799,9 @@ class Server:
             later_group_after=float(step.get("later_group_after", 0)),
         )
         process_id = step.get("process_id", True)
+        if step.get("item_delay"):
+            # the process is there before Codex says so, as on 0.160.1
+            await asyncio.sleep(float(step["item_delay"]))
         item = {
             "type": "commandExecution",
             "id": item_id,
