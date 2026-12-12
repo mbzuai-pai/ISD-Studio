@@ -114,6 +114,16 @@ function landing(region: HTMLElement): HTMLElement {
 	);
 }
 
+/** The control that has focus, or none: the page itself is not somewhere to go back to. */
+function activeControl(): HTMLElement | null {
+	const active = document.activeElement;
+	return active instanceof HTMLElement &&
+		active !== document.body &&
+		active !== document.documentElement
+		? active
+		: null;
+}
+
 /** What a sheet is to a screen reader: a dialog that holds the window behind it out of reach; and what it is otherwise. */
 const sheetRole = (modal: boolean, otherwise: "complementary" | "region") =>
 	modal
@@ -239,11 +249,7 @@ export function Shell({
 
 	const openSheet = useCallback(
 		(name: SheetName, from?: HTMLElement | null) => {
-			opener.current =
-				from ??
-				(document.activeElement instanceof HTMLElement
-					? document.activeElement
-					: null);
+			opener.current = from ?? activeControl();
 			setSheet(name);
 			setLand(`sheet:${name}`);
 		},
@@ -290,7 +296,126 @@ export function Shell({
 		if (land === "inspector") {
 			const region = element("inspector");
 			if (region) focusWithRing(landing(region));
+			return;
 		}
+		if (land === "region:agent") focusRegion("agent");
+	});
+
+	// Showing Agent below 868 px takes the canvas out of the window, and with it the dock's and the inspector's sheets, which are
+	// drawn inside it: the sheet is shut, so that no scrim is left over the agent panel, and focus lands in the agent panel. It
+	// does not matter which way Agent was shown: the key, the switch, or a command.
+	useEffect(() => {
+		if (
+			shown.band === "narrow" &&
+			shown.main === "agent" &&
+			(sheet === "dock" || sheet === "inspector")
+		) {
+			opener.current = null;
+			setSheet(null);
+			setLand("region:agent");
+		}
+	}, [shown.band, shown.main, sheet]);
+
+	// Focus never falls to the page (docs/design/design-system.md, section 8). A window that changes size, a region that goes, a
+	// menu whose button has gone: when the control that had focus is no longer drawn, focus goes back to the control that opened
+	// the sheet, else to the canvas, else to the agent panel where that is what is shown. A person who moves focus to the page
+	// themselves (a click on nothing) has nothing to give back; a mouse button going down in the same task is how that is told
+	// from a control that was taken away.
+	const had = useRef<HTMLElement | null>(null);
+	const pointerAt = useRef(Number.NEGATIVE_INFINITY);
+	const armedAt = useRef(Number.NEGATIVE_INFINITY);
+	const giveFocusBack = () => {
+		// A sheet that is open is where focus belongs; its opener is for when it is shut.
+		const open = sheet ? element(sheet) : null;
+		if (open && shows(open)) {
+			focusWithRing(landing(open));
+			return;
+		}
+		const back = opener.current;
+		opener.current = null;
+		const canvas = element("canvas");
+		if (back?.isConnected && shows(back)) focusWithRing(back);
+		else if (canvas && shows(canvas)) focusRegion("canvas");
+		else if (element("agent")) focusRegion("agent");
+	};
+	/**
+	 * Where focus is when it should be somewhere: on the page, or on a control that is no longer drawn. Where the frame has just
+	 * put it somewhere (`armedAt`) and something took it off again, as a menu's focus scope does a tick after the menu has gone,
+	 * it is put back (`restore`). Anywhere else a page with no focus is what the person or the view left, and stays.
+	 */
+	const rescue = (restore: boolean) => {
+		const before = had.current;
+		if (!before || !document.hasFocus()) return;
+		const now = activeControl();
+		if (now && shows(now)) return;
+		if (before.isConnected && shows(before)) {
+			if (
+				restore &&
+				performance.now() - armedAt.current < 500 &&
+				!before.matches(":disabled")
+			)
+				focusWithRing(before);
+			return;
+		}
+		had.current = null;
+		armedAt.current = performance.now();
+		giveFocusBack();
+	};
+	const rescueNow = useRef(rescue);
+	rescueNow.current = rescue;
+	useEffect(() => {
+		const onMouseDown = () => {
+			pointerAt.current = performance.now();
+		};
+		const onIn = (event: FocusEvent) => {
+			had.current =
+				event.target instanceof HTMLElement && event.target !== document.body
+					? event.target
+					: null;
+		};
+		// Focus left for nowhere and the pointer did not do it: look again once what is going has gone. A menu's focus scope gives
+		// focus back to the control that opened it a tick after the menu has closed, and when that control is hidden that is the
+		// page too, so there is more than one look.
+		const later = (restore: boolean) => {
+			for (const delay of [0, 60, 200])
+				setTimeout(() => rescueNow.current(restore), delay);
+		};
+		const onOut = (event: FocusEvent) => {
+			if (event.relatedTarget !== null) return;
+			if (performance.now() - pointerAt.current < 50) had.current = null;
+			else later(true);
+		};
+		const onResize = () =>
+			requestAnimationFrame(() => requestAnimationFrame(() => later(false)));
+		document.addEventListener("mousedown", onMouseDown, true);
+		document.addEventListener("focusin", onIn);
+		document.addEventListener("focusout", onOut);
+		window.addEventListener("resize", onResize);
+		return () => {
+			document.removeEventListener("mousedown", onMouseDown, true);
+			document.removeEventListener("focusin", onIn);
+			document.removeEventListener("focusout", onOut);
+			window.removeEventListener("resize", onResize);
+		};
+	}, []);
+	useEffect(() => {
+		// A menu is drawn outside the region that has its button. If the button is hidden with its region, the menu has no place
+		// to be: it closes as Escape closes it. (A button that is not there at all takes its menu with it.)
+		for (const trigger of document.querySelectorAll<HTMLElement>(
+			'[aria-haspopup="menu"][aria-expanded="true"]',
+		)) {
+			if (shows(trigger)) continue;
+			document
+				.getElementById(trigger.getAttribute("aria-controls") ?? "")
+				?.dispatchEvent(
+					new KeyboardEvent("keydown", {
+						key: "Escape",
+						bubbles: true,
+						cancelable: true,
+					}),
+				);
+		}
+		rescue(false);
 	});
 
 	const setMain = useCallback((main: Main) => update({ main }), [update]);
@@ -352,11 +477,7 @@ export function Shell({
 				closing(true);
 				update({ inspectorOpen: false });
 			} else {
-				opener.current =
-					from ??
-					(document.activeElement instanceof HTMLElement
-						? document.activeElement
-						: null);
+				opener.current = from ?? activeControl();
 				update({ inspectorOpen: true });
 				// Over the viewer's body it takes focus; beside it, it takes none.
 				if (
