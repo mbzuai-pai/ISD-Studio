@@ -362,6 +362,7 @@ class Migrator:
             return Migrated(entry, True, warnings)
         made, folder = self._build_and_place(project_id, name, parent, warnings)
         self._step("renamed")
+        _read_back(folder, made.uuid, project_id)
         (folder / ISD_FOLDER / MARKER).unlink(missing_ok=True)
         self._step("marker_removed")
         entry = self.registry.adopt(project_id, made.uuid, folder, made.lineage, 1)
@@ -1050,6 +1051,36 @@ def _parse(text: str) -> Any:
         return json.loads(text)
     except ValueError:
         return {"text": text}
+
+
+def _read_back(folder: Path, project_uuid: str, project_id: int) -> None:
+    """Read the folder that was just put in place, before it is registered.
+
+    A registered project is never migrated again, so an empty or half-removed folder that
+    was registered would be all that its number ever opens. Whatever removed or changed the
+    files (another program, a person, a cleaner of hidden folders), the folder is left as it
+    is: it has its final name, so it is no longer migration's to remove.
+    """
+    cause: Exception | None = None
+    try:
+        info = read_info(folder)
+        store = peek(folder)
+    except (ProjectFileError, StoreError, OSError, ValueError) as exc:
+        cause = exc
+    else:
+        if (
+            info is not None
+            and info.uuid == project_uuid
+            and store is not None
+            and store.rev == 1
+        ):
+            return
+    raise MigrationError(
+        f"Project {project_id} was not migrated: {folder} does not read back as the "
+        "project that was just built there, so something removed or changed its files. "
+        "The folder is left as it is. Use the project again: Studio finishes this folder "
+        "if it is whole, and otherwise builds the project anew in another one"
+    ) from cause
 
 
 def _holds_only_what_precedes_the_marker(path: Path) -> bool:

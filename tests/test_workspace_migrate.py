@@ -495,6 +495,61 @@ def test_data_that_cannot_be_put_into_the_project_stops_the_migration(
     assert v1_dump(v1.data_dir) == dump
 
 
+def lose_its_project_file(folder: Path) -> None:
+    (folder / ".isd" / "project.json").unlink()
+
+
+def lose_its_store(folder: Path) -> None:
+    (folder / ".isd" / "studio.sqlite3").unlink()
+
+
+def become_another_project(folder: Path) -> None:
+    path = folder / ".isd" / "project.json"
+    document = json.loads(path.read_text())
+    document["uuid"] = "00000000-0000-4000-8000-000000000000"
+    path.write_text(json.dumps(document))
+
+
+def have_a_project_file_that_cannot_be_read(folder: Path) -> None:
+    (folder / ".isd" / "project.json").write_text("{")
+
+
+def lose_everything_but_the_marker(folder: Path) -> None:
+    for path in sorted(folder.rglob("*"), reverse=True):
+        if path.is_file() and path.name != "migrating.json":
+            path.unlink()
+
+
+@pytest.mark.parametrize(
+    "spoil, built_again_in",
+    [
+        (lose_its_project_file, "Alpha (1)"),
+        (lose_its_store, "Alpha (1)"),
+        (have_a_project_file_that_cannot_be_read, "Alpha (1)"),
+        (lose_everything_but_the_marker, "Alpha (1)"),
+        (become_another_project, "Alpha"),  # whole, so the next use finishes it
+    ],
+)
+def test_a_folder_that_does_not_read_back_is_not_registered(
+    v1: V1Data, parent: Path, spoil: Any, built_again_in: str
+) -> None:
+    """Before: nothing between the rename and the registry row looked at what had been
+    renamed, so a folder whose files something else had removed was registered empty, and
+    the project was never migrated again."""
+
+    def hook(step: str) -> None:
+        if step == "renamed":
+            spoil(parent / "Alpha")
+
+    with pytest.raises(MigrationError, match="does not read back"):
+        migrate(v1, parent, hook=hook)
+    assert Registry(v1.data_dir).entry(v1.ids["alpha"]) is None
+    assert (parent / "Alpha" / ".isd").is_dir()  # left as it is, not removed
+    done = migrate(v1, parent)  # the next use
+    assert done.created and done.entry.folder.name == built_again_in
+    assert len(rows(done.entry.folder, "SELECT * FROM artifacts")) == 6
+
+
 # A version 1.0 service -----------------------------------------------------------------
 
 
