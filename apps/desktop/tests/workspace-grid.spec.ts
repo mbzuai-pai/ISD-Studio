@@ -146,6 +146,110 @@ for (const { width, height, band } of FIVE_WINDOWS)
 				expect(await wrong(page)).toEqual([]);
 			});
 
+/**
+ * The controls whose focus ring is cut off: by a part that clips what is outside it, or by the window. A divider is left out:
+ * it is as long as its region, and shows focus on its line.
+ */
+async function cutRings(page: Page) {
+	return page.evaluate(() => {
+		const out: string[] = [];
+		let looked = 0;
+		const sheet = document.querySelector('[role="dialog"]');
+		for (const el of (sheet ?? document).querySelectorAll<HTMLElement>(
+			'button, input, textarea, [tabindex="0"]',
+		)) {
+			if (
+				el.getClientRects().length === 0 ||
+				el.closest("[inert]") ||
+				el.matches('[role="separator"]')
+			)
+				continue;
+			el.focus({ focusVisible: true } as FocusOptions);
+			if (document.activeElement !== el) continue;
+			looked++;
+			const s = getComputedStyle(el);
+			const width = Number.parseFloat(s.outlineWidth);
+			const name = el.getAttribute("aria-label") ?? el.textContent;
+			if (s.outlineStyle === "none" || width < 2) {
+				out.push(`${name}: no ring`);
+				continue;
+			}
+			const reach = width + Number.parseFloat(s.outlineOffset);
+			const b = el.getBoundingClientRect();
+			const cut = (c: {
+				left: number;
+				top: number;
+				right: number;
+				bottom: number;
+			}) =>
+				Math.max(
+					c.left - (b.left - reach),
+					c.top - (b.top - reach),
+					b.right + reach - c.right,
+					b.bottom + reach - c.bottom,
+				);
+			let worst = cut({
+				left: 0,
+				top: 0,
+				right: innerWidth,
+				bottom: innerHeight,
+			});
+			for (let up = el.parentElement; up; up = up.parentElement)
+				if (getComputedStyle(up).overflow !== "visible")
+					worst = Math.max(worst, cut(up.getBoundingClientRect()));
+			// Half a pixel is the rounding of a row that is an odd number of pixels high.
+			if (worst > 0.55) out.push(`${name}: ${Math.round(worst * 10) / 10} px`);
+		}
+		return looked > 2 ? out : [`looked at ${looked} only`];
+	});
+}
+
+for (const { width, height, band } of FIVE_WINDOWS)
+	for (const [name, open] of STATES[band])
+		test(`no focus ring is cut off at ${width} × ${height}, ${name}`, async ({
+			page,
+		}) => {
+			await openShell(page, { width, height });
+			await open(page);
+			await settle(page);
+			expect(await cutRings(page)).toEqual([]);
+		});
+
+test("a region's body has room for the ring of its first and its last control", async ({
+	page,
+}) => {
+	await openShell(page, { width: 1360, height: 860 });
+	await press(page, "dock", "inspector");
+	await settle(page);
+	const room = await page.evaluate(() =>
+		["sidebar", "agent", "inspector", "dock"].map((name) => {
+			const body = [
+				...document.querySelectorAll<HTMLElement>(`[data-region="${name}"] *`),
+			].find((el) => getComputedStyle(el).overflowY === "auto") as HTMLElement;
+			// What a view that starts and ends with a control would put there.
+			const [first, last] = ["First", "Last"].map((words) => {
+				const b = document.createElement("button");
+				b.textContent = words;
+				b.style.display = "block";
+				return b;
+			});
+			body.prepend(first);
+			body.append(last);
+			const edge = () => body.getBoundingClientRect();
+			first.focus();
+			const above = first.getBoundingClientRect().top - edge().top;
+			last.focus();
+			const below = edge().bottom - last.getBoundingClientRect().bottom;
+			return { name, above, below };
+		}),
+	);
+	// The ring reaches 4 px; a scroll position is a whole number of pixels.
+	for (const { name, above, below } of room) {
+		expect(above, `${name}, above the first`).toBeGreaterThanOrEqual(3.5);
+		expect(below, `${name}, below the last`).toBeGreaterThanOrEqual(3.5);
+	}
+});
+
 test("the rows round the dock's divider keep their height when the dock opens", async ({
 	page,
 }) => {

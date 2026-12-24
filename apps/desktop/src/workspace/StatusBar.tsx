@@ -41,8 +41,9 @@ function Body({ item, iconsOnly }: { item: StatusItem; iconsOnly: boolean }) {
 	);
 }
 
+// An item fills the bar, which clips, so its focus ring runs inside its own edge and not round it.
 const itemClass =
-	"inline-flex h-full shrink-0 items-center gap-1.5 whitespace-nowrap rounded-sm px-1 text-xs text-quiet hover:bg-ink-3 hover:text-chalk";
+	"inline-flex h-full shrink-0 items-center gap-1.5 whitespace-nowrap rounded-sm px-1 text-xs text-quiet -outline-offset-2 hover:bg-ink-3 hover:text-chalk";
 
 export function StatusBar({
 	items,
