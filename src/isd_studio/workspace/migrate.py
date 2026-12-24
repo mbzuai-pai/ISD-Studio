@@ -122,7 +122,13 @@ from isd_studio.workspace.registry import (
     inside_data_folder,
     is_studio_database,
 )
-from isd_studio.workspace.store import ProjectStore, StoreError, Transaction, peek
+from isd_studio.workspace.store import (
+    Aspect,
+    ProjectStore,
+    StoreError,
+    Transaction,
+    peek,
+)
 from isd_studio.workspace.words import Notice, Said
 
 __all__ = [
@@ -719,7 +725,7 @@ class Migrator:
         lineage: str,
         warnings: list[Notice],
     ) -> None:
-        refs: list[tuple[str, str]] = []
+        refs: list[tuple[str, str, tuple[Aspect, ...]]] = []
         base = f"isd://{project_uuid}"
         db = tx.db
         with self.reader.read(project_id, self.data_dir / LOCK_FOLDER) as view:
@@ -737,7 +743,13 @@ class Migrator:
                     (dataset.id, dataset.name, dataset.source, version, file),
                 )
                 _write_dataset(db, temp / file, dataset.id, view.records(dataset.id))
-                refs.append((f"{base}/dataset/{dataset.id}?v={version}", dataset.name))
+                refs.append(
+                    (
+                        f"{base}/dataset/{dataset.id}?v={version}",
+                        dataset.name,
+                        ("content", "label"),
+                    )
+                )
             for experiment in project.experiments:
                 db.execute(
                     "INSERT INTO experiments(id, dataset_id, name, created) "
@@ -748,6 +760,7 @@ class Migrator:
                     (
                         f"{base}/experiment/{experiment.id}?v=r1.{lineage}",
                         experiment.name,
+                        ("details", "label"),
                     )
                 )
         self._step("data_written")
@@ -786,14 +799,21 @@ class Migrator:
                 ),
             )
             pin = "" if digest is None else f"?v={digest}"
-            refs.append((f"{base}/artifact/{artifact.id}{pin}", artifact.name))
+            refs.append(
+                (
+                    f"{base}/artifact/{artifact.id}{pin}",
+                    artifact.name,
+                    ("content", "details", "label"),
+                )
+            )
         self._step("results_copied")
         for job in self.reader.jobs(project_id):
             run_id = self._write_run(temp, job)
-            refs.append((f"{base}/run/{run_id}", f"{job.operation} (job {job.id})"))
+            # A run never changes, and its own file says who made it: no aspect.
+            refs.append((f"{base}/run/{run_id}", f"{job.operation} (job {job.id})", ()))
         self._step("runs_written")
-        for uri, label in refs:
-            tx.changed(uri, label)
+        for uri, label, made in refs:
+            tx.changed(uri, label, made=made)
 
     def _require_room(
         self, temp: Path, copy_bytes: int, project_id: int, name: str

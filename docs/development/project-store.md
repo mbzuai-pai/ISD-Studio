@@ -148,6 +148,18 @@ Schema 2 adds the project's content, in tables that only add to schema 1, so a S
 
 `datasets`, `experiments` and `artifacts` have `AUTOINCREMENT` keys, so an ID is never reused within a project, and a migrated project keeps the IDs version 1.0 gave. The cap of 100 references in a revision is provisional (ADR 0003, open question 2).
 
+Schema 3 adds `made`: who made what is current of a resource, which is what the permission policy asks before an operation replaces something (ADR 0006, section 10). A revision lists at most 100 references, and this table is not cut.
+
+| Table | Holds |
+| --- | --- |
+| `made` | One row for each resource (its reference without `?v=`) and aspect: `content`, `details` or `label`, which an operation can change apart. `version` is what the row speaks of (the content's pin, the revision that last changed the details, the label's text), and `rev` is the revision that made it, which holds the actor, the operation and the time. |
+
+`Transaction.changed(uri, label, made=(…))` names the aspects a write made, and the rows are written in the same commit as the revision. `ProjectStore.makers(targets)`, and `Transaction.makers` inside a write, answer for targets of the reference, the aspect and **the version the caller found to be current**. The answer is "not known" when there is no row, when the row speaks of another version (a file changed outside Studio and nothing has recorded it yet, or a write forgot to), and when no version is given, so what is not recorded asks rather than allows. It takes no lock, so it works on a reader's store.
+
+Three of Studio's own writes mean different things to the policy, and are told apart by their operation: `projects.migrate` (counts as the person's own for `person` and `local`), `files.changed` (the watcher: not known) and `jobs.finish` (a job's output: another actor's). Only the actor `studio` may write `jobs.finish`, and no command of the protocol has that name.
+
+Step 3 has `writers_from` 3: a Studio without the table would change things and leave the rows behind. A store made before it is upgraded with an empty table, and nothing is filled in from the revisions, whose lists are cut. A run never changes and has no row.
+
 **An older Studio does not erase what a newer one wrote.** The rules the store follows, and tests for each:
 
 - Every migration says the lowest schema version that may write once it is applied (`writers_from`). A Studio whose schema is lower opens the project read-only with the reason `newer` and writes nothing. A migration that only adds tables or columns with defaults leaves `writers_from` where it was, so the older Studio keeps writing, and it never drops a table or column it does not know and never lowers `user_version`. The store keeps the highest `writers_from` that any step applied gave; a later step that only adds a table does not lower it.

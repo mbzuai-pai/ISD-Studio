@@ -37,7 +37,7 @@ from isd_studio.workspace.projects import (
     ProjectsFolderMissing,
 )
 from isd_studio.workspace.registry import Registry
-from isd_studio.workspace.store import StoreReadOnly, Transaction
+from isd_studio.workspace.store import Aspect, StoreReadOnly, Transaction
 from isd_workspace_protocol import Revision, parse_ref
 
 Outcome = tuple[str, Any]
@@ -554,6 +554,38 @@ def test_each_write_is_one_revision_that_a_failure_does_not_make(
     assert [r.uri.rpartition("?v=")[2] for r in log[1].refs] == [version]
     assert parse_ref(log[1].refs[0].uri).kind == "dataset"
     assert log[2].refs[0].uri.endswith(f"?v=r3.{log[2].lineage}")  # pinned to itself
+
+
+def test_each_write_records_who_made_what_it_made(
+    content: Content, tmp_path: Path
+) -> None:
+    content.create_project("Alpha")
+    artifact = tmp_path / "out.json"
+    artifact.write_text("{}")
+    content.import_dataset(1, filename="a.csv", text=CSV)
+    content.save_experiment(1, 1, "First", [("out", "file", artifact)])
+    project = content.projects.get(1)
+    base = f"isd://{project.uuid}"
+    with project.store.read() as db:
+        dataset = db.execute("SELECT version FROM datasets").fetchone()[0]
+        digest = db.execute("SELECT hash FROM artifacts").fetchone()[0]
+    saved = project.store.version  # the revision of the experiment and its artifact
+    expected: list[tuple[str, Aspect, str | None, int]] = [
+        (f"{base}/", "label", "Alpha", 1),
+        (f"{base}/dataset/1", "content", dataset, 2),
+        (f"{base}/dataset/1", "label", "a.csv", 2),
+        (f"{base}/experiment/1", "details", saved, 3),
+        (f"{base}/experiment/1", "label", "First", 3),
+        (f"{base}/artifact/1", "content", digest, 3),
+        (f"{base}/artifact/1", "details", saved, 3),
+        (f"{base}/artifact/1", "label", "out", 3),
+    ]
+    answers = project.store.makers([(r, a, v) for r, a, v, _ in expected])
+    assert [(a.rev, a.actor) if a else None for a in answers] == [
+        (rev, LOCAL) for *_, rev in expected
+    ]
+    with project.store.read() as db:
+        assert db.execute("SELECT COUNT(*) FROM made").fetchone()[0] == len(expected)
 
 
 def test_ids_belong_to_the_project(content: Content) -> None:

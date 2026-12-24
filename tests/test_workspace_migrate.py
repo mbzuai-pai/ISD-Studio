@@ -62,7 +62,7 @@ from isd_studio.workspace.registry import (
     UnknownProject,
     is_studio_database,
 )
-from isd_studio.workspace.store import ProjectStore, StoreError, peek
+from isd_studio.workspace.store import Aspect, ProjectStore, StoreError, peek
 from isd_workspace_protocol import Revision, parse_ref
 
 
@@ -374,6 +374,38 @@ def test_revision_1_is_the_migration_by_studio_and_its_references_parse(
     assert all(r.uri.startswith(f"isd://{entry.uuid}/") for r in protocol.refs)
     assert all("?v=sha256:" in r.uri for r in protocol.refs if "/dataset/" in r.uri)
     store.close()
+
+
+def test_the_migration_records_itself_as_the_maker_of_what_it_brought(
+    v1: V1Data, parent: Path
+) -> None:
+    """One row for each dataset, experiment and artifact and aspect of it, none for a
+    record or a run: a person's script is then not asked about its own version 1.0 work."""
+    entry = migrate(v1, parent).entry
+    base = f"isd://{entry.uuid}"
+    expected: dict[tuple[str, Aspect], str | None] = {}
+    for row in rows(entry.folder, "SELECT * FROM datasets"):
+        expected[f"{base}/dataset/{row['id']}", "content"] = row["version"]
+        expected[f"{base}/dataset/{row['id']}", "label"] = row["name"]
+    for row in rows(entry.folder, "SELECT * FROM experiments"):
+        expected[f"{base}/experiment/{row['id']}", "details"] = f"r1.{entry.lineage}"
+        expected[f"{base}/experiment/{row['id']}", "label"] = row["name"]
+    for row in rows(entry.folder, "SELECT * FROM artifacts"):
+        expected[f"{base}/artifact/{row['id']}", "content"] = row["hash"]
+        expected[f"{base}/artifact/{row['id']}", "details"] = f"r1.{entry.lineage}"
+        expected[f"{base}/artifact/{row['id']}", "label"] = row["name"]
+    made = {
+        (r["resource"], r["aspect"]): r["version"]
+        for r in rows(entry.folder, "SELECT * FROM made")
+    }
+    assert made == expected and len(expected) == 2 * 2 + 2 * 1 + 3 * 6
+    store = ProjectStore.open_reader(entry.folder)
+    answers = store.makers([(r, a, v) for (r, a), v in expected.items()])
+    store.close()
+    known = [a for a in answers if a is not None]
+    assert {(a.rev, a.studio) for a in known} == {(1, "migration")}
+    # An artifact with no file to hash has no content to speak of.
+    assert len(answers) - len(known) == sum(v is None for v in expected.values()) > 0
 
 
 def test_the_project_is_the_registry_and_opens_as_an_owned_project(

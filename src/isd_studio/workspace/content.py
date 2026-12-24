@@ -206,7 +206,7 @@ class Content:
                 raise
             raise ProjectsFolderError(name, parent, exc.__cause__) from exc.__cause__
         with project.store.transaction(LOCAL, "projects.create") as tx:
-            tx.changed(f"isd://{project.uuid}/", name)
+            tx.changed(f"isd://{project.uuid}/", name, made=("label",))
         return {"id": project.project_id, "name": name}
 
     def project(self, project_id: int) -> dict[str, object]:
@@ -320,7 +320,11 @@ class Content:
                 )
                 os.replace(staged, project.folder / stored)
                 published = project.folder / stored
-                tx.changed(f"isd://{project.uuid}/dataset/{key}?v={version}", file.name)
+                tx.changed(
+                    f"isd://{project.uuid}/dataset/{key}?v={version}",
+                    file.name,
+                    made=("content", "label"),
+                )
         except BaseException:
             staged.unlink(missing_ok=True)
             if published is not None:
@@ -396,7 +400,9 @@ class Content:
             ).lastrowid
             assert key is not None
             tx.changed(
-                f"isd://{project.uuid}/experiment/{key}?v={tx.pending_version()}", name
+                f"isd://{project.uuid}/experiment/{key}?v={tx.pending_version()}",
+                name,
+                made=("details", "label"),
             )
             ids = []
             for (title, kind, _), item in zip(artifacts, prepared, strict=True):
@@ -418,7 +424,11 @@ class Content:
                 assert artifact is not None
                 ids.append(artifact)
                 pin = "" if digest is None else f"?v={digest}"
-                tx.changed(f"isd://{project.uuid}/artifact/{artifact}{pin}", title)
+                tx.changed(
+                    f"isd://{project.uuid}/artifact/{artifact}{pin}",
+                    title,
+                    made=("content", "details", "label"),
+                )
         return key, ids
 
     def artifact(self, project_id: int, artifact_id: int) -> dict[str, object]:
