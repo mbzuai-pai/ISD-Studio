@@ -304,9 +304,12 @@ export function Shell({
 		[],
 	);
 
-	// A sheet that its window no longer has (the window grew, or its views went) is shut.
+	// A sheet that its window no longer has (the window grew, or its views went) is shut, and one that is drawn in a canvas that
+	// is not shown: no scrim is left over the agent panel.
 	useEffect(() => {
-		if (sheet && shown[sheet].placement !== "sheet") setSheet(null);
+		if (!sheet) return;
+		const behindAgent = shown.canvas.hidden && sheet !== "sidebar";
+		if (shown[sheet].placement !== "sheet" || behindAgent) setSheet(null);
 	}, [sheet, shown]);
 
 	useOneThingPerDoubleClick();
@@ -364,20 +367,6 @@ export function Shell({
 		// A second press of the key that brought the person here does nothing here.
 		if (land.how === "opened") ignoreActivationKeys(region);
 	});
-
-	// Showing Agent below 868 px takes the canvas out of the window, and with it the dock's and the inspector's sheets, which are
-	// drawn inside it: the sheet is shut, so that no scrim is left over the agent panel, and focus lands in the agent panel. It
-	// does not matter which way Agent was shown: the key, the switch, or a command.
-	useEffect(() => {
-		if (
-			shown.band === "narrow" &&
-			shown.main === "agent" &&
-			(sheet === "dock" || sheet === "inspector")
-		) {
-			setSheet(null);
-			setLand({ how: "start", region: "agent" });
-		}
-	}, [shown.band, shown.main, sheet]);
 
 	// Focus never falls to the page (docs/design/design-system.md, section 8). A window that changes size, a region that goes, a
 	// menu whose button has gone, a view that takes a control away and says nothing: when the control that had focus is no longer
@@ -457,7 +446,9 @@ export function Shell({
 	/** Below 868 px, show Canvas or Agent. */
 	const showMain = (main: Main, by: By) => {
 		if (shown.main !== main) {
-			hiding(shown.main);
+			// The dock's and the inspector's sheets are drawn in the canvas and go with it.
+			const inCanvas = sheet === "dock" || sheet === "inspector";
+			hiding(inCanvas ? sheet : shown.main);
 			places.main = main;
 			update({ main });
 		}

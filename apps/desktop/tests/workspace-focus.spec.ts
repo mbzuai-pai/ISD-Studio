@@ -425,6 +425,18 @@ test.describe("a control that goes leaves focus on its own region", () => {
 					() => (document.activeElement as HTMLElement).dataset.region,
 				),
 			).toBeUndefined();
+			// Nor when the region itself was the last to have it.
+			await (await addVanishing(page, name)).focus();
+			await page.keyboard.press("Enter");
+			await expectFocusOnItself(page, name);
+			await page.keyboard.press("F6");
+			await page.keyboard.press("Shift+F6");
+			expect((await where(page)).region).toBe(name);
+			expect(
+				await page.evaluate(
+					() => (document.activeElement as HTMLElement).dataset.region,
+				),
+			).toBeUndefined();
 		});
 
 	test("nothing scrolls, and the ring runs inside the region's edge", async ({
@@ -572,6 +584,35 @@ test.describe("showing Agent below 868 px with a sheet of the canvas open", () =
 		await page.getByLabel("Stand-in composer").click();
 		await page.keyboard.type("hello");
 		await expect(page.getByLabel("Stand-in composer")).toHaveValue("hello");
+	});
+
+	test("by the Agent half of the switch from the terminal in the dock's sheet: focus goes to the agent panel at once, and the terminal has it again when the dock is shown", async ({
+		page,
+	}) => {
+		await openShell(page, {
+			width: 720,
+			height: 900,
+			stored: { [layoutKey("alpha")]: { version: 1, dockView: "output" } },
+		});
+		await page.keyboard.press(`${MOD}+J`);
+		await settle(page);
+		const terminal = page.getByLabel("Stand-in terminal");
+		await expect(terminal).toBeFocused();
+		await page.keyboard.type("one ");
+		const at = await page
+			.getByRole("group", { name: "Canvas or agent" })
+			.getByRole("button", { name: /^Agent/ })
+			.evaluate(async (el) => {
+				(el as HTMLElement).click();
+				for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
+				return (document.activeElement as HTMLElement).dataset.region;
+			});
+		expect(at).toBe("agent");
+		await expect(page.locator("[data-slot=scrim]")).toHaveCount(0);
+		await toggle(page, "dock").first().click();
+		await expect(terminal).toBeFocused();
+		await page.keyboard.type("two");
+		await expect(terminal).toHaveValue("one two");
 	});
 
 	test("by the Agent half of the switch with the inspector's sheet open: the sheet is shut, no scrim is left, the composer works", async ({

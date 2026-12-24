@@ -116,6 +116,50 @@ test.describe("hiding a region and showing it again", () => {
 		await expect(region(page, "agent")).toBeHidden();
 	});
 
+	test("focus is back at once: a letter typed right after the key is not lost", async ({
+		page,
+	}) => {
+		await openShell(page, WIDE);
+		await page.keyboard.press(`${MOD}+Shift+F`);
+		await composer(page).focus();
+		// Two frames later, and not when the frame looks for focus that was lost.
+		const at = await toggle(page, "agent").evaluate(async (el) => {
+			(el as HTMLElement).click();
+			for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
+			return document.activeElement?.getAttribute("aria-label");
+		});
+		expect(at).toBe("Search the project");
+	});
+
+	test("closed with its close button by someone who types elsewhere, the inspector does not take them in when it is shown again", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, stored: allOpen });
+		await composer(page).focus();
+		await page.getByRole("button", { name: "Close inspector" }).click();
+		await expect(composer(page)).toBeFocused();
+		await page.keyboard.press(`${MOD}+I`);
+		await expect(region(page, "inspector")).toBeVisible();
+		await page.keyboard.type("on");
+		await expect(composer(page)).toHaveValue("on");
+	});
+
+	test("a window that comes back to the front changes nothing about it", async ({
+		page,
+	}) => {
+		await openShell(page, WIDE);
+		await tool(page).focus();
+		await composer(page).focus();
+		await page.keyboard.press(`${MOD}+Shift+A`);
+		await expect(tool(page)).toBeFocused();
+		// What the browser says again when the window gets focus.
+		await tool(page).evaluate((el) =>
+			el.dispatchEvent(new FocusEvent("focusin", { bubbles: true })),
+		);
+		await toggle(page, "agent").click();
+		await expect(composer(page)).toBeFocused();
+	});
+
 	test("a toggle the person came by is not where they go back to", async ({
 		page,
 	}) => {
@@ -159,6 +203,9 @@ test.describe("hiding a region and showing it again", () => {
 			el.querySelector("[data-region-body]")?.prepend(part);
 		});
 		const document_ = page.getByLabel("A document");
+		// Going back to a field takes the page's selection there.
+		await page.keyboard.press(`${MOD}+Shift+F`);
+		await expect(search(page)).toBeFocused();
 		await document_.evaluate((el) => {
 			(el as HTMLElement).focus();
 			const text = el.firstChild as Text;
@@ -166,6 +213,7 @@ test.describe("hiding a region and showing it again", () => {
 		});
 		await page.keyboard.press(`${MOD}+Shift+A`);
 		await expect(region(page, "agent")).toBeHidden();
+		await expect(search(page)).toBeFocused();
 		await page.keyboard.press(`${MOD}+Shift+A`);
 		await expect(document_).toBeFocused();
 		await page.keyboard.type("2");
@@ -395,7 +443,11 @@ test.describe("a window that changes its layout keeps the region the person is i
 		page,
 	}) => {
 		await openShell(page, { width: 735, height: 860 });
-		await half(page, /^Agent/).click();
+		// With a key focus stays on the switch, and in neither half.
+		await tool(page).focus();
+		await half(page, /^Agent/).focus();
+		await page.keyboard.press("Enter");
+		await expect(half(page, /^Agent/)).toBeFocused();
 		await resizeTo(page, 1360, 860);
 		await resizeTo(page, 735, 860);
 		await expect(region(page, "agent")).toBeVisible();
@@ -509,6 +561,7 @@ test.describe("the keys that go to a place", () => {
 		for (const key of ["L", "Shift+E", "Shift+F"])
 			await page.keyboard.press(`${MOD}+${key}`);
 		await expect(tool(page)).toBeFocused();
+		expect(await storedLayout(page)).toBeNull();
 	});
 });
 
