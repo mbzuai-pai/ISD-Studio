@@ -42,9 +42,11 @@ export function Rail({
 							data-initial-focus={view.id === landing?.id || undefined}
 							onClick={(event) => onPick(view, event.currentTarget)}
 							className={cn(
-								"relative inline-flex size-8 items-center justify-center rounded-md text-quiet hover:bg-ink-3 hover:text-chalk",
-								pressed &&
-									"text-chalk before:absolute before:inset-y-1.5 before:-left-2 before:w-0.5 before:bg-select forced-colors:before:bg-[Highlight]",
+								"relative inline-flex size-8 items-center justify-center rounded-md",
+								// On, as every toggle: the well, and a bar on the button's own edge, here the one that faces the window's.
+								pressed
+									? "bg-ink-3 text-chalk hover:bg-ink-4 before:absolute before:inset-y-1.5 before:left-0 before:w-0.5 before:bg-select forced-colors:before:bg-[Highlight]"
+									: "text-quiet hover:bg-ink-3 hover:text-chalk",
 							)}
 						>
 							{Icon && <Icon aria-hidden className="size-4" />}

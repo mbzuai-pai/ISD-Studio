@@ -8,11 +8,13 @@ import {
 	openShell,
 	region,
 	settle,
+	THEMES,
 	toggle,
 } from "./shell-page";
 
-// The look of the shell's frame, measured (docs/design/design-system.md, section 4, "One grid for every region"): one inset at both sides of every region, the
-// header's words over the body's, the first rows' rules as one line, rows whose contents are centred, and targets of 24 px.
+// The look of the shell's frame, measured (docs/design/design-system.md, section 4, "One grid for every region", and section 5,
+// "States every control has"): one inset at both sides of every region, the header's words over the body's, the first rows'
+// rules as one line, rows whose contents are centred, targets of 24 px, and toggles that show that they are on.
 test.use({ baseURL: DEV });
 
 const INSET = 12;
@@ -213,6 +215,74 @@ test.describe("with a coarse pointer", () => {
 			expect(grid.find((r) => r.name === name)?.firstRow, name).toBe(FIRST_ROW);
 	});
 });
+
+for (const theme of THEMES)
+	test(`${theme} theme: a toggle that is on has the well, a bar on its own edge and aria-pressed; one that is off has none of them`, async ({
+		page,
+	}) => {
+		const states = () =>
+			page.evaluate(() => {
+				const probe = document.createElement("i");
+				document.body.append(probe);
+				const colour = (value: string) => {
+					probe.style.backgroundColor = value;
+					return getComputedStyle(probe).backgroundColor;
+				};
+				const names = {
+					[colour("var(--ink-3)")]: "well",
+					[colour("var(--ink-4)")]: "well",
+					[colour("var(--select)")]: "bar",
+					[colour("transparent")]: "none",
+				};
+				const out = [
+					...document.querySelectorAll<HTMLElement>(
+						"[data-shell] [aria-pressed]",
+					),
+				]
+					.filter((el) => el.getClientRects().length > 0)
+					.map((el) => {
+						const bars = ["::before", "::after"].flatMap((pseudo) => {
+							const s = getComputedStyle(el, pseudo);
+							if (s.content === "none") return [];
+							const n = (v: string) => Number.parseFloat(v);
+							const thin = Math.min(n(s.width), n(s.height));
+							// On an edge of the button, inside its box.
+							const at = Math.min(...[s.left, s.right, s.top, s.bottom].map(n));
+							return [`${names[s.backgroundColor]} ${thin} px at ${at}`];
+						});
+						return {
+							name: el.getAttribute("aria-label") ?? el.textContent,
+							on: el.getAttribute("aria-pressed"),
+							fill: names[getComputedStyle(el).backgroundColor],
+							bars,
+						};
+					});
+				probe.remove();
+				return out;
+			});
+		const seen = { true: 0, false: 0 };
+		for (const [width, height] of [
+			[1360, 860],
+			[720, 900],
+		] as const) {
+			await openShell(page, { width, height, theme });
+			if (width === 1360) await press(page, "inspector");
+			await page.mouse.move(width / 2, height / 2);
+			for (const t of await states()) {
+				const on = t.on === "true";
+				seen[on ? "true" : "false"]++;
+				expect(t, `${t.name} at ${width}`).toEqual({
+					name: t.name,
+					on: t.on,
+					fill: on ? "well" : "none",
+					bars: on ? ["bar 2 px at 0"] : [],
+				});
+			}
+		}
+		// The top bar's three, the inspector's and the rail's; and the two halves of the narrow layout's switch.
+		expect(seen.true).toBeGreaterThanOrEqual(5);
+		expect(seen.false).toBeGreaterThanOrEqual(5);
+	});
 
 for (const [width, height] of [
 	[960, 1080],

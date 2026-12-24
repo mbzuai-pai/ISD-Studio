@@ -1,5 +1,5 @@
 // The button that opens and closes a region (docs/design/design-system.md, section 4): a glyph, a tooltip with its key, and
-// `aria-pressed`, with a bar under it while it is on. The top bar has the sidebar's, the dock's and the agent panel's; the
+// `aria-pressed`; while it is on it has the well and a bar on its lower edge. The top bar has the sidebar's, the dock's and the agent panel's; the
 // inspector's is in each viewer's toolbar (`InspectorToggle`).
 import {
 	MessageSquare,
@@ -48,10 +48,11 @@ export function ToggleButton({
 				data-toggle={region}
 				onClick={(event) => onToggle(region, event.currentTarget)}
 				className={cn(
-					"relative inline-flex size-7 shrink-0 items-center justify-center rounded-md text-quiet hover:bg-ink-3 hover:text-chalk",
-					// A toggle that is on has a bar and `aria-pressed`.
-					state.pressed &&
-						"text-chalk after:absolute after:inset-x-1.5 after:-bottom-[3px] after:h-0.5 after:bg-select forced-colors:after:bg-[Highlight]",
+					"relative inline-flex size-7 shrink-0 items-center justify-center rounded-md",
+					// On: the well, a bar on the button's own edge, and `aria-pressed` (section 5, "States every control has").
+					state.pressed
+						? "bg-ink-3 text-chalk hover:bg-ink-4 after:absolute after:inset-x-1.5 after:bottom-0 after:h-0.5 after:bg-select forced-colors:after:bg-[Highlight]"
+						: "text-quiet hover:bg-ink-3 hover:text-chalk",
 				)}
 			>
 				<Icon aria-hidden className="size-4" />

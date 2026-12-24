@@ -47,7 +47,7 @@ function SwitchPart({
 			className={cn(
 				"relative inline-flex h-6 items-center gap-1.5 rounded-sm px-2.5 text-sm",
 				pressed
-					? "bg-ink-4 font-medium text-chalk"
+					? "bg-ink-4 font-medium text-chalk after:absolute after:inset-x-2.5 after:bottom-0 after:h-0.5 after:bg-select forced-colors:after:bg-[Highlight]"
 					: "text-quiet hover:text-chalk",
 			)}
 		>
