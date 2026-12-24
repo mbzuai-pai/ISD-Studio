@@ -154,10 +154,10 @@ export function ShellPage() {
 					)
 				}
 				composerStrip={
-					<div className="flex h-8 items-center px-(--region-inset)">
+					<div className="flex min-h-[calc(var(--tab-min-height)-1px)] items-center px-(--region-inset)">
 						<button
 							type="button"
-							className="min-h-(--target-min) w-full text-left text-sm text-quiet"
+							className="min-h-(--control-min-height-sm) w-full text-left text-sm text-quiet"
 						>
 							Stand-in composer strip
 						</button>

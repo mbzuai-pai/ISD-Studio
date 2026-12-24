@@ -219,6 +219,8 @@ export type Held = {
 	/** Which of the region's rows it is in, from the top: the header, what is between, and the last row. */
 	row: number;
 	control: boolean;
+	/** A button with an icon and no words. */
+	icon: boolean;
 	left: number;
 	right: number;
 	/** From the region's edge to the first letter; null when it has no words, or has an edge of its own round them. */
@@ -240,7 +242,8 @@ export type RegionGrid = {
 
 /**
  * What each region holds and how far it is from the region's edges, read from what is drawn: controls by their box, words that
- * are in no control by the box they may fill. It knows no class and no variable of the frame, so it cannot agree with a mistake.
+ * are in no control by the box they may fill. A control as wide as its region is a list's row, and what counts is where the
+ * things in it stand. It knows no class and no variable of the frame, so it cannot agree with a mistake.
  */
 export async function gridOf(page: Page): Promise<RegionGrid[]> {
 	return page.evaluate(() => {
@@ -315,9 +318,10 @@ export async function gridOf(page: Page): Promise<RegionGrid[]> {
 				}
 				const b = el.getBoundingClientRect();
 				const s = getComputedStyle(el);
-				const pad = control
-					? { l: 0, r: 0 }
-					: { l: px(s.paddingLeft), r: px(s.paddingRight) };
+				const pad =
+					control && !wide(el)
+						? { l: 0, r: 0 }
+						: { l: px(s.paddingLeft), r: px(s.paddingRight) };
 				const middle = (b.top + b.bottom) / 2;
 				const first = [...document.createTreeWalker(el, 4).root.childNodes]
 					.concat(...[...el.children].map((c) => [...c.childNodes]))
@@ -331,6 +335,7 @@ export async function gridOf(page: Page): Promise<RegionGrid[]> {
 					what: `${el.tagName.toLowerCase()} "${(el.getAttribute("aria-label") ?? el.textContent ?? "").trim().slice(0, 28)}"`,
 					row,
 					control,
+					icon: control && !el.textContent?.trim() && el.tagName === "BUTTON",
 					left: b.left + pad.l - box.left,
 					right: box.right - (b.right - pad.r),
 					words:

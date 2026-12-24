@@ -557,7 +557,8 @@ test.describe("a coarse pointer", () => {
 	});
 });
 
-// Beside a vertical divider no other control sits within 12 px of its centre. Above and below the dock's that is 4 px for a fine
+// Beside a vertical divider no other control sits within 12 px of its centre. The rows of a list are the exception: they are as
+// wide as their region, what stands in them is 12 px in, and the divider lies on top of them. Above and below the dock's that is 4 px for a fine
 // pointer, so that the rows there keep their height, and 12 px for a coarse one.
 for (const pointer of ["fine", "coarse"] as const)
 	test.describe(`what a ${pointer} pointer finds beside a divider`, () => {
@@ -588,6 +589,7 @@ for (const pointer of ["fine", "coarse"] as const)
 									el.getClientRects().length > 0 && !el.closest("[hidden]"),
 							);
 							const out: string[] = [];
+							let rows = 0;
 							for (const sep of document.querySelectorAll<HTMLElement>(
 								"[data-slot=divider]",
 							)) {
@@ -610,6 +612,33 @@ for (const pointer of ["fine", "coarse"] as const)
 										? r.bottom > s.top && r.top < s.bottom
 										: r.right > s.left && r.left < s.right;
 									if (!alongside) continue;
+									const region = el.closest("[data-region]");
+									const css = getComputedStyle(el);
+									const rowOfAList =
+										vertical &&
+										region !== null &&
+										r.width >= region.getBoundingClientRect().width - 2 &&
+										css.paddingLeft === "12px" &&
+										css.paddingRight === "12px";
+									if (rowOfAList) {
+										if (line < r.left - 12 || line > r.right + 12) continue;
+										const y = (r.top + r.bottom) / 2;
+										const inSight = document
+											.elementsFromPoint((r.left + r.right) / 2, y)
+											.includes(el);
+										if (!inSight) continue;
+										rows++;
+										for (const x of [s.left + 1, line, s.right - 1])
+											if (
+												!document
+													.elementFromPoint(x, y)
+													?.closest("[data-slot=divider]")
+											)
+												out.push(
+													`${el.textContent} lies over the divider at ${x}`,
+												);
+										continue;
+									}
 									const [lo, hi] = vertical
 										? [r.left, r.right]
 										: [r.top, r.bottom];
@@ -623,11 +652,13 @@ for (const pointer of ["fine", "coarse"] as const)
 										);
 								}
 							}
-							return out;
+							return { out, rows };
 						},
 						pointer === "coarse" ? 12 : 4,
 					);
-					expect(near).toEqual([]);
+					expect(near.out).toEqual([]);
+					// The sidebar's rows are looked at wherever it has a divider.
+					if (width >= 1180) expect(near.rows).toBeGreaterThan(5);
 				});
 			}
 	});

@@ -13,20 +13,19 @@ import {
 	Wrench,
 } from "lucide-react";
 import { useState } from "react";
+import { cn } from "@/lib/utils";
 import { useShell, ViewerBody } from "../context";
 import { InspectorToggle } from "../InspectorToggle";
 import type { StatusItem } from "../StatusBar";
 import type { View, ViewRegion, ViewRegistry } from "../views";
 
-/** A small control: 24 px high at least, as every pointer target is. */
+/** A small control, 28 px high: the size a first row, a toolbar and a selection bar hold. */
 const CONTROL =
-	"min-h-(--target-min) rounded-sm border border-line-2 bg-ink-3 px-2 text-xs text-chalk";
+	"min-h-(--control-min-height-sm) rounded-sm border border-line-2 bg-ink-3 px-2 text-xs text-chalk";
 
-/**
- * A row that is pressed. Its control starts on the region's inset, with its text, and keeps clear of a divider at the region's
- * side; the row's background runs to the region's edges and shows while the pointer is on the control.
- */
-const ROW = "px-(--region-inset) has-[button:hover]:bg-ink-3";
+/** A row of a list, as `ListRow` draws it: a control as wide as the region, whose words keep the region's inset. */
+const ROW =
+	"focus-inside w-full px-(--region-inset) py-1 text-left text-sm hover:bg-ink-3";
 
 const rows = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
 
@@ -57,16 +56,14 @@ function ExplorerStandIn() {
 			<p className="px-(--region-inset) py-1 text-sm text-quiet">
 				Stand-in: Explorer. A folder and some resources.
 			</p>
-			<div className={ROW}>
-				<button
-					type="button"
-					aria-expanded={open}
-					onClick={() => setOpen((v) => !v)}
-					className="flex w-full items-center gap-1.5 rounded-sm py-1 text-left text-sm"
-				>
-					<Folder aria-hidden className="size-4" /> A folder
-				</button>
-			</div>
+			<button
+				type="button"
+				aria-expanded={open}
+				onClick={() => setOpen((v) => !v)}
+				className={cn(ROW, "flex items-center gap-1.5")}
+			>
+				<Folder aria-hidden className="size-4" /> A folder
+			</button>
 			{open && (
 				<ul>
 					{rows(3).map((i) => (
@@ -78,14 +75,14 @@ function ExplorerStandIn() {
 			)}
 			<ul>
 				{rows(40).map((i) => (
-					<li key={i} className={ROW}>
+					<li key={i}>
 						<button
 							type="button"
 							onClick={() => {
 								setOpened(`Resource ${i}`);
 								resourceOpened();
 							}}
-							className="w-full rounded-sm py-1 text-left text-sm"
+							className={ROW}
 						>
 							Resource {i}
 						</button>
@@ -202,7 +199,7 @@ export function ViewerStandIn() {
 			data-canvas-short={shown.canvas.short || undefined}
 			className="flex min-h-0 flex-1 flex-col"
 		>
-			<div className="flex min-h-(--tab-min-height) shrink-0 items-center gap-2 border-b border-line px-(--region-inset) text-sm">
+			<div className="frame-text flex min-h-(--tab-min-height) shrink-0 items-center gap-2 border-b border-line px-(--region-inset) text-sm">
 				<span className="font-medium">Stand-in viewer</span>
 				<button type="button" data-initial-focus className={CONTROL}>
 					Stand-in tool
@@ -217,7 +214,7 @@ export function ViewerStandIn() {
 					<input
 						aria-label="Stand-in editor"
 						placeholder="Stand-in editor"
-						className="h-6 w-24 rounded-sm border border-line-2 bg-ink-3 px-1 text-xs"
+						className="h-7 w-24 rounded-sm border border-line-2 bg-ink-3 px-1 text-xs"
 					/>
 				</span>
 				{/* Every viewer's toolbar has the inspector's toggle, at its end. */}
@@ -250,7 +247,7 @@ export function ViewerStandIn() {
 					</ul>
 				</div>
 			</ViewerBody>
-			<div className="flex min-h-8 shrink-0 items-center justify-between gap-2 border-t border-line px-(--region-inset) py-(--divider-room) text-xs text-quiet">
+			<div className="frame-text flex min-h-(--tab-min-height) shrink-0 items-center justify-between gap-2 border-t border-line px-(--region-inset) py-(--divider-room) text-xs text-quiet">
 				<span>Stand-in selection bar</span>
 				<button type="button" className={CONTROL}>
 					Stand-in selection control

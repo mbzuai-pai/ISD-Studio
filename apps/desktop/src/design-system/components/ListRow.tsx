@@ -142,12 +142,15 @@ export function ListRow({
 			}}
 			onFocus={() => roving?.setStop(id)}
 			className={cn(
-				"relative flex min-h-(--row-min-height) cursor-default select-none items-center gap-2 rounded-sm pl-3 pr-1.5 text-sm text-chalk",
+				// The row runs to both edges of its region, square, so that the wash and the bar do; what stands in it keeps the inset.
+				"focus-inside relative flex min-h-(--row-min-height) cursor-default select-none items-center gap-2 px-(--region-inset) text-sm text-chalk",
 				"[&:not([aria-selected=true])]:hover:bg-ink-3",
-				"aria-selected:rounded-l-none aria-selected:bg-select-wash",
+				"aria-selected:bg-select-wash",
 				// The leading bar of a selected row, at the row's full height with square ends.
 				"aria-selected:before:absolute aria-selected:before:inset-y-0 aria-selected:before:left-0 aria-selected:before:w-[2px] aria-selected:before:bg-select aria-selected:before:content-['']",
 				"forced-colors:aria-selected:before:bg-[color:Highlight]",
+				// The ring runs inside the row's edge and over the bar: under focus the bar is as much wider, so that both show.
+				"aria-selected:focus-visible:before:w-[4px]",
 				className,
 			)}
 		>
@@ -365,25 +368,25 @@ export function ListRows({
 								aria-hidden
 								data-slot="skeleton"
 								className={cn(
-									"h-(--row-min-height) rounded-sm",
+									"mx-(--region-inset) h-(--row-min-height) rounded-sm",
 									// Under forced colours the box keeps its room and is not drawn; the word stands for it.
 									skeleton && "animate-pulse bg-line forced-colors:invisible",
 								)}
 							/>
 						))}
 						{skeleton && (
-							<LoadingWord className="absolute left-0 top-0 h-(--row-min-height) items-center px-3 text-sm forced-colors:flex" />
+							<LoadingWord className="absolute left-0 top-0 h-(--row-min-height) items-center px-(--region-inset) text-sm forced-colors:flex" />
 						)}
 					</>
 				)}
 				{status === "empty" && (
-					<div className="grid gap-2 px-3 py-2 text-sm">
+					<div className="grid gap-2 px-(--region-inset) py-2 text-sm">
 						<p className="text-quiet">{emptyText}</p>
 						{emptyAction}
 					</div>
 				)}
 				{status === "error" && (
-					<div className="grid gap-2 px-3 py-2 text-sm">
+					<div className="grid gap-2 px-(--region-inset) py-2 text-sm">
 						<ErrorLine>{error ?? "Could not load the list."}</ErrorLine>
 						{onRetry && (
 							<button

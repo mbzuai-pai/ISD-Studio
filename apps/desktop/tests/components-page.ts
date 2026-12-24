@@ -202,7 +202,10 @@ export const ring = (locator: Locator) =>
 				const clear = (c: string) =>
 					c === "rgba(0, 0, 0, 0)" || c === "transparent";
 				const out: string[] = [];
-				for (let e: Element | null = el.parentElement; e; e = e.parentElement) {
+				// A ring inside its control's edge lies on the control itself.
+				const inside = Number.parseFloat(s.outlineOffset) < 0;
+				let e = inside ? el : el.parentElement;
+				for (; e; e = e.parentElement) {
 					const c = getComputedStyle(e).backgroundColor;
 					if (!clear(c)) out.push(c);
 				}

@@ -118,7 +118,7 @@ export function StatusBar({
 			aria-label="Status bar"
 			// Its items are as high as the bar, 24 px, which is the least a target may be. So the bar's rule is drawn over its top
 			// edge and takes no height from them; it is a border, which forced colours keep.
-			className="focus-inside relative flex min-w-0 items-stretch overflow-hidden bg-ink px-(--region-inset) before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:border-t before:border-line"
+			className="focus-inside frame-text relative flex min-w-0 items-stretch overflow-hidden bg-ink px-(--region-inset) before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:border-t before:border-line"
 			style={{ height: 24 }}
 		>
 			<div

@@ -79,8 +79,9 @@ export function RegionHeader({
 		<div
 			data-slot="region-header"
 			className={cn(
-				// The first row of every region: as high as a tab strip with its rule, so that neighbours' rules meet as one line.
-				"flex min-h-(--tab-min-height) shrink-0 items-center gap-1 border-b border-line px-(--region-inset) text-sm",
+				// The first row of every region: as high as a tab strip with its rule, so that neighbours' rules meet as one line. Its
+				// icon buttons are as big as the toggles of the top bar, so that icons at one edge stand in one column.
+				"frame-text flex min-h-(--tab-min-height) shrink-0 items-center gap-1 border-b border-line px-(--region-inset) text-sm",
 				// The dock's header has the dock's divider above it.
 				region === "dock" && "py-(--divider-room)",
 				className,
@@ -121,7 +122,7 @@ export function RegionHeader({
 							className={cn(
 								// The first tab's words start on the region's inset, over the words of the rows below; its well is the same
 								// round its words as every tab's, and the part of it that lies outside the inset takes no press.
-								"relative isolate min-h-(--target-min) rounded-sm px-2 first:pl-0",
+								"relative isolate min-h-(--control-min-height-sm) rounded-sm px-2 first:pl-0",
 								"before:pointer-events-none before:absolute before:inset-0 before:-z-10 before:rounded-sm hover:before:bg-ink-3 first:before:-left-2",
 								view.id === current
 									? "font-medium text-chalk after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:bg-select first:after:left-0 forced-colors:after:bg-[Highlight]"
@@ -142,7 +143,7 @@ export function RegionHeader({
 					<button
 						type="button"
 						aria-label={`${name} menu`}
-						className="inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-quiet hover:bg-ink-3 hover:text-chalk"
+						className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-quiet hover:bg-ink-3 hover:text-chalk"
 					>
 						<Ellipsis aria-hidden className="size-4" />
 					</button>
@@ -153,7 +154,7 @@ export function RegionHeader({
 					type="button"
 					aria-label={`Close ${name.toLowerCase()}`}
 					onClick={onClose}
-					className="inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-quiet hover:bg-ink-3 hover:text-chalk"
+					className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-quiet hover:bg-ink-3 hover:text-chalk"
 				>
 					<X aria-hidden className="size-4" />
 				</button>

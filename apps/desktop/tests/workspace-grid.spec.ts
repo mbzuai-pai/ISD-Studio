@@ -20,6 +20,8 @@ test.use({ baseURL: DEV });
 const INSET = 12;
 const FIRST_ROW = 36;
 const TARGET = 24;
+/** The controls of a first row, a toolbar and a selection bar; an icon button is a square. */
+const SMALL = 28;
 
 type Band = (typeof FIVE_WINDOWS)[number]["band"];
 type State = [name: string, open: (page: Page) => Promise<unknown>];
@@ -88,6 +90,24 @@ async function wrong(page: Page): Promise<string[]> {
 					out.push(
 						`${where}: ${h.what} is ${h.width} × ${h.height}, less than ${TARGET}`,
 					);
+			// A first row and the selection bar are bars of one height, with small controls of one height.
+			const last = r.name === "canvas" && n === rows - 1;
+			const bar = !["topbar", "status"].includes(r.name) && (n === 0 || last);
+			for (const h of bar ? held : []) {
+				if (h.control && !near(h.height, SMALL))
+					say(where, `${h.what} is high`, h.height, SMALL);
+				if (last && !near(h.above + h.height + h.below + 1, FIRST_ROW))
+					say(where, "it is high", h.above + h.height + h.below, FIRST_ROW);
+			}
+			// Icon buttons at one edge stand in one column, from the top bar down.
+			for (const h of held) {
+				if (!h.icon) continue;
+				if (!near(h.width, SMALL))
+					say(where, `${h.what} is wide`, h.width, SMALL);
+				const centre = h.right + h.width / 2;
+				if (h.right < SMALL && !near(centre, INSET + SMALL / 2))
+					say(where, `${h.what} has its centre at`, centre, INSET + SMALL / 2);
+			}
 			// Both sides. The status bar ends where its items end; the body of a viewer ends at an inspector that pushes it.
 			const left = Math.min(...held.map((h) => h.left));
 			if (!near(left, INSET)) say(where, "it starts at", left, INSET);
@@ -250,6 +270,46 @@ test("a region's body has room for the ring of its first and its last control", 
 	}
 });
 
+test("the names, headers and bars of the frame are not selectable text; what the regions hold is, and a field is typed in as ever", async ({
+	page,
+}) => {
+	await openShell(page, { width: 1360, height: 860 });
+	await press(page, "dock", "inspector");
+	await settle(page);
+	/** What a double click on these words selects. */
+	const selected = async (words: ReturnType<Page["getByText"]>) => {
+		await page.evaluate(() => getSelection()?.removeAllRanges());
+		await words.dblclick({ position: { x: 20, y: 10 } });
+		return page.evaluate(() => getSelection()?.toString().trim());
+	};
+	const bar = page.locator('[data-region="canvas"]');
+	for (const words of [
+		region(page, "sidebar").getByRole("heading", { name: "Explorer" }),
+		region(page, "inspector").getByRole("heading", { name: "Inspector" }),
+		region(page, "agent").getByRole("heading", { name: "Agent panel" }),
+		region(page, "dock").getByRole("tab", { name: "Jobs" }),
+		bar.getByText("Stand-in selection bar"),
+		bar.getByText("Stand-in viewer", { exact: true }),
+		region(page, "status").getByText("Service").first(),
+		region(page, "topbar").getByText("Alpha"),
+	])
+		expect(await selected(words), String(words)).toBe("");
+	expect(
+		await selected(page.getByText("Viewer row 3", { exact: true })),
+	).not.toBe("");
+	expect(
+		await selected(page.getByText("Property 2", { exact: true })),
+	).not.toBe("");
+	const field = page.getByLabel("Stand-in editor");
+	await field.fill("words");
+	await field.dblclick();
+	await page.keyboard.type("other");
+	await expect(field).toHaveValue("other");
+	expect(
+		await field.evaluate((el) => getComputedStyle(el).userSelect),
+	).not.toBe("none");
+});
+
 test("the rows round the dock's divider keep their height when the dock opens", async ({
 	page,
 }) => {
@@ -306,8 +366,8 @@ test.describe("with a coarse pointer", () => {
 		const grid = await gridOf(page);
 		const dock = grid.find((r) => r.name === "dock");
 		const canvas = grid.find((r) => r.name === "canvas");
-		// 24 px for the control, 12 above and below it less half a line, and the rule.
-		expect(dock?.firstRow).toBe(48);
+		// 28 px for the control, 12 above and below it less half a line, and the rule.
+		expect(dock?.firstRow).toBe(52);
 		const last = Math.max(...(canvas?.held ?? []).map((h) => h.row));
 		for (const h of [
 			...(dock?.held ?? []).filter((h) => h.row === 0),
