@@ -175,7 +175,7 @@ def test_every_resource_of_a_big_revision_has_its_maker(store: ProjectStore) -> 
     count = REVISION_REF_CAP + 50
     with store.transaction(STUDIO, "projects.migrate") as tx:
         for number in range(count):
-            tx.changed(f"{PROJECT}/artifact/{number}?v={FIRST}")
+            tx.changed(f"{PROJECT}/artifact/{number}?v={FIRST}", made=("content",))
     assert tx.revision is not None
     assert (len(tx.revision.refs), tx.revision.more) == (REVISION_REF_CAP, 50)
     answers = store.makers(
@@ -204,7 +204,7 @@ def test_a_write_that_names_what_it_cannot_is_refused(store: ProjectStore) -> No
 
 def test_a_block_that_fails_records_no_maker(store: ProjectStore) -> None:
     with pytest.raises(ZeroDivisionError), store.transaction(PERSON, "x.y") as tx:
-        tx.changed(f"{ARTIFACT}?v={FIRST}")
+        tx.changed(f"{ARTIFACT}?v={FIRST}", made=("content",))
         raise ZeroDivisionError
     assert who(store, "content", FIRST) is None
 
@@ -213,7 +213,7 @@ def test_a_write_reads_who_made_it_before_it_changes_it(store: ProjectStore) -> 
     change(store, PERSON, "artifacts.register", FIRST)
     with store.transaction(AGENT, "artifacts.update") as tx:
         (before,) = tx.makers([(ARTIFACT, "content", FIRST)])
-        tx.changed(f"{ARTIFACT}?v={SECOND}")
+        tx.changed(f"{ARTIFACT}?v={SECOND}", made=("content",))
     assert before is not None and before.actor == PERSON
     assert who(store, "content", SECOND) == Maker(AGENT, 2, "artifacts.update", None)
 
@@ -228,15 +228,27 @@ def test_a_reader_is_told_without_a_lock(folder: Path, store: ProjectStore) -> N
     assert answer is not None and answer.actor == PERSON
 
 
+def test_a_write_claims_only_what_it_names(store: ProjectStore) -> None:
+    """An agent that changes the label of the person's file has not made the file."""
+    change(store, PERSON, "artifacts.register", FIRST, made=("content",))
+    with store.transaction(AGENT, "artifacts.update") as tx:
+        tx.changed(f"{ARTIFACT}?v={FIRST}", "Renamed", made=("label",))
+    with store.transaction(AGENT, "artifacts.update") as tx:
+        tx.changed(f"{ARTIFACT}?v={FIRST}")  # listed in the revision, nothing claimed
+    content = who(store, "content", FIRST)
+    assert content is not None and content.actor == PERSON
+
+
 def test_a_copy_of_the_folder_still_knows_who_made_what(store: ProjectStore) -> None:
-    """A copy starts a new lineage, and every revision is named under it: the details are
-    then at the same revision, under the new name."""
+    """A copy gets a new UUID and a new lineage. The resources are asked for under the new
+    UUID, and the details are at the same revision, named under the new lineage."""
     old = change(
         store, PERSON, "artifacts.register", FIRST, made=("content", "details")
     )
     store.set_lineage("abcdefgh")
+    copied = "isd://0d9c8b7a-6f5e-4d3c-9b2a-1f0e9d8c7b6a/artifact/31"
     content, details = store.makers(
-        [(ARTIFACT, "content", FIRST), (ARTIFACT, "details", "r1.abcdefgh")]
+        [(copied, "content", FIRST), (copied, "details", "r1.abcdefgh")]
     )
     assert content is not None and details is not None
     assert (details.actor, details.rev) == (PERSON, 1)

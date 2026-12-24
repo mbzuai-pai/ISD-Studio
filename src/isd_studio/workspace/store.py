@@ -383,7 +383,8 @@ CREATE TABLE made (
 """
 """Schema 3: who made what is current, one row for each resource and aspect.
 
-``resource`` is its reference without ``?v=``. ``version`` says what the row speaks of: the
+``resource`` is its path within the project (:func:`_within`), so that a copy of the folder,
+which gets a new UUID, keeps what it knew. ``version`` says what the row speaks of: the
 pin of the content or the label's text. It is null for details, whose version is the row's
 revision under whatever lineage the log has when it is asked, as every revision's is, so that
 a copy of the folder still knows who made them. ``rev`` is the revision that made the row, and
@@ -1113,14 +1114,16 @@ class Transaction:
         uri: str,
         label: str | None = None,
         *,
-        made: tuple[Aspect, ...] = ("content",),
+        made: tuple[Aspect, ...] = (),
     ) -> None:
         """List a pinned reference this transaction changed, in the revision, and record
         that this revision made the ``made`` aspects of it (:meth:`makers`).
 
         ``made`` names what was changed: ``content`` as pinned by the reference's ``?v=``,
-        ``details`` as of this revision, ``label`` as ``label``. It is empty for a resource
-        that never changes, such as a run.
+        ``details`` as of this revision, ``label`` as ``label``. Name only what this write
+        made, since naming more gives its actor work that another made. What is not named
+        keeps the row it had, and reads as not known once its version has moved on. A run
+        never changes and names nothing.
         """
         if not set(made) <= set(get_args(Aspect)):
             raise ValueError(
@@ -1131,10 +1134,10 @@ class Transaction:
         self.refs.append(
             {"uri": uri} if label is None else {"uri": uri, "label": label}
         )
-        resource, _, pin = uri.partition("?v=")
+        reference, _, pin = uri.partition("?v=")
         versions = {"content": pin or None, "details": None, "label": label}
         for aspect in made:
-            self._made.append((resource, aspect, versions[aspect]))
+            self._made.append((_within(reference), aspect, versions[aspect]))
 
     def makers(
         self, targets: Iterable[tuple[str, Aspect, str | None]]
@@ -2238,6 +2241,17 @@ def _revision(row: sqlite3.Row, lineage: str) -> StoredRevision:
     )
 
 
+def _within(reference: str) -> str:
+    """A reference without ``?v=`` as ``made`` keys it: the path within the project.
+
+    A store is one project's, so the UUID says nothing here, and it changes when the folder
+    is copied. It is not looked at: ask the store of the project that a reference names.
+    """
+    if not reference.startswith("isd://"):
+        return reference
+    return reference.removeprefix("isd://").partition("/")[2]
+
+
 def _makers(
     db: sqlite3.Connection, targets: Iterable[tuple[str, Aspect, str | None]]
 ) -> list[Maker | None]:
@@ -2246,7 +2260,7 @@ def _makers(
         row = db.execute(
             "SELECT m.version, m.rev, r.actor, r.op FROM made m "
             "JOIN revisions r ON r.rev = m.rev WHERE m.resource = ? AND m.aspect = ?",
-            (resource, aspect),
+            (_within(resource), aspect),
         ).fetchone()
         if row is None or version is None:
             answers.append(None)

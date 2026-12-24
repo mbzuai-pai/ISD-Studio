@@ -148,11 +148,11 @@ Schema 2 adds the project's content, in tables that only add to schema 1, so a S
 
 `datasets`, `experiments` and `artifacts` have `AUTOINCREMENT` keys, so an ID is never reused within a project, and a migrated project keeps the IDs version 1.0 gave. The cap of 100 references in a revision is provisional (ADR 0003, open question 2).
 
-Schema 3 adds `made`: who made what is current of a resource, which is what the permission policy asks before an operation replaces something (ADR 0006, section 10). A revision lists at most 100 references, and this table is not cut.
+Schema 3 adds `made`: who made what is current of a resource, which is what the permission policy asks before an operation replaces something (ADR 0006, section 10). A revision lists at most 100 references, and this table is not cut. A write names the aspects it made, and names none unless it did: what it leaves out reads as not known once the version moves on, and what it claims wrongly would let an actor replace another's work unasked.
 
 | Table | Holds |
 | --- | --- |
-| `made` | One row for each resource (its reference without `?v=`) and aspect: `content`, `details` or `label`, which an operation can change apart. `version` is what the row speaks of (the content's pin, or the label's text) and is empty for details, whose version is `rev` under the log's lineage at the time of asking, so that a copy of the folder still knows who made them. `rev` is the revision that made the row, which holds the actor, the operation and the time. |
+| `made` | One row for each resource (its path within the project, such as `artifact/3`, so that a copy of the folder, which gets a new UUID, keeps what it knew) and aspect: `content`, `details` or `label`, which an operation can change apart. `version` is what the row speaks of (the content's pin, or the label's text) and is empty for details, whose version is `rev` under the log's lineage at the time of asking, so that a copy of the folder still knows who made them. `rev` is the revision that made the row, which holds the actor, the operation and the time. |
 
 `Transaction.changed(uri, label, made=(…))` names the aspects a write made, and the rows are written in the same commit as the revision. `ProjectStore.makers(targets)`, and `Transaction.makers` inside a write, answer for targets of the reference, the aspect and **the version the caller found to be current**. The answer is "not known" when there is no row, when the row speaks of another version (a file changed outside Studio and nothing has recorded it yet, or a write forgot to), and when no version is given, so what is not recorded asks rather than allows. It takes no lock, so it works on a reader's store.
 
