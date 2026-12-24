@@ -250,8 +250,7 @@ export function ViewerStandIn() {
 						</button>
 					</div>
 					<p className="px-(--region-inset) py-1 text-sm text-quiet">
-						Stand-in: the viewer's body, {Math.round(shown.canvas.width)} px
-						wide
+						Stand-in: the viewer's body, {Math.round(shown.viewerWidth)} px wide
 						{shown.canvas.short ? ", short" : ""}.
 					</p>
 					<ul>
