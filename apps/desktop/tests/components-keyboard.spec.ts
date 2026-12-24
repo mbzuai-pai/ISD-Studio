@@ -2776,6 +2776,8 @@ test.describe("list rows", () => {
 
 	// Delete on a row asks, as removing anything else does: the dialog opens with "Keep it" focused, and Tab leads to "Remove".
 	const removeFocused = async (page: Page) => {
+		// The dialog is gone a moment before focus is back on a row; a key pressed in between reaches no row.
+		await expect.poll(() => focused(page)).toMatchObject({ role: "option" });
 		await page.keyboard.press("Delete");
 		await expect(page.getByRole("alertdialog")).toBeVisible();
 		await expect.poll(() => focused(page)).toMatchObject({ text: "Keep it" });
