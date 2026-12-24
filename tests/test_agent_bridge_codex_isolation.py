@@ -326,7 +326,8 @@ def left_behind_thread(release: threading.Event, seen: list[str]) -> threading.T
 
 
 def test_a_thread_left_by_a_test_is_refused_while_another_modules_test_runs() -> None:
-    release, seen = threading.Event(), []
+    release = threading.Event()
+    seen: list[str] = []
     thread = left_behind_thread(release, seen)
     with running_a_codex_test(False):  # as the hook has it for another module's test
         release.set()
@@ -336,7 +337,8 @@ def test_a_thread_left_by_a_test_is_refused_while_another_modules_test_runs() ->
 
 def test_what_is_not_a_codex_tests_is_not_refused() -> None:
     # the rest of the run starts programs of its own, and so do the threads it starts
-    release, seen = threading.Event(), []
+    release = threading.Event()
+    seen: list[str] = []
     with running_a_codex_test(False):
         assert what_a_start_gets() == "let through"
         assert os.system(f"{NO_SUCH} 2>{os.devnull}") != 0  # the shell looked for it
@@ -344,7 +346,7 @@ def test_what_is_not_a_codex_tests_is_not_refused() -> None:
             with pytest.raises(OSError):
                 os.posix_spawn(NO_SUCH, [NO_SUCH], os.environ)
         # arguments that can be read once reach Popen whole
-        words = (word for word in [sys.executable, "-c", "pass"])
+        words: Any = iter([sys.executable, "-c", "pass"])
         assert subprocess.run(words, check=False).returncode == 0
         thread = left_behind_thread(release, seen)
     release.set()
