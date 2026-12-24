@@ -19,6 +19,10 @@
 }
 
 @layer components {
+	/* A control that fills a bar or a region that clips draws its ring inside its own edge, where it is not cut off. */
+	.focus-inside {
+		outline-offset: calc(var(--focus-width) * -1);
+	}
 	/* A part that scrolls or clips leaves room for the ring of what touches its edge: width plus gap on every side. */
 	.focus-room {
 		padding: calc(var(--focus-width) + var(--focus-offset));

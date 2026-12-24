@@ -15,6 +15,9 @@ export function nextFocusIndex(
 	return removedIndex < remaining ? removedIndex : remaining - 1;
 }
 
+/** What can take focus in a page: a plot's mark or its one focus stop is an SVG element. */
+export type Focusable = HTMLElement | SVGElement;
+
 /**
  * Focus an element that Studio moved focus to, and show its ring: after a pointer press a browser would not match
  * `:focus-visible`, and "focus that Studio moved always shows its ring". An element that cannot take focus (a heading,
@@ -22,7 +25,7 @@ export function nextFocusIndex(
  * hidden or gone), the element is left as it was found, with no ring marker that a later pointer focus would show.
  */
 export function focusWithRing(
-	element: HTMLElement,
+	element: Focusable,
 	options?: FocusOptions,
 ): boolean {
 	const addTabindex =

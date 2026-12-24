@@ -27,7 +27,7 @@ export function Rail({
 		<nav
 			aria-label="Sidebar views"
 			data-region="rail"
-			className="flex w-12 shrink-0 flex-col items-center gap-1 border-r border-line bg-ink py-2"
+			className="focus-inside flex w-12 shrink-0 flex-col items-center gap-1 border-r border-line bg-ink py-2"
 		>
 			{views.map((view) => {
 				const Icon = view.icon;

@@ -13,7 +13,7 @@ import {
 	useState,
 } from "react";
 import type { MenuEntry } from "@/design-system/components";
-import { focusWithRing } from "@/design-system/focus";
+import { type Focusable, focusWithRing } from "@/design-system/focus";
 import { detectPlatform, matchesShortcut } from "@/design-system/shortcuts";
 import { cn } from "@/lib/utils";
 import {
@@ -82,8 +82,18 @@ export type ShellProps = {
 const tabbables =
 	'a[href], button, input, select, textarea, summary, [tabindex], [contenteditable="true"]';
 
-const shows = (el: HTMLElement) =>
+const shows = (el: Element) =>
 	el.getClientRects().length > 0 && !el.closest("[hidden]");
+
+/** Still in the page, and drawn. */
+const drawn = <E extends Element>(el: E | null | undefined): el is E =>
+	Boolean(el?.isConnected && shows(el));
+
+const isFocusable = (el: unknown): el is Focusable =>
+	el instanceof HTMLElement || el instanceof SVGElement;
+
+/** How long, in ms, whoever closes something that had focus has to hand it back before the frame looks for it. */
+const HAND_BACK = 60;
 
 /** The controls in `root` that a Tab reaches, in order. */
 function tabStops(root: HTMLElement, withDividers = true): HTMLElement[] {
@@ -114,13 +124,39 @@ function landing(region: HTMLElement): HTMLElement {
 }
 
 /** The control that has focus, or none: the page itself is not somewhere to go back to. */
-function activeControl(): HTMLElement | null {
+function activeControl(): Focusable | null {
 	const active = document.activeElement;
-	return active instanceof HTMLElement &&
+	return isFocusable(active) &&
 		active !== document.body &&
 		active !== document.documentElement
 		? active
 		: null;
+}
+
+/**
+ * Focus on a region itself: a landmark with a name, where Enter does nothing and from where Tab goes to its first control. It
+ * is not left a place that a press on its text would give focus to.
+ */
+function focusItself(region: HTMLElement) {
+	if (!focusWithRing(region, { preventScroll: true })) return;
+	const onBlur = () => {
+		// The window lost focus, and the region did not.
+		if (document.activeElement === region) return;
+		region.removeEventListener("blur", onBlur);
+		region.removeAttribute("tabindex");
+	};
+	region.addEventListener("blur", onBlur);
+}
+
+/**
+ * The region an element is in. A menu is drawn outside every region and belongs to the one its button is in, which has not had
+ * focus when the pointer opened the menu.
+ */
+function regionOf(el: Element): string | undefined {
+	const menu = el.closest('[role="menu"]');
+	const from =
+		menu && document.querySelector(`[aria-controls="${CSS.escape(menu.id)}"]`);
+	return (from ?? el).closest<HTMLElement>("[data-region]")?.dataset.region;
 }
 
 /** What a sheet is to a screen reader: a dialog that holds the window behind it out of reach; and what it is otherwise. */
@@ -238,10 +274,11 @@ export function Shell({
 
 	const root = useRef<HTMLDivElement>(null);
 	const [sheet, setSheet] = useState<SheetName | null>(null);
-	const opener = useRef<HTMLElement | null>(null);
+	/** The control that opened the sheet, or the inspector over the viewer, and which of them it opened. */
+	const opener = useRef<{ region: SheetName; control: Focusable } | null>(null);
 	// Where focus goes after the next render: the region to land in, or the control of a toggle.
 	const [land, setLand] = useState<string | null>(null);
-	const lastFocus = useRef<Partial<Record<string, HTMLElement>>>({});
+	const lastFocus = useRef<Partial<Record<string, Focusable>>>({});
 
 	const element = useCallback(
 		(region: string) =>
@@ -257,26 +294,32 @@ export function Shell({
 
 	const openSheet = useCallback(
 		(name: SheetName, from?: HTMLElement | null) => {
-			opener.current = from ?? activeControl();
+			const control = from ?? activeControl();
+			opener.current = control && { region: name, control };
 			setSheet(name);
 			setLand(`sheet:${name}`);
 		},
 		[],
 	);
 	const closeSheet = useCallback(() => {
+		if (!sheet) return;
 		setSheet(null);
 		setLand("opener");
-	}, []);
+	}, [sheet]);
+	const focusCanvas = () => {
+		const main = [element("canvas"), element("agent")].find(drawn);
+		if (main) focusItself(main);
+	};
 
 	// Focus goes where the last action asked, once what it changed has been drawn.
 	useLayoutEffect(() => {
 		if (land === null) return;
 		setLand(null);
 		if (land === "opener") {
-			const back = opener.current;
+			const back = opener.current?.control;
 			opener.current = null;
-			if (back?.isConnected && shows(back)) focusWithRing(back);
-			else if (element("canvas")) focusRegion("canvas");
+			if (drawn(back)) focusWithRing(back, { preventScroll: true });
+			else focusCanvas();
 			return;
 		}
 		if (land.startsWith("sheet:")) {
@@ -287,9 +330,7 @@ export function Shell({
 			// stays: a sheet that is always a sheet (868 to 1179 px) would otherwise lose the person's place at every opening.
 			const last = lastFocus.current[name];
 			const target =
-				last?.isConnected && shows(last) && region.contains(last)
-					? last
-					: landing(region);
+				drawn(last) && region.contains(last) ? last : landing(region);
 			focusWithRing(target, { preventScroll: true });
 			return;
 		}
@@ -298,7 +339,7 @@ export function Shell({
 				`[data-toggle="${land.slice(7)}"]`,
 			);
 			if (toggle && shows(toggle)) focusWithRing(toggle);
-			else focusRegion("canvas");
+			else focusCanvas();
 			return;
 		}
 		if (land === "inspector") {
@@ -306,7 +347,7 @@ export function Shell({
 			if (region) focusWithRing(landing(region));
 			return;
 		}
-		if (land === "region:agent") focusRegion("agent");
+		if (land.startsWith("region:")) focusRegion(land.slice(7) as Region);
 	});
 
 	// Showing Agent below 868 px takes the canvas out of the window, and with it the dock's and the inspector's sheets, which are
@@ -325,87 +366,70 @@ export function Shell({
 	}, [shown.band, shown.main, sheet]);
 
 	// Focus never falls to the page (docs/design/design-system.md, section 8). A window that changes size, a region that goes, a
-	// menu whose button has gone: when the control that had focus is no longer drawn, focus goes back to the control that opened
-	// the sheet, else to the canvas, else to the agent panel where that is what is shown. A person who moves focus to the page
-	// themselves (a click on nothing) has nothing to give back; a mouse button going down in the same task is how that is told
-	// from a control that was taken away.
-	const had = useRef<HTMLElement | null>(null);
-	const pointerAt = useRef(Number.NEGATIVE_INFINITY);
-	const armedAt = useRef(Number.NEGATIVE_INFINITY);
+	// menu whose button has gone, a view that takes a control away and says nothing: when the control that had focus is no longer
+	// drawn, focus goes to the region it was in, which may be a sheet. It goes to the region itself and to none of its controls,
+	// because the person did not ask for the move: a second Enter does nothing there, and nothing scrolls.
+	const had = useRef<Focusable | null>(null);
+	/** The region that control is in; for what is in none, a dialog, the one that had focus before it. */
+	const hadIn = useRef<string | null>(null);
+	const isLost = () =>
+		had.current !== null && !drawn(had.current) && !drawn(activeControl());
 	const giveFocusBack = () => {
-		// A sheet that is open is where focus belongs; its opener is for when it is shut.
-		const open = sheet ? element(sheet) : null;
-		if (open && shows(open)) {
-			focusWithRing(landing(open));
-			return;
-		}
-		const back = opener.current;
-		opener.current = null;
-		const canvas = element("canvas");
-		if (back?.isConnected && shows(back)) focusWithRing(back);
-		else if (canvas && shows(canvas)) focusRegion("canvas");
-		else if (element("agent")) focusRegion("agent");
-	};
-	/**
-	 * Where focus is when it should be somewhere: on the page, or on a control that is no longer drawn. Where the frame has just
-	 * put it somewhere (`armedAt`) and something took it off again, as a menu's focus scope does a tick after the menu has gone,
-	 * it is put back (`restore`). Anywhere else a page with no focus is what the person or the view left, and stays.
-	 */
-	const rescue = (restore: boolean) => {
-		const before = had.current;
-		if (!before || !document.hasFocus()) return;
-		const now = activeControl();
-		if (now && shows(now)) return;
-		if (before.isConnected && shows(before)) {
-			if (
-				restore &&
-				performance.now() - armedAt.current < 500 &&
-				!before.matches(":disabled")
-			)
-				focusWithRing(before);
-			return;
-		}
+		if (!isLost()) return;
 		had.current = null;
-		armedAt.current = performance.now();
-		giveFocusBack();
+		const region = hadIn.current && element(hadIn.current);
+		if (region && drawn(region)) return focusItself(region);
+		// The region went too: the control that opened it, else the canvas, else the agent panel.
+		const from = opener.current;
+		if (from?.region === hadIn.current && drawn(from?.control)) {
+			opener.current = null;
+			focusWithRing(from.control, { preventScroll: true });
+		} else focusCanvas();
 	};
-	const rescueNow = useRef(rescue);
-	rescueNow.current = rescue;
+	const look = useRef({ give: giveFocusBack, timer: 0 });
+	look.current.give = giveFocusBack;
+	/**
+	 * Look a little later whether focus is lost. Not at once: a menu or a dialog hands focus back to what opened it a task after
+	 * it has gone, and a list to its next row, and theirs is the better place.
+	 */
+	const lookSoon = useCallback(() => {
+		const l = look.current;
+		if (l.timer !== 0) return;
+		l.timer = window.setTimeout(() => {
+			l.timer = 0;
+			l.give();
+		}, HAND_BACK);
+	}, []);
 	useEffect(() => {
-		const onMouseDown = () => {
-			pointerAt.current = performance.now();
-		};
 		const onIn = (event: FocusEvent) => {
-			had.current =
-				event.target instanceof HTMLElement && event.target !== document.body
-					? event.target
-					: null;
-		};
-		// Focus left for nowhere and the pointer did not do it: look again once what is going has gone. A menu's focus scope gives
-		// focus back to the control that opened it a tick after the menu has closed, and when that control is hidden that is the
-		// page too, so there is more than one look.
-		const later = (restore: boolean) => {
-			for (const delay of [0, 60, 200])
-				setTimeout(() => rescueNow.current(restore), delay);
+			const target = event.target;
+			if (!isFocusable(target) || target === document.body) return;
+			had.current = target;
+			hadIn.current = regionOf(target) ?? hadIn.current;
 		};
 		const onOut = (event: FocusEvent) => {
-			if (event.relatedTarget !== null) return;
-			if (performance.now() - pointerAt.current < 50) had.current = null;
-			else later(true);
+			if (event.relatedTarget === null) lookSoon();
 		};
-		const onResize = () =>
-			requestAnimationFrame(() => requestAnimationFrame(() => later(false)));
-		document.addEventListener("mousedown", onMouseDown, true);
+		// A click on nothing puts focus on the page, and it is the person who put it there. It is told by what the press has done
+		// and not by when focus left: when the button is let go, focus is on the page and the control that had it is still there.
+		const onMouseUp = () => {
+			if (!activeControl() && drawn(had.current)) had.current = null;
+		};
+		// WebKit, which the desktop app runs in on macOS, fires no `focusout` for a control that is removed.
+		const removed = new MutationObserver(() => {
+			if (had.current && !had.current.isConnected) lookSoon();
+		});
+		removed.observe(document.body, { childList: true, subtree: true });
 		document.addEventListener("focusin", onIn);
 		document.addEventListener("focusout", onOut);
-		window.addEventListener("resize", onResize);
+		document.addEventListener("mouseup", onMouseUp, true);
 		return () => {
-			document.removeEventListener("mousedown", onMouseDown, true);
+			removed.disconnect();
 			document.removeEventListener("focusin", onIn);
 			document.removeEventListener("focusout", onOut);
-			window.removeEventListener("resize", onResize);
+			document.removeEventListener("mouseup", onMouseUp, true);
 		};
-	}, []);
+	}, [lookSoon]);
 	useEffect(() => {
 		// A menu is drawn outside the region that has its button. If the button is hidden with its region, the menu has no place
 		// to be: it closes as Escape closes it. (A button that is not there at all takes its menu with it.)
@@ -423,7 +447,7 @@ export function Shell({
 					}),
 				);
 		}
-		rescue(false);
+		if (isLost()) lookSoon();
 	});
 
 	const setMain = useCallback((main: Main) => update({ main }), [update]);
@@ -441,9 +465,13 @@ export function Shell({
 				if (open && inside) setLand(`toggle:${region}`);
 			};
 			if (region === "agent") {
-				if (narrow)
-					update({ main: shown.main === "agent" ? "canvas" : "agent" });
-				else {
+				if (narrow) {
+					const next = shown.main === "agent" ? "canvas" : "agent";
+					update({ main: next });
+					// Shown by its key from inside the half that goes: the person goes to the other half, as F6 would take them there.
+					if (element(shown.main)?.contains(document.activeElement))
+						setLand(`region:${next}`);
+				} else {
 					closing(stored.agentOpen);
 					update({ agentOpen: !stored.agentOpen });
 				}
@@ -485,7 +513,8 @@ export function Shell({
 				closing(true);
 				update({ inspectorOpen: false });
 			} else {
-				opener.current = from ?? activeControl();
+				const control = from ?? activeControl();
+				opener.current = control && { region: "inspector", control };
 				update({ inspectorOpen: true });
 				// Over the viewer's body it takes focus; beside it, it takes none.
 				if (
@@ -534,7 +563,7 @@ export function Shell({
 			const el = element(target);
 			if (!el) return;
 			const last = lastFocus.current[target];
-			if (last?.isConnected && shows(last) && el.contains(last)) {
+			if (drawn(last) && el.contains(last)) {
 				focusWithRing(last);
 				return;
 			}
@@ -546,10 +575,15 @@ export function Shell({
 	useEffect(() => {
 		const onFocusIn = (event: FocusEvent) => {
 			const target = event.target;
-			if (!(target instanceof HTMLElement)) return;
+			if (!isFocusable(target)) return;
 			const region =
 				target.closest<HTMLElement>("[data-region]")?.dataset.region;
-			if (region && target.dataset.slot !== "divider")
+			// A control to come back to: not the region itself, and not a divider.
+			if (
+				region &&
+				target.dataset.region === undefined &&
+				target.dataset.slot !== "divider"
+			)
 				lastFocus.current[region] = target;
 		};
 		document.addEventListener("focusin", onFocusIn);
@@ -569,13 +603,16 @@ export function Shell({
 				if (key.id === "region.next" || key.id === "region.previous") {
 					event.preventDefault();
 					event.stopPropagation();
-					// While a sheet is open the window behind it is out of reach.
-					if (sheet) return;
+					// While a sheet is open the window behind it is out of reach. The key goes to the sheet itself, which is the way
+					// out of a terminal or an editor in it: Tab goes to its first control from there, and Escape closes it.
+					if (sheet) {
+						const open = element(sheet);
+						if (open) focusItself(open);
+						return;
+					}
 					const where =
-						document.activeElement instanceof HTMLElement
-							? document.activeElement.closest<HTMLElement>("[data-region]")
-									?.dataset.region
-							: undefined;
+						document.activeElement?.closest<HTMLElement>("[data-region]")
+							?.dataset.region;
 					// The rail is part of the sidebar's stop.
 					const from = ((where === "rail" ? "sidebar" : where) ??
 						null) as Region | null;
@@ -636,7 +673,7 @@ export function Shell({
 			// A menu opened from the sheet is drawn outside it and is part of it.
 			if (target.closest('[role="menu"], [data-radix-popper-content-wrapper]'))
 				return;
-			focusWithRing(landing(region));
+			focusItself(region);
 		};
 		const onKey = (event: KeyboardEvent) => {
 			if (event.key !== "Tab") return;
@@ -644,10 +681,11 @@ export function Shell({
 			if (stops.length === 0) return;
 			const first = stops[0];
 			const last = stops[stops.length - 1];
-			if (event.shiftKey && document.activeElement === first) {
+			const at = document.activeElement;
+			if (event.shiftKey && (at === first || at === region)) {
 				event.preventDefault();
 				last.focus();
-			} else if (!event.shiftKey && document.activeElement === last) {
+			} else if (!event.shiftKey && at === last) {
 				event.preventDefault();
 				first.focus();
 			}
@@ -743,7 +781,7 @@ export function Shell({
 				(sidebar.placement === "sheet" && !modal("sidebar"))
 			}
 			className={cn(
-				"flex flex-col bg-ink",
+				"focus-inside flex flex-col bg-ink",
 				sidebar.placement === "docked" &&
 					"relative flex-none border-r border-line",
 				modal("sidebar") &&
@@ -820,7 +858,7 @@ export function Shell({
 			data-short={agent.short || undefined}
 			hidden={!agentDocked}
 			className={cn(
-				"relative flex min-h-0 flex-col bg-ink-2",
+				"focus-inside relative flex min-h-0 flex-col bg-ink-2",
 				shown.band === "narrow" ? "min-w-0 flex-1" : "flex-none",
 				shown.band !== "narrow" &&
 					(agentOnLeft ? "border-r border-line" : "border-l border-line"),
@@ -861,7 +899,7 @@ export function Shell({
 			}
 			hidden={!inspectorOpenNow}
 			className={cn(
-				"flex min-h-0 flex-col bg-ink-2",
+				"focus-inside flex min-h-0 flex-col bg-ink-2",
 				inspector.placement === "docked" &&
 					inspector.pushes &&
 					"relative flex-none border-l border-line",
@@ -930,7 +968,7 @@ export function Shell({
 			aria-label="Dock"
 			hidden={!dockOpenNow}
 			className={cn(
-				"flex min-h-0 flex-col bg-ink-2",
+				"focus-inside flex min-h-0 flex-col bg-ink-2",
 				dockDocked && "relative flex-none border-t border-line",
 				dockDocked && DIVIDER_ROOM,
 				modal("dock") &&
@@ -1079,7 +1117,7 @@ export function Shell({
 								data-short={shown.canvas.short || undefined}
 								data-split={shown.splitOffered || undefined}
 								className={cn(
-									"flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-ink-2",
+									"focus-inside flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-ink-2",
 									dockDocked && DIVIDER_ROOM,
 								)}
 							>
