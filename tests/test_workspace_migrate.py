@@ -398,7 +398,11 @@ def test_the_migration_records_itself_as_the_maker_of_what_it_brought(
         (r["resource"], r["aspect"]): r["version"]
         for r in rows(entry.folder, "SELECT * FROM made")
     }
-    assert made == expected and len(expected) == 2 * 2 + 2 * 1 + 3 * 6
+    assert len(expected) == 2 * 2 + 2 * 1 + 3 * 6
+    assert made == {  # the details are at the row's revision, which the row has
+        key: None if key[1] == "details" else version
+        for key, version in expected.items()
+    }
     store = ProjectStore.open_reader(entry.folder)
     answers = store.makers([(r, a, v) for (r, a), v in expected.items()])
     store.close()

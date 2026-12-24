@@ -384,8 +384,10 @@ CREATE TABLE made (
 """Schema 3: who made what is current, one row for each resource and aspect.
 
 ``resource`` is its reference without ``?v=``. ``version`` says what the row speaks of: the
-pin of the content, the revision that last changed the details, or the label's text. ``rev``
-is that revision, which holds the actor, the time and the operation. The list of references
+pin of the content or the label's text. It is null for details, whose version is the row's
+revision under whatever lineage the log has when it is asked, as every revision's is, so that
+a copy of the folder still knows who made them. ``rev`` is the revision that made the row, and
+holds the actor, the time and the operation. The list of references
 in a revision is capped, and this table is not. A resource with no row was made before the
 table was, and who made it is not known. A writer of an older schema would change things and
 leave the rows behind, so it does not write (``writers_from``)."""
@@ -1130,10 +1132,9 @@ class Transaction:
             {"uri": uri} if label is None else {"uri": uri, "label": label}
         )
         resource, _, pin = uri.partition("?v=")
+        versions = {"content": pin or None, "details": None, "label": label}
         for aspect in made:
-            self._made.append(
-                (resource, aspect, label if aspect == "label" else pin or None)
-            )
+            self._made.append((resource, aspect, versions[aspect]))
 
     def makers(
         self, targets: Iterable[tuple[str, Aspect, str | None]]
@@ -1855,20 +1856,11 @@ class ProjectStore:
             rev = cursor.lastrowid
             assert rev is not None
             if tx._made:  # every one of them: the revision's own list is cut
-                details = format_revision(rev, _lineage(db))
                 db.executemany(
                     "INSERT INTO made(resource, aspect, version, rev) VALUES (?, ?, ?, ?) "
                     "ON CONFLICT(resource, aspect) DO UPDATE SET "
                     "version = excluded.version, rev = excluded.rev",
-                    (
-                        (
-                            resource,
-                            aspect,
-                            details if aspect == "details" else version,
-                            rev,
-                        )
-                        for resource, aspect, version in tx._made
-                    ),
+                    ((*row, rev) for row in tx._made),
                 )
             if tx._command is not None:
                 command_id, digest, status, result = tx._command
@@ -2256,7 +2248,14 @@ def _makers(
             "JOIN revisions r ON r.rev = m.rev WHERE m.resource = ? AND m.aspect = ?",
             (resource, aspect),
         ).fetchone()
-        if row is None or version is None or row[0] != version:
+        if row is None or version is None:
+            answers.append(None)
+            continue
+        # The details are named as every revision is, under the lineage the log has now.
+        current = row[0]
+        if aspect == "details":
+            current = format_revision(int(row[1]), _lineage(db))
+        if current != version:
             answers.append(None)
             continue
         actor = json.loads(row[2])

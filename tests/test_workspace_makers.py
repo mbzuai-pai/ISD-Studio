@@ -228,6 +228,21 @@ def test_a_reader_is_told_without_a_lock(folder: Path, store: ProjectStore) -> N
     assert answer is not None and answer.actor == PERSON
 
 
+def test_a_copy_of_the_folder_still_knows_who_made_what(store: ProjectStore) -> None:
+    """A copy starts a new lineage, and every revision is named under it: the details are
+    then at the same revision, under the new name."""
+    old = change(
+        store, PERSON, "artifacts.register", FIRST, made=("content", "details")
+    )
+    store.set_lineage("abcdefgh")
+    content, details = store.makers(
+        [(ARTIFACT, "content", FIRST), (ARTIFACT, "details", "r1.abcdefgh")]
+    )
+    assert content is not None and details is not None
+    assert (details.actor, details.rev) == (PERSON, 1)
+    assert who(store, "details", old) is None
+
+
 def test_a_store_made_before_the_table_knows_nobody_and_old_writers_stay_out(
     folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch
 ) -> None:

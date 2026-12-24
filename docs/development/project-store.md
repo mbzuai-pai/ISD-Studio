@@ -152,7 +152,7 @@ Schema 3 adds `made`: who made what is current of a resource, which is what the 
 
 | Table | Holds |
 | --- | --- |
-| `made` | One row for each resource (its reference without `?v=`) and aspect: `content`, `details` or `label`, which an operation can change apart. `version` is what the row speaks of (the content's pin, the revision that last changed the details, the label's text), and `rev` is the revision that made it, which holds the actor, the operation and the time. |
+| `made` | One row for each resource (its reference without `?v=`) and aspect: `content`, `details` or `label`, which an operation can change apart. `version` is what the row speaks of (the content's pin, or the label's text) and is empty for details, whose version is `rev` under the log's lineage at the time of asking, so that a copy of the folder still knows who made them. `rev` is the revision that made the row, which holds the actor, the operation and the time. |
 
 `Transaction.changed(uri, label, made=(…))` names the aspects a write made, and the rows are written in the same commit as the revision. `ProjectStore.makers(targets)`, and `Transaction.makers` inside a write, answer for targets of the reference, the aspect and **the version the caller found to be current**. The answer is "not known" when there is no row, when the row speaks of another version (a file changed outside Studio and nothing has recorded it yet, or a write forgot to), and when no version is given, so what is not recorded asks rather than allows. It takes no lock, so it works on a reader's store.
 
