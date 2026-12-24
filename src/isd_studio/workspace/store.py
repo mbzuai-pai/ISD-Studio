@@ -614,7 +614,19 @@ each checkpoint that a reader catches adds ``_CHECKPOINT_PAGES`` to the next int
 over 8,000 commits under a reader that polls as a client of the service does. SQLite waits
 only for the readers that are already in the log, and a reader that starts in the meantime
 reads from the file. A reader on an older snapshot still makes the checkpoint busy, and the
-back-off applies."""
+back-off applies.
+
+A reader that stays inside the log longer than the wait is not helped by it either, and it
+need not be on an older snapshot: it began just before the checkpoint, at the latest one,
+and is still reading when the wait ends. Reads that last longer than this and come one after
+another (a client that polls a long ``revisions()`` or a large ``snapshot()``, two clients
+whose reads overlap, a tool that reads in a loop) leave one inside the log at every moment,
+and then no checkpoint of any mode can finish: SQLite calls this checkpoint starvation. The
+log then grows with everything that is written until the readers leave a gap, and the store
+cannot do anything about it. Measured over 8,000 commits, with 80 ms reads and a pause of
+1 ms between them the log was never truncated and reached 99 MB; with a pause of 20 ms it
+stayed at 3,007 pages, and with 30 ms reads and a pause of 1 ms at 2,001. The wait covers
+the short reads that a client that polls makes."""
 _CLOSE_TRIES: Final = 10
 _CLOSE_PAUSE: Final = 0.05
 _MODE_ATTEMPTS: Final = 10
