@@ -215,8 +215,9 @@ class CodexSession:
         # thread that has none: "no rollout found". So the session remembers whether a
         # turn was asked for and whether Codex answered it.
         self._turn_asked = False  # a turn/start was sent on this thread
-        self._turn_confirmed = False  # Codex answered one, or reported a turn started
+        self._turn_confirmed = False  # its record has a turn: answered, reported, given
         self._marked = False  # the thread has a mark in the data folder: no turn yet
+        self._mark_change: asyncio.Future[object] | None = None  # the last one begun
         self.info: SessionInfo | None = None
         self.closing = False
         self.closed = False
@@ -453,6 +454,18 @@ class CodexSession:
             try:
                 started = await server.request(method, params_for(mode))
             except RpcError as error:
+                # Codex writes a record at the first turn: a thread that has had none
+                # has nothing to fork, and its mark says so
+                if (
+                    mode == "fork"
+                    and _no_record(error)
+                    and await asyncio.to_thread(
+                        self.ctx.threads.is_marked, thread_id or ""
+                    )
+                ):
+                    raise AdapterError(
+                        "there is nothing to fork yet: the session has had no turn"
+                    ) from error
                 if mode != "resume" or not _no_record(error):
                     raise
                 if first:
@@ -481,10 +494,11 @@ class CodexSession:
             raise
         self.restart_needed = False
         self._thread_policy = self.policy
-        # what the thread now has: a resumed one has its record; a new one has none until
-        # its first turn; a fork's is not known to
+        # what the thread now has: a resumed one and a fork have their record (0.160.1
+        # writes a fork's at the fork, the history in it); a new one has none until its
+        # first turn
         self._turn_asked = mode != "start"
-        self._turn_confirmed = mode == "resume"
+        self._turn_confirmed = mode in ("resume", "fork")
         self._watch_link(link)
         if first:
             now = self.ctx.clock()
@@ -536,15 +550,29 @@ class CodexSession:
 
     async def _write_mark(self) -> None:
         """Say in the data folder that the thread has had no turn (N1)."""
-        self._marked = await asyncio.to_thread(self.ctx.threads.mark, self.native_id)
+        self._marked = True  # before the write, which a cancel does not stop
+        self._marked = bool(await self._change_mark(self.ctx.threads.mark))
 
     async def _remove_mark(self) -> bool:
         """Take the mark away before a turn is asked of the thread. True if it had one."""
         if not self._marked:
             return False
-        self._marked = False
-        await asyncio.to_thread(self.ctx.threads.clear, self.native_id)
+        await self._change_mark(self.ctx.threads.clear)
+        self._marked = False  # after: a removal that was cancelled is done again
         return True
+
+    async def _change_mark(self, change: Callable[[str], object]) -> object:
+        """Write or remove the mark: one change at a time, each of them to its end.
+
+        A cancel stops the wait and not the thread that makes the change, so a change waits
+        for the one before it: a removal never overtakes a write that was left running.
+        """
+        if self._mark_change is not None:
+            await asyncio.wait([self._mark_change])
+        self._mark_change = asyncio.ensure_future(
+            asyncio.to_thread(change, self.native_id)
+        )
+        return await asyncio.shield(self._mark_change)
 
     def _thread_started_again(self, previous: str | None, nothing_lost: bool) -> None:
         """A new thread took the place of one that Codex has no record of (N1).
@@ -760,12 +788,15 @@ class CodexSession:
             # empty thread in its place once it was deleted.
             unmarked = await self._remove_mark()
             self._not_closing()  # or during the removal
+            asked = self._turn_asked
             self._turn_asked = True  # asked, whether or not Codex answers
             try:
                 started = await server.request("turn/start", params)
             except RpcError as error:
-                if unmarked:  # refused: no turn began
-                    await self._write_mark()
+                if not self._turn_confirmed:  # refused, and no turn of it: none began
+                    self._turn_asked = asked
+                    if unmarked:
+                        await self._write_mark()
                 raise AdapterError(self.scrub.text(_reason(error, "turn"))) from error
             except RpcClosed as error:
                 raise AdapterError(self.scrub.text(_reason(error, "turn"))) from error

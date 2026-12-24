@@ -431,6 +431,143 @@ async def test_a_close_while_the_mark_is_removed_sends_no_turn(
 
 
 @scenario
+async def test_a_deleted_fork_is_not_replaced_by_an_empty_thread(
+    tmp_path: Path,
+) -> None:
+    # Codex writes a fork's record at the fork, with the source's history in it, so a fork
+    # that has had no turn of its own is not a thread with nothing in it (round 3, F1)
+    fake, adapter, info, stream = await opened(tmp_path)
+    try:
+        await say(adapter, stream, info, fake, "one")
+        forked = await adapter.fork(info.native_id, spec(tmp_path), secrets())
+        (fake.state / "threads.json").write_text("{}")  # Codex's record was deleted
+        await adapter.configure(
+            forked.session_id, policy=ExecutionPolicy(preset="ask", network="on")
+        )
+        started = len(fake.received("thread/start"))
+        with pytest.raises(AdapterError, match="no longer holds"):
+            await adapter.send(forked.session_id, turn("two"))
+        assert len(fake.received("thread/start")) == started
+        await adapter.close(forked.session_id)
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+@scenario
+async def test_a_fork_of_a_session_with_no_turn_says_there_is_nothing_to_fork(
+    tmp_path: Path,
+) -> None:
+    fake, adapter, info, _ = await opened(tmp_path)
+    later = None
+    try:
+        with pytest.raises(AdapterError, match="nothing to fork yet"):
+            await adapter.fork(info.native_id, spec(tmp_path), secrets())
+        await adapter.close(info.session_id)
+        later = FakeCodex(tmp_path)  # after a service restart the mark still says so
+        with pytest.raises(AdapterError, match="nothing to fork yet"):
+            await later.adapter.fork(info.native_id, spec(tmp_path), secrets())
+        with pytest.raises(AdapterError, match="no longer holds"):
+            await later.adapter.fork("never-heard-of-it", spec(tmp_path), secrets())
+    finally:
+        if later is not None:
+            cleanup(later)
+        cleanup(fake)
+
+
+@scenario
+async def test_a_refused_first_turn_leaves_nothing_that_could_be_lost(
+    tmp_path: Path,
+) -> None:
+    fake, adapter, info, stream = await opened(
+        tmp_path, environment={"FAKE_CODEX_REFUSE_ONCE": "turn/start"}
+    )
+    try:
+        with pytest.raises(AdapterError, match="refused"):
+            await adapter.send(info.session_id, turn("one"))
+        await adapter.configure(
+            info.session_id, policy=ExecutionPolicy(preset="ask", network="on")
+        )
+        await say(adapter, stream, info, fake, "two")
+        assert fake.received("thread/resume") == []  # known to have no record
+        (notice,) = again_notices(stream)
+        assert notice.data["nothing_lost"] is True
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+@scenario
+async def test_a_send_cancelled_while_the_mark_is_written_back_leaves_it_to_the_next(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake, adapter, info, stream = await opened(
+        tmp_path, environment={"FAKE_CODEX_REFUSE_ONCE": "turn/start"}
+    )
+    writing, go_on = threading.Event(), threading.Event()
+    mark = UnusedThreads.mark
+
+    def slow_mark(self: UnusedThreads, native_id: str) -> bool:
+        writing.set()
+        go_on.wait(10)
+        return mark(self, native_id)
+
+    monkeypatch.setattr(UnusedThreads, "mark", slow_mark)  # the write back only
+    try:
+        first = asyncio.create_task(adapter.send(info.session_id, turn("one")))
+        assert await asyncio.to_thread(writing.wait, 10)  # refused, writing it back
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        fake.next_turn_says("two")
+        second = asyncio.create_task(adapter.send(info.session_id, turn("two")))
+        await asyncio.sleep(0.3)
+        assert len(fake.received("turn/start")) == 1  # it waits for the write to end
+        go_on.set()
+        await second
+        await stream.whole_turn()
+        assert marks(fake) == []  # the thread has a turn
+    finally:
+        go_on.set()
+        await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+@scenario
+async def test_a_send_cancelled_while_the_mark_is_removed_is_removed_by_the_next(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake, adapter, info, stream = await opened(tmp_path)
+    removing, go_on = threading.Event(), threading.Event()
+    clear = UnusedThreads.clear
+
+    def slow_clear(self: UnusedThreads, native_id: str) -> None:
+        removing.set()
+        go_on.wait(10)
+        clear(self, native_id)
+
+    monkeypatch.setattr(UnusedThreads, "clear", slow_clear)
+    try:
+        first = asyncio.create_task(adapter.send(info.session_id, turn("one")))
+        assert await asyncio.to_thread(removing.wait, 10)
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        fake.next_turn_says("two")
+        second = asyncio.create_task(adapter.send(info.session_id, turn("two")))
+        await asyncio.sleep(0.3)
+        assert fake.received("turn/start") == []  # not before the mark is gone
+        go_on.set()
+        await second
+        await stream.whole_turn()
+        assert marks(fake) == []
+    finally:
+        go_on.set()
+        await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+@scenario
 async def test_a_thread_whose_first_turn_was_refused_is_started_again_after_a_restart(
     tmp_path: Path,
 ) -> None:
@@ -660,17 +797,6 @@ async def test_a_thread_that_had_a_turn_and_is_gone_is_still_reported_as_gone(
         with pytest.raises(AdapterError, match="no longer holds"):
             await adapter.send(info.session_id, turn("two"))
         assert again_notices(stream) == []  # nothing was started in its place
-    finally:
-        await adapter.close(info.session_id)
-        cleanup(fake)
-
-
-@scenario
-async def test_a_thread_with_no_turn_cannot_be_forked(tmp_path: Path) -> None:
-    fake, adapter, info, _stream = await opened(tmp_path)
-    try:
-        with pytest.raises(AdapterError, match="no longer holds"):
-            await adapter.fork(info.native_id, spec(tmp_path), secrets())
     finally:
         await adapter.close(info.session_id)
         cleanup(fake)
