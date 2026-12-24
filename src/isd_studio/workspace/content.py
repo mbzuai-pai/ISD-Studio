@@ -89,9 +89,20 @@ def _why(exc: OSError) -> str:
     if exc.errno in (errno.ENOSPC, errno.EDQUOT):
         return "the disk is full or the account's quota is used up"
     if isinstance(exc, FileExistsError | NotADirectoryError):
-        return f"{exc.filename or 'a part of its path'} is a file, not a folder"
+        return f"{_in_the_way(exc.filename)} is a file, not a folder"
     reason = exc.strerror or type(exc).__name__
     return f"{reason}: {exc.filename}" if exc.filename else reason
+
+
+def _in_the_way(path: str | None) -> str:
+    """The file that stands where a folder was needed. The system names the folder it was
+    making, and the file is often a parent of that."""
+    if path is None:
+        return "a part of its path"
+    for part in (Path(path), *Path(path).parents):
+        if part.exists() and not part.is_dir():
+            return str(part)
+    return path
 
 
 class Content:

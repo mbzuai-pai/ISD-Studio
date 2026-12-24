@@ -29,6 +29,9 @@ def test_a_test_has_a_private_projects_folder(private_data_directory: Path) -> N
     assert folder.is_dir() and not any(folder.iterdir())
     assert not folder.is_relative_to(Path.home() / "ISD Studio Projects")
     assert folder != private_data_directory
+    # This test's own, beside its data folder, and not the one that the whole process has
+    # from its start, where tests would find one another's projects.
+    assert folder.parent == private_data_directory.parent
 
 
 def test_a_test_without_a_projects_folder_fails_instead_of_using_the_home_folder(

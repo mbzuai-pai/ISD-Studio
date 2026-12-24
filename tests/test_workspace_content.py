@@ -678,8 +678,10 @@ def test_a_write_on_a_project_another_service_owns_is_refused_and_a_read_is_not(
             lambda: other.import_dataset(1, filename="b.csv", text=CSV),
             lambda: other.save_experiment(1, 1, "E", []),
         ):
-            with pytest.raises((NotOwner, StoreReadOnly)):
+            # ``NotOwner``, which says who and on which port: forwarding will need it.
+            with pytest.raises(NotOwner) as refused:
                 write()
+            assert refused.value.code == "open_elsewhere"
         assert [r.op for r in revisions(content, 1)] == [
             "projects.create",
             "datasets.import",
@@ -833,6 +835,19 @@ def test_a_database_that_studio_keeps_cannot_be_an_artifact(
         content.save_experiment(1, 1, "run", [("mine", "file", database)])
     assert hashed == []
     assert revisions(content, 1)[-1].op != "experiments.create"
+
+
+def test_a_file_in_the_way_of_the_folder_for_projects_is_the_one_named(
+    content: Content, tmp_path: Path
+) -> None:
+    """The system names the folder it was making; the person has to move the file."""
+    blocker = tmp_path / "blocker"
+    blocker.write_text("not a folder")
+    for chosen in (blocker, blocker / "deeper" / "projects"):
+        Registry(content.projects.data_dir).set_migration_parent(chosen)
+        with pytest.raises(ProjectsFolderError) as refused:
+            content.create_project("Whale songs")
+        assert f"({blocker.resolve()} is a file, not a folder)" in str(refused.value)
 
 
 # Hashing and writing the CSV happen before the write transaction -----------------------
