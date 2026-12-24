@@ -36,6 +36,7 @@ from legacy_data import (
 
 from isd_studio import service_secret
 from isd_studio.bench import dataset_fingerprint
+from isd_studio.workspace import datafiles
 from isd_studio.workspace import legacy as legacy_module
 from isd_studio.workspace import migrate as migrate_module
 from isd_studio.workspace import registry as registry_module
@@ -2503,7 +2504,7 @@ def test_a_database_of_studios_that_is_an_artifact_is_not_read(
             "UPDATE artifacts SET path = ? WHERE name = 'analysis.py'", (str(linked),)
         )
     hashed: list[Path] = []
-    real = migrate_module.hash_file
+    real = datafiles.hash_file
 
     def recording(path: Path) -> str:
         hashed.append(path)

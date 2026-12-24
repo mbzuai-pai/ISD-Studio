@@ -44,7 +44,9 @@ def test_every_sentence_is_whole_and_has_no_machine_words(code: str) -> None:
     assert named <= set(FIELDS), code
     text = SENTENCES[code].format(**FIELDS)
     assert text.endswith(".") and "  " not in text
-    plain = text.replace("sqlite3-wal", "").replace("ISD_STUDIO_DATA_DIR", "")
+    plain = text.replace("sqlite3-wal", "")
+    for variable in ("ISD_STUDIO_DATA_DIR", "ISD_STUDIO_PROJECTS_DIR"):
+        plain = plain.replace(variable, "")  # names a person types
     assert "Errno" not in text and "_" not in plain
 
 

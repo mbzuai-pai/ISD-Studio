@@ -48,7 +48,7 @@ from isd_studio.workspace.projects import (
     ProjectMissing,
     Projects,
 )
-from isd_studio.workspace.registry import UnknownProject
+from isd_studio.workspace.registry import UnknownProject, is_studio_database
 from isd_studio.workspace.store import StoreReadOnly, timestamp
 from isd_studio.workspace.v1 import (
     NotFound,
@@ -76,12 +76,12 @@ class ProjectsFolderError(ProjectError):
 
     def __init__(self, name: str, parent: Path, exc: OSError) -> None:
         super().__init__(
-            f"Project {name!r} was not made: the folder for projects, {parent}, cannot be "
-            f"written ({_why(exc)}). Set ISD_STUDIO_PROJECTS_DIR to a folder this account "
-            "can write to, or choose another folder for projects in the desktop app, "
-            "and make the project again"
+            "projects_folder_unusable",
+            name=name,
+            folder=parent,
+            detail=str(exc),
+            why=_why(exc),
         )
-        self.folder = parent
 
 
 def _why(exc: OSError) -> str:
@@ -124,12 +124,16 @@ class Content:
     def _writable(project: Project) -> None:
         """Refuse a write this process may not make: another service owns the project, or
         its store is read-only."""
+        name = project.entry.name
         if project.owner_info is not None:
-            raise NotOwner(project.folder, project.owner_info)
+            raise NotOwner(project.folder, project.owner_info, name=name)
         if not project.owner:
-            reason = project.read_only_reason or "read-only"
+            why = project.why_read_only()
             raise StoreReadOnly(
-                reason, f"Project {project.project_id} is read-only here ({reason})"
+                project.read_only_reason or "closed",
+                "closed" if why is None else why.code,
+                folder=project.folder,
+                name=name,
             )
 
     # Projects ------------------------------------------------------------------------
@@ -147,9 +151,15 @@ class Content:
         name = name.strip()
         parent = self.projects.migration_parent()
         try:
+            # The folder for projects is Studio's to make; ``create`` makes no parent.
+            parent.mkdir(parents=True, exist_ok=True)
             project = self.projects.create(name, parent)
         except OSError as exc:  # the folder for projects cannot be made or written
             raise ProjectsFolderError(name, parent, exc) from exc
+        except ProjectError as exc:
+            if not isinstance(exc.__cause__, OSError):
+                raise
+            raise ProjectsFolderError(name, parent, exc.__cause__) from exc.__cause__
         with project.store.transaction(LOCAL, "projects.create") as tx:
             tx.changed(f"isd://{project.uuid}/", name)
         return {"id": project.project_id, "name": name}
@@ -326,7 +336,8 @@ class Content:
         # Every file is looked at and hashed before the transaction, which holds the store
         # for as long as it lasts; inside it each file is looked at again and hashed again
         # only if it changed in between.
-        prepared = [_prepare(project, given) for _, _, given in artifacts]
+        data_dir = self.projects.data_dir
+        prepared = [_prepare(project, given, data_dir) for _, _, given in artifacts]
         with project.store.transaction(LOCAL, "experiments.create") as tx:
             _require_dataset(tx.db, project_id, dataset_id)
             now = timestamp()
@@ -452,11 +463,15 @@ class _Prepared:
         return self.file, self.storage, self.stored, self.digest
 
 
-def _prepare(project: Project, given: Path) -> _Prepared:
+def _prepare(project: Project, given: Path, data_dir: Path) -> _Prepared:
     try:
         file = given.expanduser().resolve()
     except (RuntimeError, OSError) as exc:  # raised where version 1.0 raised it
         return _Prepared(given, failure=exc)
+    if is_studio_database(file, data_dir):
+        # Not read, here or in ``settled``: closing it would drop SQLite's locks.
+        refused = ValueError(f"Studio's own database cannot be an artifact: {file}")
+        return _Prepared(file, failure=refused)
     storage, stored = _storage(project, file)
     if not file.is_file():
         # ``settled`` says so, after the dataset is looked for; a file that is made in

@@ -688,14 +688,36 @@ def test_a_write_on_a_project_another_service_owns_is_refused_and_a_read_is_not(
         other.close()
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    reason="needs an account that permissions apply to",
+)
+def test_a_write_on_a_project_that_can_only_be_read_says_why(
+    content: Content, parent: Path
+) -> None:
+    content.create_project("Alpha")
+    content.projects.close()
+    isd = parent / "Alpha" / ".isd"
+    isd.chmod(0o555)
+    try:
+        with pytest.raises(StoreReadOnly) as refused:
+            content.import_dataset(1, filename="a.csv", text=CSV)
+    finally:
+        isd.chmod(0o755)
+    assert (refused.value.reason, refused.value.code) == ("read_only_folder",) * 2
+    assert refused.value.name == "Alpha"
+
+
 def test_a_project_whose_folder_is_gone_is_not_found_and_says_where_it_was(
     content: Content, parent: Path
 ) -> None:
     content.create_project("Alpha")
     content.projects.close()
     shutil.rmtree(parent / "Alpha")
-    with pytest.raises(v1.NotFound, match="The folder of project 1 is not at"):
+    with pytest.raises(v1.NotFound) as refused:
         content.project(1)
+    assert str((parent / "Alpha").resolve()) in str(refused.value)  # where it was
+    assert getattr(refused.value.__cause__, "code", None) == "project_missing"
 
 
 def test_the_actor_of_a_route_is_local() -> None:
@@ -793,6 +815,24 @@ def test_a_folder_for_projects_that_cannot_be_written_is_named_and_nothing_is_ma
     finally:
         if kind == "read-only":
             broken.parent.chmod(0o700)
+
+
+@pytest.mark.parametrize("name", [".isd/studio.sqlite3", "registry"])
+def test_a_database_that_studio_keeps_cannot_be_an_artifact(
+    content: Content, parent: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """Hashing it would close a descriptor of it, and that drops SQLite's locks."""
+    content.create_project("A")
+    content.import_dataset(1, filename="a.csv", text=CSV)
+    database = parent / "A" / name
+    if name == "registry":
+        database = content.projects.data_dir / "workspace.sqlite3"
+    hashed: list[Path] = []
+    monkeypatch.setattr(content_module, "hash_file", hashed.append)
+    with pytest.raises(ValueError, match="database"):
+        content.save_experiment(1, 1, "run", [("mine", "file", database)])
+    assert hashed == []
+    assert revisions(content, 1)[-1].op != "experiments.create"
 
 
 # Hashing and writing the CSV happen before the write transaction -----------------------
