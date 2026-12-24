@@ -601,22 +601,22 @@ async def test_what_discovery_found_for_one_project_is_not_the_answer_for_anothe
 
 
 @scenario
-async def test_a_thread_the_runtime_holds_no_record_of_is_started_again_on_resume(
+async def test_a_thread_the_runtime_holds_no_record_of_and_this_service_never_marked_is_refused(
     tmp_path: Path,
 ) -> None:
     # Codex answers "no rollout found" for a thread that never had a turn and for one that
-    # was deleted, and a new service cannot tell which: a new thread takes its place, and
-    # the session reports its ID and says so (N1; tests/test_agent_bridge_codex_threads.py)
+    # was deleted; only a thread this adapter started and has not seen a turn of is replaced
+    # (N1; tests/test_agent_bridge_codex_threads.py). Any other is a session the runtime no
+    # longer holds, which opens read-only (ADR 0002, section 11)
     fake = FakeCodex(tmp_path)
     gone = "00000000-0000-4000-8000-000000000000"
-    info = await fake.adapter.resume(gone, spec(tmp_path), secrets())
     try:
-        assert info.native_id != gone
+        with pytest.raises(AdapterError, match="no longer holds"):
+            await fake.adapter.resume(gone, spec(tmp_path), secrets())
         (resume,) = fake.received("thread/resume")
         assert resume["threadId"] == gone
-        assert len(fake.received("thread/start")) == 1
+        assert fake.received("thread/start") == []
     finally:
-        await fake.adapter.close(info.session_id)
         cleanup(fake)
 
 

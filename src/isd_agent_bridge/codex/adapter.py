@@ -30,6 +30,7 @@ from isd_agent_bridge.codex import discovery, settings
 from isd_agent_bridge.codex.rpc import REQUEST_TIMEOUT, AppServer, RpcClosed, RpcError
 from isd_agent_bridge.codex.scrub import Scrubber
 from isd_agent_bridge.codex.session import PROVIDER, CodexSession, Context
+from isd_agent_bridge.codex.unused import UnusedThreads
 from isd_agent_bridge.errors import (
     AdapterError,
     UnknownApprovalError,
@@ -108,6 +109,8 @@ class CodexAdapter:
         self._request_timeout = request_timeout
         self._allow_untested = allow_untested_version
         self.registry = ProcessRegistry(host.data_dir)
+        # which threads have had no turn: Codex answers the same for those and for a deleted one
+        self.threads = UnusedThreads(host.data_dir)
         self._sessions: dict[str, CodexSession] = {}
         self._recovered: CleanupReport | None = None
         self._recovery = asyncio.Lock()
@@ -468,6 +471,7 @@ class CodexAdapter:
                 self._recovered = await self.registry.end_left_by_previous_service(
                     grace=self._exit_grace
                 )
+                await asyncio.to_thread(self.threads.sweep)  # marks past their keep
             return self._recovered
 
     async def start(self, spec: SessionSpec, secrets: SessionSecrets) -> SessionInfo:
@@ -500,6 +504,7 @@ class CodexAdapter:
             prefix=self._prefix,
             host=self.host,
             registry=self.registry,
+            threads=self.threads,
             version=package_version(),
             clock=self._clock,
             temp_root=self._temp_root,

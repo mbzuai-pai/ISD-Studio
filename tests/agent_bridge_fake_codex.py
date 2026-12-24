@@ -35,6 +35,8 @@ Everything it needs comes from the environment of the process:
     ``method=seconds,...``: answer these requests late.
 ``FAKE_CODEX_NO_MCP_STATUS``
     Refuse ``mcpServerStatus/list``.
+``FAKE_CODEX_EPHEMERAL``
+    Report each new thread as ephemeral: it is not stored and not resumed.
 ``FAKE_CODEX_LOGIN_ERROR``
     What a cancelled sign-in says in ``account/login/completed``.
 ``FAKE_CODEX_ECHO_KEY``
@@ -422,7 +424,7 @@ class Server:
         thread = {
             "id": thread_id,
             "cwd": params.get("cwd"),
-            "ephemeral": False,
+            "ephemeral": bool(os.environ.get("FAKE_CODEX_EPHEMERAL")),
             "name": None,
             "status": {"type": "idle"},
         }

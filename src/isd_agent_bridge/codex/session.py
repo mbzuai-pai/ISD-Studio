@@ -34,6 +34,7 @@ from isd_agent_bridge.codex import events as mapping
 from isd_agent_bridge.codex import settings
 from isd_agent_bridge.codex.rpc import REQUEST_TIMEOUT, AppServer, RpcClosed, RpcError
 from isd_agent_bridge.codex.scrub import Scrubber
+from isd_agent_bridge.codex.unused import UnusedThreads
 from isd_agent_bridge.errors import (
     AdapterError,
     UnknownApprovalError,
@@ -129,6 +130,7 @@ class Context:
     prefix: tuple[str, ...]
     host: BridgeHost
     registry: ProcessRegistry
+    threads: UnusedThreads  # which threads have had no turn
     version: str  # this package's, for ``initialize``
     clock: Callable[[], datetime]
     temp_root: Path
@@ -214,6 +216,7 @@ class CodexSession:
         # turn was asked for and whether Codex answered it.
         self._turn_asked = False  # a turn/start was sent on this thread
         self._turn_confirmed = False  # Codex answered one, or reported a turn started
+        self._marked = False  # the thread has a mark in the data folder: no turn yet
         self.info: SessionInfo | None = None
         self.closing = False
         self.closed = False
@@ -432,8 +435,11 @@ class CodexSession:
 
             # A thread that has had no turn has no record to resume (N1). Within this
             # session's own life that is known: a restart starts a new thread. After a
-            # service restart it is not (a deleted thread says the same), so the resume is
-            # tried and, on "no rollout found", a new thread is started.
+            # service restart the resume is tried; Codex answers "no rollout found" for a
+            # thread that never had a turn and for a deleted one, and only the mark that
+            # the adapter wrote when it started the thread tells them apart (ADR 0002,
+            # section 11): marked, a new thread takes its place; otherwise the resume is
+            # refused and the session opens read-only.
             again: str | None = None  # the thread that a new one replaced
             nothing_lost = False  # no turn was ever asked of that thread
             if mode == "resume" and not first and not self._turn_asked:
@@ -447,21 +453,26 @@ class CodexSession:
             try:
                 started = await server.request(method, params_for(mode))
             except RpcError as error:
-                if not (
-                    mode == "resume"
-                    and _no_record(error)
-                    and (first or not self._turn_confirmed)
-                ):
+                if mode != "resume" or not _no_record(error):
                     raise
+                if first:
+                    unused = await asyncio.to_thread(
+                        self.ctx.threads.is_marked, thread_id or ""
+                    )
+                else:
+                    unused = not self._turn_confirmed
+                if not unused:
+                    raise  # the runtime no longer holds that session
                 self._not_closing()
                 again, mode = thread_id, "start"
-                nothing_lost = not first and not self._turn_asked
+                nothing_lost = not self._turn_asked
                 started = await server.request("thread/start", params_for("start"))
             self._not_closing()
             thread = started.get("thread") or {}
             if not isinstance(thread.get("id"), str):
                 raise AdapterError("Codex answered without a thread")
             self.native_id = thread["id"]
+            await self._keep_mark(mode, again, ephemeral=bool(thread.get("ephemeral")))
         except (RpcError, RpcClosed, TimeoutError) as error:
             await self._abandon(link)
             raise AdapterError(self.scrub.text(_reason(error, mode))) from error
@@ -500,6 +511,29 @@ class CodexSession:
                 self._thread_started_again(again, nothing_lost)
             self._settle_state(self._marker("resumed", thread=self.native_id))
 
+    async def _keep_mark(
+        self, mode: str, replaced: str | None, *, ephemeral: bool
+    ) -> None:
+        """Mark a thread that was just started, as one with no turn; clear what no longer holds.
+
+        A resumed thread has its record, so a mark it still has (a crash between its first
+        turn and the mark's removal) goes; a replaced thread's mark goes with it. A mark that
+        cannot be written or removed is the safe side: the session then opens read-only
+        after a service restart, and a mark that stays is not asked while the thread works.
+        """
+        threads = self.ctx.threads
+        if mode == "start":
+            # an ephemeral thread is never resumed, so it needs no mark
+            self._marked = not ephemeral and await asyncio.to_thread(
+                threads.mark, self.native_id
+            )
+        else:
+            self._marked = False
+            if mode == "resume":
+                await asyncio.to_thread(threads.clear, self.native_id)
+        if replaced is not None:
+            await asyncio.to_thread(threads.clear, replaced)
+
     def _thread_started_again(self, previous: str | None, nothing_lost: bool) -> None:
         """A new thread took the place of one that Codex has no record of (N1).
 
@@ -511,8 +545,8 @@ class CodexSession:
             "not had one, so the thread could not be resumed. A new thread was started "
             "in its place; nothing was lost."
             if nothing_lost
-            else "Codex holds no record of this session's thread: it had no turn, or it "
-            "was deleted. A new thread was started in its place, without any earlier "
+            else "Codex holds no record of this session's thread, and no turn of it was "
+            "confirmed. A new thread was started in its place, without any earlier "
             "conversation."
         )
         self._emit(
@@ -725,6 +759,7 @@ class CodexSession:
             if not turn_id:
                 raise AdapterError("Codex started a turn without an ID")
             self._turn_confirmed = True
+            self._first_turn_reported()
             self._note_turn(turn_id)
             return turn_id
 
@@ -830,6 +865,12 @@ class CodexSession:
 
     # -- turns
 
+    def _first_turn_reported(self) -> None:
+        """Codex reported a turn of the thread, so it has its record: the mark goes (N1)."""
+        if self._marked:
+            self._marked = False
+            self._spawn(asyncio.to_thread(self.ctx.threads.clear, self.native_id))
+
     def _note_turn(self, turn_id: str) -> None:
         """The answer of ``turn/start`` names the turn; ``turn/started`` announces it."""
         if turn_id and self.turn_id is None and turn_id not in self._announced:
@@ -842,6 +883,7 @@ class CodexSession:
             return
         self._announced.add(turn_id)
         self._turn_confirmed = self._turn_asked = True
+        self._first_turn_reported()
         self.turn_id = turn_id
         self._turn_over.clear()
         self._emit(
