@@ -662,7 +662,7 @@ class CodexSession:
     ) -> None:
         """ADR 0002, section 6: what of the user's runtime configuration applies.
 
-        Only the adapter can read it, so the adapter makes this notice. It lists the
+        Only the adapter can read it, so the adapter makes this notice (ADR 0005, point 7). It lists the
         layers, the MCP servers the configuration names and the ones the runtime reports
         loaded (``loaded``, None if it did not say), and says what "Studio configuration
         only" leaves in force.
@@ -705,7 +705,10 @@ class CodexSession:
         }
         self._emit(
             "notice",
-            raw=[{"method": "config/read", "result": _config_summary(config_read)}],
+            raw=[
+                *self._marker("runtime-config"),
+                {"method": "config/read", "result": _config_summary(config_read)},
+            ],
             data=data,
         )
 
@@ -1548,7 +1551,7 @@ class CodexSession:
         self.items = {i: it for i, it in self.items.items() if it.completed}
         if link.planned:
             # a stop closed the process and the output ended before Codex reported the
-            # turn's end: the adapter reports it, as ADR 0002, section 3, says
+            # turn's end: the adapter reports it, which only it can (ADR 0005, point 7)
             if self.turn_id is not None:
                 self._end_turn(self.turn_id, "interrupted", None, marker)
             self._turn_over.set()

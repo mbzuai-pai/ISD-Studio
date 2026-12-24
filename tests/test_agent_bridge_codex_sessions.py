@@ -219,6 +219,8 @@ async def test_studio_configuration_only_switches_the_users_servers_off(
         assert notice.data["code"] == "runtime-config"
         assert notice.data["studio_config_only"] == "partial"
         assert notice.data["mcp_servers"] == ["docs", "maps"]
+        # the adapter's own event, not one of the core's, whose ``raw`` is empty
+        assert notice.raw[0] == {"adapter": "codex", "event": "runtime-config"}
         # what the runtime reports it loaded, not only what its configuration names
         assert [e["name"] for e in notice.data["mcp_loaded"]] == ["isd", "docs", "maps"]
         # S9: it says what is switched off and that the rest of config.toml may still apply

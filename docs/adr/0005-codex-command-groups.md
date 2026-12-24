@@ -1,13 +1,26 @@
-# ADR 0005: Finding, recording and ending the process groups of a Codex app-server
+# ADR 0005: Process groups of a Codex app-server, and two events that an adapter makes
 
 - **Status:** Proposed
 - **Date:** 2026-12-11
 - **Issue:** #100 (A04)
-- **Supersedes:** three sentences of ADR 0002, all in its section 3, and nothing else of it:
+- **Supersedes:** seven texts of ADR 0002, in its sections 3 and 9, and nothing else of it:
   - [ADR 0002](0002-agent-adapter-interface.md), section 3, where a command's group comes from: "A command's group comes from the `processId` on its `item/started` when that has one; otherwise from a scan of the app-server's descendants after an `accept`, repeated until the command is found." Points 1 and 2 below replace it: the `processId` is never read as a process, and the scan finds every group below the app-server.
   - [ADR 0002](0002-agent-adapter-interface.md), section 3, what is recorded: "The bridge records in the data directory each runtime's process ID and start time and, for Codex, the process group of each command in progress." Point 2 below replaces it: the runtime's ID and start time are recorded as before, and so is every group below the app-server, as a command or a helper.
   - [ADR 0002](0002-agent-adapter-interface.md), section 3, under **Stopping a Codex turn**, step 2: "If a `commandExecution` item has started, has not completed and had no approval request pending at the stop, its command is running, whether or not its `processId` is known." Point 6 below replaces it: only a command of the turn being stopped counts, and not one the bridge refused.
-- **Related:** [ADR 0002](0002-agent-adapter-interface.md), section 3 (process lifetime and stopping a Codex turn). This record settles two items of the "Unproven" sentence of that section, on macOS: what a `commandExecution` item's `processId` is (the Context and point 1) and how an approved command's group is found (point 2).
+  - [ADR 0002](0002-agent-adapter-interface.md), section 3, who ends the turn after a planned exit. Point 7 below replaces it: the adapter does.
+    ```
+    After a stop that closed the app-server, if the runtime has not reported the turn's end by the time its output ends, that is, once the adapter has read the app-server's output to the end, the core emits `turn.ended` with `status: "interrupted"` itself (section 9).
+    ```
+  - [ADR 0002](0002-agent-adapter-interface.md), section 9, whose variant the table's rows name: "Adapters also emit `notice` and `turn.ended`; for those kinds each row names the core's own variant:" Point 7 below replaces it: the table's one row of each of those two kinds is made by the adapter.
+  - [ADR 0002](0002-agent-adapter-interface.md), section 9, the table's row for the runtime-configuration notice. Point 7 below replaces it: the adapter makes the notice.
+    ```
+    | `notice`, `code: "runtime-config"` | At session start: what of the user's runtime configuration applies (section 6). |
+    ```
+  - [ADR 0002](0002-agent-adapter-interface.md), section 9, the table's row for the interrupted turn's end. Point 7 below replaces it: the adapter makes it after a stop, and the core after a service crash.
+    ```
+    | `turn.ended`, `status: "interrupted"` | A stop closed the runtime's process, and its output ended before it reported the turn's end (section 3, and Claude Code's Windows fallback in section 10); or a service crash left a turn open in the event log, when the session is next opened (section 11). |
+    ```
+- **Related:** [ADR 0002](0002-agent-adapter-interface.md), section 3 (process lifetime and stopping a Codex turn) and sections 6 and 9 (the runtime-configuration notice and the events). This record settles two items of the "Unproven" sentence of that section, on macOS: what a `commandExecution` item's `processId` is (the Context and point 1) and how an approved command's group is found (point 2).
 - **Evidence:** [what A04 measured on Codex 0.160.1](../development/agent-runtimes.md#what-a04-measured-on-codex-01601), which gives the method and what it does not cover; a run of the adapter against Codex 0.160.1 on macOS on 2026-12-12 by a reader who had not written it, which found what points 3 and 6 now say; and a second run by that reader, 31 runs in all, which held the claim of point 2 and found the shell snapshot it names.
 
 ## Context
@@ -24,6 +37,8 @@ The first version of this ADR tied a group's record to its command's item and en
 
 It also showed that stdio MCP servers run as process groups of their own below the app-server, which a scan cannot tell from a command's group by what it sees.
 
+**Two events.** ADR 0002 has the core add two events that depend on what a runtime says: the notice at a session's start of what of the user's runtime configuration applies, and, after a stop that closed the runtime's process, the end of a turn that the runtime did not report. Building the Codex adapter showed that only the adapter can know either. It alone reads what the runtime reports it loaded, and it alone sees that the output ended before the turn's end was reported.
+
 ## Decision
 
 1. **No process record from `processId`.** The adapter never reads a `commandExecution` item's `processId` as a process ID or a group ID. It passes it to no signal, no probe and no record. The events `command.started` and `command.ended` carry it only as `codex_process_id`, named so that no reader takes it for a process ID.
@@ -37,6 +52,11 @@ It also showed that stdio MCP servers run as process groups of their own below t
     - A close of the session ends every recorded group that is still alive and passes the checks, after the app-server has exited, and says in a notice which it could not end.
     - An end of the app-server that nobody asked for leaves the recorded groups alone and names the ones still alive in a notice.
     - When the adapter cannot vouch that a command ended (a group whose leader cannot be read, a group that failed a check), it says so in the notice. It does not report it ended.
+7. **The adapter of the session's runtime makes the two events that only it can know.** This is for every adapter, not for Codex alone, since the reason is the same for each. Nothing about Claude Code was measured for it.
+    - The `notice` with `code: "runtime-config"`, at session start: what of the user's runtime configuration applies (ADR 0002, section 6), with what the runtime reports it loaded.
+    - The `turn.ended` with `status: "interrupted"` after a planned exit: a stop closed the runtime's process, and its output ended before it reported the turn's end. The adapter emits it once it has read the output to the end (ADR 0002, section 3, and Claude Code's Windows fallback in section 10).
+
+    Each carries the adapter's marker in `raw` (`{"adapter": "codex", "event": ...}`), beside the provider message it was made from where there is one, so neither is taken for an event of the core's, whose `raw` is empty. Adapters also emit `notice` and `turn.ended` for other things, as before. The core passes the two on and adds none of its own for the same moment. It still makes `turn.ended` with `status: "interrupted"` for a turn that a service crash left open in the event log, when the session is next opened (ADR 0002, section 11). Section 6 of ADR 0002 says that the bridge emits the notice; that stands, since an adapter is part of the bridge.
 
 ## Consequences
 
@@ -45,6 +65,7 @@ It also showed that stdio MCP servers run as process groups of their own below t
 - **A later build.** A Codex build may make `processId` usable. A change that reads it, or that takes a command's group from anywhere else, needs a new measurement and a new ADR; it is not a quiet change of the adapter.
 - **A process that leaves the tree is not found.** A command's child that starts a session of its own (`setsid`) leaves the app-server's tree before the first look, is in no recorded group and outlives the close of the session. One such child did on macOS; a `nohup sleep ... &` child did not, because Codex 0.160.1 ended it itself when its command ended. Ending it would take something other than process groups, and this record does not decide one.
 - **A helper is ended with the session.** An MCP server's group, found while no command ran, is ended by a close like a command's, though Codex started it, not a command. It is the app-server's child; ending the app-server's whole tree is what a close of a session is.
+- **The core makes neither event at a session's start or after a stop.** The issue that builds it passes the adapter's on, and the Claude Code adapter (A05) makes both as Codex's does.
 - On Windows there are no groups: the scan returns nothing and the job object of each runtime holds what it started ([agent-runtimes](../development/agent-runtimes.md#what-the-process-layer-chose-a04)). An end of the app-server that nobody asked for closes the job there, which ends what it started; the adapter does it (a stop of a process that has exited only closes the job), and a unit test with a stand-in for the job checks that it is asked. It has not run on Windows.
 
 ## Alternatives
@@ -53,10 +74,11 @@ It also showed that stdio MCP servers run as process groups of their own below t
 - **Use it as a hint that the scan confirms.** The scan runs anyway; the hint adds a path that no build was shown to need.
 - **End a command's record at its `item/completed`** (this ADR's first version). On 0.160.1 a command outlives its turn, so the record of a command that is still running would be gone.
 - **One scan for each command.** Two commands at once would be looked for twice, and each scan would take the other's group for its own.
+- **The core makes the two events from what an adapter returns.** `start` and `resume` would return what the runtime reports it loaded, and the adapter would need a way to say that the output ended before the turn's end was reported. The core would add nothing that the adapter does not know, for more interface, and an end of turn made on its side could reach the stream out of order with the provider's last messages, which the adapter reads.
 
 ## Open questions
 
-- Linux and Windows: none of this has run there. This ADR becomes Accepted in a later pull request, after the adapter has run on both.
+- Linux and Windows: no real Codex has run there. What this record says of Codex was measured on macOS.
 - Other Codex builds: the adapter accepts `>=0.160.1,<0.161.0`. 0.177.0, the newest, was not run.
 - How long a command runs before its group is recorded, on Linux and Windows. On macOS it is measured (the consequence above).
 - Whether the helper rule names MCP servers right when a server is started lazily at its first tool call, in the middle of a command.
