@@ -116,7 +116,7 @@ test.describe("in the shell", () => {
 		await expect(tip(page)).toHaveCount(0);
 	});
 
-	test("focus that a closing sheet or menu hands back opens no tooltip; focus that a key brings does", async ({
+	test("focus that a closing sheet hands back opens no tooltip; focus that a key brings does", async ({
 		page,
 	}) => {
 		/** Longer than a tooltip takes to open. */
