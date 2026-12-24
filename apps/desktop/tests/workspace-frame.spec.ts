@@ -45,10 +45,15 @@ const style = (
 	page: Page,
 	name: Parameters<typeof region>[1],
 	property: string,
+	pseudo?: "::before",
 ) =>
 	region(page, name)
 		.first()
-		.evaluate((el, p) => getComputedStyle(el).getPropertyValue(p), property);
+		.evaluate(
+			(el, [p, pseudo]) =>
+				getComputedStyle(el, pseudo || null).getPropertyValue(p),
+			[property, pseudo ?? ""] as const,
+		);
 
 test.describe("the five windows of the table", () => {
 	for (const w of FIVE_WINDOWS) {
@@ -204,16 +209,18 @@ test.describe("grounds, surfaces and hairlines", () => {
 				["dock", "top"],
 			];
 			for (const [name, side] of edges) {
+				// The status bar's is drawn over the bar, whose 24 px are its items'.
+				const over = name === "status" ? "::before" : undefined;
 				expect(
-					await style(page, name, `border-${side}-width`),
+					await style(page, name, `border-${side}-width`, over),
 					`${name} ${side}`,
 				).toBe("1px");
 				expect(
-					await style(page, name, `border-${side}-color`),
+					await style(page, name, `border-${side}-color`, over),
 					`${name} ${side}`,
 				).toBe(line);
 				expect(
-					await style(page, name, `border-${side}-style`),
+					await style(page, name, `border-${side}-style`, over),
 					`${name} ${side}`,
 				).toBe("solid");
 			}

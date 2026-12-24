@@ -85,7 +85,7 @@ export function TopBar({
 			data-region="topbar"
 			data-tauri-drag-region
 			aria-label="Top bar"
-			className="flex min-w-0 items-center gap-2 border-b border-line bg-ink px-2"
+			className="flex min-w-0 items-center gap-2 border-b border-line bg-ink px-(--region-inset)"
 			style={{ height: topbar.height }}
 		>
 			<div className="flex min-w-0 shrink-0 items-center">

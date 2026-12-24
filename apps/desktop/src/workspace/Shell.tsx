@@ -16,7 +16,6 @@ import type { MenuEntry } from "@/design-system/components";
 import { focusWithRing } from "@/design-system/focus";
 import { detectPlatform, matchesShortcut } from "@/design-system/shortcuts";
 import { cn } from "@/lib/utils";
-import { clearanceOf } from "./clearance";
 import {
 	type SheetName,
 	type ShellApi,
@@ -186,6 +185,15 @@ function useStoredLayout(
 	}, [storage]);
 	return { stored: current.layout, update, commit, cancel, reset };
 }
+
+/**
+ * What the two rows beside the dock's divider (the canvas's last and the dock's header) keep above and below their contents, so
+ * that no control is within 4 px of its centre with a fine pointer and 12 px with a coarse one; half of the 1 px line is on
+ * each side. With a fine pointer the rows are high enough already and nothing moves when the dock opens. A viewer's last row
+ * says `py-(--divider-room)`; without a dock below it that is nothing.
+ */
+const DIVIDER_ROOM =
+	"[--divider-room:3.5px] pointer-coarse:[--divider-room:11.5px]";
 
 export function Shell({
 	projectKey,
@@ -745,17 +753,7 @@ export function Shell({
 				modal("sidebar")
 					? { ...sheetOffsets, left: shown.rail.width, width: sidebar.width }
 					: sidebar.placement === "docked"
-						? {
-								width: sidebar.width,
-								// Its right edge is its own divider's; with the agent panel on the left its left edge is the agent panel's.
-								...clearanceOf({
-									start:
-										agent.side === "left" &&
-										agent.placement === "docked" &&
-										shown.band !== "narrow",
-									end: true,
-								}),
-							}
+						? { width: sidebar.width }
 						: undefined
 			}
 		>
@@ -774,7 +772,7 @@ export function Shell({
 			/>
 			<div
 				data-region-body
-				className="focus-room min-h-0 flex-1 overflow-y-auto"
+				className="focus-room min-h-0 flex-1 overflow-y-auto px-0"
 			>
 				{sidebarView.render()}
 			</div>
@@ -798,11 +796,6 @@ export function Shell({
 	const agentOnLeft = agent.side === "left";
 	const agentDocked = agent.placement === "docked";
 
-	// The canvas and the dock keep clear of a divider's centre: 12 px on a side that has one.
-	const sidebarDocked = sidebar.placement === "docked";
-	const leftDivider =
-		sidebarDocked || (agentOnLeft && agentDocked && shown.band !== "narrow");
-	const rightDivider = !agentOnLeft && agentDocked && shown.band !== "narrow";
 	const dockDocked = dock.placement === "docked";
 
 	const agentDivider = agentDocked && shown.band !== "narrow" && (
@@ -832,14 +825,7 @@ export function Shell({
 				shown.band !== "narrow" &&
 					(agentOnLeft ? "border-r border-line" : "border-l border-line"),
 			)}
-			style={
-				shown.band === "narrow"
-					? undefined
-					: {
-							width: agent.width,
-							...clearanceOf({ start: !agentOnLeft, end: agentOnLeft }),
-						}
-			}
+			style={shown.band === "narrow" ? undefined : { width: agent.width }}
 		>
 			{!agentOnLeft && agentDivider}
 			<RegionHeader
@@ -892,11 +878,7 @@ export function Shell({
 							right: 0,
 							width: Math.min(inspector.width, win.width),
 						}
-					: {
-							width: inspector.width,
-							// Its divider is on its left edge; its right edge is the canvas's, whose clearance it inherits.
-							...clearanceOf({ start: inspector.placement === "docked" }),
-						}
+					: { width: inspector.width }
 			}
 		>
 			{inspector.placement === "docked" && (
@@ -930,7 +912,7 @@ export function Shell({
 			/>
 			<div
 				data-region-body
-				className="focus-room min-h-0 flex-1 overflow-y-auto"
+				className="focus-room min-h-0 flex-1 overflow-y-auto px-0"
 			>
 				{inspectorViews[0].render()}
 			</div>
@@ -949,8 +931,8 @@ export function Shell({
 			hidden={!dockOpenNow}
 			className={cn(
 				"flex min-h-0 flex-col bg-ink-2",
-				dock.placement === "docked" &&
-					"relative flex-none border-t border-line",
+				dockDocked && "relative flex-none border-t border-line",
+				dockDocked && DIVIDER_ROOM,
 				modal("dock") &&
 					"fixed inset-x-0 z-40 border-t border-line shadow-pop motion-safe:animate-in motion-safe:slide-in-from-bottom motion-safe:duration-150",
 			)}
@@ -961,14 +943,7 @@ export function Shell({
 							left: shown.rail.width,
 							height: dock.height,
 						}
-					: {
-							height: dock.height,
-							...clearanceOf({
-								start: leftDivider,
-								end: rightDivider,
-								top: dock.placement === "docked",
-							}),
-						}
+					: { height: dock.height }
 			}
 		>
 			{dock.placement === "docked" && (
@@ -1008,7 +983,7 @@ export function Shell({
 							"aria-labelledby": `dock-tab-${dockView.id}`,
 						}
 					: {})}
-				className="focus-room min-h-0 flex-1 overflow-y-auto"
+				className="focus-room min-h-0 flex-1 overflow-y-auto px-0"
 			>
 				{dockView.render()}
 			</div>
@@ -1103,12 +1078,10 @@ export function Shell({
 								aria-label="Canvas"
 								data-short={shown.canvas.short || undefined}
 								data-split={shown.splitOffered || undefined}
-								className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-ink-2"
-								style={clearanceOf({
-									start: leftDivider,
-									end: rightDivider,
-									bottom: dockDocked,
-								})}
+								className={cn(
+									"flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-ink-2",
+									dockDocked && DIVIDER_ROOM,
+								)}
 							>
 								<div className="flex min-h-0 min-w-0 flex-1 flex-col">
 									{canvas}

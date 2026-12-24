@@ -111,7 +111,7 @@ export function ShellPage() {
 						onClick={() =>
 							setProject((p) => (p === "alpha" ? "beta" : "alpha"))
 						}
-						className="inline-flex h-7 items-center rounded-md px-2 text-sm hover:bg-ink-3"
+						className="inline-flex h-7 min-w-(--target-min) items-center rounded-md px-1 text-sm hover:bg-ink-3"
 					>
 						{iconOnly
 							? project.slice(0, 1).toUpperCase()
@@ -146,18 +146,22 @@ export function ShellPage() {
 				}
 				canvas={
 					query.get("canvas") === "start" ? (
-						<p className="p-4 text-sm text-quiet">Stand-in Start: no viewer</p>
+						<p className="px-(--region-inset) py-3 text-sm text-quiet">
+							Stand-in Start: no viewer
+						</p>
 					) : (
 						<ViewerStandIn />
 					)
 				}
 				composerStrip={
-					<button
-						type="button"
-						className="h-8 w-full px-2 text-left text-sm text-quiet"
-					>
-						Stand-in composer strip
-					</button>
+					<div className="px-(--region-inset)">
+						<button
+							type="button"
+							className="h-8 w-full text-left text-sm text-quiet"
+						>
+							Stand-in composer strip
+						</button>
+					</div>
 				}
 				status={status}
 				attention={{ agent: "a request is waiting" }}

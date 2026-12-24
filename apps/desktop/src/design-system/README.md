@@ -36,7 +36,7 @@ documents disagree, the documents are right. The component kit is still in `src/
   it and the later, light, one wins. A light block inside a dark page works, with or without a project block.
 - Names the document does not give, chosen here and easy to change in one place: `--chart-1` to `--chart-6` (chart slots),
   `--font-size-*`, `--leading-*`, `--measure-prose`, `--radius-menu`, `--space-unit`, `--control-min-height`, `--control-min-height-sm`,
-  `--row-min-height`, `--tab-min-height`, `--target-min`, `--motion-duration`, `--motion-ease`, `--focus-width` and `--focus-offset`. The
+  `--row-min-height`, `--tab-min-height`, `--target-min`, `--region-inset`, `--motion-duration`, `--motion-ease`, `--focus-width` and `--focus-offset`. The
   four `-min-height` sizes are minimums, as `--target-min` is: use them as `min-height`, so that a row grows with a person's text-spacing
   settings (design system section 5.4, WCAG 1.4.12).
 - The shell sizes `--topbar-height`, `--sidebar-rail` and `--sidebar-width` still hold version 1's values; the document's 40, 48 and 248 arrive with the shell.

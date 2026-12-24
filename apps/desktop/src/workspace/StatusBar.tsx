@@ -22,7 +22,7 @@ export type StatusItem = {
 	onActivate?: () => void;
 };
 
-const GAP = 4;
+const GAP = 8;
 
 function name(item: StatusItem) {
 	return item.count === undefined ? item.label : `${item.label}, ${item.count}`;
@@ -42,7 +42,7 @@ function Body({ item, iconsOnly }: { item: StatusItem; iconsOnly: boolean }) {
 }
 
 const itemClass =
-	"inline-flex h-full shrink-0 items-center gap-1.5 whitespace-nowrap rounded-sm px-1.5 text-xs text-quiet hover:bg-ink-3 hover:text-chalk";
+	"inline-flex h-full shrink-0 items-center gap-1.5 whitespace-nowrap rounded-sm px-1 text-xs text-quiet hover:bg-ink-3 hover:text-chalk";
 
 export function StatusBar({
 	items,
@@ -115,7 +115,9 @@ export function StatusBar({
 			data-region="status"
 			data-icons-only={iconsOnly || undefined}
 			aria-label="Status bar"
-			className="relative flex min-w-0 items-stretch overflow-hidden border-t border-line bg-ink px-1"
+			// Its items are as high as the bar, 24 px, which is the least a target may be. So the bar's rule is drawn over its top
+			// edge and takes no height from them; it is a border, which forced colours keep.
+			className="relative flex min-w-0 items-stretch overflow-hidden bg-ink px-(--region-inset) before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:border-t before:border-line"
 			style={{ height: 24 }}
 		>
 			<div

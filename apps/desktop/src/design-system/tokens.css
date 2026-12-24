@@ -76,8 +76,13 @@
 	--control-min-height: 32px;
 	--control-min-height-sm: 28px;
 	--row-min-height: 28px; /* Explorer and History */
-	--tab-min-height: 36px; /* tab strips */
+	--tab-min-height: 36px; /* tab strips, and with them the first row of every region, its rule included */
 	--target-min: 24px; /* pointer targets, a close or remove button around a smaller glyph included */
+
+	/* The shell's grid (section 4): text and the outermost controls of a region start and end this far from its sides, in every
+	   row. It is on the row that draws the rule or the background, so that those still run to the region's edges. It is also
+	   the distance a control keeps from the centre of a divider at a region's side. */
+	--region-inset: 12px; /* named here */
 
 	/* Motion: 150 ms ease-out for state changes. prefers-reduced-motion turns every animation and transition off. */
 	--motion-duration: 150ms; /* named here */

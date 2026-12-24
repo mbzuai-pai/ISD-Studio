@@ -5,7 +5,6 @@
 import { Ellipsis, X } from "lucide-react";
 import { DropdownMenu, type MenuEntry } from "@/design-system/components";
 import { cn } from "@/lib/utils";
-import { clearTop, clearX } from "./clearance";
 import { type Sizable, sizeOf } from "./layout";
 import type { View } from "./views";
 
@@ -28,7 +27,6 @@ export type RegionHeaderProps = {
 	viewEntries?: readonly MenuEntry[];
 	/** A close button, for a region that lies over the main region. */
 	onClose?: () => void;
-	/** Keep this far from the divider's edge: the first control is never within 12 px of its centre. */
 	className?: string;
 };
 
@@ -81,11 +79,12 @@ export function RegionHeader({
 		<div
 			data-slot="region-header"
 			className={cn(
-				"flex min-h-8 shrink-0 items-center gap-1 border-b border-line text-sm",
+				// The first row of every region: as high as a tab strip with its rule, so that neighbours' rules meet as one line.
+				"flex min-h-(--tab-min-height) shrink-0 items-center gap-1 border-b border-line px-(--region-inset) text-sm",
+				// The dock's header has the dock's divider above it.
+				region === "dock" && "py-(--divider-room)",
 				className,
 			)}
-			// The rule runs to the region's edge; what is in the header keeps clear of the dividers round it.
-			style={{ ...clearX(6), ...clearTop(4), paddingBottom: 4 }}
 		>
 			{tabs ? (
 				<div
@@ -120,10 +119,13 @@ export function RegionHeader({
 								event.preventDefault();
 							}}
 							className={cn(
-								"relative min-h-6 rounded-sm px-2 text-chalk hover:bg-ink-3",
+								// The first tab's words start on the region's inset, over the words of the rows below; its well is the same
+								// round its words as every tab's, and the part of it that lies outside the inset takes no press.
+								"relative isolate min-h-(--target-min) rounded-sm px-2 first:pl-0",
+								"before:pointer-events-none before:absolute before:inset-0 before:-z-10 before:rounded-sm hover:before:bg-ink-3 first:before:-left-2",
 								view.id === current
-									? "font-medium after:absolute after:inset-x-1.5 after:-bottom-1 after:h-0.5 after:bg-select forced-colors:after:bg-[Highlight]"
-									: "text-quiet",
+									? "font-medium text-chalk after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:bg-select first:after:left-0 forced-colors:after:bg-[Highlight]"
+									: "text-quiet hover:text-chalk",
 							)}
 						>
 							{view.title}
@@ -131,7 +133,7 @@ export function RegionHeader({
 					))}
 				</div>
 			) : (
-				<h2 className="min-w-0 flex-1 truncate px-1.5 text-sm font-medium">
+				<h2 className="min-w-0 flex-1 truncate text-sm font-medium">
 					{views.find((v) => v.id === current)?.title ?? name}
 				</h2>
 			)}

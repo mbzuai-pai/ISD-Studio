@@ -1,0 +1,251 @@
+import { expect, type Page, test } from "@playwright/test";
+import {
+	box,
+	DEV,
+	FIVE_WINDOWS,
+	gridOf,
+	MOD,
+	openShell,
+	region,
+	settle,
+	toggle,
+} from "./shell-page";
+
+// The look of the shell's frame, measured (docs/design/design-system.md, section 4, "One grid for every region"): one inset at both sides of every region, the
+// header's words over the body's, the first rows' rules as one line, rows whose contents are centred, and targets of 24 px.
+test.use({ baseURL: DEV });
+
+const INSET = 12;
+const FIRST_ROW = 36;
+const TARGET = 24;
+
+type Band = (typeof FIVE_WINDOWS)[number]["band"];
+type State = [name: string, open: (page: Page) => Promise<unknown>];
+
+const press = async (page: Page, ...names: Parameters<typeof toggle>[1][]) => {
+	for (const name of names) await toggle(page, name).click();
+};
+/** Everything closed that can be closed, then everything open that can be open at once, then each sheet. */
+const STATES: Record<Band, State[]> = {
+	wide: [
+		["as it opens", async () => undefined],
+		["all closed", (page) => press(page, "sidebar", "agent")],
+		["all open", (page) => press(page, "dock", "inspector")],
+	],
+	medium: [
+		["as it opens", async () => undefined],
+		["all closed", (page) => press(page, "agent")],
+		["all open", (page) => press(page, "dock", "inspector")],
+		["the sidebar's sheet", (page) => press(page, "sidebar")],
+	],
+	narrow: [
+		["the canvas", async () => undefined],
+		["the agent panel", (page) => page.keyboard.press(`${MOD}+Shift+A`)],
+		["the sidebar's sheet", (page) => press(page, "sidebar")],
+		["the dock's sheet", (page) => press(page, "dock")],
+		["the inspector's sheet", (page) => press(page, "inspector")],
+	],
+};
+
+/** What is wrong with the grid of the page as it is drawn now; nothing, when it is as the document says. */
+async function wrong(page: Page): Promise<string[]> {
+	const out: string[] = [];
+	const say = (where: string, what: string, is: number, not: number) =>
+		out.push(`${where}: ${what} ${Math.round(is * 10) / 10}, not ${not}`);
+	const near = (a: number, b: number) => Math.abs(a - b) <= 0.5;
+	const regions = (await gridOf(page)).filter((r) => r.name !== "rail");
+	expect(regions.length).toBeGreaterThanOrEqual(3);
+	const inspector = await box(page, "inspector");
+	const pushes =
+		inspector !== null &&
+		(await region(page, "inspector").evaluate(
+			(el) => !el.matches('[data-over], [role="dialog"]'),
+		));
+
+	// The first rows of the regions side by side end in one line.
+	const canvasTop = 40;
+	for (const r of regions) {
+		if (r.name === "topbar" || r.name === "status") continue;
+		if (!near(r.firstRow, FIRST_ROW))
+			say(r.name, "its first row is", r.firstRow, FIRST_ROW);
+		if (
+			["sidebar", "canvas", "agent"].includes(r.name) &&
+			!near(r.firstRule, canvasTop + FIRST_ROW)
+		)
+			say(r.name, "its first rule is at", r.firstRule, canvasTop + FIRST_ROW);
+	}
+
+	for (const r of regions) {
+		const rows = Math.max(...r.held.map((h) => h.row)) + 1;
+		for (let n = 0; n < rows; n++) {
+			const held = r.held.filter((h) => h.row === n);
+			const where = `${r.name}, row ${n + 1}`;
+			if (held.length === 0) continue;
+			for (const h of held)
+				if (h.control && (h.width < TARGET - 0.1 || h.height < TARGET - 0.1))
+					out.push(
+						`${where}: ${h.what} is ${h.width} × ${h.height}, less than ${TARGET}`,
+					);
+			// Both sides. The status bar ends where its items end; the body of a viewer ends at an inspector that pushes it.
+			const left = Math.min(...held.map((h) => h.left));
+			if (!near(left, INSET)) say(where, "it starts at", left, INSET);
+			const right = Math.min(...held.map((h) => h.right));
+			const end =
+				INSET +
+				(pushes && r.name === "canvas" && n === 1
+					? (inspector?.width ?? 0)
+					: 0);
+			if (r.name === "status" ? right < end - 0.5 : !near(right, end))
+				say(where, "it ends at", right, end);
+			// Each line of a region starts on the inset: a line is what stands beside each other.
+			const lines = new Map<number, typeof held>();
+			for (const h of held) {
+				const middle = h.top + h.height / 2;
+				const key = [...lines.keys()].find((k) => Math.abs(k - middle) < 8);
+				if (key === undefined) lines.set(middle, [h]);
+				else lines.get(key)?.push(h);
+			}
+			for (const line of lines.values()) {
+				const first = line.reduce((a, b) => (b.left < a.left ? b : a));
+				// A line that is set to the right starts where it starts.
+				if (first.left < 60 && !near(first.left, INSET))
+					say(where, `${first.what} starts at`, first.left, INSET);
+			}
+			// The words of the header, of the body and of the last row have one left edge.
+			if (r.name !== "topbar" && r.name !== "status") {
+				const words = held.flatMap((h) => (h.words === null ? [] : [h.words]));
+				const from = Math.min(...words);
+				if (words.length > 0 && !near(from, INSET))
+					say(where, "its words start at", from, INSET);
+			}
+			// A row of one line has its contents in the middle.
+			if (lines.size === 1)
+				for (const h of held)
+					if (Math.abs(h.above - h.below) > 1.1)
+						out.push(
+							`${where}: ${h.what} has ${h.above} above it and ${h.below} below`,
+						);
+		}
+	}
+	return out;
+}
+
+for (const { width, height, band } of FIVE_WINDOWS)
+	for (const side of band === "wide"
+		? ([undefined, "left"] as const)
+		: [undefined])
+		for (const [name, open] of STATES[band])
+			test(`one grid at ${width} × ${height}, ${name}${side ? ", the agent panel on the left" : ""}`, async ({
+				page,
+			}) => {
+				await openShell(page, { width, height, agent: side });
+				await open(page);
+				await settle(page);
+				expect(await wrong(page)).toEqual([]);
+			});
+
+test("the rows round the dock's divider keep their height when the dock opens", async ({
+	page,
+}) => {
+	await openShell(page, { width: 1360, height: 860 });
+	const last = async () => {
+		const canvas = (await gridOf(page)).find((r) => r.name === "canvas");
+		const row = Math.max(...(canvas?.held ?? []).map((h) => h.row));
+		return (canvas?.held ?? [])
+			.filter((h) => h.row === row)
+			.map((h) => [h.what, h.above, h.below, h.height]);
+	};
+	const closed = await last();
+	expect(closed.length).toBeGreaterThanOrEqual(2);
+	await press(page, "dock");
+	await expect(region(page, "dock")).toBeVisible();
+	expect(await last()).toEqual(closed);
+});
+
+test("a row that has to grow for what it holds still keeps it off the divider", async ({
+	page,
+}) => {
+	await openShell(page, { width: 1360, height: 860 });
+	await press(page, "dock");
+	await expect(region(page, "dock")).toBeVisible();
+	// As a person's own text spacing does (WCAG 1.4.12): the rows' least heights are no longer enough.
+	const distances = await page.evaluate(() => {
+		const divider = document
+			.querySelector('[data-region-divider="dock"]')
+			?.getBoundingClientRect();
+		const line = divider ? divider.y + divider.height / 2 : 0;
+		const above = [...document.querySelectorAll("button")].find(
+			(b) => b.textContent === "Stand-in selection control",
+		) as HTMLElement;
+		const below = document.querySelector(
+			'[data-region="dock"] [role="tab"]',
+		) as HTMLElement;
+		for (const el of [above, below]) el.style.minHeight = "40px";
+		return [
+			line - above.getBoundingClientRect().bottom,
+			below.getBoundingClientRect().top - line,
+		];
+	});
+	for (const distance of distances) expect(distance).toBeGreaterThanOrEqual(4);
+});
+
+test.describe("with a coarse pointer", () => {
+	test.use({ hasTouch: true });
+	test("the rows round the dock's divider grow, and their contents stay in the middle", async ({
+		page,
+	}) => {
+		await openShell(page, { width: 1360, height: 860 });
+		await press(page, "dock");
+		await expect(region(page, "dock")).toBeVisible();
+		const grid = await gridOf(page);
+		const dock = grid.find((r) => r.name === "dock");
+		const canvas = grid.find((r) => r.name === "canvas");
+		// 24 px for the control, 12 above and below it less half a line, and the rule.
+		expect(dock?.firstRow).toBe(48);
+		const last = Math.max(...(canvas?.held ?? []).map((h) => h.row));
+		for (const h of [
+			...(dock?.held ?? []).filter((h) => h.row === 0),
+			...(canvas?.held ?? []).filter((h) => h.row === last),
+		])
+			expect(Math.abs(h.above - h.below), h.what).toBeLessThanOrEqual(1.1);
+		// The regions side by side have no divider above their first rows: those are as high as ever.
+		for (const name of ["sidebar", "canvas", "agent"])
+			expect(grid.find((r) => r.name === name)?.firstRow, name).toBe(FIRST_ROW);
+	});
+});
+
+for (const [width, height] of [
+	[960, 1080],
+	[900, 640],
+	[720, 900],
+] as const)
+	test(`behind a sheet everything is dimmed, at ${width} × ${height} with the dock open too`, async ({
+		page,
+	}) => {
+		await openShell(page, { width, height });
+		if (width >= 868) await press(page, "dock");
+		await press(page, "sidebar");
+		await settle(page);
+		const bright = await page.evaluate(() => {
+			const sheet = document.querySelector('[role="dialog"]');
+			const scrim = document.querySelector('[data-slot="scrim"]');
+			const s = scrim?.getBoundingClientRect();
+			if (!sheet || !scrim || !s) return ["no sheet"];
+			const edge = sheet.getBoundingClientRect().right;
+			const out: string[] = [];
+			let looked = 0;
+			for (const el of document.querySelectorAll(
+				'[data-region="canvas"] *, [data-region="dock"] *, [data-region="agent"] *',
+			)) {
+				const b = el.getBoundingClientRect();
+				const x = (Math.max(b.left, edge) + b.right) / 2;
+				const y = (b.top + b.bottom) / 2;
+				if (b.width === 0 || x <= edge || y >= s.bottom) continue;
+				looked++;
+				if (document.elementFromPoint(x, y) !== scrim)
+					out.push(el.outerHTML.slice(0, 80));
+			}
+			return looked > 20 ? out : [`looked at ${looked} only`];
+		});
+		expect(bright).toEqual([]);
+	});

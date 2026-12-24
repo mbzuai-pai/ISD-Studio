@@ -212,3 +212,145 @@ export async function resizeTo(page: Page, width: number, height: number) {
 			),
 	);
 }
+
+/** One thing a region holds, measured from the region's own inner edges (inside its hairlines), in CSS px. */
+export type Held = {
+	what: string;
+	/** Which of the region's rows it is in, from the top: the header, what is between, and the last row. */
+	row: number;
+	control: boolean;
+	left: number;
+	right: number;
+	/** From the region's edge to the first letter; null when it has no words, or has an edge of its own round them. */
+	words: number | null;
+	top: number;
+	width: number;
+	height: number;
+	/** From the row's inner edges to the thing's, above and below. */
+	above: number;
+	below: number;
+};
+export type RegionGrid = {
+	name: string;
+	/** Where the rule under the region's first row ends, from the top of the window; and that row's height with its rule. */
+	firstRule: number;
+	firstRow: number;
+	held: Held[];
+};
+
+/**
+ * What each region holds and how far it is from the region's edges, read from what is drawn: controls by their box, words that
+ * are in no control by the box they may fill. It knows no class and no variable of the frame, so it cannot agree with a mistake.
+ */
+export async function gridOf(page: Page): Promise<RegionGrid[]> {
+	return page.evaluate(() => {
+		const CONTROL =
+			'button, input, textarea, select, a[href], [role="tab"], [role="option"]';
+		const seen = (el: Element) => {
+			const b = el.getBoundingClientRect();
+			return (
+				b.width > 0 &&
+				b.height > 0 &&
+				getComputedStyle(el).visibility !== "hidden" &&
+				!el.closest("[inert]")
+			);
+		};
+		const px = (v: string) => Number.parseFloat(v) || 0;
+		// Scrolled out of sight: its middle is outside a part that clips it.
+		const clipped = (el: Element) => {
+			const b = el.getBoundingClientRect();
+			const middle = (b.top + b.bottom) / 2;
+			for (let up = el.parentElement; up; up = up.parentElement) {
+				if (getComputedStyle(up).overflowY === "visible") continue;
+				const c = up.getBoundingClientRect();
+				if (middle < c.top || middle > c.bottom) return true;
+			}
+			return false;
+		};
+		const inner = (el: Element) => {
+			const b = el.getBoundingClientRect();
+			const s = getComputedStyle(el);
+			return {
+				left: b.left + px(s.borderLeftWidth),
+				right: b.right - px(s.borderRightWidth),
+				top: b.top + px(s.borderTopWidth),
+				bottom: b.bottom - px(s.borderBottomWidth),
+			};
+		};
+		const out: RegionGrid[] = [];
+		for (const region of document.querySelectorAll<HTMLElement>(
+			"[data-region]",
+		)) {
+			if (!seen(region)) continue;
+			const own = (el: Element) => el.closest("[data-region]") === region;
+			const box = inner(region);
+			const all = [...region.querySelectorAll<HTMLElement>("*")].filter(
+				(el) => own(el) && seen(el) && !clipped(el),
+			);
+			// The rows are what the region's full-width rules divide it into.
+			const wide = (el: Element) =>
+				el.getBoundingClientRect().width >= box.right - box.left - 1;
+			const lines = all
+				.filter((el) => wide(el))
+				.flatMap((el) => {
+					const s = getComputedStyle(el);
+					const b = el.getBoundingClientRect();
+					return [
+						...(px(s.borderBottomWidth) > 0 ? [b.bottom] : []),
+						...(px(s.borderTopWidth) > 0 ? [b.top + 1] : []),
+					];
+				})
+				.filter((y) => y < box.bottom - 0.5 && y > box.top + 1)
+				.sort((a, b) => a - b)
+				.filter((y, i, a) => i === 0 || y - a[i - 1] > 1);
+			const held: Held[] = [];
+			for (const el of all) {
+				const control = el.matches(CONTROL);
+				if (!control) {
+					if (el.closest(CONTROL)) continue;
+					const words = [...el.childNodes].some(
+						(n) => n.nodeType === Node.TEXT_NODE && n.textContent?.trim(),
+					);
+					if (!words || el.closest("legend, .sr-only")) continue;
+				}
+				const b = el.getBoundingClientRect();
+				const s = getComputedStyle(el);
+				const pad = control
+					? { l: 0, r: 0 }
+					: { l: px(s.paddingLeft), r: px(s.paddingRight) };
+				const middle = (b.top + b.bottom) / 2;
+				const first = [...document.createTreeWalker(el, 4).root.childNodes]
+					.concat(...[...el.children].map((c) => [...c.childNodes]))
+					.find((n) => n.nodeType === Node.TEXT_NODE && n.textContent?.trim());
+				const letters = document.createRange();
+				if (first) letters.selectNodeContents(first);
+				const row = lines.filter((y) => y <= middle).length;
+				const top = row === 0 ? box.top : lines[row - 1];
+				const bottom = (lines[row] ?? box.bottom + 1) - 1;
+				held.push({
+					what: `${el.tagName.toLowerCase()} "${(el.getAttribute("aria-label") ?? el.textContent ?? "").trim().slice(0, 28)}"`,
+					row,
+					control,
+					left: b.left + pad.l - box.left,
+					right: box.right - (b.right - pad.r),
+					words:
+						first && px(s.borderLeftWidth) === 0
+							? letters.getBoundingClientRect().left - box.left
+							: null,
+					top: b.top,
+					width: b.width,
+					height: b.height,
+					above: b.top - top,
+					below: bottom - b.bottom,
+				});
+			}
+			out.push({
+				name: region.dataset.region ?? "",
+				firstRule: lines[0] ?? box.bottom,
+				firstRow: (lines[0] ?? box.bottom) - box.top,
+				held,
+			});
+		}
+		return out;
+	});
+}

@@ -3,7 +3,6 @@
 // and whether it is short (the agent panel under 480 px of height, the canvas under 360).
 import { createContext, type ReactNode, useContext } from "react";
 import { cn } from "@/lib/utils";
-import { clearanceOf } from "./clearance";
 import type { Main, ShownLayout, StoredLayout } from "./layout";
 import type { ToggleState } from "./ToggleButton";
 
@@ -45,6 +44,9 @@ export function useShell(): ShellApi {
 /**
  * The body of a viewer: the part below its toolbar that shows the data. The inspector is drawn here, beside the body where
  * it pushes it and over it where it does not, so that it sits below the toolbar and above the selection bar.
+ *
+ * What a viewer draws may run to the body's edges; its text and its outermost controls keep `--region-inset` from them
+ * (docs/design/design-system.md, section 4, "One grid for every region"), which also keeps them clear of a divider there.
  */
 export function ViewerBody({
 	children,
@@ -53,19 +55,10 @@ export function ViewerBody({
 	children: ReactNode;
 	className?: string;
 }) {
-	const { shown, inspector } = useShell();
-	// A divider's centre has no other control within 12 px: beside an inspector that pushes, the body keeps that clear.
-	const pushed =
-		shown.inspector.placement === "docked" && shown.inspector.pushes;
+	const { inspector } = useShell();
 	return (
 		<div data-viewer-body className="relative flex min-h-0 min-w-0 flex-1">
-			<div
-				className={cn("min-h-0 min-w-0 flex-1", pushed && "pr-3", className)}
-				// Beside an inspector that pushes, this padding is the clearance: what is inside does not add the canvas's.
-				style={pushed ? clearanceOf({ end: false }) : undefined}
-			>
-				{children}
-			</div>
+			<div className={cn("min-h-0 min-w-0 flex-1", className)}>{children}</div>
 			{inspector}
 		</div>
 	);

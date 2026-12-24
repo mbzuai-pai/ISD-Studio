@@ -1208,8 +1208,9 @@ test.describe("the status bar", () => {
 					await more.boundingBox(),
 					await bar(page).boundingBox(),
 				];
-				expect((m?.x ?? 0) + (m?.width ?? 0), `${width}`).toBeGreaterThan(
+				expect((m?.x ?? 0) + (m?.width ?? 0), `${width}`).toBeCloseTo(
 					(b?.x ?? 0) + (b?.width ?? 0) - 12,
+					1,
 				);
 			}
 			expect(await windowScrolls(page), `${width}`).toEqual({ x: 0, y: 0 });

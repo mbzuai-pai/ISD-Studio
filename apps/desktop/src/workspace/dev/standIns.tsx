@@ -13,23 +13,32 @@ import {
 	Wrench,
 } from "lucide-react";
 import { useState } from "react";
-import { clearBottom, clearX } from "../clearance";
 import { useShell, ViewerBody } from "../context";
 import { InspectorToggle } from "../InspectorToggle";
 import type { StatusItem } from "../StatusBar";
 import type { View, ViewRegion, ViewRegistry } from "../views";
+
+/** A small control: 24 px high at least, as every pointer target is. */
+const CONTROL =
+	"min-h-(--target-min) rounded-sm border border-line-2 bg-ink-3 px-2 text-xs text-chalk";
+
+/**
+ * A row that is pressed. Its control starts on the region's inset, with its text, and keeps clear of a divider at the region's
+ * side; the row's background runs to the region's edges and shows while the pointer is on the control.
+ */
+const ROW = "px-(--region-inset) has-[button:hover]:bg-ink-3";
 
 const rows = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
 
 function Lines({ name, count = 40 }: { name: string; count?: number }) {
 	return (
 		<div data-stand-in={name}>
-			<p className="py-1 text-sm text-quiet" style={clearX(6)}>
+			<p className="px-(--region-inset) py-1 text-sm text-quiet">
 				Stand-in: {name}. It holds nothing; it is here to give the frame a view.
 			</p>
 			<ul>
 				{rows(count).map((i) => (
-					<li key={i} className="py-1 text-sm" style={clearX(6)}>
+					<li key={i} className="px-(--region-inset) py-1 text-sm">
 						{name} row {i}
 					</li>
 				))}
@@ -45,15 +54,15 @@ function ExplorerStandIn() {
 	const [opened, setOpened] = useState<string | null>(null);
 	return (
 		<div data-stand-in="Explorer">
-			<p className="py-1 text-sm text-quiet" style={clearX(6)}>
+			<p className="px-(--region-inset) py-1 text-sm text-quiet">
 				Stand-in: Explorer. A folder and some resources.
 			</p>
-			<div style={clearX(0)}>
+			<div className={ROW}>
 				<button
 					type="button"
 					aria-expanded={open}
 					onClick={() => setOpen((v) => !v)}
-					className="flex w-full items-center gap-1.5 rounded-sm px-1.5 py-1 text-left text-sm hover:bg-ink-3"
+					className="flex w-full items-center gap-1.5 rounded-sm py-1 text-left text-sm"
 				>
 					<Folder aria-hidden className="size-4" /> A folder
 				</button>
@@ -61,7 +70,7 @@ function ExplorerStandIn() {
 			{open && (
 				<ul>
 					{rows(3).map((i) => (
-						<li key={i} className="py-1 text-sm" style={clearX(22)}>
+						<li key={i} className="py-1 pl-8 pr-(--region-inset) text-sm">
 							In the folder {i}
 						</li>
 					))}
@@ -69,14 +78,14 @@ function ExplorerStandIn() {
 			)}
 			<ul>
 				{rows(40).map((i) => (
-					<li key={i} style={clearX(0)}>
+					<li key={i} className={ROW}>
 						<button
 							type="button"
 							onClick={() => {
 								setOpened(`Resource ${i}`);
 								resourceOpened();
 							}}
-							className="w-full rounded-sm px-1.5 py-1 text-left text-sm hover:bg-ink-3"
+							className="w-full rounded-sm py-1 text-left text-sm"
 						>
 							Resource {i}
 						</button>
@@ -85,8 +94,7 @@ function ExplorerStandIn() {
 			</ul>
 			<p
 				aria-live="polite"
-				className="py-1 text-xs text-quiet"
-				style={clearX(6)}
+				className="px-(--region-inset) py-1 text-xs text-quiet"
 				data-opened
 			>
 				{opened ? `Opened: ${opened}` : "Nothing opened"}
@@ -100,10 +108,10 @@ function SearchStandIn() {
 	const [query, setQuery] = useState("");
 	return (
 		<div data-stand-in="Search">
-			<p className="py-1 text-sm text-quiet" style={clearX(6)}>
+			<p className="px-(--region-inset) py-1 text-sm text-quiet">
 				Stand-in: Search.
 			</p>
-			<div className="py-1" style={clearX(6)}>
+			<div className="px-(--region-inset) py-1">
 				<input
 					aria-label="Search the project"
 					data-initial-focus
@@ -116,7 +124,7 @@ function SearchStandIn() {
 				{rows(40)
 					.filter((i) => `Match ${i}`.includes(query))
 					.map((i) => (
-						<li key={i} className="py-1 text-sm" style={clearX(6)}>
+						<li key={i} className="px-(--region-inset) py-1 text-sm">
 							Match {i}
 						</li>
 					))}
@@ -133,24 +141,24 @@ function AgentStandIn() {
 			data-short={shown.agent.short || undefined}
 			className="flex h-full min-h-0 flex-col"
 		>
-			<div className="focus-room min-h-0 flex-1 overflow-y-auto">
-				<p className="py-1 text-sm text-quiet" style={clearX(6)}>
+			<div className="focus-room min-h-0 flex-1 overflow-y-auto px-0">
+				<p className="px-(--region-inset) py-1 text-sm text-quiet">
 					Stand-in: Agent panel, {shown.agent.short ? "short" : "tall"} (
 					{Math.round(shown.agent.height)} px high).
 				</p>
 				<ul>
 					{rows(40).map((i) => (
-						<li key={i} className="py-1 text-sm" style={clearX(6)}>
+						<li key={i} className="px-(--region-inset) py-1 text-sm">
 							Message {i}
 						</li>
 					))}
 				</ul>
 			</div>
-			<div className="shrink-0 border-t border-line py-1.5" style={clearX(6)}>
+			<div className="shrink-0 border-t border-line px-(--region-inset) py-2">
 				<textarea
 					aria-label="Stand-in composer"
 					rows={shown.agent.short ? 1 : 3}
-					className="w-full resize-none rounded-sm border border-line-2 bg-ink-3 px-2 py-1 text-sm"
+					className="block w-full resize-none rounded-sm border border-line-2 bg-ink-3 px-2 py-1 text-sm"
 				/>
 			</div>
 		</div>
@@ -160,10 +168,10 @@ function AgentStandIn() {
 function InspectorStandIn() {
 	return (
 		<div data-stand-in="Inspector">
-			<p className="py-1 text-sm text-quiet" style={clearX(6)}>
+			<p className="px-(--region-inset) py-1 text-sm text-quiet">
 				Stand-in: Inspector.
 			</p>
-			<div className="py-1" style={clearX(6)}>
+			<div className="px-(--region-inset) py-1">
 				<button
 					type="button"
 					data-initial-focus
@@ -174,7 +182,7 @@ function InspectorStandIn() {
 			</div>
 			<ul>
 				{rows(40).map((i) => (
-					<li key={i} className="py-1 text-sm" style={clearX(6)}>
+					<li key={i} className="px-(--region-inset) py-1 text-sm">
 						Property {i}
 					</li>
 				))}
@@ -194,24 +202,13 @@ export function ViewerStandIn() {
 			data-canvas-short={shown.canvas.short || undefined}
 			className="flex min-h-0 flex-1 flex-col"
 		>
-			<div
-				className="flex h-8 shrink-0 items-center gap-2 border-b border-line text-sm"
-				style={clearX(8)}
-			>
+			<div className="flex min-h-(--tab-min-height) shrink-0 items-center gap-2 border-b border-line px-(--region-inset) text-sm">
 				<span className="font-medium">Stand-in viewer</span>
-				<button
-					type="button"
-					data-initial-focus
-					className="rounded-sm border border-line-2 bg-ink-3 px-2 py-0.5 text-xs"
-				>
+				<button type="button" data-initial-focus className={CONTROL}>
 					Stand-in tool
 				</button>
 				{/* The command field of piece C calls the same function. */}
-				<button
-					type="button"
-					onClick={resetLayout}
-					className="rounded-sm border border-line-2 bg-ink-3 px-2 py-0.5 text-xs"
-				>
+				<button type="button" onClick={resetLayout} className={CONTROL}>
 					Reset layout
 				</button>
 				{/* A view that binds keys of its own marks the part that does, and names them, as an editor does: Mod+B and Mod+I are
@@ -229,35 +226,35 @@ export function ViewerStandIn() {
 				</span>
 			</div>
 			<ViewerBody>
-				<div data-viewer-scroll className="focus-room h-full overflow-auto">
+				<div
+					data-viewer-scroll
+					className="focus-room h-full overflow-auto px-0"
+				>
 					{/* A control at the viewer's right edge, where the inspector's divider meets it when the inspector pushes. */}
-					<div className="flex justify-end py-1" style={clearX(6)}>
-						<button
-							type="button"
-							className="rounded-sm border border-line-2 bg-ink-3 px-2 py-0.5 text-xs"
-						>
+					<div className="px-(--region-inset) flex justify-end py-1">
+						<button type="button" className={CONTROL}>
 							Stand-in viewer control
 						</button>
 					</div>
-					<p className="py-1 text-sm text-quiet" style={clearX(6)}>
+					<p className="px-(--region-inset) py-1 text-sm text-quiet">
 						Stand-in: the viewer's body, {Math.round(shown.canvas.width)} px
 						wide
 						{shown.canvas.short ? ", short" : ""}.
 					</p>
 					<ul>
 						{rows(60).map((i) => (
-							<li key={i} className="py-1 text-sm" style={clearX(6)}>
+							<li key={i} className="px-(--region-inset) py-1 text-sm">
 								Viewer row {i}
 							</li>
 						))}
 					</ul>
 				</div>
 			</ViewerBody>
-			<div
-				className="flex min-h-7 shrink-0 items-center border-t border-line text-xs text-quiet"
-				style={{ ...clearX(8), ...clearBottom(0) }}
-			>
-				Stand-in selection bar
+			<div className="flex min-h-8 shrink-0 items-center justify-between gap-2 border-t border-line px-(--region-inset) py-(--divider-room) text-xs text-quiet">
+				<span>Stand-in selection bar</span>
+				<button type="button" className={CONTROL}>
+					Stand-in selection control
+				</button>
 			</div>
 		</div>
 	);
@@ -329,7 +326,7 @@ const standIns: View[] = [
 		order: 1,
 		render: () => (
 			<div>
-				<div className="py-1.5" style={clearX(6)}>
+				<div className="px-(--region-inset) py-1.5">
 					<input
 						data-key-scope="terminal"
 						aria-label="Stand-in terminal"
