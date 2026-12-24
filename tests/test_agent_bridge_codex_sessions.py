@@ -10,6 +10,7 @@ from agent_bridge_codex_support import (
     FAKE_CODEX,
     FakeCodex,
     cleanup,
+    every_preset,
     only,
     opened,
     server_pids,
@@ -472,13 +473,11 @@ async def test_a_change_of_model_alone_takes_no_new_process(tmp_path: Path) -> N
         cleanup(fake)
 
 
-@pytest.mark.skipif(
-    sys.platform != "darwin", reason="the project preset is reported only on macOS"
-)
 @scenario
 async def test_the_sessions_temporary_folder_is_removed_when_it_closes(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    every_preset(monkeypatch)  # "project" is reported only where it was tried
     one = spec(tmp_path).model_copy(
         update={"policy": ExecutionPolicy(preset="project", network="off")}
     )

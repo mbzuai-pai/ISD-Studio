@@ -20,7 +20,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from agent_bridge_codex_support import FakeCodex, cleanup, opened, server_pids
+from agent_bridge_codex_support import (
+    FakeCodex,
+    cleanup,
+    every_preset,
+    opened,
+    server_pids,
+)
 from agent_bridge_contract import Stream, secrets, spec, turn
 from agent_bridge_process_support import ON_WINDOWS, scenario, wait_until
 
@@ -73,8 +79,9 @@ async def say(adapter: Any, stream: Any, info: Any, fake: Any, text: str) -> Non
     ids=["preset", "network", "other-preset"],
 )
 async def test_a_change_before_the_first_message_starts_a_new_thread(
-    tmp_path: Path, policy: ExecutionPolicy
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, policy: ExecutionPolicy
 ) -> None:
+    every_preset(monkeypatch)  # "project" is reported only where it was tried
     fake, adapter, info, stream = await opened(tmp_path)
     try:
         await adapter.configure(info.session_id, policy=policy)

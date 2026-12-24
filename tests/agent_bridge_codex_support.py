@@ -48,6 +48,7 @@ from isd_agent_bridge import (
     ApprovalRequest,
     BridgeEvent,
     BridgeHost,
+    Capabilities,
     SessionInfo,
 )
 from isd_agent_bridge.codex import CodexAdapter
@@ -327,6 +328,21 @@ async def opened(
     one = session or spec(tmp_path)
     info = await fake.adapter.start(one, secrets())
     return fake, fake.adapter, info, Stream(fake.adapter, info.session_id)
+
+
+def every_preset(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Report ``project`` and ``full`` whatever the system, for a test of what follows.
+
+    The adapter reports each only where it was tried (macOS) and refuses it elsewhere, so a
+    test that changes to one of them would pass or fail with the machine it runs on.
+    """
+    real = CodexAdapter.capabilities
+
+    async def capabilities(self: CodexAdapter) -> Capabilities:
+        reported = await real(self)
+        return reported.model_copy(update={"project_preset": True, "full_preset": True})
+
+    monkeypatch.setattr(CodexAdapter, "capabilities", capabilities)
 
 
 def recorded_groups(adapter: CodexAdapter, session_id: str) -> list[int]:
