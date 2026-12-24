@@ -3675,3 +3675,21 @@ def test_a_lost_log_beside_an_overwritten_file_is_the_files_case(
     assert db_path(folder).read_bytes() == backup.read_bytes()
     info = peek(folder)
     assert info is not None and (info.lineage, info.rev) == (lineage, rev)
+
+
+@posix_locks
+def test_a_read_that_is_under_way_at_close_keeps_its_lock(
+    folder: Path, lock: OwnerLock
+) -> None:
+    """A client's thread reads through a connection of its own. Closing the owner's
+    descriptor under it would drop that connection's lock."""
+    owner = ProjectStore.open_owner(folder, lock)
+    commit_one(owner)
+    path = db_path(folder)
+    with owner._reading() as db:
+        db.execute("BEGIN")
+        db.execute("SELECT COUNT(*) FROM state").fetchone()
+        owner.close()
+        assert sqlite_holds_a_lock_on(path)
+        db.execute("COMMIT")
+    assert owner._file is None and not sqlite_holds_a_lock_on(path)

@@ -966,7 +966,11 @@ class ProjectStore:
         )
         self._file: int | None = None
         """The owner's own descriptor of the database file, for its own reads of it. It is
-        closed after the last connection to the file and never before (:func:`_read_at`)."""
+        closed after the last connection to the file and never before (:func:`_read_at`),
+        a read that another thread has under way included."""
+        self._reads = 0  # connections of :meth:`_reading` that are open
+        self._file_is_done = False
+        self._reads_lock = threading.Lock()
         if db is not None:
             try:
                 self._file = os.open(
@@ -1146,10 +1150,17 @@ class ProjectStore:
     @contextmanager
     def _reading(self) -> Iterator[sqlite3.Connection]:
         # An owner's log is its own while it has the store open (``needs_content``).
-        with closing(
-            _read_connection(self.path, needs_content=self._db is not None)
-        ) as db:
-            yield db
+        with self._reads_lock:
+            self._reads += 1
+        try:
+            with closing(
+                _read_connection(self.path, needs_content=self._db is not None)
+            ) as db:
+                yield db
+        finally:
+            with self._reads_lock:
+                self._reads -= 1
+                self._close_the_file_if_no_one_reads()
 
     @contextmanager
     def _snapshot(self) -> Iterator[sqlite3.Connection]:
@@ -1282,9 +1293,15 @@ class ProjectStore:
         )
 
     def _let_go_of_the_file(self) -> None:
-        """Close the owner's own descriptor. Only after the last connection to the file."""
-        descriptor, self._file = self._file, None
-        if descriptor is not None:
+        """Close the owner's own descriptor, after the last connection to the file: now, or
+        by the last read that is under way."""
+        with self._reads_lock:
+            self._file_is_done = True
+            self._close_the_file_if_no_one_reads()
+
+    def _close_the_file_if_no_one_reads(self) -> None:
+        if self._file_is_done and not self._reads and self._file is not None:
+            descriptor, self._file = self._file, None
             os.close(descriptor)
 
     def _stat_wal(self) -> tuple[int, int] | None:
