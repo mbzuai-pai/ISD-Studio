@@ -7,6 +7,7 @@ import {
 	ignoreActivationKeys,
 	nextFocusIndex,
 	removalCandidates,
+	showRing,
 } from "../src/design-system/focus";
 import {
 	formatShortcut,
@@ -32,6 +33,7 @@ type Helpers = typeof import("../src/design-system/focus");
 // The helpers' source, defined as globals in the page: they use nothing but the DOM and each other.
 const helperSource = [
 	nextFocusIndex,
+	showRing,
 	focusWithRing,
 	focusSettled,
 	removalCandidates,
@@ -101,7 +103,7 @@ test.describe("focus styles", () => {
 		expect(o.width).toBe("2px");
 	});
 
-	test("a pointer press does not show the ring, and focus that Studio moved always does", async ({
+	test("a pointer press does not show the ring, and focus that Studio moved after a key does", async ({
 		page,
 	}) => {
 		await load(page, `<button id="b">Run</button><h2 id="h">Heading</h2>`);
@@ -550,6 +552,8 @@ test.describe("shortcuts", () => {
 		for (const text of [
 			"Mod+K",
 			"Mod+Shift+P",
+			"Mod+Shift+E",
+			"Mod+/",
 			"Mod+,",
 			"Mod+.",
 			"Mod+=",

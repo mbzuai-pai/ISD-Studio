@@ -11,8 +11,8 @@ documents disagree, the documents are right. The component kit is still in `src/
 | `tokens.css`           | Every token of the document under its documented name, in the dark and the light theme: colour, the chart, heat and signed-value stops, type, shape, space, elevation and motion.                  |
 | `focus.css`            | The focus ring of section 8, `.focus-room` for a part that scrolls or clips, `.focus-inside` for a control that fills one, and `.frame-text` for the words of the frame, which are not selectable. |
 | `theme.ts`             | `installTheme()`, `setThemePreference()`, `useTheme()`.                                                                                                                                            |
-| `focus.ts`             | `focusWithRing`, `focusSettled`, `focusAfterRemoval`, `nextFocusIndex`, `ignoreActivationKeys`.                                                                                                    |
-| `navigation-key.ts`    | `movedByKey`, `watchNavigationKeys`: whether a key of the person's has just moved focus. A tooltip and a peek open on that focus and on no other.                                                  |
+| `focus.ts`             | `focusWithRing`, `focusSettled`, `focusAfterRemoval`, `nextFocusIndex`, `ignoreActivationKeys`, `showRing`.                                                                                        |
+| `navigation-key.ts`    | `watchNavigationKeys` watches; `movedByKey`: a key has just moved focus, so a tooltip or a peek may open; `byPointer`: the last act was a press, so the ring waits for a key.                      |
 | `shortcuts.ts`         | `parseShortcut`, `matchesShortcut`, `formatShortcut`, `spokenShortcut`.                                                                                                                            |
 | `colour.ts`            | WCAG 2 contrast, OKLab distance and colour-vision simulation, for the tests and the token gallery.                                                                                                 |
 | `TokenGallery.tsx`     | The tokens in both themes side by side: `npm run dev`, then open `/?tokens` (development only).                                                                                                    |
@@ -121,8 +121,8 @@ This work is version 1 code that assumes a dark ground, or parts of the specific
   of `focus.css`, which survives forced colours. Input and checkbox outlines take `--outline` (`--input` still holds version 1's
   `--line-2`), and placeholders take the full `--quiet` (they are `text-quiet/70` now).
 - **`outline-none` and `outline-hidden` utilities on version 1 components** (buttons, inputs, tabs, dialogs, the command field and others)
-  override the moved-focus rule `[data-focus-moved]:focus` of `focus.css`, which is in the base layer. "Focus that Studio moved always
-  shows its ring" holds only after B03 removes those utilities.
+  override the moved-focus rule `[data-focus-moved]:focus` of `focus.css`, which is in the base layer. "The ring shows while the
+  person's last action was a key" holds for them only after B03 removes those utilities.
 - The popover's shadow and the scrims take `--shadow-pop` and `--scrim`. The data table's selected row and the Predict probability bar take the
   selection treatment and the heat tokens. The danger and brand badges lighten their tints until their words reach 4.5:1 over `--ink-4`
   in light (4.02 and 4.15 now), and both pairs join the token test.

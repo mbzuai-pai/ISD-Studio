@@ -2336,7 +2336,8 @@ test.describe("a menu and a dialog form one stack", () => {
 		await page.keyboard.press("Enter");
 		const menu = page.getByRole("menu", { name: "Dataset actions" });
 		await expect(menu).toBeVisible();
-		await menu.getByRole("menuitem", { name: /^Remove…/ }).click();
+		await menu.getByRole("menuitem", { name: /^Remove…/ }).focus();
+		await page.keyboard.press("Enter");
 		const dialog = page.getByRole("alertdialog", {
 			name: "Remove notes.md from this project?",
 		});
@@ -2399,15 +2400,27 @@ test.describe("confirm dialog", () => {
 		await openGallery(page);
 		const dialogs = section(page, DARK, "Confirm dialog");
 		const opener = dialogs.getByRole("button", { name: "Stop a job…" });
-		await opener.click();
 		const dialog = page.getByRole("alertdialog", { name: "Stop job 14?" });
-		await expect(dialog).toBeVisible();
-		await expect
-			.poll(() => focused(page))
-			.toMatchObject({
-				tag: "button",
-				text: "Keep running",
-			});
+		// Opened with the mouse it shows its ring from the next key; opened with a key, at once.
+		for (const how of ["the mouse", "a key"]) {
+			if (how === "a key") {
+				await opener.focus();
+				await page.keyboard.press("Enter");
+			} else await opener.click();
+			await expect(dialog).toBeVisible();
+			await expect
+				.poll(() => focused(page))
+				.toMatchObject({
+					tag: "button",
+					text: "Keep running",
+				});
+			if (how === "a key") break;
+			expect((await ring(page.locator(":focus"))).style).toBe("none");
+			await page.keyboard.press("Tab");
+			expect((await ring(page.locator(":focus"))).style).toBe("solid");
+			await page.keyboard.press("Escape");
+			await expect(dialog).toHaveCount(0);
+		}
 		expect((await ring(page.locator(":focus"))).style).toBe("solid");
 		// What will happen, to what, and whether it can be undone.
 		await expect(dialog).toHaveAccessibleDescription(

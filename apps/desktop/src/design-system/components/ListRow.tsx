@@ -150,7 +150,7 @@ export function ListRow({
 				"aria-selected:before:absolute aria-selected:before:inset-y-0 aria-selected:before:left-0 aria-selected:before:w-[2px] aria-selected:before:bg-select aria-selected:before:content-['']",
 				"forced-colors:aria-selected:before:bg-[color:Highlight]",
 				// The ring runs inside the row's edge and over the bar: under focus the bar is as much wider, so that both show.
-				"aria-selected:focus-visible:before:w-[4px]",
+				"aria-selected:focus-visible:before:w-[4px] aria-selected:[&[data-focus-moved]:focus]:before:w-[4px]",
 				className,
 			)}
 		>
