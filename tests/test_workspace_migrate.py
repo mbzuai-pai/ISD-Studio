@@ -1026,7 +1026,8 @@ def test_the_first_use_migrates_into_the_folder_the_person_chose_and_later_ones_
         assert project.folder == (parent / "Alpha").resolve() and folders(parent) == [
             "Alpha"
         ]
-        assert len(project.warnings) == 2  # the two artifacts that are missing
+        assert [w.code for w in project.warnings] == ["migration_warning"] * 2
+        assert all("is missing" in w for w in project.warnings)  # the two artifacts
         again = projects.use(v1.ids["alpha"])
         assert again is project and again.events == ["migrated"]
         assert [e.project_id for e in projects.entries()] == [v1.ids["alpha"]]
@@ -1754,7 +1755,7 @@ def locked() -> sqlite3.OperationalError:
             "the folder",
             lambda: PermissionError(errno.EACCES, "Permission denied", "/x"),
         ),
-        ("a project file", lambda: ProjectFileError("project.json is a link")),
+        ("a project file", lambda: ProjectFileError("identity_damaged")),
     ],
 )
 def test_every_error_that_leaves_migrate_is_a_migration_error_with_its_cause(
@@ -1811,12 +1812,14 @@ def test_a_lock_file_that_is_a_link_or_a_folder_is_a_migration_error(
     lock = v1.data_dir / "migration" / f"{v1.ids['alpha']}.lock"
     lock.parent.mkdir()
     lock.mkdir()
-    with pytest.raises(MigrationError, match="is a folder, not a lock file"):
+    with pytest.raises(MigrationError) as refused:
         migrate(v1, parent)
+    assert getattr(refused.value.__cause__, "code", None) == "data_lock_is_a_folder"
     lock.rmdir()
     lock.symlink_to(v1.data_dir / "nowhere")
-    with pytest.raises(MigrationError, match="is a link"):
+    with pytest.raises(MigrationError) as refused:
         migrate(v1, parent)
+    assert getattr(refused.value.__cause__, "code", None) == "data_lock_is_a_link"
     assert not (v1.data_dir / "nowhere").exists()
 
 

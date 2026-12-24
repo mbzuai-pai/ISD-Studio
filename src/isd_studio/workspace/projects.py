@@ -765,7 +765,15 @@ class Projects:
         project = self.get(project_id)
         if migrated is not None and migrated.created:
             project.events.append("migrated")
-            project.warnings.extend(migrated.warnings)
+            project.warnings.extend(
+                Notice(
+                    "migration_warning",
+                    name=project.entry.name,
+                    folder=project.folder,
+                    text=warning,
+                )
+                for warning in migrated.warnings
+            )
         return project
 
     def migration_parent(self) -> Path:

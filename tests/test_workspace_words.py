@@ -22,6 +22,7 @@ FIELDS = {
     "sync": "Dropbox",
     "data_folder": "/home/me/data",
     "path": "/data/locks/1.lock",
+    "text": "a file was not copied",
 }
 
 

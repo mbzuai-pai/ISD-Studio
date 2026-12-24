@@ -318,7 +318,7 @@ class Migrator:
             return Migrated(existing, False)
         name = self.registry.v1_project(project_id)
         if name is None:
-            raise UnknownProject(f"Project {project_id} does not exist")
+            raise UnknownProject(project_id)
         if inside_data_folder(parent, self.data_dir):
             raise MigrationError(
                 f"Project {project_id} was not migrated: "

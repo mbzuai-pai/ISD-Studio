@@ -134,6 +134,8 @@ SENTENCES: Final[dict[str, str]] = {
     "again.",
     "data_lock_not_a_file": "{path} is not an ordinary file, so it is not Studio's lock "
     "file. Remove it and try again.",
+    # moving a project of version 1.0, in the words of migrate.py
+    "migration_warning": "While Studio moved '{name}' from version 1.0: {text}.",
     "isd_not_a_folder": "{folder}/.isd is a link or a file, not a folder. Move it aside and "
     "open the folder again. Nothing was changed.",
     # project.json
