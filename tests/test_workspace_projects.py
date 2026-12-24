@@ -39,13 +39,14 @@ from isd_studio.workspace.projects import (
 from isd_studio.workspace.registry import (
     FolderTaken,
     Registry,
+    RegistryError,
     RegistryReadOnly,
     UnknownProject,
 )
 from isd_studio.workspace.store import (
+    NeedsMigration,
     ProjectStore,
     StoreReadOnly,
-    how_to_make_a_real_copy,
     peek,
 )
 
@@ -224,11 +225,13 @@ def test_a_registry_that_is_behind_the_store_catches_up_without_a_new_lineage(
 
 
 def test_a_folder_that_is_not_there_is_refused(projects: Projects, work: Path) -> None:
-    with pytest.raises(ProjectError, match="not a folder"):
+    with pytest.raises(ProjectError) as refused:
         projects.open(work / "missing")
+    assert refused.value.code == "folder_gone"
     (work / "file").write_text("x")
-    with pytest.raises(ProjectError, match="not a folder"):
+    with pytest.raises(ProjectError) as refused:
         projects.open(work / "file")
+    assert refused.value.code == "folder_is_a_file"
     assert projects.entries() == [] and not (work / "missing").exists()
 
 
@@ -239,8 +242,9 @@ def test_a_project_json_that_cannot_be_read_is_refused_and_left_alone(
     (folder / ".isd").mkdir(parents=True)
     project_json(folder).write_text("{ this is not json")
     before = tree_digest(folder)
-    with pytest.raises(ProjectError, match="cannot be read"):
+    with pytest.raises(ProjectError) as refused:
         projects.open(folder)
+    assert refused.value.code == "setup_unfinished"
     assert tree_digest(folder) == before and projects.entries() == []
 
 
@@ -252,8 +256,9 @@ def test_an_isd_that_is_a_link_is_refused_and_nothing_is_written_through_it(
     folder = work / "linked"
     folder.mkdir()
     (folder / ".isd").symlink_to(elsewhere, target_is_directory=True)
-    with pytest.raises(ProjectError, match="link"):
+    with pytest.raises(ProjectError) as refused:
         projects.open(folder)
+    assert refused.value.code == "isd_not_a_folder"
     assert list(elsewhere.iterdir()) == []
 
 
@@ -566,8 +571,9 @@ def test_a_folder_registered_as_another_project_is_refused(
     # project.json of "two" replaced by the one of "one": two UUIDs claim one folder
     shutil.copyfile(project_json(first.folder), project_json(second.folder))
     before = tree_digest(second.folder)
-    with pytest.raises(ProjectError, match="another project"):
+    with pytest.raises(ProjectError) as refused:
         projects.open(second.folder)
+    assert refused.value.code == "other_project_here"
     assert tree_digest(second.folder) == before
 
 
@@ -601,10 +607,12 @@ def test_locating_a_folder_that_is_another_project_changes_nothing(
     one = projects.create("one", work)
     two = projects.create("two", work)
     projects.close()
-    with pytest.raises(ProjectError, match="does not hold"):
+    with pytest.raises(ProjectError) as refused:
         projects.locate(one.project_id, two.folder)
-    with pytest.raises(ProjectError, match="does not hold"):
+    assert refused.value.code == "wrong_folder"
+    with pytest.raises(ProjectError) as refused:
         projects.locate(one.project_id, work)
+    assert refused.value.code == "wrong_folder"
     with pytest.raises(UnknownProject):
         projects.locate(99, one.folder)
     entry = projects.registry.entry(one.project_id)
@@ -706,14 +714,14 @@ def test_a_folder_a_newer_studio_made_is_read_and_never_written(
     edit_project_json(project.folder, format=2, sub_projects=["x"])
     before = tree_digest(project.folder, skip=(".isd/lock",))
     again = projects.open(project.folder)
-    assert (
-        not again.owner and again.read_only_reason == "not_owner" and again.lock is None
-    )
+    assert not again.owner and again.read_only_reason == "newer" and again.lock is None
+    assert [warning.code for warning in again.warnings] == ["newer"]
     assert again.store.rev == 1 and again.events == []
     # Every file, the store's bytes included, and no name beside it: a read made no -wal.
     assert tree_digest(project.folder, skip=(".isd/lock",)) == before
-    with pytest.raises(ProjectError, match="read-only"):
+    with pytest.raises(ProjectError) as refused:
         projects.rename(project.project_id, "x")
+    assert refused.value.code == "newer_used_here"
     assert json.loads(project_json(project.folder).read_text())["sub_projects"] == ["x"]
 
 
@@ -744,6 +752,7 @@ def test_a_store_a_newer_studio_made_opens_read_only_and_is_not_changed(
     ).digest()
     again = projects.open(project.folder)
     assert not again.owner and again.read_only_reason == "newer" and again.lock is None
+    assert [warning.code for warning in again.warnings] == ["newer"]
     assert again.store.rev == 1 and again.events == []  # nothing was reconciled
     assert read_owner(project.folder) is None  # and the project is not held
     newer = OwnerLock(project.folder)  # a newer Studio on this computer may own it
@@ -775,16 +784,15 @@ def test_a_lock_file_shared_with_another_copy_is_refused_and_says_what_to_do(
     before = tree_digest(snapshot)
     with pytest.raises(ProjectError) as refused:
         projects.open(snapshot)
-    message = str(refused.value)
     assert not isinstance(refused.value, NotOwner)
-    assert message.count(str(lock_file)) == 1  # the file is named once
-    assert "the lock file has other names on this disk" in message
-    assert "Delete .isd/lock in this folder, and open it again" in message
+    assert refused.value.code == "lock_shared" and refused.value.folder == snapshot
+    assert "Delete .isd/lock in this folder, and open it again" in str(refused.value)
     assert tree_digest(snapshot) == before  # nothing written, nothing made
     # The original shares the file as much as the snapshot does, and is refused the same
     # way until one of the two names goes: the message is right for either folder.
-    with pytest.raises(ProjectError, match="other names on this disk"):
+    with pytest.raises(ProjectError) as refused:
         projects.open(made.folder)
+    assert refused.value.code == "lock_shared"
     lock_file.unlink()  # what the message says
     assert (
         made.folder / ".isd" / "lock"
@@ -819,11 +827,10 @@ def a_closed_project_and_its_copy(
 
 def refused_as_shared(refused: pytest.ExceptionInfo[ProjectError]) -> str:
     message = str(refused.value)
-    assert "shares its files with another copy of this folder" in message
-    assert "hard links" in message and "other names on this disk" in message
-    assert how_to_make_a_real_copy() in message and "leave this one alone" in message
+    assert refused.value.code == "shared_files"
+    assert "hard links" in message and "copy it back under its old name" in message
     assert not re.search(r"delet|remov|erase", message, re.IGNORECASE)  # of nothing
-    return message
+    return refused.value.detail or ""
 
 
 @pytest.mark.skipif(not hasattr(os, "link"), reason="needs hard links")
@@ -844,9 +851,9 @@ def test_a_folder_copied_with_hard_links_is_refused_and_told_to_make_a_real_copy
     for folder in (copy, made.folder):  # the original shares as much as the copy
         with pytest.raises(ProjectError) as refused:
             projects.open(folder)
-        message = refused_as_shared(refused)
-        assert ".isd/studio.sqlite3 has other names" in message  # the first it finds
-        assert "lock" not in message  # it is not what the person is to do about
+        found = refused_as_shared(refused)
+        assert ".isd/studio.sqlite3" in found  # what it met
+        assert "lock" not in str(refused.value)  # not what the person is to do about
     after = (tree_digest(copy), os.stat(copy / ".isd" / "studio.sqlite3").st_mtime_ns)
     assert after == before  # nothing written in either
     assert [e.project_id for e in projects.entries()] == [1]  # nothing registered
@@ -862,9 +869,9 @@ def test_a_folder_copied_with_hard_links_is_refused_and_told_to_make_a_real_copy
 @pytest.mark.parametrize(
     ("shared", "listed"),
     [
-        (("studio.sqlite3",), ".isd/studio.sqlite3 has other names"),
-        (("project.json",), ".isd/project.json has other names"),
-        (("project.json", "lock"), ".isd/project.json has other names"),
+        (("studio.sqlite3",), ".isd/studio.sqlite3"),
+        (("project.json",), ".isd/project.json"),
+        (("project.json", "lock"), ".isd/project.json"),
     ],
 )
 def test_a_folder_that_shares_only_its_store_or_its_project_json_is_refused_too(
@@ -937,10 +944,9 @@ def test_a_lock_file_alone_with_other_names_keeps_its_own_advice_and_names_the_h
         with pytest.raises(ProjectError) as refused:
             projects.open(copy)
         message = str(refused.value)
-        assert "the lock file has other names on this disk" in message
-        assert f"process {os.getpid()}, port 4301" in message
+        assert refused.value.code == "lock_shared_held"
+        assert f"process {os.getpid()}" in message
         assert "close the project there, then delete .isd/lock" in message
-        assert "shares its files" not in message and "real copy" not in message
     finally:
         holder.release()
 
@@ -967,7 +973,7 @@ def test_the_second_name_a_first_project_json_has_for_a_moment_is_not_a_shared_f
             try:
                 other.open(self.parent.parent)
             except (ProjectError, NotOwner) as exc:
-                seen.append(str(exc))
+                seen.append(exc.code)
         real_unlink(self, missing_ok=missing_ok)
 
     monkeypatch.setattr(Path, "unlink", unlink_then_look)
@@ -977,8 +983,7 @@ def test_the_second_name_a_first_project_json_has_for_a_moment_is_not_a_shared_f
         monkeypatch.undo()
         other.close()
     assert seen[0] == "moment" and len(seen) == 2  # the second service was refused...
-    assert "shares its files" not in seen[1] and "real copy" not in seen[1]
-    assert "owned by process" in seen[1]  # ...for the reason it should be
+    assert seen[1] == "add_open_elsewhere"  # ...for the reason it should be
     assert (
         project.owner
         and (project.folder / ".isd" / "project.json").stat().st_nlink == 1
@@ -1003,9 +1008,7 @@ def test_a_temporary_name_a_killed_writer_left_is_not_another_copy(
         (original / ".isd" / "lock").touch()
         with pytest.raises(ProjectError) as refused:
             projects.open(copy)
-        message = str(refused.value)
-        assert "the lock file has other names on this disk" in message
-        assert "shares its files" not in message
+        assert refused.value.code == "lock_shared"
         assert leftover.exists()  # the lock was not taken, so nothing was removed
     else:
         opened = projects.open(copy)
@@ -1049,9 +1052,9 @@ def test_a_project_json_that_cannot_be_read_says_what_to_do_by_what_is_beside_it
     before = tree_digest(never)
     with pytest.raises(ProjectError) as refused:
         projects.open(never)
-    assert "cannot be read" in str(refused.value)
-    assert "never became a project" in str(refused.value)
-    assert "delete the .isd folder and create the project again" in str(refused.value)
+    assert refused.value.code == "setup_unfinished"
+    assert "Delete the hidden .isd folder" in str(refused.value)
+    assert "open the folder again" in str(refused.value)
     assert tree_digest(never) == before
     made = projects.create("lab", work)
     projects.close()
@@ -1066,9 +1069,9 @@ def test_a_project_json_that_cannot_be_read_says_what_to_do_by_what_is_beside_it
         with pytest.raises(ProjectError) as refused:
             ask()
         message = str(refused.value)
-        assert "cannot be read" in message and "restore project.json" in message
-        assert "do not delete it" in message and "taken for a copy" in message
-        assert "delete the .isd folder" not in message
+        assert refused.value.code == "identity_damaged_keep"
+        assert "Restore that one file" in message and "Do not delete it" in message
+        assert "Delete the hidden" not in message
     assert tree_digest(made.folder) == before
     project_json(made.folder).write_text(good, encoding="utf-8")  # the backup
     assert projects.open(made.folder).owner
@@ -1107,14 +1110,8 @@ def test_a_project_this_account_cannot_read_is_not_advised_away(
         for ask in asks:
             with pytest.raises(ProjectError) as refused:
                 ask()
-            message = str(refused.value)
-            assert "cannot be read" in message
-            assert "This account cannot read it" in message
-            assert "give the account access to the folder" in message
-            assert "open the project as the account that made it" in message
-            assert not WORDS_THAT_SEND_A_PERSON_TO_DELETE.search(
-                message.split("This account cannot read it")[1]
-            )
+            assert refused.value.code == "identity_no_access"
+            assert not WORDS_THAT_SEND_A_PERSON_TO_DELETE.search(str(refused.value))
     finally:
         target.chmod(0o700 if unreadable == ".isd" else 0o600)
     assert projects.open(made.folder).owner  # nothing was changed in it
@@ -1129,9 +1126,8 @@ def test_an_isd_that_is_a_file_is_to_be_moved_aside_and_not_deleted(
     before = tree_digest(folder)
     with pytest.raises(ProjectError) as refused:
         projects.open(folder)
-    message = str(refused.value)
-    assert "is not a folder" in message and "move it aside" in message
-    assert not WORDS_THAT_SEND_A_PERSON_TO_DELETE.search(message)
+    assert refused.value.code == "isd_not_a_folder"
+    assert not WORDS_THAT_SEND_A_PERSON_TO_DELETE.search(str(refused.value))
     assert tree_digest(folder) == before and projects.entries() == []
 
 
@@ -1143,15 +1139,16 @@ def test_any_other_error_on_reading_project_json_gives_no_advice(
 
     def broken(folder: Path) -> object:
         raise ProjectFileError(
-            f"{project_json(folder)} cannot be read: [Errno 5] Input/output error"
+            "identity_unread", folder=folder, detail="[Errno 5] Input/output error"
         ) from OSError(errno.EIO, "Input/output error")
 
     monkeypatch.setattr(project_module, "read_info", broken)
     with pytest.raises(ProjectError) as refused:
         projects.open(made.folder)
-    message = str(refused.value)
-    assert message.endswith("Input/output error")  # the error, and nothing after it
-    assert not WORDS_THAT_SEND_A_PERSON_TO_DELETE.search(message)
+    assert refused.value.code == "identity_unread"  # and no advice
+    assert "Input/output error" in (refused.value.detail or "")
+    assert "Errno" not in str(refused.value)  # that is for the log
+    assert not WORDS_THAT_SEND_A_PERSON_TO_DELETE.search(str(refused.value))
 
 
 def test_a_damaged_file_with_a_store_that_cannot_be_looked_at_gives_no_advice(
@@ -1174,10 +1171,8 @@ def test_a_damaged_file_with_a_store_that_cannot_be_looked_at_gives_no_advice(
     monkeypatch.setattr(os, "lstat", lstat)
     with pytest.raises(ProjectError) as refused:
         projects.open(made.folder)
-    message = str(refused.value)
-    assert "cannot be read" in message
-    assert "never became a project" not in message and "restore" not in message
-    assert not WORDS_THAT_SEND_A_PERSON_TO_DELETE.search(message)
+    assert refused.value.code == "identity_damaged"
+    assert not WORDS_THAT_SEND_A_PERSON_TO_DELETE.search(str(refused.value))
 
 
 # An owner that stays open while a newer Studio upgrades the registry -----------------------
@@ -1245,7 +1240,7 @@ def test_a_registry_a_newer_studio_upgraded_opens_its_projects_for_reading_only(
         assert seen.read_only_reason == "registry_newer"
         assert seen.store.rev == 1 and seen.events == []  # read, not reconciled
         (warning,) = seen.warnings  # at every open, because nothing is remembered
-        assert "newer Studio" in warning and "reading only" in warning
+        assert warning.code == "registry_newer"
         with pytest.raises(StoreReadOnly):
             commit(seen)
     newer = OwnerLock(made.folder)  # the newer Studio on this computer may own it
@@ -1266,18 +1261,23 @@ def test_a_registry_a_newer_studio_upgraded_registers_nothing_and_makes_nothing(
     here = Projects(data_dir, detector=no_hazard)
     stranger = person_files(work / "stranger")
     before = tree_digest(stranger)
-    with pytest.raises(ProjectError, match="newer Studio"):
+    with pytest.raises(ProjectError) as refused:
         here.open(stranger)
+    assert refused.value.code == "cannot_add"
     assert tree_digest(stranger) == before  # no .isd in it
-    with pytest.raises(RegistryTooNew, match="newer Studio"):
+    with pytest.raises(RegistryTooNew) as refused:
         here.create("another", work)
+    assert refused.value.code == "registry_newer"
     assert not (work / "another").exists()
-    with pytest.raises(RegistryTooNew, match="newer Studio"):
+    with pytest.raises(RegistryTooNew) as refused:
         here.rename(made.project_id, "renamed")
-    with pytest.raises(RegistryTooNew, match="newer Studio"):
+    assert refused.value.code == "registry_newer"
+    with pytest.raises(RegistryTooNew) as refused:
         here.forget(made.project_id)
-    with pytest.raises(RegistryTooNew, match="newer Studio"):
+    assert refused.value.code == "registry_newer"
+    with pytest.raises(RegistryTooNew) as refused:
         here.locate(made.project_id, made.folder)
+    assert refused.value.code == "registry_newer"
     assert (data_dir / "workspace.sqlite3").read_bytes() == after_upgrade
     info = read_info(made.folder)
     assert info is not None and info.name == "lab"
@@ -1294,8 +1294,9 @@ def test_a_registry_upgraded_while_a_folder_is_being_opened_is_refused_by_name(
         raise RegistryReadOnly(99, 2)
 
     monkeypatch.setattr(Registry, "new_project", upgraded_meanwhile)
-    with pytest.raises(RegistryTooNew, match="newer Studio"):
+    with pytest.raises(RegistryTooNew) as refused:
         projects.create("lab", work)
+    assert refused.value.code == "registry_newer"
 
 
 # Two owners -------------------------------------------------------------------------------
@@ -1481,7 +1482,7 @@ def test_a_folder_whose_file_system_has_no_locks_opens_for_reading_only_and_says
     seen = projects.open(folder)
     assert not seen.owner and seen.owner_info is None and seen.lock is None
     assert seen.read_only_reason == "no_lock" and seen.store.rev == 0
-    assert len(seen.warnings) == 1 and "cannot hold Studio's lock" in seen.warnings[0]
+    assert [warning.code for warning in seen.warnings] == ["no_lock"]
     assert projects.open(folder).warnings  # every open says it, not once
     with pytest.raises(StoreReadOnly):
         commit(seen)
@@ -1499,8 +1500,9 @@ def test_a_folder_that_is_not_registered_and_cannot_be_locked_is_refused_by_name
         raise OSError(errno.ENOLCK, os.strerror(errno.ENOLCK))
 
     monkeypatch.setattr(fcntl, "flock", refuse)
-    with pytest.raises(ProjectError, match="cannot hold Studio's lock"):
+    with pytest.raises(ProjectError) as refused:
         projects.open(person_files(work / "net"))
+    assert refused.value.code == "cannot_add"
 
 
 # A folder that two installations open in turn, and lineages that come back ---------------
@@ -1683,8 +1685,9 @@ def test_a_lock_file_that_is_a_link_is_refused_by_name_and_nothing_follows_it(
     target.write_text("not a lock", encoding="utf-8")
     lock_path(project.folder).unlink()
     lock_path(project.folder).symlink_to(target)
-    with pytest.raises(ProjectError, match=r"\.isd.lock"):
+    with pytest.raises(ProjectError) as refused:
         projects.open(project.folder)
+    assert refused.value.code == "lock_is_a_link"
     assert target.read_text(encoding="utf-8") == "not a lock"  # not opened for writing
 
 
@@ -1711,7 +1714,8 @@ def test_a_lock_file_that_is_a_pipe_is_refused_by_name_and_does_not_hang(
     thread.start()
     thread.join(10)
     assert not thread.is_alive(), "opening waited for a pipe"
-    assert isinstance(outcome[0], ProjectError) and ".isd" in str(outcome[0])
+    assert isinstance(outcome[0], ProjectError)
+    assert outcome[0].code == "lock_not_a_file"
 
 
 def make_unwritable(folder: Path, *, files_too: bool) -> None:
@@ -1761,7 +1765,7 @@ def test_a_folder_this_account_cannot_write_opens_for_reading_with_its_own_reaso
         seen = projects.open(project.folder)
         assert not seen.owner and seen.owner_info is None and seen.lock is None
         assert seen.read_only_reason == "read_only_folder"
-        assert len(seen.warnings) == 1 and "cannot write" in seen.warnings[0]
+        assert [warning.code for warning in seen.warnings] == ["read_only_folder"]
         assert seen.store.rev == 1 and seen.project_id == project.project_id
         assert projects.open(project.folder).warnings  # at every open
         with pytest.raises(StoreReadOnly):
@@ -1782,8 +1786,9 @@ def test_a_folder_that_is_not_registered_and_cannot_be_written_is_refused_by_nam
     folder = person_files(work / "read-only")
     folder.chmod(0o555)
     try:
-        with pytest.raises(ProjectError, match="cannot be written"):
+        with pytest.raises(ProjectError) as refused:
             projects.open(folder)  # no .isd/ to make
+        assert refused.value.code == "cannot_write_folder"
     finally:
         folder.chmod(0o755)
     other = projects.create("other", work)
@@ -1794,8 +1799,9 @@ def test_a_folder_that_is_not_registered_and_cannot_be_written_is_refused_by_nam
     projects.forget(other.project_id)
     other.folder.chmod(0o555)
     try:
-        with pytest.raises(ProjectError, match="cannot be written"):
+        with pytest.raises(ProjectError) as refused:
             projects.open(other.folder)
+        assert refused.value.code == "cannot_write_folder"
     finally:
         other.folder.chmod(0o755)
 
@@ -1836,8 +1842,9 @@ def test_a_copy_opens_when_the_originals_isd_cannot_be_looked_into(
         assert copy.events == ["copied"] and copy.uuid != original.uuid
         assert copy.info.copied_from == original.uuid
         projects.close()
-        with pytest.raises(ProjectError, match="cannot be read"):
+        with pytest.raises(ProjectError) as refused:
             projects.open(original.folder)
+        assert refused.value.code == "identity_no_access"
     finally:
         (original.folder / ".isd").chmod(0o755)
     again = projects.open(original.folder)  # nothing was changed in it
@@ -2096,12 +2103,10 @@ def test_a_folder_that_holds_another_project_than_the_one_registered_there_says_
         stranger = other.create("stranger", tmp_path)
         other.close()
         shutil.move(stranger.folder, old)
-        with pytest.raises(
-            ProjectError,
-            match=rf"project {moved.project_id} was registered here and is not here now; "
-            "open its new folder, or forget it",
-        ):
+        with pytest.raises(ProjectError) as refused:
             projects.open(old)
+        assert refused.value.code == "other_project_here"
+        assert refused.value.name == "lab"  # the project that used to be here
         assert projects.registry.entry(moved.project_id).folder == old.resolve()  # type: ignore[union-attr]
         assert projects.open(work / "moved").events == ["moved"]  # clears it
         assert projects.open(old).events == ["registered"]
@@ -2191,3 +2196,76 @@ def test_one_project_that_cannot_be_closed_does_not_keep_the_others_open(
         assert read_owner(project.folder) is None
     monkeypatch.undo()
     assert projects.open(second.folder).events == []  # and nothing is left half open
+
+
+# What a person is told (part 3 review, section 3) -----------------------------------------
+
+
+def test_a_number_studio_does_not_have_says_so(projects: Projects) -> None:
+    with pytest.raises(UnknownProject) as refused:
+        projects.get(99)
+    assert refused.value.code == "unknown_project"
+    assert "Studio has no project 99 in its list" in str(refused.value)
+
+
+def test_a_damaged_database_is_said_in_words_and_left_alone(
+    projects: Projects, work: Path
+) -> None:
+    made = projects.create("lab", work)
+    commit(made)
+    projects.close()
+    store_file = made.folder / ".isd" / "studio.sqlite3"
+    store_file.write_bytes(b"not a database" * 100)
+    before = tree_digest(made.folder, skip=(".isd/lock",))
+    asks: list[Callable[[], object]] = [
+        lambda: projects.open(made.folder),
+        lambda: projects.get(made.project_id),
+    ]
+    for ask in asks:
+        with pytest.raises(ProjectError) as refused:
+            ask()
+        assert refused.value.code in ("store_damaged", "store_unusable")
+        assert refused.value.folder == made.folder and refused.value.detail
+    assert tree_digest(made.folder, skip=(".isd/lock",)) == before
+
+
+def test_two_adds_of_one_folder_at_once_are_said_in_words(
+    projects: Projects, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def already(*args: object, **kwargs: object) -> None:
+        raise RegistryError("Project 1 or UUID x is already registered")
+
+    monkeypatch.setattr(Registry, "new_project", already)
+    with pytest.raises(ProjectError) as refused:
+        projects.create("lab", work)
+    assert refused.value.code == "cannot_add"
+    assert "open the folder again" in str(refused.value)
+    assert read_owner(work / "lab") is None  # and the folder is not held
+
+
+@pytest.mark.parametrize("held", [True, False])
+def test_a_store_only_its_owner_can_update_is_said_by_who_holds_it(
+    projects: Projects,
+    work: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    held: bool,
+) -> None:
+    made = projects.create("lab", work)
+    projects.close()
+
+    def older(folder: Path) -> ProjectStore:
+        raise NeedsMigration(f"{folder}: schema 0")
+
+    monkeypatch.setattr(ProjectStore, "open_reader", older)
+    holder = OwnerLock(made.folder)
+    if held:
+        holder.acquire(port=4300)
+    else:
+        monkeypatch.setattr(os, "access", lambda *args, **kwargs: False)
+    try:
+        with pytest.raises(ProjectError) as refused:
+            projects.open(made.folder)
+    finally:
+        holder.release()
+    assert refused.value.code == ("older_elsewhere" if held else "needs_update")
+    assert refused.value.name == "lab"

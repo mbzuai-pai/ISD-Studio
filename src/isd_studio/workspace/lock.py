@@ -20,8 +20,10 @@ it"), and a junction in place of ``.isd`` is refused (:func:`is_link_or_junction
 branch the tests give a stand-in for the ``lstat`` result).
 """
 
+import errno
 import json
 import os
+import socket
 import stat
 import sys
 import time
@@ -33,6 +35,7 @@ from types import TracebackType
 from typing import Final, Self
 
 from isd_studio.workspace.projectfile import ISD_FOLDER, is_link_or_junction
+from isd_studio.workspace.words import Said, who
 
 __all__ = [
     "LOCK_FILE",
@@ -60,6 +63,7 @@ class Owner:
     pid: int | None = None
     port: int | None = None
     started: str | None = None
+    host: str | None = None
 
     def __str__(self) -> str:
         parts = [f"process {self.pid}" if self.pid else "another process"]
@@ -68,12 +72,28 @@ class Owner:
         return ", ".join(parts)
 
 
-class NotOwner(RuntimeError):
-    """Another service owns the project."""
+class NotOwner(Said, RuntimeError):
+    """Another service owns the project.
 
-    def __init__(self, folder: Path, owner: Owner) -> None:
-        super().__init__(f"{folder} is owned by {owner}")
-        self.folder = folder
+    ``code`` says what the person was doing: ``open_elsewhere`` (they can look at it),
+    ``add_open_elsewhere`` (it could not be added) or ``locate_open_elsewhere``.
+    """
+
+    def __init__(
+        self,
+        folder: Path,
+        owner: Owner,
+        *,
+        name: str = "",
+        code: str = "open_elsewhere",
+    ) -> None:
+        super().__init__(
+            code,
+            name=name,
+            folder=folder,
+            detail=f"owned by {owner}",
+            who=who(owner.pid, owner.host),
+        )
         self.owner = owner
 
 
@@ -85,7 +105,7 @@ class LockUnavailable(OSError):
     """
 
 
-class LockFileRefused(OSError):
+class LockFileRefused(Said, OSError):
     """``.isd/lock`` is not a file Studio may lock: a link, a pipe, a device, or a file with
     other names. Nothing was written to it or through it. The message says what to do.
 
@@ -94,9 +114,16 @@ class LockFileRefused(OSError):
     """
 
     def __init__(
-        self, message: str, *, shared: bool = False, holder: "Owner | None" = None
+        self,
+        code: str,
+        *,
+        folder: Path,
+        detail: str | None = None,
+        shared: bool = False,
+        holder: "Owner | None" = None,
     ) -> None:
-        super().__init__(message)
+        held_by = {} if holder is None else {"who": who(holder.pid, holder.host)}
+        super().__init__(code, folder=folder, detail=detail, **held_by)
         self.shared = shared
         self.holder = holder
 
@@ -136,16 +163,22 @@ def _open(path: Path, flags: int) -> int:
     parent = path.parent.lstat()
     if not stat.S_ISDIR(parent.st_mode) or is_link_or_junction(parent):
         raise NotADirectoryError(f"{path.parent} is a link or a file, not a folder")
+    folder = path.parent.parent
     if sys.platform == "win32" and path.is_symlink():
-        raise LockFileRefused(f"{path} is a link, not Studio's lock file")
+        raise LockFileRefused("lock_is_a_link", folder=folder, detail=str(path))
     flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-    descriptor = os.open(path, flags, 0o600)
+    try:
+        descriptor = os.open(path, flags, 0o600)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:  # O_NOFOLLOW met a link
+            raise LockFileRefused(
+                "lock_is_a_link", folder=folder, detail=str(exc)
+            ) from exc
+        raise
     status = os.fstat(descriptor)
     if not stat.S_ISREG(status.st_mode):
         os.close(descriptor)
-        raise LockFileRefused(
-            f"{path} is not a regular file, so it is not Studio's lock file"
-        )
+        raise LockFileRefused("lock_not_a_file", folder=folder, detail=str(path))
     if status.st_nlink > 1:
         # O_NOFOLLOW does not see a hard link: it is the file. Opening it created and
         # truncated nothing, and writing the owner's text into it would write into a file
@@ -158,15 +191,9 @@ def _open(path: Path, flags: int) -> int:
         finally:
             os.close(descriptor)
         raise LockFileRefused(
-            f"{path}: the lock file has other names on this disk, so it is not used as "
-            "Studio's lock file. A tool that links identical files leaves one that way, "
-            "and so does a copy of this folder made with hard links. "
-            + (
-                f"A Studio holds it ({holder}): close the project there, then delete "
-                if holder is not None
-                else "Delete "
-            )
-            + ".isd/lock in this folder, and open it again.",
+            "lock_shared" if holder is None else "lock_shared_held",
+            folder=folder,
+            detail=f"{path} has other names on this disk (hard links)",
             shared=True,
             holder=holder,
         )
@@ -228,10 +255,11 @@ def _owner(text: bytes) -> Owner:
         value = document.get(key)
         return value if isinstance(value, int) and not isinstance(value, bool) else None
 
-    started = document.get("started")
-    return Owner(
-        number("pid"), number("port"), started if isinstance(started, str) else None
-    )
+    def text_of(key: str) -> str | None:
+        value = document.get(key)
+        return value if isinstance(value, str) else None
+
+    return Owner(number("pid"), number("port"), text_of("started"), text_of("host"))
 
 
 def read_owner(folder: Path) -> Owner | None:
@@ -323,7 +351,12 @@ class OwnerLock:
         assert self._descriptor is not None
         started = datetime.now(UTC).isoformat(timespec="seconds")
         text = json.dumps(
-            {"pid": os.getpid(), "port": port, "started": started}
+            {
+                "pid": os.getpid(),
+                "port": port,
+                "started": started,
+                "host": socket.gethostname(),  # for who is told it: here, or elsewhere
+            }
         ).encode()
         os.lseek(self._descriptor, 0, os.SEEK_SET)
         os.write(self._descriptor, text)

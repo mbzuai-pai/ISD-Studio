@@ -27,6 +27,8 @@ from dataclasses import dataclass
 from pathlib import Path, PurePath
 from typing import Final, Literal
 
+from isd_studio.workspace.words import Notice
+
 __all__ = [
     "Hazard",
     "Mount",
@@ -95,21 +97,11 @@ class Hazard:
     name: str
     """The sync client (``Dropbox``) or the file system type (``nfs4``)."""
 
-    @property
-    def warning(self) -> str:
+    def notice(self, folder: Path, name: str = "") -> Notice:
         """What to say to the person, once per project."""
         if self.kind == "cloud":
-            return (
-                f"This folder is synced by {self.name}. The sync client can copy the "
-                "project's database while it is being written and leave conflicted "
-                "copies. A folder that is not synced is safer; Studio does not move the "
-                "project for you."
-            )
-        return (
-            f"This folder is on a network file system ({self.name}). Studio keeps the "
-            "project's database in a mode that suits it, but open the project on one "
-            "computer at a time."
-        )
+            return Notice("synced", name=name, folder=folder, sync=self.name)
+        return Notice("network", name=name, folder=folder, detail=self.name)
 
 
 def uses_network_journal(hazards: Sequence[Hazard]) -> bool:

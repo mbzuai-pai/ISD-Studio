@@ -2166,8 +2166,9 @@ def test_a_file_that_cannot_be_read_is_taken_for_a_replaced_one(
 
     monkeypatch.setattr(store_module, "_sha256", unreadable)
     assert store.check() == "replaced"
-    with pytest.raises(StoreReadOnly, match="cannot be read"):
+    with pytest.raises(StoreReadOnly) as refused:
         commit_one(store)
+    assert refused.value.code == "unreadable_now"
 
 
 @pytest.mark.parametrize("gone", ["at_the_identity", "at_the_stamp"])
@@ -2182,8 +2183,10 @@ def test_a_file_that_is_gone_is_taken_for_a_replaced_one(
             store, "_stat_stamp", lambda: (_ for _ in ()).throw(FileNotFoundError())
         )
     assert store.check() == "replaced"
-    with pytest.raises(StoreReadOnly, match="the file is gone"):
+    with pytest.raises(StoreReadOnly) as refused:
         commit_one(store)
+    assert refused.value.code == "changed_underneath"
+    assert "the file is gone" in (refused.value.detail or "")
 
 
 # Notes: what is synced, in what order, and the extended Windows forms ---------------------
@@ -2625,8 +2628,9 @@ def an_owner_whose_file_could_not_be_read(
         return real(descriptor)
 
     monkeypatch.setattr(store_module, "_sha256", unreadable)
-    with pytest.raises(StoreReadOnly, match="cannot be read") as refused:
+    with pytest.raises(StoreReadOnly) as refused:
         commit_one(owner)
+    assert refused.value.code == "unreadable_now"
     assert refused.value.reason == "replaced"
     return owner, state
 
@@ -2802,8 +2806,9 @@ def test_a_file_whose_data_version_could_not_be_read_is_closed_as_normal_when_it
 
     monkeypatch.setattr(owner, "_read_data_version", locked)
     assert owner.check() == "replaced"
-    with pytest.raises(StoreReadOnly, match="cannot be read"):
+    with pytest.raises(StoreReadOnly) as refused:
         commit_one(owner)
+    assert refused.value.code == "unreadable_now"
     monkeypatch.undo()
     owner.close()
     assert not list((folder / ".isd").glob("studio.sqlite3-wal.replaced-*"))
@@ -3663,8 +3668,9 @@ def test_a_lost_log_beside_an_overwritten_file_is_the_files_case(
     commit_one(owner)
     restore_in_place(backup, folder)
     the_log(folder).unlink(missing_ok=True)
-    with pytest.raises(StoreReadOnly, match="overwritten"):
+    with pytest.raises(StoreReadOnly) as refused:
         commit_one(owner)
+    assert "overwritten" in (refused.value.detail or "")
     owner.close()
     assert db_path(folder).read_bytes() == backup.read_bytes()
     info = peek(folder)

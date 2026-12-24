@@ -1,0 +1,115 @@
+"""The sentences a person reads about a project folder."""
+
+import ast
+import pickle
+import string
+from pathlib import Path
+
+import pytest
+
+import isd_studio.workspace
+from isd_studio.workspace import words
+from isd_studio.workspace.words import SENTENCES, WHY_NOT_ADDED, Notice, Said
+
+FIELDS = {
+    "name": "Thesis",
+    "folder": "/work/Thesis",
+    "old": "/old/Thesis",
+    "who": "open in another Studio",
+    "why": "Because.",
+    "project_id": 3,
+    "file": "studio.sqlite3-wal.replaced-X",
+    "sync": "Dropbox",
+}
+
+
+@pytest.mark.parametrize("code", sorted(SENTENCES))
+def test_every_sentence_is_whole_and_has_no_machine_words(code: str) -> None:
+    named = {
+        field
+        for _, field, _, _ in string.Formatter().parse(SENTENCES[code])
+        if field is not None
+    }
+    assert named <= set(FIELDS), code
+    text = SENTENCES[code].format(**FIELDS)
+    assert text.endswith(".") and "  " not in text
+    assert "Errno" not in text and "_" not in text.replace("sqlite3-wal", "")
+
+
+def codes_in(source: Path) -> set[str]:
+    """The literals that reach ``say`` as a code, by where they stand."""
+    takes_a_code = {
+        "ProjectError",
+        "ProjectTooNew",
+        "ProjectFileError",
+        "LockFileRefused",
+        "Notice",
+        "say",
+    }
+    found: set[str] = set()
+
+    def literals(node: ast.expr) -> set[str]:
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return {node.value}
+        if isinstance(node, ast.IfExp):
+            return literals(node.body) | literals(node.orelse)
+        return set()
+
+    for node in ast.walk(ast.parse(source.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Call):
+            called = getattr(node.func, "id", getattr(node.func, "attr", None))
+            if called in takes_a_code and node.args:
+                found |= literals(node.args[0])
+            if called == "StoreReadOnly" and len(node.args) > 1:
+                found |= literals(node.args[1])
+            for keyword in node.keywords:
+                if keyword.arg == "code":
+                    found |= literals(keyword.value)
+        elif isinstance(node, ast.Assign):
+            if any(getattr(target, "id", None) == "code" for target in node.targets):
+                found |= literals(node.value)
+        elif isinstance(node, ast.FunctionDef) and node.name == "_what_to_say_about":
+            for inner in ast.walk(node):
+                if isinstance(inner, ast.Return) and inner.value is not None:
+                    found |= literals(inner.value)
+    return found
+
+
+def test_every_code_the_workspace_raises_has_a_sentence() -> None:
+    package = Path(isd_studio.workspace.__file__).parent
+    used = set()
+    for source in sorted(package.glob("*.py")):
+        used |= codes_in(source)
+    assert used and used - set(SENTENCES) == set()
+
+
+def test_why_a_folder_was_not_added_is_a_sentence_for_every_reason() -> None:
+    for why in WHY_NOT_ADDED.values():
+        assert why.endswith(".")
+
+
+def test_a_process_number_is_told_only_for_this_computer() -> None:
+    here = words.this_computer()
+    assert words.who(41, here) == "open in another Studio on this computer (process 41)"
+    assert words.who(41, "lab-server") == (
+        "open in Studio on another computer (lab-server)"
+    )
+    assert words.who(None, None) == "open in another Studio"
+    assert words.who(None, here) == "open in another Studio on this computer"
+
+
+def test_an_error_carries_what_a_window_needs(tmp_path: Path) -> None:
+    error = Said("folder_gone", folder=tmp_path / "Thesis", detail="ENOENT")
+    assert (error.code, error.name, error.folder) == (
+        "folder_gone",
+        "Thesis",
+        tmp_path / "Thesis",
+    )
+    assert error.detail == "ENOENT" and "ENOENT" not in str(error)
+
+
+def test_a_warning_is_its_sentence_and_still_has_its_code(tmp_path: Path) -> None:
+    notice = Notice("synced", folder=tmp_path, sync="Dropbox")
+    assert notice.code == "synced" and notice.name == tmp_path.name
+    assert isinstance(notice, str) and "Dropbox" in notice
+    assert pickle.loads(pickle.dumps(notice)) == str(notice)

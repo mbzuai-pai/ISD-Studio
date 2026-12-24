@@ -42,6 +42,7 @@ from pathlib import Path
 from typing import Final
 
 from isd_studio.workspace.v1 import SCHEMA as V1_SCHEMA
+from isd_studio.workspace.words import Said
 
 __all__ = [
     "REGISTRY_STEPS",
@@ -150,12 +151,23 @@ class RegistryReadOnly(RegistryError):
         self.have = have
 
 
-class UnknownProject(RegistryError, LookupError):
-    """No registered project has this integer or UUID."""
+class UnknownProject(Said, RegistryError, LookupError):
+    """No registered project has this integer."""
+
+    def __init__(self, project_id: int) -> None:
+        super().__init__("unknown_project", project_id=project_id)
 
 
-class FolderTaken(RegistryError):
-    """Another project is registered at this folder."""
+class FolderTaken(Said, RegistryError):
+    """Another project, ``name``, is registered at this folder."""
+
+    def __init__(self, folder: Path, name: str, project_id: int) -> None:
+        super().__init__(
+            "folder_taken",
+            folder=folder,
+            name=name,
+            detail=f"registered for project {project_id}",
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -417,7 +429,7 @@ class Registry:
                 ).fetchone()
                 is None
             ):
-                raise UnknownProject(f"Project {project_id} does not exist")
+                raise UnknownProject(project_id)
             self._require_free(db, folder, project_id)
             self._insert(db, project_id, uuid, folder, lineage, last_rev)
         return self._required(project_id)
@@ -447,20 +459,20 @@ class Registry:
     ) -> None:
         """Refuse a folder that another registered project already has."""
         rows = db.execute(
-            "SELECT project_id, folder FROM project_registry WHERE state = 'registered'"
+            "SELECT r.project_id, r.folder, COALESCE(r.name, p.name) AS name "
+            "FROM project_registry r JOIN projects p ON p.id = r.project_id "
+            "WHERE r.state = 'registered'"
         ).fetchall()
         for row in rows:
             if row["project_id"] != project_id and same_folder(
                 Path(row["folder"]), folder
             ):
-                raise FolderTaken(
-                    f"Project {row['project_id']} is already registered at {folder}"
-                )
+                raise FolderTaken(folder, row["name"], row["project_id"])
 
     def _required(self, project_id: int) -> Entry:
         entry = self.entry(project_id)
         if entry is None:
-            raise UnknownProject(f"Project {project_id} is not registered")
+            raise UnknownProject(project_id)
         return entry
 
     def relocate(self, project_id: int, folder: Path) -> Entry:
@@ -542,7 +554,7 @@ class Registry:
             "SELECT 1 FROM project_registry WHERE project_id = ?", (project_id,)
         ).fetchone()
         if row is None:
-            raise UnknownProject(f"Project {project_id} is not registered")
+            raise UnknownProject(project_id)
 
     def _update(
         self,

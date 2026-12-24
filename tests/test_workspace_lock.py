@@ -235,9 +235,10 @@ def test_a_lock_file_that_is_a_pipe_is_refused_at_once_and_does_not_hang(
     # By the message, so that the check is what refuses it on every system: on macOS a
     # ``flock`` on a pipe fails too, and any ``OSError`` would pass without the check.
     assert isinstance(outcome[0], LockFileRefused)
-    assert "not a regular file" in str(outcome[0])
-    with pytest.raises(LockFileRefused, match="not a regular file"):
+    assert outcome[0].code == "lock_not_a_file"
+    with pytest.raises(LockFileRefused) as refused:
         OwnerLock(folder).acquire()
+    assert refused.value.code == "lock_not_a_file"
 
 
 @pytest.mark.skipif(not hasattr(os, "link"), reason="needs hard links")
@@ -257,9 +258,8 @@ def test_a_lock_file_that_is_a_hard_link_is_refused_and_the_other_name_is_untouc
     with pytest.raises(LockFileRefused) as refused:
         lock.acquire(port=1)
     message = str(refused.value)
-    assert "the lock file has other names on this disk" in message
+    assert refused.value.code == "lock_shared"  # nobody holds it
     assert "Delete .isd/lock in this folder, and open it again" in message
-    assert "holds it" not in message and "wherever" not in message  # nobody holds it
     assert refused.value.shared and refused.value.holder is None
     with pytest.raises(LockFileRefused):
         read_owner(folder)
@@ -302,9 +302,9 @@ def test_a_shared_lock_file_that_a_service_holds_names_the_process_and_the_port(
                 child.pid,
                 4711,
             )
-            assert f"process {child.pid}, port 4711" in message
+            assert refused.value.code == "lock_shared_held"
+            assert f"process {child.pid}" in message
             assert "close the project there, then delete .isd/lock" in message
-            assert "wherever" not in message
         assert (folder / ".isd" / "lock").read_bytes() == before  # nothing written
         (
             other / ".isd" / "lock"

@@ -79,6 +79,7 @@ from isd_studio.workspace.projectfile import (
 )
 from isd_studio.workspace.registry import (
     Entry,
+    FolderTaken,
     Registry,
     RegistryError,
     RegistryReadOnly,
@@ -87,13 +88,19 @@ from isd_studio.workspace.registry import (
 )
 from isd_studio.workspace.store import (
     STORE_FILE,
+    NeedsMigration,
+    NotAStore,
     ProjectStore,
     StoredRevision,
+    StoreError,
     StoreHasOtherNames,
-    how_to_make_a_real_copy,
+    StoreInterrupted,
+    StoreLeftHalfClosed,
+    StoreReadOnly,
     new_lineage,
     peek,
 )
+from isd_studio.workspace.words import WHY_NOT_ADDED, Notice, Said, who
 
 __all__ = [
     "Event",
@@ -133,8 +140,20 @@ _NAME_BYTES: Final = 200
 XFS, Btrfs) take 255 bytes in a name, and a number (`` 17``) or an extension may follow."""
 
 
-class ProjectError(RuntimeError):
-    """A project cannot be opened or changed as asked, and nothing was changed."""
+class ProjectError(Said, RuntimeError):
+    """A project cannot be opened or changed as asked. ``code`` says why, and the text is the
+    sentence for the person, which also says whether anything changed (``words.py``)."""
+
+    @classmethod
+    def of(cls, error: Said) -> "ProjectError":
+        """The same sentence, as an error of a project."""
+        return cls(
+            error.code,
+            name=error.name,
+            folder=error.folder,
+            detail=error.detail,
+            **error.fields,
+        )
 
 
 class ProjectTooNew(ProjectError):
@@ -149,14 +168,15 @@ class RegistryTooNew(ProjectError):
     with a message that names the newer Studio. Nothing was changed.
     """
 
+    def __init__(self, detail: str) -> None:
+        super().__init__("registry_newer", detail=detail)
+
 
 class ProjectMissing(ProjectError):
     """A registered project's folder is gone; ``locate`` points the registry at it again."""
 
     def __init__(self, entry: Entry) -> None:
-        super().__init__(
-            f"The folder of project {entry.project_id} is not at {entry.folder}"
-        )
+        super().__init__("project_missing", name=entry.name, folder=entry.folder)
         self.entry = entry
 
 
@@ -204,19 +224,19 @@ def unique_folder(parent: Path, name: str) -> Path:
         except FileExistsError:
             continue
         return path
-    raise ProjectError(f"No free folder name for {name!r} in {parent}")
+    raise ProjectError("no_new_folder", name=name, folder=parent)
 
 
-def _what_to_do_about(folder: Path, error: ProjectFileError) -> str | None:
-    """What the person does about a ``project.json`` that cannot be read, decided by *why*
-    it could not be, or None when nothing can be said.
+def _what_to_say_about(folder: Path, error: ProjectFileError) -> str:
+    """The code of what the person is told about a ``project.json`` that cannot be read,
+    decided by *why* it could not be, so that the sentence says what to do about it.
 
     - A file that was read and is damaged (not JSON, not an object, a key missing, or not a
       regular file), or one that a crash left half written where there is no hard link to
-      write it through: by what is beside it, as before. With no store, which is when ``lstat``
-      of ``studio.sqlite3`` says there is none (``FileNotFoundError``), the folder never
-      became a project and its ``.isd`` can go. With one, the file is restored and not
-      deleted.
+      write it through: by what is beside it. With no store, which is when ``lstat`` of
+      ``studio.sqlite3`` says there is none (``FileNotFoundError``), the folder never became
+      a project and its ``.isd`` can go (``setup_unfinished``). With one, the file is
+      restored and not deleted (``identity_damaged_keep``).
     - A ``PermissionError``, on the file or on ``.isd/``: the file is whole, this account may
       not read it, and the person is told that and nothing else. A folder whose permissions
       came from another account (a copy from another computer, a restore under another user
@@ -225,34 +245,22 @@ def _what_to_do_about(folder: Path, error: ProjectFileError) -> str | None:
     - Any other ``OSError``, and an ``lstat`` of the store that fails for another reason:
       nothing is known, so nothing is advised.
     """
+    if error.code not in ("identity_damaged", "identity_unread"):
+        return error.code
     cause = error.__cause__
     if isinstance(cause, PermissionError):
-        return (
-            "This account cannot read it, so nothing here says whether this is a project: "
-            "give the account access to the folder, or open the project as the account "
-            "that made it"
-        )
+        return "identity_no_access"
     if isinstance(cause, NotADirectoryError):
-        return (
-            f"{folder / ISD_FOLDER} is not a folder, and may be a file of yours: move it "
-            "aside and open the folder again"
-        )
+        return "isd_not_a_folder"
     if isinstance(cause, OSError):
-        return None
+        return "identity_unread"
     try:
         os.lstat(folder / ISD_FOLDER / STORE_FILE)
     except FileNotFoundError:
-        return (
-            "There is no project store beside it, so this folder never became a project: "
-            "delete the .isd folder and create the project again"
-        )
+        return "setup_unfinished"
     except OSError:
-        return None
-    return (
-        "A project store is beside it, so this is a project: restore project.json from a "
-        "backup and do not delete it, because a folder with a store and no project.json "
-        "is taken for a copy and is given a new identity"
-    )
+        return "identity_damaged"
+    return "identity_damaged_keep"
 
 
 def _shared_files(folder: Path, *, project_json_too: bool) -> list[str]:
@@ -298,18 +306,14 @@ def _shared_files(folder: Path, *, project_json_too: bool) -> list[str]:
     return shared
 
 
-def _shares_its_files(folder: Path, names: list[str]) -> str:
-    """What the person is told when the folder shares its files with another copy: the
-    cause, and the way out, which is a copy that shares nothing. It says nothing about
-    deleting: a name is the same file as the other copy's, and what the person made is in
-    both."""
+def _shares_its_files(folder: Path, names: list[str]) -> ProjectError:
+    """The refusal of a folder that shares its files with another copy: the cause, and the
+    way out, which is a copy that shares nothing and keeps the folder's name, so that a
+    registered project stays the one it is. It says nothing about deleting: a name is the
+    same file as the other copy's, and what the person made is in both."""
     listed = " and ".join(f".isd/{name}" for name in names)
-    return (
-        f"{folder} shares its files with another copy of this folder, made with hard "
-        f"links: {listed} {'has' if len(names) == 1 else 'have'} other names on this "
-        "disk. A change made here changes that copy too, and opening both can damage "
-        f"the store. Make a real copy of the folder ({how_to_make_a_real_copy()}), open "
-        "that, and leave this one alone."
+    return ProjectError(
+        "shared_files", folder=folder, detail=f"{listed}: other names on this disk"
     )
 
 
@@ -357,6 +361,7 @@ class _Refusal:
     ) -> None:
         self.reason = reason
         self.detail = detail
+        """What was found, for the log."""
         self._owned = owned
 
     @classmethod
@@ -374,21 +379,24 @@ class _Refusal:
     def owner(self) -> Owner | None:
         return None if self._owned is None else self._owned.owner
 
-    @property
-    def message(self) -> str | None:
+    def notice(self, folder: Path, name: str) -> Notice | None:
         """What to tell the person when nobody owns the project, at every open."""
-        if self.detail is None:
+        if self._owned is not None:
             return None
-        return f"{self.detail}. The project is open for reading only."
+        return Notice(self.reason, name=name, folder=folder, detail=self.detail)
 
-    def error(self, folder: Path) -> Exception:
+    def error(self, folder: Path, name: str) -> Exception:
         """What to raise for a folder that is not registered here as it is: it cannot be
         registered without writing ``project.json``."""
         if self._owned is not None:
-            return self._owned
+            return NotOwner(
+                folder, self._owned.owner, name=name, code="add_open_elsewhere"
+            )
         return ProjectError(
-            f"{folder} cannot be opened for writing and is not registered here: "
-            f"{self.detail}"
+            "cannot_add",
+            folder=folder,
+            detail=self.detail,
+            why=WHY_NOT_ADDED[self.reason],
         )
 
 
@@ -405,7 +413,7 @@ class Project:
         hazards: list[Hazard],
         owner: Owner | None,
         events: list[Event],
-        warnings: list[str],
+        warnings: list[Notice],
         reason: str = "not_owner",
     ) -> None:
         self.entry = entry
@@ -453,6 +461,27 @@ class Project:
             return self._reason
         return self.store.read_only_reason
 
+    def why_read_only(self) -> Notice | None:
+        """The sentence that says why this process cannot write the project, or None."""
+        reason = self.read_only_reason
+        if reason is None:
+            return None
+        if reason == "not_owner":
+            holder = self.owner_info
+            if holder is not None:
+                return Notice(
+                    "open_elsewhere",
+                    name=self.entry.name,
+                    folder=self.folder,
+                    who=who(holder.pid, holder.host),
+                )
+            code = "read_only_here"
+        elif reason in ("replaced", "modified"):
+            code = "unreadable_now" if self.store.unreadable else "changed_underneath"
+        else:
+            code = {"newer": "newer_used_here"}.get(reason, reason)
+        return Notice(code, name=self.entry.name, folder=self.folder)
+
     def close(self) -> None:
         """Checkpoint the store, then give the project up."""
         try:
@@ -493,21 +522,53 @@ class Projects:
         """The registered projects, forgotten ones excluded."""
         return self.registry.entries()
 
+    def hazards_of(self, folder: Path) -> list[Hazard]:
+        """The risks Studio recognises for a place, without making anything there: a window
+        asks before it creates a project, so that it can offer another folder first
+        (ADR 0003). Best effort: a detector that fails finds nothing."""
+        try:
+            return self._detect(folder)
+        except Exception:  # detection is best effort and never refuses
+            log.warning(
+                "Could not tell whether %s is synced or on a network",
+                folder,
+                exc_info=True,
+            )
+            return []
+
     def create(self, name: str, parent: Path) -> Project:
-        """Make a folder for a new project in ``parent`` and open it."""
+        """Make a folder for a new project in ``parent``, which must exist, and open it."""
         name = name.strip()
         if not name:
             raise ValueError("A project name is required")
         with self._lock:
             self._require_writable_registry()
-            folder = unique_folder(parent.resolve(), name)
-            return self._open(folder, name)
+            parent = parent.resolve()
+            if not parent.is_dir():
+                raise ProjectError(
+                    "folder_is_a_file" if parent.exists() else "parent_missing",
+                    folder=parent,
+                )
+            hazards = self.hazards_of(parent)  # before anything is made
+            try:
+                folder = unique_folder(parent, name)
+            except PermissionError as exc:
+                raise ProjectError(
+                    "parent_not_writable", folder=parent, detail=str(exc)
+                ) from exc
+            except OSError as exc:
+                raise ProjectError(
+                    "no_new_folder", name=name, folder=parent, detail=str(exc)
+                ) from exc
+            return self._open(folder, name, hazards)
 
     def open(self, folder: Path) -> Project:
         """Register an existing folder, with or without ``.isd/``, and open it."""
         folder = Path(folder).resolve()
         if not folder.is_dir():
-            raise ProjectError(f"{folder} is not a folder")
+            raise ProjectError(
+                "folder_is_a_file" if folder.exists() else "folder_gone", folder=folder
+            )
         with self._lock:
             for live in list(self._live.values()):
                 if same_folder(live.folder, folder):
@@ -529,7 +590,7 @@ class Projects:
                 return live
             entry = self.registry.entry(project_id)
             if entry is None or entry.forgotten:
-                raise UnknownProject(f"Project {project_id} is not registered")
+                raise UnknownProject(project_id)
             if not entry.folder.is_dir():
                 raise ProjectMissing(entry)
             return self._open(entry.folder, None)
@@ -545,13 +606,13 @@ class Projects:
             self._require_writable_registry()
             entry = self.registry.entry(project_id)
             if entry is None:
-                raise UnknownProject(f"Project {project_id} is not registered")
+                raise UnknownProject(project_id)
             try:
                 info = read_info(folder)
             except ProjectFileError as exc:
-                raise ProjectError(str(exc)) from exc
+                raise ProjectError.of(exc) from exc
             if info is None or info.uuid != entry.uuid:
-                raise ProjectError(f"{folder} does not hold project {project_id}")
+                raise ProjectError("wrong_folder", name=entry.name, folder=folder)
             self._close_live(project_id)
             return self.registry.relocate(project_id, folder)
 
@@ -573,10 +634,13 @@ class Projects:
             self._require_writable_registry()
             project = self.get(project_id)
             if project.owner_info is not None:
-                raise NotOwner(project.folder, project.owner_info)
-            if not project.owner:
+                raise NotOwner(
+                    project.folder, project.owner_info, name=project.entry.name
+                )
+            refused = None if project.owner else project.why_read_only()
+            if refused is not None:
                 raise ProjectError(
-                    f"Project {project_id} is read-only here ({project.read_only_reason})"
+                    refused.code, name=refused.name, folder=refused.folder
                 )
             project.info = update_info(project.folder, name=name)
             project.entry = self.registry.rename(project_id, name)
@@ -629,41 +693,55 @@ class Projects:
         if refusal is not None:
             raise RegistryTooNew(str(refusal)) from refusal
 
-    def _open(self, folder: Path, name: str | None) -> Project:
+    def _open(
+        self, folder: Path, name: str | None, hazards: list[Hazard] | None = None
+    ) -> Project:
         try:
-            return self._open_folder(folder, name)
+            return self._open_folder(folder, name, hazards)
         except ProjectFileError as exc:
-            raise ProjectError(str(exc)) from exc
+            log.warning("%s: %s", folder, exc.detail or exc)
+            raise ProjectError.of(exc) from exc
         except StoreHasOtherNames as exc:  # a reader's or an owner's, whichever met it
-            raise ProjectError(
-                _shares_its_files(
-                    folder,
-                    _shared_files(folder, project_json_too=False) or [STORE_FILE],
-                )
+            raise _shares_its_files(
+                folder,
+                _shared_files(folder, project_json_too=False) or [STORE_FILE],
             ) from exc
         except RegistryReadOnly as exc:
             # Upgraded by a newer Studio between the check and the write.
             raise RegistryTooNew(str(exc)) from exc
+        except (ProjectError, StoreReadOnly, UnknownProject, FolderTaken):
+            raise  # already said
+        except StoreError as exc:
+            log.warning("%s: %s", folder, exc)
+            code = "store_unusable"
+            if isinstance(exc, NotAStore):
+                code = "store_damaged"
+            elif isinstance(exc, StoreInterrupted | StoreLeftHalfClosed):
+                code = "store_interrupted"
+            raise ProjectError(code, folder=folder, detail=str(exc)) from exc
+        except RegistryError as exc:  # another Studio registered it in between
+            raise ProjectError(
+                "cannot_add",
+                folder=folder,
+                detail=str(exc),
+                why=WHY_NOT_ADDED["at_the_same_moment"],
+            ) from exc
 
-    def _open_folder(self, folder: Path, name: str | None) -> Project:
+    def _open_folder(
+        self, folder: Path, name: str | None, hazards: list[Hazard] | None
+    ) -> Project:
         try:
             info = read_info(folder)
         except ProjectFileError as exc:
-            advice = _what_to_do_about(folder, exc)
             raise ProjectFileError(
-                str(exc) if advice is None else f"{exc}. {advice}"
+                _what_to_say_about(folder, exc),
+                folder=folder,
+                detail=exc.detail or str(exc.__cause__),
             ) from exc
         if info is not None and info.newer:
             return self._open_newer(folder, info)
-        try:
-            hazards = self._detect(folder)
-        except Exception:  # detection is best effort and never refuses
-            log.warning(
-                "Could not tell whether %s is synced or on a network",
-                folder,
-                exc_info=True,
-            )
-            hazards = []
+        if hazards is None:
+            hazards = self.hazards_of(folder)
         newer_registry = self.registry.read_only()
         if newer_registry is not None:
             # Nothing can be registered, moved or followed, so nothing is owned: the project
@@ -676,8 +754,7 @@ class Projects:
                 create_layout(folder)
             except PermissionError as exc:
                 raise ProjectError(
-                    f"{folder} cannot be written by this account, so it cannot be made "
-                    f"a project: {exc}"
+                    "cannot_write_folder", folder=folder, detail=str(exc)
                 ) from exc
         isd = folder / ISD_FOLDER
         if not os.access(isd, os.W_OK | os.X_OK):
@@ -689,7 +766,7 @@ class Projects:
             return self._open_reader(folder, hazards, refusal)
         shared = _shared_files(folder, project_json_too=False)
         if shared:  # before the lock is touched: nothing is written for a refusal
-            raise ProjectError(_shares_its_files(folder, shared))
+            raise _shares_its_files(folder, shared)
         lock = OwnerLock(folder)
         try:
             lock.acquire(port=self.port)
@@ -706,18 +783,17 @@ class Projects:
                 # other advice, and deleting the lock is no part of it.
                 shared = _shared_files(folder, project_json_too=True)
                 if shared:
-                    raise ProjectError(_shares_its_files(folder, shared)) from refused
-            # Its text already names the file and what to do; "cannot be used as Studio's
-            # lock" in front of it would say the path twice.
-            raise ProjectError(str(refused)) from refused
+                    raise _shares_its_files(folder, shared) from refused
+            raise ProjectError.of(refused) from refused
+        except NotADirectoryError as exc:
+            raise ProjectError("isd_not_a_folder", folder=folder) from exc
         except OSError as exc:
             if isinstance(exc, PermissionError) or exc.errno == errno.EROFS:
                 return self._open_reader(
                     folder, hazards, _Refusal.unwritable(folder, exc)
                 )
-            raise ProjectError(
-                f"{folder / ISD_FOLDER / LOCK_FILE} cannot be used as Studio's lock: {exc}"
-            ) from exc
+            log.warning("%s: %s", folder / ISD_FOLDER / LOCK_FILE, exc)
+            raise ProjectError("lock_unusable", folder=folder, detail=str(exc)) from exc
         try:
             project = self._open_owner(folder, lock, name, hazards)
         except BaseException:
@@ -727,6 +803,10 @@ class Projects:
             # A store that a newer Studio made: this one writes nothing here, and holding the
             # lock would leave a newer Studio on this computer with nothing but a read.
             project.release_lock()
+            if project.read_only_reason == "newer":
+                notice = Notice("newer", name=project.entry.name, folder=folder)
+                log.warning("%s: %s (its store)", folder, notice)
+                project.warnings.append(notice)
             return project
         self._live[project.project_id] = project  # only an owned project is kept open
         return project
@@ -736,12 +816,21 @@ class Projects:
         entry = self.registry.by_uuid(info.uuid)
         if entry is None or entry.forgotten or not same_folder(entry.folder, folder):
             raise ProjectTooNew(
-                f"{folder} was made by a newer Studio (format {info.format}); update Studio "
-                "to register it"
+                "newer_folder", folder=folder, detail=f"format {info.format}"
             )
         store = ProjectStore.open_reader(folder)
+        notice = Notice("newer", name=entry.name, folder=folder)
+        log.warning("%s: %s (format %s)", folder, notice, info.format)
         return Project(
-            entry, info, store, None, hazards=[], owner=None, events=[], warnings=[]
+            entry,
+            info,
+            store,
+            None,
+            hazards=[],
+            owner=None,
+            events=[],
+            warnings=[notice],
+            reason="newer",
         )
 
     def _open_reader(
@@ -759,14 +848,23 @@ class Projects:
             or entry.forgotten
             or not same_folder(entry.folder, folder)
         ):
-            raise refusal.error(folder)
-        store = ProjectStore.open_reader(folder)
+            raise refusal.error(folder, "" if info is None else info.name)
+        try:
+            store = ProjectStore.open_reader(folder)
+        except NeedsMigration as exc:  # only an owner upgrades it
+            raise ProjectError(
+                "needs_update" if refusal.owner is None else "older_elsewhere",
+                name=entry.name,
+                folder=folder,
+                detail=str(exc),
+            ) from exc
         warnings: list[
-            str
+            Notice
         ] = []  # a reader writes nothing, the registry's flag included
-        if refusal.message is not None:
-            warnings.append(refusal.message)
-            log.warning("%s: %s", folder, refusal.message)
+        notice = refusal.notice(folder, entry.name)
+        if notice is not None:
+            warnings.append(notice)
+            log.warning("%s: %s (%s)", folder, notice, refusal.detail)
         return Project(
             entry,
             info,
@@ -785,12 +883,12 @@ class Projects:
         remove_leftovers(folder)
         shared = _shared_files(folder, project_json_too=True)  # we hold the lock
         if shared:
-            raise ProjectError(_shares_its_files(folder, shared))
+            raise _shares_its_files(folder, shared)
         events: list[Event] = []
         made_store = peek(folder) is None  # no store yet, or an empty file a crash left
         info = read_info(folder)  # again, now that the project is ours
         if info is not None and info.newer:
-            raise ProjectTooNew(f"{folder} was made by a newer Studio")
+            raise ProjectTooNew("newer_folder", folder=folder)
         here = self.registry.by_folder(folder)
         if info is None:
             if here is not None:  # registered, and the person deleted project.json
@@ -812,9 +910,10 @@ class Projects:
                 events.append("created")
         elif here is not None and here.uuid != info.uuid:
             raise ProjectError(
-                f"{folder} holds another project than project {here.project_id}: project "
-                f"{here.project_id} was registered here and is not here now; open its new "
-                "folder, or forget it"
+                "other_project_here",
+                name=here.name,
+                folder=folder,
+                detail=f"project {here.project_id} was registered here",
             )
         follower = _Follower(self.registry, info.uuid, folder)
         store = ProjectStore.open_owner(
@@ -859,9 +958,7 @@ class Projects:
         )
         try:
             if not store.owner:
-                raise ProjectError(
-                    f"{folder} holds a store that a newer Studio made, and no project.json"
-                )
+                raise ProjectError("newer_no_identity", folder=folder)
             store.set_lineage(new_lineage())
         finally:
             store.close()
@@ -952,10 +1049,7 @@ class Projects:
     ) -> tuple[Entry, ProjectInfo]:
         """The folder is a copy of a project the registry has elsewhere: a new project."""
         if not store.owner:
-            raise ProjectError(
-                f"{folder} is a copy of project {original.project_id} and was made by a "
-                "newer Studio; it cannot be given an identity of its own here"
-            )
+            raise ProjectError("newer_copy", name=original.name, folder=folder)
         fresh = new_lineage()
         store.set_lineage(fresh)  # 1. the log: no revision names two states
         copy_uuid = str(uuidlib.uuid4())
@@ -984,12 +1078,12 @@ class Projects:
             return True
         return found is not None and found.uuid == uuid
 
-    def _warn(self, entry: Entry, hazards: list[Hazard]) -> list[str]:
+    def _warn(self, entry: Entry, hazards: list[Hazard]) -> list[Notice]:
         """The hazard warnings that are new, logged and remembered: once per project."""
         if not hazards or entry.hazard_warned:
             return []
-        texts = [hazard.warning for hazard in hazards]
-        for text in texts:
-            log.warning("Project %s: %s", entry.project_id, text)
+        notices = [hazard.notice(entry.folder, entry.name) for hazard in hazards]
+        for hazard, notice in zip(hazards, notices, strict=True):
+            log.warning("Project %s (%s): %s", entry.project_id, hazard.name, notice)
         self.registry.mark_warned(entry.project_id)
-        return texts
+        return notices

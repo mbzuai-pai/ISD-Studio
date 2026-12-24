@@ -71,7 +71,9 @@ def test_a_folder_a_sync_client_names_is_cloud_synced(
         folder_in(tmp_path, *names), mounts=LOCAL, environment={}, stop_at=tmp_path
     )
     assert found == [Hazard("cloud", expected)]
-    assert expected in found[0].warning and "conflicted" in found[0].warning
+    warning = found[0].notice(tmp_path)
+    assert warning.code == "synced" and warning.name == tmp_path.name
+    assert expected in warning and "conflicted" in warning
     assert not uses_network_journal(found)
 
 
@@ -165,7 +167,8 @@ def test_a_folder_on_a_network_mount_is_flagged_by_the_longest_mount(
     mounts[2] = Mount(str(tmp_path.resolve() / "share" / "deep"), "cifs")
     found = detect(project, mounts=mounts, environment={}, stop_at=tmp_path)
     assert found == [Hazard("network", "cifs")] and uses_network_journal(found)
-    assert "one computer at a time" in found[0].warning
+    assert found[0].notice(project).code == "network"
+    assert "one computer at a time" in found[0].notice(project)
     local = folder_in(tmp_path, "local")
     assert detect(local, mounts=mounts, environment={}, stop_at=tmp_path) == []
 

@@ -131,6 +131,7 @@ from urllib.parse import quote
 from isd_studio.workspace.durable import sync_file, sync_folder
 from isd_studio.workspace.lock import OwnerLock
 from isd_studio.workspace.projectfile import ISD_FOLDER
+from isd_studio.workspace.words import Said
 from isd_workspace_protocol import format_revision
 from isd_workspace_protocol.refs import LINEAGE_PATTERN
 
@@ -235,16 +236,25 @@ class NeedsMigration(StoreError):
     """The store's schema is older than this Studio's, and only its owner upgrades it."""
 
 
-class StoreReadOnly(StoreError):
+class StoreReadOnly(Said, StoreError):
     """The store is open for reading only, and ``reason`` says why.
 
     ``not_owner``: another service owns the project. ``newer``: a newer Studio made the
     schema, and this one may not write it. ``replaced``: the file at the path is not the
     one that was opened. ``modified``: another connection committed to it. ``closed``.
+    ``code`` and the text are what a person is told; ``detail`` is what was found.
     """
 
-    def __init__(self, reason: str, message: str) -> None:
-        super().__init__(message)
+    def __init__(
+        self,
+        reason: str,
+        code: str,
+        *,
+        folder: Path,
+        name: str = "",
+        detail: str | None = None,
+    ) -> None:
+        super().__init__(code, name=name, folder=folder, detail=detail)
         self.reason = reason
 
 
@@ -1077,6 +1087,11 @@ class ProjectStore:
         return None if self._reason is None else self._reason.partition(":")[0]
 
     @property
+    def unreadable(self) -> bool:
+        """Whether it stopped writing because its file could not be read."""
+        return self._reason == _UNREADABLE
+
+    @property
     def journal_mode(self) -> str:
         with self._reading() as db:
             return str(db.execute("PRAGMA journal_mode").fetchone()[0])
@@ -1379,8 +1394,18 @@ class ProjectStore:
         return None
 
     def _refused(self, reason: str) -> StoreReadOnly:
-        name, _, detail = reason.partition(":")
-        return StoreReadOnly(name, f"{self.folder} is read-only ({name}){detail}")
+        name = reason.partition(":")[0]
+        if reason == _UNREADABLE:
+            code = "unreadable_now"
+        elif name in ("replaced", "modified"):
+            code = "changed_underneath"
+        elif name == "newer":
+            code = "newer_used_here"
+        elif reason == "not_owner":  # a reader's
+            code = "read_only_here"
+        else:
+            code = "closed"
+        return StoreReadOnly(name, code, folder=self.folder, detail=reason)
 
     @contextmanager
     def _writing(self) -> Iterator[sqlite3.Connection]:

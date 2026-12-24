@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any, Final
 
 from isd_studio.workspace.durable import sync_file, sync_folder
+from isd_studio.workspace.words import Said
 
 __all__ = [
     "FORMAT",
@@ -52,7 +53,7 @@ _NAME_SURROGATE: Final = 0x20000000
 _WINDOWS: Final = sys.platform == "win32"  # a name of its own, so a test can say it is
 
 
-class ProjectFileError(RuntimeError):
+class ProjectFileError(Said, RuntimeError):
     """``.isd/`` or ``project.json`` cannot be used, and is left as it is."""
 
 
@@ -93,7 +94,7 @@ def create_layout(folder: Path) -> Path:
     try:
         root.mkdir(parents=True, exist_ok=True)
     except FileExistsError as exc:
-        raise ProjectFileError(f"{root} exists and is not a folder") from exc
+        raise ProjectFileError("isd_not_a_folder", folder=folder) from exc
     _require_folder(root)
     ignore = root / ".gitignore"
     try:
@@ -134,7 +135,7 @@ def is_link_or_junction(status: os.stat_result) -> bool:
 def _require_folder(root: Path) -> None:
     status = root.lstat()
     if not stat.S_ISDIR(status.st_mode) or is_link_or_junction(status):
-        raise ProjectFileError(f"{root} is a link or a file, not a folder")
+        raise ProjectFileError("isd_not_a_folder", folder=root.parent)
 
 
 def read_info(folder: Path) -> ProjectInfo | None:
@@ -145,19 +146,34 @@ def read_info(folder: Path) -> ProjectInfo | None:
     except FileNotFoundError:
         return None
     except OSError as exc:  # an ``.isd/`` this account may not look into, say
-        raise ProjectFileError(f"{path} cannot be read: {exc}") from exc
+        raise ProjectFileError(
+            "identity_unread", folder=folder, detail=f"{path}: {exc}"
+        ) from exc
     if not stat.S_ISREG(mode):
-        raise ProjectFileError(f"{path} is not a regular file")
+        raise ProjectFileError(
+            "identity_damaged", folder=folder, detail=f"{path} is not a regular file"
+        )
     try:
         document = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise ProjectFileError(f"{path} cannot be read: {exc}") from exc
+    except OSError as exc:
+        raise ProjectFileError(
+            "identity_unread", folder=folder, detail=f"{path}: {exc}"
+        ) from exc
+    except ValueError as exc:
+        raise ProjectFileError(
+            "identity_damaged", folder=folder, detail=f"{path}: {exc}"
+        ) from exc
     return _info(path, document)
 
 
 def _info(path: Path, document: object) -> ProjectInfo:
+    def damaged(what: str) -> ProjectFileError:
+        return ProjectFileError(
+            "identity_damaged", folder=path.parent.parent, detail=f"{path}: {what}"
+        )
+
     if not isinstance(document, dict):
-        raise ProjectFileError(f"{path} does not hold a JSON object")
+        raise damaged("does not hold a JSON object")
     uuid = document.get("uuid")
     name = document.get("name")
     version = document.get("format")
@@ -165,19 +181,19 @@ def _info(path: Path, document: object) -> ProjectInfo:
     legacy = document.get("legacy_id")
     copied = document.get("copied_from")
     if not (isinstance(uuid, str) and _UUID_RE.fullmatch(uuid)):
-        raise ProjectFileError(f"{path}: uuid is not a lowercase UUID")
+        raise damaged("uuid is not a lowercase UUID")
     if not isinstance(name, str):
-        raise ProjectFileError(f"{path}: name is not text")
+        raise damaged("name is not text")
     if not isinstance(version, int) or isinstance(version, bool) or version < 1:
-        raise ProjectFileError(f"{path}: format is not a version number")
+        raise damaged("format is not a version number")
     if not isinstance(installation, str):
-        raise ProjectFileError(f"{path}: installation is not text")
+        raise damaged("installation is not text")
     if legacy is not None and (not isinstance(legacy, int) or isinstance(legacy, bool)):
-        raise ProjectFileError(f"{path}: legacy_id is not an integer")
+        raise damaged("legacy_id is not an integer")
     if copied is not None and not (
         isinstance(copied, str) and _UUID_RE.fullmatch(copied)
     ):
-        raise ProjectFileError(f"{path}: copied_from is not a lowercase UUID")
+        raise damaged("copied_from is not a lowercase UUID")
     return ProjectInfo(uuid, name, version, installation, legacy, copied, document)
 
 
@@ -206,7 +222,7 @@ def write_info(
     }
     info = _info(project_json(folder), document)
     if project_json(folder).exists():
-        raise ProjectFileError(f"{project_json(folder)} already exists")
+        raise ProjectFileError("identity_exists", folder=folder)
     _replace(folder, document, replace=False)
     return info
 
@@ -215,11 +231,10 @@ def update_info(folder: Path, **keys: Any) -> ProjectInfo:
     """Set the named keys of ``project.json`` and keep every other key as it was."""
     current = read_info(folder)
     if current is None:
-        raise ProjectFileError(f"{project_json(folder)} does not exist")
+        raise ProjectFileError("identity_gone", folder=folder)
     if current.newer:
         raise ProjectFileError(
-            f"{project_json(folder)} was made by a newer Studio (format {current.format}) "
-            "and is not changed by this one"
+            "identity_newer", folder=folder, detail=f"format {current.format}"
         )
     document = {**current.raw, **keys}
     info = _info(project_json(folder), document)
@@ -261,7 +276,7 @@ def _link(temporary: Path, target: Path, text: str) -> None:
     try:
         os.link(temporary, target)
     except FileExistsError as exc:
-        raise ProjectFileError(f"{target} already exists") from exc
+        raise ProjectFileError("identity_exists", folder=target.parent.parent) from exc
     except OSError:
         # A file system without hard links: create the file exclusively. A reader that
         # sees it half written reports it and leaves it alone.
@@ -271,7 +286,9 @@ def _link(temporary: Path, target: Path, text: str) -> None:
                 file.flush()
                 sync_file(file.fileno())
         except FileExistsError as exc:
-            raise ProjectFileError(f"{target} already exists") from exc
+            raise ProjectFileError(
+                "identity_exists", folder=target.parent.parent
+            ) from exc
 
 
 def leftover_names(folder: Path) -> list[Path]:
