@@ -1982,19 +1982,43 @@ def test_a_data_version_that_cannot_be_read_is_a_file_that_cannot_be_read(
     store.close()
 
 
+CHECKS_THAT_RAISE = [
+    pytest.param(
+        sqlite3.DatabaseError("database disk image is malformed"), id="DatabaseError"
+    ),
+    pytest.param(sqlite3.OperationalError("database is locked"), id="OperationalError"),
+    pytest.param(sqlite3.ProgrammingError("a closed database"), id="ProgrammingError"),
+    pytest.param(OSError(errno.EIO, "Input/output error"), id="OSError"),
+    pytest.param(
+        PermissionError(errno.EACCES, "Permission denied"), id="PermissionError"
+    ),
+    pytest.param(RuntimeError("something else"), id="RuntimeError"),
+    pytest.param(ValueError("not a number"), id="ValueError"),
+    pytest.param(MemoryError(), id="MemoryError"),
+]
+"""What a look at the file can raise, as far as an ``Exception`` goes: SQLite's own errors
+(one of them a ``DatabaseError`` and not the others), the operating system's, and whatever
+else. ``close`` must close the connection for each."""
+
+
+@pytest.mark.parametrize("failure", CHECKS_THAT_RAISE)
 def test_close_closes_the_connection_whatever_the_check_raises(
-    folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch
+    folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch, failure: Exception
 ) -> None:
     """R4-2, third part: ``close`` ran the check before its ``try``, so an exception from it
-    left the connection open, and every later ``close`` raised again."""
+    left the connection open, and every later ``close`` raised again. Round 5, break 6: the
+    test raised only ``DatabaseError``, and a catch narrowed to it passed; so each of the
+    exceptions that a look can raise is tried, and a check that always raises leaves the
+    owner's log kept apart, as a file that cannot be read has it."""
     store = ProjectStore.open_owner(folder, lock)
     commit_one(store)
     connection = store._db
     path = db_path(folder)
     before = hashlib.sha256(path.read_bytes()).hexdigest()
+    owners_log = the_log(folder).read_bytes()
 
     def broken() -> str:
-        raise sqlite3.DatabaseError("database disk image is malformed")
+        raise failure
 
     monkeypatch.setattr(store, "_find_replacement", broken)
     store.close()  # does not raise
@@ -2005,6 +2029,9 @@ def test_close_closes_the_connection_whatever_the_check_raises(
     assert (
         hashlib.sha256(path.read_bytes()).hexdigest() == before
     )  # nothing was written
+    kept = list((folder / ".isd").glob("studio.sqlite3-wal.replaced-*"))
+    assert len(kept) == 1 and kept[0].read_bytes() == owners_log
+    assert not the_log(folder).exists()
 
 
 def test_the_header_fingerprint_is_the_counter_the_page_count_and_the_hash_of_page_1(
