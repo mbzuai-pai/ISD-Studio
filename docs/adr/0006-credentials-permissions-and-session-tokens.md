@@ -232,7 +232,6 @@ The helper subcommand is its own pull request after A03's signed-in half. The de
 - A person who stored a key sees it take effect at the next turn, not the next request, and Claude sessions restart at that boundary.
 - The key route may change. Only the first bullet of section 3 does, and the environment route stays in the code for it.
 - A token's lifetime is its service's. A reader that is not Studio's own server (an MCP server of another release, or a person's script) and never reads its token file again stops working at the next Studio start until it restarts; the file's format version makes a mismatch visible, and Studio's own server reads the file again.
-- The `docs/adr/README.md` sentences on how a record supersedes part of another, and that 0004 is reserved, are pull request 177's.
 
 ## Alternatives
 
