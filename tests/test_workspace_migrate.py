@@ -1395,6 +1395,27 @@ def test_a_folder_with_too_little_room_is_refused_before_anything_is_written(
     assert migrate(v1, parent).created
 
 
+def test_the_room_check_counts_the_artifacts(
+    v1: V1Data, parent: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Room for the records three times over, and not for the artifacts too."""
+    big = v1.data_dir / "artifacts" / str(v1.ids["alpha"]) / "big.bin"
+    big.write_bytes(bytes(8_000_000))
+
+    def disk_usage(path: Path) -> Any:
+        return type("Usage", (), {"free": 4_000_000})()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(shutil, "disk_usage", disk_usage)
+        with pytest.raises(MigrationError, match="needs about"):
+            migrate(v1, parent)
+    nothing_was_made(v1, parent)
+    big.unlink()
+    with monkeypatch.context() as patch:
+        patch.setattr(shutil, "disk_usage", disk_usage)
+        assert migrate(v1, parent).created  # without it, that room is enough
+
+
 def test_a_file_that_cannot_be_read_is_still_only_a_warning(
     v1: V1Data, parent: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
