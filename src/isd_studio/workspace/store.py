@@ -623,6 +623,13 @@ def _inspect(path: Path) -> StoreInfo | None:
 _CHECKPOINT_PAGES: Final = 1000
 """How far the log may grow before the owner checkpoints: SQLite's own number."""
 _UNREADABLE: Final = "replaced: the file cannot be read"
+_LOG_REPLACED: Final = (
+    "replaced: its write-ahead log was removed or changed for another"
+)
+"""The log at the path is not the one the owner writes into, so what it wrote next would be
+in no file another process can find. Another program, or a sync client that put an older log
+back. The close is the ordinary one for the file: SQLite moves the owner's log, which the
+owner still has open, into it, and nothing is set aside."""
 """The reason for a file that could not be read when the owner looked: the file, or SQLite's
 read of it, failed, or the look itself raised. It is a reason to stop writing and not proof of
 a replacement: the close looks again, and sets the log aside only if it is still so."""
@@ -1264,7 +1271,10 @@ class ProjectStore:
             # times could take that for the same file.
             log.exception("The file of %s could not be read after a commit", self.path)
             self._reason = _UNREADABLE
-        self._wal_identity = self._stat_wal() or self._wal_identity
+        if self._wal_identity is None:
+            self._wal_identity = (
+                self._stat_wal()
+            )  # made by this commit, if it was not there
 
     def _checkpoint_when_due(self, db: sqlite3.Connection) -> None:
         """Move the log into the file once it has grown by ``_CHECKPOINT_PAGES``, and take
@@ -1348,6 +1358,15 @@ class ProjectStore:
             return "replaced: the file is gone"
         except OSError:
             return _UNREADABLE
+        # After the file: a file that was replaced or overwritten is not to be written into,
+        # which is what the close of a lost log alone lets SQLite do.
+        if self._wal_mode and self._wal_identity is not None:
+            try:
+                log_identity = self._stat_wal()
+            except OSError:
+                return _UNREADABLE
+            if log_identity != self._wal_identity:
+                return _LOG_REPLACED
         try:
             version = self._read_data_version()
         except sqlite3.DatabaseError:
@@ -1559,7 +1578,11 @@ class ProjectStore:
             if db is None:
                 return
             reason = self._the_file_at_close()
-            replaced = reason is not None and reason.startswith("replaced")
+            replaced = (
+                reason is not None
+                and reason.startswith("replaced")
+                and reason != _LOG_REPLACED
+            )
             wal = self._the_owners_log() if replaced else None
             kept = self._copy_the_log(wal) if wal is not None else None
             holder = self._hold_a_snapshot() if replaced else None

@@ -3622,3 +3622,50 @@ def test_the_looks_of_a_close_are_spread_over_about_a_second(
     reopened = ProjectStore.open_owner(folder, lock)
     assert reopened.rev == 5
     reopened.close()
+
+
+@pytest.mark.skipif(
+    os.name == "nt", reason="Windows does not remove a file that is open"
+)
+@pytest.mark.parametrize("how", ["removed", "another_in_its_place"])
+def test_a_log_that_is_not_the_owners_stops_the_owner_and_costs_no_commit(
+    folder: Path, lock: OwnerLock, how: str
+) -> None:
+    """The second review of part 3, note 1. With another log at the path (an older one that a
+    sync client put back) or none, writes were acknowledged into a file that nothing else
+    could find, and a kill lost them."""
+    owner = ProjectStore.open_owner(folder, lock)
+    for _ in range(5):
+        commit_one(owner)
+    log_file = the_log(folder)
+    if how == "removed":
+        log_file.unlink()
+    else:
+        other = folder / "other-log"
+        other.write_bytes(log_file.read_bytes())
+        os.replace(other, log_file)
+    with pytest.raises(StoreReadOnly) as refused:
+        commit_one(owner)
+    assert refused.value.reason == "replaced" and owner.check() == "replaced"
+    owner.close()
+    assert not list((folder / ".isd").glob("studio.sqlite3-wal.replaced-*"))
+    reopened = ProjectStore.open_owner(folder, lock)
+    assert reopened.rev == 5  # every acknowledged commit, and not the refused one
+    reopened.close()
+
+
+def test_a_lost_log_beside_an_overwritten_file_is_the_files_case(
+    folder: Path, lock: OwnerLock, tmp_path: Path
+) -> None:
+    """The file is looked at first: a restored file must not be written into."""
+    backup, lineage, rev = make_backup(tmp_path, "B")
+    owner = ProjectStore.open_owner(folder, lock)
+    commit_one(owner)
+    restore_in_place(backup, folder)
+    the_log(folder).unlink(missing_ok=True)
+    with pytest.raises(StoreReadOnly, match="overwritten"):
+        commit_one(owner)
+    owner.close()
+    assert db_path(folder).read_bytes() == backup.read_bytes()
+    info = peek(folder)
+    assert info is not None and (info.lineage, info.rev) == (lineage, rev)
