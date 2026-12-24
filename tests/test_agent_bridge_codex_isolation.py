@@ -8,8 +8,9 @@ a folder of the tests for the whole run, not for each test; and every route by w
 interpreter starts a program (``subprocess.Popen``, with ``executable=`` too, ``os.posix_spawn``
 and ``posix_spawnp``, ``os.system``, the ``os.spawn*`` and ``os.exec*`` families) refuses
 every program but the test interpreter, a file under the tests' folder, and the process
-layer's ``ps`` and ``sysctl``. A child of the test interpreter is not guarded (the last test
-says what it has instead). These tests keep each of the three from being taken out without a
+layer's ``ps`` and ``sysctl``, to whatever belongs to a test of the adapter, its wider
+fixtures and left-behind threads included. A child of the test interpreter is not guarded (a
+test below says what it has instead). These tests keep each of the three from being taken out without a
 test failing (review round 2, S13).
 """
 
@@ -26,6 +27,7 @@ import pytest
 from agent_bridge_codex_support import (
     FakeCodex,
     environment_is_isolated,
+    running_a_codex_test,
     start_is_allowed,
 )
 from agent_bridge_process_support import ON_WINDOWS
@@ -289,3 +291,69 @@ def test_a_bare_name_is_refused_even_when_the_working_folder_is_the_tests(
     assert not start_is_allowed("codex", base)
     assert not start_is_allowed("claude", base)
     assert start_is_allowed("ps", base)
+
+
+def what_a_start_gets() -> str:
+    """What the guard says to a start of a program that no PATH holds."""
+    try:
+        subprocess.Popen([NO_SUCH])
+    except AssertionError:
+        return "refused"
+    except OSError:
+        return "let through"  # to the system, which has no such program
+    return "started"
+
+
+@pytest.fixture(scope="module")
+def what_a_wider_fixture_was_told() -> str:
+    return what_a_start_gets()
+
+
+def test_a_fixture_of_a_wider_scope_is_refused(
+    what_a_wider_fixture_was_told: str,
+) -> None:
+    assert what_a_wider_fixture_was_told == "refused"
+
+
+def left_behind_thread(release: threading.Event, seen: list[str]) -> threading.Thread:
+    def later() -> None:
+        release.wait(10)
+        seen.append(what_a_start_gets())
+
+    thread = threading.Thread(target=later, daemon=True)
+    thread.start()
+    return thread
+
+
+def test_a_thread_left_by_a_test_is_refused_while_another_modules_test_runs() -> None:
+    release, seen = threading.Event(), []
+    thread = left_behind_thread(release, seen)
+    with running_a_codex_test(False):  # as the hook has it for another module's test
+        release.set()
+        thread.join(10)
+    assert seen == ["refused"]
+
+
+def test_what_is_not_a_codex_tests_is_not_refused() -> None:
+    # the rest of the run starts programs of its own, and so do the threads it starts
+    release, seen = threading.Event(), []
+    with running_a_codex_test(False):
+        assert what_a_start_gets() == "let through"
+        assert os.system(f"{NO_SUCH} 2>{os.devnull}") != 0  # the shell looked for it
+        if not ON_WINDOWS:
+            with pytest.raises(OSError):
+                os.posix_spawn(NO_SUCH, [NO_SUCH], os.environ)
+        # arguments that can be read once reach Popen whole
+        words = (word for word in [sys.executable, "-c", "pass"])
+        assert subprocess.run(words, check=False).returncode == 0
+        thread = left_behind_thread(release, seen)
+    release.set()
+    thread.join(10)
+    assert seen == ["let through"]
+
+
+def test_a_thread_of_the_event_loop_is_refused_as_its_test_is() -> None:
+    async def from_a_thread() -> str:
+        return await asyncio.to_thread(what_a_start_gets)
+
+    assert asyncio.run(from_a_thread()) == "refused"

@@ -12,11 +12,15 @@ account's home is the one thing these tests must never reach (the review of pull
   ``CODEX_HOME`` inside the test's folder (``isolated_environment``);
 * a run that includes a test of the Codex adapter has the test process's own ``HOME`` (and
   ``USERPROFILE`` and ``CODEX_HOME``) in a folder of the tests from its first test to its
-  last, so that a fixture of a wider scope or a thread a test left behind has it too; and
-  every route by which this interpreter starts a program refuses any program but the test
-  interpreter, one under the tests' temporary folder, and the process layer's ``ps`` and
-  ``sysctl`` (``codex_tests_start_only_the_fake`` in ``conftest.py``, which uses
-  ``refuse_other_starts``);
+  last, so that a fixture of a wider scope or a thread a test left behind has it too;
+* for the whole of such a run, every route by which this interpreter starts a program
+  refuses any program but the test interpreter, one under the tests' temporary folder, and
+  the process layer's ``ps`` and ``sysctl``, when the code that asks belongs to a test of the
+  adapter (``codex_tests_start_only_the_fake`` and the hook in ``conftest.py``, which use
+  ``refuse_other_starts`` and ``running_a_codex_test``). That is such a test's setup, body and
+  teardown, with the fixtures of every scope built or torn down there, and every thread that
+  such code started, for as long as the thread lives. A run also holds other tests, which
+  start programs of their own, so the refusal is not for every line of the run;
 * ``test_agent_bridge_codex_isolation.py`` tests both, including that a ``codex`` found by
   every route of the adapter's search is refused.
 
@@ -24,17 +28,21 @@ account's home is the one thing these tests must never reach (the review of pull
 too), whether the program is the first argument or ``executable=``; ``os.posix_spawn`` and
 ``os.posix_spawnp``; ``os.system``; the ``os.spawn*`` family; and the ``os.exec*`` family
 (from a forked child, which then ends). **What is not:** a child of the test interpreter
-(``multiprocessing``, an interpreter the test starts and its own code) is not guarded, and
-neither is a program found through the user database (``pwd.getpwuid(...).pw_dir``,
+(``multiprocessing``, an interpreter the test starts and its own code) is not guarded;
+nor is a thread started below ``threading`` (by ``_thread`` or a C library), or what runs
+while pytest imports the test modules; and neither is a program found through the user
+database (``pwd.getpwuid(...).pw_dir``,
 ``~user``), which gives the account's home whatever ``HOME`` says. A child inherits the
 stand-in home, and that is all that stops it.
 """
 
+import contextlib
 import json
 import os
 import subprocess
 import sys
-from collections.abc import Callable, Mapping
+import threading
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -60,6 +68,30 @@ FAKE_CODEX = Path(__file__).with_name("agent_bridge_fake_codex.py")
 
 
 HOME_VARIABLES = ("HOME", "USERPROFILE", "CODEX_HOME")
+
+# Whose code is running: a test of the Codex adapter, or not. The main thread is a Codex
+# test's while the hook in conftest says so; another thread keeps what the thread that
+# started it was, for as long as it lives (``refuse_other_starts`` sets it at the start).
+_THREAD_MARK = "_of_a_codex_test"
+_main_thread_runs_a_codex_test = False
+
+
+def of_a_codex_test() -> bool:
+    thread = threading.current_thread()
+    if thread is threading.main_thread():
+        return _main_thread_runs_a_codex_test
+    return bool(getattr(thread, _THREAD_MARK, False))
+
+
+@contextlib.contextmanager
+def running_a_codex_test(running: bool = True) -> Iterator[None]:
+    """What the main thread runs inside this is (or is not) a test of the Codex adapter."""
+    global _main_thread_runs_a_codex_test
+    before, _main_thread_runs_a_codex_test = _main_thread_runs_a_codex_test, running
+    try:
+        yield
+    finally:
+        _main_thread_runs_a_codex_test = before
 
 
 def isolated_environment(tmp_path: Path) -> dict[str, str]:
@@ -118,7 +150,8 @@ def start_is_allowed(program: str | Path, tests_folder: Path) -> bool:
 def refuse_other_starts(monkeypatch: pytest.MonkeyPatch, tests_folder: Path) -> None:
     """Make every route by which this interpreter starts a program check ``start_is_allowed``.
 
-    The module's docstring says which routes: ``subprocess.Popen`` (the first argument and
+    It checks what a test of the Codex adapter asks for (``of_a_codex_test``) and lets the
+    rest through untouched, so it can stay in place for a whole run. The module's docstring says which routes: ``subprocess.Popen`` (the first argument and
     ``executable=``), ``os.posix_spawn``, ``os.posix_spawnp``, ``os.system``, the
     ``os.spawn*`` family and the ``os.exec*`` family. In a forked child the exec family ends
     the child (code 126) instead of raising, since an exception there would go on running
@@ -131,7 +164,17 @@ def refuse_other_starts(monkeypatch: pytest.MonkeyPatch, tests_folder: Path) -> 
     )
     main_process = os.getpid()
 
+    real_start: Any = threading.Thread.start
+
+    def start(thread: threading.Thread) -> None:
+        setattr(thread, _THREAD_MARK, of_a_codex_test())
+        real_start(thread)
+
+    monkeypatch.setattr(threading.Thread, "start", start)
+
     def check(program: Any, route: str, *, exec_family: bool = False) -> None:
+        if not of_a_codex_test():
+            return
         text = os.fsdecode(program)
         if start_is_allowed(text, tests_folder):
             return
@@ -144,6 +187,9 @@ def refuse_other_starts(monkeypatch: pytest.MonkeyPatch, tests_folder: Path) -> 
     real_init: Any = subprocess.Popen.__init__
 
     def popen(self: Any, args: Any, *rest: Any, **options: Any) -> None:
+        if not of_a_codex_test():  # before ``args`` is looked at: it may be read once
+            real_init(self, args, *rest, **options)
+            return
         first = (
             args if isinstance(args, str | bytes | os.PathLike) else next(iter(args))
         )
@@ -157,7 +203,11 @@ def refuse_other_starts(monkeypatch: pytest.MonkeyPatch, tests_folder: Path) -> 
 
     monkeypatch.setattr(subprocess.Popen, "__init__", popen)
 
+    real_system: Any = os.system
+
     def refuse_system(command: Any) -> int:
+        if not of_a_codex_test():
+            return int(real_system(command))
         raise AssertionError(
             refused.format(program=os.fsdecode(command), route="os.system")
         )
