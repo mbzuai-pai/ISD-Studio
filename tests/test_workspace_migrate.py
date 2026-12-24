@@ -86,7 +86,7 @@ def folders(parent: Path) -> list[str]:
 
 def migrate(v1: V1Data, parent: Path, name: str = "alpha", **kwargs: Any) -> Migrated:
     """As if a Studio answered on every port a record names, which no test starts."""
-    kwargs.setdefault("answers", lambda port: True)
+    kwargs.setdefault("answers", lambda port, secret: True)
     return Migrator(v1.data_dir, **kwargs).migrate(v1.ids[name], parent)
 
 
@@ -248,11 +248,13 @@ def test_every_job_of_the_project_gets_a_run_and_other_jobs_none(
     assert all(d["actor"] == {"kind": "unknown"} for d in documents)
 
 
-def test_a_job_that_is_still_running_in_a_live_process_is_waited_for(
+def test_a_job_that_is_still_running_in_a_live_service_is_waited_for(
     v1: V1Data, parent: Path
 ) -> None:
     """Before: it was copied as a run that stayed ``running`` for good, though the job went on
     in a process that would write its result to version 1.0's queue, where no run reads it."""
+    # A service of this process, of a generation that does not itself refuse a migration.
+    record(v1.data_dir, 43310, workspace=service_secret.WORKSPACE_GENERATION)
     with closing(sqlite3.connect(v1.jobs_db)) as db, db:
         db.execute("UPDATE jobs SET owner = ? WHERE status = 'running'", (os.getpid(),))
     with pytest.raises(
@@ -271,6 +273,51 @@ def test_a_job_that_is_still_running_in_a_live_process_is_waited_for(
     done = migrate(v1, parent)  # the same call, once the job has finished
     third = sorted((done.entry.folder / ".isd" / "runs").iterdir())[2]
     assert json.loads((third / "run.json").read_text())["status"] == "succeeded"
+
+
+@pytest.mark.parametrize("status", ["running", "queued"])
+@pytest.mark.parametrize("record_left", [False, True])
+def test_a_job_whose_process_id_another_program_has_does_not_stop_it(
+    v1: V1Data, parent: Path, record_left: bool, status: str
+) -> None:
+    """Before: a job that a crash had left ``running``, whose process ID some long-lived
+    program had taken since, stopped its project for as long as that program ran."""
+    if record_left:  # the record the crash left too, with nothing on its port
+        record(v1.data_dir, free_port())
+    with closing(sqlite3.connect(v1.jobs_db)) as db, db:
+        db.execute(
+            "UPDATE jobs SET owner = ?, status = ? WHERE status = 'running'",
+            (os.getpid(), status),
+        )
+    done = migrate(v1, parent, answers=service_secret.studio_answers)
+    third = sorted((done.entry.folder / ".isd" / "runs").iterdir())[2]
+    assert json.loads((third / "run.json").read_text())["status"] == "failed"
+    assert json.loads((third / "result.json").read_text()) == {
+        "error": "Runtime stopped before completion"
+    }
+
+
+def test_a_job_that_appears_after_the_look_at_the_jobs_is_not_copied_as_failed(
+    v1: V1Data, parent: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    record(v1.data_dir, 43311, workspace=service_secret.WORKSPACE_GENERATION)
+    real = Migrator._refuse_while_a_job_runs
+    looks: list[int] = []
+
+    def look_then_a_job_starts(self: Migrator, project_id: int) -> None:
+        real(self, project_id)
+        looks.append(project_id)
+        if len(looks) == 1:
+            with closing(sqlite3.connect(v1.jobs_db)) as db, db:
+                db.execute(
+                    "UPDATE jobs SET status = 'running', owner = ? WHERE id = 1",
+                    (os.getpid(),),
+                )
+
+    monkeypatch.setattr(Migrator, "_refuse_while_a_job_runs", look_then_a_job_starts)
+    with pytest.raises(JobStillRunning, match="job 1 "):
+        migrate(v1, parent)
+    nothing_was_made(v1, parent)
 
 
 def test_a_job_keeps_its_progress_and_its_last_message_in_its_run(
@@ -696,8 +743,11 @@ def test_a_running_version_1_service_stops_the_migration(
     v1: V1Data, parent: Path
 ) -> None:
     record(v1.data_dir, 43201)  # no generation field: version 1.0 wrote this
-    with pytest.raises(ServiceRunning, match="version 1.0"):
+    with pytest.raises(ServiceRunning, match="version 1.0") as raised:
         migrate(v1, parent)
+    message = str(raised.value)
+    assert str(v1.data_dir / "run" / "service-43201.json") in message
+    assert "can be deleted" in message
     assert not parent.exists() and Registry(v1.data_dir).entry(v1.ids["alpha"]) is None
 
 
@@ -718,8 +768,8 @@ def test_a_service_of_this_version_does_not(v1: V1Data, parent: Path) -> None:
 
 
 def test_a_stale_record_does_not(v1: V1Data, parent: Path) -> None:
-    record(v1.data_dir, 43204, pid=2**22 - 3)
-    assert migrate(v1, parent).created
+    record(v1.data_dir, free_port(), pid=2**22 - 3)
+    assert migrate(v1, parent, answers=service_secret.studio_answers).created
 
 
 def test_a_version_1_service_that_starts_while_the_project_is_built_stops_it(
@@ -1045,7 +1095,7 @@ def test_a_version_1_service_stops_the_first_use_with_nothing_changed(
 ) -> None:
     from isd_studio.workspace.projects import Projects
 
-    monkeypatch.setattr(service_secret, "studio_answers", lambda port: True)
+    monkeypatch.setattr(service_secret, "studio_answers", lambda port, secret: True)
     Registry(v1.data_dir).set_migration_parent(parent)
     record(v1.data_dir, 43301)
     projects = Projects(v1.data_dir)
@@ -1147,7 +1197,9 @@ def test_a_big_project_is_migrated_one_record_at_a_time(
     )
     tracemalloc.start()
     try:
-        done = Migrator(v1.data_dir, answers=lambda port: True).migrate(big, parent)
+        done = Migrator(v1.data_dir, answers=lambda port, secret: True).migrate(
+            big, parent
+        )
         peak = tracemalloc.get_traced_memory()[1]
     finally:
         tracemalloc.stop()
@@ -1389,7 +1441,7 @@ def test_two_data_folders_migrating_into_one_parent_do_not_take_each_others_fold
         assert mine[0].is_dir() and (mine[0] / ".isd" / "migrating.json").is_file()
         assert not mentions_a_temporary_folder(seen["b"])  # A's was not even looked at
 
-    a = Migrator(v1.data_dir, hook=hook, answers=lambda port: True).migrate(
+    a = Migrator(v1.data_dir, hook=hook, answers=lambda port, secret: True).migrate(
         v1.ids["alpha"], parent
     )
     b = seen["b"]
@@ -1670,7 +1722,7 @@ def test_an_unknown_project_and_an_error_in_the_program_itself_are_not_migration
     v1: V1Data, parent: Path
 ) -> None:
     with pytest.raises(UnknownProject):
-        Migrator(v1.data_dir, answers=lambda port: True).migrate(99, parent)
+        Migrator(v1.data_dir, answers=lambda port, secret: True).migrate(99, parent)
 
     def hook(name: str) -> None:
         if name == "cleaned":
@@ -1956,12 +2008,24 @@ def test_a_record_of_a_service_that_a_crash_ended_does_not_stop_a_migration(
     assert (v1.data_dir / "run" / f"service-{port}.json").exists()  # and not removed
 
 
-def test_a_record_of_a_service_that_answers_as_studio_does(
-    v1: V1Data, parent: Path
+@pytest.mark.parametrize("the_records_own", [True, False])
+def test_a_record_stops_it_when_its_service_proves_the_records_secret(
+    v1: V1Data, parent: Path, the_records_own: bool
 ) -> None:
+    """A record that a crash left may name a port that a Studio of another data folder has
+    taken since. Before: that stopped the migration, with nothing of this folder to stop."""
+    held = "0" * 64 if the_records_own else "1" * 64  # the record says zeros
+
     class Studio(http.server.BaseHTTPRequestHandler):
         def do_GET(self) -> None:
-            body = b'{"status": "ok", "service": "isd-studio"}'
+            challenge = self.headers[service_secret.CHALLENGE_HEADER]
+            body = json.dumps(
+                {
+                    "status": "ok",
+                    "service": "isd-studio",
+                    "proof": service_secret.proof(held, challenge),
+                }
+            ).encode()
             self.send_response(200)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
@@ -1978,11 +2042,13 @@ def test_a_record_of_a_service_that_answers_as_studio_does(
     try:
         port = server.server_address[1]
         record(v1.data_dir, port)
-        with pytest.raises(ServiceRunning, match=f"service-{port}.json"):
-            Migrator(v1.data_dir, answers=service_secret.studio_answers).migrate(
-                v1.ids["alpha"], parent
-            )
-        nothing_was_made(v1, parent)
+        migrator = Migrator(v1.data_dir, answers=service_secret.studio_answers)
+        if the_records_own:
+            with pytest.raises(ServiceRunning, match=f"service-{port}.json"):
+                migrator.migrate(v1.ids["alpha"], parent)
+            nothing_was_made(v1, parent)
+        else:
+            assert migrator.migrate(v1.ids["alpha"], parent).created
     finally:
         server.shutdown()
         server.server_close()

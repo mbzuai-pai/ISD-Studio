@@ -49,12 +49,13 @@ recognised.
 
 **What is not read.** A v1 service writes while it runs, so migration refuses to start,
 and checks again before the rename, while a record of a running service without the
-``workspace`` generation field exists (``service_secret.running_services``: the process is
-alive and its port answers as Studio does). A service that starts and stops during the
-build is seen by neither check, so a digest of the project in version 1.0
+``workspace`` generation field exists (``service_secret.running_services``: the program on
+its port proves that it knows the record's secret). A service that starts and stops during
+the build is seen by neither check, so a digest of the project in version 1.0
 (``LegacyReader.digest``) is taken before the build and again before the rename, and a
 difference means ``T`` is removed and built again, three more times at most. A project with a
-job that is queued or running in a live process is not migrated (``JobStillRunning``).
+job that is queued or running in a service that is running is not migrated
+(``JobStillRunning``).
 
 **Callers.** Within one process a second caller waits on a lock of the project and then finds
 it registered; across processes the wait on the file lock is limited and ends in
@@ -87,7 +88,7 @@ from typing import Any, Final
 
 from isd_studio import service_secret
 from isd_studio.paths import data_directory
-from isd_studio.service_secret import RecordedService, process_alive
+from isd_studio.service_secret import RecordedService
 from isd_studio.workspace.hazard import Hazard, detect, uses_network_journal
 from isd_studio.workspace.ids import new_ulid
 from isd_studio.workspace.installation import installation_id
@@ -190,8 +191,9 @@ class MigrationInProgress(MigrationError):
 
 
 class JobStillRunning(MigrationError):
-    """A job of the project is queued or running in a process that is alive. A run is the
-    record of a job that has ended, so the project waits for it: use it again when it has."""
+    """A job of the project is queued or running in a Studio service that is running. A run
+    is the record of a job that has ended, so the project waits for it: use it again when it
+    has."""
 
 
 class ServiceRunning(MigrationError):
@@ -254,8 +256,7 @@ class Migrator:
         detector: Callable[[Path], list[Hazard]] = detect,
         hook: Callable[[str], None] | None = None,
         services: Callable[[], list[RecordedService]] | None = None,
-        answers: Callable[[int], bool] | None = None,
-        alive: Callable[[int], bool] = process_alive,
+        answers: Callable[[int, str | None], bool] | None = None,
         wait: float = 60.0,
     ) -> None:
         self.data_dir = data_dir
@@ -266,7 +267,6 @@ class Migrator:
         self._hook = hook
         self._services = services
         self._answers = answers
-        self._alive = alive
         self._wait = wait
         self._value = ""  # the data folder's own, read before anything is compared
 
@@ -387,8 +387,10 @@ class Migrator:
         not what version 1.0 has: the folder is removed and made again.
         """
         for _ in range(_REBUILDS + 1):
-            self._refuse_while_a_job_runs(project_id)
+            # The digest first: a job that appears after the next line's look makes
+            # what is copied differ from it, and the project is built again.
             before = self.reader.digest(project_id)
+            self._refuse_while_a_job_runs(project_id)
             temp = parent / temporary_name(
                 self.installation, project_id, secrets.token_hex(6)
             )
@@ -418,32 +420,47 @@ class Migrator:
             self._hook(name)
 
     def _refuse_while_a_job_runs(self, project_id: int) -> None:
-        """A job that is queued or running, in a process that is alive, has no run to be
-        copied into yet: it would be frozen as running for good. One whose process is gone
-        is what version 1.0's own recovery calls failed, and is copied so."""
-        for job in self.reader.jobs(project_id):
-            if job.status in ("queued", "running") and self._alive(job.owner):
+        """A job that is queued or running in a Studio service has no run to be copied into
+        yet: it would be frozen as running for good.
+
+        Version 1.0 makes jobs only in its service, so the owner of a job is the process of
+        one, and the job is live when that service is (see ``running_services``). Any other
+        is what version 1.0's own recovery calls failed, and is copied so: that a process
+        has the owner's ID proves nothing, because IDs are reused.
+        """
+        unfinished = [
+            job
+            for job in self.reader.jobs(project_id)
+            if job.status in ("queued", "running")
+        ]
+        if not unfinished:
+            return
+        live = {service.pid for service in self._running()}
+        for job in unfinished:
+            if job.owner in live:
                 raise JobStillRunning(
                     f"Project {project_id} was not migrated: job {job.id} "
-                    f"({job.operation}) is still {job.status}, in process {job.owner}. "
-                    "Use the project again when it has finished"
+                    f"({job.operation}) is still {job.status}, in the Studio service with "
+                    f"process ID {job.owner}. Use the project again when it has finished"
                 )
 
     # Version 1.0 services ------------------------------------------------------------
 
-    def _refuse_while_v1_runs(self) -> None:
-        if self._services is None:
-            if data_directory().resolve() != self.data_dir.resolve():
-                raise MigrationError(
-                    f"Cannot tell which services run on {self.data_dir}: service "
-                    "records are read from the data directory of this process"
-                )
-            services = service_secret.running_services(
-                self._answers or service_secret.studio_answers
+    def _running(self) -> list[RecordedService]:
+        """The services that are running on the data folder."""
+        if self._services is not None:
+            return self._services()
+        if data_directory().resolve() != self.data_dir.resolve():
+            raise MigrationError(
+                f"Cannot tell which services run on {self.data_dir}: service records are "
+                "read from the data directory of this process"
             )
-        else:
-            services = self._services()
-        for service in services:
+        return service_secret.running_services(
+            self._answers or service_secret.studio_answers
+        )
+
+    def _refuse_while_v1_runs(self) -> None:
+        for service in self._running():
             if service.pid is None:
                 # A record that cannot be read, with a Studio answering on its port.
                 raise ServiceRunning(
@@ -455,9 +472,11 @@ class Migrator:
                 )
             if service.workspace is None:
                 raise ServiceRunning(
-                    f"A Studio service of version 1.0 may be running on {self.data_dir} "
-                    f"({service.name}). Stop it, then use the project again: it would "
-                    "write results that version 2.0 no longer reads."
+                    f"A Studio service of version 1.0 may be running on {self.data_dir}: "
+                    f"its record is {self.data_dir / 'run' / service.name}. Stop it, then "
+                    "use the project again: it would write results that version 2.0 no "
+                    "longer reads. If none is open, the record is left over and can be "
+                    "deleted"
                 )
 
     # Recognising what an earlier run left --------------------------------------------
@@ -719,7 +738,7 @@ class Migrator:
     def _write_run(self, temp: Path, job: LegacyJob) -> str:
         """The run of one version 1.0 job: its parameters and what it produced."""
         status, error = job.status, job.error
-        if status in ("queued", "running") and not self._alive(job.owner):
+        if status in ("queued", "running"):  # no running service holds it (see above)
             status, error = "failed", RUNTIME_STOPPED  # as version 1.0 recovers it
         run_id = new_ulid()
         folder = temp / ISD_FOLDER / "runs" / run_id
