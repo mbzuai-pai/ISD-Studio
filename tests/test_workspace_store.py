@@ -3640,14 +3640,17 @@ def test_a_log_that_is_not_the_owners_stops_the_owner_and_costs_no_commit(
     sync client put back) or none, writes were acknowledged into a file that nothing else
     could find, and a kill lost them."""
     owner = ProjectStore.open_owner(folder, lock)
-    for _ in range(5):
+    for _ in range(2):
         commit_one(owner)
     log_file = the_log(folder)
+    older = log_file.read_bytes()  # as a sync client keeps it
+    for _ in range(3):
+        commit_one(owner)
     if how == "removed":
         log_file.unlink()
     else:
         other = folder / "other-log"
-        other.write_bytes(log_file.read_bytes())
+        other.write_bytes(older)
         os.replace(other, log_file)
     with pytest.raises(StoreReadOnly) as refused:
         commit_one(owner)
