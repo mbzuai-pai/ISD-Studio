@@ -37,6 +37,13 @@ Everything it needs comes from the environment of the process:
     Refuse ``mcpServerStatus/list``.
 ``FAKE_CODEX_EPHEMERAL``
     Report each new thread as ephemeral: it is not stored and not resumed.
+``FAKE_CODEX_MARKS``
+    The folder of the adapter's marks: at each ``turn/start`` the names of the files in it are
+    logged (``{"event": "marks"}``), as the process finds them when the request arrives.
+``FAKE_CODEX_REFUSE_ONCE``
+    Like ``NEVER_ONCE``, but the request is answered with an error and nothing is done.
+``FAKE_CODEX_DIE_ON``
+    Comma-separated request methods at which the process ends, without doing or answering.
 ``FAKE_CODEX_LOGIN_ERROR``
     What a cancelled sign-in says in ``account/login/completed``.
 ``FAKE_CODEX_ECHO_KEY``
@@ -222,6 +229,20 @@ class Server:
         log({"event": "received", "method": method, "params": params})
         if request_id is None:
             return
+        marks = os.environ.get("FAKE_CODEX_MARKS")
+        if marks and method == "turn/start":
+            names = sorted(p.name for p in Path(marks).glob("[!.]*"))
+            log({"event": "marks", "names": names})
+        if str(method) in listed("FAKE_CODEX_DIE_ON"):
+            os._exit(1)
+        if str(method) in listed("FAKE_CODEX_REFUSE_ONCE") and STATE is not None:
+            marker = STATE / f"refuse-once-{str(method).replace('/', '-')}"
+            if not marker.exists():
+                marker.write_text("asked")
+                self.write(
+                    {"id": request_id, "error": {"code": -32600, "message": "refused"}}
+                )
+                return
         if str(method) in listed("FAKE_CODEX_NEVER"):
             return  # logged, not acted on, not answered
         if str(method) in listed("FAKE_CODEX_NEVER_ONCE") and STATE is not None:

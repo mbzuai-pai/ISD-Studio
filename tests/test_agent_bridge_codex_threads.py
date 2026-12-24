@@ -6,14 +6,16 @@ network is the ordinary way to cause, lost the session: every later message said
 longer holds that session". Until a thread has had a turn, a restart starts a new thread and
 says so; after one, a thread that is gone is still reported as gone. Codex answers the same for
 a thread that was deleted, so after a service restart the adapter tells the two apart by a mark
-it writes when it starts a thread and removes when the first turn is reported (ADR 0002,
-section 11: a session the runtime no longer has opens read-only). The fake has the behaviour
+it writes when it starts a thread and removes before it asks for the thread's first turn
+(ADR 0002, section 11: a session the runtime no longer has opens read-only). The fake has the behaviour
 (``threads.json`` marks a thread with a turn).
 """
 
+import asyncio
 import os
 import signal
 import sys
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +25,7 @@ from agent_bridge_contract import Stream, secrets, spec, turn
 from agent_bridge_process_support import ON_WINDOWS, scenario, wait_until
 
 from isd_agent_bridge import AdapterError, BridgeEvent, ExecutionPolicy
+from isd_agent_bridge.codex.rpc import AppServer
 from isd_agent_bridge.codex.unused import UnusedThreads
 
 
@@ -171,7 +174,7 @@ async def test_a_thread_with_no_turn_is_started_again_after_a_service_restart(
         assert (
             notice.data["nothing_lost"] is True
         )  # the mark says no turn was ever asked
-        await wait_until(lambda: marks(later) == [], what="the mark of a used thread")
+        assert marks(later) == []
     finally:
         await later.adapter.close(info.session_id)
         cleanup(later)
@@ -324,12 +327,199 @@ async def test_a_mark_that_could_not_be_written_means_read_only_after_a_restart(
         cleanup(fake)
 
 
+def turn_marks(tmp_path: Path) -> dict[str, str]:
+    """Make the fake log which marks there are at each ``turn/start``."""
+    folder = tmp_path / "data" / "run" / "codex-unused-threads"
+    return {"FAKE_CODEX_MARKS": str(folder)}
+
+
+async def assert_read_only_after_a_restart(native_id: str, tmp_path: Path) -> None:
+    started = FakeCodex(tmp_path).received("thread/start")
+    with pytest.raises(AdapterError, match="no longer holds"):
+        await restarted(native_id, tmp_path)
+    assert FakeCodex(tmp_path).received("thread/start") == started  # no empty thread
+
+
 @scenario
-async def test_a_crash_between_a_turn_and_the_removal_of_its_mark_is_harmless(
+async def test_the_mark_is_gone_when_codex_is_asked_for_the_first_turn(
+    tmp_path: Path,
+) -> None:
+    fake, adapter, info, stream = await opened(
+        tmp_path, environment=turn_marks(tmp_path)
+    )
+    try:
+        assert marks(fake) == [info.native_id]
+        await say(adapter, stream, info, fake, "one")
+        (seen,) = fake.events("marks")
+        assert seen["names"] == []  # removed before the request, not after its answer
+        assert marks(fake) == []
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+@scenario
+async def test_a_refused_first_turn_writes_the_mark_again(tmp_path: Path) -> None:
+    fake, adapter, info, stream = await opened(
+        tmp_path,
+        environment={**turn_marks(tmp_path), "FAKE_CODEX_REFUSE_ONCE": "turn/start"},
+    )
+    try:
+        with pytest.raises(AdapterError, match="refused"):
+            await adapter.send(info.session_id, turn("no"))
+        assert marks(fake) == [info.native_id]  # no turn began
+        await say(adapter, stream, info, fake, "yes")
+        assert [seen["names"] for seen in fake.events("marks")] == [[], []]
+        assert marks(fake) == []
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+@scenario
+async def test_a_refused_later_turn_writes_no_mark(tmp_path: Path) -> None:
+    fake, adapter, info, stream = await opened(
+        tmp_path, environment={"FAKE_CODEX_REFUSE_ONCE": "turn/start"}
+    )
+    marker = fake.state / "refuse-once-turn-start"
+    marker.write_text("not this one")
+    try:
+        await say(adapter, stream, info, fake, "one")
+        marker.unlink()
+        with pytest.raises(AdapterError, match="refused"):
+            await adapter.send(info.session_id, turn("two"))
+        assert marks(fake) == []  # the thread has had a turn
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+@scenario
+async def test_a_close_while_the_mark_is_removed_sends_no_turn(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # the service died after Codex reported the first turn and before the mark went:
-    # the thread has its record, so the resume works, is not replaced, and clears the mark
+    fake, adapter, info, _ = await opened(tmp_path)
+    removing, go_on = threading.Event(), threading.Event()
+    clear = UnusedThreads.clear
+
+    def slow_clear(self: UnusedThreads, native_id: str) -> None:
+        removing.set()
+        go_on.wait(10)
+        clear(self, native_id)
+
+    monkeypatch.setattr(UnusedThreads, "clear", slow_clear)
+    try:
+        sending = asyncio.create_task(adapter.send(info.session_id, turn("late")))
+        assert await asyncio.to_thread(removing.wait, 10)
+        closing = asyncio.create_task(adapter.close(info.session_id))
+        await asyncio.sleep(0.05)  # the close is under way
+        go_on.set()
+        with pytest.raises(AdapterError, match="closed"):
+            await sending
+        await closing
+        assert fake.received("turn/start") == []
+    finally:
+        go_on.set()
+        cleanup(fake)
+
+
+@scenario
+async def test_a_thread_whose_first_turn_was_refused_is_started_again_after_a_restart(
+    tmp_path: Path,
+) -> None:
+    fake, adapter, info, _ = await opened(
+        tmp_path, environment={"FAKE_CODEX_REFUSE_ONCE": "turn/start"}
+    )
+    with pytest.raises(AdapterError, match="refused"):
+        await adapter.send(info.session_id, turn("no"))
+    await adapter.close(info.session_id)
+    later, again = await restarted(info.native_id, tmp_path)
+    try:
+        assert again.native_id != info.native_id
+        stream = Stream(later.adapter, again.session_id)
+        await say(later.adapter, stream, again, later, "now")
+        (notice,) = again_notices(stream)
+        assert notice.data["nothing_lost"] is True
+    finally:
+        await later.adapter.close(again.session_id)
+        cleanup(later)
+        cleanup(fake)
+
+
+@scenario
+@pytest.mark.parametrize(
+    ("switch", "message"),
+    [("FAKE_CODEX_NEVER", "did not answer"), ("FAKE_CODEX_DIE_ON", "process ended")],
+    ids=["timed-out", "process-ended"],
+)
+async def test_a_first_turn_that_was_not_answered_leaves_no_mark(
+    tmp_path: Path, switch: str, message: str
+) -> None:
+    # a turn may have begun, so the thread is no longer known to have had none
+    fake, adapter, info, _ = await opened(
+        tmp_path, environment={switch: "turn/start"}, request_timeout=0.5
+    )
+    try:
+        with pytest.raises(AdapterError, match=message):
+            await adapter.send(info.session_id, turn("lost"))
+        assert marks(fake) == []
+        await adapter.close(info.session_id)
+        await assert_read_only_after_a_restart(info.native_id, tmp_path)
+    finally:
+        cleanup(fake)
+
+
+class Died(BaseException):
+    """The service ends here: nothing after this line of it runs."""
+
+
+@scenario
+async def test_a_crash_after_the_mark_is_removed_and_before_the_turn_opens_read_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake, adapter, info, _ = await opened(tmp_path)
+    request = AppServer.request
+
+    async def die_at_the_turn(
+        self: AppServer, method: str, *args: Any, **kwargs: Any
+    ) -> Any:
+        if method == "turn/start":
+            raise Died
+        return await request(self, method, *args, **kwargs)
+
+    monkeypatch.setattr(AppServer, "request", die_at_the_turn)
+    try:
+        with pytest.raises(Died):
+            await adapter.send(info.session_id, turn("never sent"))
+        assert fake.received("turn/start") == []
+        assert marks(fake) == []
+        monkeypatch.undo()
+        await adapter.close(info.session_id)
+        await assert_read_only_after_a_restart(info.native_id, tmp_path)
+    finally:
+        cleanup(fake)
+
+
+@scenario
+async def test_a_message_that_cannot_be_sent_leaves_the_mark(tmp_path: Path) -> None:
+    fake, adapter, info, _ = await opened(tmp_path)
+    try:
+        bad = turn("text").model_copy(update={"mentions": [(0, 99, "outside")]})
+        with pytest.raises(AdapterError, match="outside the message"):
+            await adapter.send(info.session_id, bad)
+        assert fake.received("turn/start") == []
+        assert marks(fake) == [info.native_id]
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+@scenario
+async def test_a_mark_that_could_not_be_removed_is_harmless_while_the_thread_is_there(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the turn goes on; the thread has its record, so the resume works, is not replaced,
+    # and clears the mark
     fake, adapter, info, stream = await opened(tmp_path)
     monkeypatch.setattr(UnusedThreads, "clear", lambda self, native_id: None)
     await say(adapter, stream, info, fake, "one")
@@ -351,10 +541,28 @@ async def test_a_crash_between_a_turn_and_the_removal_of_its_mark_is_harmless(
 
 
 @scenario
-async def test_a_mark_left_by_a_crash_does_not_replace_a_thread_deleted_afterwards(
+@pytest.mark.skipif(
+    sys.platform == "win32" or os.geteuid() == 0, reason="needs a folder that refuses"
+)
+async def test_a_removal_the_system_refuses_lets_the_turn_go_on(tmp_path: Path) -> None:
+    fake, adapter, info, stream = await opened(tmp_path)
+    folder = adapter.threads.directory
+    folder.chmod(0o500)
+    try:
+        await say(adapter, stream, info, fake, "one")
+        assert marks(fake) == [info.native_id]
+        assert len(fake.received("turn/start")) == 1
+    finally:
+        folder.chmod(0o700)
+        await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+@scenario
+async def test_a_mark_that_stayed_does_not_replace_a_thread_deleted_after_a_resume(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # the crash left the mark; a resume that worked removed it; the thread is then deleted
+    # the removal failed; a resume that worked removed the mark; the thread is then deleted
     fake, adapter, info, stream = await opened(tmp_path)
     monkeypatch.setattr(UnusedThreads, "clear", lambda self, native_id: None)
     await say(adapter, stream, info, fake, "one")

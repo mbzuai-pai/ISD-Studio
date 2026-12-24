@@ -6,15 +6,16 @@ restart the adapter has to tell the two apart: a thread that never had a turn lo
 nothing and is started again, and a deleted one is not replaced by an empty one (ADR 0002,
 section 11: the session opens read-only).
 
-The adapter writes a mark when it starts a thread and removes it when Codex reports that the
-thread's first turn started. A mark holds the thread's native ID and nothing else, in a file
-of the data directory that only its owner may use. ``resume`` looks at the mark only when
-Codex says there is no record; a mark that is missing, or that cannot be read or trusted,
-means "not unused", so that every failure ends in the safe answer: the session opens
-read-only, and an empty thread never takes the place of a conversation.
+The adapter writes a mark when it starts a thread and removes it before it asks for the
+thread's first turn; it writes it again if Codex refuses that request, so that no turn began.
+A mark holds the thread's native ID and nothing else, in a file of the data directory that
+only its owner may use. ``resume`` looks at the mark only when Codex says there is no record.
+A mark that is missing, or that cannot be read or trusted, means "not unused": the session
+opens read-only, and no empty thread takes the place of a conversation.
 
-A mark that stays after the first turn (a crash between the two) is harmless while the thread
-has its record, because the resume works and is not asked; a successful resume removes it.
+A mark stays on a thread that had a turn only if it could not be removed. It is harmless while
+the thread has its record, because the resume works and the mark is not asked; a successful
+resume removes it. A thread deleted before that is replaced by an empty one.
 """
 
 import contextlib
@@ -85,7 +86,7 @@ class UnusedThreads:
         return True
 
     def clear(self, native_id: str) -> None:
-        """Remove the mark of a thread: it had a turn, or it has been replaced."""
+        """Remove the mark of a thread: a turn is asked of it, or it has been replaced."""
         path = self.path(native_id)
         if path is None:
             return
