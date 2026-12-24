@@ -158,6 +158,8 @@ __all__ = [
     "StoredCommand",
     "StoredRevision",
     "Transaction",
+    "damaged",
+    "kept_logs",
     "new_lineage",
     "peek",
     "schema_version",
@@ -633,6 +635,9 @@ def _inspect(path: Path) -> StoreInfo | None:
 _CHECKPOINT_PAGES: Final = 1000
 """How far the log may grow before the owner checkpoints: SQLite's own number."""
 _UNREADABLE: Final = "replaced: the file cannot be read"
+"""The reason for a file that could not be read when the owner looked: the file, or SQLite's
+read of it, failed, or the look itself raised. It is a reason to stop writing and not proof of
+a replacement: the close looks again, and sets the log aside only if it is still so."""
 _LOG_REPLACED: Final = (
     "replaced: its write-ahead log was removed or changed for another"
 )
@@ -640,9 +645,6 @@ _LOG_REPLACED: Final = (
 in no file another process can find. Another program, or a sync client that put an older log
 back. The close is the ordinary one for the file: SQLite moves the owner's log, which the
 owner still has open, into it, and nothing is set aside."""
-"""The reason for a file that could not be read when the owner looked: the file, or SQLite's
-read of it, failed, or the look itself raised. It is a reason to stop writing and not proof of
-a replacement: the close looks again, and sets the log aside only if it is still so."""
 _LOOKS_AT_CLOSE: Final = 3
 _LOOK_PAUSE: Final = 0.5
 """The looks of a close are this far apart, so that they span a second. Two looks with nothing
@@ -808,6 +810,43 @@ def _roll_back(path: Path) -> None:
             "once this account can write the file and its folder."
         ) from exc
     log.warning("Rolled back a write that an owner of %s did not finish", path)
+
+
+def kept_logs(folder: Path) -> list[Path]:
+    """The logs that a close set aside in ``folder``, the oldest first
+    (:meth:`ProjectStore.close`)."""
+    return sorted((folder / ISD_FOLDER).glob(STORE_FILE + "-wal.replaced-*"))
+
+
+def damaged(folder: Path) -> bool:
+    """Whether the database of ``folder`` fails SQLite's ``quick_check``.
+
+    Asked of a folder that is about to be given an identity of its own because it is a copy: a
+    copy made while the owner wrote can hold a file and a log that do not belong together, and
+    such a project opened, could be written and failed at its first read. It reads the whole
+    database, once. The caller holds the folder's lock. Raises :class:`StoreError` when it
+    cannot be told, and False for a folder with no database.
+    """
+    path = folder / ISD_FOLDER / STORE_FILE
+    try:
+        if os.stat(path).st_size == 0:
+            return False
+    except FileNotFoundError:
+        return False
+    for attempt in (1, 2):
+        try:
+            with closing(_read_connection(path)) as db:
+                found = [row[0] for row in db.execute("PRAGMA quick_check")]
+            return found != ["ok"]
+        except sqlite3.DatabaseError as exc:
+            if getattr(exc, "sqlite_errorname", "") in _HOT_JOURNAL and attempt == 1:
+                _roll_back(path)
+                continue
+            if isinstance(exc, sqlite3.OperationalError):
+                raise StoreError(f"{path} cannot be read ({exc})") from exc
+            log.warning("%s fails its check: %s", path, exc)
+            return True
+    raise AssertionError("unreachable")
 
 
 def peek(folder: Path) -> StoreInfo | None:

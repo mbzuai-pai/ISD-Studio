@@ -19,7 +19,7 @@ import pytest
 from isd_studio.workspace import projects as project_module
 from isd_studio.workspace.hazard import Hazard
 from isd_studio.workspace.installation import installation_id
-from isd_studio.workspace.lock import NotOwner, OwnerLock, read_owner
+from isd_studio.workspace.lock import IdentityLock, NotOwner, OwnerLock, read_owner
 from isd_studio.workspace.projectfile import (
     ProjectFileError,
     create_layout,
@@ -627,6 +627,7 @@ def test_a_folder_cannot_be_located_where_another_project_is_registered(
     projects.close()
     # two's folder now says it holds project "one": two is registered there
     shutil.copyfile(project_json(one.folder), project_json(two.folder))
+    one.folder.rename(work / "one, moved away")  # or it would not have moved at all
     with pytest.raises(FolderTaken):
         projects.locate(one.project_id, two.folder)
     entry = projects.registry.entry(one.project_id)
@@ -1896,13 +1897,14 @@ def test_a_project_is_checkpointed_before_its_lock_is_given_up(
         close(self)
 
     def releasing(self: OwnerLock) -> None:
-        order.append("release")
+        order.append(f"release {type(self).__name__}")
         release(self)
 
     monkeypatch.setattr(ProjectStore, "close", closing_store)
     monkeypatch.setattr(OwnerLock, "release", releasing)
     projects.close()
-    assert order == ["checkpoint", "release"] and project.lock is not None
+    assert order == ["checkpoint", "release IdentityLock", "release OwnerLock"]
+    assert project.lock is not None and not project.lock.held
 
 
 def test_a_copy_is_made_even_when_the_originals_project_json_is_garbage(
@@ -2269,3 +2271,314 @@ def test_a_store_only_its_owner_can_update_is_said_by_who_holds_it(
         holder.release()
     assert refused.value.code == ("older_elsewhere" if held else "needs_update")
     assert refused.value.name == "lab"
+
+
+# Two owners of one project (part 3 review, M1) --------------------------------------------
+
+
+def a_thesis_and_its_copy(projects: Projects, work: Path) -> tuple[int, Path, Path]:
+    """A closed project and a whole copy of its folder, not yet opened."""
+    made = projects.create("Thesis", work)
+    commit(made)
+    projects.close()
+    copy = work / "Thesis copy"
+    shutil.copytree(made.folder, copy)
+    return made.project_id, made.folder, copy
+
+
+@pytest.fixture
+def other(data_dir: Path) -> Iterator[Projects]:
+    """A second service on the same data directory, as the desktop and ``serve`` are."""
+    service = Projects(data_dir, port=4200, detector=no_hazard)
+    yield service
+    service.close()
+
+
+def revisions_name_one_state(*opened: project_module.Project) -> None:
+    lineages = [project.store.lineage for project in opened]
+    assert len(set(lineages)) == len(lineages), "two owners write one lineage"
+
+
+def test_a_copy_cannot_be_located_while_another_service_owns_the_project(
+    projects: Projects, other: Projects, work: Path
+) -> None:
+    """The reviewer's first way in: both services owned, and each wrote a revision 3 of the
+    same lineage."""
+    project_id, folder, copy = a_thesis_and_its_copy(projects, work)
+    first = projects.open(folder)
+    before = tree_digest(copy)
+    with pytest.raises(ProjectError) as refused:
+        other.locate(project_id, copy)
+    assert refused.value.code == "still_at_its_folder"
+    assert tree_digest(copy) == before
+    assert other.registry.entry(project_id).folder == folder  # type: ignore[union-attr]
+    assert first.owner
+
+
+def test_locate_is_refused_while_another_service_holds_a_project_that_moved(
+    projects: Projects, other: Projects, work: Path
+) -> None:
+    project_id, folder, copy = a_thesis_and_its_copy(projects, work)
+    first = projects.open(folder)
+    shutil.rmtree(folder)  # gone, and the service that has it open has not noticed
+    with pytest.raises(NotOwner) as refused:
+        other.locate(project_id, copy)
+    assert refused.value.code == "locate_open_elsewhere"
+    assert refused.value.name == "Thesis"
+    assert other.registry.entry(project_id).folder == folder  # type: ignore[union-attr]
+    assert first.lock is not None
+
+
+def test_a_copy_opened_after_another_service_forgot_the_project_is_a_new_project(
+    projects: Projects, other: Projects, work: Path
+) -> None:
+    """The second way in: the copy took the integer, the UUID and the lineage."""
+    project_id, folder, copy = a_thesis_and_its_copy(projects, work)
+    first = projects.open(folder)
+    other.forget(project_id)
+    second = other.open(copy)
+    assert second.owner and second.events == ["copied"]
+    assert second.uuid != first.uuid and second.project_id != project_id
+    assert second.info.copied_from == first.uuid
+    commit(first)
+    commit(second)
+    revisions_name_one_state(first, second)
+
+
+def test_two_copies_opened_at_once_do_not_both_become_the_moved_project(
+    projects: Projects, other: Projects, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The third way in, with the second open run inside the first, at its ``relocate``."""
+    project_id, folder, copy = a_thesis_and_its_copy(projects, work)
+    second_copy = work / "Thesis backup"
+    shutil.copytree(folder, second_copy)
+    shutil.rmtree(folder)
+    inside: list[project_module.Project] = []
+    relocate = Registry.relocate
+
+    def relocate_while_another_opens(
+        self: Registry, number: int, where: Path
+    ) -> object:
+        if not inside:
+            monkeypatch.setattr(Registry, "relocate", relocate)
+            inside.append(other.open(second_copy))
+        return relocate(self, number, where)
+
+    monkeypatch.setattr(Registry, "relocate", relocate_while_another_opens)
+    first = projects.open(copy)
+    (second,) = inside
+    assert first.events == ["moved"] and first.project_id == project_id
+    assert second.events == ["copied"] and second.uuid != first.uuid
+    assert first.owner and second.owner
+    commit(first)
+    commit(second)
+    revisions_name_one_state(first, second)
+
+
+def test_the_project_lock_is_held_as_long_as_the_folders(
+    projects: Projects, other: Projects, work: Path, data_dir: Path
+) -> None:
+    project = projects.create("lab", work)
+    identity = IdentityLock(data_dir, project.uuid, project.folder)
+    with pytest.raises(NotOwner):
+        identity.acquire()
+    projects.close()
+    identity.acquire()
+    identity.release()
+    # Between holders the file says which project it is for: not empty, not like another.
+    assert project.uuid in (data_dir / "locks" / f"{project.uuid}.lock").read_text()
+
+
+def test_a_project_whose_own_lock_cannot_be_had_opens_for_reading(
+    projects: Projects, work: Path, data_dir: Path
+) -> None:
+    project = projects.create("lab", work)
+    commit(project)
+    projects.close()
+    shutil.rmtree(data_dir / "locks")
+    (data_dir / "locks").write_text("not a folder")
+    before = tree_digest(project.folder, skip=(".isd/lock",))
+    seen = projects.open(project.folder)
+    assert not seen.owner and seen.read_only_reason == "no_lock_data"
+    assert [warning.code for warning in seen.warnings] == ["no_lock_data"]
+    assert read_owner(project.folder) is None  # and the folder's lock is not kept
+    projects.close()
+    assert tree_digest(project.folder, skip=(".isd/lock",)) == before
+    with pytest.raises(ProjectError) as refused:
+        projects.open(person_files(work / "new"))
+    assert refused.value.code == "cannot_add"
+    assert read_info(work / "new") is None and len(projects.entries()) == 1
+
+
+def test_a_project_that_is_still_where_it_was_is_not_located_elsewhere(
+    projects: Projects, work: Path
+) -> None:
+    project_id, folder, copy = a_thesis_and_its_copy(projects, work)
+    before = (tree_digest(folder), tree_digest(copy))
+    with pytest.raises(ProjectError) as refused:
+        projects.locate(project_id, copy)
+    assert refused.value.code == "still_at_its_folder"
+    assert str(folder) in str(refused.value) and str(copy) in str(refused.value)
+    assert (tree_digest(folder), tree_digest(copy)) == before
+    folder.rename(work / "Thesis old")  # what the message says to do
+    assert projects.locate(project_id, copy).folder == copy
+
+
+def test_locate_says_what_to_do_about_a_damaged_project_json(
+    projects: Projects, work: Path
+) -> None:
+    project_id, _folder, copy = a_thesis_and_its_copy(projects, work)
+    project_json(copy).write_text("{ damaged")
+    with pytest.raises(ProjectError) as refused:
+        projects.locate(project_id, copy)
+    assert refused.value.code == "identity_damaged_keep"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows does not rename an open folder")
+def test_a_project_renamed_while_it_is_open_opens_at_its_new_place(
+    projects: Projects, work: Path
+) -> None:
+    """S1: it was told that it is owned by a process, and the process was Studio itself."""
+    project = projects.create("lab", work)
+    commit(project)
+    renamed = work / "renamed"
+    project.folder.rename(renamed)
+    again = projects.open(renamed)
+    assert again.owner and again.events == ["moved"]
+    assert again.project_id == project.project_id and again.store.rev == 1
+
+
+@pytest.mark.parametrize("how", ["forgotten", "located"])
+def test_a_project_another_service_took_off_the_list_is_not_handed_out_again(
+    projects: Projects, other: Projects, work: Path, how: str
+) -> None:
+    """S2: the live object was returned without a look at the registry."""
+    project_id, folder, copy = a_thesis_and_its_copy(projects, work)
+    held = projects.open(folder)
+    if how == "forgotten":
+        other.forget(project_id)
+        with pytest.raises(UnknownProject):
+            projects.get(project_id)
+    else:
+        other.registry.relocate(project_id, copy)
+        assert projects.get(project_id).folder == copy
+    assert not held.lock.held  # type: ignore[union-attr]
+
+
+# A copy that is damaged, and a log that was set aside (part 3 review) ----------------------
+
+
+def a_project_with_pages(projects: Projects, work: Path) -> Path:
+    """A closed project whose database has many pages."""
+    made = projects.create("lab", work)
+    for number in range(60):
+        with made.store.change_state() as change:
+            change.put(f"k{number:03}", {"v": "x" * 500})
+    folder = made.folder
+    projects.close()
+    return folder
+
+
+def damage(folder: Path) -> None:
+    """A page of the database written over, as a copy made during a write can leave it."""
+    database = folder / ".isd" / "studio.sqlite3"
+    data = bytearray(database.read_bytes())
+    size = int.from_bytes(data[16:18], "big")
+    assert len(data) >= size * 6
+    data[size * 4 : size * 6] = b"\xa5" * (size * 2)
+    database.write_bytes(bytes(data))
+
+
+@pytest.mark.parametrize("identity", [True, False])
+def test_a_damaged_copy_is_refused_and_nothing_is_registered(
+    projects: Projects, work: Path, identity: bool
+) -> None:
+    """A copy of an open project can be a file and a log that do not belong together. It
+    opened as a writable project, and its first read said "database disk image is
+    malformed"."""
+    original = a_project_with_pages(projects, work)
+    copy = work / "lab copy"
+    shutil.copytree(original, copy)
+    if not identity:
+        project_json(copy).unlink()
+    damage(copy)
+    database = (copy / ".isd" / "studio.sqlite3").read_bytes()
+    with pytest.raises(ProjectError) as refused:
+        projects.open(copy)
+    assert refused.value.code == "copy_damaged" and refused.value.folder == copy
+    assert refused.value.name == ("lab" if identity else "lab copy")
+    assert (copy / ".isd" / "studio.sqlite3").read_bytes() == database
+    assert project_json(copy).exists() is identity
+    assert [entry.folder for entry in projects.entries()] == [original]
+    assert read_owner(copy) is None
+    assert projects.open(original).owner  # as the message says
+
+
+def set_a_log_aside(
+    projects: Projects, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> Path:
+    """A project whose close could not read its database, with commits that were only in
+    the log: the file is as it was, and the log is set aside."""
+    folder = a_project_with_pages(projects, work)
+    project = projects.open(folder)
+    for number in range(5):
+        with project.store.change_state() as change:
+            change.put(f"late{number}", {"v": "y" * 500})
+
+    def unreadable(self: ProjectStore) -> str | None:
+        raise OSError(errno.EIO, "Input/output error")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(ProjectStore, "_find_replacement", unreadable)
+        broken.setattr("isd_studio.workspace.store._LOOK_PAUSE", 0)
+        projects.close()
+    return folder
+
+
+def test_a_log_that_was_set_aside_is_said_at_every_open(
+    projects: Projects, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = set_a_log_aside(projects, work, monkeypatch)
+    (kept,) = (folder / ".isd").glob("studio.sqlite3-wal.replaced-*")
+    for _ in range(2):
+        project = projects.open(folder)
+        (warning,) = project.warnings
+        assert warning.code == "log_kept" and f".isd/{kept.name}" in warning
+        projects.close()
+    holder = OwnerLock(folder)  # a reader is told too
+    holder.acquire(port=4300)
+    try:
+        assert [w.code for w in projects.open(folder).warnings] == ["log_kept"]
+    finally:
+        holder.release()
+    kept.unlink()  # what the message says, when nothing is missing
+    assert projects.open(folder).warnings == []
+
+
+def test_the_documented_recovery_of_a_set_aside_log_brings_the_changes_back(
+    projects: Projects, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The steps of ``project-store.md``, after the person has opened the project once, saw
+    the warning and changed nothing."""
+    folder = set_a_log_aside(projects, work, monkeypatch)
+    opened = projects.open(folder)
+    assert "late4" not in opened.store.snapshot().state
+    projects.close()
+    rescue = work / "rescue"
+    shutil.copytree(folder, rescue)  # 1. a copy of the closed project
+    (kept,) = (rescue / ".isd").glob("studio.sqlite3-wal.replaced-*")
+    kept.rename(rescue / ".isd" / "studio.sqlite3-wal")  # 2. the log gets its name back
+    recovered = projects.open(rescue)  # 3. open the copy
+    state = recovered.store.snapshot().state
+    assert {f"late{n}" for n in range(5)} <= set(state) and "k059" in state
+    assert recovered.warnings == []
+    projects.close()
+    # 4. To keep the project's number and links: the same steps under the old name.
+    number, uuid = opened.project_id, opened.uuid
+    folder.rename(work / "lab before recovery")
+    shutil.copytree(work / "lab before recovery", folder)
+    (kept,) = (folder / ".isd").glob("studio.sqlite3-wal.replaced-*")
+    kept.rename(folder / ".isd" / "studio.sqlite3-wal")
+    again = projects.open(folder)
+    assert (again.project_id, again.uuid) == (number, uuid)
+    assert {f"late{n}" for n in range(5)} <= set(again.store.snapshot().state)

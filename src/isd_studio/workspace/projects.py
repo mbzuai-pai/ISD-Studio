@@ -59,6 +59,7 @@ from isd_studio.workspace.hazard import Hazard, detect, uses_network_journal
 from isd_studio.workspace.installation import installation_id
 from isd_studio.workspace.lock import (
     LOCK_FILE,
+    IdentityLock,
     LockFileRefused,
     LockUnavailable,
     NotOwner,
@@ -97,6 +98,8 @@ from isd_studio.workspace.store import (
     StoreInterrupted,
     StoreLeftHalfClosed,
     StoreReadOnly,
+    damaged,
+    kept_logs,
     new_lineage,
     peek,
 )
@@ -263,6 +266,18 @@ def _what_to_say_about(folder: Path, error: ProjectFileError) -> str:
     return "identity_damaged_keep"
 
 
+def _read_identity(folder: Path) -> ProjectInfo | None:
+    """``read_info``, with the sentence that says what to do when it cannot be read."""
+    try:
+        return read_info(folder)
+    except ProjectFileError as exc:
+        raise ProjectFileError(
+            _what_to_say_about(folder, exc),
+            folder=folder,
+            detail=exc.detail or str(exc.__cause__),
+        ) from exc
+
+
 def _shared_files(folder: Path, *, project_json_too: bool) -> list[str]:
     """The files of ``.isd/`` that have other names on this disk: the store, and
     ``project.json`` when ``project_json_too``.
@@ -415,11 +430,15 @@ class Project:
         events: list[Event],
         warnings: list[Notice],
         reason: str = "not_owner",
+        identity: IdentityLock | None = None,
     ) -> None:
         self.entry = entry
         self.info = info
         self.store = store
         self.lock = lock
+        """The folder's lock, when this process owns the project."""
+        self.identity = identity
+        """The project's own lock, held with the folder's."""
         self.hazards = hazards
         """Cloud-synced or network folder risks Studio recognised, whether told or not."""
         self.owner_info = owner
@@ -487,15 +506,28 @@ class Project:
         try:
             self.store.close()
         finally:
+            self._release()
+
+    def release_lock(self) -> None:
+        """Release the locks of a project this Studio can only read, and say why it does."""
+        self._reason = self.store.read_only_reason or self._reason
+        self._release()
+        self.lock = self.identity = None
+
+    def _release(self) -> None:
+        # The project's lock first: who takes the folder's next must find it free.
+        try:
+            if self.identity is not None:
+                self.identity.release()
+        finally:
             if self.lock is not None:
                 self.lock.release()
 
-    def release_lock(self) -> None:
-        """Release the lock of a project this Studio can only read, and say why it does."""
-        self._reason = self.store.read_only_reason or self._reason
-        lock, self.lock = self.lock, None
-        if lock is not None:
-            lock.release()
+    def set_port(self, port: int) -> None:
+        """Say in the locks which port the owning service listens on."""
+        for held in (self.lock, self.identity):
+            if held is not None:
+                held.set_port(port)
 
 
 class Projects:
@@ -571,10 +603,12 @@ class Projects:
             )
         with self._lock:
             for live in list(self._live.values()):
-                if same_folder(live.folder, folder):
-                    if self._still_ours(live):
-                        return live
-                    break  # replaced behind it: look at the folder again
+                if live.lock is not None and not live.lock.in_place():
+                    # Renamed or replaced while it was open: it still holds the lock of the
+                    # folder it was, which may be the one that is being opened.
+                    self._close_live(live.project_id)
+                elif same_folder(live.folder, folder) and self._still_ours(live):
+                    return live
             return self._open(folder, None)
 
     def get(self, project_id: int) -> Project:
@@ -598,8 +632,9 @@ class Projects:
     def locate(self, project_id: int, folder: Path) -> Entry:
         """Point a registered project at the folder it was moved to.
 
-        The folder must hold this project (its ``project.json`` has the project's UUID).
-        Nothing in either folder changes.
+        The folder must hold this project (its ``project.json`` has the project's UUID), and
+        the folder that is registered must no longer: a project that is still where it was
+        has not moved. Nothing in either folder changes.
         """
         folder = Path(folder).resolve()
         with self._lock:
@@ -608,13 +643,37 @@ class Projects:
             if entry is None:
                 raise UnknownProject(project_id)
             try:
-                info = read_info(folder)
+                info = _read_identity(folder)
             except ProjectFileError as exc:
                 raise ProjectError.of(exc) from exc
             if info is None or info.uuid != entry.uuid:
                 raise ProjectError("wrong_folder", name=entry.name, folder=folder)
+            if not same_folder(entry.folder, folder) and self._holds(
+                entry.folder, entry.uuid
+            ):
+                raise ProjectError(
+                    "still_at_its_folder",
+                    name=entry.name,
+                    folder=folder,
+                    old=entry.folder,
+                )
             self._close_live(project_id)
-            return self.registry.relocate(project_id, folder)
+            try:
+                identity = self._claim(entry.uuid, folder)
+            except NotOwner as refused:
+                raise NotOwner(
+                    folder,
+                    refused.owner,
+                    name=entry.name,
+                    code="locate_open_elsewhere",
+                ) from refused
+            except OSError as exc:  # the open that follows says so, and only reads
+                log.warning("The lock of project %s cannot be had: %s", project_id, exc)
+                return self.registry.relocate(project_id, folder)
+            try:
+                return self.registry.relocate(project_id, folder)
+            finally:
+                identity.release()
 
     def forget(self, project_id: int) -> Entry:
         """Drop a project's registration; its folder is not touched."""
@@ -651,8 +710,7 @@ class Projects:
         with self._lock:
             self.port = port
             for project in self._live.values():
-                if project.lock is not None:
-                    project.lock.set_port(port)
+                project.set_port(port)
 
     def close(self) -> None:
         """Close every open project: checkpoint each store and release each lock.
@@ -672,14 +730,29 @@ class Projects:
             raise failures[0]
 
     def _still_ours(self, live: Project) -> bool:
-        """Whether the open project may be handed out again. One whose store was replaced
-        or overwritten behind its owner (a backup restored over it) writes nothing more, so
-        it is closed and the next open looks at the folder again, finds the restore by its
-        lineage and revision, and starts a new lineage."""
-        if live.store.check() in (None, "newer"):
+        """Whether the open project may be handed out again. It is closed when the list no
+        longer says that this folder is this project (another service forgot it or pointed it
+        elsewhere), and when its store was replaced or overwritten behind its owner (a backup
+        restored over it): that one writes nothing more, and the next open looks at the folder
+        again, finds the restore by its lineage and revision, and starts a new lineage."""
+        entry = self.registry.entry(live.project_id)
+        if (
+            entry is not None
+            and not entry.forgotten
+            and same_folder(entry.folder, live.folder)
+            and live.store.check() in (None, "newer")
+        ):
             return True
         self._close_live(live.project_id)
         return False
+
+    def _claim(self, uuid: str, folder: Path) -> IdentityLock:
+        """Take the lock of the project ``uuid``, for the folder that is it here. Raises
+        :class:`NotOwner` when another service holds it, and ``OSError`` when it cannot be
+        told."""
+        identity = IdentityLock(self.data_dir, uuid, folder)
+        identity.acquire(port=self.port)
+        return identity
 
     def _close_live(self, project_id: int) -> None:
         project = self._live.pop(project_id, None)
@@ -730,14 +803,7 @@ class Projects:
     def _open_folder(
         self, folder: Path, name: str | None, hazards: list[Hazard] | None
     ) -> Project:
-        try:
-            info = read_info(folder)
-        except ProjectFileError as exc:
-            raise ProjectFileError(
-                _what_to_say_about(folder, exc),
-                folder=folder,
-                detail=exc.detail or str(exc.__cause__),
-            ) from exc
+        info = _read_identity(folder)
         if info is not None and info.newer:
             return self._open_newer(folder, info)
         if hazards is None:
@@ -799,6 +865,9 @@ class Projects:
         except BaseException:
             lock.release()
             raise
+        if isinstance(project, _Refusal):
+            lock.release()
+            return self._open_reader(folder, hazards, project)
         if not project.store.owner:
             # A store that a newer Studio made: this one writes nothing here, and holding the
             # lock would leave a newer Studio on this computer with nothing but a read.
@@ -829,7 +898,7 @@ class Projects:
             hazards=[],
             owner=None,
             events=[],
-            warnings=[notice],
+            warnings=[notice, *self._left_behind(folder, entry.name)],
             reason="newer",
         )
 
@@ -865,6 +934,7 @@ class Projects:
         if notice is not None:
             warnings.append(notice)
             log.warning("%s: %s (%s)", folder, notice, refusal.detail)
+        warnings += self._left_behind(folder, entry.name)
         return Project(
             entry,
             info,
@@ -879,17 +949,89 @@ class Projects:
 
     def _open_owner(
         self, folder: Path, lock: OwnerLock, name: str | None, hazards: list[Hazard]
-    ) -> Project:
+    ) -> "Project | _Refusal":
+        """Open the folder as its owner; the caller holds its lock.
+
+        The owner also holds the lock of the project the folder is, or is about to become.
+        When that one cannot be had, nothing is written and the refusal is returned: the
+        folder is then read, as when its own lock cannot be had. A folder that is a copy, of
+        a project that is still where it was or that another service has open, becomes a
+        project of its own.
+        """
         remove_leftovers(folder)
         shared = _shared_files(folder, project_json_too=True)  # we hold the lock
         if shared:
             raise _shares_its_files(folder, shared)
-        events: list[Event] = []
-        made_store = peek(folder) is None  # no store yet, or an empty file a crash left
         info = read_info(folder)  # again, now that the project is ours
         if info is not None and info.newer:
             raise ProjectTooNew("newer_folder", folder=folder)
         here = self.registry.by_folder(folder)
+        if info is not None and here is not None and here.uuid != info.uuid:
+            raise ProjectError(
+                "other_project_here",
+                name=here.name,
+                folder=folder,
+                detail=f"project {here.project_id} was registered here",
+            )
+        known = info.uuid if info is not None else None
+        if known is None and here is not None:
+            known = here.uuid
+        original: tuple[str, str] | None = None  # the UUID and name this is a copy of
+        identity: IdentityLock | None = None
+        if known is not None:
+            entry = self.registry.by_uuid(known)
+            elsewhere = entry is not None and not same_folder(entry.folder, folder)
+            if (
+                entry is not None
+                and elsewhere
+                and not entry.forgotten
+                and self._holds(entry.folder, known)
+            ):
+                original = (known, entry.name)
+            else:
+                try:
+                    identity = self._claim(known, folder)
+                except NotOwner as refused:
+                    if info is None or (entry is not None and not elsewhere):
+                        return _Refusal.owned(refused)
+                    original = (known, info.name if entry is None else entry.name)
+                except OSError as exc:
+                    return _Refusal("no_lock_data", str(exc))
+        # A copy, or a database that came here without its project.json. Checked before
+        # anything is written or registered.
+        if (original is not None or known is None) and damaged(folder):
+            raise ProjectError(
+                "copy_damaged",
+                name=folder.name if original is None else original[1],
+                folder=folder,
+            )
+        if identity is None:
+            try:
+                identity = self._claim(str(uuidlib.uuid4()), folder)
+            except OSError as exc:
+                return _Refusal("no_lock_data", str(exc))
+        try:
+            return self._own(
+                folder, lock, name, hazards, info, here, identity, original
+            )
+        except BaseException:
+            identity.release()
+            raise
+
+    def _own(
+        self,
+        folder: Path,
+        lock: OwnerLock,
+        name: str | None,
+        hazards: list[Hazard],
+        info: ProjectInfo | None,
+        here: Entry | None,
+        identity: IdentityLock,
+        original: tuple[str, str] | None,
+    ) -> Project:
+        """Write what opening the folder has to write, with both locks held."""
+        events: list[Event] = []
+        made_store = peek(folder) is None  # no store yet, or an empty file a crash left
         if info is None:
             if here is not None:  # registered, and the person deleted project.json
                 info = write_info(
@@ -903,19 +1045,14 @@ class Projects:
                     self._separate_store(folder, lock, hazards)
                 info = write_info(
                     folder,
-                    uuid=str(uuidlib.uuid4()),
+                    uuid=identity.uuid,
                     name=name or folder.name,
                     installation=self.installation,
                 )
                 events.append("created")
-        elif here is not None and here.uuid != info.uuid:
-            raise ProjectError(
-                "other_project_here",
-                name=here.name,
-                folder=folder,
-                detail=f"project {here.project_id} was registered here",
-            )
-        follower = _Follower(self.registry, info.uuid, folder)
+        follower = _Follower(
+            self.registry, info.uuid if original is None else identity.uuid, folder
+        )
         store = ProjectStore.open_owner(
             folder,
             lock,
@@ -923,7 +1060,11 @@ class Projects:
             on_commit=follower,
         )
         try:
-            entry, info = self._settle(folder, info, store, events, made_store)
+            if original is None:
+                entry = self._settle(folder, info, store, events, made_store)
+            else:
+                entry, info = self._copied(folder, original, identity.uuid, store)
+                events.append("copied")
         except BaseException:
             store.close()
             raise
@@ -938,8 +1079,22 @@ class Projects:
             hazards=hazards,
             owner=None,
             events=events,
-            warnings=self._warn(entry, hazards),
+            warnings=[
+                *self._warn(entry, hazards),
+                *self._left_behind(folder, entry.name),
+            ],
+            identity=identity,
         )
+
+    def _left_behind(self, folder: Path, name: str) -> list[Notice]:
+        """The warning that a close set a log aside here: at every open while the file is
+        kept, because it is the only sign the person gets of changes that are not there."""
+        kept = kept_logs(folder)
+        if not kept:
+            return []
+        notice = Notice("log_kept", name=name, folder=folder, file=kept[-1].name)
+        log.warning("%s: %s", folder, notice)
+        return [notice]
 
     def _separate_store(
         self, folder: Path, lock: OwnerLock, hazards: list[Hazard]
@@ -970,21 +1125,20 @@ class Projects:
         store: ProjectStore,
         events: list[Event],
         made_store: bool,
-    ) -> tuple[Entry, ProjectInfo]:
-        """Find out which project this folder is, and make the registry say so."""
+    ) -> Entry:
+        """Make the registry say that this folder is the project its ``project.json`` says:
+        a folder that is no copy."""
         entry = self.registry.by_uuid(info.uuid)
         if entry is None:
-            return self._register(folder, info, store, events), info
+            return self._register(folder, info, store, events)
         if same_folder(entry.folder, folder):
             if entry.forgotten:
                 entry = self.registry.relocate(entry.project_id, folder)
                 events.append("reregistered")
-            return self._reconcile(entry, store, events, made_store), info
-        if not entry.forgotten and self._holds(entry.folder, entry.uuid):
-            return self._copied(folder, entry, info, store, events)
+            return self._reconcile(entry, store, events, made_store)
         entry = self.registry.relocate(entry.project_id, folder)
         events.append("moved")
-        return self._reconcile(entry, store, events, made_store), info
+        return self._reconcile(entry, store, events, made_store)
 
     def _register(
         self, folder: Path, info: ProjectInfo, store: ProjectStore, events: list[Event]
@@ -1042,28 +1196,27 @@ class Projects:
     def _copied(
         self,
         folder: Path,
-        original: Entry,
-        info: ProjectInfo,
+        original: tuple[str, str],
+        uuid: str,
         store: ProjectStore,
-        events: list[Event],
     ) -> tuple[Entry, ProjectInfo]:
-        """The folder is a copy of a project the registry has elsewhere: a new project."""
+        """The folder is a copy of a project this registry has: make it a new project,
+        ``uuid``."""
+        original_uuid, original_name = original
         if not store.owner:
-            raise ProjectError("newer_copy", name=original.name, folder=folder)
+            raise ProjectError("newer_copy", name=original_name, folder=folder)
         fresh = new_lineage()
         store.set_lineage(fresh)  # 1. the log: no revision names two states
-        copy_uuid = str(uuidlib.uuid4())
         info = update_info(  # 2. the folder
             folder,
-            uuid=copy_uuid,
-            copied_from=original.uuid,
+            uuid=uuid,
+            copied_from=original_uuid,
             legacy_id=None,
             installation=self.installation,
         )
         entry = self.registry.new_project(  # 3. the registry, with a new integer
-            info.name, copy_uuid, folder, fresh, store.rev
+            info.name, uuid, folder, fresh, store.rev
         )
-        events.append("copied")
         return entry, info
 
     @staticmethod

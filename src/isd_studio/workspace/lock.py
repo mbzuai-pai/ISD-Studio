@@ -39,6 +39,7 @@ from isd_studio.workspace.words import Said, who
 
 __all__ = [
     "LOCK_FILE",
+    "IdentityLock",
     "LockFileRefused",
     "LockUnavailable",
     "NotOwner",
@@ -267,7 +268,10 @@ def read_owner(folder: Path) -> Owner | None:
 
     It changes nothing: a folder without a lock file has no owner, and one is not made.
     """
-    path = _path(folder)
+    return _read_owner_of(_path(folder))
+
+
+def _read_owner_of(path: Path) -> Owner | None:
     try:
         descriptor = _open(path, os.O_RDWR if sys.platform == "win32" else os.O_RDONLY)
     except FileNotFoundError:
@@ -308,6 +312,8 @@ class OwnerLock:
 
     def __init__(self, folder: Path) -> None:
         self.folder = folder
+        self.path = _path(folder)
+        """The file that is locked."""
         self._descriptor: int | None = None
 
     @property
@@ -321,8 +327,7 @@ class OwnerLock:
         """
         if self._descriptor is not None:
             raise RuntimeError(f"This process already holds the lock of {self.folder}")
-        path = _path(self.folder)
-        descriptor = _open(path, os.O_RDWR | os.O_CREAT)
+        descriptor = _open(self.path, os.O_RDWR | os.O_CREAT)
         try:
             for attempt in range(_RETRIES):
                 if _try_lock(descriptor):
@@ -332,7 +337,7 @@ class OwnerLock:
                         _PAUSE
                     )  # a reader's probe may have held it for an instant
             else:
-                raise NotOwner(self.folder, read_owner(self.folder) or Owner())
+                raise NotOwner(self.folder, _read_owner_of(self.path) or Owner())
             self._descriptor = descriptor
             _HELD.add(descriptor)
             _LOCKS.add(self)
@@ -342,6 +347,16 @@ class OwnerLock:
             os.close(descriptor)
             self._descriptor = None
             raise
+
+    def in_place(self) -> bool:
+        """Whether the file this lock holds is still the one at its path. A folder that was
+        renamed, removed or replaced took it along."""
+        if self._descriptor is None:
+            return False
+        try:
+            return os.path.samestat(os.fstat(self._descriptor), os.stat(self.path))
+        except OSError:
+            return False
 
     def set_port(self, port: int) -> None:
         """Say which port the owning service listens on, once it is known."""
@@ -363,15 +378,23 @@ class OwnerLock:
         os.ftruncate(self._descriptor, len(text))
         os.fsync(self._descriptor)
 
+    def _resting_text(self) -> bytes:
+        """What the file says while no one holds it."""
+        return b""
+
     def release(self) -> None:
-        """Give the project up. The file stays, empty: a deleted lock file invites races."""
+        """Give the project up. The file stays: a deleted lock file invites races."""
         if self._descriptor is None:
             return
         descriptor, self._descriptor = self._descriptor, None
         _HELD.discard(descriptor)
         _LOCKS.discard(self)
         try:
-            os.ftruncate(descriptor, 0)
+            text = self._resting_text()
+            if text:
+                os.lseek(descriptor, 0, os.SEEK_SET)
+                os.write(descriptor, text)
+            os.ftruncate(descriptor, len(text))
             _unlock(descriptor)
         finally:
             os.close(descriptor)
@@ -387,3 +410,32 @@ class OwnerLock:
         traceback: TracebackType | None,
     ) -> None:
         self.release()
+
+
+class IdentityLock(OwnerLock):
+    """The lock on one project of a data directory: ``locks/<uuid>.lock``.
+
+    The folder's lock keeps two services from owning one folder. It does not keep two folders
+    from being one project: a copy whose original has moved, or a registration that another
+    service forgot. Two services could then each own one, and both wrote revisions under the
+    same lineage. The owner of a project therefore holds this lock as well, for as long as it
+    holds the folder's.
+
+    Data directories do not see each other's: an installation is what a data directory is.
+    """
+
+    def __init__(self, data_dir: Path, uuid: str, folder: Path) -> None:
+        super().__init__(folder)
+        self.uuid = uuid
+        self.path = data_dir / "locks" / f"{uuid}.lock"
+
+    def acquire(self, *, port: int | None = None) -> None:
+        """Take the lock, or raise :class:`NotOwner`. It never waits for it. Any ``OSError``
+        means that it cannot be told whether someone else holds it."""
+        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        super().acquire(port=port)
+
+    def _resting_text(self) -> bytes:
+        # Not empty, and no two alike: a tool that links identical files would otherwise make
+        # one file of all of them, and a lock file with other names is refused.
+        return json.dumps({"project": self.uuid}).encode()
