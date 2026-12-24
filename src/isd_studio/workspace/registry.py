@@ -143,9 +143,18 @@ CREATE TABLE IF NOT EXISTS project_lineages (
 );
 """
 
+# Step 3 counts the forgets of each project: a session token is minted against the count, so
+# that it is dead after a forget even when the project was opened again before the service that
+# minted it looked (ADR 0006, sections 6 and 10). An older writer's forget would not count, so
+# it may not write.
+_REGISTRY_3 = """
+ALTER TABLE project_registry ADD COLUMN forgets INTEGER NOT NULL DEFAULT 0;
+"""
+
 REGISTRY_STEPS: Final = (
     RegistryStep(1, _REGISTRY_1, 1),
     RegistryStep(2, _REGISTRY_2, 2),
+    RegistryStep(3, _REGISTRY_3, 3),
 )
 """The registry's schema, step by step. Append; never edit a step that has been released."""
 
@@ -226,6 +235,9 @@ class Entry:
     forgotten: bool
     hazard_warned: bool
     """Whether the person was told once about the folder's cloud-synced or network risk."""
+    forgets: int
+    """How many times the project was forgotten. It never goes down, and opening the project
+    again keeps it."""
 
 
 def same_folder(a: Path, b: Path) -> bool:
@@ -421,7 +433,7 @@ class Registry:
     _SELECT = """
         SELECT r.project_id, r.uuid, COALESCE(r.name, p.name) AS name, r.folder,
                r.lineage, r.last_rev,
-               r.state, r.hazard_warned
+               r.state, r.hazard_warned, r.forgets
         FROM project_registry r JOIN projects p ON p.id = r.project_id
     """
 
@@ -436,6 +448,7 @@ class Registry:
             last_rev=row["last_rev"],
             forgotten=row["state"] != "registered",
             hazard_warned=bool(row["hazard_warned"]),
+            forgets=int(row["forgets"]),
         )
 
     def entry(self, project_id: int) -> Entry | None:
@@ -659,7 +672,9 @@ class Registry:
     def forget(self, project_id: int) -> Entry:
         """Drop the registration; the folder, the ``projects`` row and the integer stay."""
         with self._connect(write=True) as db:
-            self._update(db, project_id, "state = 'forgotten'", ())
+            self._update(
+                db, project_id, "state = 'forgotten', forgets = forgets + 1", ()
+            )
             entry = self._written(db, project_id)
         return entry
 
