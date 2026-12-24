@@ -598,8 +598,10 @@ def _inspect(path: Path) -> StoreInfo | None:
 _CHECKPOINT_PAGES: Final = 1000
 """How far the log may grow before the owner checkpoints: SQLite's own number."""
 _UNREADABLE: Final = "replaced: the file cannot be read"
-"""The reason for a file that could not be read when the owner looked. It is a reason to stop
-writing and not proof of a replacement: the close looks again."""
+"""The reason for a file that could not be read when the owner looked: the file, or SQLite's
+read of it, failed, or the look itself raised. It is a reason to stop writing and not proof of
+a replacement: the close looks twice more, and sets the log aside only if it is still so."""
+_LOOKS_AT_CLOSE: Final = 2
 _WAL_HEADER: Final = 32
 _FRAME_HEADER: Final = 24
 _CLOSE_BUSY_MS: Final = 50
@@ -1512,29 +1514,38 @@ class ProjectStore:
                     if holder is not None:
                         holder.close()
             if replaced:
-                self._set_the_wal_aside(kept, lost=emptied and kept is None)
+                self._set_the_wal_aside(
+                    kept, lost=emptied and kept is None, reason=reason
+                )
 
     def _the_file_at_close(self) -> str | None:
         """What is wrong with the file, as far as the close can tell, or None.
 
-        An earlier "cannot be read" is looked at again. It was a reason to stop writing
-        (a permission or an access list changed for a moment, too many open files, a sharing
-        violation) and not proof of a replacement; setting the log aside for it put five
-        acknowledged commits outside the project. A file that is found replaced, or that
-        still cannot be read, is not the owner's to write into. What cannot be told apart:
-        a file that the owner's own checkpoint wrote and that could not be read after it
-        has a stamp and a digest older than itself, and is found overwritten.
+        A replacement or an overwrite that was found while the store was open stands. A
+        file that could not be read is looked at again, and the same for a look that
+        failed: the first look of the close raising, whatever it raised (``OSError``, SQLite's
+        "database is locked" or "disk I/O error", anything else), is not proof either. It
+        was a reason to stop writing (a permission or an access list changed for a moment,
+        too many open files, a sharing violation) and setting the log aside for it put five
+        acknowledged commits outside the project. The file is looked at up to
+        ``_LOOKS_AT_CLOSE`` times, with no pause between them, and what is not found by then
+        is a file that cannot be read: it is not the owner's to write into. A failure that
+        lasts through both looks is not told apart from a replacement, and nor is a file that
+        the owner's own checkpoint wrote and that could not be read after it, which has a
+        stamp and a digest older than itself and is found overwritten.
         """
-        try:
-            reason = self._reason or self._find_replacement()
-            if reason == _UNREADABLE and self._reason is not None:
+        if self._reason is not None and self._reason != _UNREADABLE:
+            return self._reason
+        for _ in range(_LOOKS_AT_CLOSE):
+            try:
                 reason = self._find_replacement()
-            return reason
-        except Exception:
-            # Whatever the check raised, the connection is closed and the log is kept (and
-            # not written into the file, which may be another one).
-            log.exception("The file of %s could not be checked at close", self.path)
-            return _UNREADABLE
+            except Exception:
+                # Whatever the look raised, the close goes on and closes the connection.
+                log.exception("The file of %s could not be checked at close", self.path)
+                reason = _UNREADABLE
+            if reason != _UNREADABLE:
+                return reason
+        return _UNREADABLE
 
     def _hold_a_snapshot(self) -> sqlite3.Connection | None:
         """A read-only connection inside a read transaction, or None if there is none to
@@ -1599,11 +1610,14 @@ class ProjectStore:
         stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
         return wal.with_name(f"{wal.name}.replaced-{stamp}")
 
-    def _set_the_wal_aside(self, kept: Path | None, *, lost: bool) -> None:
+    def _set_the_wal_aside(
+        self, kept: Path | None, *, lost: bool, reason: str | None
+    ) -> None:
         """Take the owner's log away from the restored file. ``kept`` is the copy that was
         made first, and the log is then only removed. With no copy the log is moved aside
         whole, unless it was emptied (``lost``): the copy could not be made, and the
-        commits are in no file at all."""
+        commits are in no file at all. ``reason`` is what the close found, and the warning
+        says that: a file that was replaced, or one that could not be read, twice."""
         wal = self.path.with_name(STORE_FILE + "-wal")
         try:
             info = os.stat(wal)
@@ -1625,19 +1639,28 @@ class ProjectStore:
         except OSError:
             log.exception("Could not move %s aside", wal)
             return
+        if reason == _UNREADABLE:
+            # Nothing was found to be replaced: the file could not be read, twice.
+            what = (
+                "could not be read when it was closed, and was taken for a replaced one"
+            )
+        else:
+            what = "was replaced while it was open"
         if aside is None:
             log.warning(
-                "The store of %s was replaced while it was open. What its owner had not yet "
-                "written to the file could not be kept: a copy of its write-ahead log could "
-                "not be made (the error before this one says why), so those commits are "
-                "in no file and are not part of the project",
+                "The store of %s %s. What its owner had not yet written to the file could "
+                "not be kept: a copy of its write-ahead log could not be made (the error "
+                "before this one says why), so those commits are in no file and are not "
+                "part of the project",
                 self.folder,
+                what,
             )
             return
         log.warning(
-            "The store of %s was replaced while it was open. What its owner had not yet "
-            "written to the file is kept in %s and is not part of the project",
+            "The store of %s %s. What its owner had not yet written to the file is kept "
+            "in %s and is not part of the project",
             self.folder,
+            what,
             aside.name,
         )
 

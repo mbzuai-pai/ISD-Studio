@@ -2685,6 +2685,164 @@ def test_a_file_that_was_unreadable_by_permission_for_a_moment_is_closed_as_norm
     reopened.close()
 
 
+# Round 5, note 2: a check that raises is looked at again at close -------------------------
+
+
+def the_close_warning(caplog: pytest.LogCaptureFixture) -> str:
+    messages = [
+        r.getMessage()
+        for r in caplog.records
+        if r.getMessage().startswith("The store of")
+    ]
+    assert len(messages) == 1, messages
+    return messages[0]
+
+
+@pytest.mark.parametrize("failure", CHECKS_THAT_RAISE)
+def test_a_look_at_the_close_that_raises_once_is_made_again(
+    folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch, failure: Exception
+) -> None:
+    """Round 5, note 2. A look at the file that raises was taken for a replacement, and the
+    log was set aside with a warning that the store was replaced, though nothing was: R4-4's
+    class, by way of an exception and not of a file that cannot be read. The look is made
+    again, for any exception, and the close is as normal when it then finds the file the
+    owner's."""
+    owner = ProjectStore.open_owner(folder, lock)
+    for _ in range(5):
+        commit_one(owner)
+    real = owner._find_replacement
+    looks: list[None] = []
+
+    def once() -> str | None:
+        looks.append(None)
+        if len(looks) == 1:
+            raise failure
+        return real()
+
+    monkeypatch.setattr(owner, "_find_replacement", once)
+    owner.close()
+    assert len(looks) == 2
+    assert not list((folder / ".isd").glob("studio.sqlite3-wal.replaced-*"))
+    assert store_files(folder) == [
+        "studio.sqlite3"
+    ]  # checkpointed, and out of WAL mode
+    reopened = ProjectStore.open_owner(folder, lock)
+    assert reopened.rev == 5  # every one
+    reopened.close()
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        pytest.param(sqlite3.OperationalError("database is locked"), id="locked"),
+        pytest.param(sqlite3.OperationalError("disk I/O error"), id="io"),
+        pytest.param(
+            sqlite3.DatabaseError("database disk image is malformed"), id="malformed"
+        ),
+    ],
+)
+def test_a_data_version_that_fails_once_at_the_close_is_read_again(
+    folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch, failure: Exception
+) -> None:
+    """The way in that the review named: ``PRAGMA data_version`` raising an
+    ``OperationalError`` ("database is locked", "disk I/O error") is "cannot be read" for
+    ``_find_replacement``, which returns and does not raise, and the close then set the log
+    aside on its first look."""
+    owner = ProjectStore.open_owner(folder, lock)
+    for _ in range(5):
+        commit_one(owner)
+    real = owner._read_data_version
+    reads: list[None] = []
+
+    def once() -> int:
+        reads.append(None)
+        if len(reads) == 1:
+            raise failure
+        return real()
+
+    monkeypatch.setattr(owner, "_read_data_version", once)
+    owner.close()
+    assert len(reads) == 2
+    assert not list((folder / ".isd").glob("studio.sqlite3-wal.replaced-*"))
+    reopened = ProjectStore.open_owner(folder, lock)
+    assert reopened.rev == 5
+    reopened.close()
+
+
+def test_a_file_whose_data_version_could_not_be_read_is_closed_as_normal_when_it_can_be(
+    folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The owner stopped on a data version that raised; at the close the version reads, and
+    the file is the owner's: the log is not set aside."""
+    owner = ProjectStore.open_owner(folder, lock)
+    for _ in range(5):
+        commit_one(owner)
+
+    def locked() -> int:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(owner, "_read_data_version", locked)
+    assert owner.check() == "replaced"
+    with pytest.raises(StoreReadOnly, match="cannot be read"):
+        commit_one(owner)
+    monkeypatch.undo()
+    owner.close()
+    assert not list((folder / ".isd").glob("studio.sqlite3-wal.replaced-*"))
+    reopened = ProjectStore.open_owner(folder, lock)
+    assert reopened.rev == 5
+    reopened.close()
+
+
+@pytest.mark.parametrize("failure", CHECKS_THAT_RAISE)
+def test_a_file_that_cannot_be_looked_at_twice_is_set_aside_and_the_warning_says_so(
+    folder: Path,
+    lock: OwnerLock,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    failure: Exception,
+) -> None:
+    """Two looks, and no more. What was found is that the file could not be read, and the
+    warning said "was replaced while it was open" though nothing was."""
+    owner = ProjectStore.open_owner(folder, lock)
+    for _ in range(5):
+        commit_one(owner)
+    owners_log = the_log(folder).read_bytes()
+    looks: list[None] = []
+
+    def always() -> str:
+        looks.append(None)
+        raise failure
+
+    monkeypatch.setattr(owner, "_find_replacement", always)
+    with caplog.at_level("WARNING"):
+        owner.close()
+    assert len(looks) == 2
+    kept = list((folder / ".isd").glob("studio.sqlite3-wal.replaced-*"))
+    assert len(kept) == 1 and kept[0].read_bytes() == owners_log
+    warning = the_close_warning(caplog)
+    assert "could not be read when it was closed" in warning
+    assert "was replaced while it was open" not in warning
+    assert kept[0].name in warning
+
+
+def test_a_file_found_replaced_at_the_close_says_it_was_replaced(
+    folder: Path,
+    lock: OwnerLock,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    backup, _, _ = make_backup(tmp_path, "B")
+    owner = ProjectStore.open_owner(folder, lock)
+    for _ in range(5):
+        commit_one(owner)
+    restore_in_place(backup, folder)
+    with caplog.at_level("WARNING"):
+        owner.close()
+    warning = the_close_warning(caplog)
+    assert "was replaced while it was open" in warning
+    assert "could not be read" not in warning
+
+
 # Note 3: a log that could not be copied -------------------------------------------------
 
 
