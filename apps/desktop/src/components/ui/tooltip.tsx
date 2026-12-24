@@ -1,14 +1,22 @@
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";
-import type * as React from "react";
+import * as React from "react";
 import { cn } from "@/lib/utils";
 
 export const TooltipProvider = TooltipPrimitive.Provider;
 export const TooltipRoot = TooltipPrimitive.Root;
 export const TooltipTrigger = TooltipPrimitive.Trigger;
 
+/**
+ * A tooltip never takes a press (docs/design/design-system.md, section 8). It may lie on a control, and the pointer reaches
+ * that control only through it, so the pointer goes through: a press, a drag or a scroll is the business of what is under it.
+ * It still stays while the pointer is over it (WCAG 1.4.13): what keeps it open is the area between its trigger and itself,
+ * which Radix watches by position. The rule for the element Radix wraps it in is in styles/index.css. So a tooltip holds words
+ * and never a control; what holds a control is a peek.
+ */
 export function TooltipContent({
 	className,
 	sideOffset = 6,
+	style,
 	...props
 }: React.ComponentProps<typeof TooltipPrimitive.Content>) {
 	return (
@@ -21,6 +29,8 @@ export function TooltipContent({
 					"duration-100 data-[state=delayed-open]:animate-in data-[state=delayed-open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0",
 					className,
 				)}
+				// As a style and not as a class: in a modal dialog Radix writes "auto" here for whatever opens from it.
+				style={{ pointerEvents: "none", ...style }}
 				{...props}
 			/>
 		</TooltipPrimitive.Portal>
@@ -48,9 +58,18 @@ export function Tooltip({
 	children,
 	disabled,
 }: TooltipProps) {
+	const [open, setOpen] = React.useState(false);
+	// Any press closes it. Radix does that for a press outside, but not for one that opens a menu: the menu is modal by the
+	// time Radix hears of the press, and the tooltip would stay on top of it.
+	React.useEffect(() => {
+		if (!open) return;
+		const close = () => setOpen(false);
+		window.addEventListener("pointerdown", close, true);
+		return () => window.removeEventListener("pointerdown", close, true);
+	}, [open]);
 	if (disabled) return children;
 	return (
-		<TooltipRoot>
+		<TooltipRoot open={open} onOpenChange={setOpen}>
 			<TooltipTrigger asChild>{children}</TooltipTrigger>
 			<TooltipContent side={side} align={align}>
 				<span>{content}</span>
