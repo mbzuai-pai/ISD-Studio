@@ -47,6 +47,16 @@ OTHER_ULID = "01JF5ZZZZZZZZZZZZZZZZZZZZZ"
 PROJECT = "isd://6f1e2a40-3c5b-4d7e-8a19-0b2c4d6e8f10"
 
 
+_PAUSE_BETWEEN_LOOKS = store_module._LOOK_PAUSE
+
+
+@pytest.fixture(autouse=True)
+def looks_without_a_pause(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A close that cannot read its file waits between its looks; the tests of what it finds
+    do not need the second, and the test of the second puts it back."""
+    monkeypatch.setattr(store_module, "_LOOK_PAUSE", 0)
+
+
 @pytest.fixture
 def folder(tmp_path: Path) -> Path:
     path = tmp_path / "project"
@@ -2803,14 +2813,14 @@ def test_a_file_whose_data_version_could_not_be_read_is_closed_as_normal_when_it
 
 
 @pytest.mark.parametrize("failure", CHECKS_THAT_RAISE)
-def test_a_file_that_cannot_be_looked_at_twice_is_set_aside_and_the_warning_says_so(
+def test_a_file_that_cannot_be_looked_at_three_times_is_set_aside_and_the_warning_says_so(
     folder: Path,
     lock: OwnerLock,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
     failure: Exception,
 ) -> None:
-    """Two looks, and no more. What was found is that the file could not be read, and the
+    """Three looks, and no more. What was found is that the file could not be read, and the
     warning said "was replaced while it was open" though nothing was."""
     owner = ProjectStore.open_owner(folder, lock)
     for _ in range(5):
@@ -2825,7 +2835,7 @@ def test_a_file_that_cannot_be_looked_at_twice_is_set_aside_and_the_warning_says
     monkeypatch.setattr(owner, "_find_replacement", always)
     with caplog.at_level("WARNING"):
         owner.close()
-    assert len(looks) == 2
+    assert len(looks) == 3
     kept = list((folder / ".isd").glob("studio.sqlite3-wal.replaced-*"))
     assert len(kept) == 1 and kept[0].read_bytes() == owners_log
     warning = the_close_warning(caplog)
@@ -3585,3 +3595,30 @@ def test_another_programs_read_costs_no_acknowledged_commit(
     again = ProjectStore.open_owner(folder, lock)
     assert sorted(again.snapshot().state) == ["k0", "k1", "k2"]
     again.close()
+
+
+def test_the_looks_of_a_close_are_spread_over_about_a_second(
+    folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two looks with no pause were 130 microseconds apart, and a failure that lasted longer
+    than that failed both."""
+    monkeypatch.setattr(store_module, "_LOOK_PAUSE", _PAUSE_BETWEEN_LOOKS)
+    owner = ProjectStore.open_owner(folder, lock)
+    for _ in range(5):
+        commit_one(owner)
+    real = owner._find_replacement
+    failing_until: list[float] = []
+
+    def a_moment() -> str | None:
+        if not failing_until:
+            failing_until.append(time.monotonic() + 0.7)
+        if time.monotonic() < failing_until[0]:
+            raise OSError(errno.EMFILE, "Too many open files")
+        return real()
+
+    monkeypatch.setattr(owner, "_find_replacement", a_moment)
+    owner.close()
+    assert not list((folder / ".isd").glob("studio.sqlite3-wal.replaced-*"))
+    reopened = ProjectStore.open_owner(folder, lock)
+    assert reopened.rev == 5
+    reopened.close()

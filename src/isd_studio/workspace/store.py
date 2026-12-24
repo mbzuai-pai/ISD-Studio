@@ -625,8 +625,12 @@ _CHECKPOINT_PAGES: Final = 1000
 _UNREADABLE: Final = "replaced: the file cannot be read"
 """The reason for a file that could not be read when the owner looked: the file, or SQLite's
 read of it, failed, or the look itself raised. It is a reason to stop writing and not proof of
-a replacement: the close looks twice more, and sets the log aside only if it is still so."""
-_LOOKS_AT_CLOSE: Final = 2
+a replacement: the close looks again, and sets the log aside only if it is still so."""
+_LOOKS_AT_CLOSE: Final = 3
+_LOOK_PAUSE: Final = 0.5
+"""The looks of a close are this far apart, so that they span a second. Two looks with nothing
+between them were about 130 microseconds apart, and whatever lasted longer than that (too many
+open files, a sharing violation, another tool's permission change) failed both."""
 _WAL_HEADER: Final = 32
 _FRAME_HEADER: Final = 24
 _CLOSE_BUSY_MS: Final = 50
@@ -1589,15 +1593,18 @@ class ProjectStore:
         was a reason to stop writing (a permission or an access list changed for a moment,
         too many open files, a sharing violation) and setting the log aside for it put five
         acknowledged commits outside the project. The file is looked at up to
-        ``_LOOKS_AT_CLOSE`` times, with no pause between them, and what is not found by then
-        is a file that cannot be read: it is not the owner's to write into. A failure that
-        lasts through both looks is not told apart from a replacement, and nor is a file that
+        ``_LOOKS_AT_CLOSE`` times, ``_LOOK_PAUSE`` apart (a close can afford a second), and
+        what is not found by then is a file that cannot be read: it is not the owner's to
+        write into. A failure that lasts through every look is not told apart from a
+        replacement, and nor is a file that
         the owner's own checkpoint wrote and that could not be read after it, which has a
         stamp and a digest older than itself and is found overwritten.
         """
         if self._reason is not None and self._reason != _UNREADABLE:
             return self._reason
-        for _ in range(_LOOKS_AT_CLOSE):
+        for look in range(_LOOKS_AT_CLOSE):
+            if look:
+                time.sleep(_LOOK_PAUSE)  # what fails for a moment is given one
             try:
                 reason = self._find_replacement()
             except Exception:
