@@ -216,10 +216,27 @@ def _at_one_path(listed: Path, folder: Path) -> bool:
 
 
 def inside_data_folder(folder: Path, data_dir: Path) -> bool:
-    """Whether ``folder`` is the data folder or in it, after links are followed."""
+    """Whether ``folder`` is the data folder or in it, after links are followed.
+
+    The paths are compared as text, and then by what they name (device and inode): on a
+    volume that ignores letter case, ``DATA`` is ``data``, and ``resolve()`` keeps the case
+    that was typed.
+    """
     resolved = folder.expanduser().resolve()
     data = data_dir.expanduser().resolve()
-    return resolved == data or data in resolved.parents
+    if resolved == data or data in resolved.parents:
+        return True
+    try:
+        there = data.stat()
+    except OSError:
+        return False  # no data folder yet: nothing but its own name is inside it
+    for ancestor in (resolved, *resolved.parents):
+        try:
+            if os.path.samestat(ancestor.stat(), there):
+                return True
+        except OSError:
+            continue  # not made yet
+    return False
 
 
 def parent_inside_data_message(folder: Path, data_dir: Path) -> str:

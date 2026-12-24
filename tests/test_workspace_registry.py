@@ -19,6 +19,7 @@ from isd_studio.workspace.registry import (
     RegistryReadOnly,
     RegistryStep,
     UnknownProject,
+    inside_data_folder,
     registry_schema_version,
 )
 from isd_studio.workspace.v1 import SCHEMA as V1_SCHEMA
@@ -798,3 +799,36 @@ def test_a_folder_for_migrated_projects_inside_the_data_folder_is_refused(
             outside
         )  # a name that only starts the same is fine
         assert registry.migration_parent() == outside.resolve()
+
+
+@pytest.mark.parametrize("tail", [("artifacts", "x"), ()])
+def test_another_letter_case_does_not_get_a_parent_into_the_data_folder(
+    tmp_path: Path, tail: tuple[str, ...]
+) -> None:
+    """Before: the paths were compared as text, and ``DATA`` was taken for another folder."""
+    data = tmp_path / "data"
+    data.mkdir()
+    other_case = tmp_path / "DATA"
+    if not other_case.is_dir():
+        pytest.skip("this volume tells letter case apart")
+    registry = Registry(data)
+    with pytest.raises(RegistryError, match="inside Studio's data folder"):
+        registry.set_migration_parent(other_case.joinpath(*tail))
+    assert registry.migration_parent() is None
+
+
+@pytest.mark.parametrize("tail", [("artifacts", "x"), ()])
+def test_a_folder_is_known_by_what_it_is_not_only_by_its_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tail: tuple[str, ...]
+) -> None:
+    """The same on any volume: two spellings that resolving leaves apart and that name one
+    folder, made here with a link and a ``resolve`` that does not follow it."""
+    data = tmp_path / "data"
+    data.mkdir()
+    spelling = tmp_path / "spelling"
+    spelling.symlink_to(data, target_is_directory=True)
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "resolve", lambda self, strict=False: self)
+        assert inside_data_folder(spelling.joinpath(*tail), data)
+        assert not inside_data_folder(tmp_path / "elsewhere", data)
+        assert not inside_data_folder(tmp_path, data)  # what holds it is not in it
