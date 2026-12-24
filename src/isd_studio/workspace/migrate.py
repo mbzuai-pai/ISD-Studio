@@ -114,6 +114,7 @@ from isd_studio.workspace.registry import (
     RegistryError,
     UnknownProject,
     inside_data_folder,
+    is_studio_database,
     parent_inside_data_message,
 )
 from isd_studio.workspace.store import ProjectStore, StoreError, Transaction, peek
@@ -695,6 +696,7 @@ class Migrator:
                 self.reader.artifact_folder(project_id),
                 project_id,
                 copied,
+                self.data_dir,
             )
             if state == "missing":
                 warnings.append(
@@ -1043,7 +1045,11 @@ def _what_failed(exc: BaseException, parent: Path, data_dir: Path) -> str:
 
 
 def _classify(
-    text: str, folder: Path, project_id: int, copied: dict[str, str | None]
+    text: str,
+    folder: Path,
+    project_id: int,
+    copied: dict[str, str | None],
+    data_dir: Path,
 ) -> tuple[str, str, str, str | None]:
     """An artifact's storage, path, state and hash."""
     relative = _inside(text, folder, project_id)
@@ -1055,6 +1061,10 @@ def _classify(
     path = Path(text)
     try:
         if path.is_file():
+            if is_studio_database(
+                path, data_dir
+            ):  # reading it would drop SQLite's locks
+                return "external", text, "present", None
             return "external", text, "present", _hash_file(path)
         if path.is_dir():
             return "external", text, "present", None

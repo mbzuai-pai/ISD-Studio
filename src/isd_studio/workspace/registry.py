@@ -43,6 +43,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
+from isd_studio.workspace.projectfile import ISD_FOLDER
+from isd_studio.workspace.store import STORE_FILE
 from isd_studio.workspace.v1 import SCHEMA as V1_SCHEMA
 from isd_studio.workspace.words import Said
 
@@ -55,11 +57,33 @@ __all__ = [
     "RegistryReadOnly",
     "RegistryStep",
     "UnknownProject",
+    "is_studio_database",
     "registry_schema_version",
     "same_folder",
 ]
 
 DATABASE: Final = "workspace.sqlite3"
+
+
+def is_studio_database(path: Path, data_dir: Path) -> bool:
+    """Whether ``path`` names a database Studio keeps: a project's ``.isd/studio.sqlite3``, the
+    registry, or the ``-shm`` file beside either.
+
+    Nothing may open such a file by hand, to hash it or to copy it: closing any descriptor of a
+    file drops every lock the process holds on it, and SQLite's are such locks. Without them
+    another program believes that it is alone with the database (part 3 review, M1).
+    """
+    try:
+        path = path.resolve()
+        name = path.name.casefold().removesuffix("-shm")
+        if name == STORE_FILE:
+            return path.parent.name.casefold() == ISD_FOLDER
+        return name == DATABASE and os.path.samefile(path.parent, data_dir)
+    except (
+        OSError,
+        RuntimeError,
+    ):  # it cannot be followed, so it cannot be opened either
+        return False
 
 
 @dataclass(frozen=True, slots=True)

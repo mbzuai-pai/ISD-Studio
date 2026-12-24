@@ -51,7 +51,12 @@ from isd_studio.workspace.migrate import (
     temporary_name,
 )
 from isd_studio.workspace.projectfile import ProjectFileError
-from isd_studio.workspace.registry import Registry, RegistryError, UnknownProject
+from isd_studio.workspace.registry import (
+    Registry,
+    RegistryError,
+    UnknownProject,
+    is_studio_database,
+)
 from isd_studio.workspace.store import ProjectStore, StoreError, peek
 from isd_workspace_protocol import Revision, parse_ref
 
@@ -2276,6 +2281,60 @@ def test_the_artifact_folder_itself_is_not_a_file_inside_it(
         "present",
         None,
     )  # a folder of version 1.0's, which stays where it is: not "results/."
+
+
+def test_a_database_of_studios_that_is_an_artifact_is_not_read(
+    v1: V1Data, parent: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Closing any descriptor of a file drops every lock the process holds on it, SQLite's
+    among them: hashing the registry by hand would take its lock away from the connection that
+    is writing it (part 3 review, M1)."""
+    linked = parent.parent / "Another Name"
+    linked.symlink_to(v1.workspace_db)
+    with closing(sqlite3.connect(v1.workspace_db)) as db, db:
+        db.execute(
+            "UPDATE artifacts SET path = ? WHERE name = 'vanished'",
+            (str(v1.workspace_db),),
+        )
+        db.execute(
+            "UPDATE artifacts SET path = ? WHERE name = 'analysis.py'", (str(linked),)
+        )
+    hashed: list[Path] = []
+    real = migrate_module._hash_file
+
+    def hash_file(path: Path) -> str:
+        hashed.append(path)
+        return real(path)
+
+    monkeypatch.setattr(migrate_module, "_hash_file", hash_file)
+    folder = migrate(v1, parent).entry.folder
+    for name, stored in (("vanished", v1.workspace_db), ("analysis.py", linked)):
+        row = rows(folder, "SELECT * FROM artifacts WHERE name = ?", name)[0]
+        assert (row["path"], row["state"], row["hash"]) == (
+            str(stored),
+            "present",
+            None,
+        )
+    assert not [p for p in hashed if p.resolve() == v1.workspace_db.resolve()]
+
+
+def test_which_files_are_studios_databases(tmp_path: Path) -> None:
+    data = tmp_path / "data"
+    data.mkdir()
+    for yes in (
+        data / "workspace.sqlite3",
+        data / "workspace.sqlite3-shm",
+        tmp_path / "Thesis" / ".isd" / "studio.sqlite3",
+        tmp_path / "Thesis" / ".ISD" / "Studio.sqlite3-shm",  # a disk that ignores case
+    ):
+        assert is_studio_database(yes, data), yes
+    for no in (
+        tmp_path / "workspace.sqlite3",  # a person's own, of the same name
+        tmp_path / "Thesis" / "studio.sqlite3",
+        data / "workspace.sqlite3-wal",  # SQLite locks no byte of a log
+        tmp_path / "Thesis" / ".isd" / "project.json",
+    ):
+        assert not is_studio_database(no, data), no
 
 
 def test_what_is_written_is_flushed_before_the_rename_and_the_parent_after_it(
