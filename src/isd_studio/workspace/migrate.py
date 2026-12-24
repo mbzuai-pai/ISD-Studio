@@ -24,16 +24,18 @@ Step  What happened                                    A crash here leaves
 8     the transaction commits: revision 1               the same, with revision 1
 9     the store is checkpointed and closed             the same
 10    the tree is fsynced                              the same
-11    ``T`` is renamed to ``F``                         ``F`` complete, not registered
-12    ``F/.isd/migrating.json`` is removed             ``F`` complete, not registered
-13    the registry row is written                       a registered project
+11    ``T`` is renamed to ``F``, and read back          ``F`` complete, not registered
+12    the registry row is written                       a registered project, with a marker
+13    ``F/.isd/migrating.json`` is removed             a registered project
 ====  ===============================================  ======================================
 
 The next run removes a ``T`` it recognises (its name, which holds this installation, and a
-marker that names this installation and the project), finds a complete ``F`` that is not
-registered by its ``project.json`` (this installation, ``legacy_id`` of this project) and
-only registers it, or builds again. Two data folders of one account may migrate into one
-parent, each with a project of the same number, and neither touches the other's ``T``.
+marker that names this installation, this data folder and the project), finds a complete
+``F`` that is not registered by its ``project.json`` and its marker and only registers it,
+or builds again. Two data folders of one account may migrate into one parent, each with a
+project of the same number, and neither touches the other's folders. A copy of a data folder
+carries the installation ID, so the marker also holds a value made once for a data folder,
+in ``migration/folder.json``, when the folder first migrates anything.
 Nothing is deleted that migration did not make, and a folder with a name migration might
 have chosen that holds something else is left alone: another name is chosen.
 
@@ -138,13 +140,15 @@ STEPS: Final = (
     "store_closed",
     "synced",
     "renamed",
-    "marker_removed",
     "registered",
+    "marker_removed",
 )
 """The points at which :class:`Migrator` calls its hook, in the order it reaches them."""
 
 LOCK_FOLDER: Final = "migration"
 MARKER: Final = "migrating.json"
+FOLDER_VALUE: Final = "folder.json"  # in ``LOCK_FOLDER``
+_FOLDER_LOCK: Final = "folder.lock"
 _TEMPORARY = re.compile(r"\.isd-migrating-([0-9a-z]{8})-(\d+)-[0-9a-f]{12}")
 _BEFORE_THE_MARKER = frozenset({".isd/.gitignore", ".isd/migrating.json"})
 """The files a ``T`` may hold when it has no readable marker: what migration writes before
@@ -263,6 +267,7 @@ class Migrator:
         self._answers = answers
         self._alive = alive
         self._wait = wait
+        self._value = ""  # the data folder's own, read before anything is compared
 
     # Finding what is left ------------------------------------------------------------
 
@@ -340,6 +345,7 @@ class Migrator:
             existing = self.registry.entry(project_id)
             if existing is not None:  # the one that held the lock did it
                 return Migrated(existing, False)
+            self._value = _data_folder_value(self.data_dir, self._wait)
             self._step("locked")
             warnings: list[str] = []
             return self._migrate(project_id, name, parent.expanduser(), warnings)
@@ -354,19 +360,17 @@ class Migrator:
         self._remove_copies(project_id)
         self._remove_stale(parent, project_id, warnings)
         self._step("cleaned")
-        built = self._complete_folder(parent, project_id, name)
-        if built is not None:
-            folder, info_uuid, lineage, rev = built
-            entry = self.registry.adopt(project_id, info_uuid, folder, lineage, rev)
-            self._step("registered")
-            return Migrated(entry, True, warnings)
-        made, folder = self._build_and_place(project_id, name, parent, warnings)
-        self._step("renamed")
-        _read_back(folder, made.uuid, project_id)
-        (folder / ISD_FOLDER / MARKER).unlink(missing_ok=True)
-        self._step("marker_removed")
-        entry = self.registry.adopt(project_id, made.uuid, folder, made.lineage, 1)
+        found = self._complete_folder(parent, project_id, name)
+        if found is None:
+            made, folder = self._build_and_place(project_id, name, parent, warnings)
+            self._step("renamed")
+            _read_back(folder, made.uuid, project_id)
+            found = folder, made.uuid, made.lineage, 1
+        folder, project_uuid, lineage, rev = found
+        entry = self.registry.adopt(project_id, project_uuid, folder, lineage, rev)
         self._step("registered")
+        _drop_marker(folder)  # it has said whose the folder is until the row does
+        self._step("marker_removed")
         return Migrated(entry, True, warnings)
 
     def _build_and_place(
@@ -476,6 +480,7 @@ class Migrator:
             try:
                 info = read_info(folder)
                 store = peek(folder)
+                marker = _read_marker(folder)
             except (ProjectFileError, StoreError, OSError, ValueError):
                 log.info("%s is not a project of this installation: left alone", folder)
                 continue
@@ -485,9 +490,9 @@ class Migrator:
                 and store.rev >= 1
                 and info.legacy_id == project_id
                 and info.installation == self.installation
+                and self._made_here(marker, project_id)
                 and self.registry.by_uuid(info.uuid) is None
             ):
-                (folder / ISD_FOLDER / MARKER).unlink(missing_ok=True)
                 return folder, info.uuid, store.lineage, store.rev
         return None
 
@@ -521,26 +526,29 @@ class Migrator:
         for path in leftovers:
             shutil.rmtree(path, ignore_errors=True)
 
+    def _made_here(self, marker: object, project_id: int) -> bool:
+        """Whether a marker says that this data folder made the folder for this project.
+
+        The installation ID alone does not: a copy of a data folder carries it, and its
+        migrations would take the original's folders for their own.
+        """
+        return (
+            isinstance(marker, dict)
+            and marker.get("legacy_id") == project_id
+            and marker.get("installation") == self.installation
+            and marker.get("data_folder") == self._value
+        )
+
     def _ours(self, path: Path, project_id: int) -> bool:
-        """Whether ``path`` is a temporary folder this installation made for this project:
+        """Whether ``path`` is a temporary folder this data folder made for this project:
         its marker says so, or it has no marker that can be read and holds nothing but what
         is written before the marker (a kill at any point leaves one or the other)."""
         try:
             if not stat.S_ISDIR(path.lstat().st_mode):
                 return False
-            marker = path / ISD_FOLDER / MARKER
-            document = None
-            if marker.is_file() and not marker.is_symlink():
-                try:
-                    document = json.loads(marker.read_text(encoding="utf-8"))
-                except ValueError:
-                    # Empty or partial: written by a kill, or by an older order.
-                    document = None
-            if isinstance(document, dict):
-                return bool(
-                    document.get("legacy_id") == project_id
-                    and document.get("installation") == self.installation
-                )
+            marker = _read_marker(path)
+            if isinstance(marker, dict):
+                return self._made_here(marker, project_id)
             return _holds_only_what_precedes_the_marker(path)
         except (OSError, ValueError):
             return False
@@ -569,6 +577,7 @@ class Migrator:
                 {
                     "legacy_id": project_id,
                     "installation": self.installation,
+                    "data_folder": self._value,
                     "pid": os.getpid(),
                 },
                 stream,
@@ -1051,6 +1060,64 @@ def _parse(text: str) -> Any:
         return json.loads(text)
     except ValueError:
         return {"text": text}
+
+
+def _data_folder_value(data_dir: Path, wait: float) -> str:
+    """A value made once for this data folder, which the markers of its migrations hold.
+
+    A copy of a data folder carries the installation ID, so the ID cannot keep the two
+    apart. A copy made before this value was made does not carry the value either, and gets
+    its own. The value is made when the folder first migrates anything, under a lock of its
+    own, because two projects can be migrated at once.
+    """
+    path = data_dir / LOCK_FOLDER / FOLDER_VALUE
+    lock = FileLock(data_dir / LOCK_FOLDER / _FOLDER_LOCK)
+    try:
+        lock.acquire(timeout=wait)
+    except TimeoutError as exc:
+        raise MigrationInProgress(
+            f"Another process has held {lock.path} for {wait:g} seconds: try again in a "
+            "moment"
+        ) from exc
+    try:
+        try:
+            value = json.loads(path.read_text(encoding="utf-8"))["value"]
+        except (FileNotFoundError, ValueError, KeyError, TypeError):
+            # Not made yet, or damaged: with a new one, what a killed run left is only not
+            # recognised any more, and is left alone.
+            value = None
+        if not isinstance(value, str) or not value:
+            value = secrets.token_hex(16)
+            part = path.with_name(path.name + ".part")
+            with part.open("w", encoding="utf-8") as stream:
+                json.dump({"format": 1, "value": value}, stream)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(part, path)
+            _sync_folder(path.parent)
+        return value
+    finally:
+        lock.release()
+
+
+def _read_marker(folder: Path) -> object:
+    """What a folder's migration marker says; None when it has none that can be read."""
+    marker = folder / ISD_FOLDER / MARKER
+    if not marker.is_file() or marker.is_symlink():
+        return None
+    try:
+        return json.loads(marker.read_text(encoding="utf-8"))
+    except ValueError:
+        return None  # empty or partial: written by a kill, or by an older order
+
+
+def _drop_marker(folder: Path) -> None:
+    """Remove the marker of a folder that the registry now names. The project is migrated:
+    a marker that cannot be removed is left, and nothing reads it for a registered folder."""
+    try:
+        (folder / ISD_FOLDER / MARKER).unlink(missing_ok=True)
+    except OSError:
+        log.warning("Could not remove the marker in %s", folder, exc_info=True)
 
 
 def _read_back(folder: Path, project_uuid: str, project_id: int) -> None:

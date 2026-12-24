@@ -550,6 +550,87 @@ def test_a_folder_that_does_not_read_back_is_not_registered(
     assert len(rows(done.entry.folder, "SELECT * FROM artifacts")) == 6
 
 
+def copy_of_the_data_folder(v1: V1Data, to: Path) -> Path:
+    """What a person makes who tries version 2.0 on a copy first: it carries the
+    installation ID."""
+    installation_id(v1.data_dir)
+    shutil.copytree(v1.data_dir, to, symlinks=True)
+    return to
+
+
+def in_the_copy(copy: Path, v1: V1Data, parent: Path) -> Migrated:
+    return Migrator(copy, services=list).migrate(v1.ids["alpha"], parent)
+
+
+def apart(first: Migrated, second: Migrated) -> None:
+    assert first.entry.folder != second.entry.folder
+    assert first.entry.uuid != second.entry.uuid
+    for done in (first, second):
+        assert len(rows(done.entry.folder, "SELECT * FROM artifacts")) == 6
+        assert len(list((done.entry.folder / ".isd" / "runs").iterdir())) == 3
+        assert all(
+            (done.entry.folder / row["path"]).is_file()
+            for row in rows(
+                done.entry.folder,
+                "SELECT path FROM artifacts WHERE storage = 'project' "
+                "AND state = 'present'",
+            )
+        )
+
+
+def test_a_copy_of_a_data_folder_migrates_into_folders_of_its_own(
+    v1: V1Data, parent: Path, tmp_path: Path
+) -> None:
+    """Before: the copy took the original's finished folder for its own, which lacked only
+    a row in the copy's registry, and both named one project."""
+    copy = copy_of_the_data_folder(v1, tmp_path / "data-copy")
+    original = migrate(v1, parent)
+    apart(original, in_the_copy(copy, v1, parent))
+
+
+@pytest.mark.parametrize("step", ["folder_made", "runs_written", "synced"])
+def test_a_copy_does_not_remove_what_the_original_is_building(
+    v1: V1Data, parent: Path, tmp_path: Path, step: str
+) -> None:
+    """Before: the copy removed the original's temporary folder as its own leftover, while
+    it was being built; removing it part by part, it could leave the original to register a
+    folder with files missing, or with nothing in it."""
+    copy = copy_of_the_data_folder(v1, tmp_path / "data-copy")
+    other: list[Migrated] = []
+
+    def hook(name: str) -> None:
+        if name == step:
+            other.append(in_the_copy(copy, v1, parent))
+
+    original = migrate(v1, parent, hook=hook)
+    apart(original, other[0])
+
+
+def test_a_copy_does_not_register_what_the_original_has_not_yet(
+    v1: V1Data, parent: Path, tmp_path: Path
+) -> None:
+    copy = copy_of_the_data_folder(v1, tmp_path / "data-copy")
+    crash(v1, parent, "renamed")  # finished, with no row in the original's registry
+    other = in_the_copy(copy, v1, parent)
+    original = migrate(v1, parent)
+    assert original.entry.folder == (parent / "Alpha").resolve()
+    apart(original, other)
+
+
+def test_the_value_of_a_data_folder_is_made_once_and_a_damaged_one_again(
+    private_data_directory: Path,
+) -> None:
+    path = private_data_directory / "migration" / "folder.json"
+    first = folder_value(private_data_directory)
+    assert len(first) == 32 and folder_value(private_data_directory) == first
+    assert json.loads(path.read_text())["value"] == first
+    for damaged in ("", "{", "[]", "{}", '{"value": 7}', '{"value": ""}'):
+        path.write_text(damaged)
+        again = folder_value(private_data_directory)
+        assert len(again) == 32 and again != first
+        assert folder_value(private_data_directory) == again
+
+
 # A version 1.0 service -----------------------------------------------------------------
 
 
@@ -657,14 +738,16 @@ def crash(v1: V1Data, parent: Path, step: str) -> None:
     assert child.returncode == 9, child.stderr.decode()
 
 
-def check_finished(v1: V1Data, parent: Path, done: Migrated) -> None:
+def check_finished(
+    v1: V1Data, parent: Path, done: Migrated, *, marker_left: bool = False
+) -> None:
     """One folder, one registry row, and the content complete."""
     assert folders(parent) == ["Alpha"]
     entries = Registry(v1.data_dir).entries()
     assert [e.project_id for e in entries] == [v1.ids["alpha"]]
     folder = done.entry.folder
     assert not list(parent.glob(".isd-migrating-*"))
-    assert not (folder / ".isd" / "migrating.json").exists()
+    assert (folder / ".isd" / "migrating.json").exists() == marker_left
     assert len(rows(folder, "SELECT * FROM datasets")) == 2
     assert len(rows(folder, "SELECT * FROM artifacts")) == 6
     assert len(list((folder / ".isd" / "runs").iterdir())) == 3
@@ -685,13 +768,13 @@ def test_killed_at_any_step_nothing_is_lost_and_the_next_call_finishes(
     crash(v1, parent, step)
     assert v1_files(v1.data_dir) == files  # the queue and artifact files: byte for byte
     assert v1_dump(v1.data_dir) == dump
-    if (
-        step != "registered"
-    ):  # only the registry row changes the file, and not yet written
+    registered = STEPS.index(step) >= STEPS.index("registered")
+    if not registered:  # only the registry row changes the file, and not yet written
         assert workspace_digest(v1.data_dir) == digest
     done = migrate(v1, parent)
-    assert done.created or step == "registered"
-    check_finished(v1, parent, done)
+    assert done.created != registered
+    # Killed between the row and the removal, the marker stays: nothing reads it then.
+    check_finished(v1, parent, done, marker_left=step == "registered")
     assert v1_files(v1.data_dir) == files and v1_dump(v1.data_dir) == dump
     assert tree_hashes(v1.outside) == outside
 
@@ -715,7 +798,7 @@ def test_an_error_at_any_step_leaves_no_half_built_folder_before_the_rename(
         )
     assert v1_files(v1.data_dir) == files and v1_dump(v1.data_dir) == dump
     done = migrate(v1, parent)
-    check_finished(v1, parent, done)
+    check_finished(v1, parent, done, marker_left=step == "registered")
 
 
 def test_a_folder_a_crash_left_between_the_rename_and_the_row_is_registered_not_rebuilt(
@@ -1312,6 +1395,10 @@ def test_a_marker_of_another_installation_in_a_folder_with_this_ones_name_is_lef
 # A kill at any point leaves a folder that is recognised ----------------------------------
 
 
+def folder_value(data: Path) -> str:
+    return migrate_module._data_folder_value(data, 5.0)
+
+
 def leftover(v1: V1Data, parent: Path, state: str) -> Path:
     """The folder a kill leaves at each point of making and of removing one."""
     parent.mkdir(exist_ok=True)
@@ -1322,6 +1409,7 @@ def leftover(v1: V1Data, parent: Path, state: str) -> Path:
         {
             "legacy_id": v1.ids["alpha"],
             "installation": installation_id(v1.data_dir),
+            "data_folder": folder_value(v1.data_dir),
             "pid": 1,
         }
     )
@@ -1862,12 +1950,15 @@ def test_a_temporary_folder_of_another_project_is_left_alone_even_with_a_marker(
 ) -> None:
     parent.mkdir()
     mine = installation_id(v1.data_dir)
+    value = folder_value(v1.data_dir)
 
     def folder_for(named_for: int, marker_names: int) -> Path:
         folder = parent / temporary_name(mine, named_for, f"{named_for:012x}")
         (folder / ".isd").mkdir(parents=True)
         (folder / ".isd" / "migrating.json").write_text(
-            json.dumps({"legacy_id": marker_names, "installation": mine})
+            json.dumps(
+                {"legacy_id": marker_names, "installation": mine, "data_folder": value}
+            )
         )
         (folder / "data.csv").write_text("not mine to remove")
         return folder
@@ -1878,7 +1969,13 @@ def test_a_temporary_folder_of_another_project_is_left_alone_even_with_a_marker(
     sibling = temporary_name(mine, v1.ids["alpha"], "5" * 12)
     (parent / sibling / ".isd").mkdir(parents=True)
     (parent / sibling / ".isd" / "migrating.json").write_text(
-        json.dumps({"legacy_id": v1.ids["alpha"], "installation": mine + "-sibling"})
+        json.dumps(
+            {
+                "legacy_id": v1.ids["alpha"],
+                "installation": mine + "-sibling",
+                "data_folder": value,
+            }
+        )
     )
     (parent / sibling / "data.csv").write_text("another installation's")
     wrong_name = folder_for(beta, beta)  # beta's: named so, and says so
@@ -1895,7 +1992,7 @@ def test_a_temporary_folder_of_another_project_is_left_alone_even_with_a_marker(
 
 
 def finished_but_not_registered(v1: V1Data, parent: Path) -> Path:
-    crash(v1, parent, "marker_removed")
+    crash(v1, parent, "renamed")
     return parent / "Alpha"
 
 
@@ -2017,7 +2114,7 @@ def test_what_is_written_is_flushed_before_the_rename_and_the_parent_after_it(
     before = {
         path.relative_to(temp).as_posix()
         for kind, path in events[:at]
-        if kind == "sync"
+        if kind == "sync" and path.is_relative_to(temp)
     }
     assert ".isd/studio.sqlite3" in before  # the store
     assert any(name.startswith("data/") and name.endswith(".csv") for name in before)
