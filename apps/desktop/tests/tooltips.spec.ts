@@ -2,6 +2,7 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
 	DEV,
 	FIVE_WINDOWS,
+	layoutKey,
 	openShell,
 	region,
 	settle,
@@ -94,15 +95,12 @@ async function pressThrough(page: Page, at: Covered, index: number) {
 test.describe("in the shell", () => {
 	test.use({ baseURL: DEV });
 
-	test("the agent panel's menu opens on the first click, through the tooltip of a toggle above it", async ({
+	test("the agent panel's menu, under a toggle whose tooltip is open, opens on the first click", async ({
 		page,
 	}) => {
 		await openShell(page, { width: 1360, height: 860 });
 		const menu = page.getByRole("button", { name: "Agent panel menu" });
 		await rest(page, toggle(page, "agent"));
-		expect((await covered(page)).map((c) => c.name)).toContain(
-			"Agent panel menu",
-		);
 		const b = await menu.boundingBox();
 		if (!b) throw new Error("the menu's button is not drawn");
 		await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, {
@@ -119,19 +117,15 @@ test.describe("in the shell", () => {
 	test("focus that a closing sheet hands back opens no tooltip; focus that a key brings does", async ({
 		page,
 	}) => {
-		/** Longer than a tooltip takes to open. */
-		const later = () => page.waitForTimeout(700);
-		for (const [width, height, open] of [
-			[960, 1080, "rail"],
-			[720, 900, "toggle"],
-		] as const) {
+		for (const [width, height] of [
+			[960, 1080],
+			[720, 900],
+		]) {
 			await openShell(page, { width, height });
-			const opener =
-				open === "rail"
-					? page.getByRole("button", { name: "Explorer", exact: true })
-					: toggle(page, "sidebar");
+			const opener = page.locator('[data-rail-view="explorer"]');
 			for (const how of ["the scrim", "the close button", "Escape"]) {
-				await opener.click();
+				await opener.focus();
+				await page.keyboard.press("Enter");
 				await settle(page);
 				await expect(region(page, "sidebar")).toBeVisible();
 				if (how === "the scrim") await page.mouse.click(width - 40, height / 2);
@@ -140,15 +134,15 @@ test.describe("in the shell", () => {
 				await expect(region(page, "sidebar")).toBeHidden();
 				await page.mouse.move(width / 2, height / 2, { steps: 5 });
 				await expect(opener).toBeFocused();
-				await later();
-				await expect(tip(page), `${open}, ${how}`).toHaveCount(0);
+				// Longer than a tooltip takes to open.
+				await page.waitForTimeout(700);
+				await expect(tip(page), `${width}, ${how}`).toHaveCount(0);
 			}
 			// The person's own step to the button, with a key, shows its name.
 			await page.keyboard.press("Tab");
 			await page.keyboard.press("Shift+Tab");
 			await expect(opener).toBeFocused();
-			const name = open === "rail" ? "Explorer" : "Sidebar";
-			await expect(tip(page).filter({ hasText: name })).toBeVisible();
+			await expect(tip(page).filter({ hasText: "Explorer" })).toBeVisible();
 		}
 	});
 
@@ -166,7 +160,115 @@ test.describe("in the shell", () => {
 			)
 				break;
 		}
-		await expect(tip(page)).toHaveText("Explorer");
+		await expect(tip(page)).toContainText("Explorer");
+	});
+
+	// The rows: what is open, and the regions whose own buttons are looked at.
+	const LOOKS: [
+		look: string,
+		{ width: number; height: number; agentSide?: "left" },
+		stored: object,
+	][] = [
+		...FIVE_WINDOWS.flatMap(({ width, height, band }) => {
+			const window = { width, height };
+			if (band === "narrow")
+				return [
+					["as it opens", window, {}],
+					["Agent", window, {}],
+				] as [string, typeof window, object][];
+			const all = { dockOpen: true, inspectorOpen: true };
+			return [
+				["all open", window, all],
+				["agent panel closed", window, { ...all, agentOpen: false }],
+				["agent on the left", { ...window, agentSide: "left" }, all],
+			] as [string, typeof window, object][];
+		}),
+		["the rail folded", { width: 640, height: 700 }, {}],
+	];
+	for (const [look, { width, height, agentSide }, stored] of LOOKS)
+		test(`at ${width} × ${height}, ${look}: every button without a word has a tooltip with its name and its key, and no small button lies under it`, async ({
+			page,
+		}) => {
+			test.slow();
+			await openShell(page, {
+				width,
+				height,
+				agent: agentSide,
+				stored: { [layoutKey("alpha")]: { version: 1, ...stored } },
+			});
+			if (look === "Agent")
+				await page
+					.getByRole("group", { name: "Canvas or agent" })
+					.getByRole("button", { name: /^Agent/ })
+					.click();
+			const buttons = page
+				.locator("[data-shell] button:visible")
+				.filter({ hasNotText: /\S/ });
+			const count = await buttons.count();
+			expect(count).toBeGreaterThan(3);
+			for (let i = 0; i < count; i++) {
+				const button = buttons.nth(i);
+				const name = (await button.getAttribute("aria-label")) ?? "no name";
+				await rest(page, button);
+				await expect(tip(page)).toHaveCount(1);
+				const text = tip(page).locator("> span");
+				await expect(text.first(), name).toHaveText(name);
+				const keys = await button.getAttribute("aria-keyshortcuts");
+				await expect(tip(page).locator("kbd"), name).toHaveCount(keys ? 1 : 0);
+				const under = await tip(page).evaluate((el) => {
+					const b = el.getBoundingClientRect();
+					return [...document.querySelectorAll("button")]
+						.filter((other) => {
+							const c = other.getBoundingClientRect();
+							return (
+								c.width > 0 &&
+								c.width < 40 &&
+								c.left < b.right &&
+								c.right > b.left &&
+								c.top < b.bottom &&
+								c.bottom > b.top
+							);
+						})
+						.map((other) => other.getAttribute("aria-label"));
+				});
+				expect(under, `under the tooltip of ${name}`).toEqual([]);
+			}
+		});
+
+	test("the pointer that goes on to the next toggle and rests there reads that one's name, at whatever height it crosses", async ({
+		page,
+	}) => {
+		test.slow();
+		await openShell(page, { width: 1360, height: 860 });
+		const names = {
+			sidebar: "Sidebar",
+			dock: "Dock",
+			agent: "Agent panel",
+		} as const;
+		const at = async (which: keyof typeof names) => {
+			const b = await toggle(page, which).boundingBox();
+			if (!b) throw new Error("the toggle is not drawn");
+			return b;
+		};
+		for (const share of [0.15, 0.5, 0.85])
+			for (const [from, to] of [
+				["agent", "dock"],
+				["dock", "sidebar"],
+				["sidebar", "dock"],
+				["dock", "agent"],
+			] as const) {
+				await rest(page, toggle(page, from));
+				await expect(tip(page)).toContainText(names[from]);
+				const [a, b] = [await at(from), await at(to)];
+				await page.mouse.move(a.x + a.width / 2, a.y + a.height * share);
+				await page.mouse.move(b.x + b.width / 2, b.y + b.height * share, {
+					steps: 25,
+				});
+				await expect(tip(page)).toHaveCount(1);
+				await expect(tip(page), `${from} to ${to}`).toContainText(names[to]);
+				await page.mouse.move(600, 500, { steps: 5 });
+				await expect(tip(page)).toHaveCount(0);
+			}
 	});
 
 	for (const { width, height } of FIVE_WINDOWS)
@@ -209,7 +311,9 @@ test.describe("in the shell", () => {
 				await expect(tip(page)).toHaveCount(0);
 			};
 			await open();
-			const triggers = page.locator("[data-toggle], [data-rail-view]");
+			const triggers = page.locator(
+				'[data-toggle], [data-region="rail"] button',
+			);
 			const count = await triggers.count();
 			let pressed = 0;
 			for (let i = 0; i < count; i++) {

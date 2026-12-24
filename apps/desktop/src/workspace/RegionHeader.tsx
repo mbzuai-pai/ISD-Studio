@@ -1,11 +1,13 @@
-// The header of a region: its title (or, for the dock, its tabs), its one menu, and a close button where the region lies over
-// the main region. The menu holds what the hosted view adds to it, and then a "Resize" group of three commands, Minimum,
+// The header of a region: its title (or, for the dock, its tabs), its one menu, and a close button where the region has one:
+// a sheet and the inspector. The menu holds what the hosted view adds to it, and then a "Resize" group of three commands, Minimum,
 // Default and Maximum, each with its size, for people who do not drag (docs/design/design-system.md, section 4). They are
 // commands and not a choice that stays marked: the one that is the size now is unavailable and says so.
 import { Ellipsis, X } from "lucide-react";
+import { Tooltip } from "@/components/ui/tooltip";
 import { DropdownMenu, type MenuEntry } from "@/design-system/components";
 import { cn } from "@/lib/utils";
 import { type Sizable, sizeOf } from "./layout";
+import { keepFocus } from "./ToggleButton";
 import type { View } from "./views";
 
 export type RegionHeaderProps = {
@@ -25,7 +27,7 @@ export type RegionHeaderProps = {
 	onResize: (size: number) => void;
 	/** What the current view adds to the region's menu. They come first; the Resize group follows. There is never a second menu. */
 	viewEntries?: readonly MenuEntry[];
-	/** A close button, for a region that lies over the main region. */
+	/** A close button, for a sheet and for the inspector. */
 	onClose?: () => void;
 	className?: string;
 };
@@ -140,24 +142,30 @@ export function RegionHeader({
 			)}
 			{entries.length > 0 && (
 				<DropdownMenu entries={entries} label={`${name} menu`} align="end">
-					<button
-						type="button"
-						aria-label={`${name} menu`}
-						className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-quiet hover:bg-ink-3 hover:text-chalk"
-					>
-						<Ellipsis aria-hidden className="size-4" />
-					</button>
+					<Tooltip content={`${name} menu`} side="bottom">
+						<button
+							type="button"
+							aria-label={`${name} menu`}
+							className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-quiet hover:bg-ink-3 hover:text-chalk"
+						>
+							<Ellipsis aria-hidden className="size-4" />
+						</button>
+					</Tooltip>
 				</DropdownMenu>
 			)}
 			{onClose && (
-				<button
-					type="button"
-					aria-label={`Close ${name.toLowerCase()}`}
-					onClick={onClose}
-					className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-quiet hover:bg-ink-3 hover:text-chalk"
-				>
-					<X aria-hidden className="size-4" />
-				</button>
+				<Tooltip content={`Close ${name.toLowerCase()}`} side="bottom">
+					<button
+						type="button"
+						aria-label={`Close ${name.toLowerCase()}`}
+						// As the toggle does: it takes no focus from whoever is typing somewhere else.
+						onMouseDown={keepFocus}
+						onClick={onClose}
+						className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-quiet hover:bg-ink-3 hover:text-chalk"
+					>
+						<X aria-hidden className="size-4" />
+					</button>
+				</Tooltip>
 			)}
 		</div>
 	);

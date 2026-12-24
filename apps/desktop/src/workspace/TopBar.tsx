@@ -3,11 +3,12 @@
 // 868 px, and the one menu button the bar is left with when the window is narrow.
 import { Menu as MenuIcon } from "lucide-react";
 import type { ReactNode } from "react";
+import { Tooltip } from "@/components/ui/tooltip";
 import { DropdownMenu, type MenuEntry } from "@/design-system/components";
 import { cn } from "@/lib/utils";
 import type { ToggleRegion } from "./context";
-import type { Main, ShownLayout } from "./layout";
-import { ToggleButton, type ToggleState } from "./ToggleButton";
+import { EDGE_COLUMN, type Main, type ShownLayout } from "./layout";
+import { keepFocus, ToggleButton, type ToggleState } from "./ToggleButton";
 
 export type TopBarProps = {
 	shown: ShownLayout;
@@ -16,12 +17,12 @@ export type TopBarProps = {
 	/** The search and command field; below 868 px it is a button. */
 	search?: (asButton: boolean) => ReactNode;
 	toggles: Record<ToggleRegion, ToggleState>;
-	onToggle: (region: ToggleRegion, opener: HTMLElement) => void;
+	onToggle: (region: ToggleRegion) => void;
 	main: Main;
 	onMain: (main: Main) => void;
 	/** What each half of the switch says is waiting there, in words, or nothing: a dot is drawn and the name says it. */
 	attention?: { canvas?: string; agent?: string };
-	/** The rail folded into a menu button: the sidebar's views, and what else the menu holds. */
+	/** The rail folded into a menu button: all that is on the rail, and what else the menu holds. */
 	menuEntries: MenuEntry[];
 	showMenu: boolean;
 };
@@ -43,6 +44,7 @@ function SwitchPart({
 			aria-pressed={pressed}
 			// The dot is a picture; the name says what it stands for.
 			aria-label={attention ? `${label}, ${attention}` : undefined}
+			onMouseDown={keepFocus}
 			onClick={onPress}
 			className={cn(
 				"relative inline-flex h-6 items-center gap-1.5 rounded-sm px-2.5 text-sm",
@@ -134,14 +136,16 @@ export function TopBar({
 						))}
 				{showMenu && (
 					<DropdownMenu entries={menuEntries} label="Menu" align="end">
-						<button
-							type="button"
-							aria-label="Menu"
-							data-slot="top-menu"
-							className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-quiet hover:bg-ink-3 hover:text-chalk"
-						>
-							<MenuIcon aria-hidden className="size-4" />
-						</button>
+						<Tooltip content="Menu" side="bottom" clearRight={EDGE_COLUMN}>
+							<button
+								type="button"
+								aria-label="Menu"
+								data-slot="top-menu"
+								className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-quiet hover:bg-ink-3 hover:text-chalk"
+							>
+								<MenuIcon aria-hidden className="size-4" />
+							</button>
+						</Tooltip>
 					</DropdownMenu>
 				)}
 			</div>

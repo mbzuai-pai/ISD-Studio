@@ -19,11 +19,16 @@ export const SIZES = {
 	dock: { min: 120, default: 240, maxShare: 0.6 },
 	/** The canvas keeps this beside the agent panel. */
 	canvasMin: 480,
-	/** The inspector pushes the viewer while the viewer keeps this; otherwise it lies over the viewer's body. */
-	viewerMin: 360,
+	/** The inspector narrows, down to its minimum, before the viewer's body beside it has less than this. */
+	viewerBeside: 280,
 	/** A tab group of a split keeps at least this. */
 	groupMin: 320,
+	/** The tab group that has the inspector in it keeps this: the inspector's minimum and 220 px of the viewer's body. */
+	groupWithInspectorMin: 480,
 } as const;
+
+/** What the last icon button of a region takes at its right edge: the inset, a small control and a gap. */
+export const EDGE_COLUMN = 12 + 28 + 4;
 
 /** The widths at which the layout changes (section 4, "Window widths"). */
 export const BREAKPOINTS = {
@@ -235,9 +240,8 @@ export type ShownLayout = {
 	};
 	inspector: {
 		placement: Placement;
+		/** Docked, it always stands beside the viewer's body and takes its width from it. */
 		width: number;
-		/** Docked and pushing the viewer; else it lies over the viewer's body. */
-		pushes: boolean;
 		limits: Limits;
 	};
 	dock: {
@@ -246,9 +250,9 @@ export type ShownLayout = {
 		takes: number;
 		limits: Limits;
 	};
-	/** The width of the viewer's body: the canvas, less the inspector where it pushes. */
+	/** The width of the viewer's body: the canvas, less the inspector beside it. */
 	viewerWidth: number;
-	/** Whether a second tab group is offered: each of two keeps 320 px. */
+	/** Whether a second tab group is offered: each of two keeps 320 px, and 480 where the inspector is in it. */
 	splitOffered: boolean;
 	/** Below 868 px, which of Canvas and Agent shows; in the wider layouts always "canvas" (both show). */
 	main: Main;
@@ -256,6 +260,19 @@ export type ShownLayout = {
 
 const dockMax = (column: number) =>
 	Math.max(SIZES.dock.min, Math.floor(column * SIZES.dock.maxShare));
+
+/**
+ * The inspector beside a viewer's body, in a tab group this wide: its width, and what its divider can reach. It is as wide as
+ * the person set it while the body keeps 280 px; then it narrows, down to its minimum, and after that the body gets the rest.
+ */
+export function inspectorIn(
+	group: number,
+	stored: number,
+): { width: number; limits: Limits } {
+	const { min, max } = SIZES.inspector;
+	const limits = { min, max: clamp(group - SIZES.viewerBeside, min, max) };
+	return { width: clamp(stored, limits.min, limits.max), limits };
+}
 
 /**
  * Everything the frame draws, from the window, what the person set and what has a view. The give-way order of section 4:
@@ -329,27 +346,18 @@ export function shownLayout(
 			}
 		: { min: SIZES.agent.min, max: SIZES.agent.max };
 
-	// The inspector.
-	const inspectorStored = clamp(
-		s.inspectorWidth,
-		SIZES.inspector.min,
-		SIZES.inspector.max,
-	);
-	const inspectorOpen =
-		hosted.inspector && s.inspectorOpen && band !== "narrow";
-	const pushes =
-		inspectorOpen && canvasWidth - inspectorStored >= SIZES.viewerMin;
+	// The inspector. Side by side it stands beside the viewer's body and never over it.
 	const inspectorPlacement: Placement = !hosted.inspector
 		? "none"
 		: band === "narrow"
 			? "sheet"
-			: inspectorOpen
+			: s.inspectorOpen
 				? "docked"
 				: "closed";
-	const inspectorMaxByWindow =
-		inspectorPlacement === "docked"
-			? clamp(canvasWidth, SIZES.inspector.min, SIZES.inspector.max)
-			: SIZES.inspector.max;
+	const beside = inspectorPlacement === "docked";
+	const inspector = beside
+		? inspectorIn(canvasWidth, s.inspectorWidth)
+		: { width: s.inspectorWidth, limits: SIZES.inspector };
 
 	// The dock.
 	const dockStored = clamp(s.dockHeight, SIZES.dock.min, dockMax(column));
@@ -386,8 +394,6 @@ export function shownLayout(
 			: sidebarWidth;
 	const agentShownWidth =
 		band === "narrow" && agentPlacement === "docked" ? narrowMain : agentWidth;
-
-	const viewerWidth = canvasWidth - (pushes ? inspectorStored : 0);
 
 	return {
 		window: { width, height },
@@ -432,12 +438,8 @@ export function shownLayout(
 		},
 		inspector: {
 			placement: inspectorPlacement,
-			width:
-				inspectorPlacement === "none"
-					? 0
-					: Math.min(inspectorStored, inspectorMaxByWindow),
-			pushes,
-			limits: { min: SIZES.inspector.min, max: inspectorMaxByWindow },
+			width: inspectorPlacement === "none" ? 0 : inspector.width,
+			limits: { min: inspector.limits.min, max: inspector.limits.max },
 		},
 		dock: {
 			placement: dockPlacement,
@@ -445,8 +447,12 @@ export function shownLayout(
 			takes: dockTakes,
 			limits: { min: SIZES.dock.min, max: dockMax(column) },
 		},
-		viewerWidth,
-		splitOffered: viewerWidth >= 2 * SIZES.groupMin + 1,
+		viewerWidth: canvasWidth - (beside ? inspector.width : 0),
+		splitOffered:
+			canvasWidth >=
+			SIZES.groupMin +
+				1 +
+				(beside ? SIZES.groupWithInspectorMin : SIZES.groupMin),
 		main,
 	};
 }

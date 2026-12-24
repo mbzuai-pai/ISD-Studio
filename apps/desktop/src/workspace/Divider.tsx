@@ -109,7 +109,7 @@ export function Divider({
 			aria-valuemax={limits.max}
 			aria-valuetext={`${Math.round(value)} px`}
 			className={cn(
-				// Over everything in the window but a sheet and its scrim: an inspector that lies over the viewer, and a list's rows.
+				// Over everything in the window but a sheet and its scrim: a list's rows run under it.
 				"group absolute z-25 touch-none outline-offset-0 [--grab:8px] pointer-coarse:[--grab:24px]",
 				vertical
 					? "inset-y-0 w-(--grab) cursor-col-resize"
@@ -183,7 +183,7 @@ export function Divider({
 			<span
 				aria-hidden
 				className={cn(
-					"pointer-events-none absolute bg-select opacity-0 group-hover:opacity-60 group-data-[dragging]:opacity-100 group-focus-visible:opacity-100 forced-colors:bg-[Highlight]",
+					"pointer-events-none absolute bg-select opacity-0 group-hover:opacity-60 group-data-[dragging]:opacity-100 group-focus-visible:opacity-100 group-[[data-focus-moved]:focus]:opacity-100 forced-colors:bg-[Highlight]",
 					vertical
 						? "inset-y-0 left-[calc(50%-1px)] w-0.5"
 						: "inset-x-0 top-[calc(50%-1px)] h-0.5",

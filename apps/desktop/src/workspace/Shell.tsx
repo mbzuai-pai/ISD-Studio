@@ -7,29 +7,37 @@ import {
 	type ReactNode,
 	useCallback,
 	useEffect,
+	useEffectEvent,
 	useLayoutEffect,
 	useMemo,
 	useRef,
 	useState,
 } from "react";
 import type { MenuEntry } from "@/design-system/components";
-import { type Focusable, focusWithRing } from "@/design-system/focus";
+import { ignoreActivationKeys } from "@/design-system/focus";
+import {
+	byPointer,
+	isModifierAlone,
+	watchNavigationKeys,
+} from "@/design-system/navigation-key";
 import { detectPlatform, matchesShortcut } from "@/design-system/shortcuts";
 import { cn } from "@/lib/utils";
 import {
+	type By,
 	type SheetName,
 	type ShellApi,
 	ShellContext,
 	type ToggleRegion,
 } from "./context";
 import { Divider } from "./Divider";
-import { useOneClickPerSheet } from "./doubleClick";
+import { useOneThingPerDoubleClick } from "./doubleClick";
 import {
 	boundByEditor,
 	focusKindOf,
 	reachesStudio,
 	SHELL_KEYS,
 	TOGGLE_KEYS,
+	VIEW_KEYS,
 } from "./keys";
 import {
 	DEFAULT_LAYOUT,
@@ -44,7 +52,17 @@ import {
 	shownLayout,
 	sizeField,
 } from "./layout";
-import { Rail } from "./Rail";
+import {
+	activeControl,
+	createPlaces,
+	drawn,
+	isFocusable,
+	isToggle,
+	isTypedIn,
+	regionOf,
+	shows,
+} from "./places";
+import { Rail, type RailAction } from "./Rail";
 import { RegionHeader } from "./RegionHeader";
 import { StatusBar, type StatusItem } from "./StatusBar";
 import {
@@ -66,8 +84,8 @@ export type ShellProps = {
 	project: (iconOnly: boolean) => ReactNode;
 	/** The search and command field (piece C). Below 868 px it is a button. */
 	search?: (asButton: boolean) => ReactNode;
-	/** Settings, at the foot of the rail. */
-	railFoot?: ReactNode;
+	/** Settings, at the foot of the rail, and at the end of the menu that the rail folds into. */
+	railFoot?: readonly RailAction[];
 	/** The canvas: tab groups, or a viewer. Its viewer body is a `ViewerBody`, where the inspector is drawn. */
 	canvas: ReactNode;
 	/** The one-line strip at the canvas's foot below 868 px (B04). */
@@ -82,16 +100,6 @@ export type ShellProps = {
 
 const tabbables =
 	'a[href], button, input, select, textarea, summary, [tabindex], [contenteditable="true"]';
-
-const shows = (el: Element) =>
-	el.getClientRects().length > 0 && !el.closest("[hidden]");
-
-/** Still in the page, and drawn. */
-const drawn = <E extends Element>(el: E | null | undefined): el is E =>
-	Boolean(el?.isConnected && shows(el));
-
-const isFocusable = (el: unknown): el is Focusable =>
-	el instanceof HTMLElement || el instanceof SVGElement;
 
 /** How long, in ms, whoever closes something that had focus has to hand it back before the frame looks for it. */
 const HAND_BACK = 60;
@@ -124,41 +132,20 @@ function landing(region: HTMLElement): HTMLElement {
 	);
 }
 
-/** The control that has focus, or none: the page itself is not somewhere to go back to. */
-function activeControl(): Focusable | null {
-	const active = document.activeElement;
-	return isFocusable(active) &&
-		active !== document.body &&
-		active !== document.documentElement
-		? active
-		: null;
-}
+/** Where focus goes once what the last action changed has been drawn. */
+type Landing = {
+	/**
+	 * `back`: where the person was before they came into this region. `last`: the control they last used in it, else the first
+	 * one. `start`: its place to type, else the first control. `opened`: the viewer that shows what was opened.
+	 */
+	how: "back" | "last" | "start" | "opened";
+	region: string;
+};
 
-/**
- * Focus on a region itself: a landmark with a name, where Enter does nothing and from where Tab goes to its first control. It
- * is not left a place that a press on its text would give focus to.
- */
-function focusItself(region: HTMLElement) {
-	if (!focusWithRing(region, { preventScroll: true })) return;
-	const onBlur = () => {
-		// The window lost focus, and the region did not.
-		if (document.activeElement === region) return;
-		region.removeEventListener("blur", onBlur);
-		region.removeAttribute("tabindex");
-	};
-	region.addEventListener("blur", onBlur);
-}
+/** The regions that are opened to type in: their key takes the person there. */
+const TYPED_IN: readonly string[] = ["dock", "agent"];
 
-/**
- * The region an element is in. A menu is drawn outside every region and belongs to the one its button is in, which has not had
- * focus when the pointer opened the menu.
- */
-function regionOf(el: Element): string | undefined {
-	const menu = el.closest('[role="menu"]');
-	const from =
-		menu && document.querySelector(`[aria-controls="${CSS.escape(menu.id)}"]`);
-	return (from ?? el).closest<HTMLElement>("[data-region]")?.dataset.region;
-}
+const NO_ACTIONS: readonly RailAction[] = [];
 
 /** What a sheet is to a screen reader: a dialog that holds the window behind it out of reach; and what it is otherwise. */
 const sheetRole = (modal: boolean, otherwise: "complementary" | "region") =>
@@ -237,7 +224,7 @@ export function Shell({
 	registry = viewRegistry,
 	project,
 	search,
-	railFoot,
+	railFoot = NO_ACTIONS,
 	canvas,
 	composerStrip,
 	status = [],
@@ -275,11 +262,40 @@ export function Shell({
 
 	const root = useRef<HTMLDivElement>(null);
 	const [sheet, setSheet] = useState<SheetName | null>(null);
-	/** The control that opened the sheet, or the inspector over the viewer, and which of them it opened. */
-	const opener = useRef<{ region: SheetName; control: Focusable } | null>(null);
-	// Where focus goes after the next render: the region to land in, or the control of a toggle.
-	const [land, setLand] = useState<string | null>(null);
-	const lastFocus = useRef<Partial<Record<string, Focusable>>>({});
+	const [land, setLand] = useState<Landing | null>(null);
+	const [places] = useState(createPlaces);
+
+	// The region the person is in stays when the window changes its layout, with their cursor in it. Below 868 px that is the half
+	// that has them or had them last; a region that would be hidden is opened; and one that becomes a sheet is opened if the
+	// person is typing in it. It is worked out before anything is drawn: a part that is hidden for a moment loses focus.
+	const [band, setBand] = useState(shown.band);
+	if (band !== shown.band) {
+		setBand(shown.band);
+		if (band === "narrow") places.main ??= stored.main;
+		const patch: Partial<StoredLayout> =
+			shown.band === "narrow" ? { main: places.main ?? "canvas" } : {};
+		const at = activeControl();
+		const region = at && regionOf(at);
+		if (
+			region === "sidebar" ||
+			region === "dock" ||
+			region === "inspector" ||
+			region === "agent"
+		) {
+			const next = shownLayout(win, { ...stored, ...patch }, hosted);
+			const { placement } = next[region];
+			if (placement === "closed") patch[`${region}Open`] = true;
+			else if (
+				placement === "sheet" &&
+				region !== "agent" &&
+				at &&
+				isTypedIn(at)
+			)
+				setSheet(region);
+		}
+		if (Object.entries(patch).some(([k, v]) => stored[k as "main"] !== v))
+			update(patch);
+	}
 
 	const element = useCallback(
 		(region: string) =>
@@ -293,64 +309,60 @@ export function Shell({
 		if (sheet && shown[sheet].placement !== "sheet") setSheet(null);
 	}, [sheet, shown]);
 
-	useOneClickPerSheet(sheet);
+	useOneThingPerDoubleClick();
+	useEffect(watchNavigationKeys, []);
 
-	const openSheet = useCallback(
-		(name: SheetName, from?: HTMLElement | null) => {
-			const control = from ?? activeControl();
-			opener.current = control && { region: name, control };
-			setSheet(name);
-			setLand(`sheet:${name}`);
-		},
-		[],
-	);
-	const closeSheet = useCallback(() => {
+	/** Whether opening the sidebar on this view puts the cursor in its field. */
+	const startsInField = (id: string | undefined) =>
+		sidebarViews.some((view) => view.id === id && view.startsInField);
+	/** The region is about to go: the person who is in it goes back to where they came from. Never to a toggle. */
+	const hiding = (region: string) => {
+		if (places.leave(region)) setLand({ how: "back", region });
+	};
+	/** The region comes: the person who was in it when it went has their place back; else its key takes them into some. */
+	const showing = (region: string, by: By) => {
+		if (places.isAwaited(region)) setLand({ how: "last", region });
+		else if (by === "key" && TYPED_IN.includes(region))
+			setLand({ how: "start", region });
+	};
+	/** A sheet holds focus, whoever opened it. */
+	const openSheet = (name: SheetName, by: By, view = sidebarView?.id) => {
+		setSheet(name);
+		setLand({ how: "last", region: name });
+		showing(name, by);
+		if (name === "sidebar" && startsInField(view))
+			setLand({ how: "start", region: name });
+	};
+	const closeSheet = () => {
 		if (!sheet) return;
+		places.leave(sheet);
 		setSheet(null);
-		setLand("opener");
-	}, [sheet]);
+		setLand({ how: "back", region: sheet });
+	};
 	const focusCanvas = () => {
 		const main = [element("canvas"), element("agent")].find(drawn);
-		if (main) focusItself(main);
+		if (main) places.goTo(main);
 	};
 
-	// Focus goes where the last action asked, once what it changed has been drawn.
+	// Focus goes where the last action asked, once what it changed has been drawn. Nothing scrolls: a sheet that is always a sheet
+	// (868 to 1179 px) would otherwise lose the person's place in its list at every opening.
 	useLayoutEffect(() => {
 		if (land === null) return;
 		setLand(null);
-		if (land === "opener") {
-			const back = opener.current?.control;
-			opener.current = null;
-			if (drawn(back)) focusWithRing(back, { preventScroll: true });
+		const still = { preventScroll: true };
+		if (land.how === "back") {
+			const from = places.before(land.region);
+			if (from) places.goTo(from, still, "back");
 			else focusCanvas();
 			return;
 		}
-		if (land.startsWith("sheet:")) {
-			const name = land.slice(6);
-			const region = element(name);
-			if (!region) return;
-			// The control the person last used in it, when it is still there, else the first one; and where the list was scrolled to
-			// stays: a sheet that is always a sheet (868 to 1179 px) would otherwise lose the person's place at every opening.
-			const last = lastFocus.current[name];
-			const target =
-				drawn(last) && region.contains(last) ? last : landing(region);
-			focusWithRing(target, { preventScroll: true });
-			return;
-		}
-		if (land.startsWith("toggle:")) {
-			const toggle = root.current?.querySelector<HTMLElement>(
-				`[data-toggle="${land.slice(7)}"]`,
-			);
-			if (toggle && shows(toggle)) focusWithRing(toggle);
-			else focusCanvas();
-			return;
-		}
-		if (land === "inspector") {
-			const region = element("inspector");
-			if (region) focusWithRing(landing(region));
-			return;
-		}
-		if (land.startsWith("region:")) focusRegion(land.slice(7) as Region);
+		const region = element(land.region);
+		if (!drawn(region)) return;
+		const last = land.how === "last" ? places.lastIn(land.region) : null;
+		places.goTo(last ?? landing(region), still);
+		places.restoreSelection(land.region);
+		// A second press of the key that brought the person here does nothing here.
+		if (land.how === "opened") ignoreActivationKeys(region);
 	});
 
 	// Showing Agent below 868 px takes the canvas out of the window, and with it the dock's and the inspector's sheets, which are
@@ -362,9 +374,8 @@ export function Shell({
 			shown.main === "agent" &&
 			(sheet === "dock" || sheet === "inspector")
 		) {
-			opener.current = null;
 			setSheet(null);
-			setLand("region:agent");
+			setLand({ how: "start", region: "agent" });
 		}
 	}, [shown.band, shown.main, sheet]);
 
@@ -372,22 +383,15 @@ export function Shell({
 	// menu whose button has gone, a view that takes a control away and says nothing: when the control that had focus is no longer
 	// drawn, focus goes to the region it was in, which may be a sheet. It goes to the region itself and to none of its controls,
 	// because the person did not ask for the move: a second Enter does nothing there, and nothing scrolls.
-	const had = useRef<Focusable | null>(null);
-	/** The region that control is in; for what is in none, a dialog, the one that had focus before it. */
-	const hadIn = useRef<string | null>(null);
-	const isLost = () =>
-		had.current !== null && !drawn(had.current) && !drawn(activeControl());
 	const giveFocusBack = () => {
-		if (!isLost()) return;
-		had.current = null;
-		const region = hadIn.current && element(hadIn.current);
-		if (region && drawn(region)) return focusItself(region);
-		// The region went too: the control that opened it, else the canvas, else the agent panel.
-		const from = opener.current;
-		if (from?.region === hadIn.current && drawn(from?.control)) {
-			opener.current = null;
-			focusWithRing(from.control, { preventScroll: true });
-		} else focusCanvas();
+		if (!places.isLost()) return;
+		const name = places.takeLost();
+		const region = name === null ? null : element(name);
+		if (drawn(region)) return places.goTo(region);
+		// The region went too: back to where the person was before it, else the canvas, else the agent panel.
+		const from = name && places.before(name);
+		if (from) places.goTo(from, { preventScroll: true }, "back");
+		else focusCanvas();
 	};
 	const look = useRef({ give: giveFocusBack, timer: 0 });
 	look.current.give = giveFocusBack;
@@ -406,21 +410,18 @@ export function Shell({
 	useEffect(() => {
 		const onIn = (event: FocusEvent) => {
 			const target = event.target;
-			if (!isFocusable(target) || target === document.body) return;
-			had.current = target;
-			hadIn.current = regionOf(target) ?? hadIn.current;
+			if (isFocusable(target) && target !== document.body)
+				places.arrived(target);
 		};
 		const onOut = (event: FocusEvent) => {
 			if (event.relatedTarget === null) lookSoon();
 		};
 		// A click on nothing puts focus on the page, and it is the person who put it there. It is told by what the press has done
 		// and not by when focus left: when the button is let go, focus is on the page and the control that had it is still there.
-		const onMouseUp = () => {
-			if (!activeControl() && drawn(had.current)) had.current = null;
-		};
+		const onMouseUp = () => places.released();
 		// WebKit, which the desktop app runs in on macOS, fires no `focusout` for a control that is removed.
 		const removed = new MutationObserver(() => {
-			if (had.current && !had.current.isConnected) lookSoon();
+			if (places.isGone()) lookSoon();
 		});
 		removed.observe(document.body, { childList: true, subtree: true });
 		document.addEventListener("focusin", onIn);
@@ -432,7 +433,7 @@ export function Shell({
 			document.removeEventListener("focusout", onOut);
 			document.removeEventListener("mouseup", onMouseUp, true);
 		};
-	}, [lookSoon]);
+	}, [lookSoon, places]);
 	useEffect(() => {
 		// A menu is drawn outside the region that has its button. If the button is hidden with its region, the menu has no place
 		// to be: it closes as Escape closes it. (A button that is not there at all takes its menu with it.)
@@ -450,218 +451,163 @@ export function Shell({
 					}),
 				);
 		}
-		if (isLost()) lookSoon();
+		if (places.isLost()) lookSoon();
 	});
 
-	const setMain = useCallback((main: Main) => update({ main }), [update]);
+	/** Below 868 px, show Canvas or Agent. */
+	const showMain = (main: Main, by: By) => {
+		if (shown.main !== main) {
+			hiding(shown.main);
+			places.main = main;
+			update({ main });
+		}
+		showing(main, by);
+	};
+	const toggle = (region: ToggleRegion, by: By) => {
+		const narrow = shown.band === "narrow";
+		if (region === "agent" && narrow)
+			return showMain(shown.main === "agent" ? "canvas" : "agent", by);
+		// The inspector is drawn in a viewer's body: with no viewer open (Start) there is nothing to open.
+		if (
+			region === "inspector" &&
+			!root.current?.querySelector("[data-viewer-body]")
+		)
+			return;
+		const isSheet =
+			region !== "agent" && shown[region].placement === "sheet" ? region : null;
+		if (isSheet) {
+			if (sheet === isSheet) return closeSheet();
+			if (narrow && isSheet !== "sidebar" && shown.main === "agent")
+				update({ main: "canvas" });
+			return openSheet(isSheet, by);
+		}
+		const open = stored[`${region}Open`];
+		update({ [`${region}Open`]: !open });
+		if (open) hiding(region);
+		else showing(region, by);
+	};
 
-	const toggle = useCallback(
-		(region: ToggleRegion, from?: HTMLElement | null) => {
-			const narrow = shown.band === "narrow";
-			const regionElement = element(region);
-			const inside = Boolean(
-				regionElement?.contains(document.activeElement) &&
-					document.activeElement !== document.body,
-			);
-			// A region that is closed while focus is in it hands focus to its toggle, never to the page.
-			const closing = (open: boolean) => {
-				if (open && inside) setLand(`toggle:${region}`);
-			};
-			if (region === "agent") {
-				if (narrow) {
-					const next = shown.main === "agent" ? "canvas" : "agent";
-					update({ main: next });
-					// Shown by its key from inside the half that goes: the person goes to the other half, as F6 would take them there.
-					if (element(shown.main)?.contains(document.activeElement))
-						setLand(`region:${next}`);
-				} else {
-					closing(stored.agentOpen);
-					update({ agentOpen: !stored.agentOpen });
-				}
-				return;
-			}
-			if (region === "sidebar") {
-				if (shown.band === "wide") {
-					closing(stored.sidebarOpen);
-					update({ sidebarOpen: !stored.sidebarOpen });
-				} else if (sheet === "sidebar") closeSheet();
-				else openSheet("sidebar", from);
-				return;
-			}
-			if (region === "dock") {
-				if (!narrow) {
-					closing(stored.dockOpen);
-					update({ dockOpen: !stored.dockOpen });
-				} else if (sheet === "dock") closeSheet();
-				else {
-					if (shown.main === "agent") update({ main: "canvas" });
-					openSheet("dock", from);
-				}
-				return;
-			}
-			// The inspector. Its toggle is in a viewer's toolbar, and it is drawn in a viewer's body: with no viewer open (Start) the key
-			// has nothing to open.
-			if (!root.current?.querySelector("[data-viewer-body]")) return;
-			if (narrow) {
-				if (sheet === "inspector") closeSheet();
-				else {
-					if (shown.main === "agent") update({ main: "canvas" });
-					openSheet("inspector", from);
-				}
-				return;
-			}
-			if (stored.inspectorOpen) {
-				// Closed from inside it (Escape or its close button), focus returns to the toggle that opened it; closed by its key from
-				// elsewhere, focus stays where the person is.
-				closing(true);
-				update({ inspectorOpen: false });
-			} else {
-				const control = from ?? activeControl();
-				opener.current = control && { region: "inspector", control };
-				update({ inspectorOpen: true });
-				// Over the viewer's body it takes focus; beside it, it takes none.
-				if (
-					!shown.inspector.pushes &&
-					shown.canvas.width - stored.inspectorWidth < 360
-				)
-					setLand("inspector");
-			}
-		},
-		[shown, stored, sheet, update, openSheet, closeSheet, element],
-	);
-
-	const pickSidebarView = useCallback(
-		(id: string, from: HTMLElement | null) => {
-			if (shown.band === "wide") {
-				if (stored.sidebarOpen && sidebarView?.id === id)
-					update({ sidebarOpen: false });
-				else update({ sidebarView: id, sidebarOpen: true });
-				return;
-			}
-			if (sheet === "sidebar" && sidebarView?.id === id) closeSheet();
-			else {
-				update({ sidebarView: id });
-				openSheet("sidebar", from);
-			}
-		},
-		[
-			shown.band,
-			stored.sidebarOpen,
-			sidebarView,
-			sheet,
-			update,
-			openSheet,
-			closeSheet,
-		],
-	);
+	/** Show a view of the sidebar, and go into it if asked or if it starts in its field. */
+	const showView = (id: string, go: boolean) => {
+		update({
+			sidebarView: id,
+			...(shown.band === "wide" && { sidebarOpen: true }),
+		});
+		if (shown.band !== "wide") openSheet("sidebar", "press", id);
+		else if (startsInField(id)) setLand({ how: "start", region: "sidebar" });
+		else if (go) setLand({ how: "last", region: "sidebar" });
+		else if (sidebarView?.id === id) showing("sidebar", "press");
+		else places.used();
+	};
+	/** The rail's button of a view: it shows the view, and hides the sidebar that shows it. */
+	const pickSidebarView = (id: string) => {
+		const open = toggles.sidebar.pressed && sidebarView?.id === id;
+		if (open) toggle("sidebar", "press");
+		else showView(id, false);
+	};
+	/** To the message field, from anywhere. */
+	const goToComposer = () => {
+		setSheet(null);
+		if (shown.band === "narrow") showMain("agent", "key");
+		else if (!stored.agentOpen) update({ agentOpen: true });
+		setLand({ how: "start", region: "agent" });
+	};
 
 	// F6 and Shift+F6 go through the visible regions; the toggles' keys reach Studio from anywhere.
-	const focusRegion = useCallback(
-		(region: Region) => {
-			// The rail belongs to the sidebar's stop: where the sidebar is not drawn, the stop lands on the rail.
-			const target =
-				region === "sidebar" && shown.sidebar.placement !== "docked"
-					? "rail"
-					: region;
-			const el = element(target);
-			if (!el) return;
-			const last = lastFocus.current[target];
-			if (drawn(last) && el.contains(last)) {
-				focusWithRing(last);
-				return;
-			}
-			focusWithRing(landing(el));
-		},
-		[element, shown.sidebar.placement],
-	);
+	const focusRegion = (region: Region) => {
+		// The rail belongs to the sidebar's stop: where the sidebar is not drawn, the stop lands on the rail.
+		const target =
+			region === "sidebar" && shown.sidebar.placement !== "docked"
+				? "rail"
+				: region;
+		const el = element(target);
+		if (el) places.goTo(places.lastIn(target) ?? landing(el));
+	};
 
-	useEffect(() => {
-		const onFocusIn = (event: FocusEvent) => {
-			const target = event.target;
-			if (!isFocusable(target)) return;
-			const region =
-				target.closest<HTMLElement>("[data-region]")?.dataset.region;
-			// A control to come back to: not the region itself, and not a divider.
-			if (
-				region &&
-				target.dataset.region === undefined &&
-				target.dataset.slot !== "divider"
-			)
-				lastFocus.current[region] = target;
-		};
-		document.addEventListener("focusin", onFocusIn);
-		return () => document.removeEventListener("focusin", onFocusIn);
-	}, []);
-
-	useEffect(() => {
+	const onKey = useEffectEvent((event: KeyboardEvent) => {
+		if (isModifierAlone(event)) return;
 		const platform = detectPlatform();
-		const onKey = (event: KeyboardEvent) => {
-			const focus = focusKindOf(event.target);
-			for (const key of SHELL_KEYS) {
-				if (!matchesShortcut(event, key.keys, platform)) continue;
-				const bound = boundByEditor(event, platform);
-				if (!reachesStudio(key.scope, focus, platform, bound)) return;
-				if (key.id === "region.next" || key.id === "region.previous") {
-					event.preventDefault();
-					event.stopPropagation();
-					// While a sheet is open the window behind it is out of reach. The key goes to the sheet itself, which is the way
-					// out of a terminal or an editor in it: Tab goes to its first control from there, and Escape closes it.
-					if (sheet) {
-						const open = element(sheet);
-						if (open) focusItself(open);
-						return;
-					}
-					const where =
-						document.activeElement?.closest<HTMLElement>("[data-region]")
-							?.dataset.region;
-					// The rail is part of the sidebar's stop.
-					const from = ((where === "rail" ? "sidebar" : where) ??
-						null) as Region | null;
-					// The order is what can take focus, not what is stored: a region with no element (the inspector, with no viewer
-					// open to draw it in) is not a stop, or F6 would stay where it is.
-					const order = f6Order(shown).filter((region) =>
-						element(
-							region === "sidebar" && shown.sidebar.placement !== "docked"
-								? "rail"
-								: region,
-						),
-					);
-					focusRegion(nextRegion(order, from, key.id === "region.previous"));
-					return;
-				}
-				// A region with no view has no toggle and no key.
-				if (!hosted[key.id]) return;
-				event.preventDefault();
-				toggle(key.id, null);
+		const key = SHELL_KEYS.find(
+			({ keys, scope }) =>
+				matchesShortcut(event, keys, platform) &&
+				reachesStudio(
+					scope,
+					focusKindOf(event.target),
+					platform,
+					boundByEditor(event, platform),
+				),
+		);
+		// Whoever types, or goes somewhere else, has left the place they had in a region that was hidden. Showing and hiding
+		// regions is not that.
+		if (!key || !(key.id in TOGGLE_KEYS)) places.used();
+		if (!key) return;
+		if (key.id === "region.next" || key.id === "region.previous") {
+			event.preventDefault();
+			event.stopPropagation();
+			// While a sheet is open the window behind it is out of reach. The key goes to the sheet itself, which is the way
+			// out of a terminal or an editor in it: Tab goes to its first control from there, and Escape closes it.
+			if (sheet) {
+				const open = element(sheet);
+				if (open) places.goTo(open);
 				return;
 			}
-		};
+			const where =
+				document.activeElement?.closest<HTMLElement>("[data-region]")?.dataset
+					.region;
+			// The rail is part of the sidebar's stop.
+			const from = ((where === "rail" ? "sidebar" : where) ??
+				null) as Region | null;
+			// The order is what can take focus, not what is stored: a region with no element (the inspector, with no viewer
+			// open to draw it in) is not a stop, or F6 would stay where it is.
+			const order = f6Order(shown).filter((region) =>
+				element(
+					region === "sidebar" && shown.sidebar.placement !== "docked"
+						? "rail"
+						: region,
+				),
+			);
+			focusRegion(nextRegion(order, from, key.id === "region.previous"));
+			return;
+		}
+		// A region or a view that nothing has registered has no key.
+		if (key.id === "explorer" || key.id === "search") {
+			if (!sidebarViews.some((view) => view.id === key.id)) return;
+			event.preventDefault();
+			showView(key.id, true);
+		} else if (key.id === "composer") {
+			if (!hosted.agent) return;
+			event.preventDefault();
+			goToComposer();
+		} else if (hosted[key.id]) {
+			event.preventDefault();
+			toggle(key.id, "key");
+		}
+	});
+	// Escape is for the topmost: a menu or a peek that is open takes it first (it has stopped the event by the time it
+	// reaches the window in the bubble phase), then a sheet.
+	const onEscape = useEffectEvent((event: KeyboardEvent) => {
+		if (event.key !== "Escape" || event.defaultPrevented || !sheet) return;
+		// In a terminal every key but the ones that always reach Studio goes to the terminal, and a terminal may use Escape.
+		if (focusKindOf(event.target) === "terminal") return;
+		event.preventDefault();
+		closeSheet();
+	});
+	// A press on a control is using it, except on one that shows and hides a region.
+	const onPress = useEffectEvent((event: PointerEvent) => {
+		const on = event.target as Element;
+		if (!isToggle(on) && !on.closest("[data-rail-view]")) places.used();
+	});
+	useEffect(() => {
 		// In the capture phase, so that the keys that always reach Studio do so from inside an editor or a terminal.
 		window.addEventListener("keydown", onKey, true);
-		// Escape is for the topmost: a menu or a peek that is open takes it first (it has stopped the event by the time it
-		// reaches the window in the bubble phase), then a sheet, then the inspector that lies over the viewer.
-		const onEscape = (event: KeyboardEvent) => {
-			if (event.key !== "Escape" || event.defaultPrevented) return;
-			// In a terminal every key but the ones that always reach Studio goes to the terminal, and a terminal may use Escape.
-			if (focusKindOf(event.target) === "terminal") return;
-			if (sheet) {
-				event.preventDefault();
-				closeSheet();
-			} else if (
-				shown.inspector.placement === "docked" &&
-				!shown.inspector.pushes &&
-				element("inspector")?.contains(document.activeElement)
-			) {
-				event.preventDefault();
-				toggle("inspector", null);
-			}
-		};
 		window.addEventListener("keydown", onEscape);
+		window.addEventListener("pointerdown", onPress, true);
 		return () => {
 			window.removeEventListener("keydown", onKey, true);
 			window.removeEventListener("keydown", onEscape);
+			window.removeEventListener("pointerdown", onPress, true);
 		};
-	}, [shown, sheet, hosted, toggle, closeSheet, focusRegion, element]);
+	}, []);
 
 	// A sheet holds focus: Tab goes round inside it, and focus that lands outside is brought back.
 	useEffect(() => {
@@ -674,7 +620,7 @@ export function Shell({
 			// A menu opened from the sheet is drawn outside it and is part of it.
 			if (target.closest('[role="menu"], [data-radix-popper-content-wrapper]'))
 				return;
-			focusItself(region);
+			places.goTo(region);
 		};
 		const onKey = (event: KeyboardEvent) => {
 			if (event.key !== "Tab") return;
@@ -697,7 +643,7 @@ export function Shell({
 			document.removeEventListener("focusin", onFocusIn);
 			region.removeEventListener("keydown", onKey);
 		};
-	}, [sheet, element]);
+	}, [sheet, element, places]);
 
 	const toggles: Record<ToggleRegion, ToggleState> = useMemo(
 		() => ({
@@ -726,38 +672,25 @@ export function Shell({
 		[hosted, shown.band, shown.main, stored, sheet],
 	);
 
-	const api: ShellApi = useMemo(
-		() => ({
-			shown,
-			stored,
-			projectKey,
-			sheet,
-			closeSheet,
-			resourceOpened: () => {
-				if (shown.band === "narrow" && shown.main === "agent")
-					update({ main: "canvas" });
-				closeSheet();
-			},
-			toggle: (region, opener) => toggle(region, opener ?? null),
-			toggles,
-			setMain,
-			resetLayout: reset,
-			setAgentSide: (side) => update({ agentSide: side }),
-			inspector: null,
-		}),
-		[
-			shown,
-			stored,
-			projectKey,
-			sheet,
-			closeSheet,
-			toggle,
-			toggles,
-			setMain,
-			reset,
-			update,
-		],
-	);
+	const api: ShellApi = {
+		shown,
+		stored,
+		projectKey,
+		sheet,
+		closeSheet,
+		resourceOpened: () => {
+			if (shown.band === "narrow" && shown.main === "agent")
+				update({ main: "canvas" });
+			setSheet(null);
+			if (sheet || !byPointer()) setLand({ how: "opened", region: "canvas" });
+		},
+		toggle: (region, by = "key") => toggle(region, by),
+		toggles,
+		setMain: (main) => showMain(main, "key"),
+		resetLayout: reset,
+		setAgentSide: (side) => update({ agentSide: side }),
+		inspector: null,
+	};
 
 	const setSize = (region: Sizable, size: number, persist: boolean) =>
 		update({ [sizeField[region]]: size } as Partial<StoredLayout>, persist);
@@ -895,18 +828,11 @@ export function Shell({
 			data-region="inspector"
 			{...sheetRole(modal("inspector"), "region")}
 			aria-label="Inspector"
-			data-over={
-				(inspector.placement === "docked" && !inspector.pushes) || undefined
-			}
 			hidden={!inspectorOpenNow}
 			className={cn(
 				"focus-inside flex min-h-0 flex-col bg-ink-2",
 				inspector.placement === "docked" &&
-					inspector.pushes &&
 					"relative flex-none border-l border-line",
-				inspector.placement === "docked" &&
-					!inspector.pushes &&
-					"absolute inset-y-0 right-0 z-20 border-l border-line shadow-pop",
 				modal("inspector") &&
 					"fixed z-40 border-l border-line shadow-pop motion-safe:animate-in motion-safe:slide-in-from-right motion-safe:duration-150",
 			)}
@@ -946,7 +872,7 @@ export function Shell({
 				viewEntries={inspectorViews[0].menu}
 				onResize={(size) => setSize("inspector", size, true)}
 				onClose={() =>
-					modal("inspector") ? closeSheet() : toggle("inspector", null)
+					modal("inspector") ? closeSheet() : toggle("inspector", "press")
 				}
 			/>
 			<div
@@ -1034,12 +960,8 @@ export function Shell({
 			id: `view-${view.id}`,
 			label: view.title,
 			icon: view.icon ?? PanelLeft,
-			onSelect: () =>
-				pickSidebarView(
-					view.id,
-					root.current?.querySelector<HTMLElement>('[data-slot="top-menu"]') ??
-						null,
-				),
+			shortcut: VIEW_KEYS[view.id],
+			onSelect: () => pickSidebarView(view.id),
 		})),
 		...menuEntries,
 	];
@@ -1057,11 +979,20 @@ export function Shell({
 									label: "Dock",
 									shortcut: TOGGLE_KEYS.dock,
 									checked: sheet === "dock",
-									onCheckedChange: () => toggle("dock", null),
+									onCheckedChange: () => toggle("dock", "press"),
 								},
 							]
 						: []),
 				] as MenuEntry[])
+			: []),
+		...(shown.rail.folded && railFoot.length > 0
+			? [
+					{ type: "separator" as const, id: "sep-foot" },
+					...railFoot.map(({ id, ...action }) => ({
+						...action,
+						id: `foot-${id}`,
+					})),
+				]
 			: []),
 	];
 
@@ -1086,9 +1017,9 @@ export function Shell({
 					project={project}
 					search={search}
 					toggles={toggles}
-					onToggle={(region, from) => toggle(region, from)}
+					onToggle={(region) => toggle(region, "press")}
 					main={shown.main}
-					onMain={setMain}
+					onMain={(main) => showMain(main, "press")}
 					attention={attention}
 					menuEntries={menuEntriesAll}
 					showMenu={shown.rail.folded || (compact && menuEntriesAll.length > 0)}
@@ -1101,7 +1032,7 @@ export function Shell({
 							open={
 								shown.band === "wide" ? stored.sidebarOpen : sheet === "sidebar"
 							}
-							onPick={(view, from) => pickSidebarView(view.id, from)}
+							onPick={(view) => pickSidebarView(view.id)}
 							foot={railFoot}
 						/>
 					)}

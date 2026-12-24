@@ -3,14 +3,18 @@
 // Query: `project` (the project key; default alpha), `hosted` (the regions that have a view, comma separated, from sidebar,
 // inspector, dock and agent; default all), `agent=left`, `canvas=start` (a canvas with no viewer, as Start has), `theme=light|dark`. `window.shellDev` lets a test register and take
 // away the views of a region while the page runs, and read the stored layout.
-import { Settings } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { setThemePreference } from "@/design-system/theme";
 import { Shell } from "../Shell";
 import type { StorageLike } from "../storage";
 import { createViewRegistry, type ViewRegion } from "../views";
-import { registerStandIns, standInStatus, ViewerStandIn } from "./standIns";
+import {
+	RAIL_FOOT,
+	registerStandIns,
+	standInStatus,
+	ViewerStandIn,
+} from "./standIns";
 
 const ALL: ViewRegion[] = ["sidebar", "inspector", "dock", "agent"];
 
@@ -135,15 +139,7 @@ export function ShellPage() {
 						/>
 					)
 				}
-				railFoot={
-					<button
-						type="button"
-						aria-label="Settings"
-						className="inline-flex size-8 items-center justify-center rounded-md text-quiet hover:bg-ink-3 hover:text-chalk"
-					>
-						<Settings aria-hidden className="size-4" />
-					</button>
-				}
+				railFoot={RAIL_FOOT}
 				canvas={
 					query.get("canvas") === "start" ? (
 						<p className="px-(--region-inset) py-3 text-sm text-quiet">

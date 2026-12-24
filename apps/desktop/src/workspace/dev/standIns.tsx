@@ -9,6 +9,7 @@ import {
 	Globe,
 	ListChecks,
 	Search,
+	Settings,
 	ShieldCheck,
 	Wrench,
 } from "lucide-react";
@@ -16,6 +17,7 @@ import { useState } from "react";
 import { cn } from "@/lib/utils";
 import { useShell, ViewerBody } from "../context";
 import { InspectorToggle } from "../InspectorToggle";
+import type { RailAction } from "../Rail";
 import type { StatusItem } from "../StatusBar";
 import type { View, ViewRegion, ViewRegistry } from "../views";
 
@@ -45,6 +47,19 @@ function Lines({ name, count = 40 }: { name: string; count?: number }) {
 		</div>
 	);
 }
+
+/** Settings leaves a trace for the tests. */
+export const RAIL_FOOT: RailAction[] = [
+	{
+		id: "settings",
+		label: "Settings",
+		icon: Settings,
+		shortcut: "Mod+,",
+		onSelect: () => {
+			document.body.dataset.standInAction = "settings";
+		},
+	},
+];
 
 /** A tree with one folder and some resources: opening a resource closes a sheet, expanding the folder does not. */
 function ExplorerStandIn() {
@@ -154,6 +169,7 @@ function AgentStandIn() {
 			<div className="shrink-0 border-t border-line px-(--region-inset) py-2">
 				<textarea
 					aria-label="Stand-in composer"
+					data-initial-focus
 					rows={shown.agent.short ? 1 : 3}
 					className="block w-full resize-none rounded-sm border border-line-2 bg-ink-3 px-2 py-1 text-sm"
 				/>
@@ -227,7 +243,7 @@ export function ViewerStandIn() {
 					data-viewer-scroll
 					className="focus-room h-full overflow-auto px-0"
 				>
-					{/* A control at the viewer's right edge, where the inspector's divider meets it when the inspector pushes. */}
+					{/* A control at the viewer's right edge, where the inspector's divider meets it. */}
 					<div className="px-(--region-inset) flex justify-end py-1">
 						<button type="button" className={CONTROL}>
 							Stand-in viewer control
@@ -299,6 +315,7 @@ const standIns: View[] = [
 		title: "Search",
 		icon: Search,
 		order: 2,
+		startsInField: true,
 		render: () => <SearchStandIn />,
 	},
 	{
@@ -326,6 +343,7 @@ const standIns: View[] = [
 				<div className="px-(--region-inset) py-1.5">
 					<input
 						data-key-scope="terminal"
+						data-initial-focus
 						aria-label="Stand-in terminal"
 						placeholder="Stand-in terminal"
 						className="h-6 w-40 rounded-sm border border-line-2 bg-ink-3 px-1 text-xs"

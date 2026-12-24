@@ -118,28 +118,6 @@ test.describe("toggles for the sidebar, the dock, the inspector and the agent pa
 		});
 	}
 
-	test("the inspector's toggle focuses the viewer's tab group, whether or not the pointer focused the button", async ({
-		page,
-	}) => {
-		await openShell(page, { width: 1360, height: 860 });
-		// Focus is elsewhere: in the agent panel's composer. WebKit does not focus a button that a pointer presses, so the click is
-		// delivered without focusing it.
-		await page.getByLabel("Stand-in composer").focus();
-		await inspectorToggle(page).dispatchEvent("click");
-		await expect(region(page, "inspector")).toBeVisible();
-		await expect(inspectorToggle(page)).toBeFocused();
-		expect(
-			await page.evaluate(() =>
-				Boolean(document.activeElement?.closest("[data-tab-group]")),
-			),
-		).toBe(true);
-		// And closing it does the same.
-		await page.getByLabel("Stand-in composer").focus();
-		await inspectorToggle(page).dispatchEvent("click");
-		await expect(region(page, "inspector")).toBeHidden();
-		await expect(inspectorToggle(page)).toBeFocused();
-	});
-
 	test("with no viewer open the key has nothing to open", async ({ page }) => {
 		await openShell(page, { width: 1360, height: 860, holds: "start" });
 		await expect(inspectorToggle(page)).toHaveCount(0);
@@ -180,20 +158,8 @@ test.describe("toggles for the sidebar, the dock, the inspector and the agent pa
 		expect(await widthOf(page, "agent")).toBe(400);
 	});
 
-	test("the keys work from a text field, and a region that closes with focus in it hands focus to its toggle", async ({
-		page,
-	}) => {
+	test("the keys work from a text field", async ({ page }) => {
 		await openShell(page, { width: 1360, height: 860 });
-		await page.getByLabel("Stand-in composer").focus();
-		await page.keyboard.type("a message");
-		await page.keyboard.press(`${MOD}+Shift+A`);
-		expect(await box(page, "agent")).toBeNull();
-		// Focus is not lost to the page: it is on the button that opened what has closed.
-		await expect(button(page, "Agent panel")).toBeFocused();
-		await page.keyboard.press(`${MOD}+Shift+A`);
-		// What was typed is kept: the region is closed, not gone.
-		await expect(page.getByLabel("Stand-in composer")).toHaveValue("a message");
-		// The search field is a text field too.
 		await page.getByRole("textbox", { name: "Search", exact: true }).focus();
 		await page.keyboard.press(`${MOD}+J`);
 		expect(await box(page, "dock")).not.toBeNull();
@@ -679,6 +645,7 @@ test.describe("868 to 1179: the sidebar is a sheet from the rail", () => {
 		expect(await widthOf(page, "canvas")).toBe(1000 - 48 - 400);
 		await page.keyboard.press("Escape");
 		await expect(sheet(page)).toBeHidden();
+		// The person was on the rail's button, which is not one of the top bar's toggles.
 		await expect(rail(page, "Explorer")).toBeFocused();
 		await expect(rail(page, "Explorer")).toHaveAttribute(
 			"aria-pressed",
@@ -916,11 +883,13 @@ test.describe("below 868: one main region at a time", () => {
 		["inspector", "Inspector"],
 		["dock", "Dock"],
 	] as const) {
-		test(`${name}: a sheet that takes focus, closes on Escape and returns focus to what opened it`, async ({
+		test(`${name}: a sheet that takes focus, closes on Escape and returns focus to where the person was, which is never its toggle`, async ({
 			page,
 		}) => {
 			await openShell(page, sizes);
 			const opener = toggle(page, name);
+			const tool = page.getByRole("button", { name: "Stand-in tool" });
+			await tool.focus();
 			await opener.focus();
 			await page.keyboard.press("Enter");
 			await expect(sheet(page, label)).toBeVisible();
@@ -937,7 +906,7 @@ test.describe("below 868: one main region at a time", () => {
 			expect(await widthOf(page, "canvas")).toBe(780 - 48);
 			await page.keyboard.press("Escape");
 			await expect(sheet(page, label)).toBeHidden();
-			await expect(opener).toBeFocused();
+			await expect(tool).toBeFocused();
 			await expect(opener).toHaveAttribute("aria-pressed", "false");
 			// The sheet's own close button does the same.
 			await opener.click();
@@ -946,7 +915,7 @@ test.describe("below 868: one main region at a time", () => {
 				.getByRole("button", { name: `Close ${label.toLowerCase()}` })
 				.click();
 			await expect(sheet(page, label)).toBeHidden();
-			await expect(opener).toBeFocused();
+			await expect(tool).toBeFocused();
 		});
 	}
 
@@ -1064,9 +1033,10 @@ test.describe("below 720: the rail folds into a menu button", () => {
 		const menu = page.getByRole("menu", { name: "Menu" });
 		await expect(menu).toBeVisible();
 		await expect(menu.getByRole("menuitem")).toHaveText([
-			"Explorer",
-			"Tools",
-			"Search",
+			/^Explorer/,
+			/^Tools/,
+			/^Search/,
+			/^Settings/,
 		]);
 		await menu.getByRole("menuitem", { name: "Tools" }).click();
 		const sheet = page.getByRole("dialog", { name: "Sidebar", exact: true });
@@ -1125,50 +1095,25 @@ test.describe("the inspector's sheet is limited to the window", () => {
 	});
 });
 
-test.describe("the inspector over the viewer's body", () => {
-	test("it takes focus, has a close button, closes with Escape and returns focus to its toggle", async ({
+test.describe("the inspector beside the viewer's body", () => {
+	test("it has a close button, and Escape in it closes nothing", async ({
 		page,
 	}) => {
 		await openShell(page, { width: 1280, height: 800 });
 		const inspector = region(page, "inspector");
 		await toggle(page, "inspector").click();
 		await expect(inspector).toBeVisible();
-		await expect(inspector).toHaveAttribute("data-over", "true");
-		await expect(
-			page.getByRole("button", { name: "Stand-in inspector control" }),
-		).toBeFocused();
+		await inspector
+			.getByRole("button", { name: "Stand-in inspector control" })
+			.focus();
 		await page.keyboard.press("Escape");
+		await expect(inspector).toBeVisible();
+		await inspector.getByRole("button", { name: "Close inspector" }).click();
 		await expect(inspector).toBeHidden();
-		await expect(toggle(page, "inspector")).toBeFocused();
 		await expect(toggle(page, "inspector")).toHaveAttribute(
 			"aria-pressed",
 			"false",
 		);
-		// The close button.
-		await toggle(page, "inspector").click();
-		await expect(inspector).toBeVisible();
-		await inspector.getByRole("button", { name: "Close inspector" }).click();
-		await expect(inspector).toBeHidden();
-		await expect(toggle(page, "inspector")).toBeFocused();
-		// The key, with the keyboard alone.
-		await page.keyboard.press(`${MOD}+I`);
-		await expect(
-			page.getByRole("button", { name: "Stand-in inspector control" }),
-		).toBeFocused();
-		await page.keyboard.press(`${MOD}+I`);
-		await expect(inspector).toBeHidden();
-		await expect(toggle(page, "inspector")).toBeFocused();
-	});
-
-	test("beside the viewer, it takes no focus", async ({ page }) => {
-		await openShell(page, { width: 1360, height: 860 });
-		await toggle(page, "inspector").click();
-		await expect(region(page, "inspector")).toBeVisible();
-		await expect(region(page, "inspector")).not.toHaveAttribute(
-			"data-over",
-			/.*/,
-		);
-		await expect(toggle(page, "inspector")).toBeFocused();
 	});
 
 	test("it is a divider's neighbour, 260 to 420 wide", async ({ page }) => {

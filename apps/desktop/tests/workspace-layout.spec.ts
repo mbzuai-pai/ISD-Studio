@@ -1,11 +1,17 @@
 import { expect, test } from "@playwright/test";
-import { reachesStudio, SHELL_KEYS, TOGGLE_KEYS } from "../src/workspace/keys";
+import {
+	reachesStudio,
+	SHELL_KEYS,
+	TOGGLE_KEYS,
+	VIEW_KEYS,
+} from "../src/workspace/keys";
 import {
 	BREAKPOINTS,
 	DEFAULT_LAYOUT,
 	f6Order,
 	HEIGHTS,
 	type Hosted,
+	inspectorIn,
 	NOTHING_HOSTED,
 	nextRegion,
 	normalized,
@@ -54,7 +60,7 @@ function memory(): StorageLike & { map: Map<string, string> } {
 }
 
 test.describe("the five windows of the table", () => {
-	test("1360 × 860, the new default: wide, canvas 664, and the inspector pushes: the canvas keeps 364 beside it", () => {
+	test("1360 × 860, the new default: wide, canvas 664, and the inspector stands beside 364 px of the viewer", () => {
 		const shown = at(1360, 860, { inspectorOpen: true });
 		expect(shown.band).toBe("wide");
 		expect(shown.rail.width).toBe(48);
@@ -63,21 +69,17 @@ test.describe("the five windows of the table", () => {
 		expect(shown.canvas.width).toBe(664);
 		expect(shown.inspector).toMatchObject({
 			placement: "docked",
-			pushes: true,
 			width: 300,
 		});
 		expect(shown.viewerWidth).toBe(364);
 	});
 
-	test("1280 × 800: wide, canvas 584, and the inspector opens over the viewer's body", () => {
+	test("1280 × 800: wide, canvas 584, and the inspector stands beside 284 px of the viewer", () => {
 		const shown = at(1280, 800, { inspectorOpen: true });
 		expect(shown.band).toBe("wide");
 		expect(shown.canvas.width).toBe(584);
-		expect(shown.inspector).toMatchObject({
-			placement: "docked",
-			pushes: false,
-		});
-		expect(shown.viewerWidth).toBe(584);
+		expect(shown.inspector).toMatchObject({ placement: "docked", width: 300 });
+		expect(shown.viewerWidth).toBe(284);
 	});
 
 	test("960 × 1080, half of a 1920 screen: medium, the sidebar a sheet, canvas 512, agent panel 400", () => {
@@ -316,43 +318,49 @@ test.describe("every boundary", () => {
 		});
 	});
 
-	test("the inspector pushes while the canvas keeps 360 beside it and not a pixel less", () => {
-		// 960: canvas 512; a 152 px inspector is not offered, so find the window where canvas − 300 is 360.
-		const exact = at(1360 - 4, 860, { inspectorOpen: true });
-		expect(exact.canvas.width).toBe(660);
-		expect(exact.viewerWidth).toBe(360);
-		expect(exact.inspector.pushes).toBe(true);
-		const less = at(1360 - 5, 860, { inspectorOpen: true });
-		expect(less.canvas.width).toBe(659);
-		expect(less.inspector.pushes).toBe(false);
-		expect(less.viewerWidth).toBe(659);
+	test("the inspector keeps its width while the viewer has 280 px beside it, then narrows to 260, and then the viewer gives", () => {
+		const wide = (group: number, stored = 300) =>
+			inspectorIn(group, stored).width;
+		expect(wide(580)).toBe(300);
+		expect(wide(579)).toBe(299);
+		expect(wide(540)).toBe(260);
+		expect(wide(480)).toBe(260);
+		expect(wide(700, 420)).toBe(420);
+		expect(wide(699, 420)).toBe(419);
+		// What its divider can reach is what this window has room for.
+		expect(inspectorIn(584, 300).limits).toEqual({ min: 260, max: 304 });
+		expect(inspectorIn(480, 300).limits).toEqual({ min: 260, max: 260 });
+		expect(inspectorIn(2000, 300).limits).toEqual({ min: 260, max: 420 });
 	});
 
-	test("a split is offered while each of two groups keeps 320 px", () => {
+	test("at every window side by side the inspector is beside the viewer: at least 260 px of it and 220 of the viewer", () => {
+		for (let width = 868; width <= 2000; width += 7)
+			for (const inspectorWidth of [260, 300, 420]) {
+				const shown = at(width, 860, { inspectorOpen: true, inspectorWidth });
+				expect(shown.inspector.placement, `${width}`).toBe("docked");
+				expect(shown.inspector.width, `${width}`).toBeGreaterThanOrEqual(260);
+				expect(shown.viewerWidth, `${width}`).toBeGreaterThanOrEqual(220);
+				expect(shown.viewerWidth + shown.inspector.width, `${width}`).toBe(
+					shown.canvas.width,
+				);
+				// It narrows before the viewer has less than 280.
+				if (shown.viewerWidth < 280)
+					expect(shown.inspector.width, `${width}`).toBe(260);
+			}
+	});
+
+	test("a split is offered at 641 px of canvas and not at 640: each group keeps 320 and the seam is one", () => {
 		expect(at(1360, 860).splitOffered).toBe(true);
 		expect(at(1280, 800).splitOffered).toBe(false);
-		// The inspector that pushes takes from the viewer, so it takes the split too.
-		expect(at(1360, 860, { inspectorOpen: true }).splitOffered).toBe(false);
 		expect(at(720, 900).splitOffered).toBe(true);
-	});
-
-	test("a split is offered at 641 px of viewer and not at 640: each group keeps 320 and the seam is one", () => {
-		// Find the window that gives the viewer exactly 641 px, and the one before it.
-		let width = 1000;
-		while (at(width, 860).viewerWidth < 641) width++;
-		expect(at(width, 860).viewerWidth).toBe(641);
-		expect(at(width, 860).splitOffered).toBe(true);
-		expect(at(width - 1, 860).viewerWidth).toBe(640);
-		expect(at(width - 1, 860).splitOffered).toBe(false);
-		// The same with the inspector pushing: the viewer is what it leaves.
-		let pushed = 1360;
-		while (at(pushed, 860, { inspectorOpen: true }).viewerWidth < 641) pushed++;
-		const there = at(pushed, 860, { inspectorOpen: true });
-		expect(there.viewerWidth).toBe(641);
-		expect(there.splitOffered).toBe(true);
-		expect(at(pushed - 1, 860, { inspectorOpen: true }).splitOffered).toBe(
-			false,
-		);
+		const first = (stored: Partial<StoredLayout>) => {
+			let width = 1000;
+			while (!at(width, 860, stored).splitOffered) width++;
+			return at(width, 860, stored).canvas.width;
+		};
+		expect(first({})).toBe(641);
+		// The group that has the inspector in it keeps 480: the inspector's 260 and 220 of the viewer.
+		expect(first({ inspectorOpen: true })).toBe(320 + 1 + 480);
 	});
 
 	test("the top bar and the status bar change at their widths", () => {
@@ -871,6 +879,9 @@ test.describe("the keys of the shell, registered once with their scope", () => {
 			["dock", "Mod+J"],
 			["inspector", "Mod+I"],
 			["agent", "Mod+Shift+A"],
+			["composer", "Mod+L"],
+			["explorer", "Mod+Shift+E"],
+			["search", "Mod+Shift+F"],
 		]);
 		expect(TOGGLE_KEYS).toEqual({
 			sidebar: "Mod+B",
@@ -878,16 +889,21 @@ test.describe("the keys of the shell, registered once with their scope", () => {
 			inspector: "Mod+I",
 			agent: "Mod+Shift+A",
 		});
+		// The keys on the rail's buttons are those that are registered.
+		for (const [id, keys] of Object.entries(VIEW_KEYS))
+			expect(SHELL_KEYS.find((k) => k.id === id)?.keys).toBe(keys);
 		// No key is registered twice.
 		expect(new Set(SHELL_KEYS.map((k) => k.keys)).size).toBe(SHELL_KEYS.length);
 	});
 
-	test("F6 and every combination of Mod with Shift always reach Studio; the other keys have the studio scope", () => {
+	test("F6 and every combination of Mod with Shift always reach Studio; Mod+L does but for a terminal; the other keys have the studio scope", () => {
 		for (const key of SHELL_KEYS) {
 			const always =
 				key.keys.endsWith("F6") ||
 				(key.keys.split("+").includes("Shift") && key.keys.includes("Mod"));
-			expect(key.scope, key.keys).toBe(always ? "always" : "studio");
+			expect(key.scope, key.keys).toBe(
+				always ? "always" : key.id === "composer" ? "not-terminal" : "studio",
+			);
 		}
 	});
 
@@ -905,6 +921,9 @@ test.describe("the keys of the shell, registered once with their scope", () => {
 			expect(reachesStudio("studio", "editor", platform)).toBe(true);
 			expect(reachesStudio("always", "editor", platform, true)).toBe(true);
 		}
+		expect(reachesStudio("not-terminal", "editor", "other", true)).toBe(true);
+		expect(reachesStudio("not-terminal", "terminal", "mac")).toBe(true);
+		expect(reachesStudio("not-terminal", "terminal", "other")).toBe(false);
 		expect(reachesStudio("studio", "terminal", "mac")).toBe(true);
 		expect(reachesStudio("studio", "terminal", "other")).toBe(false);
 	});

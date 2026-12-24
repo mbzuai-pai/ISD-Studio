@@ -17,6 +17,11 @@ export type View = {
 	icon?: LucideIcon;
 	/** Where it sits among the others of its region, from the first. */
 	order?: number;
+	/**
+	 * The person opens it to type: whenever it is opened the cursor goes into its field, which it marks `data-initial-focus`.
+	 * (The agent panel's view marks its message field, and a view of the dock what is typed in there, if there is such a thing.)
+	 */
+	startsInField?: boolean;
 	/** What it adds to the region's one menu, before the Resize group. A header never has a second "···". */
 	menu?: readonly MenuEntry[];
 	render: () => ReactNode;

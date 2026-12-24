@@ -8,6 +8,11 @@ import type { ToggleState } from "./ToggleButton";
 
 export type SheetName = "sidebar" | "inspector" | "dock";
 export type ToggleRegion = "sidebar" | "dock" | "inspector" | "agent";
+/**
+ * How the person showed or hid a region. A key takes them into the dock and the agent panel, which are opened to type in. A press
+ * on a toggle moves nobody: whoever is typing goes on typing.
+ */
+export type By = "key" | "press";
 
 export type ShellApi = {
 	shown: ShownLayout;
@@ -17,10 +22,13 @@ export type ShellApi = {
 	sheet: SheetName | null;
 	/** Close the sheet, and return focus to what opened it. Expanding a folder or searching in a sheet does not call it. */
 	closeSheet: () => void;
-	/** A resource was opened from a sheet: the sheet closes, and Canvas is shown if Agent was (below 868 px). */
+	/**
+	 * A resource was opened in the canvas: a sheet closes, Canvas is shown if Agent was (below 868 px), and the person goes to the
+	 * viewer. Only a click on a row beside the canvas leaves them on the row, so that the arrow keys go on from there.
+	 */
 	resourceOpened: () => void;
-	/** The same as the region's toggle and its key. `opener` is the control that was pressed, where focus returns to. */
-	toggle: (region: ToggleRegion, opener?: HTMLElement | null) => void;
+	/** The same as the region's key, or as its toggle. */
+	toggle: (region: ToggleRegion, by?: By) => void;
 	/** Whether each region has a view, and whether it is open (a sheet shows as pressed while it is open). */
 	toggles: Record<ToggleRegion, ToggleState>;
 	/** Below 868 px, show Canvas or Agent. */
@@ -42,8 +50,8 @@ export function useShell(): ShellApi {
 }
 
 /**
- * The body of a viewer: the part below its toolbar that shows the data. The inspector is drawn here, beside the body where
- * it pushes it and over it where it does not, so that it sits below the toolbar and above the selection bar.
+ * The body of a viewer: the part below its toolbar that shows the data. The inspector is drawn here, beside the body and never
+ * over it, so that it sits below the toolbar and above the selection bar. Below 868 px it is a sheet.
  *
  * What a viewer draws may run to the body's edges; its text and its outermost controls keep `--region-inset` from them
  * (docs/design/design-system.md, section 4, "One grid for every region"), which also keeps them clear of a divider there.

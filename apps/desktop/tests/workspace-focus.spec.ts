@@ -126,7 +126,7 @@ const menuOf = (page: Page, name: string) =>
 	page.getByRole("button", { name, exact: true });
 
 test.describe("focus is never left on the page, nor on a control that is no longer drawn", () => {
-	test("1. a sidebar sheet is open at 1000 px with the sidebar stored closed, and the window grows to 1300", async ({
+	test("1. a sidebar sheet is open at 1000 px with the sidebar stored closed, and the window grows to 1300: the sidebar stays, with the person in it", async ({
 		page,
 	}) => {
 		await openShell(page, {
@@ -139,26 +139,30 @@ test.describe("focus is never left on the page, nor on a control that is no long
 		await page.keyboard.press(`${MOD}+B`);
 		await settle(page);
 		await expect(region(page, "sidebar")).toBeVisible();
-		expect((await where(page)).region).toBe("sidebar");
+		const at = await where(page);
+		expect(at.region).toBe("sidebar");
 		await resizeTo(page, 1300, 800);
-		await expect(region(page, "sidebar")).toBeHidden();
-		await expectFocusNotLost(page);
+		await expect(region(page, "sidebar")).toBeVisible();
+		await afterTheLook(page);
+		expect(await where(page)).toEqual(at);
 	});
 
 	for (const name of ["inspector", "dock"] as const)
-		test(`2. the ${name}'s sheet is open at 700 px with the ${name} stored closed, and the window grows to 1000`, async ({
+		test(`2. the ${name}'s sheet is open at 700 px with the ${name} stored closed, and the window grows to 1000: it stays, with the person in it`, async ({
 			page,
 		}) => {
 			await openShell(page, { width: 700, height: 800 });
 			await toggle(page, name).first().click();
 			await settle(page);
 			await expect(region(page, name)).toBeVisible();
-			await expect(region(page, name)).toBeVisible();
 			await focusFirstIn(page, name);
-			expect((await where(page)).region).toBe(name);
+			const at = await where(page);
+			expect(at.region).toBe(name);
 			await resizeTo(page, 1000, 800);
-			await expect(region(page, name)).toBeHidden();
-			await expectFocusNotLost(page);
+			await expect(region(page, name)).toBeVisible();
+			await expect(page.locator("[data-slot=scrim]")).toHaveCount(0);
+			await afterTheLook(page);
+			expect(await where(page)).toEqual(at);
 		});
 
 	test("3. focus is on the docked sidebar's menu at 1300 px, and the window shrinks to 1000", async ({
@@ -172,19 +176,7 @@ test.describe("focus is never left on the page, nor on a control that is no long
 		await expectFocusNotLost(page);
 	});
 
-	test("4. focus is in the agent panel's composer at 1000 px, and the window shrinks to 700 with Canvas shown", async ({
-		page,
-	}) => {
-		await openShell(page, { width: 1000, height: 800 });
-		await page.getByLabel("Stand-in composer").focus();
-		expect((await where(page)).region).toBe("agent");
-		await resizeTo(page, 700, 800);
-		await expect(region(page, "agent")).toBeHidden();
-		await expectFocusNotLost(page);
-		expect((await where(page)).region).toBe("canvas");
-	});
-
-	test("5. below 868 px, focus in the canvas and Mod+Shift+A: focus lands in the agent panel, as F6 would", async ({
+	test("5. below 868 px, focus in the canvas and Mod+Shift+A: focus lands in the message field, and comes back to where it was", async ({
 		page,
 	}) => {
 		await openShell(page, { width: 700, height: 800 });
@@ -270,12 +262,12 @@ test.describe("focus is never left on the page, nor on a control that is no long
 		page,
 	}) => {
 		await openShell(page, { width: 1360, height: 860 });
-		await page.getByLabel("Stand-in composer").focus();
+		await page.getByRole("button", { name: "Resource 2", exact: true }).focus();
 		await clickOnNothing(page);
+		await resizeTo(page, 1300, 800);
+		// And then the control that had it goes with its region: it is not looked for.
 		await resizeTo(page, 1000, 800);
-		// And then the control that had it goes with its panel: it is not looked for.
-		await resizeTo(page, 700, 800);
-		await expect(region(page, "agent")).toBeHidden();
+		await expect(region(page, "sidebar")).toBeHidden();
 		await afterTheLook(page);
 		expect((await where(page)).page).toBe(true);
 	});
@@ -284,11 +276,14 @@ test.describe("focus is never left on the page, nor on a control that is no long
 		page,
 	}) => {
 		for (const how of ["blurred itself", "a slow press"]) {
-			await openShell(page, { width: 1000, height: 800 });
-			const composer = page.getByLabel("Stand-in composer");
-			await composer.focus();
+			await openShell(page, { width: 1300, height: 800 });
+			const row = page.getByRole("button", {
+				name: "Resource 2",
+				exact: true,
+			});
+			await row.focus();
 			if (how === "blurred itself")
-				await composer.evaluate((el) => (el as HTMLElement).blur());
+				await row.evaluate((el) => (el as HTMLElement).blur());
 			else
 				await page.evaluate(() =>
 					document.addEventListener("mousedown", () => {
@@ -297,33 +292,32 @@ test.describe("focus is never left on the page, nor on a control that is no long
 					}),
 				);
 			await clickOnNothing(page);
-			await resizeTo(page, 700, 800);
-			await expect(region(page, "agent")).toBeHidden();
+			await resizeTo(page, 1000, 800);
+			await expect(region(page, "sidebar")).toBeHidden();
 			await afterTheLook(page);
 			expect((await where(page)).page, how).toBe(true);
 		}
 	});
 
-	test("a sheet that its window takes away gives focus to the button of the rail that opened it", async ({
+	test("a region that goes gives focus to where the person was before they came into it, and before that", async ({
 		page,
 	}) => {
-		await openShell(page, {
-			width: 1000,
-			height: 800,
-			stored: { [layoutKey("alpha")]: { version: 1, sidebarOpen: false } },
-		});
-		// Something in the canvas was used last: that is not where focus goes.
-		await page.getByRole("button", { name: "Stand-in tool" }).focus();
-		const explorer = page.getByRole("button", {
-			name: "Explorer",
-			exact: true,
-		});
-		await explorer.click();
-		await expect(region(page, "sidebar")).toBeVisible();
-		await focusFirstIn(page, "sidebar");
-		await resizeTo(page, 1300, 800);
-		await expect(region(page, "sidebar")).toBeHidden();
-		await expect(explorer).toBeFocused();
+		await openShell(page, { width: 1360, height: 860 });
+		const tool = page.getByRole("button", { name: "Stand-in tool" });
+		await tool.focus();
+		await page.keyboard.press(`${MOD}+J`);
+		await expect.poll(async () => (await where(page)).region).toBe("dock");
+		await page.getByRole("button", { name: "Resource 2", exact: true }).focus();
+		// The sidebar is not drawn at 1000: back to the dock's tab, which is.
+		await resizeTo(page, 1000, 860);
+		await expect.poll(async () => (await where(page)).region).toBe("dock");
+		await resizeTo(page, 1360, 860);
+		await page.getByRole("button", { name: "Resource 2", exact: true }).focus();
+		await page.keyboard.press(`${MOD}+J`);
+		await expect(region(page, "dock")).toBeHidden();
+		// Now the dock is not, but where the person was before the dock is.
+		await resizeTo(page, 1000, 860);
+		await expect(tool).toBeFocused();
 	});
 });
 
@@ -669,7 +663,7 @@ test.describe("where focus stays and where it lands", () => {
 		await page.keyboard.press("F6");
 		await page.keyboard.press("Escape");
 		await expect(region(page, "dock")).toBeHidden();
-		await expect(toggle(page, "dock").first()).toBeFocused();
+		await expectFocusOnItself(page, "canvas");
 	});
 
 	test("a sheet that closes gives focus back to what opened it, without scrolling the viewer that holds it", async ({
@@ -703,60 +697,6 @@ test.describe("where focus stays and where it lands", () => {
 		await expectFocusOnItself(page, "sidebar");
 	});
 
-	test("opening a resource in the sidebar beside the canvas leaves focus on its row", async ({
-		page,
-	}) => {
-		await openShell(page, { width: 1360, height: 860 });
-		const row = page.getByRole("button", { name: "Resource 2", exact: true });
-		await row.focus();
-		await page.keyboard.press("Enter");
-		await expect(page.locator("[data-opened]")).toHaveText(
-			"Opened: Resource 2",
-		);
-		await afterTheLook(page);
-		await expect(row).toBeFocused();
-	});
-
-	test("Mod+I closes the inspector over the viewer from elsewhere, and focus stays where the person is typing", async ({
-		page,
-	}) => {
-		await openShell(page, {
-			width: 1280,
-			height: 800,
-			stored: { [layoutKey("alpha")]: { version: 1, sidebarView: "search" } },
-		});
-		const search = page.getByLabel("Search the project");
-		await search.focus();
-		await page.keyboard.type("Match 1");
-		await page.keyboard.press(`${MOD}+I`);
-		await expect(region(page, "inspector")).toBeVisible();
-		// It lies over the viewer's body, and then it takes focus.
-		await expect(region(page, "inspector")).toHaveAttribute(
-			"data-over",
-			"true",
-		);
-		await expect.poll(async () => (await where(page)).region).toBe("inspector");
-		// The person goes back to the field and closes it by its key.
-		await search.focus();
-		await page.keyboard.press(`${MOD}+I`);
-		await expect(region(page, "inspector")).toBeHidden();
-		await expect(search).toBeFocused();
-		await expect(search).toHaveValue("Match 1");
-	});
-
-	test("Mod+I from inside the inspector that lies over the viewer hands focus to its toggle", async ({
-		page,
-	}) => {
-		await openShell(page, { width: 1280, height: 800 });
-		await page.keyboard.press(`${MOD}+I`);
-		await expect.poll(async () => (await where(page)).region).toBe("inspector");
-		await page.keyboard.press(`${MOD}+I`);
-		await expect(region(page, "inspector")).toBeHidden();
-		await expect(
-			page.locator('[data-tab-group] [data-toggle="inspector"]'),
-		).toBeFocused();
-	});
-
 	test("a sheet that is always a sheet keeps where the list was scrolled to, and the last control used in it", async ({
 		page,
 	}) => {
@@ -783,26 +723,6 @@ test.describe("where focus stays and where it lands", () => {
 		await expect(region(page, "sidebar")).toBeVisible();
 		expect(await body.evaluate((el) => el.scrollTop)).toBe(at);
 		await expect(row).toBeFocused();
-	});
-
-	test("Escape pressed elsewhere does not close the inspector that lies over the viewer", async ({
-		page,
-	}) => {
-		await openShell(page, { width: 1280, height: 800 });
-		await page.keyboard.press(`${MOD}+I`);
-		await expect(region(page, "inspector")).toBeVisible();
-		await page
-			.getByRole("button", { name: "Sidebar menu", exact: true })
-			.focus();
-		await page.keyboard.press("Escape");
-		await expect(region(page, "inspector")).toBeVisible();
-		// From inside it, Escape closes it and focus goes to the toggle that opened it.
-		await region(page, "inspector").locator("button").first().focus();
-		await page.keyboard.press("Escape");
-		await expect(region(page, "inspector")).toBeHidden();
-		await expect(
-			page.locator('[data-tab-group] [data-toggle="inspector"]'),
-		).toBeFocused();
 	});
 });
 
@@ -843,26 +763,12 @@ test.describe("focus is looked for again where nothing tells the frame that it w
 			await expectFocusOnItself(page, "sidebar");
 		});
 
-		test("1. a sheet that its window takes away", async ({ page }) => {
-			await openShell(page, {
-				width: 1000,
-				height: 800,
-				stored: { [layoutKey("alpha")]: { version: 1, sidebarOpen: false } },
-			});
-			await page.keyboard.press(`${MOD}+B`);
-			await settle(page);
-			expect((await where(page)).region).toBe("sidebar");
-			await resizeTo(page, 1300, 800);
+		test("3. the sidebar that goes with the window", async ({ page }) => {
+			await openShell(page, { width: 1300, height: 800 });
+			await menuOf(page, "Sidebar menu").focus();
+			await resizeTo(page, 1000, 800);
 			await expect(region(page, "sidebar")).toBeHidden();
-			await expectFocusNotLost(page);
-		});
-
-		test("4. the agent panel that goes with the window", async ({ page }) => {
-			await openShell(page, { width: 1000, height: 800 });
-			await page.getByLabel("Stand-in composer").focus();
-			await resizeTo(page, 700, 800);
-			await expectFocusNotLost(page);
-			expect((await where(page)).region).toBe("canvas");
+			await expectFocusOnItself(page, "canvas");
 		});
 
 		test("6b. the status bar's More is open at 330 px and the window grows to 1400", async ({

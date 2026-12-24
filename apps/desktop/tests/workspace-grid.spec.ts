@@ -60,10 +60,10 @@ async function wrong(page: Page): Promise<string[]> {
 	const regions = (await gridOf(page)).filter((r) => r.name !== "rail");
 	expect(regions.length).toBeGreaterThanOrEqual(3);
 	const inspector = await box(page, "inspector");
-	const pushes =
+	const beside =
 		inspector !== null &&
 		(await region(page, "inspector").evaluate(
-			(el) => !el.matches('[data-over], [role="dialog"]'),
+			(el) => !el.matches('[role="dialog"]'),
 		));
 
 	// The first rows of the regions side by side end in one line.
@@ -108,13 +108,13 @@ async function wrong(page: Page): Promise<string[]> {
 				if (h.right < SMALL && !near(centre, INSET + SMALL / 2))
 					say(where, `${h.what} has its centre at`, centre, INSET + SMALL / 2);
 			}
-			// Both sides. The status bar ends where its items end; the body of a viewer ends at an inspector that pushes it.
+			// Both sides. The status bar ends where its items end; the body of a viewer ends at the inspector beside it.
 			const left = Math.min(...held.map((h) => h.left));
 			if (!near(left, INSET)) say(where, "it starts at", left, INSET);
 			const right = Math.min(...held.map((h) => h.right));
 			const end =
 				INSET +
-				(pushes && r.name === "canvas" && n === 1
+				(beside && r.name === "canvas" && n === 1
 					? (inspector?.width ?? 0)
 					: 0);
 			if (r.name === "status" ? right < end - 0.5 : !near(right, end))
@@ -130,7 +130,7 @@ async function wrong(page: Page): Promise<string[]> {
 			for (const line of lines.values()) {
 				const first = line.reduce((a, b) => (b.left < a.left ? b : a));
 				// A line that is set to the right starts where it starts.
-				if (first.left < 60 && !near(first.left, INSET))
+				if (first.left < 40 && !near(first.left, INSET))
 					say(where, `${first.what} starts at`, first.left, INSET);
 			}
 			// The words of the header, of the body and of the last row have one left edge.
@@ -171,6 +171,8 @@ for (const { width, height, band } of FIVE_WINDOWS)
  * it is as long as its region, and shows focus on its line.
  */
 async function cutRings(page: Page) {
+	// After a press with a pointer no ring shows until the next key. This one does nothing.
+	await page.keyboard.press("F9");
 	return page.evaluate(() => {
 		const out: string[] = [];
 		let looked = 0;

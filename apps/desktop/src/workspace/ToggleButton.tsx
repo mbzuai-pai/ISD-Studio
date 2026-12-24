@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils";
 import type { ToggleRegion } from "./context";
 import { isSecondClick } from "./doubleClick";
 import { TOGGLE_KEYS } from "./keys";
+import { EDGE_COLUMN } from "./layout";
 
 const toggleInfo = {
 	sidebar: { name: "Sidebar", icon: PanelLeft },
@@ -23,23 +24,32 @@ const toggleInfo = {
 	agent: { name: "Agent panel", icon: MessageSquare },
 } as const;
 
+/** A press takes no focus: whoever is typing goes on typing, and the space bar does not press the button again. */
+export const keepFocus = (event: { preventDefault: () => void }) =>
+	event.preventDefault();
+
 export type ToggleState = { offered: boolean; pressed: boolean };
 
 export function ToggleButton({
 	region,
 	state,
 	onToggle,
+	side = "bottom",
 }: {
 	region: ToggleRegion;
 	state: ToggleState;
-	onToggle: (region: ToggleRegion, opener: HTMLElement) => void;
+	onToggle: (region: ToggleRegion) => void;
+	/** Where its tooltip opens: a tooltip does not lie on another small control. */
+	side?: "top" | "left" | "bottom";
 }) {
 	const { name, icon: Icon } = toggleInfo[region];
 	return (
 		<Tooltip
 			content={name}
 			shortcut={<Kbd>{formatShortcut(TOGGLE_KEYS[region])}</Kbd>}
-			side="bottom"
+			side={side}
+			// Under the top bar stands the last button of a region's first row, at the window's edge: it ends left of that.
+			clearRight={side === "bottom" ? EDGE_COLUMN : undefined}
 		>
 			<button
 				type="button"
@@ -47,8 +57,9 @@ export function ToggleButton({
 				aria-pressed={state.pressed}
 				aria-keyshortcuts={platformKeys(TOGGLE_KEYS[region])}
 				data-toggle={region}
+				onMouseDown={keepFocus}
 				onClick={(event) => {
-					if (!isSecondClick(event)) onToggle(region, event.currentTarget);
+					if (!isSecondClick(event)) onToggle(region);
 				}}
 				className={cn(
 					"relative inline-flex size-7 shrink-0 items-center justify-center rounded-md",

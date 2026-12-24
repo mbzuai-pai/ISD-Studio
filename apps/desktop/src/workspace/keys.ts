@@ -12,7 +12,11 @@ import {
 	parseShortcut,
 } from "@/design-system/shortcuts";
 
-export type KeyScope = "always" | "studio";
+/**
+ * `always`: from everywhere. `not-terminal`: also from an editor that binds it, and from a terminal as the rest. `studio`: not
+ * from an editor that binds it.
+ */
+export type KeyScope = "always" | "not-terminal" | "studio";
 
 /** What has focus, as far as a key is concerned: a view marks its editor or its terminal with `data-key-scope`. */
 export type FocusKind = "editor" | "terminal" | "other";
@@ -23,7 +27,10 @@ export type ShellKeyId =
 	| "sidebar"
 	| "dock"
 	| "inspector"
-	| "agent";
+	| "agent"
+	| "composer"
+	| "explorer"
+	| "search";
 
 export type ShellKey = {
 	id: ShellKeyId;
@@ -39,6 +46,9 @@ export const SHELL_KEYS: readonly ShellKey[] = [
 	{ id: "dock", keys: "Mod+J", scope: "studio" },
 	{ id: "inspector", keys: "Mod+I", scope: "studio" },
 	{ id: "agent", keys: "Mod+Shift+A", scope: "always" },
+	{ id: "composer", keys: "Mod+L", scope: "not-terminal" },
+	{ id: "explorer", keys: "Mod+Shift+E", scope: "always" },
+	{ id: "search", keys: "Mod+Shift+F", scope: "always" },
 ];
 
 /** The toggles' keys, by region. */
@@ -48,6 +58,12 @@ export const TOGGLE_KEYS = {
 	inspector: "Mod+I",
 	agent: "Mod+Shift+A",
 } as const;
+
+/** The keys that go to a view of the sidebar, by the view's id. */
+export const VIEW_KEYS: Partial<Record<string, string>> = {
+	explorer: "Mod+Shift+E",
+	search: "Mod+Shift+F",
+};
 
 /**
  * Whether a key of this scope reaches Studio from where focus is. In an editor a key reaches Studio unless the editor binds it
@@ -60,7 +76,7 @@ export function reachesStudio(
 	bound = false,
 ): boolean {
 	if (scope === "always") return true;
-	if (focus === "editor") return !bound;
+	if (focus === "editor") return scope === "not-terminal" || !bound;
 	if (focus === "terminal") return platform === "mac";
 	return true;
 }

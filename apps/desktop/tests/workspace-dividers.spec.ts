@@ -142,9 +142,7 @@ test.describe("each divider is a focus stop with a role, an orientation, a value
 	}) => {
 		await openAll(page);
 		const seen: string[] = [];
-		await page.evaluate(() =>
-			(document.activeElement as HTMLElement | null)?.blur(),
-		);
+		await page.getByRole("button", { name: "Project alpha" }).focus();
 		// Walk the page with Tab and record what is focused, in the region it is in.
 		for (let i = 0; i < 300 && !seen.includes("status"); i++) {
 			await page.keyboard.press("Tab");
@@ -548,7 +546,7 @@ for (const [width, height] of [
 	[960, 1080],
 	[900, 640],
 ])
-	test(`nothing covers a divider's grab area at ${width} × ${height}, an inspector that lies over the viewer included; only a sheet and its scrim do`, async ({
+	test(`nothing covers a divider's grab area at ${width} × ${height}; only a sheet and its scrim do`, async ({
 		page,
 	}) => {
 		await openAll(page, { width, height });
@@ -840,7 +838,7 @@ test.describe("Escape during a drag puts the size back", () => {
 			await expect(region(page, "inspector")).toBeVisible();
 		});
 
-	test("the Escape is the drag's: an inspector that lies over the viewer stays open; the next Escape closes it", async ({
+	test("the Escape is the drag's: no view hears it, and the next one is heard", async ({
 		page,
 	}) => {
 		await openShell(page, { width: 1280, height: 800 });
@@ -851,7 +849,7 @@ test.describe("Escape during a drag puts the size back", () => {
 		await page.mouse.down();
 		await page.mouse.move(c.x - 20, c.y, { steps: 3 });
 		await page.getByRole("button", { name: "Close inspector" }).focus();
-		// Nor does a view hear of it, which may use Escape for something of its own.
+		// A view may use Escape for something of its own.
 		await page.evaluate(() => {
 			document.addEventListener("keydown", (event) => {
 				document.body.dataset.heard = event.key;
@@ -862,7 +860,7 @@ test.describe("Escape during a drag puts the size back", () => {
 		await expect(page.locator("body")).not.toHaveAttribute("data-heard", /./);
 		await page.mouse.up();
 		await page.keyboard.press("Escape");
-		await expect(region(page, "inspector")).toBeHidden();
+		await expect(page.locator("body")).toHaveAttribute("data-heard", "Escape");
 	});
 });
 

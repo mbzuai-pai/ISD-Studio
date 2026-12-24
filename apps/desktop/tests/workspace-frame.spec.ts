@@ -5,6 +5,7 @@ import { expect, type Page, test } from "@playwright/test";
 import {
 	box,
 	DEV,
+	divider,
 	FIVE_WINDOWS,
 	heightOf,
 	MOD,
@@ -94,56 +95,78 @@ test.describe("the five windows of the table", () => {
 		});
 	}
 
-	test("the inspector pushes at 1360: the canvas keeps 364 beside it", async ({
+	// With the default sizes: the inspector's width and what the viewer keeps.
+	for (const [width, height, wide, viewer] of [
+		[1360, 860, 300, 364],
+		[1280, 800, 300, 284],
+		[960, 1080, 260, 252],
+		[900, 640, 260, 220],
+	])
+		test(`at ${width} × ${height} the inspector stands beside the viewer, below its toolbar, and nothing is covered`, async ({
+			page,
+		}) => {
+			await openShell(page, { width, height });
+			const body = page.locator("[data-viewer-body]");
+			const before = await body.boundingBox();
+			await toggle(page, "inspector").click();
+			const inspector = region(page, "inspector");
+			await expect(inspector).toBeVisible();
+			expect(await body.boundingBox()).toEqual(before);
+			const own = await body.locator("> div").first().boundingBox();
+			const b = await inspector.boundingBox();
+			if (!own || !b || !before) throw new Error("it is not drawn");
+			expect([b.width, own.width]).toEqual([wide, viewer]);
+			expect([own.x + own.width, b.x + b.width, b.y]).toEqual([
+				b.x,
+				before.x + before.width,
+				before.y,
+			]);
+			// The viewer's own control at its right edge is all there.
+			const control = page.getByRole("button", {
+				name: "Stand-in viewer control",
+			});
+			expect(
+				await control.evaluate((el) => {
+					const c = el.getBoundingClientRect();
+					return [c.left + 1, (c.left + c.right) / 2, c.right - 1].every(
+						(x) => document.elementFromPoint(x, (c.top + c.bottom) / 2) === el,
+					);
+				}),
+			).toBe(true);
+			expect(await windowScrolls(page)).toEqual({ x: 0, y: 0 });
+		});
+
+	test("no drag of a divider changes how the inspector stands: it narrows, and the viewer never goes under it", async ({
 		page,
 	}) => {
 		await openShell(page, { width: 1360, height: 860 });
-		const body = page.locator("[data-viewer-body]");
-		const before = (await body.boundingBox())?.width ?? 0;
 		await toggle(page, "inspector").click();
-		await expect(region(page, "inspector")).toBeVisible();
-		// Pushed: the body gives up what the inspector takes.
-		expect((await body.boundingBox())?.width).toBe(before);
-		expect((await body.locator("> div").first().boundingBox())?.width).toBe(
-			before - 300,
-		);
-		expect(664 - 300).toBe(364);
-		await expect(region(page, "inspector")).not.toHaveAttribute(
-			"data-over",
-			/.*/,
-		);
-	});
-
-	test("the inspector opens over the viewer's body at 1280, below the toolbar", async ({
-		page,
-	}) => {
-		await openShell(page, { width: 1280, height: 800 });
 		const body = page.locator("[data-viewer-body]");
-		const before =
-			(await body.locator("> div").first().boundingBox())?.width ?? 0;
-		await toggle(page, "inspector").click();
-		await expect(region(page, "inspector")).toBeVisible();
-		await expect(region(page, "inspector")).toHaveAttribute(
-			"data-over",
-			"true",
-		);
-		// Over: the body keeps its width and the inspector lies on it.
-		expect((await body.locator("> div").first().boundingBox())?.width).toBe(
-			before,
-		);
-		const over = await region(page, "inspector").boundingBox();
-		const bodyBox = await body.boundingBox();
-		expect(over?.y).toBe(bodyBox?.y);
-		expect((over?.x ?? 0) + (over?.width ?? 0)).toBe(
-			(bodyBox?.x ?? 0) + (bodyBox?.width ?? 0),
-		);
-		const toolbar = await page
-			.locator('[data-stand-in="Viewer"] > div')
-			.first()
-			.boundingBox();
-		expect(over?.y).toBeGreaterThanOrEqual(
-			(toolbar?.y ?? 0) + (toolbar?.height ?? 0),
-		);
+		const seen = async () => {
+			const own = await body.locator("> div").first().boundingBox();
+			const b = await region(page, "inspector").boundingBox();
+			if (!own || !b) throw new Error("it is not drawn");
+			expect(own.x + own.width).toBe(b.x);
+			expect(own.width).toBeGreaterThanOrEqual(220);
+			return b.width;
+		};
+		const line = await divider(page, "sidebar").boundingBox();
+		if (!line) throw new Error("no divider");
+		await page.mouse.move(line.x + 4, 400);
+		await page.mouse.down();
+		const widths: number[] = [];
+		for (let x = 0; x <= 200; x += 10) {
+			await page.mouse.move(line.x + 4 + x, 400);
+			widths.push(await seen());
+		}
+		await page.mouse.up();
+		expect(widths[0]).toBe(300);
+		// The canvas ends at its least, 480, and the inspector at its own.
+		expect(widths.at(-1)).toBe(260);
+		expect(widths).toEqual([...widths].sort((a, b) => b - a));
+		// What the person set comes back with the room.
+		await toggle(page, "sidebar").click();
+		expect(await seen()).toBe(300);
 	});
 });
 
@@ -294,7 +317,7 @@ test.describe("rules run to the region's edge", () => {
 		// Everything docked: the header of the sidebar, the agent panel, the inspector and the dock, the viewer's toolbar and
 		// selection bar, and the agent's composer.
 		[1360, 860, ["sidebar", "agent", "canvas", "dock", "inspector"], {}],
-		// The inspector over the viewer's body.
+		// The inspector in a narrower canvas.
 		[1280, 800, ["sidebar", "agent", "canvas", "dock", "inspector"], {}],
 		// The sheets of the medium layout.
 		[900, 640, ["agent", "canvas", "dock"], {}],
