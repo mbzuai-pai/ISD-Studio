@@ -617,6 +617,44 @@ def test_a_copy_does_not_register_what_the_original_has_not_yet(
     apart(original, other)
 
 
+@pytest.mark.parametrize("step", ["renamed", "synced"])
+def test_a_copy_made_after_a_migration_keeps_apart_for_the_projects_left(
+    v1: V1Data, parent: Path, tmp_path: Path, step: str
+) -> None:
+    """It carries the value's file. Before: the original's folder for a project that
+    neither had migrated passed for the copy's own."""
+    migrate(v1, parent)  # alpha: the value is made
+    copy = copy_of_the_data_folder(v1, tmp_path / "data-copy")
+    assert folder_value(copy) != folder_value(v1.data_dir)
+    beta = v1.ids["beta"]
+    other: list[Migrated] = []
+
+    def in_copy() -> Migrated:
+        return Migrator(copy, services=list).migrate(beta, parent)
+
+    if step == "renamed":  # finished, with no row in the original's registry
+        crash(v1, parent, step, "beta")
+        other.append(in_copy())
+        original = migrate(v1, parent, "beta")
+    else:
+
+        def hook(name: str) -> None:
+            if name == step:
+                other.append(in_copy())
+
+        original = migrate(v1, parent, "beta", hook=hook)
+    assert original.entry.folder != other[0].entry.folder
+    assert original.entry.uuid != other[0].entry.uuid
+
+
+def test_a_data_folder_that_is_renamed_keeps_its_value(
+    private_data_directory: Path, tmp_path: Path
+) -> None:
+    first = folder_value(private_data_directory)
+    moved = private_data_directory.rename(tmp_path / "moved")
+    assert folder_value(moved) == first
+
+
 def test_the_value_of_a_data_folder_is_made_once_and_a_damaged_one_again(
     private_data_directory: Path,
 ) -> None:
@@ -624,7 +662,16 @@ def test_the_value_of_a_data_folder_is_made_once_and_a_damaged_one_again(
     first = folder_value(private_data_directory)
     assert len(first) == 32 and folder_value(private_data_directory) == first
     assert json.loads(path.read_text())["value"] == first
-    for damaged in ("", "{", "[]", "{}", '{"value": 7}', '{"value": ""}'):
+    here = private_data_directory.stat().st_ino
+    for damaged in (
+        "",
+        "{",
+        "[]",
+        "{}",
+        '{"value": "a"}',
+        f'{{"value": 7, "folder": {here}}}',
+        f'{{"value": "", "folder": {here}}}',
+    ):
         path.write_text(damaged)
         again = folder_value(private_data_directory)
         assert len(again) == 32 and again != first
@@ -720,14 +767,14 @@ Migrator(Path(sys.argv[1]), hook=hook).migrate(int(sys.argv[2]), Path(sys.argv[4
 """
 
 
-def crash(v1: V1Data, parent: Path, step: str) -> None:
+def crash(v1: V1Data, parent: Path, step: str, name: str = "alpha") -> None:
     child = subprocess.run(
         [
             sys.executable,
             "-c",
             CHILD,
             str(v1.data_dir),
-            str(v1.ids["alpha"]),
+            str(v1.ids[name]),
             step,
             str(parent),
         ],

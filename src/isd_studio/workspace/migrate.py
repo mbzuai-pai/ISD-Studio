@@ -35,7 +35,8 @@ marker that names this installation, this data folder and the project), finds a 
 or builds again. Two data folders of one account may migrate into one parent, each with a
 project of the same number, and neither touches the other's folders. A copy of a data folder
 carries the installation ID, so the marker also holds a value made once for a data folder,
-in ``migration/folder.json``, when the folder first migrates anything.
+in ``migration/folder.json``, when the folder first migrates anything, and made anew by a
+copy of it.
 Nothing is deleted that migration did not make, and a folder with a name migration might
 have chosen that holds something else is left alone: another name is chosen.
 
@@ -1066,9 +1067,10 @@ def _data_folder_value(data_dir: Path, wait: float) -> str:
     """A value made once for this data folder, which the markers of its migrations hold.
 
     A copy of a data folder carries the installation ID, so the ID cannot keep the two
-    apart. A copy made before this value was made does not carry the value either, and gets
-    its own. The value is made when the folder first migrates anything, under a lock of its
-    own, because two projects can be migrated at once.
+    apart. The value is made when the folder first migrates anything, under a lock of its
+    own, because two projects can be migrated at once. It is kept with the number of the
+    folder it was made in (the inode), which a copy does not have: a copy made after a
+    migration carries the file, has projects left to migrate, and gets a value of its own.
     """
     path = data_dir / LOCK_FOLDER / FOLDER_VALUE
     lock = FileLock(data_dir / LOCK_FOLDER / _FOLDER_LOCK)
@@ -1080,17 +1082,19 @@ def _data_folder_value(data_dir: Path, wait: float) -> str:
             "moment"
         ) from exc
     try:
+        here = data_dir.stat().st_ino
         try:
-            value = json.loads(path.read_text(encoding="utf-8"))["value"]
+            kept = json.loads(path.read_text(encoding="utf-8"))
+            value = kept["value"] if kept["folder"] == here else None
         except (FileNotFoundError, ValueError, KeyError, TypeError):
-            # Not made yet, or damaged: with a new one, what a killed run left is only not
-            # recognised any more, and is left alone.
+            # Not made yet, or damaged. With a new one, what a killed run left is only
+            # not recognised any more, and is left alone.
             value = None
         if not isinstance(value, str) or not value:
             value = secrets.token_hex(16)
             part = path.with_name(path.name + ".part")
             with part.open("w", encoding="utf-8") as stream:
-                json.dump({"format": 1, "value": value}, stream)
+                json.dump({"format": 1, "value": value, "folder": here}, stream)
                 stream.flush()
                 os.fsync(stream.fileno())
             os.replace(part, path)
