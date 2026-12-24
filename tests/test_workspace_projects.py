@@ -235,6 +235,39 @@ def test_a_folder_that_is_not_there_is_refused(projects: Projects, work: Path) -
     assert projects.entries() == [] and not (work / "missing").exists()
 
 
+def test_a_new_project_needs_a_parent_that_is_there(
+    projects: Projects, work: Path
+) -> None:
+    (work / "file").write_text("x")
+    for parent, code in (
+        (work / "no" / "such", "parent_missing"),
+        (work / "file", "folder_is_a_file"),
+    ):
+        with pytest.raises(ProjectError) as refused:
+            projects.create("Thesis", parent)
+        assert refused.value.code == code
+    assert projects.entries() == [] and not (work / "no").exists()
+
+
+@pytest.mark.skipif(
+    os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    reason="needs an account that permissions apply to",
+)
+def test_a_new_project_needs_a_parent_it_can_write(
+    projects: Projects, work: Path
+) -> None:
+    parent = work / "locked"
+    parent.mkdir()
+    parent.chmod(0o555)
+    try:
+        with pytest.raises(ProjectError) as refused:
+            projects.create("Thesis", parent)
+    finally:
+        parent.chmod(0o755)
+    assert refused.value.code == "parent_not_writable"
+    assert projects.entries() == [] and list(parent.iterdir()) == []
+
+
 def test_a_project_json_that_cannot_be_read_is_refused_and_left_alone(
     projects: Projects, work: Path
 ) -> None:
