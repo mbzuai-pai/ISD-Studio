@@ -1320,6 +1320,58 @@ def test_a_disk_that_cannot_take_the_private_copy_is_the_same_error(
             migrate(v1, parent)
     assert isinstance(raised.value.__cause__, OSError)
     nothing_was_made(v1, parent)
+    # The private copy is on the data folder's disk. Before: the advice was to free space
+    # for, or to move, the projects, and neither helps.
+    message = str(raised.value)
+    assert f"disk of Studio's data folder, {v1.data_dir}" in message
+    assert "choose another folder" not in message
+
+
+def a_full_database() -> sqlite3.OperationalError:
+    """SQLite's own error for a database that cannot grow."""
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.execute("CREATE TABLE t(x)")
+        db.execute("PRAGMA max_page_count = 1")
+        try:
+            db.execute("INSERT INTO t VALUES (zeroblob(1000000))")
+        except sqlite3.OperationalError as exc:
+            return exc
+    raise AssertionError("the database grew")
+
+
+def test_the_new_store_filling_its_disk_names_the_projects_disk(
+    v1: V1Data, parent: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Before: the message was SQLite's "database or disk is full", and said nothing."""
+
+    def fill(db: sqlite3.Connection, *args: Any) -> None:
+        raise a_full_database()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(migrate_module, "_write_dataset", fill)
+        with pytest.raises(MigrationError, match="no room left") as raised:
+            migrate(v1, parent)
+    message = str(raised.value)
+    assert f"Free some space on the disk of {parent.resolve()}" in message
+    assert str(v1.data_dir) not in message
+    assert isinstance(raised.value.__cause__, OSError)
+    nothing_was_made(v1, parent)
+
+
+def test_a_registry_that_cannot_grow_names_the_data_folders_disk(
+    v1: V1Data, parent: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def full(*args: Any, **kwargs: Any) -> None:
+        raise a_full_database()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Registry, "adopt", full)
+        with pytest.raises(MigrationError, match="no room left") as raised:
+            migrate(v1, parent)
+    message = str(raised.value)
+    assert f"disk of Studio's data folder, {v1.data_dir}" in message
+    assert "choose another folder" not in message
+    assert migrate(v1, parent).created  # the finished folder is registered
 
 
 def test_a_folder_with_too_little_room_is_refused_before_anything_is_written(

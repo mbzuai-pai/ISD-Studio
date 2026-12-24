@@ -151,6 +151,7 @@ LOCK_FOLDER: Final = "migration"
 MARKER: Final = "migrating.json"
 FOLDER_VALUE: Final = "folder.json"  # in ``LOCK_FOLDER``
 _FOLDER_LOCK: Final = "folder.lock"
+_SQLITE_FULL: Final = 13
 _TEMPORARY = re.compile(r"\.isd-migrating-([0-9a-z]{8})-(\d+)-[0-9a-f]{12}")
 _BEFORE_THE_MARKER = frozenset({".isd/.gitignore", ".isd/migrating.json"})
 """The files a ``T`` may hold when it has no readable marker: what migration writes before
@@ -307,7 +308,8 @@ class Migrator:
             ValueError,
         ) as exc:
             raise MigrationError(
-                f"Project {project_id} was not migrated: {_what_failed(exc, parent)}"
+                f"Project {project_id} was not migrated: "
+                + _what_failed(exc, parent, self.data_dir)
             ) from exc
 
     def _run(self, project_id: int, parent: Path) -> Migrated:
@@ -630,6 +632,14 @@ class Migrator:
                 self._step("store_committed")
             finally:
                 store.close()
+        except sqlite3.Error as exc:
+            if _database_full(
+                exc
+            ):  # SQLite's error does not say which disk; this one is
+                raise OSError(
+                    errno.ENOSPC, os.strerror(errno.ENOSPC), str(temp)
+                ) from exc
+            raise
         finally:
             owner.release()
         self._step("store_closed")
@@ -988,7 +998,13 @@ def _megabytes(size: int) -> str:
     return f"{size / 1e6:,.0f} MB" if size >= 1e6 else f"{size / 1e3:,.0f} kB"
 
 
-def _what_failed(exc: BaseException, parent: Path) -> str:
+def _database_full(exc: BaseException) -> bool:
+    """Whether SQLite says that a database could not grow: a full disk, to it."""
+    code = getattr(exc, "sqlite_errorcode", None) or 0
+    return isinstance(exc, sqlite3.Error) and code & 0xFF == _SQLITE_FULL
+
+
+def _what_failed(exc: BaseException, parent: Path, data_dir: Path) -> str:
     """What went wrong, in words that say what to do, for the errors that a full or
     unwritable disk raises; the error's own text for any other."""
     if isinstance(exc, sqlite3.OperationalError) and "locked" in str(exc).lower():
@@ -996,13 +1012,27 @@ def _what_failed(exc: BaseException, parent: Path) -> str:
             "Studio's workspace database is in use by another program for longer than "
             f"migration waits ({exc}). Try again in a moment"
         )
+    data_folder = (
+        f"Free some space on the disk of Studio's data folder, {data_dir}, and use the "
+        "project again"
+    )
+    if _database_full(exc):  # the new project's is not here: the registry's, then
+        return (
+            "there is no room left to write Studio's database: the disk is full or the "
+            f"account's quota is used up. {data_folder}"
+        )
     if isinstance(exc, OSError):
         where = exc.filename or parent
         if exc.errno in (errno.ENOSPC, errno.EDQUOT):
+            advice = (
+                data_folder
+                if Path(where).is_relative_to(data_dir)
+                else f"Free some space on the disk of {parent}, or choose another folder "
+                "for migrated projects, and use the project again"
+            )
             return (
                 f"there is no room left to write {where}: the disk is full or the "
-                f"account's quota is used up. Free some space on the disk of {parent}, or "
-                "choose another folder for migrated projects, and use the project again"
+                f"account's quota is used up. {advice}"
             )
         if exc.errno in (errno.EROFS, errno.EACCES, errno.EPERM):
             return (
