@@ -390,16 +390,41 @@ class StoreInfo:
     writers_from: int
 
 
-def _sha256(path: Path) -> str:
-    """The SHA-256 of a file's bytes."""
+def _read_at(descriptor: int, count: int, offset: int) -> bytes:
+    """``count`` bytes of an open file from ``offset``; fewer only where the file ends.
+
+    The owner reads its database through the one descriptor it keeps for that
+    (:attr:`ProjectStore._file`) and never by opening the file again: on macOS and Linux,
+    closing **any** descriptor of a file drops **every** POSIX lock the process holds on it,
+    SQLite's included (SQLite, "How To Corrupt", 2.2). Windows has no ``pread``, and no such
+    locks: its locks belong to the handle.
+    """
+    parts = []
+    while count > 0:
+        if hasattr(os, "pread"):
+            part = os.pread(descriptor, count, offset)
+        else:
+            os.lseek(descriptor, offset, os.SEEK_SET)
+            part = os.read(descriptor, count)
+        if not part:
+            break
+        parts.append(part)
+        offset += len(part)
+        count -= len(part)
+    return b"".join(parts)
+
+
+def _sha256(descriptor: int) -> str:
+    """The SHA-256 of an open file's bytes."""
     digest = hashlib.sha256()
-    with path.open("rb") as file:
-        for block in iter(lambda: file.read(1 << 20), b""):
-            digest.update(block)
+    offset = 0
+    while block := _read_at(descriptor, 1 << 20, offset):
+        digest.update(block)
+        offset += len(block)
     return digest.hexdigest()
 
 
-def _header_fingerprint(path: Path) -> str:
+def _header_fingerprint(descriptor: int) -> str:
     """What a rollback journal's owner keeps of its file instead of a hash of all of it: the
     file change counter (bytes 24 to 27 of the header), the page count (28 to 31), the size
     of the file and the SHA-256 of page 1. SQLite raises the counter at every commit, so
@@ -422,12 +447,12 @@ def _header_fingerprint(path: Path) -> str:
     prevent; a hash of all of the file would see them, at the price this function was made to
     avoid.
     """
-    with path.open("rb") as file:
-        header = file.read(100)
-        page_size = int.from_bytes(header[16:18], "big")
-        file.seek(0)
-        first = file.read(65536 if page_size == 1 else max(page_size, len(header)))
-        size = os.fstat(file.fileno()).st_size
+    header = _read_at(descriptor, 100, 0)
+    page_size = int.from_bytes(header[16:18], "big")
+    first = _read_at(
+        descriptor, 65536 if page_size == 1 else max(page_size, len(header)), 0
+    )
+    size = os.fstat(descriptor).st_size
     counter = int.from_bytes(header[24:28], "big")
     pages = int.from_bytes(header[28:32], "big")
     return f"{counter}:{pages}:{size}:{hashlib.sha256(first).hexdigest()}"
@@ -879,18 +904,30 @@ class ProjectStore:
         self._log_seen: tuple[bytes, int] | None = (
             None  # which log, how far it was moved
         )
+        self._file: int | None = None
+        """The owner's own descriptor of the database file, for its own reads of it. It is
+        closed after the last connection to the file and never before (:func:`_read_at`)."""
         if db is not None:
-            self._wal_mode = (
-                str(db.execute("PRAGMA journal_mode").fetchone()[0]).lower() == "wal"
-            )
-            self._frame_bytes = (
-                int(db.execute("PRAGMA page_size").fetchone()[0]) + _FRAME_HEADER
-            )
-            self._identity = self._stat_identity()
-            self._remember_the_file()
-            self._wal_identity = self._stat_wal()
-            self._wal_floor = self._wal_size()
-            self._data_version = self._read_data_version()
+            try:
+                self._file = os.open(
+                    self.path, os.O_RDONLY | getattr(os, "O_BINARY", 0)
+                )
+                self._wal_mode = (
+                    str(db.execute("PRAGMA journal_mode").fetchone()[0]).lower()
+                    == "wal"
+                )
+                self._frame_bytes = (
+                    int(db.execute("PRAGMA page_size").fetchone()[0]) + _FRAME_HEADER
+                )
+                self._identity = self._stat_identity()
+                self._remember_the_file()
+                self._wal_identity = self._stat_wal()
+                self._wal_floor = self._wal_size()
+                self._data_version = self._read_data_version()
+            except BaseException:
+                db.close()  # first: see ``_file``
+                self._let_go_of_the_file()
+                raise
 
     # Opening -------------------------------------------------------------------------
 
@@ -1174,7 +1211,16 @@ class ProjectStore:
         self._stamp, self._seal = before, seal
 
     def _read_seal(self) -> str:
-        return _sha256(self.path) if self._wal_mode else _header_fingerprint(self.path)
+        assert self._file is not None  # an owner's
+        return (
+            _sha256(self._file) if self._wal_mode else _header_fingerprint(self._file)
+        )
+
+    def _let_go_of_the_file(self) -> None:
+        """Close the owner's own descriptor. Only after the last connection to the file."""
+        descriptor, self._file = self._file, None
+        if descriptor is not None:
+            os.close(descriptor)
 
     def _stat_wal(self) -> tuple[int, int] | None:
         """Device and inode of the write-ahead log, which is the owner's while it is open."""
@@ -1523,8 +1569,11 @@ class ProjectStore:
                 try:
                     db.close()
                 finally:
-                    if holder is not None:
-                        holder.close()
+                    try:
+                        if holder is not None:
+                            holder.close()
+                    finally:
+                        self._let_go_of_the_file()  # after the last connection
             if replaced:
                 self._set_the_wal_aside(
                     kept, lost=emptied and kept is None, reason=reason

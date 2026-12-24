@@ -1426,14 +1426,14 @@ def count_checkpoints(store: ProjectStore) -> list[str]:
     return asked
 
 
-def count_hashes(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+def count_hashes(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     """Each read of a whole file for its hash that the store makes, from now on."""
     real = store_module._sha256
-    made: list[Path] = []
+    made: list[int] = []
 
-    def counting(path: Path) -> str:
-        made.append(path)
-        return real(path)
+    def counting(descriptor: int) -> str:
+        made.append(descriptor)
+        return real(descriptor)
 
     monkeypatch.setattr(store_module, "_sha256", counting)
     return made
@@ -1812,8 +1812,8 @@ def test_a_rollback_journal_reads_a_page_at_a_commit_and_never_the_whole_file(
         put_a_value(store, number)
         commit_one(store)
     assert hashes == []  # not at open, and not at a commit
-    path = db_path(folder)
-    assert store._seal == store_module._header_fingerprint(path)
+    assert store._file is not None
+    assert store._seal == store_module._header_fingerprint(store._file)
     assert store._stamp == store._stat_stamp()
     assert store.check() is None and store.rev == 30
     store.close()
@@ -2034,6 +2034,13 @@ def test_close_closes_the_connection_whatever_the_check_raises(
     assert not the_log(folder).exists()
 
 
+def fingerprint_of(path: Path) -> str:
+    """The fingerprint of a file that no connection has open: it is opened and closed here,
+    which an owner must not do to its own database."""
+    with path.open("rb") as file:
+        return store_module._header_fingerprint(file.fileno())
+
+
 def test_the_header_fingerprint_is_the_counter_the_page_count_and_the_hash_of_page_1(
     tmp_path: Path,
 ) -> None:
@@ -2044,32 +2051,32 @@ def test_the_header_fingerprint_is_the_counter_the_page_count_and_the_hash_of_pa
     header[28:32] = (3).to_bytes(4, "big")
     path = tmp_path / "file"
     path.write_bytes(header)
-    fingerprint = store_module._header_fingerprint(path)
+    fingerprint = fingerprint_of(path)
     assert fingerprint == (
         f"7:3:{page * 3}:{hashlib.sha256(bytes(header[:page])).hexdigest()}"
     )
     counter = bytearray(header)
     counter[27] = 8  # the counter alone
     path.write_bytes(counter)
-    assert store_module._header_fingerprint(path) != fingerprint
+    assert fingerprint_of(path) != fingerprint
     pages = bytearray(header)
     pages[31] = 4  # the page count alone
     path.write_bytes(pages)
-    assert store_module._header_fingerprint(path) != fingerprint
+    assert fingerprint_of(path) != fingerprint
     first = bytearray(header)
     first[page - 1] = 1  # the last byte of page 1
     path.write_bytes(first)
-    assert store_module._header_fingerprint(path) != fingerprint
+    assert fingerprint_of(path) != fingerprint
     second = bytearray(header)
     second[page] = 1  # page 2: not read, and the limit that the docstring names
     path.write_bytes(second)
-    assert store_module._header_fingerprint(path) == fingerprint
+    assert fingerprint_of(path) == fingerprint
     cut = header[: page * 2]  # the same pages, one fewer
     path.write_bytes(cut)
-    assert store_module._header_fingerprint(path) != fingerprint
+    assert fingerprint_of(path) != fingerprint
     extended = header + bytes(page)  # and one more, of zeros
     path.write_bytes(extended)
-    assert store_module._header_fingerprint(path) != fingerprint
+    assert fingerprint_of(path) != fingerprint
 
 
 def test_the_header_fingerprint_reads_a_page_of_65536_bytes_when_the_header_says_1(
@@ -2079,15 +2086,15 @@ def test_the_header_fingerprint_reads_a_page_of_65536_bytes_when_the_header_says
     header[16:18] = (1).to_bytes(2, "big")  # SQLite writes 65536 as 1
     path = tmp_path / "file"
     path.write_bytes(header)
-    fingerprint = store_module._header_fingerprint(path)
+    fingerprint = fingerprint_of(path)
     inside = bytearray(header)
     inside[65_000] = 1
     path.write_bytes(inside)
-    assert store_module._header_fingerprint(path) != fingerprint
+    assert fingerprint_of(path) != fingerprint
     beyond = bytearray(header)
     beyond[66_000] = 1
     path.write_bytes(beyond)
-    assert store_module._header_fingerprint(path) == fingerprint
+    assert fingerprint_of(path) == fingerprint
 
 
 # The retry that reads the file again, and the file that cannot be read -----------------------
@@ -2144,8 +2151,8 @@ def test_a_file_that_cannot_be_read_is_taken_for_a_replaced_one(
     stat = path.stat()
     os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 5_000_000_000))
 
-    def unreadable(path: Path) -> str:
-        raise PermissionError(13, "Permission denied", str(path))
+    def unreadable(descriptor: int) -> str:
+        raise PermissionError(13, "Permission denied")
 
     monkeypatch.setattr(store_module, "_sha256", unreadable)
     assert store.check() == "replaced"
@@ -2279,8 +2286,8 @@ def test_a_file_that_cannot_be_read_after_a_checkpoint_stops_the_owner(
     store = ProjectStore.open_owner(folder, lock)
     put_a_value(store, 1)
 
-    def unreadable(path: Path) -> str:
-        raise PermissionError(13, "Permission denied", str(path))
+    def unreadable(descriptor: int) -> str:
+        raise PermissionError(13, "Permission denied")
 
     monkeypatch.setattr(store_module, "_sha256", unreadable)
     put_a_value(store, 2)
@@ -2602,10 +2609,10 @@ def an_owner_whose_file_could_not_be_read(
     real = store_module._sha256
     state = {"fail": True}
 
-    def unreadable(file: Path) -> str:
+    def unreadable(descriptor: int) -> str:
         if state["fail"]:
-            raise PermissionError(13, "Permission denied", str(file))
-        return real(file)
+            raise PermissionError(13, "Permission denied")
+        return real(descriptor)
 
     monkeypatch.setattr(store_module, "_sha256", unreadable)
     with pytest.raises(StoreReadOnly, match="cannot be read") as refused:
@@ -2664,24 +2671,26 @@ def test_a_file_found_replaced_at_the_close_is_set_aside_though_it_could_be_read
     os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
     reason="needs an account that permissions bind",
 )
-def test_a_file_that_was_unreadable_by_permission_for_a_moment_is_closed_as_normal(
+def test_a_file_that_is_unreadable_by_permission_for_a_moment_costs_nothing(
     folder: Path, lock: OwnerLock
 ) -> None:
-    """The reviewer's case: ``chmod 000``, a refused write, ``chmod 644``, close."""
+    """The reviewer's case: ``chmod 000``, a write, ``chmod 644``, close. The owner reads its
+    file through the descriptor it opened, so what the account may open meanwhile does not
+    matter to it: the write is made and the close is as normal."""
     owner = ProjectStore.open_owner(folder, lock)
     for _ in range(5):
         commit_one(owner)
     path = db_path(folder)
     path.chmod(0o000)
     try:
-        with pytest.raises(StoreReadOnly, match="cannot be read"):
-            commit_one(owner)
+        commit_one(owner)
+        assert owner.check() is None
     finally:
         path.chmod(0o644)
     owner.close()
     assert not list((folder / ".isd").glob("studio.sqlite3-wal.replaced-*"))
     reopened = ProjectStore.open_owner(folder, lock)
-    assert reopened.rev == 5
+    assert reopened.rev == 6
     reopened.close()
 
 
@@ -3454,3 +3463,125 @@ def test_the_state_is_only_handed_out_with_its_lineage(store: ProjectStore) -> N
     assert not hasattr(ProjectStore, "state")
     snap = store.snapshot()
     assert LINEAGE.fullmatch(snap.lineage) and snap.lineage == store.lineage
+
+
+# SQLite's own lock on the file (part 3 review, M1) ----------------------------------------
+
+_PROBE_THE_LOCK = r"""
+import fcntl, sys
+with open(sys.argv[1], "rb+") as file:
+    try:  # the range SQLite locks SHARED: the 510 bytes after its pending byte
+        fcntl.lockf(file, fcntl.LOCK_EX | fcntl.LOCK_NB, 510, 0x40000002)
+    except OSError:
+        print("locked")
+    else:
+        print("unlocked")
+"""
+
+
+def sqlite_holds_a_lock_on(path: Path) -> bool:
+    """Asked from another process, which is the only one that can tell."""
+    out = subprocess.run(
+        [sys.executable, "-c", _PROBE_THE_LOCK, str(path)],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    ).stdout.strip()
+    assert out in ("locked", "unlocked")
+    return out == "locked"
+
+
+def touch(path: Path) -> None:
+    status = path.stat()
+    os.utime(path, ns=(status.st_atime_ns, status.st_mtime_ns + 5_000_000_000))
+
+
+posix_locks = pytest.mark.skipif(
+    os.name == "nt", reason="POSIX locks: Windows' belong to the handle"
+)
+
+
+@posix_locks
+def test_the_owner_of_a_wal_store_keeps_sqlites_lock_through_every_look_at_the_file(
+    folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Closing any descriptor of a file drops every POSIX lock the process holds on it. The
+    owner hashed its database by opening and closing it, so it held no lock from the moment
+    the project opened, and another program's last close then deleted the log that the owner
+    went on writing into."""
+    monkeypatch.setattr(store_module, "_CHECKPOINT_PAGES", 1)
+    owner = ProjectStore.open_owner(folder, lock)
+    path = db_path(folder)
+    assert sqlite_holds_a_lock_on(path), "after the open"
+    hashes = count_hashes(monkeypatch)
+    put_a_value(owner, 1)  # a checkpoint, and the file hashed again
+    assert hashes and sqlite_holds_a_lock_on(path), "after a commit that checkpoints"
+    touch(path)
+    before = len(hashes)
+    assert owner.check() is None
+    assert len(hashes) > before and sqlite_holds_a_lock_on(path), "after check()"
+    owner.close()
+    assert not sqlite_holds_a_lock_on(path)  # and the probe can say so
+
+
+@posix_locks
+def test_the_owner_of_a_rollback_store_keeps_sqlites_lock_inside_a_write(
+    folder: Path, lock: OwnerLock
+) -> None:
+    """With a rollback journal an idle connection holds no lock. Inside a write it does, and
+    a touched file is read there."""
+    owner = ProjectStore.open_owner(folder, lock, network=True)
+    path = db_path(folder)
+    commit_one(owner)
+    touch(path)
+    with owner.transaction(STUDIO, "files.changed"):
+        assert sqlite_holds_a_lock_on(path)
+    owner.close()
+
+
+OWNER_BESIDE_A_PROGRAM_THAT_READS = r"""
+import os, signal, subprocess, sys
+from pathlib import Path
+from isd_studio.workspace.lock import OwnerLock
+from isd_studio.workspace.store import ProjectStore
+folder = Path(sys.argv[1]); lock = OwnerLock(folder); lock.acquire(port=1)
+store = ProjectStore.open_owner(folder, lock)
+read = (
+    "import sqlite3, sys; db = sqlite3.connect(sys.argv[1]); "
+    "db.execute('SELECT COUNT(*) FROM state').fetchone(); db.close()"
+)
+subprocess.run([sys.executable, "-c", read, str(store.path)], check=True)
+for number in range(3):
+    with store.change_state() as change:
+        change.put(f"k{number}", {"v": number})
+print("acknowledged", flush=True)
+os.kill(os.getpid(), signal.SIGKILL)
+"""
+
+
+@posix_locks
+def test_another_programs_read_costs_no_acknowledged_commit(
+    folder: Path, lock: OwnerLock
+) -> None:
+    """The reviewer's case. A script that opens the database, reads and closes believes it is
+    the last connection when the owner holds no lock: it checkpoints and deletes the log,
+    the owner writes into the deleted file, and a kill then loses what was acknowledged."""
+    first = ProjectStore.open_owner(folder, lock)
+    commit_one(first)
+    first.close()
+    lock.release()
+    owner = subprocess.run(
+        [sys.executable, "-c", OWNER_BESIDE_A_PROGRAM_THAT_READS, str(folder)],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert (owner.returncode, owner.stdout.strip()) == (-9, "acknowledged"), (
+        owner.stderr
+    )
+    lock.acquire(port=2)
+    again = ProjectStore.open_owner(folder, lock)
+    assert sorted(again.snapshot().state) == ["k0", "k1", "k2"]
+    again.close()
