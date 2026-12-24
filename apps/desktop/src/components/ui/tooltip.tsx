@@ -1,5 +1,9 @@
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";
 import * as React from "react";
+import {
+	movedByKey,
+	watchNavigationKeys,
+} from "@/design-system/navigation-key";
 import { cn } from "@/lib/utils";
 
 export const TooltipProvider = TooltipPrimitive.Provider;
@@ -24,6 +28,8 @@ export function TooltipContent({
 			<TooltipPrimitive.Content
 				data-slot="tooltip-content"
 				sideOffset={sideOffset}
+				// Not against the window's edge.
+				collisionPadding={8}
 				className={cn(
 					"z-50 flex max-w-72 items-center gap-2 rounded-md border border-line-2 bg-ink-3 px-2 py-1 text-xs text-chalk shadow-popover",
 					"duration-100 data-[state=delayed-open]:animate-in data-[state=delayed-open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0",
@@ -49,7 +55,10 @@ export type TooltipProps = {
 	disabled?: boolean;
 };
 
-/** A short label on hover and focus, for icon buttons and truncated values. Never the only label. */
+/**
+ * A short label on hover and on focus that a key brought, for icon buttons and truncated values. Never the only label. Focus that
+ * a closing menu, dialog or sheet hands back opens none: it would stay, over whatever is there, until focus moved on.
+ */
 export function Tooltip({
 	content,
 	shortcut,
@@ -67,10 +76,19 @@ export function Tooltip({
 		window.addEventListener("pointerdown", close, true);
 		return () => window.removeEventListener("pointerdown", close, true);
 	}, [open]);
+	React.useEffect(watchNavigationKeys, []);
 	if (disabled) return children;
 	return (
 		<TooltipRoot open={open} onOpenChange={setOpen}>
-			<TooltipTrigger asChild>{children}</TooltipTrigger>
+			<TooltipTrigger
+				asChild
+				onFocus={(event) => {
+					// Radix opens it on any focus, unless the event is marked as dealt with.
+					if (!movedByKey()) event.preventDefault();
+				}}
+			>
+				{children}
+			</TooltipTrigger>
 			<TooltipContent side={side} align={align}>
 				<span>{content}</span>
 				{shortcut}

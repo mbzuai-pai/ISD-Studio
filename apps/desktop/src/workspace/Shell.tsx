@@ -23,9 +23,10 @@ import {
 	type ToggleRegion,
 } from "./context";
 import { Divider } from "./Divider";
+import { useOneClickPerSheet } from "./doubleClick";
 import {
+	boundByEditor,
 	focusKindOf,
-	keysBoundBy,
 	reachesStudio,
 	SHELL_KEYS,
 	TOGGLE_KEYS,
@@ -291,6 +292,8 @@ export function Shell({
 	useEffect(() => {
 		if (sheet && shown[sheet].placement !== "sheet") setSheet(null);
 	}, [sheet, shown]);
+
+	useOneClickPerSheet(sheet);
 
 	const openSheet = useCallback(
 		(name: SheetName, from?: HTMLElement | null) => {
@@ -596,9 +599,7 @@ export function Shell({
 			const focus = focusKindOf(event.target);
 			for (const key of SHELL_KEYS) {
 				if (!matchesShortcut(event, key.keys, platform)) continue;
-				const bound = keysBoundBy(event.target).some((keys) =>
-					matchesShortcut(event, keys, platform),
-				);
+				const bound = boundByEditor(event, platform);
 				if (!reachesStudio(key.scope, focus, platform, bound)) return;
 				if (key.id === "region.next" || key.id === "region.previous") {
 					event.preventDefault();

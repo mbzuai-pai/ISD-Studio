@@ -26,6 +26,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
+import { movedByKey, watchNavigationKeys } from "../navigation-key";
 import { ActorLabel, actorInLine, actorLabel, type ShownActor } from "./actors";
 import { KindIcon, kindWord, type ShownKind } from "./kinds";
 import { ErrorLine, LoadingWord } from "./marks";
@@ -254,40 +255,18 @@ export function PeekCardBody({
 
 const OPEN_DELAY = 260;
 const CLOSE_DELAY = 160;
-/** A key that moves focus counts for 400 ms: focus that arrives later was put there by script (a menu closing). */
-const NAVIGATION_WINDOW = 400;
 /** Focus that scrolls the page: the peek opens once no scroll event has come for this long (and in the end after 800 ms). */
 const SCROLL_REST = 100;
 const SCROLL_REST_MAX = 800;
 /** A pointer that arrives within this long of focus put there by script is the pointer of a menu that has just closed. */
 const AFTER_SCRIPT_FOCUS = 700;
 
-const navigationKeys = new Set([
-	"Tab",
-	"ArrowUp",
-	"ArrowDown",
-	"ArrowLeft",
-	"ArrowRight",
-	"Home",
-	"End",
-	"PageUp",
-	"PageDown",
-]);
-const modifierKeys = new Set(["Shift", "Control", "Alt", "Meta"]);
-
-let lastNavigationKey = Number.NEGATIVE_INFINITY;
 /** Where the pointer last was; and where it was when Escape closed a peek, until it has moved on from there. */
 let pointerAt = { x: Number.NaN, y: Number.NaN };
 let silencedAt: { x: number; y: number } | null = null;
 /** How far the pointer moves before it is a person pointing again (a resting hand moves a pixel or two). */
 const MOVED = 4;
 let trackers = 0;
-function trackKey(event: KeyboardEvent) {
-	if (modifierKeys.has(event.key)) return;
-	lastNavigationKey = navigationKeys.has(event.key)
-		? performance.now()
-		: Number.NEGATIVE_INFINITY;
-}
 function trackPointer(event: PointerEvent) {
 	pointerAt = { x: event.clientX, y: event.clientY };
 	if (
@@ -297,13 +276,12 @@ function trackPointer(event: PointerEvent) {
 		silencedAt = null;
 }
 function trackInput() {
-	if (trackers++ === 0) {
-		window.addEventListener("keydown", trackKey, true);
+	const end = watchNavigationKeys();
+	if (trackers++ === 0)
 		window.addEventListener("pointermove", trackPointer, true);
-	}
 	return () => {
+		end();
 		if (--trackers === 0) {
-			window.removeEventListener("keydown", trackKey, true);
 			window.removeEventListener("pointermove", trackPointer, true);
 			silencedAt = null;
 		}
@@ -615,8 +593,7 @@ export function PeekCard({
 				}}
 				onFocus={(event: React.FocusEvent<HTMLElement>) => {
 					const byKeyboard =
-						performance.now() - lastNavigationKey < NAVIGATION_WINDOW &&
-						event.currentTarget.matches(":focus-visible");
+						movedByKey() && event.currentTarget.matches(":focus-visible");
 					if (byKeyboard) showWhenScrollingRests();
 					else scriptFocusAt.current = performance.now();
 				}}

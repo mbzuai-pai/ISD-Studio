@@ -585,6 +585,19 @@ test.describe("shortcuts", () => {
 			expect(() => parseShortcut(text), text).not.toThrow();
 	});
 
+	test("what names no key is not a shortcut: it would match nothing, without a word", () => {
+		for (const text of [
+			"Cmd+B",
+			"mod+b",
+			"Mod-b",
+			"Mod+B,",
+			"Mod+B,Mod+I",
+			"Mod+f6",
+			"⌘B",
+		])
+			expect(() => parseShortcut(text), text).toThrow(/not the name of a key/);
+	});
+
 	test("no shortcut uses Control and Alt together", () => {
 		expect(() => parseShortcut("Ctrl+Alt+K")).toThrow(/Control and Alt/);
 		expect(() => parseShortcut("Mod+Alt+K")).toThrow(/Control and Alt/);

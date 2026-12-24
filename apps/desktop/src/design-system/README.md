@@ -6,17 +6,18 @@ The tokens, themes and shared focus and keyboard conventions of ISD Studio 2.0. 
 documents disagree, the documents are right. The component kit is still in `src/components` (its
 [README](../components/README.md) stays the reference); the folders move here with the shell (B03).
 
-| File                   | What it holds                                                                                                                                                                     |
-| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tokens.css`           | Every token of the document under its documented name, in the dark and the light theme: colour, the chart, heat and signed-value stops, type, shape, space, elevation and motion. |
-| `focus.css`            | The focus ring of section 8, and `.focus-room` for a part that scrolls or clips.                                                                                                  |
-| `theme.ts`             | `installTheme()`, `setThemePreference()`, `useTheme()`.                                                                                                                           |
-| `focus.ts`             | `focusWithRing`, `focusSettled`, `focusAfterRemoval`, `nextFocusIndex`, `ignoreActivationKeys`.                                                                                   |
-| `shortcuts.ts`         | `parseShortcut`, `matchesShortcut`, `formatShortcut`, `spokenShortcut`.                                                                                                           |
-| `colour.ts`            | WCAG 2 contrast, OKLab distance and colour-vision simulation, for the tests and the token gallery.                                                                                |
-| `TokenGallery.tsx`     | The tokens in both themes side by side: `npm run dev`, then open `/?tokens` (development only).                                                                                   |
-| `components/`          | The first shared components of version 2.0 (below). Nothing in a shipped screen uses them yet.                                                                                    |
-| `ComponentGallery.tsx` | Every component in every state, in a dark and a light panel side by side: `npm run dev`, then open `/?components` (development only).                                             |
+| File                   | What it holds                                                                                                                                                                                      |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tokens.css`           | Every token of the document under its documented name, in the dark and the light theme: colour, the chart, heat and signed-value stops, type, shape, space, elevation and motion.                  |
+| `focus.css`            | The focus ring of section 8, `.focus-room` for a part that scrolls or clips, `.focus-inside` for a control that fills one, and `.frame-text` for the words of the frame, which are not selectable. |
+| `theme.ts`             | `installTheme()`, `setThemePreference()`, `useTheme()`.                                                                                                                                            |
+| `focus.ts`             | `focusWithRing`, `focusSettled`, `focusAfterRemoval`, `nextFocusIndex`, `ignoreActivationKeys`.                                                                                                    |
+| `navigation-key.ts`    | `movedByKey`, `watchNavigationKeys`: whether a key of the person's has just moved focus. A tooltip and a peek open on that focus and on no other.                                                  |
+| `shortcuts.ts`         | `parseShortcut`, `matchesShortcut`, `formatShortcut`, `spokenShortcut`.                                                                                                                            |
+| `colour.ts`            | WCAG 2 contrast, OKLab distance and colour-vision simulation, for the tests and the token gallery.                                                                                                 |
+| `TokenGallery.tsx`     | The tokens in both themes side by side: `npm run dev`, then open `/?tokens` (development only).                                                                                                    |
+| `components/`          | The first shared components of version 2.0 (below). Nothing in a shipped screen uses them yet.                                                                                                     |
+| `ComponentGallery.tsx` | Every component in every state, in a dark and a light panel side by side: `npm run dev`, then open `/?components` (development only).                                                              |
 
 ## Tokens
 

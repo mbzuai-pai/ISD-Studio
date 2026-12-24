@@ -4,9 +4,13 @@
 // "Keys that always reach Studio, also from inside the terminal and the editors: F6, Shift+F6, and every combination of Mod
 // with Shift in this table." Every other key reaches Studio too, except where a code or document editor binds it (Mod+B and
 // Mod+I are bold and italic in a document: the editor names the keys it binds, `data-key-binds="Mod+B Mod+I"` beside its
-// `data-key-scope="editor"`, and every other key reaches Studio from it), and in the terminal, where every other key goes to the shell, except that on
-// macOS the Command combinations stay Studio's since a shell does not use them.
-import type { Platform } from "@/design-system/shortcuts";
+// `data-key-scope="editor"`, and every other key reaches Studio from it), and in the terminal, where every other key goes to the
+// shell, except that on macOS the Command combinations stay Studio's since a shell does not use them.
+import {
+	matchesShortcut,
+	type Platform,
+	parseShortcut,
+} from "@/design-system/shortcuts";
 
 export type KeyScope = "always" | "studio";
 
@@ -47,16 +51,16 @@ export const TOGGLE_KEYS = {
 
 /**
  * Whether a key of this scope reaches Studio from where focus is. In an editor a key reaches Studio unless the editor binds it
- * (`boundByEditor`); in a terminal every other key goes to the shell, except the Command combinations on macOS.
+ * (`bound`); in a terminal every other key goes to the shell, except the Command combinations on macOS.
  */
 export function reachesStudio(
 	scope: KeyScope,
 	focus: FocusKind,
 	platform: Platform,
-	boundByEditor = false,
+	bound = false,
 ): boolean {
 	if (scope === "always") return true;
-	if (focus === "editor") return !boundByEditor;
+	if (focus === "editor") return !bound;
 	if (focus === "terminal") return platform === "mac";
 	return true;
 }
@@ -76,9 +80,34 @@ export function focusKindOf(target: EventTarget | null): FocusKind {
 	return scope === "editor" || scope === "terminal" ? scope : "other";
 }
 
-/** The keys the editor that has focus binds, as the shortcuts of section 11 are written ("Mod+B Mod+I"); none for anything else. */
-export function keysBoundBy(target: EventTarget | null): string[] {
-	const mark = scopeOf(target);
-	if (mark?.dataset.keyScope !== "editor") return [];
-	return (mark.dataset.keyBinds ?? "").split(/[\s,]+/).filter(Boolean);
+const reported = new Set<string>();
+
+/** Whether an entry of `data-key-binds` is a shortcut as Studio writes them. In development, one that is not is reported once. */
+function isShortcut(entry: string): boolean {
+	try {
+		parseShortcut(entry);
+		return true;
+	} catch (error) {
+		if (import.meta.env.DEV && !reported.has(entry)) {
+			reported.add(entry);
+			console.error(
+				`data-key-binds: "${entry}" is ignored. ${(error as Error).message}. Studio writes keys as "Mod+B Mod+I", with spaces between them.`,
+			);
+		}
+		return false;
+	}
+}
+
+/**
+ * Whether the editor that has focus names this key in `data-key-binds`. An entry that Studio cannot read is ignored: the
+ * others count, and every key that is not named reaches Studio.
+ */
+export function boundByEditor(
+	event: KeyboardEvent,
+	platform: Platform,
+): boolean {
+	return (scopeOf(event.target)?.dataset.keyBinds ?? "")
+		.split(/\s+/)
+		.filter((entry) => entry !== "" && isShortcut(entry))
+		.some((entry) => matchesShortcut(event, entry, platform));
 }

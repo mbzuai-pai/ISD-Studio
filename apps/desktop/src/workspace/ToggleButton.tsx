@@ -13,6 +13,7 @@ import { platformKeys } from "@/design-system/components/Menu";
 import { formatShortcut } from "@/design-system/shortcuts";
 import { cn } from "@/lib/utils";
 import type { ToggleRegion } from "./context";
+import { isSecondClick } from "./doubleClick";
 import { TOGGLE_KEYS } from "./keys";
 
 const toggleInfo = {
@@ -46,7 +47,9 @@ export function ToggleButton({
 				aria-pressed={state.pressed}
 				aria-keyshortcuts={platformKeys(TOGGLE_KEYS[region])}
 				data-toggle={region}
-				onClick={(event) => onToggle(region, event.currentTarget)}
+				onClick={(event) => {
+					if (!isSecondClick(event)) onToggle(region, event.currentTarget);
+				}}
 				className={cn(
 					"relative inline-flex size-7 shrink-0 items-center justify-center rounded-md",
 					// On: the well, a bar on the button's own edge, and `aria-pressed` (section 5, "States every control has").

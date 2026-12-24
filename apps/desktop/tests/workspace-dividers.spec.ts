@@ -371,7 +371,8 @@ test.describe("what the person set, and what the window shows", () => {
 		await page.mouse.up();
 		expect(await widthOf(page, "agent")).toBe(372);
 		expect(await widthOf(page, "canvas")).toBe(480);
-		expect(await storedSize(page, d)).toBe(372);
+		// It changed nothing, so the 400 stays, for a wider window.
+		expect((await storedSize(page, d)) ?? 400).toBe(400);
 		const c2 = await centre(page, d);
 		await page.mouse.move(c2.x, c2.y);
 		await page.mouse.down();
@@ -540,6 +541,46 @@ test.describe("the grab area and what is round it", () => {
 		});
 	}
 });
+
+for (const [width, height] of [
+	[1360, 860],
+	[1280, 800],
+	[960, 1080],
+	[900, 640],
+])
+	test(`nothing covers a divider's grab area at ${width} × ${height}, an inspector that lies over the viewer included; only a sheet and its scrim do`, async ({
+		page,
+	}) => {
+		await openAll(page, { width, height });
+		const covered = () =>
+			page.evaluate(() => {
+				const out: string[] = [];
+				let looked = 0;
+				for (const el of document.querySelectorAll("[data-slot=divider]")) {
+					const b = el.getBoundingClientRect();
+					const across = el.getAttribute("aria-orientation") === "vertical";
+					for (const along of [0.05, 0.3, 0.5, 0.7, 0.95])
+						for (const at of [0.5, 2, 4, 6, 7.5]) {
+							const x = across ? b.x + at : b.x + b.width * along;
+							const y = across ? b.y + b.height * along : b.y + at;
+							looked++;
+							const top = document.elementFromPoint(x, y);
+							if (!top?.closest("[data-slot=divider]"))
+								out.push(
+									`${el.getAttribute("aria-label")} at ${at} of 8: ${top?.outerHTML.slice(0, 60)}`,
+								);
+						}
+				}
+				return looked >= 50 ? out : [`looked at ${looked} only`];
+			});
+		expect(await covered()).toEqual([]);
+		if (width >= 1180) return;
+		await toggle(page, "sidebar").click();
+		await settle(page);
+		const dividers = await page.locator("[data-slot=divider]").count();
+		expect(dividers).toBeGreaterThanOrEqual(2);
+		expect((await covered()).length).toBe(dividers * 25);
+	});
 
 test.describe("a coarse pointer", () => {
 	test.use({ hasTouch: true });
@@ -732,7 +773,120 @@ test.describe("a divider's keys are the divider's alone", () => {
 			});
 });
 
+test.describe("a drag that changes nothing stores nothing", () => {
+	// A window that squeezes both panels: the person set 400 and 640 in a wider one.
+	const stored = {
+		[layoutKey("alpha")]: {
+			version: 1,
+			sidebarWidth: 400,
+			agentWidth: 640,
+		},
+	};
+	for (const [name, field, was, move, back] of [
+		["sidebar", "sidebarWidth", 400, 2, true],
+		["sidebar", "sidebarWidth", 400, 60, false],
+		["agent", "agentWidth", 640, 2, true],
+		["agent", "agentWidth", 640, 60, false],
+	] as const)
+		test(`${name}: ${move} px ${back ? "out and back" : "wider than the window lets it be"}`, async ({
+			page,
+		}) => {
+			await openShell(page, { width: 1180, height: 860, stored });
+			const d = DIVIDERS.find((d) => d.name === name) as (typeof DIVIDERS)[0];
+			const shown = await sizeOf(page, d);
+			expect(shown).toBeLessThan(was);
+			const c = await centre(page, d);
+			const wider = name === "sidebar" ? 1 : -1;
+			await page.mouse.move(c.x, c.y);
+			await page.mouse.down();
+			await page.mouse.move(c.x + wider * move, c.y, { steps: 3 });
+			if (back) await page.mouse.move(c.x, c.y, { steps: 3 });
+			await page.mouse.up();
+			expect(await sizeOf(page, d)).toBe(shown);
+			expect((await storedLayout(page))?.[field]).toBe(was);
+			// Also once something else is stored.
+			await page.keyboard.press(`${MOD}+J`);
+			expect((await storedLayout(page))?.[field]).toBe(was);
+		});
+});
+
+test.describe("Escape during a drag puts the size back", () => {
+	for (const d of DIVIDERS)
+		test(`${d.name}: on the screen and in what is stored, and the rest of the drag does nothing`, async ({
+			page,
+		}) => {
+			await openAll(page);
+			// Focus is somewhere else, in a part that Escape would close.
+			const inspector = page.getByRole("button", {
+				name: "Stand-in inspector control",
+			});
+			const c = await centre(page, d);
+			const [dx, dy] = d.orientation === "vertical" ? [30, 0] : [0, 30];
+			await page.mouse.move(c.x, c.y);
+			await page.mouse.down();
+			await page.mouse.move(c.x + dx, c.y + dy, { steps: 3 });
+			expect(await sizeOf(page, d)).not.toBe(d.def);
+			await inspector.focus();
+			await page.keyboard.press("Escape");
+			expect(await sizeOf(page, d)).toBe(d.def);
+			await expect(divider(page, d.name)).not.toHaveAttribute(
+				"data-dragging",
+				/./,
+			);
+			await page.mouse.move(c.x + 2 * dx, c.y + 2 * dy, { steps: 3 });
+			await page.mouse.up();
+			expect(await sizeOf(page, d)).toBe(d.def);
+			expect((await storedSize(page, d)) ?? d.def).toBe(d.def);
+			await expect(region(page, "inspector")).toBeVisible();
+		});
+
+	test("the Escape is the drag's: an inspector that lies over the viewer stays open; the next Escape closes it", async ({
+		page,
+	}) => {
+		await openShell(page, { width: 1280, height: 800 });
+		await page.keyboard.press(`${MOD}+I`);
+		await expect(region(page, "inspector")).toBeVisible();
+		const c = await centre(page, DIVIDERS[2]);
+		await page.mouse.move(c.x, c.y);
+		await page.mouse.down();
+		await page.mouse.move(c.x - 20, c.y, { steps: 3 });
+		await page.getByRole("button", { name: "Close inspector" }).focus();
+		// Nor does a view hear of it, which may use Escape for something of its own.
+		await page.evaluate(() => {
+			document.addEventListener("keydown", (event) => {
+				document.body.dataset.heard = event.key;
+			});
+		});
+		await page.keyboard.press("Escape");
+		await expect(region(page, "inspector")).toBeVisible();
+		await expect(page.locator("body")).not.toHaveAttribute("data-heard", /./);
+		await page.mouse.up();
+		await page.keyboard.press("Escape");
+		await expect(region(page, "inspector")).toBeHidden();
+	});
+});
+
 test.describe("a drag that loses its divider", () => {
+	test("a pointer that is taken from the divider drops the drag, too", async ({
+		page,
+	}) => {
+		await openShell(page, { width: 1360, height: 860 });
+		const d = DIVIDERS[0];
+		const c = await centre(page, d);
+		await page.mouse.move(c.x, c.y);
+		await page.mouse.down();
+		await page.mouse.move(c.x + 50, c.y, { steps: 3 });
+		expect(await widthOf(page, "sidebar")).toBe(298);
+		// What the system does when it takes the pointer: a gesture, a dialog of its own.
+		await divider(page, "sidebar").evaluate((el) =>
+			el.releasePointerCapture(1),
+		);
+		await page.mouse.move(c.x + 80, c.y, { steps: 3 });
+		await page.mouse.up();
+		expect(await widthOf(page, "sidebar")).toBe(248);
+		expect((await storedLayout(page))?.sidebarWidth ?? 248).toBe(248);
+	});
+
 	test("is dropped: nothing is stored from it, and the next act does not store it either", async ({
 		page,
 	}) => {

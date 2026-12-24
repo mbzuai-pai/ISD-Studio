@@ -116,6 +116,82 @@ test.describe("in the shell", () => {
 		await expect(tip(page)).toHaveCount(0);
 	});
 
+	test("focus that a closing sheet or menu hands back opens no tooltip; focus that a key brings does", async ({
+		page,
+	}) => {
+		/** Longer than a tooltip takes to open. */
+		const later = () => page.waitForTimeout(700);
+		for (const [width, height, open] of [
+			[960, 1080, "rail"],
+			[720, 900, "toggle"],
+		] as const) {
+			await openShell(page, { width, height });
+			const opener =
+				open === "rail"
+					? page.getByRole("button", { name: "Explorer", exact: true })
+					: toggle(page, "sidebar");
+			for (const how of ["the scrim", "the close button", "Escape"]) {
+				await opener.click();
+				await settle(page);
+				await expect(region(page, "sidebar")).toBeVisible();
+				if (how === "the scrim") await page.mouse.click(width - 40, height / 2);
+				else if (how === "Escape") await page.keyboard.press("Escape");
+				else await page.getByRole("button", { name: "Close sidebar" }).click();
+				await expect(region(page, "sidebar")).toBeHidden();
+				await page.mouse.move(width / 2, height / 2, { steps: 5 });
+				await expect(opener).toBeFocused();
+				await later();
+				await expect(tip(page), `${open}, ${how}`).toHaveCount(0);
+			}
+			// The person's own step to the button, with a key, shows its name.
+			await page.keyboard.press("Tab");
+			await page.keyboard.press("Shift+Tab");
+			await expect(opener).toBeFocused();
+			const name = open === "rail" ? "Explorer" : "Sidebar";
+			await expect(tip(page).filter({ hasText: name })).toBeVisible();
+		}
+	});
+
+	test("F6 is a person's own step: the button it lands on shows its name", async ({
+		page,
+	}) => {
+		await openShell(page, { width: 960, height: 1080 });
+		for (let i = 0; i < 6; i++) {
+			await page.keyboard.press("F6");
+			if (
+				await page
+					.locator("[data-rail-view]")
+					.first()
+					.evaluate((el) => el === document.activeElement)
+			)
+				break;
+		}
+		await expect(tip(page)).toHaveText("Explorer");
+	});
+
+	for (const { width, height } of FIVE_WINDOWS)
+		test(`at ${width} × ${height}, a tooltip keeps 8 px from the window's edge`, async ({
+			page,
+		}) => {
+			await openShell(page, { width, height });
+			for (const trigger of await page
+				.locator("[data-toggle], [data-rail-view]")
+				.all()) {
+				if (!(await trigger.isVisible())) continue;
+				await rest(page, trigger);
+				const b = await tip(page).boundingBox();
+				if (!b) throw new Error("no tooltip");
+				const gaps = [b.x, b.y, width - b.x - b.width, height - b.y - b.height];
+				// It is placed on a whole pixel, and is not a whole number of them wide.
+				expect(
+					Math.round(Math.min(...gaps)),
+					`${await trigger.getAttribute("aria-label")} at ${width}`,
+				).toBeGreaterThanOrEqual(8);
+				await page.mouse.move(width / 2, height / 2, { steps: 5 });
+				await expect(tip(page)).toHaveCount(0);
+			}
+		});
+
 	for (const { width, height, band } of FIVE_WINDOWS)
 		test(`at ${width} × ${height}, whatever a tooltip lies on has the press`, async ({
 			page,

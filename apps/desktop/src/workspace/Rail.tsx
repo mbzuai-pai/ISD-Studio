@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+import { isSecondClick } from "./doubleClick";
 import type { View } from "./views";
 
 export function Rail({
@@ -40,7 +41,9 @@ export function Rail({
 							aria-pressed={pressed}
 							data-rail-view={view.id}
 							data-initial-focus={view.id === landing?.id || undefined}
-							onClick={(event) => onPick(view, event.currentTarget)}
+							onClick={(event) => {
+								if (!isSecondClick(event)) onPick(view, event.currentTarget);
+							}}
 							className={cn(
 								"relative inline-flex size-8 items-center justify-center rounded-md",
 								// On, as every toggle: the well, and a bar on the button's own edge, here the one that faces the window's.

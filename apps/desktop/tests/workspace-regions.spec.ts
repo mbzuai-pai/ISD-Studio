@@ -254,6 +254,46 @@ test.describe("keys that reach Studio from an editor and from a terminal", () =>
 		expect(await box(page, "sidebar")).toBeNull();
 	});
 
+	test("an entry that Studio cannot read is ignored and reported, the others count, and the keys that always reach Studio cannot be named away", async ({
+		page,
+	}) => {
+		const said: string[] = [];
+		page.on("console", (message) => {
+			if (message.type() === "error") said.push(message.text());
+		});
+		page.on("pageerror", (error) => said.push(`thrown: ${error.message}`));
+		await openShell(page, { width: 1360, height: 860 });
+		// Headings and lists in a document editor use the first two; the next is a spelling of another library.
+		await page
+			.locator("[data-key-scope=editor]")
+			.evaluate((el) =>
+				el.setAttribute(
+					"data-key-binds",
+					"Mod+Alt+1 Mod+Shift+7 Mod-j\n Mod+B  F6 Mod+Shift+A",
+				),
+			);
+		const editor = page.getByLabel("Stand-in editor");
+		await editor.focus();
+		await page.keyboard.press(`${MOD}+J`);
+		await expect(region(page, "dock")).toBeVisible();
+		await page.keyboard.press(`${MOD}+J`);
+		await expect(region(page, "dock")).toBeHidden();
+		// Readable, and named: the editor's.
+		await page.keyboard.press(`${MOD}+B`);
+		await expect(region(page, "sidebar")).toBeVisible();
+		await page.keyboard.press(`${MOD}+Shift+A`);
+		await expect(region(page, "agent")).toBeHidden();
+		await editor.focus();
+		await page.keyboard.press("F6");
+		await expect(editor).not.toBeFocused();
+		// Each once, however many keys were pressed.
+		expect(said.map((text) => /"([^"]+)" is ignored/.exec(text)?.[1])).toEqual([
+			"Mod+Alt+1",
+			"Mod+Shift+7",
+			"Mod-j",
+		]);
+	});
+
 	test("a terminal keeps every key but F6 and the Mod+Shift keys; on macOS the Command keys stay Studio's", async ({
 		page,
 	}) => {

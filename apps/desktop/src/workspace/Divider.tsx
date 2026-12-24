@@ -1,7 +1,8 @@
 // A divider (docs/design/design-system.md, section 4, "Rules"): a 1 px line, which the region's own border draws, with a
 // transparent grab area centred on it, 8 px wide and 24 px where the primary pointer is coarse. Dragging resizes without
 // animation; a double click restores the default; the arrow keys move it 16 px, and Home and End go to the minimum and the
-// maximum. It is a focus stop between its two regions, a separator with its orientation, value, limits and a name that says
+// maximum. A drag that ends at the size it began with keeps the size that was stored, and Escape during a drag puts the size
+// back. It is a focus stop between its two regions, a separator with its orientation, value, limits and a name that says
 // what it resizes.
 import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
@@ -52,7 +53,8 @@ export function Divider({
 	onSet,
 }: DividerProps) {
 	const vertical = edge !== "top";
-	const drag = useRef<{ at: number; from: number } | null>(null);
+	/** Where the pointer went down, the size shown then, and the size shown now. */
+	const drag = useRef<{ at: number; from: number; now: number } | null>(null);
 	const [dragging, setDragging] = useState(false);
 	// Which way the pointer has to move along the axis to make the region bigger: the left region's right edge grows to the
 	// right, the right region's left edge grows to the left, the dock's top edge grows upwards.
@@ -73,6 +75,21 @@ export function Divider({
 		[],
 	);
 
+	// During a drag Escape is the drag's, wherever focus is, and nothing else that Escape closes hears of it.
+	useEffect(() => {
+		if (!dragging) return;
+		const onKey = (event: KeyboardEvent) => {
+			if (event.key !== "Escape") return;
+			event.preventDefault();
+			event.stopImmediatePropagation();
+			drag.current = null;
+			setDragging(false);
+			cancel.current();
+		};
+		window.addEventListener("keydown", onKey, true);
+		return () => window.removeEventListener("keydown", onKey, true);
+	}, [dragging]);
+
 	const set = (size: number) => {
 		if (Math.round(size) !== Math.round(value)) onSet(size);
 	};
@@ -92,7 +109,8 @@ export function Divider({
 			aria-valuemax={limits.max}
 			aria-valuetext={`${Math.round(value)} px`}
 			className={cn(
-				"group absolute z-10 touch-none outline-offset-0 [--grab:8px] pointer-coarse:[--grab:24px]",
+				// Over everything in the window but a sheet and its scrim: an inspector that lies over the viewer, and a list's rows.
+				"group absolute z-25 touch-none outline-offset-0 [--grab:8px] pointer-coarse:[--grab:24px]",
 				vertical
 					? "inset-y-0 w-(--grab) cursor-col-resize"
 					: "inset-x-0 h-(--grab) cursor-row-resize",
@@ -104,21 +122,25 @@ export function Divider({
 			onPointerDown={(event) => {
 				if (event.button !== 0) return;
 				event.currentTarget.setPointerCapture(event.pointerId);
-				drag.current = { at: along(event), from: value };
+				drag.current = { at: along(event), from: value, now: value };
 				setDragging(true);
 			}}
 			onPointerMove={(event) => {
 				const d = drag.current;
 				if (!d) return;
-				onPreview(resized(d.from, grows * (along(event) - d.at), limits));
+				d.now = resized(d.from, grows * (along(event) - d.at), limits);
+				onPreview(d.now);
 			}}
 			onPointerUp={(event) => {
-				if (!drag.current) return;
+				const d = drag.current;
+				if (!d) return;
 				drag.current = null;
 				setDragging(false);
 				if (event.currentTarget.hasPointerCapture(event.pointerId))
 					event.currentTarget.releasePointerCapture(event.pointerId);
-				onCommit();
+				// Nothing has changed on the screen: a window that squeezes the region keeps what the person set for a wider one.
+				if (Math.round(d.now) === Math.round(d.from)) onCancel();
+				else onCommit();
 			}}
 			onPointerCancel={() => {
 				if (!drag.current) return;
