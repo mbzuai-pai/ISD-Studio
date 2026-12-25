@@ -71,6 +71,7 @@ from isd_studio.workspace.projectfile import (
     ProjectFileError,
     ProjectInfo,
     create_layout,
+    is_link_or_junction,
     leftover_names,
     project_json,
     read_info,
@@ -592,7 +593,52 @@ class Projects:
                 raise ProjectError(
                     "no_new_folder", name=name, folder=parent, detail=str(exc)
                 ) from exc
-            return self._open(folder, name, hazards)
+            try:
+                return self._open(folder, name, hazards)
+            except NotOwner:
+                raise  # another Studio found the new folder and has it
+            except BaseException:
+                self._take_back(folder)
+                raise
+
+    def _take_back(self, folder: Path) -> None:
+        """Remove what a :meth:`create` that failed had made, so that no empty folder is
+        left to be taken for a project, or to make the next try ``Name 2``.
+
+        Only the files that Studio writes in a new folder go, one by one, and then the two
+        folders, each only when it is empty: never a recursive delete. A project that was
+        registered before the failure is kept, and so is a folder of which that cannot be
+        told.
+        """
+        isd = folder / ISD_FOLDER
+        try:
+            if self.registry.by_folder(folder) is not None:
+                return
+            if is_link_or_junction(isd.lstat()):
+                return  # not what create made, and not to be written through
+        except FileNotFoundError:
+            pass  # the failure came before there was an ``.isd``
+        except Exception:
+            log.warning("%s is left as it is", folder, exc_info=True)
+            return
+        database = isd / STORE_FILE
+        made = [isd / ".gitignore", isd / LOCK_FILE, project_json(folder), database]
+        made += [
+            database.with_name(STORE_FILE + end) for end in ("-wal", "-shm", "-journal")
+        ]
+        try:
+            made += leftover_names(folder)
+            for path in made:
+                path.unlink(missing_ok=True)
+        except OSError:
+            log.warning("Not all of %s could be removed", isd, exc_info=True)
+        for made_folder in (isd, folder):
+            try:
+                made_folder.rmdir()
+            except FileNotFoundError:
+                pass
+            except OSError:  # not empty: it holds something that Studio did not write
+                log.warning("%s is left as it is", made_folder, exc_info=True)
 
     def open(self, folder: Path) -> Project:
         """Register an existing folder, with or without ``.isd/``, and open it."""

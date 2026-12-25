@@ -94,7 +94,8 @@ SENTENCES: Final[dict[str, str]] = {
     # A folder that cannot be made a project, or added
     "cannot_write_folder": "Studio cannot make {folder} a project: your account may not write "
     "in it. Choose a folder you own. Nothing was changed.",
-    "cannot_add": "Studio could not add {folder} to your projects. {why} Nothing was changed.",
+    "cannot_add": "Studio could not add {folder} to your projects. {why} Your files were not "
+    "changed.",
     "shared_files": "{folder} shares some files with another copy of itself (hard links, as "
     "`cp -al` and some backup tools make). Changing one would change both, so Studio has "
     "changed nothing. Rename this folder (for example add ' linked'), copy it back under its "
@@ -110,7 +111,8 @@ SENTENCES: Final[dict[str, str]] = {
     "lock_is_a_link": "Studio cannot open this project: .isd/lock is a link, not an ordinary "
     "file. Delete .isd/lock and open the folder again. Your work is not in that file.",
     "lock_unusable": "Studio cannot open this project: it cannot use the file .isd/lock in "
-    "{folder}. Nothing was changed.",
+    "{folder}. Your files were not changed. Check that the disk is connected and has free "
+    "space, then open the folder again.",
     "isd_not_a_folder": "{folder}/.isd is a link or a file, not a folder. Move it aside and "
     "open the folder again. Nothing was changed.",
     # project.json

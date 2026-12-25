@@ -16,10 +16,17 @@ from pathlib import Path
 
 import pytest
 
+from isd_studio.workspace import lock as lock_module
 from isd_studio.workspace import projects as project_module
 from isd_studio.workspace.hazard import Hazard
 from isd_studio.workspace.installation import installation_id
-from isd_studio.workspace.lock import IdentityLock, NotOwner, OwnerLock, read_owner
+from isd_studio.workspace.lock import (
+    IdentityLock,
+    NotOwner,
+    Owner,
+    OwnerLock,
+    read_owner,
+)
 from isd_studio.workspace.projectfile import (
     ProjectFileError,
     create_layout,
@@ -2578,6 +2585,84 @@ def test_a_damaged_database_that_is_new_at_its_path_is_refused(
     again.acquire(port=1)  # the refusal let go of the project's lock
     again.release()
     service.close()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the POSIX lock")
+@pytest.mark.parametrize(
+    "fault", ["a_disk_with_no_locks", "studios_own_folder", "too_many_open_files"]
+)
+def test_a_project_that_could_not_be_made_leaves_no_folder(
+    projects: Projects,
+    work: Path,
+    data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fault: str,
+) -> None:
+    """Round 2, N1. The folder and its ``.isd/`` stayed behind a sentence that said nothing
+    was changed, and the next try made "Thesis 2"."""
+    import fcntl
+
+    def refuse(descriptor: int, operation: int) -> None:
+        raise OSError(errno.ENOTSUP, os.strerror(errno.ENOTSUP))
+
+    real_open = lock_module._open
+
+    def too_many(path: Path, flags: int) -> int:
+        if path.name == "lock":
+            raise OSError(errno.EMFILE, os.strerror(errno.EMFILE))
+        return real_open(path, flags)
+
+    if fault == "studios_own_folder":
+        data_dir.mkdir(exist_ok=True)
+        (data_dir / "locks").write_text("not a folder")
+    elif fault == "a_disk_with_no_locks":
+        monkeypatch.setattr(fcntl, "flock", refuse)
+    else:
+        monkeypatch.setattr(lock_module, "_open", too_many)
+    for _ in range(2):
+        with pytest.raises(ProjectError) as refused:
+            projects.create("Thesis", work)
+        code = "lock_unusable" if fault == "too_many_open_files" else "cannot_add"
+        assert refused.value.code == code
+        assert "Your files were not changed." in str(refused.value)
+        assert list(work.iterdir()) == []
+    assert projects.entries() == []
+
+
+@pytest.mark.parametrize("when", ["before_it_is_registered", "another_studio_has_it"])
+def test_taking_back_a_new_folder_removes_only_what_studio_wrote(
+    projects: Projects, work: Path, monkeypatch: pytest.MonkeyPatch, when: str
+) -> None:
+    def fail(self: Projects, folder: Path, name: str, hazards: list[Hazard]) -> None:
+        create_layout(folder)
+        (folder / "notes.md").write_text("mine")
+        (folder / ".isd" / "mine.txt").write_text("mine")
+        if when == "another_studio_has_it":
+            raise NotOwner(folder, Owner(), code="add_open_elsewhere")
+        raise ProjectError("lock_unusable", folder=folder)
+
+    monkeypatch.setattr(Projects, "_open_folder", fail)
+    with pytest.raises((ProjectError, NotOwner)):
+        projects.create("Thesis", work)
+    left = set(tree_digest(work / "Thesis"))
+    mine = {".isd", ".isd/mine.txt", "notes.md"}
+    if when == "another_studio_has_it":
+        assert left == mine | {".isd/.gitignore"}
+    else:
+        assert left == mine
+
+
+def test_a_failure_after_a_project_was_registered_keeps_its_folder(
+    projects: Projects, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(self: Projects, folder: Path, name: str) -> list[object]:
+        raise OSError(errno.EIO, "Input/output error")
+
+    monkeypatch.setattr(Projects, "_left_behind", fail)
+    with pytest.raises(OSError, match="Input/output"):
+        projects.create("Thesis", work)
+    (entry,) = projects.entries()
+    assert read_info(entry.folder) is not None and peek(entry.folder) is not None
 
 
 def set_a_log_aside(
