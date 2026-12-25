@@ -1,6 +1,7 @@
 """A test never reaches the data folder of the account that runs it."""
 
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -175,9 +176,11 @@ def test_a_service_started_before_any_test_makes_its_projects_outside_the_home_f
     session = tmp_path / "session"
     session.mkdir()
     shutil.copy(Path(__file__).with_name("conftest.py"), session / "conftest.py")
+    # No setting of ours: only where conftest.py imports the tests' support modules from.
+    tests = shlex.quote(Path(__file__).parent.as_posix())
     (session / "pytest.ini").write_text(
-        "[pytest]\n", encoding="utf-8"
-    )  # nothing of ours
+        f"[pytest]\npythonpath = {tests}\n", encoding="utf-8"
+    )
     (session / "test_early.py").write_text(EARLY_MODULE, encoding="utf-8")
     environment = {
         k: v
