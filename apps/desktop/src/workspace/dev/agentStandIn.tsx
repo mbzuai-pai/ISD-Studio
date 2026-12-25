@@ -709,14 +709,18 @@ export function useAgentStandIn({
 		});
 	};
 	/** The turn ends otherwise than as Done: by the person's Stop, as Failed, or because the runtime went. */
-	const end = (how: "stopped" | "failed" | "interrupted") => {
+	const end = (
+		how: "stopped" | "failed" | "interrupted",
+		/** The request whose answer ended it: that answer is its record. */
+		answered?: Request,
+	) => {
 		quiet();
 		const { words, record, told, notSent } = ENDS[how];
 		change(
 			(t) => ({
 				...t,
 				state: how,
-				parts: requests.length
+				parts: requests.some((request) => request !== answered)
 					? [
 							...t.parts,
 							{ id: id(), kind: "record", text: `${record} · ${time()}` },
@@ -758,7 +762,7 @@ export function useAgentStandIn({
 			]);
 		if (what === "stop") {
 			change((t) => ({ ...t, parts: [...t.parts, record] }));
-			stop();
+			end("stopped", request);
 			return;
 		}
 		/** What was allowed has run: its row says whose answer let it, and that nothing limited it. */

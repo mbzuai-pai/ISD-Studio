@@ -130,6 +130,8 @@ function Card({
 	};
 	const returning = useRef(false);
 	const group = useRef<HTMLDivElement>(null);
+	const body = useRef<HTMLDivElement>(null);
+	const goesOn = useGoesOn(body);
 	const command = useRef<CommandHandle>(null);
 	const { live, counts, again, held } = useAnswerGuard(group, () => {
 		command.current?.view();
@@ -202,7 +204,10 @@ function Card({
 			)}
 		>
 			{/* All but the answers. In a panel with no room left at all it scrolls, and the answers stay. */}
-			<div className="focus-inside flex min-h-0 flex-col overflow-y-auto overscroll-contain rounded-t-2xl">
+			<div
+				ref={body}
+				className="focus-inside flex min-h-0 flex-col overflow-y-auto overscroll-contain rounded-t-2xl"
+			>
 				<div className="shrink-0 px-4 pt-3.5 pb-0.5 low:pt-2.5">
 					{place && place.of > 1 && (
 						<div className="flex min-h-7 items-center justify-between text-sm text-quiet">
@@ -280,7 +285,11 @@ function Card({
 					</ReasonText>
 				)}
 			</div>
-			<div className="shrink-0 px-4 pt-3.5 pb-3.5 low:pt-2 low:pb-2.5">
+			<div
+				// A line says that what stands above it goes on underneath.
+				data-goes-on={goesOn || undefined}
+				className="shrink-0 px-4 pt-3.5 pb-3.5 data-goes-on:shadow-[0_-1px_0_var(--outline)] forced-colors:data-goes-on:border-t low:pt-2 low:pb-2.5"
+			>
 				{earlier && !denying && (
 					<p className="mb-2 text-sm font-medium">
 						<AgentText>{earlier}</AgentText>
@@ -402,6 +411,26 @@ function Card({
 			</div>
 		</section>
 	);
+}
+
+/** Whether there is more below than what is in sight of a part that scrolls. */
+function useGoesOn(part: RefObject<HTMLElement | null>) {
+	const [is, setIs] = useState(false);
+	useLayoutEffect(() => {
+		const el = part.current;
+		if (!el) return;
+		const look = () =>
+			setIs(el.scrollHeight - el.clientHeight - el.scrollTop > 2);
+		look();
+		el.addEventListener("scroll", look, { passive: true });
+		const observer = new ResizeObserver(look);
+		for (const one of [el, ...el.children]) observer.observe(one);
+		return () => {
+			el.removeEventListener("scroll", look);
+			observer.disconnect();
+		};
+	});
+	return is;
 }
 
 /** "Not allowed yet: 14 more lines of the command. They are shown now." Where they do not all fit it says how many are. */

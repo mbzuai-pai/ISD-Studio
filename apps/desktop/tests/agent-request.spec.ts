@@ -568,6 +568,38 @@ test.describe("the command is shown", () => {
 		expect(seen.size).toBe(14);
 	});
 
+	test("in a low window whole lines of it stand, and a line says that the card goes on under its edge", async ({
+		page,
+	}) => {
+		for (const [width, height] of [
+			[640, 480],
+			[720, 450],
+		] as const) {
+			await (await openLow(page, { width, height, requests: "long" })).click();
+			await live(page);
+			const where = `${width} × ${height}`;
+			const lines = await command(page).evaluate((el) => {
+				const s = getComputedStyle(el);
+				return (
+					(el.clientHeight -
+						Number.parseFloat(s.paddingTop) -
+						Number.parseFloat(s.paddingBottom)) /
+					Number.parseFloat(s.lineHeight)
+				);
+			});
+			expect(lines, where).toBeCloseTo(4, 1);
+			// The agent's reason is under the edge.
+			const edge = card(page).locator("[data-goes-on]");
+			await expect(edge, where).toHaveCSS("box-shadow", /0px -1px 0px 0px/);
+			await reason(page).evaluate((el) => el.scrollIntoView());
+			await expect(edge, where).toHaveCount(0);
+		}
+		// Where all of the card is in sight there is no line.
+		await openShell(page, { ...WIDE, requests: "long" });
+		await live(page);
+		await expect(card(page).locator("[data-goes-on]")).toHaveCount(0);
+	});
+
 	test("what the person scrolled to counts as shown, and what they jumped over does not", async ({
 		page,
 	}) => {
@@ -702,7 +734,7 @@ test.describe("the agent's reason", () => {
 		expect(await reason(page).evaluate((el) => el.scrollTop)).toBeGreaterThan(
 			20,
 		);
-		await resizeTo(page, 960, 560);
+		await resizeTo(page, 960, 540);
 		await expect(less(page)).toHaveCount(0);
 		await expect(more(page)).toBeVisible();
 	});
@@ -974,7 +1006,8 @@ test.describe("what is recorded is what was pressed", () => {
 					await answer(page, name).focus();
 					await page.keyboard.press(by);
 				}
-				await expect(records(page).first()).toHaveText(words);
+				// One answer, one record.
+				await expect(records(page)).toHaveText([words]);
 			});
 
 	test("Deny gives the reason that was typed, by the button as by Enter", async ({

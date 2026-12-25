@@ -147,10 +147,11 @@ export function CommandText({
 		const [el, around] = [box.current, wrap.current];
 		if (!el || !around) return;
 		const look = () => {
-			// It gives way down to a few lines and the row with the button, or to what it is where that is less.
+			// It gives way down to a few whole lines and the row with the button, or to what it is where that is less.
+			const { above, under } = measure(el, COMMAND_LINE);
 			around.style.setProperty(
 				"--least",
-				`${Math.min(el.scrollHeight, COMMAND_LEAST * COMMAND_LINE + 18 + ROW)}px`,
+				`${Math.min(el.scrollHeight, COMMAND_LEAST * COMMAND_LINE + above + under + ROW)}px`,
 			);
 			// Without the row it might fit.
 			const any = el.scrollHeight > around.clientHeight + 1;
