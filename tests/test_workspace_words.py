@@ -117,9 +117,9 @@ def test_a_warning_is_its_sentence_and_still_has_its_code(tmp_path: Path) -> Non
     assert pickle.loads(pickle.dumps(notice)) == str(notice)
 
 
-def test_the_warning_of_a_kept_log_names_the_steps_where_they_are() -> None:
-    document = "docs/development/project-store.md"
+def test_the_warning_of_a_kept_log_names_the_page_with_the_steps() -> None:
     heading = "Getting back what a close set aside"
-    assert document in SENTENCES["log_kept"] and heading in SENTENCES["log_kept"]
-    text = (Path(__file__).parents[1] / document).read_text(encoding="utf-8")
-    assert f"### {heading}\n" in text
+    sentence = SENTENCES["log_kept"]
+    assert heading in sentence and "Troubleshooting page" in sentence
+    page = Path(__file__).parents[1] / "docs/user/troubleshooting.md"
+    assert f"### {heading}\n" in page.read_text(encoding="utf-8")

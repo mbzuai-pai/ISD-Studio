@@ -74,6 +74,9 @@ SENTENCES: Final[dict[str, str]] = {
     "open the project again. Your work is not in it.",
     "read_only_folder": "Your account may not write in this folder. Ask for write access, or "
     "open it with the account that owns it.",
+    "read_only_disk": "'{name}' can be read but not changed: the disk it is on is "
+    "read-only. Make the disk writable, or copy the folder to another disk and open the "
+    "copy, which Studio adds as a project of its own.",
     "read_only_here": "'{name}' can be read here but not changed.",
     "newer": "This project was saved by a newer version of Studio. You can read it here; "
     "update Studio to change it. Nothing was changed.",
@@ -139,7 +142,8 @@ SENTENCES: Final[dict[str, str]] = {
     "whether this is a project. Give your account access to the folder, or open it with the "
     "account that made it. Nothing was changed.",
     "identity_unread": "Studio could not read .isd/project.json in {folder}. Nothing was "
-    "changed. Check that the disk is connected, then open the folder again.",
+    "changed. Check that the disk is connected and has free space, then open the folder "
+    "again.",
     "identity_exists": "{folder} already has a .isd/project.json. Choose another name or "
     "place. Nothing was changed.",
     # The database
@@ -162,8 +166,8 @@ SENTENCES: Final[dict[str, str]] = {
     "log_kept": "When Studio closed this project earlier, its database had been replaced or "
     "could not be read, so Studio set the latest changes aside in .isd/{file}. If something is "
     "missing, close the project before you change anything and follow 'Getting back what a "
-    "close set aside' in docs/development/project-store.md of ISD Studio. If nothing is "
-    "missing, you can delete that file.",
+    "close set aside' on the Troubleshooting page of ISD Studio's documentation. If nothing "
+    "is missing, you can delete that file.",
     "synced": "This folder is synced by {sync}, which can copy the project's database while "
     "Studio is writing it and leave damaged or 'conflicted' copies. To be safe: close the "
     "project, move the folder somewhere {sync} does not sync, and open it "
@@ -180,6 +184,8 @@ WHY_NOT_ADDED: Final[dict[str, str]] = {
     "no_lock_data_linked": "A copy or backup tool has linked Studio's lock file {file} to "
     "another; close every Studio, delete that file and try again.",
     "read_only_folder": "Your account may not write in it; choose a folder you own.",
+    "read_only_disk": "The disk it is on is read-only; make the disk writable, or copy the "
+    "folder to another disk and add the copy.",
     "registry_newer": "A newer version of Studio has been used on this computer; update "
     "Studio.",
     "at_the_same_moment": "Another Studio was adding it at the same moment; open the folder "

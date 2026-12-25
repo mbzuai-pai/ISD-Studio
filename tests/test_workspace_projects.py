@@ -13,6 +13,7 @@ import sys
 from collections.abc import Callable, Iterator
 from contextlib import closing
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -757,12 +758,13 @@ def test_a_folder_a_newer_studio_made_is_read_and_never_written(
     again = projects.open(project.folder)
     assert not again.owner and again.read_only_reason == "newer" and again.lock is None
     assert [warning.code for warning in again.warnings] == ["newer"]
+    assert again.why_read_only() == again.warnings[0]
     assert again.store.rev == 1 and again.events == []
     # Every file, the store's bytes included, and no name beside it: a read made no -wal.
     assert tree_digest(project.folder, skip=(".isd/lock",)) == before
     with pytest.raises(ProjectError) as refused:
         projects.rename(project.project_id, "x")
-    assert refused.value.code == "newer_used_here"
+    assert refused.value.code == "newer"
     assert json.loads(project_json(project.folder).read_text())["sub_projects"] == ["x"]
 
 
@@ -794,6 +796,7 @@ def test_a_store_a_newer_studio_made_opens_read_only_and_is_not_changed(
     again = projects.open(project.folder)
     assert not again.owner and again.read_only_reason == "newer" and again.lock is None
     assert [warning.code for warning in again.warnings] == ["newer"]
+    assert again.why_read_only() == again.warnings[0]
     assert again.store.rev == 1 and again.events == []  # nothing was reconciled
     assert read_owner(project.folder) is None  # and the project is not held
     newer = OwnerLock(project.folder)  # a newer Studio on this computer may own it
@@ -2809,6 +2812,92 @@ def test_a_file_replaced_before_anything_was_written_keeps_no_log(
     assert projects.open(folder).warnings == []
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows does not delete an open file")
+@pytest.mark.parametrize("ask", ["get", "open"])
+def test_a_project_whose_own_lock_file_was_deleted_takes_a_new_one(
+    projects: Projects, other: Projects, work: Path, data_dir: Path, ask: str
+) -> None:
+    """Round 2: with the file gone, another Studio made a new one and owned the same
+    project, under the same UUID."""
+    made = projects.create("lab", work)
+    number, uuid, folder = made.project_id, made.uuid, made.folder
+    lock_file = data_dir / "locks" / f"{uuid}.lock"
+    lock_file.unlink()
+    again = projects.get(number) if ask == "get" else projects.open(folder)
+    assert again is not made and again.owner and lock_file.is_file()
+    other.forget(number)
+    copy = work / "copy"
+    shutil.copytree(folder, copy)
+    assert other.open(copy).uuid != uuid
+
+
+def test_a_locate_made_while_another_folder_is_opened_is_not_undone(
+    projects: Projects, other: Projects, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Round 2: the list was read before the project's lock was held."""
+    made = projects.create("lab", work)
+    number, uuid = made.project_id, made.uuid
+    projects.close()
+    first, second = work / "first", work / "second"
+    shutil.copytree(made.folder, first)
+    made.folder.rename(second)  # the project was moved, after a copy of it was made
+    claim = projects._claim
+
+    def locate_meanwhile(wanted: str, folder: Path) -> IdentityLock:
+        monkeypatch.setattr(projects, "_claim", claim)
+        other.locate(number, second)
+        return claim(wanted, folder)
+
+    monkeypatch.setattr(projects, "_claim", locate_meanwhile)
+    opened = projects.open(first)
+    entry = projects.registry.entry(number)
+    assert entry is not None and entry.folder == second.resolve()
+    assert opened.uuid != uuid and "copied" in opened.events
+
+
+@pytest.mark.skipif(
+    cannot_use_permissions(), reason="needs an account that permissions bind"
+)
+@pytest.mark.parametrize("says", ["the_disk", "the_lock"])
+def test_a_read_only_disk_is_not_answered_with_advice_about_access(
+    projects: Projects, work: Path, monkeypatch: pytest.MonkeyPatch, says: str
+) -> None:
+    """Round 2: asking for write access does not help on a disk that is read-only."""
+    made = projects.create("lab", work)
+    folder = made.folder
+    projects.close()
+    stranger = work / "stranger"
+    shutil.copytree(folder, stranger)  # not in the list, so it cannot be read either
+    if says == "the_disk":
+        mounted = SimpleNamespace(f_flag=os.ST_RDONLY)
+        monkeypatch.setattr(os, "statvfs", lambda path: mounted)
+        (folder / ".isd").chmod(0o555)
+        (stranger / ".isd").chmod(0o555)
+    else:
+        real_open = lock_module._open
+
+        def refuse(path: Path, flags: int) -> int:
+            if path.name == "lock":
+                raise OSError(errno.EROFS, os.strerror(errno.EROFS))
+            return real_open(path, flags)
+
+        monkeypatch.setattr(lock_module, "_open", refuse)
+    try:
+        seen = projects.open(folder)
+        assert seen.read_only_reason == "read_only_folder"
+        (warning,) = seen.warnings
+        why = seen.why_read_only()
+        assert why is not None and why.code == warning.code == "read_only_disk"
+        assert "disk it is on is read-only" in warning
+        with pytest.raises(ProjectError) as refused:
+            projects.open(stranger)
+        assert refused.value.code == "cannot_add"
+        assert "disk it is on is read-only" in str(refused.value)
+    finally:
+        (folder / ".isd").chmod(0o755)
+        (stranger / ".isd").chmod(0o755)
+
+
 def set_a_log_aside(
     projects: Projects, work: Path, monkeypatch: pytest.MonkeyPatch
 ) -> Path:
@@ -2853,8 +2942,8 @@ def test_a_log_that_was_set_aside_is_said_at_every_open(
 def test_the_documented_recovery_of_a_set_aside_log_brings_the_changes_back(
     projects: Projects, work: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The steps of ``project-store.md``, after the person has opened the project once, saw
-    the warning and changed nothing."""
+    """The steps of the Troubleshooting page, after the person has opened the project once,
+    saw the warning and changed nothing."""
     folder = set_a_log_aside(projects, work, monkeypatch)
     opened = projects.open(folder)
     assert "late4" not in opened.store.snapshot().state

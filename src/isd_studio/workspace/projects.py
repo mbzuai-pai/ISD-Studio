@@ -49,6 +49,7 @@ import os
 import re
 import sqlite3
 import stat
+import sys
 import threading
 import unicodedata
 import uuid as uuidlib
@@ -324,6 +325,16 @@ def _shared_files(folder: Path, *, project_json_too: bool) -> list[str]:
     return shared
 
 
+def _on_a_read_only_disk(folder: Path) -> bool:
+    """Whether the disk of ``folder`` is mounted read-only. Windows does not say this way."""
+    if sys.platform == "win32":
+        return False
+    try:
+        return bool(os.statvfs(folder).f_flag & os.ST_RDONLY)
+    except OSError:
+        return False
+
+
 @contextmanager
 def _writing_in(folder: Path) -> Iterator[None]:
     """Say in a sentence that the disk of ``folder`` is full or read-only, at whichever
@@ -411,9 +422,11 @@ class _Refusal:
 
     @classmethod
     def unwritable(cls, folder: Path, exc: OSError) -> "_Refusal":
+        disk = exc.errno == errno.EROFS or _on_a_read_only_disk(folder)
         return cls(
             "read_only_folder",
             f"This account cannot write {folder / ISD_FOLDER} ({exc.strerror or exc})",
+            code="read_only_disk" if disk else None,
         )
 
     @classmethod
@@ -476,7 +489,7 @@ class Project:
         why: Notice | None = None,
     ) -> None:
         self._why = why
-        """What a reader that nobody shut out was told at its open."""
+        """What its open said of why it can only be read, when it said something."""
         self.entry = entry
         self.info = info
         self.store = store
@@ -695,7 +708,7 @@ class Projects:
             )
         with self._lock:
             for live in list(self._live.values()):
-                if live.lock is not None and not live.lock.in_place():
+                if not self._locks_in_place(live):
                     # Renamed or replaced while it was open: it still holds the lock of the
                     # folder it was, which may be the one that is being opened.
                     self._close_live(live.project_id)
@@ -836,11 +849,32 @@ class Projects:
             entry is not None
             and not entry.forgotten
             and same_folder(entry.folder, live.folder)
+            and self._locks_in_place(live)
             and live.store.check() in (None, "newer")
         ):
             return True
         self._close_live(live.project_id)
         return False
+
+    @staticmethod
+    def _locks_in_place(live: Project) -> bool:
+        """Whether the lock files that an open project holds are still the ones at their
+        paths. A folder that was renamed or replaced took its own along; a lock file in
+        Studio's data folder that someone deleted guards nothing, since another Studio can
+        make a new one and own the same project."""
+        return all(
+            lock is None or lock.in_place() for lock in (live.lock, live.identity)
+        )
+
+    def _is_elsewhere(self, entry: Entry | None, folder: Path, uuid: str) -> bool:
+        """Whether the list has the project ``uuid`` at another folder that still holds it,
+        which makes ``folder`` a copy of it."""
+        return (
+            entry is not None
+            and not entry.forgotten
+            and not same_folder(entry.folder, folder)
+            and self._holds(entry.folder, uuid)
+        )
 
     def _identity_error(self, folder: Path, error: ProjectFileError) -> ProjectError:
         """What to say of a ``project.json`` that cannot be read. For a damaged one of a
@@ -990,6 +1024,7 @@ class Projects:
                 notice = Notice("newer", name=project.entry.name, folder=folder)
                 log.warning("%s: %s (its store)", folder, notice)
                 project.warnings.append(notice)
+                project._why = notice  # one state, one sentence
             return project
         self._live[project.project_id] = project  # only an owned project is kept open
         return project
@@ -1014,6 +1049,7 @@ class Projects:
             events=[],
             warnings=[notice, *self._left_behind(folder, entry.name)],
             reason="newer",
+            why=notice,
         )
 
     def _open_reader(
@@ -1094,25 +1130,35 @@ class Projects:
         original: tuple[str, str] | None = None  # the UUID and name this is a copy of
         identity: IdentityLock | None = None
         if known is not None:
+            held_by: NotOwner | None = None
+            cannot: OSError | None = None
             entry = self.registry.by_uuid(known)
-            elsewhere = entry is not None and not same_folder(entry.folder, folder)
-            if (
-                entry is not None
-                and elsewhere
-                and not entry.forgotten
-                and self._holds(entry.folder, known)
-            ):
-                original = (known, entry.name)
-            else:
+            # A folder that the list shows to be a copy needs no lock of the original's,
+            # and taking it would shut out a service that opens the original just then.
+            if not self._is_elsewhere(entry, folder, known):
                 try:
                     identity = self._claim(known, folder)
                 except NotOwner as refused:
-                    if info is None or (entry is not None and not elsewhere):
-                        return _Refusal.owned(refused)
-                    original = (known, info.name if entry is None else entry.name)
+                    held_by = refused
                 except OSError as exc:
-                    lock_file = IdentityLock(self.data_dir, known, folder).path
-                    return _Refusal.data_folder(lock_file, exc)
+                    cannot = exc
+                # What decides is read now: a locate has to hold the lock to move an
+                # entry, so what is read with it stays.
+                entry = self.registry.by_uuid(known)
+            if entry is not None and self._is_elsewhere(entry, folder, known):
+                original = (known, entry.name)
+                if identity is not None:
+                    identity.release()
+                    identity = None
+            elif cannot is not None:
+                lock_file = IdentityLock(self.data_dir, known, folder).path
+                return _Refusal.data_folder(lock_file, cannot)
+            elif held_by is not None:
+                if info is None or (
+                    entry is not None and same_folder(entry.folder, folder)
+                ):
+                    return _Refusal.owned(held_by)
+                original = (known, info.name if entry is None else entry.name)
         # A database that is new at this path, to this installation: a copy, one that was
         # moved or brought from another computer, or one without its project.json. Such a
         # database may have been copied while it was written, so it is checked before
