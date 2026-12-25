@@ -89,7 +89,8 @@ async function wrong(page: Page): Promise<string[]> {
 				n + empty === 0 ||
 				(r.name === "canvas" && (n === 1 || line[0].part === "foot"));
 			const middle = line[0].middle;
-			if (n + empty === 0 && !near(middle, TITLE_ROW / 2))
+			// The composer strip stands at the canvas's foot and has no first row of its own.
+			if (n + empty === 0 && r.name !== "strip" && !near(middle, TITLE_ROW / 2))
 				say(where, "its middle is at", middle, TITLE_ROW / 2);
 			if (r.name === "canvas" && n === 1 && line[0].part === "head")
 				if (!near(middle, TITLE_ROW * 1.5))

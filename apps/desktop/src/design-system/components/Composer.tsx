@@ -695,7 +695,8 @@ export function ComposerStrip({
 							// `F6` stops here before it stops at the field.
 							data-shows-request
 							onClick={onShow}
-							className={growingButton({ size: "sm" })}
+							// Its word ends on the inset that the line starts on.
+							className={cn(growingButton({ size: "sm" }), "-mr-1.5")}
 						>
 							Show
 						</button>
