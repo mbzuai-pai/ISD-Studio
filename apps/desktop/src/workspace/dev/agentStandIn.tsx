@@ -153,6 +153,8 @@ type Part =
 			of: Pick<Request, "command" | "change" | "under"> & { reason?: string };
 			became: "allowed" | "denied" | "cancelled" | "revoked";
 			why?: string;
+			/** A reason that was written and went to nobody. */
+			whyNotSent?: string;
 	  }
 	| { id: string; kind: "artifact"; from: string; version: string };
 type Turn = {
@@ -680,6 +682,8 @@ export function useAgentStandIn({
 	const [takenOut, setTakenOut] = useState<Chip | null>(null);
 	const [selected, setSelected] = useState(0);
 	const [added, setAdded] = useState(0);
+	/** What is written as the reason for a denial, by request, until it is sent. */
+	const reasons = useRef(new Map<string, string>());
 	const seq = useRef(0);
 	const timers = useRef<number[]>([]);
 	/** Where focus goes after what the person just did is drawn: the next request, or the line that records the answer. */
@@ -702,6 +706,7 @@ export function useAgentStandIn({
 		waiting.current = asks;
 		quiet();
 		setSession(start(state, asks, runs.limits));
+		reasons.current.clear();
 		setAt(0);
 		setHeld(null);
 		setWithdrawn(null);
@@ -923,6 +928,15 @@ export function useAgentStandIn({
 			return null;
 		});
 	};
+	const reasonFor = ({ id }: Request) =>
+		reasons.current.get(id)?.trim() || undefined;
+	/**
+	 * A reason that a turn cannot take any more is most likely what the person wants to say next: it stands in the message field, if
+	 * nothing else does or is about to. Otherwise the record of the request keeps it.
+	 */
+	const reasonComesBack = draft.trim() === "" && !heldMessage;
+	const notSentWith = (request: Request) =>
+		reasonComesBack ? undefined : reasonFor(request);
 	/** The turn ends otherwise than as Done: by the person's Stop, as Failed, or because the runtime went. */
 	const end = (
 		how: "stopped" | "failed" | "interrupted",
@@ -965,6 +979,7 @@ export function useAgentStandIn({
 								said: `${record} · ${time()}`,
 								of,
 								became: "cancelled",
+								whyNotSent: notSentWith(of),
 							}),
 						),
 				],
@@ -979,9 +994,19 @@ export function useAgentStandIn({
 			setHeld(null);
 			setNotSent(notSent);
 		}
+		const written = requests.flatMap((request) => reasonFor(request) ?? []);
+		const comesBack = reasonComesBack && written.length > 0;
+		if (comesBack) setDraft(written.join("\n"));
+		reasons.current.clear();
 		apply();
 		tell(how === "stopped" ? "stopped" : "failed");
-		say(heldMessage ? `${told}. ${notSent}` : told);
+		say(
+			heldMessage
+				? `${told}. ${notSent}`
+				: comesBack
+					? `${told}. Your reason comes back to the message box.`
+					: told,
+		);
 	};
 	const stop = () => end("stopped");
 	const answer = (request: Request, what: RequestAnswer, why?: string) => {
@@ -999,6 +1024,13 @@ export function useAgentStandIn({
 			of: request,
 			became: denied ? "denied" : "allowed",
 			why,
+			// Only a denial takes it along: it was written and left there.
+			whyNotSent:
+				what === "deny"
+					? undefined
+					: what === "stop"
+						? notSentWith(request)
+						: reasonFor(request),
 		};
 		goTo.current = true;
 		if (what === "session") {
@@ -1016,6 +1048,7 @@ export function useAgentStandIn({
 			end("stopped", request);
 			return;
 		}
+		reasons.current.delete(request.id);
 		/** What was allowed: its row says whose answer let it, and that nothing limited it. */
 		const row = rowOf(id(), request, request.under, words);
 		const left = requests.filter((r) => r !== request);
@@ -1090,11 +1123,13 @@ export function useAgentStandIn({
 						said: `Withdrawn: the agent no longer needs an answer · ${time()}`,
 						of: gone,
 						became: "cancelled",
+						whyNotSent: reasonFor(gone),
 					},
 				],
 			}),
 			() => left,
 		);
+		reasons.current.delete(gone.id);
 		setAt(0);
 	};
 
@@ -1291,6 +1326,10 @@ export function useAgentStandIn({
 		busy,
 		last,
 		answer,
+		/** The reason that is being written for this request. */
+		writeReason: (request: Request, why: string) =>
+			reasons.current.set(request.id, why),
+		reasonComesBack,
 		askMore,
 		withdrawFirst,
 		retry,
@@ -1633,6 +1672,7 @@ export function AgentPanelStandIn({
 							reason: part.of.reason,
 						}}
 						why={part.why}
+						whyNotSent={part.whyNotSent}
 						last={turn === last && part.id === lastRecord}
 					/>
 				);
@@ -1685,6 +1725,8 @@ export function AgentPanelStandIn({
 									}
 								: { scope: FOR_THIS_SESSION })}
 							onAnswer={(what, why) => session.answer(request, what, why)}
+							onReason={(why) => session.writeReason(request, why)}
+							reasonComesBack={session.reasonComesBack}
 						/>
 					)
 				}
@@ -1758,6 +1800,9 @@ export function AgentPanelStandIn({
 								limits: {
 									label: now.label,
 									says: [now.says, session.inForce.says ?? []].flat(),
+									next:
+										session.chosen.limits &&
+										limitsOf(session.chosen.limits).label,
 								},
 								approved: session.approvals.map((one) => ({
 									...one,

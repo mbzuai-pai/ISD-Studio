@@ -1432,6 +1432,156 @@ test.describe("the four answers", () => {
 		});
 });
 
+test.describe("a reason that was written is never lost", () => {
+	const REASON = "Use the first two principal components instead";
+	const STOPS = "Stops the agent. What it did so far stays.";
+	const BACK = "Your reason comes back to the message box.";
+	const why = (page: Page) => card(page).getByLabel("Why (optional)");
+	/** Deny… is pressed, a reason is written, and the four answers stand there again. */
+	const write = async (page: Page, text = REASON) => {
+		await live(page);
+		await answer(page, "Deny…").click();
+		await why(page).fill(text);
+		await card(page).getByRole("button", { name: "Back", exact: true }).click();
+		await live(page);
+	};
+	/** What a record says under each of its names, when it is opened. */
+	const said = async (record: Locator) =>
+		(await opened(record)).evaluate((dl) =>
+			Object.fromEntries(
+				[...dl.querySelectorAll("dt")].map((dt) => [
+					dt.textContent,
+					dt.nextElementSibling?.textContent,
+				]),
+			),
+		);
+
+	test("after Deny and stop it stands in the message box, and the place for words has said so", async ({
+		page,
+	}) => {
+		await openShell(page, WIDE);
+		// Without a reason there is nothing to say of one.
+		await live(page);
+		await answer(page, "Deny and stop").hover();
+		await expect(under(page)).toHaveText(STOPS);
+		await write(page, "  \n ");
+		await answer(page, "Deny and stop").hover();
+		await expect(under(page)).toHaveText(STOPS);
+		await write(page);
+		await answer(page, "Deny and stop").hover();
+		await expect(under(page)).toHaveText(`${STOPS} ${BACK}`);
+		await expect(answer(page, "Deny and stop")).toHaveAccessibleDescription(
+			`${STOPS} ${BACK}`,
+		);
+		await answer(page, "Allow once").hover();
+		await expect(under(page)).not.toContainText("Your reason");
+		await answer(page, "Deny and stop").click();
+		await expect(messageField(page)).toHaveValue(REASON);
+		await expect(page.locator("[data-slot=announcer]")).toContainText(
+			`Stopped by you. ${BACK}`,
+		);
+		// It is a draft: nothing is sent, and focus is where it goes after every answer.
+		await expect(messageField(page)).not.toBeFocused();
+		await expect(slot(page, "person-message")).toHaveCount(2);
+		const about = await said(records(page).first());
+		expect(Object.keys(about)).toEqual(["Needs", "Runs in"]);
+	});
+
+	test("where something is written there already, the record keeps it and the message stays as it is", async ({
+		page,
+	}) => {
+		await openShell(page, WIDE);
+		await write(page);
+		await messageField(page).fill("And label the families");
+		await answer(page, "Deny and stop").hover();
+		await expect(under(page)).toHaveText(STOPS);
+		await answer(page, "Deny and stop").click();
+		await expect(messageField(page)).toHaveValue("And label the families");
+		expect(await said(records(page).first())).toMatchObject({
+			"Your reason, not sent": REASON,
+		});
+	});
+
+	test("a held message that comes back has the box, and the record has the reason", async ({
+		page,
+	}) => {
+		await openShell(page, WIDE);
+		await messageField(page).fill("Then label the families");
+		await messageField(page).press("Enter");
+		await write(page);
+		await answer(page, "Deny and stop").hover();
+		await expect(under(page)).toHaveText(STOPS);
+		await answer(page, "Deny and stop").click();
+		await expect(messageField(page)).toHaveValue("Then label the families");
+		expect(await said(records(page).first())).toMatchObject({
+			"Your reason, not sent": REASON,
+		});
+	});
+
+	for (const [how, end] of [
+		[
+			"Stop is pressed",
+			(page: Page) =>
+				region(page, "agent")
+					.getByRole("button", { name: "Stop", exact: true })
+					.click(),
+		],
+		[
+			"the turn fails",
+			(page: Page) => page.evaluate(() => window.shellDev?.end("failed")),
+		],
+	] as const)
+		test(`it comes back too when ${how} while it is being written`, async ({
+			page,
+		}) => {
+			await openShell(page, WIDE);
+			await live(page);
+			await answer(page, "Deny…").click();
+			await why(page).fill(REASON);
+			await end(page);
+			await expect(card(page)).toHaveCount(0);
+			await expect(messageField(page)).toHaveValue(REASON);
+		});
+
+	test("whoever allows it after all, and a request that is withdrawn, leave it on their record", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, requests: 2 });
+		await write(page);
+		await answer(page, "Allow once").click();
+		await expect(records(page)).toHaveCount(1);
+		expect(await said(records(page).first())).toMatchObject({
+			"Your reason, not sent": REASON,
+		});
+		await openShell(page, { ...WIDE, requests: 2 });
+		await write(page);
+		await page.evaluate(() => window.shellDev?.withdraw());
+		await expect(records(page)).toHaveText(/^Withdrawn/);
+		expect(await said(records(page).first())).toMatchObject({
+			"Your reason, not sent": REASON,
+		});
+		await expect(messageField(page)).toHaveValue("");
+	});
+
+	test("a denial takes it along, and it is nowhere a second time", async ({
+		page,
+	}) => {
+		await openShell(page, WIDE);
+		await live(page);
+		await answer(page, "Deny…").click();
+		await why(page).fill(REASON);
+		await why(page).press("Enter");
+		await expect(records(page)).toHaveCount(1);
+		const about = await said(records(page).first());
+		expect(about["Your reason"]).toBe(REASON);
+		expect(about).not.toHaveProperty("Your reason, not sent");
+		await expect(messageField(page)).toHaveValue("");
+		// The turn ends later: what was sent does not come back.
+		await goAndPress(answer(page, "Deny and stop"));
+		await expect(messageField(page)).toHaveValue("");
+	});
+});
+
 test.describe("under the answers there is one place for words, always there", () => {
 	const AT_REST = /^“For this session”: exactly this command, /;
 	const says = {

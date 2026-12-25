@@ -126,6 +126,49 @@ test.describe("the limits and the model", () => {
 		await expect(lines(page)).toHaveCount(0);
 	});
 
+	test("Permissions has what holds now, and then what comes with the next turn", async ({
+		page,
+	}) => {
+		const openList = async () => {
+			await limits(page).click();
+			await page
+				.getByRole("menuitem", { name: "Permissions of this session…" })
+				.click();
+			return page.locator("[data-slot=permission-popover]");
+		};
+		await openShell(page, { ...WIDE, agent: "working" });
+		const coming = page.locator("[data-slot=limits-next]");
+		await openList();
+		await expect(coming).toHaveCount(0);
+		await page.keyboard.press("Escape");
+		await choose(page, "Read only");
+		await expect(lines(page)).toContainText("From the next turn: Read only");
+		const list = await openList();
+		await expect(
+			list.getByRole("heading", {
+				name: "Without asking: Work in this project",
+			}),
+		).toBeVisible();
+		await expect(coming).toHaveText("From the next turn: Read only");
+		// Under the words for what holds now, and before the exceptions.
+		const [now, next, exceptions] = await Promise.all(
+			[
+				list.getByText(/^The agent reads, writes and runs commands/),
+				coming,
+				list.getByRole("heading", { name: "Exceptions of this session" }),
+			].map(async (at) => (await at.boundingBox())?.y ?? Number.NaN),
+		);
+		expect(now).toBeLessThan(next);
+		expect(next).toBeLessThan(exceptions);
+		await page.keyboard.press("Escape");
+		// The model is no permission.
+		await choose(page, "Work in this project");
+		await button(page, "Model: gpt-5.5, Codex").click();
+		await page.getByRole("menuitemradio", { name: "gpt-5.5-mini" }).click();
+		await openList();
+		await expect(coming).toHaveCount(0);
+	});
+
 	test("where the new ones are stricter it offers to stop the turn and apply them now", async ({
 		page,
 	}) => {

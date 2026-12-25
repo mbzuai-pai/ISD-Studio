@@ -29,8 +29,8 @@ export type SessionApproval = {
 };
 
 export type PermissionListProps = {
-	/** The limits the session has now: their label, and the strings that say all of it. */
-	limits: { label: string; says: readonly string[] };
+	/** The limits the session has now: their label, the strings that say all of it, and the label of those that are chosen for the next turn. */
+	limits: { label: string; says: readonly string[]; next?: string };
 	approved: readonly SessionApproval[];
 	/** What the agent can reach in the workspace: the view's switch and Studio's tools. */
 	workspace: readonly {
@@ -78,6 +78,12 @@ export function PermissionList({
 						{text}
 					</p>
 				))}
+				{limits.next && (
+					// After what holds now, which it does not change yet.
+					<p data-slot="limits-next" className="mt-1 font-medium">
+						From the next turn: {limits.next}
+					</p>
+				)}
 			</div>
 			<div className={part}>
 				<h3 className={head}>Exceptions of this session</h3>

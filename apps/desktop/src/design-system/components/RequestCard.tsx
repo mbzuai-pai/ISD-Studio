@@ -71,6 +71,7 @@ const ANSWERS: readonly {
 		does: "Stops the agent. What it did so far stays.",
 	},
 ];
+const COMES_BACK = "Your reason comes back to the message box.";
 
 export type RequestCardProps = {
 	/** The request's own id: with a new one the card starts anew. */
@@ -104,6 +105,13 @@ export type RequestCardProps = {
 	without?: Partial<Record<RequestAnswer, string>>;
 	/** `why` is the reason for a denial, if the person gave one. */
 	onAnswer: (answer: RequestAnswer, why?: string) => void;
+	/**
+	 * The reason as it is written. Only a denial takes it along. Whoever stops the turn has most likely written what they want to say
+	 * next, and a turn can also end by itself meanwhile: the host keeps it, so that it is never lost.
+	 */
+	onReason?: (written: string) => void;
+	/** After "Deny and stop" the reason stands in the message box, because nothing stands there now. */
+	reasonComesBack?: boolean;
 	className?: string;
 };
 
@@ -156,6 +164,8 @@ function Card({
 	scope,
 	without = {},
 	onAnswer,
+	onReason,
+	reasonComesBack = false,
 	way,
 	written,
 	replaces,
@@ -286,15 +296,22 @@ function Card({
 		setOn(to ?? by.current.pointer ?? by.current.focus);
 		if (to) setRefused(null);
 	};
-	const does = (what: RequestAnswer) =>
-		ANSWERS.find(({ answer }) => answer === what)?.does ?? scope?.[0];
+	/** What an answer does, and shorter forms of it. */
+	const doing = (what: RequestAnswer): readonly string[] => {
+		const all = ANSWERS.find(({ answer }) => answer === what)?.does;
+		if (!all) return scope ?? [];
+		return what === "stop" && reasonComesBack && why.trim()
+			? [`${all} ${COMES_BACK}`, COMES_BACK]
+			: [all];
+	};
+	const does = (what: RequestAnswer) => doing(what)[0];
 	/** What stands in the one place for words now, and shorter forms of it. */
 	const words = denying
 		? [
 				"The agent goes on without it. What you write here goes with your answer.",
 			]
-		: on && on !== "session"
-			? [does(on)]
+		: on
+			? doing(on)
 			: scope;
 	const refusal = refused && refusedWords(refused, subjectName);
 	const hidden = hiddenIn(
@@ -466,6 +483,7 @@ function Card({
 								onChange={(why) => {
 									setWhy(why);
 									written.current.set(request, why);
+									onReason?.(why);
 								}}
 								onEnter={() => {
 									// The key that opened the field, still down; and a second press at once with nothing written yet.
@@ -586,7 +604,7 @@ function useGoesOn(part: RefObject<HTMLElement | null>) {
 }
 
 /** The first of the forms that two rows are enough for. */
-function InTwoRows({ forms }: { forms: readonly (string | undefined)[] }) {
+function InTwoRows({ forms }: { forms: readonly string[] }) {
 	const el = useRef<HTMLSpanElement>(null);
 	const [at, setAt] = useState(0);
 	useLayoutEffect(() => {

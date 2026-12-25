@@ -30,6 +30,8 @@ export type AnswerRecordProps = {
 	>;
 	/** What the person gave as the reason for a denial. */
 	why?: string;
+	/** A reason that they had written and that went to nobody: the turn ended first, or they allowed it after all. */
+	whyNotSent?: string;
 	/** The newest one is where focus goes. */
 	last?: boolean;
 };
@@ -43,6 +45,7 @@ export function AnswerRecord({
 	saidAfter,
 	asked: { subject, subjectName, change, facts, reason },
 	why,
+	whyNotSent,
 	last = false,
 }: AnswerRecordProps) {
 	const what = subject ?? change?.path ?? "";
@@ -96,6 +99,9 @@ export function AnswerRecord({
 								</About>
 							))}
 							{why && <About name="Your reason">{why}</About>}
+							{whyNotSent && (
+								<About name="Your reason, not sent">{whyNotSent}</About>
+							)}
 						</dl>
 						{reason && (
 							<div>
