@@ -3550,3 +3550,21 @@ def test_after_a_shutdown_nothing_is_opened(
         assert other.get(number).owner  # and nothing is held behind the shutdown
     finally:
         other.close()
+
+
+def test_a_close_on_a_full_disk_gives_the_project_up(
+    projects: Projects, work: Path, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    number = projects.create("lab", work).project_id
+
+    def full(*args: object) -> None:
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "ftruncate", full)
+        projects.close()
+    other = Projects(data_dir, port=4200, detector=no_hazard)
+    try:
+        assert other.get(number).owner
+    finally:
+        other.close()

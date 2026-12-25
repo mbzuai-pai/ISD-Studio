@@ -2,6 +2,7 @@
 
 import errno
 import json
+import logging
 import os
 import signal
 import subprocess
@@ -16,6 +17,7 @@ from isd_studio.workspace import lock as lock_module
 from isd_studio.workspace.lock import (
     FileLock,
     FileLockRefused,
+    IdentityLock,
     LockFileRefused,
     LockUnavailable,
     NotOwner,
@@ -743,3 +745,37 @@ def test_a_hard_linked_file_lock_is_still_taken_because_nothing_is_written(
     with FileLock(second) as lock:
         assert lock.held
     assert first.read_bytes() == b""
+
+
+@pytest.mark.parametrize(
+    "which, fails",
+    [("folder", "ftruncate"), ("identity", "write"), ("identity", "ftruncate")],
+)
+def test_a_lock_is_given_up_when_its_note_cannot_be_written(
+    folder: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    which: str,
+    fails: str,
+) -> None:
+    """A full disk, as APFS shows it at the release of a lock: a raw ``OSError`` then came
+    out of every close."""
+
+    def make() -> OwnerLock:
+        if which == "folder":
+            return OwnerLock(folder)
+        return IdentityLock(tmp_path / "data", "0" * 32, folder)
+
+    def full(*args: object) -> int:
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+    lock = make()
+    lock.acquire(port=1)
+    with monkeypatch.context() as patch, caplog.at_level(logging.WARNING):
+        patch.setattr(os, fails, full)
+        lock.release()
+    assert not lock.held and "given up all the same" in caplog.text
+    other = make()
+    other.acquire()  # no one holds it
+    other.release()

@@ -22,6 +22,7 @@ branch the tests give a stand-in for the ``lstat`` result).
 
 import errno
 import json
+import logging
 import os
 import socket
 import stat
@@ -36,6 +37,8 @@ from typing import Final, Self
 
 from isd_studio.workspace.projectfile import ISD_FOLDER, is_link_or_junction
 from isd_studio.workspace.words import Said, who
+
+log = logging.getLogger(__name__)
 
 __all__ = [
     "LOCK_FILE",
@@ -405,11 +408,19 @@ class OwnerLock:
         _HELD.discard(descriptor)
         _LOCKS.discard(self)
         try:
-            text = self._resting_text()
-            if text:
-                os.lseek(descriptor, 0, os.SEEK_SET)
-                os.write(descriptor, text)
-            os.ftruncate(descriptor, len(text))
+            try:
+                text = self._resting_text()
+                if text:
+                    os.lseek(descriptor, 0, os.SEEK_SET)
+                    os.write(descriptor, text)
+                os.ftruncate(descriptor, len(text))
+            except OSError:
+                # A full disk. The text is a note: the lock is what refuses, not its file.
+                log.warning(
+                    "%s could not be emptied; the lock is given up all the same",
+                    self.path,
+                    exc_info=True,
+                )
             _unlock(descriptor)
         finally:
             os.close(descriptor)
