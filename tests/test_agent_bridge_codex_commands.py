@@ -589,3 +589,65 @@ async def test_a_command_that_never_ran_is_told_although_the_close_cannot_end_a_
             with contextlib.suppress(OSError):
                 os.killpg(child, signal.SIGKILL)
         cleanup(fake)
+
+
+# -- a stop that failed, and a process that then ends by itself
+
+
+@scenario
+@POSIX_ONLY
+async def test_a_process_that_dies_after_a_failed_stop_is_told_as_ended_unasked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake, adapter, info, stream = await opened(tmp_path)
+    try:
+        await running_command(fake, stream, info.session_id)
+        child = int(fake.events("command")[0]["pid"])
+        link = adapter._sessions[info.session_id]._link
+        assert link is not None and link.server is not None
+
+        async def failing_stop(**kwargs: object) -> None:
+            raise OSError("the stop failed")
+
+        with monkeypatch.context() as patched:
+            patched.setattr(link.server.process, "stop", failing_stop)
+            with pytest.raises(OSError):
+                await adapter.interrupt(info.session_id)
+        os.kill(server_pids(fake)[-1], signal.SIGKILL)
+        assert (await stream.kind("turn.ended")).data["status"] == "failed"
+        assert (await stream.kind("error")).data["code"] == "process-ended"
+        notice = await stream.until(
+            lambda e: e.kind == "notice" and e.data.get("code") == "commands-left"
+        )
+        assert child in notice.data["commands"]
+        assert ends(stream) == []  # it is running: nothing has ended it
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+@scenario
+async def test_a_stop_that_ends_the_process_and_then_fails_is_still_studios(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake, adapter, info, stream = await opened(tmp_path)
+    try:
+        await running_command(fake, stream, info.session_id)
+        link = adapter._sessions[info.session_id]._link
+        assert link is not None and link.server is not None
+        real = link.server.process.stop
+
+        async def stop_then_fail(**kwargs: Any) -> None:
+            await real(**kwargs)
+            await wait_until(lambda: link.ended, what="the end of the output")
+            raise OSError("the stop failed after it ended the process")
+
+        with monkeypatch.context() as patched:
+            patched.setattr(link.server.process, "stop", stop_then_fail)
+            with pytest.raises(OSError):
+                await adapter.interrupt(info.session_id)
+        assert (await stream.kind("turn.ended")).data["status"] == "interrupted"
+        assert only(stream.seen, "error") == []
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
