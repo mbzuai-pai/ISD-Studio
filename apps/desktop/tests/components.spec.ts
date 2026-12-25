@@ -42,6 +42,7 @@ const files = (dir: URL): string[] =>
 const componentFiles = [
 	...files(new URL("components/", here)),
 	new URL("ComponentGallery.tsx", here).pathname,
+	new URL("AgentGallery.tsx", here).pathname,
 ];
 
 test.describe("colour comes from tokens", () => {

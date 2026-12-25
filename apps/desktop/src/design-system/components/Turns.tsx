@@ -170,7 +170,7 @@ export function ActivityRow({
 				{bad && (
 					<TriangleAlert
 						aria-hidden
-						className="mr-1 inline size-3 align-[-1px] text-danger"
+						className="mr-1 inline size-3 align-[-1px] text-danger forced-colors:text-[color:CanvasText]"
 					/>
 				)}
 				{text}
@@ -262,7 +262,10 @@ export function ActivityGroup({
 		>
 			<CollapsibleTrigger className="group -ml-2 inline-flex min-h-[30px] max-w-full items-center gap-1.5 rounded-md px-2 text-left text-base/5 text-quiet hover:bg-fill hover:text-chalk">
 				{wrong && (
-					<TriangleAlert aria-hidden className="size-4 shrink-0 text-danger" />
+					<TriangleAlert
+						aria-hidden
+						className="size-4 shrink-0 text-danger forced-colors:text-[color:CanvasText]"
+					/>
 				)}
 				<span>
 					{label}

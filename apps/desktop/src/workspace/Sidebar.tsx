@@ -93,7 +93,10 @@ export function SidebarContent({
 						className="focus-inside mb-1 flex min-h-9 w-full items-center gap-2 rounded-md px-2 text-left text-[15px] font-semibold hover:bg-fill aria-expanded:bg-fill"
 					>
 						<span className="min-w-0 truncate">{project.name}</span>
-						<ChevronDown aria-hidden className="size-3.5 shrink-0 text-quiet" />
+						<ChevronDown
+							aria-hidden
+							className="size-3.5 shrink-0 text-quiet forced-colors:text-[color:CanvasText]"
+						/>
 					</button>
 				</DropdownMenu>
 				{onNewSession && (

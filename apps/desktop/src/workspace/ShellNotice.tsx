@@ -51,7 +51,7 @@ export function ShellNotice({
 				<div className="mb-1.5 flex min-h-9 items-center gap-2.5 rounded-md bg-ink-3 px-2 py-1 text-base forced-colors:border">
 					<TriangleAlert
 						aria-hidden
-						className="size-4 shrink-0 self-start text-warning not-forced-colors:mt-1.5"
+						className="size-4 shrink-0 self-start text-warning not-forced-colors:mt-1.5 forced-colors:text-[color:CanvasText]"
 					/>
 					<p className="min-w-0 flex-1">
 						{notice.text}{" "}

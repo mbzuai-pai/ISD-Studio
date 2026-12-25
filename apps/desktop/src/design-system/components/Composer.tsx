@@ -475,7 +475,10 @@ export function ComposerStrip({
 					}
 					className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full bg-fill px-2.5 text-sm text-chalk hover:bg-fill-hover forced-colors:border"
 				>
-					<Paperclip aria-hidden className="size-3.5 text-word-2" />
+					<Paperclip
+						aria-hidden
+						className="size-3.5 text-word-2 forced-colors:text-[color:CanvasText]"
+					/>
 					{count}
 				</button>
 				{added && (
@@ -546,7 +549,7 @@ export function FirstMessageNotice({
 					<button
 						type="button"
 						onClick={own.onShow}
-						className="rounded-xs text-chalk underline decoration-outline underline-offset-[3px] hover:decoration-chalk"
+						className="min-h-(--target-min) rounded-xs text-chalk underline decoration-outline underline-offset-[3px] hover:decoration-chalk"
 					>
 						Show
 					</button>

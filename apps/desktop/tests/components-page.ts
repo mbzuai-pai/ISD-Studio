@@ -26,6 +26,13 @@ export const sections = [
 	"Menu",
 	"Confirm dialog",
 	"List row",
+	"Composer",
+	"Context tray",
+	"First-message notice",
+	"Composer strip",
+	"Turns",
+	"Request card",
+	"Conversation",
 ] as const;
 
 /** Load the gallery and wait until both panels have drawn. The first load of a fresh server can reload once. */

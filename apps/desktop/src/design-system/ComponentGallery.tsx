@@ -7,6 +7,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { SegmentedControl } from "@/components";
 import { growingButton } from "@/components/ui/button";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { AgentParts } from "./AgentGallery";
 import {
 	type ChangeVerb,
 	type ConfirmContent,
@@ -39,6 +40,7 @@ import {
 	UnseenMark,
 } from "./components";
 import { removalCandidates } from "./focus";
+import { Row, Section } from "./GalleryParts";
 import {
 	readThemePreference,
 	setThemePreference,
@@ -116,15 +118,6 @@ const peekFor = (
 	lastChange: { when: "yesterday", actor: you },
 });
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
-	return (
-		<section className="grid gap-3" aria-label={title}>
-			<h3 className="eyebrow">{title}</h3>
-			{children}
-		</section>
-	);
-}
-
 /**
  * What is loading, mounted again each time the button is pressed, so that the first 200 ms can be looked at again: the room of
  * the placeholder is there from the first frame, and what follows it (the part marked `data-slot="after"`) does not move when
@@ -142,15 +135,6 @@ function LoadsAgain({ children }: { children: ReactNode }) {
 				Load again
 			</button>
 			<div key={run}>{children}</div>
-		</div>
-	);
-}
-
-function Row({ label, children }: { label: string; children: ReactNode }) {
-	return (
-		<div className="grid gap-1.5">
-			<div className="text-xs text-quiet">{label}</div>
-			<div className="flex flex-wrap items-center gap-2">{children}</div>
 		</div>
 	);
 }
@@ -1684,6 +1668,7 @@ function Panel({ theme }: { theme: Theme }) {
 					<Menus />
 					<Dialogs />
 					<Rows />
+					<AgentParts />
 				</PortalContainerContext>
 			)}
 		</section>
