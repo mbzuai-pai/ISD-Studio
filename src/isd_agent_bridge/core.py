@@ -17,9 +17,17 @@ Everything runs on one event loop.
 
 import asyncio
 import bisect
+import contextlib
 import uuid
 from collections import deque
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from datetime import UTC, datetime
 from typing import Any, Literal, Protocol
 
@@ -457,6 +465,18 @@ class _Session:
             self.listeners.clear()
 
 
+@contextlib.contextmanager
+def _stopped_by_person(s: _Session) -> Iterator[None]:
+    """Mark the turns that run as stopped by the person, unless stopping them fails."""
+    marked = s.turns - s.stopped
+    s.stopped |= marked
+    try:
+        yield
+    except BaseException:
+        s.stopped -= marked
+        raise
+
+
 class Core:
     """The sessions of the runtimes that are registered, by Studio's session ID."""
 
@@ -550,8 +570,8 @@ class Core:
     async def send(self, session_id: str, turn: UserTurn) -> str:
         """Give the person's message to the runtime; its turn's ID."""
         s = self._live(session_id)
-        prepared = await self._render(turn)
-        async with s.sending:
+        async with s.sending:  # from here, a Stop waits for the turn and stops it
+            prepared = await self._render(turn)
             running = set(s.turns)
             turn_id = await s.adapter.send(s.native_session, prepared)
             if turn_id not in s.ended:
@@ -576,17 +596,16 @@ class Core:
     async def interrupt(self, session_id: str) -> None:
         """The person pressed Stop: the turns that run read as stopped by them."""
         s = self._live(session_id)
-        marked = s.turns - s.stopped
-        s.stopped |= marked
-        try:
+        async with s.sending:  # a message on its way: its turn is one to stop
+            pass
+        with _stopped_by_person(s):
             await s.adapter.interrupt(s.native_session)
-        except BaseException:
-            s.stopped -= marked
-            raise
 
     async def reply(self, session_id: str, reply: ApprovalReply) -> None:
         s = self._live(session_id)
-        await s.adapter.reply(reply)
+        stops = reply.option == "deny-and-stop"  # a Stop too (ADR 0002, section 8)
+        with _stopped_by_person(s) if stops else contextlib.nullcontext():
+            await s.adapter.reply(reply)
 
     async def configure(
         self,

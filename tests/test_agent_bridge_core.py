@@ -17,13 +17,14 @@ from isd_agent_bridge import (
     ApprovalReply,
     BridgeEvent,
     ExecutionPolicy,
+    PreparedTurn,
     ReferenceAttachment,
     SessionInfo,
     UnknownSessionError,
     UserTurn,
 )
 from isd_agent_bridge import core as core_module
-from isd_agent_bridge.core import Core
+from isd_agent_bridge.core import Core, plain_turn
 from isd_agent_bridge.fake import (
     Ask,
     Fail,
@@ -358,6 +359,64 @@ async def test_a_turn_the_person_stopped_says_so(
     await core.close(info.session_id)
     ended = await stream.until("turn.ended", 3)
     assert "stopped_by" not in ended.data
+
+
+@scenario
+async def test_deny_and_stop_is_a_stop_by_the_person(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    core, fake, info, stream = await opened(tmp_path)
+    fake.script(Ask("command", "Run it?"))
+    await core.send(info.session_id, message("go"))
+    request = (await stream.until("approval.requested")).data
+    await core.reply(
+        info.session_id,
+        ApprovalReply(approval_id=request["approval_id"], option="deny-and-stop"),
+    )
+    ended = await stream.until("turn.ended")
+    assert (ended.data["status"], ended.data["stopped_by"]) == ("interrupted", "person")
+    await core.close(info.session_id)
+
+
+@scenario
+async def test_a_stop_while_a_message_is_on_its_way_stops_its_turn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reached, release = asyncio.Event(), asyncio.Event()
+
+    async def held() -> None:
+        reached.set()
+        await release.wait()
+
+    for slow in ("the rendering", "the runtime"):
+
+        async def render(turn: UserTurn, slow: str = slow) -> PreparedTurn:
+            if slow == "the rendering":
+                await held()
+            return await plain_turn(turn)
+
+        core, fake, info, stream = await opened(tmp_path, render=render)
+        if slow == "the runtime":
+            real = fake.send
+
+            async def send(session_id: str, turn: PreparedTurn) -> str:
+                await held()
+                return await real(session_id, turn)  # noqa: B023 - this pass's own
+
+            monkeypatch.setattr(fake, "send", send)
+        fake.script(Hang())
+        sending = asyncio.create_task(core.send(info.session_id, message("go")))
+        await reached.wait()
+        stopping = asyncio.create_task(core.interrupt(info.session_id))
+        await settle()
+        release.set()
+        await sending
+        await stopping
+        ended = await stream.until("turn.ended")
+        assert ended.data["stopped_by"] == "person", slow
+        await core.close(info.session_id)
+        reached.clear()
+        release.clear()
 
 
 @scenario
