@@ -1158,7 +1158,11 @@ class Projects:
             entry = self.registry.by_uuid(known)
             # A folder that the list shows to be a copy needs no lock of the original's,
             # and taking it would shut out a service that opens the original just then.
-            if not self._is_elsewhere(entry, folder, known):
+            # That answer stays: asked again, after the original had been moved in between,
+            # it made the copy the owner without the lock of the project.
+            if entry is not None and self._is_elsewhere(entry, folder, known):
+                original = (known, entry.name)
+            else:
                 try:
                     identity = self._claim(known, folder)
                 except NotOwner as refused:
@@ -1168,20 +1172,20 @@ class Projects:
                 # What decides is read now: a locate has to hold the lock to move an
                 # entry, so what is read with it stays.
                 entry = self.registry.by_uuid(known)
-            if entry is not None and self._is_elsewhere(entry, folder, known):
-                original = (known, entry.name)
-                if identity is not None:
-                    identity.release()
-                    identity = None
-            elif cannot is not None:
-                lock_file = IdentityLock(self.data_dir, known, folder).path
-                return _Refusal.data_folder(lock_file, cannot)
-            elif held_by is not None:
-                if info is None or (
-                    entry is not None and same_folder(entry.folder, folder)
-                ):
-                    return _Refusal.owned(held_by)
-                original = (known, info.name if entry is None else entry.name)
+                if entry is not None and self._is_elsewhere(entry, folder, known):
+                    original = (known, entry.name)
+                    if identity is not None:
+                        identity.release()
+                        identity = None
+                elif cannot is not None:
+                    lock_file = IdentityLock(self.data_dir, known, folder).path
+                    return _Refusal.data_folder(lock_file, cannot)
+                elif held_by is not None:
+                    if info is None or (
+                        entry is not None and same_folder(entry.folder, folder)
+                    ):
+                        return _Refusal.owned(held_by)
+                    original = (known, info.name if entry is None else entry.name)
         # A database that is new at this path, to this installation: a copy, one that was
         # moved or brought from another computer, or one without its project.json. Such a
         # database may have been copied while it was written, so it is checked before

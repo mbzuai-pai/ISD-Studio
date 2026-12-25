@@ -2627,6 +2627,34 @@ def test_a_damaged_database_that_is_new_at_its_path_is_refused(
     service.close()
 
 
+def test_a_copy_stays_a_copy_when_the_original_is_moved_while_it_is_opened(
+    projects: Projects, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Round 5, L5. Whether the original was elsewhere was asked twice. Moved between the
+    two, the copy was taken for the moved project, and owned without that project's
+    lock."""
+    made = projects.create("lab", work)
+    original, uuid, number = made.folder, made.uuid, made.project_id
+    projects.close()
+    copy = work / "lab copy"
+    shutil.copytree(original, copy)
+    real = Projects._is_elsewhere
+
+    def then_it_is_moved(self: Projects, *args: object) -> bool:
+        found = real(self, *args)  # type: ignore[arg-type]
+        if original.is_dir():
+            original.rename(work / "lab moved")
+        return found
+
+    monkeypatch.setattr(Projects, "_is_elsewhere", then_it_is_moved)
+    opened = projects.open(copy)
+    assert opened.uuid != uuid and opened.project_id != number
+    assert [(e.project_id, e.folder) for e in projects.entries()] == [
+        (number, original),
+        (opened.project_id, copy),
+    ]
+
+
 def state_rows(folder: Path) -> list[tuple[str, str]]:
     """The workspace state as the database of a closed project holds it."""
     with closing(sqlite3.connect(folder / ".isd" / "studio.sqlite3")) as db:
