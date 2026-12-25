@@ -14,6 +14,7 @@ from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -3480,3 +3481,32 @@ def test_a_new_folder_that_cannot_be_made_on_a_full_disk_says_so(
         projects.create("lab", work)
     assert refused.value.code == code
     assert ("the disk is full" in str(refused.value)) == (number == errno.ENOSPC)
+
+
+def test_the_list_failing_while_a_project_is_opened_does_not_keep_its_lock(
+    data_dir: Path, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The second look at the list is made with the project's lock held. It was kept until
+    the service stopped, and every later write was told that another Studio, with this
+    one's process number, had the project open."""
+    first = Projects(data_dir, port=4100, detector=no_hazard)
+    made = first.create("lab", work)
+    number, folder = made.project_id, made.folder
+    first.close()
+    second = Projects(data_dir, port=4100, detector=no_hazard)
+    looks: list[str] = []
+    by_uuid = Registry.by_uuid
+
+    def fails_the_second_time(self: Registry, uuid: str) -> Any:
+        looks.append(uuid)
+        if len(looks) == 2:
+            raise RegistryBusy("registry_busy", detail="database is locked")
+        return by_uuid(self, uuid)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Registry, "by_uuid", fails_the_second_time)
+        with pytest.raises(RegistryBusy):
+            second.open(folder)
+    opened = second.use(number)
+    assert opened.store.owner, opened.read_only_reason
+    second.close()

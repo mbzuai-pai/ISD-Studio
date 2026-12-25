@@ -1257,8 +1257,16 @@ class Projects:
                     cannot = exc
                 # What decides is read now: a locate has to hold the lock to move an
                 # entry, so what is read with it stays.
-                entry = self.registry.by_uuid(known)
-                if entry is not None and self._is_elsewhere(entry, folder, known):
+                try:
+                    entry = self.registry.by_uuid(known)
+                    elsewhere = entry is not None and self._is_elsewhere(
+                        entry, folder, known
+                    )
+                except BaseException:  # or the lock is held until the service stops
+                    if identity is not None:
+                        identity.release()
+                    raise
+                if entry is not None and elsewhere:
                     original = (known, entry.name)
                     if identity is not None:
                         identity.release()
