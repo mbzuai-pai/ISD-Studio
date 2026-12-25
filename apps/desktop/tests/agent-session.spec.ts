@@ -321,6 +321,34 @@ test.describe("Permissions of this session", () => {
 		);
 	});
 
+	test("goes when a key closes the panel under it, and focus is in the canvas then", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, agent: "finished" });
+		await openPermissions(page);
+		await page.keyboard.press(`${MOD}+Shift+A`);
+		await expect(region(page, "agent")).toBeHidden();
+		await expect(popover(page)).toHaveCount(0);
+		await expect(region(page, "canvas")).toBeFocused();
+		// Whoever was in it was in the panel, and has their place there back.
+		await page.keyboard.press(`${MOD}+Shift+A`);
+		await expect(limits(page)).toBeFocused();
+		await expect(popover(page)).toHaveCount(0);
+	});
+
+	test("stays when the panel takes another form, at the control that stands there then", async ({
+		page,
+	}) => {
+		await openShell(page, { width: 960, height: 900 });
+		await openPermissions(page);
+		await page.setViewportSize({ width: 960, height: 560 });
+		await expect(limits(page)).toBeHidden();
+		await expect(popover(page)).toBeVisible();
+		await page.keyboard.press("Escape");
+		await expect(popover(page)).toHaveCount(0);
+		await expect(button(page, "Attach, model and limits")).toBeFocused();
+	});
+
 	test("holds the switch of the view, which is the one in the tray", async ({
 		page,
 	}) => {

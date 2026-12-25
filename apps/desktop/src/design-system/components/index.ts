@@ -98,7 +98,11 @@ export {
 	PermissionPopover,
 	type SessionApproval,
 } from "./Permissions";
-export { PortalContainerContext, usePortalContainer } from "./portal";
+export {
+	controlOf,
+	PortalContainerContext,
+	usePortalContainer,
+} from "./portal";
 export {
 	pairText,
 	RefChip,

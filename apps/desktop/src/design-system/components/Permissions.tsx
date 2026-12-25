@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils";
 import { focusAfterRemoval } from "../focus";
 import { AgentCommand, firstLine } from "./AgentText";
 import { CommandAgain } from "./LongText";
-import { usePortalContainer } from "./portal";
+import { standsAt, usePortalContainer } from "./portal";
 import { Switch } from "./Switch";
 
 export type SessionApproval = {
@@ -180,6 +180,8 @@ export function PermissionPopover({
 	});
 	at.current.getBoundingClientRect = () =>
 		anchor()?.getBoundingClientRect() ?? new DOMRect();
+	const control = useRef(anchor);
+	control.current = anchor;
 	return (
 		<PopoverPrimitive.Root open={open} onOpenChange={onOpenChange}>
 			{children}
@@ -188,6 +190,10 @@ export function PermissionPopover({
 			/>
 			<PopoverPrimitive.Portal container={container}>
 				<PopoverPrimitive.Content
+					ref={(el) => {
+						// Whoever is in it is in the panel: a key that closes the panel takes them on, and it closes as for every way out.
+						if (el) standsAt(el, () => control.current());
+					}}
 					aria-labelledby={id}
 					data-slot="permission-popover"
 					data-card

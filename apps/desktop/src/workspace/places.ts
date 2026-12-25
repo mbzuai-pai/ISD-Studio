@@ -1,6 +1,7 @@
 // Where the person is in the window, and where they were (docs/design/design-system.md, section 8). A region that is hidden
 // while focus is in it sends the person back to where they came from; one that is shown again gives them their place back. The
 // frame asks here and moves focus only through here, so that its own moves are told from the person's.
+import { controlOf } from "@/design-system/components/portal";
 import { type Focusable, focusWithRing } from "@/design-system/focus";
 import type { Main } from "./layout";
 
@@ -24,15 +25,19 @@ export function activeControl(): Focusable | null {
 		: null;
 }
 
-/** A menu is drawn outside every region and stands for the button that opened it, which had no focus if the pointer did. */
+/**
+ * A menu is drawn outside every region and stands for the button that opened it, which had no focus if the pointer did. So is a
+ * popover, which stands for the control it is at.
+ */
 export function homeOf(el: Focusable): Focusable {
 	const menu = el.closest('[role="menu"]');
-	const button =
-		menu && document.querySelector(`[aria-controls="${CSS.escape(menu.id)}"]`);
+	const button = menu
+		? document.querySelector(`[aria-controls="${CSS.escape(menu.id)}"]`)
+		: controlOf(el);
 	return isFocusable(button) ? homeOf(button) : el;
 }
 
-/** The region an element is in; a menu's is its button's. */
+/** The region an element is in; a menu's and a popover's is that of its button. */
 export const regionOf = (el: Focusable): string | undefined =>
 	homeOf(el).closest<HTMLElement>("[data-region]")?.dataset.region;
 
