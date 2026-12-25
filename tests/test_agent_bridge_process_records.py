@@ -432,6 +432,9 @@ async def test_a_group_whose_members_started_after_the_record_was_written_is_lef
     assert report.groups_ended == []
     assert any("no member started before" in line for line in report.skipped)
     assert process_is_alive(member)
+    # it may still be what was recorded, so the record stays (ADR 0005, point 4)
+    assert report.records_removed == 0
+    assert [g.pgid for g in registry.commands("s")] == [fake.command]
 
 
 @scenario
@@ -820,6 +823,21 @@ async def test_a_runtime_recorded_without_a_start_token_is_left_alone_and_said(
 
 
 # ---- when the cleanup cannot tell --------------------------------------------------
+
+
+@scenario
+@posix_only
+async def test_a_group_with_no_recorded_leader_whose_id_is_in_use_stays_recorded(
+    tmp_path: Path, cleanup: Cleanup
+) -> None:
+    registry = ProcessRegistry(tmp_path)
+    fake = await start_fake(tmp_path, cleanup, "--command", "--ignore-term")
+    write_record(registry, "s", runtime=None, commands=[entry(fake.command)])
+    report = await registry.end_left_by_previous_service(grace=0.3)
+    assert report.groups_ended == [] and report.records_removed == 0
+    assert any("no leader was recorded" in line for line in report.skipped)
+    assert process_is_alive(fake.command)
+    assert [g.pgid for g in registry.commands("s")] == [fake.command]
 
 
 @scenario

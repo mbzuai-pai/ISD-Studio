@@ -30,7 +30,6 @@ from isd_agent_bridge.process import _posix, _windows
 from isd_agent_bridge.process.commands import (
     COMMAND,
     GONE,
-    UNREADABLE,
     CommandGroup,
     may_run,
     why_not,
@@ -295,10 +294,8 @@ class ProcessRegistry:
                     clean = False
             elif reason != GONE:
                 report.skipped.append(f"group {group.pgid}: {reason}")
-                if reason == UNREADABLE:
-                    clean = (
-                        False  # it could not be checked, so it is not known to be gone
-                    )
+                if may_run(reason):
+                    clean = False  # not known to be gone: the next start looks again
         return clean
 
     # ---- files ------------------------------------------------------------------
