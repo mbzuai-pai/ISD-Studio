@@ -188,6 +188,10 @@
 	summary {
 		cursor: pointer;
 	}
+	/* The box Radix positions a tooltip in would take the press that the tooltip lets through (components/ui/tooltip.tsx). */
+	[data-radix-popper-content-wrapper]:has(> [data-slot="tooltip-content"]) {
+		pointer-events: none;
+	}
 	* {
 		scrollbar-width: thin;
 		scrollbar-color: var(--line-2) transparent;

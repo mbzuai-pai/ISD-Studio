@@ -53,6 +53,9 @@ export function parseShortcut(text: string): Shortcut {
 	const raw = match[2];
 	const key =
 		names[raw.toLowerCase()] ?? (raw.length === 1 ? raw.toLowerCase() : raw);
+	// `Cmd+B`, `mod+b`, `Mod-b` and `B,` name no key: they would match nothing, without a word.
+	if ([...key].length !== 1 && !/^[A-Z][A-Za-z0-9]+$/.test(key))
+		throw new Error(`"${raw}" in "${text}" is not the name of a key`);
 	const shortcut: Shortcut = {
 		key,
 		mod: modifiers.includes("Mod"),

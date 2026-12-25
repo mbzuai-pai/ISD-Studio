@@ -293,7 +293,7 @@ Listed in `apps/desktop/src/ScientificApp.tsx`; the rule that page keys ignore d
 
 | Action | Where in 2.0 | Design | Plan item | Verdict |
 | --- | --- | --- | --- | --- |
-| Reopen on the last page (`apps/desktop/src/ScientificApp.tsx`) | Open tabs persist for each project under `layout.v2` | DS 4 (shell) | B03 | Has a place |
+| Reopen on the last page (`apps/desktop/src/ScientificApp.tsx`) | Open tabs persist for each project under `isd.layout.v2:<project key>` | DS 4 (shell) | B03 | Has a place |
 | Reopen the last active project (`apps/desktop/src/ScientificApp.tsx`) | One window per project; Start lists recent projects | DS 4 (Where v1 goes, Start) | B03 | Has a place |
 | Remember the dataset in use for each project (`apps/desktop/src/ScientificApp.tsx`) | A tool tab starts from the dataset last used in the project | DS 4 (Where v1 goes) | B05 | Has a place |
 | Remember whether the sidebar is collapsed (`apps/desktop/src/ScientificApp.tsx`) | Toggles persist for each project | DS 4 (shell) | B03 | Has a place |

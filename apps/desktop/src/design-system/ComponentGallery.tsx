@@ -1440,7 +1440,7 @@ function Rows() {
 						The four cases: neither, selected (the wash and the full-height
 						bar), in view (the words "in view", nothing else), and both.
 					</div>
-					<div className="grid gap-1 rounded-md border border-line bg-ink-2 p-1">
+					<div className="grid gap-1 rounded-md border border-line bg-ink-2 py-1">
 						<ListRows label="Neither selected nor in view">
 							<ListRow id="case-neither" name="alpha.csv" kind="dataset" />
 						</ListRows>
@@ -1479,7 +1479,7 @@ function Rows() {
 					</div>
 					<div
 						ref={explorer}
-						className="rounded-md border border-line bg-ink-2 p-1"
+						className="rounded-md border border-line bg-ink-2 py-1"
 					>
 						<ListRows
 							label="Explorer"
@@ -1522,7 +1522,7 @@ function Rows() {
 						<div className="text-2xs text-quiet">
 							A count after the name: a count of 0 is a count, drawn and named
 						</div>
-						<div className="rounded-md border border-line bg-ink-2 p-1">
+						<div className="rounded-md border border-line bg-ink-2 py-1">
 							<ListRows label="Counts">
 								<ListRow
 									id="count-open"
@@ -1544,7 +1544,7 @@ function Rows() {
 							The same resources in a second list (History): each row has its
 							own id on the page
 						</div>
-						<div className="rounded-md border border-line bg-ink-2 p-1">
+						<div className="rounded-md border border-line bg-ink-2 py-1">
 							<ListRows label="History">
 								<ListRow
 									id="r1"

@@ -353,9 +353,9 @@ The manual tools work in every case in which Studio's service runs.
 | --- | --- |
 | `Mod+K`, `Mod+Shift+P` | Search and commands |
 | `Mod+O`, `Mod+,` | Switch project; Settings |
-| `Mod+B`, `Mod+J`, `Mod+I`, `Mod+Shift+A` | Sidebar, dock, inspector, agent panel. Below 868 px the last one switches between Canvas and Agent. |
-| `Mod+Shift+F` | The Search view |
-| `Mod+L` | Go to the composer, adding the selection |
+| `Mod+B`, `Mod+J`, `Mod+I`, `Mod+Shift+A` | Show or hide the sidebar, the dock, the inspector, the agent panel. The dock and the agent panel take focus into the place to type; the other two leave it where it is (design system, section 4). Below 868 px the last one switches between Canvas and Agent. |
+| `Mod+Shift+E`, `Mod+Shift+F` | Go to the Explorer view; to the Search view, with the cursor in its field |
+| `Mod+L` | Go to the composer, adding the selection. It shows the agent panel if it is hidden. |
 | Enter, Shift+Enter, `Mod+Enter` | In the composer: send, new line, send |
 | `Mod+.` | With focus in the agent panel or the composer strip, stop the turn. With focus in a tool tab that has a running job, or on a running job in the dock's Jobs tab, stop that job after asking. Elsewhere, nothing. |
 | `Mod+Shift+R` | Go to the pending request |
@@ -367,6 +367,7 @@ The manual tools work in every case in which Studio's service runs.
 | `Mod+\` | Split the canvas into two columns, or join them |
 | `F6`, `Shift+F6` | Next and previous region |
 | `Mod+=`, `Mod+-`, `Mod+0` | Interface zoom |
+| `Mod+/` | The list of keyboard shortcuts, which is also an item in Settings |
 | Escape | Close the topmost peek, menu, sheet or overlay. Otherwise, in a data viewer, clear the selection. It never discards a draft. |
 | The keys of section 1 | Move the position cursor and select, in every data viewer |
 | `Alt` + arrow keys, `+`, `-`, `0` | Pan a 2D drawing or turn a 3D model; zoom; reset |
@@ -374,9 +375,9 @@ The manual tools work in every case in which Studio's service runs.
 - A shortcut matches its modifiers exactly: `Mod+Shift+A` is never also `Mod+A`.
 - Show, Show again, Go to, Open in canvas and a click on a reference take the person where they asked to go: focus moves to that viewer with the cursor on the target. The viewer then ignores Enter and Space for one second, as a replaced request does, so that a second press of the key that brought the person there selects nothing.
 - Focus decides what a key does. Whatever a stop key stopped is named in a toast and announced.
-- **Keys that always reach Studio**, also from inside the terminal and the editors: `F6`, `Shift+F6`, and every combination of `Mod` with Shift in this table (`Mod+Shift+P`, `Mod+Shift+A`, `Mod+Shift+R`, `Mod+Shift+F`). `Mod+L` reaches Studio from the editors.
-- **In the terminal** every other key goes to the shell. On macOS the Command combinations stay Studio's, since a shell does not use them.
-- **In the code editor and the document editor** a key the editor binds goes to the editor: `Mod+B` and `Mod+I` are bold and italic in a document. Every other key reaches Studio.
+- **Keys that always reach Studio**, also from inside the terminal and the editors: `F6`, `Shift+F6`, and every combination of `Mod` with Shift in this table (`Mod+Shift+P`, `Mod+Shift+A`, `Mod+Shift+R`, `Mod+Shift+E`, `Mod+Shift+F`). `Mod+L` reaches Studio from the editors.
+- **In the terminal** every other key goes to the shell, Escape included: Escape in a terminal in the dock's sheet does not close the sheet. `F6` goes from the terminal to the sheet itself, where Tab reaches its close button and Escape closes it. On macOS the Command combinations stay Studio's, since a shell does not use them.
+- **In the code editor and the document editor** a key the editor binds goes to the editor: `Mod+B` and `Mod+I` are bold and italic in a document. An editor names the keys of Studio's that it binds, in the attribute `data-key-binds` beside its `data-key-scope="editor"`, in Studio's spelling and with spaces between them (`Mod+B Mod+I`); it builds the list from its own keymap, so that the two cannot drift. Every other key reaches Studio, and the keys that always do (`F6` is one) cannot be named away. An entry that Studio cannot read is ignored, and reported in development.
 - No shortcut uses Control and Alt together, which is how some keyboard layouts type brackets.
 - Every shortcut is also a command in the command field and, for tabs and regions, an item in a menu. No action depends on a key.
 - These keys are the defaults of version 2.0 (provisional, Q6). Changing them in Settings comes later.

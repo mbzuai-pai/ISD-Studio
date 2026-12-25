@@ -449,7 +449,10 @@ export function KitGallery() {
 										<DialogClose asChild>
 											<Button variant="ghost">Keep running</Button>
 										</DialogClose>
-										<Button variant="danger">Stop job</Button>
+										{/* Its tooltip lies on the button beside it: a press there is that button's, in a dialog too. */}
+										<Tooltip content="Results so far are kept" side="left">
+											<Button variant="danger">Stop job</Button>
+										</Tooltip>
 									</DialogFooter>
 								</DialogContent>
 							</Dialog>

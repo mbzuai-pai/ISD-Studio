@@ -7,6 +7,7 @@ import {
 	ignoreActivationKeys,
 	nextFocusIndex,
 	removalCandidates,
+	showRing,
 } from "../src/design-system/focus";
 import {
 	formatShortcut,
@@ -32,6 +33,7 @@ type Helpers = typeof import("../src/design-system/focus");
 // The helpers' source, defined as globals in the page: they use nothing but the DOM and each other.
 const helperSource = [
 	nextFocusIndex,
+	showRing,
 	focusWithRing,
 	focusSettled,
 	removalCandidates,
@@ -101,7 +103,7 @@ test.describe("focus styles", () => {
 		expect(o.width).toBe("2px");
 	});
 
-	test("a pointer press does not show the ring, and focus that Studio moved always does", async ({
+	test("a pointer press does not show the ring, and focus that Studio moved after a key does", async ({
 		page,
 	}) => {
 		await load(page, `<button id="b">Run</button><h2 id="h">Heading</h2>`);
@@ -128,6 +130,42 @@ test.describe("focus styles", () => {
 			"",
 		);
 	});
+
+	for (const [role, shown, what] of [
+		["alertdialog", "solid", "a dialog that asks shows at once"],
+		["dialog", "none", "any other dialog shows from the next key"],
+	] as const)
+		test(`after a press, the ring of what Studio focused in ${what}`, async ({
+			page,
+		}) => {
+			await load(
+				page,
+				`<button id="outside">Open</button>
+				<div role="${role}" id="box" tabindex="-1"><button id="safe">Keep it</button><button id="act">Remove</button></div>`,
+			);
+			const give = (id: string) =>
+				page.evaluate((id) => {
+					(window as unknown as Helpers).focusWithRing(
+						document.getElementById(id) as HTMLElement,
+					);
+				}, id);
+			const root = page.locator(":root");
+			await root.evaluate((el) => el.setAttribute("data-pointer", ""));
+			await give("safe");
+			expect((await outline(page, "#safe")).style).toBe(shown);
+			// What the mouse itself pressed shows none, in either kind; nor does what is outside, where focus goes back to.
+			await page.locator("#act").click();
+			await expect(page.locator("#act")).toBeFocused();
+			expect((await outline(page, "#act")).style).toBe("none");
+			await give("outside");
+			expect((await outline(page, "#outside")).style).toBe("none");
+			// After a key every one of them shows it.
+			await root.evaluate((el) => el.removeAttribute("data-pointer"));
+			for (const id of ["safe", "act", "outside"]) {
+				await give(id);
+				expect((await outline(page, `#${id}`)).style, id).toBe("solid");
+			}
+		});
 
 	test("a scrolling part leaves room for the ring of what touches its edge", async ({
 		page,
@@ -550,6 +588,8 @@ test.describe("shortcuts", () => {
 		for (const text of [
 			"Mod+K",
 			"Mod+Shift+P",
+			"Mod+Shift+E",
+			"Mod+/",
 			"Mod+,",
 			"Mod+.",
 			"Mod+=",
@@ -583,6 +623,19 @@ test.describe("shortcuts", () => {
 			"Shift+Space",
 		])
 			expect(() => parseShortcut(text), text).not.toThrow();
+	});
+
+	test("what names no key is not a shortcut: it would match nothing, without a word", () => {
+		for (const text of [
+			"Cmd+B",
+			"mod+b",
+			"Mod-b",
+			"Mod+B,",
+			"Mod+B,Mod+I",
+			"Mod+f6",
+			"⌘B",
+		])
+			expect(() => parseShortcut(text), text).toThrow(/not the name of a key/);
 	});
 
 	test("no shortcut uses Control and Alt together", () => {

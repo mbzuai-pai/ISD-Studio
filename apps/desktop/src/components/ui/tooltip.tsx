@@ -1,14 +1,28 @@
+import { Slot } from "@radix-ui/react-slot";
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";
-import type * as React from "react";
+import * as React from "react";
+import {
+	movedByKey,
+	watchNavigationKeys,
+} from "@/design-system/navigation-key";
 import { cn } from "@/lib/utils";
 
 export const TooltipProvider = TooltipPrimitive.Provider;
 export const TooltipRoot = TooltipPrimitive.Root;
 export const TooltipTrigger = TooltipPrimitive.Trigger;
 
+/**
+ * A tooltip never takes a press (docs/design/design-system.md, section 8). It may lie on a control, and the pointer reaches
+ * that control only through it, so the pointer goes through: a press, a drag or a scroll is the business of what is under it.
+ * It still stays while the pointer is over it (WCAG 1.4.13): what keeps it open is the area between its trigger and itself,
+ * which Radix watches by position. The rule for the element Radix wraps it in is in styles/index.css. So a tooltip holds words
+ * and never a control; what holds a control is a peek.
+ */
 export function TooltipContent({
 	className,
-	sideOffset = 6,
+	sideOffset = 4,
+	collisionPadding = 8,
+	style,
 	...props
 }: React.ComponentProps<typeof TooltipPrimitive.Content>) {
 	return (
@@ -16,11 +30,17 @@ export function TooltipContent({
 			<TooltipPrimitive.Content
 				data-slot="tooltip-content"
 				sideOffset={sideOffset}
+				// Not against the window's edge, also where that moves it off its trigger.
+				collisionPadding={collisionPadding}
+				sticky="always"
 				className={cn(
+					// It goes at once: while it faded it would still take the Escape that is meant for a sheet.
 					"z-50 flex max-w-72 items-center gap-2 rounded-md border border-line-2 bg-ink-3 px-2 py-1 text-xs text-chalk shadow-popover",
-					"duration-100 data-[state=delayed-open]:animate-in data-[state=delayed-open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0",
+					"duration-100 data-[state=delayed-open]:animate-in data-[state=delayed-open]:fade-in-0",
 					className,
 				)}
+				// As a style and not as a class: in a modal dialog Radix writes "auto" here for whatever opens from it.
+				style={{ pointerEvents: "none", ...style }}
 				{...props}
 			/>
 		</TooltipPrimitive.Portal>
@@ -34,25 +54,100 @@ export type TooltipProps = {
 	shortcut?: React.ReactNode;
 	side?: "top" | "right" | "bottom" | "left";
 	align?: "start" | "center" | "end";
+	/** How far its right end keeps from the window's right edge, in px, where a small control stands at that edge under it. */
+	clearRight?: number;
 	/** The element that shows the tooltip on hover and focus. Must accept a ref. */
 	children: React.ReactElement;
 	disabled?: boolean;
-};
+	// What a menu gives its button passes through, so that the button can have a tooltip and a menu.
+} & Omit<
+	React.ComponentProps<typeof TooltipPrimitive.Trigger>,
+	"content" | "children"
+>;
 
-/** A short label on hover and focus, for icon buttons and truncated values. Never the only label. */
+/** Shows or hides the tooltip that is open. */
+let current: ((open: boolean) => void) | null = null;
+
+/** The pointer has come to rest on a trigger, and does not only cross it: ms. */
+const REST = 100;
+
+/**
+ * A short label on hover and on focus that a key brought, for icon buttons and truncated values. Never the only label. Focus that
+ * a closing menu, dialog or sheet hands back opens none: it would stay, over whatever is there, until focus moved on.
+ */
 export function Tooltip({
 	content,
 	shortcut,
 	side = "top",
 	align = "center",
+	clearRight = 8,
 	children,
 	disabled,
+	onFocus,
+	onPointerEnter,
+	onPointerLeave,
+	...trigger
 }: TooltipProps) {
-	if (disabled) return children;
+	const [open, setOpen] = React.useState(false);
+	const resting = React.useRef<number>(undefined);
+	React.useEffect(() => () => window.clearTimeout(resting.current), []);
+	// Any press closes it. Radix does that for a press outside, but not for one that opens a menu: the menu is modal by the
+	// time Radix hears of the press, and the tooltip would stay on top of it.
+	React.useEffect(() => {
+		if (!open) return;
+		const close = () => setOpen(false);
+		current = setOpen;
+		window.addEventListener("pointerdown", close, true);
+		return () => {
+			if (current === setOpen) current = null;
+			window.removeEventListener("pointerdown", close, true);
+		};
+	}, [open]);
+	React.useEffect(watchNavigationKeys, []);
+	if (disabled)
+		return (
+			<Slot
+				onFocus={onFocus}
+				onPointerEnter={onPointerEnter}
+				onPointerLeave={onPointerLeave}
+				{...trigger}
+			>
+				{children}
+			</Slot>
+		);
 	return (
-		<TooltipRoot>
-			<TooltipTrigger asChild>{children}</TooltipTrigger>
-			<TooltipContent side={side} align={align}>
+		<TooltipRoot open={open} onOpenChange={setOpen}>
+			<TooltipTrigger
+				{...trigger}
+				asChild
+				onFocus={(event) => {
+					onFocus?.(event);
+					// Radix opens it on any focus, unless the event is marked as dealt with.
+					if (!movedByKey()) event.preventDefault();
+				}}
+				onPointerEnter={(event) => {
+					onPointerEnter?.(event);
+					// The way from a trigger to its tooltip can lead over the next trigger, and Radix leaves the tooltip open there
+					// for as long as the pointer stays. Where it rests, what is said has to be about what is under it.
+					if (event.pointerType === "touch") return;
+					resting.current = window.setTimeout(() => {
+						if (!current || current === setOpen) return;
+						current(false);
+						setOpen(true);
+					}, REST);
+				}}
+				onPointerLeave={(event) => {
+					onPointerLeave?.(event);
+					window.clearTimeout(resting.current);
+				}}
+			>
+				{children}
+			</TooltipTrigger>
+			<TooltipContent
+				side={side}
+				align={align}
+				collisionPadding={{ top: 8, right: clearRight, bottom: 8, left: 8 }}
+			>
 				<span>{content}</span>
 				{shortcut}
 			</TooltipContent>

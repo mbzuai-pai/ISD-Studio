@@ -2,10 +2,10 @@
 // sections 6 and 8; docs/design/workspace-interaction.md, section 4): what each choice does, to what, and whether it can be
 // undone. Both outcomes are written, the one of the acting button and the one of the safe choice, so that the person never
 // has to guess what "Keep" leaves. The acting button is never the filled accent: an ordinary button when the action can be
-// undone, the danger outline when it cannot. The safe choice has focus when the dialog opens, and Escape, a press outside and
-// the close are the safe choice. While the action runs the safe button reads "Close" and stays usable: closing the window does
-// not stop what was asked for, and a line says so in those words ("What you asked for still happens."; "does not cancel what was
-// started" was read as "the job keeps running"). The dialog is an `alertdialog`: it interrupts, and its message is read on
+// undone, the danger outline when it cannot. The safe choice has focus when the dialog opens, with its ring also when the mouse
+// opened it, and Escape, a press outside and the close are the safe choice. While the action runs the safe button reads "Close"
+// and stays usable: closing the window does not stop what was asked for, and a line says so in those words ("What you asked for
+// still happens."; "does not cancel what was started" was read as "the job keeps running"). The dialog is an `alertdialog`: it interrupts, and its message is read on
 // opening. It is as tall as its room: in a short window its text scrolls and its buttons stay in sight.
 // Working is announced once (the acting button takes the host's word, "Stopping…" and is `aria-busy`, and a polite status
 // says it, outside everything that is busy, or assistive technology may hold the announcement back until it has stopped); a press outside while it works does nothing and moves no focus; a failure puts focus on "Close", the safe
@@ -299,6 +299,7 @@ export function ConfirmDialog({
 				/>
 				<DialogPrimitive.Content
 					role="alertdialog"
+					aria-modal
 					onPointerDownOutside={(event) => {
 						if (content.busy) event.preventDefault();
 					}}

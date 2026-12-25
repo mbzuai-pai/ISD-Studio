@@ -15,14 +15,29 @@ export function nextFocusIndex(
 	return removedIndex < remaining ? removedIndex : remaining - 1;
 }
 
+/** What can take focus in a page: a plot's mark or its one focus stop is an SVG element. */
+export type Focusable = HTMLElement | SVGElement;
+
+/** Show the ring of the element that has focus, where the browser would not, until focus leaves it. */
+export function showRing(element: Focusable): () => void {
+	const clear = () => {
+		element.removeEventListener("blur", clear);
+		element.removeAttribute("data-focus-moved");
+	};
+	element.setAttribute("data-focus-moved", "");
+	element.addEventListener("blur", clear);
+	return clear;
+}
+
 /**
- * Focus an element that Studio moved focus to, and show its ring: after a pointer press a browser would not match
- * `:focus-visible`, and "focus that Studio moved always shows its ring". An element that cannot take focus (a heading,
- * a line of text) is given `tabindex="-1"`. Returns whether the element has focus; when it does not (it is disabled,
+ * Focus an element that Studio moved focus to, and show its ring: a browser does not always match `:focus-visible` there.
+ * After a press with a pointer the ring waits for the next key (`navigation-key.ts`), save in a dialog that asks, an
+ * `alertdialog`, where it shows at once (`focus.css`). An element that cannot take focus (a heading, a line of text) is given
+ * `tabindex="-1"`. Returns whether the element has focus; when it does not (it is disabled,
  * hidden or gone), the element is left as it was found, with no ring marker that a later pointer focus would show.
  */
 export function focusWithRing(
-	element: HTMLElement,
+	element: Focusable,
 	options?: FocusOptions,
 ): boolean {
 	const addTabindex =
@@ -31,12 +46,9 @@ export function focusWithRing(
 			'a[href], button, input, select, textarea, summary, [contenteditable]:not([contenteditable="false"])',
 		);
 	if (addTabindex) element.setAttribute("tabindex", "-1");
-	const clear = () => element.removeAttribute("data-focus-moved");
-	element.setAttribute("data-focus-moved", "");
-	element.addEventListener("blur", clear, { once: true });
+	const clear = showRing(element);
 	element.focus(options);
 	if (element.ownerDocument.activeElement === element) return true;
-	element.removeEventListener("blur", clear);
 	clear();
 	if (addTabindex) element.removeAttribute("tabindex");
 	return false;

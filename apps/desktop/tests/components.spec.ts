@@ -126,6 +126,10 @@ test.describe("colour comes from tokens", () => {
 		const users = files(src).filter((file) => {
 			if (file.includes("/design-system/")) return false;
 			if (file.endsWith("/main.tsx")) return false;
+			// The workspace shell uses the components and is a development page until piece D of #108 makes it the application;
+			// workspace-production.spec.ts holds that nothing shipped imports it, and the bundle strings below still hold that none of
+			// the components is in what ships. Piece D deletes this line.
+			if (file.includes("/src/workspace/")) return false;
 			return /design-system\/components|ComponentGallery/.test(
 				readFileSync(file, "utf8"),
 			);
@@ -207,7 +211,7 @@ for (const { theme, name } of themes) {
 			expect(failures(probes), "confirm dialog").toEqual([]);
 		});
 
-		test("the focus ring is 2 px in --ring with a 2 px gap, and reaches 3:1 on what it sits on", async ({
+		test("the focus ring is 2 px in --ring with a 2 px gap, inside its edge on a list's row, and reaches 3:1 on what it sits on", async ({
 			page,
 		}) => {
 			await openGallery(page);
@@ -229,6 +233,10 @@ for (const { theme, name } of themes) {
 				section(page, name, "List row")
 					.getByRole("listbox", { name: "Explorer" })
 					.getByRole("option", { name: /rfam-pilot\.csv/ }),
+				// A selected row: the ring lies on the wash.
+				section(page, name, "List row")
+					.getByRole("listbox", { name: "Selected only" })
+					.getByRole("option"),
 				section(page, name, "Confirm dialog").getByRole("button", {
 					name: "Remove an artifact…",
 				}),
@@ -250,7 +258,10 @@ for (const { theme, name } of themes) {
 				const r = await ring(target);
 				expect(r.style).toBe("solid");
 				expect(r.width).toBe("2px");
-				expect(r.offset).toBe("2px");
+				const isRow = await target.evaluate((el) =>
+					el.matches("[role=option]"),
+				);
+				expect(r.offset).toBe(isRow ? "-2px" : "2px");
 				expect(parseColour(r.colour).rgb).toEqual(parseColour(want).rgb);
 				expect(
 					ratio(r.colour, r.ground),
@@ -749,6 +760,48 @@ for (const { name } of themes) {
 			}
 		});
 
+		test("a row runs to both edges of its region, and what stands in it keeps 12 px, its last word included", async ({
+			page,
+		}) => {
+			await openGallery(page);
+			for (const list of ["Explorer", "History", "Counts", "Selected only"]) {
+				const rows = await section(page, name, "List row")
+					.getByRole("listbox", { name: list, exact: true })
+					.evaluate((el) => {
+						const card = el.parentElement as HTMLElement;
+						const from = card.getBoundingClientRect().left + card.clientLeft;
+						const to = from + card.clientWidth;
+						return [...el.querySelectorAll("[role=option]")].map((row) => {
+							const r = row.getBoundingClientRect();
+							const parts = [...row.children]
+								.map((c) => c.getBoundingClientRect())
+								.filter((b) => b.width > 0);
+							return {
+								edges: [r.left - from, to - r.right],
+								corners: getComputedStyle(row).borderRadius,
+								first: Math.min(...parts.map((b) => b.left)) - from,
+								last: to - Math.max(...parts.map((b) => b.right)),
+								// Whether something stands at the row's end; a short name alone ends where it ends.
+								full: row.children.length > 2,
+							};
+						});
+					});
+				expect(rows.length).toBeGreaterThan(0);
+				for (const row of rows) {
+					expect(row.edges, list).toEqual([0, 0]);
+					expect(row.corners, list).toBe("0px");
+					expect(row.first, list).toBeCloseTo(12, 0);
+					if (row.full) expect(row.last, list).toBeCloseTo(12, 0);
+					else expect(row.last, list).toBeGreaterThanOrEqual(12);
+				}
+				if (list !== "Selected only")
+					expect(
+						rows.some((row) => row.full),
+						list,
+					).toBe(true);
+			}
+		});
+
 		test('a row that says it changed is past its first version: "changed" beside "v1" was read as edits not yet saved', async ({
 			page,
 		}) => {
@@ -853,7 +906,7 @@ for (const { name } of themes) {
 			);
 		});
 
-		test("the ring and the selected state differ by shape: an outline with a gap, and a bar flush with the edge", async ({
+		test("the ring and the selected state differ by shape: an outline inside the edge, and a bar flush with the edge that shows beside it", async ({
 			page,
 		}) => {
 			await openGallery(page);
@@ -874,11 +927,12 @@ for (const { name } of themes) {
 					barWidth: bar.width,
 				};
 			});
+			// The ring covers 2 px of the bar, and 2 px of it show.
 			expect(shapes).toEqual({
 				outline: "solid 2px",
-				offset: "2px",
+				offset: "-2px",
 				barLeft: "0px",
-				barWidth: "2px",
+				barWidth: "4px",
 			});
 		});
 

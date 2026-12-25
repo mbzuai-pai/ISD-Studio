@@ -10,17 +10,46 @@
 		outline-offset: var(--focus-offset);
 	}
 
-	/* "Focus that Studio moved always shows its ring": after a pointer press the browser would not match
-	   :focus-visible on an element that script focuses. focus.ts sets the attribute while such an element has focus. */
+	/* Focus that Studio moved, and what a pointer gave focus to once a key is pressed: the browser would not always match
+	   :focus-visible there. focus.ts sets the attribute while such an element has focus. */
 	[data-focus-moved]:focus {
 		outline: var(--focus-width) solid var(--ring);
 		outline-offset: var(--focus-offset);
 	}
+
+	/* The ring shows while the person's last act was a key. A field shows it always, as browsers do: it says where the text
+	   goes. So does what Studio gave focus to in a dialog that asks: Enter acts on that button at once, and the person has to
+	   see which one it is. navigation-key.ts sets the attribute. */
+	:root[data-pointer]
+		:focus:not(
+			input,
+			textarea,
+			select,
+			[contenteditable],
+			[role="alertdialog"] *
+		) {
+		outline: none;
+	}
 }
 
 @layer components {
-	/* A part that scrolls or clips leaves room for the ring of what touches its edge: width plus gap on every side. */
+	/* A control that fills a bar or a region that clips draws its ring inside its own edge, where it is not cut off. */
+	.focus-inside {
+		outline-offset: calc(var(--focus-width) * -1);
+	}
+	/* The names, headers and bars of the frame: a drag or a double click there selects nothing. A field in them is typed in as ever. */
+	.frame-text {
+		user-select: none;
+		-webkit-user-select: none;
+	}
+	.frame-text :is(input, textarea, [contenteditable]) {
+		user-select: text;
+		-webkit-user-select: text;
+	}
+	/* A part that scrolls or clips leaves room for the ring of what touches its edge: width plus gap on every side. Its own
+	   ring runs inside its edge, or all but one side of it would be cut off. */
 	.focus-room {
+		outline-offset: calc(var(--focus-width) * -1);
 		padding: calc(var(--focus-width) + var(--focus-offset));
 		scroll-padding: calc(var(--focus-width) + var(--focus-offset));
 	}
