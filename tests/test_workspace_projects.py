@@ -2924,6 +2924,7 @@ def test_a_failure_after_a_project_was_registered_keeps_its_folder(
         ("create_layout", errno.EROFS),
         ("create_layout", errno.ENOSPC),
         ("write_info", errno.ENOSPC),
+        ("write_info", errno.EDQUOT),  # an account's quota is a full disk too
         ("open_owner", "database or disk is full"),
     ],
 )
@@ -3468,7 +3469,11 @@ def test_the_database_of_another_project_from_before_its_restore_is_refused_too(
 
 @pytest.mark.parametrize(
     "number, code",
-    [(errno.ENOSPC, "no_room_for_a_folder"), (errno.EIO, "no_new_folder")],
+    [
+        (errno.ENOSPC, "no_room_for_a_folder"),
+        (errno.EDQUOT, "no_room_for_a_folder"),
+        (errno.EIO, "no_new_folder"),
+    ],
 )
 def test_a_new_folder_that_cannot_be_made_on_a_full_disk_says_so(
     projects: Projects,
@@ -3488,7 +3493,7 @@ def test_a_new_folder_that_cannot_be_made_on_a_full_disk_says_so(
     with pytest.raises(ProjectError) as refused:
         projects.create("lab", work)
     assert refused.value.code == code
-    assert ("the disk is full" in str(refused.value)) == (number == errno.ENOSPC)
+    assert ("the disk is full" in str(refused.value)) == (number != errno.EIO)
 
 
 def test_the_list_failing_while_a_project_is_opened_does_not_keep_its_lock(

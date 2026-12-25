@@ -1507,6 +1507,33 @@ def test_a_registry_that_cannot_grow_names_the_data_folders_disk(
     assert migrate(v1, parent).created  # the finished folder is registered
 
 
+@pytest.mark.parametrize(
+    "number, code",
+    [
+        (errno.ENOSPC, "migration_unregistered_full"),
+        (errno.EDQUOT, "migration_unregistered_full"),
+        (errno.EIO, "migration_unregistered"),
+    ],
+)
+def test_a_folder_the_list_did_not_take_is_named_whatever_stopped_it(
+    v1: V1Data,
+    parent: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    number: int,
+    code: str,
+) -> None:
+    def fail(*args: Any, **kwargs: Any) -> None:
+        raise OSError(number, os.strerror(number))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Registry, "adopt", fail)
+        with pytest.raises(MigrationError) as raised:
+            migrate(v1, parent)
+    assert raised.value.code == code
+    assert str(parent.resolve() / "Alpha") in str(raised.value)
+    assert "Nothing was changed" not in str(raised.value)
+
+
 def test_a_folder_with_too_little_room_is_refused_before_anything_is_written(
     v1: V1Data, parent: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
