@@ -491,7 +491,7 @@ test.describe("the command is shown", () => {
 		page,
 	}) => {
 		for (const name of ["Allow once", "Allow for this session"] as const) {
-			await openShell(page, { width: 960, height: 640, requests: "long" });
+			await openShell(page, { width: 960, height: 680, requests: "long" });
 			await live(page);
 			const missing = Number.parseInt(
 				(await more(page).textContent()) ?? "",
@@ -504,7 +504,7 @@ test.describe("the command is shown", () => {
 			await expect(card(page).getByRole("status")).toHaveText(
 				/^Not allowed yet: /,
 			);
-			await expect(command(page).getByText("EOF").last()).toBeInViewport();
+			await expect(more(page)).toHaveCount(0);
 			await expect(records(page)).toHaveCount(0);
 			// The next press counts, once the second is over.
 			await waits(page);
@@ -514,12 +514,12 @@ test.describe("the command is shown", () => {
 			await answer(page, name).click();
 			await expect(records(page)).toHaveCount(1);
 		}
-		await openShell(page, { width: 960, height: 640, requests: "long" });
+		await openShell(page, { width: 960, height: 680, requests: "long" });
 		await answer(page, "Deny…").click();
 		await page.keyboard.type("no");
 		await page.keyboard.press("Enter");
 		await expect(records(page)).toHaveText(/^You denied this/);
-		await openShell(page, { width: 960, height: 640, requests: "long" });
+		await openShell(page, { width: 960, height: 680, requests: "long" });
 		await answer(page, "Deny and stop").click();
 		await expect(slot(page, "turn-summary").last()).toContainText("Stopped");
 	});
@@ -567,6 +567,62 @@ test.describe("the command is shown", () => {
 		// By then every line had stood there whole.
 		expect(seen.size).toBe(14);
 	});
+
+	for (const [width, height] of [
+		[1360, 700],
+		[960, 640],
+		[960, 560],
+		[640, 480],
+		[720, 450],
+	] as const)
+		test(`whatever it says, it is allowed only when every line has stood in view, at ${width} × ${height}`, async ({
+			page,
+		}) => {
+			if (width < 868)
+				await (
+					await openLow(page, { width, height, requests: "long" })
+				).click();
+			else await openShell(page, { width, height, requests: "long" });
+			/** Measured here and not asked of the card: which lines stand whole in what is not cut off, and how many there are. */
+			const look = () =>
+				command(page).evaluate((el) => {
+					const s = getComputedStyle(el);
+					const line = Number.parseFloat(s.lineHeight);
+					const [above, under] = [s.paddingTop, s.paddingBottom].map(
+						Number.parseFloat,
+					);
+					const box = el.getBoundingClientRect();
+					const around = el
+						.closest("[data-slot=request-command]")
+						?.parentElement?.getBoundingClientRect();
+					const bottom = Math.min(box.bottom, around?.bottom ?? 0);
+					const lines = [];
+					const count = Math.round((el.scrollHeight - above - under) / line);
+					for (let i = 0; i < count; i++) {
+						const top = box.top - el.scrollTop + above + i * line;
+						if (top >= box.top - 3 && top + line <= bottom + 3) lines.push(i);
+					}
+					return { lines, count };
+				});
+			const seen = new Set<number>();
+			for (let press = 0; press < 12; press++) {
+				await live(page);
+				const { lines, count } = await look();
+				const before = seen.size;
+				for (const i of lines) seen.add(i);
+				const said = (await under(page).textContent()) ?? "";
+				if (press > 0) expect(seen.size, said).toBeGreaterThan(before);
+				if (said.endsWith("shown now.") && !said.includes("The next"))
+					expect(seen.size, said).toBe(count);
+				await answer(page, "Allow once").click();
+				await drawn(page);
+				if ((await records(page).count()) > 0) {
+					expect(seen.size).toBe(count);
+					return;
+				}
+			}
+			throw new Error("it was never allowed");
+		});
 
 	test("in a low window whole lines of it stand, and a line says that the card goes on under its edge", async ({
 		page,

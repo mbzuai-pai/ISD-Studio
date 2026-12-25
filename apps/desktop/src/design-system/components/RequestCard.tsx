@@ -164,10 +164,13 @@ function Card({
 		if (what === "deny") return setDenying(true);
 		const lines = what === "stop" ? 0 : (command.current?.unseen() ?? 0);
 		if (lines === 0) return give(what);
-		// What was never shown is shown now, and nothing is allowed by this press.
-		flushSync(() => setReasonOpen(false));
-		command.current?.showRest();
-		setNotYet({ lines, left: command.current?.unseen() ?? 0 });
+		// What was never shown is shown now, and nothing is allowed by this press. The line that says so takes its room first, so
+		// that it does not push out what it speaks of.
+		flushSync(() => {
+			setReasonOpen(false);
+			setNotYet({ lines, left: lines });
+		});
+		setNotYet({ lines, left: command.current?.showRest() ?? 0 });
 		again();
 	};
 	const deny = () => give("deny", why.trim() || undefined);

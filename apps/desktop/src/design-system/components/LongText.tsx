@@ -53,8 +53,8 @@ export type CommandHandle = {
 	view: () => void;
 	/** How many lines have never been shown. */
 	unseen: () => number;
-	/** Shows the first lines that never were, as many as there is room for. */
-	showRest: () => void;
+	/** Brings the first lines that never were into view, as many as there is room for, and says how many are still missing. */
+	showRest: () => number;
 };
 
 /** The height of a line of the command, in px, and how many stand at least while there are more. */
@@ -106,26 +106,28 @@ export function CommandText({
 			}
 			return { el, ...m };
 		};
-		const view = (atOnce = false) => {
+		/** The lines that stand in sight. */
+		const inSight = (at: NonNullable<ReturnType<typeof now>>) => {
+			const top = at.el.getBoundingClientRect().top - at.el.scrollTop;
+			const part = visiblePart(at.el);
+			return at.between(part.top - top, part.bottom - top);
+		};
+		const view = () => {
 			const at = now();
 			if (!at || shown.current.all) return;
-			const [top, part] = [
-				at.el.getBoundingClientRect().top - at.el.scrollTop,
-				visiblePart(at.el),
-			];
-			const [from, to] = at.between(part.top - top, part.bottom - top);
+			const [from, to] = inSight(at);
 			const time = performance.now();
 			for (const i of since.current.keys())
 				if (i < from || i >= to) since.current.delete(i);
 			for (let i = from; i < to; i++) {
 				const came = since.current.get(i) ?? time;
 				since.current.set(i, came);
-				if (atOnce || time - came >= GLIMPSE) shown.current.lines[i] = true;
+				if (time - came >= GLIMPSE) shown.current.lines[i] = true;
 			}
 			shown.current.all = shown.current.lines.every(Boolean);
 		};
 		return {
-			view: () => view(),
+			view,
 			unseen: () => {
 				now();
 				return shown.current.all
@@ -135,10 +137,13 @@ export function CommandText({
 			showRest: () => {
 				const at = now();
 				const first = shown.current.lines.indexOf(false);
-				if (!at || shown.current.all || first < 0) return;
+				if (!at || shown.current.all || first < 0) return 0;
 				at.el.scrollTop = at.above + first * COMMAND_LINE;
-				// The answers wait for a second now, and these lines stand there all the while.
-				view(true);
+				// They count once they have stood there, as every line does: the answers wait for a second now.
+				const [from, to] = inSight(at);
+				return shown.current.lines.filter(
+					(seen, i) => !seen && (i < from || i >= to),
+				).length;
 			},
 		};
 	}, []);
