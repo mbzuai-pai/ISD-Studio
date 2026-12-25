@@ -36,9 +36,9 @@ function homeOf(el: Focusable): Focusable {
 export const regionOf = (el: Focusable): string | undefined =>
 	homeOf(el).closest<HTMLElement>("[data-region]")?.dataset.region;
 
-/** A button that shows and hides a region: a toggle, or a half of the Canvas | Agent switch. */
+/** A button that shows or hides a region: a toggle, a half of the Canvas | Agent switch, the agent's state, the running jobs. */
 export const isToggle = (el: Element) =>
-	el.closest('[data-toggle], [data-slot="main-switch"]') !== null;
+	el.closest('[data-toggle], [data-opens], [data-slot="main-switch"]') !== null;
 
 /** A place where the person types: a field, a document, an editor, a terminal. */
 export const isTypedIn = (el: Focusable) =>

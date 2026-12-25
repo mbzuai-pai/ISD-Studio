@@ -39,19 +39,20 @@ test.describe("after a press with the mouse", () => {
 		page,
 	}) => {
 		await openShell(page, { width: 1360, height: 860 });
-		await page.getByRole("button", { name: "Resource 2", exact: true }).click();
-		expect(await focus(page)).toBe("Resource 2: no ring");
+		await page.getByRole("button", { name: "Resource 2, 26 nt" }).click();
+		expect(await focus(page)).toBe("Resource 2, 26 nt: no ring");
 		for (const key of ["Shift", "Alt", "Meta", "Control"]) {
 			await page.keyboard.press(key);
-			expect(await focus(page), key).toBe("Resource 2: no ring");
+			expect(await focus(page), key).toBe("Resource 2, 26 nt: no ring");
 		}
 		await page.keyboard.press("ArrowDown");
 		expect(await focus(page)).toMatch(/: a ring$/);
 		// And a click takes it away again.
-		await page.getByRole("button", { name: "Resource 3", exact: true }).click();
-		expect(await focus(page)).toBe("Resource 3: no ring");
+		await page.getByRole("button", { name: "Resource 3, 3D" }).click();
+		expect(await focus(page)).toBe("Resource 3, 3D: no ring");
 		await page.keyboard.press("Tab");
-		expect(await focus(page)).toBe("Resource 4: a ring");
+		// The next stop is the row's own menu.
+		expect(await focus(page)).toBe("Actions for Resource 3: a ring");
 	});
 
 	for (const [what, act] of [
@@ -87,10 +88,10 @@ test.describe("after a press with the mouse", () => {
 		page,
 	}) => {
 		await openShell(page, { width: 960, height: 1080 });
-		await page.locator('[data-rail-view="explorer"]').click();
+		await toggle(page, "sidebar").click();
 		await settle(page);
 		expect(await focus(page)).toMatch(/: no ring$/);
-		await page.getByRole("button", { name: "Resource 2", exact: true }).click();
+		await page.getByRole("button", { name: "Resource 2, 26 nt" }).click();
 		await expect(region(page, "sidebar")).toBeHidden();
 		await expect.poll(() => focus(page)).toMatch(/: no ring$/);
 		await page.keyboard.press("Tab");
@@ -101,9 +102,8 @@ test.describe("after a press with the mouse", () => {
 		page,
 	}) => {
 		await openShell(page, { width: 1360, height: 860 });
-		await page.locator('[data-rail-view="search"]').click();
-		await expect(page.getByLabel("Search the project")).toBeFocused();
-		expect(await focus(page)).toBe("Search the project: a ring");
+		await page.getByLabel("Stand-in sidebar field").click();
+		expect(await focus(page)).toBe("Stand-in sidebar field: a ring");
 	});
 });
 

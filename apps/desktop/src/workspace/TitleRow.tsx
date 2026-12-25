@@ -1,0 +1,272 @@
+// The title row (docs/design/design-system.md, section 4). It is no region of its own to look at: it is the first row of the
+// sidebar, the canvas and the agent panel, and what stands at its two ends lies over theirs. The sidebar's toggle follows the
+// window's own buttons, and the controls at the right end stand still, whatever is open: both places never change, and what is
+// beside them leaves exactly the room they take. Below 868 px it is a row on the floor, with the Canvas | Agent switch in it.
+import { ListChecks, TriangleAlert } from "lucide-react";
+import { type ReactNode, useLayoutEffect, useRef } from "react";
+import { cn } from "@/lib/utils";
+import type { ToggleRegion } from "./context";
+import { type Main, type ShownLayout, TITLE_START } from "./layout";
+import { keepFocus, ToggleButton, type ToggleState } from "./ToggleButton";
+
+/** What an agent is doing while its panel is closed: it asks for something, it is at work, or its answer has not been seen. */
+export type AgentStatus = "needs-you" | "working" | "finished";
+
+export type TitleRowProps = {
+	shown: ShownLayout;
+	/** The system draws the window's own buttons over the row's start (macOS). */
+	windowButtons: boolean;
+	toggles: Record<ToggleRegion, ToggleState>;
+	onToggle: (region: ToggleRegion) => void;
+	/** The sidebar lies over the window: its toggle stays above it, at its place. */
+	sidebarOver: boolean;
+	onMain: (main: Main) => void;
+	/** What waits in each half of the switch, in words: a dot is drawn and the name says it. */
+	attention?: { canvas?: string; agent?: string };
+	noLimits: boolean;
+	/** Told only while the agent panel is closed: with it open the panel says it. */
+	agentStatus: AgentStatus | null;
+	onAgentStatus: () => void;
+	jobs: number;
+	onJobs: () => void;
+};
+
+const Dot = ({ className }: { className?: string }) => (
+	<span
+		aria-hidden
+		className={cn(
+			"size-1.75 shrink-0 rounded-full bg-agent forced-colors:bg-[Highlight]",
+			className,
+		)}
+	/>
+);
+
+function SwitchPart({
+	label,
+	pressed,
+	attention,
+	onPress,
+}: {
+	label: string;
+	pressed: boolean;
+	attention?: string;
+	onPress: () => void;
+}) {
+	return (
+		<button
+			type="button"
+			aria-pressed={pressed}
+			// The dot is a picture; the name says what it stands for.
+			aria-label={attention ? `${label}, ${attention}` : undefined}
+			onMouseDown={keepFocus}
+			onClick={onPress}
+			className={cn(
+				"focus-inside inline-flex h-7 items-center gap-1.5 rounded-md px-3 text-base font-medium",
+				pressed
+					? "bg-ink-2 text-chalk shadow-xs forced-colors:not-focus-visible:outline-2 forced-colors:not-focus-visible:-outline-offset-2 forced-colors:not-focus-visible:outline-[Highlight]"
+					: "text-word-2 hover:text-chalk",
+			)}
+		>
+			{label}
+			{attention && (
+				<span data-slot="attention-dot" className="inline-flex">
+					<Dot />
+				</span>
+			)}
+		</button>
+	);
+}
+
+/** A word of the title row that leads somewhere: a pill of 28 px, bare until it is pointed at. */
+function TitleWord({
+	opens,
+	className,
+	onPress,
+	children,
+	...props
+}: {
+	/** The region it opens. */
+	opens: "agent" | "dock";
+	className?: string;
+	onPress: () => void;
+	children: ReactNode;
+	"aria-label"?: string;
+	"data-slot": string;
+}) {
+	return (
+		<button
+			type="button"
+			data-opens={opens}
+			onMouseDown={keepFocus}
+			onClick={onPress}
+			className={cn(
+				"inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-sm hover:bg-fill",
+				className,
+			)}
+			{...props}
+		>
+			{children}
+		</button>
+	);
+}
+
+const agentWords: Record<AgentStatus, string> = {
+	"needs-you": "Agent needs you",
+	working: "Agent working",
+	finished: "Agent finished",
+};
+
+/** The agent's state, while its panel is closed. Pressing it opens the panel and goes to the request, the live line or the answer. */
+export function AgentState({
+	status,
+	onPress,
+}: {
+	status: AgentStatus;
+	onPress: () => void;
+}) {
+	return (
+		<TitleWord
+			data-slot="agent-state"
+			opens="agent"
+			onPress={onPress}
+			className="font-medium text-agent"
+		>
+			<Dot
+				className={
+					status === "working" ? "motion-safe:animate-pulse-dot" : undefined
+				}
+			/>
+			{agentWords[status]}
+		</TitleWord>
+	);
+}
+
+export function TitleRow({
+	shown,
+	windowButtons,
+	toggles,
+	onToggle,
+	sidebarOver,
+	onMain,
+	attention,
+	noLimits,
+	agentStatus,
+	onAgentStatus,
+	jobs,
+	onJobs,
+}: TitleRowProps) {
+	const { own, words, controls } = shown.titleRow;
+	const at = TITLE_START[windowButtons ? "buttons" : "none"].toggle;
+	const end = useRef<HTMLDivElement>(null);
+	// What lies left of the controls at the right end leaves the width they take: it is measured, and the rows read it.
+	useLayoutEffect(() => {
+		const el = end.current;
+		const shell = el?.closest<HTMLElement>("[data-shell]");
+		if (!el || !shell) return;
+		const tell = () =>
+			shell.style.setProperty("--title-end", `${el.offsetWidth + 22}px`);
+		tell();
+		const observer = new ResizeObserver(tell);
+		observer.observe(el);
+		return () => observer.disconnect();
+	}, []);
+	// One press per control, and the controls lie over the rows under them: nothing between them takes the pointer.
+	return (
+		<section
+			data-region="titlerow"
+			aria-label="Window"
+			className={cn(
+				"focus-inside frame-text flex h-(--title-row-height) items-center",
+				own
+					? "relative min-w-0 [--fill:var(--ink-4)]"
+					: "pointer-events-none absolute inset-x-0 top-0 *:pointer-events-auto",
+			)}
+			style={{ paddingLeft: at }}
+		>
+			{toggles.sidebar.offered && (
+				<div
+					className={cn(
+						"relative [--fill:var(--ink-4)]",
+						sidebarOver ? "z-45" : "z-26",
+					)}
+				>
+					<ToggleButton
+						region="sidebar"
+						state={toggles.sidebar}
+						onToggle={onToggle}
+					/>
+				</div>
+			)}
+			{shown.titleRow.switch && (
+				<fieldset
+					data-slot="main-switch"
+					className="mx-auto flex shrink-0 items-center gap-0.5 rounded-[10px] border-0 bg-ink-4 p-0.5 forced-colors:border"
+				>
+					<legend className="sr-only">Canvas or agent</legend>
+					<SwitchPart
+						label="Canvas"
+						pressed={shown.main === "canvas"}
+						attention={attention?.canvas}
+						onPress={() => onMain("canvas")}
+					/>
+					<SwitchPart
+						label="Agent"
+						pressed={shown.main === "agent"}
+						attention={attention?.agent}
+						onPress={() => onMain("agent")}
+					/>
+				</fieldset>
+			)}
+			<div
+				ref={end}
+				data-slot="title-end"
+				className={cn(
+					"z-26 flex items-center gap-0.5",
+					own ? "relative mr-2.5" : "absolute right-2.5",
+					own && !shown.titleRow.switch && "ml-auto",
+				)}
+			>
+				{noLimits && (
+					<span
+						data-slot="no-limits"
+						title={words ? undefined : "No limits"}
+						className="inline-flex h-7 shrink-0 items-center gap-1.5 px-1.5 text-sm font-medium text-warning"
+					>
+						<TriangleAlert aria-hidden className="size-4" />
+						<span className={words ? undefined : "sr-only"}>No limits</span>
+					</span>
+				)}
+				{agentStatus && (
+					<AgentState status={agentStatus} onPress={onAgentStatus} />
+				)}
+				{jobs > 0 && controls && (
+					<TitleWord
+						data-slot="running-jobs"
+						opens="dock"
+						onPress={onJobs}
+						aria-label={`${jobs} ${jobs === 1 ? "job" : "jobs"} running`}
+						className="text-quiet hover:text-chalk"
+					>
+						<ListChecks aria-hidden className="size-4" />
+						{words ? `${jobs} ${jobs === 1 ? "job" : "jobs"}` : jobs}
+					</TitleWord>
+				)}
+				{(["dock", "agent"] as const)
+					// Below 868 px the agent panel is the switch's second half, not a toggle.
+					.filter(
+						(region) =>
+							toggles[region].offered &&
+							(region === "agent" ? !shown.titleRow.switch : controls),
+					)
+					.map((region) => (
+						<ToggleButton
+							key={region}
+							region={region}
+							state={toggles[region]}
+							onToggle={onToggle}
+						/>
+					))}
+			</div>
+		</section>
+	);
+}

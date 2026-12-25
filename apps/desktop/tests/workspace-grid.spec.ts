@@ -1,6 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
 import {
-	box,
 	DEV,
 	FIVE_WINDOWS,
 	gridOf,
@@ -12,16 +11,22 @@ import {
 	toggle,
 } from "./shell-page";
 
-// The look of the shell's frame, measured (docs/design/design-system.md, section 4, "One grid for every region", and section 5,
-// "States every control has"): one inset at both sides of every region, the header's words over the body's, the first rows'
-// rules as one line, rows whose contents are centred, targets of 24 px, and toggles that show that they are on.
+// The look of the shell's frame, measured (docs/design/design-system.md, section 4, "One grid", and section 5, "States every
+// control has"): one inset at both sides of every region, first lines that meet, rows whose contents are centred, cards that float
+// 12 px from the edges, targets of 24 px, and toggles that show that they are on.
 test.use({ baseURL: DEV });
 
-const INSET = 12;
-const FIRST_ROW = 36;
+/** Where text and the outermost controls of a region start and end. */
+const INSET = 16;
+/** A row of a list, and any control that is only its words until it is pointed at, starts here; its words start on the inset. */
+const ROW_INSET = 8;
+/** The last glyph of a line without words ends between the inset and this: buttons of 28 and 32 px stand in one column. */
+const LAST_GLYPH = 18;
+const CARD = 12;
+const TITLE_ROW = 44;
 const TARGET = 24;
-/** The controls of a first row, a toolbar and a selection bar; an icon button is a square. */
-const SMALL = 28;
+/** The controls of a bar. */
+const BAR = [28, 32];
 
 type Band = (typeof FIVE_WINDOWS)[number]["band"];
 type State = [name: string, open: (page: Page) => Promise<unknown>];
@@ -46,7 +51,7 @@ const STATES: Record<Band, State[]> = {
 		["the canvas", async () => undefined],
 		["the agent panel", (page) => page.keyboard.press(`${MOD}+Shift+A`)],
 		["the sidebar's sheet", (page) => press(page, "sidebar")],
-		["the dock's sheet", (page) => press(page, "dock")],
+		["the lower panel's sheet", (page) => press(page, "dock")],
 		["the inspector's sheet", (page) => press(page, "inspector")],
 	],
 };
@@ -54,117 +59,97 @@ const STATES: Record<Band, State[]> = {
 /** What is wrong with the grid of the page as it is drawn now; nothing, when it is as the document says. */
 async function wrong(page: Page): Promise<string[]> {
 	const out: string[] = [];
-	const say = (where: string, what: string, is: number, not: number) =>
+	const say = (where: string, what: string, is: number, not: string | number) =>
 		out.push(`${where}: ${what} ${Math.round(is * 10) / 10}, not ${not}`);
-	const near = (a: number, b: number) => Math.abs(a - b) <= 0.5;
-	const regions = (await gridOf(page)).filter((r) => r.name !== "rail");
-	expect(regions.length).toBeGreaterThanOrEqual(3);
-	const inspector = await box(page, "inspector");
-	const beside =
-		inspector !== null &&
-		(await region(page, "inspector").evaluate(
-			(el) => !el.matches('[role="dialog"]'),
-		));
+	const near = (a: number, b: number) => Math.abs(a - b) <= 0.6;
+	const regions = await gridOf(page);
+	// With all closed that can be closed there are the title row and the canvas.
+	expect(regions.length).toBeGreaterThanOrEqual(2);
+	const inspector = await region(page, "inspector").evaluateAll((all) =>
+		all[0]?.matches(':not([role="dialog"], [hidden])')
+			? all[0].getBoundingClientRect().width
+			: 0,
+	);
 
-	// The first rows of the regions side by side end in one line.
-	const canvasTop = 40;
+	let lines = 0;
 	for (const r of regions) {
-		if (r.name === "topbar" || r.name === "status") continue;
-		if (!near(r.firstRow, FIRST_ROW))
-			say(r.name, "its first row is", r.firstRow, FIRST_ROW);
-		if (
-			["sidebar", "canvas", "agent"].includes(r.name) &&
-			!near(r.firstRule, canvasTop + FIRST_ROW)
-		)
-			say(r.name, "its first rule is at", r.firstRule, canvasTop + FIRST_ROW);
-	}
-
-	for (const r of regions) {
-		const rows = Math.max(...r.held.map((h) => h.row)) + 1;
-		for (let n = 0; n < rows; n++) {
-			const held = r.held.filter((h) => h.row === n);
-			const where = `${r.name}, row ${n + 1}`;
-			if (held.length === 0) continue;
-			for (const h of held)
+		const last = Math.max(...r.held.map((h) => h.line));
+		for (let n = 0; n <= last; n++) {
+			const line = r.held.filter((h) => h.line === n);
+			if (line.length === 0) continue;
+			lines++;
+			const where = `${r.name}, line ${n + 1}`;
+			// The first line of every region is the title row's height, and the viewer's bar under the tabs is as high again.
+			const bar =
+				n === 0 ||
+				(r.name === "canvas" && (n === 1 || line[0].part === "foot"));
+			const middle = line[0].middle;
+			if (n === 0 && !near(middle, TITLE_ROW / 2))
+				say(where, "its middle is at", middle, TITLE_ROW / 2);
+			if (r.name === "canvas" && n === 1 && line[0].part === "head")
+				if (!near(middle, TITLE_ROW * 1.5))
+					say(where, "its middle is at", middle, TITLE_ROW * 1.5);
+			for (const h of line) {
 				if (h.control && (h.width < TARGET - 0.1 || h.height < TARGET - 0.1))
 					out.push(
 						`${where}: ${h.what} is ${h.width} × ${h.height}, less than ${TARGET}`,
 					);
-			// A first row and the selection bar are bars of one height, with small controls of one height.
-			const last = r.name === "canvas" && n === rows - 1;
-			const bar = !["topbar", "status"].includes(r.name) && (n === 0 || last);
-			for (const h of bar ? held : []) {
-				if (h.control && !near(h.height, SMALL))
-					say(where, `${h.what} is high`, h.height, SMALL);
-				if (last && !near(h.above + h.height + h.below + 1, FIRST_ROW))
-					say(where, "it is high", h.above + h.height + h.below, FIRST_ROW);
+				if (Math.abs(h.middle - middle) > 1.1)
+					say(where, `${h.what} has its middle at`, h.middle, middle);
+				// The mark that closes a tab lies in the tab.
+				if (
+					bar &&
+					h.control &&
+					!h.what.includes('"Close Stand-in') &&
+					!BAR.some((high) => near(h.height, high))
+				)
+					say(where, `${h.what} is high`, h.height, BAR.join(" or "));
+				if (h.icon && bar && h.right < 40 && h.width !== h.height)
+					say(where, `${h.what} is wide`, h.width, h.height);
 			}
-			// Icon buttons at one edge stand in one column, from the top bar down.
-			for (const h of held) {
-				if (!h.icon) continue;
-				if (!near(h.width, SMALL))
-					say(where, `${h.what} is wide`, h.width, SMALL);
-				const centre = h.right + h.width / 2;
-				if (h.right < SMALL && !near(centre, INSET + SMALL / 2))
-					say(where, `${h.what} has its centre at`, centre, INSET + SMALL / 2);
+			// It starts on the inset: its words or its glyph, or, where it is seen as a box, the box. What stands well to the right
+			// starts where it starts: after the window's own buttons, or set to the other end.
+			const first = line.reduce((a, b) => (b.left < a.left ? b : a));
+			if (first.from < 40) {
+				const row = near(first.left, ROW_INSET) || near(first.left, INSET);
+				if (!near(first.from, INSET) && !(first.filled && row))
+					say(where, `${first.what} starts at`, first.from, INSET);
+				if (first.control && !row)
+					say(where, `${first.what} has its edge at`, first.left, ROW_INSET);
 			}
-			// Both sides. The status bar ends where its items end; the body of a viewer ends at the inspector beside it.
-			const left = Math.min(...held.map((h) => h.left));
-			if (!near(left, INSET)) say(where, "it starts at", left, INSET);
-			const right = Math.min(...held.map((h) => h.right));
-			const end =
-				INSET +
-				(beside && r.name === "canvas" && n === 1
-					? (inspector?.width ?? 0)
-					: 0);
-			if (r.name === "status" ? right < end - 0.5 : !near(right, end))
-				say(where, "it ends at", right, end);
-			// Each line of a region starts on the inset: a line is what stands beside each other.
-			const lines = new Map<number, typeof held>();
-			for (const h of held) {
-				const middle = h.top + h.height / 2;
-				const key = [...lines.keys()].find((k) => Math.abs(k - middle) < 8);
-				if (key === undefined) lines.set(middle, [h]);
-				else lines.get(key)?.push(h);
+			// It ends on it too, with the last button without words in the column of the title row's.
+			const beside =
+				r.name === "canvas" && line[0].part === "body" ? inspector : 0;
+			const end = line.reduce((a, b) => (b.right < a.right ? b : a));
+			const to = end.to - beside;
+			if (to < 40) {
+				const atInset =
+					near(to, INSET) || (end.filled && near(end.right - beside, INSET));
+				const icon = end.icon && to >= INSET - 0.6 && to <= LAST_GLYPH + 0.6;
+				if (!atInset && !icon) say(where, `${end.what} ends at`, to, INSET);
 			}
-			for (const line of lines.values()) {
-				const first = line.reduce((a, b) => (b.left < a.left ? b : a));
-				// A line that is set to the right starts where it starts.
-				if (first.left < 40 && !near(first.left, INSET))
-					say(where, `${first.what} starts at`, first.left, INSET);
-			}
-			// The words of the header, of the body and of the last row have one left edge.
-			if (r.name !== "topbar" && r.name !== "status") {
-				const words = held.flatMap((h) => (h.words === null ? [] : [h.words]));
-				const from = Math.min(...words);
-				if (words.length > 0 && !near(from, INSET))
-					say(where, "its words start at", from, INSET);
-			}
-			// A row of one line has its contents in the middle.
-			if (lines.size === 1)
-				for (const h of held)
-					if (Math.abs(h.above - h.below) > 1.1)
-						out.push(
-							`${where}: ${h.what} has ${h.above} above it and ${h.below} below`,
-						);
 		}
+		for (const card of r.cards) {
+			if (!near(card.left, CARD)) say(r.name, "a card is at", card.left, CARD);
+			if (!near(card.right, CARD))
+				say(r.name, "a card ends at", card.right, CARD);
+		}
+		const lowest = Math.min(...r.cards.map((card) => card.under));
+		if (r.cards.length > 0 && !near(lowest, CARD))
+			say(r.name, "under its last card is", lowest, CARD);
 	}
-	return out;
+	return lines > 8 ? out : [`looked at ${lines} lines only`];
 }
 
 for (const { width, height, band } of FIVE_WINDOWS)
-	for (const side of band === "wide"
-		? ([undefined, "left"] as const)
-		: [undefined])
-		for (const [name, open] of STATES[band])
-			test(`one grid at ${width} × ${height}, ${name}${side ? ", the agent panel on the left" : ""}`, async ({
-				page,
-			}) => {
-				await openShell(page, { width, height, agent: side });
-				await open(page);
-				await settle(page);
-				expect(await wrong(page)).toEqual([]);
-			});
+	for (const [name, open] of STATES[band])
+		test(`one grid at ${width} × ${height}, ${name}`, async ({ page }) => {
+			await openShell(page, { width, height });
+			await open(page);
+			await page.mouse.move(width / 2, 4);
+			await settle(page);
+			expect(await wrong(page)).toEqual([]);
+		});
 
 /**
  * The controls whose focus ring is cut off: by a part that clips what is outside it, or by the window. A divider is left out:
@@ -282,18 +267,24 @@ test("the names, headers and bars of the frame are not selectable text; what the
 	const selected = async (words: ReturnType<Page["getByText"]>) => {
 		await page.evaluate(() => getSelection()?.removeAllRanges());
 		await words.dblclick({ position: { x: 20, y: 10 } });
-		return page.evaluate(() => getSelection()?.toString().trim());
+		const found = await page.evaluate(() => getSelection()?.toString().trim());
+		// The project's name opens a menu, which has the page until it is closed.
+		if (await page.getByRole("menu").count())
+			await page.keyboard.press("Escape");
+		await expect(page.getByRole("menu")).toHaveCount(0);
+		return found;
 	};
 	const bar = page.locator('[data-region="canvas"]');
 	for (const words of [
-		region(page, "sidebar").getByRole("heading", { name: "Explorer" }),
+		region(page, "sidebar").getByText("Stand-in alpha"),
+		region(page, "sidebar").getByText("New session"),
+		region(page, "sidebar").getByRole("heading", { name: "Data" }),
 		region(page, "inspector").getByRole("heading", { name: "Inspector" }),
-		region(page, "agent").getByRole("heading", { name: "Agent panel" }),
+		region(page, "agent").getByText("Stand-in session"),
 		region(page, "dock").getByRole("tab", { name: "Jobs" }),
 		bar.getByText("Stand-in selection bar"),
-		bar.getByText("Stand-in viewer", { exact: true }),
-		region(page, "status").getByText("Service").first(),
-		region(page, "topbar").getByText("Alpha"),
+		bar.getByText("Stand-in viewer", { exact: true }).last(),
+		page.locator("[data-slot=running-jobs]"),
 	])
 		expect(await selected(words), String(words)).toBe("");
 	expect(
@@ -312,16 +303,15 @@ test("the names, headers and bars of the frame are not selectable text; what the
 	).not.toBe("none");
 });
 
-test("the rows round the dock's divider keep their height when the dock opens", async ({
+test("the rows round the lower panel's divider keep their height when it opens", async ({
 	page,
 }) => {
 	await openShell(page, { width: 1360, height: 860 });
 	const last = async () => {
 		const canvas = (await gridOf(page)).find((r) => r.name === "canvas");
-		const row = Math.max(...(canvas?.held ?? []).map((h) => h.row));
 		return (canvas?.held ?? [])
-			.filter((h) => h.row === row)
-			.map((h) => [h.what, h.above, h.below, h.height]);
+			.filter((h) => h.part === "foot")
+			.map((h) => [h.what, h.height, h.under]);
 	};
 	const closed = await last();
 	expect(closed.length).toBeGreaterThanOrEqual(2);
@@ -359,31 +349,32 @@ test("a row that has to grow for what it holds still keeps it off the divider", 
 
 test.describe("with a coarse pointer", () => {
 	test.use({ hasTouch: true });
-	test("the rows round the dock's divider grow, and their contents stay in the middle", async ({
+	test("the rows round the lower panel's divider grow, and their contents stay in the middle", async ({
 		page,
 	}) => {
 		await openShell(page, { width: 1360, height: 860 });
 		await press(page, "dock");
 		await expect(region(page, "dock")).toBeVisible();
 		const grid = await gridOf(page);
-		const dock = grid.find((r) => r.name === "dock");
-		const canvas = grid.find((r) => r.name === "canvas");
-		// 28 px for the control, 12 above and below it less half a line, and the rule.
-		expect(dock?.firstRow).toBe(52);
-		const last = Math.max(...(canvas?.held ?? []).map((h) => h.row));
-		for (const h of [
-			...(dock?.held ?? []).filter((h) => h.row === 0),
-			...(canvas?.held ?? []).filter((h) => h.row === last),
-		])
-			expect(Math.abs(h.above - h.below), h.what).toBeLessThanOrEqual(1.1);
+		const held = (name: string) =>
+			grid.find((r) => r.name === name)?.held ?? [];
+		// 12 px above and below the divider's centre, less half of its line.
+		const under = held("canvas").filter((h) => h.part === "foot" && h.control);
+		const over = held("dock").filter((h) => h.line === 0);
+		expect([under.length > 0, over.length > 3]).toEqual([true, true]);
+		for (const h of under) expect(h.under, h.what).toBeGreaterThanOrEqual(11.5);
+		for (const h of over) {
+			expect(h.middle - h.height / 2, h.what).toBeGreaterThanOrEqual(11.5);
+			expect(Math.abs(h.middle - over[0].middle), h.what).toBeLessThan(1.1);
+		}
 		// The regions side by side have no divider above their first rows: those are as high as ever.
 		for (const name of ["sidebar", "canvas", "agent"])
-			expect(grid.find((r) => r.name === name)?.firstRow, name).toBe(FIRST_ROW);
+			expect(held(name)[0]?.middle, name).toBeCloseTo(TITLE_ROW / 2, 0);
 	});
 });
 
 for (const theme of THEMES)
-	test(`${theme} theme: a toggle that is on has the well, a bar on its own edge and aria-pressed; one that is off has none of them`, async ({
+	test(`${theme} theme: a toggle that is on has the wash and a ring inside its edge; one that is off has neither, and no toggle has a bar`, async ({
 		page,
 	}) => {
 		const states = () =>
@@ -395,11 +386,11 @@ for (const theme of THEMES)
 					return getComputedStyle(probe).backgroundColor;
 				};
 				const names = {
-					[colour("var(--ink-3)")]: "well",
-					[colour("var(--ink-4)")]: "well",
-					[colour("var(--select)")]: "bar",
+					[colour("var(--select-wash)")]: "wash",
+					[colour("var(--ink-2)")]: "sheet",
 					[colour("transparent")]: "none",
 				};
+				const ring = `${colour("var(--outline)")} 0px 0px 0px 1px inset`;
 				const out = [
 					...document.querySelectorAll<HTMLElement>(
 						"[data-shell] [aria-pressed]",
@@ -407,26 +398,22 @@ for (const theme of THEMES)
 				]
 					.filter((el) => el.getClientRects().length > 0)
 					.map((el) => {
-						const bars = ["::before", "::after"].flatMap((pseudo) => {
-							const s = getComputedStyle(el, pseudo);
-							if (s.content === "none") return [];
-							const n = (v: string) => Number.parseFloat(v);
-							const thin = Math.min(n(s.width), n(s.height));
-							// On an edge of the button, inside its box.
-							const at = Math.min(...[s.left, s.right, s.top, s.bottom].map(n));
-							return [`${names[s.backgroundColor]} ${thin} px at ${at}`];
-						});
+						const s = getComputedStyle(el);
 						return {
 							name: el.getAttribute("aria-label") ?? el.textContent,
-							on: el.getAttribute("aria-pressed"),
-							fill: names[getComputedStyle(el).backgroundColor],
-							bars,
+							on: el.getAttribute("aria-pressed") === "true",
+							part: el.closest("[data-slot=main-switch]") !== null,
+							fill: names[s.backgroundColor],
+							ring: s.boxShadow.includes(ring),
+							bars: ["::before", "::after"].filter(
+								(pseudo) => getComputedStyle(el, pseudo).content !== "none",
+							),
 						};
 					});
 				probe.remove();
 				return out;
 			});
-		const seen = { true: 0, false: 0 };
+		const seen = { on: 0, off: 0 };
 		for (const [width, height] of [
 			[1360, 860],
 			[720, 900],
@@ -435,19 +422,18 @@ for (const theme of THEMES)
 			if (width === 1360) await press(page, "inspector");
 			await page.mouse.move(width / 2, height / 2);
 			for (const t of await states()) {
-				const on = t.on === "true";
-				seen[on ? "true" : "false"]++;
+				seen[t.on ? "on" : "off"]++;
+				// The half of the switch that is pressed is a piece of the sheet, in a trough.
 				expect(t, `${t.name} at ${width}`).toEqual({
-					name: t.name,
-					on: t.on,
-					fill: on ? "well" : "none",
-					bars: on ? ["bar 2 px at 0"] : [],
+					...t,
+					fill: !t.on ? "none" : t.part ? "sheet" : "wash",
+					ring: t.on && !t.part,
+					bars: [],
 				});
 			}
 		}
-		// The top bar's three, the inspector's and the rail's; and the two halves of the narrow layout's switch.
-		expect(seen.true).toBeGreaterThanOrEqual(5);
-		expect(seen.false).toBeGreaterThanOrEqual(5);
+		// The title row's three and the inspector's; and in the narrow layout three with the two halves of the switch.
+		expect(seen).toEqual({ on: 4, off: 5 });
 	});
 
 for (const [width, height] of [
@@ -455,7 +441,7 @@ for (const [width, height] of [
 	[900, 640],
 	[720, 900],
 ] as const)
-	test(`behind a sheet everything is dimmed, at ${width} × ${height} with the dock open too`, async ({
+	test(`behind a sheet everything is dimmed, at ${width} × ${height} with the lower panel open too`, async ({
 		page,
 	}) => {
 		await openShell(page, { width, height });
@@ -471,7 +457,7 @@ for (const [width, height] of [
 			const out: string[] = [];
 			let looked = 0;
 			for (const el of document.querySelectorAll(
-				'[data-region="canvas"] *, [data-region="dock"] *, [data-region="agent"] *',
+				'[data-region="canvas"] *, [data-region="dock"] *, [data-region="agent"] *, [data-slot="title-end"] *',
 			)) {
 				const b = el.getBoundingClientRect();
 				const x = (Math.max(b.left, edge) + b.right) / 2;

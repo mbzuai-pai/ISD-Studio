@@ -36,7 +36,7 @@ const model = (
 
 const WINDOW = { width: 1360, height: 860 };
 
-/** Open the frame with the inspector and the dock open, so that all four dividers are drawn. */
+/** Open the frame with the inspector and the lower panel open, so that all four dividers are drawn. */
 async function openAll(page: Page, size = WINDOW) {
 	await openShell(page, size);
 	await page.keyboard.press(`${MOD}+I`);
@@ -52,7 +52,7 @@ const DIVIDERS = [
 		label: "Sidebar width",
 		orientation: "vertical",
 		region: "sidebar",
-		def: 248,
+		def: 264,
 		min: 200,
 		// The key that moves the line towards the region's growing side.
 		grow: "ArrowRight",
@@ -80,7 +80,7 @@ const DIVIDERS = [
 	},
 	{
 		name: "dock",
-		label: "Dock height",
+		label: "Lower panel height",
 		orientation: "horizontal",
 		region: "dock",
 		def: 240,
@@ -142,9 +142,9 @@ test.describe("each divider is a focus stop with a role, an orientation, a value
 	}) => {
 		await openAll(page);
 		const seen: string[] = [];
-		await page.getByRole("button", { name: "Project alpha" }).focus();
+		await toggle(page, "sidebar").focus();
 		// Walk the page with Tab and record what is focused, in the region it is in.
-		for (let i = 0; i < 300 && !seen.includes("status"); i++) {
+		for (let i = 0; i < 300 && !seen.includes("agent"); i++) {
 			await page.keyboard.press("Tab");
 			const at = await page.evaluate(() => {
 				const el = document.activeElement as HTMLElement | null;
@@ -163,7 +163,7 @@ test.describe("each divider is a focus stop with a role, an orientation, a value
 		expect(order).toEqual([
 			"divider:Sidebar width",
 			"divider:Inspector width",
-			"divider:Dock height",
+			"divider:Lower panel height",
 			"divider:Agent panel width",
 		]);
 		// The sidebar's divider comes after the sidebar and before the canvas; the agent's before the agent's own controls.
@@ -171,7 +171,7 @@ test.describe("each divider is a focus stop with a role, an orientation, a value
 		expect(seen.indexOf("sidebar")).toBeLessThan(at("divider:Sidebar width"));
 		expect(at("divider:Sidebar width")).toBeLessThan(seen.indexOf("canvas"));
 		expect(at("divider:Agent panel width")).toBeLessThan(seen.indexOf("agent"));
-		expect(at("divider:Dock height")).toBeLessThan(seen.indexOf("dock"));
+		expect(at("divider:Lower panel height")).toBeLessThan(seen.indexOf("dock"));
 	});
 
 	test("a focused divider shows its ring", async ({ page }) => {
@@ -197,7 +197,7 @@ test.describe("dragging", () => {
 			await openAll(page);
 			const c = await centre(page, d);
 			const vertical = d.orientation === "vertical";
-			// Towards the growing side: the sidebar to the right, the others to the left and the dock up.
+			// Towards the growing side: the sidebar to the right, the others to the left and the lower panel up.
 			const sign = d.name === "sidebar" ? 1 : -1;
 			const move = 24;
 			await page.mouse.move(c.x, c.y);
@@ -325,7 +325,7 @@ test.describe("what the person set, and what the window shows", () => {
 		// The sidebar as wide as it goes (400), then a window that takes 78 px of it.
 		await divider(page, "sidebar").focus();
 		await page.keyboard.press("End");
-		await resizeTo(page, 1250, 860);
+		await resizeTo(page, 1202, 860);
 		expect(await widthOf(page, "sidebar")).toBe(322);
 		expect(await storedSize(page, d)).toBe(400);
 		const drag = async (dx: number) => {
@@ -350,7 +350,7 @@ test.describe("what the person set, and what the window shows", () => {
 		await resizeTo(page, 1500, 860);
 		expect(await widthOf(page, "sidebar")).toBe(292);
 		// The window alone changes nothing that is stored.
-		await resizeTo(page, 1250, 860);
+		await resizeTo(page, 1202, 860);
 		await resizeTo(page, 1500, 860);
 		expect(await storedSize(page, d)).toBe(292);
 	});
@@ -358,16 +358,16 @@ test.describe("what the person set, and what the window shows", () => {
 	test("a window that gives the region nothing: a drag towards smaller moves the line, and a drag towards bigger stops at what the window shows", async ({
 		page,
 	}) => {
-		// 900 wide: the agent panel is stored at 400 and shows 372, which is as much as the canvas's 480 allows.
-		await openShell(page, { width: 900, height: 640 });
-		expect(await widthOf(page, "agent")).toBe(372);
+		// 870 wide: the agent panel is stored at 400 and shows 390, which is as much as the canvas's 480 allows.
+		await openShell(page, { width: 870, height: 640 });
+		expect(await widthOf(page, "agent")).toBe(390);
 		const d = DIVIDERS[1];
 		const c = await centre(page, d);
 		await page.mouse.move(c.x, c.y);
 		await page.mouse.down();
 		await page.mouse.move(c.x - 20, c.y, { steps: 3 });
 		await page.mouse.up();
-		expect(await widthOf(page, "agent")).toBe(372);
+		expect(await widthOf(page, "agent")).toBe(390);
 		expect(await widthOf(page, "canvas")).toBe(480);
 		// It changed nothing, so the 400 stays, for a wider window.
 		expect((await storedSize(page, d)) ?? 400).toBe(400);
@@ -376,37 +376,37 @@ test.describe("what the person set, and what the window shows", () => {
 		await page.mouse.down();
 		await page.mouse.move(c2.x + 10, c2.y, { steps: 3 });
 		await page.mouse.up();
-		expect(await widthOf(page, "agent")).toBe(362);
+		expect(await widthOf(page, "agent")).toBe(380);
 		expect((await centre(page, d)).x - c2.x).toBe(10);
 		await resizeTo(page, 1100, 700);
-		expect(await widthOf(page, "agent")).toBe(362);
+		expect(await widthOf(page, "agent")).toBe(380);
 	});
 
 	test("the sidebar gives way first and the agent panel second, and both come back", async ({
 		page,
 	}) => {
 		await openShell(page, { width: 1360, height: 860 });
-		// The sidebar as wide as it goes (400), the agent panel at its default (400): 48 + 400 + 480 + 400 fits 1360.
+		// The sidebar as wide as it goes (400), the agent panel at its default (400): 400 + 480 + 400 fits 1360.
 		await divider(page, "sidebar").focus();
 		await page.keyboard.press("End");
 		expect(await widthOf(page, "sidebar")).toBe(400);
 		expect(await widthOf(page, "agent")).toBe(400);
 		// A narrower window takes from the sidebar and leaves the agent panel and the canvas's 480.
-		await resizeTo(page, 1250, 860);
+		await resizeTo(page, 1202, 860);
 		expect(await widthOf(page, "canvas")).toBe(480);
 		expect(await widthOf(page, "agent")).toBe(400);
-		expect(await widthOf(page, "sidebar")).toBe(1250 - 48 - 480 - 400);
+		expect(await widthOf(page, "sidebar")).toBe(1202 - 480 - 400);
 		await resizeTo(page, 1180, 860);
-		expect(await widthOf(page, "sidebar")).toBe(1180 - 48 - 480 - 400);
+		expect(await widthOf(page, "sidebar")).toBe(1180 - 480 - 400);
 		expect(await widthOf(page, "agent")).toBe(400);
 		// The sidebar was never stored narrower.
 		expect((await storedLayout(page)).sidebarWidth).toBe(400);
 		await resizeTo(page, 1360, 860);
 		expect(await widthOf(page, "sidebar")).toBe(400);
-		// With the sidebar as a sheet (below 1180) the agent panel is next: it gives way down to 340 at 868.
+		// Where the sidebar lies over the window (below 1180) the agent panel is next: at 868 it gives 12 px.
 		await resizeTo(page, 868, 860);
 		expect(await widthOf(page, "canvas")).toBe(480);
-		expect(await widthOf(page, "agent")).toBe(340);
+		expect(await widthOf(page, "agent")).toBe(388);
 		await resizeTo(page, 1360, 860);
 		expect(await widthOf(page, "agent")).toBe(400);
 	});
@@ -414,20 +414,49 @@ test.describe("what the person set, and what the window shows", () => {
 
 test.describe("the Resize menu of a region's header", () => {
 	const menus = [
-		{ name: "Sidebar menu", region: "sidebar", min: 200, def: 248 },
-		{ name: "Agent panel menu", region: "agent", min: 340, def: 400 },
-		{ name: "Inspector menu", region: "inspector", min: 260, def: 300 },
-		{ name: "Dock menu", region: "dock", min: 120, def: 240 },
+		{
+			name: "Sidebar menu",
+			region: "sidebar",
+			min: 200,
+			def: 264,
+			before: ["Hide sidebar"],
+		},
+		{
+			name: "Agent panel menu",
+			region: "agent",
+			min: 340,
+			def: 400,
+			before: ["Stand-in action", "Hide agent panel"],
+		},
+		{
+			name: "Inspector menu",
+			region: "inspector",
+			min: 260,
+			def: 300,
+			before: ["Stand-in action"],
+		},
+		{
+			name: "Lower panel menu",
+			region: "dock",
+			min: 120,
+			def: 240,
+			before: ["Stand-in action"],
+		},
 	] as const;
 	for (const m of menus) {
-		test(`${m.region}: the one menu holds what the view adds, then Resize: three commands, each with its size`, async ({
+		test(`${m.region}: the one menu holds what the view adds, then Hide where the row has no close button, then Resize: three commands, each with its size`, async ({
 			page,
 		}) => {
 			await openAll(page);
 			const d = DIVIDERS.find((x) => x.region === m.region);
 			if (!d) throw new Error("no such divider");
 			const limits = model(1360, 860)[m.region].limits;
-			const header = region(page, m.region);
+			const header = region(page, m.region).locator(
+				"[data-slot=region-header]",
+			);
+			// The stand-in that adds an entry to the lower panel's menu is Jobs.
+			if (m.region === "dock")
+				await header.getByRole("tab", { name: "Jobs" }).click();
 			// There is one menu in a header, never a second "···".
 			await expect(header.getByRole("button", { name: /menu$/i })).toHaveCount(
 				1,
@@ -441,26 +470,33 @@ test.describe("the Resize menu of a region's header", () => {
 			// What the view adds, a separator, the heading, and three commands: plain items, none of them a marked choice.
 			const items = menu.getByRole("menuitem");
 			await expect(menu.getByRole("menuitemradio")).toHaveCount(0);
-			await expect(items).toHaveCount(4);
-			await expect(items.nth(0)).toHaveText("Stand-in action");
-			await expect(menu.getByRole("separator")).toHaveCount(1);
+			const n = m.before.length;
+			await expect(items).toHaveCount(n + 3);
+			for (const [i, words] of m.before.entries())
+				await expect(items.nth(i)).toContainText(words);
+			await expect(menu.getByRole("separator")).toHaveCount(n);
 			await expect(menu.getByText("Resize", { exact: true })).toBeVisible();
 			await expect(menu.getByText("Resize…")).toHaveCount(0);
-			await expect(items.nth(1)).toContainText("Minimum");
-			await expect(items.nth(2)).toContainText("Default");
-			await expect(items.nth(3)).toContainText("Maximum");
-			await expect(items.nth(1)).toContainText(`${limits.min} px`);
-			await expect(items.nth(2)).toContainText(`${m.def} px`);
-			await expect(items.nth(3)).toContainText(`${limits.max} px`);
+			await expect(items.nth(n)).toContainText("Minimum");
+			await expect(items.nth(n + 1)).toContainText("Default");
+			await expect(items.nth(n + 2)).toContainText("Maximum");
+			await expect(items.nth(n)).toContainText(`${limits.min} px`);
+			await expect(items.nth(n + 1)).toContainText(`${m.def} px`);
+			await expect(items.nth(n + 2)).toContainText(`${limits.max} px`);
 			// The region is at its default: that command is unavailable and says why; the others are not.
-			await expect(items.nth(2)).toHaveAttribute("aria-disabled", "true");
-			await expect(items.nth(2)).toContainText("Already this size");
-			await expect(items.nth(1)).not.toHaveAttribute("aria-disabled", "true");
-			await expect(items.nth(3)).not.toHaveAttribute("aria-disabled", "true");
-			// Opened with the keyboard, focus is on the first item; two steps down is Minimum.
+			await expect(items.nth(n + 1)).toHaveAttribute("aria-disabled", "true");
+			await expect(items.nth(n + 1)).toContainText("Already this size");
+			await expect(items.nth(n)).not.toHaveAttribute("aria-disabled", "true");
+			await expect(items.nth(n + 2)).not.toHaveAttribute(
+				"aria-disabled",
+				"true",
+			);
+			// Opened with the keyboard, focus is on the first item; past what stands before Resize is Minimum.
 			await expect(items.nth(0)).toBeFocused();
-			await page.keyboard.press("ArrowDown");
-			await expect(items.nth(1)).toBeFocused();
+			for (const [i] of m.before.entries()) {
+				await page.keyboard.press("ArrowDown");
+				await expect(items.nth(i + 1)).toBeFocused();
+			}
 			await page.keyboard.press("Enter");
 			await expect(menu).toBeHidden();
 			expect(await sizeOf(page, d)).toBe(m.min);
@@ -468,19 +504,23 @@ test.describe("the Resize menu of a region's header", () => {
 			await expect(button).toBeFocused();
 			// Now Minimum is the size, and Default is offered again.
 			await button.click();
-			await expect(items.nth(1)).toHaveAttribute("aria-disabled", "true");
-			await expect(items.nth(2)).not.toHaveAttribute("aria-disabled", "true");
+			await expect(items.nth(n)).toHaveAttribute("aria-disabled", "true");
+			await expect(items.nth(n + 1)).not.toHaveAttribute(
+				"aria-disabled",
+				"true",
+			);
 			// An unavailable command can be reached and does nothing.
-			await items.nth(1).click({ force: true });
+			await items.nth(n).click({ force: true });
 			await expect(menu).toBeVisible();
 			expect(await sizeOf(page, d)).toBe(m.min);
-			await items.nth(3).click();
+			await items.nth(n + 2).click();
 			expect(await sizeOf(page, d)).toBe(limits.max);
 			await button.click();
-			await items.nth(2).click();
+			await items.nth(n + 1).click();
 			expect(await sizeOf(page, d)).toBe(m.def);
 			expect(await storedSize(page, d)).toBe(m.def);
 			// What the view added is its own: it runs, and changes no size.
+			if (m.before[0] !== "Stand-in action") return;
 			await button.click();
 			await items.nth(0).click();
 			await expect(menu).toBeHidden();
@@ -495,16 +535,25 @@ test.describe("the Resize menu of a region's header", () => {
 	test("a sheet's menu has what the view adds and no Resize", async ({
 		page,
 	}) => {
-		await openShell(page, { width: 1000, height: 700 });
-		await page.getByRole("button", { name: "Explorer" }).click();
-		const sheet = page.getByRole("dialog", { name: "Sidebar" });
+		await openShell(page, { width: 720, height: 700 });
+		await toggle(page, "inspector").click();
+		const sheet = page.getByRole("dialog", { name: "Inspector" });
 		await expect(sheet).toBeVisible();
 		await settle(page);
-		await sheet.getByRole("button", { name: "Sidebar menu" }).click();
-		const menu = page.getByRole("menu", { name: "Sidebar menu" });
+		await sheet.getByRole("button", { name: "Inspector menu" }).click();
+		const menu = page.getByRole("menu", { name: "Inspector menu" });
 		await expect(menu.getByRole("menuitem")).toHaveText(["Stand-in action"]);
 		await expect(menu.getByText("Resize", { exact: true })).toHaveCount(0);
 		await expect(menu.getByRole("separator")).toHaveCount(0);
+		// The sidebar's view adds nothing to it, so where it lies over the window it has no menu at all.
+		await page.keyboard.press("Escape");
+		await page.keyboard.press("Escape");
+		await toggle(page, "sidebar").click();
+		const project = page.getByRole("dialog", { name: "Project" });
+		await expect(project).toBeVisible();
+		await expect(
+			project.getByRole("button", { name: "Sidebar menu" }),
+		).toHaveCount(0);
 	});
 });
 
@@ -517,9 +566,9 @@ test.describe("the grab area and what is round it", () => {
 			else expect(c.box.height).toBe(8);
 			// It is centred on the region's edge.
 			const edge = await box(page, d.region);
-			// The 1 px line is the last pixel of the sidebar, the first of the others.
+			// On the sidebar's own edge, where the sheet begins; on the first pixel of the others, which is their hairline.
 			if (d.name === "sidebar")
-				expect(c.x).toBeCloseTo((edge?.x ?? 0) + (edge?.width ?? 0) - 0.5, 1);
+				expect(c.x).toBeCloseTo((edge?.x ?? 0) + (edge?.width ?? 0), 1);
 			else if (d.name === "dock")
 				expect(c.y).toBeCloseTo((edge?.y ?? 0) + 0.5, 1);
 			else expect(c.x).toBeCloseTo((edge?.x ?? 0) + 0.5, 1);
@@ -596,8 +645,8 @@ test.describe("a coarse pointer", () => {
 	});
 });
 
-// Beside a vertical divider no other control sits within 12 px of its centre. The rows of a list are the exception: they are as
-// wide as their region, what stands in them is 12 px in, and the divider lies on top of them. Above and below the dock's that is 4 px for a fine
+// Beside a vertical divider no other control sits within 12 px of its centre. The rows of a list are the exception: they reach
+// to 8 px from their region's edges, and the divider lies on top of them. Above and below the lower panel's that is 4 px for a fine
 // pointer, so that the rows there keep their height, and 12 px for a coarse one.
 for (const pointer of ["fine", "coarse"] as const)
 	test.describe(`what a ${pointer} pointer finds beside a divider`, () => {
@@ -610,13 +659,14 @@ for (const pointer of ["fine", "coarse"] as const)
 			[900, 640],
 			[1920, 1080],
 		] as const;
-		// With the agent panel on either side: on the left the sidebar has the agent panel's divider at its left edge.
-		for (const side of [undefined, "left"] as const)
+		// With everything open, and with the agent panel closed: the canvas and the inspector then reach the window's edge.
+		for (const agent of [true, false])
 			for (const [width, height] of windows) {
-				test(`no other control is too near at ${width} × ${height}${side ? ", the agent panel on the left" : ""}`, async ({
+				test(`no other control is too near at ${width} × ${height}${agent ? "" : ", the agent panel closed"}`, async ({
 					page,
 				}) => {
-					await openAll(page, { width, height, ...(side && { agent: side }) });
+					await openAll(page, { width, height });
+					if (!agent) await page.keyboard.press(`${MOD}+Shift+A`);
 					const near = await page.evaluate(
 						(acrossDock) => {
 							const controls = [
@@ -652,21 +702,31 @@ for (const pointer of ["fine", "coarse"] as const)
 										: r.right > s.left && r.left < s.right;
 									if (!alongside) continue;
 									const region = el.closest("[data-region]");
-									const css = getComputedStyle(el);
+									// A list's row and what lies on it, a section's heading with its menu, the project's name.
 									const rowOfAList =
 										vertical &&
-										region !== null &&
-										r.width >= region.getBoundingClientRect().width - 2 &&
-										css.paddingLeft === "12px" &&
-										css.paddingRight === "12px";
-									if (rowOfAList) {
+										region?.getAttribute("data-region") === "sidebar" &&
+										(r.width >= region.getBoundingClientRect().width - 18 ||
+											el.closest("[data-slot=sidebar-row], [data-section]"));
+									// A tab and the name in a header begin as a row does, 8 px from the line, so that their words stand on the region's
+									// 16 px. They are held to what a row is held to, and nothing may begin nearer.
+									const begins =
+										vertical &&
+										r.left - line >= 8 &&
+										el.matches(
+											"[role=tab], [data-slot=region-header] > :first-child button",
+										);
+									if (rowOfAList || begins) {
 										if (line < r.left - 12 || line > r.right + 12) continue;
 										const y = (r.top + r.bottom) / 2;
 										const inSight = document
 											.elementsFromPoint((r.left + r.right) / 2, y)
 											.includes(el);
 										if (!inSight) continue;
-										rows++;
+										if (rowOfAList) rows++;
+										// It reaches to 8 px from the edge, where the grab area ends: nothing of it is under the divider.
+										if (line >= r.left && line <= r.right)
+											out.push(`${el.textContent} reaches the divider`);
 										for (const x of [s.left + 1, line, s.right - 1])
 											if (
 												!document
@@ -752,8 +812,8 @@ test.describe("a key that would change nothing that is shown changes nothing tha
 		await openShell(page, { width: 1360, height: 860 });
 		await divider(page, "sidebar").focus();
 		await page.keyboard.press("ArrowRight");
-		expect(await widthOf(page, "sidebar")).toBe(264);
-		expect((await storedLayout(page))?.sidebarWidth).toBe(264);
+		expect(await widthOf(page, "sidebar")).toBe(280);
+		expect((await storedLayout(page))?.sidebarWidth).toBe(280);
 	});
 });
 
@@ -766,7 +826,7 @@ test.describe("a divider's keys are the divider's alone", () => {
 				await page.keyboard.down(modifier);
 				await page.keyboard.press(key);
 				await page.keyboard.up(modifier);
-				expect(await widthOf(page, "sidebar")).toBe(248);
+				expect(await widthOf(page, "sidebar")).toBe(264);
 				expect(await storedLayout(page)).toBeNull();
 			});
 });
@@ -874,15 +934,15 @@ test.describe("a drag that loses its divider", () => {
 		await page.mouse.move(c.x, c.y);
 		await page.mouse.down();
 		await page.mouse.move(c.x + 50, c.y, { steps: 3 });
-		expect(await widthOf(page, "sidebar")).toBe(298);
+		expect(await widthOf(page, "sidebar")).toBe(314);
 		// What the system does when it takes the pointer: a gesture, a dialog of its own.
 		await divider(page, "sidebar").evaluate((el) =>
 			el.releasePointerCapture(1),
 		);
 		await page.mouse.move(c.x + 80, c.y, { steps: 3 });
 		await page.mouse.up();
-		expect(await widthOf(page, "sidebar")).toBe(248);
-		expect((await storedLayout(page))?.sidebarWidth ?? 248).toBe(248);
+		expect(await widthOf(page, "sidebar")).toBe(264);
+		expect((await storedLayout(page))?.sidebarWidth ?? 264).toBe(264);
 	});
 
 	test("is dropped: nothing is stored from it, and the next act does not store it either", async ({
@@ -894,19 +954,19 @@ test.describe("a drag that loses its divider", () => {
 		await page.mouse.move(c.x, c.y);
 		await page.mouse.down();
 		await page.mouse.move(c.x + 100, c.y, { steps: 4 });
-		expect(await widthOf(page, "sidebar")).toBe(348);
+		expect(await widthOf(page, "sidebar")).toBe(364);
 		// The window changes band while the button is down: the sidebar is a sheet at 1000 and has no divider.
 		await resizeTo(page, 1000, 860);
 		await expect(divider(page, "sidebar")).toHaveCount(0);
 		await page.mouse.up();
-		expect((await storedLayout(page))?.sidebarWidth ?? 248).toBe(248);
+		expect((await storedLayout(page))?.sidebarWidth ?? 264).toBe(264);
 		// Back to the wide band: what the person had before the drag.
 		await resizeTo(page, 1360, 860);
-		expect(await widthOf(page, "sidebar")).toBe(248);
+		expect(await widthOf(page, "sidebar")).toBe(264);
 		// The next act writes the layout, and the sidebar's width in it is the one the person had.
 		await page.keyboard.press(`${MOD}+J`);
-		expect((await storedLayout(page))?.sidebarWidth ?? 248).toBe(248);
-		expect(await widthOf(page, "sidebar")).toBe(248);
+		expect((await storedLayout(page))?.sidebarWidth ?? 264).toBe(264);
+		expect(await widthOf(page, "sidebar")).toBe(264);
 	});
 
 	test("a drag that ends on its divider is kept, and what was kept before a drag that was cut off stays", async ({
@@ -919,8 +979,8 @@ test.describe("a drag that loses its divider", () => {
 		await page.mouse.down();
 		await page.mouse.move(c.x + 40, c.y, { steps: 3 });
 		await page.mouse.up();
-		expect(await widthOf(page, "sidebar")).toBe(288);
-		expect((await storedLayout(page))?.sidebarWidth).toBe(288);
+		expect(await widthOf(page, "sidebar")).toBe(304);
+		expect((await storedLayout(page))?.sidebarWidth).toBe(304);
 		c = await centre(page, d);
 		await page.mouse.move(c.x, c.y);
 		await page.mouse.down();
@@ -928,7 +988,7 @@ test.describe("a drag that loses its divider", () => {
 		await resizeTo(page, 1000, 860);
 		await page.mouse.up();
 		await resizeTo(page, 1360, 860);
-		expect(await widthOf(page, "sidebar")).toBe(288);
-		expect((await storedLayout(page))?.sidebarWidth).toBe(288);
+		expect(await widthOf(page, "sidebar")).toBe(304);
+		expect((await storedLayout(page))?.sidebarWidth).toBe(304);
 	});
 });

@@ -1,0 +1,94 @@
+// The palette (docs/design/design-system.md, section 4; docs/design/workspace-interaction.md, section 11): one field over the
+// workspace that filters resources, tools, commands and sessions as the person types. The frame brings the field, the list and its
+// own commands, so that no action of the frame depends on a key; the host gives the rest.
+import type { LucideIcon } from "lucide-react";
+import { useRef } from "react";
+import {
+	CommandDialog,
+	CommandEmpty,
+	CommandGroup,
+	CommandInput,
+	CommandItem,
+	CommandList,
+	CommandShortcut,
+} from "@/components/ui/command";
+import { formatShortcut } from "@/design-system/shortcuts";
+
+export type PaletteEntry = {
+	id: string;
+	/** The heading it stands under: "Commands", "Data". */
+	group: string;
+	label: string;
+	icon?: LucideIcon;
+	/** One quiet value at the end: "412 records". */
+	value?: string;
+	/** In the document's notation (`Mod+B`). */
+	shortcut?: string;
+	onSelect: () => void;
+};
+
+export function Palette({
+	open,
+	onOpenChange,
+	entries,
+	onClosed,
+}: {
+	open: boolean;
+	onOpenChange: (open: boolean) => void;
+	entries: readonly PaletteEntry[];
+	/** It has gone: focus goes back to where the person was, and then what they chose is done. */
+	onClosed: (chosen: PaletteEntry | null) => void;
+}) {
+	const chosen = useRef<PaletteEntry | null>(null);
+	const groups = [...new Set(entries.map((entry) => entry.group))];
+	return (
+		<CommandDialog
+			open={open}
+			onOpenChange={onOpenChange}
+			title="Search and commands"
+			// The name of the field: cmdk names it by its label, whatever `aria-label` says.
+			commandProps={{ label: "Search commands and resources" }}
+			className="w-[min(560px,calc(100vw-32px))]"
+			onCloseAutoFocus={(event) => {
+				event.preventDefault();
+				const entry = chosen.current;
+				chosen.current = null;
+				onClosed(entry);
+			}}
+		>
+			<CommandInput
+				wrapperClassName="border-b-0"
+				placeholder="Type a command or the name of a resource"
+			/>
+			<CommandList className="max-h-[min(420px,calc(72vh-60px))] pb-1.5">
+				<CommandEmpty>Nothing matches.</CommandEmpty>
+				{groups.map((group) => (
+					<CommandGroup key={group} heading={group}>
+						{entries
+							.filter((entry) => entry.group === group)
+							.map((entry) => (
+								<CommandItem
+									key={entry.id}
+									value={`${entry.label} ${entry.id}`}
+									onSelect={() => {
+										chosen.current = entry;
+										onOpenChange(false);
+									}}
+								>
+									{entry.icon && <entry.icon aria-hidden />}
+									<span className="min-w-0 truncate">{entry.label}</span>
+									{(entry.shortcut || entry.value) && (
+										<CommandShortcut>
+											{entry.shortcut
+												? formatShortcut(entry.shortcut)
+												: entry.value}
+										</CommandShortcut>
+									)}
+								</CommandItem>
+							))}
+					</CommandGroup>
+				))}
+			</CommandList>
+		</CommandDialog>
+	);
+}

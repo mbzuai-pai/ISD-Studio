@@ -19,13 +19,13 @@ test.use({ baseURL: DEV });
 const WIDE = { width: 1360, height: 860 };
 const composer = (page: Page) => page.getByLabel("Stand-in composer");
 const terminal = (page: Page) => page.getByLabel("Stand-in terminal");
-const search = (page: Page) => page.getByLabel("Search the project");
+const field = (page: Page) => page.getByLabel("Stand-in sidebar field");
+const palette = (page: Page) =>
+	page.getByLabel("Search commands and resources");
 const tool = (page: Page) =>
 	page.getByRole("button", { name: "Stand-in tool" });
 const resource = (page: Page, n: number) =>
-	page.getByRole("button", { name: `Resource ${n}`, exact: true });
-const railView = (page: Page, id: string) =>
-	page.locator(`[data-rail-view="${id}"]`);
+	page.getByRole("button", { name: new RegExp(`^Resource ${n}, `) });
 const half = (page: Page, name: RegExp) =>
 	page
 		.getByRole("group", { name: "Canvas or agent" })
@@ -56,7 +56,7 @@ const FIELDS: Record<
 	"sidebar" | "dock" | "inspector" | "agent",
 	{ key: string; field: (page: Page) => Promise<Locator> }
 > = {
-	sidebar: { key: "B", field: async (page) => search(page) },
+	sidebar: { key: "B", field: async (page) => field(page) },
 	dock: { key: "J", field: async (page) => terminal(page) },
 	inspector: { key: "I", field: addField },
 	agent: { key: "Shift+A", field: async (page) => composer(page) },
@@ -67,8 +67,7 @@ const allOpen = {
 		version: 1,
 		dockOpen: true,
 		inspectorOpen: true,
-		sidebarView: "search",
-		dockView: "output",
+		dockView: "terminal",
 	},
 };
 
@@ -120,7 +119,7 @@ test.describe("hiding a region and showing it again", () => {
 		page,
 	}) => {
 		await openShell(page, WIDE);
-		await page.keyboard.press(`${MOD}+Shift+F`);
+		await field(page).focus();
 		await composer(page).focus();
 		// Two frames later, and not when the frame looks for focus that was lost.
 		const at = await toggle(page, "agent").evaluate(async (el) => {
@@ -128,7 +127,7 @@ test.describe("hiding a region and showing it again", () => {
 			for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
 			return document.activeElement?.getAttribute("aria-label");
 		});
-		expect(at).toBe("Search the project");
+		expect(at).toBe("Stand-in sidebar field");
 	});
 
 	test("closed with its close button by someone who types elsewhere, the inspector does not take them in when it is shown again", async ({
@@ -176,14 +175,12 @@ test.describe("hiding a region and showing it again", () => {
 	}) => {
 		await openShell(page, WIDE);
 		for (const what of ["typed", "pressed", "gone elsewhere"]) {
-			await page.keyboard.press(`${MOD}+Shift+F`);
-			await search(page).fill("");
+			await field(page).fill("");
 			await composer(page).focus();
 			await toggle(page, "agent").click();
-			await expect(search(page)).toBeFocused();
+			await expect(field(page)).toBeFocused();
 			if (what === "typed") await page.keyboard.type("x");
-			else if (what === "pressed")
-				await page.getByText("Match 3", { exact: true }).click();
+			else if (what === "pressed") await resource(page, 3).click();
 			else await resourceless(page);
 			const at = await focusOn(page);
 			await toggle(page, "agent").click();
@@ -204,8 +201,7 @@ test.describe("hiding a region and showing it again", () => {
 		});
 		const document_ = page.getByLabel("A document");
 		// Going back to a field takes the page's selection there.
-		await page.keyboard.press(`${MOD}+Shift+F`);
-		await expect(search(page)).toBeFocused();
+		await field(page).focus();
 		await document_.evaluate((el) => {
 			(el as HTMLElement).focus();
 			const text = el.firstChild as Text;
@@ -213,7 +209,7 @@ test.describe("hiding a region and showing it again", () => {
 		});
 		await page.keyboard.press(`${MOD}+Shift+A`);
 		await expect(region(page, "agent")).toBeHidden();
-		await expect(search(page)).toBeFocused();
+		await expect(field(page)).toBeFocused();
 		await page.keyboard.press(`${MOD}+Shift+A`);
 		await expect(document_).toBeFocused();
 		await page.keyboard.type("2");
@@ -255,7 +251,7 @@ test.describe("showing a region the person was not in", () => {
 		[960, 1080],
 		[720, 900],
 	])
-		test(`at ${width}, Mod+J goes into the dock's open tab and Mod+Shift+A into the message field`, async ({
+		test(`at ${width}, Mod+J goes into the lower panel's open tab and Mod+Shift+A into the message field`, async ({
 			page,
 		}) => {
 			await openShell(page, {
@@ -265,7 +261,7 @@ test.describe("showing a region the person was not in", () => {
 					[layoutKey("alpha")]: {
 						version: 1,
 						agentOpen: false,
-						dockView: "output",
+						dockView: "terminal",
 					},
 				},
 			});
@@ -280,7 +276,7 @@ test.describe("showing a region the person was not in", () => {
 			await expect(tool(page)).toBeFocused();
 		});
 
-	test("by its toggle or the rail nobody is moved, and typing goes on", async ({
+	test("by its toggle nobody is moved, and typing goes on", async ({
 		page,
 	}) => {
 		await openShell(page, {
@@ -293,7 +289,6 @@ test.describe("showing a region the person was not in", () => {
 			toggle(page, "sidebar"),
 			toggle(page, "dock"),
 			toggle(page, "inspector"),
-			railView(page, "tools"),
 			page.getByRole("button", { name: "Close inspector" }),
 			toggle(page, "dock"),
 			toggle(page, "sidebar"),
@@ -329,7 +324,7 @@ test.describe("showing a region the person was not in", () => {
 		await expect(composer(page)).toHaveValue("one two");
 	});
 
-	test("Search opens with the cursor in its field, by its button and by its key, at every width", async ({
+	test("Search opens the palette with the cursor in its field, by its row and by its keys, at every width, and Escape gives the place back", async ({
 		page,
 	}) => {
 		for (const [width, height] of [
@@ -338,14 +333,28 @@ test.describe("showing a region the person was not in", () => {
 			[720, 900],
 		]) {
 			await openShell(page, { width, height });
-			await railView(page, "search").click();
-			await expect(search(page)).toBeFocused();
-			await page.keyboard.type("Match 1");
-			await page.keyboard.press("Tab");
-			await expect(search(page)).not.toBeFocused();
-			await page.keyboard.press(`${MOD}+Shift+F`);
-			await expect(search(page)).toBeFocused();
-			await expect(search(page)).toHaveValue("Match 1");
+			await tool(page).focus();
+			if (width < 1180) await page.keyboard.press(`${MOD}+B`);
+			await settle(page);
+			await region(page, "sidebar")
+				.getByRole("button", { name: "Search" })
+				.click();
+			await expect(palette(page)).toBeFocused();
+			// It lies over the workspace: a sidebar that lay over it has gone.
+			if (width < 1180) await expect(region(page, "sidebar")).toBeHidden();
+			await page.keyboard.type("Resource 1");
+			await expect(palette(page)).toHaveValue("Resource 1");
+			await page.keyboard.press("Escape");
+			await expect(palette(page)).toHaveCount(0);
+			if (width < 1180) await expect(tool(page)).toBeFocused();
+			else expect(await focusOn(page)).toBe("in sidebar");
+			for (const keys of ["K", "Shift+P", "Shift+F"]) {
+				await tool(page).focus();
+				await page.keyboard.press(`${MOD}+${keys}`);
+				await expect(palette(page), keys).toBeFocused();
+				await page.keyboard.press("Escape");
+				await expect(tool(page), keys).toBeFocused();
+			}
 		}
 	});
 });
@@ -475,7 +484,7 @@ test.describe("the keys that go to a place", () => {
 					version: 1,
 					agentOpen: false,
 					dockOpen: true,
-					dockView: "output",
+					dockView: "terminal",
 				},
 			},
 		});
@@ -522,7 +531,7 @@ test.describe("the keys that go to a place", () => {
 		[960, 1080],
 		[600, 900],
 	])
-		test(`at ${width}, Mod+Shift+E goes to Explorer, to the row used last, from a terminal and an editor too`, async ({
+		test(`at ${width}, Mod+Shift+E goes to the sidebar's list, to the row used last, from a terminal and an editor too`, async ({
 			page,
 		}) => {
 			await openShell(page, {
@@ -532,16 +541,15 @@ test.describe("the keys that go to a place", () => {
 					[layoutKey("alpha")]: {
 						version: 1,
 						sidebarOpen: false,
-						sidebarView: "tools",
 						dockOpen: true,
-						dockView: "output",
+						dockView: "terminal",
 					},
 				},
 			});
 			await page.getByLabel("Stand-in editor").focus();
 			await page.keyboard.press(`${MOD}+Shift+E`);
 			await expect(
-				page.getByRole("button", { name: "A folder" }),
+				page.getByRole("button", { name: "Stand-in session, needs you" }),
 			).toBeFocused();
 			await resource(page, 2).focus();
 			if (width >= 868) {
@@ -558,14 +566,14 @@ test.describe("the keys that go to a place", () => {
 	test("a view that nothing has registered has no key", async ({ page }) => {
 		await openShell(page, { ...WIDE, hosted: ["dock"] });
 		await tool(page).focus();
-		for (const key of ["L", "Shift+E", "Shift+F"])
+		for (const key of ["L", "Shift+E"])
 			await page.keyboard.press(`${MOD}+${key}`);
 		await expect(tool(page)).toBeFocused();
 		expect(await storedLayout(page)).toBeNull();
 	});
 });
 
-test.describe("opening a resource from Explorer", () => {
+test.describe("opening a resource from the sidebar", () => {
 	for (const [width, height] of [
 		[1360, 860],
 		[960, 1080],
@@ -582,8 +590,9 @@ test.describe("opening a resource from Explorer", () => {
 					await row.focus();
 					await page.keyboard.press("Enter");
 				} else await row.click();
-				await expect(page.locator("[data-opened]")).toHaveText(
-					"Opened: Resource 2",
+				await expect(page.locator("body")).toHaveAttribute(
+					"data-opened",
+					"Resource 2",
 				);
 				if (width >= 1180 && how === "a click") {
 					// The arrow keys go on from there.
@@ -612,42 +621,3 @@ const composerOrTool = (page: Page, width: number) =>
 	width >= 868
 		? composer(page)
 		: page.getByRole("button", { name: "Reset layout" });
-
-test("below 720 px the menu offers all that is on the rail, with its keys, and Settings last", async ({
-	page,
-}) => {
-	await openShell(page, { width: 720, height: 800 });
-	const rail = await region(page, "rail")
-		.getByRole("button")
-		.evaluateAll((all) =>
-			all.map((el) => [
-				el.getAttribute("aria-label"),
-				el.getAttribute("aria-keyshortcuts"),
-			]),
-		);
-	expect(rail.map(([name]) => name)).toEqual([
-		"Explorer",
-		"Tools",
-		"Search",
-		"Settings",
-	]);
-	await resizeTo(page, 719, 800);
-	await page.getByRole("button", { name: "Menu", exact: true }).click();
-	const items = page.getByRole("menuitem");
-	expect(
-		await items.evaluateAll((all) =>
-			all.map((el) => [
-				el.querySelector("span")?.textContent,
-				el.getAttribute("aria-keyshortcuts"),
-			]),
-		),
-	).toEqual(rail);
-	await expect(
-		page.locator('[role="separator"] + [role="menuitem"]'),
-	).toContainText("Settings");
-	await items.last().click();
-	await expect(page.locator("body")).toHaveAttribute(
-		"data-stand-in-action",
-		"settings",
-	);
-});

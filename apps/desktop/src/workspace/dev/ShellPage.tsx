@@ -1,19 +1,27 @@
 // The development page for the workspace shell's frame: `npm run dev`, then open /?shell. Not in the production build.
 //
 // Query: `project` (the project key; default alpha), `hosted` (the regions that have a view, comma separated, from sidebar,
-// inspector, dock and agent; default all), `agent=left`, `canvas=start` (a canvas with no viewer, as Start has), `theme=light|dark`. `window.shellDev` lets a test register and take
-// away the views of a region while the page runs, and read the stored layout.
+// inspector, dock and agent; default all), `canvas=start` (a canvas with no viewer, as Start has), `buttons=none` (a window whose
+// title bar the system draws above the page, as on Windows and Linux), `agent` (needs-you, working, finished or idle: what the
+// agent is doing; default needs-you), `jobs` (how many run; default 2), `limits=none` (a session uses No limits),
+// `notice=service` (the service has stopped), `theme=light|dark`. The project's menu changes the same things while the page
+// runs. `window.shellDev` lets a test register and take away the views of a region.
 import { useEffect, useMemo, useState } from "react";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import type { MenuEntry } from "@/design-system/components";
 import { setThemePreference } from "@/design-system/theme";
+import { CanvasTitleRow } from "../context";
 import { Shell } from "../Shell";
-import type { StorageLike } from "../storage";
+import type { AgentStatus } from "../TitleRow";
 import { createViewRegistry, type ViewRegion } from "../views";
 import {
-	RAIL_FOOT,
+	CanvasStandIn,
+	ComposerCard,
+	RESOURCES,
 	registerStandIns,
-	standInStatus,
-	ViewerStandIn,
+	StandInState,
+	useCanvasTabs,
+	WindowButtons,
 } from "./standIns";
 
 const ALL: ViewRegion[] = ["sidebar", "inspector", "dock", "agent"];
@@ -27,54 +35,54 @@ declare global {
 	}
 }
 
-/** The options of the page. A key that is not here is a mistake in a test or a link, and the page says so. */
-const OPTIONS = ["shell", "project", "hosted", "agent", "canvas", "theme"];
+/** The options of the page, and what each may be. What is not here is a mistake in a test or a link, and the page says so. */
+const OPTIONS: Record<string, readonly string[] | null> = {
+	shell: null,
+	project: null,
+	hosted: null,
+	jobs: null,
+	canvas: ["start"],
+	buttons: ["none"],
+	agent: ["needs-you", "working", "finished", "idle"],
+	limits: ["none"],
+	notice: ["service"],
+	theme: ["light", "dark"],
+};
 
-/**
- * The layout's storage with the page's own answer laid over what it reads: `agent=left` puts the agent panel on the left
- * whatever was stored. Writes go through, so that the person's next act keeps the side.
- */
-function withAgentSide(storage: Storage, side: "left" | "right"): StorageLike {
-	return {
-		getItem(key) {
-			let value: unknown;
-			try {
-				const raw = storage.getItem(key);
-				value = raw === null ? { version: 1 } : JSON.parse(raw);
-			} catch {
-				return storage.getItem(key);
-			}
-			if (typeof value !== "object" || value === null)
-				return storage.getItem(key);
-			return JSON.stringify({ ...value, agentSide: side });
-		},
-		setItem: (key, value) => storage.setItem(key, value),
-		removeItem: (key) => storage.removeItem(key),
-	};
-}
+const AGENT_WORDS: Record<AgentStatus | "idle", string> = {
+	"needs-you": "Agent needs you",
+	working: "Agent working",
+	finished: "Agent finished",
+	idle: "Agent idle",
+};
+
+/** What a stand-in command does: it leaves a trace for the tests. */
+const trace = (what: string) => () => {
+	document.body.dataset.standInAction = what;
+};
 
 export function ShellPage() {
 	const query = useMemo(() => new URLSearchParams(location.search), []);
 	useMemo(() => {
-		for (const key of query.keys())
-			if (!OPTIONS.includes(key))
+		for (const [key, value] of query) {
+			const allowed = OPTIONS[key];
+			if (allowed === undefined)
 				console.error(`The shell page has no option "${key}"`);
-		const agent = query.get("agent");
-		if (agent !== null && agent !== "left" && agent !== "right")
-			console.error(`The shell page has no agent side "${agent}"`);
+			else if (allowed && !allowed.includes(value))
+				console.error(`The shell page's "${key}" cannot be "${value}"`);
+		}
 	}, [query]);
-	const storage = useMemo(
-		() =>
-			query.get("agent") === "left"
-				? withAgentSide(localStorage, "left")
-				: undefined,
-		[query],
-	);
 	const theme = query.get("theme");
 	useMemo(() => {
 		if (theme === "light" || theme === "dark") setThemePreference(theme);
 	}, [theme]);
 	const [project, setProject] = useState(query.get("project") ?? "alpha");
+	const [agent, setAgent] = useState<AgentStatus | "idle">(
+		(query.get("agent") as AgentStatus | "idle" | null) ?? "needs-you",
+	);
+	const [jobs, setJobs] = useState(Number(query.get("jobs") ?? 2));
+	const [noLimits, setNoLimits] = useState(query.get("limits") === "none");
+	const [stopped, setStopped] = useState(query.get("notice") === "service");
 	const registry = useMemo(() => createViewRegistry(), []);
 	const [hosted] = useState(() => {
 		const asked = query.get("hosted");
@@ -82,7 +90,6 @@ export function ShellPage() {
 			? ALL
 			: (asked.split(",").filter(Boolean) as ViewRegion[]);
 	});
-
 	useEffect(() => {
 		const undo = new Map<ViewRegion, () => void>();
 		const show = (region: ViewRegion) => {
@@ -101,67 +108,118 @@ export function ShellPage() {
 		};
 	}, [registry, hosted]);
 
-	const status = useMemo(() => standInStatus(), []);
+	const tabs = useCanvasTabs();
+	const projectMenu: MenuEntry[] = [
+		{ type: "heading", id: "h-project", label: "Stand-in projects" },
+		...["alpha", "beta"].map(
+			(key): MenuEntry => ({
+				type: "radio",
+				id: key,
+				label: `Project ${key}`,
+				checked: project === key,
+				onSelect: () => setProject(key),
+			}),
+		),
+		{ type: "separator", id: "sep-1" },
+		{ type: "heading", id: "h-window", label: "What the window tells" },
+		...(Object.keys(AGENT_WORDS) as (AgentStatus | "idle")[]).map(
+			(key): MenuEntry => ({
+				type: "radio",
+				id: key,
+				label: AGENT_WORDS[key],
+				checked: agent === key,
+				onSelect: () => setAgent(key),
+			}),
+		),
+		{ type: "separator", id: "sep-2" },
+		{
+			type: "check",
+			id: "jobs",
+			label: "Two jobs running",
+			checked: jobs > 0,
+			onCheckedChange: (on) => setJobs(on ? 2 : 0),
+		},
+		{
+			type: "check",
+			id: "limits",
+			label: "No limits",
+			checked: noLimits,
+			onCheckedChange: setNoLimits,
+		},
+		{
+			type: "check",
+			id: "service",
+			label: "Service stopped",
+			checked: stopped,
+			onCheckedChange: setStopped,
+		},
+	];
+
+	const buttons = query.get("buttons") !== "none";
 	return (
 		<TooltipProvider delayDuration={300}>
-			<Shell
-				projectKey={project}
-				registry={registry}
-				storage={storage}
-				project={(iconOnly) => (
-					<button
-						type="button"
-						aria-label={`Project ${project}`}
-						onClick={() =>
-							setProject((p) => (p === "alpha" ? "beta" : "alpha"))
-						}
-						className="inline-flex h-7 min-w-(--target-min) items-center rounded-md px-1 text-sm hover:bg-ink-3"
-					>
-						{iconOnly
-							? project.slice(0, 1).toUpperCase()
-							: `Stand-in project ${project}`}
-					</button>
-				)}
-				search={(asButton) =>
-					asButton ? (
-						<button
-							type="button"
-							aria-label="Search"
-							className="inline-flex h-7 items-center rounded-md px-2 text-sm text-quiet hover:bg-ink-3"
-						>
-							Search
-						</button>
-					) : (
-						<input
-							aria-label="Search"
-							placeholder="Stand-in search and command field"
-							className="h-7 w-full min-w-0 rounded-md border border-line-2 bg-ink-3 px-2 text-sm"
-						/>
-					)
-				}
-				railFoot={RAIL_FOOT}
-				canvas={
-					query.get("canvas") === "start" ? (
-						<p className="px-(--region-inset) py-3 text-sm text-quiet">
-							Stand-in Start: no viewer
-						</p>
-					) : (
-						<ViewerStandIn />
-					)
-				}
-				composerStrip={
-					<div className="flex min-h-[calc(var(--tab-min-height)-1px)] items-center px-(--region-inset)">
-						<button
-							type="button"
-							className="min-h-(--control-min-height-sm) w-full text-left text-sm text-quiet"
-						>
-							Stand-in composer strip
-						</button>
-					</div>
-				}
-				status={status}
-				attention={{ agent: "a request is waiting" }}
-			/>
+			<StandInState value={{ agent, tabs }}>
+				<Shell
+					projectKey={project}
+					registry={registry}
+					project={{ name: `Stand-in ${project}`, menu: projectMenu }}
+					onNewSession={trace("new session")}
+					onSettings={trace("settings")}
+					palette={RESOURCES.map((item) => ({
+						id: item.id,
+						group: "Data",
+						label: item.name,
+						icon: item.icon,
+						value: item.value,
+						onSelect: () => tabs.open(item.id, item.name),
+					}))}
+					canvas={
+						query.get("canvas") === "start" ? (
+							<>
+								<CanvasTitleRow>{null}</CanvasTitleRow>
+								<p className="px-(--region-inset) py-3 text-base text-quiet">
+									Stand-in Start: no viewer
+								</p>
+							</>
+						) : (
+							<CanvasStandIn />
+						)
+					}
+					composerStrip={
+						<ComposerCard>
+							<button
+								type="button"
+								className="focus-inside min-h-11 w-full rounded-3xl px-4 text-left text-base text-quiet"
+							>
+								Stand-in composer strip
+							</button>
+						</ComposerCard>
+					}
+					agentStatus={agent === "idle" ? null : agent}
+					noLimits={noLimits}
+					runningJobs={jobs}
+					notice={
+						stopped
+							? {
+									text: "Studio's service stopped. You can read what is open; nothing can run or be saved.",
+									action: {
+										label: "Restart",
+										onSelect: () => setStopped(false),
+									},
+								}
+							: null
+					}
+					attention={
+						agent === "needs-you"
+							? { agent: "a request is waiting" }
+							: agent === "finished"
+								? { agent: "a turn has ended" }
+								: undefined
+					}
+					windowButtons={buttons}
+				/>
+				{buttons && <WindowButtons />}
+			</StandInState>
 		</TooltipProvider>
 	);
 }

@@ -1,10 +1,11 @@
-// The regions of the workspace shell at /?shell: the toggles and their keys, the landmarks, F6, the sidebar as a sheet from
-// the rail (868 to 1179), the narrow layouts (below 868 and below 720), the inspector over the viewer's body, and the
-// layout kept for each project. Where the pointer is not the point, a test uses the keyboard alone.
+// The regions of the workspace shell at /?shell: the toggles and their keys, the landmarks, F6, the sidebar that lies over the
+// window (868 to 1179), the narrow layout (below 868), the inspector beside the viewer's body, and the layout kept for each
+// project. Where the pointer is not the point, a test uses the keyboard alone.
 import { expect, type Page, test } from "@playwright/test";
 import { DEFAULT_LAYOUT } from "../src/workspace/layout";
 import {
 	box,
+	choose,
 	DEV,
 	divider,
 	focusedIn,
@@ -22,9 +23,9 @@ import {
 
 test.use({ baseURL: DEV });
 
-const topbar = (page: Page) => region(page, "topbar");
+const titleRow = (page: Page) => region(page, "titlerow");
 const button = (page: Page, name: string | RegExp) =>
-	topbar(page).getByRole("button", { name, exact: typeof name === "string" });
+	titleRow(page).getByRole("button", { name, exact: typeof name === "string" });
 
 /** The Agent half of the Canvas | Agent switch, and not the agent panel's own buttons. */
 const agentPart = (page: Page) =>
@@ -32,7 +33,7 @@ const agentPart = (page: Page) =>
 		.getByRole("group", { name: "Canvas or agent" })
 		.getByRole("button", { name: /^Agent/ });
 
-/** The inspector's toggle: in the toolbar of the viewer, in the tab group it belongs to. */
+/** The inspector's toggle: in the viewer's bar, in the tab group it belongs to. */
 const inspectorToggle = (page: Page) =>
 	page.locator('[data-tab-group] [data-toggle="inspector"]');
 
@@ -54,10 +55,10 @@ async function focusAt(page: Page) {
 	});
 }
 
-test.describe("toggles for the sidebar, the dock, the inspector and the agent panel", () => {
+test.describe("toggles for the sidebar, the lower panel, the inspector and the agent panel", () => {
 	const toggles = [
-		{ name: "sidebar", label: "Sidebar", key: "B", on: true, width: 248 },
-		{ name: "dock", label: "Dock", key: "J", on: false },
+		{ name: "sidebar", label: "Sidebar", key: "B", on: true, width: 264 },
+		{ name: "dock", label: "Terminal, Jobs, History", key: "J", on: false },
 		{ name: "inspector", label: "Inspector", key: "I", on: false },
 		{
 			name: "agent",
@@ -68,7 +69,7 @@ test.describe("toggles for the sidebar, the dock, the inspector and the agent pa
 		},
 	] as const;
 
-	test("pressed-state buttons, named for the region they open: three in the top bar, and the inspector's in the viewer's toolbar", async ({
+	test("pressed-state buttons, named for the region they open: three in the title row, and the inspector's in the viewer's bar", async ({
 		page,
 	}) => {
 		await openShell(page, { width: 1360, height: 860 });
@@ -80,12 +81,12 @@ test.describe("toggles for the sidebar, the dock, the inspector and the agent pa
 			await expect(el, t.name).toHaveAttribute("data-toggle", t.name);
 			await expect(el, t.name).toHaveAccessibleName(t.label);
 		}
-		// The top bar has three; the inspector's is not among them.
-		await expect(topbar(page).locator("[data-toggle]")).toHaveCount(3);
-		await expect(topbar(page).locator('[data-toggle="inspector"]')).toHaveCount(
-			0,
-		);
-		// It is in the viewer's toolbar, which is above the viewer's body and in its tab group.
+		// The title row has three; the inspector's is not among them.
+		await expect(titleRow(page).locator("[data-toggle]")).toHaveCount(3);
+		await expect(
+			titleRow(page).locator('[data-toggle="inspector"]'),
+		).toHaveCount(0);
+		// It is in the viewer's bar, which is above the viewer's body and in its tab group.
 		const group = page.locator("[data-tab-group]");
 		await expect(group.locator('[data-toggle="inspector"]')).toHaveCount(1);
 		const at = await inspectorToggle(page).boundingBox();
@@ -126,7 +127,7 @@ test.describe("toggles for the sidebar, the dock, the inspector and the agent pa
 		expect((await storedLayout(page))?.inspectorOpen ?? false).toBe(false);
 	});
 
-	test("with no inspector view there is no toggle in the toolbar", async ({
+	test("with no inspector view there is no toggle in the bar", async ({
 		page,
 	}) => {
 		await openShell(page, {
@@ -145,22 +146,22 @@ test.describe("toggles for the sidebar, the dock, the inspector and the agent pa
 		await openShell(page, { width: 1360, height: 860 });
 		await divider(page, "sidebar").focus();
 		await page.keyboard.press("ArrowRight");
-		expect(await widthOf(page, "sidebar")).toBe(264);
+		expect(await widthOf(page, "sidebar")).toBe(280);
 		await page.keyboard.press(`${MOD}+B`);
 		expect(await box(page, "sidebar")).toBeNull();
-		expect(await widthOf(page, "canvas")).toBe(1360 - 48 - 400);
+		expect(await widthOf(page, "canvas")).toBe(1360 - 400);
 		await page.keyboard.press(`${MOD}+Shift+A`);
 		expect(await box(page, "agent")).toBeNull();
-		expect(await widthOf(page, "canvas")).toBe(1360 - 48);
+		expect(await widthOf(page, "canvas")).toBe(1360);
 		await page.keyboard.press(`${MOD}+B`);
 		await page.keyboard.press(`${MOD}+Shift+A`);
-		expect(await widthOf(page, "sidebar")).toBe(264);
+		expect(await widthOf(page, "sidebar")).toBe(280);
 		expect(await widthOf(page, "agent")).toBe(400);
 	});
 
 	test("the keys work from a text field", async ({ page }) => {
 		await openShell(page, { width: 1360, height: 860 });
-		await page.getByRole("textbox", { name: "Search", exact: true }).focus();
+		await page.getByLabel("Stand-in sidebar field").focus();
 		await page.keyboard.press(`${MOD}+J`);
 		expect(await box(page, "dock")).not.toBeNull();
 	});
@@ -265,7 +266,7 @@ test.describe("keys that reach Studio from an editor and from a terminal", () =>
 	}) => {
 		await openShell(page, { width: 1360, height: 860 });
 		await page.keyboard.press(`${MOD}+J`);
-		await page.getByRole("tab", { name: "Stand-in tab" }).click();
+		await page.getByRole("tab", { name: "Terminal" }).click();
 		await page.getByLabel("Stand-in terminal").focus();
 		const mac = await isMac(page);
 		await page.keyboard.press(`${MOD}+B`);
@@ -281,19 +282,17 @@ test.describe("keys that reach Studio from an editor and from a terminal", () =>
 });
 
 test.describe("each region is a named landmark", () => {
-	test("eight regions, each with its name", async ({ page }) => {
+	test("six regions, each with its name", async ({ page }) => {
 		await openShell(page, { width: 1360, height: 860 });
 		await page.keyboard.press(`${MOD}+I`);
 		await page.keyboard.press(`${MOD}+J`);
 		const named = [
-			["region", "Top bar"],
-			["navigation", "Sidebar views"],
-			["complementary", "Sidebar"],
+			["region", "Window"],
+			["navigation", "Project"],
 			["main", "Canvas"],
 			["region", "Inspector"],
-			["region", "Dock"],
+			["region", "Lower panel"],
 			["complementary", "Agent panel"],
-			["region", "Status bar"],
 		] as const;
 		for (const [role, name] of named)
 			await expect(
@@ -304,15 +303,7 @@ test.describe("each region is a named landmark", () => {
 });
 
 test.describe("F6 and Shift+F6", () => {
-	const order = [
-		"topbar",
-		"sidebar",
-		"canvas",
-		"inspector",
-		"dock",
-		"agent",
-		"status",
-	];
+	const order = ["titlerow", "sidebar", "canvas", "inspector", "dock", "agent"];
 
 	async function visit(page: Page, times: number, key = "F6") {
 		const seen: (string | null)[] = [];
@@ -332,17 +323,16 @@ test.describe("F6 and Shift+F6", () => {
 		await page.evaluate(() =>
 			(document.activeElement as HTMLElement | null)?.blur(),
 		);
-		expect(await visit(page, 9)).toEqual([...order, "topbar", "sidebar"]);
+		expect(await visit(page, 8)).toEqual([...order, "titlerow", "sidebar"]);
 		// And back.
-		expect(await visit(page, 8, "Shift+F6")).toEqual([
-			"topbar",
-			"status",
+		expect(await visit(page, 7, "Shift+F6")).toEqual([
+			"titlerow",
 			"agent",
 			"dock",
 			"inspector",
 			"canvas",
 			"sidebar",
-			"topbar",
+			"titlerow",
 		]);
 	});
 
@@ -351,126 +341,34 @@ test.describe("F6 and Shift+F6", () => {
 		await page.evaluate(() =>
 			(document.activeElement as HTMLElement | null)?.blur(),
 		);
-		// The inspector and the dock are closed by default.
-		expect(await visit(page, 6)).toEqual([
-			"topbar",
+		// The inspector and the lower panel are closed by default.
+		expect(await visit(page, 5)).toEqual([
+			"titlerow",
 			"sidebar",
 			"canvas",
 			"agent",
-			"status",
-			"topbar",
+			"titlerow",
 		]);
-		// A sidebar that is closed is still the sidebar's stop, and lands on the rail (below).
 		await page.keyboard.press(`${MOD}+B`);
-		await page.keyboard.press("F6");
-		expect((await focusAt(page))?.region).toBe("rail");
-		await page.keyboard.press("F6");
-		expect((await focusAt(page))?.region).toBe("canvas");
-	});
-
-	test("the rail belongs to the sidebar's stop: with the sidebar open the stop is the sidebar, the rail is before it, and F6 goes on", async ({
-		page,
-	}) => {
-		await openShell(page, { width: 1360, height: 860 });
-		await page.evaluate(() =>
-			(document.activeElement as HTMLElement | null)?.blur(),
-		);
-		await visit(page, 2);
-		expect((await focusAt(page))?.region).toBe("sidebar");
-		// The rail's buttons are before the sidebar's header in the order of Tab.
-		await page.keyboard.press("Shift+Tab");
-		await page.keyboard.press("Shift+Tab");
-		expect((await focusAt(page))?.region).toBe("rail");
-		// F6 from the rail is from the sidebar's stop: it goes on to the canvas.
-		await page.keyboard.press("F6");
-		expect((await focusAt(page))?.region).toBe("canvas");
-	});
-
-	test("the stop on the rail is the view the sidebar shows, and not the rail's first", async ({
-		page,
-	}) => {
-		for (const width of [1360, 1000]) {
-			await openShell(page, {
-				width,
-				height: 860,
-				stored: {
-					[layoutKey("alpha")]: {
-						version: 1,
-						sidebarOpen: false,
-						sidebarView: "tools",
-					},
-				},
-			});
-			await page.evaluate(() =>
-				(document.activeElement as HTMLElement | null)?.blur(),
-			);
-			await page.keyboard.press("F6");
-			await page.keyboard.press("F6");
-			expect((await focusAt(page))?.region).toBe("rail");
-			expect((await focusAt(page))?.name).toBe("Tools");
-		}
-	});
-
-	test("with the sidebar closed the stop lands on the rail, on the view the sidebar shows, and keeps the person's own place", async ({
-		page,
-	}) => {
-		await openShell(page, { width: 1360, height: 860 });
-		await page.keyboard.press(`${MOD}+B`);
-		await page.evaluate(() =>
-			(document.activeElement as HTMLElement | null)?.blur(),
-		);
-		expect(await visit(page, 6)).toEqual([
-			"topbar",
-			"rail",
-			"canvas",
-			"agent",
-			"status",
-			"topbar",
-		]);
-		// Shift+F6 from the canvas comes back to it, on Explorer, which the sidebar would show.
-		await page.keyboard.press("F6");
-		await page.keyboard.press("F6");
-		await page.keyboard.press("Shift+F6");
-		expect((await focusAt(page))?.region).toBe("rail");
-		expect((await focusAt(page))?.name).toBe("Explorer");
-		// The person goes to Tools; away and back, it is Tools.
-		await page.getByRole("button", { name: "Tools" }).focus();
-		await page.keyboard.press("F6");
-		await page.keyboard.press("Shift+F6");
-		expect((await focusAt(page))?.name).toBe("Tools");
+		await page.keyboard.press(`${MOD}+Shift+A`);
+		expect(await visit(page, 3)).toEqual(["canvas", "titlerow", "canvas"]);
 	});
 
 	for (const width of [1000, 720]) {
-		test(`the rail is the stop at ${width} px, where the sidebar is a sheet that is shut`, async ({
+		test(`a sidebar that lies over the window is no stop while it is shut, at ${width} px`, async ({
 			page,
 		}) => {
 			await openShell(page, { width, height: 800 });
 			await page.evaluate(() =>
 				(document.activeElement as HTMLElement | null)?.blur(),
 			);
-			const seen = await visit(page, width === 1000 ? 5 : 4);
-			expect(seen).toEqual(
+			expect(await visit(page, 3)).toEqual(
 				width === 1000
-					? ["topbar", "rail", "canvas", "agent", "status"]
-					: ["topbar", "rail", "canvas", "status"],
+					? ["titlerow", "canvas", "agent"]
+					: ["titlerow", "canvas", "titlerow"],
 			);
 		});
 	}
-
-	test("below 720 the rail is folded into the menu and F6 has no stop for it", async ({
-		page,
-	}) => {
-		await openShell(page, { width: 700, height: 800 });
-		await page.evaluate(() =>
-			(document.activeElement as HTMLElement | null)?.blur(),
-		);
-		expect(await visit(page, 4)).toEqual([
-			"topbar",
-			"canvas",
-			"status",
-			"topbar",
-		]);
-	});
 
 	test("a region with no element is not a stop: on Start, with the inspector left open, F6 goes all the way round", async ({
 		page,
@@ -486,16 +384,15 @@ test.describe("F6 and Shift+F6", () => {
 		await page.evaluate(() =>
 			(document.activeElement as HTMLElement | null)?.blur(),
 		);
-		const around = ["topbar", "sidebar", "canvas", "agent", "status"];
-		expect(await visit(page, 7)).toEqual([...around, "topbar", "sidebar"]);
-		expect(await visit(page, 7, "Shift+F6")).toEqual([
-			"topbar",
-			"status",
+		const around = ["titlerow", "sidebar", "canvas", "agent"];
+		expect(await visit(page, 6)).toEqual([...around, "titlerow", "sidebar"]);
+		expect(await visit(page, 6, "Shift+F6")).toEqual([
+			"titlerow",
 			"agent",
 			"canvas",
 			"sidebar",
-			"topbar",
-			"status",
+			"titlerow",
+			"agent",
 		]);
 		// With a viewer open the inspector is a stop again.
 		await openShell(page, {
@@ -506,14 +403,13 @@ test.describe("F6 and Shift+F6", () => {
 		await page.evaluate(() =>
 			(document.activeElement as HTMLElement | null)?.blur(),
 		);
-		expect(await visit(page, 7)).toEqual([
-			"topbar",
+		expect(await visit(page, 6)).toEqual([
+			"titlerow",
 			"sidebar",
 			"canvas",
 			"inspector",
 			"agent",
-			"status",
-			"topbar",
+			"titlerow",
 		]);
 	});
 
@@ -531,17 +427,16 @@ test.describe("F6 and Shift+F6", () => {
 			landed[at?.region ?? "?"] = at?.name ?? "";
 		}
 		expect(landed).toEqual({
-			// The project switcher, the first control of the bar.
-			topbar: "Project alpha",
-			// The first thing in the list, not the header's menu.
-			sidebar: "A folder",
+			// The first control of the row.
+			titlerow: "Sidebar",
+			// The first row of its first list: not the region's menu, the project's name or a section's heading.
+			sidebar: "Stand-in session, needs you",
 			canvas: "Stand-in tool",
 			inspector: "Stand-in inspector control",
-			// The open tab of the dock.
-			dock: "Jobs",
+			// The open tab of the lower panel.
+			dock: "History",
 			// Where a person writes.
 			agent: "Stand-in composer",
-			status: "Service, ready",
 		});
 	});
 
@@ -549,13 +444,13 @@ test.describe("F6 and Shift+F6", () => {
 		page,
 	}) => {
 		await openShell(page, { width: 1360, height: 860 });
-		await page.getByRole("button", { name: "Resource 7", exact: true }).focus();
+		await page.getByRole("button", { name: "Resource 7, 31 nt" }).focus();
 		await page.keyboard.press("F6");
 		expect((await focusAt(page))?.region).toBe("canvas");
 		await page.keyboard.press("Shift+F6");
 		expect(await focusAt(page)).toEqual({
 			region: "sidebar",
-			name: "Resource 7",
+			name: "Resource 7, 31 nt",
 		});
 	});
 
@@ -563,121 +458,80 @@ test.describe("F6 and Shift+F6", () => {
 		await openShell(page, { width: 1360, height: 860 });
 		await page.getByLabel("Stand-in composer").focus();
 		await page.keyboard.press("F6");
-		expect((await focusAt(page))?.region).toBe("status");
+		expect((await focusAt(page))?.region).toBe("titlerow");
 		await page.keyboard.press("Shift+F6");
 		expect((await focusAt(page))?.region).toBe("agent");
 	});
-
-	test("with the agent panel on the left it comes before the sidebar", async ({
-		page,
-	}) => {
-		await openShell(page, {
-			width: 1360,
-			height: 860,
-			stored: {
-				[layoutKey("alpha")]: { ...DEFAULT_LAYOUT, agentSide: "left" },
-			},
-		});
-		await page.evaluate(() =>
-			(document.activeElement as HTMLElement | null)?.blur(),
-		);
-		expect(await visit(page, 6)).toEqual([
-			"topbar",
-			"agent",
-			"sidebar",
-			"canvas",
-			"status",
-			"topbar",
-		]);
-		// The columns follow: the rail, the agent panel, the sidebar, the canvas.
-		const x = async (n: "rail" | "agent" | "sidebar" | "canvas") =>
-			(await box(page, n))?.x ?? -1;
-		expect(await x("rail")).toBe(0);
-		expect(await x("agent")).toBe(48);
-		expect(await x("sidebar")).toBe(48 + 400);
-		expect(await x("canvas")).toBe(48 + 400 + 248);
-		expect(await widthOf(page, "canvas")).toBe(664);
-		// Its divider is on its right edge.
-		const d = await divider(page, "agent").boundingBox();
-		const a = await box(page, "agent");
-		expect((d?.x ?? 0) + (d?.width ?? 0) / 2).toBeCloseTo(
-			(a?.x ?? 0) + (a?.width ?? 0) - 0.5,
-			1,
-		);
-		await divider(page, "agent").focus();
-		await page.keyboard.press("ArrowRight");
-		expect(await widthOf(page, "agent")).toBe(416);
-	});
 });
 
-test.describe("868 to 1179: the sidebar is a sheet from the rail", () => {
+test.describe("868 to 1179: the sidebar lies over the window", () => {
 	const open = (page: Page) => openShell(page, { width: 1000, height: 700 });
 	const sheet = (page: Page) =>
-		page.getByRole("dialog", { name: "Sidebar", exact: true });
-	const rail = (page: Page, name: string) =>
-		region(page, "rail").getByRole("button", { name, exact: true });
+		page.getByRole("dialog", { name: "Project", exact: true });
 
-	test("the rail opens it, it takes focus, Escape closes it and returns focus to the rail", async ({
+	test("its toggle opens it, it takes focus, Escape closes it and gives focus back", async ({
 		page,
 	}) => {
 		await open(page);
 		expect(await box(page, "sidebar")).toBeNull();
-		await rail(page, "Explorer").focus();
-		await page.keyboard.press("Enter");
+		const tool = page.getByRole("button", { name: "Stand-in tool" });
+		await tool.focus();
+		const at = await toggle(page, "sidebar").boundingBox();
+		await toggle(page, "sidebar").click();
 		await expect(sheet(page)).toBeVisible();
 		await expect(sheet(page)).toHaveAttribute("aria-modal", "true");
-		await expect(rail(page, "Explorer")).toHaveAttribute(
+		await expect(toggle(page, "sidebar")).toHaveAttribute(
 			"aria-pressed",
 			"true",
 		);
-		// It takes focus: the first thing in the list.
+		// It takes focus: the first row of its first list.
 		await expect.poll(() => focusedIn(page, "sidebar")).toBe(true);
 		expect(await focusAt(page)).toEqual({
 			region: "sidebar",
-			name: "A folder",
+			name: "Stand-in session, needs you",
 		});
 		await settle(page);
-		// It is a sheet from the left, 248 wide, from the rail's edge.
-		const b = await box(page, "sidebar");
-		expect(b?.x).toBe(48);
-		expect(b?.width).toBe(248);
+		// 288 px from the left edge, as high as the window.
+		expect(await box(page, "sidebar")).toEqual({
+			x: 0,
+			y: 0,
+			width: 288,
+			height: 700,
+		});
+		// The toggle stays at its place and above it: the same press closes it.
+		expect(await toggle(page, "sidebar").boundingBox()).toEqual(at);
 		// It lies over the canvas and takes none of its room.
-		expect(await widthOf(page, "canvas")).toBe(1000 - 48 - 400);
+		expect(await widthOf(page, "canvas")).toBe(1000 - 400);
 		await page.keyboard.press("Escape");
 		await expect(sheet(page)).toBeHidden();
-		// The person was on the rail's button, which is not one of the top bar's toggles.
-		await expect(rail(page, "Explorer")).toBeFocused();
-		await expect(rail(page, "Explorer")).toHaveAttribute(
+		await expect(tool).toBeFocused();
+		await expect(toggle(page, "sidebar")).toHaveAttribute(
 			"aria-pressed",
 			"false",
 		);
 	});
 
-	test("opening a resource closes it; expanding a folder and searching do not", async ({
+	test("opening a resource closes it; folding a section and a folder do not", async ({
 		page,
 	}) => {
 		await open(page);
-		await rail(page, "Explorer").click();
+		await toggle(page, "sidebar").click();
 		await expect(sheet(page)).toBeVisible();
-		// Expanding a folder.
 		await sheet(page).getByRole("button", { name: "A folder" }).click();
 		await expect(sheet(page).getByText("In the folder 1")).toBeVisible();
-		await expect(sheet(page)).toBeVisible();
-		// Searching: another view of the sidebar, still in the sheet, and typing in it.
-		await rail(page, "Search").click();
-		await expect(sheet(page)).toBeVisible();
-		await sheet(page).getByLabel("Search the project").fill("Match 1");
-		await expect(sheet(page)).toBeVisible();
-		await expect(sheet(page).getByText("Match 12")).toBeVisible();
-		// Opening a resource closes it.
-		await rail(page, "Explorer").click();
 		await sheet(page)
-			.getByRole("button", { name: "Resource 3", exact: true })
+			.getByRole("button", { name: "Sessions", exact: true })
 			.click();
+		await expect(
+			sheet(page).getByText("Stand-in session", { exact: true }),
+		).toBeHidden();
+		await expect(sheet(page)).toBeVisible();
+		// Opening a resource closes it.
+		await sheet(page).getByRole("button", { name: "Resource 3, 3D" }).click();
 		await expect(sheet(page)).toBeHidden();
-		// The view that opened it is kept, closed, and says what was opened.
-		await expect(page.locator("[data-opened]")).toHaveText(
-			"Opened: Resource 3",
+		await expect(page.locator("body")).toHaveAttribute(
+			"data-opened",
+			"Resource 3",
 		);
 	});
 
@@ -705,14 +559,14 @@ test.describe("868 to 1179: the sidebar is a sheet from the rail", () => {
 
 	test("focus stays in the sheet while it is open", async ({ page }) => {
 		await open(page);
-		await rail(page, "Explorer").click();
+		await toggle(page, "sidebar").click();
 		await expect(sheet(page)).toBeVisible();
 		const where: (string | null)[] = [];
 		for (let i = 0; i < 60; i++) {
 			await page.keyboard.press("Tab");
 			where.push((await focusAt(page))?.region ?? null);
 		}
-		// The rail's buttons lie beside the sheet and are in its group of controls; the page behind it is not reached.
+		// The page behind it is not reached, and neither is its own toggle, which lies above it: Escape and its close button do that.
 		expect(new Set(where.filter(Boolean))).toEqual(new Set(["sidebar"]));
 		for (let i = 0; i < 60; i++) {
 			await page.keyboard.press("Shift+Tab");
@@ -728,7 +582,7 @@ test.describe("868 to 1179: the sidebar is a sheet from the rail", () => {
 		page,
 	}) => {
 		await open(page);
-		await rail(page, "Explorer").click();
+		await toggle(page, "sidebar").click();
 		await expect(sheet(page)).toBeVisible();
 		const count = await page.evaluate(() => {
 			const root = document.querySelector<HTMLElement>(
@@ -762,22 +616,25 @@ test.describe("868 to 1179: the sidebar is a sheet from the rail", () => {
 		page,
 	}) => {
 		await open(page);
-		await rail(page, "Explorer").click();
+		await toggle(page, "sidebar").click();
 		await expect(sheet(page)).toBeVisible();
 		await resizeTo(page, 1300, 700);
 		await expect(page.getByRole("dialog")).toHaveCount(0);
-		expect(await widthOf(page, "sidebar")).toBe(248);
-		expect(await widthOf(page, "canvas")).toBe(1300 - 48 - 248 - 400);
+		expect(await widthOf(page, "sidebar")).toBe(264);
+		expect(await widthOf(page, "canvas")).toBe(1300 - 264 - 400);
 	});
 
-	test("the agent panel keeps its width at 1000 and gives way at 900", async ({
+	test("the agent panel keeps its width at 900 and gives way at 870", async ({
 		page,
 	}) => {
 		await open(page);
 		expect(await widthOf(page, "agent")).toBe(400);
-		expect(await widthOf(page, "canvas")).toBe(552);
+		expect(await widthOf(page, "canvas")).toBe(600);
 		await resizeTo(page, 900, 640);
-		expect(await widthOf(page, "agent")).toBe(372);
+		expect(await widthOf(page, "agent")).toBe(400);
+		expect(await widthOf(page, "canvas")).toBe(500);
+		await resizeTo(page, 870, 640);
+		expect(await widthOf(page, "agent")).toBe(390);
 		expect(await widthOf(page, "canvas")).toBe(480);
 	});
 });
@@ -787,11 +644,13 @@ test.describe("below 868: one main region at a time", () => {
 	const sheet = (page: Page, name: string) =>
 		page.getByRole("dialog", { name, exact: true });
 
-	test("the top bar holds a Canvas | Agent switch and the search becomes a button", async ({
+	test("the title row holds a Canvas | Agent switch in place of the agent panel's toggle", async ({
 		page,
 	}) => {
 		await openShell(page, sizes);
-		const group = topbar(page).getByRole("group", { name: "Canvas or agent" });
+		const group = titleRow(page).getByRole("group", {
+			name: "Canvas or agent",
+		});
 		await expect(
 			group.getByRole("button", { name: "Canvas", exact: true }),
 		).toHaveAttribute("aria-pressed", "true");
@@ -799,12 +658,6 @@ test.describe("below 868: one main region at a time", () => {
 			"aria-pressed",
 			"false",
 		);
-		await expect(
-			topbar(page).getByRole("button", { name: "Search", exact: true }),
-		).toBeVisible();
-		await expect(
-			topbar(page).getByRole("textbox", { name: "Search" }),
-		).toHaveCount(0);
 		// The agent panel has no toggle: the switch is its door.
 		await expect(toggle(page, "agent")).toHaveCount(0);
 	});
@@ -813,7 +666,7 @@ test.describe("below 868: one main region at a time", () => {
 		page,
 	}) => {
 		await openShell(page, sizes);
-		expect(await widthOf(page, "canvas")).toBe(780 - 48);
+		expect(await widthOf(page, "canvas")).toBe(780);
 		expect(await box(page, "agent")).toBeNull();
 		// State in the canvas: a scrolled body. State in the agent panel: what is typed.
 		await page.locator("[data-viewer-scroll]").evaluate((el) => {
@@ -822,7 +675,7 @@ test.describe("below 868: one main region at a time", () => {
 		await agentPart(page).click();
 		await expect(agentPart(page)).toHaveAttribute("aria-pressed", "true");
 		expect(await box(page, "canvas")).toBeNull();
-		expect(await widthOf(page, "agent")).toBe(780 - 48);
+		expect(await widthOf(page, "agent")).toBe(780);
 		await page.getByLabel("Stand-in composer").fill("half a message");
 		await page.getByRole("button", { name: "Canvas", exact: true }).click();
 		expect(await box(page, "agent")).toBeNull();
@@ -879,9 +732,9 @@ test.describe("below 868: one main region at a time", () => {
 	});
 
 	for (const [name, label] of [
-		["sidebar", "Sidebar"],
+		["sidebar", "Project"],
 		["inspector", "Inspector"],
-		["dock", "Dock"],
+		["dock", "Lower panel"],
 	] as const) {
 		test(`${name}: a sheet that takes focus, closes on Escape and returns focus to where the person was, which is never its toggle`, async ({
 			page,
@@ -899,11 +752,10 @@ test.describe("below 868: one main region at a time", () => {
 			// It is a sheet over the main region: from the left, from the right or from the foot.
 			await settle(page);
 			const b = await box(page, name);
-			if (name === "sidebar") expect(b?.x).toBe(48);
+			if (name === "sidebar") expect(b?.x).toBe(0);
 			if (name === "inspector") expect((b?.x ?? 0) + (b?.width ?? 0)).toBe(780);
-			if (name === "dock")
-				expect((b?.y ?? 0) + (b?.height ?? 0)).toBe(700 - 24);
-			expect(await widthOf(page, "canvas")).toBe(780 - 48);
+			if (name === "dock") expect((b?.y ?? 0) + (b?.height ?? 0)).toBe(700);
+			expect(await widthOf(page, "canvas")).toBe(780);
 			await page.keyboard.press("Escape");
 			await expect(sheet(page, label)).toBeHidden();
 			await expect(tool).toBeFocused();
@@ -912,7 +764,9 @@ test.describe("below 868: one main region at a time", () => {
 			await opener.click();
 			await expect(sheet(page, label)).toBeVisible();
 			await sheet(page, label)
-				.getByRole("button", { name: `Close ${label.toLowerCase()}` })
+				.getByRole("button", {
+					name: /^Close (sidebar|inspector|lower panel)$/,
+				})
 				.click();
 			await expect(sheet(page, label)).toBeHidden();
 			await expect(tool).toBeFocused();
@@ -925,23 +779,23 @@ test.describe("below 868: one main region at a time", () => {
 		await openShell(page, sizes);
 		await agentPart(page).click();
 		await toggle(page, "sidebar").click();
-		await expect(sheet(page, "Sidebar")).toBeVisible();
-		await sheet(page, "Sidebar")
-			.getByRole("button", { name: "Resource 4", exact: true })
+		await expect(sheet(page, "Project")).toBeVisible();
+		await sheet(page, "Project")
+			.getByRole("button", { name: "Resource 4, 28 nt" })
 			.click();
-		await expect(sheet(page, "Sidebar")).toBeHidden();
+		await expect(sheet(page, "Project")).toBeHidden();
 		await expect(page.locator("[data-shell]")).toHaveAttribute(
 			"data-main",
 			"canvas",
 		);
-		// A sheet of the dock or the inspector shows over Canvas: it asks for it.
+		// A sheet of the lower panel or the inspector shows over Canvas: it asks for it.
 		await agentPart(page).click();
 		await toggle(page, "dock").click();
 		await expect(page.locator("[data-shell]")).toHaveAttribute(
 			"data-main",
 			"canvas",
 		);
-		await expect(sheet(page, "Dock")).toBeVisible();
+		await expect(sheet(page, "Lower panel")).toBeVisible();
 	});
 
 	test("Escape closes the topmost: a menu first, then the sheet under it", async ({
@@ -949,128 +803,55 @@ test.describe("below 868: one main region at a time", () => {
 	}) => {
 		await openShell(page, { width: 640, height: 700 });
 		await toggle(page, "dock").click();
-		await expect(sheet(page, "Dock")).toBeVisible();
-		const more = region(page, "status").getByRole("button", {
-			name: "More",
-			exact: true,
-		});
-		await more.click();
-		const menu = page.getByRole("menu", { name: "More" });
+		await expect(sheet(page, "Lower panel")).toBeVisible();
+		await page.getByRole("tab", { name: "Jobs" }).click();
+		await page.getByRole("button", { name: "Lower panel menu" }).click();
+		const menu = page.getByRole("menu", { name: "Lower panel menu" });
 		await expect(menu).toBeVisible();
 		await page.keyboard.press("Escape");
 		await expect(menu).toBeHidden();
-		await expect(sheet(page, "Dock")).toBeVisible();
+		await expect(sheet(page, "Lower panel")).toBeVisible();
 		await page.keyboard.press("Escape");
-		await expect(sheet(page, "Dock")).toBeHidden();
+		await expect(sheet(page, "Lower panel")).toBeHidden();
 	});
 
-	test("the sidebar's sheet is no wider than the main region", async ({
-		page,
-	}) => {
-		// 400 wide: the rail is folded and the top bar has only its menu button.
+	test("the sidebar's sheet is no wider than the window", async ({ page }) => {
 		await openShell(page, { width: 400, height: 700 });
-		const menuButton = topbar(page).getByRole("button", {
-			name: "Menu",
-			exact: true,
-		});
-		await menuButton.click();
-		await page.getByRole("menuitem", { name: "Explorer" }).click();
-		await expect(sheet(page, "Sidebar")).toBeVisible();
+		await toggle(page, "sidebar").click();
+		await expect(sheet(page, "Project")).toBeVisible();
 		await settle(page);
-		const b = await box(page, "sidebar");
-		expect(b?.x).toBe(0);
-		expect(b?.width).toBe(248);
-		expect((b?.x ?? 0) + (b?.width ?? 0)).toBeLessThanOrEqual(400);
+		expect(await box(page, "sidebar")).toMatchObject({ x: 0, width: 288 });
 		expect(await windowScrolls(page)).toEqual({ x: 0, y: 0 });
-		await resizeTo(page, 320, 700);
+		await resizeTo(page, 260, 700);
 		await settle(page);
-		expect((await box(page, "sidebar"))?.width).toBeLessThanOrEqual(320);
+		expect(await widthOf(page, "sidebar")).toBe(260);
 	});
 
-	test("a window of 320 px: nothing scrolls and the top bar fits", async ({
+	test("a window of 320 px: nothing scrolls, and the title row keeps the sidebar's toggle and the switch", async ({
 		page,
 	}) => {
-		await openShell(page, { width: 320, height: 512 });
+		await openShell(page, { width: 320, height: 512, limits: "none" });
 		expect(await windowScrolls(page)).toEqual({ x: 0, y: 0 });
-		const fits = await topbar(page).evaluate(
-			(el) => el.scrollWidth <= el.clientWidth,
+		const ends = await titleRow(page).evaluate((row) =>
+			[...row.querySelectorAll("button, [data-slot=no-limits]")].map((el) => {
+				const b = el.getBoundingClientRect();
+				return [el.getAttribute("aria-label") ?? el.textContent, b.x, b.right];
+			}),
 		);
-		expect(fits).toBe(true);
-		await expect(
-			topbar(page).getByRole("button", { name: "Menu", exact: true }),
-		).toBeVisible();
-	});
-});
-
-test.describe("below 720: the rail folds into a menu button", () => {
-	const rail = (page: Page) => region(page, "rail");
-	test("at 720 the rail is drawn; at 719 it is a menu button in the top bar", async ({
-		page,
-	}) => {
-		await openShell(page, { width: 720, height: 700 });
-		await expect(rail(page)).toBeVisible();
-		await expect(
-			topbar(page).getByRole("button", { name: "Menu", exact: true }),
-		).toHaveCount(0);
-		await resizeTo(page, 719, 700);
-		expect(await box(page, "rail")).toBeNull();
-		await expect(
-			topbar(page).getByRole("button", { name: "Menu", exact: true }),
-		).toBeVisible();
-		expect(await widthOf(page, "canvas")).toBe(719);
-	});
-
-	test("the menu offers the sidebar's views and opens the sheet on the one chosen", async ({
-		page,
-	}) => {
-		await openShell(page, { width: 640, height: 700 });
-		const menuButton = topbar(page).getByRole("button", {
-			name: "Menu",
-			exact: true,
-		});
-		await menuButton.focus();
-		await page.keyboard.press("Enter");
-		const menu = page.getByRole("menu", { name: "Menu" });
-		await expect(menu).toBeVisible();
-		await expect(menu.getByRole("menuitem")).toHaveText([
-			/^Explorer/,
-			/^Tools/,
-			/^Search/,
-			/^Settings/,
+		expect(ends.map(([name]) => name)).toEqual([
+			"Sidebar",
+			"Canvas",
+			"Agent, a request is waiting",
+			"No limits",
 		]);
-		await menu.getByRole("menuitem", { name: "Tools" }).click();
-		const sheet = page.getByRole("dialog", { name: "Sidebar", exact: true });
-		await expect(sheet).toBeVisible();
-		await expect(sheet.getByText("Stand-in: Tools.")).toBeVisible();
-		await expect.poll(() => focusedIn(page, "sidebar")).toBe(true);
-		await page.keyboard.press("Escape");
-		await expect(sheet).toBeHidden();
-		await expect(menuButton).toBeFocused();
+		// One after the other, and all of them in the window.
+		for (const [i, [name, x, right]] of ends.entries()) {
+			expect(x, `${name}`).toBeGreaterThanOrEqual(
+				i === 0 ? 0 : Number(ends[i - 1][2]),
+			);
+			expect(right, `${name}`).toBeLessThanOrEqual(320);
+		}
 	});
-});
-
-test.describe("the rail's current view", () => {
-	for (const width of [1180, 1360])
-		test(`at ${width} px pressing it closes the sidebar, and pressing it again opens it`, async ({
-			page,
-		}) => {
-			await openShell(page, { width, height: 860 });
-			await expect(region(page, "sidebar")).toBeVisible();
-			const current = page.getByRole("button", {
-				name: "Explorer",
-				exact: true,
-			});
-			await expect(current).toHaveAttribute("aria-pressed", "true");
-			await current.click();
-			await expect(region(page, "sidebar")).toBeHidden();
-			expect((await storedLayout(page))?.sidebarOpen).toBe(false);
-			await current.click();
-			await expect(region(page, "sidebar")).toBeVisible();
-			// Another view while it is open: the sidebar stays, and shows that one.
-			await page.getByRole("button", { name: "Tools", exact: true }).click();
-			await expect(region(page, "sidebar")).toBeVisible();
-			expect((await storedLayout(page))?.sidebarView).toBe("tools");
-		});
 });
 
 test.describe("the inspector's sheet is limited to the window", () => {
@@ -1126,169 +907,6 @@ test.describe("the inspector beside the viewer's body", () => {
 	});
 });
 
-test.describe("the status bar", () => {
-	const items = [
-		"service",
-		"jobs",
-		"requests",
-		"runtime",
-		"permissions",
-		"network",
-	];
-	const bar = (page: Page) => region(page, "status");
-	const present = async (page: Page) =>
-		page.evaluate(() =>
-			[
-				...document.querySelectorAll<HTMLElement>(
-					'[data-region="status"] [data-status-item]',
-				),
-			]
-				.filter((el) => el.getClientRects().length > 0)
-				.map((el) => el.dataset.statusItem as string),
-		);
-
-	test("its items, in their order, each a button with a name", async ({
-		page,
-	}) => {
-		await openShell(page, { width: 1360, height: 860 });
-		expect(await present(page)).toEqual(items);
-		for (const name of [
-			"Service, ready",
-			"Jobs, 2",
-			"Requests, 1",
-			"Runtime, Codex",
-			"Permissions, Ask",
-			"Network, Off",
-		])
-			await expect(
-				bar(page).getByRole("button", { name, exact: true }),
-			).toBeVisible();
-		await expect(bar(page).getByRole("button", { name: "More" })).toHaveCount(
-			0,
-		);
-	});
-
-	test("items leave in the order network, permissions, runtime, jobs into More, and the bar never scrolls", async ({
-		page,
-	}) => {
-		await openShell(page, { width: 1360, height: 860 });
-		const leaving = ["network", "permissions", "runtime", "jobs"];
-		const seenGone: string[] = [];
-		for (let width = 1000; width >= 320; width -= 8) {
-			await resizeTo(page, width, 700);
-			const shown = await present(page);
-			const gone = leaving.filter((i) => !shown.includes(i));
-			// Requests waiting and the service always stay.
-			expect(shown, `${width}`).toContain("service");
-			expect(shown, `${width}`).toContain("requests");
-			// What is gone is a prefix of the leaving order.
-			expect(gone, `${width}`).toEqual(leaving.slice(0, gone.length));
-			for (const g of gone) if (!seenGone.includes(g)) seenGone.push(g);
-			// More exists exactly when something has left, at the right end.
-			const more = bar(page).getByRole("button", { name: "More", exact: true });
-			if (gone.length === 0) await expect(more, `${width}`).toHaveCount(0);
-			else {
-				await expect(more, `${width}`).toBeVisible();
-				const [m, b] = [
-					await more.boundingBox(),
-					await bar(page).boundingBox(),
-				];
-				expect((m?.x ?? 0) + (m?.width ?? 0), `${width}`).toBeCloseTo(
-					(b?.x ?? 0) + (b?.width ?? 0) - 12,
-					1,
-				);
-			}
-			expect(await windowScrolls(page), `${width}`).toEqual({ x: 0, y: 0 });
-			expect(
-				await bar(page).evaluate((el) => el.scrollWidth <= el.clientWidth),
-				`${width}`,
-			).toBe(true);
-			expect(
-				await bar(page).evaluate((el) =>
-					[...el.querySelectorAll<HTMLElement>("[data-status-item]")].every(
-						(b) =>
-							b.getBoundingClientRect().right <=
-							el.getBoundingClientRect().right + 0.5,
-					),
-				),
-				`${width}`,
-			).toBe(true);
-		}
-		// Over the whole sweep the items left in that order. Jobs, the last to leave, stays down to 320 px, where the
-		// icons are small enough for the three that always stay and Jobs to fit; the model's tests take it out.
-		expect(seenGone).toEqual(leaving.slice(0, seenGone.length));
-		expect(seenGone.length).toBeGreaterThanOrEqual(3);
-	});
-
-	test("More lists what has left, with the counts", async ({ page }) => {
-		await openShell(page, { width: 600, height: 700 });
-		const more = bar(page).getByRole("button", { name: "More", exact: true });
-		await expect(more).toBeVisible();
-		const shown = await present(page);
-		const hidden = items.filter((i) => !shown.includes(i));
-		expect(hidden.length).toBeGreaterThan(0);
-		await more.focus();
-		await page.keyboard.press("Enter");
-		const menu = page.getByRole("menu", { name: "More" });
-		await expect(menu).toBeVisible();
-		await expect(menu.getByRole("menuitem")).toHaveCount(hidden.length);
-		const labels = {
-			network: "Network",
-			permissions: "Permissions",
-			runtime: "Runtime",
-			jobs: "Jobs",
-		} as const;
-		for (const id of hidden)
-			await expect(
-				menu.getByRole("menuitem", {
-					name: new RegExp(labels[id as keyof typeof labels]),
-				}),
-			).toBeVisible();
-		await page.keyboard.press("Escape");
-		await expect(more).toBeFocused();
-	});
-
-	for (const [width, iconsOnly] of [
-		[480, false],
-		[479, true],
-		[320, true],
-	] as const) {
-		test(`at ${width} px ${iconsOnly ? "every item is an icon with its count" : "the items have their words"}`, async ({
-			page,
-		}) => {
-			await openShell(page, { width, height: 700 });
-			const shown = await present(page);
-			expect(shown.length).toBeGreaterThanOrEqual(2);
-			for (const id of shown) {
-				const item = bar(page).locator(`[data-status-item="${id}"]`);
-				const text = ((await item.textContent()) ?? "").trim();
-				if (id === "more") continue;
-				if (iconsOnly) {
-					// The count is drawn; the words are not, and the name keeps them.
-					expect(text, id).not.toMatch(
-						/Service|Jobs|Requests|Runtime|Permissions|Network/,
-					);
-					expect(await item.getAttribute("aria-label"), id).toMatch(
-						/Service|Jobs|Requests|Runtime|Permissions|Network/,
-					);
-					await expect(item.locator("svg")).toHaveCount(1);
-				} else {
-					expect(text, id).toMatch(
-						/Service|Jobs|Requests|Runtime|Permissions|Network/,
-					);
-				}
-			}
-			expect(await windowScrolls(page)).toEqual({ x: 0, y: 0 });
-			expect(
-				await bar(page).evaluate((el) => el.scrollWidth <= el.clientWidth),
-			).toBe(true);
-			expect(
-				await bar(page).evaluate((el) => el.hasAttribute("data-icons-only")),
-			).toBe(iconsOnly);
-		});
-	}
-});
-
 test.describe("the layout of each project", () => {
 	test("toggles and sizes persist, in the web view's storage under the project's key", async ({
 		page,
@@ -1321,24 +939,24 @@ test.describe("the layout of each project", () => {
 		await openShell(page, { width: 1360, height: 860 });
 		await page.keyboard.press(`${MOD}+J`);
 		expect(await box(page, "dock")).not.toBeNull();
-		await page.getByRole("button", { name: "Project alpha" }).click();
+		await choose(page, "Project beta");
 		await expect(
-			page.getByRole("button", { name: "Project beta" }),
+			page.getByRole("button", { name: "Project Stand-in beta" }),
 		).toBeVisible();
 		// The other project has the defaults.
 		expect(await box(page, "dock")).toBeNull();
-		await page.keyboard.press(`${MOD}+B`);
-		expect(await box(page, "sidebar")).toBeNull();
-		await page.getByRole("button", { name: "Project beta" }).click();
+		await divider(page, "sidebar").focus();
+		await page.keyboard.press("End");
+		await choose(page, "Project alpha");
 		expect(await box(page, "dock")).not.toBeNull();
-		expect(await box(page, "sidebar")).not.toBeNull();
+		expect(await widthOf(page, "sidebar")).toBe(264);
 		expect(await storedLayout(page, "alpha")).toMatchObject({
 			dockOpen: true,
-			sidebarOpen: true,
+			sidebarWidth: 264,
 		});
 		expect(await storedLayout(page, "beta")).toMatchObject({
 			dockOpen: false,
-			sidebarOpen: false,
+			sidebarWidth: 400,
 		});
 	});
 
@@ -1350,8 +968,8 @@ test.describe("the layout of each project", () => {
 			height: 860,
 			stored: { [layoutKey("alpha")]: "{ this is not json" },
 		});
-		expect(await widthOf(page, "sidebar")).toBe(248);
-		expect(await widthOf(page, "canvas")).toBe(664);
+		expect(await widthOf(page, "sidebar")).toBe(264);
+		expect(await widthOf(page, "canvas")).toBe(696);
 		await openShell(page, {
 			width: 1360,
 			height: 860,
@@ -1359,7 +977,7 @@ test.describe("the layout of each project", () => {
 				[layoutKey("alpha")]: { version: 0, sidebarWidth: 300, dockOpen: true },
 			},
 		});
-		expect(await widthOf(page, "sidebar")).toBe(248);
+		expect(await widthOf(page, "sidebar")).toBe(264);
 		expect(await box(page, "dock")).toBeNull();
 		await openShell(page, {
 			width: 1360,
@@ -1377,7 +995,7 @@ test.describe("the layout of each project", () => {
 		expect(await widthOf(page, "sidebar")).toBe(400);
 		expect(await widthOf(page, "agent")).toBe(340);
 		const dock = await box(page, "dock");
-		expect(dock?.height).toBeLessThanOrEqual((860 - 64) * 0.6);
+		expect(dock?.height).toBeLessThanOrEqual(860 * 0.6);
 		expect(await windowScrolls(page)).toEqual({ x: 0, y: 0 });
 	});
 
@@ -1389,15 +1007,15 @@ test.describe("the layout of each project", () => {
 		await divider(page, "sidebar").focus();
 		await page.keyboard.press("End");
 		expect(await widthOf(page, "sidebar")).toBe(400);
-		await page.getByRole("button", { name: "Project alpha" }).click();
+		await choose(page, "Project beta");
 		await page.keyboard.press(`${MOD}+I`);
-		await page.getByRole("button", { name: "Project beta" }).click();
+		await choose(page, "Project alpha");
 		expect(await box(page, "dock")).not.toBeNull();
 		await page
 			.getByRole("button", { name: "Reset layout", exact: true })
 			.click();
 		expect(await box(page, "dock")).toBeNull();
-		expect(await widthOf(page, "sidebar")).toBe(248);
+		expect(await widthOf(page, "sidebar")).toBe(264);
 		expect(await storedLayout(page, "alpha")).toBeNull();
 		// The other project keeps what it had.
 		expect(await storedLayout(page, "beta")).toMatchObject({
@@ -1490,7 +1108,7 @@ test.describe("the layout is written when the person acts, and never otherwise",
 		}
 		await page.mouse.up();
 		await expect.poll(() => count(page)).toBe(1);
-		expect((await storedLayout(page))?.sidebarWidth).toBe(308);
+		expect((await storedLayout(page))?.sidebarWidth).toBe(324);
 	});
 
 	test("a toggle writes once, and a key that moves a divider once", async ({

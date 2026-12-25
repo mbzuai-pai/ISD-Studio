@@ -3,6 +3,7 @@ import {
 	DEV,
 	FIVE_WINDOWS,
 	layoutKey,
+	MOD,
 	openShell,
 	region,
 	settle,
@@ -23,10 +24,18 @@ const still = (el: Locator) =>
 
 /** Rest on a trigger until its tooltip has opened and stopped moving. */
 async function rest(page: Page, trigger: Locator) {
+	// A row far down in a list is under what lies below the list until it is scrolled to.
+	await trigger.scrollIntoViewIfNeeded();
 	const b = await trigger.boundingBox();
 	if (!b) throw new Error("the trigger is not drawn");
-	await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 12 });
-	await expect(tip(page)).toBeVisible();
+	const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
+	await page.mouse.move(x - 4, y, { steps: 12 });
+	// A hand slows down before it rests: more than one move of it is over the button.
+	await page.mouse.move(x, y, { steps: 3 });
+	await expect(
+		tip(page),
+		`${await trigger.getAttribute("aria-label")}`,
+	).toBeVisible();
 	await still(tip(page));
 }
 
@@ -51,7 +60,10 @@ async function covered(page: Page): Promise<Covered[]> {
 				control.setAttribute("data-covered", String(found.size));
 				found.set(control, {
 					name: control.getAttribute("aria-label") ?? control.textContent ?? "",
-					menu: control.getAttribute("aria-haspopup") === "menu",
+					// A tab has a menu too, by the right button: a press selects it.
+					menu:
+						control.getAttribute("aria-haspopup") === "menu" &&
+						control.getAttribute("role") !== "tab",
 					x,
 					y,
 				});
@@ -121,11 +133,15 @@ test.describe("in the shell", () => {
 			[960, 1080],
 			[720, 900],
 		]) {
-			await openShell(page, { width, height });
-			const opener = page.locator('[data-rail-view="explorer"]');
+			await openShell(page, {
+				width,
+				height,
+				stored: { [layoutKey("alpha")]: { version: 1, main: "agent" } },
+			});
+			const opener = page.getByRole("button", { name: "Agent panel menu" });
 			for (const how of ["the scrim", "the close button", "Escape"]) {
 				await opener.focus();
-				await page.keyboard.press("Enter");
+				await page.keyboard.press(`${MOD}+B`);
 				await settle(page);
 				await expect(region(page, "sidebar")).toBeVisible();
 				if (how === "the scrim") await page.mouse.click(width - 40, height / 2);
@@ -142,7 +158,9 @@ test.describe("in the shell", () => {
 			await page.keyboard.press("Tab");
 			await page.keyboard.press("Shift+Tab");
 			await expect(opener).toBeFocused();
-			await expect(tip(page).filter({ hasText: "Explorer" })).toBeVisible();
+			await expect(
+				tip(page).filter({ hasText: "Agent panel menu" }),
+			).toBeVisible();
 		}
 	});
 
@@ -150,23 +168,18 @@ test.describe("in the shell", () => {
 		page,
 	}) => {
 		await openShell(page, { width: 960, height: 1080 });
-		for (let i = 0; i < 6; i++) {
-			await page.keyboard.press("F6");
-			if (
-				await page
-					.locator("[data-rail-view]")
-					.first()
-					.evaluate((el) => el === document.activeElement)
-			)
-				break;
-		}
-		await expect(tip(page)).toContainText("Explorer");
+		await page.evaluate(() =>
+			(document.activeElement as HTMLElement | null)?.blur(),
+		);
+		await page.keyboard.press("F6");
+		await expect(toggle(page, "sidebar")).toBeFocused();
+		await expect(tip(page)).toContainText("Sidebar");
 	});
 
 	// The rows: what is open, and the regions whose own buttons are looked at.
 	const LOOKS: [
 		look: string,
-		{ width: number; height: number; agentSide?: "left" },
+		{ width: number; height: number },
 		stored: object,
 	][] = [
 		...FIVE_WINDOWS.flatMap(({ width, height, band }) => {
@@ -180,12 +193,11 @@ test.describe("in the shell", () => {
 			return [
 				["all open", window, all],
 				["agent panel closed", window, { ...all, agentOpen: false }],
-				["agent on the left", { ...window, agentSide: "left" }, all],
 			] as [string, typeof window, object][];
 		}),
-		["the rail folded", { width: 640, height: 700 }, {}],
+		["the smallest window", { width: 640, height: 512 }, {}],
 	];
-	for (const [look, { width, height, agentSide }, stored] of LOOKS)
+	for (const [look, { width, height }, stored] of LOOKS)
 		test(`at ${width} × ${height}, ${look}: every button without a word has a tooltip with its name and its key, and no small button lies under it`, async ({
 			page,
 		}) => {
@@ -193,7 +205,6 @@ test.describe("in the shell", () => {
 			await openShell(page, {
 				width,
 				height,
-				agent: agentSide,
 				stored: { [layoutKey("alpha")]: { version: 1, ...stored } },
 			});
 			if (look === "Agent")
@@ -201,11 +212,15 @@ test.describe("in the shell", () => {
 					.getByRole("group", { name: "Canvas or agent" })
 					.getByRole("button", { name: /^Agent/ })
 					.click();
+			// Of the sidebar's rows, which are alike, the first two; the tab strip has the names of its tabs in its own way.
 			const buttons = page
-				.locator("[data-shell] button:visible")
+				.locator(
+					"[data-shell] button:visible:not([data-slot=tab-strip] *):not(li:nth-child(n + 3) *)",
+				)
 				.filter({ hasNotText: /\S/ });
 			const count = await buttons.count();
-			expect(count).toBeGreaterThan(3);
+			// Below 868 px: the toggles of the sidebar, the lower panel and the inspector, or the agent panel's menu.
+			expect(count).toBeGreaterThanOrEqual(3);
 			for (let i = 0; i < count; i++) {
 				const button = buttons.nth(i);
 				const name = (await button.getAttribute("aria-label")) ?? "no name";
@@ -221,6 +236,8 @@ test.describe("in the shell", () => {
 						.filter((other) => {
 							const c = other.getBoundingClientRect();
 							return (
+								// The close mark of a tab and the menu of a row are not there to see until they are pointed at.
+								other.checkVisibility({ opacityProperty: true }) &&
 								c.width > 0 &&
 								c.width < 40 &&
 								c.left < b.right &&
@@ -242,7 +259,7 @@ test.describe("in the shell", () => {
 		await openShell(page, { width: 1360, height: 860 });
 		const names = {
 			sidebar: "Sidebar",
-			dock: "Dock",
+			dock: "Terminal, Jobs, History",
 			agent: "Agent panel",
 		} as const;
 		const at = async (which: keyof typeof names) => {
@@ -276,9 +293,7 @@ test.describe("in the shell", () => {
 			page,
 		}) => {
 			await openShell(page, { width, height });
-			for (const trigger of await page
-				.locator("[data-toggle], [data-rail-view]")
-				.all()) {
+			for (const trigger of await page.locator("[data-toggle]").all()) {
 				if (!(await trigger.isVisible())) continue;
 				await rest(page, trigger);
 				const b = await tip(page).boundingBox();
@@ -311,9 +326,7 @@ test.describe("in the shell", () => {
 				await expect(tip(page)).toHaveCount(0);
 			};
 			await open();
-			const triggers = page.locator(
-				'[data-toggle], [data-region="rail"] button',
-			);
+			const triggers = page.locator("[data-toggle]");
 			const count = await triggers.count();
 			let pressed = 0;
 			for (let i = 0; i < count; i++) {
@@ -352,7 +365,7 @@ test.describe("in the shell", () => {
 					steps: 10,
 				});
 				await page.waitForTimeout(200);
-				await expect(tip(page)).toContainText("Dock");
+				await expect(tip(page)).toContainText("Terminal, Jobs, History");
 			}
 			if (leave === "Escape") await page.keyboard.press("Escape");
 			else await page.mouse.move(b.x - 60, b.y + 200, { steps: 15 });
