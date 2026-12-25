@@ -313,11 +313,23 @@ def python_license_files(dist: metadata.Distribution) -> list[Path]:
     return sorted({f for f in files if is_notice_file(f)})
 
 
+STUDIO_PACKAGES = ("isd_studio", "isd_workspace_protocol")
+"""The packages of this repository that the frozen service contains. They are Studio's own
+code under LICENSE, whether the build installed the project or only put ``src/`` on the
+path. ``isd_agent_bridge`` joins the list when the service first imports it."""
+
+
+def is_studio_source(path: Path) -> bool:
+    """Whether a file of the frozen service is a source file of Studio's own packages."""
+    return any(
+        path.is_relative_to((ROOT / "src" / name).resolve()) for name in STUDIO_PACKAGES
+    )
+
+
 def frozen_python(
     manifest: dict[str, Any], groups: dict[str, set[str]]
 ) -> tuple[list[Component], list[str]]:
     base = Path(manifest["base_prefix"]).resolve()
-    studio = (ROOT / "src/isd_studio").resolve()
     entry = (ROOT / "packaging/service_entry.py").resolve()
     work = (SIDECAR / "work").resolve()
     owners = distribution_files(base)
@@ -332,7 +344,7 @@ def frozen_python(
             if key == "pure" and source in ("-", ""):
                 continue
             path = Path(source).resolve()
-            if path.is_relative_to(studio) or path == entry:
+            if is_studio_source(path) or path == entry:
                 continue
             # A package's own record decides first, so that a package installed in
             # the base interpreter is not listed under CPython's licence.

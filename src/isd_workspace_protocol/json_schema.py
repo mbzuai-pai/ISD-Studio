@@ -13,6 +13,19 @@ from pydantic import BaseModel
 from pydantic.json_schema import models_json_schema
 
 from isd_workspace_protocol.commands import Command, CommandError, Result, Target
+from isd_workspace_protocol.jobs import (
+    ApplyRequest,
+    CompareRequest,
+    EmbeddingRequest,
+    InspectInput,
+    PredictionRecord,
+    PredictionRequest,
+    SequenceInput,
+    SequenceRecord,
+    SplitOptions,
+    Substitution,
+    TrainRequest,
+)
 from isd_workspace_protocol.refs import ResourceRef
 from isd_workspace_protocol.revisions import Revision
 from isd_workspace_protocol.state import (
@@ -60,6 +73,17 @@ MODELS: tuple[type[BaseModel], ...] = (
     Experiment,
     ProjectDetail,
     Job,
+    SequenceRecord,
+    EmbeddingRequest,
+    Substitution,
+    PredictionRecord,
+    PredictionRequest,
+    InspectInput,
+    SplitOptions,
+    TrainRequest,
+    SequenceInput,
+    ApplyRequest,
+    CompareRequest,
 )
 
 

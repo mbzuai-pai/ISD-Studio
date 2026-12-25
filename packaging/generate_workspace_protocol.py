@@ -129,6 +129,7 @@ def type_of(node: dict[str, Any], where: str, indent: str = "") -> str:
             "required",
             "additionalProperties",
             "description",
+            "deprecated",
         }
     )
     if unknown:
@@ -191,10 +192,10 @@ def object_type(node: dict[str, Any], where: str, indent: str = "") -> str:
         key = name if name.isidentifier() else json.dumps(name)
         optional = "" if name in required else "?"
         text = type_of(prop, f"{where}.{name}", inner)
-        lines.append(
-            comment(prop.get("description", ""), inner)
-            + f"{inner}{key}{optional}: {text};\n"
-        )
+        about = prop.get("description", "")
+        if prop.get("deprecated"):  # editors strike such a field through
+            about = f"{about}\n@deprecated".lstrip("\n")
+        lines.append(comment(about, inner) + f"{inner}{key}{optional}: {text};\n")
     if node.get("additionalProperties") not in (None, False):
         raise ValueError(f"{where}: properties with additional properties")
     return "{\n" + "".join(lines) + indent + "}"
