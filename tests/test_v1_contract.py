@@ -9,6 +9,9 @@ the job operations moved into ``isd_workspace_protocol``:
 
 ``python tests/test_v1_contract.py --write`` writes both again from the source tree it
 runs on. Do that only for a change to version 1 that is meant, and read the difference.
+A FastAPI or Pydantic update can change ``openapi.json`` with version 1 unchanged. CI
+installs from ``uv.lock``, so such a change can only come with a change to that file;
+write the files again then, and read that the difference is the library's.
 """
 
 import json
