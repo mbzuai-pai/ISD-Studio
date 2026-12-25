@@ -35,6 +35,7 @@ from isd_agent_bridge.fake import (
     Hang,
     RunCommand,
     Say,
+    StartCommand,
     default_capabilities,
 )
 from isd_workspace_protocol import ResourceRef
@@ -52,6 +53,12 @@ class FakeHarness:
 
     def next_turn_does_not_end(self) -> None:
         self.adapter.script(Hang())
+
+    def next_turn_runs_a_command(self) -> None:
+        self.adapter.script(StartCommand("sleep 60"), Hang())
+
+    def next_turn_leaves_a_command_running(self) -> None:
+        self.adapter.script(StartCommand("sleep 60"), Say("it goes on"))
 
 
 class TestFakeAdapterThatSteers(AdapterContract):
@@ -242,7 +249,11 @@ class TestFakeOnItsOwn:
         await fake.send(info.session_id, turn("hi"))
         await asyncio.sleep(0.05)  # the turn is over
         late = Stream(fake, info.session_id)
-        assert await late.quiet_for(0.05) == []
+        await late.quiet_for(0.05)
+        # but for the notice of the start, which waits for the first who listens
+        assert [e.data.get("code") for e in late.seen] == ["runtime-config"]
+        second = Stream(fake, info.session_id)
+        assert await second.quiet_for(0.05) == []
 
     @contract
     async def test_a_policy_the_system_cannot_give_is_refused(

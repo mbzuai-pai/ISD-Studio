@@ -827,7 +827,7 @@ async def test_a_runtime_recorded_without_a_start_token_is_left_alone_and_said(
 async def test_a_group_recorded_with_no_leader_is_not_ended_when_a_process_has_its_id_now(
     tmp_path: Path, cleanup: Cleanup, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from isd_agent_bridge.process.commands import CommandGroup, why_not
+    from isd_agent_bridge.process.commands import CommandGroup, is_alive, why_not
 
     # No leader was recorded: no process had the ID then (so one that has it now started
     # later and its group is its own), or on macOS ``ps`` could not read the leader's start
@@ -839,6 +839,7 @@ async def test_a_group_recorded_with_no_leader_is_not_ended_when_a_process_has_i
     refused = forbid_signals(monkeypatch, [fake.process.pid])
     group = CommandGroup(fake.process.pid, None, recorded)
     assert why_not(group) == "a process has its ID, and no leader was recorded"
+    assert is_alive(group) is None  # not False, which would drop its record
     assert refused == []
     monkeypatch.undo()
     await fake.process.stop(grace=0.3)

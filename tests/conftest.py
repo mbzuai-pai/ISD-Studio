@@ -106,7 +106,10 @@ def codex_tests_start_only_the_fake(
     folder is none of those, so a test that would run it fails instead. It is in place for the
     whole of a run that includes such a test, and applies to what belongs to one (the hook
     below): a fixture of a wider scope and a thread that a test left behind are refused too,
-    which the review of pull request 174 found they were not. A child of the test interpreter
+    which the review of pull request 174 found they were not. Two corners stay open, which the
+    support module lists: a done-callback on work in a pool whose thread other code made, and
+    the teardown of a session-scoped or package-scoped fixture of a Codex module when the last
+    test of the run is another module's. A child of the test interpreter
     is not checked; it has the stand-in home of ``codex_run_has_a_home_of_its_own`` and
     nothing more. The review also saw a test run the real ``codex`` under a deliberate break,
     writing into the home it was given.
