@@ -4,6 +4,7 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
 	DEV,
+	goAndPress,
 	layoutKey,
 	MOD,
 	messageField,
@@ -41,7 +42,7 @@ async function choose(page: Page, name: string) {
 /** The answers of a request count from a second after they came into view. */
 const answer = async (page: Page, name: string) => {
 	await expect(button(page, name)).not.toHaveAttribute("aria-disabled");
-	await button(page, name).click();
+	await goAndPress(button(page, name));
 };
 const openPermissions = async (page: Page) => {
 	await limits(page).click();

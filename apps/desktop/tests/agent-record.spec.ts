@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
 	DEV,
+	goAndPress,
 	MOD,
 	messageField,
 	type OpenOptions,
@@ -30,7 +31,7 @@ const summary = (page: Page) => slot(page, "turn-summary").last();
 /** The press on an answer counts once all of the command was in view: before that it shows the next part. */
 const allow = async (page: Page, name = "Allow once") => {
 	await expect(async () => {
-		await button(page, name).click({ timeout: 1500 });
+		await goAndPress(button(page, name));
 		await expect(slot(page, "answer-record").last()).toBeVisible({
 			timeout: 300,
 		});
@@ -319,14 +320,14 @@ test.describe("the summary says what the turn did, however it ended", () => {
 			: `${n} commands ran without this session's limits: what they read, wrote and reached is not limited and not listed`;
 	const deny = async (page: Page) => {
 		await settled(page);
-		await button(page, "Deny…").click();
+		await goAndPress(button(page, "Deny…"));
 		await page.keyboard.type("no");
 		await page.keyboard.press("Enter");
 	};
 	const allowed = async (page: Page) => {
 		const before = await slot(page, "answer-record").count();
 		await settled(page);
-		await button(page, "Allow once").click();
+		await goAndPress(button(page, "Allow once"));
 		await expect(slot(page, "answer-record")).toHaveCount(before + 1);
 	};
 	const paths: [

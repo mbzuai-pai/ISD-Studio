@@ -43,6 +43,8 @@ declare global {
 			ask: () => void;
 			/** The turn that runs ends, and not as Done. */
 			end: (how: "failed" | "interrupted") => void;
+			/** The runtime takes back the request that is shown, and another one waits. */
+			withdraw: () => void;
 		};
 	}
 }
@@ -117,7 +119,7 @@ export function ShellPage() {
 			: (asked.split(",").filter(Boolean) as ViewRegion[]);
 	});
 	const [announcer, say] = useAnnouncer();
-	const dev = useRef<Pick<Session, "askMore" | "end">>(null);
+	const dev = useRef<Pick<Session, "askMore" | "end" | "withdrawFirst">>(null);
 	useEffect(() => {
 		const undo = new Map<ViewRegion, () => void>();
 		const show = (region: ViewRegion) => {
@@ -134,6 +136,7 @@ export function ShellPage() {
 			show,
 			ask: () => dev.current?.askMore(),
 			end: (how) => dev.current?.end(how),
+			withdraw: () => dev.current?.withdrawFirst(),
 		};
 		return () => {
 			for (const region of [...undo.keys()]) hide(region);

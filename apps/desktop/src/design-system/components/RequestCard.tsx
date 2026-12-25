@@ -4,8 +4,8 @@
 // primary one, none has focus when the card comes, and Escape answers nothing.
 //
 // It shows what the host gives it. It keeps five rules of its own, because each closes a way to answer by accident or unseen: the
-// heading takes focus and does nothing on Enter; an answer counts only from a second after the answers came into view, and by
-// when its press began (`answerGuard.ts`); nothing is allowed while a line of the command has never been shown (`LongText.tsx`);
+// heading takes focus and does nothing on Enter; an answer counts only from a second after the answers came into view, by when
+// its press began, and not where the press was for the request before (`answerGuard.ts`); nothing is allowed while a line of the command has never been shown (`LongText.tsx`);
 // a reason for a denial is asked for in the place of the answers; and characters that hide or turn round what is written are
 // drawn and not obeyed (`AgentText.tsx`), and a line of Studio's says so. What gives way in a low panel is decided by the panel
 // (`Conversation.tsx`): the answers never do.
@@ -26,7 +26,11 @@ import { growingButton } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { AgentText, hiddenIn, inOneParagraph } from "./AgentText";
-import { useAnswerGuard } from "./answerGuard";
+import {
+	comesAfterAnAnswer,
+	type NoAnswer,
+	useAnswerGuard,
+} from "./answerGuard";
 import { type CommandHandle, CommandText, ReasonText } from "./LongText";
 import { closeOpenPeek } from "./PeekCard";
 import { PanelFit } from "./panelFit";
@@ -98,14 +102,32 @@ export function RequestCard(props: RequestCardProps) {
 	const way = useRef<Way | null>(null);
 	/** What was written as the reason for a denial, by request: Back and the way to another request leave it there. */
 	const written = useRef(new Map<string, string>());
-	return <Card key={props.id} way={way} written={written} {...props} />;
+	/** The request that stood here last. */
+	const before = useRef<string | null>(null);
+	useLayoutEffect(() => {
+		before.current = props.id;
+	}, [props.id]);
+	return (
+		<Card
+			key={props.id}
+			way={way}
+			written={written}
+			// Not where the person has brought it themselves.
+			replaces={
+				before.current !== null &&
+				before.current !== props.id &&
+				way.current === null
+			}
+			{...props}
+		/>
+	);
 }
 
 type Way = "previous" | "next";
 
 /** Why a press on an answer gave none. `n` tells one from the next with the same words. */
 type Refused = { n: number } & (
-	| { why: "early" }
+	| { why: NoAnswer }
 	/** Of so many lines that had never been shown so many still are not. */
 	| { why: "unseen"; lines: number; left: number }
 );
@@ -126,10 +148,13 @@ function Card({
 	onAnswer,
 	way,
 	written,
+	replaces,
 	className,
 }: RequestCardProps & {
 	way: RefObject<Way | null>;
 	written: RefObject<Map<string, string>>;
+	/** It took the place of another request. */
+	replaces: boolean;
 }) {
 	const id = useId();
 	const [denying, setDenying] = useState(false);
@@ -156,15 +181,20 @@ function Card({
 	const body = useRef<HTMLDivElement>(null);
 	const goesOn = useGoesOn(body);
 	const command = useRef<CommandHandle>(null);
-	const { live, counts, again, held } = useAnswerGuard(group, () => {
-		command.current?.view();
-		// The person has scrolled to the end of it since.
-		if (
-			refused?.why === "unseen" &&
-			refused.left &&
-			command.current?.unseen() === 0
-		)
-			setRefused(null);
+	/** The hand can still be on the request before: as it was when this one came. */
+	const [another] = useState(() => replaces || comesAfterAnAnswer());
+	const { live, refuses, again, gave, held } = useAnswerGuard(group, {
+		another,
+		onView: () => {
+			command.current?.view();
+			// The person has scrolled to the end of it since.
+			if (
+				refused?.why === "unseen" &&
+				refused.left &&
+				command.current?.unseen() === 0
+			)
+				setRefused(null);
+		},
 	});
 	const refit = useContext(PanelFit);
 	const { previous, next } = ways;
@@ -187,7 +217,7 @@ function Card({
 	const give = (what: RequestAnswer, reason?: string) => {
 		given.current = true;
 		setRefused(null);
-		again();
+		gave();
 		written.current.delete(request);
 		onAnswer(what, reason);
 	};
@@ -211,9 +241,14 @@ function Card({
 		setRefused({ n: numbered(refused), why: "unseen", lines, left });
 		again();
 	};
-	const early = () => {
-		if (!given.current)
-			setRefused((was) => ({ n: numbered(was), why: "early" }));
+	const none = (why: NoAnswer) => {
+		if (!given.current) setRefused((was) => ({ n: numbered(was), why }));
+	};
+	/** A press on an answer: it is given, or the person is told why not. */
+	const pressed = (what: () => void) => () => {
+		const why = refuses();
+		if (why) none(why);
+		else what();
 	};
 	const deny = () => give("deny", why.trim() || undefined);
 	const button = cn(
@@ -409,17 +444,13 @@ function Card({
 								onEnter={() => {
 									// The key that opened the field, still down; and a second press at once with nothing written yet.
 									if (held()) return;
-									if (!why.trim() && !live) early();
+									if (!why.trim() && !live) none("early");
 									else deny();
 								}}
 								onEscape={() => setDenying(false)}
 							/>
 						</div>
-						<button
-							type="button"
-							onClick={() => (counts() ? deny() : early())}
-							{...press}
-						>
+						<button type="button" onClick={pressed(deny)} {...press}>
 							Deny
 						</button>
 						<button
@@ -456,7 +487,7 @@ function Card({
 									type="button"
 									data-answer={what}
 									aria-describedby={does(what) ? `${id}-${what}` : undefined}
-									onClick={() => (counts() ? answer(what) : early())}
+									onClick={pressed(() => answer(what))}
 									// Not "enter": React does not tell that of an answer that comes under a pointer that rests.
 									onPointerOver={() => goes("pointer", what)}
 									onPointerOut={() => goes("pointer", null)}
@@ -562,8 +593,10 @@ function bringIn(scroller: HTMLElement | null, part?: Element | null) {
 
 /** "Not allowed yet: 14 more lines of the command. They are shown now." Where they do not all fit it says how many are. */
 function refusedWords(refused: Refused, name: string) {
-	if (refused.why === "early")
-		return "Too early: nothing was answered. Press again.";
+	if (refused.why !== "unseen")
+		return refused.why === "early"
+			? "Too early: nothing was answered. Press again."
+			: "This is another request. Press again to answer it.";
 	const { lines, left } = refused;
 	if (left === lines)
 		return `Not allowed yet: there is no room to show the ${name.toLowerCase()} here. Make the window larger.`;

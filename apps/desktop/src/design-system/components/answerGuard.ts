@@ -8,6 +8,10 @@
 // or a popover they stand where the person had left them, and half a second is enough. So it is after a press that came too early:
 // the second click of a double one is not a new press. And a press counts by when it began: one that began while they waited
 // answers nothing, also when it is let go after that.
+//
+// The second does not hold a person who presses slowly. A card that takes the place of one that was answered has its answers where
+// the pointer still rests, and there the next press is for the request that has gone. So it answers nothing until the pointer has
+// moved, or until the person has been told that this is another request.
 import {
 	type RefObject,
 	useCallback,
@@ -20,8 +24,10 @@ import {
 export const SETTLES = 1000;
 /** And how long where they had been before: after a menu, and after a press that came too early. */
 const BRIEF = 500;
-/** So far, in px, is no move. */
+/** So far, in px, is no move of the answers. */
 const MOVED = 4;
+/** And so far the pointer moves when a person goes to an answer, and not when a hand only rests on it. */
+const WENT = 8;
 /** How often it is looked where they are. A press looks too, so that nothing can happen between two looks. */
 const EVERY = 100;
 
@@ -87,18 +93,43 @@ const over = () => ({
 	window: document.querySelector('[aria-modal="true"]') !== null,
 });
 
+/** Where the pointer was last. A finger is nowhere between two presses, and says nothing here. */
+let pointer: { x: number; y: number } | null = null;
+let watched = false;
+/** From the first card on, for a card may come long after the answer before it, and its pointer has rested since. */
+function watchPointer() {
+	if (watched) return;
+	watched = true;
+	const is = (event: PointerEvent) => {
+		if (event.pointerType !== "touch")
+			pointer = { x: event.clientX, y: event.clientY };
+	};
+	window.addEventListener("pointermove", is, { capture: true, passive: true });
+	window.addEventListener("pointerdown", is, { capture: true, passive: true });
+}
+
+/** An answer was given in this window: whatever is asked after it is another request. */
+let answered = false;
+/** Whether a card that comes now is asked about after an answer. */
+export const comesAfterAnAnswer = () => answered;
+
+/** Why a press on an answer gave none: it came too early, or it was for the request that stood here before. */
+export type NoAnswer = "early" | "another";
+
 /** The keys that press a button. */
 const presses = (event: KeyboardEvent) =>
 	event.key === "Enter" || event.key === " ";
 
 /**
- * The guard of the answers in `group`. `live` is whether they can be given now; `counts()` is asked by the handler of a click and
- * says whether the press that made it counts; `again()` begins the second anew; `held()` says whether the Enter or Space that is
- * being dealt with was down before. `onView` runs while the answers are in view: what else the person has in front of them then.
+ * The guard of the answers in `group`. `live` is whether they can be given now; `refuses()` is asked by the handler of a click and
+ * says why the press that made it does not count, or null if it does; `again()` begins the second anew; `gave()` is told when an
+ * answer is given; `held()` says whether the Enter or Space that is being dealt with was down before. `another` is whether this
+ * request came after another one was answered. `onView` runs while the answers are in view: what else the person has in front of
+ * them then.
  */
 export function useAnswerGuard(
 	group: RefObject<HTMLElement | null>,
-	onView?: () => void,
+	{ another, onView }: { another: boolean; onView?: () => void },
 ) {
 	const [live, setLive] = useState(false);
 	/** Where they stood when their time began, when that was, and when it is over. */
@@ -110,9 +141,14 @@ export function useAnswerGuard(
 		null,
 	);
 	/** The press that is going on. Assistive technology clicks without one. */
-	const press = useRef<"counts" | "refused" | null>(null);
+	const press = useRef<"counts" | NoAnswer | null>(null);
+	/** Whether the person can be about to answer the request before: until the pointer goes to an answer, or they have been told. */
+	const mistakes = useRef(another);
 	/** Whether the last Enter or Space was one that had been down already. */
 	const wasHeld = useRef(false);
+	/** Where the pointer was when the card came, and whether it has moved since. */
+	const came = useRef(pointer);
+	const went = useRef(false);
 	const inView = useRef(onView);
 	inView.current = onView;
 
@@ -171,14 +207,29 @@ export function useAnswerGuard(
 			window.clearInterval(timer);
 			timer = window.setInterval(look, EVERY);
 		};
-		const begins = (event: Event, held = false) => {
-			const on = event.target instanceof Element ? event.target : null;
-			if (!group.current?.contains(on?.closest("button") ?? null)) return;
-			press.current = look() && !held ? "counts" : "refused";
-			// Not for a key that is held: it is the same press as before.
-			if (press.current === "refused" && !held) wait();
+		const isOnOne = ({ target }: Event) => {
+			const button = target instanceof Element && target.closest("button");
+			return !!button && group.current?.contains(button) === true;
 		};
-		const onPointerDown = (event: PointerEvent) => begins(event);
+		const begins = (event: Event, held = false) => {
+			if (!isOnOne(event)) return;
+			press.current = look() && !held ? "counts" : "early";
+			// Not for a key that is held: it is the same press as before.
+			if (press.current === "early" && !held) wait();
+		};
+		const onPointerMove = (event: PointerEvent) => {
+			// A finger, and a pen that does not hover, move only while they press.
+			if (event.pointerType === "touch" || event.buttons !== 0) return;
+			const at = came.current;
+			went.current ||=
+				!at || Math.hypot(event.clientX - at.x, event.clientY - at.y) >= WENT;
+		};
+		const onPointerDown = (event: PointerEvent) => {
+			const goes = went.current && event.pointerType !== "touch";
+			if (mistakes.current && !goes && isOnOne(event))
+				press.current = "another";
+			else begins(event);
+		};
 		const onKeyDown = (event: KeyboardEvent) => {
 			if (!presses(event)) return;
 			const held = event.repeat || down.has(event.key);
@@ -211,12 +262,14 @@ export function useAnswerGuard(
 			again();
 			start();
 		};
+		watchPointer();
 		look();
 		start();
 		// A panel that is hidden and shown again between two looks has been away all the same.
 		const observer = new ResizeObserver(() => look());
 		const around = group.current?.parentElement;
 		if (around) observer.observe(around);
+		window.addEventListener("pointermove", onPointerMove, true);
 		window.addEventListener("pointerdown", onPointerDown, true);
 		window.addEventListener("pointerup", ends, true);
 		window.addEventListener("pointercancel", ends, true);
@@ -227,6 +280,7 @@ export function useAnswerGuard(
 		return () => {
 			window.clearInterval(timer);
 			observer.disconnect();
+			window.removeEventListener("pointermove", onPointerMove, true);
 			window.removeEventListener("pointerdown", onPointerDown, true);
 			window.removeEventListener("pointerup", ends, true);
 			window.removeEventListener("pointercancel", ends, true);
@@ -237,14 +291,24 @@ export function useAnswerGuard(
 		};
 	}, [group, look, again, wait]);
 
-	const counts = useCallback(() => {
+	const refuses = useCallback((): NoAnswer | null => {
 		const was = press.current;
 		press.current = null;
-		if (was === "refused") return false;
-		const is = look();
-		if (!is) wait();
-		return is;
-	}, [look, wait]);
+		if (was === "another") {
+			// They are told now, and the next press is for this request, after a whole second of it.
+			mistakes.current = false;
+			again();
+			return "another";
+		}
+		if (was === "early") return "early";
+		if (look()) return null;
+		wait();
+		return "early";
+	}, [look, wait, again]);
+	const gave = useCallback(() => {
+		answered = true;
+		again();
+	}, [again]);
 	const held = useCallback(() => wasHeld.current, []);
-	return { live, counts, again, held };
+	return { live, refuses, again, gave, held };
 }

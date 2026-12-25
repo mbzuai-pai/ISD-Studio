@@ -198,6 +198,14 @@ export const region = (page: Page, name: RegionName): Locator =>
 	page.locator(`[data-region="${name}"]`);
 
 /** The message to the session, in the agent panel; the strip at the canvas's foot has a field of its own for it. */
+/**
+ * The pointer goes to a control and presses it, as a person does who means it. An answer under a pointer that has only rested since
+ * the request before was answered is not given.
+ */
+export async function goAndPress(control: Locator) {
+	await control.page().mouse.move(8, 8);
+	await control.click();
+}
 export const messageField = (page: Page): Locator =>
 	region(page, "agent").getByLabel("Message to Agent 1");
 

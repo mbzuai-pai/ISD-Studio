@@ -1073,6 +1073,31 @@ export function useAgentStandIn({
 		asked(embed);
 	};
 
+	/** The runtime needs no answer to the first of several any more: nothing the person did. */
+	const withdrawFirst = () => {
+		const [gone, ...left] = requests;
+		if (left.length === 0) return;
+		goTo.current =
+			document.activeElement?.closest("[data-slot=request-card]") != null;
+		change(
+			(t) => ({
+				...t,
+				parts: [
+					...t.parts,
+					{
+						id: id(),
+						kind: "record",
+						said: `Withdrawn: the agent no longer needs an answer · ${time()}`,
+						of: gone,
+						became: "cancelled",
+					},
+				],
+			}),
+			() => left,
+		);
+		setAt(0);
+	};
+
 	/** The chips stop following once the person writes. */
 	const setDraft = (text: string) => {
 		setDraftText(text);
@@ -1267,6 +1292,7 @@ export function useAgentStandIn({
 		last,
 		answer,
 		askMore,
+		withdrawFirst,
 		retry,
 		end,
 		lines,

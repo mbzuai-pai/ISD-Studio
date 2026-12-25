@@ -4,6 +4,7 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
 	DEV,
+	goAndPress,
 	layoutKey,
 	MOD,
 	messageField,
@@ -40,6 +41,7 @@ const reason = (page: Page) =>
 	card(page).getByRole("group", { name: AGENT_SAYS });
 const under = (page: Page) => slot(page, "under-the-answers");
 const TOO_EARLY = "Too early: nothing was answered. Press again.";
+const ANOTHER = "This is another request. Press again to answer it.";
 /** A record names the command on its line, and opens to all that the card had said. */
 const opened = async (record: Locator) => {
 	await record.getByRole("button").click();
@@ -96,6 +98,177 @@ const clock = () => {
 	return (page: Page, ms: number) =>
 		page.waitForTimeout(Math.max(0, start + ms - Date.now()));
 };
+
+test.describe("after an answer the pointer still rests where it pressed, and the next press there is for the request that has gone", () => {
+	const wide = { ...WIDE, requests: 2 as const };
+	const isAnother = async (page: Page, given = 1) => {
+		await expect(under(page)).toHaveText(ANOTHER);
+		await expect(card(page).getByRole("status")).toHaveText(ANOTHER);
+		await expect(records(page)).toHaveCount(given);
+	};
+	/** One is answered with the pointer, and the next has come. */
+	const answerOne = async (page: Page, name: (typeof ANSWERS)[number]) => {
+		await live(page);
+		const at = await middle(answer(page, name));
+		await page.mouse.click(...at);
+		await expect(records(page)).toHaveCount(1);
+		await expect(heading(page)).toContainText("Next request");
+		return at;
+	};
+
+	for (const name of ["Allow once", "Allow for this session"] as const)
+		test(`a second press on “${name}” is not taken, however long after`, async ({
+			page,
+		}) => {
+			test.setTimeout(60_000);
+			for (const later of [1200, 2500, 5000]) {
+				await openShell(page, WIDE);
+				const at = await answerOne(page, name);
+				await page.waitForTimeout(later);
+				await live(page);
+				await page.mouse.click(...at);
+				await isAnother(page);
+				// The whole second begins again, and then the answer is for this one.
+				await waits(page);
+				await page.waitForTimeout(700);
+				await waits(page);
+				await live(page);
+				await page.mouse.click(...at);
+				await expect(records(page)).toHaveCount(2);
+			}
+		});
+
+	test("it counts at once when the pointer has gone 8 px since the request came, and not with less", async ({
+		page,
+	}) => {
+		await openShell(page, WIDE);
+		let [x, y] = await answerOne(page, "Allow once");
+		await page.mouse.move(x + 5, y + 5);
+		await page.mouse.move(x, y);
+		await page.mouse.move(x - 5, y - 4);
+		await live(page);
+		await page.mouse.down();
+		await page.mouse.up();
+		await isAnother(page);
+
+		await openShell(page, WIDE);
+		[x, y] = await answerOne(page, "Allow once");
+		// It need not have left the answer: whoever moves the hand is about to do something else.
+		await page.mouse.move(x + 6, y + 6);
+		await page.mouse.move(x, y);
+		await live(page);
+		await page.mouse.down();
+		await page.mouse.up();
+		await expect(records(page)).toHaveCount(2);
+	});
+
+	test("a second click at once says it too, and the next press is for this request", async ({
+		page,
+	}) => {
+		await openShell(page, wide);
+		const at = await answerOne(page, "Allow once");
+		await page.mouse.click(...at);
+		await isAnother(page);
+		await page.waitForTimeout(400);
+		// It came in the second that has begun again.
+		await page.mouse.click(...at);
+		await expect(under(page)).toHaveText(TOO_EARLY);
+		await expect(records(page)).toHaveCount(1);
+		await live(page);
+		await page.mouse.click(...at);
+		await expect(records(page)).toHaveCount(2);
+	});
+
+	test("a request that comes long after the answer is another one too", async ({
+		page,
+	}) => {
+		test.setTimeout(60_000);
+		/** The turn is stopped, the next one asks after some seconds, and the pointer has rested at one place in between. */
+		const goOn = async (rests: readonly [number, number]) => {
+			await openShell(page, WIDE);
+			await live(page);
+			await answer(page, "Deny and stop").click();
+			await expect(card(page)).toHaveCount(0);
+			await page.mouse.move(...rests);
+			await messageField(page).fill("Go on");
+			await page.keyboard.press("Enter");
+			await expect(card(page)).toBeVisible({ timeout: 10_000 });
+			await live(page);
+			return middle(answer(page, "Allow once"));
+		};
+		const at = await goOn([8, 8]);
+		expect(await goOn(at)).toEqual(at);
+		await page.mouse.down();
+		await page.mouse.up();
+		await isAnother(page);
+	});
+
+	test("so is one that takes the place of a request that the runtime took back", async ({
+		page,
+	}) => {
+		await openShell(page, wide);
+		await live(page);
+		await page.mouse.move(...(await middle(answer(page, "Allow once"))));
+		await page.evaluate(() => window.shellDev?.withdraw());
+		await expect(records(page)).toContainText("Withdrawn");
+		await page.mouse.move(...(await middle(answer(page, "Allow once"))));
+		await live(page);
+		await page.mouse.down();
+		await page.mouse.up();
+		await isAnother(page);
+	});
+
+	test("the first request of all, and one that the person has brought, are not", async ({
+		page,
+	}) => {
+		await openShell(page, wide);
+		await live(page);
+		await page.mouse.move(...(await middle(answer(page, "Allow once"))));
+		await card(page).getByRole("button", { name: "Next request" }).focus();
+		await page.keyboard.press("Enter");
+		await expect(card(page)).toContainText("Request 2 of 2");
+		await live(page);
+		await page.mouse.down();
+		await page.mouse.up();
+		await expect(records(page)).toHaveCount(1);
+	});
+
+	test("a key is as it is: nobody stands on an answer when a request comes", async ({
+		page,
+	}) => {
+		await openShell(page, WIDE);
+		await answerOne(page, "Allow once");
+		await answer(page, "Allow once").focus();
+		await live(page);
+		await page.keyboard.press("Enter");
+		await expect(records(page)).toHaveCount(2);
+	});
+});
+
+test.describe("with a finger, which is nowhere between two presses", () => {
+	test.use({ hasTouch: true });
+	test("the first press after an answer is always the one that is told", async ({
+		page,
+	}) => {
+		await openShell(page, WIDE);
+		await live(page);
+		const tap = async (name: (typeof ANSWERS)[number]) => {
+			await page.touchscreen.tap(...(await middle(answer(page, name))));
+		};
+		// Nothing was answered before the first.
+		await tap("Allow once");
+		await expect(records(page)).toHaveCount(1);
+		await expect(heading(page)).toContainText("Next request");
+		await live(page);
+		// Also on another answer than the one before.
+		await tap("Allow for this session");
+		await expect(under(page)).toHaveText(ANOTHER);
+		await expect(records(page)).toHaveCount(1);
+		await live(page);
+		await tap("Allow for this session");
+		await expect(records(page)).toHaveCount(2);
+	});
+});
 
 test.describe("an answer counts from a second after the answers came into view, and by when its press began", () => {
 	for (const { width, height } of [
@@ -1362,7 +1535,7 @@ test.describe("under the answers there is one place for words, always there", ()
 		);
 		// And one that Back brings again, where Back was.
 		await live(page);
-		await answer(page, "Deny…").click();
+		await goAndPress(answer(page, "Deny…"));
 		await card(page).getByRole("button", { name: "Back" }).click();
 		await expect(under(page)).toHaveText(
 			"Stops the agent. What it did so far stays.",
@@ -1834,7 +2007,7 @@ test.describe("what is recorded is what was pressed", () => {
 		await openShell(page, WIDE);
 		for (let i = 0; i < 2; i++) {
 			await live(page);
-			await answer(page, "Deny…").click();
+			await goAndPress(answer(page, "Deny…"));
 			await page.keyboard.type("no");
 			await page.keyboard.press("Enter");
 			await expect(records(page)).toHaveCount(i + 1);
