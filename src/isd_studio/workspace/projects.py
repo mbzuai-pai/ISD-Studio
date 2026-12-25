@@ -896,7 +896,13 @@ class Projects:
     def rename(self, project_id: int, name: str) -> Project:
         """Rename a project: ``project.json`` first, then the registry's own name.
 
-        v1's ``projects`` row keeps the name v1 gave it: v1 clients never see a rename."""
+        v1's ``projects`` row keeps the name v1 gave it: v1 clients never see a rename.
+
+        No actor is passed here and no revision is written. **The caller records who did
+        it**: a revision of the project's store with ``made=("label",)`` on the project's
+        reference. Without it ``makers`` does not know who set the new name, and after a
+        rename back to an earlier name it gives whoever set that one the first time.
+        """
         name = name.strip()
         if not name:
             raise ValueError("A project name is required")
