@@ -208,15 +208,18 @@ test.describe("hiding a region and showing it again", () => {
 		await expect(region(page, "inspector")).toBeVisible();
 	});
 
-	test("the sidebar's sheet, closed with its close button, comes back to the row used last", async ({
+	test("the sidebar's sheet, closed with the toggle over it, comes back to the row used last", async ({
 		page,
 	}) => {
 		await openShell(page, { width: 960, height: 1080 });
 		await page.keyboard.press(`${MOD}+B`);
 		await settle(page);
 		await resource(page, 2).focus();
-		await page.getByRole("button", { name: "Close sidebar" }).focus();
-		await page.keyboard.press("Enter");
+		// It has no close button: the toggle that opened it is still there.
+		await expect(
+			region(page, "sidebar").getByRole("button", { name: /^Close/ }),
+		).toHaveCount(0);
+		await toggle(page, "sidebar").click();
 		await expect(region(page, "sidebar")).toBeHidden();
 		await page.keyboard.press(`${MOD}+B`);
 		await expect(resource(page, 2)).toBeFocused();

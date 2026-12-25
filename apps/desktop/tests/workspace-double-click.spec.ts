@@ -209,8 +209,12 @@ for (const gap of GAPS)
 
 		test("on one row it is a double click like any other", async ({ page }) => {
 			await openShell(page, { width: 1360, height: 860 });
-			await recordOn(page, "Resource 226 nt");
-			await clicks(page, await middle(row(page)), gap);
+			const at = await middle(row(page));
+			// A row that is in view already: its words are the same before the first click and after it.
+			await row(page).click();
+			await page.waitForTimeout(600);
+			await recordOn(page, "Resource 2in view");
+			await clicks(page, at, gap);
 			expect(await reached(page)).toEqual([
 				...["pointerdown", "mousedown", "click"],
 				...["pointerdown", "mousedown", "click", "dblclick"],
@@ -321,10 +325,10 @@ test("the keyboard and assistive technology send no count, and every press of th
 	expect((await storedLayout(page))?.sidebarOpen).toBe(true);
 	// In a sheet as well.
 	await openShell(page, { width: 720, height: 900 });
-	await toggle(page, "sidebar").focus();
+	await toggle(page, "inspector").focus();
 	await page.keyboard.press("Enter");
-	await expect(region(page, "sidebar")).toBeVisible();
-	await page.getByRole("button", { name: "Close sidebar" }).focus();
+	await expect(region(page, "inspector")).toBeVisible();
+	await page.getByRole("button", { name: "Close inspector" }).focus();
 	await page.keyboard.press("Enter");
-	await expect(region(page, "sidebar")).toBeHidden();
+	await expect(region(page, "inspector")).toBeHidden();
 });

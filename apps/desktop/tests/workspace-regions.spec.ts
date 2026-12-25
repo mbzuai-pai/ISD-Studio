@@ -760,14 +760,14 @@ test.describe("below 868: one main region at a time", () => {
 			await expect(sheet(page, label)).toBeHidden();
 			await expect(tool).toBeFocused();
 			await expect(opener).toHaveAttribute("aria-pressed", "false");
-			// The sheet's own close button does the same.
+			// The sheet's own close button does the same; the sidebar's has none, and the toggle that stays over it does.
 			await opener.click();
 			await expect(sheet(page, label)).toBeVisible();
-			await sheet(page, label)
-				.getByRole("button", {
-					name: /^Close (sidebar|inspector|lower panel)$/,
-				})
-				.click();
+			const close = sheet(page, label).getByRole("button", {
+				name: /^Close (sidebar|inspector|lower panel)$/,
+			});
+			await expect(close).toHaveCount(name === "sidebar" ? 0 : 1);
+			await (name === "sidebar" ? opener : close).click();
 			await expect(sheet(page, label)).toBeHidden();
 			await expect(tool).toBeFocused();
 		});

@@ -25,9 +25,9 @@ const focus = (page: Page) =>
 		const name =
 			el.dataset.region ?? el.getAttribute("aria-label") ?? el.textContent;
 		const s = getComputedStyle(el);
-		const ring =
-			s.outlineStyle === "solid" && Number.parseFloat(s.outlineWidth) >= 2;
-		return `${name}: ${ring ? "a ring" : "no ring"}`;
+		const width =
+			s.outlineStyle === "solid" ? Number.parseFloat(s.outlineWidth) : 0;
+		return `${name}: ${width >= 2 ? "a ring" : width > 0 ? "a line" : "no ring"}`;
 	});
 
 test.describe("after a press with the mouse", () => {
@@ -40,16 +40,18 @@ test.describe("after a press with the mouse", () => {
 	}) => {
 		await openShell(page, { width: 1360, height: 860 });
 		await page.getByRole("button", { name: "Resource 2, 26 nt" }).click();
-		expect(await focus(page)).toBe("Resource 2, 26 nt: no ring");
+		expect(await focus(page)).toBe("Resource 2, 26 nt, in view: no ring");
 		for (const key of ["Shift", "Alt", "Meta", "Control"]) {
 			await page.keyboard.press(key);
-			expect(await focus(page), key).toBe("Resource 2, 26 nt: no ring");
+			expect(await focus(page), key).toBe(
+				"Resource 2, 26 nt, in view: no ring",
+			);
 		}
 		await page.keyboard.press("ArrowDown");
 		expect(await focus(page)).toMatch(/: a ring$/);
 		// And a click takes it away again.
 		await page.getByRole("button", { name: "Resource 3, 3D" }).click();
-		expect(await focus(page)).toBe("Resource 3, 3D: no ring");
+		expect(await focus(page)).toBe("Resource 3, 3D, in view: no ring");
 		await page.keyboard.press("Tab");
 		// The next stop is the row's own menu.
 		expect(await focus(page)).toBe("Actions for Resource 3: a ring");
@@ -73,7 +75,7 @@ test.describe("after a press with the mouse", () => {
 			expect(await focus(page)).toMatch(/: a ring$/);
 		});
 
-	test("the canvas itself shows none either, and shows one from the next key", async ({
+	test("the canvas itself shows nothing either, and its line from the next key", async ({
 		page,
 	}) => {
 		await openShell(page, { width: 1360, height: 860 });
@@ -81,7 +83,7 @@ test.describe("after a press with the mouse", () => {
 		await toggle(page, "agent").click();
 		await expect.poll(() => focus(page)).toBe("canvas: no ring");
 		await page.keyboard.press("ArrowDown");
-		expect(await focus(page)).toBe("canvas: a ring");
+		expect(await focus(page)).toBe("canvas: a line");
 	});
 
 	test("a sheet that opens has focus without a ring, and a row chosen in it leads to a viewer without one", async ({
@@ -140,7 +142,7 @@ test("a sheet is a dialog that asks nothing: opened with the mouse it waits for 
 });
 
 for (const theme of THEMES)
-	test(`the ring of a region and of a part that scrolls runs inside its own edge, on all four sides (${theme})`, async ({
+	test(`a region that has focus draws a faint line inside its edge, and a part that scrolls its ring, on all four sides (${theme})`, async ({
 		page,
 	}) => {
 		await openShell(page, {
@@ -171,7 +173,18 @@ for (const theme of THEMES)
 						el.focus({ focusVisible: true } as FocusOptions);
 						const s = getComputedStyle(el);
 						const kind = el.dataset.region ?? "a part that scrolls";
-						return `${kind}: ${s.outlineStyle} ${s.outlineWidth} ${s.outlineOffset}`;
+						const tone = (name: string) => {
+							const probe = document.createElement("i");
+							probe.style.color = `var(${name})`;
+							el.append(probe);
+							const { color } = getComputedStyle(probe);
+							probe.remove();
+							return color;
+						};
+						const colour = ["--outline", "--ring"].find(
+							(name) => tone(name) === s.outlineColor,
+						);
+						return `${kind}: ${s.outlineStyle} ${s.outlineWidth} ${s.outlineOffset} ${colour}`;
 					})
 			);
 		});
@@ -179,5 +192,14 @@ for (const theme of THEMES)
 			3,
 		);
 		expect(rings.length).toBeGreaterThan(10);
-		expect(rings.filter((r) => !r.endsWith(": solid 2px -2px"))).toEqual([]);
+		expect(
+			rings.filter(
+				(r) =>
+					!r.endsWith(
+						r.startsWith("a part")
+							? ": solid 2px -2px --ring"
+							: ": solid 1px -1px --outline",
+					),
+			),
+		).toEqual([]);
 	});

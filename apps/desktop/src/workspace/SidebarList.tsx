@@ -14,7 +14,7 @@ import {
 	useState,
 } from "react";
 import { Kbd } from "@/components/ui/kbd";
-import { Tooltip } from "@/components/ui/tooltip";
+import { isCut, Tooltip } from "@/components/ui/tooltip";
 import {
 	ContextMenu,
 	DropdownMenu,
@@ -140,12 +140,14 @@ export type SidebarItem = {
 	id: string;
 	name: string;
 	icon: LucideIcon;
-	/** One quiet value at the row's end: "412 records", "72 nt". */
+	/** One quiet value at the row's end: "412 records", "72 nt", "1 d". It gives way to the name. */
 	value?: string;
+	/** What a short value stands for, for the row's description: "Last used on 24 December 2026". */
+	description?: string;
 	/** A session that waits for the person, or whose agent is at work: told in words or by the running mark, and by the name. */
 	state?: "needs you" | "working";
-	/** It is what the canvas has in front. */
-	current?: boolean;
+	/** The canvas has it in front, and the row says "in view"; or it is the session that the agent panel shows. */
+	current?: "in view" | "in the panel";
 	/** A folder: whether it is open. Pressing it opens and closes it. */
 	expanded?: boolean;
 	/** How far in it stands: 1 for what is in a folder. */
@@ -232,65 +234,88 @@ function SidebarRow({
 	const {
 		icon: Icon,
 		name,
-		value,
 		state,
 		current,
+		description,
 		menu = [],
 		level = 0,
 	} = item;
+	const describedBy = useId();
+	const value = current === "in view" ? current : item.value;
 	const button = (
-		<button
-			type="button"
-			data-sidebar-row
-			// Whoever goes to the sidebar comes to its first list, and not to a heading.
-			data-initial-focus={tabStop || undefined}
-			aria-current={current || undefined}
-			aria-expanded={item.expanded}
-			aria-label={[name, value, state].filter(Boolean).join(", ")}
-			tabIndex={tabStop ? 0 : -1}
-			onClick={item.onSelect}
-			onFocus={onUse}
-			onKeyDown={(event) => onRowKey(event, item)}
-			// The whole row is the button and its ring runs round the whole of it; the menu's button lies on its end.
-			className={cn(LINE, "pr-2")}
-			style={level > 0 ? { paddingLeft: 8 + 26 * level } : undefined}
-		>
-			<Icon
-				aria-hidden
+		// The name is whole here where the row cuts it.
+		<Tooltip content={name} side="right" when={isCut}>
+			<button
+				type="button"
+				data-sidebar-row
+				// Whoever goes to the sidebar comes to its first list, and not to a heading.
+				data-initial-focus={tabStop || undefined}
+				aria-current={current ? "true" : undefined}
+				aria-expanded={item.expanded}
+				aria-label={[name, item.value, current === "in view" && current, state]
+					.filter(Boolean)
+					.join(", ")}
+				aria-describedby={description && describedBy}
+				tabIndex={tabStop ? 0 : -1}
+				onClick={item.onSelect}
+				onFocus={onUse}
+				onKeyDown={(event) => onRowKey(event, item)}
+				// The whole row is the button and its ring runs round the whole of it; the menu's button lies on its end.
 				className={cn(
-					"size-4 shrink-0",
-					current ? "text-chalk" : "text-word-2",
+					LINE,
+					"pr-2",
+					// The menu's button takes this place while it shows: the words stay where they are, and the name ends before it.
+					menu.length > 0 &&
+						"group-focus-within/row:pr-8 group-hover/row:pr-8 group-has-[[aria-label^=Actions][aria-expanded=true]]/row:pr-8 pointer-coarse:pr-8",
 				)}
-			/>
-			<span className="min-w-0 flex-1 truncate">{name}</span>
-			{state && (
-				<span
-					data-slot="row-state"
-					className="flex shrink-0 items-center gap-1.5 text-sm font-normal text-agent"
-				>
-					<span
-						className={cn(
-							"size-1.75 rounded-full bg-agent forced-colors:bg-[Highlight]",
-							state === "working" && "motion-safe:animate-pulse-dot",
-						)}
-					/>
-					{state === "needs you" && "Needs you"}
-				</span>
-			)}
-			{(value || menu.length > 0) && (
-				// The menu's button takes this place while it shows; what it takes is kept free, so that the name does not move.
-				<span
-					data-slot="row-value"
+				style={level > 0 ? { paddingLeft: 8 + 26 * level } : undefined}
+			>
+				<Icon
+					aria-hidden
 					className={cn(
-						"shrink-0 text-right text-sm font-normal text-quiet",
-						menu.length > 0 &&
-							"min-w-5 group-focus-within/row:opacity-0 group-hover/row:opacity-0 group-has-[[aria-label^=Actions][aria-expanded=true]]/row:opacity-0",
+						"size-4 shrink-0",
+						current ? "text-chalk" : "text-word-2",
 					)}
-				>
-					{value}
+				/>
+				{/* One line: a value that does not fit beside the name goes to a second one, which is not seen. */}
+				<span className="flex h-5 min-w-0 flex-1 flex-wrap justify-between gap-x-2.5 overflow-hidden">
+					<span data-name className="min-w-0 max-w-full truncate">
+						{name}
+					</span>
+					{value && (
+						<span
+							data-slot="row-value"
+							className={cn(
+								"shrink-0 text-sm font-normal text-quiet",
+								menu.length > 0 &&
+									"group-focus-within/row:opacity-0 group-hover/row:opacity-0 group-has-[[aria-label^=Actions][aria-expanded=true]]/row:opacity-0 pointer-coarse:opacity-0",
+							)}
+						>
+							{value}
+						</span>
+					)}
 				</span>
-			)}
-		</button>
+				{state && (
+					<span
+						data-slot="row-state"
+						className="flex shrink-0 items-center gap-1.5 text-sm font-normal text-agent"
+					>
+						<span
+							className={cn(
+								"size-1.75 rounded-full bg-agent forced-colors:bg-[Highlight]",
+								state === "working" && "motion-safe:animate-pulse-dot",
+							)}
+						/>
+						{state === "needs you" && "Needs you"}
+					</span>
+				)}
+				{description && (
+					<span id={describedBy} className="sr-only">
+						{description}
+					</span>
+				)}
+			</button>
+		</Tooltip>
 	);
 	return (
 		<li

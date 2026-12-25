@@ -189,7 +189,7 @@ function useOpening() {
 	return (item: Omit<SidebarItem, "onSelect">): SidebarItem => ({
 		...item,
 		menu: item.menu ?? rowMenu(item.name),
-		current: tabs.front === item.id,
+		current: tabs.front === item.id ? "in view" : undefined,
 		onSelect: () => {
 			tabs.open(item.id, item.name);
 			document.body.dataset.opened = item.name;
@@ -208,6 +208,7 @@ function SessionsStandIn() {
 					id: "session-1",
 					name: "Stand-in session",
 					icon: Sparkles,
+					current: "in the panel",
 					state:
 						agent === "needs-you"
 							? "needs you"
@@ -222,7 +223,8 @@ function SessionsStandIn() {
 					id: "session-2",
 					name: "Another stand-in session with a long name",
 					icon: Sparkles,
-					value: "yesterday",
+					value: "1 d",
+					description: "Last used on 24 December 2026",
 					menu: rowMenu("session"),
 					onSelect: () => {
 						document.body.dataset.standInAction = "session";
@@ -258,6 +260,13 @@ function DataStandIn() {
 							}),
 						)
 					: []),
+				// The first tab's resource: what is in view is the state the sidebar is in for most of the day.
+				opening({
+					id: "viewer",
+					name: "Stand-in viewer",
+					icon: Dna,
+					value: "72 nt",
+				}),
 				...RESOURCES.map(opening),
 			]}
 		/>

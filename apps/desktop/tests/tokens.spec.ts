@@ -66,6 +66,7 @@ const documented: Record<Theme, Record<string, string>> = {
 		"--success": "#6fbf8f",
 		"--warning": "#e8c547",
 		"--danger": "#f07a4f",
+		"--danger-wash": "#392926",
 		"--agent": "#9aa9ff",
 		"--agent-wash": "#23253a",
 		"--paper": "#ffffff",
@@ -120,6 +121,7 @@ const documented: Record<Theme, Record<string, string>> = {
 		"--success": "#1b6f44",
 		"--warning": "#855600",
 		"--danger": "#b0360f",
+		"--danger-wash": "#f7ebe7",
 		"--agent": "#3d4bb8",
 		"--agent-wash": "#eef0fc",
 		"--paper": "#ffffff",
@@ -353,7 +355,16 @@ for (const theme of themes) {
 			// it is pressed, and the hovered item of a menu has the selection wash.
 			add(
 				"--danger",
-				["--ink", "--ink-2", "--ink-3", "--select-wash", "--comp", "--bubble"],
+				[
+					"--ink",
+					"--ink-2",
+					"--ink-3",
+					"--select-wash",
+					"--comp",
+					"--bubble",
+					// The ground of a danger badge and a danger chip, wherever they stand.
+					"--danger-wash",
+				],
 				4.5,
 				"danger, icon and word",
 			);
@@ -736,6 +747,7 @@ test("each Tailwind colour points at the token it is named for", () => {
 		"success",
 		"warning",
 		"danger",
+		"danger-wash",
 		...[1, 2, 3, 4, 5, 6].map((n) => `chart-${n}`),
 		...[0, 1, 2, 3, 4, 5, 6].map((n) => `heat-${n}`),
 		...[1, 2, 3, 4].flatMap((n) => [`div-neg-${n}`, `div-pos-${n}`]),

@@ -1,7 +1,7 @@
 // The shell's icon buttons, pressed and not, in both themes: a glyph is a mark that carries meaning, so it needs 3:1 against
-// what is behind it (docs/design/design-system.md, section 5), and a pressed button is told from one that is not by more than
-// a colour: it has a ring inside its edge, and the ring needs 3:1 too. The unpressed toggles are drawn quieter (the quiet token); this is the
-// test that they are still readable.
+// what is behind it (docs/design/design-system.md, section 5). A pressed button is told from one that is not by more than a
+// colour: its glyph is filled. The unpressed toggles are drawn quieter (the quiet token); this is the test that they are still
+// readable.
 import { expect, type Page, test } from "@playwright/test";
 import { ratio } from "./components-page";
 import { DEV, MOD, openShell, settle, THEMES } from "./shell-page";
@@ -13,7 +13,7 @@ type Mark = {
 	what: string;
 	pressed: boolean;
 	glyph: string;
-	/** The ring a pressed button draws inside its edge, if it draws one. */
+	/** A ring inside its edge, which only a toggle with a word has. */
 	ring: string | null;
 	/** The backgrounds behind it, nearest first. */
 	layers: string[];
@@ -43,13 +43,17 @@ async function marks(page: Page): Promise<Mark[]> {
 			const r = el.getBoundingClientRect();
 			if (!svg || r.width === 0) continue;
 			const pressed = el.getAttribute("aria-pressed") === "true";
+			const filled = svg.querySelector("[data-slot=filled]");
 			const ring = /((?:rgb|color)[^)]*\)) 0px 0px 0px 1px inset/.exec(
 				getComputedStyle(el).boxShadow,
 			);
 			found.push({
 				what: `${el.getAttribute("aria-label")} (${pressed ? "pressed" : "not pressed"})`,
 				pressed,
-				glyph: getComputedStyle(svg).stroke,
+				// The fill of a filled one, which may have no lines of its own; else its lines.
+				glyph: filled
+					? getComputedStyle(filled).fill
+					: getComputedStyle(svg).stroke,
 				ring: ring?.[1] ?? null,
 				layers: layersOf(el),
 			});
@@ -60,7 +64,7 @@ async function marks(page: Page): Promise<Mark[]> {
 
 for (const theme of THEMES) {
 	test.describe(`${theme} theme`, () => {
-		test("every icon button's glyph, pressed or not, has 3:1 on its ground, and a pressed one has a ring of 3:1", async ({
+		test("every icon button's glyph, pressed or not, has 3:1 on its ground, and none has a ring", async ({
 			page,
 		}, info) => {
 			await openShell(page, { width: 1360, height: 860, theme });
@@ -100,14 +104,8 @@ for (const theme of THEMES) {
 				const glyph = ratio(m.glyph, m.layers);
 				lines.push(`${m.what}: glyph ${glyph.toFixed(2)}`);
 				if (glyph < 3) low.push(`${m.what}: glyph ${glyph.toFixed(2)}:1`);
-				if (!m.pressed) {
-					expect(m.ring, `${m.what} has no ring`).toBeNull();
-					continue;
-				}
-				expect(m.ring, `${m.what} has a ring`).not.toBeNull();
-				const ring = ratio(m.ring ?? "", m.layers);
-				lines.push(`${m.what}: ring ${ring.toFixed(2)}`);
-				if (ring < 3) low.push(`${m.what}: ring ${ring.toFixed(2)}:1`);
+				// A pressed one is told by its glyph, which is filled (workspace-grid.spec.ts).
+				expect(m.ring, `${m.what} has no ring`).toBeNull();
 			}
 			info.annotations.push({
 				type: "contrast",

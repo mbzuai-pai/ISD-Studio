@@ -6,6 +6,7 @@ import {
 	box,
 	choose,
 	DEV,
+	layoutKey,
 	MOD,
 	openShell,
 	region,
@@ -218,7 +219,8 @@ test("running jobs open the lower panel on Jobs, whatever tab it had, and at no 
 		if (width === 640)
 			await page.getByRole("button", { name: "Close lower panel" }).click();
 		const jobs = page.getByRole("button", { name: "2 jobs running" });
-		await expect(jobs).toHaveText(width === 1360 ? "2 jobs" : "2 jobs");
+		// Beside the header of a panel that is 400 px wide they are their number: the session's name has the room.
+		await expect(jobs).toHaveText(width === 1360 ? "2" : "2 jobs");
 		await jobs.click();
 		await expect(region(page, "dock")).toBeVisible();
 		await expect(page.getByRole("tab", { name: "Jobs" })).toHaveAttribute(
@@ -231,6 +233,59 @@ test("running jobs open the lower panel on Jobs, whatever tab it had, and at no 
 	await expect(slot(page, "running-jobs")).toHaveAccessibleName(
 		"1 job running",
 	);
+});
+
+test("the running jobs give way before the session's name: their word is there with the panel closed or 480 px wide", async ({
+	page,
+}) => {
+	const jobs = slot(page, "running-jobs");
+	const open = (agentWidth: number) =>
+		openShell(page, {
+			width: 1600,
+			height: 860,
+			stored: { [layoutKey("alpha")]: { version: 1, agentWidth } },
+		});
+	await open(479);
+	await expect(jobs).toHaveText("2");
+	await expect(jobs).toHaveAccessibleName("2 jobs running");
+	await jobs.hover();
+	await expect(page.locator('[data-slot="tooltip-content"]')).toHaveText(
+		"2 jobs running",
+	);
+	await toggle(page, "agent").click();
+	await expect(jobs).toHaveText("2 jobs");
+	const wide = await page.context().newPage();
+	await openShell(wide, {
+		width: 1600,
+		height: 860,
+		stored: { [layoutKey("alpha")]: { version: 1, agentWidth: 480 } },
+	});
+	await expect(slot(wide, "running-jobs")).toHaveText("2 jobs");
+	await wide.close();
+});
+
+test("No limits is a button: it says in a sentence whose commands, and opens the agent panel at that session", async ({
+	page,
+}) => {
+	// The narrow one first: the wide one leaves the agent panel in front, and the layout is kept.
+	for (const width of [640, 1360]) {
+		await openShell(page, { width, height: 860, limits: "none" });
+		const words = page.getByRole("button", { name: "No limits" });
+		await expect(words).toHaveAccessibleDescription(
+			"Commands in Agent 1 run without limits",
+		);
+		await words.hover();
+		await expect(page.locator('[data-slot="tooltip-content"]')).toHaveText(
+			"Commands in Agent 1 run without limits",
+		);
+		if (width === 1360) await toggle(page, "agent").click();
+		await expect(region(page, "agent")).toBeHidden();
+		await words.click();
+		await expect(region(page, "agent")).toBeVisible();
+		await expect
+			.poll(() => page.evaluate(() => document.body.dataset.standInAction))
+			.toBe("no limits");
+	}
 });
 
 test("No limits is in sight at every width, with the agent panel open and closed", async ({

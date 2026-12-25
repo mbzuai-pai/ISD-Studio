@@ -37,6 +37,13 @@
 	.focus-inside {
 		outline-offset: calc(var(--focus-width) * -1);
 	}
+	/* A region that has focus itself says where the person is, and nothing in it acts on a key yet: a faint line inside its edge.
+	   The ring is for controls. */
+	[data-region]:is(:focus-visible, [data-focus-moved]:focus) {
+		outline-width: 1px;
+		outline-color: var(--outline);
+		outline-offset: -1px;
+	}
 	/* The names, headers and bars of the frame: a drag or a double click there selects nothing. A field in them is typed in as ever. */
 	.frame-text {
 		user-select: none;

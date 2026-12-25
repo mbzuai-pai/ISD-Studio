@@ -153,6 +153,7 @@
 	--color-success: var(--success);
 	--color-warning: var(--warning);
 	--color-danger: var(--danger);
+	--color-danger-wash: var(--danger-wash);
 }
 
 @layer base {
@@ -270,13 +271,30 @@
 	}
 }
 
-/* On and off have one look everywhere (docs/design/design-system.md, section 5.1). On: the selection wash and a 1 px ring in the
-   outline's tone. Off: no fill, and quieter words. An action has a fill and no ring, so that it is never taken for a toggle.
-   The weight is 500 in both, so that no word gets wider under the pointer. */
+/* On and off have one look everywhere (docs/design/design-system.md, section 5.1). On, where there is a word: the selection wash
+   and a 1 px ring in the outline's tone. Where there is only a glyph, the component fills the glyph, and at rest it has neither.
+   Off: no fill, and quieter words. An action has a fill and no ring, so that it is never taken for a toggle. The weight is 500
+   in both, so that no word gets wider under the pointer. */
 @utility toggle-on {
 	background-color: var(--select-wash);
 	color: var(--chalk);
 	box-shadow: inset 0 0 0 1px var(--outline);
+	@media (forced-colors: active) {
+		outline: 2px solid Highlight;
+		outline-offset: -2px;
+		/* With focus it is wider, so that the one that is on and has focus shows both. */
+		:root:not([data-pointer])
+			&:is(:focus-visible, [data-focus-moved]:focus, :has(:focus-visible)) {
+			outline-width: 4px;
+			outline-offset: -4px;
+		}
+	}
+}
+@utility glyph-on {
+	color: var(--chalk);
+	&:hover {
+		background-color: var(--fill);
+	}
 	@media (forced-colors: active) {
 		outline: 2px solid Highlight;
 		outline-offset: -2px;

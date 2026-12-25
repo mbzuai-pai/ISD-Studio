@@ -1,6 +1,6 @@
 // The button that opens and closes a region (docs/design/design-system.md, section 4): a glyph, a tooltip with its key, and
-// `aria-pressed`; while its region is shown it looks on, as every toggle does. The title row has the sidebar's, the lower panel's
-// and the agent panel's; the inspector's is in each viewer's bar (`InspectorToggle`).
+// `aria-pressed`; while its region is shown its glyph is filled, as in every toggle that has no word (section 5.1). The title
+// row has the sidebar's, the lower panel's and the agent panel's; the inspector's is in each viewer's bar (`InspectorToggle`).
 import { Info, PanelBottom, PanelLeft, PanelRight } from "lucide-react";
 import { Kbd } from "@/components/ui/kbd";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -12,12 +12,54 @@ import { isSecondClick } from "./doubleClick";
 import { TOGGLE_KEYS } from "./keys";
 import { EDGE_COLUMN } from "./layout";
 
+/** Each toggle's glyph, and the same with its pane filled (or the disc behind the "i", with the letter cut out of it). */
 const toggleInfo = {
-	sidebar: { name: "Sidebar", icon: PanelLeft },
-	dock: { name: "Terminal, Jobs, History", icon: PanelBottom },
-	inspector: { name: "Inspector", icon: Info },
-	agent: { name: "Agent panel", icon: PanelRight },
+	sidebar: {
+		name: "Sidebar",
+		icon: PanelLeft,
+		filled: "M9 3v18H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z",
+	},
+	dock: {
+		name: "Terminal, Jobs, History",
+		icon: PanelBottom,
+		filled: "M3 15h18v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
+	},
+	inspector: {
+		name: "Inspector",
+		icon: Info,
+		filled:
+			"M12 1a11 11 0 1 0 0 22a11 11 0 1 0 0-22zM12 6.6a1.4 1.4 0 1 1 0 2.8a1.4 1.4 0 1 1 0-2.8zM12 11a1.1 1.1 0 0 1 1.1 1.1v3.8a1.1 1.1 0 0 1-2.2 0v-3.8a1.1 1.1 0 0 1 1.1-1.1z",
+	},
+	agent: {
+		name: "Agent panel",
+		icon: PanelRight,
+		filled: "M15 3v18h4a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2z",
+	},
 } as const;
+
+function ToggleGlyph({ region, on }: { region: ToggleRegion; on: boolean }) {
+	const { icon: Icon, filled } = toggleInfo[region];
+	const fill = (
+		<path
+			data-slot="filled"
+			d={filled}
+			fill="currentColor"
+			fillRule="evenodd"
+			stroke="none"
+		/>
+	);
+	if (on && region === "inspector")
+		return (
+			<svg aria-hidden="true" viewBox="0 0 24 24" className="size-4">
+				{fill}
+			</svg>
+		);
+	return (
+		<Icon aria-hidden className="size-4">
+			{on && fill}
+		</Icon>
+	);
+}
 
 /** A press takes no focus: whoever is typing goes on typing, and the space bar does not press the button again. */
 export const keepFocus = (event: { preventDefault: () => void }) =>
@@ -42,7 +84,7 @@ export function ToggleButton({
 	size?: "size-8" | "size-7";
 	className?: string;
 }) {
-	const { name, icon: Icon } = toggleInfo[region];
+	const { name } = toggleInfo[region];
 	return (
 		<Tooltip
 			content={name}
@@ -66,11 +108,11 @@ export function ToggleButton({
 				className={cn(
 					"inline-flex shrink-0 items-center justify-center rounded-md",
 					size,
-					state.pressed ? "toggle-on" : "toggle-off",
+					state.pressed ? "glyph-on" : "toggle-off",
 					className,
 				)}
 			>
-				<Icon aria-hidden className="size-4" />
+				<ToggleGlyph region={region} on={state.pressed} />
 			</button>
 		</Tooltip>
 	);

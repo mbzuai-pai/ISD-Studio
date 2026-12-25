@@ -139,14 +139,14 @@ test.describe("in the shell", () => {
 				stored: { [layoutKey("alpha")]: { version: 1, main: "agent" } },
 			});
 			const opener = page.getByRole("button", { name: "Agent panel menu" });
-			for (const how of ["the scrim", "the close button", "Escape"]) {
+			for (const how of ["the scrim", "the toggle", "Escape"]) {
 				await opener.focus();
 				await page.keyboard.press(`${MOD}+B`);
 				await settle(page);
 				await expect(region(page, "sidebar")).toBeVisible();
 				if (how === "the scrim") await page.mouse.click(width - 40, height / 2);
 				else if (how === "Escape") await page.keyboard.press("Escape");
-				else await page.getByRole("button", { name: "Close sidebar" }).click();
+				else await toggle(page, "sidebar").click();
 				await expect(region(page, "sidebar")).toBeHidden();
 				await page.mouse.move(width / 2, height / 2, { steps: 5 });
 				await expect(opener).toBeFocused();
@@ -281,6 +281,8 @@ test.describe("in the shell", () => {
 				await page.mouse.move(b.x + b.width / 2, b.y + b.height * share, {
 					steps: 25,
 				});
+				// It slows down before it rests, as a hand does: the way leads over the running jobs, which have a tooltip too.
+				await page.mouse.move(b.x + b.width / 2 + 1, b.y + b.height * share);
 				await expect(tip(page)).toHaveCount(1);
 				await expect(tip(page), `${from} to ${to}`).toContainText(names[to]);
 				await page.mouse.move(600, 500, { steps: 5 });

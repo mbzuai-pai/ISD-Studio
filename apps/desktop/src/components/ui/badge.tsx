@@ -15,7 +15,7 @@ export const badgeVariants = cva(
 				brand: "border border-line-2 bg-select-wash text-chalk",
 				success: "border border-success/25 bg-success/10 text-success",
 				warning: "border border-warning/25 bg-warning/10 text-warning",
-				danger: "border border-danger/25 bg-danger/10 text-danger",
+				danger: "border border-danger/25 bg-danger-wash text-danger",
 			},
 			mono: { true: "font-mono font-normal tracking-normal", false: "" },
 		},

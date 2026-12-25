@@ -128,7 +128,7 @@ test.describe("rows", () => {
 		await expect(row(page, "A folder")).toBeFocused();
 		await page.keyboard.press("ArrowUp");
 		await expect(
-			row(page, "Another stand-in session with a long name, yesterday"),
+			row(page, "Another stand-in session with a long name, 1 d"),
 		).toBeFocused();
 		await page.keyboard.press("End");
 		const last = section(page, "Files").getByRole("listitem").last();
@@ -200,7 +200,8 @@ test.describe("rows", () => {
 	test("the row's menu shows while it is pointed at or has focus, in the value's place, and nothing else of the row moves", async ({
 		page,
 	}) => {
-		const at = row(page, "Resource 2, 26 nt");
+		// The name changes when it comes into view.
+		const at = sidebar(page).getByRole("button", { name: /^Resource 2,/ });
 		const name = at.getByText("Resource 2", { exact: true });
 		const value = at.locator("[data-slot=row-value]");
 		const [height, x] = [(await box(at)).height, (await box(name)).x];
@@ -219,6 +220,79 @@ test.describe("rows", () => {
 		await at.click();
 		await expect(at).toHaveAttribute("aria-current", "true");
 		expect((await box(at)).height).toBe(height);
+	});
+
+	test("the row of what is in front says so and has the wash, and so has the session in the panel, which needs no words", async ({
+		page,
+	}) => {
+		const washed = () =>
+			sidebar(page)
+				.locator("[aria-current]")
+				.evaluateAll((all) =>
+					all.map((el) => {
+						const s = getComputedStyle(el.closest("li") as Element);
+						const probe = document.createElement("i");
+						probe.style.backgroundColor = "var(--select-wash)";
+						el.append(probe);
+						const wash = getComputedStyle(probe).backgroundColor;
+						probe.remove();
+						return `${el.getAttribute("aria-label")}: ${s.backgroundColor === wash ? "wash" : "none"}`;
+					}),
+				);
+		expect(await washed()).toEqual([
+			"Stand-in session, needs you: wash",
+			"Stand-in viewer, 72 nt, in view: wash",
+		]);
+		await expect(
+			row(page, "Stand-in viewer, 72 nt, in view").locator(
+				"[data-slot=row-value]",
+			),
+		).toHaveText("in view");
+		await row(page, "Resource 2, 26 nt").click();
+		expect(await washed()).toEqual([
+			"Stand-in session, needs you: wash",
+			"Resource 2, 26 nt, in view: wash",
+		]);
+	});
+
+	test("the value gives way to the name; a name that is still cut is whole in a tooltip, by the pointer and by a key, and one that is whole has none", async ({
+		page,
+	}) => {
+		const long = row(page, "Another stand-in session with a long name, 1 d");
+		const tip = page.locator('[data-slot="tooltip-content"]');
+		const seen = (at: typeof long) =>
+			at.locator("[data-slot=row-value]").evaluate((el) => {
+				const [a, b] = [
+					el.getBoundingClientRect(),
+					(el.parentElement as Element).getBoundingClientRect(),
+				];
+				return a.top < b.bottom - 1;
+			});
+		expect(await seen(long)).toBe(false);
+		expect(await seen(row(page, "Resource 2, 26 nt"))).toBe(true);
+		// The date is there for whoever does not see it.
+		await expect(long).toHaveAccessibleDescription(
+			"Last used on 24 December 2026",
+		);
+		await long.hover();
+		await expect(tip).toHaveText("Another stand-in session with a long name");
+		await page.mouse.move(700, 400, { steps: 8 });
+		await expect(tip).toHaveCount(0);
+		await row(page, "Resource 2, 26 nt").hover();
+		await page.waitForTimeout(700);
+		await expect(tip).toHaveCount(0);
+		await row(page, "Stand-in session, needs you").focus();
+		await page.keyboard.press("ArrowDown");
+		await expect(tip).toHaveText("Another stand-in session with a long name");
+		await page.keyboard.press("ArrowDown");
+		await expect(tip).toHaveCount(0);
+		// Where there is room for both, both are there.
+		await openShell(page, {
+			width: 1360,
+			height: 860,
+			stored: { [layoutKey("alpha")]: { version: 1, sidebarWidth: 400 } },
+		});
+		expect(await seen(long)).toBe(true);
 	});
 
 	test("its menu opens from its button and by the right button, and gives focus back", async ({

@@ -621,7 +621,7 @@ svg.i:has(path[d^="M3 8h.01"]){stroke-width:2.1}
 textarea,textarea.txt{background:transparent;color:var(--chalk);border:1px solid var(--outline);border-radius:10px;padding:8px 12px}
 .req .rk dl,.req .rb dl{grid-template-columns:100px minmax(0,1fr)}
 .req .opts .btn[data-ans="once"]{background:var(--ink-3);color:var(--chalk)} .req .opts .btn[data-ans="once"]:hover{background:var(--ink-4)}
-:root:not([data-theme="light"]) .req .btn,:root:not([data-theme="light"]) .req pre{background:#34373c} :root:not([data-theme="light"]) .req .btn:hover,:root:not([data-theme="light"]) .req .opts .btn[data-ans="once"]:hover{background:#42454b}
+:root:not([data-theme="light"]) .req .btn,:root:not([data-theme="light"]) .req pre{background:#34373c} :root:not([data-theme="light"]) .req .btn:hover,:root:not([data-theme="light"]) .req .opts .btn[data-ans="once"]:hover{background:#3a3d42}
 :root:not([data-theme="light"]) .req .opts .btn[data-ans="once"]{background:#34373c}
 .latest,#latest{border:0;background:none}
 
@@ -996,7 +996,7 @@ let POP = null;
 function closePop(restore = true) {
   if (!POP) return; const p = POP; POP = null; popOver("pop"); p.el.remove();
   if (p.anchor && p.anchor.setAttribute) p.anchor.setAttribute("aria-expanded", "false");
-  if (restore && p.opener) { let n = p.opener.isConnected ? p.opener : p.opener.dataset && p.opener.dataset.fid ? document.querySelector(`[data-fid="${p.opener.dataset.fid}"]`) : null; if (n) n.focus(); }
+  if (restore && p.opener) { const n = p.opener.isConnected ? p.opener : p.opener.dataset && p.opener.dataset.fid ? document.querySelector(`[data-fid="${p.opener.dataset.fid}"]`) : null; if (n) n.focus(); }
 }
 /* a popover that holds a dialog: a heading that takes focus, then its own controls; Tab stays inside, Escape closes */
 function popDialog(anchor, o) {
@@ -1245,7 +1245,7 @@ function setTheme(t, byUser) {
 }
 function pendingN() { return S.turns.reduce((n, t) => n + (t.reqs ? t.reqs.filter((r) => !r.done).length : 0), 0); }
 /* the strip's overflow button carries the dot of any tab it holds that has not been looked at */
-function renderTabsDot() { const b = $("#bTabs"), ts = $("#tabs"); if (!b || !ts) return; const hid = S.tabs.filter((t) => { if (!S.unseen.has(t.id)) return false; const el = $(`.tabw[data-id="${t.id}"]`, ts); if (!el) return true; const r = el.getBoundingClientRect(), q = ts.getBoundingClientRect(); return r.right > q.right + 1 || r.left < q.left - 1; }).length; let d = $(".dot", b); if (hid && !d) { b.insertAdjacentHTML("beforeend", '<i class="dot" role="img" aria-label="a tab in the list has not been looked at"></i>'); } else if (!hid && d) d.remove(); b.classList.toggle("hasdot", !!hid); }
+function renderTabsDot() { const b = $("#bTabs"), ts = $("#tabs"); if (!b || !ts) return; const hid = S.tabs.filter((t) => { if (!S.unseen.has(t.id)) return false; const el = $(`.tabw[data-id="${t.id}"]`, ts); if (!el) return true; const r = el.getBoundingClientRect(), q = ts.getBoundingClientRect(); return r.right > q.right + 1 || r.left < q.left - 1; }).length; const d = $(".dot", b); if (hid && !d) { b.insertAdjacentHTML("beforeend", '<i class="dot" role="img" aria-label="a tab in the list has not been looked at"></i>'); } else if (!hid && d) d.remove(); b.classList.toggle("hasdot", !!hid); }
 function renderTopDots() {
   const unread = !!S.unreadTurn, p = pendingN() > 0;
   $("#dAgent").hidden = !(S.view === "canvas" && (p || unread)); $("#dAgent").setAttribute("aria-label", p ? "a request is waiting" : "a turn ended, not yet read");
@@ -1538,7 +1538,7 @@ function landIn(k) {
   else if (k === "agent") { if (pendingN()) focusRequest(); else focusComposer(); } else if (k === "status") focusEl($("#status button") || $("#status"));
 }
 function cycleRegion(dir) {
-  const rs = regions(), cur = regionOf(document.activeElement), i = rs.findIndex(([k]) => k === cur); let j = i < 0 ? (dir > 0 ? 0 : rs.length - 1) : (i + dir + rs.length) % rs.length;
+  const rs = regions(), cur = regionOf(document.activeElement), i = rs.findIndex(([k]) => k === cur); const j = i < 0 ? (dir > 0 ? 0 : rs.length - 1) : (i + dir + rs.length) % rs.length;
   landIn(rs[j][0]); tell("Region: " + ({ top: "top bar", side: "sidebar", canvas: "canvas", insp: "inspector", dock: "terminal, jobs, history", agent: "agent panel", status: "status bar" }[rs[j][0]]), { toast: false });
 }
 
@@ -2133,7 +2133,7 @@ function draw2d() {
       obst.push(q); s += `<line x1="${(x + ux * (r + 1.5)).toFixed(1)}" y1="${(y + uy * (r + 1.5)).toFixed(1)}" x2="${(x + ux * (r + 4.5)).toFixed(1)}" y2="${(y + uy * (r + 4.5)).toFixed(1)}" stroke="${COL.quiet}" stroke-width="1"/><text x="${tx.toFixed(1)}" y="${ty.toFixed(1)}" font-size="11" text-anchor="middle" dominant-baseline="central" fill="${COL.quiet}">${p}</text>`; break;
     }
   }
-  for (const [p, t] of [[1, "5′"], [rec.n, "3′"]]) { const [x, y] = P2(p); let dx = x - c0[0], dy = y - c0[1]; const l = Math.hypot(dx, dy) || 1; obst.push({ x: x + dx / l * (r + 12) - 8, y: y + dy / l * (r + 12) - 7, w: 16, h: 14 }); s += `<text x="${x + dx / l * (r + 12)}" y="${y + dy / l * (r + 12)}" font-size="11" text-anchor="middle" dominant-baseline="central" fill="${COL.quiet}" stroke="${COL.ink}" stroke-width="3" paint-order="stroke">${t}</text>`; }
+  for (const [p, t] of [[1, "5′"], [rec.n, "3′"]]) { const [x, y] = P2(p); const dx = x - c0[0], dy = y - c0[1]; const l = Math.hypot(dx, dy) || 1; obst.push({ x: x + dx / l * (r + 12) - 8, y: y + dy / l * (r + 12) - 7, w: 16, h: 14 }); s += `<text x="${x + dx / l * (r + 12)}" y="${y + dy / l * (r + 12)}" font-size="11" text-anchor="middle" dominant-baseline="central" fill="${COL.quiet}" stroke="${COL.ink}" stroke-width="3" paint-order="stroke">${t}</text>`; }
   for (let p = 1; p <= rec.n; p++) {
     const [x, y] = P2(p), f = fillOf(rec, p); s += `<circle data-p="${p}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(1)}" fill="${rgbs(f)}" stroke="${COL.outline}" stroke-width="1" style="cursor:pointer"/>`;
     if (fs >= 10) s += `<text x="${x.toFixed(1)}" y="${(y + 0.5).toFixed(1)}" font-size="${fs.toFixed(1)}" font-family="monospace" text-anchor="middle" dominant-baseline="central" fill="${onData(f)}" pointer-events="none">${rec.seq[p - 1]}</text>`;
@@ -3009,7 +3009,7 @@ function restoreToComposer(msg) {
 /* ---------- the session header, Follow, grants ---------- */
 function renderAHead() {
   if (!window.__ready) return; const run = S.running, wait = (run && run.status === "waiting") || pendingN() > 0, st = wait ? "needs a decision" : run ? "running" : "idle", n = S.grants.length, nm = S.sess.name, pz = S.followPaused;
-  setHTML($("#ahead"), `<div class="t" role="heading" aria-level="2"><button class="sn" ${nm ? "data-named" : ""} id="sessBtn" data-fid="sessBtn" aria-haspopup="menu" aria-label="Session ${S.sess.tag}${nm ? ", " + esc(nm) : ""}, Codex, ${st}. Sessions" title="${nm ? S.sess.tag + " · " + esc(nm) : "Session " + S.sess.tag}">${ic("spark", "s")}<b class="tag">${S.sess.tag}</b><span class="sname">${esc(nm || "Untitled session")}</span>${ic("down", "s")}</button><span class="st" ${st === "idle" ? "data-idle" : ""} title="Codex · ${st}"><i class="pulse ${run && !wait ? "" : "still"}" ${run ? "" : 'style="background:var(--quiet);animation:none"'}></i><span class="w"><span class="sl">${st}</span><span class="ss">${wait ? "asks you" : st}</span><span class="zl" aria-hidden="true">needs a decision</span><span class="zs" aria-hidden="true">asks you</span></span></span></div><button class="swt" id="folSw" role="switch" aria-checked="${S.follow}" ${pz ? 'data-paused="1"' : ""} data-fid="folSw" aria-label="Follow Agent${pz ? ", paused while focus is in the canvas" : ""}" title="When Agent asks you to look at something, the canvas shows it.${pz ? " Paused while focus is in the canvas: a request waits in the conversation, with Show." : ""}"><span class="flw">${pz ? "Following · paused" : S.follow ? "Following" : "Follow"}</span><span class="fi">${ic("follow", "s")}</span><i></i></button><button class="btn sm" ${n ? "" : "data-none"} id="bGr" data-fid="bGr" aria-haspopup="dialog" aria-label="Permissions: ${n} approval${n === 1 ? "" : "s"} for this session" title="Permissions"><span class="lb">Permissions · ${n}</span><span class="fi">${ic("shield", "s")}${n}</span></button><button class="ib sm rsz" id="bAm" data-fid="bAm" aria-label="Agent panel menu" aria-haspopup="menu">${ic("more")}</button>`);
+  setHTML($("#ahead"), `<div class="t" role="heading" aria-level="2"><button class="sn" ${nm ? "data-named" : ""} id="sessBtn" data-fid="sessBtn" aria-haspopup="menu" aria-label="Session: ${esc(nm || "Untitled session")}, Codex, ${st}. Sessions" title="${esc(nm || "Untitled session")}">${ic("spark", "s")}<b class="tag">${S.sess.tag}</b><span class="sname">${esc(nm || "Untitled session")}</span>${ic("down", "s")}</button><span class="st" ${st === "idle" ? "data-idle" : ""} title="Codex · ${st}"><i class="pulse ${run && !wait ? "" : "still"}" ${run ? "" : 'style="background:var(--quiet);animation:none"'}></i><span class="w"><span class="sl">${st}</span><span class="ss">${wait ? "asks you" : st}</span><span class="zl" aria-hidden="true">needs a decision</span><span class="zs" aria-hidden="true">asks you</span></span></span></div><button class="swt" id="folSw" role="switch" aria-checked="${S.follow}" ${pz ? 'data-paused="1"' : ""} data-fid="folSw" aria-label="Follow Agent${pz ? ", paused while focus is in the canvas" : ""}" title="When Agent asks you to look at something, the canvas shows it.${pz ? " Paused while focus is in the canvas: a request waits in the conversation, with Show." : ""}"><span class="flw">${pz ? "Following · paused" : S.follow ? "Following" : "Follow"}</span><span class="fi">${ic("follow", "s")}</span><i></i></button><button class="btn sm" ${n ? "" : "data-none"} id="bGr" data-fid="bGr" aria-haspopup="dialog" aria-label="Permissions: ${n} approval${n === 1 ? "" : "s"} for this session" title="Permissions"><span class="lb">Permissions · ${n}</span><span class="fi">${ic("shield", "s")}${n}</span></button><button class="ib sm rsz" id="bAm" data-fid="bAm" aria-label="Agent panel menu" aria-haspopup="menu">${ic("more")}</button>`);
   fitAHead();
 }
 /* narrow header: Follow collapses to its switch with an icon and a tooltip, then Permissions to an icon with its count, before the state text is cut */
@@ -3078,7 +3078,7 @@ function renderReq() {
 let ARMT = 0;
 /* run from the console: __assertRequest() -> { ok, failures, ... }. For a waiting request, every answer button, the covers line, the heading, the command and the Needs line must lie
    inside the card, inside the window, and inside every ancestor that clips or scrolls (the panel's one scroller included). */
-window.__assertRequest = function () {
+window.__assertRequest = () => {
   const rq = $("#req"), a = $("#agent"); if (rq.hidden) return { ok: false, failures: ["no request is waiting"] };
   const card = rq.getBoundingClientRect(), W = innerWidth, H = innerHeight, out = [], fail = [], eps = 0.6;
   const parts = [["heading", $("h3", rq)], ["command", $(".rk pre", rq)], ...$$(".rk dl dt", rq).map((e) => ["line label: " + e.textContent.trim(), e]), ...$$(".rk dl dd", rq).map((e) => ["line: " + e.previousElementSibling.textContent.trim() + " " + e.textContent.trim().slice(0, 30), e]), ...$$(".opts button, .opts .na", rq).map((e) => ["answer: " + e.textContent.trim(), e]), ["Why line", $("label.rs input", rq)], ["earlier refusal", $(".prior", rq)], ["covers line", $(".scope", rq)]].filter((p) => p[1]);
@@ -3471,7 +3471,7 @@ function placeComposer() {
 }
 
 /* ---------- hooks on earlier parts, then start ---------- */
-const _renderTabs = renderTabs; renderTabs = function () { _renderTabs(); if (window.__ready) renderTray(); };
+const _renderTabs = renderTabs; renderTabs = () => { _renderTabs(); if (window.__ready) renderTray(); };
 function init() {
   let kept = null; try { kept = localStorage.getItem("theme.v2"); } catch (e) { /* storage may be blocked */ }
   if (kept === "light" || kept === "dark") { S.theme = kept; S.themeByUser = true; } else S.theme = matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";      /* the person's own choice survives a reload; without one the system's decides */

@@ -95,7 +95,12 @@ export type ShellProps = {
 	/** What the agent is doing, told in the title row while its panel is closed. */
 	agentStatus?: AgentStatus | null;
 	/** A session uses the preset No limits: in sight whether the agent panel is open or not (ADR 0002, section 7). */
-	noLimits?: boolean;
+	noLimits?: {
+		/** The session's name in the sentence that describes it: "Agent 1". The one that ran last, where there are several. */
+		session: string;
+		/** Show that session in the agent panel. The frame opens the panel and puts focus on its preset button. */
+		onOpen?: () => void;
+	} | null;
 	/** How many jobs are running. */
 	runningJobs?: number;
 	/** What stops the workspace: the one line under the title row. */
@@ -167,11 +172,12 @@ const MODAL = '[aria-modal="true"]:not([data-region], [data-state="closed"])';
 type Landing = {
 	/**
 	 * `back`: where the person was before they came into this region. `last`: the control they last used in it, else the first
-	 * one. `start`: its place to type, else the first control. `opened`: the viewer that shows what was opened. `state`: what the
-	 * agent's state in the title row told of.
+	 * one. `start`: its place to type, else the first control. `opened`: the viewer that shows what was opened. `spot`: what a word
+	 * in the title row told of.
 	 */
-	how: "back" | "last" | "start" | "opened" | "state";
+	how: "back" | "last" | "start" | "opened" | "spot";
 	region: string;
+	spot?: string;
 };
 
 /** What each state of the agent leads to in its panel. The panel's view marks them `data-agent-spot`. */
@@ -268,7 +274,7 @@ export function Shell({
 	canvas,
 	composerStrip,
 	agentStatus = null,
-	noLimits = false,
+	noLimits = null,
 	runningJobs = 0,
 	notice,
 	attention,
@@ -424,10 +430,8 @@ export function Shell({
 		const region = element(land.region);
 		if (!drawn(region)) return;
 		const spot =
-			land.how === "state" && agentStatus !== null
-				? region.querySelector<HTMLElement>(
-						`[data-agent-spot~="${AGENT_SPOT[agentStatus]}"]`,
-					)
+			land.how === "spot"
+				? region.querySelector<HTMLElement>(`[data-agent-spot~="${land.spot}"]`)
 				: null;
 		if (drawn(spot)) {
 			spot.scrollIntoView({ block: "nearest" });
@@ -572,10 +576,15 @@ export function Shell({
 		});
 		if (shown.band === "narrow") openSheet("dock", by);
 	};
-	/** The agent's state in the title row: the panel opens at what it told of. */
+	/** A word in the title row about a session: the agent panel opens at what it told of. */
+	const openAgentAt = (spot: string) => {
+		setSheet(null);
+		if (shown.band === "narrow") showMain("agent", "press");
+		else update({ agentOpen: true });
+		setLand({ how: "spot", region: "agent", spot });
+	};
 	const openAgentAtState = () => {
-		update({ agentOpen: true });
-		setLand({ how: "state", region: "agent" });
+		if (agentStatus) openAgentAt(AGENT_SPOT[agentStatus]);
 	};
 	/** The palette lies over the workspace: a sheet that is open goes, and the person goes back to where they were before it. */
 	const openPalette = () => {
@@ -839,7 +848,6 @@ export function Shell({
 				quietMenu
 				onResize={(size) => setSize("sidebar", size, true)}
 				onHide={modal("sidebar") ? undefined : () => toggle("sidebar", "press")}
-				onClose={modal("sidebar") ? closeSheet : undefined}
 			/>
 			<SidebarContent
 				project={project}
@@ -1123,6 +1131,10 @@ export function Shell({
 					onMain={(main) => showMain(main, "press")}
 					attention={attention}
 					noLimits={noLimits}
+					onNoLimits={() => {
+						noLimits?.onOpen?.();
+						openAgentAt("preset");
+					}}
 					agentStatus={
 						hosted.agent && !narrow && !agentDocked ? agentStatus : null
 					}

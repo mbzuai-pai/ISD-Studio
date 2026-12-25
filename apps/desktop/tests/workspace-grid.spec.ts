@@ -71,8 +71,13 @@ async function wrong(page: Page): Promise<string[]> {
 			: 0,
 	);
 
+	// The slide-over's first row is the title row's: the sidebar's toggle lies over it, and it holds nothing of its own.
+	const over = await region(page, "sidebar").evaluateAll(
+		(all) => all[0]?.getAttribute("role") === "dialog",
+	);
 	let lines = 0;
 	for (const r of regions) {
+		const empty = r.name === "sidebar" && over ? 1 : 0;
 		const last = Math.max(...r.held.map((h) => h.line));
 		for (let n = 0; n <= last; n++) {
 			const line = r.held.filter((h) => h.line === n);
@@ -81,10 +86,10 @@ async function wrong(page: Page): Promise<string[]> {
 			const where = `${r.name}, line ${n + 1}`;
 			// The first line of every region is the title row's height, and the viewer's bar under the tabs is as high again.
 			const bar =
-				n === 0 ||
+				n + empty === 0 ||
 				(r.name === "canvas" && (n === 1 || line[0].part === "foot"));
 			const middle = line[0].middle;
-			if (n === 0 && !near(middle, TITLE_ROW / 2))
+			if (n + empty === 0 && !near(middle, TITLE_ROW / 2))
 				say(where, "its middle is at", middle, TITLE_ROW / 2);
 			if (r.name === "canvas" && n === 1 && line[0].part === "head")
 				if (!near(middle, TITLE_ROW * 1.5))
@@ -374,7 +379,7 @@ test.describe("with a coarse pointer", () => {
 });
 
 for (const theme of THEMES)
-	test(`${theme} theme: a toggle that is on has the wash and a ring inside its edge; one that is off has neither, and no toggle has a bar`, async ({
+	test(`${theme} theme: a toggle that is on has its glyph filled and is as bare as one that is off; both have the well while they are pointed at`, async ({
 		page,
 	}) => {
 		const states = () =>
@@ -385,10 +390,17 @@ for (const theme of THEMES)
 					probe.style.backgroundColor = value;
 					return getComputedStyle(probe).backgroundColor;
 				};
-				const names = {
+				const names: Record<string, string> = {
 					[colour("var(--select-wash)")]: "wash",
 					[colour("var(--ink-2)")]: "sheet",
 					[colour("transparent")]: "none",
+				};
+				names[colour("var(--ink-3)")] = "well";
+				names[colour("var(--ink-4)")] = "well";
+				const tones = {
+					[colour("var(--chalk)")]: "words",
+					[colour("var(--quiet)")]: "quiet",
+					[colour("var(--word-2)")]: "second",
 				};
 				const ring = `${colour("var(--outline)")} 0px 0px 0px 1px inset`;
 				const out = [
@@ -404,6 +416,12 @@ for (const theme of THEMES)
 							on: el.getAttribute("aria-pressed") === "true",
 							part: el.closest("[data-slot=main-switch]") !== null,
 							fill: names[s.backgroundColor],
+							glyph: el.querySelector("[data-slot=filled]")
+								? "filled"
+								: el.querySelector("svg")
+									? "outlined"
+									: "none",
+							tone: tones[s.color],
 							ring: s.boxShadow.includes(ring),
 							bars: ["::before", "::after"].filter(
 								(pseudo) => getComputedStyle(el, pseudo).content !== "none",
@@ -426,11 +444,21 @@ for (const theme of THEMES)
 				// The half of the switch that is pressed is a piece of the sheet, in a trough.
 				expect(t, `${t.name} at ${width}`).toEqual({
 					...t,
-					fill: !t.on ? "none" : t.part ? "sheet" : "wash",
-					ring: t.on && !t.part,
+					fill: t.on && t.part ? "sheet" : "none",
+					glyph: t.part ? "none" : t.on ? "filled" : "outlined",
+					tone: t.on ? "words" : t.part ? "second" : "quiet",
+					ring: false,
 					bars: [],
 				});
 			}
+			if (width === 1360)
+				for (const name of ["sidebar", "dock", "inspector"] as const) {
+					await toggle(page, name).hover();
+					const [at] = (await states()).filter((t) => t.fill === "well");
+					expect(at?.name, `${name} under the pointer`).toBe(
+						await toggle(page, name).getAttribute("aria-label"),
+					);
+				}
 		}
 		// The title row's three and the inspector's; and in the narrow layout three with the two halves of the switch.
 		expect(seen).toEqual({ on: 4, off: 5 });

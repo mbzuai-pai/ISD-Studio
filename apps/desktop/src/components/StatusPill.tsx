@@ -27,7 +27,7 @@ export const runStates: Record<
 	failed: {
 		label: "Failed",
 		tone: "text-danger",
-		soft: "bg-danger/10 border-danger/25",
+		soft: "bg-danger-wash border-danger/25",
 	},
 	cancelled: {
 		label: "Cancelled",

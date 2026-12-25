@@ -468,7 +468,8 @@ test.describe("a control that goes leaves focus on its own region", () => {
 			const s = getComputedStyle(el);
 			return [s.outlineStyle, s.outlineWidth, s.outlineOffset];
 		});
-		expect(ring).toEqual(["solid", "2px", "-2px"]);
+		// A faint line and not the ring of a control.
+		expect(ring).toEqual(["solid", "1px", "-1px"]);
 	});
 
 	for (const [how, press] of [

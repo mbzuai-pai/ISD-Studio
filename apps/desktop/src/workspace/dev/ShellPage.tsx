@@ -196,7 +196,9 @@ export function ShellPage() {
 						</ComposerCard>
 					}
 					agentStatus={agent === "idle" ? null : agent}
-					noLimits={noLimits}
+					noLimits={
+						noLimits ? { session: "Agent 1", onOpen: trace("no limits") } : null
+					}
 					runningJobs={jobs}
 					notice={
 						stopped

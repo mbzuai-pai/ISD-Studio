@@ -3,10 +3,16 @@
 // window's own buttons, and the controls at the right end stand still, whatever is open: both places never change, and what is
 // beside them leaves exactly the room they take. Below 868 px it is a row on the floor, with the Canvas | Agent switch in it.
 import { ListChecks, TriangleAlert } from "lucide-react";
-import { type ReactNode, useLayoutEffect, useRef } from "react";
+import { type ReactNode, useId, useLayoutEffect, useRef } from "react";
+import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import type { ToggleRegion } from "./context";
-import { type Main, type ShownLayout, TITLE_START } from "./layout";
+import {
+	EDGE_COLUMN,
+	type Main,
+	type ShownLayout,
+	TITLE_START,
+} from "./layout";
 import { keepFocus, ToggleButton, type ToggleState } from "./ToggleButton";
 
 /** What an agent is doing while its panel is closed: it asks for something, it is at work, or its answer has not been seen. */
@@ -23,13 +29,18 @@ export type TitleRowProps = {
 	onMain: (main: Main) => void;
 	/** What waits in each half of the switch, in words: a dot is drawn and the name says it. */
 	attention?: { canvas?: string; agent?: string };
-	noLimits: boolean;
+	/** The session that runs with no limits, by the name a sentence gives it. */
+	noLimits: { session: string } | null;
+	onNoLimits: () => void;
 	/** Told only while the agent panel is closed: with it open the panel says it. */
 	agentStatus: AgentStatus | null;
 	onAgentStatus: () => void;
 	jobs: number;
 	onJobs: () => void;
 };
+
+/** The width of the agent panel's header under which the running jobs are a glyph and a number. */
+const JOBS_GIVE_WAY = 480;
 
 const Dot = ({ className }: { className?: string }) => (
 	<span
@@ -80,6 +91,7 @@ function SwitchPart({
 /** A word of the title row that leads somewhere: a pill of 28 px, bare until it is pointed at. */
 function TitleWord({
 	opens,
+	says,
 	className,
 	onPress,
 	children,
@@ -87,26 +99,36 @@ function TitleWord({
 }: {
 	/** The region it opens. */
 	opens: "agent" | "dock";
+	/** Its tooltip, where the words in the row are not all there is to say. */
+	says?: string;
 	className?: string;
 	onPress: () => void;
 	children: ReactNode;
 	"aria-label"?: string;
+	"aria-describedby"?: string;
 	"data-slot": string;
 }) {
 	return (
-		<button
-			type="button"
-			data-opens={opens}
-			onMouseDown={keepFocus}
-			onClick={onPress}
-			className={cn(
-				"inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-sm hover:bg-fill",
-				className,
-			)}
-			{...props}
+		<Tooltip
+			content={says}
+			disabled={!says}
+			side="bottom"
+			clearRight={EDGE_COLUMN}
 		>
-			{children}
-		</button>
+			<button
+				type="button"
+				data-opens={opens}
+				onMouseDown={keepFocus}
+				onClick={onPress}
+				className={cn(
+					"inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-sm hover:bg-fill",
+					className,
+				)}
+				{...props}
+			>
+				{children}
+			</button>
+		</Tooltip>
 	);
 }
 
@@ -150,6 +172,7 @@ export function TitleRow({
 	onMain,
 	attention,
 	noLimits,
+	onNoLimits,
 	agentStatus,
 	onAgentStatus,
 	jobs,
@@ -158,6 +181,14 @@ export function TitleRow({
 	const { own, words, controls } = shown.titleRow;
 	const at = TITLE_START[windowButtons ? "buttons" : "none"].toggle;
 	const end = useRef<HTMLDivElement>(null);
+	const limitsId = useId();
+	const running = `${jobs} ${jobs === 1 ? "job" : "jobs"} running`;
+	const limits =
+		noLimits && `Commands in ${noLimits.session} run without limits`;
+	// The jobs give way before the session's name does: beside a header that is not wide they are their number.
+	const jobWords =
+		words &&
+		!(shown.agent.placement === "docked" && shown.agent.width < JOBS_GIVE_WAY);
 	// What lies left of the controls at the right end leaves the width they take: it is measured, and the rows read it.
 	useLayoutEffect(() => {
 		const el = end.current;
@@ -226,15 +257,23 @@ export function TitleRow({
 					own && !shown.titleRow.switch && "ml-auto",
 				)}
 			>
-				{noLimits && (
-					<span
-						data-slot="no-limits"
-						title={words ? undefined : "No limits"}
-						className="inline-flex h-7 shrink-0 items-center gap-1.5 px-1.5 text-sm font-medium text-warning"
-					>
-						<TriangleAlert aria-hidden className="size-4" />
-						<span className={words ? undefined : "sr-only"}>No limits</span>
-					</span>
+				{limits && (
+					<>
+						<TitleWord
+							data-slot="no-limits"
+							opens="agent"
+							says={limits}
+							onPress={onNoLimits}
+							aria-describedby={limitsId}
+							className="px-1.5 font-medium text-warning"
+						>
+							<TriangleAlert aria-hidden className="size-4" />
+							<span className={words ? undefined : "sr-only"}>No limits</span>
+						</TitleWord>
+						<span id={limitsId} className="sr-only">
+							{limits}
+						</span>
+					</>
 				)}
 				{agentStatus && (
 					<AgentState status={agentStatus} onPress={onAgentStatus} />
@@ -244,11 +283,12 @@ export function TitleRow({
 						data-slot="running-jobs"
 						opens="dock"
 						onPress={onJobs}
-						aria-label={`${jobs} ${jobs === 1 ? "job" : "jobs"} running`}
+						says={running}
+						aria-label={running}
 						className="text-quiet hover:text-chalk"
 					>
 						<ListChecks aria-hidden className="size-4" />
-						{words ? `${jobs} ${jobs === 1 ? "job" : "jobs"}` : jobs}
+						{jobWords ? `${jobs} ${jobs === 1 ? "job" : "jobs"}` : jobs}
 					</TitleWord>
 				)}
 				{(["dock", "agent"] as const)

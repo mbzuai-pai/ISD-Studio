@@ -56,6 +56,8 @@ export type TooltipProps = {
 	align?: "start" | "center" | "end";
 	/** How far its right end keeps from the window's right edge, in px, where a small control stands at that edge under it. */
 	clearRight?: number;
+	/** Opens only when this says so of its trigger, as it comes to it: a name that is whole needs no tooltip (`isCut`). */
+	when?: (trigger: HTMLElement) => boolean;
 	/** The element that shows the tooltip on hover and focus. Must accept a ref. */
 	children: React.ReactElement;
 	disabled?: boolean;
@@ -64,6 +66,14 @@ export type TooltipProps = {
 	React.ComponentProps<typeof TooltipPrimitive.Trigger>,
 	"content" | "children"
 >;
+
+/** Whether the name in a control is cut short. The part that is cut has `data-name`, or is the control itself. */
+export const isCut = (trigger: HTMLElement) =>
+	[trigger, ...trigger.querySelectorAll<HTMLElement>("[data-name]")].some(
+		(el) =>
+			(el !== trigger || el.matches("[data-name]")) &&
+			el.scrollWidth > el.clientWidth,
+	);
 
 /** Shows or hides the tooltip that is open. */
 let current: ((open: boolean) => void) | null = null;
@@ -81,6 +91,7 @@ export function Tooltip({
 	side = "top",
 	align = "center",
 	clearRight = 8,
+	when,
 	children,
 	disabled,
 	onFocus,
@@ -88,7 +99,14 @@ export function Tooltip({
 	onPointerLeave,
 	...trigger
 }: TooltipProps) {
-	const [open, setOpen] = React.useState(false);
+	const [open, show] = React.useState(false);
+	/** What has the tooltip: known once the pointer or focus has come to it, and nothing opens it before that. */
+	const at = React.useRef<HTMLElement | null>(null);
+	const setOpen = React.useCallback(
+		(next: boolean) =>
+			show(next && (!when || (at.current !== null && when(at.current)))),
+		[when],
+	);
 	const resting = React.useRef<number>(undefined);
 	React.useEffect(() => () => window.clearTimeout(resting.current), []);
 	// Any press closes it. Radix does that for a press outside, but not for one that opens a menu: the menu is modal by the
@@ -102,7 +120,7 @@ export function Tooltip({
 			if (current === setOpen) current = null;
 			window.removeEventListener("pointerdown", close, true);
 		};
-	}, [open]);
+	}, [open, setOpen]);
 	React.useEffect(watchNavigationKeys, []);
 	if (disabled)
 		return (
@@ -122,11 +140,13 @@ export function Tooltip({
 				asChild
 				onFocus={(event) => {
 					onFocus?.(event);
+					at.current = event.currentTarget;
 					// Radix opens it on any focus, unless the event is marked as dealt with.
 					if (!movedByKey()) event.preventDefault();
 				}}
 				onPointerEnter={(event) => {
 					onPointerEnter?.(event);
+					at.current = event.currentTarget;
 					// The way from a trigger to its tooltip can lead over the next trigger, and Radix leaves the tooltip open there
 					// for as long as the pointer stays. Where it rests, what is said has to be about what is under it.
 					if (event.pointerType === "touch") return;
