@@ -39,6 +39,8 @@ from isd_studio.workspace.words import Said, who
 
 __all__ = [
     "LOCK_FILE",
+    "FileLock",
+    "FileLockRefused",
     "IdentityLock",
     "LockFileRefused",
     "LockUnavailable",
@@ -53,7 +55,7 @@ _REGION: Final = 1 << 30  # where the Windows lock sits: past any text the file 
 _RETRIES: Final = 4  # a probe by read_owner holds the lock for an instant
 _PAUSE: Final = 0.02
 _HELD: set[int] = set()  # the descriptors this process holds a lock on
-_LOCKS: "weakref.WeakSet[OwnerLock]" = weakref.WeakSet()  # the locks that hold one
+_LOCKS: "weakref.WeakSet[OwnerLock | FileLock]" = weakref.WeakSet()  # those holding one
 _TEXT: Final = 4096  # the owner's text is a few dozen bytes; read no more than this
 
 
@@ -127,6 +129,19 @@ class LockFileRefused(Said, OSError):
         super().__init__(code, folder=folder, detail=detail, **held_by)
         self.shared = shared
         self.holder = holder
+
+
+class FileLockRefused(LockFileRefused):
+    """A lock file of the data folder that Studio may not use: a link, a pipe, a device, a
+    folder, or a folder it may not write. Nothing was written to it or through it, and
+    nothing outside the data folder was made."""
+
+    def __init__(self, code: str, path: Path, detail: str | None = None) -> None:
+        Said.__init__(
+            self, code, folder=path.parent, detail=detail, path=path, file=path.name
+        )
+        self.shared = False
+        self.holder = None
 
 
 def _close_in_child() -> None:
@@ -439,3 +454,89 @@ class IdentityLock(OwnerLock):
         # Not empty, and no two alike: a tool that links identical files would otherwise make
         # one file of all of them, and a lock file with other names is refused.
         return json.dumps({"project": self.uuid}).encode()
+
+
+class FileLock:
+    """An advisory lock on a file of its own, for work that one process at a time may do.
+
+    It is the same operating-system lock as the owner's: released by the system when the
+    process dies, and in conflict between two handles of one process. The file stays where
+    it is, empty. Unlike ``OwnerLock`` it can wait. A file system that has no locks raises
+    :class:`LockUnavailable`, which is not a timeout. A child that this process forks does
+    not keep the lock alive: it closes its copy of the descriptor.
+    """
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._descriptor: int | None = None
+
+    @staticmethod
+    def _open_file(path: Path) -> int:
+        """Open the lock file itself, as ``_open`` opens the owner's: never through a link
+        (a dangling one would make a file at its target), never waiting for a pipe, never a
+        device or a folder. A hard link is harmless here, because nothing is written to the
+        file, so unlike the owner's lock it is not refused."""
+        flags = os.O_RDWR | os.O_CREAT
+        flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            descriptor = os.open(path, flags, 0o600)
+        except IsADirectoryError as exc:
+            raise FileLockRefused("data_lock_is_a_folder", path, str(exc)) from exc
+        except PermissionError as exc:
+            raise FileLockRefused("data_folder_not_writable", path, str(exc)) from exc
+        except (NotADirectoryError, FileExistsError) as exc:  # a file is the folder
+            raise FileLockRefused("data_folder_not_a_folder", path, str(exc)) from exc
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:  # O_NOFOLLOW met a link, dangling or not
+                raise FileLockRefused("data_lock_is_a_link", path, str(exc)) from exc
+            raise
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            os.close(descriptor)
+            raise FileLockRefused("data_lock_not_a_file", path)
+        return descriptor
+
+    @property
+    def held(self) -> bool:
+        return self._descriptor is not None
+
+    def acquire(self, timeout: float = 0.0) -> None:
+        """Take the lock, waiting up to ``timeout`` seconds; raise ``TimeoutError``."""
+        if self._descriptor is not None:
+            raise RuntimeError(f"This handle already holds {self.path}")
+        descriptor = self._open_file(self.path)
+        deadline = time.monotonic() + timeout
+        try:
+            while not _try_lock(descriptor):
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(f"{self.path} is locked by another process")
+                time.sleep(_PAUSE)
+        except BaseException:
+            os.close(descriptor)
+            raise
+        _HELD.add(descriptor)
+        _LOCKS.add(self)
+        self._descriptor = descriptor
+
+    def release(self) -> None:
+        if self._descriptor is None:
+            return
+        descriptor, self._descriptor = self._descriptor, None
+        _HELD.discard(descriptor)
+        _LOCKS.discard(self)
+        try:
+            _unlock(descriptor)
+        finally:
+            os.close(descriptor)
+
+    def __enter__(self) -> Self:
+        self.acquire()
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        self.release()

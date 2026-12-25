@@ -272,6 +272,29 @@ def test_processes_that_issue_integers_together_never_issue_one_twice(
     assert [e.project_id for e in Registry(data).entries()] == list(range(1, 33))
 
 
+def test_the_folder_for_migrated_projects_is_chosen_and_cleared(
+    registry: Registry, tmp_path: Path
+) -> None:
+    assert registry.migration_parent() is None
+    registry.set_migration_parent(tmp_path / "Projects")
+    assert registry.migration_parent() == (tmp_path / "Projects").resolve()
+    registry.set_migration_parent(tmp_path / "Other")
+    assert registry.migration_parent() == (tmp_path / "Other").resolve()
+    registry.set_migration_parent(None)
+    assert registry.migration_parent() is None
+    assert registry.high_water() == 0  # the setting is not an integer
+
+
+def test_a_project_of_v1_is_known_by_its_integer(registry: Registry) -> None:
+    registry.entries()  # makes v1's tables
+    with closing(
+        sqlite3.connect(registry.data_dir / "workspace.sqlite3", isolation_level=None)
+    ) as db:
+        db.execute("INSERT INTO projects(id, name) VALUES (4, 'from v1')")
+    assert registry.v1_project(4) == "from v1" and registry.v1_project(5) is None
+    assert registry.entry(4) is None  # known to v1, not registered
+
+
 def test_a_rename_leaves_every_v1_row(
     private_data_directory: Path, tmp_path: Path
 ) -> None:

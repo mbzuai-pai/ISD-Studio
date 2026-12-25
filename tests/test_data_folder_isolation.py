@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from isd_studio import paths
 from isd_studio.paths import data_directory
 
 
@@ -20,6 +21,13 @@ def test_a_test_without_a_data_folder_fails_instead_of_using_the_real_one(
     monkeypatch.delenv("ISD_STUDIO_DATA_DIR")
     with pytest.raises(AssertionError, match="real data folder"):
         data_directory()
+
+
+def test_a_test_without_a_projects_folder_fails_instead_of_using_the_home_folder() -> (
+    None
+):
+    with pytest.raises(AssertionError, match="projects folder"):
+        paths.default_projects_directory()  # called through the module, as code must
 
 
 def test_the_riboloop_root_follows_the_same_guard_as_every_other_data_folder(

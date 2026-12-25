@@ -303,7 +303,59 @@ BEGIN SELECT RAISE(ABORT, 'a stored result is never deleted'); END;
 CREATE TABLE state (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
 """
 
-MIGRATIONS: tuple[Migration, ...] = (Migration(1, _SCHEMA_1, 1),)
+_SCHEMA_2 = """
+CREATE TABLE datasets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    source TEXT NOT NULL,
+    version TEXT NOT NULL,
+    file TEXT,
+    created TEXT
+);
+CREATE TABLE records (
+    dataset_id INTEGER NOT NULL REFERENCES datasets(id),
+    position INTEGER NOT NULL,
+    id TEXT NOT NULL,
+    sequence TEXT NOT NULL,
+    target TEXT,
+    "group" TEXT,
+    split TEXT,
+    PRIMARY KEY (dataset_id, position),
+    UNIQUE (dataset_id, id)
+);
+CREATE TABLE experiments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    dataset_id INTEGER NOT NULL REFERENCES datasets(id),
+    name TEXT NOT NULL,
+    created TEXT
+);
+CREATE TABLE artifacts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    experiment_id INTEGER NOT NULL REFERENCES experiments(id),
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    path TEXT NOT NULL,
+    storage TEXT NOT NULL CHECK (storage IN ('project', 'external')),
+    state TEXT NOT NULL CHECK (state IN ('present', 'missing')),
+    hash TEXT,
+    created TEXT
+);
+"""
+"""Schema 2: the content version 1.0 had, with the IDs it issued.
+
+A dataset's ``version`` is its fingerprint (``sha256:…``); ``file`` is its copy under
+``data/``. An artifact's ``path`` is relative to the project folder when its ``storage`` is
+``project`` and an absolute path when it is ``external``; ``hash`` is of the file's content
+when it could be read, and ``state`` says ``missing`` when it could not. ``created`` is null
+for what version 1.0 made, which kept no time. IDs are ``AUTOINCREMENT``, so one that has
+been issued is never issued again, and a migrated ID is kept. Within a project IDs are
+unique, which is all that every consumer of them needs.
+"""
+
+MIGRATIONS: tuple[Migration, ...] = (
+    Migration(1, _SCHEMA_1, 1),
+    Migration(2, _SCHEMA_2, 1),
+)
 """The schema, step by step. Append; never edit a step that has been released."""
 
 

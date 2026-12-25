@@ -379,6 +379,34 @@ class Registry:
         ours = registry_schema_version()
         return RegistryReadOnly(writers_from, ours) if writers_from > ours else None
 
+    def migration_parent(self) -> Path | None:
+        """The folder the person chose for migrated projects, or None."""
+        with self._connect(write=False) as db:
+            row = db.execute(
+                "SELECT value FROM registry_meta WHERE key = 'migration_parent'"
+            ).fetchone()
+        return None if row is None else Path(row["value"])
+
+    def set_migration_parent(self, folder: Path | None) -> None:
+        """Choose the folder that version 1.0 projects are migrated into; None clears it."""
+        with self._connect(write=True) as db:
+            if folder is None:
+                db.execute("DELETE FROM registry_meta WHERE key = 'migration_parent'")
+            else:
+                db.execute(
+                    "INSERT OR REPLACE INTO registry_meta(key, value) VALUES "
+                    "('migration_parent', ?)",
+                    (str(folder.expanduser().resolve()),),
+                )
+
+    def v1_project(self, project_id: int) -> str | None:
+        """The name of a project of version 1.0 or 2.0 with this integer, or None."""
+        with self._connect(write=False) as db:
+            row = db.execute(
+                "SELECT name FROM projects WHERE id = ?", (project_id,)
+            ).fetchone()
+        return None if row is None else str(row["name"])
+
     def high_water(self) -> int:
         """The largest integer ever issued, or 0."""
         with self._connect(write=False) as db:
