@@ -321,7 +321,7 @@ for (const theme of themes) {
 			page,
 		}, testInfo) => {
 			await load(page, theme);
-			const c = await colours(page, "plain");
+			const c = await colours(page, "plain", [...colourNames, "--chip-hover"]);
 			const pair = (fg: string, bg: string) => contrast(c[fg], c[bg]);
 
 			type Check = { fg: string; bg: string; needs: number; what: string };
@@ -340,7 +340,7 @@ for (const theme of themes) {
 				["--word-2", "secondary words"],
 				["--quiet", "quieter words, placeholders"],
 			])
-				add(word, [...grounds, ...washes, ...cards], 4.5, what);
+				add(word, [...grounds, ...washes, ...cards, "--chip-hover"], 4.5, what);
 			add(
 				"--accent-2",
 				[...grounds, "--select-wash"],

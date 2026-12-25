@@ -133,16 +133,16 @@ export function FileDrop({
 					onDrop={drop}
 					className={cn(
 						"flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed px-4 py-7 text-center transition-colors duration-150",
-						dragging ? "border-ramp-2 bg-primary/5" : "border-line-2 bg-ink/60",
+						dragging
+							? "border-chalk bg-select-wash"
+							: "border-outline bg-ink/60",
 						disabled && "opacity-55",
 					)}
 				>
 					<span
 						className={cn(
 							"grid size-9 place-items-center rounded-full border bg-ink-3",
-							dragging
-								? "border-ramp-2/60 text-ramp-1"
-								: "border-line text-quiet",
+							dragging ? "border-outline text-chalk" : "border-line text-quiet",
 						)}
 					>
 						<Upload className="size-4" aria-hidden />
@@ -154,7 +154,7 @@ export function FileDrop({
 								type="button"
 								disabled={disabled}
 								onClick={() => input.current?.click()}
-								className="rounded-xs font-medium text-chalk underline decoration-line-2 underline-offset-[3px] outline-none hover:decoration-chalk focus-visible:ring-2 focus-visible:ring-ring/60"
+								className="rounded-xs font-medium text-chalk underline decoration-line-2 underline-offset-[3px] hover:decoration-chalk"
 							>
 								browse
 							</button>

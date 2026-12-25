@@ -286,7 +286,7 @@ export function IntervalChart({
 															cx={px(p.axis, p.x, point)}
 															cy={y}
 															r={5}
-															fill="var(--ramp-1)"
+															fill="var(--chart-2)"
 															stroke="var(--ink-2)"
 															strokeWidth={1.5}
 														/>
@@ -296,7 +296,7 @@ export function IntervalChart({
 															y={y - 4.5}
 															width={9}
 															height={9}
-															fill="var(--ramp-2)"
+															fill="var(--chart-1)"
 															stroke="var(--ink-2)"
 															strokeWidth={1.5}
 														/>
@@ -313,13 +313,13 @@ export function IntervalChart({
 			<figcaption className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-quiet">
 				<span className="flex items-center gap-1.5">
 					<svg aria-hidden width="10" height="10" className="shrink-0">
-						<circle cx="5" cy="5" r="4" fill="var(--ramp-1)" />
+						<circle cx="5" cy="5" r="4" fill="var(--chart-2)" />
 					</svg>
 					Reference job
 				</span>
 				<span className="flex items-center gap-1.5">
 					<svg aria-hidden width="10" height="10" className="shrink-0">
-						<rect x="1" y="1" width="8" height="8" fill="var(--ramp-2)" />
+						<rect x="1" y="1" width="8" height="8" fill="var(--chart-1)" />
 					</svg>
 					Other job
 				</span>

@@ -16,7 +16,7 @@ export function DialogOverlay({
 		<DialogPrimitive.Overlay
 			data-slot="dialog-overlay"
 			className={cn(
-				"fixed inset-0 z-50 bg-black/60",
+				"fixed inset-0 z-50 bg-scrim",
 				"data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0",
 				className,
 			)}
@@ -32,7 +32,7 @@ export type DialogContentProps = React.ComponentProps<
 	showClose?: boolean;
 };
 
-/** A modal surface: ink-2, line-2 edge, 14px radius, placed in the upper third of the window. */
+/** A modal surface: a floating card, 16px radius, placed in the upper third of the window. */
 export function DialogContent({
 	className,
 	children,
@@ -46,7 +46,7 @@ export function DialogContent({
 				data-slot="dialog-content"
 				className={cn(
 					"fixed left-1/2 top-[16vh] z-50 grid w-[min(440px,calc(100vw-32px))] -translate-x-1/2 gap-4",
-					"rounded-xl border border-line-2 bg-popover p-5 text-popover-foreground shadow-pop outline-none",
+					"floating rounded-2xl p-5 shadow-pop outline-none",
 					"data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-98 data-[state=open]:slide-in-from-top-1",
 					"data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-98",
 					"duration-150",
@@ -57,7 +57,7 @@ export function DialogContent({
 				{children}
 				{showClose && (
 					<DialogPrimitive.Close
-						className="absolute right-3 top-3 grid size-7 place-items-center rounded-md text-quiet outline-none transition-colors hover:bg-ink-3 hover:text-chalk focus-visible:ring-2 focus-visible:ring-ring/60"
+						className="absolute right-3 top-3 grid size-7 place-items-center rounded-md text-quiet transition-colors hover:bg-fill hover:text-chalk"
 						aria-label="Close"
 					>
 						<X className="size-4" />
@@ -105,7 +105,7 @@ export function DialogTitle({
 		<DialogPrimitive.Title
 			data-slot="dialog-title"
 			className={cn(
-				"text-base font-medium tracking-[-0.01em] text-chalk",
+				"text-lg font-semibold tracking-[-0.01em] text-chalk",
 				className,
 			)}
 			{...props}

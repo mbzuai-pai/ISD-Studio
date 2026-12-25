@@ -267,7 +267,7 @@ const AttentionLane = memo(function AttentionLane({
 						y={y + h - bar}
 						width={cellWidth(cell, i)}
 						height={bar}
-						fill={missing ? `url(#${pattern})` : "var(--ramp-2)"}
+						fill={missing ? `url(#${pattern})` : "var(--chart-1)"}
 					>
 						<title>
 							{from} to {p}: {missing ? "No value" : v}
@@ -489,7 +489,7 @@ export function Tracks({
 					aria-valuemax={data.positions[n - 1]}
 					aria-valuenow={cursor}
 					aria-valuetext={`Position ${cursor}, ${data.sequence[selected] ?? ""}`}
-					className="min-w-0 flex-1 overflow-x-auto outline-none focus-visible:bg-ink-3/30"
+					className="min-w-0 flex-1 overflow-x-auto focus-inside"
 					onKeyDown={(e) => {
 						if (e.key === "ArrowRight") {
 							e.preventDefault();

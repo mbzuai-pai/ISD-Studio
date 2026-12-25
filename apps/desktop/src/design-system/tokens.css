@@ -131,6 +131,7 @@
 	--ink-4: #33363b; /* hover on a well, and pressed */
 	--comp: #232528; /* a card that floats: the composer, a request, a menu, a dialog */
 	--chip: #34373c; /* a chip, and a button on a floating card */
+	--chip-hover: #3a3d42; /* the same, hovered: the lightest on which quieter words still pass (4.5:1) */
 	--bubble: #2a2c30; /* the person's message */
 	--chalk: #ececee; /* words */
 	--word-2: #c5c8ce; /* secondary words */
@@ -199,6 +200,7 @@
 	--ink-4: #e2e5e9;
 	--comp: #ffffff;
 	--chip: #eef0f2;
+	--chip-hover: #e2e5e9;
 	--bubble: #f1f2f4;
 	--chalk: #17191d;
 	--word-2: #3f444d;
@@ -260,6 +262,12 @@
 		var(--ramp-5),
 		var(--ramp-6)
 	);
+	/* The fill of an ordinary button, a chip and a hovered icon button, and the same hovered, on the sheet. On a card that
+	   floats (the `floating` utility) they are --chip and --chip-hover, because --ink-3 is 1.05:1 on --comp in dark. */
+	--fill: var(--ink-3);
+	--fill-hover: var(--ink-4);
+	/* A hovered row: half the selection wash, so that it is never taken for the selected one, on any ground. */
+	--row-hover: color-mix(in srgb, var(--select-wash) 50%, transparent);
 	--background: var(--ink);
 	--foreground: var(--chalk);
 	--card: var(--ink-2);

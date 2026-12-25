@@ -113,7 +113,7 @@ export function ObservedPredicted({ rows }: { rows: PredRow[] }) {
 								cx={sx(p.x)}
 								cy={sy(p.y)}
 								r={4}
-								fill="var(--ramp-2)"
+								fill="var(--chart-1)"
 								fillOpacity={0.85}
 								stroke="var(--ink-2)"
 								strokeWidth={1}

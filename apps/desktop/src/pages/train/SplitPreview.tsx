@@ -59,11 +59,11 @@ export function unitsText(units: unknown) {
 	return `${plural(u.count as number, "group")}, the largest ${plural(u.largest as number, "record")}`;
 }
 
-/** Partition fills, in the order train, validation, test: deep to pale on the project ramp. */
+/** Partition fills, in the order train, validation, test: the first three chart slots, which stay apart for every reader. */
 const fills: Record<string, string> = {
-	train: "bg-ramp-5",
-	validation: "bg-ramp-3",
-	test: "bg-ramp-1",
+	train: "bg-chart-1",
+	validation: "bg-chart-2",
+	test: "bg-chart-3",
 };
 
 /**

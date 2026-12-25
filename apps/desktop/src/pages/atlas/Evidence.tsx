@@ -90,7 +90,7 @@ function ExampleRecord({ example }: { example: EvidenceExample }) {
 				type="button"
 				aria-expanded={open}
 				onClick={() => setOpen(!open)}
-				className="-ml-1 inline-flex max-w-full items-center gap-1 rounded-xs px-1 font-mono text-xs text-chalk outline-none hover:bg-ink-3 focus-visible:ring-2 focus-visible:ring-ring/60"
+				className="-ml-1 inline-flex max-w-full items-center gap-1 rounded-xs px-1 font-mono text-xs text-chalk hover:bg-ink-3"
 			>
 				<ChevronRight
 					aria-hidden

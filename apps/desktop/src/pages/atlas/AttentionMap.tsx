@@ -146,8 +146,7 @@ export function AttentionMap({
 			type="button"
 			aria-label="Attention matrix cell selection"
 			className={cn(
-				"relative block aspect-square w-full cursor-crosshair overflow-hidden rounded-xs bg-ink p-0 outline-none",
-				"focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-offset-2 focus-visible:ring-offset-card",
+				"relative block aspect-square w-full cursor-crosshair overflow-hidden rounded-xs bg-ink p-0",
 				className,
 			)}
 			onClick={(e) => {

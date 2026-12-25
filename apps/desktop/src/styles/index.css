@@ -92,6 +92,9 @@
 	--color-ink-4: var(--ink-4);
 	--color-comp: var(--comp);
 	--color-chip: var(--chip);
+	--color-chip-hover: var(--chip-hover);
+	--color-fill: var(--fill);
+	--color-fill-hover: var(--fill-hover);
 	--color-bubble: var(--bubble);
 	--color-chalk: var(--chalk);
 	--color-paper: var(--paper);
@@ -242,9 +245,72 @@
 	color: var(--chalk);
 }
 
-/* The colour line as a fill, for data and active state. */
-@utility bg-ramp {
-	background-image: var(--ramp);
+/* The colour line as a fill, for data: low values nearest the surface, in both themes. */
+@utility bg-heat {
+	background-image: linear-gradient(
+		90deg,
+		var(--heat-1),
+		var(--heat-2),
+		var(--heat-3),
+		var(--heat-4),
+		var(--heat-5),
+		var(--heat-6)
+	);
+}
+
+/* What floats over the sheet: a card, a menu, a peek, a dialog. Its tone, and the fills that show on it. Its edge is part of the
+   shadow (`shadow-card`, `shadow-pop`), which forced colours take away: there it has a border. */
+@utility floating {
+	--fill: var(--chip);
+	--fill-hover: var(--chip-hover);
+	background-color: var(--comp);
+	color: var(--chalk);
+	@media (forced-colors: active) {
+		border: 1px solid CanvasText;
+	}
+}
+
+/* On and off have one look everywhere (docs/design/design-system.md, section 5.1). On: the selection wash and a 1 px ring in the
+   outline's tone. Off: no fill, and quieter words. An action has a fill and no ring, so that it is never taken for a toggle.
+   The weight is 500 in both, so that no word gets wider under the pointer. */
+@utility toggle-on {
+	background-color: var(--select-wash);
+	color: var(--chalk);
+	box-shadow: inset 0 0 0 1px var(--outline);
+	@media (forced-colors: active) {
+		outline: 2px solid Highlight;
+		outline-offset: -2px;
+		/* With focus it is wider, so that the one that is on and has focus shows both. */
+		:root:not([data-pointer])
+			&:is(:focus-visible, [data-focus-moved]:focus, :has(:focus-visible)) {
+			outline-width: 4px;
+			outline-offset: -4px;
+		}
+	}
+}
+@utility toggle-off {
+	color: var(--quiet);
+	&:hover {
+		background-color: var(--fill);
+		color: var(--chalk);
+	}
+}
+
+/* What is selected or in front in a list, a strip or a table: the wash, on the whole of it. */
+@utility selected {
+	background-color: var(--select-wash);
+	color: var(--chalk);
+	font-weight: 500;
+	@media (forced-colors: active) {
+		outline: 2px solid Highlight;
+		outline-offset: -2px;
+		/* With focus it is wider, so that the one that is on and has focus shows both. */
+		:root:not([data-pointer])
+			&:is(:focus-visible, [data-focus-moved]:focus, :has(:focus-visible)) {
+			outline-width: 4px;
+			outline-offset: -4px;
+		}
+	}
 }
 
 @utility sr-only-focusable {
