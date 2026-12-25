@@ -2,14 +2,15 @@
 //
 // Query: `project` (the project key; default alpha), `hosted` (the regions that have a view, comma separated, from sidebar,
 // inspector, dock and agent; default all), `canvas=start` (a canvas with no viewer, as Start has), `buttons=none` (a window whose
-// title bar the system draws above the page, as on Windows and Linux), `agent` (needs-you, working, finished or idle: what the
-// agent is doing; default needs-you), `requests` (2: two wait at once; long: a long one; hiding: one that hides what it does),
+// title bar the system draws above the page, as on Windows and Linux), `agent` (needs-you, working, finished, failed, stopped or
+// idle: what the agent is doing; default needs-you), `requests` (2: two wait at once; long: a long one; hiding: one that hides what it does),
 // `jobs` (how many run; default 2), `limits=none` (a session uses No limits), `notice=service` (the service has stopped),
 // `theme=light|dark`. The project's menu changes the
 // same things while the page runs. `window.shellDev` lets a test register and take away the views of a region.
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import type { MenuEntry } from "@/design-system/components";
+import { type MenuEntry, useAnnouncer } from "@/design-system/components";
 import { setThemePreference } from "@/design-system/theme";
 import { CanvasTitleRow } from "../context";
 import { Shell } from "../Shell";
@@ -17,6 +18,8 @@ import { createViewRegistry, type ViewRegion } from "../views";
 import {
 	type AgentState,
 	type Asks,
+	leadsOut,
+	type AgentStandInSession as Session,
 	StripStandIn,
 	useAgentStandIn,
 } from "./agentStandIn";
@@ -38,6 +41,8 @@ declare global {
 			show: (region: ViewRegion) => void;
 			/** Another request comes while one waits. */
 			ask: () => void;
+			/** The turn that runs ends, and not as Done. */
+			end: (how: "failed" | "interrupted") => void;
 		};
 	}
 }
@@ -50,7 +55,7 @@ const OPTIONS: Record<string, readonly string[] | null> = {
 	jobs: null,
 	canvas: ["start"],
 	buttons: ["none"],
-	agent: ["needs-you", "working", "finished", "failed", "idle"],
+	agent: ["needs-you", "working", "finished", "failed", "stopped", "idle"],
 	requests: ["1", "2", "long", "hiding"],
 	limits: ["none"],
 	notice: ["service"],
@@ -61,13 +66,20 @@ const AGENT_WORDS: Record<AgentState, string> = {
 	"needs-you": "Agent needs you",
 	working: "Agent working",
 	finished: "Agent finished",
-	failed: "Agent finished, the turn failed",
+	failed: "Agent failed",
+	stopped: "Agent stopped",
 	idle: "Agent idle",
 };
 
-/** What a stand-in command does: it leaves a trace for the tests. */
+/** What a stand-in command does where the frame does the rest: it leaves a trace for the tests. */
 const trace = (what: string) => () => {
 	document.body.dataset.standInAction = what;
+};
+/** What is waiting in the agent's half of the switch. */
+const ATTENTION: Partial<Record<AgentState, string>> = {
+	"needs-you": "a request is waiting",
+	finished: "a turn has ended",
+	failed: "a turn has failed",
 };
 
 export function ShellPage() {
@@ -94,7 +106,6 @@ export function ShellPage() {
 		(query.get("requests") as Asks | null) ?? "1",
 	);
 	const [jobs, setJobs] = useState(Number(query.get("jobs") ?? 2));
-	const [noLimits, setNoLimits] = useState(query.get("limits") === "none");
 	const [stopped, setStopped] = useState(query.get("notice") === "service");
 	const registry = useMemo(() => createViewRegistry(), []);
 	const [hosted] = useState(() => {
@@ -103,7 +114,8 @@ export function ShellPage() {
 			? ALL
 			: (asked.split(",").filter(Boolean) as ViewRegion[]);
 	});
-	const askMore = useRef(() => {});
+	const [announcer, say] = useAnnouncer();
+	const dev = useRef<Pick<Session, "askMore" | "end">>(null);
 	useEffect(() => {
 		const undo = new Map<ViewRegion, () => void>();
 		const show = (region: ViewRegion) => {
@@ -115,7 +127,12 @@ export function ShellPage() {
 			undo.delete(region);
 		};
 		for (const region of hosted) show(region);
-		window.shellDev = { hide, show, ask: () => askMore.current() };
+		window.shellDev = {
+			hide,
+			show,
+			ask: () => dev.current?.askMore(),
+			end: (how) => dev.current?.end(how),
+		};
 		return () => {
 			for (const region of [...undo.keys()]) hide(region);
 			delete window.shellDev;
@@ -127,11 +144,13 @@ export function ShellPage() {
 	const session = useAgentStandIn({
 		state: agent,
 		onState: setAgent,
-		noLimits,
+		limits: query.get("limits") === "none" ? "full" : "project",
 		asks,
 		tabs: names,
+		say,
 	});
-	askMore.current = session.askMore;
+	const { noLimits } = session;
+	dev.current = session;
 	const projectMenu: MenuEntry[] = [
 		{ type: "heading", id: "h-project", label: "Stand-in projects" },
 		...["alpha", "beta"].map(
@@ -181,7 +200,7 @@ export function ShellPage() {
 			id: "limits",
 			label: "No limits",
 			checked: noLimits,
-			onCheckedChange: setNoLimits,
+			onCheckedChange: session.setNoLimits,
 		},
 		{
 			type: "check",
@@ -200,8 +219,8 @@ export function ShellPage() {
 					projectKey={project}
 					registry={registry}
 					project={{ name: `Stand-in ${project}`, menu: projectMenu }}
-					onNewSession={trace("new session")}
-					onSettings={trace("settings")}
+					onNewSession={leadsOut("New session", "a new session opens here")}
+					onSettings={leadsOut("Settings", "Settings open here")}
 					palette={RESOURCES.map((item) => ({
 						id: item.id,
 						group: "Data",
@@ -223,9 +242,7 @@ export function ShellPage() {
 						)
 					}
 					composerStrip={<StripStandIn session={session} />}
-					agentStatus={
-						agent === "idle" ? null : agent === "failed" ? "finished" : agent
-					}
+					agentStatus={agent === "idle" ? null : agent}
 					noLimits={
 						noLimits ? { session: "Agent 1", onOpen: trace("no limits") } : null
 					}
@@ -241,16 +258,19 @@ export function ShellPage() {
 								}
 							: null
 					}
-					attention={
-						agent === "needs-you"
-							? { agent: "a request is waiting" }
-							: agent === "finished" || agent === "failed"
-								? { agent: "a turn has ended" }
-								: undefined
-					}
+					attention={ATTENTION[agent] ? { agent: ATTENTION[agent] } : undefined}
 					windowButtons={buttons}
 				/>
 				{buttons && <WindowButtons />}
+				{announcer}
+				{/* Under the title row, over the canvas: away from the composer and from the answers of a request. */}
+				<Toaster
+					position="top-center"
+					offset={{ top: 56 }}
+					mobileOffset={{ top: 56 }}
+					visibleToasts={1}
+					duration={2500}
+				/>
 			</StandInState>
 		</TooltipProvider>
 	);

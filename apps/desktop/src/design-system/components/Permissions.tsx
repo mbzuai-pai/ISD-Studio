@@ -1,0 +1,198 @@
+// "Permissions of this session…" (docs/design/workspace-interaction.md, section 4): what the agent may do without asking, each
+// approval that lasts for the session with a way to take it back, and what the agent can reach in the workspace. It is a popover
+// with a heading and not a menu, so that every line in it can be read with the keyboard; focus begins at the heading.
+//
+// The popover belongs to what opened it, which may be an entry of a menu that has gone by then: the host gives it the control that
+// stands there, and focus goes back to that.
+import * as PopoverPrimitive from "@radix-ui/react-popover";
+import { type ReactNode, type RefObject, useId, useRef } from "react";
+import { growingButton } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import { focusAfterRemoval } from "../focus";
+import { AgentText, firstLine } from "./AgentText";
+import { usePortalContainer } from "./portal";
+import { Switch } from "./Switch";
+
+export type SessionApproval = {
+	id: string;
+	/** The exact command, as the card had it. */
+	command: string;
+	/** What it covers, in the card's words, with the folder: "Exactly this command, started in the project folder, …". */
+	covers: string;
+	/** When it was given: "14:02". */
+	when: string;
+	/** Takes effect at once. */
+	onRevoke: () => void;
+};
+
+export type PermissionListProps = {
+	/** The limits the session has now: their label, and the strings that say all of it. */
+	limits: { label: string; says: readonly string[] };
+	approved: readonly SessionApproval[];
+	/** What the agent can reach in the workspace: the view's switch and Studio's tools. */
+	workspace: readonly {
+		id: string;
+		label: string;
+		note: string;
+		on: boolean;
+		onChange: (on: boolean) => void;
+	}[];
+};
+
+const part = "mt-3.5 border-line-2 border-t pt-3";
+const head = "text-sm font-medium";
+
+/** The list itself, under a heading that takes focus. */
+export function PermissionList({
+	limits,
+	approved,
+	workspace,
+	headingId,
+}: PermissionListProps & { headingId?: string }) {
+	const own = useId();
+	const id = headingId ?? own;
+	const heading = useRef<HTMLHeadingElement>(null);
+	const list = useRef<HTMLUListElement>(null);
+	return (
+		<section
+			aria-labelledby={id}
+			data-slot="permission-list"
+			className="text-sm"
+		>
+			<h2
+				ref={heading}
+				id={id}
+				tabIndex={-1}
+				data-card-heading
+				className="text-base font-semibold"
+			>
+				Permissions of this session
+			</h2>
+			<div className="mt-2.5">
+				<h3 className={head}>Without asking: {limits.label}</h3>
+				{limits.says.map((text) => (
+					<p key={text} className="mt-1 text-quiet">
+						{text}
+					</p>
+				))}
+			</div>
+			<div className={part}>
+				<h3 className={head}>Approved for this session</h3>
+				{approved.length === 0 ? (
+					<p className="mt-1 text-quiet">
+						Nothing. What you allow for this session is listed here.
+					</p>
+				) : (
+					<ul ref={list} className="mt-1.5 grid gap-3">
+						{approved.map((one, at) => (
+							<li key={one.id}>
+								<pre className="max-h-32 overflow-y-auto whitespace-pre-wrap break-words rounded-md bg-fill px-2.5 py-1.5 font-mono text-xs/[18px] forced-colors:border">
+									<AgentText>{one.command}</AgentText>
+								</pre>
+								<div className="mt-1 flex items-start gap-2">
+									<p className="min-w-0 flex-1 text-quiet">
+										{one.covers} Allowed at {one.when}.
+									</p>
+									<button
+										type="button"
+										data-revoke
+										aria-label={`Revoke: ${firstLine(one.command)}`}
+										onClick={() => {
+											one.onRevoke();
+											// Its button goes with it: on to the next one, else the previous one, else the heading.
+											requestAnimationFrame(() => {
+												if (heading.current)
+													focusAfterRemoval(
+														[
+															...(list.current?.querySelectorAll<HTMLElement>(
+																"[data-revoke]",
+															) ?? []),
+														],
+														at,
+														heading.current,
+													);
+											});
+										}}
+										className={growingButton({ size: "sm" })}
+									>
+										Revoke
+									</button>
+								</div>
+							</li>
+						))}
+					</ul>
+				)}
+			</div>
+			<div className={part}>
+				<h3 className={head}>Workspace access</h3>
+				{workspace.map(({ id: key, label, note, on, onChange }) => (
+					<div key={key} className="mt-1.5 flex items-start gap-2.5">
+						<Switch label={label} on={on} onChange={onChange} />
+						<div className="min-w-0 flex-1">
+							<p aria-hidden>{label}</p>
+							<p className="mt-0.5 text-quiet">{note}</p>
+						</div>
+					</div>
+				))}
+			</div>
+			<p className={cn(part, "text-quiet")}>
+				An allowed command could still do more than it says.
+			</p>
+		</section>
+	);
+}
+
+/** The list in its popover, at the control that `anchor` finds: what opened it, or what stands there now. */
+export function PermissionPopover({
+	open,
+	onOpenChange,
+	anchor,
+	children,
+	...list
+}: PermissionListProps & {
+	open: boolean;
+	onOpenChange: (open: boolean) => void;
+	anchor: () => HTMLElement | null;
+	children?: ReactNode;
+}) {
+	const id = useId();
+	const container = usePortalContainer();
+	const at = useRef({
+		getBoundingClientRect: () =>
+			anchor()?.getBoundingClientRect() ?? new DOMRect(),
+	});
+	at.current.getBoundingClientRect = () =>
+		anchor()?.getBoundingClientRect() ?? new DOMRect();
+	return (
+		<PopoverPrimitive.Root open={open} onOpenChange={onOpenChange}>
+			{children}
+			<PopoverPrimitive.Anchor
+				virtualRef={at as RefObject<{ getBoundingClientRect(): DOMRect }>}
+			/>
+			<PopoverPrimitive.Portal container={container}>
+				<PopoverPrimitive.Content
+					aria-labelledby={id}
+					data-slot="permission-popover"
+					data-card
+					side="top"
+					align="start"
+					sideOffset={6}
+					collisionPadding={8}
+					onOpenAutoFocus={(event) => {
+						event.preventDefault();
+						document.getElementById(id)?.focus({ preventScroll: true });
+					}}
+					onCloseAutoFocus={(event) => {
+						event.preventDefault();
+						// Whoever has pressed somewhere else is there.
+						const now = document.activeElement;
+						if (!now || now === document.body) anchor()?.focus();
+					}}
+					className="z-50 floating max-h-(--radix-popover-content-available-height) w-[min(380px,calc(100vw-16px))] overflow-y-auto overscroll-contain rounded-xl px-4 py-3.5 shadow-pop"
+				>
+					<PermissionList {...list} headingId={id} />
+				</PopoverPrimitive.Content>
+			</PopoverPrimitive.Portal>
+		</PopoverPrimitive.Root>
+	);
+}

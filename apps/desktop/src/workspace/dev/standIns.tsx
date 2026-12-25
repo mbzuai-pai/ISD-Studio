@@ -25,6 +25,7 @@ import {
 	AgentPanelStandIn,
 	type AgentStandInSession,
 	type AgentState,
+	leadsOut,
 } from "./agentStandIn";
 
 /** A small control, 28 px high: the size a viewer's bar and a selection bar hold. */
@@ -195,6 +196,7 @@ function useOpening() {
 
 function SessionsStandIn() {
 	const { agent } = useStandIns();
+	const { openAgentAt } = useShell();
 	return (
 		<SidebarList
 			label="Sessions"
@@ -211,7 +213,9 @@ function SessionsStandIn() {
 								? "working"
 								: undefined,
 					onSelect: () => {
+						// It is in the panel already: the panel comes, with the person in it.
 						document.body.dataset.standInAction = "session";
+						openAgentAt("composer");
 					},
 				},
 				{
@@ -221,9 +225,7 @@ function SessionsStandIn() {
 					value: "1 d",
 					description: "Last used on 24 December 2026",
 					menu: rowMenu("session"),
-					onSelect: () => {
-						document.body.dataset.standInAction = "session";
-					},
+					onSelect: leadsOut("Session", "the other session opens here"),
 				},
 			]}
 		/>
@@ -390,6 +392,7 @@ export function CanvasStandIn() {
 					selectedId={tabs.front}
 					onSelect={tabs.select}
 					onClose={({ tabs: gone }) => tabs.close(gone.map((tab) => tab.id))}
+					panelId={() => VIEWER}
 				/>
 			</CanvasTitleRow>
 			{front ? (
@@ -403,12 +406,18 @@ export function CanvasStandIn() {
 	);
 }
 
+/** What the canvas's tabs control: one viewer, for the tab in front. */
+const VIEWER = "stand-in-viewer";
+
 /** One stand-in viewer: a bar, a body that holds the inspector, and a selection bar. */
 function ViewerStandIn({ name }: { name: string }) {
 	const { shown, resetLayout } = useShell();
 	const { session } = useStandIns();
 	return (
 		<div
+			id={VIEWER}
+			role="tabpanel"
+			aria-label={name}
 			data-stand-in="Viewer"
 			data-canvas-short={shown.canvas.short || undefined}
 			className="flex min-h-0 flex-1 flex-col"

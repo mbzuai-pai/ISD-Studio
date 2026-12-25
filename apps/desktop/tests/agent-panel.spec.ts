@@ -185,7 +185,7 @@ test.describe("the tray", () => {
 		page,
 	}) => {
 		await openShell(page, { ...WIDE, agent: "finished" });
-		await button(page, "Keep this range").click();
+		await button(page, "Keep this selection").click();
 		await select(page);
 		await expect(chips(page)).toHaveText(["RNA-001 Stem 3"]);
 		await button(page, "Use RNA-001:12 instead").click();
@@ -313,6 +313,9 @@ test.describe("the tray", () => {
 		});
 		expect((await boxOf(region(page, "agent"))).width).toBeLessThan(345);
 		await expect(chips(page)).toHaveCount(1);
+		// A name that is longer than the row has room for.
+		for (let i = 0; i < 3; i++) await select(page);
+		await expect(chips(page)).toHaveText(["RNA-004 Pseudoknot 1"]);
 		const [chip, tray] = [
 			await boxOf(chips(page)),
 			await boxOf(slot(page, "composer-tray")),
@@ -323,7 +326,9 @@ test.describe("the tray", () => {
 				.locator(".truncate")
 				.evaluate((el) => el.scrollWidth > el.clientWidth),
 		).toBe(true);
-		await expect(button(page, "Keep this range")).toBeInViewport({ ratio: 1 });
+		await expect(button(page, "Keep this selection")).toBeInViewport({
+			ratio: 1,
+		});
 		// "Your view" without its count, which stays in the name.
 		expect(await words()).toBe("Your view");
 		await expect(view).toHaveAccessibleName("Your view · 2 tabs");
@@ -662,13 +667,13 @@ test.describe("a request", () => {
 		);
 	});
 
-	test("an answer for the session shows on the preset's button", async ({
+	test("an answer for the session shows on the limits' button", async ({
 		page,
 	}) => {
 		await openShell(page, WIDE);
 		await button(page, "Allow for this session").click();
 		await expect(
-			button(page, "Preset: Work in this project · 1 command without limits"),
+			button(page, "Limits: Work in this project · 1 command without limits"),
 		).toBeVisible();
 	});
 });
@@ -797,30 +802,32 @@ test.describe("the panel's height", () => {
 			await expect(part).toBeInViewport({ ratio: 1 });
 	});
 
-	test("in a low panel the composer is one row with Stop, Send and the shield, and shows its chips while it has focus", async ({
-		page,
-	}) => {
-		await openShell(page, { width: 720, height: 450, agent: "working" });
-		await page.keyboard.press(`${MOD}+Shift+A`);
-		await page.evaluate(() => (document.activeElement as HTMLElement).blur());
-		const card = slot(page, "composer");
-		const low = await boxOf(card);
-		expect(low.height).toBeLessThanOrEqual(48);
-		await expect(chips(page)).toHaveCount(0);
-		for (const name of ["Stop", "Send", "Preset: Work in this project"])
-			await expect(button(page, name)).toBeInViewport({ ratio: 1 });
-		await messageField(page).click();
-		await expect(chips(page)).toHaveCount(1);
-		// A press on what shows then does not put it away.
-		await button(page, "Keep this range").click();
-		await expect(chips(page)).toHaveCount(1);
-		await expect(button(page, "Keep this range")).toHaveAttribute(
-			"aria-pressed",
-			"true",
-		);
-		const now = await boxOf(card);
-		expect(now.y + now.height).toBe(low.y + low.height);
-	});
+	test(
+		"in a low panel the composer is one row with " +
+			", Stop and Send, and shows its chips while it has focus",
+		async ({ page }) => {
+			await openShell(page, { width: 720, height: 450, agent: "working" });
+			await page.keyboard.press(`${MOD}+Shift+A`);
+			await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+			const card = slot(page, "composer");
+			const low = await boxOf(card);
+			expect(low.height).toBeLessThanOrEqual(48);
+			await expect(chips(page)).toHaveCount(0);
+			for (const name of ["Attach, model and limits", "Stop", "Send"])
+				await expect(button(page, name)).toBeInViewport({ ratio: 1 });
+			await messageField(page).click();
+			await expect(chips(page)).toHaveCount(1);
+			// A press on what shows then does not put it away.
+			await button(page, "Keep this selection").click();
+			await expect(chips(page)).toHaveCount(1);
+			await expect(button(page, "Keep this selection")).toHaveAttribute(
+				"aria-pressed",
+				"true",
+			);
+			const now = await boxOf(card);
+			expect(now.y + now.height).toBe(low.y + low.height);
+		},
+	);
 
 	test("what is written changes neither the request nor how the panel gives way", async ({
 		page,
@@ -965,7 +972,7 @@ test.describe("the turns", () => {
 	const line = (page: Page, n: number) =>
 		slot(page, "activity-group").nth(n).getByRole("button").first();
 
-	test("every group is one line, also while a request waits and with a failure in it, which the line counts", async ({
+	test("every group is one line, also with a failure in it, which the line counts; what is asked has none until it is answered", async ({
 		page,
 	}) => {
 		await openShell(page, WIDE);
@@ -977,8 +984,9 @@ test.describe("the turns", () => {
 		await expect(line(page, 1).locator("svg").first()).toHaveClass(
 			/triangle-alert/,
 		);
-		await expect(line(page, 2)).toHaveText("Asks to run 1 command");
-		for (const n of [0, 1, 2])
+		// What is asked is in the card, and the live line says that it waits: the group comes with the answer.
+		await expect(slot(page, "activity-group")).toHaveCount(2);
+		for (const n of [0, 1])
 			await expect(line(page, n)).toHaveAttribute("aria-expanded", "false");
 		await line(page, 1).click();
 		await button(page, "Output").click();
@@ -991,7 +999,9 @@ test.describe("the turns", () => {
 		page,
 	}) => {
 		await openShell(page, { ...WIDE, agent: "failed" });
-		await expect(slot(page, "turn-summary").last()).toContainText("Failed · ");
+		await expect(slot(page, "turn-summary").last()).toContainText(
+			"Failed: stream disconnected before completion · ",
+		);
 		// The turn before; one with a failure after which it went on; and the last thing that it did.
 		await expect(line(page, 0)).toHaveAttribute("aria-expanded", "false");
 		await expect(line(page, 1)).toContainText("1 failed");
@@ -1030,14 +1040,14 @@ test.describe("the turns", () => {
 			expect(inDanger).toEqual(["glyph", "1 failed", "glyph", "failed"]);
 		});
 
-	test("a row that nobody was asked about names the preset only where the session has another one now", async ({
+	test("a row that nobody was asked about names the limits of then only where the session has others now", async ({
 		page,
 	}) => {
 		for (const [limits, how] of [
-			[undefined, "Not asked: within the preset's limits"],
+			[undefined, "Not asked: within this session's limits"],
 			[
 				"none",
-				"Not asked: within the preset's limits (preset Work in this project)",
+				"Not asked: within the limits this session had then (Work in this project)",
 			],
 		] as const) {
 			await openShell(page, { ...WIDE, limits });

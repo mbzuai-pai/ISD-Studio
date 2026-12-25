@@ -184,7 +184,7 @@ test.describe("reference chips and peeks", () => {
 		});
 		const shell = (button: Locator) =>
 			button.locator('xpath=ancestor::*[@data-slot="ref-chip"]');
-		const pin = chips.getByRole("button", { name: "Keep this range" });
+		const pin = chips.getByRole("button", { name: "Keep this selection" });
 		// The glyph that says it follows: another one than the kind's, which the kept chip has.
 		const glyph = (button: Locator) =>
 			button.locator("svg").first().getAttribute("class");
@@ -211,7 +211,7 @@ test.describe("reference chips and peeks", () => {
 		// One name for the pin, in both states, and its state in aria-pressed; the glyph is filled while it keeps.
 		await expect(pin).toHaveAttribute("aria-pressed", "true");
 		await expect(
-			chips.getByRole("button", { name: "Keep this range", exact: true }),
+			chips.getByRole("button", { name: "Keep this selection", exact: true }),
 		).toHaveCount(1);
 		expect(await filled()).not.toBe("none");
 		// Its remove button names the range, not the words that are gone.
@@ -229,11 +229,11 @@ test.describe("reference chips and peeks", () => {
 	test("the pin and the remove button are 4 px apart", async ({ page }) => {
 		await openGallery(page);
 		const chips = section(page, DARK, "Reference chips");
-		const chip = chips
-			.locator('[data-slot="ref-chip"]')
-			.filter({ has: page.getByRole("button", { name: "Keep this range" }) });
+		const chip = chips.locator('[data-slot="ref-chip"]').filter({
+			has: page.getByRole("button", { name: "Keep this selection" }),
+		});
 		const [pin, remove] = await Promise.all([
-			chip.getByRole("button", { name: "Keep this range" }).boundingBox(),
+			chip.getByRole("button", { name: "Keep this selection" }).boundingBox(),
 			chip.getByRole("button", { name: /^Remove / }).boundingBox(),
 		]);
 		expect(pin && remove).toBeTruthy();

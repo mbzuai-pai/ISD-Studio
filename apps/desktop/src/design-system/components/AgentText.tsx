@@ -9,6 +9,7 @@ import { Fragment } from "react";
  * the soft hyphen, tags, fillers, selectors. Line and paragraph separators end a line in some places and not in others.
  */
 const HIDDEN = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2028\u2029]/u;
+const PICTURE = /\p{Extended_Pictographic}$/u;
 /** What a tab and the end of a line do is seen. */
 const SEEN = new Set(["\n", "\t"]);
 
@@ -21,8 +22,12 @@ function pieces(text: string): Piece[] {
 	const all: Piece[] = [];
 	let at = 0;
 	for (const character of text.replace(/\r\n/g, "\n")) {
-		const hidden = HIDDEN.test(character) && !SEEN.has(character);
 		const last = all.at(-1);
+		const hidden =
+			HIDDEN.test(character) &&
+			!SEEN.has(character) &&
+			// The selector that makes a sign a picture belongs to the sign before it.
+			!(character === "\ufe0f" && last && PICTURE.test(last.text));
 		if (last && !hidden && !last.hidden) last.text += character;
 		else all.push({ at, text: character, hidden });
 		at += character.length;
@@ -36,9 +41,11 @@ export const agentWords = (text: string) =>
 		.map((piece) => (piece.hidden ? nameOf(piece.text) : piece.text))
 		.join("");
 
-/** The first line of a command, for a place that has one line. */
-export const firstLine = (command: string) =>
-	agentWords(command.split("\n")[0]);
+/** The first line of a command, for a place that has one line: "python analysis/embed.py …" where more follows. */
+export function firstLine(command: string) {
+	const [first, ...rest] = agentWords(command.trim()).split("\n");
+	return rest.length > 0 ? `${first.replace(/\s*\\?$/, "")} …` : first;
+}
 
 /** In one paragraph: whoever writes the text does not decide where a line of the card begins. */
 export const inOneParagraph = (text: string) =>

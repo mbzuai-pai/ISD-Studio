@@ -290,7 +290,7 @@ test("No limits is a button: it says in a sentence whose commands, and opens the
 			.toBe("no limits");
 		// It leads to the button that says it in the panel, and changes it.
 		await expect(
-			region(page, "agent").getByRole("button", { name: "Preset: No limits" }),
+			region(page, "agent").getByRole("button", { name: "Limits: No limits" }),
 		).toBeFocused();
 	}
 });

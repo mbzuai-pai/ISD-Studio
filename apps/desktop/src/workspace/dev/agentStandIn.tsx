@@ -11,6 +11,7 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { toast } from "@/components/ui/sonner";
 import {
 	ActivityGroup,
 	type ActivityRowProps,
@@ -18,11 +19,13 @@ import {
 	AnswerRecord,
 	ArtifactCard,
 	Composer,
+	type ComposerLine,
 	ComposerStrip,
 	ContextTray,
 	Conversation,
 	EmptyConversation,
 	FirstMessageNotice,
+	firstLine,
 	LiveLine,
 	lastWrong,
 	type MenuEntry,
@@ -35,28 +38,74 @@ import {
 	type RequestAnswer,
 	RequestCard,
 	TurnSummary,
+	turnTime,
+	WithdrawnMessage,
 	withinLimits,
 } from "@/design-system/components";
 import { useShell } from "../context";
 import type { AgentStatus } from "../TitleRow";
 
-export type AgentState = AgentStatus | "failed" | "idle";
+export type AgentState = AgentStatus | "idle";
 
 const SESSION = "Agent 1";
 const WITHOUT_LIMITS =
-	"to run without the preset's limits: it can change any file and use the network";
+	"to run without this session's limits: it can change any file and use the network";
 
 const FOR_THIS_SESSION =
-	"“For this session”: exactly this command, each time without the session's limits, until the session ends or you revoke it.";
+	"“For this session”: exactly this command, each time without this session's limits, until the session ends or you revoke it.";
 const FOLDER = "/data/riboswitch-study";
 
-/** The strings of the preset "Work in this project" for Codex, word for word (workspace interaction, section 4). */
-const PROJECT_PRESET =
-	"The agent reads, writes and runs commands inside the project folder without asking; its commands can also read files outside it and write to this session's temporary folder. It asks before writing anywhere else, and before running a command without the preset's limits.";
+/**
+ * What a session may do without asking, from the strictest to none: the label, the short line of the menu, and the string that says
+ * all of it for Codex, word for word (workspace interaction, section 4).
+ */
+export type LimitsId = "read-only" | "ask" | "project" | "full";
+export const LIMITS: readonly {
+	id: LimitsId;
+	label: string;
+	line: string;
+	says: string;
+}[] = [
+	{
+		id: "read-only",
+		label: "Read only",
+		line: "Changes nothing and asks nothing: what it may not do is refused.",
+		says: "The agent reads files and runs commands, which cannot change files but can read files outside the project folder. It asks nothing: what it may not do is refused.",
+	},
+	{
+		id: "ask",
+		label: "Ask first",
+		line: "Runs commands that cannot change files. Asks before it changes one.",
+		says: "The agent reads files and runs commands without asking; its commands cannot change files, but can read files outside the project folder. It asks before changing a file, and before running a command without this session's limits.",
+	},
+	{
+		id: "project",
+		label: "Work in this project",
+		line: "Changes files and runs commands in the project folder without asking. Asks before it writes elsewhere.",
+		says: "The agent reads, writes and runs commands inside the project folder without asking; its commands can also read files outside it and write to this session's temporary folder. It asks before writing anywhere else, and before running a command without this session's limits.",
+	},
+	{
+		id: "full",
+		label: "No limits",
+		line: "Nothing is confined and nothing asks: the agent can do whatever your account can.",
+		says: "Nothing is confined and nothing asks: the agent can do whatever your account can.",
+	},
+];
+const limitsOf = (id: LimitsId) =>
+	LIMITS.find((one) => one.id === id) as (typeof LIMITS)[number];
+const strictness = (id: LimitsId) => LIMITS.findIndex((one) => one.id === id);
 const NETWORK_OFF = "Its commands cannot use the network.";
-const PROJECT = "Work in this project";
-const NO_LIMITS =
-	"Nothing is confined and nothing asks: the agent can do whatever your account can.";
+const PROJECT = limitsOf("project").label;
+/** What an approval for the session covers, where the card is not there to say the folder. */
+const COVERS =
+	"Exactly this command, started in the project folder, each time without this session's limits.";
+/** What leads out of this piece says so, and leaves a trace for the tests. */
+export const leadsOut =
+	(what: string, words = `${what} opens here`) =>
+	() => {
+		document.body.dataset.standInAction = what.toLowerCase();
+		toast(`Stand-in: ${words}`);
+	};
 
 type Chip = RefChipProps & { id: string };
 type Words = { text: string; chips: Chip[] };
@@ -85,7 +134,7 @@ type Turn = {
 	at: string;
 	words: Words;
 	parts: Part[];
-	state: "running" | "waiting" | "done" | "stopped" | "failed";
+	state: "running" | "waiting" | "done" | "stopped" | "failed" | "interrupted";
 	/** What it does now, while it runs. */
 	action?: string;
 	/** When the state began, for a turn that the person started; one that was there from the start has a clock that stands. */
@@ -100,15 +149,52 @@ const SELECTIONS: Chip[] = [
 	{ id: "stem-3", kind: "region", label: "RNA-001 Stem 3" },
 	{ id: "base-12", kind: "residue", label: "RNA-001", range: "12" },
 	{ id: "loop-2", kind: "region", label: "RNA-004 Loop 2" },
+	{ id: "knot-1", kind: "region", label: "RNA-004 Pseudoknot 1" },
+	{ id: "part", kind: "region", label: "RNA-007", range: "20–31" },
+	{ id: "end", kind: "region", label: "RNA-009", range: "1–8" },
 ];
-const peekOf = (chip: Chip): RefChipProps["peek"] => ({
-	kind: chip.kind,
-	name: chip.range ? `${chip.label}:${chip.range}` : chip.label,
-	version: "v1",
-	note: "Sent as a reference. The agent reads it through Studio, and each read is shown.",
-});
+/** What tells one of them from another: where it is, how long, and which bases. */
+const FACTS: Record<
+	string,
+	[positions: string, length: string, bases: string]
+> = {
+	"RNA-001 Stem 3": ["38–42 and 58–62", "5 pairs, 10 nt", "GCGAU · AUCGC"],
+	"RNA-001:12": ["12", "1 nt", "G"],
+	"RNA-004 Loop 2": ["27–33", "7 nt", "CUUGAAU"],
+	"RNA-004 Pseudoknot 1": [
+		"1–6 and 66–71",
+		"6 pairs, 12 nt",
+		"GGCUAC · GUAGCC",
+	],
+	"RNA-007:20–31": ["20–31", "12 nt", "AUGGCAUUCGAA"],
+	"RNA-009:1–8": ["1–8", "8 nt", "GGAUCCUA"],
+};
+const peekOf = (chip: Chip): RefChipProps["peek"] => {
+	const facts = FACTS[nameOf(chip)];
+	return {
+		kind: chip.kind,
+		name: nameOf(chip),
+		version: "v1",
+		facts: facts && [
+			{
+				name: facts[0].includes("–") ? "Positions" : "Position",
+				value: facts[0],
+			},
+			{ name: "Length", value: facts[1] },
+			{
+				name: facts[2].length > 1 ? "Sequence" : "Base",
+				value: facts[2],
+				mono: true,
+			},
+		],
+		note: "Sent as a reference. The agent reads it through Studio, and each read is shown.",
+	};
+};
 const nameOf = (chip: Chip) =>
 	chip.range ? `${chip.label}:${chip.range}` : chip.label;
+/** The same thing at the same version. */
+const same = (a: Chip, b: Chip) =>
+	nameOf(a) === nameOf(b) && a.version === b.version;
 
 const pip: Request = {
 	id: "pip",
@@ -223,7 +309,7 @@ const earlierTurn: Turn = {
 			id: "read",
 			text: "Read 1 item: riboswitch-set.csv (412 records). It went to OpenAI.",
 		},
-		{ id: "time", text: "Worked 24 s · waited for you 0 s" },
+		{ id: "time", text: turnTime(24, 0) },
 	],
 };
 
@@ -304,7 +390,7 @@ const summaryOf = (
 		? [
 				{
 					id: "limits",
-					text: `${ran - failed} ${ran - failed === 1 ? "command" : "commands"} ran without the preset's limits: what ${ran - failed === 1 ? "it" : "they"} read, wrote and reached is not limited and not listed`,
+					text: `${ran - failed} ${ran - failed === 1 ? "command" : "commands"} ran without this session's limits: what ${ran - failed === 1 ? "it" : "they"} read, wrote and reached is not limited and not listed`,
 				},
 			]
 		: []),
@@ -312,7 +398,7 @@ const summaryOf = (
 		id: "read",
 		text: "Read 2 items: riboswitch-set.csv (412 records), your view. They went to OpenAI.",
 	},
-	{ id: "time", text: "Worked 1 min 12 s · waited for you 40 s" },
+	{ id: "time", text: turnTime(72, 40) },
 ];
 
 /** What waits: one request, two at once, one that is long, or one that hides what it does. */
@@ -358,6 +444,19 @@ function start(state: AgentState, asks: Asks) {
 				],
 				requests: [],
 			};
+		case "stopped":
+			return {
+				turns: [
+					earlierTurn,
+					{
+						...question,
+						state: "stopped" as const,
+						ended: "Stopped by you · 07:12",
+						summary: summaryOf(1, 0, false),
+					},
+				],
+				requests: [],
+			};
 		case "failed":
 			return {
 				turns: [
@@ -366,7 +465,7 @@ function start(state: AgentState, asks: Asks) {
 						...question,
 						parts: [...question.parts, triedAgain],
 						state: "failed" as const,
-						ended: "Failed · 07:12: Codex stopped and could not go on",
+						ended: ENDS.failed.words("07:12"),
 						summary: summaryOf(2, 0, false, 2),
 					},
 				],
@@ -384,19 +483,49 @@ const time = () =>
 const clockOf = (ms: number) =>
 	`${Math.floor(ms / 60_000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
 
+const sentence = (words: string) => (/[.…]$/.test(words) ? words : `${words}.`);
+
+/** The error in the runtime's own words, as Studio passes it on. */
+const RUNTIME_ERROR = "stream disconnected before completion";
+/** What is said of a turn that does not end as Done, in the turn, in the record of a request that waited, and at the draft. */
+const ENDS = {
+	stopped: {
+		words: (at: string) => `Stopped by you · ${at}`,
+		record: "Cancelled: you stopped the turn",
+		told: "Stopped by you",
+		notSent: "Not sent: the turn was stopped",
+	},
+	failed: {
+		words: (at: string) => `Failed: ${RUNTIME_ERROR} · ${at}`,
+		record: "Closed: the turn ended before you answered",
+		told: `Failed: ${RUNTIME_ERROR}`,
+		notSent: "Not sent: the turn failed",
+	},
+	interrupted: {
+		words: (at: string) => `Interrupted: the runtime stopped · ${at}`,
+		record: "Closed: the turn ended before you answered",
+		told: "Interrupted: the runtime stopped",
+		notSent: "Not sent: the turn was interrupted",
+	},
+} as const;
+
 /** The session, which the panel, the strip at the canvas's foot and the page's menu share. */
 export function useAgentStandIn({
 	state,
 	onState,
-	noLimits,
+	limits: atFirst,
 	asks,
 	tabs,
+	say,
 }: {
 	state: AgentState;
 	onState: (state: AgentState) => void;
-	noLimits: boolean;
+	/** The limits it begins with. */
+	limits: LimitsId;
 	asks: Asks;
 	tabs: readonly string[];
+	/** Tells assistive technology. */
+	say: (words: string) => void;
 }) {
 	const [{ turns, requests }, setSession] = useState<{
 		turns: Turn[];
@@ -409,9 +538,22 @@ export function useAgentStandIn({
 	]);
 	const [offer, setOffer] = useState<{ why: string; chip: Chip } | null>(null);
 	const [view, setView] = useState(true);
-	const [model, setModel] = useState("gpt-5.5");
-	const [approved, setApproved] = useState(0);
+	/** The limits and the model of the turn that runs, or of the next one while none does; and what is chosen for the one after. */
+	const [runs, setRuns] = useState<{ limits: LimitsId; model: string }>({
+		limits: atFirst,
+		model: "gpt-5.5",
+	});
+	const [chosen, setChosen] = useState<Partial<typeof runs>>({});
+	const [approvals, setApprovals] = useState<
+		{ id: string; command: string; when: string }[]
+	>([]);
 	const [heldMessage, setHeld] = useState<Words | null>(null);
+	/** A held message that the person took back, until they write the next one. */
+	const [withdrawn, setWithdrawn] = useState<Words | null>(null);
+	/** What was held came back, because the turn did not end as Done. */
+	const [notSent, setNotSent] = useState<string | null>(null);
+	/** A chip that the person took out of the message. */
+	const [takenOut, setTakenOut] = useState<Chip | null>(null);
 	const [selected, setSelected] = useState(0);
 	const [added, setAdded] = useState(0);
 	const seq = useRef(0);
@@ -438,6 +580,8 @@ export function useAgentStandIn({
 		setSession(start(state, asks));
 		setAt(0);
 		setHeld(null);
+		setWithdrawn(null);
+		setNotSent(null);
 	}
 	const tell = (next: AgentState) => {
 		own.current = next;
@@ -458,7 +602,25 @@ export function useAgentStandIn({
 			requests: requests ? requests(before.requests) : before.requests,
 		}));
 
+	/** From here on what was chosen counts. */
+	const apply = () => {
+		setRuns((before) => ({ ...before, ...chosen }));
+		setChosen({});
+	};
+	const choose = (what: Partial<typeof runs>) => {
+		if (!busy) return setRuns((before) => ({ ...before, ...what }));
+		// What the running turn has already is no change.
+		setChosen((before) => {
+			const next = { ...before, ...what };
+			if (next.limits === runs.limits) delete next.limits;
+			if (next.model === runs.model) delete next.model;
+			return next;
+		});
+	};
+
 	const begin = (words: Words) => {
+		apply();
+		setWithdrawn(null);
 		setSession((before) => ({
 			turns: [
 				...before.turns,
@@ -518,7 +680,17 @@ export function useAgentStandIn({
 			);
 			setAt(0);
 			tell("needs-you");
+			asked(pip);
 		});
+	};
+	/** Who asks for what, with the first line of the command; and the way there, unless the person is there already. */
+	const asked = ({ command }: Request, isThere = false) => {
+		const open = document
+			.querySelector('[data-region="agent"]')
+			?.checkVisibility();
+		say(
+			`Codex asks to run ${sentence(firstLine(command))}${isThere ? "" : open ? " Press F6 to go to it." : " It waits in the agent panel."}`,
+		);
 	};
 	const finish = (ran: number, denied: number, made: boolean) => {
 		change((t) => ({
@@ -529,41 +701,43 @@ export function useAgentStandIn({
 			summary: summaryOf(ran, denied, made),
 		}));
 		tell("finished");
+		say("Done");
+		apply();
 		setHeld((held) => {
 			if (held) later(600, () => begin(held));
 			return null;
 		});
 	};
-	const stop = () => {
+	/** The turn ends otherwise than as Done: by the person's Stop, as Failed, or because the runtime went. */
+	const end = (how: "stopped" | "failed" | "interrupted") => {
 		quiet();
+		const { words, record, told, notSent } = ENDS[how];
 		change(
 			(t) => ({
 				...t,
-				state: "stopped",
+				state: how,
 				parts: requests.length
 					? [
 							...t.parts,
-							{
-								id: id(),
-								kind: "record",
-								text: `Cancelled: you stopped the turn · ${time()}`,
-							},
+							{ id: id(), kind: "record", text: `${record} · ${time()}` },
 						]
 					: t.parts,
-				ended: `Stopped by you · ${time()}`,
+				ended: words(time()),
 				summary: summaryOf(1, 0, false),
 			}),
 			() => [],
 		);
-		// What was held was to be sent when the turn ends as Done: it goes back to the message field.
+		// What was held was to be sent when the turn is done: it goes back to the message field, whole.
 		if (heldMessage) {
-			setDraftText((text) =>
-				[heldMessage.text, text].filter(Boolean).join("\n"),
-			);
+			writeOn(heldMessage);
 			setHeld(null);
+			setNotSent(notSent);
 		}
-		tell("finished");
+		apply();
+		tell(how === "stopped" ? "stopped" : "failed");
+		say(heldMessage ? `${told}. ${notSent}` : told);
 	};
+	const stop = () => end("stopped");
 	const answer = (request: Request, what: RequestAnswer, why?: string) => {
 		const words = {
 			once: "You allowed this once",
@@ -577,7 +751,11 @@ export function useAgentStandIn({
 			text: `${words} · ${time()}${why ? `: ${why}` : ""}`,
 		};
 		goTo.current = true;
-		if (what === "session") setApproved((n) => n + 1);
+		if (what === "session")
+			setApprovals((before) => [
+				...before,
+				{ id: id(), command: request.command, when: time() },
+			]);
 		if (what === "stop") {
 			change((t) => ({ ...t, parts: [...t.parts, record] }));
 			stop();
@@ -592,11 +770,11 @@ export function useAgentStandIn({
 			rows: [
 				{
 					id: id(),
-					text: request.command.split(" \\")[0],
+					text: request.command,
 					mono: true,
 					state: "done",
 					time: "3 s",
-					note: "Ran without the preset's limits",
+					note: "Ran without this session's limits",
 					how: words,
 				},
 			],
@@ -615,7 +793,9 @@ export function useAgentStandIn({
 								"Without UMAP I can only draw the first two principal components.",
 							earlier: `You denied this at ${time()}${why ? `: ${why}` : ""}`,
 						}
-					: what !== "deny" && request.command !== embed.command
+					: what !== "deny" &&
+							request.command !== embed.command &&
+							request.command !== hiding.command
 						? { ...embed, id: id(), after: "next" }
 						: null;
 		const waits = left.length > 0 || next !== null;
@@ -624,10 +804,7 @@ export function useAgentStandIn({
 				...t,
 				state: waits ? "waiting" : "running",
 				since: Date.now(),
-				action:
-					what === "deny"
-						? "drawing two components"
-						: request.command.split(" \\")[0],
+				action: what === "deny" ? "drawing two components" : request.command,
 				parts:
 					what !== "deny" && waits
 						? [...t.parts, record, ran]
@@ -636,6 +813,8 @@ export function useAgentStandIn({
 			() => (next ? [next] : left.map((r) => ({ ...r, after: "next" }))),
 		);
 		setAt(0);
+		const comes = next ?? left[0];
+		if (comes) asked(comes, true);
 		if (!waits) {
 			tell("working");
 			const made = what !== "deny";
@@ -647,15 +826,18 @@ export function useAgentStandIn({
 	};
 
 	/** Another request comes while one waits: nothing the person did. */
-	const askMore = () =>
+	const askMore = () => {
 		setSession((before) => ({
 			...before,
 			requests: [...before.requests, { ...embed, id: id() }],
 		}));
+		asked(embed);
+	};
 
 	/** The chips stop following once the person writes. */
 	const setDraft = (text: string) => {
 		setDraftText(text);
+		if (text === "") setNotSent(null);
 		if (text !== "")
 			setChips((before) => before.map(({ following: _, ...chip }) => chip));
 	};
@@ -674,29 +856,60 @@ export function useAgentStandIn({
 		setChips((before) => [...before, { ...chip, id: id() }]);
 		setOffer(null);
 	};
-	const offers: Offer[] = offer
-		? [
-				...(chips.length > 0
-					? [
-							{
-								id: "replace",
-								label: `Use ${nameOf(offer.chip)} instead`,
-								onSelect: () => {
-									setChips([{ ...offer.chip, id: id() }]);
-									setOffer(null);
-								},
+	const remove = (gone: string) => {
+		const chip = chips.find((chip) => chip.id === gone);
+		setChips((before) => before.filter((chip) => chip.id !== gone));
+		if (chip) setTakenOut({ ...chip, following: false, pinned: false });
+	};
+	const isIn = (chip: Chip) => chips.some((one) => same(one, chip));
+	/** What was just taken out comes first, for that is a slip as often as not; and nothing that the message has already. */
+	const back = takenOut && !isIn(takenOut) ? takenOut : null;
+	const others =
+		offer && !isIn(offer.chip) && !(back && same(back, offer.chip))
+			? offer
+			: null;
+	const offers: Offer[] = [
+		...(back
+			? [
+					{
+						id: "back",
+						label: nameOf(back),
+						name: `Add ${nameOf(back)} again`,
+						adds: true,
+						onSelect: () => {
+							add(back);
+							setTakenOut(null);
+						},
+					},
+				]
+			: []),
+		...(others ? offersOf(others) : []),
+	];
+	function offersOf(offer: { why: string; chip: Chip }): Offer[] {
+		return [
+			...(chips.length > 0
+				? [
+						{
+							id: "replace",
+							label: `Use ${nameOf(offer.chip)} instead`,
+							onSelect: () => {
+								setChips([{ ...offer.chip, id: id() }]);
+								setOffer(null);
 							},
-						]
-					: []),
-				{
-					id: "add",
-					label: chips.length > 0 ? "Add it too" : nameOf(offer.chip),
-					name: `Add ${nameOf(offer.chip)}${chips.length > 0 ? " too" : ""}`,
-					adds: true,
-					onSelect: () => add(offer.chip),
-				},
-			]
-		: [];
+						},
+					]
+				: []),
+			{
+				id: "add",
+				label: chips.length > 0 ? "Add it too" : nameOf(offer.chip),
+				name: `Add ${nameOf(offer.chip)}${chips.length > 0 ? " too" : ""}`,
+				adds: true,
+				onSelect: () => add(offer.chip),
+			},
+		];
+	}
+	/** Retry sends the same message again, and leaves alone what is being written. */
+	const retry = (words: Words) => begin(words);
 	const send = () => {
 		const words = {
 			text: draft.trim(),
@@ -709,24 +922,79 @@ export function useAgentStandIn({
 		};
 		setDraftText("");
 		setChips([]);
+		setTakenOut(null);
+		setNotSent(null);
 		setOffer({ why: "Still selected", chip: SELECTIONS[selected] });
-		if (busy)
-			setHeld((held) =>
-				held
-					? {
-							text: `${held.text}\n${words.text}`,
-							chips: [...held.chips, ...words.chips],
-						}
-					: words,
-			);
+		if (busy) hold(words);
 		else begin(words);
+	};
+	/** A second message joins the first, and what both refer to is there once. */
+	const hold = (words: Words) => {
+		setHeld((held) =>
+			held
+				? {
+						text: `${held.text}\n${words.text}`,
+						chips: [
+							...held.chips,
+							...words.chips.filter(
+								(chip) => !held.chips.some((one) => same(one, chip)),
+							),
+						],
+					}
+				: words,
+		);
+		setWithdrawn(null);
+		say("Message held");
+	};
+	/**
+	 * A message that was sent or held is written on: its words stand before what is written now, and nothing of either is lost.
+	 * What is only selected by now was not part of it, and is offered.
+	 */
+	const writeOn = (words: Words) => {
+		const following = chips.find((chip) => chip.following && !chip.pinned);
+		if (following) setOffer({ why: "New selection", chip: following });
+		setDraftText((text) => [words.text, text].filter(Boolean).join("\n"));
+		setChips((before) => [
+			...words.chips,
+			...before.filter(
+				(chip) =>
+					!chip.following && !words.chips.some((one) => same(one, chip)),
+			),
+		]);
 	};
 	const editHeld = () => {
 		if (!heldMessage) return;
-		setDraftText(heldMessage.text);
-		setChips(heldMessage.chips);
+		writeOn(heldMessage);
 		setHeld(null);
 	};
+	const withdraw = () => {
+		setWithdrawn(heldMessage);
+		setHeld(null);
+		say("Message withdrawn");
+	};
+	const putBack = () => {
+		if (!withdrawn) return;
+		if (busy) hold(withdrawn);
+		else writeOn(withdrawn);
+		setWithdrawn(null);
+	};
+	const tighter =
+		chosen.limits !== undefined &&
+		strictness(chosen.limits) < strictness(runs.limits);
+	const lines: ComposerLine[] = [
+		...(notSent ? [{ id: "not-sent", text: notSent }] : []),
+		...(chosen.limits || chosen.model
+			? [
+					{
+						id: "next",
+						text: `From the next turn: ${[chosen.limits && limitsOf(chosen.limits).label, chosen.model].filter(Boolean).join(", ")}`,
+						action: tighter
+							? { label: "Stop the turn and apply now", onSelect: stop }
+							: undefined,
+					},
+				]
+			: []),
+	];
 
 	return {
 		turns,
@@ -737,24 +1005,43 @@ export function useAgentStandIn({
 		last,
 		answer,
 		askMore,
+		retry,
+		end,
+		lines,
 		stop,
 		send,
 		draft,
 		setDraft,
 		chips,
 		setChips,
-		offer,
+		remove,
+		offer: back
+			? `Taken out: ${nameOf(back)}`
+			: others && `${others.why}: ${nameOf(others.chip)}`,
 		offers,
 		view,
 		setView,
 		tabs,
-		model,
-		setModel,
-		approved,
-		noLimits,
+		/** What the running turn has, or the next one while none runs. */
+		limits: runs.limits,
+		noLimits: runs.limits === "full",
+		/** The page's own menu: the session as it is, with other limits. */
+		setNoLimits: (on: boolean) => {
+			setRuns((before) => ({ ...before, limits: on ? "full" : "project" }));
+			setChosen({});
+		},
+		/** What the next turn will have: the menus have it checked. */
+		next: { ...runs, ...chosen },
+		model: runs.model,
+		choose,
+		approvals,
+		revoke: (gone: string) =>
+			setApprovals((before) => before.filter(({ id }) => id !== gone)),
 		held: heldMessage,
 		editHeld,
-		withdraw: () => setHeld(null),
+		withdraw,
+		withdrawn,
+		putBack,
 		select,
 		added: added > 0,
 		first: turns.length === 0,
@@ -763,7 +1050,7 @@ export function useAgentStandIn({
 		meaning: busy ? "Will be held until this turn ends" : undefined,
 		placeholder: busy
 			? "Will be held until this turn ends"
-			: "Ask about your data… (@ to refer)",
+			: "Ask about your data…",
 	};
 }
 
@@ -826,64 +1113,37 @@ const thumbnail = (
 	</svg>
 );
 
-const trace = (what: string) => () => {
-	document.body.dataset.standInAction = what;
-};
-
-/** Two lines about a preset or a setting: what it is called, and what it means. */
-const PRESETS: MenuEntry[] = [
-	{
-		type: "radio",
-		id: "read-only",
-		label: "Read only",
-		description: "Changes nothing. Asks nothing; the rest is refused.",
-		checked: false,
-	},
-	{
-		type: "radio",
-		id: "ask",
-		label: "Ask first",
-		description: "Asks before it changes a file.",
-		checked: false,
-	},
-	{
-		type: "radio",
-		id: "project",
-		label: "Work in this project",
-		description:
-			"Works freely in the project folder and a temporary folder of its own. Asks before it writes elsewhere.",
-		checked: true,
-	},
-	{
-		type: "radio",
-		id: "full",
-		label: "No limits",
-		unavailable: "Not yet tested with Codex",
-		checked: false,
-	},
-];
-const presetMenu = (noLimits: boolean): MenuEntry[] => [
-	...PRESETS.map(
-		(entry): MenuEntry =>
-			noLimits && entry.type === "radio"
-				? {
-						...entry,
-						checked: entry.id === "full",
-						unavailable: undefined,
-						description: entry.id === "full" ? NO_LIMITS : entry.description,
-					}
-				: entry,
-	),
+/** The limits of the session, and what stands with them. What is chosen is what the next turn will have. */
+const limitsMenu = (session: AgentStandInSession): MenuEntry[] => [
+	...LIMITS.map(({ id, label, line }): MenuEntry => {
+		const none = id === "full" && !session.noLimits;
+		return {
+			type: "radio",
+			id,
+			label,
+			description: line,
+			checked: session.next.limits === id,
+			unavailable: none ? "Not yet tested with Codex" : undefined,
+			onSelect: () => session.choose({ limits: id }),
+		};
+	}),
+	...(session.busy
+		? ([
+				{
+					type: "note",
+					id: "limits-next",
+					label: "A change applies from the next turn.",
+				},
+			] as const)
+		: []),
 	{ type: "separator", id: "s1" },
+	// The project's network setting comes with F03: until then this only tells.
 	{
+		type: "note",
 		id: "network",
-		label: noLimits ? "Network: on" : "Network: off",
-		onSelect: trace("network"),
-	},
-	{
-		id: "permissions",
-		label: "Permissions of this session…",
-		onSelect: trace("permissions"),
+		label: session.noLimits
+			? "Network: on"
+			: `Network: off${session.approvals.length > 0 && session.limits !== "read-only" ? `, except ${session.approvals.length} ${session.approvals.length === 1 ? "command" : "commands"}` : ""}`,
 	},
 ];
 
@@ -911,16 +1171,45 @@ function useGoOn(
 	}, [requests, last?.state]);
 }
 
-function Notice({ noLimits }: { noLimits: boolean }) {
+/** The short line of the menu, where nothing before it says who: "It changes nothing and asks nothing: …". */
+const asSentences = (line: string) =>
+	line.replace(
+		/(^|\. )([A-Z])/g,
+		(_, before: string, letter: string) =>
+			`${before}It ${letter.toLowerCase()}`,
+	);
+
+/** All that goes with the message, by name. */
+const attachedTo = (session: AgentStandInSession) => [
+	...(session.view ? ["Your view"] : []),
+	...session.chips.map(nameOf),
+];
+
+/** The one thing of a turn's menu that needs nothing outside this piece. */
+async function copySummary(turn: Turn) {
+	const text = document.querySelector<HTMLElement>(
+		`[data-turn="${turn.n}"] [data-slot=turn-summary]`,
+	);
+	const lines = [
+		turn.ended,
+		...[...(text?.querySelectorAll("li") ?? [])].map((li) => li.textContent),
+	];
+	try {
+		await navigator.clipboard.writeText(lines.join("\n"));
+		toast("Summary copied");
+	} catch {
+		toast("The summary could not be copied");
+	}
+}
+
+function Notice({ limits }: { limits: LimitsId }) {
+	const { line, says } = limitsOf(limits);
+	const noLimits = limits === "full";
 	return (
 		<FirstMessageNotice
 			where="What you send, and what the agent reads, goes to OpenAI through your ChatGPT sign-in."
-			may={
-				noLimits
-					? NO_LIMITS
-					: "It works freely in the project folder and asks before it writes elsewhere."
-			}
-			all={noLimits ? [NO_LIMITS] : [`${PROJECT_PRESET} ${NETWORK_OFF}`]}
+			may={noLimits ? line : asSentences(line)}
+			all={noLimits ? [says] : [`${says} ${NETWORK_OFF}`]}
 			startsOpen={noLimits}
 		/>
 	);
@@ -953,12 +1242,12 @@ export function AgentPanelStandIn({
 		last?.state === "running" || last?.state === "waiting"
 			? records.at(-1)?.id
 			: undefined;
-	/** The preset that the session has now. */
-	const now = session.noLimits ? "No limits" : PROJECT;
-	const limits = [
-		session.approved > 0 &&
-			`${session.approved} ${session.approved === 1 ? "command" : "commands"} without limits`,
-	].filter(Boolean);
+	/** The limits that the session has now. */
+	const now = limitsOf(session.limits);
+	const without = session.approvals.length;
+	const viewNote = session.view
+		? `The names of the ${session.tabs.length} tabs you have open, and which one is in front. While the switch is on, the agent can also read what is open in these tabs and what you have selected. Its answer lists what it read.`
+		: "The agent cannot see your tabs or what you have selected. What is attached to this message stays in it.";
 	const modelMenu = useMemo(
 		(): MenuEntry[] => [
 			...["gpt-5.5", "gpt-5.5-mini"].map(
@@ -966,17 +1255,21 @@ export function AgentPanelStandIn({
 					type: "radio",
 					id: name,
 					label: name,
-					checked: session.model === name,
-					onSelect: () => session.setModel(name),
+					checked: session.next.model === name,
+					onSelect: () => session.choose({ model: name }),
 				}),
 			),
-			{
-				type: "heading",
-				id: "note",
-				label: "A change applies from the next turn.",
-			},
+			...(session.busy
+				? ([
+						{
+							type: "note",
+							id: "model-next",
+							label: "A change applies from the next turn.",
+						},
+					] as const)
+				: []),
 		],
-		[session.model, session.setModel],
+		[session.next.model, session.choose, session.busy],
 	);
 	return (
 		// biome-ignore lint/a11y/noStaticElementInteractions: the key is Stop's, from anywhere in the panel
@@ -1014,7 +1307,7 @@ export function AgentPanelStandIn({
 						/>
 					)
 				}
-				notice={session.first && <Notice noLimits={session.noLimits} />}
+				notice={session.first && <Notice limits={session.limits} />}
 				composer={
 					<Composer
 						label={`Write to ${SESSION}`}
@@ -1024,9 +1317,7 @@ export function AgentPanelStandIn({
 									on: session.view,
 									onChange: session.setView,
 									tabs: session.tabs,
-									note: session.view
-										? `The names of the ${session.tabs.length} tabs you have open, and which one is in front. While the switch is on, the agent can also read what is open in these tabs and what you have selected. Its answer lists what it read.`
-										: "The agent cannot see your tabs or what you have selected. What is attached to this message stays in it.",
+									note: viewNote,
 								}}
 								chips={session.chips.map((chip) => ({
 									...chip,
@@ -1040,16 +1331,8 @@ export function AgentPanelStandIn({
 												)
 										: undefined,
 								}))}
-								onRemove={(id) =>
-									session.setChips((before) =>
-										before.filter((chip) => chip.id !== id),
-									)
-								}
-								offered={
-									session.offer
-										? `${session.offer.why}: ${nameOf(session.offer.chip)}`
-										: undefined
-								}
+								onRemove={session.remove}
+								offered={session.offer ?? undefined}
 								offers={session.offers}
 								rows={requests.length > 0 ? 1 : 2}
 							/>
@@ -1058,12 +1341,18 @@ export function AgentPanelStandIn({
 							{
 								id: "project",
 								label: "From the project…",
-								onSelect: trace("attach from the project"),
+								onSelect: leadsOut(
+									"The project's files",
+									"the project's files open here to attach one",
+								),
 							},
 							{
 								id: "computer",
 								label: "From this computer…",
-								onSelect: trace("attach from this computer"),
+								onSelect: leadsOut(
+									"This computer's files",
+									"this computer's files open here to attach one",
+								),
 							},
 							...(session.view
 								? []
@@ -1071,17 +1360,46 @@ export function AgentPanelStandIn({
 										{
 											id: "view",
 											label: "Your view, with this message only",
-											onSelect: trace("attach the view"),
+											onSelect: leadsOut(
+												"Your view",
+												"your view goes with this message only",
+											),
 										},
 									]),
 						]}
+						attached={attachedTo(session)}
+						lines={session.lines}
 						preset={{
-							label: now,
-							beyond: session.noLimits
-								? undefined
-								: limits.join(", ") || undefined,
+							label: now.label,
+							beyond:
+								session.noLimits || without === 0
+									? undefined
+									: [
+											`${without} ${without === 1 ? "command" : "commands"} without limits`,
+											`${without} without limits`,
+										],
 							noLimits: session.noLimits,
-							entries: presetMenu(session.noLimits),
+							entries: limitsMenu(session),
+							permissions: {
+								limits: {
+									label: now.label,
+									says: session.noLimits ? [now.says] : [now.says, NETWORK_OFF],
+								},
+								approved: session.approvals.map((one) => ({
+									...one,
+									covers: COVERS,
+									onRevoke: () => session.revoke(one.id),
+								})),
+								workspace: [
+									{
+										id: "view",
+										label: "Agent sees your view",
+										note: viewNote,
+										on: session.view,
+										onChange: session.setView,
+									},
+								],
+							},
 						}}
 						model={{
 							label: session.model,
@@ -1112,7 +1430,7 @@ export function AgentPanelStandIn({
 					/>
 				) : (
 					turns.map((turn) => (
-						<div key={turn.n}>
+						<div key={turn.n} data-turn={turn.n}>
 							<PersonMessage time={turn.at}>
 								<Sent words={turn.words} />
 							</PersonMessage>
@@ -1129,7 +1447,9 @@ export function AgentPanelStandIn({
 													time={part.time}
 													rows={part.rows.map(({ preset, ...row }) => ({
 														...row,
-														how: preset ? withinLimits(preset, now) : row.how,
+														how: preset
+															? withinLimits(preset, now.label)
+															: row.how,
 													}))}
 													endedTheTurn={
 														turn.state === "failed" &&
@@ -1157,23 +1477,12 @@ export function AgentPanelStandIn({
 													version={part.version}
 													made="Changed by Agent"
 													thumbnail={thumbnail}
-													onOpen={trace("open Figure-2")}
+													onOpen={leadsOut("Figure-2")}
 												/>
 											);
 									}
 									return null;
 								})}
-								{turn.state === "waiting" && (
-									<ActivityGroup
-										label={`Asks to run ${requests.length} ${requests.length === 1 ? "command" : "commands"}`}
-										rows={requests.map(({ id, command }) => ({
-											id,
-											text: command.split(" \\")[0],
-											mono: true,
-											state: "waiting",
-										}))}
-									/>
-								)}
 								{(turn.state === "running" || turn.state === "waiting") && (
 									<Live turn={turn} />
 								)}
@@ -1182,22 +1491,27 @@ export function AgentPanelStandIn({
 										ended={turn.ended}
 										lines={turn.summary ?? []}
 										last={turn === last}
-										onReview={trace("review")}
+										onReview={leadsOut("Review")}
+										onRetry={
+											turn.state === "failed" && turn === last
+												? () => session.retry(turn.words)
+												: undefined
+										}
 										onUndo={
 											turn.summary?.[0].id === "changed"
-												? trace("undo")
+												? leadsOut("Undo", "the list of Undo opens here")
 												: undefined
 										}
 										menu={[
 											{
 												id: "history",
 												label: "Show in History",
-												onSelect: trace("show in history"),
+												onSelect: leadsOut("History"),
 											},
 											{
 												id: "copy",
 												label: "Copy the summary",
-												onSelect: trace("copy the summary"),
+												onSelect: () => copySummary(turn),
 											},
 										]}
 									/>
@@ -1222,6 +1536,14 @@ export function AgentPanelStandIn({
 						<Sent words={held} />
 					</PersonMessage>
 				)}
+				{session.withdrawn && (
+					<WithdrawnMessage
+						onPutBack={() => {
+							session.putBack();
+							field.current?.focus();
+						}}
+					/>
+				)}
 			</Conversation>
 		</div>
 	);
@@ -1236,13 +1558,11 @@ export function StripStandIn({ session }: { session: AgentStandInSession }) {
 		<div onKeyDown={stopKey(session)}>
 			<ComposerStrip
 				label={`Write to ${SESSION}`}
-				attached={[
-					...(session.view ? ["Your view"] : []),
-					...session.chips.map(nameOf),
-				]}
+				attached={attachedTo(session)}
+				lines={session.lines}
 				added={session.added}
 				onAttached={() => setMain("agent")}
-				notice={session.first && <Notice noLimits={session.noLimits} />}
+				notice={session.first && <Notice limits={session.limits} />}
 				live={last && session.busy && <Live turn={last} />}
 				onStop={session.busy ? session.stop : undefined}
 				waiting={

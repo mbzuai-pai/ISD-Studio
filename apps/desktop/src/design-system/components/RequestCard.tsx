@@ -194,9 +194,10 @@ function Card({
 		<section
 			aria-labelledby={`${id}-title`}
 			data-slot="request-card"
+			data-card
 			data-settling={waits}
 			className={cn(
-				"group/card floating flex min-h-0 flex-col rounded-2xl shadow-pop",
+				"group/card floating flex min-h-0 flex-col rounded-2xl shadow-card",
 				className,
 			)}
 		>
@@ -249,7 +250,8 @@ function Card({
 						tabIndex={-1}
 						// Every way to the card leads to its heading, and never to an answer.
 						data-agent-spot="request"
-						className="rounded-xs text-base/[19px] font-semibold"
+						data-card-heading
+						className="text-base/[19px] font-semibold"
 					>
 						{after && lead}
 						{title}

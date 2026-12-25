@@ -21,6 +21,7 @@
 import { Slot } from "@radix-ui/react-slot";
 import type { LucideIcon } from "lucide-react";
 import {
+	Fragment,
 	type ReactNode,
 	useCallback,
 	useEffect,
@@ -53,6 +54,11 @@ export type PeekContent = {
 	path?: string;
 	/** The last change and who made it. */
 	lastChange?: { when: string; actor: ShownActor };
+	/**
+	 * What tells this one from others of its kind, for a part of a record: its positions, its length, its sequence. A sequence is
+	 * set in monospace.
+	 */
+	facts?: readonly { name: string; value: string; mono?: boolean }[];
 	/** A rendering: a thumbnail, a few rows. */
 	preview?: ReactNode;
 	/** Or its first lines, as text. */
@@ -99,7 +105,7 @@ function changedBy(actor: ShownActor): string {
  * unreadable reference what that means ("Artifact. Last changed by you, yesterday. The agent cannot read it. Attach the current
  * version."). The name is not in it, and neither is the state: the anchor's name says both ("Figure-2, older, version 2, now
  * version 4"), and a state read twice was a finding. The version is said here only when the name does not say it (a chip that is
- * current). The preview (a sequence, a structure, a picture) is not in it either; it is for the eye, and the anchor's own action
+ * current). Of a part of a record it says where the part is and how long. The preview (a sequence, a structure, a picture) is not in it either; it is for the eye, and the anchor's own action
  * opens the whole thing. A reference that matches nothing has no facts to say.
  */
 export function peekDescription(content: PeekContent): string {
@@ -110,6 +116,9 @@ export function peekDescription(content: PeekContent): string {
 			content.state || !content.version ? null : versionWord(content.version),
 		].filter(Boolean);
 		sentences.push(`${facts.join(", ")}.`);
+		// Letter by letter a sequence would take the rest of the sentence with it.
+		for (const { name, value, mono } of content.facts ?? [])
+			if (!mono) sentences.push(`${name} ${value}.`);
 		if (content.lastChange)
 			sentences.push(
 				`Last changed ${changedBy(content.lastChange.actor)}, ${content.lastChange.when}.`,
@@ -230,6 +239,19 @@ export function PeekCardBody({
 							<dd className="tabular-nums">{content.version}</dd>
 						</>
 					)}
+					{content.facts?.map(({ name, value, mono }) => (
+						<Fragment key={name}>
+							<dt className="text-quiet">{name}</dt>
+							<dd
+								className={cn(
+									"min-w-0 break-words tabular-nums",
+									mono && "break-all font-mono text-xs/5",
+								)}
+							>
+								{value}
+							</dd>
+						</Fragment>
+					))}
 					{content.path && (
 						<>
 							<dt className="text-quiet">Path</dt>

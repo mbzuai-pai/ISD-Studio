@@ -2,6 +2,8 @@
 // menus, the confirm dialog, the marks, and the list row. Colours come from tokens only; the shell, the conversation
 // components and the viewers come with their own work.
 
+export { AgentText, agentWords, firstLine } from "./AgentText";
+export { useAnnouncer } from "./Announcer";
 export {
 	ActorGlyph,
 	ActorLabel,
@@ -12,6 +14,7 @@ export {
 } from "./actors";
 export {
 	Composer,
+	type ComposerLine,
 	type ComposerPreset,
 	type ComposerProps,
 	ComposerStrip,
@@ -80,6 +83,12 @@ export {
 	type PeekCardProps,
 	type PeekContent,
 } from "./PeekCard";
+export {
+	PermissionList,
+	type PermissionListProps,
+	PermissionPopover,
+	type SessionApproval,
+} from "./Permissions";
 export { PortalContainerContext, usePortalContainer } from "./portal";
 export {
 	pairText,
@@ -100,6 +109,7 @@ export {
 	RequestCard,
 	type RequestCardProps,
 } from "./RequestCard";
+export { Switch, type SwitchProps } from "./Switch";
 export {
 	type TabCloseRequest,
 	type TabItem,
@@ -128,6 +138,8 @@ export {
 	Prose,
 	TurnSummary,
 	type TurnSummaryProps,
+	turnTime,
+	WithdrawnMessage,
 	withinLimits,
 } from "./Turns";
 export { useDelayedFlag } from "./useDelayedFlag";

@@ -1,0 +1,456 @@
+// What the agent panel says of what an agent did, and how it says it, at /?shell (docs/design/workspace-interaction.md, sections
+// 3, 4 and 6; docs/design/design-system.md, section 8): the words for the limits, the record of a turn, and the look of its parts.
+import { readFileSync } from "node:fs";
+import { expect, type Locator, type Page, test } from "@playwright/test";
+import {
+	DEV,
+	MOD,
+	messageField,
+	type OpenOptions,
+	openShell,
+	region,
+	settle,
+	THEMES,
+	toggle,
+} from "./shell-page";
+
+test.use({ baseURL: DEV });
+
+const WIDE = { width: 1360, height: 860 };
+const slot = (page: Page, name: string): Locator =>
+	region(page, "agent").locator(`[data-slot="${name}"]`);
+const button = (page: Page, name: string | RegExp): Locator =>
+	region(page, "agent").getByRole("button", {
+		name,
+		exact: typeof name === "string",
+	});
+const limits = (page: Page) => button(page, /^Limits: /);
+const groups = (page: Page) => slot(page, "activity-group");
+const summary = (page: Page) => slot(page, "turn-summary").last();
+/** The press on an answer counts once all of the command was in view: before that it shows the next part. */
+const allow = async (page: Page, name = "Allow once") => {
+	await expect(async () => {
+		await button(page, name).click({ timeout: 1500 });
+		await expect(slot(page, "answer-record").last()).toBeVisible({
+			timeout: 300,
+		});
+	}).toPass();
+};
+const settled = (page: Page) =>
+	expect(button(page, "Allow once")).not.toHaveAttribute("aria-disabled");
+
+const DESIGN = readFileSync(
+	new URL("../../../docs/design/workspace-interaction.md", import.meta.url),
+	"utf8",
+);
+/** The cells of a table of the design text under this head, by the label in the first one. */
+const table = (head: string) => {
+	const [, after] = DESIGN.split(`\n${head}\n`);
+	if (after === undefined) throw new Error(`no table is headed ${head}`);
+	const rows = after.split("\n").slice(1);
+	return new Map(
+		rows
+			.slice(
+				0,
+				rows.findIndex((row) => !row.startsWith("|")),
+			)
+			.map((row) => {
+				const [label, says] = row
+					.split("|")
+					.slice(1)
+					.map((cell) => cell.trim());
+				return [label, says.replace(/^"|"$/g, "")] as const;
+			}),
+	);
+};
+
+test.describe("the words for the limits", () => {
+	test("the short lines of the menu and the whole strings of Permissions are those of the design text", async ({
+		page,
+	}) => {
+		const short = table("| Label | The short line for Codex |");
+		const whole = table(
+			"| Label | Codex | Runs Claude Code | Runs Claude Code, on Windows |",
+		);
+		expect([...short.keys()]).toEqual([
+			"Read only",
+			"Ask first",
+			"Work in this project",
+			"No limits",
+		]);
+		await openShell(page, { ...WIDE, agent: "finished", limits: "none" });
+		for (const label of ["No limits", ...[...short.keys()].slice(0, 3)]) {
+			await limits(page).click();
+			const entry = page.getByRole("menuitemradio", {
+				name: new RegExp(`^${label}`),
+			});
+			const says = label === "No limits" ? whole : short;
+			await expect(entry).toHaveText(`${label}${says.get(label)}`);
+			await entry.click();
+			await limits(page).click();
+			await page
+				.getByRole("menuitem", { name: "Permissions of this session…" })
+				.click();
+			await expect(
+				page.locator('[data-slot="permission-popover"]'),
+			).toContainText(whole.get(label) ?? "?");
+			await page.keyboard.press("Escape");
+		}
+	});
+
+	test("the first message says them as sentences", async ({ page }) => {
+		await openShell(page, { ...WIDE, agent: "idle" });
+		await expect(slot(page, "first-message-notice")).toContainText(
+			"It changes files and runs commands in the project folder without asking. It asks before it writes elsewhere.",
+		);
+	});
+
+	test('no word of the window is "preset"', async ({ page }) => {
+		/** All that is drawn, and all that only assistive technology or a tooltip says. */
+		const words = () =>
+			page.evaluate(() =>
+				[document.documentElement, ...document.querySelectorAll("body *")]
+					.flatMap((el) => [
+						...["aria-label", "aria-description", "title", "placeholder"].map(
+							(name) => el.getAttribute(name),
+						),
+						...[...el.childNodes]
+							.filter(
+								(node) => node instanceof Text && !el.matches("script, style"),
+							)
+							.map((node) => node.textContent),
+					])
+					.filter((text) => /preset/i.test(text ?? "")),
+			);
+		const states: Partial<OpenOptions>[] = [
+			{ agent: "idle" },
+			{ agent: "needs-you" },
+			{ agent: "failed" },
+			{ agent: "finished", limits: "none" },
+		];
+		for (const state of states) {
+			await openShell(page, { ...WIDE, ...state });
+			for (const group of await groups(page).all())
+				await group.getByRole("button").first().click();
+			if (state.agent === "idle")
+				await button(page, "All it can do without asking").click();
+			expect(await words(), JSON.stringify(state)).toEqual([]);
+			await limits(page).click();
+			expect(await words(), "the menu").toEqual([]);
+			await page
+				.getByRole("menuitem", { name: "Permissions of this session…" })
+				.click();
+			expect(await words(), "Permissions").toEqual([]);
+			await page.keyboard.press("Escape");
+		}
+		await page.keyboard.press(`${MOD}+k`);
+		await expect(page.getByRole("dialog")).toBeVisible();
+		expect(await words(), "the palette").toEqual([]);
+	});
+});
+
+test.describe("the record of a turn", () => {
+	test("a row has the command as it was asked: whole, with its line breaks", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, requests: "long" });
+		await settled(page);
+		const asked = await slot(page, "request-card")
+			.getByRole("group", { name: "Command" })
+			.evaluate((el) => el.textContent ?? "");
+		expect(asked.split("\n").length).toBeGreaterThan(10);
+		await allow(page);
+		const ran = groups(page).last();
+		await expect(ran.getByRole("button").first()).toContainText(
+			"Ran 1 command",
+			{ timeout: 8000 },
+		);
+		await ran.getByRole("button").first().click();
+		const text = ran.locator('[data-slot="activity-text"]').last();
+		expect(await text.evaluate((el) => el.textContent)).toBe(asked);
+		// The breaks are drawn, and nothing of it is cut.
+		const drawn = await text.evaluate((el) => {
+			const line = Number.parseFloat(getComputedStyle(el).lineHeight);
+			return {
+				lines: Math.round(el.getBoundingClientRect().height / line),
+				cut: el.scrollHeight > el.clientHeight + 1,
+			};
+		});
+		expect(drawn.lines).toBeGreaterThanOrEqual(asked.split("\n").length);
+		expect(drawn.cut).toBe(false);
+	});
+
+	test("what is hidden in a command is drawn in its row and in the live line too", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, requests: "hiding" });
+		await settled(page);
+		await allow(page);
+		const hidden = /[\u200b-\u200f\u202a-\u202e\u2066-\u2069]/;
+		const live = slot(page, "live-line");
+		await expect(live).toContainText("convert.py");
+		expect(await live.textContent()).not.toMatch(hidden);
+		await expect(live).toContainText("U+202E");
+		const ran = groups(page).last();
+		await expect(ran.getByRole("button").first()).toContainText(
+			"Ran 1 command",
+			{ timeout: 8000 },
+		);
+		await ran.getByRole("button").first().click();
+		await expect(ran).toContainText("U+202E");
+		expect(await ran.textContent()).not.toMatch(hidden);
+	});
+
+	test("the live line has the first line of a long command alone, and says that more follows", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, requests: 2 });
+		await settled(page);
+		await allow(page);
+		await settled(page);
+		const asked = await slot(page, "request-card")
+			.getByRole("group", { name: "Command" })
+			.evaluate((el) => (el.textContent ?? "").split("\n"));
+		expect(asked.length).toBeGreaterThan(1);
+		await allow(page);
+		await expect(slot(page, "live-line")).toContainText(
+			`${asked[0].replace(/\s*\\$/, "")} …`,
+		);
+	});
+
+	test("while a request is in its card its group has no line; the line comes with the answer", async ({
+		page,
+	}) => {
+		await openShell(page, WIDE);
+		await settled(page);
+		const before = await groups(page).count();
+		await expect(slot(page, "live-line")).toContainText(
+			"Waiting for your decision",
+		);
+		await allow(page);
+		await expect(groups(page)).toHaveCount(before + 1);
+		await expect(groups(page).last()).toContainText("Ran 1 command");
+	});
+
+	test("a turn that failed has the runtime's error in its title, and Retry first", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, agent: "failed" });
+		await expect(summary(page).getByRole("heading")).toHaveText(
+			/^Failed: stream disconnected before completion · \d\d:\d\d$/,
+		);
+		await expect(summary(page).getByRole("button").first()).toHaveText("Retry");
+		await messageField(page).fill("and the loops");
+		const sent = slot(page, "person-message");
+		const before = await sent.count();
+		const words = await sent.last().textContent();
+		await button(page, "Retry").click();
+		await expect(sent).toHaveCount(before + 1);
+		// The same words with the same chips; what is being written stays where it is.
+		expect((await sent.last().textContent())?.replace(/\d\d:\d\d/g, "")).toBe(
+			words?.replace(/\d\d:\d\d/g, ""),
+		);
+		await expect(messageField(page)).toHaveValue("and the loops");
+		// Only the newest turn can be tried again.
+		await expect(button(page, "Retry")).toHaveCount(0);
+	});
+
+	test("the time is said whole first, and then what of it was waiting; Undo… opens a list and says so", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, agent: "finished" });
+		await expect(slot(page, "turn-summary").first()).toContainText(
+			"Worked 24 s",
+		);
+		await expect(slot(page, "turn-summary").first()).not.toContainText(
+			"waited",
+		);
+		await expect(summary(page)).toContainText(
+			"1 min 52 s: worked 1 min 12 s, waited for you 40 s",
+		);
+		await expect(
+			summary(page).getByRole("button", { name: /^Undo/ }),
+		).toHaveText("Undo…");
+	});
+
+	test("what ran without the limits is counted in the words of the card", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, agent: "finished" });
+		await expect(summary(page)).toContainText(
+			"without this session's limits: what it read, wrote and reached is not limited and not listed",
+		);
+	});
+});
+
+test.describe("a chip of a selection", () => {
+	test("its preview says where it is, how long, and which bases", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, agent: "finished" });
+		const chip = slot(page, "composer-tray").getByRole("button", {
+			name: /^Current selection, RNA-001 Stem 3/,
+		});
+		await expect(chip).toHaveAccessibleDescription(
+			/Positions 38–42 and 58–62\. Length 5 pairs, 10 nt\./,
+		);
+		await page.mouse.move(600, 500);
+		await chip.hover();
+		const peek = page.locator('[data-slot="peek-card"]');
+		await expect(peek).toBeVisible();
+		for (const [name, value] of [
+			["Positions", "38–42 and 58–62"],
+			["Length", "5 pairs, 10 nt"],
+			["Sequence", "GCGAU · AUCGC"],
+		]) {
+			await expect(
+				peek.getByRole("term").filter({ hasText: name }),
+			).toHaveCount(1);
+			await expect(
+				peek.getByRole("definition").filter({ hasText: value }),
+			).toHaveCount(1);
+		}
+	});
+
+	test('its pin is "Keep this selection", and pressing it changes no width', async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, agent: "finished" });
+		const chip = slot(page, "composer-tray").locator("[data-slot=ref-chip]");
+		const pin = button(page, "Keep this selection");
+		const widths = () =>
+			chip.evaluate((el) =>
+				[el, ...el.querySelectorAll("button")].map((one) => {
+					const { x, width } = one.getBoundingClientRect();
+					return [x, width].map((n) => Math.round(n * 10) / 10);
+				}),
+			);
+		const before = await widths();
+		await pin.click();
+		await expect(pin).toHaveAttribute("aria-pressed", "true");
+		expect(await widths()).toEqual(before);
+	});
+});
+
+test.describe("the look", () => {
+	for (const theme of THEMES)
+		test(`"More", "Less" and "Show" are small quiet buttons and no underlined words, ${theme}`, async ({
+			page,
+		}) => {
+			const quiet = async (at: Locator) => {
+				await expect(at).toBeVisible();
+				const look = await at.evaluate((el) => {
+					const css = getComputedStyle(el);
+					return {
+						line: css.textDecorationLine,
+						fill: css.backgroundColor,
+						height: el.getBoundingClientRect().height,
+					};
+				});
+				expect(look.line).toBe("none");
+				expect(look.fill).not.toMatch(/rgba\(0, 0, 0, 0\)|transparent/);
+				expect(look.height).toBeGreaterThanOrEqual(24);
+			};
+			await openShell(page, {
+				width: 960,
+				height: 640,
+				theme,
+				requests: "long",
+			});
+			await quiet(button(page, /more lines? /).first());
+			await openShell(page, { width: 720, height: 800, theme });
+			await quiet(region(page, "strip").getByRole("button", { name: /Show$/ }));
+		});
+
+	test("a heading that Studio gives focus to shows it on the edge of its card, and has no box of its own", async ({
+		page,
+	}) => {
+		const ring = (at: Locator) =>
+			at.evaluate((el) => {
+				const { outlineStyle, outlineWidth, outlineColor } =
+					getComputedStyle(el);
+				return { outlineStyle, outlineWidth, outlineColor };
+			});
+		await openShell(page, WIDE);
+		const card = slot(page, "request-card");
+		const none = await ring(card);
+		expect(none.outlineStyle).toBe("none");
+		for (let i = 0; i < 6; i++) {
+			await page.keyboard.press("F6");
+			if (
+				await card
+					.getByRole("heading")
+					.evaluate((el) => el === document.activeElement)
+			)
+				break;
+		}
+		await expect(card.getByRole("heading")).toBeFocused();
+		expect((await ring(card.getByRole("heading"))).outlineStyle).toBe("none");
+		const edge = await ring(card);
+		expect(edge).toMatchObject({ outlineStyle: "solid", outlineWidth: "2px" });
+		// The same line as on a control that has focus.
+		await page.keyboard.press("Tab");
+		await expect(card.getByRole("heading")).not.toBeFocused();
+		expect((await ring(card)).outlineStyle).toBe("none");
+		const control = await page.evaluate(
+			() => getComputedStyle(document.activeElement as Element).outlineColor,
+		);
+		expect(edge.outlineColor).toBe(control);
+	});
+
+	test("focus that a press moved there draws no ring", async ({ page }) => {
+		await openShell(page, { ...WIDE, agent: "finished" });
+		await toggle(page, "agent").click();
+		await region(page, "titlerow")
+			.getByRole("button", { name: "Agent finished" })
+			.click();
+		await expect(summary(page).getByRole("heading")).toBeFocused();
+		expect(
+			await summary(page).evaluate((el) => getComputedStyle(el).outlineStyle),
+		).toBe("none");
+	});
+
+	test("the view's chip has its switch and its words and no glyph; the limits and the model have the same chevron", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, agent: "finished" });
+		await expect(slot(page, "view-chip").locator("svg")).toHaveCount(0);
+		const chevron = (at: Locator) =>
+			at
+				.locator("svg")
+				.last()
+				.evaluate((el) => [
+					el.getAttribute("class")?.match(/lucide-chevron-\w+/)?.[0],
+					el.getBoundingClientRect().width,
+				]);
+		const model = await chevron(slot(page, "model"));
+		expect(model).toEqual(["lucide-chevron-down", 12]);
+		expect(await chevron(limits(page))).toEqual(model);
+	});
+
+	test("the canvas and the agent panel each have a heading, a turn has a name, and the canvas's tabs control a tab panel", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, agent: "finished" });
+		await expect(
+			region(page, "agent").getByRole("heading", { level: 2 }),
+		).toHaveText("Agent panel");
+		await expect(
+			region(page, "canvas").getByRole("heading", { level: 2 }).first(),
+		).toHaveText("Canvas");
+		await expect(
+			region(page, "agent").getByRole("article", { name: "Agent · turn 2" }),
+		).toHaveCount(1);
+		for (const article of await region(page, "agent")
+			.getByRole("article")
+			.all())
+			await expect(article).toHaveAccessibleName(/\S/);
+		const tab = region(page, "canvas").getByRole("tab", { selected: true });
+		const controls = await tab.getAttribute("aria-controls");
+		await expect(page.locator(`[id="${controls}"]`)).toHaveAttribute(
+			"role",
+			"tabpanel",
+		);
+		await settle(page);
+	});
+});

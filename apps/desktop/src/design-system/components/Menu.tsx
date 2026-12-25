@@ -60,7 +60,9 @@ export type MenuEntry =
 	  })
 	| { type: "separator"; id: string }
 	/** A heading that names what follows ("Run 7 · opened by Agent 1"). Not an item: it takes no focus. */
-	| { type: "heading"; id: string; label: string };
+	| { type: "heading"; id: string; label: string }
+	/** A line that only tells ("Network: off"). It cannot be chosen, so it is no item; it is part of the menu's description. */
+	| { type: "note"; id: string; label: string };
 
 export type MenuStatus = "ready" | "loading" | "empty" | "error";
 
@@ -106,9 +108,21 @@ const itemClass = cn(
 	"aria-disabled:cursor-not-allowed aria-disabled:text-quiet forced-colors:aria-disabled:text-[color:GrayText]",
 );
 
+const noteId = (note: { id: string }) => `menu-note-${note.id}`;
+
 function Entry({ entry, P }: { entry: MenuEntry; P: Primitive }) {
 	if (entry.type === "separator")
 		return <P.Separator className="mx-2.5 my-1.5 h-px bg-line-2" />;
+	if (entry.type === "note")
+		return (
+			<p
+				id={noteId(entry)}
+				data-slot="menu-note"
+				className="px-2.5 py-1.5 text-sm text-quiet"
+			>
+				{entry.label}
+			</p>
+		);
 	if (entry.type === "heading")
 		return (
 			<P.Label className="px-2.5 pb-0.5 pt-1.5 text-sm font-normal text-quiet">
@@ -361,9 +375,18 @@ const contentClass = cn(
 const dropdownRoom = "max-h-(--radix-dropdown-menu-content-available-height)";
 const contextRoom = "max-h-(--radix-context-menu-content-available-height)";
 
-/** A menu with nothing in it is described by its message, so that entering it reads it. */
-const describedBy = (status: MenuStatus | undefined, messageId: string) =>
-	status === "empty" || status === "error" ? messageId : undefined;
+/** A menu with nothing in it is described by its message, so that entering it reads it; otherwise by the lines that only tell. */
+const describedBy = (
+	status: MenuStatus | undefined,
+	messageId: string,
+	entries: MenuEntry[],
+) =>
+	status === "empty" || status === "error"
+		? messageId
+		: entries
+				.filter((entry) => entry.type === "note")
+				.map(noteId)
+				.join(" ") || undefined;
 
 export type DropdownMenuProps = MenuStateProps & {
 	entries: MenuEntry[];
@@ -406,7 +429,7 @@ export function DropdownMenu({
 					sideOffset={4}
 					collisionPadding={8}
 					loop
-					aria-describedby={describedBy(state.status, messageId)}
+					aria-describedby={describedBy(state.status, messageId, entries)}
 					aria-busy={state.status === "loading" || undefined}
 					onCloseAutoFocus={onCloseAutoFocus}
 					className={cn(contentClass, dropdownRoom)}
@@ -490,7 +513,7 @@ export function ContextMenu({
 					aria-label={label}
 					collisionPadding={8}
 					loop
-					aria-describedby={describedBy(state.status, messageId)}
+					aria-describedby={describedBy(state.status, messageId, entries)}
 					aria-busy={state.status === "loading" || undefined}
 					onCloseAutoFocus={onCloseAutoFocus}
 					className={cn(contentClass, contextRoom)}

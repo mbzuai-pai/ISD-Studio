@@ -185,7 +185,7 @@ export type RefChipProps = {
 	/** The tray's variant: a remove button, 24 px, beside the label. */
 	onRemove?: () => void;
 	removeLabel?: string;
-	/** A selection chip's pin ("Keep this range"): keeps what it holds when the selection changes; the glyph is filled while it does. Both props together. */
+	/** A selection chip's pin ("Keep this selection"): keeps what it holds when the selection changes; the glyph is filled while it does. Both props together. */
 	pinned?: boolean;
 	onPinnedChange?: (pinned: boolean) => void;
 	/** A missing chip offers to look again ("Look for notes.md again"): the file may come back. One that matches nothing does not. */
@@ -333,9 +333,10 @@ export function RefChip({
 			className={cn(
 				"inline-flex min-h-(--target-min) min-w-0 items-center rounded-md text-chalk hover:bg-fill-hover",
 				// The view's chip and the chip that follows stand in one row of the composer, with the pin and the ×.
-				follows ? "gap-1 pl-1.5" : "gap-1.5 pl-2",
+				// Keeping what it holds changes its glyph and nothing of its width.
+				following ? "gap-1 pl-1.5" : "gap-1.5 pl-2",
 				onRemove || onPinnedChange || (onRetry && retryable)
-					? follows
+					? following
 						? "pr-0.5"
 						: "pr-1"
 					: "pr-2",
@@ -347,7 +348,10 @@ export function RefChip({
 			) : agent ? (
 				<ActorGlyph actor={actor as ShownActor} />
 			) : (
-				<KindIcon kind={iconKind} className="text-quiet" />
+				<KindIcon
+					kind={iconKind}
+					className={cn("text-quiet", following && "size-3")}
+				/>
 			)}
 			<span className="min-w-0 truncate">{plain}</span>
 			{text && (
@@ -403,11 +407,11 @@ export function RefChip({
 				</Tooltip>
 			)}
 			{onPinnedChange && (
-				<Tooltip content="Keep this range">
+				<Tooltip content="Keep this selection">
 					<button
 						type="button"
 						aria-pressed={pinned}
-						aria-label="Keep this range"
+						aria-label="Keep this selection"
 						onClick={() => onPinnedChange(!pinned)}
 						className={cn(small, pinned && "toggle-on")}
 					>

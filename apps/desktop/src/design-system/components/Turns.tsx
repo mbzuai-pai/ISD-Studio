@@ -2,7 +2,7 @@
 // The person's message is a bubble at the right; what the agent says stands on the sheet without a box; what it does is a quiet
 // line that opens. These components draw what they are given: which turn there is and what is true of it now is the host's.
 import { ChevronRight, Ellipsis, TriangleAlert } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useId, useState } from "react";
 import { growingButton } from "@/components/ui/button";
 import {
 	Collapsible,
@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/collapsible";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+import { AgentText, firstLine } from "./AgentText";
 import { DropdownMenu, type MenuEntry } from "./Menu";
 
 const smallButton = growingButton({ size: "sm" });
@@ -35,8 +36,10 @@ export function PersonMessage({
 	onWithdraw,
 }: PersonMessageProps) {
 	const held = state === "held";
+	const id = useId();
 	return (
 		<article
+			aria-labelledby={id}
 			data-slot="person-message"
 			data-state={state}
 			className={cn(
@@ -44,13 +47,11 @@ export function PersonMessage({
 				held && "outline-1 outline-outline outline-dashed",
 			)}
 		>
-			<h3 className="sr-only">
+			<h3 id={id} className="sr-only">
 				{held ? "Your held message" : `You · ${time}`}
 			</h3>
 			{held && (
-				<p className="text-xs text-quiet">
-					Held · it is sent when this turn ends as Done
-				</p>
+				<p className="text-xs text-quiet">Held · sent when this turn is done</p>
 			)}
 			<div className="whitespace-pre-wrap break-words [&_[data-slot=ref-chip]]:mx-px">
 				{children}
@@ -70,6 +71,21 @@ export function PersonMessage({
 	);
 }
 
+/** Where a held message was: it can be put back until the next one is written. */
+export function WithdrawnMessage({ onPutBack }: { onPutBack: () => void }) {
+	return (
+		<p
+			data-slot="withdrawn-message"
+			className="mb-4.5 ml-auto flex w-fit items-center gap-2 text-sm text-quiet"
+		>
+			Message withdrawn
+			<button type="button" onClick={onPutBack} className={smallButton}>
+				Put back
+			</button>
+		</p>
+	);
+}
+
 export type AgentTurnProps = {
 	/** Which session speaks: "Agent". */
 	name: string;
@@ -81,9 +97,21 @@ export type AgentTurnProps = {
 };
 
 export function AgentTurn({ name, turn, named, children }: AgentTurnProps) {
+	const id = useId();
 	return (
-		<article data-slot="agent-turn" className="mb-4.5">
-			<h3 className={named ? "text-sm font-medium text-agent" : "sr-only"}>
+		<article
+			aria-labelledby={id}
+			data-slot="agent-turn"
+			data-card
+			className="mb-4.5 rounded-sm outline-offset-4"
+		>
+			<h3
+				id={id}
+				// "Latest" leads here.
+				tabIndex={-1}
+				data-card-heading
+				className={named ? "text-sm font-medium text-agent" : "sr-only"}
+			>
 				{name}
 				<span className="font-normal"> · turn {turn}</span>
 			</h3>
@@ -130,12 +158,29 @@ const activityWord: Record<ActivityState, string> = {
 const wentWrong = (state: ActivityState) =>
 	state === "failed" || state === "denied";
 
-/** The rule that let something run without a question. The preset is named only where the session has another one by now. */
-export const withinLimits = (preset: string, now: string) =>
-	`Not asked: within the preset's limits${preset === now ? "" : ` (preset ${preset})`}`;
+/** The rule that let something run without a question. The limits are named only where the session has others by now. */
+export const withinLimits = (then: string, now: string) =>
+	then === now
+		? "Not asked: within this session's limits"
+		: `Not asked: within the limits this session had then (${then})`;
+
+const span = (seconds: number) => {
+	const min = Math.floor(seconds / 60);
+	return [
+		min > 0 && `${min} min`,
+		(seconds % 60 > 0 || min === 0) && `${seconds % 60} s`,
+	]
+		.filter(Boolean)
+		.join(" ");
+};
+/** How long a turn took: all of it first, and what of that was waiting for the person, if any was. */
+export const turnTime = (worked: number, waited: number) =>
+	waited > 0
+		? `${span(worked + waited)}: worked ${span(worked)}, waited for you ${span(waited)}`
+		: `Worked ${span(worked)}`;
 
 export type ActivityRowProps = {
-	/** The command, the path or what was read. */
+	/** The command as it was asked, whole and with its line breaks; or the path, or what was read. */
 	text: string;
 	/** A command or a path is in monospace. */
 	mono?: boolean;
@@ -144,7 +189,7 @@ export type ActivityRowProps = {
 	time?: string;
 	/** What came of it, in one line. */
 	note?: ReactNode;
-	/** How it came to run: "You allowed this once", "Not asked: within the preset's limits" (`withinLimits`). */
+	/** How it came to run: "You allowed this once", "Not asked: within this session's limits" (`withinLimits`). */
 	how?: string;
 	/** Its output; the row opens to it. */
 	output?: string;
@@ -166,14 +211,20 @@ export function ActivityRow({
 			data-state={state}
 			className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-2 py-0.5 text-sm"
 		>
-			<span className={cn("break-words", mono && "font-mono text-xs/[18px]")}>
+			<span
+				data-slot="activity-text"
+				className={cn(
+					"break-words",
+					mono && "whitespace-pre-wrap font-mono text-xs/[18px]",
+				)}
+			>
 				{bad && (
 					<TriangleAlert
 						aria-hidden
 						className="mr-1 inline size-3 align-[-1px] text-danger forced-colors:text-[color:CanvasText]"
 					/>
 				)}
-				{text}
+				<AgentText>{text}</AgentText>
 			</span>
 			<span className="text-quiet">
 				{/* The word that says it is in the tone, and what it speaks of keeps its ink. */}
@@ -199,10 +250,10 @@ export function ActivityRow({
 							// biome-ignore lint/a11y/noNoninteractiveTabindex: it scrolls, so the keyboard has to reach it
 							tabIndex={0}
 							role="group"
-							aria-label={`Output of ${text}`}
+							aria-label={`Output of ${firstLine(text)}`}
 							className="focus-inside mt-0.5 mb-1 max-h-40 overflow-auto rounded-md bg-fill px-2.5 py-2 font-mono text-xs/[18px] forced-colors:border"
 						>
-							{output}
+							<AgentText>{output}</AgentText>
 						</pre>
 					</CollapsibleContent>
 				</Collapsible>
@@ -294,7 +345,7 @@ export function ActivityGroup({
 
 export type LiveLineProps = {
 	state: "running" | "waiting" | "stopping";
-	/** What it does now: "pip install umap-learn==0.5.7". */
+	/** What it does now: "pip install umap-learn==0.5.7". Of a longer command the line has the first line. */
 	action?: string;
 	/** The last line of its output. */
 	output?: string;
@@ -316,7 +367,7 @@ export function LiveLine({
 	inTurn = true,
 }: LiveLineProps) {
 	const words = {
-		running: action ? `Running: ${action}` : "Running",
+		running: action ? `Running: ${firstLine(action)}` : "Running",
 		waiting: "Waiting for your decision",
 		stopping: "Stopping…",
 	}[state];
@@ -341,7 +392,7 @@ export function LiveLine({
 			<span className="min-w-0 truncate">{words}</span>
 			{output && state === "running" && (
 				<span className="min-w-0 flex-1 truncate font-mono text-xs text-quiet">
-					{output}
+					{firstLine(output)}
 				</span>
 			)}
 			{time && state !== "stopping" && (
@@ -410,7 +461,7 @@ export function ArtifactCard({
 			{thumbnail && (
 				<span
 					aria-hidden
-					className="h-[50px] w-[72px] shrink-0 overflow-hidden rounded-md bg-sheet shadow-[0_0_0_1px_var(--edge)] forced-colors:border"
+					className="h-[50px] w-[72px] shrink-0 overflow-hidden rounded-md bg-ink-2 shadow-[0_0_0_1px_var(--edge)] forced-colors:border"
 				>
 					{thumbnail}
 				</span>
@@ -434,13 +485,15 @@ export function ArtifactCard({
 }
 
 export type TurnSummaryProps = {
-	/** How it ended: "Done · 07:12", "Stopped by you · 07:12", "Interrupted: the runtime stopped". */
+	/** How it ended: "Done · 07:12", "Stopped by you · 07:12", "Failed: " and the runtime's error in its own words. */
 	ended: string;
 	/** What is true of it since: "Undone by you · 14:20 · 2 of 2 steps". */
 	since?: string;
 	/** What changed, what ran, what was read and where that went, and how long it took. One line each. */
 	lines: readonly { id: string; text: ReactNode }[];
 	onReview?: () => void;
+	/** The turn failed: sends the same message again. */
+	onRetry?: () => void;
 	/** Opens the undo list; nothing is undone yet. A turn that changed nothing has none. */
 	onUndo?: () => void;
 	onRedo?: () => void;
@@ -454,6 +507,7 @@ export function TurnSummary({
 	since,
 	lines,
 	onReview,
+	onRetry,
 	onUndo,
 	onRedo,
 	menu,
@@ -463,14 +517,16 @@ export function TurnSummary({
 		<section
 			aria-label={`Summary: ${ended}`}
 			data-slot="turn-summary"
+			data-card
 			className="mt-3 rounded-[14px] px-3.5 py-3 text-sm text-quiet shadow-[0_0_0_1px_var(--edge)] forced-colors:border"
 		>
 			<h4
 				tabIndex={-1}
 				data-agent-spot={last ? "answer" : undefined}
-				className="w-fit rounded-xs text-base font-medium text-chalk"
+				data-card-heading
+				className="break-words text-base font-medium text-chalk"
 			>
-				{ended}
+				<AgentText>{ended}</AgentText>
 			</h4>
 			{since && <p className="text-base font-medium text-chalk">{since}</p>}
 			<ul className="mt-1 mb-2 grid gap-[3px]">
@@ -481,6 +537,11 @@ export function TurnSummary({
 				))}
 			</ul>
 			<div className="flex flex-wrap items-center gap-1.5">
+				{onRetry && (
+					<button type="button" onClick={onRetry} className={smallButton}>
+						Retry
+					</button>
+				)}
 				{onReview && (
 					<button type="button" onClick={onReview} className={smallButton}>
 						Review
@@ -488,7 +549,7 @@ export function TurnSummary({
 				)}
 				{onUndo && (
 					<button type="button" onClick={onUndo} className={smallButton}>
-						Undo
+						Undo…
 					</button>
 				)}
 				{onRedo && (
@@ -516,18 +577,23 @@ export function TurnSummary({
 
 /** A session with no message yet. */
 export function EmptyConversation({
+	refers = false,
 	onExample,
 }: {
+	/** There is a list behind "@" in the message field. Where there is none, nothing speaks of it. */
+	refers?: boolean;
 	/** Puts an example question in the message field. */
 	onExample?: () => void;
 }) {
 	return (
 		<div className="flex flex-1 flex-col items-center justify-center gap-1.5 px-6 text-center">
 			<h3 className="text-lg font-semibold">Ask about your data</h3>
-			<p className="max-w-[30ch] text-balance text-base text-quiet">
-				Type <strong className="font-semibold text-chalk">@</strong> to refer to
-				a record, a stem or a figure.
-			</p>
+			{refers && (
+				<p className="max-w-[30ch] text-balance text-base text-quiet">
+					Type <strong className="font-semibold text-chalk">@</strong> to refer
+					to a record, a stem or a figure.
+				</p>
+			)}
 			{onExample && (
 				<button
 					type="button"

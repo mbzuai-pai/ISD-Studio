@@ -108,6 +108,8 @@ export function Conversation({
 	/** The person put focus on a line of the turns: it stays in view. */
 	const held = useRef(false);
 	const pressed = useRef(false);
+	/** "Latest": while it has focus it stays, and nothing scrolls. */
+	const latestButton = useRef<HTMLButtonElement>(null);
 	/** What is read: it keeps its place. If it goes, because its group folds, the group's line comes into view instead. */
 	const kept = useRef<{ el: Element; top: number; group: Element | null }>(
 		null,
@@ -292,6 +294,11 @@ export function Conversation({
 		return () => observer.disconnect();
 	});
 
+	const [away, setAway] = useState(false);
+	const atEnd = useCallback(() => {
+		const el = scroller();
+		return !el || newest() - el.scrollTop <= AT_END;
+	}, [scroller, newest]);
 	const onScroll = () => {
 		const el = scroller();
 		if (!el) return;
@@ -318,23 +325,35 @@ export function Conversation({
 		keep();
 	};
 	const onBlur = (event: FocusEvent) => {
-		if (turns.current?.contains(event.relatedTarget)) return;
+		const to = event.relatedTarget;
+		// From the turns to "Latest" and back the person has not gone away from what they read.
+		if (turns.current?.contains(to) || latestButton.current?.contains(to))
+			return;
 		held.current = false;
 		onScroll();
+		setAway(!atEnd());
 	};
 	const toLatest = () => {
 		held.current = false;
 		following.current = true;
-		// It scrolls with the render that this brings.
+		// The button goes with this press: focus goes where it leads, to the heading of the newest turn. The turns scroll with the
+		// render that this brings, and not with focus.
+		const heads = list.current?.querySelectorAll<HTMLElement>(
+			"[data-slot=agent-turn] > h3",
+		);
+		(heads?.[heads.length - 1] ?? turns.current)?.focus({
+			preventScroll: true,
+		});
+		held.current = false;
+		following.current = true;
 		setBehind(null);
 	};
 	const added = behind ? count - behind.since : 0;
-	const [away, setAway] = useState(false);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: whether the end is in view changes with what there is to read
 	useLayoutEffect(() => {
-		const el = scroller();
-		setAway(behind !== null && el !== null && newest() - el.scrollTop > AT_END);
-	}, [behind, count, scroller, newest]);
+		if (latestButton.current?.matches(":focus") && behind !== null) return;
+		setAway(behind !== null && !atEnd());
+	}, [behind, count, atEnd]);
 
 	return (
 		<div
@@ -389,9 +408,11 @@ export function Conversation({
 					<div className="pointer-events-none sticky bottom-0 z-1 h-0">
 						<div className="absolute inset-x-0 bottom-2 flex justify-center">
 							<button
+								ref={latestButton}
 								type="button"
 								data-slot="latest"
 								onClick={toLatest}
+								onBlur={onBlur}
 								className={cn(
 									growingButton({ size: "sm" }),
 									"pointer-events-auto floating rounded-full shadow-card",

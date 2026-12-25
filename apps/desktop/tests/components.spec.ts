@@ -246,7 +246,7 @@ for (const { theme, name } of themes) {
 					name: "Remove RNA-001 Stem 3 · v1 from the message",
 				}),
 				section(page, name, "Reference chips").getByRole("button", {
-					name: "Keep this range",
+					name: "Keep this selection",
 				}),
 				section(page, name, "Reference chips").getByRole("button", {
 					name: "Look for notes.md again",
@@ -450,7 +450,7 @@ test.describe("names and sizes", () => {
 				}),
 			).toBeVisible();
 			await expect(
-				chips.getByRole("button", { name: "Keep this range" }),
+				chips.getByRole("button", { name: "Keep this selection" }),
 			).toHaveAttribute("aria-pressed", "false");
 			await expect(
 				chips.getByRole("button", { name: "Look for notes.md again" }),

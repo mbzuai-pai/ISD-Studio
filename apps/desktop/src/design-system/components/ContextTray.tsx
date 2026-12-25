@@ -6,6 +6,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { PeekCard } from "./PeekCard";
 import { type RefChipProps, RefChipTray } from "./RefChip";
+import { Switch } from "./Switch";
 
 export type ViewChipProps = {
 	/** Whether the session sees the person's view: the tabs, the tab in front and the selection. */
@@ -27,29 +28,7 @@ export function ViewChip({ on, onChange, tabs, note }: ViewChipProps) {
 			className="inline-flex min-h-[26px] max-w-full items-center rounded-md bg-fill pl-0.5 text-sm forced-colors:border"
 		>
 			<Tooltip content="Agent sees your view">
-				<button
-					type="button"
-					role="switch"
-					aria-checked={on}
-					aria-label="Agent sees your view"
-					onClick={() => onChange(!on)}
-					className="group inline-flex h-6 w-8 shrink-0 items-center justify-center rounded-sm"
-				>
-					<span
-						aria-hidden
-						className={cn(
-							"flex h-4 w-7 items-center rounded-full p-0.5 transition-[background-color] forced-colors:border",
-							on ? "bg-primary" : "bg-outline",
-						)}
-					>
-						<span
-							className={cn(
-								"size-3 rounded-full bg-primary-foreground transition-transform forced-colors:bg-[CanvasText]",
-								on && "translate-x-3",
-							)}
-						/>
-					</span>
-				</button>
+				<Switch label="Agent sees your view" on={on} onChange={onChange} />
 			</Tooltip>
 			<PeekCard
 				openOnActivate
@@ -81,12 +60,8 @@ export function ViewChip({ on, onChange, tabs, note }: ViewChipProps) {
 					data-slot="view-chip-main"
 					// Taking the last chip away leads here: it only tells, and the switch beside it would switch.
 					data-tray-owner
-					className="inline-flex min-h-(--target-min) min-w-0 items-center gap-1 rounded-sm pr-1.5 pl-0.5 hover:bg-fill-hover"
+					className="inline-flex min-h-(--target-min) min-w-0 items-center rounded-sm pr-1.5 pl-1 hover:bg-fill-hover"
 				>
-					<Glyph
-						aria-hidden
-						className="size-3 shrink-0 text-word-2 forced-colors:text-[color:CanvasText]"
-					/>
 					{/* One line that is never cut inside a word: what has no room goes to a second line, which nobody sees. */}
 					<span
 						className={cn("h-lh min-w-0 overflow-hidden", !on && "text-quiet")}

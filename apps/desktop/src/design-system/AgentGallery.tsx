@@ -18,11 +18,14 @@ import {
 	LiveLine,
 	type MenuEntry,
 	MessageField,
+	PermissionList,
 	PersonMessage,
 	Prose,
 	RefChip,
 	RequestCard,
 	TurnSummary,
+	turnTime,
+	WithdrawnMessage,
 	withinLimits,
 } from "./components";
 import { Row, Section } from "./GalleryParts";
@@ -48,7 +51,8 @@ const presets = (noLimits: boolean): MenuEntry[] => [
 		type: "radio",
 		id: "ask",
 		label: "Ask first",
-		description: "Asks before it changes a file.",
+		description:
+			"Runs commands that cannot change files. Asks before it changes one.",
 		checked: false,
 	},
 	{
@@ -56,7 +60,7 @@ const presets = (noLimits: boolean): MenuEntry[] => [
 		id: "project",
 		label: PROJECT,
 		description:
-			"Works freely in the project folder and a temporary folder of its own. Asks before it writes elsewhere.",
+			"Changes files and runs commands in the project folder without asking. Asks before it writes elsewhere.",
 		checked: !noLimits,
 	},
 	{
@@ -113,7 +117,7 @@ function Tray({
 function Message({
 	name,
 	text = "",
-	placeholder = "Ask about your data… (@ to refer)",
+	placeholder = "Ask about your data…",
 	tray,
 	preset = project,
 	running = false,
@@ -159,7 +163,7 @@ function Composers() {
 					<Message name="Session 1" />
 				</AtPanelWidth>
 			</Row>
-			<Row label="With what goes along, and something that the preset does not cover">
+			<Row label="With what goes along, and a command that may run without the limits">
 				<AtPanelWidth>
 					<Message
 						name="Session 2"
@@ -176,7 +180,10 @@ function Composers() {
 								]}
 							/>
 						}
-						preset={{ ...project, beyond: "1 command without limits" }}
+						preset={{
+							...project,
+							beyond: ["1 command without limits", "1 without limits"],
+						}}
 					/>
 				</AtPanelWidth>
 			</Row>
@@ -419,6 +426,7 @@ function Turns() {
 					>
 						And the ones without it?
 					</PersonMessage>
+					<WithdrawnMessage onPutBack={nothing} />
 				</AtPanelWidth>
 			</Row>
 			<Row label="A turn that ended">
@@ -453,6 +461,7 @@ function Turns() {
 									id: "read",
 									text: "Read 2 items: riboswitch-set.csv (412 records), your view. They went to OpenAI.",
 								},
+								{ id: "time", text: turnTime(72, 40) },
 							]}
 							onReview={nothing}
 							onRedo={nothing}
@@ -467,6 +476,15 @@ function Turns() {
 							label="Read 2 items; ran 1 command"
 							rows={rows}
 							endedTheTurn
+						/>
+						<TurnSummary
+							ended="Failed: stream disconnected before completion · 07:15"
+							lines={[
+								{ id: "none", text: "This turn changed nothing" },
+								{ id: "time", text: turnTime(24, 0) },
+							]}
+							onRetry={nothing}
+							onReview={nothing}
 						/>
 					</AgentTurn>
 				</AtPanelWidth>
@@ -495,7 +513,7 @@ function Turns() {
 // --- A request, and all of it together ---------------------------------------------------------------------------------
 
 const WITHOUT_LIMITS =
-	"to run without the preset's limits: it can change any file and use the network";
+	"to run without this session's limits: it can change any file and use the network";
 const FOLDER = "/data/riboswitch-study";
 const REASON =
 	"The first run stopped after 200 of 412 records, because the temporary folder of this session was full. I will write the intermediate distances to a folder outside the project this time and remove them when the figure is done. The figure itself goes where you asked for it. If you would rather keep everything inside the project, deny this and I will work on half of the records at a time, which takes about three times as long.";
@@ -516,7 +534,7 @@ function Requests() {
 							{ name: "Runs in", value: "the project folder", full: FOLDER },
 						]}
 						reason={REASON}
-						scope="“For this session”: exactly this command, each time without the session's limits, until the session ends or you revoke it."
+						scope="“For this session”: exactly this command, each time without this session's limits, until the session ends or you revoke it."
 						onAnswer={(answer) => setSaid(answer)}
 					/>
 				</AtPanelWidth>
@@ -631,6 +649,55 @@ function Conversations() {
 	);
 }
 
+/** What "Permissions of this session…" opens, as it stands in its popover. */
+function Permissions() {
+	const [view, setView] = useState(true);
+	const [approved, setApproved] = useState([
+		{ command: "pip install umap-learn==0.5.7", when: "07:12" },
+		{
+			command:
+				"python analysis/embed.py \\\n  --seed 20 --output figures/Figure-2.svg",
+			when: "07:14",
+		},
+	]);
+	return (
+		<Section title="Permissions of a session">
+			<Row label="What it may do without asking, each approval with Revoke, and what the agent can reach">
+				<div className="floating w-full max-w-[380px] rounded-xl px-4 py-3.5 shadow-pop">
+					<PermissionList
+						limits={{
+							label: PROJECT,
+							says: [
+								"The agent reads, writes and runs commands inside the project folder without asking. It asks before writing anywhere else.",
+								"Its commands cannot use the network.",
+							],
+						}}
+						approved={approved.map((one) => ({
+							...one,
+							id: one.command,
+							covers:
+								"Exactly this command, started in the project folder, each time without this session's limits.",
+							onRevoke: () =>
+								setApproved((before) =>
+									before.filter((other) => other !== one),
+								),
+						}))}
+						workspace={[
+							{
+								id: "view",
+								label: "Agent sees your view",
+								note: "The names of the 3 tabs you have open, and which one is in front.",
+								on: view,
+								onChange: setView,
+							},
+						]}
+					/>
+				</div>
+			</Row>
+		</Section>
+	);
+}
+
 /** The sections of the agent panel, in the order of a message's way: written, sent, worked on, asked about. */
 export function AgentParts() {
 	return (
@@ -641,6 +708,7 @@ export function AgentParts() {
 			<Strips />
 			<Turns />
 			<Requests />
+			<Permissions />
 			<Conversations />
 		</>
 	);

@@ -707,7 +707,7 @@ test.describe("the four answers", () => {
 		const says = {
 			"Allow once": "The agent does this once and goes on.",
 			"Allow for this session":
-				"“For this session”: exactly this command, each time without the session's limits, until the session ends or you revoke it.",
+				"“For this session”: exactly this command, each time without this session's limits, until the session ends or you revoke it.",
 			"Deny…": "The agent goes on without it.",
 			"Deny and stop": "Stops the agent. What it did so far stays.",
 		};
