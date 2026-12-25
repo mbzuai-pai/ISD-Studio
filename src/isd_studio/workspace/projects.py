@@ -692,8 +692,10 @@ class Projects:
                     "parent_not_writable", folder=parent, detail=str(exc)
                 ) from exc
             except OSError as exc:
+                full = exc.errno in (errno.ENOSPC, errno.EDQUOT)
+                code = "no_room_for_a_folder" if full else "no_new_folder"
                 raise ProjectError(
-                    "no_new_folder", name=name, folder=parent, detail=str(exc)
+                    code, name=name, folder=parent, detail=str(exc)
                 ) from exc
             try:
                 return self._open(folder, name, hazards)
@@ -1281,6 +1283,8 @@ class Projects:
                 if original is None:  # nothing says that it is a copy of anything
                     raise ProjectError("database_damaged", folder=folder)
                 raise ProjectError("copy_damaged", name=original[1], folder=folder)
+            if original is None and known is not None:  # a copy gets a log of its own
+                self._refuse_another_projects_database(folder, entry)
         except BaseException:
             if identity is not None:
                 identity.release()
@@ -1299,6 +1303,32 @@ class Projects:
         except BaseException:
             identity.release()
             raise
+
+    def _refuse_another_projects_database(
+        self, folder: Path, entry: Entry | None
+    ) -> None:
+        """Refuse a folder that ``project.json``, or the list, says is one project while its
+        database is another's that the list knows. It would be taken for a restore, and give
+        the one project's name and number to the other's work without a word."""
+        found = peek(folder)
+        if found is None or (
+            entry is not None
+            and (
+                found.lineage == entry.lineage
+                or self.registry.followed(entry.project_id, found.lineage)
+            )
+        ):
+            return
+        other = self.registry.whose_lineage(
+            found.lineage, besides=None if entry is None else entry.project_id
+        )
+        if other is not None:
+            raise ProjectError(
+                "another_projects_database",
+                name=other.name,
+                folder=folder,
+                detail=f"its lineage is project {other.project_id}'s",
+            )
 
     def _own(
         self,

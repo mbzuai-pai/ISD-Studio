@@ -35,6 +35,9 @@ SENTENCES: Final[dict[str, str]] = {
     "projects_folder_missing": "There is no folder at {folder}, which is where new "
     "projects go, so nothing was made for '{name}'. Connect the drive it is on, or choose "
     "another folder for projects.",
+    "no_room_for_a_folder": "Studio could not make a new folder for '{name}' in {folder}: "
+    "the disk is full, or the account's quota is used up. Free some space, then try again. "
+    "Nothing was created.",
     "no_new_folder": "Studio could not make a new folder for '{name}' in {folder}. Choose "
     "another name or place. Nothing was created.",
     "unknown_project": "Studio has no project {project_id} in its list. If you removed it, its "
@@ -254,10 +257,14 @@ SENTENCES: Final[dict[str, str]] = {
     "database_damaged": "The database in {folder} is damaged, so Studio has not added the "
     "folder. Nothing was changed. If this is a copy, close the original and make the copy "
     "again. If it is your only one, move its .isd folder aside, keep it, and put the .isd "
-    "folder from a backup in its place.",
+    "folder from a backup made while the project was closed in its place.",
     "store_damaged": "The database in {folder} (.isd/studio.sqlite3) is damaged or is not a "
     "Studio database, so Studio has not opened the project. Nothing was changed. Move the "
-    ".isd folder aside, keep it, and put the .isd folder from a backup in its place.",
+    ".isd folder aside, keep it, and put the .isd folder from a backup made while the project was closed in its place.",
+    "another_projects_database": "The database in {folder} belongs to '{name}', another "
+    "project that Studio knows, so Studio has not opened the folder. Nothing was changed. "
+    "Move its .isd folder aside, keep it, and put back this folder's own .isd folder from a "
+    "backup made while the project was closed.",
     "store_interrupted": "A change to '{name}' was interrupted, and only the Studio that owns "
     "the project can finish undoing it. Close it in any other Studio, or get write access to "
     "its folder, then open it again. Nothing was changed.",

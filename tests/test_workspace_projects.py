@@ -2365,9 +2365,10 @@ def test_a_damaged_database_is_said_in_words_and_left_alone(
         assert refused.value.code in ("store_damaged", "store_unusable")
         assert refused.value.folder == made.folder and refused.value.detail
         if refused.value.code == "store_damaged":
-            assert "put the .isd folder from a backup in its place" in str(
-                refused.value
-            )
+            assert (
+                "put the .isd folder from a backup made while the project was closed "
+                "in its place"
+            ) in str(refused.value)
     assert tree_digest(made.folder, skip=(".isd/lock",)) == before
 
 
@@ -2828,8 +2829,8 @@ def test_a_damaged_project_is_got_back_with_the_isd_folder_of_a_backup(
         projects.open(copy)
     assert refused.value.code == "database_damaged"
     assert (
-        "move its .isd folder aside, keep it, and put the .isd folder from a backup in "
-        "its place"
+        "move its .isd folder aside, keep it, and put the .isd folder from a backup "
+        "made while the project was closed in its place"
     ) in str(refused.value)
     (copy / ".isd").rename(copy / "damaged .isd")
     shutil.copytree(backup / ".isd", copy / ".isd")
@@ -3376,3 +3377,106 @@ def test_a_list_that_another_program_holds_is_said_to_be_in_use(
     assert [e.name for e in later.entries()] == ["lab"]
     assert sorted(p.name for p in work.iterdir()) == ["lab"]
     later.close()
+
+
+def with_the_database_of_another(
+    projects: Projects, work: Path
+) -> tuple[project_module.Project, project_module.Project]:
+    """Two closed projects, ``thesis`` holding the database of ``final``."""
+    thesis = projects.create("thesis", work)
+    final = projects.create("final", work)
+    commit(thesis)
+    commit(final)
+    commit(final)
+    projects.close()
+    shutil.copyfile(
+        final.folder / ".isd" / "studio.sqlite3",
+        thesis.folder / ".isd" / "studio.sqlite3",
+    )
+    return thesis, final
+
+
+@pytest.mark.parametrize("identity", ["its_own", "deleted"])
+def test_the_database_of_another_project_is_not_taken_for_a_restore(
+    projects: Projects, work: Path, identity: str
+) -> None:
+    """It was followed without a warning: one project's name, number and links then led to
+    the other's work."""
+    thesis, final = with_the_database_of_another(projects, work)
+    listed = projects.entries()
+    if identity == "deleted":
+        project_json(thesis.folder).unlink()
+    before = tree_digest(thesis.folder, skip=(".isd/lock",))
+    with pytest.raises(ProjectError) as refused:
+        projects.open(thesis.folder)
+    assert refused.value.code == "another_projects_database"
+    assert "'final'" in str(refused.value)
+    assert tree_digest(thesis.folder, skip=(".isd/lock",)) == before
+    assert projects.entries() == listed
+    assert projects.open(final.folder).warnings == []
+
+
+def test_a_new_folder_with_the_database_of_a_listed_project_and_no_number_of_ours(
+    projects: Projects, work: Path
+) -> None:
+    final = projects.create("final", work)
+    commit(final)
+    projects.close()
+    stray = work / "stray"
+    shutil.copytree(final.folder, stray)
+    project_json(stray).unlink()
+    write_info(
+        stray,
+        uuid="0f8fad5b-d9cb-469f-a165-70867728950e",
+        name="stray",
+        installation="elsewhere",
+    )
+    listed = projects.entries()
+    with pytest.raises(ProjectError) as refused:
+        projects.open(stray)
+    assert refused.value.code == "another_projects_database"
+    assert projects.entries() == listed
+
+
+def test_the_database_of_another_project_from_before_its_restore_is_refused_too(
+    projects: Projects, work: Path
+) -> None:
+    thesis = projects.create("thesis", work)
+    final = projects.create("final", work)
+    commit(final)
+    projects.close()
+    old = (final.folder / ".isd" / "studio.sqlite3").read_bytes()
+    commit(projects.open(final.folder))  # a revision the old file has not seen
+    projects.close()
+    (final.folder / ".isd" / "studio.sqlite3").write_bytes(old)
+    assert projects.open(final.folder).events == ["restored"]  # a lineage is left
+    projects.close()
+    (thesis.folder / ".isd" / "studio.sqlite3").write_bytes(old)
+    with pytest.raises(ProjectError) as refused:
+        projects.open(thesis.folder)
+    assert refused.value.code == "another_projects_database"
+
+
+@pytest.mark.parametrize(
+    "number, code",
+    [(errno.ENOSPC, "no_room_for_a_folder"), (errno.EIO, "no_new_folder")],
+)
+def test_a_new_folder_that_cannot_be_made_on_a_full_disk_says_so(
+    projects: Projects,
+    work: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    number: int,
+    code: str,
+) -> None:
+    real = Path.mkdir
+
+    def mkdir(path: Path, *args: object, **kwargs: object) -> None:
+        if path == work.resolve() / "lab":
+            raise OSError(number, os.strerror(number))
+        real(path, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(Path, "mkdir", mkdir)
+    with pytest.raises(ProjectError) as refused:
+        projects.create("lab", work)
+    assert refused.value.code == code
+    assert ("the disk is full" in str(refused.value)) == (number == errno.ENOSPC)

@@ -663,6 +663,18 @@ class Registry:
                 is not None
             )
 
+    def whose_lineage(self, lineage: str, *, besides: int | None) -> Entry | None:
+        """A project other than ``besides`` whose log ``lineage`` is, now or before."""
+        with self._connect(write=False) as db:
+            row = db.execute(
+                "SELECT project_id FROM project_registry "
+                "WHERE lineage = ? AND project_id IS NOT ? "
+                "UNION SELECT project_id FROM project_lineages "
+                "WHERE lineage = ? AND project_id IS NOT ?",
+                (lineage, besides, lineage, besides),
+            ).fetchone()
+        return None if row is None else self.entry(row["project_id"])
+
     def set_lineage(self, project_id: int, lineage: str, last_rev: int) -> Entry:
         """Start following another lineage: a restored ``.isd/``, or one that another
         installation started. The lineage left is remembered, so that its coming back is
