@@ -152,10 +152,11 @@ SENTENCES: Final[dict[str, str]] = {
     "original is not affected.",
     "database_damaged": "The database in {folder} is damaged, so Studio has not added the "
     "folder. Nothing was changed. If this is a copy, close the original and make the copy "
-    "again. If it is your only one, keep it and restore .isd/studio.sqlite3 from a backup.",
+    "again. If it is your only one, move its .isd folder aside, keep it, and put the .isd "
+    "folder from a backup in its place.",
     "store_damaged": "The database in {folder} (.isd/studio.sqlite3) is damaged or is not a "
-    "Studio database, so Studio has not opened the project. Nothing was changed. Restore that "
-    "file from a backup.",
+    "Studio database, so Studio has not opened the project. Nothing was changed. Move the "
+    ".isd folder aside, keep it, and put the .isd folder from a backup in its place.",
     "store_interrupted": "A change to '{name}' was interrupted, and only the Studio that owns "
     "the project can finish undoing it. Close it in any other Studio, or get write access to "
     "its folder, then open it again. Nothing was changed.",

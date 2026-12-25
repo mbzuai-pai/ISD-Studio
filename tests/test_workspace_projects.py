@@ -2272,6 +2272,10 @@ def test_a_damaged_database_is_said_in_words_and_left_alone(
             ask()
         assert refused.value.code in ("store_damaged", "store_unusable")
         assert refused.value.folder == made.folder and refused.value.detail
+        if refused.value.code == "store_damaged":
+            assert "put the .isd folder from a backup in its place" in str(
+                refused.value
+            )
     assert tree_digest(made.folder, skip=(".isd/lock",)) == before
 
 
@@ -2589,6 +2593,129 @@ def test_a_damaged_database_that_is_new_at_its_path_is_refused(
     again.acquire(port=1)  # the refusal let go of the project's lock
     again.release()
     service.close()
+
+
+def state_rows(folder: Path) -> list[tuple[str, str]]:
+    """The workspace state as the database of a closed project holds it."""
+    with closing(sqlite3.connect(folder / ".isd" / "studio.sqlite3")) as db:
+        return sorted(db.execute("SELECT key, value FROM state"))
+
+
+def disorder(folder: Path) -> None:
+    """One key of the state written as another, so that its page is out of order: damage
+    that ``integrity_check`` looks for and ``quick_check`` does not."""
+    database = folder / ".isd" / "studio.sqlite3"
+    data = database.read_bytes()
+    assert data.count(b"k005") == 1
+    database.write_bytes(data.replace(b"k005", b"k905"))
+
+
+@pytest.mark.parametrize("log_beside_it", [True, False])
+def test_a_database_that_arrives_with_a_log_gets_the_full_check(
+    projects: Projects, work: Path, log_beside_it: bool
+) -> None:
+    """Round 5, A. A log that does not fit the database can leave rows out of their index
+    while ``quick_check`` says ok. Without a log the check stays ``quick_check``."""
+    original = a_project_with_pages(projects, work)
+    copy = work / "lab copy"
+    live = projects.open(original)
+    with live.store.change_state() as change:
+        change.put("zz", {"v": 1})  # the last page: the log holds nothing of the first
+    if log_beside_it:
+        shutil.copytree(original, copy)  # while it is open: the log comes along
+        projects.close()
+    else:
+        projects.close()
+        shutil.copytree(original, copy)
+    assert (copy / ".isd" / "studio.sqlite3-wal").exists() is log_beside_it
+    disorder(copy)
+    if not log_beside_it:
+        assert projects.open(copy).owner
+        return
+    with pytest.raises(ProjectError) as refused:
+        projects.open(copy)
+    assert refused.value.code == "copy_damaged"
+    assert [entry.folder for entry in projects.entries()] == [original]
+
+
+def test_recovering_after_more_work_never_adds_a_project_that_fails_its_check(
+    projects: Projects, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Round 5, A. The steps of the recovery taken after more work had been done. At some
+    sizes, of which this is one, the copy was added as a healthy project with rows gone
+    that were there before any of it: ``quick_check`` said ok."""
+    made = projects.create("lab", work)
+    for number in range(200):
+        with made.store.change_state() as change:
+            change.put(f"k{number:03}", {"v": "x" * 100})
+    folder = made.folder
+    projects.close()
+    live = projects.open(folder)
+    for number in range(5):
+        with live.store.change_state() as change:
+            change.put(f"late{number}", {"v": "y" * 100})
+
+    def unreadable(self: ProjectStore) -> str | None:
+        raise OSError(errno.EIO, "Input/output error")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(ProjectStore, "_find_replacement", unreadable)
+        broken.setattr("isd_studio.workspace.store._LOOK_PAUSE", 0)
+        projects.close()
+    again = projects.open(folder)
+    for number in range(20):  # the person went on working
+        with again.store.change_state() as change:
+            change.put(f"m{number:03}", {"v": "z" * 100})
+    projects.close()
+    rescue = work / "rescue"
+    shutil.copytree(folder, rescue)
+    (kept,) = (rescue / ".isd").glob("studio.sqlite3-wal.replaced-*")
+    kept.rename(rescue / ".isd" / "studio.sqlite3-wal")
+    probe = work / "probe"
+    shutil.copytree(rescue, probe)
+    with closing(sqlite3.connect(probe / ".isd" / "studio.sqlite3")) as db:
+        sound = [row[0] for row in db.execute("PRAGMA integrity_check")] == ["ok"]
+    try:
+        projects.open(rescue)
+        added = True
+    except ProjectError as refused:
+        assert refused.code == "copy_damaged"
+        added = False
+    assert added is sound
+
+
+@pytest.mark.parametrize("changes", [5, 40, 400])
+def test_a_damaged_project_is_got_back_with_the_isd_folder_of_a_backup(
+    projects: Projects, work: Path, changes: int
+) -> None:
+    """Round 5, B. The sentence said to restore ``.isd/studio.sqlite3`` alone. The old log
+    stayed beside the restored file: the project was the backup with the old log on it, or
+    a good backup still read as damaged."""
+    original = a_project_with_pages(projects, work)
+    backup = work / "backup"
+    shutil.copytree(original, backup)
+    of_the_backup = state_rows(backup)
+    live = projects.open(original)
+    for number in range(changes):
+        with live.store.change_state() as change:
+            change.put(f"late{number:03}", {"v": "y" * 500})
+    copy = work / "lab copy"
+    shutil.copytree(original, copy)  # made while it was open: the log comes along
+    projects.close()
+    shutil.rmtree(original)
+    damage(copy)
+    with pytest.raises(ProjectError) as refused:
+        projects.open(copy)
+    assert refused.value.code == "database_damaged"
+    assert (
+        "move its .isd folder aside, keep it, and put the .isd folder from a backup in "
+        "its place"
+    ) in str(refused.value)
+    (copy / ".isd").rename(copy / "damaged .isd")
+    shutil.copytree(backup / ".isd", copy / ".isd")
+    assert projects.open(copy).warnings == []
+    projects.close()
+    assert state_rows(copy) == of_the_backup
 
 
 @pytest.mark.skipif(os.name == "nt", reason="the POSIX lock")
@@ -2942,8 +3069,8 @@ def test_a_log_that_was_set_aside_is_said_at_every_open(
 def test_the_documented_recovery_of_a_set_aside_log_brings_the_changes_back(
     projects: Projects, work: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The steps of the Troubleshooting page, after the person has opened the project once,
-    saw the warning and changed nothing."""
+    """The steps written for the Troubleshooting page (in docs/development/project-store.md),
+    after the person has opened the project once, saw the warning and changed nothing."""
     folder = set_a_log_aside(projects, work, monkeypatch)
     opened = projects.open(folder)
     assert "late4" not in opened.store.snapshot().state

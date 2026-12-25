@@ -117,9 +117,21 @@ def test_a_warning_is_its_sentence_and_still_has_its_code(tmp_path: Path) -> Non
     assert pickle.loads(pickle.dumps(notice)) == str(notice)
 
 
-def test_the_warning_of_a_kept_log_names_the_page_with_the_steps() -> None:
+def test_the_warning_of_a_kept_log_names_the_steps_that_are_written_for_its_page() -> (
+    None
+):
+    """The steps are in the developer page, marked as the text for the Troubleshooting page,
+    until the two things they ask for, opening a folder and removing a project from the
+    list, are offered."""
     heading = "Getting back what a close set aside"
     sentence = SENTENCES["log_kept"]
     assert heading in sentence and "Troubleshooting page" in sentence
-    page = Path(__file__).parents[1] / "docs/user/troubleshooting.md"
-    assert f"### {heading}\n" in page.read_text(encoding="utf-8")
+    page = Path(__file__).parents[1] / "docs/development/project-store.md"
+    text = page.read_text(encoding="utf-8").split(f"### {heading}\n", 1)[1]
+    steps = text.split("\n## ", 1)[0].split(
+        "**Text for the Troubleshooting page.**", 1
+    )[1]
+    before_the_first_step = steps.split("\n1. ", 1)[0]
+    assert "nothing was done since that time" in before_the_first_step
+    assert "never to put in the project's place" in before_the_first_step
+    assert "Command-Shift-period" in before_the_first_step

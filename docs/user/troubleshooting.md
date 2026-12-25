@@ -53,23 +53,6 @@ The command line, the Python library and the MCP server find the running service
 | `HTTP 401: This ISD Studio service needs its per-launch secret, which Studio clients from this version on send for you ...` | A request without the service's current secret: from a client older than the service, from curl without `isd-studio auth-header \| curl --noproxy '*' -H @-`, or with a header saved before the service restarted. Update the client, or see [Scripts and AI agents](interfaces.md#rest). In the desktop app, the same cause shows `The local runtime refused this window. Restart ISD Studio.` |
 | `The Studio service expects the program that starts it to send a service secret on standard input.` | The desktop app's service program was started on its own. Start the service with `isd-studio serve` instead. |
 
-## A project folder
-
-| Message | What it means and what to do |
-| --- | --- |
-| `When Studio closed this project earlier, its database had been replaced or could not be read, so Studio set the latest changes aside in .isd/studio.sqlite3-wal.replaced-...` | Something replaced or blocked the project's database while Studio had it open, for example a restored backup, a sync client or a disk that dropped. The changes that were not yet in the database are in that file. If nothing is missing, delete it. If something is, follow [Getting back what a close set aside](#getting-back-what-a-close-set-aside) before you change anything in the project. |
-
-### Getting back what a close set aside
-
-Work on copies. The time in the file's name (UTC) is when the changes were set aside, and **anything done in the project after that time is not in the recovered copy**.
-
-1. Close the project in Studio.
-2. Copy the project's folder. In the copy, open the hidden `.isd` folder and rename `studio.sqlite3-wal.replaced-<time>` to `studio.sqlite3-wal`.
-3. Open the copy in Studio. If Studio refuses it, the file that was set aside does not fit the database (the database was replaced, or the project was changed since), and these steps cannot bring the changes back. If it opens, it is a new project: check that what was missing is there.
-4. To keep the project's number and links, **only if nothing was done in the project after the time in the file's name**: remove the copy of step 3 from the project list, rename the project's folder (for example add ` before recovery`), copy that folder back under its old name, rename the file in the new folder as in step 2, and open it. Keep the renamed folder until you have checked your work.
-
-A copy of a project that was changed since can also open, and show the lost changes without what was done since. Check it before you rely on it.
-
 ## Results that differ from the expected output
 
 The comparison table at the end of each run lists every check as `pass`, `FAIL`, `note` or `skipped`.

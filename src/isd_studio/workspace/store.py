@@ -897,14 +897,29 @@ def kept_logs(folder: Path) -> list[Path]:
     return sorted(path for path in found if _holds_something(path))
 
 
-def damaged(folder: Path) -> bool:
-    """Whether the database of ``folder`` fails SQLite's ``quick_check``.
+def _has_a_log(path: Path) -> bool:
+    """Whether a ``-wal`` that holds something is beside the database ``path``."""
+    try:
+        return path.with_name(path.name + "-wal").stat().st_size > 0
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True  # it cannot be told, so it is checked as if one were there
 
-    Asked of a folder that is about to be given an identity of its own because it is a copy: a
-    copy made while the owner wrote can hold a file and a log that do not belong together, and
-    such a project opened, could be written and failed at its first read. It reads the whole
-    database, once. The caller holds the folder's lock. Raises :class:`StoreError` when it
-    cannot be told, and False for a folder with no database.
+
+def damaged(folder: Path) -> bool:
+    """Whether the database of ``folder`` fails SQLite's check of it.
+
+    Asked of a folder whose database is new at its path to this installation: a copy, one
+    that was moved or brought from another computer, or one without its ``project.json``. A
+    copy made while the owner wrote can hold a file and a log that do not belong together,
+    and such a project opened, could be written and failed at its first read. With a
+    ``-wal`` that holds something, the check is ``integrity_check``: a log put beside a
+    database that it does not fit, as the recovery of a set-aside log can do after more work,
+    can leave rows that existed before out of their index while ``quick_check`` says ``ok``.
+    Without a log it is ``quick_check``. It reads the whole database, once. The caller holds
+    the folder's lock. Raises :class:`StoreError` when it cannot be told, and False for a
+    folder with no database.
     """
     path = folder / ISD_FOLDER / STORE_FILE
     try:
@@ -912,10 +927,11 @@ def damaged(folder: Path) -> bool:
             return False
     except FileNotFoundError:
         return False
+    pragma = "integrity_check" if _has_a_log(path) else "quick_check"
     for attempt in (1, 2):
         try:
             with closing(_read_connection(path)) as db:
-                found = [row[0] for row in db.execute("PRAGMA quick_check")]
+                found = [row[0] for row in db.execute(f"PRAGMA {pragma}")]
             return found != ["ok"]
         except sqlite3.DatabaseError as exc:
             if getattr(exc, "sqlite_errorname", "") in _HOT_JOURNAL and attempt == 1:
