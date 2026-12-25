@@ -182,7 +182,13 @@ type Way = "previous" | "next";
 type Refused = { n: number } & (
 	| { why: NoAnswer }
 	/** Of so many lines that had never been shown so many still are not. */
-	| { why: "unseen"; lines: number; left: number }
+	| {
+			why: "unseen";
+			lines: number;
+			left: number;
+			/** Something lies over some of them, and no more can be said of those that are left. */
+			covered: boolean;
+	  }
 );
 
 function Card({
@@ -302,8 +308,11 @@ function Card({
 			body.current,
 			body.current?.querySelector("[data-slot=request-command]"),
 		);
-		const left = command.current?.showRest() ?? 0;
-		setRefused({ n: numbered(refused), why: "unseen", lines, left });
+		const { left, covered } = command.current?.showRest() ?? {
+			left: 0,
+			covered: false,
+		};
+		setRefused({ n: numbered(refused), why: "unseen", lines, left, covered });
 		again();
 	};
 	const none = (why: NoAnswer) => {
@@ -840,10 +849,11 @@ function refusedWords(refused: Refused, name: string) {
 		return refused.why === "early"
 			? "Too early: nothing was answered. Press again."
 			: "This is another request. Press again to answer it.";
-	const { lines, left } = refused;
-	if (left === lines)
+	const { lines, left, covered } = refused;
+	if (left === lines && !covered)
 		return `Not allowed yet: there is no room to show the ${name.toLowerCase()} here. Make the window larger.`;
 	const what = `Not allowed yet: ${lines} more ${lines === 1 ? "line" : "lines"} of the ${name.toLowerCase()}.`;
+	if (covered) return what;
 	if (left === 0)
 		return `${what} ${lines === 1 ? "It is" : "They are"} shown now.`;
 	const now = lines - left;

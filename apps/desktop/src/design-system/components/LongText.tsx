@@ -39,6 +39,8 @@ const COMMAND: Text = { line: 18, least: 5, above: true };
 const REASON: Text = { line: 20, least: 1, above: false };
 /** So long, in ms, a line stands in sight before it has been shown: one that flies past on the way to the end has not. */
 const GLIMPSE = 150;
+/** So close together, in px, it is looked whether something lies over a line. */
+const HIT = 24;
 
 /**
  * What is left over under the last whole line of a box that is cut, with the room that it has below its text anyway. The pixel is for
@@ -181,8 +183,11 @@ export type CommandHandle = {
 	view: () => void;
 	/** How many lines have never been shown. */
 	unseen: () => number;
-	/** Brings the first lines that never were into view, as many as there is room for, and says how many are still missing. */
-	showRest: () => number;
+	/**
+	 * Brings the first lines that never were into view, as many as there is room for, and says how many are still missing; and
+	 * whether something lies over others that stand there.
+	 */
+	showRest: () => { left: number; covered: boolean };
 	/** Its first line is in sight again. What has been shown stays shown. */
 	toStart: () => void;
 };
@@ -371,14 +376,31 @@ export function CommandText({
 				Math.min(part.bottom, box.bottom - at.covered) - top,
 			);
 		};
+		/**
+		 * Whether nothing from outside the card lies over a line, as a toast can. What the card itself lays there, its buttons, is
+		 * counted by where it stands.
+		 */
+		const clear = (
+			{ el, above }: NonNullable<ReturnType<typeof now>>,
+			line: number,
+		) => {
+			const box = el.getBoundingClientRect();
+			const y = box.top - el.scrollTop + above + (line + 0.5) * COMMAND.line;
+			const card = el.closest("[data-card]");
+			for (let x = box.left + HIT / 2; x < box.right; x += HIT)
+				if (!card?.contains(document.elementFromPoint(x, y))) return false;
+			return true;
+		};
 		const view = () => {
 			const at = now();
 			if (!at || shown.current.all) return;
 			const [from, to] = inSight(at);
 			const time = performance.now();
-			for (const i of since.current.keys())
-				if (i < from || i >= to) since.current.delete(i);
-			for (let i = from; i < to; i++) {
+			for (let i = 0; i < at.count; i++) {
+				if (i < from || i >= to || !clear(at, i)) {
+					since.current.delete(i);
+					continue;
+				}
 				const came = since.current.get(i) ?? time;
 				since.current.set(i, came);
 				if (time - came >= GLIMPSE) shown.current.lines[i] = true;
@@ -396,17 +418,23 @@ export function CommandText({
 			showRest: () => {
 				const at = now();
 				const first = shown.current.lines.indexOf(false);
-				if (!at || shown.current.all || first < 0) return 0;
+				if (!at || shown.current.all || first < 0)
+					return { left: 0, covered: false };
 				// Clear of the row that says how many are above.
 				at.el.scrollTop = (first - 1) * COMMAND.line;
 				// They count once they have stood there, as every line does: the answers wait for a second now.
-				const [from, to] = inSight({
-					el: at.el,
-					...measure(at.el, COMMAND),
-				});
-				return shown.current.lines.filter(
-					(seen, i) => !seen && (i < from || i >= to),
-				).length;
+				const then = { el: at.el, ...measure(at.el, COMMAND) };
+				const [from, to] = inSight(then);
+				let left = 0;
+				let covered = false;
+				for (const [i, seen] of shown.current.lines.entries()) {
+					if (seen) continue;
+					const there = i >= from && i < to;
+					if (there && clear(then, i)) continue;
+					left++;
+					covered ||= there;
+				}
+				return { left, covered };
 			},
 			toStart: () => {
 				if (box.current) box.current.scrollTop = 0;

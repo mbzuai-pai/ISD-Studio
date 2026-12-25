@@ -531,6 +531,17 @@ test.describe("an answer counts from a second after the answers came into view, 
 		await waits(page);
 	});
 
+	test("they wait again after a move of a few px", async ({ page }) => {
+		await openShell(page, WIDE);
+		await live(page);
+		const before = await boxOf(answer(page, "Allow once"));
+		await page.setViewportSize({ width: WIDE.width, height: WIDE.height - 8 });
+		await waits(page);
+		const by = Math.abs((await boxOf(answer(page, "Allow once"))).y - before.y);
+		expect(by).toBeGreaterThan(4);
+		expect(by).toBeLessThan(12);
+	});
+
 	test("they wait again when they have moved, and when something lay over them", async ({
 		page,
 	}) => {
@@ -684,6 +695,139 @@ test.describe("the command is shown", () => {
 		// One line is one line high.
 		await openShell(page, { width: 1360, height: 900 });
 		expect((await boxOf(command(page))).height).toBe(18 + 18);
+	});
+
+	test("there is a button at every height that cuts a line, be it only one", async ({
+		page,
+	}) => {
+		test.setTimeout(60_000);
+		const cut = new Set<number>();
+		await openShell(page, { width: 960, height: 900, requests: "long" });
+		for (let height = 900; height >= 560; height -= 9) {
+			await page.setViewportSize({ width: 960, height });
+			await drawn(page);
+			const { clear, count } = await linesOf(command(page));
+			const below = count - clear.length;
+			if (below === 0) await expect(more(page), `${height}`).toHaveCount(0);
+			else
+				await expect(more(page), `${height}`).toHaveAccessibleName(
+					`${below} more ${below === 1 ? "line" : "lines"} of the command`,
+				);
+			cut.add(below);
+		}
+		// One is never missing by itself: the row that says so takes the place of another.
+		expect(cut.has(0) && cut.has(2) && !cut.has(1)).toBe(true);
+	});
+
+	test("where the panel is too low for a line of it nothing is allowed, and it says so", async ({
+		page,
+	}) => {
+		await (
+			await openLow(page, { width: 480, height: 360, requests: "long" })
+		).click();
+		for (let press = 0; press < 3; press++) {
+			await live(page);
+			await answer(page, "Allow once").click();
+			await expect(under(page)).toHaveText(
+				"Not allowed yet: there is no room to show the command here. Make the window larger.",
+			);
+		}
+		await expect(records(page)).toHaveCount(0);
+	});
+
+	/** Something lies over a part of the window from the first moment, as a toast can. */
+	const layOver = (
+		page: Page,
+		box: { x: number; y: number; width: number; height: number },
+	) =>
+		page.addInitScript(({ x, y, width, height }) => {
+			addEventListener("DOMContentLoaded", () => {
+				const over = document.createElement("div");
+				over.id = "over";
+				over.style.cssText = `position:fixed;z-index:99;left:${x}px;top:${y}px;width:${width}px;height:${height}px`;
+				document.body.append(over);
+			});
+		}, box);
+
+	test("a line that something lies over has not been shown, and the card does not say that it is", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, height: 1000, requests: "long" });
+		const { x, y } = await boxOf(command(page));
+		// A narrow thing over a few letters of the third line and the fourth.
+		await layOver(page, {
+			x: x + 100,
+			y: y + 9 + 2 * 18,
+			width: 40,
+			height: 36,
+		});
+		await openShell(page, { ...WIDE, height: 1000, requests: "long" });
+		await expect(more(page)).toHaveCount(0);
+		for (const _ of [1, 2]) {
+			await live(page);
+			await answer(page, "Allow once").click();
+			await expect(under(page)).toHaveText(
+				"Not allowed yet: 2 more lines of the command.",
+			);
+			await expect(records(page)).toHaveCount(0);
+		}
+		await page.evaluate(() => document.getElementById("over")?.remove());
+		// They have been shown now, and nothing more is said of them.
+		await answer(page, "Allow once").hover();
+		await expect(under(page)).toHaveText(
+			"The agent does this once and goes on.",
+		);
+		await page.waitForTimeout(300);
+		await live(page);
+		await answer(page, "Allow once").click();
+		await expect(records(page)).toHaveText([/^You allowed this once/]);
+	});
+
+	test("a line that the card's upper edge cuts has not been shown, though its middle is in sight", async ({
+		page,
+	}) => {
+		await (
+			await openLow(page, { width: 720, height: 450, requests: "long" })
+		).click();
+		await live(page);
+		// The person holds the card with 6 px of the first line under its edge, and at another width the lines are other lines.
+		await card(page)
+			.locator("[data-card-body]")
+			.evaluate((el) => {
+				const text = el.querySelector("[data-text]") as HTMLElement;
+				const by =
+					text.getBoundingClientRect().top - el.getBoundingClientRect().top + 6;
+				const held = window as unknown as { let?: true };
+				const hold = () => {
+					el.scrollTop = by;
+					if (!held.let) requestAnimationFrame(hold);
+				};
+				hold();
+			});
+		await page.setViewportSize({ width: 690, height: 450 });
+		await page.waitForTimeout(300);
+		const { count } = await linesOf(command(page));
+		const seen = new Set<number>();
+		for (let line = 0; line < count; line++) {
+			await command(page).evaluate((el, line) => {
+				el.scrollTop = line * 18;
+			}, line);
+			await page.waitForTimeout(300);
+			for (const i of (await linesOf(command(page))).clear) seen.add(i);
+		}
+		expect(seen.has(0)).toBe(false);
+		await page.evaluate(() => {
+			(window as unknown as { let?: true }).let = true;
+		});
+		await live(page);
+		await answer(page, "Allow once").click();
+		const missing = count - seen.size;
+		await expect(under(page)).toContainText(
+			`Not allowed yet: ${missing} more ${missing === 1 ? "line" : "lines"} of the command.`,
+		);
+		await expect(records(page)).toHaveCount(0);
+		// And the press has brought it whole into view.
+		expect((await linesOf(command(page))).clear[0]).toBe(0);
 	});
 
 	test("its lines begin where they were asked to begin", async ({ page }) => {
