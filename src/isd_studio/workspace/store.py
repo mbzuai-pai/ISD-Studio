@@ -634,6 +634,9 @@ def _file_uri(path: PurePath) -> str:
     ``\\?\Volume{GUID}\...``, which ``resolve`` can return for a volume with no drive letter, is
     left as it is: a valid path, and not run. (Not run on Windows; the tests give it Windows
     paths.)
+
+    The URI is put together here: ``PurePath.as_uri`` is deprecated from Python 3.14, and
+    the path this is left with on Windows is a pure one.
     """
     if isinstance(path, PureWindowsPath):
         path = _without_the_extended_prefix(path)
@@ -641,7 +644,11 @@ def _file_uri(path: PurePath) -> str:
         share = path.drive[2:].replace("\\", "/")
         rest = "/".join(path.parts[1:])
         return "file://" + quote(f"//{share}/{rest}")
-    return path.as_uri()
+    if not path.is_absolute():
+        raise ValueError(f"A relative path has no file: URI: {path}")
+    if isinstance(path, PureWindowsPath):  # on a drive: a share was taken above
+        return f"file:///{path.drive}" + quote(os.fsencode(path.as_posix()[2:]))
+    return "file://" + quote(os.fsencode(str(path)))
 
 
 def _without_the_extended_prefix(path: PureWindowsPath) -> PureWindowsPath:

@@ -11,6 +11,7 @@ import subprocess
 import sys
 import threading
 import time
+import warnings
 from collections.abc import Callable, Iterator
 from contextlib import closing
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -3275,7 +3276,6 @@ def test_a_store_that_does_not_say_who_may_write_is_read_only_to_an_older_studio
 
 def test_a_network_share_gets_a_uri_without_an_authority() -> None:
     unc = PureWindowsPath(r"\\server\share\My Project\.isd\studio.sqlite3")
-    assert unc.as_uri().startswith("file://server/")  # what SQLite refuses
     assert (
         store_module._file_uri(unc)
         == "file:////server/share/My%20Project/.isd/studio.sqlite3"
@@ -3359,7 +3359,6 @@ def test_a_path_in_the_extended_form_gets_the_same_uri_as_the_plain_one() -> Non
     """``Path.resolve`` can return ``\\\\?\\UNC\\...`` or ``\\\\?\\C:\\...``, and ``as_uri`` turns the
     ``?`` into a host name: ``file://%3F/UNC/...``, which is no file."""
     unc = PureWindowsPath(r"\\?\UNC\server\share\My Project\.isd\studio.sqlite3")
-    assert unc.as_uri().startswith("file://%3F/")  # what the plain function gives
     assert (
         store_module._file_uri(unc)
         == "file:////server/share/My%20Project/.isd/studio.sqlite3"
@@ -3368,11 +3367,24 @@ def test_a_path_in_the_extended_form_gets_the_same_uri_as_the_plain_one() -> Non
     extended = PureWindowsPath(r"\\?\UNC\server\share\x\y.db")
     assert store_module._file_uri(extended) == store_module._file_uri(plain)
     drive = PureWindowsPath(r"\\?\C:\Projects\a b\.isd\studio.sqlite3")
-    assert drive.as_uri().startswith("file://%3F/")
     assert (
         store_module._file_uri(drive) == "file:///C:/Projects/a%20b/.isd/studio.sqlite3"
     )
     assert store_module._file_uri(PureWindowsPath(r"\\?\c:\x.db")) == "file:///c:/x.db"
+
+
+def test_a_uri_is_what_path_as_uri_gives_and_nothing_warns(tmp_path: Path) -> None:
+    """Put together by hand, so that no pure path is asked for its URI (deprecated in 3.14)."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        for name in ("a b", "100% #1", "what?", "[x]&=;", "Caf\u00e9 \u8c03"):
+            path = tmp_path / name / "studio.sqlite3"
+            assert store_module._file_uri(path) == path.as_uri()
+        store_module._file_uri(PureWindowsPath(r"\\?\C:\a b\x.db"))
+        store_module._file_uri(PureWindowsPath(r"\\server\share\x.db"))
+    for relative in (PurePosixPath("a/b"), PureWindowsPath(r"C:x.db")):
+        with pytest.raises(ValueError):
+            store_module._file_uri(relative)
 
 
 def test_sqlite_opens_the_form_without_an_authority(tmp_path: Path) -> None:
