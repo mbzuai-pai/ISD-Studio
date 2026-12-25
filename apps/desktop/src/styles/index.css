@@ -12,6 +12,8 @@
 
 /* A part of the agent panel in the form it takes where there is little height (design system, section 4). */
 @custom-variant low (&:where([data-low], [data-low] *));
+/* A long command or reason that the person has opened, where the panel measures it or has no room to give: it is as if folded. */
+@custom-variant folded (&:where([data-folded] *, [data-one] *));
 
 /* Only ISD colours exist: Tailwind's default palette is removed, so `bg-red-500` and friends do not compile. */
 @theme {

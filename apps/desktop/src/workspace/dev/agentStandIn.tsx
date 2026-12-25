@@ -1,5 +1,5 @@
 // A stand-in session for the development page at /?shell: what the agent panel's components look like with something in them,
-// and enough of a session to use them by hand. It starts in one of four states and stands still there. After that it does what
+// and enough of a session to use them by hand. It starts in one of five states and stands still there. After that it does what
 // the person does: a message starts a turn, the turn asks, an answer lets it go on, Stop stops it. Nothing here runs anything,
 // and none of it is in the production build; B04 puts a runtime in its place.
 import {
@@ -24,6 +24,7 @@ import {
 	EmptyConversation,
 	FirstMessageNotice,
 	LiveLine,
+	lastWrong,
 	type MenuEntry,
 	MessageField,
 	type Offer,
@@ -34,11 +35,12 @@ import {
 	type RequestAnswer,
 	RequestCard,
 	TurnSummary,
+	withinLimits,
 } from "@/design-system/components";
 import { useShell } from "../context";
 import type { AgentStatus } from "../TitleRow";
 
-export type AgentState = AgentStatus | "idle";
+export type AgentState = AgentStatus | "failed" | "idle";
 
 const SESSION = "Agent 1";
 const WITHOUT_LIMITS =
@@ -48,6 +50,7 @@ const WITHOUT_LIMITS =
 const PROJECT_PRESET =
 	"The agent reads, writes and runs commands inside the project folder without asking; its commands can also read files outside it and write to this session's temporary folder. It asks before writing anywhere else, and before running a command without the preset's limits.";
 const NETWORK_OFF = "Its commands cannot use the network.";
+const PROJECT = "Work in this project";
 const NO_LIMITS =
 	"Nothing is confined and nothing asks: the agent can do whatever your account can.";
 
@@ -60,13 +63,16 @@ type Request = {
 	after?: "next" | "again";
 	earlier?: string;
 };
+/** `preset`: nobody was asked, because that preset allowed it. */
+type Row = ActivityRowProps & { id: string; preset?: string };
 type Part =
 	| { id: string; kind: "prose"; text: ReactNode }
 	| {
 			id: string;
 			kind: "group";
 			label: string;
-			rows: (ActivityRowProps & { id: string })[];
+			time: string;
+			rows: Row[];
 	  }
 	| { id: string; kind: "record"; text: string }
 	| { id: string; kind: "artifact"; version: string };
@@ -75,7 +81,7 @@ type Turn = {
 	at: string;
 	words: Words;
 	parts: Part[];
-	state: "running" | "waiting" | "done" | "stopped";
+	state: "running" | "waiting" | "done" | "stopped" | "failed";
 	/** What it does now, while it runs. */
 	action?: string;
 	/** When the state began, for a turn that the person started; one that was there from the start has a clock that stands. */
@@ -113,7 +119,28 @@ const embed: Request = {
 		"The first run stopped after 200 of 412 records, because the temporary folder of this session was full. I will write the intermediate distances to a folder outside the project this time and remove them when the figure is done. The figure itself goes where you asked for it. If you would rather keep everything inside the project, deny this and I will work on half of the records at a time, which takes about three times as long.",
 };
 
-const readRows: (ActivityRowProps & { id: string })[] = [
+/** A command and a reason that are both longer than what stands of them. */
+const script: Request = {
+	id: "script",
+	command: `python - <<'EOF'
+${[
+	"import csv, collections",
+	'rows = csv.DictReader(open("data/riboswitch-set.csv"))',
+	"families = collections.defaultdict(list)",
+	"for row in rows:",
+	'    families[row["family"]].append(row)',
+	"for name, members in sorted(families.items()):",
+	'    paired = [m for m in members if m["stem_3"] == "yes"]',
+	"    print(name, len(members), len(paired))",
+	'    with open(f"/data/shared/{name}.csv", "w") as out:',
+	"        writer = csv.DictWriter(out, members[0].keys())",
+	"        writer.writeheader()",
+	"        writer.writerows(paired)",
+].join("\n")}\nEOF`,
+	reason: embed.reason,
+};
+
+const readRows: Row[] = [
 	{
 		id: "r1",
 		text: "Current selection · RNA-001 Stem 3",
@@ -127,7 +154,7 @@ const readRows: (ActivityRowProps & { id: string })[] = [
 		state: "done",
 		time: "0.2 s",
 		note: "412 records",
-		how: "Not asked: within the preset's limits (preset Work in this project)",
+		preset: PROJECT,
 	},
 	{
 		id: "r3",
@@ -136,7 +163,7 @@ const readRows: (ActivityRowProps & { id: string })[] = [
 		state: "failed",
 		time: "0.6 s",
 		note: "Exit code 1",
-		how: "Not asked: within the preset's limits (preset Work in this project)",
+		preset: PROJECT,
 		output:
 			"Traceback (most recent call last):\n  File \"<string>\", line 1, in <module>\nModuleNotFoundError: No module named 'umap'",
 	},
@@ -153,8 +180,9 @@ const earlierTurn: Turn = {
 		{
 			id: "g",
 			kind: "group",
-			label: "Read 1 file, ran 1 command · 3 s",
-			rows: [{ ...readRows[1], state: "done" }],
+			label: "Read 1 file",
+			time: "0.2 s",
+			rows: [readRows[1]],
 		},
 		{
 			id: "p",
@@ -197,7 +225,8 @@ const question: Turn = {
 		{
 			id: "g",
 			kind: "group",
-			label: "Read 2 items; ran 1 command, 1 failed · 1 s",
+			label: "Read 2 items; ran 1 command",
+			time: "1 s",
 			rows: readRows,
 		},
 		{
@@ -262,8 +291,16 @@ const summaryOf = (
 	{ id: "time", text: "Worked 1 min 12 s · waited for you 40 s" },
 ];
 
-function start(state: AgentState, both: boolean) {
-	const requests = both ? [pip, embed] : [pip];
+/** What waits: one request, two at once, or one that is long. */
+export type Asks = "1" | "2" | "long";
+const ASKS: Record<Asks, Request[]> = {
+	"1": [pip],
+	"2": [pip, embed],
+	long: [script],
+};
+
+function start(state: AgentState, asks: Asks) {
+	const requests = ASKS[asks];
 	switch (state) {
 		case "idle":
 			return { turns: [], requests: [] };
@@ -296,6 +333,19 @@ function start(state: AgentState, both: boolean) {
 				],
 				requests: [],
 			};
+		case "failed":
+			return {
+				turns: [
+					earlierTurn,
+					{
+						...question,
+						state: "failed" as const,
+						ended: "Failed · 07:12: Codex stopped and could not go on",
+						summary: summaryOf(1, 0, false),
+					},
+				],
+				requests: [],
+			};
 	}
 }
 
@@ -313,19 +363,19 @@ export function useAgentStandIn({
 	state,
 	onState,
 	noLimits,
-	twoRequests,
+	asks,
 	tabs,
 }: {
 	state: AgentState;
 	onState: (state: AgentState) => void;
 	noLimits: boolean;
-	twoRequests: boolean;
+	asks: Asks;
 	tabs: readonly string[];
 }) {
 	const [{ turns, requests }, setSession] = useState<{
 		turns: Turn[];
 		requests: Request[];
-	}>(() => start(state, twoRequests));
+	}>(() => start(state, asks));
 	const [at, setAt] = useState(0);
 	const [draft, setDraftText] = useState("");
 	const [chips, setChips] = useState<Chip[]>([
@@ -354,12 +404,12 @@ export function useAgentStandIn({
 
 	// The page's menu puts the session in a state; the session tells the page which one it is in.
 	const own = useRef(state);
-	const both = useRef(twoRequests);
-	if (own.current !== state || both.current !== twoRequests) {
+	const waiting = useRef(asks);
+	if (own.current !== state || waiting.current !== asks) {
 		own.current = state;
-		both.current = twoRequests;
+		waiting.current = asks;
 		quiet();
-		setSession(start(state, twoRequests));
+		setSession(start(state, asks));
 		setAt(0);
 		setHeld(null);
 	}
@@ -425,7 +475,8 @@ export function useAgentStandIn({
 						{
 							id: id(),
 							kind: "group",
-							label: "Read 2 items; ran 1 command, 1 failed · 1 s",
+							label: "Read 2 items; ran 1 command",
+							time: "1 s",
 							rows: readRows,
 						},
 						{
@@ -510,7 +561,8 @@ export function useAgentStandIn({
 		const ran: Part = {
 			id: id(),
 			kind: "group",
-			label: "Ran 1 command · 3 s",
+			label: "Ran 1 command",
+			time: "3 s",
 			rows: [
 				{
 					id: id(),
@@ -537,7 +589,7 @@ export function useAgentStandIn({
 								"Without UMAP I can only draw the first two principal components.",
 							earlier: `You denied this at ${time()}${why ? `: ${why}` : ""}`,
 						}
-					: what !== "deny" && request.command === pip.command
+					: what !== "deny" && request.command !== embed.command
 						? { ...embed, id: id(), after: "next" }
 						: null;
 		const waits = left.length > 0 || next !== null;
@@ -867,6 +919,8 @@ export function AgentPanelStandIn({
 		last?.state === "running" || last?.state === "waiting"
 			? records.at(-1)?.id
 			: undefined;
+	/** The preset that the session has now. */
+	const now = session.noLimits ? "No limits" : PROJECT;
 	const limits = [
 		session.approved > 0 &&
 			`${session.approved} ${session.approved === 1 ? "command" : "commands"} without limits`,
@@ -988,7 +1042,7 @@ export function AgentPanelStandIn({
 									]),
 						]}
 						preset={{
-							label: session.noLimits ? "No limits" : "Work in this project",
+							label: now,
 							beyond: session.noLimits
 								? undefined
 								: limits.join(", ") || undefined,
@@ -1038,7 +1092,18 @@ export function AgentPanelStandIn({
 												<ActivityGroup
 													key={part.id}
 													label={part.label}
-													rows={part.rows}
+													time={part.time}
+													rows={part.rows.map(({ preset, ...row }) => ({
+														...row,
+														how: preset ? withinLimits(preset, now) : row.how,
+													}))}
+													endedTheTurn={
+														turn.state === "failed" &&
+														part ===
+															lastWrong(
+																turn.parts.filter((p) => p.kind === "group"),
+															)
+													}
 												/>
 											);
 										case "record":
@@ -1130,17 +1195,19 @@ export function AgentPanelStandIn({
 
 /** The same message at the canvas's foot, where one main region shows at a time. */
 export function StripStandIn({ session }: { session: AgentStandInSession }) {
-	const { setMain } = useShell();
+	const { setMain, openAgentAt } = useShell();
 	const { last, requests } = session;
-	const show = () => setMain("agent");
 	return (
 		// biome-ignore lint/a11y/noStaticElementInteractions: the key is Stop's, from anywhere in the strip
 		<div onKeyDown={stopKey(session)}>
 			<ComposerStrip
 				label={`Write to ${SESSION}`}
-				chips={session.chips.length + (session.view ? 1 : 0)}
+				attached={[
+					...(session.view ? ["Your view"] : []),
+					...session.chips.map(nameOf),
+				]}
 				added={session.added}
-				onChips={show}
+				onAttached={() => setMain("agent")}
 				notice={session.first && <Notice noLimits={session.noLimits} />}
 				live={last && session.busy && <Live turn={last} />}
 				onStop={session.busy ? session.stop : undefined}
@@ -1149,7 +1216,8 @@ export function StripStandIn({ session }: { session: AgentStandInSession }) {
 						? `${requests.length} ${requests.length === 1 ? "request" : "requests"} waiting`
 						: undefined
 				}
-				onShow={show}
+				// The request is what "Show" is about: its heading has focus, and not the message.
+				onShow={() => openAgentAt("request")}
 				onSend={session.send}
 				unavailable={session.unavailable}
 				meaning={session.meaning}

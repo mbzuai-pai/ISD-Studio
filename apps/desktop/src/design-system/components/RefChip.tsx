@@ -445,7 +445,10 @@ export type RefChipTrayProps = {
 	/** The empty state: one sentence and the action that fills it ("Add references"). When the last chip goes, focus goes to it. */
 	emptyText?: string;
 	emptyAction?: ReactNode;
-	/** Stands before the chips, in the same row: the view's chip. A control in it with `data-tray-owner` takes focus when the last chip goes. */
+	/**
+	 * Stands before the chips, in the same row: the view's chip. A control in it with `data-tray-owner` takes focus when the last
+	 * chip goes. What it can do without says `group-data-short/before:sr-only`: that goes where the first chip has no room beside it.
+	 */
 	before?: ReactNode;
 	/** Stands after the chips: what is offered and not attached. */
 	after?: ReactNode;
@@ -454,8 +457,8 @@ export type RefChipTrayProps = {
 	className?: string;
 };
 
-/** What is cut to stay in its row is still so wide: a chip, a few letters of its name with its pin and its ×; and the view's chip. */
-const LEAST = { chip: 140, before: 120 };
+/** What is cut to stay in its row is still so wide: a few letters of its name with its pin and its ×. */
+const LEAST = 140;
 /** Between two chips: the list's gap-1. */
 const GAP = 4;
 const beside = (a: HTMLElement, b: HTMLElement) =>
@@ -465,10 +468,10 @@ const beside = (a: HTMLElement, b: HTMLElement) =>
 
 /**
  * How many chips show in so many rows, with the button that shows the rest in the last of them; null while all do. What is
- * offered after them does not count. Where the next chip nearly fits it is cut to the room there is, or for the first one the
- * view's chip before it, and the peek has the whole name: what goes with the message is better seen in part than counted. It is
- * measured before the frame is drawn, and again when the tray's width or its chips change. Chips that hold focus are not put
- * away under the person.
+ * offered after them does not count. Where the next chip nearly fits it is cut to the room there is, and the peek has the whole
+ * name: what goes with the message is better seen in part than counted. For the first one the view's chip before it says less
+ * (`data-short`), and is not cut. It is measured before the frame is drawn, and again when the tray's width, its chips or the
+ * font change. Chips that hold focus are not put away under the person.
  */
 function useRows(
 	list: React.RefObject<HTMLUListElement | null>,
@@ -479,8 +482,10 @@ function useRows(
 	useLayoutEffect(() => {
 		const ul = list.current;
 		if (!ul || rows === undefined || what === "") {
-			for (const el of ul?.children ?? [])
-				(el as HTMLElement).style.maxWidth = "";
+			for (const el of (ul?.children ?? []) as HTMLElement[]) {
+				el.style.maxWidth = "";
+				el.removeAttribute("data-short");
+			}
 			return setShown(null);
 		}
 		const measure = () => {
@@ -503,6 +508,7 @@ function useRows(
 					.length;
 			};
 			for (const el of all) el.style.maxWidth = "";
+			first?.removeAttribute("data-short");
 			for (const chip of chips) show(chip, true);
 			show(more, false);
 			let left: number | null = null;
@@ -525,22 +531,18 @@ function useRows(
 					if (el.offsetHeight > 0 && last && beside(el, last))
 						room -= el.offsetWidth + GAP;
 				if (left === 0 && first && room < wide) {
-					const cut = Math.max(
-						LEAST.before,
-						first.offsetWidth - Math.ceil(wide - room),
-					);
-					room += first.offsetWidth - cut;
-					first.style.maxWidth = `${cut}px`;
+					const before = first.offsetWidth;
+					first.setAttribute("data-short", "");
+					room += before - first.offsetWidth;
 				}
-				if (room >= LEAST.chip) {
+				if (room >= LEAST) {
 					next.style.maxWidth = `${Math.floor(room)}px`;
 					show(next, true);
 				}
-				if (room >= LEAST.chip && count() <= rows)
-					left = rest ? left + 1 : null;
+				if (room >= LEAST && count() <= rows) left = rest ? left + 1 : null;
 				else {
 					next.style.maxWidth = "";
-					if (first) first.style.maxWidth = "";
+					first?.removeAttribute("data-short");
 				}
 			}
 			for (const el of [...chips, more]) el.style.display = "";
@@ -549,7 +551,14 @@ function useRows(
 		measure();
 		const observer = new ResizeObserver(measure);
 		observer.observe(ul);
-		return () => observer.disconnect();
+		// What stands before the chips changes by itself ("2 tabs", "10 tabs", "off"); and words are as wide as their font makes
+		// them, which may come after them.
+		if (ul.firstElementChild) observer.observe(ul.firstElementChild);
+		document.fonts.addEventListener("loadingdone", measure);
+		return () => {
+			observer.disconnect();
+			document.fonts.removeEventListener("loadingdone", measure);
+		};
 	}, [list, rows, what]);
 	return shown;
 }
@@ -632,7 +641,9 @@ export function RefChipTray({
 			) : (
 				<ul ref={listRef} className="m-0 flex list-none flex-wrap gap-1 p-0">
 					{before && (
-						<li className="inline-flex min-w-0 max-w-full">{before}</li>
+						<li className="group/before inline-flex min-w-0 max-w-full">
+							{before}
+						</li>
 					)}
 					{chips.map(({ id, onRemove: _own, ...chip }, index) => (
 						<li
@@ -672,7 +683,7 @@ export function RefChipTray({
 								aria-label={
 									all
 										? undefined
-										: `Show ${hidden} more ${hidden === 1 ? "chip" : "chips"}`
+										: `${hidden} more attached. Show ${hidden === 1 ? "it" : "them"}`
 								}
 								onClick={() => setAll(!all)}
 								className="inline-flex min-h-[26px] items-center rounded-md px-1.5 text-sm text-quiet hover:bg-fill hover:text-chalk"

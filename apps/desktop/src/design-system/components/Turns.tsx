@@ -2,7 +2,7 @@
 // The person's message is a bubble at the right; what the agent says stands on the sheet without a box; what it does is a quiet
 // line that opens. These components draw what they are given: which turn there is and what is true of it now is the host's.
 import { ChevronRight, Ellipsis, TriangleAlert } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { growingButton } from "@/components/ui/button";
 import {
 	Collapsible,
@@ -130,6 +130,10 @@ const activityWord: Record<ActivityState, string> = {
 const wentWrong = (state: ActivityState) =>
 	state === "failed" || state === "denied";
 
+/** The rule that let something run without a question. The preset is named only where the session has another one by now. */
+export const withinLimits = (preset: string, now: string) =>
+	`Not asked: within the preset's limits${preset === now ? "" : ` (preset ${preset})`}`;
+
 export type ActivityRowProps = {
 	/** The command, the path or what was read. */
 	text: string;
@@ -140,7 +144,7 @@ export type ActivityRowProps = {
 	time?: string;
 	/** What came of it, in one line. */
 	note?: ReactNode;
-	/** How it came to run: "You allowed this once", "Not asked: within the preset's limits (preset Work in this project)". */
+	/** How it came to run: "You allowed this once", "Not asked: within the preset's limits" (`withinLimits`). */
 	how?: string;
 	/** Its output; the row opens to it. */
 	output?: string;
@@ -162,23 +166,20 @@ export function ActivityRow({
 			data-state={state}
 			className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-2 py-0.5 text-sm"
 		>
-			<span
-				className={cn(
-					"break-words",
-					mono && "font-mono text-xs/[18px]",
-					bad && "text-danger",
-				)}
-			>
+			<span className={cn("break-words", mono && "font-mono text-xs/[18px]")}>
 				{bad && (
 					<TriangleAlert
 						aria-hidden
-						className="mr-1 inline size-3 align-[-1px]"
+						className="mr-1 inline size-3 align-[-1px] text-danger"
 					/>
 				)}
 				{text}
 			</span>
-			<span className={bad ? "text-danger" : "text-quiet"}>
-				{activityWord[state]}
+			<span className="text-quiet">
+				{/* The word that says it is in the tone, and what it speaks of keeps its ink. */}
+				<span className={bad ? "text-danger" : undefined}>
+					{activityWord[state]}
+				</span>
 				{time && ` · ${time}`}
 			</span>
 			{note && <span className="col-span-2 text-xs text-quiet">{note}</span>}
@@ -210,38 +211,68 @@ export function ActivityRow({
 	);
 }
 
+/** "1 failed", "1 failed, 2 denied"; nothing where all went well. */
+function whatWentWrong(rows: readonly { state: ActivityState }[]) {
+	return (["failed", "denied"] as const)
+		.map((state) => ({
+			state,
+			n: rows.filter((row) => row.state === state).length,
+		}))
+		.filter(({ n }) => n > 0)
+		.map(({ state, n }) => `${n} ${activityWord[state]}`)
+		.join(", ");
+}
+
+/** The last group of a turn with something in it that failed or was denied: it stands open when the turn ended as Failed. */
+export const lastWrong = <
+	G extends { rows: readonly { state: ActivityState }[] },
+>(
+	groups: readonly G[],
+): G | undefined =>
+	groups.filter(({ rows }) => rows.some((row) => wentWrong(row.state))).at(-1);
+
 export type ActivityGroupProps = {
-	/** What is true of the group now: "Read 3 files, ran 1 command · 22 s". The host writes it. */
+	/** What is true of the group now: "Read 3 files, ran 2 commands". The host writes it; what failed is counted here. */
 	label: string;
+	/** How long it took: "22 s". */
+	time?: string;
 	rows: readonly (ActivityRowProps & { id: string })[];
-	/** Whether it is open: a group with a row that failed or was denied starts open, any other closed. */
-	open?: boolean;
-	onOpenChange?: (open: boolean) => void;
+	/** The turn ended as Failed, and this is its `lastWrong` group: it stands open until the person folds it. */
+	endedTheTurn?: boolean;
 };
 
-/** The agent's actions between two pieces of its prose: one line that opens to them. */
+/**
+ * The agent's actions between two pieces of its prose: one line that opens to them. An agent that tries something, fails and
+ * goes on is ordinary work: the line says "1 failed", and the group is folded like every other.
+ */
 export function ActivityGroup({
 	label,
+	time,
 	rows,
-	open,
-	onOpenChange,
+	endedTheTurn = false,
 }: ActivityGroupProps) {
-	const bad = rows.some((row) => wentWrong(row.state));
+	const wrong = whatWentWrong(rows);
+	/** What the person has made of it. */
+	const [open, setOpen] = useState<boolean | null>(null);
 	return (
 		<Collapsible
 			data-slot="activity-group"
-			defaultOpen={bad}
-			open={open}
-			onOpenChange={onOpenChange}
+			open={open ?? endedTheTurn}
+			onOpenChange={setOpen}
 		>
-			<CollapsibleTrigger
-				className={cn(
-					"group -ml-2 inline-flex min-h-[30px] max-w-full items-center gap-1.5 rounded-md px-2 text-left text-base/5 hover:bg-fill",
-					bad ? "text-danger" : "text-quiet hover:text-chalk",
+			<CollapsibleTrigger className="group -ml-2 inline-flex min-h-[30px] max-w-full items-center gap-1.5 rounded-md px-2 text-left text-base/5 text-quiet hover:bg-fill hover:text-chalk">
+				{wrong && (
+					<TriangleAlert aria-hidden className="size-4 shrink-0 text-danger" />
 				)}
-			>
-				{bad && <TriangleAlert aria-hidden className="size-4 shrink-0" />}
-				{label}
+				<span>
+					{label}
+					{wrong && (
+						<>
+							, <span className="text-danger">{wrong}</span>
+						</>
+					)}
+					{time && ` · ${time}`}
+				</span>
 				<ChevronRight
 					aria-hidden
 					className="size-3 shrink-0 transition-transform group-data-[state=open]:rotate-90"

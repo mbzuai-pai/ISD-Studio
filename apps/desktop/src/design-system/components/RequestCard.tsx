@@ -6,8 +6,9 @@
 // It shows what the host gives it. It keeps four rules of its own, because each closes a way to answer by accident or to miss
 // something: the heading takes focus and does nothing on Enter; the answers of a request that takes the place of another are
 // unavailable for one second, all alike; a reason for a denial is asked for in the place of the answers; and a part that is cut
-// off says that there is more of it.
-import { ArrowDown, ChevronLeft, ChevronRight } from "lucide-react";
+// off says that there is more of it, and opens. An open part takes the room that the panel gives the card (`Conversation`), and
+// the card grows upward, so that the answers stay under the hand.
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight } from "lucide-react";
 import {
 	type ReactNode,
 	useEffect,
@@ -171,16 +172,19 @@ function Card({
 					{title}
 				</h3>
 			</div>
+			{subject !== undefined && (
+				<Cut
+					name={subjectName}
+					folded="max-h-[6lh]"
+					whenOpen="folded:max-h-[6lh]"
+					box="rounded-[10px] px-3 py-[9px] low:px-2 low:py-[3px]"
+					// Open it gives way down to what it is folded: six lines, what is around them, and the row with its button.
+					className="mx-4 mt-1 rounded-[10px] bg-fill font-mono text-xs/[18px] data-open:min-h-[calc(6lh+20px+var(--target-min))] forced-colors:border"
+				>
+					{subject}
+				</Cut>
+			)}
 			<div className="shrink-0 px-4">
-				{subject !== undefined && (
-					<Cut
-						name={subjectName}
-						lines="max-h-[6lh] rounded-[10px] px-3 py-[9px] low:px-2 low:py-[3px]"
-						className="mt-1 rounded-[10px] bg-fill font-mono text-xs/[18px] forced-colors:border"
-					>
-						{subject}
-					</Cut>
-				)}
 				{children}
 				<Facts className="mt-1">
 					{facts.map((fact) => (
@@ -191,12 +195,14 @@ function Card({
 				</Facts>
 			</div>
 			{reason && (
-				<Facts className="mt-1 shrink-0 px-4">
+				<Facts className="mx-4 mt-1 shrink-0 grid-rows-[minmax(0,1fr)] has-data-open:min-h-[3lh] has-data-open:shrink low:has-data-open:min-h-[2lh]">
 					<Fact name="Agent's reason">
 						<Cut
 							name="The agent's reason"
 							beside
-							lines="-mx-1.5 -my-0.5 max-h-[3lh] rounded-xs px-1.5 py-0.5 low:max-h-[2lh]"
+							folded="max-h-[3lh] low:max-h-[2lh]"
+							whenOpen="folded:max-h-[3lh] folded:low:max-h-[2lh]"
+							box="-mx-1.5 -my-0.5 rounded-xs px-1.5 py-0.5"
 						>
 							“{reason}” <span className="text-quiet">(the agent's words)</span>
 						</Cut>
@@ -323,31 +329,49 @@ function Fact({ name, children }: { name: string; children: ReactNode }) {
 	return (
 		<>
 			<dt className="text-quiet">{name}</dt>
-			<dd className="min-w-0 break-words">{children}</dd>
+			<dd className="flex min-h-0 min-w-0 flex-col break-words">
+				{/* One item, whatever it is made of. */}
+				<div className="flex min-h-0 flex-col">{children}</div>
+			</dd>
 		</>
 	);
 }
 
+/** Less than a line more is no opening, in px. */
+const A_LINE = 16;
+
 /**
- * Text that is part of the decision and can be long: so many lines of it stand, the rest scrolls, and while some of it is out of
- * sight below a mark says so. Nothing of a command is ever left out without a word.
+ * Text that is part of the decision and can be long. Folded, so many lines of it stand and "More" says that there is more. That
+ * opens it: all of it stands, or as much as there is room for, and the button reads "Less". What is out of sight then scrolls,
+ * and while some of it is below, "More" goes on to it. Where the panel has no room to give, "More" scrolls and opens nothing.
+ * Nothing of a command is ever left out without a word.
  */
 function Cut({
 	name,
-	lines,
+	folded,
+	whenOpen,
+	box: around,
 	beside = false,
 	className,
 	children,
 }: {
 	name: string;
-	/** The classes that say how many lines stand, and what is around them: its ring stands inside its edge, clear of the words. */
-	lines: string;
-	/** The mark stands in the column of the names, and not under the text. */
+	/** The classes that say how many lines stand while it is folded, and the same under `folded:` for while it is open. */
+	folded: string;
+	whenOpen: string;
+	/** What is around the lines: the ring stands inside the edge, clear of the words. */
+	box: string;
+	/** The buttons stand in the column of the names, and not under the text. */
 	beside?: boolean;
 	className?: string;
 	children: ReactNode;
 }) {
+	const id = useId();
 	const box = useRef<HTMLDivElement>(null);
+	const button = useRef<HTMLButtonElement>(null);
+	/** How high it was before it was opened. */
+	const height = useRef(0);
+	const [open, setOpen] = useState(false);
 	const [cut, setCut] = useState({ any: false, below: false });
 	useLayoutEffect(() => {
 		const el = box.current;
@@ -355,9 +379,14 @@ function Cut({
 		const look = () => {
 			const any = el.scrollHeight > el.clientHeight + 1;
 			const below = any && el.scrollTop + el.clientHeight < el.scrollHeight - 2;
+			// The button goes with the last line: focus stays with the text.
+			if (!below && !open && document.activeElement === button.current)
+				el.focus({ preventScroll: true });
 			setCut((was) =>
 				was.any === any && was.below === below ? was : { any, below },
 			);
+			// The panel has taken the room back.
+			if (open && el.clientHeight < height.current + A_LINE) setOpen(false);
 		};
 		look();
 		el.addEventListener("scroll", look, { passive: true });
@@ -368,44 +397,87 @@ function Cut({
 			observer.disconnect();
 		};
 	});
+	useLayoutEffect(() => {
+		const el = box.current;
+		if (!open || !el || el.clientHeight >= height.current + A_LINE) return;
+		// There was no room: it scrolls.
+		setOpen(false);
+		el.scrollBy({ top: el.clientHeight });
+	}, [open]);
+	// "The agent's reason", "Command": in the middle of a name.
+	const what = name.replace(/^The /, "").replace(/^./, (c) => c.toLowerCase());
+	const word =
+		"inline-flex min-h-(--target-min) items-center gap-0.5 rounded-sm font-sans text-xs text-chalk underline decoration-outline underline-offset-[3px] hover:decoration-chalk";
 	return (
-		<div className={cn("relative", className)}>
+		<div
+			data-open={open || undefined}
+			className={cn(
+				"relative flex shrink-0 flex-col data-open:min-h-0 data-open:shrink",
+				className,
+			)}
+		>
 			{/* biome-ignore lint/a11y/useSemanticElements: it is a few words that scroll, not a set of fields */}
 			<div
 				ref={box}
+				id={id}
 				role="group"
 				aria-label={name}
 				// What scrolls can be reached with the keyboard; what does not is no stop.
 				tabIndex={cut.any ? 0 : undefined}
 				className={cn(
-					"focus-inside box-content overflow-y-auto overscroll-contain whitespace-pre-wrap break-words",
-					lines,
+					"focus-inside box-content min-h-0 overflow-y-auto overscroll-contain whitespace-pre-wrap break-words",
+					around,
+					open ? whenOpen : folded,
 				)}
 			>
 				{children}
 			</div>
-			{cut.any && (
-				// It never lies on the words: under the command, and beside the reason, under its name.
+			{(cut.any || open) && (
+				// They never lie on the words: under the command, and beside the reason, under its name. "Less" comes where "More" was.
 				<div
 					className={cn(
+						"flex shrink-0 gap-2",
 						beside
 							? "absolute right-full bottom-0 mr-2.5 w-25"
-							: "flex justify-end px-2 pb-0.5",
-						!cut.below && "invisible",
+							: "flex-row-reverse px-2 pb-0.5",
+						!cut.below && !open && "invisible",
 					)}
 				>
 					<button
+						ref={button}
 						type="button"
-						tabIndex={-1}
-						aria-hidden
-						onClick={() =>
-							box.current?.scrollBy({ top: box.current.clientHeight })
-						}
-						className="inline-flex min-h-(--target-min) items-center gap-0.5 rounded-sm font-sans text-xs text-chalk underline decoration-outline underline-offset-[3px] hover:decoration-chalk"
+						aria-expanded={open}
+						aria-controls={id}
+						aria-label={`${open ? "Less" : "More"} of the ${what}`}
+						onClick={() => {
+							height.current = box.current?.clientHeight ?? 0;
+							if (open) box.current?.scrollTo({ top: 0 });
+							setOpen(!open);
+						}}
+						className={word}
 					>
-						More
-						<ArrowDown aria-hidden className="size-3" />
+						{open ? "Less" : "More"}
+						{open ? (
+							<ArrowUp aria-hidden className="size-3" />
+						) : (
+							<ArrowDown aria-hidden className="size-3" />
+						)}
 					</button>
+					{open && cut.below && (
+						// The text itself scrolls with the keyboard.
+						<button
+							type="button"
+							tabIndex={-1}
+							aria-hidden
+							onClick={() =>
+								box.current?.scrollBy({ top: box.current.clientHeight })
+							}
+							className={word}
+						>
+							More
+							<ArrowDown aria-hidden className="size-3" />
+						</button>
+					)}
 				</div>
 			)}
 		</div>

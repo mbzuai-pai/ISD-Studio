@@ -10,6 +10,7 @@ import {
 	messageField,
 	openShell,
 	region,
+	resizeTo,
 	settle,
 	THEMES,
 	toggle,
@@ -246,7 +247,7 @@ test.describe("the tray", () => {
 							}),
 						).size,
 				);
-		const more = button(page, /^Show \d+ more chips?$/);
+		const more = button(page, /^\d+ more attached\. Show (it|them)$/);
 		const fill = async () => {
 			await messageField(page).fill("Compare these");
 			for (let i = 0; i < 5; i++) {
@@ -275,9 +276,37 @@ test.describe("the tray", () => {
 		expect(await rows(page)).toBe(1);
 	});
 
-	test("a chip that nearly fits its row is cut and not put away", async ({
+	test("a chip that nearly fits its row is cut and not put away; the view's chip before it says less and is never cut", async ({
 		page,
 	}) => {
+		/** The words of the view's chip that a person sees, and whether one of them is cut. */
+		const view = slot(page, "view-chip-main");
+		const words = () =>
+			view.evaluate((el) => {
+				const box = el.getBoundingClientRect();
+				const seen: string[] = [];
+				const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+				for (let node = walk.nextNode(); node; node = walk.nextNode())
+					for (const { 0: word, index } of (node.textContent ?? "").matchAll(
+						/\S+/g,
+					)) {
+						const range = document.createRange();
+						range.setStart(node, index);
+						range.setEnd(node, index + word.length);
+						const b = range.getBoundingClientRect();
+						const at = document.elementFromPoint(
+							b.x + b.width / 2,
+							b.y + b.height / 2,
+						);
+						if (!at || !el.contains(at)) continue;
+						// What is there for a screen reader alone is a box of 1 px.
+						if ((node.parentElement?.offsetWidth ?? 0) < 2) continue;
+						seen.push(b.right <= box.right + 0.5 ? word : `${word} is cut`);
+					}
+				return seen.join(" ");
+			});
+		await openShell(page, WIDE);
+		expect(await words()).toBe("Your view · 2 tabs");
 		// 340 px is the panel's least width, 60 less than it opens with.
 		await openShell(page, {
 			...WIDE,
@@ -296,6 +325,54 @@ test.describe("the tray", () => {
 				.evaluate((el) => el.scrollWidth > el.clientWidth),
 		).toBe(true);
 		await expect(button(page, "Keep this range")).toBeInViewport({ ratio: 1 });
+		// "Your view" without its count, which stays in the name.
+		expect(await words()).toBe("Your view");
+		await expect(view).toHaveAccessibleName("Your view · 2 tabs");
+		// Even where it has next to no room it is cut between two words.
+		await slot(page, "view-chip").evaluate((el) => {
+			(el.parentElement as HTMLElement).style.maxWidth = "95px";
+		});
+		expect(await words()).toBe("Your");
+	});
+
+	test("a preview opens for a pointer that moves onto its chip, and not for one that a chip comes to rest under", async ({
+		page,
+	}) => {
+		const hold = async () => {
+			await openShell(page, { ...WIDE, agent: "working" });
+			await messageField(page).fill("Then the next family");
+			await page.keyboard.press("Enter");
+			await expect(slot(page, "person-message").last()).toHaveAttribute(
+				"data-state",
+				"held",
+			);
+		};
+		const chip = slot(page, "person-message")
+			.last()
+			.locator("[data-slot=ref-chip-main]");
+		const peek = page.locator("[data-slot=peek-card]");
+		await hold();
+		const b = await boxOf(chip);
+		const at = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+		// The pointer rests at the chip's place before the chip is there.
+		await page.mouse.move(600, 500);
+		await openShell(page, { ...WIDE, agent: "working" });
+		await page.mouse.move(at.x, at.y);
+		await messageField(page).fill("Then the next family");
+		await page.keyboard.press("Enter");
+		await expect(slot(page, "person-message").last()).toHaveAttribute(
+			"data-state",
+			"held",
+		);
+		expect(await boxOf(chip)).toEqual(b);
+		await expect
+			.poll(() => chip.evaluate((el) => el.matches(":hover")))
+			.toBe(true);
+		await page.waitForTimeout(700);
+		await expect(peek).toHaveCount(0);
+		// It moves on the chip: now it points at it.
+		await page.mouse.move(at.x + 9, at.y, { steps: 3 });
+		await expect(peek).toBeVisible();
 	});
 });
 
@@ -500,38 +577,148 @@ test.describe("a request", () => {
 		await expect(card).not.toContainText("Request 1 of");
 	});
 
-	test("a long reason stands with three lines, and More brings the rest; a short one has no mark and is no stop", async ({
-		page,
-	}) => {
-		await openShell(page, WIDE);
-		const card = slot(page, "request-card");
-		const reason = card.getByRole("group", { name: "The agent's reason" });
-		const more = card.getByText("More", { exact: true });
-		await expect(more).toHaveCount(0);
-		await expect(reason).not.toHaveAttribute("tabindex");
-		await button(page, "Allow once").click();
-		await expect(more).toBeVisible();
-		await expect(reason).toHaveAttribute("tabindex", "0");
-		const b = await boxOf(reason);
-		expect(b.height).toBe(3 * 20 + 4);
-		// The mark lies on none of the words.
-		const mark = await boxOf(more);
-		expect(mark.x + mark.width).toBeLessThanOrEqual(b.x);
-		for (let i = 0; i < 5 && (await more.isVisible()); i++) {
+	test.describe("what is long in it", () => {
+		const reason = (page: Page) =>
+			slot(page, "request-card").getByRole("group", {
+				name: "The agent's reason",
+			});
+		const command = (page: Page) =>
+			slot(page, "request-card").getByRole("group", { name: "Command" });
+		const all = (at: Locator) =>
+			at.evaluate((el) => el.scrollHeight - el.clientHeight <= 1);
+		const place = (page: Page) => boxOf(button(page, "Allow once"));
+		const LINE = 20;
+
+		test("a short reason has no mark and is no stop; a long one stands with three lines, and a new request starts folded", async ({
+			page,
+		}) => {
+			await openShell(page, { ...WIDE, height: 1000 });
+			const more = button(page, "More of the agent's reason");
+			await expect(more).toHaveCount(0);
+			await expect(reason(page)).not.toHaveAttribute("tabindex");
+			await button(page, "Allow once").click();
+			await expect(more).toHaveText("More");
+			await expect(more).toHaveAttribute("aria-expanded", "false");
+			await expect(reason(page)).toHaveAttribute("tabindex", "0");
+			const b = await boxOf(reason(page));
+			expect(b.height).toBe(3 * LINE + 4);
+			// The mark lies on none of the words.
+			const mark = await boxOf(more);
+			expect(mark.x + mark.width).toBeLessThanOrEqual(b.x);
+			// The same command once more is another request.
+			await openShell(page, { ...WIDE, height: 1200, requests: "long" });
 			await more.click();
-			await drawn(page);
-		}
-		await expect(more).toBeHidden();
-		expect(
-			await reason.evaluate(
-				(el) => el.scrollHeight - el.clientHeight - el.scrollTop,
-			),
-		).toBeLessThanOrEqual(2);
-		// By the keyboard: it can have focus, and a key scrolls it.
-		await reason.evaluate((el) => el.scrollTo(0, 0));
-		await reason.focus();
-		await page.keyboard.press("End");
-		await expect(more).toBeHidden();
+			await expect(button(page, "Less of the agent's reason")).toBeVisible();
+			await button(page, "Allow once").click();
+			await expect(slot(page, "request-card")).toContainText("Next request");
+			await expect(more).toHaveAttribute("aria-expanded", "false");
+			expect((await boxOf(reason(page))).height).toBe(3 * LINE + 4);
+		});
+
+		test("More opens the whole of it upward: the answers stay under the pointer, and Less folds it", async ({
+			page,
+		}) => {
+			await openShell(page, { ...WIDE, height: 1300, requests: "long" });
+			const before = await place(page);
+			const log = (await boxOf(turns(page))).height;
+			// The turns stand at their end from the start.
+			await expect.poll(() => fromEnd(page)).toBeLessThanOrEqual(1);
+			for (const [what, name, at] of [
+				[command, "command", "folded"],
+				[reason, "agent's reason", "with the other open"],
+			] as const) {
+				expect(await all(what(page)), at).toBe(false);
+				await button(page, `More of the ${name}`).click();
+				const less = button(page, `Less of the ${name}`);
+				await expect(less).toHaveText("Less");
+				await expect(less).toHaveAttribute("aria-expanded", "true");
+				await expect(less).toBeFocused();
+				expect(await all(what(page)), at).toBe(true);
+				expect(await place(page)).toEqual(before);
+				await expect.poll(() => fromEnd(page)).toBeLessThanOrEqual(1);
+			}
+			await button(page, "Less of the command").click();
+			await button(page, "Less of the agent's reason").click();
+			expect(await place(page)).toEqual(before);
+			expect((await boxOf(turns(page))).height).toBe(log);
+			expect((await boxOf(reason(page))).height).toBe(3 * LINE + 4);
+			expect(await reason(page).evaluate((el) => el.scrollTop)).toBe(0);
+		});
+
+		test("it takes the room of the turns down to their least height, and what is longer still scrolls", async ({
+			page,
+		}) => {
+			await openShell(page, { ...WIDE, requests: "long" });
+			const before = await place(page);
+			await button(page, "More of the agent's reason").click();
+			await expect(button(page, "Less of the agent's reason")).toBeVisible();
+			expect((await boxOf(turns(page))).height).toBe(72);
+			expect(await place(page)).toEqual(before);
+			expect((await boxOf(reason(page))).height).toBeGreaterThan(5 * LINE);
+			expect(await all(reason(page))).toBe(false);
+			// "More" goes on, for the pointer, and the keyboard scrolls the text itself.
+			const on = slot(page, "request-card").locator(
+				"button[aria-hidden]:visible",
+			);
+			await expect(on).toHaveText("More");
+			for (let i = 0; i < 5 && (await on.count()) > 0; i++) {
+				await on.click();
+				await drawn(page);
+			}
+			await expect(on).toHaveCount(0);
+			await reason(page).focus();
+			await page.keyboard.press("Home");
+			await expect(on).toHaveCount(1);
+			// The room goes to both that are open, and neither has less than it has folded.
+			await button(page, "More of the command").click();
+			await expect(button(page, "Less of the command")).toBeVisible();
+			expect((await boxOf(turns(page))).height).toBe(72);
+			expect(await place(page)).toEqual(before);
+			expect((await boxOf(reason(page))).height).toBeGreaterThan(4 * LINE);
+			expect((await boxOf(command(page))).height).toBeGreaterThan(6 * 18 + 18);
+			// Opening it gave the panel no other form.
+			await expect(slot(page, "composer").locator("..")).not.toHaveAttribute(
+				"data-low",
+			);
+		});
+
+		for (const [height, where] of [
+			[760, "with the turns at their least height"],
+			[520, "in a panel that scrolls as one"],
+		] as const)
+			test(`${where} there is no room to grow: More scrolls, and is gone at the end`, async ({
+				page,
+			}) => {
+				await openShell(page, { ...WIDE, height });
+				await button(page, "Allow once").click();
+				const more = button(page, "More of the agent's reason");
+				await expect(more).toBeVisible();
+				const b = await boxOf(reason(page));
+				for (let i = 0; i < 9 && (await more.isVisible()); i++) {
+					await more.click();
+					await drawn(page);
+					expect((await boxOf(reason(page))).height).toBe(b.height);
+				}
+				await expect(more).toBeHidden();
+				expect(
+					await reason(page).evaluate(
+						(el) => el.scrollHeight - el.clientHeight - el.scrollTop,
+					),
+				).toBeLessThanOrEqual(2);
+				// The button went with the last line, and focus stays with the text.
+				await expect(reason(page)).toBeFocused();
+			});
+
+		test("in a low panel two lines stand, and a window that grows lower folds what has no room any more", async ({
+			page,
+		}) => {
+			await openShell(page, { ...WIDE, requests: "long" });
+			await button(page, "More of the agent's reason").click();
+			await expect(button(page, "Less of the agent's reason")).toBeVisible();
+			await resizeTo(page, 1360, 620);
+			await expect(button(page, "More of the agent's reason")).toBeVisible();
+			expect((await boxOf(reason(page))).height).toBe(2 * LINE + 4);
+		});
 	});
 
 	test("Deny and stop ends the turn, and what was held comes back to the message", async ({
@@ -842,24 +1029,83 @@ test.describe("the turns", () => {
 		await expect.poll(() => turns(page).evaluate((el) => el.scrollTop)).toBe(0);
 	});
 
-	test("while a request waits its group is one line, and one with a failure stands open and says so", async ({
+	const line = (page: Page, n: number) =>
+		slot(page, "activity-group").nth(n).getByRole("button").first();
+
+	test("every group is one line, also while a request waits and with a failure in it, which the line counts", async ({
 		page,
 	}) => {
 		await openShell(page, WIDE);
-		const groups = slot(page, "activity-group");
-		const line = (n: number) => groups.nth(n).getByRole("button").first();
-		await expect(line(0)).toHaveAttribute("aria-expanded", "false");
-		await expect(line(1)).toHaveText(
+		await expect(line(page, 0)).toHaveText("Read 1 file · 0.2 s");
+		await expect(line(page, 0).locator("svg")).toHaveCount(1);
+		await expect(line(page, 1)).toHaveText(
 			"Read 2 items; ran 1 command, 1 failed · 1 s",
 		);
-		await expect(line(1)).toHaveAttribute("aria-expanded", "true");
-		await expect(line(1).locator("svg").first()).toHaveClass(/triangle-alert/);
-		await expect(line(2)).toHaveText("Asks to run 1 command");
-		await expect(line(2)).toHaveAttribute("aria-expanded", "false");
+		await expect(line(page, 1).locator("svg").first()).toHaveClass(
+			/triangle-alert/,
+		);
+		await expect(line(page, 2)).toHaveText("Asks to run 1 command");
+		for (const n of [0, 1, 2])
+			await expect(line(page, n)).toHaveAttribute("aria-expanded", "false");
+		await line(page, 1).click();
 		await button(page, "Output").click();
 		await expect(
 			region(page, "agent").getByRole("group", { name: /^Output of python/ }),
 		).toContainText("ModuleNotFoundError");
+	});
+
+	test("in a turn that ended as Failed the last group with a failure stands open, until the person folds it", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, agent: "failed" });
+		await expect(slot(page, "turn-summary").last()).toContainText("Failed · ");
+		await expect(line(page, 0)).toHaveAttribute("aria-expanded", "false");
+		await expect(line(page, 1)).toHaveAttribute("aria-expanded", "true");
+		await line(page, 1).click();
+		await expect(line(page, 1)).toHaveAttribute("aria-expanded", "false");
+	});
+
+	for (const theme of THEMES)
+		test(`the danger tone marks the words that say it and nothing else, ${theme}`, async ({
+			page,
+		}) => {
+			await openShell(page, { ...WIDE, theme, agent: "failed" });
+			await page.mouse.move(600, 500);
+			const inDanger = await slot(page, "activity-group")
+				.nth(1)
+				.evaluate((group) => {
+					const probe = document.createElement("i");
+					probe.style.color = "var(--danger)";
+					group.append(probe);
+					const danger = getComputedStyle(probe).color;
+					probe.remove();
+					return [...group.querySelectorAll("*")]
+						.filter((el) => getComputedStyle(el).color === danger)
+						.filter((el) => el.tagName === "svg" || el.children.length === 0)
+						.filter((el) => el.closest("svg") === el || !el.closest("svg"))
+						.map((el) => (el.tagName === "svg" ? "glyph" : el.textContent));
+				});
+			expect(inDanger).toEqual(["glyph", "1 failed", "glyph", "failed"]);
+		});
+
+	test("a row that nobody was asked about names the preset only where the session has another one now", async ({
+		page,
+	}) => {
+		for (const [limits, how] of [
+			[undefined, "Not asked: within the preset's limits"],
+			[
+				"none",
+				"Not asked: within the preset's limits (preset Work in this project)",
+			],
+		] as const) {
+			await openShell(page, { ...WIDE, limits });
+			await line(page, 0).click();
+			await expect(
+				slot(page, "activity-row")
+					.first()
+					.getByText(/^Not asked/),
+			).toHaveText(how);
+		}
 	});
 });
 
@@ -887,30 +1133,44 @@ test.describe("the first message", () => {
 		await expect(notice).toHaveCount(0);
 	});
 
-	test("with No limits what it can do stands open", async ({ page }) => {
+	test("with No limits it says once what the agent may do, and there is nothing more to open", async ({
+		page,
+	}) => {
 		await openShell(page, { ...WIDE, agent: "idle", limits: "none" });
-		await expect(slot(page, "first-message-notice")).toContainText(
-			/All it can do without asking.*Nothing is confined and nothing asks/,
+		const notice = slot(page, "first-message-notice");
+		await expect(notice).toHaveText(
+			"What you send, and what the agent reads, goes to OpenAI through your ChatGPT sign-in. Nothing is confined and nothing asks: the agent can do whatever your account can.",
 		);
+		await expect(notice.getByRole("button")).toHaveCount(0);
 	});
 });
 
 test.describe("the strip at the canvas's foot", () => {
 	const strip = (page: Page) => page.locator("[data-slot=composer-one-row]");
 
-	test("it is the same message as in the panel, with its chips counted, and Show leads to the request", async ({
+	test("it is the same message as in the panel, says how much is attached, and Show leads to the request's heading", async ({
 		page,
 	}) => {
 		await openShell(page, { width: 720, height: 900 });
 		await expect(strip(page)).toContainText("1 request waiting");
-		const count = strip(page).getByRole("button", { name: /^2 chips/ });
-		await expect(count).toHaveText("2 chips");
+		const count = strip(page).getByRole("button", {
+			name: "2 attached: Your view, RNA-001 Stem 3. Show them",
+			exact: true,
+		});
+		await expect(count).toHaveText("2 attached");
+		await expect(count.locator("svg")).toHaveClass(/paperclip/);
 		await strip(page).getByLabel("Message to Agent 1").fill("half a message");
 		await strip(page)
 			.getByRole("button", { name: "Show", exact: true })
 			.click();
 		await expect(heading(page)).toBeInViewport();
+		await expect(heading(page)).toBeFocused();
 		await expect(messageField(page)).toHaveValue("half a message");
+		// The count leads to what it counts: beside the message.
+		await page.getByRole("button", { name: "Canvas", exact: true }).click();
+		await count.click();
+		await expect(messageField(page)).toBeFocused();
+		await expect(chips(page)).toHaveCount(1);
 	});
 
 	test("a selection is told where it is made: the count says that it was added, and nothing changes its height", async ({

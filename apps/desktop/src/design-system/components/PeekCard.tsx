@@ -2,7 +2,8 @@
 // docs/design/workspace-interaction.md, section 1). `PeekCardBody` is the card; `PeekCard` is the behaviour around an anchor.
 //
 // The rules, all from the design system's section 8:
-// - It opens on hover after a short delay, and on keyboard focus when the person got there with a navigation key, once any
+// - It opens after a short delay when the pointer moves onto its anchor, never when the anchor comes to rest under a pointer that
+//   does not move (what was above it closed, or the list scrolled), and on keyboard focus when the person got there with a navigation key, once any
 //   scrolling that the focus caused has come to rest. Focus that a closing menu or dialog handed back does not open it, and
 //   neither does a pointer that was resting on the anchor while a menu closed under it.
 // - It never takes focus when it opens. It is a real surface: it takes the pointer, stays open while the pointer is on it or
@@ -272,7 +273,7 @@ const SCROLL_REST_MAX = 800;
 /** A pointer that arrives within this long of focus put there by script is the pointer of a menu that has just closed. */
 const AFTER_SCRIPT_FOCUS = 700;
 
-/** Where the pointer last was; and where it was when Escape closed a peek, until it has moved on from there. */
+/** Where the pointer last was; and where it was when Escape closed a peek or an anchor came to it, until it has moved on. */
 let pointerAt = { x: Number.NaN, y: Number.NaN };
 let silencedAt: { x: number; y: number } | null = null;
 /** How far the pointer moves before it is a person pointing again (a resting hand moves a pixel or two). */
@@ -509,7 +510,7 @@ export function PeekCard({
 		// Activating it is asking for it: Escape or a press before does not hold it back.
 		if (by === "activate") dismissed.current = false;
 		if (dismissed.current) return;
-		// Escape closed a peek and the pointer has not moved since: it is not pointing at this one.
+		// The pointer has not moved since Escape closed a peek, or since this anchor came to lie under it: it points at nothing.
 		if (by === "pointer" && silencedAt) return;
 		// The pointer of a menu that has just closed, resting on the anchor: not a person pointing at it.
 		if (
@@ -586,9 +587,11 @@ export function PeekCard({
 					if (event.pointerType === "touch") return;
 					window.clearTimeout(timers.current.close);
 					timers.current.close = undefined;
-					armHover();
+					// The pointer is where it was: the anchor came to it. It points at nothing until it moves.
+					if (event.clientX === pointerAt.x && event.clientY === pointerAt.y)
+						silencedAt = { ...pointerAt };
 				}}
-				// The pointer that arrived while Escape was holding peeks back is pointing again when it moves.
+				// It opens for a pointer that moves on it.
 				onPointerMove={(event: React.PointerEvent) => {
 					if (event.pointerType === "touch" || open || dismissed.current)
 						return;

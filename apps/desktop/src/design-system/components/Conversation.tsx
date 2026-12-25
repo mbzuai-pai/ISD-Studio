@@ -113,8 +113,10 @@ export function Conversation({
 	}, [scroller]);
 	const follow = useCallback(() => {
 		const el = scroller();
-		if (el && following.current)
-			el.scrollTop = Math.max(el.scrollTop, newest());
+		if (!el || !following.current) return;
+		el.scrollTop = Math.max(el.scrollTop, newest());
+		// What grows before the browser tells of it (a row with "More" comes) is not the person going away from the end.
+		own.current = el.scrollTop;
 	}, [scroller, newest]);
 	const keep = useCallback(() => {
 		const el = scroller();
@@ -153,7 +155,8 @@ export function Conversation({
 		const panel = root.current;
 		const write = writes.current;
 		if (!panel || !write || panel.clientHeight === 0) return;
-		const waits = asks.current !== null;
+		const card = asks.current;
+		const waits = card !== null;
 		const least = waits ? TURNS.withRequest : TURNS.alone;
 		const height = (el: Element | null | undefined) =>
 			el instanceof HTMLElement ? el.offsetHeight : 0;
@@ -174,10 +177,16 @@ export function Conversation({
 				least.around
 			);
 		};
+		// What the person has opened in a request is no reason for another way: it is folded while the ways are tried, and has the
+		// room that is left then.
+		if (card) {
+			card.style.maxHeight = "";
+			card.toggleAttribute("data-folded", true);
+		}
 		const ways = short ? [3] : waits ? [0, 1, 2, 3] : [0, 1, 3];
 		for (const way of ways) {
 			write.toggleAttribute("data-low", way > 0);
-			asks.current?.toggleAttribute("data-low", way > 1);
+			card?.toggleAttribute("data-low", way > 1);
 			panel.toggleAttribute("data-one", way > 2);
 			if (panel.clientHeight - taken(way > 0) >= least) break;
 		}
@@ -197,6 +206,15 @@ export function Conversation({
 			"--field-lines",
 			String(Math.max(form.fewest, Math.min(LINE.most, lines))),
 		);
+		if (card) {
+			const most =
+				panel.clientHeight - height(write) - height(says.current) - least;
+			const folded = height(card);
+			card.toggleAttribute("data-folded", false);
+			// Where all scrolls as one there is no room to give, and what is long scrolls in its own lines.
+			if (!panel.hasAttribute("data-one"))
+				card.style.maxHeight = `${Math.max(folded, most)}px`;
+		}
 		settle();
 	}, [short, settle]);
 
@@ -329,7 +347,7 @@ export function Conversation({
 					</div>
 				)}
 				{request && (
-					<div ref={asks} className="shrink-0 px-3 pb-2.5">
+					<div ref={asks} className="flex shrink-0 flex-col px-3 pb-2.5">
 						{request}
 					</div>
 				)}

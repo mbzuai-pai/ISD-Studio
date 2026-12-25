@@ -13,7 +13,12 @@ import { setThemePreference } from "@/design-system/theme";
 import { CanvasTitleRow } from "../context";
 import { Shell } from "../Shell";
 import { createViewRegistry, type ViewRegion } from "../views";
-import { type AgentState, StripStandIn, useAgentStandIn } from "./agentStandIn";
+import {
+	type AgentState,
+	type Asks,
+	StripStandIn,
+	useAgentStandIn,
+} from "./agentStandIn";
 import {
 	CanvasStandIn,
 	RESOURCES,
@@ -42,8 +47,8 @@ const OPTIONS: Record<string, readonly string[] | null> = {
 	jobs: null,
 	canvas: ["start"],
 	buttons: ["none"],
-	agent: ["needs-you", "working", "finished", "idle"],
-	requests: ["1", "2"],
+	agent: ["needs-you", "working", "finished", "failed", "idle"],
+	requests: ["1", "2", "long"],
 	limits: ["none"],
 	notice: ["service"],
 	theme: ["light", "dark"],
@@ -53,6 +58,7 @@ const AGENT_WORDS: Record<AgentState, string> = {
 	"needs-you": "Agent needs you",
 	working: "Agent working",
 	finished: "Agent finished",
+	failed: "Agent finished, the turn failed",
 	idle: "Agent idle",
 };
 
@@ -81,7 +87,9 @@ export function ShellPage() {
 		const asked = query.get("agent") as AgentState | null;
 		return asked && asked in AGENT_WORDS ? asked : "needs-you";
 	});
-	const [twoRequests, setTwoRequests] = useState(query.get("requests") === "2");
+	const [asks, setAsks] = useState<Asks>(
+		(query.get("requests") as Asks | null) ?? "1",
+	);
 	const [jobs, setJobs] = useState(Number(query.get("jobs") ?? 2));
 	const [noLimits, setNoLimits] = useState(query.get("limits") === "none");
 	const [stopped, setStopped] = useState(query.get("notice") === "service");
@@ -116,7 +124,7 @@ export function ShellPage() {
 		state: agent,
 		onState: setAgent,
 		noLimits,
-		twoRequests,
+		asks,
 		tabs: names,
 	});
 	const projectMenu: MenuEntry[] = [
@@ -146,8 +154,15 @@ export function ShellPage() {
 			type: "check",
 			id: "requests",
 			label: "Two requests at once",
-			checked: twoRequests,
-			onCheckedChange: setTwoRequests,
+			checked: asks === "2",
+			onCheckedChange: (on) => setAsks(on ? "2" : "1"),
+		},
+		{
+			type: "check",
+			id: "long",
+			label: "A long request",
+			checked: asks === "long",
+			onCheckedChange: (on) => setAsks(on ? "long" : "1"),
 		},
 		{
 			type: "check",
@@ -203,7 +218,9 @@ export function ShellPage() {
 						)
 					}
 					composerStrip={<StripStandIn session={session} />}
-					agentStatus={agent === "idle" ? null : agent}
+					agentStatus={
+						agent === "idle" ? null : agent === "failed" ? "finished" : agent
+					}
 					noLimits={
 						noLimits ? { session: "Agent 1", onOpen: trace("no limits") } : null
 					}
@@ -222,7 +239,7 @@ export function ShellPage() {
 					attention={
 						agent === "needs-you"
 							? { agent: "a request is waiting" }
-							: agent === "finished"
+							: agent === "finished" || agent === "failed"
 								? { agent: "a turn has ended" }
 								: undefined
 					}

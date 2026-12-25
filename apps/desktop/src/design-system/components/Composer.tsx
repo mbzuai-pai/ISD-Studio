@@ -5,6 +5,7 @@
 import {
 	ArrowUp,
 	ChevronDown,
+	Paperclip,
 	Plus,
 	Shield,
 	Square,
@@ -397,12 +398,12 @@ export function Composer({
 
 export type ComposerStripProps = Sending & {
 	label: string;
-	/** Every chip that will be sent, the view's too. */
-	chips: number;
+	/** The names of all that goes with the message, "Your view" first: "RNA-001 Stem 3". */
+	attached: readonly string[];
 	/** A selection was just added: the count says so beside itself. */
 	added?: boolean;
-	/** Opens the agent panel, where the chips are. */
-	onChips: () => void;
+	/** Opens the agent panel, where they are. */
+	onAttached: () => void;
 	/** The message's field. */
 	children: ReactNode;
 	/** While a turn runs: its live line, and Stop. */
@@ -419,9 +420,9 @@ export type ComposerStripProps = Sending & {
 /** The composer in one row, at the canvas's foot, where one main region shows at a time. It is the same message as in the panel. */
 export function ComposerStrip({
 	label,
-	chips,
+	attached,
 	added = false,
-	onChips,
+	onAttached,
 	children,
 	live,
 	onStop,
@@ -433,7 +434,7 @@ export function ComposerStrip({
 }: ComposerStripProps) {
 	const reasonId = useId();
 	const { send, told, onKeyDown } = useSending(sending);
-	const count = `${chips} ${chips === 1 ? "chip" : "chips"}`;
+	const count = `${attached.length} attached`;
 	return (
 		// biome-ignore lint/a11y/useSemanticElements: a fieldset would head the group with a legend that nobody should see
 		<div
@@ -465,12 +466,16 @@ export function ComposerStrip({
 			>
 				<button
 					type="button"
-					data-slot="chip-count"
-					onClick={onChips}
-					aria-label={`${count} in this message${added ? ", added" : ""}. Show them`}
+					data-slot="attached-count"
+					onClick={onAttached}
+					aria-label={
+						attached.length > 0
+							? `${count}: ${attached.join(", ")}. Show them`
+							: `${count}. Show the message`
+					}
 					className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full bg-fill px-2.5 text-sm text-chalk hover:bg-fill-hover forced-colors:border"
 				>
-					<Plus aria-hidden className="size-3" />
+					<Paperclip aria-hidden className="size-3.5 text-word-2" />
 					{count}
 				</button>
 				{added && (
@@ -504,7 +509,7 @@ export type FirstMessageNoticeProps = {
 	where: string;
 	/** What the agent may do without asking: the preset's short line. */
 	may: string;
-	/** The strings of the preset and of the network setting, in full. */
+	/** The strings of the preset and of the network setting, in full. Where they only repeat `may` there is nothing to open. */
 	all: readonly string[];
 	/** While the preset is No limits they stand open. */
 	startsOpen?: boolean;
@@ -522,6 +527,7 @@ export function FirstMessageNotice({
 	own,
 	className,
 }: FirstMessageNoticeProps) {
+	const more = all.filter((text) => text !== may);
 	return (
 		<section
 			aria-label="Before your first message"
@@ -546,22 +552,24 @@ export function FirstMessageNotice({
 					</button>
 				</p>
 			)}
-			<Collapsible defaultOpen={startsOpen}>
-				<CollapsibleTrigger className="group -mx-1.5 mt-1 inline-flex min-h-(--target-min) items-center gap-1.5 rounded-sm px-1.5 hover:text-chalk">
-					All it can do without asking
-					<ChevronDown
-						aria-hidden
-						className="size-3 transition-transform group-data-[state=open]:rotate-180"
-					/>
-				</CollapsibleTrigger>
-				<CollapsibleContent>
-					{all.map((text) => (
-						<p key={text} className="pt-1.5 text-chalk">
-							{text}
-						</p>
-					))}
-				</CollapsibleContent>
-			</Collapsible>
+			{more.length > 0 && (
+				<Collapsible defaultOpen={startsOpen}>
+					<CollapsibleTrigger className="group -mx-1.5 mt-1 inline-flex min-h-(--target-min) items-center gap-1.5 rounded-sm px-1.5 hover:text-chalk">
+						All it can do without asking
+						<ChevronDown
+							aria-hidden
+							className="size-3 transition-transform group-data-[state=open]:rotate-180"
+						/>
+					</CollapsibleTrigger>
+					<CollapsibleContent>
+						{more.map((text) => (
+							<p key={text} className="pt-1.5 text-chalk">
+								{text}
+							</p>
+						))}
+					</CollapsibleContent>
+				</Collapsible>
+			)}
 		</section>
 	);
 }

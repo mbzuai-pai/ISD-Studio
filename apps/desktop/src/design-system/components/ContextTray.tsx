@@ -84,8 +84,21 @@ export function ViewChip({ on, onChange, tabs, note }: ViewChipProps) {
 					className="inline-flex min-h-(--target-min) min-w-0 items-center gap-1 rounded-sm pr-1.5 pl-0.5 hover:bg-fill-hover"
 				>
 					<Glyph aria-hidden className="size-3 shrink-0 text-word-2" />
-					<span className={cn("truncate", !on && "text-quiet")}>
-						{on ? `Your view · ${count}` : "Your view · off"}
+					{/* One line that is never cut inside a word: what has no room goes to a second line, which nobody sees. */}
+					<span
+						className={cn("h-lh min-w-0 overflow-hidden", !on && "text-quiet")}
+					>
+						{on ? (
+							<>
+								Your view
+								{/* The count gives way first, where the first chip has no room beside it. It stays in the name. */}
+								<span className="group-data-short/before:sr-only">
+									{` · ${count}`}
+								</span>
+							</>
+						) : (
+							"Your view · off"
+						)}
 					</span>
 				</button>
 			</PeekCard>

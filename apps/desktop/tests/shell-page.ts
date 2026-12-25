@@ -27,9 +27,9 @@ export type OpenOptions = {
 	/** The regions that have a view; all of them when left out. */
 	hosted?: Hosted[];
 	/** What the agent is doing; it waits for the person when left out. */
-	agent?: "needs-you" | "working" | "finished" | "idle";
-	/** How many requests wait at once, while the agent waits for the person; one when left out. */
-	requests?: 2;
+	agent?: "needs-you" | "working" | "finished" | "failed" | "idle";
+	/** What waits while the agent waits for the person: two requests at once, or a long one; one when left out. */
+	requests?: 2 | "long";
 	/** How many jobs run; two when left out. */
 	jobs?: number;
 	/** A session uses No limits. */
@@ -130,7 +130,7 @@ async function expectOptionsTookEffect(page: Page, options: OpenOptions) {
 		).toHaveAttribute("data-agent", agent);
 	if (requests)
 		await expect(
-			page.getByText(`Request 1 of ${requests}`),
+			page.getByText(requests === "long" ? "python - <<" : "Request 1 of 2"),
 			"the requests option",
 		).toHaveCount(1);
 	if (jobs !== undefined)
