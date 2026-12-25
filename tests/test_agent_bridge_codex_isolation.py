@@ -9,7 +9,7 @@ interpreter starts a program (``subprocess.Popen``, with ``executable=`` too, ``
 and ``posix_spawnp``, ``os.system``, the ``os.spawn*`` and ``os.exec*`` families) refuses
 every program but the test interpreter, a file under the tests' folder, and the process
 layer's ``ps`` and ``sysctl``, to whatever belongs to a test of the adapter, its wider
-fixtures and left-behind threads included. A child of the test interpreter is not guarded (a
+fixtures, left-behind threads and work handed to a pool included. A child of the test interpreter is not guarded (a
 test below says what it has instead). These tests keep each of the three from being taken out without a
 test failing (review round 2, S13).
 """
@@ -20,6 +20,7 @@ import subprocess
 import sys
 import threading
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -29,12 +30,14 @@ from agent_bridge_codex_support import (
     environment_is_isolated,
     running_a_codex_test,
     start_is_allowed,
+    thread_answers,
 )
 from agent_bridge_process_support import ON_WINDOWS
 
 from isd_agent_bridge import RuntimeStatus
 from isd_agent_bridge.codex import CodexAdapter, discovery
 from isd_agent_bridge.process import RuntimeProcess
+from isd_agent_bridge.process import runtime as process_runtime
 
 
 def program(path: Path) -> Path:
@@ -359,3 +362,53 @@ def test_a_thread_of_the_event_loop_is_refused_as_its_test_is() -> None:
         return await asyncio.to_thread(what_a_start_gets)
 
     assert asyncio.run(from_a_thread()) == "refused"
+
+
+# The process layer starts every runtime from one thread of one pool, which lives as long as
+# the run: whichever test starts a runtime first makes it (the review of pull request 174)
+ASKERS = pytest.mark.parametrize(
+    ("made_by_codex", "asked_by_codex", "expected"),
+    [(False, True, "refused"), (True, False, "let through")],
+    ids=["made-by-another-test", "made-by-a-codex-test"],
+)
+
+
+@ASKERS
+def test_the_spawner_answers_for_whoever_asked_not_for_who_made_it(
+    monkeypatch: pytest.MonkeyPatch,
+    made_by_codex: bool,
+    asked_by_codex: bool,
+    expected: str,
+) -> None:
+    monkeypatch.setattr(process_runtime, "_spawn_pool", None)  # this test's own
+    pool = process_runtime._spawner()
+
+    async def ask() -> str:
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(pool, what_a_start_gets)
+
+    try:
+        with running_a_codex_test(made_by_codex):
+            worker = pool.submit(threading.current_thread).result(10)  # made now
+        with running_a_codex_test(asked_by_codex):
+            assert asyncio.run(ask()) == expected
+        assert thread_answers(worker) is made_by_codex  # its own answer is back
+    finally:
+        pool.shutdown()
+
+
+@ASKERS
+def test_a_thread_of_the_loop_answers_for_whoever_asked(
+    made_by_codex: bool, asked_by_codex: bool, expected: str
+) -> None:
+    # one loop, whose default pool has one thread: made by one side, asked by the other
+    pool = ThreadPoolExecutor(max_workers=1)
+
+    async def both() -> str:
+        asyncio.get_running_loop().set_default_executor(pool)
+        with running_a_codex_test(made_by_codex):
+            await asyncio.to_thread(int)
+        with running_a_codex_test(asked_by_codex):
+            return await asyncio.to_thread(what_a_start_gets)
+
+    assert asyncio.run(both()) == expected
