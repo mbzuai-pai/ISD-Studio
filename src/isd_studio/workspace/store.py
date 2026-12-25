@@ -1818,8 +1818,9 @@ class ProjectStore:
         alone, and close.
 
         It does not wait for readers: a reader that holds an older snapshot keeps the WAL
-        from being truncated, which is logged, and the next owner's close tries again. From
-        here on the store starts no read; one that is under way finishes.
+        from being truncated, which is logged, and the next owner's close tries again. It
+        does wait for a write that is under way, reads made inside its block included. Once
+        it has the write lock the store starts no read; one that is under way finishes.
 
         A file that was replaced, or overwritten in place, is not the one this WAL belongs
         to, and the WAL must not be written into it, which SQLite does when the last
@@ -1837,9 +1838,11 @@ class ProjectStore:
         because of that: the close looks again, and closes as normal if the file can be read
         and is the owner's.
         """
-        with self._reads_lock:
-            self._closed = True
         with self._lock:
+            # Marked after the write lock is taken: a write that reads inside its own block
+            # must not find its store closed while the close is still waiting for it.
+            with self._reads_lock:
+                self._closed = True
             db = self._db
             if db is None:
                 return

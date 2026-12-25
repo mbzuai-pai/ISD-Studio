@@ -4024,3 +4024,102 @@ def test_a_close_cannot_come_between_a_reads_look_and_its_hold(
     assert owner.rev == 1
     closer.join(30)
     assert waited == [True] and not closer.is_alive()
+
+
+def noted(store: ProjectStore, closer: threading.Thread) -> threading.Event:
+    """Set when ``closer`` asks for the store's write lock."""
+    asked = threading.Event()
+    real = store._lock
+
+    class Noted:
+        def __enter__(self) -> None:
+            if threading.current_thread() is closer:
+                asked.set()
+            real.acquire()
+
+        def __exit__(self, *exc: object) -> None:
+            real.release()
+
+    store._lock = Noted()  # type: ignore[assignment]
+    return asked
+
+
+def test_a_write_that_reads_inside_its_block_finishes_while_a_close_waits(
+    folder: Path, lock: OwnerLock
+) -> None:
+    """The close marked the store closed before it had the write lock, so a write under way
+    was refused at its own read, and rolled back."""
+    owner = ProjectStore.open_owner(folder, lock)
+    commit_one(owner)
+    closer = threading.Thread(target=owner.close)
+    asked = noted(owner, closer)
+    with owner.change_state() as change:
+        change.put("during", 1)
+        closer.start()
+        assert asked.wait(30)  # the close waits for this write
+        assert owner.rev == 1
+    closer.join(30)
+    assert not closer.is_alive()
+    with pytest.raises(StoreReadOnly):
+        owner.snapshot()
+    reader = ProjectStore.open_reader(folder)
+    assert "during" in reader.snapshot().state
+    reader.close()
+
+
+@posix_locks
+def test_a_read_that_starts_while_a_close_waits_costs_the_next_owner_nothing(
+    folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It holds the file itself, so it may start then and end after the close."""
+    old = ProjectStore.open_owner(folder, lock)
+    commit_one(old)
+    path = db_path(folder)
+    inside, go = threading.Event(), threading.Event()
+    got: list[object] = []
+
+    def read() -> None:
+        try:
+            got.append(old.snapshot().rev)
+        except StoreReadOnly as error:
+            got.append(error.code)
+        finally:
+            inside.set()
+
+    reader = threading.Thread(target=read)
+    real = store_module._lineage
+
+    def slow(db: sqlite3.Connection) -> str:
+        found = real(db)
+        if threading.current_thread() is reader:
+            inside.set()
+            go.wait(30)
+        return found
+
+    monkeypatch.setattr(store_module, "_lineage", slow)
+    closer = threading.Thread(target=old.close)
+    asked = noted(old, closer)
+    with old.change_state() as change:
+        change.put("first", 1)
+        closer.start()
+        assert asked.wait(30)
+        reader.start()
+        assert inside.wait(30)
+    closer.join(30)  # closed, with the read still inside
+    assert not closer.is_alive()
+    following = ProjectStore.open_owner(folder, lock)
+    go.set()
+    reader.join(30)
+    assert got == [1]
+    assert sqlite_holds_a_lock_on(path)
+    with following.change_state() as change:
+        change.put("during", 1)
+        subprocess.run(
+            [sys.executable, "-c", ANOTHER_PROGRAM_READS, str(path)],
+            check=True,
+            timeout=60,
+        )
+    put_a_value(following, 2)
+    assert following.check() is None and the_log(folder).exists()
+    assert "during" in following.snapshot().state
+    following.close()
