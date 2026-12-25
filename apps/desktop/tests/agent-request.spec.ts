@@ -204,6 +204,16 @@ test.describe("an answer counts from a second after the answers came into view, 
 			await page.waitForTimeout(100);
 			await expect(records(page), key).toHaveCount(1);
 			await live(page);
+			// A keyboard may be set to repeat only after more than the second that the answers wait.
+			await heading(page).focus();
+			await page.keyboard.down(key);
+			await answer(page, "Allow once").focus();
+			await live(page);
+			await page.keyboard.down(key);
+			await page.keyboard.up(key);
+			await page.waitForTimeout(100);
+			await expect(records(page), `${key}, repeated late`).toHaveCount(1);
+			await live(page);
 			await page.keyboard.press(key);
 			await expect(records(page), `${key}, pressed anew`).toHaveCount(2);
 		}
@@ -428,6 +438,27 @@ test.describe("the command is shown", () => {
 		expect((await boxOf(command(page))).height).toBe(18 + 18);
 	});
 
+	test("its lines begin where they were asked to begin", async ({ page }) => {
+		await openShell(page, { width: 1440, height: 1100, requests: "long" });
+		const from = await command(page).evaluate((el) => {
+			const range = document.createRange();
+			const words = el.firstChild as Text;
+			const left = (at: number) => {
+				range.setStart(words, at);
+				range.setEnd(words, at + 1);
+				return range.getBoundingClientRect().left;
+			};
+			const text = words.data;
+			return ["families[row", "with open", "writer = csv"].map(
+				(line) => (left(text.indexOf(line)) - left(0)) / (left(1) - left(0)),
+			);
+		});
+		// As many letters in as the agent wrote.
+		expect(from.map((letters) => Math.round(letters * 10) / 10)).toEqual([
+			4, 4, 8,
+		]);
+	});
+
 	test("where there is no room the button says how many lines are missing, and goes on to them", async ({
 		page,
 	}) => {
@@ -566,6 +597,37 @@ test.describe("the command is shown", () => {
 		await expect(records(page)).toHaveCount(1);
 	});
 
+	test("a line that only flew past has not been shown", async ({ page }) => {
+		/** What the press says is missing after the way to the end, with a stop between of so many ms. */
+		const missing = async (stop: number) => {
+			let said = "";
+			// Where this machine took longer over the stop it says nothing about it.
+			await expect(async () => {
+				await (
+					await openLow(page, { width: 640, height: 480, requests: "long" })
+				).click();
+				await live(page);
+				const stood = await command(page).evaluate(async (el, ms) => {
+					const from = performance.now();
+					if (ms > 0) el.scrollTop = (el.scrollHeight - el.clientHeight) / 2;
+					while (performance.now() - from < ms)
+						await new Promise(requestAnimationFrame);
+					el.scrollTop = el.scrollHeight;
+					return performance.now() - from;
+				}, stop);
+				expect(stood).toBeLessThan(stop + 30);
+				await page.waitForTimeout(300);
+				await answer(page, "Allow once").click();
+				await expect(under(page)).toHaveText(/^Not allowed yet: /);
+				said = (await under(page).textContent()) ?? "";
+			}).toPass();
+			await expect(records(page)).toHaveCount(0);
+			return said;
+		};
+		// The panel looks every 100 ms: once while the lines stand there, and that is not enough.
+		expect(await missing(110)).toBe(await missing(0));
+	});
+
 	test("Needs stands directly under the command and Runs in after it, with its full path", async ({
 		page,
 	}) => {
@@ -670,6 +732,8 @@ test.describe("the agent's reason", () => {
 		);
 		await expect(said).toHaveCSS("border-left-width", "2px");
 		await expect(said).toHaveCSS("white-space", "normal");
+		// Nor for whoever hears it or copies it.
+		expect(await said.evaluate((el) => el.textContent)).not.toMatch(/[\r\n]/);
 		const label = card(page).getByText("In the agent's words");
 		expect((await boxOf(label)).y).toBeLessThan((await boxOf(said)).y);
 		await expect(card(page)).not.toContainText("(the agent's words)");
@@ -847,6 +911,16 @@ test.describe("why it is denied", () => {
 		await expect(records(page)).toHaveCount(0);
 		await page.keyboard.press("Escape");
 		await live(page);
+		// The same where the keyboard repeats only after more than a second.
+		await page.keyboard.down("Enter");
+		await expect(why(page)).toBeFocused();
+		await waits(page);
+		await live(page);
+		await page.keyboard.down("Enter");
+		await page.keyboard.up("Enter");
+		await expect(records(page)).toHaveCount(0);
+		await page.keyboard.press("Escape");
+		await live(page);
 		await page.keyboard.press("Enter");
 		await expect(why(page)).toBeFocused();
 		await page.waitForTimeout(150);
@@ -974,8 +1048,12 @@ test.describe("what is recorded is what was pressed", () => {
 		await page.keyboard.type("no");
 		await page.keyboard.press("Enter");
 		await expect(heading(page)).toContainText("Asked again: ");
+		// The command has been in view by then: only the second holds the answer back.
+		await page.waitForTimeout(400);
 		await page.mouse.click(...(await middle(answer(page, "Allow once"))));
+		await page.waitForTimeout(100);
 		await expect(records(page)).toHaveCount(1);
+		await expect(under(page)).not.toContainText("Not allowed yet");
 		await waits(page);
 		// The whole second, by the page's own clock.
 		const waited = await card(page).evaluate(
@@ -1026,6 +1104,7 @@ test.describe("what is recorded is what was pressed", () => {
 				.and(page.locator(":not([hidden])"))
 				.first();
 			await expect(at, text).toBeInViewport({ ratio: 1 });
+			await expect(at, text).toBeVisible();
 			// And nothing makes it faint or covers it.
 			expect(
 				await at.evaluate((el) => {

@@ -339,6 +339,18 @@ for (const { theme, name } of themes) {
 	});
 }
 
+test("a group of actions says how many failed and how many were denied", async ({
+	page,
+}) => {
+	await openGallery(page);
+	await expect(
+		page
+			.locator('[data-slot="activity-group"]')
+			.getByRole("button", { name: /1 failed, 1 denied/ })
+			.first(),
+	).toBeVisible();
+});
+
 test("an answer that a request does not take is not offered: a line says why in its place", async ({
 	page,
 }) => {

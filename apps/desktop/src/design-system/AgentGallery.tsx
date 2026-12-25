@@ -381,6 +381,15 @@ const rows: (ActivityRowProps & { id: string })[] = [
 	},
 ];
 
+/** What the person did not allow is counted beside what failed. */
+const denied: (typeof rows)[number] = {
+	id: "install",
+	text: "pip install umap-learn==0.5.7",
+	mono: true,
+	state: "denied",
+	how: "You denied this",
+};
+
 /** A few points, as a figure of the project would have. */
 const thumbnail = (
 	<svg aria-hidden viewBox="0 0 72 50" className="size-full">
@@ -474,7 +483,7 @@ function Turns() {
 					<AgentTurn name="Agent 2" turn={3} named>
 						<ActivityGroup
 							label="Read 2 items; ran 1 command"
-							rows={rows}
+							rows={[...rows, denied]}
 							endedTheTurn
 						/>
 						<TurnSummary

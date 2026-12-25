@@ -60,6 +60,8 @@ export type CommandHandle = {
 /** The height of a line of the command, in px, and how many stand at least while there are more. */
 const COMMAND_LINE = 18;
 const COMMAND_LEAST = 4;
+/** So long, in ms, a line stands in sight before it has been shown: one that flies past on the way to the end has not. */
+const GLIMPSE = 150;
 /** The row with the button under it. */
 const ROW = 28;
 
@@ -81,6 +83,8 @@ export function CommandText({
 	const [cut, setCut] = useState({ any: false, below: 0 });
 	/** Which lines have been in sight, for the width at which they are broken now; and that all of them have. */
 	const shown = useRef({ width: 0, lines: [] as boolean[], all: false });
+	/** Since when each line that is in sight has been there. */
+	const since = useRef(new Map<number, number>());
 
 	useImperativeHandle(ref, () => {
 		const now = () => {
@@ -92,15 +96,17 @@ export function CommandText({
 			if (
 				!was.all &&
 				(was.width !== el.clientWidth || was.lines.length !== m.count)
-			)
+			) {
 				shown.current = {
 					width: el.clientWidth,
 					lines: Array(m.count).fill(false),
 					all: false,
 				};
+				since.current.clear();
+			}
 			return { el, ...m };
 		};
-		const view = () => {
+		const view = (atOnce = false) => {
 			const at = now();
 			if (!at || shown.current.all) return;
 			const [top, part] = [
@@ -108,11 +114,18 @@ export function CommandText({
 				visiblePart(at.el),
 			];
 			const [from, to] = at.between(part.top - top, part.bottom - top);
-			for (let i = from; i < to; i++) shown.current.lines[i] = true;
+			const time = performance.now();
+			for (const i of since.current.keys())
+				if (i < from || i >= to) since.current.delete(i);
+			for (let i = from; i < to; i++) {
+				const came = since.current.get(i) ?? time;
+				since.current.set(i, came);
+				if (atOnce || time - came >= GLIMPSE) shown.current.lines[i] = true;
+			}
 			shown.current.all = shown.current.lines.every(Boolean);
 		};
 		return {
-			view,
+			view: () => view(),
 			unseen: () => {
 				now();
 				return shown.current.all
@@ -124,7 +137,8 @@ export function CommandText({
 				const first = shown.current.lines.indexOf(false);
 				if (!at || shown.current.all || first < 0) return;
 				at.el.scrollTop = at.above + first * COMMAND_LINE;
-				view();
+				// The answers wait for a second now, and these lines stand there all the while.
+				view(true);
 			},
 		};
 	}, []);
