@@ -90,6 +90,9 @@ export function ToggleButton({
 			content={name}
 			shortcut={<Kbd>{formatShortcut(TOGGLE_KEYS[region])}</Kbd>}
 			side={side}
+			// The sidebar's ends with its button: below 868 px the first tab's close button is not far to the right of it, and
+			// "Ctrl+B" is wider than "⌘B".
+			align={region === "sidebar" ? "end" : undefined}
 			// Under the title row stands the last button of a region's first row, at the window's edge: it ends left of that.
 			clearRight={
 				side === "bottom" && region !== "sidebar" ? EDGE_COLUMN : undefined

@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
+	actAs,
 	DEV,
 	FIVE_WINDOWS,
 	layoutKey,
@@ -22,6 +23,9 @@ const still = (el: Locator) =>
 		Promise.all(node.getAnimations().map((a) => a.finished.catch(() => null))),
 	);
 
+/** Where the pointer last came to rest. */
+const rested = new WeakMap<Page, { x: number; y: number }>();
+
 /** Rest on a trigger until its tooltip has opened and stopped moving. */
 async function rest(page: Page, trigger: Locator) {
 	// A row far down in a list is under what lies below the list until it is scrolled to.
@@ -32,6 +36,7 @@ async function rest(page: Page, trigger: Locator) {
 	await page.mouse.move(x - 4, y, { steps: 12 });
 	// A hand slows down before it rests: more than one move of it is over the button.
 	await page.mouse.move(x, y, { steps: 3 });
+	rested.set(page, { x, y });
 	await expect(
 		tip(page),
 		`${await trigger.getAttribute("aria-label")}`,
@@ -72,8 +77,20 @@ async function covered(page: Page): Promise<Covered[]> {
 	});
 }
 
-/** From where the pointer is, step by step to the point; the tooltip is still there; press; the control under it had it. */
+/**
+ * From where the pointer rests to the tooltip, the short way, and on it step by step to the point; the tooltip is still there;
+ * press; the control under it had it. Straight to a far point the way could lead over the next control, whose tooltip comes then.
+ */
 async function pressThrough(page: Page, at: Covered, index: number) {
+	const [b, from] = [await tip(page).boundingBox(), rested.get(page)];
+	if (!b || !from) throw new Error("no tooltip");
+	const near = (v: number, low: number, size: number) =>
+		Math.min(Math.max(v, low + 2), low + size - 2);
+	await page.mouse.move(
+		near(from.x, b.x, b.width),
+		near(from.y, b.y, b.height),
+		{ steps: 10 },
+	);
 	await page.mouse.move(at.x, at.y, { steps: 25 });
 	await expect(
 		tip(page),
@@ -177,6 +194,7 @@ test.describe("in the shell", () => {
 	});
 
 	// The rows: what is open, and the regions whose own buttons are looked at.
+	const OTHER = "with the keys of Windows and Linux";
 	const LOOKS: [
 		look: string,
 		{ width: number; height: number },
@@ -196,12 +214,22 @@ test.describe("in the shell", () => {
 			] as [string, typeof window, object][];
 		}),
 		["the smallest window", { width: 640, height: 512 }, {}],
+		// "Ctrl+B" is wider than "⌘B".
+		...[1360, 720, 640].map(
+			(width) =>
+				[OTHER, { width, height: 860 }, {}] as [
+					string,
+					{ width: number; height: number },
+					object,
+				],
+		),
 	];
 	for (const [look, { width, height }, stored] of LOOKS)
 		test(`at ${width} × ${height}, ${look}: every button without a word has a tooltip with its name and its key, and no small button lies under it`, async ({
 			page,
 		}) => {
 			test.slow();
+			if (look === OTHER) await actAs(page, "other");
 			await openShell(page, {
 				width,
 				height,
