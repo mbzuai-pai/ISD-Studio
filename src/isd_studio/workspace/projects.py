@@ -802,7 +802,7 @@ class Projects:
             migrated = self._migration().migrate(
                 project_id,
                 self.migration_parent(),
-                make_parent=self.registry.migration_parent() is None,
+                make_parent=self.projects_folder_is_the_default(),
             )
         project = self.get(project_id)
         if migrated is not None and migrated.created:
@@ -815,6 +815,15 @@ class Projects:
         the one the person chose, else ``ISD_STUDIO_PROJECTS_DIR``, else ``ISD Studio
         Projects`` in the home folder."""
         return self.registry.migration_parent() or paths.projects_directory()
+
+    def projects_folder_is_the_default(self) -> bool:
+        """Whether :meth:`migration_parent` is Studio's default folder, which is made when it
+        is not there. One that was chosen, in Studio or with ``ISD_STUDIO_PROJECTS_DIR``,
+        is never made."""
+        return (
+            self.registry.migration_parent() is None
+            and paths.chosen_projects_directory() is None
+        )
 
     def _migration(self) -> "Migrator":
         from isd_studio.workspace.migrate import Migrator  # which imports this module

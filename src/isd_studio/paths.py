@@ -31,10 +31,14 @@ def projects_directory() -> Path:
     ``ISD_STUDIO_PROJECTS_DIR`` names another folder, as ``ISD_STUDIO_DATA_DIR`` does for the
     data folder; a service and the programs that start it share the variable.
     """
+    return chosen_projects_directory() or default_projects_directory()
+
+
+def chosen_projects_directory() -> Path | None:
+    """The folder ``ISD_STUDIO_PROJECTS_DIR`` names, or None. It is somebody's choice, so
+    Studio does not make it when it is not there (``ready_projects_folder``)."""
     override = os.environ.get("ISD_STUDIO_PROJECTS_DIR")
-    if override:
-        return Path(override)
-    return default_projects_directory()
+    return Path(override) if override else None
 
 
 def default_projects_directory() -> Path:

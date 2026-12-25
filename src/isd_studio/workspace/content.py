@@ -47,6 +47,7 @@ from isd_studio.workspace.projects import (
     ProjectError,
     ProjectMissing,
     Projects,
+    ready_projects_folder,
 )
 from isd_studio.workspace.registry import UnknownProject, is_studio_database
 from isd_studio.workspace.store import StoreReadOnly, timestamp
@@ -162,8 +163,10 @@ class Content:
         name = name.strip()
         parent = self.projects.migration_parent()
         try:
-            # The folder for projects is Studio's to make; ``create`` makes no parent.
-            parent.mkdir(parents=True, exist_ok=True)
+            # Only the default folder is Studio's to make; ``create`` makes no parent.
+            ready_projects_folder(
+                parent, name=name, make=self.projects.projects_folder_is_the_default()
+            )
             project = self.projects.create(name, parent)
         except OSError as exc:  # the folder for projects cannot be made or written
             raise ProjectsFolderError(name, parent, exc) from exc

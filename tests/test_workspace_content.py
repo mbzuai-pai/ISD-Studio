@@ -31,7 +31,7 @@ from isd_studio.workspace import datafiles, v1
 from isd_studio.workspace import projects as projects_module
 from isd_studio.workspace.content import LOCAL, Content, ProjectsFolderError
 from isd_studio.workspace.lock import NotOwner
-from isd_studio.workspace.projects import Projects
+from isd_studio.workspace.projects import Projects, ProjectsFolderMissing
 from isd_studio.workspace.registry import Registry
 from isd_studio.workspace.store import StoreReadOnly, Transaction
 from isd_workspace_protocol import Revision, parse_ref
@@ -164,6 +164,7 @@ def test_both_generations_answer_every_call_alike(
 ) -> None:
     old_answers = scenario(Surface(v1), tmp_path / "work")
     data = tmp_path / "new-data"
+    (tmp_path / "projects").mkdir()  # a folder that was chosen is there
     Registry(data).set_migration_parent(tmp_path / "projects")
     content = Content(Projects(data))
     try:
@@ -329,6 +330,7 @@ def test_several_projects_odd_names_and_odd_file_names_are_answered_alike(
 ) -> None:
     old_answers = several_projects(Surface(v1), tmp_path / "work")
     data = tmp_path / "new-data"
+    (tmp_path / "projects").mkdir()  # a folder that was chosen is there
     Registry(data).set_migration_parent(tmp_path / "projects")
     content = Content(Projects(data))
     try:
@@ -388,6 +390,7 @@ def test_reads_of_every_project_of_version_1_are_answered_alike_after_it_is_migr
         return [(kind, copied_paths(value)) for kind, value in answers]
 
     old_answers = reads(Surface(v1))
+    (tmp_path / "projects").mkdir()
     Registry(private_data_directory).set_migration_parent(tmp_path / "projects")
     content = Content(Projects(private_data_directory))
     try:
@@ -456,6 +459,7 @@ def test_concurrent_imports_into_one_project_end_as_they_do_in_version_1(
 ) -> None:
     old = race(Surface(v1), tmp_path / "work")
     data = tmp_path / "new-data"
+    (tmp_path / "projects").mkdir()  # a folder that was chosen is there
     Registry(data).set_migration_parent(tmp_path / "projects")
     content = Content(Projects(data))
     try:
@@ -484,7 +488,10 @@ def test_concurrent_imports_into_one_project_end_as_they_do_in_version_1(
 
 @pytest.fixture
 def parent(tmp_path: Path) -> Path:
-    return tmp_path / "Projects"
+    """The folder the person chose for their projects, which is there."""
+    folder = tmp_path / "Projects"
+    folder.mkdir()
+    return folder
 
 
 @pytest.fixture
@@ -627,7 +634,7 @@ def test_listing_shows_a_project_of_version_1_without_migrating_it_and_hides_for
         "Beta: the sequel / part 2",
         "Alpha",
     ]
-    assert not parent.exists()
+    assert list(parent.iterdir()) == []
     content.create_project("New one")  # a project of version 2.0 has the next integer
     assert [p["id"] for p in content.list_projects()] == [
         *sorted(data.ids[k] for k in ("alpha", "beta", "twin")),
@@ -764,8 +771,8 @@ def _datasets(shown: dict[str, object]) -> list[dict[str, Any]]:
 def _unwritable_folder(
     kind: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> Path:
-    """A folder for projects that cannot be made, three ways; its name is what the message
-    must give."""
+    """A folder for projects that cannot be used, three ways; its name is what the message
+    must give. One that was chosen and is not there is refused before this, as missing."""
     if kind == "a file in the way":
         blocker = tmp_path / "blocker"
         blocker.write_text("not a folder")
@@ -776,8 +783,9 @@ def _unwritable_folder(
         locked = tmp_path / "read-only"
         locked.mkdir()
         locked.chmod(0o500)
-        return locked / "projects"
-    full = tmp_path / "full-disk" / "projects"
+        return locked
+    full = tmp_path / "full-disk"
+    full.mkdir()
 
     def no_room(parent: Path, *_: object) -> Path:
         raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), str(parent))
@@ -816,7 +824,7 @@ def test_a_folder_for_projects_that_cannot_be_written_is_named_and_nothing_is_ma
         assert content.create_project("Whale songs") == {"id": 1, "name": "Whale songs"}
     finally:
         if kind == "read-only":
-            broken.parent.chmod(0o700)
+            broken.chmod(0o700)
 
 
 @pytest.mark.parametrize("name", [".isd/studio.sqlite3", "registry"])
@@ -848,6 +856,48 @@ def test_a_file_in_the_way_of_the_folder_for_projects_is_the_one_named(
         with pytest.raises(ProjectsFolderError) as refused:
             content.create_project("Whale songs")
         assert f"({blocker.resolve()} is a file, not a folder)" in str(refused.value)
+
+
+@pytest.mark.parametrize("by", ["in Studio", "with the variable"])
+def test_a_chosen_folder_for_projects_that_is_not_there_is_not_made(
+    private_data_directory: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    by: str,
+) -> None:
+    """Its drive may not be connected: a folder made in its place would be a second, empty
+    projects folder."""
+    chosen = tmp_path / "drive" / "Projects"
+    if by == "in Studio":
+        Registry(private_data_directory).set_migration_parent(chosen)
+    else:
+        monkeypatch.setenv("ISD_STUDIO_PROJECTS_DIR", str(chosen))
+    content = Content(Projects(private_data_directory))
+    try:
+        with pytest.raises(ProjectsFolderMissing) as refused:
+            content.create_project("Whale songs")
+        error = refused.value
+        assert (error.code, error.name) == ("projects_folder_missing", "Whale songs")
+        assert error.folder == content.projects.migration_parent()
+        assert not chosen.parent.exists() and content.list_projects() == []
+        chosen.mkdir(parents=True)  # the drive is connected again
+        assert content.create_project("Whale songs")["id"] == 1
+    finally:
+        content.close()
+
+
+def test_the_default_folder_for_projects_is_made_for_the_first_one(
+    private_data_directory: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    default = tmp_path / "home" / "ISD Studio Projects"
+    monkeypatch.delenv("ISD_STUDIO_PROJECTS_DIR")
+    monkeypatch.setattr("isd_studio.paths.default_projects_directory", lambda: default)
+    content = Content(Projects(private_data_directory))
+    try:
+        content.create_project("Whale songs")
+        assert (default / "Whale songs").is_dir()
+    finally:
+        content.close()
 
 
 # Hashing and writing the CSV happen before the write transaction -----------------------
