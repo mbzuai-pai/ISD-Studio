@@ -878,10 +878,11 @@ class Projects:
 
     def _identity_error(self, folder: Path, error: ProjectFileError) -> ProjectError:
         """What to say of a ``project.json`` that cannot be read. For a damaged one of a
-        folder that the list has, deleting it is safe: Studio writes it again from the list."""
+        folder that the list has, with the database of that project in it, deleting it is
+        safe: Studio writes it again from the list."""
         if error.code == "identity_damaged_keep":
             entry = self.registry.by_folder(folder)
-            if entry is not None:
+            if entry is not None and self._is_its_database(folder, entry):
                 return ProjectError(
                     "identity_damaged_listed",
                     name=entry.name,
@@ -889,6 +890,19 @@ class Projects:
                     detail=error.detail,
                 )
         return ProjectError.of(error)
+
+    def _is_its_database(self, folder: Path, entry: Entry) -> bool:
+        """Whether the database in ``folder`` is of a lineage that the list has followed for
+        ``entry``. A folder can hold another project than the one the list has at its place,
+        as after two folders are renamed, and writing ``project.json`` from the list would
+        then give that project the other's UUID and number."""
+        try:
+            found = peek(folder)
+        except (StoreError, OSError):
+            return False
+        return found is not None and self.registry.followed(
+            entry.project_id, found.lineage
+        )
 
     def _claim(self, uuid: str, folder: Path) -> IdentityLock:
         """Take the lock of the project ``uuid``, for the folder that is it here. Raises

@@ -1122,6 +1122,38 @@ def test_a_project_json_that_cannot_be_read_says_what_to_do_by_what_is_beside_it
     assert projects.open(made.folder).owner
 
 
+def test_another_project_at_a_listed_folder_is_not_to_lose_its_project_json(
+    projects: Projects, work: Path
+) -> None:
+    """Round 5, C. ``Thesis`` was renamed ``Thesis (old)`` and ``Thesis final`` took its
+    name. Following the advice to delete the damaged file wrote the first project's UUID
+    and number onto the second one's database, with no warning."""
+    first = projects.create("Thesis", work)
+    second = projects.create("Thesis final", work)
+    folder, other = first.folder, second.folder
+    projects.close()
+    folder.rename(work / "Thesis (old)")
+    other.rename(folder)
+    project_json(folder).write_text('{"uuid": "6f1e2a40', encoding="utf-8")
+    before = tree_digest(folder)
+    asks: list[Callable[[], object]] = [
+        lambda: projects.open(folder),
+        lambda: projects.get(first.project_id),
+        lambda: projects.locate(first.project_id, folder),
+    ]
+    for ask in asks:
+        with pytest.raises(ProjectError) as refused:
+            ask()
+        assert refused.value.code == "identity_damaged_keep"
+        assert "Do not delete it" in str(refused.value)
+    assert tree_digest(folder) == before
+    # A database that cannot say what it is gets the same advice, and no error of its own.
+    (folder / ".isd" / "studio.sqlite3").write_bytes(b"not a database" * 100)
+    with pytest.raises(ProjectError) as refused:
+        projects.open(folder)
+    assert refused.value.code == "identity_damaged_keep"
+
+
 def cannot_use_permissions() -> bool:
     return os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0)
 
