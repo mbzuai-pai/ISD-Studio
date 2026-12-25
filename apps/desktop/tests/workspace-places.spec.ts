@@ -896,6 +896,28 @@ test.describe("Mod+Shift+R goes to the request that waits, from anywhere", () =>
 		await expect(tool(page)).toBeFocused();
 	});
 
+	test("under a question it does nothing, and the browser does not get it: the page would load anew and what was typed be lost", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, stored: allOpen });
+		await page.evaluate(() => {
+			window.addEventListener("keydown", (event) => {
+				if (event.code === "KeyR")
+					document.body.dataset.taken = String(event.defaultPrevented);
+			});
+		});
+		await region(page, "sidebar")
+			.getByRole("button", { name: "Stand-in question" })
+			.click();
+		const safe = page
+			.getByRole("alertdialog")
+			.getByRole("button", { name: "Keep it" });
+		await expect(safe).toBeFocused();
+		await page.keyboard.press(`${MOD}+Shift+R`);
+		await expect(page.locator("body")).toHaveAttribute("data-taken", "true");
+		await expect(safe).toBeFocused();
+	});
+
 	test("the palette has it as a command with its key, while one waits", async ({
 		page,
 	}) => {

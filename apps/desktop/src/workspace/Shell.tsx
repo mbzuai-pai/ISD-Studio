@@ -697,9 +697,6 @@ export function Shell({
 
 	const onKey = useEffectEvent((event: KeyboardEvent) => {
 		if (isModifierAlone(event) || sent.has(event)) return;
-		// While a dialog asks, the window behind it is out of reach: none of the frame's keys acts. A popover is not modal and
-		// lets them through.
-		if (!paletteOpen && document.querySelector(MODAL)) return;
 		const platform = detectPlatform();
 		const key = SHELL_KEYS.find(
 			({ keys, scope }) =>
@@ -711,6 +708,13 @@ export function Shell({
 					boundByEditor(event, platform),
 				),
 		);
+		// While a dialog asks, the window behind it is out of reach: none of the frame's keys acts. A popover is not modal and
+		// lets them through. The key of the request does nothing else there either: a browser window would load the page anew
+		// under the question.
+		if (!paletteOpen && document.querySelector(MODAL)) {
+			if (key?.id === "request") event.preventDefault();
+			return;
+		}
 		// Whoever types, or goes somewhere else, has left the place they had in a region that was hidden. Showing and hiding
 		// regions is not that.
 		if (!key || !(key.id in TOGGLE_KEYS)) places.used();
