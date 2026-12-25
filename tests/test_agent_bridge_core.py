@@ -528,6 +528,39 @@ async def test_a_deny_and_stop_that_is_refused_stops_no_message_on_its_way(
 
 
 @scenario
+async def test_a_refused_deny_and_stop_does_not_take_back_a_stop_pressed_since(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    render, reached, release = holding("m2")
+    core, fake, info, stream = await opened(tmp_path, render=render)
+    fake.script(Ask("command", "Run it?"))
+    fake.script(Hang())
+    await core.send(info.session_id, message("go"))
+    request = (await stream.until("approval.requested")).data
+    asked, refused = asyncio.Event(), asyncio.Event()
+
+    async def refuse(answer: ApprovalReply) -> None:
+        asked.set()
+        await refused.wait()
+        raise AdapterError("not now")
+
+    monkeypatch.setattr(fake, "reply", refuse)
+    answer = ApprovalReply(approval_id=request["approval_id"], option="deny-and-stop")
+    replying = asyncio.create_task(core.reply(info.session_id, answer))
+    await asked.wait()
+    sending = asyncio.create_task(core.send(info.session_id, message("and", "m2")))
+    await reached.wait()
+    await core.interrupt(info.session_id)  # while the answer is still on its way
+    refused.set()
+    with pytest.raises(AdapterError):
+        await replying
+    release.set()
+    await sending
+    assert (await stream.until("turn.ended", 2)).data["stopped_by"] == "person"
+    await core.close(info.session_id)
+
+
+@scenario
 async def test_a_stop_that_cannot_reach_a_new_turn_is_told_and_the_message_stands(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

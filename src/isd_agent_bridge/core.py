@@ -239,7 +239,7 @@ class _Session:
         self.turns: set[str] = set()  # open, or sent to and not yet ended
         self.ended: set[str] = set()
         self.stopped: set[str] = set()  # the turns the person pressed Stop on
-        self.stops = 0  # how often the person has pressed Stop
+        self.presses: set[object] = set()  # one token for each Stop of the person
         self.change: tuple[Json, set[str]] | None = None  # and the turns it misses
         self.sending = asyncio.Lock()
         self.closing = False
@@ -582,7 +582,7 @@ class Core:
         A Stop that is pressed while the message is on its way stops its turn too.
         """
         s = self._live(session_id)
-        stops = s.stops
+        before = set(s.presses)
         async with s.sending:
             prepared = await self._render(turn)
             running = set(s.turns)
@@ -590,7 +590,7 @@ class Core:
             if turn_id not in s.ended:
                 s.turns.add(turn_id)
             # a Stop that came before this turn was known has not marked it
-            missed = s.stops != stops and turn_id not in s.stopped
+            missed = bool(s.presses - before) and turn_id not in s.stopped
             how = "new-turn"
             if turn_id in running:
                 how = (await s.adapter.capabilities()).mid_turn_input
@@ -630,7 +630,7 @@ class Core:
     async def interrupt(self, session_id: str) -> None:
         """The person pressed Stop: the turns that run read as stopped by them."""
         s = self._live(session_id)
-        s.stops += 1  # a message on its way sees this, and stops its turn
+        s.presses.add(object())  # a message on its way sees this, and stops its turn
         with _stopped_by_person(s):
             await s.adapter.interrupt(s.native_session)
 
@@ -640,12 +640,13 @@ class Core:
             await s.adapter.reply(reply)
             return
         # a Stop too (ADR 0002, section 8), also for a message that is on its way
-        s.stops += 1
+        press = object()
+        s.presses.add(press)
         try:
             with _stopped_by_person(s):
                 await s.adapter.reply(reply)
         except BaseException:
-            s.stops -= 1
+            s.presses.discard(press)  # its own only: another Stop may have come since
             raise
 
     async def configure(

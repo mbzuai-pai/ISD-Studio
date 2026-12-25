@@ -744,6 +744,8 @@ async def test_a_request_within_a_command_says_what_it_is_about(
         request = await stream.kind("approval.requested")
         assert request.item_id == started.item_id
         assert request.data["detail"]["about"] == about
+        typed = about == "input"
+        assert (request.data["title"] == "Send input to a running command") is typed
     finally:
         await adapter.close(info.session_id)
         cleanup(fake)

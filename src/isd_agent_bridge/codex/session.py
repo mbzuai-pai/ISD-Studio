@@ -1904,6 +1904,8 @@ def _network(params: Json) -> Json | None:
 
 def _title(kind: ApprovalKind, params: Json, item: "_Item | None") -> str:
     if kind == "command":
+        if params.get("kind") == "writeStdin":
+            return "Send input to a running command"
         network = _network(params)
         if network is not None:
             # such a request names no command text
