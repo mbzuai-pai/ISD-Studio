@@ -1057,7 +1057,6 @@ export function useAgentStandIn({
 			end("stopped", request);
 			return;
 		}
-		reasons.current.delete(request.id);
 		/** What was allowed: its row says whose answer let it, and that nothing limited it. */
 		const row = rowOf(id(), request, request.under, words);
 		const left = requests.filter((r) => r !== request);
@@ -1138,7 +1137,6 @@ export function useAgentStandIn({
 			}),
 			() => left,
 		);
-		reasons.current.delete(gone.id);
 		setAt(0);
 	};
 

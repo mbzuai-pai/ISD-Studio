@@ -8,10 +8,8 @@ export const goesOnBelow = (body: HTMLElement) =>
 	body.scrollHeight - body.clientHeight - body.scrollTop > 2;
 /** Where a command that is cut ends the part in sight, the names stand in the row of its own button and take nothing. */
 export const inCommandsRow = (body: HTMLElement) => {
-	const row = body.querySelector(
-		"[data-slot=request-command] > [data-slot=more-lines]",
-	);
-	const [end, fold] = [row, body].map(
+	const command = body.querySelector("[data-slot=request-command][data-cut]");
+	const [end, fold] = [command, body].map(
 		(el) => el?.getBoundingClientRect().bottom ?? Number.NaN,
 	);
 	return Math.abs(end - fold) <= AIR + 1;

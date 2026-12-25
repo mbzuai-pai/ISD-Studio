@@ -290,6 +290,21 @@ test.describe("the record of a turn", () => {
 		await goThrough(page.locator("[data-slot=permission-popover] li").first());
 	});
 
+	test("a line of a command that has nothing on it is as high as any other", async ({
+		page,
+	}) => {
+		await page.goto("/?components");
+		const record = page
+			.locator("[data-slot=answer-record]")
+			.filter({ hasText: "Withdrawn" })
+			.first();
+		await record.getByRole("button").first().click();
+		const heights = await record
+			.locator("[data-text] > span")
+			.evaluateAll((all) => all.map((el) => el.getBoundingClientRect().height));
+		expect(heights).toEqual([18, 18, 18, 18, 18]);
+	});
+
 	test("the record of an approval for the session takes it back, for as long as it is one", async ({
 		page,
 	}) => {

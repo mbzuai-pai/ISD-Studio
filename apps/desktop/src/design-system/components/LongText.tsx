@@ -65,7 +65,9 @@ function measure(el: HTMLElement, { line, above: tells }: Text) {
 	);
 	const cut = count > stand;
 	const first = Math.round(el.scrollTop / line);
-	const goesOn = cut && first + stand < count;
+	// A row over its foot that stays there has a line of room of its own under the text.
+	const row = el.hasAttribute("data-row");
+	const goesOn = cut && first + stand - (row ? 1 : 0) < count;
 	const began = tells && cut && first > 0;
 	return {
 		above,
@@ -136,10 +138,15 @@ function useCut(
 function Box({
 	ref,
 	cut,
+	row = false,
 	className,
 	children,
 	...rest
-}: React.ComponentProps<"div"> & { cut: Cut }) {
+}: React.ComponentProps<"div"> & {
+	cut: Cut;
+	/** The row over its foot stays, also at the end of the text: that ends above it. */
+	row?: boolean;
+}) {
 	return (
 		// biome-ignore lint/a11y/useSemanticElements: it is a few words that scroll, not a set of fields
 		<div
@@ -147,6 +154,7 @@ function Box({
 			role="group"
 			// What scrolls can be reached with the keyboard; what does not is no stop.
 			tabIndex={cut.any ? 0 : undefined}
+			data-row={row || undefined}
 			className={cn(
 				"focus-inside absolute inset-0 overflow-y-auto",
 				cut.any && "overscroll-contain",
@@ -158,6 +166,7 @@ function Box({
 			<div data-text className="break-words">
 				{children}
 			</div>
+			{row && <div aria-hidden className="h-(--line)" />}
 			<div
 				aria-hidden
 				className="sticky bottom-0 bg-(--ground)"
@@ -210,10 +219,12 @@ function CommandBox({
 	});
 	const what = name.toLowerCase();
 	const row = "absolute inset-x-0 flex items-center justify-end bg-fill px-1.5";
+	const stays = cut.any && Boolean(beside);
 	return (
 		<div
 			ref={wrap}
 			data-lines={COMMAND.least}
+			data-cut={cut.any || undefined}
 			style={
 				{
 					"--line": `${COMMAND.line}px`,
@@ -230,6 +241,7 @@ function CommandBox({
 			<Box
 				ref={box}
 				cut={cut}
+				row={stays}
 				id={id}
 				aria-label={name}
 				dir="ltr"
@@ -256,24 +268,26 @@ function CommandBox({
 					</button>
 				</div>
 			)}
-			{cut.below > 0 && (
+			{(cut.below > 0 || stays) && (
 				<div
 					data-slot="more-lines"
 					className={cn(row, "bottom-0 gap-2 rounded-b-[10px]")}
 					style={{ height: `calc(var(--line) + ${FOOT})` }}
 				>
-					{beside && <span className="mr-auto flex min-w-0">{beside}</span>}
-					<button
-						ref={down}
-						type="button"
-						aria-controls={id}
-						aria-label={`${lines(cut.below)} of the ${what}`}
-						onClick={() => page(box.current, COMMAND)}
-						className={small}
-					>
-						{lines(cut.below)}
-						<ArrowDown aria-hidden className="size-3" />
-					</button>
+					{stays && <span className="mr-auto flex min-w-0">{beside}</span>}
+					{cut.below > 0 && (
+						<button
+							ref={down}
+							type="button"
+							aria-controls={id}
+							aria-label={`${lines(cut.below)} of the ${what}`}
+							onClick={() => page(box.current, COMMAND)}
+							className={small}
+						>
+							{lines(cut.below)}
+							<ArrowDown aria-hidden className="size-3" />
+						</button>
+					)}
 				</div>
 			)}
 		</div>

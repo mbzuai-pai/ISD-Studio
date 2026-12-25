@@ -550,7 +550,11 @@ function Turns() {
 					/>
 					<AnswerRecord
 						said="Withdrawn: the agent no longer needs an answer · 07:14"
-						asked={install}
+						asked={{
+							...install,
+							// With a line that has nothing on it.
+							subject: "python - <<'EOF'\nimport umap\n\nprint(umap)\nEOF",
+						}}
 					/>
 					<AnswerRecord
 						said="Closed: the turn ended before you answered · 07:15"

@@ -81,7 +81,7 @@ export function AgentCommand({ children }: { children: string }) {
 	return all.map((line, at) => (
 		// biome-ignore lint/suspicious/noArrayIndexKey: the lines of a command never change
 		<span key={at} className={HANGS} style={hang(line)}>
-			{/* The end of a line stays in the text, for whoever copies it. */}
+			{/* The end of a line stays in the text: without it a line with nothing on it would have no height. */}
 			<AgentText>{at < all.length - 1 ? `${line}\n` : line}</AgentText>
 		</span>
 	));

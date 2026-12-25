@@ -969,6 +969,67 @@ test.describe("the command is shown", () => {
 		await expect(records(page)).toHaveCount(1);
 	});
 
+	for (const by of [0, 10, 20])
+		test(`a line under the names of what lies below has not been shown, with the card scrolled by ${by} px`, async ({
+			page,
+		}) => {
+			await (
+				await openLow(page, { width: 720, height: 450, requests: "long" })
+			).click();
+			await live(page);
+			await card(page)
+				.locator("[data-card-body]")
+				.evaluate((el, by) => {
+					el.scrollTop = by;
+				}, by);
+			const seen = new Set<number>();
+			let count = 0;
+			for (let line = 0; line < 14; line++) {
+				await command(page).evaluate((el, line) => {
+					el.scrollTop = line * 18;
+				}, line);
+				await page.waitForTimeout(350);
+				const now = await linesOf(command(page));
+				for (const i of now.clear) seen.add(i);
+				count = now.count;
+			}
+			// To the end of the command nothing lies on its last line, where the card stands as it came.
+			if (by === 0) expect(seen.size).toBe(count);
+			if (by === 10) expect(seen.size).toBeLessThan(count);
+			await answer(page, "Allow once").click();
+			if (seen.size === count) await expect(records(page)).toHaveCount(1);
+			else {
+				await expect(under(page)).toContainText(
+					`Not allowed yet: ${count - seen.size} more line`,
+				);
+				await expect(records(page)).toHaveCount(0);
+			}
+		});
+
+	test("the last line is missing for as long as the names stand on it", async ({
+		page,
+	}) => {
+		await (
+			await openLow(page, { width: 720, height: 450, requests: "long" })
+		).click();
+		await live(page);
+		const { clear, count } = await linesOf(command(page));
+		for (let line = 0; line < count - clear.length; line++) {
+			await command(page).evaluate((el, line) => {
+				el.scrollTop = line * 18;
+			}, line);
+			await page.waitForTimeout(350);
+		}
+		expect((await linesOf(command(page))).clear.at(-1)).toBe(count - 2);
+		await expect(more(page)).toHaveText("1 more line");
+		await answer(page, "Allow once").click();
+		await expect(under(page)).toHaveText(
+			"Not allowed yet: 1 more line of the command. It is shown now.",
+		);
+		await expect(records(page)).toHaveCount(0);
+		expect((await linesOf(command(page))).clear.at(-1)).toBe(count - 1);
+	});
+
 	test("a line that only flew past has not been shown", async ({ page }) => {
 		/** What the press says is missing after the way to the end, with a stop between of so many ms. */
 		const missing = async (stop: number) => {
@@ -1106,12 +1167,14 @@ test.describe("what the card shows stands whole", () => {
 			const { clear, count } = await linesOf(command(page));
 			const at = `${width} × ${height}`;
 			expect(clear.at(-1), at).toBe(count - 1);
-			// Whole lines up to the last one: what is left over is less than one.
+			// Whole lines up to the last one: what is left over is less than one, but for the row that names what lies below.
 			const left = await command(page).evaluate((el) => {
 				const text = el.querySelector("[data-text]") as HTMLElement;
+				const row = el.parentElement?.querySelector("[data-parts-below]");
 				return (
 					el.getBoundingClientRect().bottom -
-					text.getBoundingClientRect().bottom
+					text.getBoundingClientRect().bottom -
+					(row ? 18 : 0)
 				);
 			});
 			expect(left, at).toBeGreaterThanOrEqual(5);
@@ -1501,10 +1564,23 @@ test.describe("a card that scrolls names what lies below", () => {
 					.map(({ name }) => name);
 				if (missing.length === 0) break;
 				await expect(further(page)).toHaveText(missing.join(", "));
-				// All of it is in sight and nothing lies on it.
-				const at = await boxOf(further(page));
-				expect(at.height).toBeGreaterThanOrEqual(24);
-				await expect(further(page)).toBeInViewport({ ratio: 1 });
+				// Both buttons are there to be pressed, and none lies on the other.
+				const lines = card(page).getByRole("button", {
+					name: /lines? of the command$/,
+				});
+				for (const button of [further(page), lines])
+					if (await button.count()) {
+						const at = await boxOf(button);
+						expect(at.height).toBeGreaterThanOrEqual(24);
+						if (button === lines && presses > 0) continue;
+						for (const y of [3, at.height - 3])
+							expect(
+								await button.evaluate(
+									(el, [x, y]) => el.contains(document.elementFromPoint(x, y)),
+									[at.x + 10, at.y + y],
+								),
+							).toBe(true);
+					}
 				await further(page).focus();
 				await page.keyboard.press("Enter");
 				await drawn(page);
