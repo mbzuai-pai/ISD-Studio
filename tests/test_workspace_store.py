@@ -2396,6 +2396,41 @@ def restore_in_place(backup: Path, folder: Path) -> None:
         target.truncate()
 
 
+@pytest.mark.skipif(
+    os.name == "nt", reason="Windows does not remove a file that is open"
+)
+@pytest.mark.parametrize("larger", ["the_backup", "the_owners_file"])
+@pytest.mark.parametrize("how", ["removed", "another_in_its_place"])
+def test_a_database_restored_after_the_log_was_found_lost_is_not_written_into(
+    folder: Path, lock: OwnerLock, tmp_path: Path, how: str, larger: str
+) -> None:
+    """Round 2, F2. Removing the log before copying a backup over is what people are often
+    told to do. An owner that had seen its log go did not look again, and its close wrote
+    the log that it still had open into the restored file."""
+    backup, lineage, rev = make_backup(tmp_path, "B")
+    owner = ProjectStore.open_owner(folder, lock)
+    with owner.change_state() as change:
+        for number in range(600 if larger == "the_owners_file" else 3):
+            change.put(f"own{number:03}", {"v": "x" * 300})
+    commit_one(owner)
+    log_file = the_log(folder)
+    if how == "removed":
+        log_file.unlink()
+    else:
+        other = folder / "other-log"
+        other.write_bytes(log_file.read_bytes())
+        os.replace(other, log_file)
+    assert owner.check() == "replaced"  # found, and remembered
+    restore_in_place(backup, folder)
+    owner.close()
+    assert db_path(folder).read_bytes() == backup.read_bytes()
+    # A log that is not the owner's stays where it is (the person may have restored it
+    # with the file), and whoever reads next reads it with the file.
+    if how == "removed":
+        info = peek(folder)
+        assert info is not None and (info.lineage, info.rev) == (lineage, rev)
+
+
 @pytest.mark.parametrize("checkpoint_midway", [False, True])
 @pytest.mark.parametrize("how", ["rename", "in_place"])
 def test_a_restored_backup_is_not_undone_or_mixed_by_the_owners_leftover_wal(
@@ -3696,3 +3731,31 @@ def test_a_read_that_is_under_way_at_close_keeps_its_lock(
         assert sqlite_holds_a_lock_on(path)
         db.execute("COMMIT")
     assert owner._file is None and not sqlite_holds_a_lock_on(path)
+
+
+@posix_locks
+def test_a_read_that_outlives_its_store_leaves_the_next_owners_lock(
+    folder: Path, lock: OwnerLock
+) -> None:
+    """Round 2, F1. A POSIX lock belongs to the file and the process, not to a descriptor:
+    the first store's descriptor, closed when its last read ended, dropped the lock of the
+    store that had been opened on the same file meanwhile, and another program's read then
+    cost that owner its acknowledged commits."""
+    first = ProjectStore.open_owner(folder, lock)
+    commit_one(first)
+    path = db_path(folder)
+    with first._reading() as db:
+        db.execute("SELECT COUNT(*) FROM state").fetchone()
+        first.close()
+        second = ProjectStore.open_owner(folder, lock)
+        assert sqlite_holds_a_lock_on(path)
+        status = path.stat()
+        key = (status.st_dev, status.st_ino)
+        assert len(store_module._HELD_FILES[key].descriptors) == 1  # one, for both
+    assert sqlite_holds_a_lock_on(path), (
+        "the second owner's, when the first's read ends"
+    )
+    commit_one(second)
+    second.close()
+    assert not sqlite_holds_a_lock_on(path)
+    assert key not in store_module._HELD_FILES  # and closed with the last of them
