@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-from isd_agent_bridge import interface, schema_export
+from isd_agent_bridge import interface, payloads, schema_export
 
 
 def test_the_committed_schema_is_current() -> None:
@@ -52,9 +52,9 @@ def test_the_bridges_models_refuse_unknown_fields_and_the_protocols_are_its_own(
     definitions = schema_export.build_schema()["$defs"]
     ours = {
         name
+        for module in (interface, payloads)
         for name in definitions
-        if getattr(getattr(interface, name, None), "__module__", "")
-        == interface.__name__
+        if getattr(getattr(module, name, None), "__module__", "") == module.__name__
     }
     for name in ours:
         assert definitions[name]["additionalProperties"] is False, name

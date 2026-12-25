@@ -86,6 +86,17 @@ review of pull request 174 measured them with a real Codex):
     command lives.
 ``reports_on_stop``
     Asked to exit, the process reports the command's end (``failed``) before it does.
+``asks_network``
+    A request with ``networkApprovalContext`` comes for the command's item, as Codex 0.160.1
+    asks to run a blocked command again: it names no command and no folder (read from its
+    source, not run). The child stands for what the command has started.
+``asks_proxy``
+    The same request under an ID of its own, which is no item's, as the network proxy's
+    prompt comes while a command runs (read from its source, not run).
+``asks_stdin``
+    A request with an ``approvalId`` comes for the command's item, as Codex 0.160.1 asks
+    about input typed into a running command (``write_stdin``; read from its source, not
+    run).
 ``process_id``
     What the item says its ``processId`` is: a string, or false for none. Codex's
     ``processId`` is not an operating-system process ID, and with two commands at once the
@@ -886,6 +897,35 @@ class Server:
             False,
         )
 
+    async def ask_network(self, turn_id: str, item_id: str) -> None:
+        answer = await self.request(
+            "item/commandExecution/requestApproval",
+            {
+                "threadId": self.thread_id,
+                "turnId": turn_id,
+                "itemId": item_id,
+                "networkApprovalContext": {
+                    "host": "example.invalid",
+                    "protocol": "https",
+                },
+            },
+        )
+        log({"event": "answered", "kind": "network", "answer": answer.get("result")})
+
+    async def ask_stdin(self, turn_id: str, item_id: str) -> None:
+        answer = await self.request(
+            "item/commandExecution/requestApproval",
+            {
+                "threadId": self.thread_id,
+                "turnId": turn_id,
+                "itemId": item_id,
+                "approvalId": new_id(),
+                "command": "write_stdin --session-id 1 y",
+                "cwd": "<project>",
+            },
+        )
+        log({"event": "answered", "kind": "stdin", "answer": answer.get("result")})
+
     async def command(self, turn_id: str, step: Json) -> str | None:
         item_id = f"exec-{new_id()[-8:]}"
         child = self.spawn(
@@ -913,6 +953,15 @@ class Server:
             "durationMs": None,
         }
         self.item(turn_id, item, True)
+        if step.get("asks_network") or step.get("asks_proxy"):
+            about = item_id
+            if step.get("asks_proxy"):
+                about = f"network#local#https#example.invalid#443#{new_id()}"
+            self.loop.create_task(self.ask_network(turn_id, about))
+            await asyncio.sleep(0)  # the request goes out before the step goes on
+        if step.get("asks_stdin"):
+            self.loop.create_task(self.ask_stdin(turn_id, item_id))
+            await asyncio.sleep(0)
         if step.get("reports_on_stop"):
             self.at_stop.append((turn_id, item))
         if "die_after" in step:

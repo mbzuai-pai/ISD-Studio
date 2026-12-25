@@ -3,21 +3,23 @@
 Every message from the app-server becomes at least one event and is kept in ``raw``; one
 with no normalised meaning becomes a ``provider`` event, so nothing is dropped. The table
 below covers every server notification of the 0.160.1 schema (A02's table, with the
-kinds that the ADR and *Agent runtimes* give). ``data`` is the adapter's own: the ADR
-names the kinds and leaves their fields to the adapter that defines them. The fields are:
+kinds that the ADR and *Agent runtimes* give). ``data`` has the fields that
+``isd_agent_bridge.payloads`` names for the kind, the same ones for every adapter. What
+Codex sends for them:
 
 =====================  ====================================================================================
 kind                   data
 =====================  ====================================================================================
-``turn.started``       ``status``
-``turn.ended``         ``status`` (``completed``, ``interrupted``, ``failed``), ``error``
+``turn.started``       ``model``, ``reasoning_effort``, ``preset``, ``network``
+``turn.ended``         ``status`` (``completed``, ``interrupted``, ``failed``), ``error``,
+                       ``error_info``
 ``message.delta``      ``text``
 ``message.completed``  ``text``, ``phase``
 ``reasoning.delta``    ``text``, ``part`` (``summary``, ``content``)
 ``reasoning.completed``  ``summary``, ``content``
 ``plan.updated``       ``steps`` (``step``, ``status``), ``explanation``, or ``text``
 ``tool.started``       ``tool``, ``server``, ``arguments``, plus what the item carries
-``tool.updated``       ``message`` or ``text``
+``tool.updated``       ``text``
 ``tool.ended``         ``tool``, ``status``, ``result``, ``error``, ``duration_ms``
 ``command.started``    ``command``, ``cwd``, ``codex_process_id``, ``source``, ``actions``
 ``command.output``     ``text``
@@ -25,6 +27,7 @@ kind                   data
                        one that Studio ended, ``status`` (``stopped``, ``declined``), ``ended_by``
 ``file.changed``       ``changes`` (``path``, ``kind``, ``diff``), ``status``; or ``diff``
 ``usage``              ``tokens`` (``total``, ``last``, ``context_window``); or ``rate_limits``
+                       (``window``, ``used_percent``, ``window_minutes``, ``resets_at``)
 ``notice``             ``code``, ``message``; and by ``code``: ``commands-left`` has
                        ``commands``, ``helpers``, ``not_ended``; ``events-left-out`` has ``left_out``
 ``error``              ``message``, ``will_retry``, ``info``
@@ -32,6 +35,7 @@ kind                   data
 =====================  ====================================================================================
 """
 
+from datetime import UTC, datetime
 from typing import Any
 
 from isd_agent_bridge.interface import EventKind, Json
@@ -168,6 +172,78 @@ def _pick(source: Json, names: dict[str, str]) -> Json:
     return {out: source[name] for name, out in names.items() if name in source}
 
 
+def _status(status: Any) -> Any:
+    """Codex's status of an item or a plan step, in the spelling the panel reads."""
+    return "in-progress" if status == "inProgress" else status
+
+
+def _changes(changes: Any) -> list[Json]:
+    return [
+        {
+            "path": change.get("path"),
+            "kind": (change.get("kind") or {}).get("type"),
+            "diff": change.get("diff"),
+        }
+        for change in changes or []
+        if isinstance(change, dict)
+    ]
+
+
+def turn_error(error: Any) -> Json:
+    """``error`` of a ``turn.ended``: Codex's words, and its own code for them."""
+    if not isinstance(error, dict):
+        return {"error": None if error is None else str(error)}
+    return {"error": error.get("message"), "error_info": error.get("codexErrorInfo")}
+
+
+def _tokens(counts: Any) -> Json | None:
+    if not isinstance(counts, dict):
+        return None
+    return _pick(
+        counts,
+        {
+            "totalTokens": "total",
+            "inputTokens": "input",
+            "cachedInputTokens": "cached_input",
+            "cacheWriteInputTokens": "cache_write_input",
+            "outputTokens": "output",
+            "reasoningOutputTokens": "reasoning",
+        },
+    )
+
+
+def _rate_limits(snapshot: Any) -> list[Json] | None:
+    """The windows of Codex's rate limit snapshot; the person's plan stays in ``raw``."""
+    if not isinstance(snapshot, dict):
+        return None
+    windows: list[Json] = []
+    for name in ("primary", "secondary"):
+        window = snapshot.get(name)
+        if isinstance(window, dict):
+            named = _pick(
+                window,
+                {
+                    "usedPercent": "used_percent",
+                    "windowDurationMins": "window_minutes",
+                    "resetsAt": "resets_at",
+                },
+            )
+            if "resets_at" in named:
+                named["resets_at"] = _date_time(named["resets_at"])
+            windows.append({"window": name, **named})
+    return windows
+
+
+def _date_time(seconds: Any) -> str | None:
+    """Codex's seconds since the epoch as a date-time, or none where there is none."""
+    if not isinstance(seconds, int | float):
+        return None
+    try:
+        return datetime.fromtimestamp(seconds, UTC).isoformat()
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
 def item_data(method: str, item: Json) -> Json:
     """The ``data`` of an ``item/started`` or ``item/completed`` event."""
     kind = item_kind(method, item)
@@ -192,34 +268,26 @@ def item_data(method: str, item: Json) -> Json:
                     "commandActions": "actions",
                 },
             )
-        return _pick(
+        ended = _pick(
             item,
             {
-                "status": "status",
                 "exitCode": "exit_code",
                 "durationMs": "duration_ms",
                 "aggregatedOutput": "output",
                 "processId": "codex_process_id",
             },
         )
+        return {"status": _status(item.get("status")) or "completed", **ended}
     if type_ == "fileChange":
         return {
-            "status": item.get("status"),
-            "changes": [
-                {
-                    "path": change.get("path"),
-                    "kind": (change.get("kind") or {}).get("type"),
-                    "diff": change.get("diff"),
-                }
-                for change in item.get("changes") or []
-                if isinstance(change, dict)
-            ],
+            "status": _status(item.get("status")),
+            "changes": _changes(item.get("changes")),
         }
     if type_ == "contextCompaction":
         return {"code": "context-compaction", "message": "The context was compacted."}
     # tools: the item's own fields, without its id
     tool = item.get("tool") or item.get("query") or item.get("path") or type_
-    base: Json = {"tool": tool, "item_type": type_}
+    base: Json = {"tool": str(tool), "item_type": type_}
     if method == "item/started":
         base.update(
             _pick(
@@ -232,7 +300,6 @@ def item_data(method: str, item: Json) -> Json:
                 item,
                 {
                     "server": "server",
-                    "status": "status",
                     "result": "result",
                     "error": "error",
                     "durationMs": "duration_ms",
@@ -240,17 +307,13 @@ def item_data(method: str, item: Json) -> Json:
                 },
             )
         )
+        if "status" in item:
+            base["status"] = _status(item["status"])
     return base
 
 
 def notification_data(method: str, params: Json) -> Json:
     """The ``data`` of a notification that is not an item."""
-    if method == "turn/started":
-        turn = params.get("turn") or {}
-        return {"status": turn.get("status")}
-    if method == "turn/completed":
-        turn = params.get("turn") or {}
-        return {"status": turn.get("status"), "error": turn.get("error")}
     if method in (
         "item/agentMessage/delta",
         "item/commandExecution/outputDelta",
@@ -271,28 +334,33 @@ def notification_data(method: str, params: Json) -> Json:
         return {
             "explanation": params.get("explanation"),
             "steps": [
-                {"step": s.get("step"), "status": s.get("status")}
+                {
+                    "step": str(s.get("step")),
+                    "status": _status(s.get("status"))
+                    if s.get("status") in ("inProgress", "completed")
+                    else "pending",
+                }
                 for s in params.get("plan") or []
                 if isinstance(s, dict)
             ],
         }
     if method == "item/mcpToolCall/progress":
-        return {"message": params.get("message")}
+        return {"text": params.get("message")}
     if method == "item/fileChange/patchUpdated":
-        return {"changes": params.get("changes"), "status": "inProgress"}
+        return {"changes": _changes(params.get("changes")), "status": "in-progress"}
     if method == "turn/diff/updated":
         return {"diff": params.get("diff")}
     if method == "thread/tokenUsage/updated":
         usage = params.get("tokenUsage") or {}
         return {
             "tokens": {
-                "total": usage.get("total"),
-                "last": usage.get("last"),
+                "total": _tokens(usage.get("total")),
+                "last": _tokens(usage.get("last")),
                 "context_window": usage.get("modelContextWindow"),
             }
         }
     if method == "account/rateLimits/updated":
-        return {"rate_limits": params.get("rateLimits")}
+        return {"rate_limits": _rate_limits(params.get("rateLimits"))}
     if method == "error":
         error = params.get("error") or {}
         return {

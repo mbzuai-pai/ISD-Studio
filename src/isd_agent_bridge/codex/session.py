@@ -53,6 +53,7 @@ from isd_agent_bridge.interface import (
     SessionInfo,
     SessionSpec,
 )
+from isd_agent_bridge.payloads import DELTA_KINDS, EndReason, ResolvedBy
 from isd_agent_bridge.process import (
     COMMAND,
     EXIT_GRACE,
@@ -104,7 +105,6 @@ MCP_STATUS_TIMEOUT = 5.0
 # past that the deltas (text, reasoning and command output as they stream) are left out
 # and a notice says how many.
 BACKLOG = 2000
-DELTA_KINDS = frozenset({"message.delta", "reasoning.delta", "command.output"})
 
 REQUEST_KINDS: dict[str, ApprovalKind] = {
     "item/commandExecution/requestApproval": "command",
@@ -146,7 +146,7 @@ class _Item:
     type: str
     turn_id: str | None
     completed: bool = False
-    approvals: set[str] = field(default_factory=set)  # pending request IDs
+    approvals: set[str] = field(default_factory=set)  # pending requests to run it
     refused: bool = False  # the bridge answered decline or cancel: it will not run
 
     @property
@@ -956,7 +956,12 @@ class CodexSession:
             "turn.started",
             raw=raw,
             turn_id=turn_id,
-            data={"status": "inProgress", "model": self.model, "effort": self.effort},
+            data={
+                "model": self.model,
+                "reasoning_effort": self.effort,
+                "preset": self.policy.preset,
+                "network": self.policy.network,
+            },
         )
         self._settle_state(raw)
 
@@ -977,9 +982,9 @@ class CodexSession:
                 self._drop_pending(approval_id)
                 if entry.request.kind in ("command", "file-change"):
                     item = self.items.get(entry.request.item_id or "")
-                    if item is not None:
+                    if item is not None and _asks_to_start(entry.request):
                         item.refused = True
-                self._resolved_event(entry.request, "runtime", None, [message])
+                self._resolved_event(entry.request, "runtime", "turn-ended", [message])
         self._end_turn(turn_id, status, turn.get("error"), [message])
 
     def _end_turn(self, turn_id: str, status: str, error: Any, raw: list[Json]) -> None:
@@ -987,7 +992,7 @@ class CodexSession:
             "turn.ended",
             raw=raw,
             turn_id=turn_id,
-            data={"status": status, "error": error},
+            data={"status": status, **mapping.turn_error(error)},
         )
         # A command that is still running stays tracked: Codex 0.160.1 ends the turn of a
         # command that yielded with the command alive, and reports ``item/completed`` when
@@ -1210,22 +1215,22 @@ class CodexSession:
         rpc_id = message["id"]
         turn_id = _turn_of(params) or self.turn_id
         item_id = _item_of(params)
+        item = self.items.get(item_id or "")
         request = ApprovalRequest(
             approval_id=f"codex-approval-{uuid.uuid4().hex[:12]}",
             session_id=self.session_id,
             turn_id=turn_id,
             item_id=item_id,
             kind=kind,
-            title=_title(kind, params),
-            detail=self.scrub(_detail(kind, params, self.items.get(item_id or ""))),
+            title=_title(kind, params, item),
+            detail=self.scrub(_detail(kind, params, item)),
             options=_options(kind, params),
             raw=self.scrub({"method": method, "params": params}),
         )
         self.pending[request.approval_id] = _Pending(
             request, rpc_id, method, params, link
         )
-        item = self.items.get(item_id or "")
-        if item is not None:
+        if item is not None and _asks_to_start(request):
             item.approvals.add(request.approval_id)
         self._emit(
             "approval.requested",
@@ -1255,7 +1260,7 @@ class CodexSession:
             if str(entry.rpc_id) == rpc_id:
                 # still pending in the middle of a turn: the runtime cleared it
                 self._drop_pending(approval_id)
-                self._resolved_event(entry.request, "runtime", None, [message])
+                self._resolved_event(entry.request, "runtime", "withdrawn", [message])
                 self._settle_state([message])
                 item = self.items.get(entry.request.item_id or "")
                 if item is not None and item.open_command:
@@ -1275,7 +1280,12 @@ class CodexSession:
         return entry
 
     def _resolved_event(
-        self, request: ApprovalRequest, source: str, option: str | None, raw: list[Json]
+        self,
+        request: ApprovalRequest,
+        source: ResolvedBy,
+        reason: EndReason,
+        raw: list[Json],
+        option: str | None = None,
     ) -> None:
         self._emit(
             "approval.resolved",
@@ -1285,6 +1295,7 @@ class CodexSession:
             data={
                 "approval_id": request.approval_id,
                 "source": source,
+                "reason": reason,
                 "option": option,
             },
         )
@@ -1299,9 +1310,13 @@ class CodexSession:
         result = _result(request.kind, entry.params, reply)
         self._drop_pending(reply.approval_id)
         self._answered.add(str(entry.rpc_id))
-        refused = reply.option in ("deny", "deny-and-stop")
+        refused = (
+            reply.option in ("deny", "deny-and-stop")
+            and request.kind in ("command", "file-change")
+            and _asks_to_start(request)
+        )
         item = self.items.get(request.item_id or "")
-        if item is not None and refused and request.kind in ("command", "file-change"):
+        if item is not None and refused:
             item.refused = True
         server = entry.link.server
         if server is not None and not entry.link.ended:
@@ -1310,7 +1325,11 @@ class CodexSession:
         if item is not None and item.open_command:
             self._command_opens(entry.link)  # the command that was waiting runs now
         self._resolved_event(
-            request, "person", reply.option, self._marker("reply", option=reply.option)
+            request,
+            "person",
+            "answered",
+            self._marker("reply", option=reply.option),
+            reply.option,
         )
         self._settle_state(self._marker("reply"))
         if reply.option == "deny-and-stop":
@@ -1432,14 +1451,17 @@ class CodexSession:
             if entry.request.kind in ("command", "file-change"):
                 cancelled = True
                 item = self.items.get(entry.request.item_id or "")
-                if item is not None:
+                if item is not None and _asks_to_start(entry.request):
                     item.refused = True
             server = entry.link.server
             if server is not None and not entry.link.ended:
                 with contextlib.suppress(RpcClosed):
                     await server.respond(entry.rpc_id, result)
             self._resolved_event(
-                entry.request, "void", None, self._marker("void", method=entry.method)
+                entry.request,
+                "void",
+                "session-closed" if self.closing else "stopped",
+                self._marker("void", method=entry.method),
             )
         if self.pending == {} and self.state != "failed":
             # a session that failed reports ``failed`` until it closes, not ``idle``
@@ -1645,10 +1667,10 @@ class CodexSession:
         marker = self._marker("output-ended", returncode=rc, planned=link.planned)
         for approval_id, entry in list(self.pending.items()):
             item = self.items.get(entry.request.item_id or "")
-            if item is not None:
+            if item is not None and _asks_to_start(entry.request):
                 item.refused = True  # it waited for the person: it never ran
             self._drop_pending(approval_id)
-            self._resolved_event(entry.request, "runtime", None, marker)
+            self._resolved_event(entry.request, "runtime", "turn-ended", marker)
         self.items = {i: it for i, it in self.items.items() if it.completed}
         if link.planned:
             # a stop closed the process and the output ended before Codex reported the
@@ -1872,8 +1894,21 @@ def _config_summary(config_read: Json) -> Json:
     }
 
 
-def _title(kind: ApprovalKind, params: Json) -> str:
+def _network(params: Json) -> Json | None:
+    """The host that a request with ``networkApprovalContext`` is about."""
+    context = params.get("networkApprovalContext")
+    if not isinstance(context, dict):
+        return None
+    return {"host": str(context.get("host")), "protocol": context.get("protocol")}
+
+
+def _title(kind: ApprovalKind, params: Json, item: "_Item | None") -> str:
     if kind == "command":
+        network = _network(params)
+        if network is not None:
+            # such a request names no command text
+            asks = "Run again with access to " if item else "Allow access to "
+            return f"{asks}{network['host']}"
         command = str(params.get("command") or "a command")
         return "Run: " + (command if len(command) <= 120 else command[:117] + "...")
     if kind == "file-change":
@@ -1885,14 +1920,31 @@ def _title(kind: ApprovalKind, params: Json) -> str:
     return "Codex asks a question"
 
 
+def _asks_to_start(request: ApprovalRequest) -> bool:
+    """Whether its item starts only if the request is allowed.
+
+    Two kinds of request are about a command that has started: one with
+    ``networkApprovalContext``, about a host that the command tried to reach, and one with
+    an ``approvalId``, about input typed into the command (``write_stdin``) or about a
+    sub-command of it. Neither leaving such a request open nor refusing it means that the
+    command never ran (ADR 0007, point 6).
+    """
+    params = request.raw.get("params") or {}
+    return request.detail.get("network") is None and not params.get("approvalId")
+
+
 def _detail(kind: ApprovalKind, params: Json, item: "_Item | None") -> Json:
     if kind == "command":
+        network = _network(params)
         return {
             "command": params.get("command"),
             "cwd": params.get("cwd"),
             "reason": params.get("reason"),
             "actions": params.get("commandActions"),
-            "network": params.get("networkApprovalContext"),
+            "network": network,
+            # Codex 0.160.1 names a command's own item in such a request only to run
+            # the command again; the network proxy's prompt has an ID of its own
+            "retry": network is not None and item is not None,
         }
     if kind == "file-change":
         return {"reason": params.get("reason"), "grant_root": params.get("grantRoot")}
@@ -1907,7 +1959,7 @@ def _detail(kind: ApprovalKind, params: Json, item: "_Item | None") -> Json:
             "server": params.get("serverName"),
             "mode": params.get("mode"),
             "message": params.get("message"),
-            "schema": params.get("requestedSchema"),
+            "requested_schema": params.get("requestedSchema"),
             "url": params.get("url"),
             "meta": params.get("_meta"),
         }

@@ -13,7 +13,14 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from agent_bridge_codex_support import FakeCodex, cleanup, only, opened, server_pids
+from agent_bridge_codex_support import (
+    FakeCodex,
+    cleanup,
+    only,
+    opened,
+    recorded_groups,
+    server_pids,
+)
 from agent_bridge_contract import Stream, turn
 from agent_bridge_process_support import (
     ON_WINDOWS,
@@ -22,8 +29,13 @@ from agent_bridge_process_support import (
     wait_until,
 )
 
-from isd_agent_bridge import AdapterError, BridgeEvent, ExecutionPolicy
-from isd_agent_bridge.process import _posix
+from isd_agent_bridge import (
+    AdapterError,
+    ApprovalReply,
+    BridgeEvent,
+    ExecutionPolicy,
+)
+from isd_agent_bridge.process import COMMAND, _posix
 
 POSIX_ONLY = pytest.mark.skipif(ON_WINDOWS, reason="process groups are POSIX")
 
@@ -588,6 +600,120 @@ async def test_a_command_that_never_ran_is_told_although_the_close_cannot_end_a_
         if child:
             with contextlib.suppress(OSError):
                 os.killpg(child, signal.SIGKILL)
+        cleanup(fake)
+
+
+# -- a network request for a command that has started
+
+
+@scenario
+@pytest.mark.parametrize("how", ["denied", "stopped", "turn over", "process died"])
+async def test_a_network_request_never_makes_a_started_command_declined(
+    tmp_path: Path, how: str
+) -> None:
+    fake, adapter, info, stream = await opened(tmp_path)
+    try:
+        step: dict[str, object] = {"asks_network": True}
+        step["outlives_turn"] = how == "turn over"
+        if how == "process died":
+            step["die_after"] = 1.0  # the app-server ends by itself, on every system
+        await running_command(fake, stream, info.session_id, **step)
+        request = await stream.kind("approval.requested")
+        if how == "denied":
+            answer = ApprovalReply(
+                approval_id=request.data["approval_id"], option="deny"
+            )
+            await adapter.reply(answer)
+            await adapter.interrupt(info.session_id)
+        elif how == "stopped":
+            await adapter.interrupt(info.session_id)
+        await stream.kind("turn.ended")
+        await closed(fake, info.session_id, stream)
+        (told,) = ends(stream)
+        assert told.data["status"] == "stopped"
+    finally:
+        with contextlib.suppress(AdapterError):
+            await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+@scenario
+@POSIX_ONLY
+async def test_a_command_that_asks_for_a_connection_is_still_a_running_one(
+    tmp_path: Path,
+) -> None:
+    # what it starts while the request waits is a command's, which holds its end back
+    fake, adapter, info, stream = await opened(tmp_path)
+    try:
+        step = {"asks_network": True, "later_group_after": 1.5}
+        await running_command(fake, stream, info.session_id, **step)
+        await stream.kind("approval.requested")
+        await wait_until(lambda: bool(fake.events("later")), what="the later group")
+        later = int(fake.events("later")[0]["pid"])
+        await wait_until(
+            lambda: later in recorded_groups(adapter, info.session_id),
+            what="the record of the later group",
+        )
+        kinds = {g.pgid: g.kind for g in adapter.registry.commands(info.session_id)}
+        assert kinds[later] == COMMAND
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+@scenario
+@POSIX_ONLY
+@pytest.mark.parametrize("asks", ["asks_network", "asks_proxy"])
+async def test_a_network_request_says_its_host_and_whether_the_command_runs_again(
+    tmp_path: Path, asks: str
+) -> None:
+    fake, adapter, info, stream = await opened(tmp_path)
+    try:
+        started = await running_command(fake, stream, info.session_id, **{asks: True})
+        request = await stream.kind("approval.requested")
+        again = asks == "asks_network"
+        assert (request.item_id == started.item_id) is again
+        detail = request.data["detail"]
+        assert detail["network"] == {"host": "example.invalid", "protocol": "https"}
+        assert detail["retry"] is again
+        asked = "Run again with access to " if again else "Allow access to "
+        assert request.data["title"] == asked + "example.invalid"
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+# -- a request about input for a command that runs
+
+
+@scenario
+@POSIX_ONLY
+@pytest.mark.parametrize("how", ["denied", "unanswered", "denied, then closed"])
+async def test_a_request_to_type_into_a_command_leaves_it_a_running_one(
+    tmp_path: Path, how: str
+) -> None:
+    fake, adapter, info, stream = await opened(tmp_path)
+    try:
+        step: dict[str, object] = {"asks_stdin": True, "ends_on_interrupt": True}
+        await running_command(fake, stream, info.session_id, **step)
+        request = await stream.kind("approval.requested")
+        if how != "unanswered":
+            answer = ApprovalReply(
+                approval_id=request.data["approval_id"], option="deny"
+            )
+            await adapter.reply(answer)
+            await wait_until(lambda: bool(fake.events("answered")), what="the answer")
+        if how != "denied, then closed":
+            await adapter.interrupt(info.session_id)
+            await stream.kind("turn.ended")
+        await closed(fake, info.session_id, stream)
+        (told,) = ends(stream)
+        assert (told.data["status"], told.data["ended_by"]) == ("stopped", "studio")
+        child = int(fake.events("command")[0]["pid"])
+        await wait_until(lambda: not process_is_alive(child), what="the command's end")
+    finally:
+        with contextlib.suppress(AdapterError):
+            await adapter.close(info.session_id)
         cleanup(fake)
 
 
