@@ -1,7 +1,7 @@
 # ADR 0005: Process groups of a Codex app-server, and two events that an adapter makes
 
-- **Status:** Proposed
-- **Date:** 2026-12-11
+- **Status:** Accepted
+- **Date:** 2026-12-25
 - **Issue:** #100 (A04)
 - **Supersedes:** seven texts of ADR 0002, in its sections 3 and 9, and nothing else of it:
   - [ADR 0002](0002-agent-adapter-interface.md), section 3, where a command's group comes from: "A command's group comes from the `processId` on its `item/started` when that has one; otherwise from a scan of the app-server's descendants after an `accept`, repeated until the command is found." Points 1 and 2 below replace it: the `processId` is never read as a process, and the scan finds every group below the app-server.
