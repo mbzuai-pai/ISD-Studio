@@ -63,6 +63,8 @@ def event(kind: EventKind, data: dict[str, Any]) -> BridgeEvent:
         ("message.delta", {}),  # one that is missing
         ("turn.ended", {"status": "inProgress"}),  # a value of one runtime's own
         ("command.ended", {"status": "stopped", "ended_by": "codex"}),
+        # a number where the model says a date-time
+        ("usage", {"rate_limits": [{"window": "primary", "resets_at": 1}]}),
         (
             "approval.requested",
             {
@@ -136,18 +138,21 @@ def test_a_rate_limit_keeps_its_window_and_not_the_persons_plan() -> None:
     snapshot = {
         "planType": "pro",
         "primary": {"usedPercent": 41.5, "windowDurationMins": 300, "resetsAt": 1},
-        "secondary": None,
+        "secondary": {"usedPercent": 1, "resetsAt": 10**20},  # no date is that far
     }
     data = mapping.notification_data(
         "account/rateLimits/updated", {"rateLimits": snapshot}
     )
-    (window,) = EVENT_DATA["usage"].model_validate(data).model_dump()["rate_limits"]
-    assert window == {
-        "window": "primary",
-        "used_percent": 41.5,
-        "window_minutes": 300,
-        "resets_at": datetime(1970, 1, 1, 0, 0, 1, tzinfo=UTC),
-    }
+    check_event(event("usage", data))
+    assert data["rate_limits"] == [
+        {
+            "window": "primary",
+            "used_percent": 41.5,
+            "window_minutes": 300,
+            "resets_at": "1970-01-01T00:00:01+00:00",
+        },
+        {"window": "secondary", "used_percent": 1, "resets_at": None},
+    ]
     assert "pro" not in str(data)
 
 

@@ -10,6 +10,7 @@ The models are the check where Studio creates the value. The core passes ``data`
 it is, and a reader of a stored log accepts what it does not know (see ``BridgeModel``).
 """
 
+import json
 from datetime import datetime
 from typing import Any, Literal
 
@@ -412,8 +413,14 @@ REQUEST_DETAIL: dict[ApprovalKind, type[BridgeModel]] = {
 
 
 def check_event(event: BridgeEvent) -> None:
-    """Raise a ``ValueError`` where ``event`` carries what its kind's model does not name."""
-    EVENT_DATA[event.kind].model_validate(event.data)
+    """Raise a ``ValueError`` where ``event`` is not what its kind's model says.
+
+    What is checked is what goes on the wire, and strictly: no field that the model does
+    not name, and no value that passes only because it can be converted.
+    """
+    data = event.model_dump(mode="json")["data"]
+    EVENT_DATA[event.kind].model_validate_json(json.dumps(data), strict=True)
     if event.kind == "approval.requested":
-        request = ApprovalRequest.model_validate(event.data)
-        REQUEST_DETAIL[request.kind].model_validate(request.detail)
+        request = ApprovalRequest.model_validate(data)
+        detail = json.dumps(request.detail)
+        REQUEST_DETAIL[request.kind].model_validate_json(detail, strict=True)

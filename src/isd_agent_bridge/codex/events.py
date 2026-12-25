@@ -35,6 +35,7 @@ kind                   data
 =====================  ====================================================================================
 """
 
+from datetime import UTC, datetime
 from typing import Any
 
 from isd_agent_bridge.interface import EventKind, Json
@@ -219,20 +220,28 @@ def _rate_limits(snapshot: Any) -> list[Json] | None:
     for name in ("primary", "secondary"):
         window = snapshot.get(name)
         if isinstance(window, dict):
-            windows.append(
+            named = _pick(
+                window,
                 {
-                    "window": name,
-                    **_pick(
-                        window,
-                        {
-                            "usedPercent": "used_percent",
-                            "windowDurationMins": "window_minutes",
-                            "resetsAt": "resets_at",  # seconds since the epoch
-                        },
-                    ),
-                }
+                    "usedPercent": "used_percent",
+                    "windowDurationMins": "window_minutes",
+                    "resetsAt": "resets_at",
+                },
             )
+            if "resets_at" in named:
+                named["resets_at"] = _date_time(named["resets_at"])
+            windows.append({"window": name, **named})
     return windows
+
+
+def _date_time(seconds: Any) -> str | None:
+    """Codex's seconds since the epoch as a date-time, or none where there is none."""
+    if not isinstance(seconds, int | float):
+        return None
+    try:
+        return datetime.fromtimestamp(seconds, UTC).isoformat()
+    except (OverflowError, OSError, ValueError):
+        return None
 
 
 def item_data(method: str, item: Json) -> Json:
