@@ -281,7 +281,9 @@ SENTENCES: Final[dict[str, str]] = {
     "another_projects_database": "The database in {folder} belongs to '{name}', another "
     "project that Studio knows, so Studio has not opened the folder. Nothing was changed. "
     "Move its .isd folder aside, keep it, and put back this folder's own .isd folder from a "
-    "backup made while the project was closed.",
+    "backup made while the project was closed. With no backup, rename the folder and move "
+    "its .isd/project.json aside, then open it: Studio adds it as a new project, named after "
+    "the folder, with what this database holds.",
     "store_interrupted": "A change to '{name}' was interrupted, and only the Studio that owns "
     "the project can finish undoing it. Close it in any other Studio, or get write access to "
     "its folder, then open it again. Nothing was changed.",

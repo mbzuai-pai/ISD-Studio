@@ -3415,6 +3415,14 @@ def test_the_database_of_another_project_is_not_taken_for_a_restore(
     assert tree_digest(thesis.folder, skip=(".isd/lock",)) == before
     assert projects.entries() == listed
     assert projects.open(final.folder).warnings == []
+    # What the sentence says for a person with no backup, done as it says.
+    assert "rename the folder" in str(refused.value)
+    rescued = thesis.folder.rename(work / "rescued")
+    if identity == "its_own":
+        (rescued / ".isd" / "project.json").rename(work / "project.json.aside")
+    added = projects.open(rescued)
+    assert added.entry.name == "rescued" and added.store.rev == 2
+    assert added.entry.project_id not in (thesis.project_id, final.project_id)
 
 
 def test_a_new_folder_with_the_database_of_a_listed_project_and_no_number_of_ours(
