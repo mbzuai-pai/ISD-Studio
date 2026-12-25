@@ -186,6 +186,22 @@ test.describe("the limits and the model", () => {
 		await expect(lines(page)).toHaveCount(0);
 	});
 
+	test("No limits cannot be chosen, by a press or by a key, and says why", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, agent: "finished" });
+		await limits(page).click();
+		const none = page.getByRole("menuitemradio", { name: /^No limits/ });
+		await expect(none).toHaveAttribute("aria-disabled", "true");
+		await expect(none).toContainText("Not yet tested with Codex");
+		await none.click({ force: true });
+		await page.keyboard.press("Enter");
+		await page.keyboard.press("Escape");
+		await expect(limits(page)).toHaveAccessibleName(
+			"Limits: Work in this project",
+		);
+	});
+
 	test("No limits can be left, and the title row says so no more", async ({
 		page,
 	}) => {
@@ -1227,10 +1243,13 @@ test.describe("what is told without going there", () => {
 		await expect(slot(page, "turn-summary").last()).toContainText("Done", {
 			timeout: 10_000,
 		});
+		const key = (await page.evaluate(() => /Mac/.test(navigator.platform)))
+			? "Shift Command R"
+			: "Control Shift R";
 		await expect
 			.poll(async () => (await told(page)).slice(0, 4))
 			.toEqual([
-				"Agent 1 asks to run pip install umap-learn==0.5.7. Press F6 to go to it.",
+				`Agent 1 asks to run pip install umap-learn==0.5.7. Press ${key} to go to it.`,
 				"Message held",
 				"Agent 1 asks to run python analysis/embed.py …",
 				"Done",
@@ -1240,6 +1259,40 @@ test.describe("what is told without going there", () => {
 		await expect(
 			region(page, "agent").locator("[data-slot=announcer]"),
 		).toHaveCount(0);
+	});
+
+	test("what is chosen for the next turn, in the words that the composer shows", async ({
+		page,
+	}) => {
+		await listen(page);
+		await openShell(page, { ...WIDE, agent: "working" });
+		await choose(page, "Read only");
+		await expect(lines(page)).toContainText("From the next turn: Read only");
+		await expect
+			.poll(() => told(page))
+			.toEqual(["From the next turn: Read only"]);
+		// What the running turn has is no change, and there is nothing to say of it.
+		await choose(page, "Work in this project");
+		await expect(lines(page)).toHaveCount(0);
+		await choose(page, "Ask first");
+		await expect
+			.poll(() => told(page))
+			.toEqual([
+				"From the next turn: Read only",
+				"From the next turn: Ask first",
+			]);
+	});
+
+	test("one never takes the place of another, and each stays long enough to be read out", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, agent: "working" });
+		await page.evaluate(() => window.shellDev?.ask());
+		await holdOne(page);
+		await page.waitForTimeout(2000);
+		const region = page.locator("[data-slot=announcer]");
+		await expect(region).toContainText("asks to run");
+		await expect(region).toContainText("Message held");
 	});
 
 	test("a long command is cut to its first line, and with the panel closed it says where the request waits", async ({

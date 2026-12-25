@@ -47,7 +47,9 @@ import {
 	WithdrawnMessage,
 	withinLimits,
 } from "@/design-system/components";
+import { spokenShortcut } from "@/design-system/shortcuts";
 import { useShell } from "../context";
+import { REQUEST_KEY } from "../keys";
 import type { AgentStatus } from "../TitleRow";
 
 export type AgentState = AgentStatus | "idle";
@@ -648,6 +650,18 @@ const ENDS = {
 	},
 } as const;
 
+/** What is chosen for the turn after this one, in the composer and to assistive technology. Nothing where nothing is. */
+const fromNextTurn = ({
+	limits,
+	model,
+}: {
+	limits?: LimitsId;
+	model?: string;
+}) => {
+	const all = [limits && limitsOf(limits).label, model].filter(Boolean);
+	return all.length > 0 ? `From the next turn: ${all.join(", ")}` : "";
+};
+
 /** The session, which the panel, the strip at the canvas's foot and the page's menu share. */
 export function useAgentStandIn({
 	state,
@@ -760,13 +774,14 @@ export function useAgentStandIn({
 	};
 	const choose = (what: Partial<typeof runs>) => {
 		if (!busy) return setRuns((before) => ({ ...before, ...what }));
+		const next = { ...chosen, ...what };
 		// What the running turn has already is no change.
-		setChosen((before) => {
-			const next = { ...before, ...what };
-			if (next.limits === runs.limits) delete next.limits;
-			if (next.model === runs.model) delete next.model;
-			return next;
-		});
+		if (next.limits === runs.limits) delete next.limits;
+		if (next.model === runs.model) delete next.model;
+		setChosen(next);
+		// The button that has focus again goes on saying what the running turn has.
+		const comes = fromNextTurn(next);
+		if (comes) say(comes);
 	};
 
 	const begin = (words: Words) => {
@@ -842,7 +857,7 @@ export function useAgentStandIn({
 			.querySelector('[data-region="agent"]')
 			?.checkVisibility();
 		say(
-			`${change ? `${titleOf({ change }, name)}.` : `${name} asks to run ${sentence(firstLine(command))}`}${isThere ? "" : open ? " Press F6 to go to it." : " It waits in the agent panel."}`,
+			`${change ? `${titleOf({ change }, name)}.` : `${name} asks to run ${sentence(firstLine(command))}`}${isThere ? "" : open ? ` Press ${spokenShortcut(REQUEST_KEY)} to go to it.` : " It waits in the agent panel."}`,
 		);
 	};
 	/** The request comes up, unless the person is at one already. */
@@ -1337,7 +1352,7 @@ export function useAgentStandIn({
 			? [
 					{
 						id: "next",
-						text: `From the next turn: ${[chosen.limits && limitsOf(chosen.limits).label, chosen.model].filter(Boolean).join(", ")}`,
+						text: fromNextTurn(chosen),
 						action: tighter
 							? { label: "Stop the turn and apply now", onSelect: stop }
 							: undefined,
