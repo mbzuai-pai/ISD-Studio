@@ -95,9 +95,12 @@ def fit(data: dict[str, Any]) -> dict[str, Any]:
 
 def weights(architecture: str, width: int, hidden: int) -> dict[str, Any]:
     """The real network's tensors by name and shape, filled with made-up numbers: only
-    the first input has a say, through the last layer's first number."""
+    the first input has a say, through the last layer's first number. That number differs
+    between the two, so that a comparison of them has two sets of predictions to tell
+    apart."""
     last = hidden if architecture == "mlp" else width
-    out = [[0.01 if i == 0 else 0.0 for i in range(last)]]
+    say = 0.02 if architecture == "mlp" else 0.01
+    out = [[say if i == 0 else 0.0 for i in range(last)]]
     if architecture == "linear":
         return {"weight": out, "bias": [0.0]}
     first = [[1.0 if i == j else 0.0 for j in range(width)] for i in range(hidden)]

@@ -3822,18 +3822,18 @@
      }
     ],
     "metrics": {
-     "mae": 0.28357748660583354,
-     "rmse": 0.3124665896120738,
-     "r2": -0.008854259934887976,
+     "mae": 0.2847645732116671,
+     "rmse": 0.3137414741269165,
+     "r2": -0.017103439538038945,
      "spearman": -0.793939393939394
     },
     "validation_metrics": {
-     "mae": 0.24519154423355805,
-     "rmse": 0.2722299654988906,
-     "r2": -0.018584110372021456,
+     "mae": 0.24578806846711607,
+     "rmse": 0.2726630805962797,
+     "r2": -0.02182780251435501,
      "spearman": -0.21212121212121213
     },
-    "calibration_slope": -154.78456449048463,
+    "calibration_slope": -77.39228224524187,
     "baseline": {
      "predictor": "training mean target",
      "value": 0.5448104,
@@ -3851,59 +3851,59 @@
      }
     },
     "warnings": [
-     "On the 10 validation records, the saved head is worse than the baseline, which predicts the training mean 0.5448 for every record: RMSE 0.2722 against 0.2718.",
-     "On the 10 test records, the saved head is worse than the baseline, which predicts the training mean 0.5448 for every record: RMSE 0.3125 against 0.3112."
+     "On the 10 validation records, the saved head is worse than the baseline, which predicts the training mean 0.5448 for every record: RMSE 0.2727 against 0.2718.",
+     "On the 10 test records, the saved head is worse than the baseline, which predicts the training mean 0.5448 for every record: RMSE 0.3137 against 0.3112."
     ],
     "predictions": [
      {
       "id": "syn-06",
       "target": 0.451613,
-      "prediction": 0.5464559662628036
+      "prediction": 0.5481015325256072
      },
      {
       "id": "syn-07",
       "target": 0.6,
-      "prediction": 0.5453883180333026
+      "prediction": 0.5459662360666051
      },
      {
       "id": "syn-14",
       "target": 0.131579,
-      "prediction": 0.5471696197490918
+      "prediction": 0.5495288394981838
      },
      {
       "id": "syn-21",
       "target": 0.135135,
-      "prediction": 0.5460632567403637
+      "prediction": 0.5473161134807275
      },
      {
       "id": "syn-27",
       "target": 0.757576,
-      "prediction": 0.5449490033199464
+      "prediction": 0.5450876066398928
      },
      {
       "id": "syn-29",
       "target": 0.903226,
-      "prediction": 0.542417357944324
+      "prediction": 0.540024315888648
      },
      {
       "id": "syn-35",
       "target": 0.375,
-      "prediction": 0.5470382405276993
+      "prediction": 0.5492660810553986
      },
      {
       "id": "syn-36",
       "target": 0.178571,
-      "prediction": 0.5469113571698799
+      "prediction": 0.5490123143397598
      },
      {
       "id": "syn-45",
       "target": 0.875,
-      "prediction": 0.5460814155215565
+      "prediction": 0.547352431043113
      },
      {
       "id": "syn-46",
       "target": 0.96,
-      "prediction": 0.5429314795723735
+      "prediction": 0.5410525591447469
      }
     ],
     "model": "10M-Alpha",
@@ -4204,9 +4204,9 @@
       "best_epoch": 50,
       "selection_metric": "negative_validation_mse",
       "metrics": {
-       "mae": 0.28357748660583354,
-       "rmse": 0.3124665896120738,
-       "r2": -0.008854259934887976,
+       "mae": 0.2847645732116671,
+       "rmse": 0.3137414741269165,
+       "r2": -0.017103439538038945,
        "spearman": -0.793939393939394
       },
       "baseline": {
@@ -4226,27 +4226,26 @@
        }
       },
       "primary": {
-       "estimate": 0.31246658961207385,
+       "estimate": 0.3137414741269165,
        "interval": null,
-       "difference": 0.0,
+       "difference": 0.0012748845148426446,
        "difference_interval": [
-        0.0,
-        0.0
+        0.00037679760792658007,
+        0.0021729714217587092
        ],
-       "p_value": 1.0,
+       "p_value": 0.03125,
        "p_value_exact": true,
-       "smallest_p": 1.0,
-       "differing_units": 0,
-       "squared_error_share": 0.17815895141476204,
-       "difference_share": 0.0,
+       "smallest_p": 0.001953125,
+       "differing_units": 10,
+       "squared_error_share": 0.1783098021863665,
+       "difference_share": 0.19871993475133778,
        "interval_withheld_because": null
       }
      }
     ],
     "warnings": [
      "RMSE intervals for each head are not reported: in that simulation, the leave-one-unit-out jackknife t interval for the log mean squared error contained the true value in as few as 86.7% of test sets with 10 or more effective units; the paired sign-flip test still applies to the differences.",
-     "Intervals for the differences are approximate: in that simulation, the leave-one-unit-out jackknife t interval contained the true value in 92.1–95.6% of test sets with 10 or more effective units, so no confidence level is claimed.",
-     "The sign-flip test cannot give a p-value below 0.05 for job 6 (0 units differ, smallest possible p 1)."
+     "Intervals for the differences are approximate: in that simulation, the leave-one-unit-out jackknife t interval contained the true value in 92.1–95.6% of test sets with 10 or more effective units, so no confidence level is claimed."
     ],
     "experiment_id": 3,
     "artifact_ids": {
@@ -4283,70 +4282,70 @@
     0.451613,
     "syn-06",
     0.5464559662628036,
-    0.5464559662628036
+    0.5481015325256072
    ],
    [
     "syn-07",
     0.6,
     "syn-07",
     0.5453883180333026,
-    0.5453883180333026
+    0.5459662360666051
    ],
    [
     "syn-14",
     0.131579,
     "syn-14",
     0.5471696197490918,
-    0.5471696197490918
+    0.5495288394981838
    ],
    [
     "syn-21",
     0.135135,
     "syn-21",
     0.5460632567403637,
-    0.5460632567403637
+    0.5473161134807275
    ],
    [
     "syn-27",
     0.757576,
     "syn-27",
     0.5449490033199464,
-    0.5449490033199464
+    0.5450876066398928
    ],
    [
     "syn-29",
     0.903226,
     "syn-29",
     0.542417357944324,
-    0.542417357944324
+    0.540024315888648
    ],
    [
     "syn-35",
     0.375,
     "syn-35",
     0.5470382405276993,
-    0.5470382405276993
+    0.5492660810553986
    ],
    [
     "syn-36",
     0.178571,
     "syn-36",
     0.5469113571698799,
-    0.5469113571698799
+    0.5490123143397598
    ],
    [
     "syn-45",
     0.875,
     "syn-45",
     0.5460814155215565,
-    0.5460814155215565
+    0.547352431043113
    ],
    [
     "syn-46",
     0.96,
     "syn-46",
     0.5429314795723735,
-    0.5429314795723735
+    0.5410525591447469
    ]
   ]
  },
@@ -4672,9 +4671,9 @@
      "best_epoch": 50,
      "selection_metric": "negative_validation_mse",
      "metrics": {
-      "mae": 0.28357748660583354,
-      "rmse": 0.3124665896120738,
-      "r2": -0.008854259934887976,
+      "mae": 0.2847645732116671,
+      "rmse": 0.3137414741269165,
+      "r2": -0.017103439538038945,
       "spearman": -0.793939393939394
      },
      "baseline": {
@@ -4694,27 +4693,26 @@
       }
      },
      "primary": {
-      "estimate": 0.31246658961207385,
+      "estimate": 0.3137414741269165,
       "interval": null,
-      "difference": 0.0,
+      "difference": 0.0012748845148426446,
       "difference_interval": [
-       0.0,
-       0.0
+       0.00037679760792658007,
+       0.0021729714217587092
       ],
-      "p_value": 1.0,
+      "p_value": 0.03125,
       "p_value_exact": true,
-      "smallest_p": 1.0,
-      "differing_units": 0,
-      "squared_error_share": 0.17815895141476204,
-      "difference_share": 0.0,
+      "smallest_p": 0.001953125,
+      "differing_units": 10,
+      "squared_error_share": 0.1783098021863665,
+      "difference_share": 0.19871993475133778,
       "interval_withheld_because": null
      }
     }
    ],
    "warnings": [
     "RMSE intervals for each head are not reported: in that simulation, the leave-one-unit-out jackknife t interval for the log mean squared error contained the true value in as few as 86.7% of test sets with 10 or more effective units; the paired sign-flip test still applies to the differences.",
-    "Intervals for the differences are approximate: in that simulation, the leave-one-unit-out jackknife t interval contained the true value in 92.1–95.6% of test sets with 10 or more effective units, so no confidence level is claimed.",
-    "The sign-flip test cannot give a p-value below 0.05 for job 6 (0 units differ, smallest possible p 1)."
+    "Intervals for the differences are approximate: in that simulation, the leave-one-unit-out jackknife t interval contained the true value in 92.1–95.6% of test sets with 10 or more effective units, so no confidence level is claimed."
    ]
   }
  },
@@ -4725,7 +4723,7 @@
   "type": "image/svg+xml",
   "answer": [
    "<?xml version='1.0' encoding='utf-8'?>",
-   "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 960 287\" width=\"960\" height=\"287\" role=\"img\" aria-labelledby=\"title desc\"><title id=\"title\">Paired held-out comparison of RMSE</title><desc id=\"desc\">Point estimates and paired differences for 10 held-out records. Exact scores, intervals and p-values are in metrics.json; how they were computed, and their caveats, are in report.md.</desc><rect width=\"100%\" height=\"100%\" fill=\"white\" /><text x=\"18\" y=\"25\" fill=\"#26232a\" font-family=\"sans-serif\" font-size=\"19\">Paired held-out RMSE</text><text x=\"18\" y=\"48\" fill=\"#26232a\" font-family=\"sans-serif\" font-size=\"12\">n = 10 / 10 · 0 excluded · 10 record units</text><text x=\"18\" y=\"67\" fill=\"#26232a\" font-family=\"sans-serif\" font-size=\"12\">no head intervals · approximate difference intervals · p: paired sign-flip test · see warnings in report.md</text><text x=\"18\" y=\"86\" fill=\"#26232a\" font-family=\"sans-serif\" font-size=\"12\"><date> UTC · dataset fingerprint 0860b7c0c8c9 · seed 42</text><text x=\"200\" y=\"116\" fill=\"#26232a\" font-family=\"sans-serif\" font-size=\"14\">Point estimate</text><text x=\"560\" y=\"116\" fill=\"#26232a\" font-family=\"sans-serif\" font-size=\"14\">Difference from reference</text><line x1=\"200\" y1=\"248\" x2=\"435\" y2=\"248\" stroke=\"#454149\" stroke-width=\"1\" /><line x1=\"200.0\" y1=\"126\" x2=\"200.0\" y2=\"248\" stroke=\"#dad4d7\" stroke-width=\"1\" /><text x=\"190.0\" y=\"267\" fill=\"#26232a\" font-family=\"sans-serif\" font-size=\"12\">0</text><line x1=\"317.5\" y1=\"126\" x2=\"317.5\" y2=\"248\" stroke=\"#dad4d7\" stroke-width=\"1\" /><text x=\"307.5\" y=\"267\" fill=\"#26232a\" font-family=\"sans-serif\" font-size=\"12\">0.156</text><line x1=\"435.0\" y1=\"126\" x2=\"435.0\" y2=\"248\" stroke=\"#dad4d7\" stroke-width=\"1\" /><text x=\"425.0\" y=\"267\" fill=\"#26232a\" font-family=\"sans-serif\" font-size=\"12\">0.312</text><line x1=\"560\" y1=\"248\" x2=\"795\" y2=\"248\" stroke=\"#454149\" stroke-width=\"1\" /><line x1=\"560.0\" y1=\"126\" x2=\"560.0\" y2=\"248\" stroke=\"#dad4d7\" stroke-width=\"1\" /><text x=\"550.0\" y=\"267\" fill=\"#26232a\" font-family=\"sans-serif\" font-size=\"12\">-0.312</text><line x1=\"677.5\" y1=\"126\" x2=\"677.5\" y2=\"248\" stroke=\"#dad4d7\" stroke-width=\"1\" /><text x=\"667.5\" y=\"267\" fill=\"#26232a\" font-family=\"sans-serif\" font-size=\"12\">0</text><line x1=\"795.0\" y1=\"126\" x2=\"795.0\" y2=\"248\" stroke=\"#dad4d7\" stroke-width=\"1\" /><text x=\"785.0\" y=\"267\" fill=\"#26232a\" font-family=\"sans-serif\" font-size=\"12\">0.312</text><text x=\"18\" y=\"150\" fill=\"#26232a\" font-family=\"sans-serif\" font-size=\"14\">Job 3 · reference</text><text x=\"18\" y=\"168\" fill=\"#26232a\" font-family=\"sans-serif\" font-size=\"12\">10M-Alpha / linear</text><circle cx=\"435.0\" cy=\"145\" r=\"4\" fill=\"#702936\" /><text x=\"443\" y=\"149\" fill=\"#26232a\" font-family=\"sans-serif\" font-size=\"12\">0.3125</text><circle cx=\"677.5\" cy=\"145\" r=\"4\" fill=\"#702936\" /><text x=\"803\" y=\"149\" fill=\"#26232a\" font-family=\"sans-serif\" font-size=\"12\">0</text><text x=\"18\" y=\"198\" fill=\"#26232a\" font-family=\"sans-serif\" font-size=\"14\">Job 6</text><text x=\"18\" y=\"216\" fill=\"#26232a\" font-family=\"sans-serif\" font-size=\"12\">10M-Alpha / mlp</text><rect x=\"431.0\" y=\"189\" width=\"8\" height=\"8\" fill=\"#322d35\" /><text x=\"443\" y=\"197\" fill=\"#26232a\" font-family=\"sans-serif\" font-size=\"12\">0.3125</text><line x1=\"677.5\" y1=\"193\" x2=\"677.5\" y2=\"193\" stroke=\"#76303d\" stroke-width=\"2\" /><line x1=\"677.5\" y1=\"189\" x2=\"677.5\" y2=\"197\" stroke=\"#76303d\" stroke-width=\"1\" /><line x1=\"677.5\" y1=\"189\" x2=\"677.5\" y2=\"197\" stroke=\"#76303d\" stroke-width=\"1\" /><rect x=\"673.5\" y=\"189\" width=\"8\" height=\"8\" fill=\"#322d35\" /><text x=\"803\" y=\"197\" fill=\"#26232a\" font-family=\"sans-serif\" font-size=\"12\">0 · p = 1</text></svg>"
+   "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 960 287\" width=\"960\" height=\"287\" role=\"img\" aria-labelledby=\"title desc\"><title id=\"title\">Paired held-out comparison of RMSE</title><desc id=\"desc\">Point estimates and paired differences for 10 held-out records. Exact scores, intervals and p-values are in metrics.json; how they were computed, and their caveats, are in report.md.</desc><rect width=\"100%\" height=\"100%\" fill=\"white\" /><text x=\"18\" y=\"25\" fill=\"#26232a\" font-family=\"sans-serif\" font-size=\"19\">Paired held-out RMSE</text><text x=\"18\" y=\"48\" fill=\"#26232a\" font-family=\"sans-serif\" font-size=\"12\">n = 10 / 10 · 0 excluded · 10 record units</text><text x=\"18\" y=\"67\" fill=\"#26232a\" font-family=\"sans-serif\" font-size=\"12\">no head intervals · approximate difference intervals · p: paired sign-flip test · see warnings in report.md</text><text x=\"18\" y=\"86\" fill=\"#26232a\" font-family=\"sans-serif\" font-size=\"12\"><date> UTC · dataset fingerprint 0860b7c0c8c9 · seed 42</text><text x=\"200\" y=\"116\" fill=\"#26232a\" font-family=\"sans-serif\" font-size=\"14\">Point estimate</text><text x=\"560\" y=\"116\" fill=\"#26232a\" font-family=\"sans-serif\" font-size=\"14\">Difference from reference</text><line x1=\"200\" y1=\"248\" x2=\"435\" y2=\"248\" stroke=\"#454149\" stroke-width=\"1\" /><line x1=\"200.0\" y1=\"126\" x2=\"200.0\" y2=\"248\" stroke=\"#dad4d7\" stroke-width=\"1\" /><text x=\"190.0\" y=\"267\" fill=\"#26232a\" font-family=\"sans-serif\" font-size=\"12\">0</text><line x1=\"317.5\" y1=\"126\" x2=\"317.5\" y2=\"248\" stroke=\"#dad4d7\" stroke-width=\"1\" /><text x=\"307.5\" y=\"267\" fill=\"#26232a\" font-family=\"sans-serif\" font-size=\"12\">0.157</text><line x1=\"435.0\" y1=\"126\" x2=\"435.0\" y2=\"248\" stroke=\"#dad4d7\" stroke-width=\"1\" /><text x=\"425.0\" y=\"267\" fill=\"#26232a\" font-family=\"sans-serif\" font-size=\"12\">0.314</text><line x1=\"560\" y1=\"248\" x2=\"795\" y2=\"248\" stroke=\"#454149\" stroke-width=\"1\" /><line x1=\"560.0\" y1=\"126\" x2=\"560.0\" y2=\"248\" stroke=\"#dad4d7\" stroke-width=\"1\" /><text x=\"550.0\" y=\"267\" fill=\"#26232a\" font-family=\"sans-serif\" font-size=\"12\">-0.00217</text><line x1=\"677.5\" y1=\"126\" x2=\"677.5\" y2=\"248\" stroke=\"#dad4d7\" stroke-width=\"1\" /><text x=\"667.5\" y=\"267\" fill=\"#26232a\" font-family=\"sans-serif\" font-size=\"12\">0</text><line x1=\"795.0\" y1=\"126\" x2=\"795.0\" y2=\"248\" stroke=\"#dad4d7\" stroke-width=\"1\" /><text x=\"785.0\" y=\"267\" fill=\"#26232a\" font-family=\"sans-serif\" font-size=\"12\">0.00217</text><text x=\"18\" y=\"150\" fill=\"#26232a\" font-family=\"sans-serif\" font-size=\"14\">Job 3 · reference</text><text x=\"18\" y=\"168\" fill=\"#26232a\" font-family=\"sans-serif\" font-size=\"12\">10M-Alpha / linear</text><circle cx=\"434.0450804700853\" cy=\"145\" r=\"4\" fill=\"#702936\" /><text x=\"443\" y=\"149\" fill=\"#26232a\" font-family=\"sans-serif\" font-size=\"12\">0.3125</text><circle cx=\"677.5\" cy=\"145\" r=\"4\" fill=\"#702936\" /><text x=\"803\" y=\"149\" fill=\"#26232a\" font-family=\"sans-serif\" font-size=\"12\">0</text><text x=\"18\" y=\"198\" fill=\"#26232a\" font-family=\"sans-serif\" font-size=\"14\">Job 6</text><text x=\"18\" y=\"216\" fill=\"#26232a\" font-family=\"sans-serif\" font-size=\"12\">10M-Alpha / mlp</text><rect x=\"431.0\" y=\"189\" width=\"8\" height=\"8\" fill=\"#322d35\" /><text x=\"443\" y=\"197\" fill=\"#26232a\" font-family=\"sans-serif\" font-size=\"12\">0.3137</text><line x1=\"697.8747359436231\" y1=\"193\" x2=\"795.0\" y2=\"193\" stroke=\"#76303d\" stroke-width=\"2\" /><line x1=\"697.8747359436231\" y1=\"189\" x2=\"697.8747359436231\" y2=\"197\" stroke=\"#76303d\" stroke-width=\"1\" /><line x1=\"795.0\" y1=\"189\" x2=\"795.0\" y2=\"197\" stroke=\"#76303d\" stroke-width=\"1\" /><rect x=\"742.4373679718116\" y=\"189\" width=\"8\" height=\"8\" fill=\"#322d35\" /><text x=\"803\" y=\"197\" fill=\"#26232a\" font-family=\"sans-serif\" font-size=\"12\">0.001275 · p = 0.0312</text></svg>"
   ]
  },
  {
@@ -4742,12 +4740,12 @@
    "",
    "![Point estimates and paired differences](figure.svg)",
    "",
-   "RMSE: lower is better. Differences are candidate minus reference. The analysis unit is the record: the split kept no groups together, so the 10 held-out records are treated as independent. Each trained head is treated as fixed: the intervals and tests reflect which records happened to be held out, not variation from retraining with other seeds or training data. Each difference is tested with a two-sided paired sign-flip test of the summed per-unit difference in squared error: under the null hypothesis that the two heads are exchangeable within each unit, each unit's difference is equally likely to be positive or negative. Its p-values count every sign pattern of the units that differ (exact). The test relies only on that exchangeability, not on how heavy the tails of the errors are. Intervals are reported, and labelled with a confidence level, only as far as a simulation of Studio's own methods supports, by the effective number of units: Gaussian and t5 errors, per record and per unit; 5 to 1,501 units of 1 to 418 records, with intra-class correlation 0.05 to 0.9: units of equal size, of 1 to 7 records, of log-normal sizes, one unit of 100 records among small ones, or a few units of 10 to 100 records among single records. Outside these conditions their coverage is unknown. The RMSE intervals assume that no small set of records or units dominates the squared error, as when squared errors have finite variance; with heavier tails they cover less, and no interval for a mean can guarantee its coverage without such an assumption (Bahadur and Savage, 1956). RMSE intervals for each head are not reported: in that simulation, the leave-one-unit-out jackknife t interval for the log mean squared error contained the true value in as few as 86.7% of test sets with 10 or more effective units; the paired sign-flip test still applies to the differences. Intervals for the differences are approximate: in that simulation, the leave-one-unit-out jackknife t interval contained the true value in 92.1–95.6% of test sets with 10 or more effective units, so no confidence level is claimed. The sign-flip test cannot give a p-value below 0.05 for job 6 (0 units differ, smallest possible p 1).",
+   "RMSE: lower is better. Differences are candidate minus reference. The analysis unit is the record: the split kept no groups together, so the 10 held-out records are treated as independent. Each trained head is treated as fixed: the intervals and tests reflect which records happened to be held out, not variation from retraining with other seeds or training data. Each difference is tested with a two-sided paired sign-flip test of the summed per-unit difference in squared error: under the null hypothesis that the two heads are exchangeable within each unit, each unit's difference is equally likely to be positive or negative. Its p-values count every sign pattern of the units that differ (exact). The test relies only on that exchangeability, not on how heavy the tails of the errors are. Intervals are reported, and labelled with a confidence level, only as far as a simulation of Studio's own methods supports, by the effective number of units: Gaussian and t5 errors, per record and per unit; 5 to 1,501 units of 1 to 418 records, with intra-class correlation 0.05 to 0.9: units of equal size, of 1 to 7 records, of log-normal sizes, one unit of 100 records among small ones, or a few units of 10 to 100 records among single records. Outside these conditions their coverage is unknown. The RMSE intervals assume that no small set of records or units dominates the squared error, as when squared errors have finite variance; with heavier tails they cover less, and no interval for a mean can guarantee its coverage without such an assumption (Bahadur and Savage, 1956). RMSE intervals for each head are not reported: in that simulation, the leave-one-unit-out jackknife t interval for the log mean squared error contained the true value in as few as 86.7% of test sets with 10 or more effective units; the paired sign-flip test still applies to the differences. Intervals for the differences are approximate: in that simulation, the leave-one-unit-out jackknife t interval contained the true value in 92.1–95.6% of test sets with 10 or more effective units, so no confidence level is claimed.",
    "",
    "| Job | Candidate | RMSE | Interval | Difference | Approximate interval | p (sign-flip) | n |",
    "| ---: | --- | ---: | --- | ---: | --- | ---: | ---: |",
    "| 3 | GC fraction, linear probe | 0.312467 | not reported | reference |  |  | 10 |",
-   "| 6 | GC fraction, linear probe | 0.312467 | not reported | 0 | [0, 0] | 1 | 10 |",
+   "| 6 | GC fraction, linear probe | 0.313741 | not reported | 0.00127488 | [0.000376798, 0.00217297] | 0.0312 | 10 |",
    "",
    "| Job | Candidate | Backbone revision | Split | Metric | Value | n |",
    "| ---: | --- | --- | --- | --- | ---: | ---: |",
@@ -4755,9 +4753,9 @@
    "| 3 | GC fraction, linear probe | 10M-Alpha `f45fbee7d60a139f7f0a608054e63feb89fb1727` | predefined: Predefined record assignments; val and valid are read as validation. | rmse | 0.312467 | 10 |",
    "| 3 | GC fraction, linear probe | 10M-Alpha `f45fbee7d60a139f7f0a608054e63feb89fb1727` | predefined: Predefined record assignments; val and valid are read as validation. | r2 | -0.00885426 | 10 |",
    "| 3 | GC fraction, linear probe | 10M-Alpha `f45fbee7d60a139f7f0a608054e63feb89fb1727` | predefined: Predefined record assignments; val and valid are read as validation. | spearman | -0.793939 | 10 |",
-   "| 6 | GC fraction, linear probe | 10M-Alpha `f45fbee7d60a139f7f0a608054e63feb89fb1727` | predefined: Predefined record assignments; val and valid are read as validation. | mae | 0.283577 | 10 |",
-   "| 6 | GC fraction, linear probe | 10M-Alpha `f45fbee7d60a139f7f0a608054e63feb89fb1727` | predefined: Predefined record assignments; val and valid are read as validation. | rmse | 0.312467 | 10 |",
-   "| 6 | GC fraction, linear probe | 10M-Alpha `f45fbee7d60a139f7f0a608054e63feb89fb1727` | predefined: Predefined record assignments; val and valid are read as validation. | r2 | -0.00885426 | 10 |",
+   "| 6 | GC fraction, linear probe | 10M-Alpha `f45fbee7d60a139f7f0a608054e63feb89fb1727` | predefined: Predefined record assignments; val and valid are read as validation. | mae | 0.284765 | 10 |",
+   "| 6 | GC fraction, linear probe | 10M-Alpha `f45fbee7d60a139f7f0a608054e63feb89fb1727` | predefined: Predefined record assignments; val and valid are read as validation. | rmse | 0.313741 | 10 |",
+   "| 6 | GC fraction, linear probe | 10M-Alpha `f45fbee7d60a139f7f0a608054e63feb89fb1727` | predefined: Predefined record assignments; val and valid are read as validation. | r2 | -0.0171034 | 10 |",
    "| 6 | GC fraction, linear probe | 10M-Alpha `f45fbee7d60a139f7f0a608054e63feb89fb1727` | predefined: Predefined record assignments; val and valid are read as validation. | spearman | -0.793939 | 10 |",
    "",
    "[Paired predictions](predictions.csv) · [Full metrics, split assignments and run parameters](metrics.json)"
