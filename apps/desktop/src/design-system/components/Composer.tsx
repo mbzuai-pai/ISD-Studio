@@ -494,14 +494,18 @@ export function Composer({
 					<AttachedCount
 						attached={attached}
 						onClick={() => field()?.focus()}
-						className="hidden low:mx-1 low:inline-flex low:group-focus-within/composer:not-focus:hidden"
+						className={cn(
+							"hidden low:mx-1 low:inline-flex low:group-focus-within/composer:not-focus:hidden",
+							// It ends its row, over Send.
+							mustShow && "low:@max-[560px]/composer:mr-0",
+						)}
 					/>
 				)}
 				{mustShow && (
-					// From here on it is the second row of a card that is low and narrow.
+					// From here on it is the second row of a card that is low and narrow. This is the room between the two.
 					<span
 						aria-hidden
-						className="hidden basis-full low:@max-[560px]/composer:block"
+						className="hidden h-1 basis-full low:@max-[560px]/composer:block"
 					/>
 				)}
 				<DropdownMenu

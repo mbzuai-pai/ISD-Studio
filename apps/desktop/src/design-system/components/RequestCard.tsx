@@ -85,7 +85,11 @@ const ANSWERS: readonly {
 		does: "Stops the agent. What it did so far stays.",
 	},
 ];
-const COMES_BACK = "Your reason comes back to the message box.";
+/** Where the reason goes when the turn is stopped and cannot take it. */
+const REASON_GOES = {
+	box: "Your reason comes back to the message box.",
+	record: "Your reason stays on the record.",
+} as const;
 
 export type RequestCardProps = {
 	/** The request's own id. With a new one the card starts anew, and with the same one too where something else is asked. */
@@ -124,8 +128,8 @@ export type RequestCardProps = {
 	 * next, and a turn can also end by itself meanwhile: the host keeps it, so that it is never lost.
 	 */
 	onReason?: (written: string) => void;
-	/** After "Deny and stop" the reason stands in the message box, because nothing stands there now. */
-	reasonComesBack?: boolean;
+	/** Where the reason is after "Deny and stop": in the message box, if nothing stands there now, or else on the request's record. */
+	reasonGoes?: keyof typeof REASON_GOES;
 	className?: string;
 };
 
@@ -206,7 +210,7 @@ function Card({
 	without = {},
 	onAnswer,
 	onReason,
-	reasonComesBack = false,
+	reasonGoes,
 	way,
 	written,
 	within,
@@ -348,9 +352,9 @@ function Card({
 	const doing = (what: RequestAnswer): readonly string[] => {
 		const all = ANSWERS.find(({ answer }) => answer === what)?.does;
 		if (!all) return scope ?? [];
-		return what === "stop" && reasonComesBack && why.trim()
-			? [`${all} ${COMES_BACK}`, COMES_BACK]
-			: [all];
+		if (what !== "stop" || !reasonGoes || !why.trim()) return [all];
+		const goes = REASON_GOES[reasonGoes];
+		return [`${all} ${goes}`, goes];
 	};
 	const does = (what: RequestAnswer) => doing(what)[0];
 	/** What stands in the one place for words now, and shorter forms of it. */
@@ -548,7 +552,7 @@ function Card({
 				data-slot="request-answers"
 				data-goes-on={goesOn || undefined}
 				// A line that says that what stands above it goes on underneath.
-				className="shrink-0 px-4 pt-3.5 pb-3 data-goes-on:shadow-[0_-1px_0_var(--outline)] low:pt-2 low:pb-2 forced-colors:data-goes-on:border-t in-data-tiny:py-1.5"
+				className="shrink-0 px-4 pt-3.5 pb-3 data-goes-on:shadow-[0_-1px_0_var(--line)] low:pt-2 low:pb-2 forced-colors:data-goes-on:border-t in-data-tiny:py-1.5"
 			>
 				{earlier && !denying && (
 					<p className="mb-2 text-sm font-medium">

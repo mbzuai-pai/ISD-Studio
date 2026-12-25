@@ -1125,7 +1125,18 @@ test.describe("the command is shown", () => {
 			expect(clear.length, where).toBeGreaterThanOrEqual(4);
 			// The agent's reason is under the edge.
 			const edge = card(page).locator("[data-goes-on]");
-			await expect(edge, where).toHaveCSS("box-shadow", /0px -1px 0px 0px/);
+			// A hairline, as every other between two parts.
+			const line = await edge.evaluate((el) => {
+				const probe = el.appendChild(document.createElement("i"));
+				probe.style.color = "var(--line)";
+				const { color } = getComputedStyle(probe);
+				probe.remove();
+				return color;
+			});
+			expect(
+				await edge.evaluate((el) => getComputedStyle(el).boxShadow),
+				where,
+			).toContain(`${line} 0px -1px 0px 0px`);
 			await reason(page).evaluate((el) => el.scrollIntoView());
 			await expect(edge, where).toHaveCount(0);
 		}
@@ -1909,6 +1920,7 @@ test.describe("a reason that was written is never lost", () => {
 	const REASON = "Use the first two principal components instead";
 	const STOPS = "Stops the agent. What it did so far stays.";
 	const BACK = "Your reason comes back to the message box.";
+	const STAYS = "Your reason stays on the record.";
 	const why = (page: Page) => card(page).getByLabel("Why (optional)");
 	/** Deny… is pressed, a reason is written, and the four answers stand there again. */
 	const write = async (page: Page, text = REASON) => {
@@ -1967,7 +1979,10 @@ test.describe("a reason that was written is never lost", () => {
 		await write(page);
 		await messageField(page).fill("And label the families");
 		await answer(page, "Deny and stop").hover();
-		await expect(under(page)).toHaveText(STOPS);
+		await expect(under(page)).toHaveText(`${STOPS} ${STAYS}`);
+		await expect(answer(page, "Deny and stop")).toHaveAccessibleDescription(
+			`${STOPS} ${STAYS}`,
+		);
 		await answer(page, "Deny and stop").click();
 		await expect(messageField(page)).toHaveValue("And label the families");
 		expect(await said(records(page).first())).toMatchObject({
@@ -1983,7 +1998,7 @@ test.describe("a reason that was written is never lost", () => {
 		await messageField(page).press("Enter");
 		await write(page);
 		await answer(page, "Deny and stop").hover();
-		await expect(under(page)).toHaveText(STOPS);
+		await expect(under(page)).toHaveText(`${STOPS} ${STAYS}`);
 		await answer(page, "Deny and stop").click();
 		await expect(messageField(page)).toHaveValue("Then label the families");
 		expect(await said(records(page).first())).toMatchObject({

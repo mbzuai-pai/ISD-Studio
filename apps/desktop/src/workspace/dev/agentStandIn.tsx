@@ -1779,7 +1779,7 @@ export function AgentPanelStandIn({
 								: { scope: FOR_THIS_SESSION })}
 							onAnswer={(what, why) => session.answer(request, what, why)}
 							onReason={(why) => session.writeReason(request, why)}
-							reasonComesBack={session.reasonComesBack}
+							reasonGoes={session.reasonComesBack ? "box" : "record"}
 						/>
 					)
 				}

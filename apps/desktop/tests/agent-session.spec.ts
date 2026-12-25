@@ -1132,6 +1132,15 @@ test.describe("the composer in one row", () => {
 		const { words, below, field } = await inTheRow(page);
 		expect(words).toBe("Work in this project +1");
 		expect(below).toBe(true);
+		// The two rows do not touch, and they end at one edge.
+		const [count, stops, sends] = await Promise.all(
+			[button(page, /^2 attached/), slot(page, "stop"), slot(page, "send")].map(
+				(at) => at.boundingBox(),
+			),
+		);
+		if (!count || !stops || !sends) throw new Error("they are not drawn");
+		expect(stops.y - (count.y + count.height)).toBe(4);
+		expect(count.x + count.width).toBe(sends.x + sends.width);
 		// The person goes on writing in as much room as before.
 		expect(field).toBeGreaterThanOrEqual(150);
 		await messageField(page).click();
