@@ -25,7 +25,7 @@ export function activeControl(): Focusable | null {
 }
 
 /** A menu is drawn outside every region and stands for the button that opened it, which had no focus if the pointer did. */
-function homeOf(el: Focusable): Focusable {
+export function homeOf(el: Focusable): Focusable {
 	const menu = el.closest('[role="menu"]');
 	const button =
 		menu && document.querySelector(`[aria-controls="${CSS.escape(menu.id)}"]`);
@@ -39,6 +39,9 @@ export const regionOf = (el: Focusable): string | undefined =>
 /** A button that shows or hides a region: a toggle, a half of the Canvas | Agent switch, the agent's state, the running jobs. */
 export const isToggle = (el: Element) =>
 	el.closest('[data-toggle], [data-opens], [data-slot="main-switch"]') !== null;
+
+/** A button that hides the region it is in. */
+const isCloser = (el: Element) => el.closest("[data-closes-region]") !== null;
 
 /** A place where the person types: a field, a document, an editor, a terminal. */
 export const isTypedIn = (el: Focusable) =>
@@ -61,18 +64,25 @@ function focusItself(region: HTMLElement) {
 	region.addEventListener("blur", onBlur);
 }
 
+/** The page, among the names of the regions. */
+const PAGE = "";
+
 export type Places = ReturnType<typeof createPlaces>;
 
 export function createPlaces() {
 	/** The control that has focus or had it last, and its region; for what is in none, a dialog, the region before it. */
 	let had: Focusable | null = null;
 	let hadIn: string | null = null;
-	/** The person's last place. Never a toggle: whoever goes back to one and types on would press it with the space bar. */
-	let place: Focusable | null = null;
 	/** Of Canvas and Agent, the one that has the person or had them last. */
 	let main: Main | null = null;
-	/** For each region, where the person was before they came into it, and the control they last used in it. */
-	const before = new Map<string, Focusable>();
+	/**
+	 * Where the person was in each region they have been in, a control or the region itself; the region they were in last is last.
+	 * Never a toggle: whoever goes back to one and types on would press it with the space bar.
+	 */
+	const trail = new Map<string, Focusable | null>();
+	/** They put focus on the page. It is a stop of the trail once they come into another region from there. */
+	let onPage = false;
+	/** For each region, the control they last used in it. */
 	const last = new Map<string, Focusable>();
 	/** The regions that were hidden with the person in them, and the selection in a part that is edited as a document. */
 	const left = new Map<string, Range | null>();
@@ -88,26 +98,33 @@ export function createPlaces() {
 			had = target;
 			const region = regionOf(target);
 			if (!region) return;
-			// Coming back into a region is not coming from the one that has gone.
-			if (region !== hadIn && own !== "back") {
-				if (!place) before.delete(region);
-				else if (regionOf(place) !== region) before.set(region, place);
+			if (onPage && region !== hadIn) {
+				trail.delete(PAGE);
+				trail.set(PAGE, null);
 			}
+			onPage = false;
 			hadIn = region;
 			if (region === "agent") main = "agent";
 			else if (["canvas", "inspector", "dock"].includes(region))
 				main = "canvas";
 			const home = homeOf(target);
-			if (!isToggle(home)) place = home;
-			// A control to come back to: not the region itself, and not a divider.
-			if (!home.matches("[data-region], [data-slot=divider]"))
+			if (!isToggle(home)) {
+				trail.delete(region);
+				trail.set(region, home);
+			}
+			// A control to come back to: not the region itself, not a divider, and not the button that hides the region, which the
+			// space bar would press again.
+			if (
+				!home.matches("[data-region], [data-slot=divider]") &&
+				!isCloser(home)
+			)
 				last.set(region, home);
 		},
 		/** The person let go of the button on nothing: they put focus on the page, and it is not lost. */
 		released() {
 			if (activeControl() || !drawn(had)) return;
 			had = null;
-			place = null;
+			onPage = true;
 		},
 		/** The person did something that is not showing or hiding a region. */
 		used: () => left.clear(),
@@ -149,14 +166,22 @@ export function createPlaces() {
 			selection?.removeAllRanges();
 			selection?.addRange(range);
 		},
-		/** Where the person was before they came into this region, or before that. */
+		/**
+		 * Where the person was before they came into this region: in the region they were in last that is still drawn, the control
+		 * they were on, else the one they used last there, else the region itself. None if they came from the page.
+		 */
 		before(region: string): Focusable | null {
-			const seen = new Set<string>();
-			for (let from: string | undefined = region; from && !seen.has(from); ) {
-				seen.add(from);
-				const to = before.get(from);
-				if (drawn(to)) return to;
-				from = to && regionOf(to);
+			for (const [name, at] of [...trail].reverse()) {
+				if (name === region) continue;
+				if (name === PAGE) return null;
+				const itself = document.querySelector(
+					`[data-region="${CSS.escape(name)}"]`,
+				);
+				const used = [at, last.get(name)].find(
+					(el) => el !== itself && drawn(el) && !isToggle(el),
+				);
+				if (used) return used;
+				if (isFocusable(itself) && drawn(itself)) return itself;
 			}
 			return null;
 		},

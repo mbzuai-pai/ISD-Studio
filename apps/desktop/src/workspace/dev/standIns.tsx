@@ -21,6 +21,7 @@ import {
 } from "react";
 import { growingButton } from "@/components/ui/button";
 import { TabStrip } from "@/design-system/components";
+import { ConfirmDialog } from "@/design-system/components/ConfirmDialog";
 import { cn } from "@/lib/utils";
 import { CanvasTitleRow, useShell, ViewerBody } from "../context";
 import { InspectorToggle } from "../InspectorToggle";
@@ -127,6 +128,33 @@ function Lines({ name, count = 40 }: { name: string; count?: number }) {
 					</li>
 				))}
 			</ul>
+		</div>
+	);
+}
+
+/** A control that asks first, as Remove does: its dialog lies over the region it is in, which may be a sheet. */
+function QuestionStandIn() {
+	const [open, setOpen] = useState(false);
+	const close = () => setOpen(false);
+	return (
+		<div className="px-(--region-inset) py-1">
+			<button type="button" onClick={() => setOpen(true)} className={CONTROL}>
+				Stand-in question
+			</button>
+			<ConfirmDialog
+				open={open}
+				onCancel={close}
+				onConfirm={close}
+				content={{
+					title: "Stand-in: go on?",
+					consequence: "Nothing happens. It is here to open a dialog.",
+					safeConsequence: "Nothing changes.",
+					undo: "There is nothing to undo.",
+					undoable: true,
+					confirmLabel: "Go on",
+					cancelLabel: "Keep it",
+				}}
+			/>
 		</div>
 	);
 }
@@ -276,6 +304,7 @@ function FilesStandIn() {
 				placeholder="Stand-in field"
 				className={cn(FIELD, "mx-2 mt-1 h-7 w-[calc(100%-16px)]")}
 			/>
+			<QuestionStandIn />
 		</>
 	);
 }
@@ -370,6 +399,7 @@ function InspectorStandIn() {
 					Stand-in inspector control
 				</button>
 			</div>
+			<QuestionStandIn />
 			<p className="px-(--region-inset) py-1 text-sm text-quiet">
 				Stand-in: Inspector.
 			</p>
@@ -569,6 +599,7 @@ const standIns: View[] = [
 		order: 2,
 		render: () => (
 			<div>
+				<QuestionStandIn />
 				<div className="px-(--region-inset) py-1.5">
 					<input
 						data-key-scope="terminal"

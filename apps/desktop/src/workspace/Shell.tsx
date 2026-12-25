@@ -56,6 +56,7 @@ import {
 	activeControl,
 	createPlaces,
 	drawn,
+	homeOf,
 	isFocusable,
 	isToggle,
 	isTypedIn,
@@ -139,6 +140,28 @@ function landing(region: HTMLElement): HTMLElement {
 		region
 	);
 }
+
+/** The menu that has focus. It keeps it until it has gone, and then gives it to the button that opened it. */
+const menuWithFocus = () =>
+	activeControl()?.closest<HTMLElement>('[role="menu"]') ?? null;
+
+/** An Escape that the frame sends: it is not a key of the person's. */
+const sent = new WeakSet<Event>();
+
+/** Close a menu as Escape closes it, if it is not closing already. */
+function closeMenu(menu: HTMLElement) {
+	if (menu.dataset.state !== "open") return;
+	const event = new KeyboardEvent("keydown", {
+		key: "Escape",
+		bubbles: true,
+		cancelable: true,
+	});
+	sent.add(event);
+	menu.dispatchEvent(event);
+}
+
+/** A dialog that holds the window behind it out of reach. A sheet is one too, and it is a region of the frame. */
+const MODAL = '[aria-modal="true"]:not([data-region], [data-state="closed"])';
 
 /** Where focus goes once what the last action changed has been drawn. */
 type Landing = {
@@ -290,6 +313,26 @@ export function Shell({
 	/** Where the person was when the palette opened. */
 	const beforePalette = useRef<Focusable | null>(null);
 	const [places] = useState(createPlaces);
+	/** Where focus goes when the menu that has it lets go, and what is done there. */
+	const owed = useRef<{ go: () => void; to: Focusable } | null>(null);
+	/** Move focus. An open menu is closed first, and what it holds is not taken from it: focus goes on when the menu has gone. */
+	const go = (
+		to: Focusable,
+		way: "on" | "back" = "on",
+		then: () => void = () => {},
+	) => {
+		const move = () => {
+			owed.current = null;
+			// Nothing scrolls: a sheet that is always a sheet (868 to 1179 px) would lose the person's place in its list at every
+			// opening.
+			places.goTo(to, { preventScroll: true }, way);
+			then();
+		};
+		const menu = menuWithFocus();
+		if (!menu) return move();
+		owed.current = { go: move, to };
+		closeMenu(menu);
+	};
 
 	// The region the person is in stays when the window changes its layout, with their cursor in it. Below 868 px that is the half
 	// that has them or had them last; a region that would be hidden is opened; and one that becomes a sheet is opened if the
@@ -365,18 +408,16 @@ export function Shell({
 	};
 	const focusCanvas = () => {
 		const main = [element("canvas"), element("agent")].find(drawn);
-		if (main) places.goTo(main);
+		if (main) go(main);
 	};
 
-	// Focus goes where the last action asked, once what it changed has been drawn. Nothing scrolls: a sheet that is always a sheet
-	// (868 to 1179 px) would otherwise lose the person's place in its list at every opening.
+	// Focus goes where the last action asked, once what it changed has been drawn.
 	useLayoutEffect(() => {
 		if (land === null) return;
 		setLand(null);
-		const still = { preventScroll: true };
 		if (land.how === "back") {
 			const from = places.before(land.region);
-			if (from) places.goTo(from, still, "back");
+			if (from) go(from, "back");
 			else focusCanvas();
 			return;
 		}
@@ -391,14 +432,15 @@ export function Shell({
 		if (drawn(spot)) {
 			spot.scrollIntoView({ block: "nearest" });
 			const stops = [spot, ...spot.querySelectorAll<HTMLElement>(tabbables)];
-			places.goTo(stops.find((el) => el.matches(tabbables)) ?? spot, still);
+			go(stops.find((el) => el.matches(tabbables)) ?? spot);
 			return;
 		}
 		const last = land.how === "last" ? places.lastIn(land.region) : null;
-		places.goTo(last ?? landing(region), still);
-		places.restoreSelection(land.region);
-		// A second press of the key that brought the person here does nothing here.
-		if (land.how === "opened") ignoreActivationKeys(region);
+		go(last ?? landing(region), "on", () => {
+			places.restoreSelection(land.region);
+			// A second press of the key that brought the person here does nothing here.
+			if (land.how === "opened") ignoreActivationKeys(region);
+		});
 	});
 
 	// Focus never falls to the page (docs/design/design-system.md, section 8). A window that changes size, a region that goes, a
@@ -407,6 +449,10 @@ export function Shell({
 	// because the person did not ask for the move: a second Enter does nothing there, and nothing scrolls.
 	const giveFocusBack = () => {
 		if (!places.isLost()) return;
+		// The button of the menu that had focus has gone, so the menu had nothing to give it to.
+		const { current } = owed;
+		owed.current = null;
+		if (current && drawn(current.to)) return current.go();
 		const name = places.takeLost();
 		const region = name === null ? null : element(name);
 		if (drawn(region)) return places.goTo(region);
@@ -432,8 +478,14 @@ export function Shell({
 	useEffect(() => {
 		const onIn = (event: FocusEvent) => {
 			const target = event.target;
-			if (isFocusable(target) && target !== document.body)
-				places.arrived(target);
+			if (!isFocusable(target) || target === document.body) return;
+			const { current } = owed;
+			if (current && !target.closest('[role="menu"]')) {
+				owed.current = null;
+				// The menu has given focus to its button, and it goes on. A dialog that the menu opened keeps it.
+				if (drawn(current.to) && !target.closest(MODAL)) return current.go();
+			}
+			places.arrived(target);
 		};
 		const onOut = (event: FocusEvent) => {
 			if (event.relatedTarget === null) lookSoon();
@@ -463,15 +515,10 @@ export function Shell({
 			'[aria-haspopup="menu"][aria-expanded="true"]',
 		)) {
 			if (shows(trigger)) continue;
-			document
-				.getElementById(trigger.getAttribute("aria-controls") ?? "")
-				?.dispatchEvent(
-					new KeyboardEvent("keydown", {
-						key: "Escape",
-						bubbles: true,
-						cancelable: true,
-					}),
-				);
+			const menu = document.getElementById(
+				trigger.getAttribute("aria-controls") ?? "",
+			);
+			if (menu) closeMenu(menu);
 		}
 		if (places.isLost()) lookSoon();
 	});
@@ -533,14 +580,19 @@ export function Shell({
 	/** The palette lies over the workspace: a sheet that is open goes, and the person goes back to where they were before it. */
 	const openPalette = () => {
 		const at = activeControl();
-		const region = at && regionOf(at);
-		beforePalette.current =
-			sheet && region === sheet ? places.before(sheet) : at;
+		const from =
+			sheet && at && regionOf(at) === sheet
+				? places.before(sheet)
+				: at && homeOf(at);
+		beforePalette.current = from;
 		if (sheet) {
 			places.leave(sheet);
 			setSheet(null);
 		}
-		setPaletteOpen(true);
+		const open = () => setPaletteOpen(true);
+		const behind = from ?? element("canvas") ?? element("agent");
+		if (menuWithFocus() && behind) go(behind, "back", open);
+		else open();
 	};
 	const paletteClosed = (chosen: PaletteEntry | null) => {
 		const from = beforePalette.current;
@@ -561,11 +613,14 @@ export function Shell({
 	// F6 and Shift+F6 go through the visible regions; the toggles' keys reach Studio from anywhere.
 	const focusRegion = (region: Region) => {
 		const el = element(region);
-		if (el) places.goTo(places.lastIn(region) ?? landing(el));
+		if (el) go(places.lastIn(region) ?? landing(el));
 	};
 
 	const onKey = useEffectEvent((event: KeyboardEvent) => {
-		if (isModifierAlone(event)) return;
+		if (isModifierAlone(event) || sent.has(event)) return;
+		// While a dialog asks, the window behind it is out of reach: none of the frame's keys acts. A popover is not modal and
+		// lets them through.
+		if (!paletteOpen && document.querySelector(MODAL)) return;
 		const platform = detectPlatform();
 		const key = SHELL_KEYS.find(
 			({ keys, scope }) =>
@@ -594,13 +649,11 @@ export function Shell({
 			// out of a terminal or an editor in it: Tab goes to its first control from there, and Escape closes it.
 			if (sheet) {
 				const open = element(sheet);
-				if (open) places.goTo(open);
+				if (open) go(open);
 				return;
 			}
-			const where =
-				document.activeElement?.closest<HTMLElement>("[data-region]")?.dataset
-					.region;
-			const from = (where ?? null) as Region | null;
+			const at = activeControl();
+			const from = (at && regionOf(at)) as Region | null;
 			// The order is what can take focus, not what is stored: a region with no element (the inspector, with no viewer
 			// open to draw it in) is not a stop, or F6 would stay where it is.
 			const order = f6Order(shown).filter((region) => element(region));
@@ -632,6 +685,7 @@ export function Shell({
 	// reaches the window in the bubble phase), then a sheet.
 	const onEscape = useEffectEvent((event: KeyboardEvent) => {
 		if (event.key !== "Escape" || event.defaultPrevented || !sheet) return;
+		if (sent.has(event)) return;
 		// In a terminal every key but the ones that always reach Studio goes to the terminal, and a terminal may use Escape.
 		if (focusKindOf(event.target) === "terminal") return;
 		event.preventDefault();
@@ -662,9 +716,16 @@ export function Shell({
 		const onFocusIn = (event: FocusEvent) => {
 			const target = event.target as HTMLElement | null;
 			if (!target || region.contains(target)) return;
-			// A menu opened from the sheet is drawn outside it and is part of it.
-			if (target.closest('[role="menu"], [data-radix-popper-content-wrapper]'))
+			// A menu opened from the sheet is drawn outside it and is part of it. A dialog lies over the sheet and holds focus
+			// itself.
+			if (
+				target.closest(
+					'[role="menu"], [data-radix-popper-content-wrapper], [role="dialog"], [role="alertdialog"]',
+				)
+			)
 				return;
+			// It went on to where it was owed.
+			if (region.contains(document.activeElement)) return;
 			places.goTo(region);
 		};
 		const onKey = (event: KeyboardEvent) => {
@@ -774,7 +835,7 @@ export function Shell({
 				shown={sidebar.width}
 				column={shown.columnHeight}
 				limitsMax={sidebar.limits.max}
-				resizable={sidebar.placement === "docked"}
+				resizable={sidebar.placement !== "sheet"}
 				quietMenu
 				onResize={(size) => setSize("sidebar", size, true)}
 				onHide={modal("sidebar") ? undefined : () => toggle("sidebar", "press")}
@@ -915,7 +976,7 @@ export function Shell({
 				shown={inspector.width}
 				column={shown.columnHeight}
 				limitsMax={inspector.limits.max}
-				resizable={inspector.placement === "docked"}
+				resizable={inspector.placement !== "sheet"}
 				viewEntries={inspectorViews[0].menu}
 				onResize={(size) => setSize("inspector", size, true)}
 				onClose={() =>
@@ -975,7 +1036,7 @@ export function Shell({
 				shown={dock.height}
 				column={shown.columnHeight}
 				limitsMax={dock.limits.max}
-				resizable={dock.placement === "docked"}
+				resizable={dock.placement !== "sheet"}
 				viewEntries={dockView.menu}
 				onResize={(size) => setSize("dock", size, true)}
 				onClose={() => (modal("dock") ? closeSheet() : toggle("dock", "press"))}
