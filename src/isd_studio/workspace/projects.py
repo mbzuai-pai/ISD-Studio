@@ -1460,7 +1460,11 @@ class Projects:
         """A folder the registry has never seen, or whose registration was lost."""
         lineage, rev = store.lineage, store.rev
         entry = None
-        if info.installation == self.installation and info.legacy_id is not None:
+        ours = info.installation == self.installation and info.legacy_id is not None
+        # A move from version 1.0 that did not finish keeps its marker. Only the move
+        # registers such a folder, after asking whether version 1.0's data has changed.
+        if ours and not os.path.lexists(folder / ISD_FOLDER / "migrating.json"):
+            assert info.legacy_id is not None
             try:  # the integer v1 gave it, if it is still free
                 entry = self.registry.adopt(
                     info.legacy_id, info.uuid, folder, lineage, rev

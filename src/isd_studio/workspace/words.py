@@ -184,6 +184,20 @@ SENTENCES: Final[dict[str, str]] = {
     "migration_data_unwritable": "'{name}' was not moved from version 1.0: Studio may not "
     "write {path}, in the folder that holds its own data. Version 1.0's data is as it was. "
     "Give your account write access to it, then use the project again.",
+    "migration_unregistered_busy": "'{name}' is not moved from version 1.0 yet: Studio "
+    "made {folder}, but another program has been using Studio's list of projects for too "
+    "long, so the project is not in the list. Version 1.0's data is as it was. Try again in "
+    "a moment: Studio finishes the move, or makes a new folder if version 1.0's data has "
+    "changed by then.",
+    "migration_unregistered_full": "'{name}' is not moved from version 1.0 yet: Studio "
+    "made {folder}, but there is no room left for Studio's own data, so the project is not "
+    "in its list. Version 1.0's data is as it was. Free some space on the disk that holds "
+    "{data}, then use the project again: Studio finishes the move, or makes a new folder if "
+    "version 1.0's data has changed by then.",
+    "migration_unregistered": "'{name}' is not moved from version 1.0 yet: Studio made "
+    "{folder}, but could not add the project to its list. Version 1.0's data is as it was. "
+    "Use the project again: Studio finishes the move, or makes a new folder if version "
+    "1.0's data has changed by then. If it fails again, Studio's log has the reason.",
     "migration_database_busy": "'{name}' was not moved from version 1.0: another program "
     "has been using Studio's list of projects for too long. Nothing was changed. Try again "
     "in a moment.",
@@ -202,7 +216,7 @@ SENTENCES: Final[dict[str, str]] = {
     "migration_not_read_back": "'{name}' was not moved from version 1.0: what Studio had "
     "just built in {folder} does not read back, so something removed or changed its files. "
     "That folder was left as it is. Use the project again: Studio finishes the folder if it "
-    "is whole, and otherwise builds another.",
+    "is whole and version 1.0's data has not changed, and otherwise builds another.",
     "migration_folder_is_a_file": "'{name}' was not moved from version 1.0: {path} is a "
     "file, where the folder for projects is needed. Version 1.0's data is as it was. Move "
     "that file aside, or choose another folder for projects, and use the project again.",
@@ -215,6 +229,9 @@ SENTENCES: Final[dict[str, str]] = {
     # Moving a project of version 1.0: what the person is told when it has moved
     "migration_left_alone": "While moving '{name}' from version 1.0, Studio found {path}, "
     "could not recognise it as its own, and left it alone.",
+    "migration_older_copy": "'{name}' was moved from version 1.0. An earlier move that did "
+    "not finish had left {path}, made from older data: it is not this project, and Studio "
+    "has not changed it. Delete it once you have checked that nothing of yours is in it.",
     "migration_artifact_missing": "'{name}' was moved from version 1.0, but the file of "
     "'{artifact}' was not found at {path}. Nothing was deleted.",
     "migration_not_a_folder": "'{name}' was moved from version 1.0, but no results were "

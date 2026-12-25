@@ -565,7 +565,8 @@ class Registry:
                 (str(project_id),),
             )
             self._insert(db, project_id, uuid, folder, lineage, last_rev)
-        return self._required(project_id)
+            entry = self._written(db, project_id)
+        return entry
 
     def adopt(
         self, project_id: int, uuid: str, folder: Path, lineage: str, last_rev: int
@@ -582,7 +583,8 @@ class Registry:
                 raise UnknownProject(project_id)
             self._require_free(db, folder, project_id)
             self._insert(db, project_id, uuid, folder, lineage, last_rev)
-        return self._required(project_id)
+            entry = self._written(db, project_id)
+        return entry
 
     @staticmethod
     def _insert(
@@ -619,11 +621,16 @@ class Registry:
             ):
                 raise FolderTaken(folder, row["name"], row["project_id"])
 
-    def _required(self, project_id: int) -> Entry:
-        entry = self.entry(project_id)
-        if entry is None:
+    def _written(self, db: sqlite3.Connection, project_id: int) -> Entry:
+        """The entry as the transaction that writes it sees it. A writer returns this and
+        does not look again: the second look can find the database in use, and what was
+        done would be told as not done."""
+        row = db.execute(
+            self._SELECT + " WHERE r.project_id = ?", (project_id,)
+        ).fetchone()
+        if row is None:
             raise UnknownProject(project_id)
-        return entry
+        return self._entry(row)
 
     def relocate(self, project_id: int, folder: Path) -> Entry:
         """Point a registered project at the folder it was moved to; register it again."""
@@ -633,13 +640,15 @@ class Registry:
             self._update(
                 db, project_id, "folder = ?, state = 'registered'", (str(folder),)
             )
-        return self._required(project_id)
+            entry = self._written(db, project_id)
+        return entry
 
     def forget(self, project_id: int) -> Entry:
         """Drop the registration; the folder, the ``projects`` row and the integer stay."""
         with self._connect(write=True) as db:
             self._update(db, project_id, "state = 'forgotten'", ())
-        return self._required(project_id)
+            entry = self._written(db, project_id)
+        return entry
 
     def rename(self, project_id: int, name: str) -> Entry:
         """Rename a project. The new name is the registry's own: v1's ``projects`` row
@@ -648,7 +657,8 @@ class Registry:
             raise ValueError("A project name is required")
         with self._connect(write=True) as db:
             self._update(db, project_id, "name = ?", (name.strip(),))
-        return self._required(project_id)
+            entry = self._written(db, project_id)
+        return entry
 
     def followed(self, project_id: int, lineage: str) -> bool:
         """Whether this registry followed ``lineage`` for the project, now or before."""
@@ -691,7 +701,8 @@ class Registry:
             self._update(
                 db, project_id, "lineage = ?, last_rev = ?", (lineage, last_rev)
             )
-        return self._required(project_id)
+            entry = self._written(db, project_id)
+        return entry
 
     def note_revision(self, uuid: str, lineage: str, rev: int) -> bool:
         """Record that ``rev`` of ``lineage`` exists; never lowers the last revision seen.

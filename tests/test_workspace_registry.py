@@ -7,6 +7,7 @@ import sys
 from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -16,6 +17,7 @@ from isd_studio.workspace.registry import (
     FolderTaken,
     ParentInsideData,
     Registry,
+    RegistryBusy,
     RegistryReadOnly,
     RegistryStep,
     UnknownProject,
@@ -833,3 +835,43 @@ def test_a_folder_is_known_by_what_it_is_not_only_by_its_name(
         assert inside_data_folder(spelling.joinpath(*tail), data)
         assert not inside_data_folder(tmp_path / "elsewhere", data)
         assert not inside_data_folder(tmp_path, data)  # what holds it is not in it
+
+
+@pytest.mark.parametrize(
+    "write", ["new_project", "adopt", "relocate", "forget", "rename", "set_lineage"]
+)
+def test_a_writer_tells_what_it_wrote_without_looking_again(
+    registry: Registry, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, write: str
+) -> None:
+    """A second look can find the database in use, and the person would be told that what
+    was done was not."""
+    first = registry.new_project("Alpha", UUID_A, folder(tmp_path, "a"), "k7m2q9xd")
+    workspace.create_project("Old")
+    with closing(sqlite3.connect(registry.path)) as db:
+        db.execute("INSERT INTO projects(id, name) VALUES (7, 'Old')")
+        db.commit()
+    calls = {
+        "new_project": lambda: registry.new_project(
+            "Beta", UUID_B, folder(tmp_path, "b"), "abcdefgh"
+        ),
+        "adopt": lambda: registry.adopt(
+            7, UUID_C, folder(tmp_path, "c"), "abcdefgh", 1
+        ),
+        "relocate": lambda: registry.relocate(first.project_id, folder(tmp_path, "d")),
+        "forget": lambda: registry.forget(first.project_id),
+        "rename": lambda: registry.rename(first.project_id, "Gamma"),
+        "set_lineage": lambda: registry.set_lineage(first.project_id, "zzzzzzzz", 2),
+    }
+    looked: list[bool] = []
+    open_database = Registry._connect
+
+    def once(self: Registry, *, write: bool) -> Any:
+        if looked:
+            raise RegistryBusy("registry_busy", detail="database is locked")
+        looked.append(write)
+        return open_database(self, write=write)
+
+    monkeypatch.setattr(Registry, "_connect", once)
+    entry = calls[write]()
+    monkeypatch.undo()
+    assert entry == registry.entry(entry.project_id) and looked == [True]

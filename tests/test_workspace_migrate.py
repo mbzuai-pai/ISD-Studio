@@ -39,6 +39,7 @@ from isd_studio.bench import dataset_fingerprint
 from isd_studio.workspace import legacy as legacy_module
 from isd_studio.workspace import migrate as migrate_module
 from isd_studio.workspace import registry as registry_module
+from isd_studio.workspace import v1 as version_1
 from isd_studio.workspace.installation import installation_id
 from isd_studio.workspace.legacy import LegacyError, LegacyReader
 from isd_studio.workspace.migrate import (
@@ -53,6 +54,7 @@ from isd_studio.workspace.migrate import (
     temporary_name,
 )
 from isd_studio.workspace.projectfile import ProjectFileError
+from isd_studio.workspace.projects import Projects
 from isd_studio.workspace.registry import (
     Registry,
     RegistryError,
@@ -1499,8 +1501,9 @@ def test_a_registry_that_cannot_grow_names_the_data_folders_disk(
         patch.setattr(Registry, "adopt", full)
         with pytest.raises(MigrationError) as raised:
             migrate(v1, parent)
-    assert raised.value.code == "migration_data_full"
+    assert raised.value.code == "migration_unregistered_full"
     assert f"holds {v1.data_dir}," in str(raised.value)
+    assert str(parent.resolve() / "Alpha") in str(raised.value)  # what is there now
     assert migrate(v1, parent).created  # the finished folder is registered
 
 
@@ -2580,3 +2583,83 @@ def test_a_list_that_is_in_use_when_a_migration_starts_is_said_so(
         other.execute("ROLLBACK")
     assert raised.value.code == "migration_database_busy"
     nothing_was_made(v1, parent)
+
+
+# A move that failed after the folder was in place --------------------------------------
+
+
+MORE = "id,sequence\nlate,ACGU\n"
+
+
+def held_at_the_registry_write(
+    v1: V1Data, parent: Path, monkeypatch: pytest.MonkeyPatch
+) -> MigrationError:
+    """Another program takes version 1.0's database just after the folder is in place."""
+    monkeypatch.setattr(registry_module, "_BUSY_SECONDS", 0.05)
+    with closing(
+        sqlite3.connect(v1.data_dir / "workspace.sqlite3", isolation_level=None)
+    ) as other:
+
+        def hook(name: str) -> None:
+            if name == "renamed":
+                other.execute("BEGIN EXCLUSIVE")
+
+        with pytest.raises(MigrationError) as raised:
+            migrate(v1, parent, hook=hook)
+        other.execute("ROLLBACK")
+    return raised.value
+
+
+def test_a_move_the_list_could_not_record_says_what_is_there(
+    v1: V1Data, parent: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    refused = held_at_the_registry_write(v1, parent, monkeypatch)
+    assert refused.code == "migration_unregistered_busy"
+    assert "Nothing was changed" not in str(refused)
+    assert str(parent.resolve() / "Alpha") in str(refused)
+    assert folders(parent) == ["Alpha"]
+    done = migrate(v1, parent)  # version 1.0 is as it was: the folder is the move
+    assert done.entry.folder == (parent / "Alpha").resolve() and not done.warnings
+
+
+@pytest.mark.parametrize("how", ["the list was in use", "the service was killed"])
+def test_a_folder_made_before_version_1_changed_is_not_registered(
+    v1: V1Data,
+    parent: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    how: str,
+) -> None:
+    """The person goes on in version 1.0 after a move that did not finish. The folder is
+    older than their data now: registering it would hide what they added since."""
+    if how == "the service was killed":
+        crash(v1, parent, "renamed")
+    else:
+        held_at_the_registry_write(v1, parent, monkeypatch)
+    old = parent / "Alpha"
+    (old / "notes.txt").write_text("mine")  # whatever is in it stays
+    before = tree_hashes(old)
+    added = version_1.import_dataset(v1.ids["alpha"], filename="more.csv", text=MORE)
+    done = migrate(v1, parent)
+    assert done.entry.folder.name == f"Alpha ({v1.ids['alpha']})"
+    moved = rows(done.entry.folder, "SELECT id, name FROM datasets ORDER BY id")
+    assert (added["id"], "more.csv") in [(r["id"], r["name"]) for r in moved]
+    assert tree_hashes(old) == before  # neither deleted nor changed
+    said = [w for w in done.warnings if w.code == "migration_older_copy"]
+    assert len(said) == 1 and str(old.resolve()) in said[0]
+    assert said[0] in caplog.messages
+
+
+def test_a_folder_an_unfinished_move_left_is_not_given_the_old_number_when_opened(
+    v1: V1Data, parent: Path
+) -> None:
+    """Opening it by hand is another way to register it, with data that may be old."""
+    crash(v1, parent, "renamed")
+    added = version_1.import_dataset(v1.ids["alpha"], filename="more.csv", text=MORE)
+    opened = Projects(v1.data_dir).open(parent / "Alpha")
+    assert opened.entry.project_id != v1.ids["alpha"]
+    opened.close()
+    done = migrate(v1, parent)
+    assert done.entry.project_id == v1.ids["alpha"]
+    moved = rows(done.entry.folder, "SELECT id FROM datasets")
+    assert added["id"] in [r["id"] for r in moved]

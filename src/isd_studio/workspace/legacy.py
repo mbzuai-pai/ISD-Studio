@@ -311,13 +311,10 @@ class LegacyReader:
             try:
                 with closing(_connect(self.workspace_path)) as db:
                     db.execute("BEGIN")
-                    found.append(
-                        tuple(
-                            db.execute(
-                                "SELECT name FROM projects WHERE id = ?", (project_id,)
-                            ).fetchall()
-                        )
-                    )
+                    rows = db.execute(
+                        "SELECT name FROM projects WHERE id = ?", (project_id,)
+                    ).fetchall()
+                    found.append(tuple(tuple(row) for row in rows))  # plain data
                     for sql in _DIGEST_QUERIES:
                         found.append(tuple(db.execute(sql, (project_id,)).fetchone()))
             except sqlite3.DatabaseError as exc:

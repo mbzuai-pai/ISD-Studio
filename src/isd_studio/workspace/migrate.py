@@ -30,9 +30,12 @@ Step  What happened                                    A crash here leaves
 ====  ===============================================  ======================================
 
 The next run removes a ``T`` it recognises (its name, which holds this installation, and a
-marker that names this installation, this data folder and the project), finds a complete
-``F`` that is not registered by its ``project.json`` and its marker and only registers it,
-or builds again. Two data folders of one account may migrate into one parent, each with a
+marker that names this installation, this data folder and the project). A complete ``F``
+that is not registered is found by its ``project.json`` and its marker, which also keeps a
+hash of the version 1.0 data it was built from. It is registered only if version 1.0's data
+is still that; otherwise the person has gone on in version 1.0 since, the project is built
+again beside it, and ``F`` is left exactly as it is, never deleted, with a notice that says
+which folder is which. Two data folders of one account may migrate into one parent, each with a
 project of the same number, and neither touches the other's folders. A copy of a data folder
 carries the installation ID, so the marker also holds a value made once for a data folder,
 in ``migration/folder.json``, when the folder first migrates anything, and made anew by a
@@ -386,17 +389,31 @@ class Migrator:
         self._remove_copies(project_id)
         self._remove_stale(parent, project_id, name, warnings)
         self._step("cleaned")
-        found = self._complete_folder(parent, project_id, name)
+        found, older = self._complete_folder(parent, project_id, name)
         if found is None:
             made, folder = self._build_and_place(project_id, name, parent, warnings)
-            self._step("renamed")
-            _read_back(folder, made.uuid, name)
             found = folder, made.uuid, made.lineage, 1
+            built = True
+        else:
+            built = False
         folder, project_uuid, lineage, rev = found
-        entry = self.registry.adopt(project_id, project_uuid, folder, lineage, rev)
+        try:  # from here the folder is in place, and a refusal has to say so
+            if built:
+                self._step("renamed")
+                _read_back(folder, project_uuid, name)
+            entry = self.registry.adopt(project_id, project_uuid, folder, lineage, rev)
+        except (OSError, RegistryBusy, RegistryError, sqlite3.Error) as exc:
+            if isinstance(exc, RegistryReadOnly):
+                raise  # its own sentence says nothing about what was or was not done
+            log.warning("Project %s is not registered", project_id, exc_info=True)
+            raise _not_registered(exc, name, folder, self.data_dir) from exc
         self._step("registered")
         _drop_marker(folder)  # it has said whose the folder is until the row does
         self._step("marker_removed")
+        for path in older:
+            notice = Notice("migration_older_copy", name=name, path=path)
+            log.warning("%s", notice)  # version 1.0's answers have no place for it
+            warnings.append(notice)
         for warning in warnings:  # they are about the project, which now has its folder
             warning.folder = entry.folder
         return Migrated(entry, True, warnings)
@@ -423,7 +440,9 @@ class Migrator:
             )
             built: list[Notice] = []
             try:
-                made = self._build(temp, project_id, name, parent, built)
+                made = self._build(
+                    temp, project_id, name, parent, _hashed(before), built
+                )
                 self._refuse_while_v1_runs(name)  # one may have started meanwhile
                 unchanged = self.reader.digest(project_id) == before
                 folder = (
@@ -519,8 +538,13 @@ class Migrator:
 
     def _complete_folder(
         self, parent: Path, project_id: int, name: str
-    ) -> tuple[Path, str, str, int] | None:
-        """A finished folder of this project that only lacks its registry row."""
+    ) -> tuple[tuple[Path, str, str, int] | None, list[Path]]:
+        """A finished folder of this project that only lacks its registry row, and was built
+        from what version 1.0 has now; and the finished ones built from older data, which
+        are left as they are."""
+        source = _hashed(self.reader.digest(project_id))
+        found: tuple[Path, str, str, int] | None = None
+        older: list[Path] = []
         for candidate in self._candidates(name, project_id):
             folder = parent / candidate
             if not os.path.lexists(folder):
@@ -541,8 +565,12 @@ class Migrator:
                 and self._made_here(marker, project_id)
                 and self.registry.by_uuid(info.uuid) is None
             ):
-                return folder, info.uuid, store.lineage, store.rev
-        return None
+                assert isinstance(marker, dict)  # ``_made_here`` says so
+                if marker.get("source") != source:
+                    older.append(folder)
+                elif found is None:
+                    found = folder, info.uuid, store.lineage, store.rev
+        return found, older
 
     def _remove_stale(
         self, parent: Path, project_id: int, name: str, warnings: list[Notice]
@@ -616,6 +644,7 @@ class Migrator:
         project_id: int,
         name: str,
         parent: Path,
+        source: str,
         warnings: list[Notice],
     ) -> _Built:
         temp.mkdir()
@@ -630,6 +659,7 @@ class Migrator:
                     "legacy_id": project_id,
                     "installation": self.installation,
                     "data_folder": self._value,
+                    "source": source,  # of version 1.0's data, as it was before the build
                     "pid": os.getpid(),
                 },
                 stream,
@@ -1139,6 +1169,32 @@ def _refusal(
                     "migration_folder_is_a_file", name=name, detail=detail, path=part
                 )
     return MigrationError("migration_failed", name=name, folder=parent, detail=detail)
+
+
+def _not_registered(
+    exc: BaseException, name: str, folder: Path, data_dir: Path
+) -> MigrationError:
+    """The refusal once the project's folder is in place and the list does not name it."""
+    detail = str(exc)
+    if isinstance(exc, RegistryBusy) or (
+        isinstance(exc, sqlite3.OperationalError) and "locked" in detail.lower()
+    ):
+        code = "migration_unregistered_busy"
+        detail = getattr(exc, "detail", None) or detail
+    elif _database_full(exc) or getattr(exc, "errno", None) in (
+        errno.ENOSPC,
+        errno.EDQUOT,
+    ):
+        code = "migration_unregistered_full"
+    else:
+        code = "migration_unregistered"
+    return MigrationError(code, name=name, folder=folder, detail=detail, data=data_dir)
+
+
+def _hashed(digest: tuple[object, ...]) -> str:
+    """One string for :meth:`LegacyReader.digest`, as a marker keeps it."""
+    text = json.dumps(digest, ensure_ascii=True, separators=(",", ":"))
+    return "sha256:" + hashlib.sha256(text.encode()).hexdigest()
 
 
 def _classify(
