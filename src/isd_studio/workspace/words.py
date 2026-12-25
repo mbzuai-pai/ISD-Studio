@@ -99,6 +99,8 @@ SENTENCES: Final[dict[str, str]] = {
     "list of projects. Close that program, then try again.",
     "project_busy": "Project {project_id} was not opened: another program is using version "
     "1.0's data. Nothing was changed. Close that program, then use the project again.",
+    "studio_closing": "Studio is closing and opens no project now; ask again once it has "
+    "started again.",
     # A newer Studio's folder
     "newer_folder": "{folder} was saved by a newer version of Studio. Update Studio, then open "
     "it again. Nothing was changed.",

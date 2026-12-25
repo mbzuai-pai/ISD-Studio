@@ -31,7 +31,11 @@ from isd_studio.workspace import datafiles, v1
 from isd_studio.workspace import projects as projects_module
 from isd_studio.workspace.content import LOCAL, Content, ProjectsFolderError
 from isd_studio.workspace.lock import NotOwner
-from isd_studio.workspace.projects import Projects, ProjectsFolderMissing
+from isd_studio.workspace.projects import (
+    ProjectError,
+    Projects,
+    ProjectsFolderMissing,
+)
 from isd_studio.workspace.registry import Registry
 from isd_studio.workspace.store import StoreReadOnly, Transaction
 from isd_workspace_protocol import Revision, parse_ref
@@ -1145,3 +1149,34 @@ def test_a_read_is_asked_twice_and_no_more_and_a_write_once(
     with pytest.raises(StoreReadOnly) as refused:
         content.import_dataset(1, filename="b.csv", text=CSV)
     assert refused.value.code == "closed" and looks == [1]
+
+
+@EACH_READ
+def test_a_read_that_a_shutdown_overtakes_opens_nothing_again(
+    content: Content,
+    private_data_directory: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    read: Callable[[Content], object],
+) -> None:
+    a_project_with_a_dataset_and_an_artifact(content, tmp_path)
+    looks = after_the_first_open(monkeypatch, lambda self, _: self.shutdown())
+    with pytest.raises(ProjectError) as refused:
+        read(content)
+    assert refused.value.code == "studio_closing" and looks == [1]
+    other = Projects(private_data_directory)
+    try:
+        assert other.get(1).owner
+    finally:
+        other.close()
+
+
+def test_a_project_of_version_1_is_not_migrated_after_a_shutdown(
+    content: Content, tmp_path: Path, parent: Path
+) -> None:
+    data = build_v1(content.projects.data_dir, tmp_path / "outside")
+    content.shutdown()
+    with pytest.raises(ProjectError) as refused:
+        content.project(data.ids["alpha"])
+    assert refused.value.code == "studio_closing"
+    assert list(parent.iterdir()) == []

@@ -650,6 +650,7 @@ class Projects:
         self._live: dict[int, Project] = {}
         self._lock = threading.RLock()
         self._migrator: Migrator | None = None
+        self._shut_down = False
 
     # The projects.* operations ---------------------------------------------------------
 
@@ -787,6 +788,7 @@ class Projects:
         into a folder (see ``migrate.py``), and every later use opens that folder.
         Listing projects does not migrate them, and ``get`` does not either.
         """
+        self._require_running()  # nothing is migrated for a service that has stopped
         migrated = None
         try:
             unregistered = (
@@ -1017,6 +1019,18 @@ class Projects:
         identity.acquire(port=self.port)
         return identity
 
+    def shutdown(self) -> None:
+        """Close every open project for good, as a service that stops does: nothing is
+        opened afterwards. :meth:`close` releases the projects and a later call opens them
+        again, which a request that is still on a thread would do behind the service."""
+        with self._lock:
+            self._shut_down = True
+            self.close()
+
+    def _require_running(self) -> None:
+        if self._shut_down:
+            raise ProjectError("studio_closing")
+
     def _close_live(self, project_id: int) -> None:
         project = self._live.pop(project_id, None)
         if project is not None:
@@ -1032,6 +1046,7 @@ class Projects:
     def _open(
         self, folder: Path, name: str | None, hazards: list[Hazard] | None = None
     ) -> Project:
+        self._require_running()  # under the lock that ``shutdown`` takes
         try:
             return self._open_folder(folder, name, hazards)
         except ProjectFileError as exc:

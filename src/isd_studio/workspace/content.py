@@ -118,6 +118,10 @@ class Content:
         """Checkpoint every open project and release its lock."""
         self.projects.close()
 
+    def shutdown(self) -> None:
+        """:meth:`close`, for good: no project is opened afterwards."""
+        self.projects.shutdown()
+
     # Opening -------------------------------------------------------------------------
 
     def _open(self, project_id: int, *, unknown: str | None = None) -> Project:
