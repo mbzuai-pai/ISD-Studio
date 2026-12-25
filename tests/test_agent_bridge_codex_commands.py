@@ -683,6 +683,40 @@ async def test_a_network_request_says_its_host_and_whether_the_command_runs_agai
         cleanup(fake)
 
 
+# -- a request about input for a command that runs
+
+
+@scenario
+@POSIX_ONLY
+@pytest.mark.parametrize("how", ["denied", "unanswered", "denied, then closed"])
+async def test_a_request_to_type_into_a_command_leaves_it_a_running_one(
+    tmp_path: Path, how: str
+) -> None:
+    fake, adapter, info, stream = await opened(tmp_path)
+    try:
+        step: dict[str, object] = {"asks_stdin": True, "ends_on_interrupt": True}
+        await running_command(fake, stream, info.session_id, **step)
+        request = await stream.kind("approval.requested")
+        if how != "unanswered":
+            answer = ApprovalReply(
+                approval_id=request.data["approval_id"], option="deny"
+            )
+            await adapter.reply(answer)
+            await wait_until(lambda: bool(fake.events("answered")), what="the answer")
+        if how != "denied, then closed":
+            await adapter.interrupt(info.session_id)
+            await stream.kind("turn.ended")
+        await closed(fake, info.session_id, stream)
+        (told,) = ends(stream)
+        assert (told.data["status"], told.data["ended_by"]) == ("stopped", "studio")
+        child = int(fake.events("command")[0]["pid"])
+        await wait_until(lambda: not process_is_alive(child), what="the command's end")
+    finally:
+        with contextlib.suppress(AdapterError):
+            await adapter.close(info.session_id)
+        cleanup(fake)
+
+
 # -- a stop that failed, and a process that then ends by itself
 
 

@@ -1923,11 +1923,14 @@ def _title(kind: ApprovalKind, params: Json, item: "_Item | None") -> str:
 def _asks_to_start(request: ApprovalRequest) -> bool:
     """Whether its item starts only if the request is allowed.
 
-    A request with ``networkApprovalContext`` is about a host that a command tried to
-    reach, so the command has started: neither leaving the request open nor refusing it
-    means that the command never ran.
+    Two kinds of request are about a command that has started: one with
+    ``networkApprovalContext``, about a host that the command tried to reach, and one with
+    an ``approvalId``, about input typed into the command (``write_stdin``) or about a
+    sub-command of it. Neither leaving such a request open nor refusing it means that the
+    command never ran (ADR 0007, point 6).
     """
-    return request.detail.get("network") is None
+    params = request.raw.get("params") or {}
+    return request.detail.get("network") is None and not params.get("approvalId")
 
 
 def _detail(kind: ApprovalKind, params: Json, item: "_Item | None") -> Json:
