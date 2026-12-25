@@ -14,7 +14,9 @@ import signal
 import subprocess
 import sys
 import textwrap
+import threading
 import time
+import weakref
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -176,6 +178,29 @@ async def test_the_layer_closes_its_ends_of_the_pipes_when_they_end(
             and bool(popen.stdin and popen.stdin.closed)
         ),
         what="the pipes' close",
+    )
+
+
+@scenario
+async def test_a_runtime_that_has_ended_keeps_none_of_its_threads(
+    tmp_path: Path, cleanup: Cleanup
+) -> None:
+    # From Python 3.13 a thread object that is kept keeps its stack too, and a service
+    # that runs for weeks starts many runtimes. Nothing here asks a thread is_alive(),
+    # which would give the stack back and hide the fault.
+    before = set(threading.enumerate())
+    fake = await start_fake(tmp_path, cleanup)
+    threads = [
+        weakref.ref(thread)
+        for thread in set(threading.enumerate()) - before
+        if thread.name.startswith(("isd-out-", "isd-err-", "isd-in-", "isd-wait-"))
+    ]
+    assert len(threads) == 4
+    await fake.process.stop()
+    assert await fake.process.output_ended()
+    # the runtime's object is still here; its threads are not
+    await wait_until(
+        lambda: all(thread() is None for thread in threads), what="the threads' end"
     )
 
 
