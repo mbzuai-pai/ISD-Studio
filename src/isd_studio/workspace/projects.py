@@ -192,6 +192,33 @@ class ProjectMissing(ProjectError):
         self.entry = entry
 
 
+class ProjectsFolderMissing(ProjectError):
+    """The folder chosen for projects is not there."""
+
+
+def ready_projects_folder(parent: Path, *, name: str, make: bool) -> None:
+    """Have the folder for projects ready for the project ``name``.
+
+    ``make`` says that ``parent`` is Studio's default folder, which is made when it is not
+    there. A folder that was chosen is never made: when it is missing, its drive may not be
+    connected, and a folder made in its place would be a second, empty one
+    (:class:`ProjectsFolderMissing`). A path that is there and is no folder raises
+    :class:`OSError`.
+    """
+    if not make:
+        try:
+            parent.stat()
+        except FileNotFoundError:
+            raise ProjectsFolderMissing(
+                "projects_folder_missing", name=name, folder=parent
+            ) from None
+        except OSError:
+            pass  # a file in the way, or a folder that may not be looked into: said below
+        if parent.is_dir():
+            return
+    parent.mkdir(parents=True, exist_ok=True)
+
+
 def _visible(text: str) -> bool:
     """Whether ``text`` has a character that a person can see: not a space, a control or a
     format character (``U+200B`` and its kind make a name that looks blank)."""
@@ -761,19 +788,15 @@ class Projects:
         if project_id not in self._live and self.registry.entry(project_id) is None:
             # No lock of this object is held: migrating one project can take a while, and
             # the migration's own lock keeps two callers from building it twice.
-            migrated = self._migration().migrate(project_id, self.migration_parent())
+            migrated = self._migration().migrate(
+                project_id,
+                self.migration_parent(),
+                make_parent=self.registry.migration_parent() is None,
+            )
         project = self.get(project_id)
         if migrated is not None and migrated.created:
             project.events.append("migrated")
-            project.warnings.extend(
-                Notice(
-                    "migration_warning",
-                    name=project.entry.name,
-                    folder=project.folder,
-                    text=warning,
-                )
-                for warning in migrated.warnings
-            )
+            project.warnings.extend(migrated.warnings)
         return project
 
     def migration_parent(self) -> Path:

@@ -72,7 +72,10 @@ def v1(private_data_directory: Path, tmp_path: Path) -> V1Data:
 
 @pytest.fixture
 def parent(tmp_path: Path) -> Path:
-    return tmp_path / "Projects"
+    """The folder the person chose for their projects, which is there."""
+    folder = tmp_path / "Projects"
+    folder.mkdir()
+    return folder
 
 
 def rows(folder: Path, sql: str, *args: object) -> list[sqlite3.Row]:
@@ -212,10 +215,7 @@ def test_experiments_and_artifacts_keep_their_ids_and_files_are_copied(
         None,
     )
     assert v1.paths["elsewhere"].exists()  # never moved
-    assert (
-        sorted(done.warnings) == sorted(w for w in done.warnings if "is missing" in w)
-        and len(done.warnings) == 2
-    )
+    assert [w.code for w in done.warnings] == ["migration_artifact_missing"] * 2
     assert not (folder / "results" / "probe-gone.json").exists()
 
 
@@ -262,15 +262,20 @@ def test_a_job_that_is_still_running_in_a_live_service_is_waited_for(
     record(v1.data_dir, 43310, workspace=service_secret.WORKSPACE_GENERATION)
     with closing(sqlite3.connect(v1.jobs_db)) as db, db:
         db.execute("UPDATE jobs SET owner = ? WHERE status = 'running'", (os.getpid(),))
-    with pytest.raises(
-        JobStillRunning, match=r"job 3 \(models.train_probe\) is still running"
-    ):
+    with pytest.raises(JobStillRunning) as waiting:
         migrate(v1, parent)
+    assert waiting.value.code == "migration_job_running"
+    assert (waiting.value.fields["job"], waiting.value.fields["status"]) == (
+        3,
+        "running",
+    )
+    assert waiting.value.detail == "job 3 (models.train_probe) is running"
     nothing_was_made(v1, parent)
     with closing(sqlite3.connect(v1.jobs_db)) as db, db:  # a queued one as well
         db.execute("UPDATE jobs SET status = 'queued' WHERE status = 'running'")
-    with pytest.raises(JobStillRunning, match="still queued"):
+    with pytest.raises(JobStillRunning) as waiting:
         migrate(v1, parent)
+    assert waiting.value.fields["status"] == "queued"
     with closing(sqlite3.connect(v1.jobs_db)) as db, db:
         db.execute(
             "UPDATE jobs SET status = 'succeeded' WHERE owner = ?", (os.getpid(),)
@@ -309,8 +314,8 @@ def test_a_job_that_appears_after_the_look_at_the_jobs_is_not_copied_as_failed(
     real = Migrator._refuse_while_a_job_runs
     looks: list[int] = []
 
-    def look_then_a_job_starts(self: Migrator, project_id: int) -> None:
-        real(self, project_id)
+    def look_then_a_job_starts(self: Migrator, project_id: int, name: str) -> None:
+        real(self, project_id, name)
         looks.append(project_id)
         if len(looks) == 1:
             with closing(sqlite3.connect(v1.jobs_db)) as db, db:
@@ -320,8 +325,9 @@ def test_a_job_that_appears_after_the_look_at_the_jobs_is_not_copied_as_failed(
                 )
 
     monkeypatch.setattr(Migrator, "_refuse_while_a_job_runs", look_then_a_job_starts)
-    with pytest.raises(JobStillRunning, match="job 1 "):
+    with pytest.raises(JobStillRunning) as waiting:
         migrate(v1, parent)
+    assert waiting.value.fields["job"] == 1
     nothing_was_made(v1, parent)
 
 
@@ -426,7 +432,7 @@ def test_a_second_call_finds_the_project_registered(v1: V1Data, parent: Path) ->
 def test_a_project_version_1_does_not_have_is_unknown(v1: V1Data, parent: Path) -> None:
     with pytest.raises(UnknownProject):
         Migrator(v1.data_dir).migrate(99, parent)
-    assert not parent.exists()
+    assert folders(parent) == []
 
 
 # Names --------------------------------------------------------------------------------
@@ -512,8 +518,9 @@ def test_a_link_in_the_artifact_folder_is_not_followed(
         not (results / "link.txt").exists() and not (results / "linked-folder").exists()
     )
     assert not list(done.entry.folder.rglob("private.txt"))
-    assert any("link.txt" in w and "link" in w for w in done.warnings)
-    assert any("linked-folder" in w for w in done.warnings)
+    links = [w for w in done.warnings if w.code == "migration_link_not_copied"]
+    assert any("link.txt" in w for w in links)
+    assert any("linked-folder" in w for w in links)
 
 
 def test_an_unreadable_file_is_missing_not_a_failure(v1: V1Data, parent: Path) -> None:
@@ -526,7 +533,10 @@ def test_an_unreadable_file_is_missing_not_a_failure(v1: V1Data, parent: Path) -
         v1.paths["probe"].chmod(0o600)
     by_name = {a["name"]: a for a in rows(done.entry.folder, "SELECT * FROM artifacts")}
     assert (by_name["probe"]["state"], by_name["probe"]["hash"]) == ("missing", None)
-    assert any("probe-xyz.json" in w for w in done.warnings)
+    assert any(
+        w.code == "migration_file_unreadable" and "probe-xyz.json" in w
+        for w in done.warnings
+    )
     assert not (done.entry.folder / "results" / "probe-xyz.json").exists()
 
 
@@ -539,8 +549,9 @@ def test_data_that_cannot_be_put_into_the_project_stops_the_migration(
             (v1.ids["beta_set"], v1.ids["experiment"]),
         )
     dump = v1_dump(v1.data_dir)
-    with pytest.raises(MigrationError, match="Experiment .* uses dataset"):
+    with pytest.raises(MigrationError) as refused:
         migrate(v1, parent)
+    assert refused.value.code == "migration_dataset_missing"
     assert [p for p in parent.iterdir()] == [] and Registry(v1.data_dir).entry(
         v1.ids["alpha"]
     ) is None
@@ -593,8 +604,9 @@ def test_a_folder_that_does_not_read_back_is_not_registered(
         if step == "renamed":
             spoil(parent / "Alpha")
 
-    with pytest.raises(MigrationError, match="does not read back"):
+    with pytest.raises(MigrationError) as refused:
         migrate(v1, parent, hook=hook)
+    assert refused.value.code == "migration_not_read_back"
     assert Registry(v1.data_dir).entry(v1.ids["alpha"]) is None
     assert (parent / "Alpha" / ".isd").is_dir()  # left as it is, not removed
     done = migrate(v1, parent)  # the next use
@@ -748,23 +760,24 @@ def test_a_running_version_1_service_stops_the_migration(
     v1: V1Data, parent: Path
 ) -> None:
     record(v1.data_dir, 43201)  # no generation field: version 1.0 wrote this
-    with pytest.raises(ServiceRunning, match="version 1.0") as raised:
+    with pytest.raises(ServiceRunning) as raised:
         migrate(v1, parent)
-    message = str(raised.value)
-    assert str(v1.data_dir / "run" / "service-43201.json") in message
-    assert "can be deleted" in message
-    assert not parent.exists() and Registry(v1.data_dir).entry(v1.ids["alpha"]) is None
+    assert raised.value.code == "migration_v1_running"
+    assert str(v1.data_dir / "run" / "service-43201.json") in str(raised.value)
+    assert (
+        folders(parent) == [] and Registry(v1.data_dir).entry(v1.ids["alpha"]) is None
+    )
 
 
 def test_a_record_that_cannot_be_understood_stops_it_too(
     v1: V1Data, parent: Path
 ) -> None:
     record(v1.data_dir, 43202).write_bytes(b"not json")
-    with pytest.raises(ServiceRunning, match="service-43202.json") as raised:
+    with pytest.raises(ServiceRunning) as raised:
         migrate(v1, parent)
-    message = str(raised.value)
-    assert str(v1.data_dir / "run" / "service-43202.json") in message  # which file
-    assert "cannot be read" in message and "can be deleted" in message  # and what to do
+    assert raised.value.code == "migration_record_unreadable"
+    record_named = str(v1.data_dir / "run" / "service-43202.json")
+    assert record_named in str(raised.value)  # which file
 
 
 def test_a_service_of_this_version_does_not(v1: V1Data, parent: Path) -> None:
@@ -801,9 +814,10 @@ def test_the_services_of_another_data_directory_are_not_asked(
     Registry(other).entries()  # makes its database
     with closing(sqlite3.connect(other / "workspace.sqlite3")) as db, db:
         db.execute("INSERT INTO projects(id, name) VALUES (1, 'Elsewhere')")
-    with pytest.raises(MigrationError, match="Cannot tell which services"):
+    with pytest.raises(MigrationError) as refused:
         Migrator(other).migrate(1, parent)
-    assert not parent.exists()
+    assert refused.value.code == "migration_services_unknown"
+    assert folders(parent) == []
 
 
 # Failure at every step ------------------------------------------------------------------
@@ -920,7 +934,6 @@ def test_a_folder_a_crash_left_between_the_rename_and_the_row_is_registered_not_
 def test_a_temporary_folder_of_another_project_or_made_by_someone_else_is_left_alone(
     v1: V1Data, parent: Path
 ) -> None:
-    parent.mkdir()
     mine = installation_id(v1.data_dir)
     other = parent / temporary_name(mine, v1.ids["beta"], "0123456789ab")
     other.mkdir()
@@ -1025,14 +1038,16 @@ def test_the_first_use_migrates_into_the_folder_the_person_chose_and_later_ones_
         assert [
             e.project_id for e in projects.entries()
         ] == []  # listing migrates nothing
-        assert not parent.exists()
+        assert folders(parent) == []
         project = projects.use(v1.ids["alpha"])
         assert project.owner and project.events == ["migrated"]
         assert project.folder == (parent / "Alpha").resolve() and folders(parent) == [
             "Alpha"
         ]
-        assert [w.code for w in project.warnings] == ["migration_warning"] * 2
-        assert all("is missing" in w for w in project.warnings)  # the two artifacts
+        codes = [w.code for w in project.warnings]  # the two artifacts
+        assert codes == ["migration_artifact_missing"] * 2
+        assert {w.folder for w in project.warnings} == {project.folder}
+        assert all("'Alpha'" in w for w in project.warnings)
         again = projects.use(v1.ids["alpha"])
         assert again is project and again.events == ["migrated"]
         assert [e.project_id for e in projects.entries()] == [v1.ids["alpha"]]
@@ -1047,17 +1062,86 @@ def test_the_first_use_migrates_into_the_folder_the_person_chose_and_later_ones_
 
 
 def test_without_a_chosen_folder_the_projects_folder_of_the_home_folder_is_used(
-    v1: V1Data, parent: Path, monkeypatch: pytest.MonkeyPatch
+    v1: V1Data, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The default folder is Studio's to make, at the first project that goes into it."""
     from isd_studio.workspace.projects import Projects
 
-    monkeypatch.setattr("isd_studio.paths.default_projects_directory", lambda: parent)
+    default = tmp_path / "home" / "ISD Studio Projects"  # not there yet
+    monkeypatch.setattr("isd_studio.paths.default_projects_directory", lambda: default)
     projects = Projects(v1.data_dir)
     try:
-        assert projects.migration_parent() == parent
-        assert projects.use(v1.ids["beta"]).folder.parent == parent.resolve()
+        assert projects.migration_parent() == default
+        assert projects.use(v1.ids["beta"]).folder.parent == default.resolve()
     finally:
         projects.close()
+
+
+def test_a_chosen_folder_that_is_not_there_is_not_made(
+    v1: V1Data, tmp_path: Path
+) -> None:
+    """Its drive may not be connected: a folder made in its place would be a second, empty
+    one, on another disk, with the person's project in it."""
+    from isd_studio.workspace.projects import Projects, ProjectsFolderMissing
+
+    chosen = tmp_path / "drive" / "Projects"
+    Registry(v1.data_dir).set_migration_parent(chosen)
+    projects = Projects(v1.data_dir)
+    try:
+        with pytest.raises(ProjectsFolderMissing) as refused:
+            projects.use(v1.ids["alpha"])
+        error = refused.value
+        assert (error.code, error.name, error.folder) == (
+            "projects_folder_missing",
+            "Alpha",
+            chosen.resolve(),
+        )
+        assert str(chosen.resolve()) in str(error)
+        assert not chosen.parent.exists()
+        nothing_was_made(v1, chosen)
+        chosen.mkdir(parents=True)  # the drive is connected again
+        assert projects.use(v1.ids["alpha"]).folder.parent == chosen.resolve()
+    finally:
+        projects.close()
+
+
+def test_a_link_to_a_folder_that_is_not_there_is_not_made_either(
+    v1: V1Data, tmp_path: Path
+) -> None:
+    from isd_studio.workspace.projects import ProjectsFolderMissing
+
+    link = tmp_path / "Projects-on-the-drive"
+    link.symlink_to(tmp_path / "drive" / "Projects", target_is_directory=True)
+    with pytest.raises(ProjectsFolderMissing):
+        migrate(v1, link)
+    assert not (tmp_path / "drive").exists()
+
+
+def test_a_folder_that_was_named_is_made_only_when_it_is_the_default(
+    v1: V1Data, tmp_path: Path
+) -> None:
+    from isd_studio.workspace.projects import ProjectsFolderMissing
+
+    folder = tmp_path / "not yet" / "ISD Studio Projects"
+    with pytest.raises(ProjectsFolderMissing):
+        migrate(v1, folder)
+    assert not folder.parent.exists()
+    migrator = Migrator(v1.data_dir)
+    done = migrator.migrate(v1.ids["alpha"], folder, make_parent=True)
+    assert done.entry.folder.parent == folder.resolve()
+
+
+@pytest.mark.parametrize("below", [(), ("deeper",)])
+def test_a_file_where_the_folder_for_projects_is_needed_is_named(
+    v1: V1Data, tmp_path: Path, below: tuple[str, ...]
+) -> None:
+    blocker = tmp_path / "blocker"
+    blocker.write_text("not a folder")
+    with pytest.raises(MigrationError) as refused:
+        migrate(v1, blocker.joinpath(*below))
+    assert refused.value.code == "migration_folder_is_a_file"
+    assert str(blocker) in str(refused.value)
+    assert Registry(v1.data_dir).entry(v1.ids["alpha"]) is None
 
 
 def test_a_test_that_names_no_folder_cannot_reach_the_real_one(v1: V1Data) -> None:
@@ -1084,7 +1168,7 @@ def test_get_does_not_migrate_and_an_unknown_integer_is_unknown(
             projects.get(v1.ids["alpha"])  # part A's meaning: registered projects only
         with pytest.raises(UnknownProject):
             projects.use(99)
-        assert not parent.exists()
+        assert folders(parent) == []
         entry = projects.use(v1.ids["alpha"]).entry
         projects.forget(entry.project_id)
         with pytest.raises(UnknownProject):
@@ -1110,7 +1194,7 @@ def test_a_version_1_service_stops_the_first_use_with_nothing_changed(
             projects.use(v1.ids["alpha"])
     finally:
         projects.close()
-    assert not parent.exists()
+    assert folders(parent) == []
 
 
 @pytest.mark.skipif(os.name == "nt", reason="the POSIX lock")
@@ -1124,8 +1208,10 @@ def test_a_data_directory_without_locks_is_a_migration_error_and_changes_nothing
         raise OSError(code, os.strerror(code))
 
     monkeypatch.setattr(fcntl, "flock", refuse)
-    with pytest.raises(MigrationError, match=os.strerror(code)):
+    with pytest.raises(MigrationError) as refused:
         migrate(v1, parent)
+    assert refused.value.code == "migration_no_locks"
+    assert os.strerror(code) in (refused.value.detail or "")
     assert folders(parent) == []
     assert Registry(v1.data_dir).entry(v1.ids["alpha"]) is None
 
@@ -1263,17 +1349,17 @@ def nothing_was_made(v1: V1Data, parent: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "code, words",
+    "code, said",
     [
-        (errno.ENOSPC, "no room left"),
-        (errno.EDQUOT, "no room left"),
-        (errno.EROFS, "cannot be written"),
-        (errno.EACCES, "cannot be written"),
-        (errno.EIO, "Input/output error"),
+        (errno.ENOSPC, "migration_no_space"),
+        (errno.EDQUOT, "migration_no_space"),
+        (errno.EROFS, "migration_unwritable"),
+        (errno.EACCES, "migration_unwritable"),
+        (errno.EIO, "migration_failed"),
     ],
 )
 def test_a_target_that_cannot_be_written_stops_the_migration_and_leaves_nothing(
-    v1: V1Data, parent: Path, monkeypatch: pytest.MonkeyPatch, code: int, words: str
+    v1: V1Data, parent: Path, monkeypatch: pytest.MonkeyPatch, code: int, said: str
 ) -> None:
     """Before: the error was a warning and the file an artifact marked ``missing``, for the
     third file and for every file after it, and a project with no probes was registered."""
@@ -1292,9 +1378,11 @@ def test_a_target_that_cannot_be_written_stops_the_migration_and_leaves_nothing(
 
     with monkeypatch.context() as patch:
         patch.setattr(migrate_module, "_copy_hashed", third_fails)
-        with pytest.raises(MigrationError, match=words) as raised:
+        with pytest.raises(MigrationError) as raised:
             migrate(v1, parent)
-    assert str(v1.ids["alpha"]) in str(raised.value)
+    assert (raised.value.code, raised.value.name) == (said, "Alpha")
+    assert os.strerror(code) in (raised.value.detail or "")
+    assert os.strerror(code) not in str(raised.value)  # not for the person
     assert isinstance(raised.value.__cause__, OSError)
     assert len(calls) == 3  # it stopped: the files after the third were not tried
     nothing_was_made(v1, parent)
@@ -1322,15 +1410,14 @@ def test_a_disk_that_cannot_take_the_private_copy_is_the_same_error(
 
     with monkeypatch.context() as patch:
         patch.setattr(sqlite3, "connect", connect)
-        with pytest.raises(MigrationError, match="no room left") as raised:
+        with pytest.raises(MigrationError) as raised:
             migrate(v1, parent)
     assert isinstance(raised.value.__cause__, OSError)
     nothing_was_made(v1, parent)
     # The private copy is on the data folder's disk. Before: the advice was to free space
     # for, or to move, the projects, and neither helps.
-    message = str(raised.value)
-    assert f"disk of Studio's data folder, {v1.data_dir}" in message
-    assert "choose another folder" not in message
+    assert raised.value.code == "migration_data_full"
+    assert f"holds {v1.data_dir}," in str(raised.value)
 
 
 def a_full_database() -> sqlite3.OperationalError:
@@ -1355,11 +1442,11 @@ def test_the_new_store_filling_its_disk_names_the_projects_disk(
 
     with monkeypatch.context() as patch:
         patch.setattr(migrate_module, "_write_dataset", fill)
-        with pytest.raises(MigrationError, match="no room left") as raised:
+        with pytest.raises(MigrationError) as raised:
             migrate(v1, parent)
+    assert raised.value.code == "migration_no_space"
     message = str(raised.value)
-    assert f"Free some space on the disk of {parent.resolve()}" in message
-    assert str(v1.data_dir) not in message
+    assert str(parent.resolve()) in message and str(v1.data_dir) not in message
     assert isinstance(raised.value.__cause__, OSError)
     nothing_was_made(v1, parent)
 
@@ -1372,11 +1459,10 @@ def test_a_registry_that_cannot_grow_names_the_data_folders_disk(
 
     with monkeypatch.context() as patch:
         patch.setattr(Registry, "adopt", full)
-        with pytest.raises(MigrationError, match="no room left") as raised:
+        with pytest.raises(MigrationError) as raised:
             migrate(v1, parent)
-    message = str(raised.value)
-    assert f"disk of Studio's data folder, {v1.data_dir}" in message
-    assert "choose another folder" not in message
+    assert raised.value.code == "migration_data_full"
+    assert f"holds {v1.data_dir}," in str(raised.value)
     assert migrate(v1, parent).created  # the finished folder is registered
 
 
@@ -1392,10 +1478,10 @@ def test_a_folder_with_too_little_room_is_refused_before_anything_is_written(
 
     with monkeypatch.context() as patch:
         patch.setattr(shutil, "disk_usage", disk_usage)
-        with pytest.raises(
-            MigrationError, match=r"needs about .* of free space in .*Projects"
-        ):
+        with pytest.raises(MigrationError) as refused:
             migrate(v1, parent)
+    assert refused.value.code == "migration_needs_room"
+    assert refused.value.folder == parent.resolve()
     assert asked and asked[0].parent == parent.resolve()
     nothing_was_made(v1, parent)
     assert migrate(v1, parent).created
@@ -1413,8 +1499,9 @@ def test_the_room_check_counts_the_artifacts(
 
     with monkeypatch.context() as patch:
         patch.setattr(shutil, "disk_usage", disk_usage)
-        with pytest.raises(MigrationError, match="needs about"):
+        with pytest.raises(MigrationError) as refused:
             migrate(v1, parent)
+    assert refused.value.code == "migration_needs_room"
     nothing_was_made(v1, parent)
     big.unlink()
     with monkeypatch.context() as patch:
@@ -1450,7 +1537,10 @@ def test_a_file_that_cannot_be_read_is_still_only_a_warning(
     with monkeypatch.context() as patch:
         patch.setattr(Path, "open", open_)
         done = migrate(v1, parent)
-    assert any("extra-1.bin could not be read" in w for w in done.warnings)
+    assert any(
+        w.code == "migration_file_unreadable" and "extra-1.bin" in w
+        for w in done.warnings
+    )
     results = done.entry.folder / "results"
     assert (results / "extra-0.bin").is_file() and (results / "extra-2.bin").is_file()
     assert not (results / "extra-1.bin").exists()  # nothing half-copied is left
@@ -1471,7 +1561,9 @@ def test_a_folder_of_version_1_that_cannot_be_listed_is_a_warning(
         done = migrate(v1, parent)
     finally:
         hidden.chmod(0o700)
-    assert any("closed could not be listed" in w for w in done.warnings)
+    assert any(
+        w.code == "migration_not_listed" and "closed" in w for w in done.warnings
+    )
 
 
 # Two data folders of one account, one parent --------------------------------------------
@@ -1538,7 +1630,6 @@ def test_two_data_folders_migrating_into_one_parent_do_not_take_each_others_fold
 def test_a_temporary_folder_of_another_installation_is_neither_removed_nor_mentioned(
     v1: V1Data, parent: Path
 ) -> None:
-    parent.mkdir()
     foreign = parent / temporary_name(
         "ffffffff-aaaa-bbbb-cccc-000000000000", v1.ids["alpha"], "0123456789ab"
     )
@@ -1557,7 +1648,6 @@ def test_a_temporary_folder_of_another_installation_is_neither_removed_nor_menti
 def test_a_marker_of_another_installation_in_a_folder_with_this_ones_name_is_left_alone(
     v1: V1Data, parent: Path
 ) -> None:
-    parent.mkdir()
     name = temporary_name(installation_id(v1.data_dir), v1.ids["alpha"], "0123456789ab")
     folder = parent / name
     (folder / ".isd").mkdir(parents=True)
@@ -1567,14 +1657,14 @@ def test_a_marker_of_another_installation_in_a_folder_with_this_ones_name_is_lef
     (folder / "data.csv").write_text("theirs")
     done = migrate(v1, parent)
     assert (folder / "data.csv").read_text() == "theirs"
-    assert any(name in w and "could not be recognised" in w for w in done.warnings)
+    assert any(w.code == "migration_left_alone" and name in w for w in done.warnings)
 
 
 # A kill at any point leaves a folder that is recognised ----------------------------------
 
 
 def folder_value(data: Path) -> str:
-    return migrate_module._data_folder_value(data, 5.0)
+    return migrate_module._data_folder_value(data, 5.0, "Alpha")
 
 
 def leftover(v1: V1Data, parent: Path, state: str) -> Path:
@@ -1646,7 +1736,7 @@ def test_a_folder_that_holds_something_of_the_persons_is_not_recognised_whatever
     (folder / "notes.txt").write_text("mine")
     done = migrate(v1, parent)
     assert (folder / "notes.txt").read_text() == "mine"
-    assert any("could not be recognised" in w for w in done.warnings)
+    assert any(w.code == "migration_left_alone" for w in done.warnings)
 
 
 KILL_IN_REMOVAL = """
@@ -1737,8 +1827,9 @@ def test_a_folder_inside_the_data_folder_is_refused_before_anything_is_made(
     parent = v1.data_dir / where if where else v1.data_dir
     installation_id(v1.data_dir)  # made by the first Migrator of any data folder
     before = tree_hashes(v1.data_dir)
-    with pytest.raises(MigrationError, match="inside Studio's data folder"):
+    with pytest.raises(MigrationError) as refused:
         migrate(v1, parent)
+    assert refused.value.code == "parent_inside_data"
     assert tree_hashes(v1.data_dir) == before  # not a folder, not a lock file
     assert Registry(v1.data_dir).entry(v1.ids["alpha"]) is None
 
@@ -1787,13 +1878,18 @@ def test_every_error_that_leaves_migrate_is_a_migration_error_with_its_cause(
 
     with monkeypatch.context() as patch:
         patch.setattr(target, name, fail)
-        with pytest.raises(MigrationError, match="was not migrated") as raised:
+        with pytest.raises(MigrationError) as raised:
             migrate(v1, parent)
     assert raised.value.__cause__ is error
-    assert str(v1.ids["alpha"]) in str(raised.value)
-    if where == "the registry's first question":
-        assert "in use by another program" in str(raised.value)
-    else:
+    said = {
+        "the registry's first question": "migration_database_busy",
+        "a registry that is newer": "migration_failed",
+        "the store": "migration_failed",
+        "the folder": "migration_unwritable",
+        "a project file": "identity_damaged",  # its own sentence already
+    }
+    assert raised.value.code == said[where]
+    if where != "the registry's first question":
         nothing_was_made(v1, parent)
 
 
@@ -1893,14 +1989,17 @@ def test_a_wait_for_another_process_that_runs_out_is_its_own_error_and_changes_n
     try:
         assert holder.stdout is not None and holder.stdout.readline().strip() == "held"
         started = time.monotonic()
-        with pytest.raises(MigrationInProgress, match="try again") as raised:
+        with pytest.raises(MigrationInProgress) as raised:
             migrate(v1, parent, wait=0.3)
         assert 0.3 <= time.monotonic() - started < 10
         assert isinstance(
             raised.value, MigrationError
         )  # the routes' 409 still catches it
         assert not isinstance(raised.value, ServiceRunning)
-        assert str(v1.ids["alpha"]) in str(raised.value)
+        assert (raised.value.code, raised.value.name) == (
+            "migration_in_progress",
+            "Alpha",
+        )
         nothing_was_made(v1, parent)
     finally:
         holder.kill()
@@ -2020,8 +2119,10 @@ def test_a_project_that_version_1_never_stops_changing_is_not_migrated(
         if step == "results_copied":
             write_in_version_1(v1, "a dataset", state)
 
-    with pytest.raises(ServiceRunning, match="kept changing .*4 times.*Close it"):
+    with pytest.raises(ServiceRunning) as refused:
         migrate(v1, parent, hook=hook)
+    assert refused.value.code == "migration_v1_writing"
+    assert "(4 times)" in (refused.value.detail or "")
     assert len(builds) == 4  # the first and three more
     nothing_was_made(v1, parent)
 
@@ -2125,8 +2226,9 @@ def test_a_record_stops_it_when_its_service_proves_the_records_secret(
         record(v1.data_dir, port)
         migrator = Migrator(v1.data_dir, answers=service_secret.studio_answers)
         if the_records_own:
-            with pytest.raises(ServiceRunning, match=f"service-{port}.json"):
+            with pytest.raises(ServiceRunning, match=f"service-{port}.json") as raised:
                 migrator.migrate(v1.ids["alpha"], parent)
+            assert raised.value.code == "migration_v1_running"
             nothing_was_made(v1, parent)
         else:
             assert migrator.migrate(v1.ids["alpha"], parent).created
@@ -2142,7 +2244,6 @@ def test_a_record_stops_it_when_its_service_proves_the_records_secret(
 def test_a_temporary_folder_of_another_project_is_left_alone_even_with_a_marker(
     v1: V1Data, parent: Path
 ) -> None:
-    parent.mkdir()
     mine = installation_id(v1.data_dir)
     value = folder_value(v1.data_dir)
 
@@ -2181,7 +2282,8 @@ def test_a_temporary_folder_of_another_project_is_left_alone_even_with_a_marker(
         wrong_name.name in warning for warning in done.warnings
     )  # not looked at
     assert any(
-        wrong_marker.name in w and "could not be recognised" in w for w in done.warnings
+        w.code == "migration_left_alone" and wrong_marker.name in w
+        for w in done.warnings
     )
 
 

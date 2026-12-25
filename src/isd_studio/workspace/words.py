@@ -32,6 +32,9 @@ SENTENCES: Final[dict[str, str]] = {
     "folder first. Nothing was created.",
     "parent_not_writable": "Studio cannot make a folder in {folder}: your account may not "
     "write there. Choose a folder you own. Nothing was created.",
+    "projects_folder_missing": "There is no folder at {folder}, which is where new "
+    "projects go, so nothing was made for '{name}'. Connect the drive it is on, or choose "
+    "another folder for projects.",
     "no_new_folder": "Studio could not make a new folder for '{name}' in {folder}. Choose "
     "another name or place. Nothing was created.",
     "unknown_project": "Studio has no project {project_id} in its list. If you removed it, its "
@@ -134,8 +137,86 @@ SENTENCES: Final[dict[str, str]] = {
     "again.",
     "data_lock_not_a_file": "{path} is not an ordinary file, so it is not Studio's lock "
     "file. Remove it and try again.",
-    # moving a project of version 1.0, in the words of migrate.py
-    "migration_warning": "While Studio moved '{name}' from version 1.0: {text}.",
+    # Moving a project of version 1.0: why it was not moved
+    "migration_in_progress": "Another Studio on this computer is moving projects from "
+    "version 1.0 and has not finished, so '{name}' was not moved. Try again in a moment.",
+    "migration_no_locks": "'{name}' was not moved from version 1.0: the folder that holds "
+    "Studio's own data does not let Studio make sure that no one else is moving it. Nothing "
+    "was changed. Give your account access to that folder, or move it to a local disk.",
+    "migration_v1_writing": "'{name}' was not moved from version 1.0: its data kept changing "
+    "while Studio copied it, so a Studio of version 1.0 is probably still open. Nothing was "
+    "changed. Close it, then use the project again.",
+    "migration_v1_running": "'{name}' was not moved from version 1.0: a Studio of version "
+    "1.0 may be running, and what it writes would not reach the moved project. Nothing was "
+    "changed. Close it, then use the project again. If none is open, delete the file it "
+    "left behind, {path}.",
+    "migration_record_unreadable": "'{name}' was not moved from version 1.0: a Studio may "
+    "be running, and Studio cannot read the file that says which, {path}. Nothing was "
+    "changed. Close any Studio of version 1.0, then use the project again. If none is open, "
+    "delete that file.",
+    "migration_services_unknown": "'{name}' was not moved from version 1.0: Studio cannot "
+    "tell whether a Studio of version 1.0 is using {data}. Nothing was changed. Start "
+    "Studio on that folder, then use the project again.",
+    "migration_job_running": "'{name}' was not moved from version 1.0: its job {job} is "
+    "still {status} in a Studio that is running (process {pid}). Nothing was changed. Use "
+    "the project again when the job has finished.",
+    "migration_needs_room": "'{name}' was not moved from version 1.0: it needs about "
+    "{needed} of free space in {folder}, and {free} is free. Nothing was changed. Free some "
+    "space there, or choose another folder for projects, and use the project again.",
+    "migration_no_space": "'{name}' was not moved from version 1.0: there is no room left "
+    "to write in {folder} (the disk is full or the account's quota is used up). Version "
+    "1.0's data is as it was. Free some space there, or choose another folder for projects, "
+    "and use the project again.",
+    "migration_data_full": "'{name}' was not moved from version 1.0: there is no room left "
+    "for Studio's own data (the disk is full or the account's quota is used up). Version "
+    "1.0's data is as it was. Free some space on the disk that holds {data}, and use the "
+    "project again.",
+    "migration_unwritable": "'{name}' was not moved from version 1.0: Studio may not write "
+    "{path}. Version 1.0's data is as it was. Choose another folder for projects, or give "
+    "your account write access to it.",
+    "migration_data_unwritable": "'{name}' was not moved from version 1.0: Studio may not "
+    "write {path}, in the folder that holds its own data. Version 1.0's data is as it was. "
+    "Give your account write access to it, then use the project again.",
+    "migration_database_busy": "'{name}' was not moved from version 1.0: another program "
+    "has been using Studio's list of projects for too long. Nothing was changed. Try again "
+    "in a moment.",
+    "migration_v1_unreadable": "'{name}' was not moved from version 1.0: Studio could not "
+    "read version 1.0's data, which is left as it is. Close other programs that use it, or "
+    "restore it from a backup, then use the project again.",
+    "migration_dataset_missing": "'{name}' was not moved from version 1.0: its experiment "
+    "{experiment} uses dataset {dataset}, which is not in the project. Nothing was changed. "
+    "Restore version 1.0's data from a backup, then use the project again.",
+    "migration_experiment_missing": "'{name}' was not moved from version 1.0: its artifact "
+    "{artifact} belongs to experiment {experiment}, which is not in the project. Nothing "
+    "was changed. Restore version 1.0's data from a backup, then use the project again.",
+    "migration_not_read_back": "'{name}' was not moved from version 1.0: what Studio had "
+    "just built in {folder} does not read back, so something removed or changed its files. "
+    "That folder was left as it is. Use the project again: Studio finishes the folder if it "
+    "is whole, and otherwise builds another.",
+    "migration_folder_is_a_file": "'{name}' was not moved from version 1.0: {path} is a "
+    "file, where the folder for projects is needed. Version 1.0's data is as it was. Move "
+    "that file aside, or choose another folder for projects, and use the project again.",
+    "migration_failed": "'{name}' was not moved from version 1.0 into {folder}. Version "
+    "1.0's data is as it was. Use the project again; if it fails again, Studio's log has "
+    "the reason.",
+    "parent_inside_data": "{folder} is inside {data}, where Studio keeps its own data. "
+    "Deleting or backing up that folder would delete or leave out your projects, so they "
+    "cannot be kept there. Choose another folder. Nothing was changed.",
+    # Moving a project of version 1.0: what the person is told when it has moved
+    "migration_left_alone": "While moving '{name}' from version 1.0, Studio found {path}, "
+    "could not recognise it as its own, and left it alone.",
+    "migration_artifact_missing": "'{name}' was moved from version 1.0, but the file of "
+    "'{artifact}' was not found at {path}. Nothing was deleted.",
+    "migration_not_a_folder": "'{name}' was moved from version 1.0, but no results were "
+    "copied: {path} is not a folder. It is as it was.",
+    "migration_not_listed": "'{name}' was moved from version 1.0, but Studio could not look "
+    "inside {path}, so nothing in it was copied. It is still there.",
+    "migration_link_not_copied": "'{name}' was moved from version 1.0. {path} is a link, so "
+    "it was not copied. It is still where it was.",
+    "migration_special_not_copied": "'{name}' was moved from version 1.0. {path} is not an "
+    "ordinary file, so it was not copied. It is still where it was.",
+    "migration_file_unreadable": "'{name}' was moved from version 1.0, but Studio could not "
+    "read {path}, so it was not copied. It is still where it was.",
     "isd_not_a_folder": "{folder}/.isd is a link or a file, not a folder. Move it aside and "
     "open the folder again. Nothing was changed.",
     # project.json

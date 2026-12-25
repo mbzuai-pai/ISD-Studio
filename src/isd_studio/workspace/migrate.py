@@ -107,17 +107,18 @@ from isd_studio.workspace.projectfile import (
     read_info,
     write_info,
 )
-from isd_studio.workspace.projects import folder_name
+from isd_studio.workspace.projects import folder_name, ready_projects_folder
 from isd_studio.workspace.registry import (
     Entry,
     Registry,
     RegistryError,
+    RegistryReadOnly,
     UnknownProject,
     inside_data_folder,
     is_studio_database,
-    parent_inside_data_message,
 )
 from isd_studio.workspace.store import ProjectStore, StoreError, Transaction, peek
+from isd_studio.workspace.words import Notice, Said
 
 __all__ = [
     "STEPS",
@@ -181,8 +182,12 @@ def temporary_name(installation: str, project_id: int, token: str) -> str:
     return f".isd-migrating-{installation_tag(installation)}-{project_id}-{token}"
 
 
-class MigrationError(RuntimeError):
-    """A project could not be migrated. Version 1.0's data is as it was."""
+class MigrationError(Said, RuntimeError):
+    """A project could not be migrated. Version 1.0's data is as it was.
+
+    ``code`` says why, and the text is the sentence for the person (``words.py``);
+    ``detail`` is what the system or the data said, for the log.
+    """
 
 
 class MigrationInProgress(MigrationError):
@@ -209,7 +214,7 @@ class Migrated:
     entry: Entry
     created: bool
     """False when the project was already migrated and nothing was built now."""
-    warnings: list[str] = field(default_factory=list)
+    warnings: list[Notice] = field(default_factory=list)
     """What the person should be told: files that were not copied, artifacts that are
     missing. Nothing in them is lost: the files stay in version 1.0's data directory."""
 
@@ -284,19 +289,27 @@ class Migrator:
 
     # Migrating -----------------------------------------------------------------------
 
-    def migrate(self, project_id: int, parent: Path) -> Migrated:
+    def migrate(
+        self, project_id: int, parent: Path, *, make_parent: bool = False
+    ) -> Migrated:
         """Migrate a project into a new folder in ``parent``, or return what was done.
+
+        ``parent`` is there already, unless ``make_parent`` says that it is Studio's default
+        folder, which is made. One that was chosen and is missing raises
+        :class:`~isd_studio.workspace.projects.ProjectsFolderMissing`.
 
         Safe to call again, and from several processes: a second caller waits for the
         first and finds the project registered.
 
-        Whatever goes wrong with the project, the data directory, the registry or the disk
-        leaves as a :class:`MigrationError` with its cause (``__cause__``) and a message that
-        says what to do; an unknown project is :class:`UnknownProject`. An error in the
-        program itself is not caught.
+        Whatever else goes wrong with the project, the data directory, the registry or the
+        disk leaves as a :class:`MigrationError` with its cause (``__cause__``) and a
+        sentence that says what to do; an unknown project is :class:`UnknownProject`. An
+        error in the program itself is not caught.
         """
+        name = ""
         try:
-            return self._run(project_id, parent)
+            name = self.registry.v1_project(project_id) or ""
+            return self._run(project_id, parent, make_parent)
         except (MigrationError, UnknownProject):
             raise
         except (
@@ -308,12 +321,12 @@ class Migrator:
             sqlite3.Error,
             ValueError,
         ) as exc:
-            raise MigrationError(
-                f"Project {project_id} was not migrated: "
-                + _what_failed(exc, parent, self.data_dir)
+            log.warning("Project %s was not migrated", project_id, exc_info=True)
+            raise _refusal(
+                exc, name or f"project {project_id}", parent, self.data_dir
             ) from exc
 
-    def _run(self, project_id: int, parent: Path) -> Migrated:
+    def _run(self, project_id: int, parent: Path, make_parent: bool) -> Migrated:
         existing = self.registry.entry(project_id)
         if existing is not None:
             return Migrated(existing, False)
@@ -322,14 +335,15 @@ class Migrator:
             raise UnknownProject(project_id)
         if inside_data_folder(parent, self.data_dir):
             raise MigrationError(
-                f"Project {project_id} was not migrated: "
-                + parent_inside_data_message(parent, self.data_dir)
+                "parent_inside_data", name=name, folder=parent, data=self.data_dir
             )
-        self._refuse_while_v1_runs()
+        self._refuse_while_v1_runs(name)
         with _process_lock(self.data_dir, project_id):
-            return self._migrate_alone(project_id, name, parent)
+            return self._migrate_alone(project_id, name, parent, make_parent)
 
-    def _migrate_alone(self, project_id: int, name: str, parent: Path) -> Migrated:
+    def _migrate_alone(
+        self, project_id: int, name: str, parent: Path, make_parent: bool
+    ) -> Migrated:
         existing = self.registry.entry(project_id)
         if existing is not None:  # the caller of this process that held the lock did it
             return Migrated(existing, False)
@@ -338,47 +352,53 @@ class Migrator:
             lock.acquire(timeout=self._wait)
         except TimeoutError as exc:
             raise MigrationInProgress(
-                f"Project {project_id} is being migrated by another process and it has "
-                f"not finished in {self._wait:g} seconds: try again in a moment"
-            ) from exc
-        except LockUnavailable as exc:  # the data directory's file system has no locks
-            raise MigrationError(
-                f"Project {project_id} was not migrated: {exc}"
+                "migration_in_progress",
+                name=name,
+                detail=f"waited {self._wait:g} s for {lock.path}",
             ) from exc
         try:
             existing = self.registry.entry(project_id)
             if existing is not None:  # the one that held the lock did it
                 return Migrated(existing, False)
-            self._value = _data_folder_value(self.data_dir, self._wait)
+            self._value = _data_folder_value(self.data_dir, self._wait, name)
             self._step("locked")
-            warnings: list[str] = []
-            return self._migrate(project_id, name, parent.expanduser(), warnings)
+            warnings: list[Notice] = []
+            return self._migrate(
+                project_id, name, parent.expanduser(), make_parent, warnings
+            )
         finally:
             lock.release()
 
     def _migrate(
-        self, project_id: int, name: str, parent: Path, warnings: list[str]
+        self,
+        project_id: int,
+        name: str,
+        parent: Path,
+        make_parent: bool,
+        warnings: list[Notice],
     ) -> Migrated:
         parent = parent.resolve()
-        parent.mkdir(parents=True, exist_ok=True)
+        ready_projects_folder(parent, name=name, make=make_parent)
         self._remove_copies(project_id)
-        self._remove_stale(parent, project_id, warnings)
+        self._remove_stale(parent, project_id, name, warnings)
         self._step("cleaned")
         found = self._complete_folder(parent, project_id, name)
         if found is None:
             made, folder = self._build_and_place(project_id, name, parent, warnings)
             self._step("renamed")
-            _read_back(folder, made.uuid, project_id)
+            _read_back(folder, made.uuid, name)
             found = folder, made.uuid, made.lineage, 1
         folder, project_uuid, lineage, rev = found
         entry = self.registry.adopt(project_id, project_uuid, folder, lineage, rev)
         self._step("registered")
         _drop_marker(folder)  # it has said whose the folder is until the row does
         self._step("marker_removed")
+        for warning in warnings:  # they are about the project, which now has its folder
+            warning.folder = entry.folder
         return Migrated(entry, True, warnings)
 
     def _build_and_place(
-        self, project_id: int, name: str, parent: Path, warnings: list[str]
+        self, project_id: int, name: str, parent: Path, warnings: list[Notice]
     ) -> tuple[_Built, Path]:
         """Build the project in a temporary folder and rename it into place, building again
         (up to ``_REBUILDS`` times) if version 1.0's data changed while it was built.
@@ -393,14 +413,14 @@ class Migrator:
             # The digest first: a job that appears after the next line's look makes
             # what is copied differ from it, and the project is built again.
             before = self.reader.digest(project_id)
-            self._refuse_while_a_job_runs(project_id)
+            self._refuse_while_a_job_runs(project_id, name)
             temp = parent / temporary_name(
                 self.installation, project_id, secrets.token_hex(6)
             )
-            built: list[str] = []
+            built: list[Notice] = []
             try:
                 made = self._build(temp, project_id, name, parent, built)
-                self._refuse_while_v1_runs()  # one may have started while this was built
+                self._refuse_while_v1_runs(name)  # one may have started meanwhile
                 unchanged = self.reader.digest(project_id) == before
                 folder = (
                     self._place(temp, parent, name, project_id) if unchanged else None
@@ -413,16 +433,16 @@ class Migrator:
                 return made, folder
             self._discard(temp, project_id)
         raise ServiceRunning(
-            f"Project {project_id} was not migrated: version 1.0's data kept changing "
-            f"while it was copied ({_REBUILDS + 1} times), so a Studio of version 1.0 is "
-            "probably still writing to it. Close it, then use the project again"
+            "migration_v1_writing",
+            name=name,
+            detail=f"the data kept changing while it was copied ({_REBUILDS + 1} times)",
         )
 
     def _step(self, name: str) -> None:
         if self._hook is not None:
             self._hook(name)
 
-    def _refuse_while_a_job_runs(self, project_id: int) -> None:
+    def _refuse_while_a_job_runs(self, project_id: int, name: str) -> None:
         """A job that is queued or running in a Studio service has no run to be copied into
         yet: it would be frozen as running for good.
 
@@ -438,48 +458,49 @@ class Migrator:
         ]
         if not unfinished:
             return
-        live = {service.pid for service in self._running()}
+        live = {service.pid for service in self._running(name)}
         for job in unfinished:
             if job.owner in live:
                 raise JobStillRunning(
-                    f"Project {project_id} was not migrated: job {job.id} "
-                    f"({job.operation}) is still {job.status}, in the Studio service with "
-                    f"process ID {job.owner}. Use the project again when it has finished"
+                    "migration_job_running",
+                    name=name,
+                    detail=f"job {job.id} ({job.operation}) is {job.status}",
+                    job=job.id,
+                    status=job.status,
+                    pid=job.owner,
                 )
 
     # Version 1.0 services ------------------------------------------------------------
 
-    def _running(self) -> list[RecordedService]:
+    def _running(self, name: str) -> list[RecordedService]:
         """The services that are running on the data folder."""
         if self._services is not None:
             return self._services()
         if data_directory().resolve() != self.data_dir.resolve():
             raise MigrationError(
-                f"Cannot tell which services run on {self.data_dir}: service records are "
-                "read from the data directory of this process"
+                "migration_services_unknown",
+                name=name,
+                detail="service records are read from the data folder of this process",
+                data=self.data_dir,
             )
         return service_secret.running_services(
             self._answers or service_secret.studio_answers
         )
 
-    def _refuse_while_v1_runs(self) -> None:
-        for service in self._running():
+    def _refuse_while_v1_runs(self, name: str) -> None:
+        for service in self._running(name):
             if service.pid is None:
                 # A record that cannot be read, with a Studio answering on its port.
                 raise ServiceRunning(
-                    f"A Studio service may be running on {self.data_dir}: its record, "
-                    f"{self.data_dir / 'run' / service.name}, cannot be read, and a "
-                    "Studio answers on the port it names. If a Studio of version 1.0 is "
-                    "open, close it, then use the project again. If none is open, the "
-                    "record is left over and can be deleted"
+                    "migration_record_unreadable",
+                    name=name,
+                    path=self.data_dir / "run" / service.name,
                 )
             if service.workspace is None:
                 raise ServiceRunning(
-                    f"A Studio service of version 1.0 may be running on {self.data_dir}: "
-                    f"its record is {self.data_dir / 'run' / service.name}. Stop it, then "
-                    "use the project again: it would write results that version 2.0 no "
-                    "longer reads. If none is open, the record is left over and can be "
-                    "deleted"
+                    "migration_v1_running",
+                    name=name,
+                    path=self.data_dir / "run" / service.name,
                 )
 
     # Recognising what an earlier run left --------------------------------------------
@@ -519,7 +540,9 @@ class Migrator:
                 return folder, info.uuid, store.lineage, store.rev
         return None
 
-    def _remove_stale(self, parent: Path, project_id: int, warnings: list[str]) -> None:
+    def _remove_stale(
+        self, parent: Path, project_id: int, name: str, warnings: list[Notice]
+    ) -> None:
         """Remove temporary folders of this project that a crashed run left."""
         for path in sorted(parent.iterdir()):
             found = _TEMPORARY.fullmatch(path.name)
@@ -530,10 +553,7 @@ class Migrator:
             ):
                 continue  # not this installation's, or another project's
             if not self._ours(path, project_id):
-                warnings.append(
-                    f"{path} was left alone: it could not be recognised as what "
-                    "migration made"
-                )
+                warnings.append(Notice("migration_left_alone", name=name, path=path))
                 continue
             _remove_temporary(path)
 
@@ -587,7 +607,12 @@ class Migrator:
     # Building ------------------------------------------------------------------------
 
     def _build(
-        self, temp: Path, project_id: int, name: str, parent: Path, warnings: list[str]
+        self,
+        temp: Path,
+        project_id: int,
+        name: str,
+        parent: Path,
+        warnings: list[Notice],
     ) -> _Built:
         temp.mkdir()
         isd = temp / ISD_FOLDER
@@ -655,7 +680,7 @@ class Migrator:
         project_id: int,
         project_uuid: str,
         lineage: str,
-        warnings: list[str],
+        warnings: list[Notice],
     ) -> None:
         refs: list[tuple[str, str]] = []
         base = f"isd://{project_uuid}"
@@ -665,7 +690,7 @@ class Migrator:
             # dataset is read one record at a time, whatever its size.
             project = view.project
             _check(project)
-            self._require_room(temp, view.copy_bytes, project_id)
+            self._require_room(temp, view.copy_bytes, project_id, project.name)
             for dataset in project.datasets:
                 version = _fingerprint(view.records_by_id(dataset.id))
                 file = f"data/{dataset.id}-{folder_name(PurePosixPath(dataset.name).stem)}.csv"
@@ -689,7 +714,9 @@ class Migrator:
                     )
                 )
         self._step("data_written")
-        copied = _copy_results(self.reader.artifact_folder(project_id), temp, warnings)
+        copied = _copy_results(
+            self.reader.artifact_folder(project_id), temp, project.name, warnings
+        )
         for artifact in project.artifacts:
             storage, path, state, digest = _classify(
                 artifact.path,
@@ -700,7 +727,12 @@ class Migrator:
             )
             if state == "missing":
                 warnings.append(
-                    f"Artifact {artifact.id} ({artifact.name}) is missing: {artifact.path}"
+                    Notice(
+                        "migration_artifact_missing",
+                        name=project.name,
+                        artifact=artifact.name,
+                        path=artifact.path,
+                    )
                 )
             db.execute(
                 "INSERT INTO artifacts(id, experiment_id, name, kind, path, storage, "
@@ -726,7 +758,9 @@ class Migrator:
         for uri, label in refs:
             tx.changed(uri, label)
 
-    def _require_room(self, temp: Path, copy_bytes: int, project_id: int) -> None:
+    def _require_room(
+        self, temp: Path, copy_bytes: int, project_id: int, name: str
+    ) -> None:
         """Refuse before building when the folder cannot hold what is about to be written.
 
         The new store's log and the store itself, and the CSVs, are each about as large as
@@ -740,11 +774,11 @@ class Migrator:
             return  # not asked: the writes say when there is no room
         if free < needed:
             raise MigrationError(
-                f"Project {project_id} was not migrated: it needs about "
-                f"{_megabytes(needed)} of free space in {temp.parent} and "
-                f"{_megabytes(free)} is free. Free some space there, or choose another "
-                "folder for migrated projects, and use the project again. Nothing was "
-                "changed."
+                "migration_needs_room",
+                name=name,
+                folder=temp.parent,
+                needed=_megabytes(needed),
+                free=_megabytes(free),
             )
 
     def _write_run(self, temp: Path, job: LegacyJob) -> str:
@@ -811,7 +845,7 @@ class Migrator:
                 raise
             _sync_folder(parent)
             return folder
-        raise MigrationError(f"No free folder name for {name!r} in {parent}")
+        raise MigrationError("no_new_folder", name=name, folder=parent)
 
 
 # Helpers -----------------------------------------------------------------------------
@@ -824,14 +858,18 @@ def _check(project: LegacyProject) -> None:
     for experiment in project.experiments:
         if experiment.dataset_id not in datasets:
             raise MigrationError(
-                f"Experiment {experiment.id} of project {project.id} uses dataset "
-                f"{experiment.dataset_id}, which is not in the project"
+                "migration_dataset_missing",
+                name=project.name,
+                experiment=experiment.id,
+                dataset=experiment.dataset_id,
             )
     for artifact in project.artifacts:
         if artifact.experiment_id not in experiments:
             raise MigrationError(
-                f"Artifact {artifact.id} of project {project.id} belongs to experiment "
-                f"{artifact.experiment_id}, which is not in the project"
+                "migration_experiment_missing",
+                name=project.name,
+                artifact=artifact.id,
+                experiment=artifact.experiment_id,
             )
 
 
@@ -892,7 +930,7 @@ class _Unreadable(Exception):
 
 
 def _copy_results(
-    source: Path, temp: Path, warnings: list[str]
+    source: Path, temp: Path, name: str, warnings: list[Notice]
 ) -> dict[str, str | None]:
     """Copy ``artifacts/<project>/`` into ``results/``; return what arrived.
 
@@ -910,12 +948,17 @@ def _copy_results(
     except FileNotFoundError:
         return copied
     if not stat.S_ISDIR(top.st_mode):
-        warnings.append(f"{source} is not a folder, so nothing was copied from it")
+        warnings.append(Notice("migration_not_a_folder", name=name, path=source))
         return copied
 
     def not_listed(exc: OSError) -> None:
         warnings.append(
-            f"{exc.filename} could not be listed, so nothing in it was copied"
+            Notice(
+                "migration_not_listed",
+                name=name,
+                path=exc.filename,
+                detail=str(exc),
+            )
         )
 
     for current, folders, files in os.walk(
@@ -923,33 +966,48 @@ def _copy_results(
     ):
         here = Path(current)
         relative = here.relative_to(source)
-        for name in sorted(folders):
-            path = here / name
+        for entry in sorted(folders):
+            path = here / entry
             if path.is_symlink():
-                warnings.append(f"{path} is a link and was not copied")
-                folders.remove(name)
+                warnings.append(
+                    Notice("migration_link_not_copied", name=name, path=path)
+                )
+                folders.remove(entry)
                 continue
-            (results / relative / name).mkdir(parents=True, exist_ok=True)
-            copied[(relative / name).as_posix()] = None
-        for name in sorted(files):
-            path = here / name
-            target = results / relative / name
+            (results / relative / entry).mkdir(parents=True, exist_ok=True)
+            copied[(relative / entry).as_posix()] = None
+        for entry in sorted(files):
+            path = here / entry
+            target = results / relative / entry
             try:
                 try:
                     mode = path.lstat().st_mode
                 except OSError as exc:
                     raise _Unreadable(str(exc)) from exc
                 if not stat.S_ISREG(mode):
-                    warnings.append(f"{path} is not a regular file and was not copied")
+                    warnings.append(
+                        Notice(
+                            "migration_link_not_copied"
+                            if stat.S_ISLNK(mode)
+                            else "migration_special_not_copied",
+                            name=name,
+                            path=path,
+                        )
+                    )
                     continue
                 digest = _copy_hashed(path, target)
             except _Unreadable as exc:
                 warnings.append(
-                    f"{path} could not be read, so it was not copied: {exc}"
+                    Notice(
+                        "migration_file_unreadable",
+                        name=name,
+                        path=path,
+                        detail=str(exc),
+                    )
                 )
                 target.unlink(missing_ok=True)
                 continue
-            copied[(relative / name).as_posix()] = digest
+            copied[(relative / entry).as_posix()] = digest
     return copied
 
 
@@ -1006,42 +1064,57 @@ def _database_full(exc: BaseException) -> bool:
     return isinstance(exc, sqlite3.Error) and code & 0xFF == _SQLITE_FULL
 
 
-def _what_failed(exc: BaseException, parent: Path, data_dir: Path) -> str:
-    """What went wrong, in words that say what to do, for the errors that a full or
-    unwritable disk raises; the error's own text for any other."""
-    if isinstance(exc, sqlite3.OperationalError) and "locked" in str(exc).lower():
-        return (
-            "Studio's workspace database is in use by another program for longer than "
-            f"migration waits ({exc}). Try again in a moment"
+def _refusal(
+    exc: BaseException, name: str, parent: Path, data_dir: Path
+) -> MigrationError:
+    """The refusal to give for a failure that nothing above has worded: the sentence that
+    says what to do, with the failure's own text as its ``detail``."""
+    detail = str(exc)
+    if isinstance(exc, Said):  # worded already, a lock file of Studio's own for one
+        return MigrationError(
+            exc.code,
+            name=exc.name,
+            folder=exc.folder,
+            detail=exc.detail or detail,
+            **exc.fields,
         )
-    data_folder = (
-        f"Free some space on the disk of Studio's data folder, {data_dir}, and use the "
-        "project again"
-    )
+    if isinstance(exc, LockUnavailable):  # the data folder's file system has no locks
+        return MigrationError("migration_no_locks", name=name, detail=detail)
+    if isinstance(exc, RegistryReadOnly):
+        return MigrationError("registry_newer", name=name, detail=detail)
+    if isinstance(exc, sqlite3.OperationalError) and "locked" in detail.lower():
+        return MigrationError("migration_database_busy", name=name, detail=detail)
     if _database_full(exc):  # the new project's is not here: the registry's, then
-        return (
-            "there is no room left to write Studio's database: the disk is full or the "
-            f"account's quota is used up. {data_folder}"
+        return MigrationError(
+            "migration_data_full", name=name, detail=detail, data=data_dir
         )
+    if isinstance(exc, LegacyError):
+        return MigrationError("migration_v1_unreadable", name=name, detail=detail)
     if isinstance(exc, OSError):
-        where = exc.filename or parent
+        where = Path(exc.filename or parent)
+        ours = where.is_relative_to(data_dir)
         if exc.errno in (errno.ENOSPC, errno.EDQUOT):
-            advice = (
-                data_folder
-                if Path(where).is_relative_to(data_dir)
-                else f"Free some space on the disk of {parent}, or choose another folder "
-                "for migrated projects, and use the project again"
-            )
-            return (
-                f"there is no room left to write {where}: the disk is full or the "
-                f"account's quota is used up. {advice}"
+            if ours:
+                return MigrationError(
+                    "migration_data_full", name=name, detail=detail, data=data_dir
+                )
+            return MigrationError(
+                "migration_no_space", name=name, folder=parent, detail=detail
             )
         if exc.errno in (errno.EROFS, errno.EACCES, errno.EPERM):
-            return (
-                f"{where} cannot be written ({exc.strerror}). Choose another folder for "
-                "migrated projects, or give this account write access to it"
+            return MigrationError(
+                "migration_data_unwritable" if ours else "migration_unwritable",
+                name=name,
+                detail=detail,
+                path=where,
             )
-    return str(exc)
+    if isinstance(exc, FileExistsError | NotADirectoryError):
+        for part in (parent, *parent.parents):
+            if part.exists() and not part.is_dir():
+                return MigrationError(
+                    "migration_folder_is_a_file", name=name, detail=detail, path=part
+                )
+    return MigrationError("migration_failed", name=name, folder=parent, detail=detail)
 
 
 def _classify(
@@ -1122,7 +1195,7 @@ def _parse(text: str) -> Any:
         return {"text": text}
 
 
-def _data_folder_value(data_dir: Path, wait: float) -> str:
+def _data_folder_value(data_dir: Path, wait: float, name: str) -> str:
     """A value made once for this data folder, which the markers of its migrations hold.
 
     A copy of a data folder carries the installation ID, so the ID cannot keep the two
@@ -1137,8 +1210,9 @@ def _data_folder_value(data_dir: Path, wait: float) -> str:
         lock.acquire(timeout=wait)
     except TimeoutError as exc:
         raise MigrationInProgress(
-            f"Another process has held {lock.path} for {wait:g} seconds: try again in a "
-            "moment"
+            "migration_in_progress",
+            name=name,
+            detail=f"waited {wait:g} s for {lock.path}",
         ) from exc
     try:
         here = data_dir.stat().st_ino
@@ -1183,7 +1257,7 @@ def _drop_marker(folder: Path) -> None:
         log.warning("Could not remove the marker in %s", folder, exc_info=True)
 
 
-def _read_back(folder: Path, project_uuid: str, project_id: int) -> None:
+def _read_back(folder: Path, project_uuid: str, name: str) -> None:
     """Read the folder that was just put in place, before it is registered.
 
     A registered project is never migrated again, so an empty or half-removed folder that
@@ -1206,10 +1280,10 @@ def _read_back(folder: Path, project_uuid: str, project_id: int) -> None:
         ):
             return
     raise MigrationError(
-        f"Project {project_id} was not migrated: {folder} does not read back as the "
-        "project that was just built there, so something removed or changed its files. "
-        "The folder is left as it is. Use the project again: Studio finishes this folder "
-        "if it is whole, and otherwise builds the project anew in another one"
+        "migration_not_read_back",
+        name=name,
+        folder=folder,
+        detail=None if cause is None else str(cause),
     ) from cause
 
 

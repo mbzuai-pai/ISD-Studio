@@ -22,7 +22,15 @@ FIELDS = {
     "sync": "Dropbox",
     "data_folder": "/home/me/data",
     "path": "/data/locks/1.lock",
-    "text": "a file was not copied",
+    "data": "/home/me/.local/share/isd-studio",
+    "experiment": 2,
+    "dataset": 4,
+    "artifact": "Figure",
+    "job": 3,
+    "status": "running",
+    "pid": 41,
+    "needed": "3 MB",
+    "free": "1 MB",
 }
 
 
@@ -50,6 +58,12 @@ def codes_in(source: Path) -> set[str]:
         "FileLockRefused",
         "Notice",
         "say",
+        "MigrationError",
+        "MigrationInProgress",
+        "JobStillRunning",
+        "ServiceRunning",
+        "ProjectsFolderMissing",
+        "ParentInsideData",
     }
     found: set[str] = set()
 

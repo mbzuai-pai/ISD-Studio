@@ -184,6 +184,10 @@ class UnknownProject(Said, RegistryError, LookupError):
         super().__init__("unknown_project", project_id=project_id)
 
 
+class ParentInsideData(Said, RegistryError):
+    """The folder chosen for projects is inside Studio's data folder."""
+
+
 class FolderTaken(Said, RegistryError):
     """Another project, ``name``, is registered at this folder."""
 
@@ -261,14 +265,6 @@ def inside_data_folder(folder: Path, data_dir: Path) -> bool:
         except OSError:
             continue  # not made yet
     return False
-
-
-def parent_inside_data_message(folder: Path, data_dir: Path) -> str:
-    return (
-        f"{folder} is inside Studio's data folder, {data_dir}: the folder for migrated "
-        "projects must be outside it, because deleting or backing up the data folder "
-        "would delete or leave out the projects. Choose another folder"
-    )
 
 
 class Registry:
@@ -486,7 +482,9 @@ class Registry:
         or left out with it, which is what moving projects out of it was for.
         """
         if folder is not None and inside_data_folder(folder, self.data_dir):
-            raise RegistryError(parent_inside_data_message(folder, self.data_dir))
+            raise ParentInsideData(
+                "parent_inside_data", folder=folder, data=self.data_dir
+            )
         with self._connect(write=True) as db:
             if folder is None:
                 db.execute("DELETE FROM registry_meta WHERE key = 'migration_parent'")

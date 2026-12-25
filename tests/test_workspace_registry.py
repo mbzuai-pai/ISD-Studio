@@ -14,8 +14,8 @@ from isd_studio import workspace
 from isd_studio.workspace import registry as registry_module
 from isd_studio.workspace.registry import (
     FolderTaken,
+    ParentInsideData,
     Registry,
-    RegistryError,
     RegistryReadOnly,
     RegistryStep,
     UnknownProject,
@@ -791,8 +791,9 @@ def test_a_folder_for_migrated_projects_inside_the_data_folder_is_refused(
     data.mkdir(exist_ok=True)
     link.symlink_to(data, target_is_directory=True)
     for inside in (data, data / "Projects", data / "a" / "b", link, link / "Projects"):
-        with pytest.raises(RegistryError, match="inside Studio's data folder"):
+        with pytest.raises(ParentInsideData) as refused:
             registry.set_migration_parent(inside)
+        assert refused.value.code == "parent_inside_data"
     assert registry.migration_parent() == (tmp_path / "Projects").resolve()  # unchanged
     for outside in (tmp_path / "data-2", tmp_path / "datafolder", tmp_path):
         registry.set_migration_parent(
@@ -812,7 +813,7 @@ def test_another_letter_case_does_not_get_a_parent_into_the_data_folder(
     if not other_case.is_dir():
         pytest.skip("this volume tells letter case apart")
     registry = Registry(data)
-    with pytest.raises(RegistryError, match="inside Studio's data folder"):
+    with pytest.raises(ParentInsideData):
         registry.set_migration_parent(other_case.joinpath(*tail))
     assert registry.migration_parent() is None
 
