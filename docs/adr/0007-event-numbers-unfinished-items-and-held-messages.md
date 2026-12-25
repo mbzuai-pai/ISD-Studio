@@ -1,6 +1,6 @@
 # ADR 0007: Event numbers, unfinished items, held messages and requests about a started command
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-25
 - **Issue:** #100 (A04)
 - **Supersedes:** four texts of ADR 0002 and two sentences of ADR 0005, and nothing else of them:
