@@ -4,6 +4,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import { DEFAULT_LAYOUT } from "../src/workspace/layout";
 import {
+	actAs,
 	box,
 	choose,
 	DEV,
@@ -176,9 +177,6 @@ test.describe("toggles for the sidebar, the lower panel, the inspector and the a
 });
 
 test.describe("keys that reach Studio from an editor and from a terminal", () => {
-	const isMac = (page: Page) =>
-		page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform));
-
 	test("F6 and the Mod+Shift key always do; Mod+B and Mod+I stay with an editor that binds them, and every other key reaches Studio", async ({
 		page,
 	}) => {
@@ -262,24 +260,34 @@ test.describe("keys that reach Studio from an editor and from a terminal", () =>
 		]);
 	});
 
-	test("a terminal keeps every key but F6 and the Mod+Shift keys; on macOS the Command keys stay Studio's", async ({
-		page,
-	}) => {
-		await openShell(page, { width: 1360, height: 860 });
-		await page.keyboard.press(`${MOD}+J`);
-		await page.getByRole("tab", { name: "Terminal" }).click();
-		await page.getByLabel("Stand-in terminal").focus();
-		const mac = await isMac(page);
-		await page.keyboard.press(`${MOD}+B`);
-		// On macOS Command+B is Studio's, elsewhere Control+B is the shell's.
-		expect((await box(page, "sidebar")) === null).toBe(mac);
-		await page.getByLabel("Stand-in terminal").focus();
-		await page.keyboard.press("F6");
-		expect((await focusAt(page))?.region).toBe("agent");
-		await page.getByLabel("Stand-in terminal").focus();
-		await page.keyboard.press(`${MOD}+Shift+A`);
-		expect(await box(page, "agent")).toBeNull();
-	});
+	for (const system of ["mac", "other"] as const)
+		test(`a terminal keeps every key but F6 and the Mod+Shift keys, ${system === "mac" ? "and on macOS the Command keys, which are Studio's" : "on Windows and Linux the other Ctrl keys too"}`, async ({
+			page,
+		}) => {
+			const mod = await actAs(page, system);
+			await openShell(page, { width: 1360, height: 860 });
+			await page.keyboard.press(`${mod}+J`);
+			await page.getByRole("tab", { name: "Terminal" }).click();
+			const terminal = page.getByLabel("Stand-in terminal");
+			await terminal.focus();
+			for (const [key, name] of [
+				["B", "sidebar"],
+				["J", "dock"],
+			] as const) {
+				await page.keyboard.press(`${mod}+${key}`);
+				if (system === "mac") {
+					await expect(region(page, name)).toBeHidden();
+					await page.keyboard.press(`${mod}+${key}`);
+				} else await expect(terminal).toBeFocused();
+				await expect(region(page, name)).toBeVisible();
+				await terminal.focus();
+			}
+			await page.keyboard.press("F6");
+			expect((await focusAt(page))?.region).toBe("agent");
+			await terminal.focus();
+			await page.keyboard.press(`${mod}+Shift+A`);
+			await expect(region(page, "agent")).toBeHidden();
+		});
 });
 
 test.describe("each region is a named landmark", () => {

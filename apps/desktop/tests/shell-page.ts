@@ -251,6 +251,20 @@ export async function focusedIn(page: Page, name: RegionName) {
 
 export const MOD = "ControlOrMeta";
 
+/**
+ * Act as macOS, or as Windows and Linux, whatever the tests run on, and give the key that is Mod there. In a terminal only the
+ * Command combinations are Studio's (docs/design/workspace-interaction.md, section 11), so a test that presses Mod with a key
+ * from inside one says which system it means: MOD is the key of the computer the test happens to run on. Before `openShell`.
+ */
+export async function actAs(page: Page, system: "mac" | "other") {
+	await page.addInitScript(
+		(platform) =>
+			Object.defineProperty(navigator, "platform", { get: () => platform }),
+		system === "mac" ? "MacIntel" : "Linux x86_64",
+	);
+	return system === "mac" ? "Meta" : "Control";
+}
+
 /** Wait until what moves has stopped: a sheet slides in, and a box measured while it does is not where it will be. */
 export async function settle(page: Page) {
 	await page.evaluate(() =>
