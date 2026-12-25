@@ -632,7 +632,8 @@ function KeyToHere() {
 			el.toggleAttribute(
 				"data-crowded",
 				lines.length !== 1 ||
-					lines[0].right + 8 > el.getBoundingClientRect().left,
+					// So "Ctrl+Shift+R" has room too in a panel of 400 px.
+					lines[0].right + 6 > el.getBoundingClientRect().left,
 			);
 		};
 		look();

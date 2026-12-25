@@ -3,6 +3,7 @@
 // meant to give; the presses are real ones, down and up on their own.
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
+	actAs,
 	DEV,
 	divider,
 	drawn,
@@ -1616,6 +1617,20 @@ test.describe("a card that scrolls names what lies below", () => {
 		}
 	});
 
+	for (const [system, says] of [
+		["mac", "⇧⌘R"],
+		["other", "Ctrl+Shift+R"],
+	] as const)
+		test(`the key that leads to the card has room at its heading in a panel of 400 px, also as ${says}`, async ({
+			page,
+		}) => {
+			await actAs(page, system);
+			await openShell(page, WIDE);
+			expect((await boxOf(region(page, "agent"))).width).toBe(400);
+			await expect(slot(page, "request-key")).toHaveText(says);
+			await expect(slot(page, "request-key")).toBeVisible();
+		});
+
 	test("the key that leads to the card stands at its heading while focus is elsewhere, and goes before the heading breaks for it", async ({
 		page,
 	}) => {
@@ -1668,7 +1683,7 @@ test.describe("a card that scrolls names what lies below", () => {
 			const { rows, end } = await words();
 			const room = (await boxOf(key)).x - end;
 			expect(has, `${width} px: ${rows} rows, ${room} px`).toBe(
-				rows === 1 && room >= 8,
+				rows === 1 && room >= 6,
 			);
 		}
 		await page.mouse.up();
