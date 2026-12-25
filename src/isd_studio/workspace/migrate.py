@@ -564,6 +564,8 @@ class Migrator:
                 and info.installation == self.installation
                 and self._made_here(marker, project_id)
                 and self.registry.by_uuid(info.uuid) is None
+                # The list gives this path to another project: it could not be registered.
+                and self.registry.by_folder(folder) is None
             ):
                 assert isinstance(marker, dict)  # ``_made_here`` says so
                 if marker.get("source") != source:
@@ -866,11 +868,10 @@ class Migrator:
     # Placing -------------------------------------------------------------------------
 
     def _place(self, temp: Path, parent: Path, name: str, project_id: int) -> Path:
-        """Rename the finished folder to the first name that is free."""
-        for candidate in self._candidates(name, project_id):
-            folder = parent / candidate
-            if os.path.lexists(folder):
-                continue
+        """Rename the finished folder to the first name that is free, on the disk and in
+        the list (see :meth:`Registry.free_folders`)."""
+        candidates = self._candidates(name, project_id)
+        for folder in self.registry.free_folders(parent, candidates):
             try:
                 os.rename(temp, folder)
             except OSError as exc:

@@ -2690,3 +2690,28 @@ def test_a_folder_an_unfinished_move_left_is_not_given_the_old_number_when_opene
     assert done.entry.project_id == v1.ids["alpha"]
     moved = rows(done.entry.folder, "SELECT id FROM datasets")
     assert added["id"] in [r["id"] for r in moved]
+
+
+def test_a_move_takes_a_name_the_list_does_not_have_though_no_folder_is_there(
+    v1: V1Data, parent: Path
+) -> None:
+    """Two projects of version 1.0 have one name. The first is moved and its folder
+    deleted; its name looks free on disk, and the list could never give it to the second,
+    which was refused at every try."""
+    first = migrate(v1, parent, "alpha")
+    shutil.rmtree(first.entry.folder)
+    second = migrate(v1, parent, "twin")
+    assert second.entry.folder.name == f"Alpha ({v1.ids['twin']})"
+    assert not second.warnings and folders(parent) == [second.entry.folder.name]
+
+
+def test_a_folder_the_list_gives_to_another_project_is_not_taken_up_again(
+    v1: V1Data, parent: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A move that was not recorded left its folder, and the list has another project at
+    that path since. Taking the folder up again would be refused at every try."""
+    held_at_the_registry_write(v1, parent, monkeypatch)
+    Registry(v1.data_dir).new_project("Other", "another", parent / "Alpha", "lineage")
+    done = migrate(v1, parent)
+    assert done.entry.folder.name == f"Alpha ({v1.ids['alpha']})"
+    assert folders(parent) == ["Alpha", done.entry.folder.name]
