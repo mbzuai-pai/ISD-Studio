@@ -244,6 +244,15 @@ const question: Turn = {
 	clock: "0:40",
 };
 
+/** What a turn did last that ended as Failed. */
+const triedAgain: Part = {
+	id: "g-again",
+	kind: "group",
+	label: "Ran 1 command",
+	time: "0.5 s",
+	rows: [{ ...readRows[2], id: "r4", text: "python -m umap", time: "0.5 s" }],
+};
+
 const answered: Part[] = [
 	{
 		id: "p-end",
@@ -261,6 +270,8 @@ const summaryOf = (
 	ran: number,
 	denied: number,
 	made: boolean,
+	/** Of those that ran: the look for UMAP, with which each turn begins. */
+	failed = 1,
 ): Turn["summary"] => [
 	made
 		? {
@@ -274,13 +285,13 @@ const summaryOf = (
 		: { id: "none", text: "This turn changed nothing" },
 	{
 		id: "ran",
-		text: `Ran ${ran} ${ran === 1 ? "command" : "commands"}${denied ? `; ${denied} denied` : ""}`,
+		text: `Ran ${ran} ${ran === 1 ? "command" : "commands"}, ${failed} failed${denied ? `; ${denied} denied` : ""}`,
 	},
-	...(ran > 1
+	...(ran > failed
 		? [
 				{
 					id: "limits",
-					text: `${ran - 1} ${ran === 2 ? "command" : "commands"} ran without the preset's limits: what ${ran === 2 ? "it" : "they"} read, wrote and reached is not limited and not listed`,
+					text: `${ran - failed} ${ran - failed === 1 ? "command" : "commands"} ran without the preset's limits: what ${ran - failed === 1 ? "it" : "they"} read, wrote and reached is not limited and not listed`,
 				},
 			]
 		: []),
@@ -339,9 +350,10 @@ function start(state: AgentState, asks: Asks) {
 					earlierTurn,
 					{
 						...question,
+						parts: [...question.parts, triedAgain],
 						state: "failed" as const,
 						ended: "Failed · 07:12: Codex stopped and could not go on",
-						summary: summaryOf(1, 0, false),
+						summary: summaryOf(2, 0, false, 2),
 					},
 				],
 				requests: [],

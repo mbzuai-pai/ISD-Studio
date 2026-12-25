@@ -302,7 +302,7 @@ export function ConfirmDialog({
 					onCloseAutoFocus={(event) => {
 						// Radix returns focus only to its own trigger; this dialog has none, so it does it itself.
 						event.preventDefault();
-						if (hasGoneOn(event.target)) return;
+						if (hasGoneOn()) return;
 						const target = returnFocusTo?.(how.current) ?? null;
 						// The host's target, else what opened the dialog. The host gives, after "confirmed", a line that records
 						// the result and does nothing on Enter, or, after the removal of one of a set, the next of the set.

@@ -57,7 +57,7 @@ export function Palette({
 				event.preventDefault();
 				const entry = chosen.current;
 				chosen.current = null;
-				onClosed(entry, hasGoneOn(event.target));
+				onClosed(entry, hasGoneOn());
 			}}
 		>
 			<CommandInput

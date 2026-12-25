@@ -329,10 +329,58 @@ test.describe("the tray", () => {
 		expect(await words()).toBe("Your view");
 		await expect(view).toHaveAccessibleName("Your view · 2 tabs");
 		// Even where it has next to no room it is cut between two words.
-		await slot(page, "view-chip").evaluate((el) => {
-			(el.parentElement as HTMLElement).style.maxWidth = "95px";
+		const seen: string[] = [];
+		for (let width = 130; width >= 90; width -= 5) {
+			await slot(page, "view-chip").evaluate((el, most) => {
+				(el.parentElement as HTMLElement).style.maxWidth = `${most}px`;
+			}, width);
+			seen.push(await words());
+		}
+		expect(new Set(seen)).toEqual(new Set(["Your view", "Your"]));
+	});
+
+	test("a font that comes late changes how wide the words are, and the tray is measured again", async ({
+		page,
+	}) => {
+		// One row of chips, and as little room for it as there is.
+		const narrow = {
+			...WIDE,
+			stored: { [layoutKey("alpha")]: { version: 1, agentWidth: 340 } },
+		};
+		const tray = () =>
+			slot(page, "composer-tray").evaluate((el) =>
+				[...el.querySelectorAll("li")].map((li) => [
+					li.checkVisibility(),
+					li.hasAttribute("data-short"),
+					Math.round(li.getBoundingClientRect().width),
+				]),
+			);
+		await openShell(page, narrow);
+		const withFont = await tray();
+		// Until the font is there the words stand in one with wide letters.
+		let come = () => {};
+		const held = new Promise<void>((resolve) => {
+			come = resolve;
 		});
-		expect(await words()).toBe("Your");
+		await page.route(/inter-latin-.*\.woff2/, async (route) => {
+			await held;
+			await route.continue();
+		});
+		await page.route(/\?shell/, async (route) => {
+			const response = await route.fetch();
+			await route.fulfill({
+				response,
+				body: (await response.text()).replace(
+					"</head>",
+					"<style>:root { --font: Inter, monospace !important; }</style></head>",
+				),
+			});
+		});
+		await page.goto(page.url());
+		await expect(slot(page, "view-chip")).toBeVisible();
+		expect(await tray()).not.toEqual(withFont);
+		come();
+		await expect.poll(tray).toEqual(withFont);
 	});
 
 	test("a preview opens for a pointer that moves onto its chip, and not for one that a chip comes to rest under", async ({
@@ -368,6 +416,10 @@ test.describe("the tray", () => {
 		await expect
 			.poll(() => chip.evaluate((el) => el.matches(":hover")))
 			.toBe(true);
+		await page.waitForTimeout(700);
+		await expect(peek).toHaveCount(0);
+		// A hand that rests moves a pixel or two.
+		await page.mouse.move(at.x + 2, at.y);
 		await page.waitForTimeout(700);
 		await expect(peek).toHaveCount(0);
 		// It moves on the chip: now it points at it.
@@ -666,7 +718,14 @@ test.describe("a request", () => {
 				await drawn(page);
 			}
 			await expect(on).toHaveCount(0);
+			// Folded, it begins at its beginning again.
+			await button(page, "Less of the agent's reason").click();
+			expect(await reason(page).evaluate((el) => el.scrollTop)).toBe(0);
+			await button(page, "More of the agent's reason").click();
+			await expect(on).toHaveCount(1);
 			await reason(page).focus();
+			await page.keyboard.press("End");
+			await expect(on).toHaveCount(0);
 			await page.keyboard.press("Home");
 			await expect(on).toHaveCount(1);
 			// The room goes to both that are open, and neither has less than it has folded.
@@ -684,6 +743,7 @@ test.describe("a request", () => {
 
 		for (const [height, where] of [
 			[760, "with the turns at their least height"],
+			[770, "with less than a line to give"],
 			[520, "in a panel that scrolls as one"],
 		] as const)
 			test(`${where} there is no room to grow: More scrolls, and is gone at the end`, async ({
@@ -1059,10 +1119,14 @@ test.describe("the turns", () => {
 	}) => {
 		await openShell(page, { ...WIDE, agent: "failed" });
 		await expect(slot(page, "turn-summary").last()).toContainText("Failed · ");
+		// The turn before; one with a failure after which it went on; and the last thing that it did.
 		await expect(line(page, 0)).toHaveAttribute("aria-expanded", "false");
-		await expect(line(page, 1)).toHaveAttribute("aria-expanded", "true");
-		await line(page, 1).click();
+		await expect(line(page, 1)).toContainText("1 failed");
 		await expect(line(page, 1)).toHaveAttribute("aria-expanded", "false");
+		await expect(line(page, 2)).toContainText("1 failed");
+		await expect(line(page, 2)).toHaveAttribute("aria-expanded", "true");
+		await line(page, 2).click();
+		await expect(line(page, 2)).toHaveAttribute("aria-expanded", "false");
 	});
 
 	for (const theme of THEMES)
@@ -1072,18 +1136,23 @@ test.describe("the turns", () => {
 			await openShell(page, { ...WIDE, theme, agent: "failed" });
 			await page.mouse.move(600, 500);
 			const inDanger = await slot(page, "activity-group")
-				.nth(1)
+				.nth(2)
 				.evaluate((group) => {
 					const probe = document.createElement("i");
 					probe.style.color = "var(--danger)";
 					group.append(probe);
 					const danger = getComputedStyle(probe).color;
 					probe.remove();
-					return [...group.querySelectorAll("*")]
-						.filter((el) => getComputedStyle(el).color === danger)
-						.filter((el) => el.tagName === "svg" || el.children.length === 0)
-						.filter((el) => el.closest("svg") === el || !el.closest("svg"))
-						.map((el) => (el.tagName === "svg" ? "glyph" : el.textContent));
+					// The words themselves, and not what they stand in.
+					const found: string[] = [];
+					const walk = document.createTreeWalker(group);
+					for (let at = walk.nextNode(); at; at = walk.nextNode()) {
+						const el = at instanceof Element ? at : at.parentElement;
+						if (!el || getComputedStyle(el).color !== danger) continue;
+						if (el.tagName === "svg") found.push("glyph");
+						else if (at instanceof Text && at.data.trim()) found.push(at.data);
+					}
+					return found;
 				});
 			expect(inDanger).toEqual(["glyph", "1 failed", "glyph", "failed"]);
 		});

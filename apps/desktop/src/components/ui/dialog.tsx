@@ -49,7 +49,7 @@ export function DialogContent({
 				aria-modal
 				onCloseAutoFocus={(event) => {
 					onCloseAutoFocus?.(event);
-					if (hasGoneOn(event.target)) event.preventDefault();
+					if (hasGoneOn()) event.preventDefault();
 				}}
 				className={cn(
 					"fixed left-1/2 top-[16vh] z-50 grid w-[min(440px,calc(100vw-32px))] -translate-x-1/2 gap-4",

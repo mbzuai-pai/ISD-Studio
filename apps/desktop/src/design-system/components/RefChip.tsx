@@ -551,14 +551,9 @@ function useRows(
 		measure();
 		const observer = new ResizeObserver(measure);
 		observer.observe(ul);
-		// What stands before the chips changes by itself ("2 tabs", "10 tabs", "off"); and words are as wide as their font makes
-		// them, which may come after them.
+		// What stands before the chips changes by itself: "2 tabs", "10 tabs", "off", and all of it when the font comes.
 		if (ul.firstElementChild) observer.observe(ul.firstElementChild);
-		document.fonts.addEventListener("loadingdone", measure);
-		return () => {
-			observer.disconnect();
-			document.fonts.removeEventListener("loadingdone", measure);
-		};
+		return () => observer.disconnect();
 	}, [list, rows, what]);
 	return shown;
 }

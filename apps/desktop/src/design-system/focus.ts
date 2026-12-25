@@ -55,16 +55,12 @@ export function focusWithRing(
 }
 
 /**
- * Whether focus has gone on to something else while a dialog faded: a key or a press took the person there, and the dialog does
- * not take them back. While it fades its own button still has focus, and once it has gone the page has it.
+ * For a dialog that has gone and is about to hand focus back: whether the person has gone on while it faded. A key or a press
+ * took them somewhere, and the dialog does not take them back. A person who has not is nowhere: their button went with the dialog.
  */
-export function hasGoneOn(dialog: EventTarget | null): boolean {
+export function hasGoneOn(): boolean {
 	const at = document.activeElement;
-	return (
-		at !== null &&
-		at !== document.body &&
-		!(dialog instanceof Node && dialog.contains(at))
-	);
+	return at !== null && at !== document.body;
 }
 
 /**

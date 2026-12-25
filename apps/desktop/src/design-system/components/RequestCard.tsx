@@ -371,6 +371,8 @@ function Cut({
 	const button = useRef<HTMLButtonElement>(null);
 	/** How high it was before it was opened. */
 	const height = useRef(0);
+	/** It was opened, and there was no room for it. */
+	const noRoom = useRef(false);
 	const [open, setOpen] = useState(false);
 	const [cut, setCut] = useState({ any: false, below: false });
 	useLayoutEffect(() => {
@@ -399,10 +401,15 @@ function Cut({
 	});
 	useLayoutEffect(() => {
 		const el = box.current;
-		if (!open || !el || el.clientHeight >= height.current + A_LINE) return;
-		// There was no room: it scrolls.
-		setOpen(false);
-		el.scrollBy({ top: el.clientHeight });
+		if (!el) return;
+		if (open && el.clientHeight < height.current + A_LINE) {
+			noRoom.current = true;
+			setOpen(false);
+		} else if (!open && noRoom.current) {
+			// It scrolls instead, once it is folded again: by the lines that stand, and to the last of them.
+			noRoom.current = false;
+			el.scrollBy({ top: el.clientHeight });
+		}
 	}, [open]);
 	// "The agent's reason", "Command": in the middle of a name.
 	const what = name.replace(/^The /, "").replace(/^./, (c) => c.toLowerCase());
