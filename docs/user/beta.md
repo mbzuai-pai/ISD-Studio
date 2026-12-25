@@ -1,8 +1,8 @@
-# Beta testing guide
+# Testing guide
 
-Thank you for testing ISD Studio before version 1.0.0 is released. This page tells you what to test, how long it takes and how to report what you find.
+Version 1.0.0 of ISD Studio was released without an external beta: no tester report was received before the release. If you would like to test it and send a structured report, this page tells you what to try, how long it takes and how to report what you find. Every report is read, and it helps fix problems in the next version.
 
-This beta covers Studio installed from source, with its command line, Python library, REST API and MCP server. The desktop app is described in this guide: test it only if your invitation names a release candidate or includes a build of the app.
+The test covers Studio installed from source, with its command line, Python library, REST API and MCP server, and optionally the desktop app from the [releases page](https://github.com/mbzuai-pai/ISD-Studio/releases).
 
 ## What we want to learn
 
@@ -18,7 +18,7 @@ Problems with any of these are valuable, including steps that worked but confuse
 - An internet connection during installation.
 - About 1 to 1½ hours: about 10 minutes to install on a fast connection (longer on a slower one), 10–15 minutes for each tutorial and time to write your report.
 - A GitHub account, to submit the report.
-- The Studio version named in your invitation. If it names a version, run `git checkout <version>` after step 1 of the installation.
+- Version 1.0.0: run `git checkout v1.0.0` after step 1 of the installation. Without it, you test the `main` branch; say so in your report.
 
 RiboLoop's model files are licensed for noncommercial use only; see [Licences](licensing.md). Please test only for noncommercial purposes.
 
@@ -33,7 +33,7 @@ Note the time when you start each step, and keep the terminal output until you h
 | 3 | Work through [Interpret](tutorials/interpret.md). | As for Predict. This example is the most sensitive to differences between computers, so the size of any difference is especially useful. |
 | 4 | Work through [Train](tutorials/train.md). | As for Predict. |
 | 5 | Disconnect from the network (turn off Wi-Fi) and run `uv run --no-sync python examples/run_project.py predict` again. Studio is designed to work offline after setup, but this has been checked only on macOS, and not by switching the network off (see [Working offline](install.md#working-offline)). | Whether it still matches. Any message about the network, even if the example matched. |
-| 6 | Optional, if your invitation names a release candidate or includes a build of the desktop app: repeat one tutorial in it, following [The desktop app](desktop/index.md). The installers are not code-signed: [Desktop app](install.md#desktop-app) in Install shows how to check it and open it the first time. | The installer's file name and your system. What your browser and system showed the first time you opened the app, and what you did. Which tutorial you repeated, and whether the app showed the tutorial's numbers. Any control you could not find or that behaved differently from the page. |
+| 6 | Optional: install the desktop app from the [releases page](https://github.com/mbzuai-pai/ISD-Studio/releases) and repeat one tutorial in it, following [The desktop app](desktop/index.md). The installers are not code-signed: [Desktop app](install.md#desktop-app) in Install shows how to check one and open the app the first time. Nobody had opened a downloaded installer on a Mac or Windows computer by hand before the release, so this is especially useful. | The installer's file name and your system. What your browser and system showed the first time you opened the app, with the exact wording of each warning, and what you did. Which tutorial you repeated, and whether the app showed the tutorial's numbers. Any control you could not find or that behaved differently from the page. |
 | 7 | Optional: follow [Scripts and AI agents](interfaces.md) to run a prediction and train a probe from the command line, Python, REST or MCP. | Which interfaces you tried. Any command whose output differed from the page or that you could not follow. |
 | 8 | Optional: try Studio on a small set of your own published or synthetic sequences. | What you tried, what worked and what you missed. |
 
@@ -56,4 +56,4 @@ When an example's comparison fails, attach its `comparison.json` and `run.json` 
 
 ## What happens to your report
 
-The maintainers read every report, try to reproduce each finding and record a decision for it in a [triage table](beta-triage.md): fix before the release, fix later, change the documentation, or no change, with the reason. Findings that would stop users from completing a tutorial, or that produce wrong or misleading results, block the release until they are fixed and checked.
+The maintainers read every report, try to reproduce each finding and record a decision for it in a [triage table](beta-triage.md): fix in the next release, fix later, change the documentation, or no change, with the reason. Findings that would stop users from completing a tutorial, or that produce wrong or misleading results, block the next release until they are fixed and checked.
