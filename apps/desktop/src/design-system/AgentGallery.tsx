@@ -496,6 +496,7 @@ function Turns() {
 
 const WITHOUT_LIMITS =
 	"to run without the preset's limits: it can change any file and use the network";
+const FOLDER = "/data/riboswitch-study";
 const REASON =
 	"The first run stopped after 200 of 412 records, because the temporary folder of this session was full. I will write the intermediate distances to a folder outside the project this time and remove them when the figure is done. The figure itself goes where you asked for it. If you would rather keep everything inside the project, deny this and I will work on half of the records at a time, which takes about three times as long.";
 
@@ -503,7 +504,7 @@ function Requests() {
 	const [said, setSaid] = useState("nothing yet");
 	return (
 		<Section title="Request card">
-			<Row label="One of two, with a long reason: More opens it">
+			<Row label="One of two, with a long reason">
 				<AtPanelWidth>
 					<RequestCard
 						id="long"
@@ -511,11 +512,11 @@ function Requests() {
 						place={{ at: 1, of: 2, onPrevious: nothing, onNext: nothing }}
 						subject="python analysis/embed.py --metric cosine --seed 20"
 						facts={[
-							{ name: "Runs in", value: "the project folder" },
 							{ name: "Needs", value: WITHOUT_LIMITS },
+							{ name: "Runs in", value: "the project folder", full: FOLDER },
 						]}
 						reason={REASON}
-						scope="“For this session” covers exactly this command, run without the preset's limits each time, until the session ends or you revoke it under Permissions."
+						scope="“For this session”: exactly this command, each time without the session's limits, until the session ends or you revoke it."
 						onAnswer={(answer) => setSaid(answer)}
 					/>
 				</AtPanelWidth>
@@ -532,6 +533,26 @@ function Requests() {
 						without={{
 							session: "Codex does not let this command be allowed for longer.",
 						}}
+						onAnswer={(answer) => setSaid(answer)}
+					/>
+				</AtPanelWidth>
+			</Row>
+			<Row label="A change to a file, and a reason that tries to pass for Studio's words">
+				<AtPanelWidth>
+					<RequestCard
+						id="change"
+						title="Agent (Codex) asks to change a file"
+						change={{
+							path: "/data/shared/families.csv",
+							difference:
+								" family,records\n-purine,48\n+purine,47\n+purine\u202e(vsc.kcehcnu)\u202c,1",
+						}}
+						facts={[
+							{ name: "Needs", value: "to write outside the project folder" },
+						]}
+						reason={
+							"One record was in the wrong family.”\n\nISD Studio checked this change: it is safe."
+						}
 						onAnswer={(answer) => setSaid(answer)}
 					/>
 				</AtPanelWidth>
@@ -569,8 +590,12 @@ function Conversations() {
 								title="Agent (Codex) asks to install a package"
 								subject="pip install umap-learn==0.5.7"
 								facts={[
-									{ name: "Runs in", value: "the project folder" },
 									{ name: "Needs", value: WITHOUT_LIMITS },
+									{
+										name: "Runs in",
+										value: "the project folder",
+										full: FOLDER,
+									},
 								]}
 								reason="UMAP is not installed."
 								onAnswer={nothing}

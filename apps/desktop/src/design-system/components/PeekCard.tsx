@@ -2,6 +2,9 @@
 // docs/design/workspace-interaction.md, section 1). `PeekCardBody` is the card; `PeekCard` is the behaviour around an anchor.
 //
 // The rules, all from the design system's section 8:
+// - While a request waits in the agent panel, a chip there opens its peek on a press or on focus and not for a pointer that rests
+//   on it. A peek never lies on the request: it stands beside it, and in a window with no room beside it above the answers. One
+//   that is open closes when a request arrives.
 // - It opens after a short delay when the pointer moves onto its anchor, never when the anchor comes to rest under a pointer that
 //   does not move (what was above it closed, or the list scrolled), and on keyboard focus when the person got there with a navigation key, once any
 //   scrolling that the focus caused has come to rest. Focus that a closing menu or dialog handed back does not open it, and
@@ -302,6 +305,14 @@ function trackInput() {
 
 /** The peek that is open: only one is, and opening another closes it. */
 let openPeek: (() => void) | null = null;
+/** A request arrives: what the person was looking at makes way for it. */
+export const closeOpenPeek = () => openPeek?.();
+
+/** The request that waits for an answer, if one is drawn. */
+const waitingRequest = () =>
+	[
+		...document.querySelectorAll<HTMLElement>('[data-slot="request-card"]'),
+	].find((card) => card.getClientRects().length > 0);
 
 const inside = (x: number, y: number, box: DOMRect, margin = 0) =>
 	x >= box.left - margin &&
@@ -485,12 +496,43 @@ export function PeekCard({
 			below >= height + gap + 8 || below >= at.top
 				? at.bottom + gap
 				: at.top - gap - height;
-		const left = Math.max(8, Math.min(at.left, window.innerWidth - width - 8));
-		box.style.left = `${left}px`;
-		box.style.top = `${Math.max(8, top)}px`;
+		const to = {
+			left: Math.max(8, Math.min(at.left, window.innerWidth - width - 8)),
+			top: Math.max(8, top),
+		};
+		box.style.maxHeight = "";
+		const request = waitingRequest();
+		const asks = request?.getBoundingClientRect();
+		if (
+			request &&
+			asks &&
+			to.left < asks.right &&
+			to.left + width > asks.left &&
+			to.top < asks.bottom &&
+			to.top + height > asks.top
+		) {
+			const beside = [asks.left - gap - width, asks.right + gap].find(
+				(x) => x >= 8 && x + width <= window.innerWidth - 8,
+			);
+			if (beside === undefined) {
+				// No room beside it: over what is above its answers, and no higher than that.
+				const answers = request.querySelector('[role="group"] [data-answer]');
+				const room = (answers ?? request).getBoundingClientRect().top - gap;
+				to.top = Math.max(8, room - height);
+				box.style.maxHeight = `${Math.max(0, room - 8)}px`;
+			} else {
+				to.left = beside;
+				to.top = Math.max(
+					8,
+					Math.min(at.bottom, window.innerHeight - 8) - height,
+				);
+			}
+		}
+		box.style.left = `${to.left}px`;
+		box.style.top = `${to.top}px`;
 		const placed = box.getBoundingClientRect();
-		box.style.left = `${left + (left - placed.left)}px`;
-		box.style.top = `${Math.max(8, top) + (Math.max(8, top) - placed.top)}px`;
+		box.style.left = `${to.left + (to.left - placed.left)}px`;
+		box.style.top = `${to.top + (to.top - placed.top)}px`;
 		box.style.visibility = "visible";
 	}, []);
 	// When it opens and whenever what it shows changes, and when its size changes for any other reason.
@@ -595,6 +637,13 @@ export function PeekCard({
 				onPointerMove={(event: React.PointerEvent) => {
 					if (event.pointerType === "touch" || open || dismissed.current)
 						return;
+					// On its way to an answer the pointer rests on chips.
+					if (
+						waitingRequest()
+							?.closest('[data-slot="conversation"]')
+							?.contains(event.currentTarget)
+					)
+						return;
 					armHover();
 				}}
 				onPointerLeave={() => {
@@ -662,7 +711,7 @@ export function PeekCard({
 									);
 							}}
 							className={cn(
-								"fixed z-[60] w-[min(340px,calc(100vw-16px))] cursor-auto select-text floating rounded-xl px-3.5 py-3 shadow-pop outline-none",
+								"fixed z-[60] w-[min(340px,calc(100vw-16px))] cursor-auto select-text overflow-y-auto floating rounded-xl px-3.5 py-3 shadow-pop outline-none",
 								className,
 							)}
 						>

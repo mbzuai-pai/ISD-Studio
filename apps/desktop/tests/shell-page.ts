@@ -28,8 +28,8 @@ export type OpenOptions = {
 	hosted?: Hosted[];
 	/** What the agent is doing; it waits for the person when left out. */
 	agent?: "needs-you" | "working" | "finished" | "failed" | "idle";
-	/** What waits while the agent waits for the person: two requests at once, or a long one; one when left out. */
-	requests?: 2 | "long";
+	/** What waits while the agent waits for the person: two requests at once, a long one, or one that hides what it does. */
+	requests?: 2 | "long" | "hiding";
 	/** How many jobs run; two when left out. */
 	jobs?: number;
 	/** A session uses No limits. */
@@ -93,6 +93,12 @@ export async function openShell(page: Page, options: OpenOptions) {
 			.first(),
 	).toBeVisible();
 	await expectOptionsTookEffect(page, options);
+	// The font changes how wide the words are, and the tray measures itself again a frame later: a size that is read before that
+	// is not the page's own.
+	await page.evaluate(async () => {
+		await document.fonts.ready;
+		for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
+	});
 }
 
 /**
@@ -130,7 +136,11 @@ async function expectOptionsTookEffect(page: Page, options: OpenOptions) {
 		).toHaveAttribute("data-agent", agent);
 	if (requests)
 		await expect(
-			page.getByText(requests === "long" ? "python - <<" : "Request 1 of 2"),
+			page.getByText(
+				{ 2: "Request 1 of 2", long: "python - <<", hiding: "convert.py" }[
+					requests
+				],
+			),
 			"the requests option",
 		).toHaveCount(1);
 	if (jobs !== undefined)

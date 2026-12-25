@@ -8,8 +8,8 @@
 // as loss and as loading to the first readers, and "deleted since" and "no longer kept" could not be told apart.
 //
 // Every chip does something when it is activated. One that can be read (current, older, deleted since) opens what it points at,
-// at the version it holds: that is the host's `onActivate`. One that cannot be read has nothing to open, so activating it shows
-// its peek at once and holds it until Escape, a press elsewhere or focus leaving.
+// at the version it holds: that is the host's `onActivate`. One that cannot be read has nothing to open, and one in the tray is
+// asked what will be sent: activating it shows its peek at once and holds it until Escape, a press elsewhere or focus leaving.
 import { Crosshair, Pin, RotateCw, TriangleAlert, X } from "lucide-react";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -190,6 +190,7 @@ export type RefChipProps = {
 	onPinnedChange?: (pinned: boolean) => void;
 	/** A missing chip offers to look again ("Look for notes.md again"): the file may come back. One that matches nothing does not. */
 	onRetry?: () => void;
+	/** Opens what it points at. Without it a press on the chip holds its peek. */
 	onActivate?: () => void;
 	/** What a peek shows. Without it the chip has none. */
 	peek?: PeekContent;
@@ -383,7 +384,7 @@ export function RefChip({
 			)}
 		>
 			{content ? (
-				<PeekCard content={content} openOnActivate={bad}>
+				<PeekCard content={content} openOnActivate={bad || !onActivate}>
 					{main}
 				</PeekCard>
 			) : (

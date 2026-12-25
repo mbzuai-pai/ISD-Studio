@@ -195,6 +195,15 @@ const AGENT_SPOT: Record<AgentStatus, string> = {
 /** The regions that are opened to type in: their key takes the person there. */
 const TYPED_IN: readonly string[] = ["dock", "agent"];
 
+/** Nobody comes back to an answer, where the next Enter would give it: they come back to the request's heading. */
+const comingBackTo = (el: Focusable | null): Focusable | null =>
+	el
+		?.closest("[data-answer]")
+		?.closest("section")
+		?.querySelector<HTMLElement>(
+			`[data-agent-spot~="${AGENT_SPOT["needs-you"]}"]`,
+		) ?? el;
+
 const NO_ENTRIES: readonly PaletteEntry[] = [];
 
 /** What a sheet is to a screen reader: a dialog that holds the window behind it out of reach; and what it is otherwise. */
@@ -427,7 +436,7 @@ export function Shell({
 		if (land === null) return;
 		setLand(null);
 		if (land.how === "back") {
-			const from = places.before(land.region);
+			const from = comingBackTo(places.before(land.region));
 			if (from) go(from, "back");
 			else focusCanvas();
 			return;
@@ -444,7 +453,8 @@ export function Shell({
 			go(stops.find((el) => el.matches(tabbables)) ?? spot);
 			return;
 		}
-		const last = land.how === "last" ? places.lastIn(land.region) : null;
+		const last =
+			land.how === "last" ? comingBackTo(places.lastIn(land.region)) : null;
 		go(last ?? landing(region), "on", () => {
 			places.restoreSelection(land.region);
 			// A second press of the key that brought the person here does nothing here.
@@ -624,7 +634,8 @@ export function Shell({
 		// Whoever has gone on while it faded is where they are. Whoever opened it from the page, or from what is gone, has the
 		// canvas.
 		if (!goneOn) {
-			if (drawn(from)) places.goTo(from, { preventScroll: true }, "back");
+			const to = comingBackTo(from);
+			if (drawn(to)) places.goTo(to, { preventScroll: true }, "back");
 			else focusCanvas();
 		}
 		chosen?.onSelect();

@@ -2,10 +2,15 @@
 // scroll; a request that waits, or what has to be read before the first message; and the composer, which is always in view. It
 // decides three things, and nothing about what a turn or a message is.
 //
-// Who gives way in a short panel. The turns first, down to 120 px (72 while a request waits); then the composer, which becomes
-// one row; then the lines of the request; and in the end everything above the composer scrolls as one, as it does in a panel
-// under 480 px. How things look in each case is CSS under `data-low` and `data-one`, so that it can be tried and measured before
-// it is drawn, and nothing jumps.
+// Who gives way in a short panel. The turns first, down to 120 px; then the composer, which becomes one row; and in the end
+// everything above the composer scrolls as one, as it does in a panel under 480 px. While a request waits its four answers are in
+// view whatever happens, and its command stands whole for as long as there is room: the turns give way down to 72 px, then the
+// agent's reason, the line under the answers, the composer, then the command, which scrolls, and in the end the turns altogether.
+// How things look in each case is CSS under `data-low`, `data-terse`, `data-one` and `data-away`, so that it can be tried and
+// measured before it is drawn, and nothing jumps.
+//
+// What a request stands on does not move under the hand. How the panel gave way for a request stays as it is once its answers can
+// be given, until the person changes the size of the panel or answers.
 //
 // What it follows. It shows the newest words while the person is at the end. Scrolling up stops that, and so does focus that the
 // person puts on a line; focus that Studio puts there does not. Then the button "Latest" says how much is new.
@@ -25,13 +30,27 @@ import {
 import { growingButton } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { movedByKey } from "../navigation-key";
+import { PanelFit } from "./panelFit";
 
-/** The least height of the turns, alone and beside a request that waits. */
-const TURNS = { alone: 120, withRequest: 72 };
+/** The least height of the turns, alone and beside a request that waits; and what shows less than a line of them. */
+const TURNS = { alone: 120, withRequest: 72, none: 52 };
 /** One line of the message field, how many it has at least and at most, and what stands above and below them; also in one row. */
 const LINE = { height: 21, most: 8 };
 const FIELD = { fewest: 2, around: 16 };
 const FIELD_LOW = { fewest: 1, around: 12 };
+/** How a panel gives way to a request, in this order. */
+const WAYS = [
+	// The turns, and the agent's reason.
+	{ terse: false, low: false, tight: false, away: false },
+	// The line under the answers.
+	{ terse: true, low: false, tight: false, away: false },
+	// The composer.
+	{ terse: true, low: true, tight: false, away: false },
+	// The command.
+	{ terse: true, low: true, tight: true, away: false },
+	// What is left of the turns.
+	{ terse: true, low: true, tight: true, away: true },
+] as const;
 /** So near to the end counts as the end. */
 const AT_END = 24;
 /** A group of the agent's actions, and what a person can be reading: the first of these in view keeps its place. */
@@ -80,6 +99,10 @@ export function Conversation({
 	const says = useRef<HTMLDivElement>(null);
 	const writes = useRef<HTMLDivElement>(null);
 	const sizes = useRef(new Map<Element, string>());
+	/** How the panel gave way for the request that is shown, and at what size: a way out of `WAYS`. */
+	const given = useRef<{ card: Element; size: string; way: number } | null>(
+		null,
+	);
 
 	const following = useRef(true);
 	/** The person put focus on a line of the turns: it stays in view. */
@@ -101,15 +124,10 @@ export function Conversation({
 			root.current?.hasAttribute("data-one") ? outer.current : turns.current,
 		[],
 	);
-	/** Where the newest is: the end, or the start of a request that is higher than what there is to see. */
+	/** Where the newest is: the end. */
 	const newest = useCallback(() => {
 		const el = scroller();
-		if (!el) return 0;
-		const end = el.scrollHeight - el.clientHeight;
-		const card = asks.current;
-		return el === outer.current && card
-			? Math.min(end, card.offsetTop - 8)
-			: end;
+		return el ? el.scrollHeight - el.clientHeight : 0;
 	}, [scroller]);
 	const follow = useCallback(() => {
 		const el = scroller();
@@ -156,47 +174,94 @@ export function Conversation({
 		const write = writes.current;
 		if (!panel || !write || panel.clientHeight === 0) return;
 		const card = asks.current;
-		const waits = card !== null;
-		const least = waits ? TURNS.withRequest : TURNS.alone;
+		const least = card ? TURNS.withRequest : TURNS.alone;
 		const height = (el: Element | null | undefined) =>
 			el instanceof HTMLElement ? el.offsetHeight : 0;
-		/** What is not the turns, with the message at its least height: how much is written never moves the rest. */
-		const taken = (low: boolean) => {
+		/** What the composer takes with the message at its least height: how much is written never moves the rest. */
+		const composerTakes = (low: boolean) => {
 			const field = write.querySelector('[data-slot="message-field"]');
 			const tray = low
 				? write.querySelector('[data-slot="composer-tray"]')
 				: null;
-			const least = low ? FIELD_LOW : FIELD;
+			const form = low ? FIELD_LOW : FIELD;
 			return (
-				height(asks.current) +
-				height(says.current) +
 				height(write) -
 				height(field) -
 				height(tray) +
-				least.fewest * LINE.height +
-				least.around
+				form.fewest * LINE.height +
+				form.around
 			);
 		};
-		// What the person has opened in a request is no reason for another way: it is folded while the ways are tried, and has the
-		// room that is left then.
+		/** The panel in one of its ways, and what is left for a request then. */
+		const take = (way: (typeof WAYS)[number]) => {
+			write.toggleAttribute("data-low", way.low);
+			card?.toggleAttribute("data-terse", way.terse);
+			card?.toggleAttribute("data-low", way.tight);
+			panel.toggleAttribute("data-away", way.away);
+			return (
+				panel.clientHeight -
+				height(says.current) -
+				(way.away ? height(write) : composerTakes(way.low) + least)
+			);
+		};
 		if (card) {
-			card.style.maxHeight = "";
-			card.toggleAttribute("data-folded", true);
-		}
-		const ways = short ? [3] : waits ? [0, 1, 2, 3] : [0, 1, 3];
-		for (const way of ways) {
-			write.toggleAttribute("data-low", way > 0);
-			card?.toggleAttribute("data-low", way > 1);
-			panel.toggleAttribute("data-one", way > 2);
-			if (panel.clientHeight - taken(way > 0) >= least) break;
+			panel.toggleAttribute("data-one", false);
+			const shown = card.firstElementChild;
+			const size = `${panel.clientWidth} ${panel.clientHeight}`;
+			const was = given.current;
+			// Its answers can be given: what they stand on stays as it is.
+			const stands =
+				was?.card === shown &&
+				was?.size === size &&
+				!shown?.hasAttribute("data-settling");
+			let way = stands && was ? was.way : 0;
+			// Measured without a limit nothing in it scrolls, and what was scrolled would be at its beginning again.
+			const scrolled = [...card.querySelectorAll("[role=group]")].map(
+				(el) => [el, el.scrollTop] as const,
+			);
+			if (!stands) card.style.maxHeight = "";
+			write.toggleAttribute("data-bare", false);
+			let room = take(WAYS[way]);
+			for (; !stands; room = take(WAYS[++way])) {
+				card.dataset.measure = WAYS[way].tight ? "least" : "reason";
+				const needs = height(card);
+				delete card.dataset.measure;
+				if (needs <= room || way === WAYS.length - 1) break;
+			}
+			if (shown) given.current = { card: shown, size, way };
+			// The chips of a composer that is written in would push the answers out of a window this low.
+			if (WAYS[way].away && room < height(shown?.lastElementChild)) {
+				write.toggleAttribute("data-bare", true);
+				room = take(WAYS[way]);
+			}
+			card.style.maxHeight = `${Math.max(0, room)}px`;
+			for (const [el, top] of scrolled) el.scrollTop = top;
+			// A line of them that still has room is better than none.
+			if (WAYS[way].away)
+				panel.toggleAttribute("data-away", room - height(card) < TURNS.none);
+		} else {
+			given.current = null;
+			write.toggleAttribute("data-bare", false);
+			for (const way of short ? [2] : [0, 1, 2]) {
+				write.toggleAttribute("data-low", way > 0);
+				panel.toggleAttribute("data-one", way > 1);
+				panel.toggleAttribute("data-away", false);
+				const taken = height(says.current) + composerTakes(way > 0);
+				if (panel.clientHeight - taken >= least) break;
+			}
 		}
 		// What is written may take what the turns have over their least height, also while a low panel shows the chips.
-		const form = write.hasAttribute("data-low") ? FIELD_LOW : FIELD;
-		const tray = write.querySelector('[data-slot="composer-tray"]');
+		const low = write.hasAttribute("data-low");
+		const form = low ? FIELD_LOW : FIELD;
+		const tray = low
+			? write.querySelector('[data-slot="composer-tray"]')
+			: null;
 		const room =
 			panel.clientHeight -
-			taken(form === FIELD_LOW) -
-			(form === FIELD_LOW ? height(tray) : 0) -
+			height(card) -
+			height(says.current) -
+			composerTakes(low) -
+			height(tray) -
 			least;
 		// Where all scrolls as one the turns have no least height.
 		const lines = panel.hasAttribute("data-one")
@@ -206,15 +271,6 @@ export function Conversation({
 			"--field-lines",
 			String(Math.max(form.fewest, Math.min(LINE.most, lines))),
 		);
-		if (card) {
-			const most =
-				panel.clientHeight - height(write) - height(says.current) - least;
-			const folded = height(card);
-			card.toggleAttribute("data-folded", false);
-			// Where all scrolls as one there is no room to give, and what is long scrolls in its own lines.
-			if (!panel.hasAttribute("data-one"))
-				card.style.maxHeight = `${Math.max(folded, most)}px`;
-		}
 		settle();
 	}, [short, settle]);
 
@@ -319,6 +375,7 @@ export function Conversation({
 							"[mask-image:linear-gradient(transparent,black_14px,black_calc(100%-22px),transparent)] forced-colors:[mask-image:none]",
 							// Its own ring stands inside its edge, where the text fades out.
 							"focus-visible:[mask-image:none]",
+							"group-data-away/panel:hidden",
 							"group-data-one/panel:overflow-visible group-data-one/panel:[mask-image:none]",
 						)}
 					>
@@ -347,9 +404,11 @@ export function Conversation({
 					</div>
 				)}
 				{request && (
-					<div ref={asks} className="flex shrink-0 flex-col px-3 pb-2.5">
-						{request}
-					</div>
+					<PanelFit.Provider value={fit}>
+						<div ref={asks} className="flex shrink-0 flex-col px-3 pb-2.5">
+							{request}
+						</div>
+					</PanelFit.Provider>
 				)}
 				{notice && (
 					<div ref={says} className="shrink-0 px-3 pb-2.5">
@@ -357,7 +416,7 @@ export function Conversation({
 					</div>
 				)}
 			</div>
-			<div ref={writes} className="shrink-0 px-3 pb-3">
+			<div ref={writes} className="group/writes shrink-0 px-3 pb-3">
 				{composer}
 			</div>
 		</div>

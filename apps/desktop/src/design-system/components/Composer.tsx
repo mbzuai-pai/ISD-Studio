@@ -286,7 +286,7 @@ export function Composer({
 			className={cn(
 				"group/composer floating rounded-3xl shadow-card outline-none",
 				// The caret says where the person writes; the card's edge says so from further away.
-				"focus-within:shadow-[0_0_0_1.5px_var(--outline),0_6px_20px_rgb(15_20_30/0.06)] forced-colors:focus-within:outline-2",
+				"focus-within:shadow-[0_0_0_1.5px_var(--outline),0_6px_20px_rgb(15_20_30/0.06)] forced-colors:focus-within:outline-2 forced-colors:focus-within:outline-solid",
 				"low:flex low:flex-wrap low:items-end low:pr-1.5 low:pb-1.5",
 				className,
 			)}
@@ -294,7 +294,7 @@ export function Composer({
 			{tray && (
 				<div
 					data-slot="composer-tray"
-					className="px-3 pt-2.5 low:hidden low:basis-full low:pb-0.5 low:group-focus-within/composer:block"
+					className="px-3 pt-2.5 low:hidden low:basis-full low:pb-0.5 low:group-focus-within/composer:block group-data-bare/writes:hidden!"
 				>
 					{tray}
 				</div>
@@ -462,7 +462,7 @@ export function ComposerStrip({
 			)}
 			<div
 				data-low
-				className="group/composer floating flex items-end rounded-[22px] p-1.5 shadow-card focus-within:shadow-[0_0_0_1.5px_var(--outline)]"
+				className="group/composer floating flex items-end rounded-[22px] p-1.5 shadow-card focus-within:shadow-[0_0_0_1.5px_var(--outline)] forced-colors:focus-within:outline-2"
 			>
 				<button
 					type="button"

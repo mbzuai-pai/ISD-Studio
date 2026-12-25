@@ -10,7 +10,6 @@ import {
 	messageField,
 	openShell,
 	region,
-	resizeTo,
 	settle,
 	THEMES,
 	toggle,
@@ -331,8 +330,9 @@ test.describe("the tray", () => {
 		// Even where it has next to no room it is cut between two words.
 		const seen: string[] = [];
 		for (let width = 130; width >= 90; width -= 5) {
+			// On the chip itself: the tray takes a width off the list's own items each time it measures.
 			await slot(page, "view-chip").evaluate((el, most) => {
-				(el.parentElement as HTMLElement).style.maxWidth = `${most}px`;
+				(el as HTMLElement).style.maxWidth = `${most}px`;
 			}, width);
 			seen.push(await words());
 		}
@@ -502,6 +502,7 @@ test.describe("a request", () => {
 		page,
 	}) => {
 		await openShell(page, WIDE);
+		await expect(button(page, "Allow once")).toBeEnabled();
 		const once = await boxOf(button(page, "Allow once"));
 		const at = [once.x + once.width / 2, once.y + once.height / 2] as const;
 		await page.mouse.click(...at);
@@ -629,158 +630,6 @@ test.describe("a request", () => {
 		await expect(card).not.toContainText("Request 1 of");
 	});
 
-	test.describe("what is long in it", () => {
-		const reason = (page: Page) =>
-			slot(page, "request-card").getByRole("group", {
-				name: "The agent's reason",
-			});
-		const command = (page: Page) =>
-			slot(page, "request-card").getByRole("group", { name: "Command" });
-		const all = (at: Locator) =>
-			at.evaluate((el) => el.scrollHeight - el.clientHeight <= 1);
-		const place = (page: Page) => boxOf(button(page, "Allow once"));
-		const LINE = 20;
-
-		test("a short reason has no mark and is no stop; a long one stands with three lines, and a new request starts folded", async ({
-			page,
-		}) => {
-			await openShell(page, { ...WIDE, height: 1000 });
-			const more = button(page, "More of the agent's reason");
-			await expect(more).toHaveCount(0);
-			await expect(reason(page)).not.toHaveAttribute("tabindex");
-			await button(page, "Allow once").click();
-			await expect(more).toHaveText("More");
-			await expect(more).toHaveAttribute("aria-expanded", "false");
-			await expect(reason(page)).toHaveAttribute("tabindex", "0");
-			const b = await boxOf(reason(page));
-			expect(b.height).toBe(3 * LINE + 4);
-			// The mark lies on none of the words.
-			const mark = await boxOf(more);
-			expect(mark.x + mark.width).toBeLessThanOrEqual(b.x);
-			// The same command once more is another request.
-			await openShell(page, { ...WIDE, height: 1200, requests: "long" });
-			await more.click();
-			await expect(button(page, "Less of the agent's reason")).toBeVisible();
-			await button(page, "Allow once").click();
-			await expect(slot(page, "request-card")).toContainText("Next request");
-			await expect(more).toHaveAttribute("aria-expanded", "false");
-			expect((await boxOf(reason(page))).height).toBe(3 * LINE + 4);
-		});
-
-		test("More opens the whole of it upward: the answers stay under the pointer, and Less folds it", async ({
-			page,
-		}) => {
-			await openShell(page, { ...WIDE, height: 1300, requests: "long" });
-			const before = await place(page);
-			const log = (await boxOf(turns(page))).height;
-			// The turns stand at their end from the start.
-			await expect.poll(() => fromEnd(page)).toBeLessThanOrEqual(1);
-			for (const [what, name, at] of [
-				[command, "command", "folded"],
-				[reason, "agent's reason", "with the other open"],
-			] as const) {
-				expect(await all(what(page)), at).toBe(false);
-				await button(page, `More of the ${name}`).click();
-				const less = button(page, `Less of the ${name}`);
-				await expect(less).toHaveText("Less");
-				await expect(less).toHaveAttribute("aria-expanded", "true");
-				await expect(less).toBeFocused();
-				expect(await all(what(page)), at).toBe(true);
-				expect(await place(page)).toEqual(before);
-				await expect.poll(() => fromEnd(page)).toBeLessThanOrEqual(1);
-			}
-			await button(page, "Less of the command").click();
-			await button(page, "Less of the agent's reason").click();
-			expect(await place(page)).toEqual(before);
-			expect((await boxOf(turns(page))).height).toBe(log);
-			expect((await boxOf(reason(page))).height).toBe(3 * LINE + 4);
-			expect(await reason(page).evaluate((el) => el.scrollTop)).toBe(0);
-		});
-
-		test("it takes the room of the turns down to their least height, and what is longer still scrolls", async ({
-			page,
-		}) => {
-			await openShell(page, { ...WIDE, requests: "long" });
-			const before = await place(page);
-			await button(page, "More of the agent's reason").click();
-			await expect(button(page, "Less of the agent's reason")).toBeVisible();
-			expect((await boxOf(turns(page))).height).toBe(72);
-			expect(await place(page)).toEqual(before);
-			expect((await boxOf(reason(page))).height).toBeGreaterThan(5 * LINE);
-			expect(await all(reason(page))).toBe(false);
-			// "More" goes on, for the pointer, and the keyboard scrolls the text itself.
-			const on = slot(page, "request-card").locator(
-				"button[aria-hidden]:visible",
-			);
-			await expect(on).toHaveText("More");
-			for (let i = 0; i < 5 && (await on.count()) > 0; i++) {
-				await on.click();
-				await drawn(page);
-			}
-			await expect(on).toHaveCount(0);
-			// Folded, it begins at its beginning again.
-			await button(page, "Less of the agent's reason").click();
-			expect(await reason(page).evaluate((el) => el.scrollTop)).toBe(0);
-			await button(page, "More of the agent's reason").click();
-			await expect(on).toHaveCount(1);
-			await reason(page).focus();
-			await page.keyboard.press("End");
-			await expect(on).toHaveCount(0);
-			await page.keyboard.press("Home");
-			await expect(on).toHaveCount(1);
-			// The room goes to both that are open, and neither has less than it has folded.
-			await button(page, "More of the command").click();
-			await expect(button(page, "Less of the command")).toBeVisible();
-			expect((await boxOf(turns(page))).height).toBe(72);
-			expect(await place(page)).toEqual(before);
-			expect((await boxOf(reason(page))).height).toBeGreaterThan(4 * LINE);
-			expect((await boxOf(command(page))).height).toBeGreaterThan(6 * 18 + 18);
-			// Opening it gave the panel no other form.
-			await expect(slot(page, "composer").locator("..")).not.toHaveAttribute(
-				"data-low",
-			);
-		});
-
-		for (const [height, where] of [
-			[760, "with the turns at their least height"],
-			[770, "with less than a line to give"],
-			[520, "in a panel that scrolls as one"],
-		] as const)
-			test(`${where} there is no room to grow: More scrolls, and is gone at the end`, async ({
-				page,
-			}) => {
-				await openShell(page, { ...WIDE, height });
-				await button(page, "Allow once").click();
-				const more = button(page, "More of the agent's reason");
-				await expect(more).toBeVisible();
-				const b = await boxOf(reason(page));
-				for (let i = 0; i < 9 && (await more.isVisible()); i++) {
-					await more.click();
-					await drawn(page);
-					expect((await boxOf(reason(page))).height).toBe(b.height);
-				}
-				await expect(more).toBeHidden();
-				expect(
-					await reason(page).evaluate(
-						(el) => el.scrollHeight - el.clientHeight - el.scrollTop,
-					),
-				).toBeLessThanOrEqual(2);
-				// The button went with the last line, and focus stays with the text.
-				await expect(reason(page)).toBeFocused();
-			});
-
-		test("in a low panel two lines stand, and a window that grows lower folds what has no room any more", async ({
-			page,
-		}) => {
-			await openShell(page, { ...WIDE, requests: "long" });
-			await button(page, "More of the agent's reason").click();
-			await expect(button(page, "Less of the agent's reason")).toBeVisible();
-			await resizeTo(page, 1360, 620);
-			await expect(button(page, "More of the agent's reason")).toBeVisible();
-			expect((await boxOf(reason(page))).height).toBe(2 * LINE + 4);
-		});
-	});
-
 	test("Deny and stop ends the turn, and what was held comes back to the message", async ({
 		page,
 	}) => {
@@ -830,51 +679,75 @@ test.describe("the panel's height", () => {
 		page.evaluate(() => {
 			const q = (s: string) =>
 				document.querySelector<HTMLElement>(`[data-region=agent] ${s}`);
-			const one = q("[data-slot=conversation]")?.hasAttribute("data-one");
-			const panel = q("[data-slot=conversation]")?.getBoundingClientRect();
+			const panel = q("[data-slot=conversation]");
 			const composer = q("[data-slot=composer]");
+			const card = q("[data-slot=request-card]")?.parentElement;
+			const command = q("[data-slot=request-command] [role=group]");
+			const reason = q("[data-slot=request-reason] [role=group]");
+			const one = panel?.hasAttribute("data-one") ?? false;
 			return {
 				turns: one ? null : Math.round(q("[role=log]")?.clientHeight ?? 0),
+				noTurns: panel?.hasAttribute("data-away") ?? false,
 				composerLow: composer?.parentElement?.hasAttribute("data-low") ?? false,
-				requestLow:
-					q("[data-slot=request-card]")?.parentElement?.hasAttribute(
-						"data-low",
-					) ?? false,
-				one: one ?? false,
+				underTheAnswers:
+					q("[data-slot=under-the-answers]")?.checkVisibility() ?? false,
+				reason: Math.round((reason?.clientHeight ?? 0) / 20),
+				command: command
+					? command.scrollHeight - command.clientHeight <= 1
+					: true,
+				requestLow: card?.hasAttribute("data-low") ?? false,
+				one,
 				// The composer is always in view, whole.
 				composerIn:
 					(composer?.getBoundingClientRect().bottom ?? 0) <=
-					(panel?.bottom ?? 0),
+					(panel?.getBoundingClientRect().bottom ?? 0),
 			};
 		});
 
-	test("what gives way is in one order: the turns, the composer, the request's lines, and then all scrolls as one", async ({
+	test("what gives way to a request is in one order: the turns, its reason, the line under its answers, the composer, its command, and what is left of the turns", async ({
 		page,
 	}) => {
-		await openShell(page, { width: 1360, height: 900 });
-		await button(page, "Allow once").click();
-		await expect(button(page, "Allow once")).not.toHaveAttribute(
-			"aria-disabled",
-			{ timeout: 3000 },
-		);
-		let before = 0;
-		const ways = new Set<number>();
-		for (let height = 900; height >= 420; height -= 20) {
+		await openShell(page, { width: 1360, height: 1300, requests: "long" });
+		const steps: string[] = [];
+		let turns = Number.POSITIVE_INFINITY;
+		for (let height = 1300; height >= 420; height -= 10) {
 			await page.setViewportSize({ width: 1360, height });
 			await drawn(page);
+			// The answers can be given again, or how the panel gave way would stay.
 			const is = await gives(page);
-			const way = is.one ? 3 : is.requestLow ? 2 : is.composerLow ? 1 : 0;
-			// Each step has the ones before it.
-			if (is.one || is.requestLow)
-				expect(is.composerLow, `${height}`).toBe(true);
-			expect(way, `${height}`).toBeGreaterThanOrEqual(before);
-			expect(is.composerIn, `${height}`).toBe(true);
-			if (is.turns !== null)
-				expect(is.turns, `the turns at ${height}`).toBeGreaterThanOrEqual(72);
-			ways.add(way);
-			before = way;
+			const at = `${height}`;
+			expect(is.composerIn, at).toBe(true);
+			expect(is.one, at).toBe(false);
+			if (!is.noTurns) expect(is.turns, at).toBeGreaterThanOrEqual(52);
+			expect(is.turns, at).toBeLessThanOrEqual(turns);
+			turns = is.turns ?? 0;
+			const step = is.noTurns
+				? "no turns"
+				: !is.command
+					? "the command"
+					: is.composerLow
+						? "the composer"
+						: !is.underTheAnswers
+							? "the line under the answers"
+							: is.reason < 5
+								? "the reason"
+								: "the turns";
+			if (steps.at(-1) !== step) steps.push(step);
+			// Each step has the ones before it, and until the last one the turns keep their least height.
+			if (step !== "the turns") expect(is.reason, at).toBeLessThan(8);
+			if (!["the turns", "the reason"].includes(step))
+				expect(is.underTheAnswers, at).toBe(false);
+			if (["the command", "no turns"].includes(step))
+				expect(is.composerLow, at).toBe(true);
 		}
-		expect([...ways]).toEqual([0, 1, 2, 3]);
+		expect(steps).toEqual([
+			"the turns",
+			"the reason",
+			"the line under the answers",
+			"the composer",
+			"the command",
+			"no turns",
+		]);
 	});
 
 	test("with no request the turns keep 120 px, however much is written and has to be read before the first message", async ({

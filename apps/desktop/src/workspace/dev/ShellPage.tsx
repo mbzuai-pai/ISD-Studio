@@ -3,10 +3,11 @@
 // Query: `project` (the project key; default alpha), `hosted` (the regions that have a view, comma separated, from sidebar,
 // inspector, dock and agent; default all), `canvas=start` (a canvas with no viewer, as Start has), `buttons=none` (a window whose
 // title bar the system draws above the page, as on Windows and Linux), `agent` (needs-you, working, finished or idle: what the
-// agent is doing; default needs-you), `requests=2` (two requests wait at once), `jobs` (how many run; default 2), `limits=none`
-// (a session uses No limits), `notice=service` (the service has stopped), `theme=light|dark`. The project's menu changes the
+// agent is doing; default needs-you), `requests` (2: two wait at once; long: a long one; hiding: one that hides what it does),
+// `jobs` (how many run; default 2), `limits=none` (a session uses No limits), `notice=service` (the service has stopped),
+// `theme=light|dark`. The project's menu changes the
 // same things while the page runs. `window.shellDev` lets a test register and take away the views of a region.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { MenuEntry } from "@/design-system/components";
 import { setThemePreference } from "@/design-system/theme";
@@ -35,6 +36,8 @@ declare global {
 		shellDev?: {
 			hide: (region: ViewRegion) => void;
 			show: (region: ViewRegion) => void;
+			/** Another request comes while one waits. */
+			ask: () => void;
 		};
 	}
 }
@@ -48,7 +51,7 @@ const OPTIONS: Record<string, readonly string[] | null> = {
 	canvas: ["start"],
 	buttons: ["none"],
 	agent: ["needs-you", "working", "finished", "failed", "idle"],
-	requests: ["1", "2", "long"],
+	requests: ["1", "2", "long", "hiding"],
 	limits: ["none"],
 	notice: ["service"],
 	theme: ["light", "dark"],
@@ -100,6 +103,7 @@ export function ShellPage() {
 			? ALL
 			: (asked.split(",").filter(Boolean) as ViewRegion[]);
 	});
+	const askMore = useRef(() => {});
 	useEffect(() => {
 		const undo = new Map<ViewRegion, () => void>();
 		const show = (region: ViewRegion) => {
@@ -111,7 +115,7 @@ export function ShellPage() {
 			undo.delete(region);
 		};
 		for (const region of hosted) show(region);
-		window.shellDev = { hide, show };
+		window.shellDev = { hide, show, ask: () => askMore.current() };
 		return () => {
 			for (const region of [...undo.keys()]) hide(region);
 			delete window.shellDev;
@@ -127,6 +131,7 @@ export function ShellPage() {
 		asks,
 		tabs: names,
 	});
+	askMore.current = session.askMore;
 	const projectMenu: MenuEntry[] = [
 		{ type: "heading", id: "h-project", label: "Stand-in projects" },
 		...["alpha", "beta"].map(

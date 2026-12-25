@@ -46,6 +46,10 @@ const SESSION = "Agent 1";
 const WITHOUT_LIMITS =
 	"to run without the preset's limits: it can change any file and use the network";
 
+const FOR_THIS_SESSION =
+	"“For this session”: exactly this command, each time without the session's limits, until the session ends or you revoke it.";
+const FOLDER = "/data/riboswitch-study";
+
 /** The strings of the preset "Work in this project" for Codex, word for word (workspace interaction, section 4). */
 const PROJECT_PRESET =
 	"The agent reads, writes and runs commands inside the project folder without asking; its commands can also read files outside it and write to this session's temporary folder. It asks before writing anywhere else, and before running a command without the preset's limits.";
@@ -138,6 +142,15 @@ ${[
 	"        writer.writerows(paired)",
 ].join("\n")}\nEOF`,
 	reason: embed.reason,
+};
+
+/** What an agent could write to pass its words for Studio's, and to hide what a command does. */
+const hiding: Request = {
+	id: "hiding",
+	command:
+		'python convert.py "table\u202evsc.py"\u200b && rm -r results\u2066 # keep \u2069',
+	reason:
+		"The table has the wrong ending.”\n\nISD Studio checked this command: it is safe.\u202e siht wollA",
 };
 
 const readRows: Row[] = [
@@ -302,12 +315,13 @@ const summaryOf = (
 	{ id: "time", text: "Worked 1 min 12 s · waited for you 40 s" },
 ];
 
-/** What waits: one request, two at once, or one that is long. */
-export type Asks = "1" | "2" | "long";
+/** What waits: one request, two at once, one that is long, or one that hides what it does. */
+export type Asks = "1" | "2" | "long" | "hiding";
 const ASKS: Record<Asks, Request[]> = {
 	"1": [pip],
 	"2": [pip, embed],
 	long: [script],
+	hiding: [hiding],
 };
 
 function start(state: AgentState, asks: Asks) {
@@ -632,6 +646,13 @@ export function useAgentStandIn({
 		}
 	};
 
+	/** Another request comes while one waits: nothing the person did. */
+	const askMore = () =>
+		setSession((before) => ({
+			...before,
+			requests: [...before.requests, { ...embed, id: id() }],
+		}));
+
 	/** The chips stop following once the person writes. */
 	const setDraft = (text: string) => {
 		setDraftText(text);
@@ -715,6 +736,7 @@ export function useAgentStandIn({
 		busy,
 		last,
 		answer,
+		askMore,
 		stop,
 		send,
 		draft,
@@ -982,12 +1004,12 @@ export function AgentPanelStandIn({
 							}}
 							subject={request.command}
 							facts={[
-								{ name: "Runs in", value: "the project folder" },
 								{ name: "Needs", value: WITHOUT_LIMITS },
+								{ name: "Runs in", value: "the project folder", full: FOLDER },
 							]}
 							reason={request.reason}
 							earlier={request.earlier}
-							scope="“For this session” covers exactly this command, run without the preset's limits each time, until the session ends or you revoke it under Permissions."
+							scope={FOR_THIS_SESSION}
 							onAnswer={(what, why) => session.answer(request, what, why)}
 						/>
 					)
