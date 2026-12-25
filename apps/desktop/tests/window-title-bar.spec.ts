@@ -39,6 +39,8 @@ test.describe("the window's configuration", () => {
 		expect(config.app.security.capabilities).toEqual([
 			{
 				identifier: "workspace",
+				// It says why the page may do more than the defaults.
+				description: expect.stringContaining("dragged by the page"),
 				windows: ["main"],
 				permissions: ["core:default", "core:window:allow-start-dragging"],
 			},
