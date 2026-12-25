@@ -742,7 +742,9 @@ test.describe("the keys that go to a place", () => {
 			await page.getByLabel("Stand-in editor").focus();
 			await page.keyboard.press(`${MOD}+Shift+E`);
 			await expect(
-				page.getByRole("button", { name: "Stand-in session, needs you" }),
+				page.getByRole("button", {
+					name: "Agent 1 · Stand-in session, needs you",
+				}),
 			).toBeFocused();
 			await resource(page, 2).focus();
 			if (width >= 868) {
@@ -825,3 +827,117 @@ const composerOrTool = (page: Page, width: number) =>
 	width >= 868
 		? composer(page)
 		: page.getByRole("button", { name: "Reset layout" });
+
+test.describe("Mod+Shift+R goes to the request that waits, from anywhere", () => {
+	const heading = (page: Page) =>
+		region(page, "agent")
+			.locator("[data-slot=request-card]")
+			.getByRole("heading");
+
+	for (const system of ["mac", "other"] as const)
+		test(`from every region, from a terminal and with the panel hidden, with the keys of ${system === "mac" ? "macOS" : "Windows and Linux"}`, async ({
+			page,
+		}) => {
+			const mod = await actAs(page, system);
+			await openShell(page, { ...WIDE, stored: allOpen });
+			for (const [from, at] of [
+				["the canvas", tool(page)],
+				["the sidebar", field(page)],
+				["a terminal", terminal(page)],
+				["the message", composer(page)],
+			] as const) {
+				await at.focus();
+				await expect(at, from).toBeFocused();
+				await page.keyboard.press(`${mod}+Shift+R`);
+				await expect(heading(page), from).toBeFocused();
+			}
+			await page.keyboard.press(`${mod}+Shift+A`);
+			await expect(region(page, "agent")).toBeHidden();
+			await terminal(page).focus();
+			await page.keyboard.press(`${mod}+Shift+R`);
+			await expect(region(page, "agent")).toBeVisible();
+			await expect(heading(page)).toBeFocused();
+			// It leads there and answers nothing.
+			await page.keyboard.press("Enter");
+			await expect(
+				region(page, "agent").locator("[data-slot=answer-record]"),
+			).toHaveCount(0);
+		});
+
+	test("below 868 px it leaves the canvas, and an open sheet, for the request", async ({
+		page,
+	}) => {
+		await openShell(page, { width: 720, height: 800 });
+		await page.keyboard.press(`${MOD}+Shift+R`);
+		await expect(heading(page)).toBeFocused();
+
+		await openShell(page, { width: 720, height: 800 });
+		await page.keyboard.press(`${MOD}+B`);
+		await expect(region(page, "sidebar")).toBeVisible();
+		await field(page).focus();
+		await page.keyboard.press(`${MOD}+Shift+R`);
+		await expect(region(page, "sidebar")).toBeHidden();
+		await expect(heading(page)).toBeFocused();
+	});
+
+	test("where none waits it does nothing, and the browser does not get it: there it loads the page anew", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, agent: "finished" });
+		await page.evaluate(() => {
+			window.addEventListener("keydown", (event) => {
+				if (event.code === "KeyR")
+					document.body.dataset.taken = String(event.defaultPrevented);
+			});
+		});
+		await tool(page).focus();
+		await page.keyboard.press(`${MOD}+Shift+R`);
+		await expect(page.locator("body")).toHaveAttribute("data-taken", "true");
+		await expect(tool(page)).toBeFocused();
+	});
+
+	test("the palette has it as a command with its key, while one waits", async ({
+		page,
+	}) => {
+		await actAs(page, "other");
+		const command = page.getByRole("option", { name: /^Go to the request/ });
+		await openShell(page, {
+			...WIDE,
+			stored: { [layoutKey("alpha")]: { version: 1, agentOpen: false } },
+		});
+		await tool(page).focus();
+		await page.keyboard.press("Control+K");
+		await expect(command).toHaveText("Go to the requestCtrl+Shift+R");
+		await palette(page).fill("request");
+		await page.keyboard.press("Enter");
+		await expect(heading(page)).toBeFocused();
+
+		await openShell(page, { ...WIDE, agent: "finished" });
+		await page.keyboard.press("Control+K");
+		await expect(page.getByRole("option").first()).toBeVisible();
+		await expect(command).toHaveCount(0);
+	});
+
+	test("what shows that one waits names the key", async ({ page }) => {
+		await actAs(page, "other");
+		const tip = page.locator("[data-slot=tooltip-content]");
+		await openShell(page, {
+			...WIDE,
+			stored: { [layoutKey("alpha")]: { version: 1, agentOpen: false } },
+		});
+		const state = region(page, "titlerow").getByRole("button", {
+			name: "Agent needs you",
+		});
+		await expect(state).toHaveAttribute("aria-keyshortcuts", "Control+Shift+R");
+		await state.hover();
+		await expect(tip).toContainText("Go to the request");
+		await expect(tip.locator("kbd")).toHaveText("Ctrl+Shift+R");
+
+		await openShell(page, { width: 720, height: 800 });
+		const show = page.getByRole("button", { name: "Show", exact: true });
+		await expect(show).toHaveAttribute("aria-keyshortcuts", "Control+Shift+R");
+		await show.hover();
+		await expect(tip).toContainText("Go to the request");
+		await expect(tip.locator("kbd")).toHaveText("Ctrl+Shift+R");
+	});
+});

@@ -742,6 +742,7 @@ test.describe("the keys of the shell, registered once with their scope", () => {
 			["inspector", "Mod+I"],
 			["agent", "Mod+Shift+A"],
 			["composer", "Mod+L"],
+			["request", "Mod+Shift+R"],
 			["list", "Mod+Shift+E"],
 			["palette", "Mod+K"],
 			["palette", "Mod+Shift+P"],

@@ -33,6 +33,7 @@ import { useOneThingPerDoubleClick } from "./doubleClick";
 import {
 	boundByEditor,
 	focusKindOf,
+	REQUEST_KEY,
 	reachesStudio,
 	SHELL_KEYS,
 	TOGGLE_KEYS,
@@ -760,6 +761,11 @@ export function Shell({
 			if (!hosted.agent) return;
 			event.preventDefault();
 			goToComposer();
+		} else if (key.id === "request") {
+			if (!hosted.agent) return;
+			// Also where none waits: a browser window has a meaning of its own for this key, and it is to load the page anew.
+			event.preventDefault();
+			if (agentStatus === "needs-you") openAgentAt(AGENT_SPOT[agentStatus]);
 		} else if (key.id === "settings") {
 			if (!onSettings) return;
 			event.preventDefault();
@@ -991,7 +997,8 @@ export function Shell({
 				/>
 			)}
 			<div
-				className="shrink-0"
+				// In a window with no room left for the four answers of a request it gives way, unless the person is in it.
+				className="shrink-0 [[data-region]:has([data-tiny])_&]:not-focus-within:hidden"
 				// The controls at the title row's right end lie over the end of this row.
 				style={{ paddingRight: narrow ? undefined : "var(--title-end)" }}
 			>
@@ -1165,6 +1172,17 @@ export function Shell({
 				shortcut: TOGGLE_KEYS[region],
 				onSelect: () => toggle(region, "key"),
 			})),
+		...(hosted.agent && agentStatus === "needs-you"
+			? [
+					{
+						id: "request",
+						group: "Commands",
+						label: "Go to the request",
+						shortcut: REQUEST_KEY,
+						onSelect: () => openAgentAt(AGENT_SPOT[agentStatus]),
+					},
+				]
+			: []),
 		{
 			id: "reset-layout",
 			group: "Commands",

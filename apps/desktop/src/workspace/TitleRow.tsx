@@ -4,9 +4,13 @@
 // beside them leaves exactly the room they take. Below 868 px it is a row on the floor, with the Canvas | Agent switch in it.
 import { CircleX, ListChecks, Square, TriangleAlert } from "lucide-react";
 import { type ReactNode, useId, useLayoutEffect, useRef } from "react";
+import { Kbd } from "@/components/ui/kbd";
 import { Tooltip } from "@/components/ui/tooltip";
+import { platformKeys } from "@/design-system/components/Menu";
+import { formatShortcut } from "@/design-system/shortcuts";
 import { cn } from "@/lib/utils";
 import { movesWindow, type ToggleRegion } from "./context";
+import { REQUEST_KEY } from "./keys";
 import {
 	EDGE_COLUMN,
 	type Main,
@@ -100,6 +104,7 @@ function SwitchPart({
 function TitleWord({
 	opens,
 	says,
+	shortcut,
 	className,
 	onPress,
 	children,
@@ -109,6 +114,8 @@ function TitleWord({
 	opens: "agent" | "dock";
 	/** Its tooltip, where the words in the row are not all there is to say. */
 	says?: string;
+	/** The key that leads there too. */
+	shortcut?: string;
 	className?: string;
 	onPress: () => void;
 	children: ReactNode;
@@ -120,12 +127,14 @@ function TitleWord({
 		<Tooltip
 			content={says}
 			disabled={!says}
+			shortcut={shortcut && <Kbd>{formatShortcut(shortcut)}</Kbd>}
 			side="bottom"
 			clearRight={EDGE_COLUMN}
 		>
 			<button
 				type="button"
 				data-opens={opens}
+				aria-keyshortcuts={shortcut && platformKeys(shortcut)}
 				onMouseDown={keepFocus}
 				onClick={onPress}
 				className={cn(
@@ -160,6 +169,10 @@ export function AgentState({
 		<TitleWord
 			data-slot="agent-state"
 			opens="agent"
+			{...(status === "needs-you" && {
+				says: "Go to the request",
+				shortcut: REQUEST_KEY,
+			})}
 			onPress={onPress}
 			className={cn(
 				"font-medium",
