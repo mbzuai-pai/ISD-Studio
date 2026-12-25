@@ -420,6 +420,35 @@ async def test_a_stop_while_a_message_is_on_its_way_stops_its_turn(
 
 
 @scenario
+async def test_a_stop_does_not_wait_for_a_message_to_be_rendered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reached, release = asyncio.Event(), asyncio.Event()
+
+    async def render(turn: UserTurn) -> PreparedTurn:
+        if turn.message_id == "m2":
+            reached.set()
+            await release.wait()
+        return await plain_turn(turn)
+
+    core, fake, info, stream = await opened(tmp_path, render=render)
+    fake.script(Hang())
+    fake.script(Hang())
+    await core.send(info.session_id, message("go"))
+    sending = asyncio.create_task(core.send(info.session_id, message("and", "m2")))
+    await reached.wait()
+    async with asyncio.timeout(5):  # it does not wait for the rendering
+        await core.interrupt(info.session_id)
+    ended = await stream.until("turn.ended")  # the message is still being rendered
+    assert ended.data["stopped_by"] == "person"
+    release.set()
+    await sending
+    ended = await stream.until("turn.ended", 2)
+    assert ended.data["stopped_by"] == "person"  # and so is the turn that it started
+    await core.close(info.session_id)
+
+
+@scenario
 async def test_one_id_is_opened_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

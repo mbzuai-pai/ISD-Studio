@@ -233,6 +233,7 @@ class _Session:
         self.turns: set[str] = set()  # open, or sent to and not yet ended
         self.ended: set[str] = set()
         self.stopped: set[str] = set()  # the turns the person pressed Stop on
+        self.stops = 0  # how often the person has pressed Stop
         self.change: tuple[Json, set[str]] | None = None  # and the turns it misses
         self.sending = asyncio.Lock()
         self.closing = False
@@ -570,14 +571,20 @@ class Core:
     # ---- turns ------------------------------------------------------------------
 
     async def send(self, session_id: str, turn: UserTurn) -> str:
-        """Give the person's message to the runtime; its turn's ID."""
+        """Give the person's message to the runtime; its turn's ID.
+
+        A Stop that is pressed while the message is on its way stops its turn too.
+        """
         s = self._live(session_id)
-        async with s.sending:  # from here, a Stop waits for the turn and stops it
+        stops = s.stops
+        async with s.sending:
             prepared = await self._render(turn)
             running = set(s.turns)
             turn_id = await s.adapter.send(s.native_session, prepared)
             if turn_id not in s.ended:
                 s.turns.add(turn_id)
+            # a Stop that came before this turn was known has not marked it
+            missed = s.stops != stops and turn_id not in s.stopped
             how = "new-turn"
             if turn_id in running:
                 how = (await s.adapter.capabilities()).mid_turn_input
@@ -593,13 +600,15 @@ class Core:
                 },
                 turn_id=turn_id,
             )
+            if missed:
+                with _stopped_by_person(s):
+                    await s.adapter.interrupt(s.native_session)
         return turn_id
 
     async def interrupt(self, session_id: str) -> None:
         """The person pressed Stop: the turns that run read as stopped by them."""
         s = self._live(session_id)
-        async with s.sending:  # a message on its way: its turn is one to stop
-            pass
+        s.stops += 1  # a message on its way sees this, and stops its turn
         with _stopped_by_person(s):
             await s.adapter.interrupt(s.native_session)
 
