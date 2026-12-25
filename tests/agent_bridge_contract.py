@@ -441,6 +441,17 @@ class AdapterContract:
         assert resolutions(stream) == [(request.approval_id, "void", "stopped")]
 
     @contract
+    async def test_a_turn_stopped_as_soon_as_it_was_sent_still_ends(
+        self, tmp_path: Path
+    ) -> None:
+        harness, adapter, info, stream = await self.open(tmp_path)
+        harness.next_turn_does_not_end()
+        turn_id = await adapter.send(info.session_id, turn("go"))
+        await adapter.interrupt(info.session_id)
+        ended = await stream.kind("turn.ended")
+        assert (ended.turn_id, ended.data["status"]) == (turn_id, "interrupted")
+
+    @contract
     async def test_interrupting_a_session_with_no_turn_is_harmless(
         self, tmp_path: Path
     ) -> None:

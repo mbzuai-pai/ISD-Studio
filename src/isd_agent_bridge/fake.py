@@ -561,6 +561,8 @@ class FakeAdapter:
         """End the running turn, refusing what it waits on, and wait until it has."""
         task = s.task
         if task is not None and not task.done():
+            # A task cancelled before it first ran would end nothing: no turn.ended.
+            await asyncio.sleep(0)
             task.cancel()
             await asyncio.wait({task})
 
