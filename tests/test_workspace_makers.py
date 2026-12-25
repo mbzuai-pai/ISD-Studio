@@ -143,6 +143,25 @@ def test_another_actors_operation_of_the_same_name_is_not_studios(
     assert answer is not None and (answer.actor, answer.studio) == (PERSON, None)
 
 
+@pytest.mark.parametrize(
+    "actor",
+    [
+        {"kind": "agent"},
+        {"kind": "person", "session": "s"},
+        {"kind": "unknown"},
+        {"kind": "watcher"},
+    ],
+)
+def test_a_write_has_a_caller_the_protocol_knows(
+    store: ProjectStore, actor: dict[str, Any]
+) -> None:
+    """An agent has a session and no other actor does, and ``unknown`` is an answer about a
+    maker, never a caller."""
+    with pytest.raises(ValueError):
+        change(store, actor, "artifacts.update", FIRST)
+    assert store.rev == 0
+
+
 @pytest.mark.parametrize("actor", [PERSON, AGENT, {"kind": "local"}])
 def test_only_the_service_finishes_a_job(
     store: ProjectStore, actor: dict[str, Any]

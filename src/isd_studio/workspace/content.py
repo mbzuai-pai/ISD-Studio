@@ -50,7 +50,7 @@ from isd_studio.workspace.projects import (
     ready_projects_folder,
 )
 from isd_studio.workspace.registry import UnknownProject, is_studio_database
-from isd_studio.workspace.store import StoreReadOnly, timestamp
+from isd_studio.workspace.store import JOBS_FINISH, Aspect, StoreReadOnly, timestamp
 from isd_studio.workspace.v1 import (
     NotFound,
     Record,
@@ -64,6 +64,8 @@ __all__ = ["LOCAL", "Content", "ProjectsFolderError"]
 log = logging.getLogger(__name__)
 
 LOCAL: Final = {"kind": "local"}
+"""Who version 1.0's writes are recorded as: the holder of the service secret."""
+_STUDIO: Final = {"kind": "studio"}
 """The actor of a v1 route: the service secret, which is what ``local`` names."""
 
 _Found = TypeVar("_Found")
@@ -382,8 +384,23 @@ class Content:
         dataset_id: int,
         name: str,
         artifacts: Sequence[tuple[str, str, Path]],
+        *,
+        from_job: bool = False,
     ) -> tuple[int, list[int]]:
-        """Link an experiment and its (name, kind, local path) outputs in one transaction."""
+        """Link an experiment and its (name, kind, local path) outputs in one transaction.
+
+        ``from_job`` says that a job of Studio's wrote the files in the same operation, and
+        only then does their content have a maker: Studio, under :data:`JOBS_FINISH`.
+        Otherwise the files existed before, so their details and label are the caller's and
+        their content stays unknown (ADR 0006, section 4): registering a person's file must
+        not make it the caller's to replace unasked. A job's names are not Studio's choice,
+        so who set its labels stays unknown, which counts as the person.
+        """
+        actor, op = LOCAL, "experiments.create"
+        made: tuple[Aspect, ...] = ("details", "label")
+        if from_job:
+            actor, op = _STUDIO, JOBS_FINISH
+            made = ("content", "details")
         project = self._open(project_id, unknown=_no_dataset(project_id, dataset_id))
         self._writable(project)
         # Every file is looked at and hashed before the transaction, which holds the store
@@ -391,7 +408,7 @@ class Content:
         # only if it changed in between.
         data_dir = self.projects.data_dir
         prepared = [_prepare(project, given, data_dir) for _, _, given in artifacts]
-        with project.store.transaction(LOCAL, "experiments.create") as tx:
+        with project.store.transaction(actor, op) as tx:
             _require_dataset(tx.db, project_id, dataset_id)
             now = timestamp()
             key = tx.db.execute(
@@ -402,7 +419,7 @@ class Content:
             tx.changed(
                 f"isd://{project.uuid}/experiment/{key}?v={tx.pending_version()}",
                 name,
-                made=("details", "label"),
+                made=tuple(a for a in made if a != "content"),
             )
             ids = []
             for (title, kind, _), item in zip(artifacts, prepared, strict=True):
@@ -427,7 +444,7 @@ class Content:
                 tx.changed(
                     f"isd://{project.uuid}/artifact/{artifact}{pin}",
                     title,
-                    made=("content", "details", "label"),
+                    made=made,
                 )
         return key, ids
 

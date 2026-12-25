@@ -132,7 +132,7 @@ from isd_studio.workspace.durable import sync_file, sync_folder
 from isd_studio.workspace.lock import OwnerLock
 from isd_studio.workspace.projectfile import ISD_FOLDER
 from isd_studio.workspace.words import Said
-from isd_workspace_protocol import format_revision
+from isd_workspace_protocol import Actor, ActorKind, format_revision
 from isd_workspace_protocol.refs import LINEAGE_PATTERN
 
 if TYPE_CHECKING:
@@ -415,6 +415,16 @@ def _json(value: object) -> str:
     """The compact JSON text of a value. ``NaN`` and ``Infinity`` are not JSON, and a strict
     client fails on them, so they are refused (``ValueError``) instead of stored."""
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+
+
+def _caller(actor: dict[str, Any]) -> dict[str, Any]:
+    """``actor`` as it is written: one the protocol's ``Actor`` accepts, of a kind this
+    Studio knows. So an agent without a session cannot be written, nor can ``unknown``,
+    which says of a maker that there is no record, and is never a caller."""
+    checked = Actor.model_validate(actor)
+    if checked.kind not in get_args(ActorKind):
+        raise ValueError(f"{checked.kind!r} is not a kind of actor")
+    return checked.model_dump(exclude_none=True)
 
 
 def timestamp() -> str:
@@ -1830,8 +1840,11 @@ class ProjectStore:
         subscriber keeps the highest revision it has seen (``Registry.note_revision`` never
         lowers) and does not assume an order.
         """
-        if not isinstance(actor.get("kind"), str):
-            raise TypeError("An actor has a kind")
+        actor = _caller(actor)
+        if observed_actor is not None:
+            observed_actor = Actor.model_validate(observed_actor).model_dump(
+                exclude_none=True
+            )
         if op == JOBS_FINISH and actor["kind"] != "studio":
             raise ValueError(f"Only the service writes {JOBS_FINISH}")
         revision: StoredRevision

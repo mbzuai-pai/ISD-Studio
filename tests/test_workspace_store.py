@@ -207,7 +207,7 @@ def test_references_beyond_the_cap_are_counted_not_listed(store: ProjectStore) -
 
 
 def test_an_actor_needs_a_kind(store: ProjectStore) -> None:
-    with pytest.raises(TypeError), store.transaction({}, "x"):
+    with pytest.raises(ValueError, match="kind"), store.transaction({}, "x"):
         pass
     assert store.rev == 0
 

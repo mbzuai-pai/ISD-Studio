@@ -576,16 +576,47 @@ def test_each_write_records_who_made_what_it_made(
         (f"{base}/dataset/1", "label", "a.csv", 2),
         (f"{base}/experiment/1", "details", saved, 3),
         (f"{base}/experiment/1", "label", "First", 3),
-        (f"{base}/artifact/1", "content", digest, 3),
         (f"{base}/artifact/1", "details", saved, 3),
         (f"{base}/artifact/1", "label", "out", 3),
     ]
+    # The file existed before it was registered: who wrote it is not known.
+    assert project.store.makers([(f"{base}/artifact/1", "content", digest)]) == [None]
     answers = project.store.makers([(r, a, v) for r, a, v, _ in expected])
     assert [(a.rev, a.actor) if a else None for a in answers] == [
         (rev, LOCAL) for *_, rev in expected
     ]
     with project.store.read() as db:
         assert db.execute("SELECT COUNT(*) FROM made").fetchone()[0] == len(expected)
+
+
+def test_a_jobs_own_output_is_made_by_the_job(content: Content, tmp_path: Path) -> None:
+    """A job of Studio's wrote the file, so its content has a maker (ADR 0006, section 4):
+    Studio, under the operation that tells a job's output from Studio's other writes. The
+    name is not Studio's choice, so who set the label is left unknown."""
+    content.create_project("Alpha")
+    content.import_dataset(1, filename="a.csv", text=CSV)
+    written = tmp_path / "probe.json"
+    written.write_text("{}")
+    content.save_experiment(1, 1, "Probe", [("out", "probe", written)], from_job=True)
+    project = content.projects.get(1)
+    base = f"isd://{project.uuid}"
+    with project.store.read() as db:
+        digest = db.execute("SELECT hash FROM artifacts").fetchone()[0]
+    saved = project.store.version
+    answers = project.store.makers(
+        [
+            (f"{base}/artifact/1", "content", digest),
+            (f"{base}/artifact/1", "details", saved),
+            (f"{base}/experiment/1", "details", saved),
+            (f"{base}/artifact/1", "label", "out"),
+            (f"{base}/experiment/1", "label", "Probe"),
+        ]
+    )
+    assert [(a.actor, a.studio) if a else None for a in answers] == [
+        ({"kind": "studio"}, "job")
+    ] * 3 + [None, None]
+    last = revisions(content, 1)[-1]
+    assert (last.op, last.actor.kind) == ("jobs.finish", "studio")
 
 
 def test_ids_belong_to_the_project(content: Content) -> None:
