@@ -13,11 +13,13 @@ The import package `isd_workspace_protocol` is in `src/` beside `isd_studio` and
 | `src/isd_workspace_protocol/commands.py` | `Command` and its `Target`, `Result`, `CommandError` and the error codes with their HTTP statuses. |
 | `src/isd_workspace_protocol/revisions.py` | `Revision`, one entry of a project's log. |
 | `src/isd_workspace_protocol/v1.py` | Version 1's resource shapes (`Project`, `Dataset`, `DatasetRecord`, `Experiment`, `Artifact`, `Job`), typed as the database has them. |
+| `src/isd_workspace_protocol/jobs.py` | The parameters of the six scientific job operations (`models.predict`, `models.embed`, `atlas.inspect`, `models.train_probe`, `models.apply_probe`, `bench.compare`), and `JOB_PARAMETERS`, which names the model of each. The service checks a job with them. They are version 1's requests: `tests/test_v1_contract.py` holds what they accept and refuse, and the service's OpenAPI document, to what `tests/fixtures/v1/` recorded, and says how to record a change that is meant. |
 | `src/isd_workspace_protocol/json_schema.py` | The list of exported models and the JSON Schema export. |
 | `src/isd_workspace_protocol/schema/workspace-protocol.schema.json` | The JSON Schema, committed and shipped in the wheel for clients in other languages. Generated. |
 | `apps/desktop/src/workspace-protocol/types.ts` | The TypeScript types, generated from that schema. |
 | `apps/desktop/src/workspace-protocol/refs.ts` | The TypeScript reference parser. Written by hand, in step with `refs.py`. |
 | `tests/fixtures/workspace-protocol/refs.json` | The test vectors both parsers pass. |
+| `tests/fixtures/v1/` | What version 1 did, recorded: the OpenAPI document and the job parameters (`tests/test_v1_contract.py`), and the service's answers on the three projects of `examples/`, with stand-ins for the model (`tests/test_v1_reference_answers.py`), which version 2's MCP tools have to give too. |
 
 The package imports nothing from `isd_studio` or `isd_agent_bridge`, and a test checks that. It needs pydantic, which is in the `runtime` and `mcp` extras and not in the base install, so `isd_studio.client` and `isd_studio.cli` never import it; a test checks that too.
 

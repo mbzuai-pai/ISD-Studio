@@ -553,6 +553,17 @@
     "CommandDetail": {
       "additionalProperties": false,
       "properties": {
+        "about": {
+          "default": "start",
+          "enum": [
+            "start",
+            "rerun",
+            "input",
+            "sub-command",
+            "connection"
+          ],
+          "type": "string"
+        },
         "actions": {
           "anyOf": [
             {
@@ -608,10 +619,6 @@
             }
           ],
           "default": null
-        },
-        "retry": {
-          "default": false,
-          "type": "boolean"
         }
       },
       "title": "CommandDetail",
@@ -1480,6 +1487,17 @@
           ],
           "default": null
         },
+        "left_out_events": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "mcp_loaded": {
           "default": null
         },
@@ -1851,6 +1869,17 @@
           },
           "type": "array"
         },
+        "content_left_out_at": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "left_out": {
           "anyOf": [
             {
@@ -1882,6 +1911,17 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "summary_left_out_at": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "title": "ReasoningCompletedData",

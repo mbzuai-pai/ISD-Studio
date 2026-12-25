@@ -634,6 +634,9 @@ def _file_uri(path: PurePath) -> str:
     ``\\?\Volume{GUID}\...``, which ``resolve`` can return for a volume with no drive letter, is
     left as it is: a valid path, and not run. (Not run on Windows; the tests give it Windows
     paths.)
+
+    The URI is put together here: ``PurePath.as_uri`` is deprecated from Python 3.14, and
+    the path this is left with on Windows is a pure one.
     """
     if isinstance(path, PureWindowsPath):
         path = _without_the_extended_prefix(path)
@@ -641,7 +644,11 @@ def _file_uri(path: PurePath) -> str:
         share = path.drive[2:].replace("\\", "/")
         rest = "/".join(path.parts[1:])
         return "file://" + quote(f"//{share}/{rest}")
-    return path.as_uri()
+    if not path.is_absolute():
+        raise ValueError(f"A relative path has no file: URI: {path}")
+    if isinstance(path, PureWindowsPath):  # on a drive: a share was taken above
+        return f"file:///{path.drive}" + quote(os.fsencode(path.as_posix()[2:]))
+    return "file://" + quote(os.fsencode(str(path)))
 
 
 def _without_the_extended_prefix(path: PureWindowsPath) -> PureWindowsPath:
@@ -1818,8 +1825,9 @@ class ProjectStore:
         alone, and close.
 
         It does not wait for readers: a reader that holds an older snapshot keeps the WAL
-        from being truncated, which is logged, and the next owner's close tries again. From
-        here on the store starts no read; one that is under way finishes.
+        from being truncated, which is logged, and the next owner's close tries again. It
+        does wait for a write that is under way, reads made inside its block included. Once
+        it has the write lock the store starts no read; one that is under way finishes.
 
         A file that was replaced, or overwritten in place, is not the one this WAL belongs
         to, and the WAL must not be written into it, which SQLite does when the last
@@ -1837,9 +1845,11 @@ class ProjectStore:
         because of that: the close looks again, and closes as normal if the file can be read
         and is the owner's.
         """
-        with self._reads_lock:
-            self._closed = True
         with self._lock:
+            # Marked after the write lock is taken: a write that reads inside its own block
+            # must not find its store closed while the close is still waiting for it.
+            with self._reads_lock:
+                self._closed = True
             db = self._db
             if db is None:
                 return

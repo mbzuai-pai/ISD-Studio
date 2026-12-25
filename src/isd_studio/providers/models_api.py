@@ -1,27 +1,16 @@
 """Local model metadata and job definitions."""
 
-from typing import Any, Literal
+from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel, ConfigDict, Field
 
 from isd_studio.providers import models, predictions, resources, riboloop
+from isd_workspace_protocol import jobs as job_models
 
 router = APIRouter(prefix="/models")
-
-
-class SequenceRecord(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    id: str = Field(min_length=1)
-    sequence: str = Field(max_length=16384)
-
-
-class EmbeddingRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    model: str
-    records: list[SequenceRecord] = Field(min_length=1)
-    level: Literal["sequence", "nucleotide", "both"] = "both"
-    depth: int | None = None
+# Job parameters, under the names they have had here.
+EmbeddingRequest = job_models.EmbeddingRequest
+PredictionRequest = job_models.PredictionRequest
 
 
 @router.get("", response_model=None)
@@ -45,28 +34,6 @@ def catalog(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-
-class Substitution(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    position: int = Field(ge=1, strict=True)
-    ref: str = Field(min_length=1, max_length=1)
-    alt: str = Field(min_length=1, max_length=1)
-
-
-class PredictionRecord(SequenceRecord):
-    variants: list[Substitution] | None = None
-
-
-class PredictionRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    model: str
-    workflow: str
-    records: list[PredictionRecord] = Field(min_length=1)
-    seed: int | None = None
-    depth: int | None = None
-    # Backbone precision; omitted means the default (see predictions.FOLLOW_HEAD_CARD).
-    precision: Literal["float32", "bfloat16"] | None = None
 
 
 @router.get("/workflows", response_model=None)

@@ -413,19 +413,29 @@ _HEALTH_ANSWER_LIMIT = (
 )
 
 
-def studio_answers(port: int, timeout: float = 2.0) -> bool:
+def studio_answers(port: int, secret: str | None = None, timeout: float = 2.0) -> bool:
     """Whether an ISD Studio service of any version answers on ``127.0.0.1:port``.
 
-    It asks ``GET /health``, the one route served without the secret, and sends nothing
-    else. Nothing listening, a refused connection or an answer that is not Studio's (not
-    HTTP, not JSON, another ``service``) is no. A connection that is taken and then not
-    answered in time is yes: a service busy with a request is still a service.
+    It asks ``GET /health``, the one route served without the secret. With ``secret``, the
+    one a record holds, the question is whether the program there is the service that wrote
+    that record: it is sent a challenge and has to answer with the proof made from the
+    secret, as Studio's client asks before it sends anything (version 1.0 answers it too).
+    The secret itself is not sent. A Studio of another data folder, which has another
+    secret, is then no.
+
+    Nothing listening, a refused connection or an answer that is not Studio's (not HTTP, not
+    JSON, another ``service``) is no. A connection that is taken and then not answered in
+    time is yes: a service busy with a request is still a service.
     """
     if not 0 < port < 65536:  # a record named so cannot belong to a service
         return False
+    headers: dict[str, str] = {}
+    challenge = new_challenge()
+    if secret is not None:
+        headers[CHALLENGE_HEADER] = challenge
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
     try:
-        connection.request("GET", "/health")
+        connection.request("GET", "/health", headers=headers)
         reply = connection.getresponse()
         raw = reply.read(_HEALTH_ANSWER_LIMIT + 1)
     except TimeoutError:
@@ -440,22 +450,31 @@ def studio_answers(port: int, timeout: float = 2.0) -> bool:
         document = json.loads(raw)
     except ValueError:
         return False
-    return isinstance(document, dict) and document.get("service") == "isd-studio"
+    if not isinstance(document, dict) or document.get("service") != "isd-studio":
+        return False
+    if secret is None:
+        return True
+    answer = document.get("proof")
+    return (
+        isinstance(answer, str)
+        and answer.isascii()
+        and hmac.compare_digest(answer, proof(secret, challenge))
+    )
 
 
 def running_services(
-    answers: Callable[[int], bool] = studio_answers,
+    answers: Callable[[int, str | None], bool] = studio_answers,
 ) -> list[RecordedService]:
     """The records in the data folder whose service is running, whoever's version it is.
 
-    Nothing is changed or removed. A record counts when its process exists (a first filter:
-    process IDs are reused, so it proves little) **and** an ISD Studio service answers on
-    the port in its name (``answers``): a record that a crash, a forced quit or a power cut
-    left, whose process ID some other program has taken since, is stale and not listed. A
-    record that cannot be read as private, or whose content cannot be understood, is
-    listed with no process ID when a service answers on its port, because it may belong to
-    a running service, and the caller decides what that means; with nothing there it is
-    stale too.
+    Nothing is changed or removed. A record counts when the program on the port in its name
+    proves that it knows the record's secret (``answers``): a record that a crash, a forced
+    quit or a power cut left is stale and not listed, whoever has its process ID or its port
+    since. The process ID is not asked, because IDs are reused and it proves nothing. A
+    record that cannot be read as private, or whose content cannot be understood, holds no
+    secret to ask with: it is listed with no process ID when any Studio answers on its port,
+    because it may belong to a running service, and the caller decides what that means; with
+    nothing there it is stale too.
     """
     try:
         names = sorted(
@@ -471,17 +490,21 @@ def running_services(
         try:
             record = json.loads(_read_private_file(name))
             pid, generation = record["pid"], record.get("workspace")
-            if type(pid) is not int or (
-                generation is not None and type(generation) is not int
+            secret = record["secret"]
+            if (
+                type(pid) is not int
+                or (generation is not None and type(generation) is not int)
+                or not isinstance(secret, str)
+                or not is_secret(secret)
             ):
                 raise ValueError(name)
         except FileNotFoundError:
             continue  # it was removed meanwhile
         except (OSError, ValueError, KeyError, TypeError):
-            if answers(port):
+            if answers(port, None):
                 services.append(RecordedService(name, None, None))
             continue
-        if process_alive(pid) and answers(port):
+        if answers(port, secret):
             services.append(RecordedService(name, pid, generation))
     return services
 

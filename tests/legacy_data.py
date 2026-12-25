@@ -222,3 +222,44 @@ def build_v1(data_dir: Path, outside: Path) -> V1Data:
                 ),
             )
     return data
+
+
+V1_TABLES = ("projects", "datasets", "records", "experiments", "artifacts")
+
+
+def v1_dump(data_dir: Path) -> dict[str, list[tuple[object, ...]]]:
+    """The rows of version 1.0's tables, as a reader sees them, for before-and-after."""
+    dump: dict[str, list[tuple[object, ...]]] = {}
+    with closing(
+        sqlite3.connect(
+            f"{(data_dir / 'workspace.sqlite3').as_uri()}?mode=ro", uri=True
+        )
+    ) as db:
+        for table in V1_TABLES:
+            dump[table] = [
+                tuple(row) for row in db.execute(f"SELECT * FROM {table} ORDER BY 1, 2")
+            ]
+    with closing(
+        sqlite3.connect(f"{(data_dir / 'jobs.sqlite3').as_uri()}?mode=ro", uri=True)
+    ) as db:
+        dump["jobs"] = [
+            tuple(row) for row in db.execute("SELECT * FROM jobs ORDER BY id")
+        ]
+    return dump
+
+
+def v1_files(data_dir: Path) -> dict[str, str]:
+    """Digests of what migration must never change: the queue and the artifact files."""
+    found = {
+        f"artifacts/{name}": digest
+        for name, digest in tree_hashes(data_dir / "artifacts").items()
+    }
+    found["jobs.sqlite3"] = hashlib.sha256(
+        (data_dir / "jobs.sqlite3").read_bytes()
+    ).hexdigest()
+    return found
+
+
+def workspace_digest(data_dir: Path) -> str:
+    """The digest of ``workspace.sqlite3`` itself, which only the registry's row changes."""
+    return hashlib.sha256((data_dir / "workspace.sqlite3").read_bytes()).hexdigest()

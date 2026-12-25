@@ -94,9 +94,11 @@ review of pull request 174 measured them with a real Codex):
     The same request under an ID of its own, which is no item's, as the network proxy's
     prompt comes while a command runs (read from its source, not run).
 ``asks_stdin``
-    A request with an ``approvalId`` comes for the command's item, as Codex 0.160.1 asks
-    about input typed into a running command (``write_stdin``; read from its source, not
-    run).
+    A request with an ``approvalId`` and ``kind: writeStdin`` comes for the command's item,
+    as Codex 0.160.1 asks about input typed into a running command (read from its source,
+    not run).
+``asks_sub_command``
+    The same with ``kind: command``, as it asks about a sub-command of a running command.
 ``process_id``
     What the item says its ``processId`` is: a string, or false for none. Codex's
     ``processId`` is not an operating-system process ID, and with two commands at once the
@@ -912,7 +914,10 @@ class Server:
         )
         log({"event": "answered", "kind": "network", "answer": answer.get("result")})
 
-    async def ask_stdin(self, turn_id: str, item_id: str) -> None:
+    async def ask_within(
+        self, turn_id: str, item_id: str, kind: str, command: str
+    ) -> None:
+        """Ask about something that a running command is to do."""
         answer = await self.request(
             "item/commandExecution/requestApproval",
             {
@@ -920,11 +925,12 @@ class Server:
                 "turnId": turn_id,
                 "itemId": item_id,
                 "approvalId": new_id(),
-                "command": "write_stdin --session-id 1 y",
+                "kind": kind,
+                "command": command,
                 "cwd": "<project>",
             },
         )
-        log({"event": "answered", "kind": "stdin", "answer": answer.get("result")})
+        log({"event": "answered", "kind": kind, "answer": answer.get("result")})
 
     async def command(self, turn_id: str, step: Json) -> str | None:
         item_id = f"exec-{new_id()[-8:]}"
@@ -959,8 +965,13 @@ class Server:
                 about = f"network#local#https#example.invalid#443#{new_id()}"
             self.loop.create_task(self.ask_network(turn_id, about))
             await asyncio.sleep(0)  # the request goes out before the step goes on
+        within = None
         if step.get("asks_stdin"):
-            self.loop.create_task(self.ask_stdin(turn_id, item_id))
+            within = ("writeStdin", "write_stdin --session-id 1 y")
+        elif step.get("asks_sub_command"):
+            within = ("command", "rm -r build")
+        if within:
+            self.loop.create_task(self.ask_within(turn_id, item_id, *within))
             await asyncio.sleep(0)
         if step.get("reports_on_stop"):
             self.at_stop.append((turn_id, item))

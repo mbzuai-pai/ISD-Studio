@@ -12,9 +12,7 @@ from datetime import UTC, datetime
 from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal
 from importlib import metadata
 from pathlib import Path
-from typing import Any, Literal, NamedTuple, Self, cast
-
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from typing import Any, Literal, NamedTuple, cast
 
 from isd_studio import comparison_stats as stats
 from isd_studio import workspace
@@ -23,6 +21,11 @@ from isd_studio.core.provider import JsonValue
 from isd_studio.jobs import JobContext, Jobs
 from isd_studio.paths import data_directory
 from isd_studio.probe_worker import metrics
+from isd_workspace_protocol import jobs as job_models
+
+# Job parameters and their parts, under the names they have had here.
+CompareRequest = job_models.CompareRequest
+UnitChoice = job_models.UnitChoice
 
 FILES = {
     "predictions": ("predictions.csv", "text/csv", "report-predictions"),
@@ -30,7 +33,6 @@ FILES = {
     "figure": ("figure.svg", "image/svg+xml", "report-figure"),
     "report": ("report.md", "text/markdown", "report-markdown"),
 }
-UnitChoice = Literal["split", "record", "group"]
 # What the simulation was run on, named in the sentences about measured coverage.
 # What the simulation behind the interval statuses covered (comparison_methods.py).
 SIMULATED_SHAPES = (
@@ -45,47 +47,6 @@ ENVELOPE = {
         f"scale; {SIMULATED_SHAPES}"
     ),
 }
-
-
-class CompareRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    job_ids: list[int] = Field(min_length=2)
-    name: str = Field(default="Held-out comparison", min_length=1)
-    # The analysis unit. "split" (the default) follows the units the heads' split kept
-    # together, or records when it kept none; "record" treats every held-out record as
-    # independent; "group" uses the imported group labels.
-    unit: UnitChoice | None = None
-    # Seeds the random sign patterns of the test when it is not exact.
-    seed: int | None = None
-    # Names used before the analysis unit followed the split, still accepted:
-    # bootstrap_unit is an explicit unit choice, bootstrap_seed the seed.
-    bootstrap_unit: Literal["record", "group"] | None = None
-    bootstrap_seed: int | None = None
-
-    @model_validator(mode="after")
-    def _one_value_each(self) -> Self:
-        if (
-            None not in (self.unit, self.bootstrap_unit)
-            and self.unit != self.bootstrap_unit
-        ):
-            raise ValueError("unit and bootstrap_unit disagree; send unit only")
-        if (
-            None not in (self.seed, self.bootstrap_seed)
-            and self.seed != self.bootstrap_seed
-        ):
-            raise ValueError("seed and bootstrap_seed disagree; send seed only")
-        return self
-
-    @property
-    def analysis_unit(self) -> UnitChoice:
-        return self.unit or self.bootstrap_unit or "split"
-
-    @property
-    def random_seed(self) -> int:
-        for seed in (self.seed, self.bootstrap_seed):
-            if seed is not None:
-                return seed
-        return 42
 
 
 class AnalysisUnit(NamedTuple):

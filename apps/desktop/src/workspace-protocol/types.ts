@@ -14,6 +14,11 @@ export type Actor = {
 	session?: string | null;
 };
 
+export type ApplyRequest = {
+	artifact_id: number;
+	records: SequenceInput[];
+};
+
 export type Artifact = {
 	id: number;
 	name: string;
@@ -55,6 +60,15 @@ export type CommandError = {
 	current?: { [key: string]: unknown } | null;
 };
 
+export type CompareRequest = {
+	job_ids: number[];
+	name?: string;
+	unit?: "split" | "record" | "group" | null;
+	seed?: number | null;
+	bootstrap_unit?: "record" | "group" | null;
+	bootstrap_seed?: number | null;
+};
+
 export type Dataset = {
 	id: number;
 	name: string;
@@ -73,11 +87,28 @@ export type DatasetRecord = {
 	split: string | null;
 };
 
+export type EmbeddingRequest = {
+	model: string;
+	records: SequenceRecord[];
+	level?: "sequence" | "nucleotide" | "both";
+	depth?: number | null;
+};
+
 export type Experiment = {
 	id: number;
 	name: string;
 	dataset_id: number;
 	artifacts: Artifact[];
+};
+
+export type InspectInput = {
+	sae: string;
+	feature: number;
+	sequence: string;
+	stages?: number[] | null;
+	attention_layer?: number;
+	attention_head?: number;
+	structure?: string | null;
 };
 
 export type Job = {
@@ -111,6 +142,21 @@ export type OpenTab = {
 	opened_by?: Actor | null;
 	/** For a tab another actor opened: whether it has been in front of its group. */
 	visited?: boolean | null;
+};
+
+export type PredictionRecord = {
+	id: string;
+	sequence: string;
+	variants?: Substitution[] | null;
+};
+
+export type PredictionRequest = {
+	model: string;
+	workflow: string;
+	records: PredictionRecord[];
+	seed?: number | null;
+	depth?: number | null;
+	precision?: "float32" | "bfloat16" | null;
 };
 
 export type Project = {
@@ -212,6 +258,38 @@ export type SelectionShape = {
 	coords: (number | number[])[];
 };
 
+export type SequenceInput = {
+	id: string;
+	sequence: string;
+};
+
+export type SequenceRecord = {
+	id: string;
+	sequence: string;
+};
+
+export type SplitOptions = {
+	strategy?: "random" | "group" | "similarity" | "predefined";
+	seed?: number;
+	train_fraction?: number;
+	validation_fraction?: number;
+	/** Similarity split: link records whose aligned identity over the shorter sequence is at least this value. */
+	similarity_threshold?: number;
+	/**
+	 * Ignored. Accepted for requests written for Studio 0.5, whose similarity split compared k-mer sets; a similarity split that receives it says so in its warnings.
+	 * @deprecated
+	 */
+	kmer_size?: number | null;
+	/** Similarity split in a training job: the most alignment work to accept, in dynamic-programming cells (default 300000000000, about a minute on one fast core). A split whose work is larger is refused before it starts. Raising it accepts a proportionally longer job, which reports its progress and can be cancelled. The split preview always uses the default. */
+	similarity_work_limit?: number | null;
+};
+
+export type Substitution = {
+	position: number;
+	ref: string;
+	alt: string;
+};
+
 /**
  * A reference in a command: it is being created, so it is checked in full.
  *
@@ -224,6 +302,19 @@ export type Target = {
 	uri: string;
 	/** Display text, such as `RNA-001:35-52`. Not part of the identity. */
 	label?: string | null;
+};
+
+export type TrainRequest = {
+	dataset_id: number;
+	model?: string;
+	depth?: number | null;
+	task: "classification" | "regression";
+	architecture?: "linear" | "mlp";
+	split?: SplitOptions;
+	epochs?: number;
+	learning_rate?: number;
+	hidden_size?: number;
+	name?: string;
 };
 
 /** The person's selection, or a frozen copy of it. */

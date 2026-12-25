@@ -11,6 +11,7 @@ import subprocess
 import sys
 import threading
 import time
+import warnings
 from collections.abc import Callable, Iterator
 from contextlib import closing
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -3275,7 +3276,6 @@ def test_a_store_that_does_not_say_who_may_write_is_read_only_to_an_older_studio
 
 def test_a_network_share_gets_a_uri_without_an_authority() -> None:
     unc = PureWindowsPath(r"\\server\share\My Project\.isd\studio.sqlite3")
-    assert unc.as_uri().startswith("file://server/")  # what SQLite refuses
     assert (
         store_module._file_uri(unc)
         == "file:////server/share/My%20Project/.isd/studio.sqlite3"
@@ -3359,7 +3359,6 @@ def test_a_path_in_the_extended_form_gets_the_same_uri_as_the_plain_one() -> Non
     """``Path.resolve`` can return ``\\\\?\\UNC\\...`` or ``\\\\?\\C:\\...``, and ``as_uri`` turns the
     ``?`` into a host name: ``file://%3F/UNC/...``, which is no file."""
     unc = PureWindowsPath(r"\\?\UNC\server\share\My Project\.isd\studio.sqlite3")
-    assert unc.as_uri().startswith("file://%3F/")  # what the plain function gives
     assert (
         store_module._file_uri(unc)
         == "file:////server/share/My%20Project/.isd/studio.sqlite3"
@@ -3368,11 +3367,24 @@ def test_a_path_in_the_extended_form_gets_the_same_uri_as_the_plain_one() -> Non
     extended = PureWindowsPath(r"\\?\UNC\server\share\x\y.db")
     assert store_module._file_uri(extended) == store_module._file_uri(plain)
     drive = PureWindowsPath(r"\\?\C:\Projects\a b\.isd\studio.sqlite3")
-    assert drive.as_uri().startswith("file://%3F/")
     assert (
         store_module._file_uri(drive) == "file:///C:/Projects/a%20b/.isd/studio.sqlite3"
     )
     assert store_module._file_uri(PureWindowsPath(r"\\?\c:\x.db")) == "file:///c:/x.db"
+
+
+def test_a_uri_is_what_path_as_uri_gives_and_nothing_warns(tmp_path: Path) -> None:
+    """Put together by hand, so that no pure path is asked for its URI (deprecated in 3.14)."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        for name in ("a b", "100% #1", "what?", "[x]&=;", "Caf\u00e9 \u8c03"):
+            path = tmp_path / name / "studio.sqlite3"
+            assert store_module._file_uri(path) == path.as_uri()
+        store_module._file_uri(PureWindowsPath(r"\\?\C:\a b\x.db"))
+        store_module._file_uri(PureWindowsPath(r"\\server\share\x.db"))
+    for relative in (PurePosixPath("a/b"), PureWindowsPath(r"C:x.db")):
+        with pytest.raises(ValueError):
+            store_module._file_uri(relative)
 
 
 def test_sqlite_opens_the_form_without_an_authority(tmp_path: Path) -> None:
@@ -4024,3 +4036,102 @@ def test_a_close_cannot_come_between_a_reads_look_and_its_hold(
     assert owner.rev == 1
     closer.join(30)
     assert waited == [True] and not closer.is_alive()
+
+
+def noted(store: ProjectStore, closer: threading.Thread) -> threading.Event:
+    """Set when ``closer`` asks for the store's write lock."""
+    asked = threading.Event()
+    real = store._lock
+
+    class Noted:
+        def __enter__(self) -> None:
+            if threading.current_thread() is closer:
+                asked.set()
+            real.acquire()
+
+        def __exit__(self, *exc: object) -> None:
+            real.release()
+
+    store._lock = Noted()  # type: ignore[assignment]
+    return asked
+
+
+def test_a_write_that_reads_inside_its_block_finishes_while_a_close_waits(
+    folder: Path, lock: OwnerLock
+) -> None:
+    """The close marked the store closed before it had the write lock, so a write under way
+    was refused at its own read, and rolled back."""
+    owner = ProjectStore.open_owner(folder, lock)
+    commit_one(owner)
+    closer = threading.Thread(target=owner.close)
+    asked = noted(owner, closer)
+    with owner.change_state() as change:
+        change.put("during", 1)
+        closer.start()
+        assert asked.wait(30)  # the close waits for this write
+        assert owner.rev == 1
+    closer.join(30)
+    assert not closer.is_alive()
+    with pytest.raises(StoreReadOnly):
+        owner.snapshot()
+    reader = ProjectStore.open_reader(folder)
+    assert "during" in reader.snapshot().state
+    reader.close()
+
+
+@posix_locks
+def test_a_read_that_starts_while_a_close_waits_costs_the_next_owner_nothing(
+    folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It holds the file itself, so it may start then and end after the close."""
+    old = ProjectStore.open_owner(folder, lock)
+    commit_one(old)
+    path = db_path(folder)
+    inside, go = threading.Event(), threading.Event()
+    got: list[object] = []
+
+    def read() -> None:
+        try:
+            got.append(old.snapshot().rev)
+        except StoreReadOnly as error:
+            got.append(error.code)
+        finally:
+            inside.set()
+
+    reader = threading.Thread(target=read)
+    real = store_module._lineage
+
+    def slow(db: sqlite3.Connection) -> str:
+        found = real(db)
+        if threading.current_thread() is reader:
+            inside.set()
+            go.wait(30)
+        return found
+
+    monkeypatch.setattr(store_module, "_lineage", slow)
+    closer = threading.Thread(target=old.close)
+    asked = noted(old, closer)
+    with old.change_state() as change:
+        change.put("first", 1)
+        closer.start()
+        assert asked.wait(30)
+        reader.start()
+        assert inside.wait(30)
+    closer.join(30)  # closed, with the read still inside
+    assert not closer.is_alive()
+    following = ProjectStore.open_owner(folder, lock)
+    go.set()
+    reader.join(30)
+    assert got == [1]
+    assert sqlite_holds_a_lock_on(path)
+    with following.change_state() as change:
+        change.put("during", 1)
+        subprocess.run(
+            [sys.executable, "-c", ANOTHER_PROGRAM_READS, str(path)],
+            check=True,
+            timeout=60,
+        )
+    put_a_value(following, 2)
+    assert following.check() is None and the_log(folder).exists()
+    assert "during" in following.snapshot().state
+    following.close()

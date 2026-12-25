@@ -5,7 +5,6 @@ from pathlib import Path
 from typing import Any, cast
 
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel, ConfigDict, Field
 
 from isd_studio.atlas import library
 from isd_studio.atlas.release import Dictionary
@@ -14,19 +13,11 @@ from isd_studio.external import external_env
 from isd_studio.jobs import JobContext
 from isd_studio.messages import setup_message
 from isd_studio.providers import riboloop
+from isd_workspace_protocol import jobs as job_models
 
 router = APIRouter(prefix="/atlas")
-
-
-class InspectInput(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
-    sae: str
-    feature: int = Field(ge=0)
-    sequence: str = Field(max_length=16384)
-    stages: list[int] | None = None
-    attention_layer: int = Field(default=0, ge=0)
-    attention_head: int = Field(default=0, ge=0)
-    structure: str | None = None
+# Job parameters, under the name they have had here.
+InspectInput = job_models.InspectInput
 
 
 def base_pairs(structure: str | None, length: int) -> list[list[int]]:

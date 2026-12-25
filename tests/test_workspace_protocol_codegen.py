@@ -200,6 +200,20 @@ def test_the_generator_stops_at_what_it_does_not_understand(
         generator().type_of(node, "t")
 
 
+def test_a_deprecated_field_is_marked_for_editors() -> None:
+    node = {
+        "type": "object",
+        "properties": {
+            "a": {"type": "integer", "deprecated": True, "description": "Ignored."},
+            "b": {"type": "integer", "deprecated": True},
+        },
+    }
+    assert generator().object_type(node, "T") == (
+        "{\n\t/**\n\t * Ignored.\n\t * @deprecated\n\t */\n\ta?: number;\n"
+        "\t/** @deprecated */\n\tb?: number;\n}"
+    )
+
+
 def test_the_schema_file_is_plain_json_with_a_draft_2020_12_marker() -> None:
     schema = json.loads(generator().schema_text())
     assert schema["$schema"] == "https://json-schema.org/draft/2020-12/schema"

@@ -56,8 +56,9 @@ import uuid as uuidlib
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Final, Literal
+from typing import TYPE_CHECKING, Final, Literal
 
+from isd_studio import paths
 from isd_studio.workspace.hazard import Hazard, detect, uses_network_journal
 from isd_studio.workspace.installation import installation_id
 from isd_studio.workspace.lock import (
@@ -86,6 +87,7 @@ from isd_studio.workspace.registry import (
     Entry,
     FolderTaken,
     Registry,
+    RegistryBusy,
     RegistryError,
     RegistryReadOnly,
     UnknownProject,
@@ -121,6 +123,9 @@ __all__ = [
     "unique_folder",
 ]
 
+if TYPE_CHECKING:
+    from isd_studio.workspace.migrate import Migrator
+
 log = logging.getLogger(__name__)
 
 Event = Literal[
@@ -132,6 +137,7 @@ Event = Literal[
     "followed",
     "moved",
     "caught_up",
+    "migrated",
 ]
 """What opening a project had to do about its identity, for a caller that tells the person."""
 
@@ -187,6 +193,33 @@ class ProjectMissing(ProjectError):
         self.entry = entry
 
 
+class ProjectsFolderMissing(ProjectError):
+    """The folder chosen for projects is not there."""
+
+
+def ready_projects_folder(parent: Path, *, name: str, make: bool) -> None:
+    """Have the folder for projects ready for the project ``name``.
+
+    ``make`` says that ``parent`` is Studio's default folder, which is made when it is not
+    there. A folder that was chosen is never made: when it is missing, its drive may not be
+    connected, and a folder made in its place would be a second, empty one
+    (:class:`ProjectsFolderMissing`). A path that is there and is no folder raises
+    :class:`OSError`.
+    """
+    if not make:
+        try:
+            parent.stat()
+        except FileNotFoundError:
+            raise ProjectsFolderMissing(
+                "projects_folder_missing", name=name, folder=parent
+            ) from None
+        except OSError:
+            pass  # a file in the way, or a folder that may not be looked into: said below
+        if parent.is_dir():
+            return
+    parent.mkdir(parents=True, exist_ok=True)
+
+
 def _visible(text: str) -> bool:
     """Whether ``text`` has a character that a person can see: not a space, a control or a
     format character (``U+200B`` and its kind make a name that looks blank)."""
@@ -217,15 +250,16 @@ def folder_name(name: str) -> str:
     return text
 
 
-def unique_folder(parent: Path, name: str) -> Path:
-    """Make a new empty folder named after ``name`` in ``parent``; ``Name 2`` if taken.
+def unique_folder(parent: Path, name: str, registry: Registry) -> Path:
+    """Make a new empty folder named after ``name`` in ``parent``; ``Name 2`` if the disk
+    or the list of ``registry`` has that name (see :meth:`Registry.free_folders`).
 
     The folder is made, not just named, so that two processes cannot get the same one.
     """
     parent.mkdir(parents=True, exist_ok=True)
     base = folder_name(name)
-    for number in range(1, 10_000):
-        path = parent / (base if number == 1 else f"{base} {number}")
+    names = (base if n == 1 else f"{base} {n}" for n in range(1, 10_000))
+    for path in registry.free_folders(parent, names):
         try:
             path.mkdir()
         except FileExistsError:
@@ -615,6 +649,7 @@ class Projects:
         self._detect = detector
         self._live: dict[int, Project] = {}
         self._lock = threading.RLock()
+        self._migrator: Migrator | None = None
 
     # The projects.* operations ---------------------------------------------------------
 
@@ -651,14 +686,16 @@ class Projects:
                 )
             hazards = self.hazards_of(parent)  # before anything is made
             try:
-                folder = unique_folder(parent, name)
+                folder = unique_folder(parent, name, self.registry)
             except PermissionError as exc:
                 raise ProjectError(
                     "parent_not_writable", folder=parent, detail=str(exc)
                 ) from exc
             except OSError as exc:
+                full = exc.errno in (errno.ENOSPC, errno.EDQUOT)
+                code = "no_room_for_a_folder" if full else "no_new_folder"
                 raise ProjectError(
-                    "no_new_folder", name=name, folder=parent, detail=str(exc)
+                    code, name=name, folder=parent, detail=str(exc)
                 ) from exc
             try:
                 return self._open(folder, name, hazards)
@@ -741,6 +778,55 @@ class Projects:
             if not entry.folder.is_dir():
                 raise ProjectMissing(entry)
             return self._open(entry.folder, None)
+
+    def use(self, project_id: int) -> Project:
+        """Open a project by the integer v1 clients use, migrating it first if it is one
+        of version 1.0's that has not been migrated yet.
+
+        This is what a v1 route calls: the first use of a project of version 1.0 copies it
+        into a folder (see ``migrate.py``), and every later use opens that folder.
+        Listing projects does not migrate them, and ``get`` does not either.
+        """
+        migrated = None
+        try:
+            unregistered = (
+                project_id not in self._live and self.registry.entry(project_id) is None
+            )
+        except RegistryBusy as busy:  # nothing has been done yet, and that can be said
+            raise RegistryBusy(
+                "project_busy", project_id=project_id, detail=busy.detail
+            ) from busy
+        if unregistered:
+            # No lock of this object is held: migrating one project can take a while, and
+            # the migration's own lock keeps two callers from building it twice.
+            migrated = self._migration().migrate(
+                project_id,
+                self.migration_parent(),
+                make_parent=self.registry.migration_parent() is None,
+            )
+        project = self.get(project_id)
+        if migrated is not None and migrated.created:
+            project.events.append("migrated")
+            project.warnings.extend(migrated.warnings)
+        return project
+
+    def migration_parent(self) -> Path:
+        """The folder version 1.0's projects are migrated into: the one the person chose,
+        or ``ISD Studio Projects`` in the home folder."""
+        return self.registry.migration_parent() or paths.default_projects_directory()
+
+    def _migration(self) -> "Migrator":
+        from isd_studio.workspace.migrate import Migrator  # which imports this module
+
+        with self._lock:
+            if self._migrator is None:
+                self._migrator = Migrator(
+                    self.data_dir,
+                    installation=self.installation,
+                    registry=self.registry,
+                    detector=self._detect,
+                )
+            return self._migrator
 
     def locate(self, project_id: int, folder: Path) -> Entry:
         """Point a registered project at the folder it was moved to.
@@ -1171,8 +1257,16 @@ class Projects:
                     cannot = exc
                 # What decides is read now: a locate has to hold the lock to move an
                 # entry, so what is read with it stays.
-                entry = self.registry.by_uuid(known)
-                if entry is not None and self._is_elsewhere(entry, folder, known):
+                try:
+                    entry = self.registry.by_uuid(known)
+                    elsewhere = entry is not None and self._is_elsewhere(
+                        entry, folder, known
+                    )
+                except BaseException:  # or the lock is held until the service stops
+                    if identity is not None:
+                        identity.release()
+                    raise
+                if entry is not None and elsewhere:
                     original = (known, entry.name)
                     if identity is not None:
                         identity.release()
@@ -1197,6 +1291,8 @@ class Projects:
                 if original is None:  # nothing says that it is a copy of anything
                     raise ProjectError("database_damaged", folder=folder)
                 raise ProjectError("copy_damaged", name=original[1], folder=folder)
+            if original is None and known is not None:  # a copy gets a log of its own
+                self._refuse_another_projects_database(folder, entry)
         except BaseException:
             if identity is not None:
                 identity.release()
@@ -1215,6 +1311,32 @@ class Projects:
         except BaseException:
             identity.release()
             raise
+
+    def _refuse_another_projects_database(
+        self, folder: Path, entry: Entry | None
+    ) -> None:
+        """Refuse a folder that ``project.json``, or the list, says is one project while its
+        database is another's that the list knows. It would be taken for a restore, and give
+        the one project's name and number to the other's work without a word."""
+        found = peek(folder)
+        if found is None or (
+            entry is not None
+            and (
+                found.lineage == entry.lineage
+                or self.registry.followed(entry.project_id, found.lineage)
+            )
+        ):
+            return
+        other = self.registry.whose_lineage(
+            found.lineage, besides=None if entry is None else entry.project_id
+        )
+        if other is not None:
+            raise ProjectError(
+                "another_projects_database",
+                name=other.name,
+                folder=folder,
+                detail=f"its lineage is project {other.project_id}'s",
+            )
 
     def _own(
         self,
@@ -1346,7 +1468,11 @@ class Projects:
         """A folder the registry has never seen, or whose registration was lost."""
         lineage, rev = store.lineage, store.rev
         entry = None
-        if info.installation == self.installation and info.legacy_id is not None:
+        ours = info.installation == self.installation and info.legacy_id is not None
+        # A move from version 1.0 that did not finish keeps its marker. Only the move
+        # registers such a folder, after asking whether version 1.0's data has changed.
+        if ours and not os.path.lexists(folder / ISD_FOLDER / "migrating.json"):
+            assert info.legacy_id is not None
             try:  # the integer v1 gave it, if it is still free
                 entry = self.registry.adopt(
                     info.legacy_id, info.uuid, folder, lineage, rev

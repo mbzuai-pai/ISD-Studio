@@ -1,0 +1,1535 @@
+{
+ "models.predict": {
+  "schema": {
+   "$defs": {
+    "PredictionRecord": {
+     "additionalProperties": false,
+     "properties": {
+      "id": {
+       "minLength": 1,
+       "title": "Id",
+       "type": "string"
+      },
+      "sequence": {
+       "maxLength": 16384,
+       "title": "Sequence",
+       "type": "string"
+      },
+      "variants": {
+       "anyOf": [
+        {
+         "items": {
+          "$ref": "#/$defs/Substitution"
+         },
+         "type": "array"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null,
+       "title": "Variants"
+      }
+     },
+     "required": [
+      "id",
+      "sequence"
+     ],
+     "title": "PredictionRecord",
+     "type": "object"
+    },
+    "Substitution": {
+     "additionalProperties": false,
+     "properties": {
+      "position": {
+       "minimum": 1,
+       "title": "Position",
+       "type": "integer"
+      },
+      "ref": {
+       "maxLength": 1,
+       "minLength": 1,
+       "title": "Ref",
+       "type": "string"
+      },
+      "alt": {
+       "maxLength": 1,
+       "minLength": 1,
+       "title": "Alt",
+       "type": "string"
+      }
+     },
+     "required": [
+      "position",
+      "ref",
+      "alt"
+     ],
+     "title": "Substitution",
+     "type": "object"
+    }
+   },
+   "additionalProperties": false,
+   "properties": {
+    "model": {
+     "title": "Model",
+     "type": "string"
+    },
+    "workflow": {
+     "title": "Workflow",
+     "type": "string"
+    },
+    "records": {
+     "items": {
+      "$ref": "#/$defs/PredictionRecord"
+     },
+     "minItems": 1,
+     "title": "Records",
+     "type": "array"
+    },
+    "seed": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Seed"
+    },
+    "depth": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Depth"
+    },
+    "precision": {
+     "anyOf": [
+      {
+       "enum": [
+        "float32",
+        "bfloat16"
+       ],
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Precision"
+    }
+   },
+   "required": [
+    "model",
+    "workflow",
+    "records"
+   ],
+   "title": "PredictionRequest",
+   "type": "object"
+  },
+  "answers": {
+   "least": {
+    "accepted": {
+     "model": "10M-Alpha",
+     "workflow": "w",
+     "records": [
+      {
+       "id": "r1",
+       "sequence": "ACGU",
+       "variants": null
+      }
+     ],
+     "seed": null,
+     "depth": null,
+     "precision": null
+    }
+   },
+   "all": {
+    "accepted": {
+     "model": "10M-Alpha",
+     "workflow": "w",
+     "records": [
+      {
+       "id": "r1",
+       "sequence": "ACGU",
+       "variants": [
+        {
+         "position": 1,
+         "ref": "A",
+         "alt": "G"
+        }
+       ]
+      }
+     ],
+     "seed": 1,
+     "depth": 2,
+     "precision": "bfloat16"
+    }
+   },
+   "nothing": {
+    "refused": "Invalid parameters for models.predict: model: Field required; workflow: Field required; records: Field required",
+    "title": "PredictionRequest",
+    "errors": [
+     [
+      "missing",
+      [
+       "model"
+      ],
+      "Field required"
+     ],
+     [
+      "missing",
+      [
+       "workflow"
+      ],
+      "Field required"
+     ],
+     [
+      "missing",
+      [
+       "records"
+      ],
+      "Field required"
+     ]
+    ]
+   },
+   "wrong_types": {
+    "refused": "Invalid parameters for models.predict: model: Input should be a valid string; workflow: Input should be a valid string; records: Input should be a valid list; seed: Input should be a valid integer, unable to parse string as an integer; depth: Input should be a valid integer, got a number with a fractional part; and 1 more.",
+    "title": "PredictionRequest",
+    "errors": [
+     [
+      "string_type",
+      [
+       "model"
+      ],
+      "Input should be a valid string"
+     ],
+     [
+      "string_type",
+      [
+       "workflow"
+      ],
+      "Input should be a valid string"
+     ],
+     [
+      "list_type",
+      [
+       "records"
+      ],
+      "Input should be a valid list"
+     ],
+     [
+      "int_parsing",
+      [
+       "seed"
+      ],
+      "Input should be a valid integer, unable to parse string as an integer"
+     ],
+     [
+      "int_from_float",
+      [
+       "depth"
+      ],
+      "Input should be a valid integer, got a number with a fractional part"
+     ],
+     [
+      "literal_error",
+      [
+       "precision"
+      ],
+      "Input should be 'float32' or 'bfloat16'"
+     ]
+    ]
+   },
+   "no_records": {
+    "refused": "Invalid parameters for models.predict: records: List should have at least 1 item after validation, not 0",
+    "title": "PredictionRequest",
+    "errors": [
+     [
+      "too_short",
+      [
+       "records"
+      ],
+      "List should have at least 1 item after validation, not 0"
+     ]
+    ]
+   },
+   "bad_records": {
+    "refused": "Invalid parameters for models.predict: records.0: Input should be a valid dictionary or instance of PredictionRecord; records.1.id: String should have at least 1 character; records.1.sequence: String should have at most 16384 characters; records.1.extra: Extra inputs are not permitted; records.2.variants.0.position: Input should be greater than or equal to 1; and 5 more.",
+    "title": "PredictionRequest",
+    "errors": [
+     [
+      "model_type",
+      [
+       "records",
+       0
+      ],
+      "Input should be a valid dictionary or instance of PredictionRecord"
+     ],
+     [
+      "string_too_short",
+      [
+       "records",
+       1,
+       "id"
+      ],
+      "String should have at least 1 character"
+     ],
+     [
+      "string_too_long",
+      [
+       "records",
+       1,
+       "sequence"
+      ],
+      "String should have at most 16384 characters"
+     ],
+     [
+      "extra_forbidden",
+      [
+       "records",
+       1,
+       "extra"
+      ],
+      "Extra inputs are not permitted"
+     ],
+     [
+      "greater_than_equal",
+      [
+       "records",
+       2,
+       "variants",
+       0,
+       "position"
+      ],
+      "Input should be greater than or equal to 1"
+     ],
+     [
+      "string_too_long",
+      [
+       "records",
+       2,
+       "variants",
+       0,
+       "ref"
+      ],
+      "String should have at most 1 character"
+     ],
+     [
+      "string_too_short",
+      [
+       "records",
+       2,
+       "variants",
+       0,
+       "alt"
+      ],
+      "String should have at least 1 character"
+     ],
+     [
+      "int_type",
+      [
+       "records",
+       2,
+       "variants",
+       1,
+       "position"
+      ],
+      "Input should be a valid integer"
+     ],
+     [
+      "extra_forbidden",
+      [
+       "records",
+       2,
+       "variants",
+       1,
+       "extra"
+      ],
+      "Extra inputs are not permitted"
+     ],
+     [
+      "model_type",
+      [
+       "records",
+       2,
+       "variants",
+       2
+      ],
+      "Input should be a valid dictionary or instance of Substitution"
+     ]
+    ]
+   },
+   "unknown_field": {
+    "refused": "Invalid parameters for models.predict: verbose: Extra inputs are not permitted",
+    "title": "PredictionRequest",
+    "errors": [
+     [
+      "extra_forbidden",
+      [
+       "verbose"
+      ],
+      "Extra inputs are not permitted"
+     ]
+    ]
+   }
+  }
+ },
+ "models.embed": {
+  "schema": {
+   "$defs": {
+    "SequenceRecord": {
+     "additionalProperties": false,
+     "properties": {
+      "id": {
+       "minLength": 1,
+       "title": "Id",
+       "type": "string"
+      },
+      "sequence": {
+       "maxLength": 16384,
+       "title": "Sequence",
+       "type": "string"
+      }
+     },
+     "required": [
+      "id",
+      "sequence"
+     ],
+     "title": "SequenceRecord",
+     "type": "object"
+    }
+   },
+   "additionalProperties": false,
+   "properties": {
+    "model": {
+     "title": "Model",
+     "type": "string"
+    },
+    "records": {
+     "items": {
+      "$ref": "#/$defs/SequenceRecord"
+     },
+     "minItems": 1,
+     "title": "Records",
+     "type": "array"
+    },
+    "level": {
+     "default": "both",
+     "enum": [
+      "sequence",
+      "nucleotide",
+      "both"
+     ],
+     "title": "Level",
+     "type": "string"
+    },
+    "depth": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Depth"
+    }
+   },
+   "required": [
+    "model",
+    "records"
+   ],
+   "title": "EmbeddingRequest",
+   "type": "object"
+  },
+  "answers": {
+   "least": {
+    "accepted": {
+     "model": "10M-Alpha",
+     "records": [
+      {
+       "id": "r1",
+       "sequence": "ACGU"
+      }
+     ],
+     "level": "both",
+     "depth": null
+    }
+   },
+   "all": {
+    "accepted": {
+     "model": "10M-Alpha",
+     "records": [
+      {
+       "id": "r1",
+       "sequence": "ACGU"
+      }
+     ],
+     "level": "nucleotide",
+     "depth": 3
+    }
+   },
+   "nothing": {
+    "refused": "Invalid parameters for models.embed: model: Field required; records: Field required",
+    "title": "EmbeddingRequest",
+    "errors": [
+     [
+      "missing",
+      [
+       "model"
+      ],
+      "Field required"
+     ],
+     [
+      "missing",
+      [
+       "records"
+      ],
+      "Field required"
+     ]
+    ]
+   },
+   "wrong": {
+    "refused": "Invalid parameters for models.embed: model: Input should be a valid string; records.0: Input should be a valid dictionary or instance of SequenceRecord; records.1.id: String should have at least 1 character; records.1.sequence: String should have at most 16384 characters; records.1.variants: Extra inputs are not permitted; and 3 more.",
+    "title": "EmbeddingRequest",
+    "errors": [
+     [
+      "string_type",
+      [
+       "model"
+      ],
+      "Input should be a valid string"
+     ],
+     [
+      "model_type",
+      [
+       "records",
+       0
+      ],
+      "Input should be a valid dictionary or instance of SequenceRecord"
+     ],
+     [
+      "string_too_short",
+      [
+       "records",
+       1,
+       "id"
+      ],
+      "String should have at least 1 character"
+     ],
+     [
+      "string_too_long",
+      [
+       "records",
+       1,
+       "sequence"
+      ],
+      "String should have at most 16384 characters"
+     ],
+     [
+      "extra_forbidden",
+      [
+       "records",
+       1,
+       "variants"
+      ],
+      "Extra inputs are not permitted"
+     ],
+     [
+      "literal_error",
+      [
+       "level"
+      ],
+      "Input should be 'sequence', 'nucleotide' or 'both'"
+     ],
+     [
+      "int_parsing",
+      [
+       "depth"
+      ],
+      "Input should be a valid integer, unable to parse string as an integer"
+     ],
+     [
+      "extra_forbidden",
+      [
+       "extra"
+      ],
+      "Extra inputs are not permitted"
+     ]
+    ]
+   },
+   "no_records": {
+    "refused": "Invalid parameters for models.embed: records: List should have at least 1 item after validation, not 0",
+    "title": "EmbeddingRequest",
+    "errors": [
+     [
+      "too_short",
+      [
+       "records"
+      ],
+      "List should have at least 1 item after validation, not 0"
+     ]
+    ]
+   }
+  }
+ },
+ "atlas.inspect": {
+  "schema": {
+   "additionalProperties": false,
+   "properties": {
+    "sae": {
+     "title": "Sae",
+     "type": "string"
+    },
+    "feature": {
+     "minimum": 0,
+     "title": "Feature",
+     "type": "integer"
+    },
+    "sequence": {
+     "maxLength": 16384,
+     "title": "Sequence",
+     "type": "string"
+    },
+    "stages": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "integer"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Stages"
+    },
+    "attention_layer": {
+     "default": 0,
+     "minimum": 0,
+     "title": "Attention Layer",
+     "type": "integer"
+    },
+    "attention_head": {
+     "default": 0,
+     "minimum": 0,
+     "title": "Attention Head",
+     "type": "integer"
+    },
+    "structure": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Structure"
+    }
+   },
+   "required": [
+    "sae",
+    "feature",
+    "sequence"
+   ],
+   "title": "InspectInput",
+   "type": "object"
+  },
+  "answers": {
+   "least": {
+    "accepted": {
+     "sae": "s",
+     "feature": 0,
+     "sequence": "ACGU",
+     "stages": null,
+     "attention_layer": 0,
+     "attention_head": 0,
+     "structure": null
+    }
+   },
+   "all": {
+    "accepted": {
+     "sae": "s",
+     "feature": 3,
+     "sequence": "ACGU",
+     "stages": [
+      1,
+      2
+     ],
+     "attention_layer": 1,
+     "attention_head": 2,
+     "structure": "(..)"
+    }
+   },
+   "nothing": {
+    "refused": "Invalid parameters for atlas.inspect: sae: Field required; feature: Field required; sequence: Field required",
+    "title": "InspectInput",
+    "errors": [
+     [
+      "missing",
+      [
+       "sae"
+      ],
+      "Field required"
+     ],
+     [
+      "missing",
+      [
+       "feature"
+      ],
+      "Field required"
+     ],
+     [
+      "missing",
+      [
+       "sequence"
+      ],
+      "Field required"
+     ]
+    ]
+   },
+   "strict": {
+    "refused": "Invalid parameters for atlas.inspect: sae: Input should be a valid string; feature: Input should be a valid integer; sequence: String should have at most 16384 characters; stages.1: Input should be a valid integer; attention_layer: Input should be greater than or equal to 0; and 3 more.",
+    "title": "InspectInput",
+    "errors": [
+     [
+      "string_type",
+      [
+       "sae"
+      ],
+      "Input should be a valid string"
+     ],
+     [
+      "int_type",
+      [
+       "feature"
+      ],
+      "Input should be a valid integer"
+     ],
+     [
+      "string_too_long",
+      [
+       "sequence"
+      ],
+      "String should have at most 16384 characters"
+     ],
+     [
+      "int_type",
+      [
+       "stages",
+       1
+      ],
+      "Input should be a valid integer"
+     ],
+     [
+      "greater_than_equal",
+      [
+       "attention_layer"
+      ],
+      "Input should be greater than or equal to 0"
+     ],
+     [
+      "int_type",
+      [
+       "attention_head"
+      ],
+      "Input should be a valid integer"
+     ],
+     [
+      "string_type",
+      [
+       "structure"
+      ],
+      "Input should be a valid string"
+     ],
+     [
+      "extra_forbidden",
+      [
+       "extra"
+      ],
+      "Extra inputs are not permitted"
+     ]
+    ]
+   },
+   "below": {
+    "refused": "Invalid parameters for atlas.inspect: feature: Input should be greater than or equal to 0; attention_head: Input should be greater than or equal to 0",
+    "title": "InspectInput",
+    "errors": [
+     [
+      "greater_than_equal",
+      [
+       "feature"
+      ],
+      "Input should be greater than or equal to 0"
+     ],
+     [
+      "greater_than_equal",
+      [
+       "attention_head"
+      ],
+      "Input should be greater than or equal to 0"
+     ]
+    ]
+   }
+  }
+ },
+ "models.train_probe": {
+  "schema": {
+   "$defs": {
+    "SplitOptions": {
+     "additionalProperties": false,
+     "properties": {
+      "strategy": {
+       "default": "random",
+       "enum": [
+        "random",
+        "group",
+        "similarity",
+        "predefined"
+       ],
+       "title": "Strategy",
+       "type": "string"
+      },
+      "seed": {
+       "default": 42,
+       "title": "Seed",
+       "type": "integer"
+      },
+      "train_fraction": {
+       "default": 0.7,
+       "title": "Train Fraction",
+       "type": "number"
+      },
+      "validation_fraction": {
+       "default": 0.15,
+       "title": "Validation Fraction",
+       "type": "number"
+      },
+      "similarity_threshold": {
+       "default": 0.8,
+       "description": "Similarity split: link records whose aligned identity over the shorter sequence is at least this value.",
+       "title": "Similarity Threshold",
+       "type": "number"
+      },
+      "kmer_size": {
+       "anyOf": [
+        {
+         "minimum": 1,
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null,
+       "deprecated": true,
+       "description": "Ignored. Accepted for requests written for Studio 0.5, whose similarity split compared k-mer sets; a similarity split that receives it says so in its warnings.",
+       "title": "Kmer Size"
+      },
+      "similarity_work_limit": {
+       "anyOf": [
+        {
+         "minimum": 1,
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null,
+       "description": "Similarity split in a training job: the most alignment work to accept, in dynamic-programming cells (default 300000000000, about a minute on one fast core). A split whose work is larger is refused before it starts. Raising it accepts a proportionally longer job, which reports its progress and can be cancelled. The split preview always uses the default.",
+       "title": "Similarity Work Limit"
+      }
+     },
+     "title": "SplitOptions",
+     "type": "object"
+    }
+   },
+   "additionalProperties": false,
+   "properties": {
+    "dataset_id": {
+     "title": "Dataset Id",
+     "type": "integer"
+    },
+    "model": {
+     "default": "10M-Alpha",
+     "title": "Model",
+     "type": "string"
+    },
+    "depth": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Depth"
+    },
+    "task": {
+     "enum": [
+      "classification",
+      "regression"
+     ],
+     "title": "Task",
+     "type": "string"
+    },
+    "architecture": {
+     "default": "linear",
+     "enum": [
+      "linear",
+      "mlp"
+     ],
+     "title": "Architecture",
+     "type": "string"
+    },
+    "split": {
+     "$ref": "#/$defs/SplitOptions"
+    },
+    "epochs": {
+     "default": 50,
+     "minimum": 1,
+     "title": "Epochs",
+     "type": "integer"
+    },
+    "learning_rate": {
+     "default": 0.01,
+     "exclusiveMinimum": 0,
+     "title": "Learning Rate",
+     "type": "number"
+    },
+    "hidden_size": {
+     "default": 32,
+     "minimum": 1,
+     "title": "Hidden Size",
+     "type": "integer"
+    },
+    "name": {
+     "default": "Custom probe",
+     "title": "Name",
+     "type": "string"
+    }
+   },
+   "required": [
+    "dataset_id",
+    "task"
+   ],
+   "title": "TrainRequest",
+   "type": "object"
+  },
+  "answers": {
+   "least": {
+    "accepted": {
+     "dataset_id": 1,
+     "model": "10M-Alpha",
+     "depth": null,
+     "task": "regression",
+     "architecture": "linear",
+     "split": {
+      "strategy": "random",
+      "seed": 42,
+      "train_fraction": 0.7,
+      "validation_fraction": 0.15,
+      "similarity_threshold": 0.8,
+      "kmer_size": null,
+      "similarity_work_limit": null
+     },
+     "epochs": 50,
+     "learning_rate": 0.01,
+     "hidden_size": 32,
+     "name": "Custom probe"
+    }
+   },
+   "all": {
+    "accepted": {
+     "dataset_id": 1,
+     "model": "1B",
+     "depth": 4,
+     "task": "classification",
+     "architecture": "mlp",
+     "split": {
+      "strategy": "similarity",
+      "seed": 7,
+      "train_fraction": 0.6,
+      "validation_fraction": 0.2,
+      "similarity_threshold": 0.9,
+      "kmer_size": 3,
+      "similarity_work_limit": 10
+     },
+     "epochs": 2,
+     "learning_rate": 0.5,
+     "hidden_size": 4,
+     "name": "n"
+    }
+   },
+   "nothing": {
+    "refused": "Invalid parameters for models.train_probe: dataset_id: Field required; task: Field required",
+    "title": "TrainRequest",
+    "errors": [
+     [
+      "missing",
+      [
+       "dataset_id"
+      ],
+      "Field required"
+     ],
+     [
+      "missing",
+      [
+       "task"
+      ],
+      "Field required"
+     ]
+    ]
+   },
+   "wrong": {
+    "refused": "Invalid parameters for models.train_probe: dataset_id: Input should be a valid integer, unable to parse string as an integer; model: Input should be a valid string; depth: Input should be a valid integer, unable to parse string as an integer; task: Input should be 'classification' or 'regression'; architecture: Input should be 'linear' or 'mlp'; and 5 more.",
+    "title": "TrainRequest",
+    "errors": [
+     [
+      "int_parsing",
+      [
+       "dataset_id"
+      ],
+      "Input should be a valid integer, unable to parse string as an integer"
+     ],
+     [
+      "string_type",
+      [
+       "model"
+      ],
+      "Input should be a valid string"
+     ],
+     [
+      "int_parsing",
+      [
+       "depth"
+      ],
+      "Input should be a valid integer, unable to parse string as an integer"
+     ],
+     [
+      "literal_error",
+      [
+       "task"
+      ],
+      "Input should be 'classification' or 'regression'"
+     ],
+     [
+      "literal_error",
+      [
+       "architecture"
+      ],
+      "Input should be 'linear' or 'mlp'"
+     ],
+     [
+      "greater_than_equal",
+      [
+       "epochs"
+      ],
+      "Input should be greater than or equal to 1"
+     ],
+     [
+      "greater_than",
+      [
+       "learning_rate"
+      ],
+      "Input should be greater than 0"
+     ],
+     [
+      "greater_than_equal",
+      [
+       "hidden_size"
+      ],
+      "Input should be greater than or equal to 1"
+     ],
+     [
+      "string_type",
+      [
+       "name"
+      ],
+      "Input should be a valid string"
+     ],
+     [
+      "extra_forbidden",
+      [
+       "extra"
+      ],
+      "Extra inputs are not permitted"
+     ]
+    ]
+   },
+   "wrong_split": {
+    "refused": "Invalid parameters for models.train_probe: split.strategy: Input should be 'random', 'group', 'similarity' or 'predefined'; split.seed: Input should be a valid integer, unable to parse string as an integer; split.train_fraction: Input should be a valid number, unable to parse string as a number; split.kmer_size: Input should be greater than or equal to 1; split.similarity_work_limit: Input should be greater than or equal to 1; and 1 more.",
+    "title": "TrainRequest",
+    "errors": [
+     [
+      "literal_error",
+      [
+       "split",
+       "strategy"
+      ],
+      "Input should be 'random', 'group', 'similarity' or 'predefined'"
+     ],
+     [
+      "int_parsing",
+      [
+       "split",
+       "seed"
+      ],
+      "Input should be a valid integer, unable to parse string as an integer"
+     ],
+     [
+      "float_parsing",
+      [
+       "split",
+       "train_fraction"
+      ],
+      "Input should be a valid number, unable to parse string as a number"
+     ],
+     [
+      "greater_than_equal",
+      [
+       "split",
+       "kmer_size"
+      ],
+      "Input should be greater than or equal to 1"
+     ],
+     [
+      "greater_than_equal",
+      [
+       "split",
+       "similarity_work_limit"
+      ],
+      "Input should be greater than or equal to 1"
+     ],
+     [
+      "extra_forbidden",
+      [
+       "split",
+       "extra"
+      ],
+      "Extra inputs are not permitted"
+     ]
+    ]
+   },
+   "split_not_an_object": {
+    "refused": "Invalid parameters for models.train_probe: split: Input should be a valid dictionary or instance of SplitOptions",
+    "title": "TrainRequest",
+    "errors": [
+     [
+      "model_type",
+      [
+       "split"
+      ],
+      "Input should be a valid dictionary or instance of SplitOptions"
+     ]
+    ]
+   },
+   "endless_rate": {
+    "refused": "Invalid parameters for models.train_probe: learning_rate: Input should be a finite number",
+    "title": "TrainRequest",
+    "errors": [
+     [
+      "finite_number",
+      [
+       "learning_rate"
+      ],
+      "Input should be a finite number"
+     ]
+    ]
+   }
+  }
+ },
+ "models.apply_probe": {
+  "schema": {
+   "$defs": {
+    "SequenceInput": {
+     "properties": {
+      "id": {
+       "minLength": 1,
+       "title": "Id",
+       "type": "string"
+      },
+      "sequence": {
+       "minLength": 1,
+       "title": "Sequence",
+       "type": "string"
+      }
+     },
+     "required": [
+      "id",
+      "sequence"
+     ],
+     "title": "SequenceInput",
+     "type": "object"
+    }
+   },
+   "additionalProperties": false,
+   "properties": {
+    "artifact_id": {
+     "title": "Artifact Id",
+     "type": "integer"
+    },
+    "records": {
+     "items": {
+      "$ref": "#/$defs/SequenceInput"
+     },
+     "minItems": 1,
+     "title": "Records",
+     "type": "array"
+    }
+   },
+   "required": [
+    "artifact_id",
+    "records"
+   ],
+   "title": "ApplyRequest",
+   "type": "object"
+  },
+  "answers": {
+   "least": {
+    "accepted": {
+     "artifact_id": 1,
+     "records": [
+      {
+       "id": "r1",
+       "sequence": "ACGU"
+      }
+     ]
+    }
+   },
+   "record_with_more": {
+    "accepted": {
+     "artifact_id": 1,
+     "records": [
+      {
+       "id": "r1",
+       "sequence": "ACGU"
+      }
+     ]
+    }
+   },
+   "nothing": {
+    "refused": "Invalid parameters for models.apply_probe: artifact_id: Field required; records: Field required",
+    "title": "ApplyRequest",
+    "errors": [
+     [
+      "missing",
+      [
+       "artifact_id"
+      ],
+      "Field required"
+     ],
+     [
+      "missing",
+      [
+       "records"
+      ],
+      "Field required"
+     ]
+    ]
+   },
+   "wrong": {
+    "refused": "Invalid parameters for models.apply_probe: artifact_id: Input should be a valid integer, unable to parse string as an integer; records.0.id: String should have at least 1 character; records.0.sequence: String should have at least 1 character; records.1: Input should be a valid dictionary or instance of SequenceInput; extra: Extra inputs are not permitted",
+    "title": "ApplyRequest",
+    "errors": [
+     [
+      "int_parsing",
+      [
+       "artifact_id"
+      ],
+      "Input should be a valid integer, unable to parse string as an integer"
+     ],
+     [
+      "string_too_short",
+      [
+       "records",
+       0,
+       "id"
+      ],
+      "String should have at least 1 character"
+     ],
+     [
+      "string_too_short",
+      [
+       "records",
+       0,
+       "sequence"
+      ],
+      "String should have at least 1 character"
+     ],
+     [
+      "model_type",
+      [
+       "records",
+       1
+      ],
+      "Input should be a valid dictionary or instance of SequenceInput"
+     ],
+     [
+      "extra_forbidden",
+      [
+       "extra"
+      ],
+      "Extra inputs are not permitted"
+     ]
+    ]
+   },
+   "no_records": {
+    "refused": "Invalid parameters for models.apply_probe: records: List should have at least 1 item after validation, not 0",
+    "title": "ApplyRequest",
+    "errors": [
+     [
+      "too_short",
+      [
+       "records"
+      ],
+      "List should have at least 1 item after validation, not 0"
+     ]
+    ]
+   }
+  }
+ },
+ "bench.compare": {
+  "schema": {
+   "additionalProperties": false,
+   "properties": {
+    "job_ids": {
+     "items": {
+      "type": "integer"
+     },
+     "minItems": 2,
+     "title": "Job Ids",
+     "type": "array"
+    },
+    "name": {
+     "default": "Held-out comparison",
+     "minLength": 1,
+     "title": "Name",
+     "type": "string"
+    },
+    "unit": {
+     "anyOf": [
+      {
+       "enum": [
+        "split",
+        "record",
+        "group"
+       ],
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Unit"
+    },
+    "seed": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Seed"
+    },
+    "bootstrap_unit": {
+     "anyOf": [
+      {
+       "enum": [
+        "record",
+        "group"
+       ],
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Bootstrap Unit"
+    },
+    "bootstrap_seed": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Bootstrap Seed"
+    }
+   },
+   "required": [
+    "job_ids"
+   ],
+   "title": "CompareRequest",
+   "type": "object"
+  },
+  "answers": {
+   "least": {
+    "accepted": {
+     "job_ids": [
+      1,
+      2
+     ],
+     "name": "Held-out comparison",
+     "unit": null,
+     "seed": null,
+     "bootstrap_unit": null,
+     "bootstrap_seed": null
+    },
+    "analysis": [
+     "split",
+     42
+    ]
+   },
+   "all": {
+    "accepted": {
+     "job_ids": [
+      1,
+      2
+     ],
+     "name": "n",
+     "unit": "group",
+     "seed": 7,
+     "bootstrap_unit": null,
+     "bootstrap_seed": null
+    },
+    "analysis": [
+     "group",
+     7
+    ]
+   },
+   "old_names": {
+    "accepted": {
+     "job_ids": [
+      1,
+      2
+     ],
+     "name": "Held-out comparison",
+     "unit": null,
+     "seed": null,
+     "bootstrap_unit": "record",
+     "bootstrap_seed": 5
+    },
+    "analysis": [
+     "record",
+     5
+    ]
+   },
+   "nothing": {
+    "refused": "Invalid parameters for bench.compare: job_ids: Field required",
+    "title": "CompareRequest",
+    "errors": [
+     [
+      "missing",
+      [
+       "job_ids"
+      ],
+      "Field required"
+     ]
+    ]
+   },
+   "wrong": {
+    "refused": "Invalid parameters for bench.compare: job_ids: List should have at least 2 items after validation, not 1; name: String should have at least 1 character; unit: Input should be 'split', 'record' or 'group'; seed: Input should be a valid integer, unable to parse string as an integer; bootstrap_unit: Input should be 'record' or 'group'; and 2 more.",
+    "title": "CompareRequest",
+    "errors": [
+     [
+      "too_short",
+      [
+       "job_ids"
+      ],
+      "List should have at least 2 items after validation, not 1"
+     ],
+     [
+      "string_too_short",
+      [
+       "name"
+      ],
+      "String should have at least 1 character"
+     ],
+     [
+      "literal_error",
+      [
+       "unit"
+      ],
+      "Input should be 'split', 'record' or 'group'"
+     ],
+     [
+      "int_parsing",
+      [
+       "seed"
+      ],
+      "Input should be a valid integer, unable to parse string as an integer"
+     ],
+     [
+      "literal_error",
+      [
+       "bootstrap_unit"
+      ],
+      "Input should be 'record' or 'group'"
+     ],
+     [
+      "int_parsing",
+      [
+       "bootstrap_seed"
+      ],
+      "Input should be a valid integer, unable to parse string as an integer"
+     ],
+     [
+      "extra_forbidden",
+      [
+       "extra"
+      ],
+      "Extra inputs are not permitted"
+     ]
+    ]
+   },
+   "two_units": {
+    "refused": "Invalid parameters for bench.compare: parameters: Value error, unit and bootstrap_unit disagree; send unit only",
+    "title": "CompareRequest",
+    "errors": [
+     [
+      "value_error",
+      [],
+      "Value error, unit and bootstrap_unit disagree; send unit only"
+     ]
+    ]
+   },
+   "two_seeds": {
+    "refused": "Invalid parameters for bench.compare: parameters: Value error, seed and bootstrap_seed disagree; send seed only",
+    "title": "CompareRequest",
+    "errors": [
+     [
+      "value_error",
+      [],
+      "Value error, seed and bootstrap_seed disagree; send seed only"
+     ]
+    ]
+   }
+  }
+ }
+}

@@ -6,14 +6,14 @@ import tempfile
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, cast
 
 from fastapi import APIRouter
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel
 
 from isd_studio import reports, similarity, workspace
-from isd_studio.bench import Split, Strategy, split_records
+from isd_studio.bench import Split, split_records
 from isd_studio.core.provider import JsonValue
 from isd_studio.external import external_env
 from isd_studio.jobs import JobContext, JobHandler
@@ -21,39 +21,14 @@ from isd_studio.paths import data_directory
 from isd_studio.probe_worker import metrics
 from isd_studio.providers import models, riboloop
 from isd_studio.workspace_api import request_errors
+from isd_workspace_protocol import jobs as job_models
 
 router = APIRouter(prefix="/bench")
-Task = Literal["classification", "regression"]
-
-
-class SplitOptions(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    strategy: Strategy = "random"
-    seed: int = 42
-    train_fraction: float = 0.7
-    validation_fraction: float = 0.15
-    similarity_threshold: float = Field(
-        default=0.8,
-        description="Similarity split: link records whose aligned identity over the "
-        "shorter sequence is at least this value.",
-    )
-    kmer_size: int | None = Field(
-        default=None,
-        ge=1,
-        description="Ignored. Accepted for requests written for Studio 0.5, whose "
-        "similarity split compared k-mer sets; a similarity split that receives it "
-        "says so in its warnings.",
-        json_schema_extra={"deprecated": True},
-    )
-    similarity_work_limit: int | None = Field(
-        default=None,
-        ge=1,
-        description="Similarity split in a training job: the most alignment work to "
-        "accept, in dynamic-programming cells (default 300000000000, about a minute "
-        "on one fast core). A split whose work is larger is refused before it "
-        "starts. Raising it accepts a proportionally longer job, which reports its "
-        "progress and can be cancelled. The split preview always uses the default.",
-    )
+# Job parameters and their parts, under the names they have had here.
+ApplyRequest = job_models.ApplyRequest
+SplitOptions = job_models.SplitOptions
+Task = job_models.Task
+TrainRequest = job_models.TrainRequest
 
 
 class SplitRequest(SplitOptions):
@@ -65,31 +40,6 @@ class EvaluationRequest(BaseModel):
     task: Task
     targets: list[str | float]
     predictions: list[str | float]
-
-
-class TrainRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    dataset_id: int
-    model: str = "10M-Alpha"
-    depth: int | None = None
-    task: Task
-    architecture: Literal["linear", "mlp"] = "linear"
-    split: SplitOptions = Field(default_factory=SplitOptions)
-    epochs: int = Field(default=50, ge=1)
-    learning_rate: float = Field(default=0.01, gt=0, allow_inf_nan=False)
-    hidden_size: int = Field(default=32, ge=1)
-    name: str = "Custom probe"
-
-
-class SequenceInput(BaseModel):
-    id: str = Field(min_length=1)
-    sequence: str = Field(min_length=1)
-
-
-class ApplyRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    artifact_id: int
-    records: list[SequenceInput] = Field(min_length=1)
 
 
 @router.post("/splits", response_model=None)

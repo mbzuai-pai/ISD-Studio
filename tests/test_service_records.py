@@ -20,9 +20,9 @@ from isd_studio.service_secret import running_services as listed
 
 
 def running_services() -> list[RecordedService]:
-    """Whoever's records have a live process, as if a Studio answered on every port: the
-    tests of the port itself are at the end."""
-    return listed(lambda port: True)
+    """Every record, as if its service answered on its port: the tests of the port itself
+    are at the end."""
+    return listed(lambda port, secret: True)
 
 
 POSIX = sys.platform != "win32"
@@ -65,11 +65,19 @@ def test_a_record_of_version_1_has_no_generation(private_data_directory: Path) -
 
 
 @posix_only
-def test_a_record_of_a_process_that_is_gone_is_not_listed(
+def test_the_port_is_asked_with_the_records_secret(
     private_data_directory: Path,
 ) -> None:
-    write_record(private_data_directory, 43103, pid=2**22 - 3)
-    assert running_services() == []
+    asked: list[tuple[int, str | None]] = []
+
+    def answers(port: int, secret: str | None) -> bool:
+        asked.append((port, secret))
+        return False
+
+    write_record(private_data_directory, 43103, secret="ab" * 32)
+    write_record(private_data_directory, 43104).write_bytes(b"not json")
+    assert listed(answers) == []
+    assert asked == [(43103, "ab" * 32), (43104, None)]
 
 
 @posix_only
@@ -81,6 +89,11 @@ def test_a_record_of_a_process_that_is_gone_is_not_listed(
         b'{"pid": "7"}',
         b'{"port": 1}',
         b'{"pid": 1, "workspace": "2"}',
+        b'{"pid": 1}',
+        b'{"pid": 1, "secret": "short"}',
+        b'{"pid": 1, "secret": 7}',
+        ('{"pid": "1", "secret": "%s"}' % ("0" * 64)).encode(),
+        ('{"pid": 1, "workspace": "2", "secret": "%s"}' % ("0" * 64)).encode(),
     ],
 )
 def test_a_record_that_cannot_be_understood_is_listed_without_a_process(
@@ -102,13 +115,13 @@ def test_a_record_the_user_does_not_own_privately_is_listed_without_a_process(
 
 @posix_only
 def test_nothing_is_changed_or_removed_by_asking(private_data_directory: Path) -> None:
-    gone = write_record(private_data_directory, 43106, pid=2**22 - 3)
+    gone = write_record(private_data_directory, a_free_port(), pid=2**22 - 3)
     odd = write_record(private_data_directory, 43107)
     odd.write_bytes(b"not json")
     before = {
         p.name: p.read_bytes() for p in (private_data_directory / "run").iterdir()
     }
-    running_services()
+    listed()
     after = {p.name: p.read_bytes() for p in (private_data_directory / "run").iterdir()}
     assert before == after and gone.exists()
 
@@ -123,7 +136,7 @@ def test_other_files_in_the_record_folder_are_not_records(
     assert running_services() == []
 
 
-# A record whose process ID was reused is stale: the port is asked -------------------------
+# Whether a record's service runs is asked of its port --------------------------------------
 
 
 class _Answer(http.server.BaseHTTPRequestHandler):
@@ -200,16 +213,78 @@ def test_a_record_whose_port_answers_something_that_is_not_studio_is_stale(
         assert not studio_answers(port)
 
 
+@contextmanager
+def proving(secret: str, *, proof: object = None) -> Iterator[int]:
+    """A server that answers as the Studio service that holds ``secret`` does, or with
+    ``proof`` in place of the proof it would make."""
+
+    class Proving(_Answer):
+        def do_GET(self) -> None:
+            challenge = self.headers.get(service_secret.CHALLENGE_HEADER, "")
+            reply: dict[str, object] = {"status": "ok", "service": "isd-studio"}
+            if service_secret.is_challenge(challenge):
+                made = service_secret.proof(secret, challenge)
+                reply["proof"] = made if proof is None else proof
+            self.body = json.dumps(reply).encode()
+            super().do_GET()
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Proving)
+    thread = threading.Thread(
+        target=lambda: server.serve_forever(poll_interval=0.01), daemon=True
+    )
+    thread.start()
+    try:
+        yield server.server_address[1]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
 @posix_only
-def test_a_record_whose_port_answers_as_studio_is_a_running_service(
+@pytest.mark.parametrize("pid", [None, 2**22 - 3])
+def test_a_record_whose_service_proves_its_secret_is_a_running_service(
+    private_data_directory: Path, pid: int | None
+) -> None:
+    """The process ID is not asked: a service that proves the secret runs."""
+    mine = os.getpid() if pid is None else pid
+    with proving("0" * 64) as port:
+        write_record(private_data_directory, port, pid=mine)
+        assert listed() == [RecordedService(f"service-{port}.json", mine, None)]
+        write_record(private_data_directory, port, pid=mine, workspace=2)
+        assert listed() == [RecordedService(f"service-{port}.json", mine, 2)]
+        assert studio_answers(port, "0" * 64) and studio_answers(port)
+
+
+@posix_only
+@pytest.mark.parametrize(
+    "held, sent",
+    [
+        ("1" * 64, None),  # a Studio of another data folder
+        ("0" * 64, "f" * 64),
+        ("0" * 64, "\u00e9"),
+        ("0" * 64, 7),
+    ],
+    ids=["another's secret", "a wrong proof", "not ASCII", "not text"],
+)
+def test_a_record_whose_port_holds_a_studio_that_cannot_prove_it_is_stale(
+    private_data_directory: Path, held: str, sent: object
+) -> None:
+    """Before: it counted as running, and there was nothing of this folder to stop."""
+    with proving(held, proof=sent) as port:
+        write_record(private_data_directory, port)
+        assert listed() == []
+        assert not studio_answers(port, "0" * 64)
+        assert studio_answers(port)  # a Studio all the same
+
+
+@posix_only
+def test_a_studio_that_answers_without_a_proof_does_not_count(
     private_data_directory: Path,
 ) -> None:
     with listening(STUDIO) as port:
         write_record(private_data_directory, port)
-        assert listed() == [RecordedService(f"service-{port}.json", os.getpid(), None)]
-        write_record(private_data_directory, port, workspace=2)
-        assert listed() == [RecordedService(f"service-{port}.json", os.getpid(), 2)]
-        assert studio_answers(port)
+        assert listed() == []
 
 
 @posix_only
@@ -222,7 +297,7 @@ def test_a_busy_service_that_does_not_answer_in_time_still_counts_as_one(
         port = int(busy.getsockname()[1])
         write_record(private_data_directory, port)
         assert studio_answers(port, timeout=0.2)
-        assert listed(lambda p: studio_answers(p, timeout=0.2)) == [
+        assert listed(lambda p, s: studio_answers(p, s, timeout=0.2)) == [
             RecordedService(f"service-{port}.json", os.getpid(), None)
         ]
 
