@@ -90,8 +90,8 @@ the action that fills it) and error (what failed, with the warning glyph before 
 Where a component draws a hint of who did something it does so from `ShownActor`: the tone comes from the actor and the words always come
 with it, so that nothing is told by colour alone.
 
-The agent panel's parts. They draw what the host gives them and keep no state of a session: `src/workspace/dev/agentStandIn.tsx` shows how a
-host puts them together.
+The agent panel's parts. They draw what the host gives them and keep no state of a session: the workspace's stand-in for the agent
+(`agentStandIn.tsx`) shows how a host puts them together.
 
 | Component                             | What it is                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

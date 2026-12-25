@@ -86,17 +86,19 @@ test.describe("the controls at the two ends stand still", () => {
 						'[data-region="titlerow"] button, [data-slot="no-limits"], [data-stand-in-buttons]',
 					),
 				].map((el) => el.getBoundingClientRect());
-				/** What is drawn of it: a tab that is scrolled out of the strip is not there. */
+				/** What is drawn of it: a tab that is scrolled out of the strip is not there, nor a line of the turns above them. */
 				const drawn = (el: HTMLElement) => {
 					const b = el.getBoundingClientRect();
-					let [left, right] = [b.left, b.right];
+					let { left, right, top, bottom } = b;
 					for (let up = el.parentElement; up; up = up.parentElement)
 						if (getComputedStyle(up).overflowX !== "visible") {
 							const clip = up.getBoundingClientRect();
 							left = Math.max(left, clip.left);
 							right = Math.min(right, clip.right);
+							top = Math.max(top, clip.top);
+							bottom = Math.min(bottom, clip.bottom);
 						}
-					return { left, right, top: b.top, bottom: b.bottom };
+					return { left, right, top, bottom };
 				};
 				return [
 					...document.querySelectorAll<HTMLElement>(
@@ -109,6 +111,7 @@ test.describe("the controls at the two ends stand still", () => {
 						return over.some(
 							(o) =>
 								b.left < b.right &&
+								b.top < b.bottom &&
 								b.left < o.right &&
 								b.right > o.left &&
 								b.top < o.bottom &&
