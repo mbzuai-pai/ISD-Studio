@@ -29,10 +29,10 @@ import errno
 import logging
 import os
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, TypeVar
 
 from isd_studio.workspace.datafiles import (
     dataset_file,
@@ -65,6 +65,8 @@ log = logging.getLogger(__name__)
 
 LOCAL: Final = {"kind": "local"}
 """The actor of a v1 route: the service secret, which is what ``local`` names."""
+
+_Found = TypeVar("_Found")
 
 
 class ProjectsFolderError(ProjectError):
@@ -132,6 +134,31 @@ class Content:
         except ProjectMissing as exc:
             raise NotFound(str(exc)) from exc
 
+    def _read(
+        self,
+        project_id: int,
+        query: Callable[[Project, sqlite3.Connection], _Found],
+        *,
+        unknown: str | None = None,
+    ) -> _Found:
+        """What ``query`` finds in one read of the project.
+
+        Between :meth:`_open` and the read another request can close the store: it found
+        the database replaced, or the project was forgotten. The read is then refused as
+        ``closed``, which no version 1.0 client has been told, so the project is asked for
+        once more: one that was opened anew is read, and one that was forgotten is not
+        found. Only a read is asked twice; a write that meets ``closed`` is refused."""
+        project = self._open(project_id, unknown=unknown)
+        try:
+            with project.store.read() as db:
+                return query(project, db)
+        except StoreReadOnly as refused:
+            if refused.code != "closed":
+                raise
+        project = self._open(project_id, unknown=unknown)
+        with project.store.read() as db:
+            return query(project, db)
+
     @staticmethod
     def _writable(project: Project) -> None:
         """Refuse a write this process may not make: another service owns the project, or
@@ -179,8 +206,7 @@ class Content:
         return {"id": project.project_id, "name": name}
 
     def project(self, project_id: int) -> dict[str, object]:
-        project = self._open(project_id)
-        with project.store.read() as db:
+        def read(project: Project, db: sqlite3.Connection) -> dict[str, object]:
             datasets = db.execute(
                 "SELECT d.id, d.name, d.source, COUNT(r.id) AS record_count "
                 "FROM datasets d LEFT JOIN records r ON r.dataset_id = d.id "
@@ -209,12 +235,14 @@ class Content:
                         ],
                     }
                 )
-        return {
-            "id": project.project_id,
-            "name": project.entry.name,
-            "datasets": [dict(d) for d in datasets],
-            "experiments": experiments,
-        }
+            return {
+                "id": project.project_id,
+                "name": project.entry.name,
+                "datasets": [dict(d) for d in datasets],
+                "experiments": experiments,
+            }
+
+        return self._read(project_id, read)
 
     # Datasets ------------------------------------------------------------------------
 
@@ -310,14 +338,15 @@ class Content:
         limit: int | None = None,
         offset: int = 0,
     ) -> list[Record]:
-        project = self._open(project_id, unknown=_no_dataset(project_id, dataset_id))
-        with project.store.read() as db:
+        def read(_: Project, db: sqlite3.Connection) -> list[sqlite3.Row]:
             _require_dataset(db, project_id, dataset_id)
-            rows = db.execute(
+            return db.execute(
                 'SELECT id, sequence, target, "group", split FROM records '
                 "WHERE dataset_id = ? ORDER BY position LIMIT ? OFFSET ?",
                 (dataset_id, limit if limit is not None else -1, offset),
             ).fetchall()
+
+        rows = self._read(project_id, read, unknown=_no_dataset(project_id, dataset_id))
         return [
             Record(
                 id=r["id"],
@@ -331,9 +360,11 @@ class Content:
 
     def dataset_source(self, project_id: int, dataset_id: int) -> dict[str, object]:
         """Identify the local input that produced the stored snapshot."""
-        project = self._open(project_id, unknown=_no_dataset(project_id, dataset_id))
-        with project.store.read() as db:
-            return dict(_require_dataset(db, project_id, dataset_id))
+        return self._read(
+            project_id,
+            lambda _, db: dict(_require_dataset(db, project_id, dataset_id)),
+            unknown=_no_dataset(project_id, dataset_id),
+        )
 
     # Experiments ---------------------------------------------------------------------
 
@@ -388,20 +419,22 @@ class Content:
 
     def artifact(self, project_id: int, artifact_id: int) -> dict[str, object]:
         missing = f"Artifact {artifact_id} does not exist in project {project_id}"
-        project = self._open(project_id, unknown=missing)
-        with project.store.read() as db:
+
+        def read(project: Project, db: sqlite3.Connection) -> dict[str, object]:
             row = db.execute(
                 "SELECT id, name, kind, path, storage FROM artifacts WHERE id = ?",
                 (artifact_id,),
             ).fetchone()
-        if row is None:
-            raise NotFound(missing)
-        return {
-            "id": row["id"],
-            "name": row["name"],
-            "kind": row["kind"],
-            "path": _absolute(project, row["storage"], row["path"]),
-        }
+            if row is None:
+                raise NotFound(missing)
+            return {
+                "id": row["id"],
+                "name": row["name"],
+                "kind": row["kind"],
+                "path": _absolute(project, row["storage"], row["path"]),
+            }
+
+        return self._read(project_id, read, unknown=missing)
 
 
 # Helpers -----------------------------------------------------------------------------

@@ -1035,3 +1035,113 @@ def test_an_artifact_that_is_there_and_cannot_be_read_is_registered_missing_with
         row = db.execute("SELECT state, hash, storage FROM artifacts").fetchone()
     assert (row["state"], row["hash"], row["storage"]) == ("missing", None, "external")
     assert any("Could not read" in r.getMessage() for r in caplog.records)
+
+
+# A store that is closed between the look and the read ---------------------------------
+
+READS: list[tuple[str, Callable[[Content], object]]] = [
+    ("project", lambda content: content.project(1)),
+    ("records", lambda content: content.records(1, 1)),
+    ("dataset_source", lambda content: content.dataset_source(1, 1)),
+    ("artifact", lambda content: content.artifact(1, 1)),
+]
+EACH_READ = pytest.mark.parametrize(
+    "read", [read for _, read in READS], ids=[name for name, _ in READS]
+)
+
+
+def a_project_with_a_dataset_and_an_artifact(content: Content, work: Path) -> None:
+    out = work / "out.json"
+    out.write_text("{}")
+    content.create_project("Alpha")
+    content.import_dataset(1, filename="a.csv", text=CSV, target_column="target")
+    content.save_experiment(1, 1, "First", [("out", "file", out)])
+    content.projects.close()
+
+
+def after_the_first_open(
+    monkeypatch: pytest.MonkeyPatch, happens: Callable[[Content, int], object]
+) -> list[int]:
+    """``happens`` to the project once, between the first look at it and its read, as
+    another request would do it. The list counts the looks."""
+    real = Content._open
+    looks: list[int] = []
+
+    def opened(self: Content, project_id: int, **given: Any) -> Any:
+        project = real(self, project_id, **given)
+        looks.append(project_id)
+        if len(looks) == 1:
+            happens(self, project_id)
+        return project
+
+    monkeypatch.setattr(Content, "_open", opened)
+    return looks
+
+
+@EACH_READ
+def test_a_read_of_a_database_that_another_request_found_replaced_reads_the_new_one(
+    content: Content,
+    parent: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    read: Callable[[Content], object],
+) -> None:
+    a_project_with_a_dataset_and_an_artifact(content, tmp_path)
+    database = parent / "Alpha" / ".isd" / "studio.sqlite3"
+    backup = database.read_bytes()
+    expected = read(content)
+    content.import_dataset(1, filename="later.csv", text=CSV)
+    content.projects.close()
+    before = content.projects.get(1)
+
+    def restored_and_opened_by_another(self: Content, project_id: int) -> None:
+        database.write_bytes(backup)  # over the open project
+        assert self.projects.use(project_id) is not before  # closed, and opened anew
+        assert before.store.read_only_reason is not None
+
+    looks = after_the_first_open(monkeypatch, restored_and_opened_by_another)
+    assert read(content) == expected
+    assert looks == [1, 1]
+
+
+@EACH_READ
+def test_a_read_of_a_project_that_another_request_forgot_says_that_it_is_not_there(
+    content: Content,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    read: Callable[[Content], object],
+) -> None:
+    a_project_with_a_dataset_and_an_artifact(content, tmp_path)
+    looks = after_the_first_open(
+        monkeypatch, lambda self, project_id: self.projects.forget(project_id)
+    )
+    with pytest.raises(v1.NotFound) as refused:
+        read(content)
+    assert looks == [1]  # the second look found no project to hand out
+    monkeypatch.undo()
+    with pytest.raises(v1.NotFound) as afresh:
+        read(content)
+    assert str(refused.value) == str(afresh.value)
+
+
+def test_a_read_is_asked_twice_and_no_more_and_a_write_once(
+    content: Content, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    a_project_with_a_dataset_and_an_artifact(content, tmp_path)
+    real = Content._open
+    looks: list[int] = []
+
+    def always_closed(self: Content, project_id: int, **given: Any) -> Any:
+        project = real(self, project_id, **given)
+        looks.append(project_id)
+        project.store.close()
+        return project
+
+    monkeypatch.setattr(Content, "_open", always_closed)
+    with pytest.raises(StoreReadOnly) as refused:
+        content.records(1, 1)
+    assert refused.value.code == "closed" and looks == [1, 1]
+    looks.clear()
+    with pytest.raises(StoreReadOnly) as refused:
+        content.import_dataset(1, filename="b.csv", text=CSV)
+    assert refused.value.code == "closed" and looks == [1]
