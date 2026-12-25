@@ -53,6 +53,7 @@ from isd_agent_bridge.interface import (
     SessionInfo,
     SessionSpec,
 )
+from isd_agent_bridge.payloads import DELTA_KINDS, EndReason, ResolvedBy
 from isd_agent_bridge.process import (
     COMMAND,
     EXIT_GRACE,
@@ -104,7 +105,6 @@ MCP_STATUS_TIMEOUT = 5.0
 # past that the deltas (text, reasoning and command output as they stream) are left out
 # and a notice says how many.
 BACKLOG = 2000
-DELTA_KINDS = frozenset({"message.delta", "reasoning.delta", "command.output"})
 
 REQUEST_KINDS: dict[str, ApprovalKind] = {
     "item/commandExecution/requestApproval": "command",
@@ -956,7 +956,12 @@ class CodexSession:
             "turn.started",
             raw=raw,
             turn_id=turn_id,
-            data={"status": "inProgress", "model": self.model, "effort": self.effort},
+            data={
+                "model": self.model,
+                "reasoning_effort": self.effort,
+                "preset": self.policy.preset,
+                "network": self.policy.network,
+            },
         )
         self._settle_state(raw)
 
@@ -979,7 +984,7 @@ class CodexSession:
                     item = self.items.get(entry.request.item_id or "")
                     if item is not None:
                         item.refused = True
-                self._resolved_event(entry.request, "runtime", None, [message])
+                self._resolved_event(entry.request, "runtime", "turn-ended", [message])
         self._end_turn(turn_id, status, turn.get("error"), [message])
 
     def _end_turn(self, turn_id: str, status: str, error: Any, raw: list[Json]) -> None:
@@ -987,7 +992,7 @@ class CodexSession:
             "turn.ended",
             raw=raw,
             turn_id=turn_id,
-            data={"status": status, "error": error},
+            data={"status": status, **mapping.turn_error(error)},
         )
         # A command that is still running stays tracked: Codex 0.160.1 ends the turn of a
         # command that yielded with the command alive, and reports ``item/completed`` when
@@ -1255,7 +1260,7 @@ class CodexSession:
             if str(entry.rpc_id) == rpc_id:
                 # still pending in the middle of a turn: the runtime cleared it
                 self._drop_pending(approval_id)
-                self._resolved_event(entry.request, "runtime", None, [message])
+                self._resolved_event(entry.request, "runtime", "withdrawn", [message])
                 self._settle_state([message])
                 item = self.items.get(entry.request.item_id or "")
                 if item is not None and item.open_command:
@@ -1275,7 +1280,12 @@ class CodexSession:
         return entry
 
     def _resolved_event(
-        self, request: ApprovalRequest, source: str, option: str | None, raw: list[Json]
+        self,
+        request: ApprovalRequest,
+        source: ResolvedBy,
+        reason: EndReason,
+        raw: list[Json],
+        option: str | None = None,
     ) -> None:
         self._emit(
             "approval.resolved",
@@ -1285,6 +1295,7 @@ class CodexSession:
             data={
                 "approval_id": request.approval_id,
                 "source": source,
+                "reason": reason,
                 "option": option,
             },
         )
@@ -1310,7 +1321,11 @@ class CodexSession:
         if item is not None and item.open_command:
             self._command_opens(entry.link)  # the command that was waiting runs now
         self._resolved_event(
-            request, "person", reply.option, self._marker("reply", option=reply.option)
+            request,
+            "person",
+            "answered",
+            self._marker("reply", option=reply.option),
+            reply.option,
         )
         self._settle_state(self._marker("reply"))
         if reply.option == "deny-and-stop":
@@ -1439,7 +1454,10 @@ class CodexSession:
                 with contextlib.suppress(RpcClosed):
                     await server.respond(entry.rpc_id, result)
             self._resolved_event(
-                entry.request, "void", None, self._marker("void", method=entry.method)
+                entry.request,
+                "void",
+                "session-closed" if self.closing else "stopped",
+                self._marker("void", method=entry.method),
             )
         if self.pending == {} and self.state != "failed":
             # a session that failed reports ``failed`` until it closes, not ``idle``
@@ -1648,7 +1666,7 @@ class CodexSession:
             if item is not None:
                 item.refused = True  # it waited for the person: it never ran
             self._drop_pending(approval_id)
-            self._resolved_event(entry.request, "runtime", None, marker)
+            self._resolved_event(entry.request, "runtime", "turn-ended", marker)
         self.items = {i: it for i, it in self.items.items() if it.completed}
         if link.planned:
             # a stop closed the process and the output ended before Codex reported the
@@ -1907,7 +1925,7 @@ def _detail(kind: ApprovalKind, params: Json, item: "_Item | None") -> Json:
             "server": params.get("serverName"),
             "mode": params.get("mode"),
             "message": params.get("message"),
-            "schema": params.get("requestedSchema"),
+            "requested_schema": params.get("requestedSchema"),
             "url": params.get("url"),
             "meta": params.get("_meta"),
         }

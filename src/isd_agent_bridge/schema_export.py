@@ -8,6 +8,8 @@ differs from what the models give, so a change to a model comes with its schema:
     uv run --no-sync python -m isd_agent_bridge.schema_export --check
 
 The schema holds the models that cross the boundary between the service and the panel.
+``x-eventData`` and ``x-requestDetail`` say which model is the ``data`` of each kind of
+event and the ``detail`` of each kind of request (``payloads``).
 ``SessionSecrets`` is left out because a secret never crosses it, and so is
 ``PreparedTurn``, which only the core hands to an adapter. Every model is described by
 the shape it is validated against. The protocol's models that these use
@@ -19,7 +21,7 @@ describe them alike.
 import argparse
 import json
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +43,7 @@ from isd_agent_bridge.interface import (
     SessionSpec,
     UserTurn,
 )
+from isd_agent_bridge.payloads import EVENT_DATA, REQUEST_DETAIL, RequestRecord
 
 SCHEMA_PATH = Path(__file__).resolve().parent / "schema" / "bridge.schema.json"
 
@@ -59,7 +62,13 @@ PUBLIC_MODELS: tuple[type[BaseModel], ...] = (
     SessionSpec,
     SessionInfo,
     UserTurn,
+    RequestRecord,
+    *dict.fromkeys((*EVENT_DATA.values(), *REQUEST_DETAIL.values())),
 )
+
+
+def _named(models: Mapping[Any, type[BaseModel]]) -> dict[str, str]:
+    return {kind: f"#/$defs/{model.__name__}" for kind, model in models.items()}
 
 
 def build_schema() -> dict[str, Any]:
@@ -75,6 +84,8 @@ def build_schema() -> dict[str, Any]:
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "ISD Studio agent bridge",
         "$defs": defs,
+        "x-eventData": _named(EVENT_DATA),
+        "x-requestDetail": _named(REQUEST_DETAIL),
     }
 
 

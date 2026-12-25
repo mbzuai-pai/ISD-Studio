@@ -1,6 +1,7 @@
 import secrets
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -143,3 +144,43 @@ def pytest_runtest_protocol(
 
     with running_a_codex_test():
         yield
+
+
+@pytest.fixture(autouse=True)
+def bridge_events_are_typed(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[None]:
+    """In the bridge's tests, every event made carries what its kind's model names.
+
+    Each adapter's events pass ``payloads.check_event`` as they are made, and so does
+    each the core publishes, whatever the test looks at.
+    """
+    if not request.module.__name__.startswith("test_agent_bridge"):
+        yield
+        return
+    from isd_agent_bridge.codex.session import CodexSession
+    from isd_agent_bridge.core import _Session as CoreSession
+    from isd_agent_bridge.fake import FakeAdapter
+    from isd_agent_bridge.payloads import check_event
+
+    wrong: list[str] = []
+
+    def checked(emit: Callable[..., Any]) -> Callable[..., Any]:
+        def wrapper(*args: Any, **kwargs: Any) -> Any:
+            event = emit(*args, **kwargs)
+            try:
+                check_event(event)
+            except ValueError as error:
+                wrong.append(f"{event.kind}: {error}")
+            return event
+
+        return wrapper
+
+    for owner, name in (
+        (CodexSession, "_emit"),
+        (FakeAdapter, "_emit"),
+        (CoreSession, "publish"),
+    ):
+        monkeypatch.setattr(owner, name, checked(getattr(owner, name)))
+    yield
+    assert not wrong, "events that do not fit their model:\n" + "\n".join(wrong[:5])

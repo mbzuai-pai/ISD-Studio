@@ -49,7 +49,7 @@ class FakeHarness:
         self.adapter.script(Say(text))
 
     def next_turn_asks(self, kind: ApprovalKind) -> None:
-        self.adapter.script(Ask(kind, "Allow it?", {"what": "it"}), Say("done"))
+        self.adapter.script(Ask(kind, "Allow it?"), Say("done"))
 
     def next_turn_does_not_end(self) -> None:
         self.adapter.script(Hang())

@@ -56,13 +56,33 @@ from isd_agent_bridge.interface import (
     SessionSecrets,
     SessionSpec,
 )
+from isd_agent_bridge.payloads import EndReason, ResolvedBy
 
 
 @dataclass(frozen=True)
 class Say:
-    """The agent writes a message."""
+    """The agent writes a message. ``finish=False``: it is never completed."""
 
     text: str
+    finish: bool = True
+
+
+@dataclass(frozen=True)
+class Think:
+    """The agent's reasoning, word by word."""
+
+    text: str
+    finish: bool = True
+
+
+@dataclass(frozen=True)
+class UseTool:
+    """The agent calls a tool that reports as it goes."""
+
+    tool: str
+    updates: tuple[str, ...] = ()
+    result: str | None = None
+    finish: bool = True
 
 
 @dataclass(frozen=True)
@@ -70,7 +90,7 @@ class RunCommand:
     """The agent runs a command that needs no approval."""
 
     command: str
-    output: str = ""
+    output: str = ""  # arrives line by line
     exit_code: int = 0
 
 
@@ -82,6 +102,7 @@ class StartCommand:
     """
 
     command: str
+    output: str = ""
 
 
 @dataclass(frozen=True)
@@ -105,7 +126,7 @@ class Fail:
     message: str
 
 
-Step = Say | RunCommand | StartCommand | Ask | Hang | Fail
+Step = Say | Think | UseTool | RunCommand | StartCommand | Ask | Hang | Fail
 
 
 class _Stopped(Exception):
@@ -114,6 +135,12 @@ class _Stopped(Exception):
 
 class _Failed(Exception):
     pass
+
+
+def _words(text: str) -> list[str]:
+    """``text`` in pieces that add up to it."""
+    words = text.split(" ")
+    return [word + " " for word in words[:-1]] + words[-1:]
 
 
 def default_capabilities() -> Capabilities:
@@ -160,6 +187,7 @@ class _Session:
     pending: "dict[str, tuple[ApprovalRequest, asyncio.Future[ApprovalReply]]]" = field(
         default_factory=dict
     )
+    closing: bool = False
     running: dict[str, str] = field(default_factory=dict)  # command item -> its turn
     process_ends: bool = False  # Studio is ending the runtime's process
     # the start's own notice, which waits for the first who listens
@@ -305,6 +333,7 @@ class FakeAdapter:
     async def close(self, session_id: str) -> None:
         s = self._session(session_id)
         s.process_ends = True
+        s.closing = True
         await self._stop(s)
         self._end_commands(s)
         del self._sessions[session_id]
@@ -363,6 +392,7 @@ class FakeAdapter:
             raise AdapterError(f"the request does not offer {reply.option!r}")
         del s.pending[reply.approval_id]
         self.replies.append(reply)
+        self._resolved(s, request, "person", "answered", reply.option)
         future.set_result(reply)
 
     async def configure(
@@ -564,6 +594,8 @@ class FakeAdapter:
         for approval_id, (request, future) in s.pending.items():
             future.cancel()
             self.refused.append(approval_id)
+            reason: EndReason = "session-closed" if s.closing else "stopped"
+            self._resolved(s, request, "void", reason)
             if request.kind == "command":
                 self._never_ran(s, request)
         s.pending.clear()
@@ -574,10 +606,49 @@ class FakeAdapter:
             s,
             "turn.ended",
             turn_id=turn_id,
-            data={"status": status},
+            data={"status": status, "error": error},
             raw=self._marker("turn-ended-by-studio") if ended_by_studio else None,
         )
         self._state(s, "idle")
+
+    def _resolved(
+        self,
+        s: _Session,
+        request: ApprovalRequest,
+        source: ResolvedBy,
+        reason: EndReason,
+        option: str | None = None,
+    ) -> None:
+        self._emit(
+            s,
+            "approval.resolved",
+            turn_id=request.turn_id,
+            item_id=request.item_id,
+            data={
+                "approval_id": request.approval_id,
+                "source": source,
+                "reason": reason,
+                "option": option,
+            },
+        )
+
+    def _pieces(
+        self,
+        s: _Session,
+        kind: EventKind,
+        turn_id: str,
+        item_id: str,
+        pieces: Sequence[str],
+        **data: Any,
+    ) -> None:
+        for piece in pieces:
+            self._emit(
+                s,
+                kind,
+                turn_id=turn_id,
+                item_id=item_id,
+                data={"text": piece, **data},
+            )
 
     def _state(
         self, s: _Session, state: Literal["running", "awaiting-approval", "idle"]
@@ -588,25 +659,57 @@ class FakeAdapter:
     async def _play(self, s: _Session, turn_id: str, step: Step) -> None:
         item_id = f"item-{next(self._ids)}"
         match step:
-            case Say(text):
-                words = text.split(" ")
-                for index, word in enumerate(words):
-                    last = index == len(words) - 1
+            case Say(text, finish):
+                for word in _words(text):
+                    self._pieces(s, "message.delta", turn_id, item_id, [word])
+                    await asyncio.sleep(0)
+                if finish:
                     self._emit(
                         s,
-                        "message.delta",
+                        "message.completed",
                         turn_id=turn_id,
                         item_id=item_id,
-                        data={"text": word if last else word + " "},
+                        data={"text": text},
+                    )
+            case Think(text, finish):
+                for word in _words(text):
+                    self._pieces(
+                        s,
+                        "reasoning.delta",
+                        turn_id,
+                        item_id,
+                        [word],
+                        part="summary",
+                        index=0,
                     )
                     await asyncio.sleep(0)
+                if finish:
+                    self._emit(
+                        s,
+                        "reasoning.completed",
+                        turn_id=turn_id,
+                        item_id=item_id,
+                        data={"summary": [text], "content": []},
+                    )
+            case UseTool(tool, updates, result, finish):
                 self._emit(
                     s,
-                    "message.completed",
+                    "tool.started",
                     turn_id=turn_id,
                     item_id=item_id,
-                    data={"text": text},
+                    data={"tool": tool},
                 )
+                for update in updates:
+                    self._pieces(s, "tool.updated", turn_id, item_id, [update])
+                    await asyncio.sleep(0)
+                if finish:
+                    self._emit(
+                        s,
+                        "tool.ended",
+                        turn_id=turn_id,
+                        item_id=item_id,
+                        data={"tool": tool, "status": "completed", "result": result},
+                    )
             case RunCommand(command, output, exit_code):
                 cwd = str(s.spec.working_directory)
                 self._emit(
@@ -617,22 +720,20 @@ class FakeAdapter:
                     data={"command": command, "cwd": cwd},
                 )
                 await asyncio.sleep(0)
-                if output:
-                    self._emit(
-                        s,
-                        "command.output",
-                        turn_id=turn_id,
-                        item_id=item_id,
-                        data={"text": output},
-                    )
+                for line in output.splitlines(keepends=True):
+                    self._pieces(s, "command.output", turn_id, item_id, [line])
+                    await asyncio.sleep(0)
                 self._emit(
                     s,
                     "command.ended",
                     turn_id=turn_id,
                     item_id=item_id,
-                    data={"exit_code": exit_code},
+                    data={
+                        "status": "completed" if exit_code == 0 else "failed",
+                        "exit_code": exit_code,
+                    },
                 )
-            case StartCommand(command):
+            case StartCommand(command, output):
                 s.running[item_id] = turn_id
                 self._emit(
                     s,
@@ -641,6 +742,10 @@ class FakeAdapter:
                     item_id=item_id,
                     data={"command": command, "cwd": str(s.spec.working_directory)},
                 )
+                await asyncio.sleep(0)
+                for line in output.splitlines(keepends=True):
+                    self._pieces(s, "command.output", turn_id, item_id, [line])
+                    await asyncio.sleep(0)
             case Ask(kind, title, detail):
                 await self._ask(s, turn_id, item_id, kind, title, detail)
             case Hang():
@@ -704,7 +809,9 @@ class FakeAdapter:
                 "command.ended",
                 turn_id=turn_id,
                 item_id=item_id,
-                data={"status": "declined"} if refused else {"exit_code": 0},
+                data={"status": "declined"}
+                if refused
+                else {"status": "completed", "exit_code": 0},
             )
         if answer.option == "deny-and-stop":
             raise _Stopped

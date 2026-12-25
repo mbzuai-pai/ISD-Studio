@@ -1,0 +1,411 @@
+"""What is in ``BridgeEvent.data`` and ``ApprovalRequest.detail``, a model per kind.
+
+The interface of ADR 0002 types both as plain JSON. A panel cannot be built on that for
+two runtimes, so every adapter and the core put there what these models name, and no
+other field: what only one runtime says stays in ``raw``. ``EVENT_DATA`` and
+``REQUEST_DETAIL`` say which model goes with which kind, and the schema export carries
+both.
+
+The models are the check where Studio creates the value. The core passes ``data`` on as
+it is, and a reader of a stored log accepts what it does not know (see ``BridgeModel``).
+"""
+
+from datetime import datetime
+from typing import Any, Literal
+
+from pydantic import Field
+
+from isd_agent_bridge.interface import (
+    ApprovalKind,
+    ApprovalRequest,
+    Attachment,
+    BridgeEvent,
+    BridgeModel,
+    EventKind,
+)
+
+# The events that are pieces of something: they go to the live stream only, and the
+# event that completes the item holds the whole (ADR 0002, section 11).
+DELTA_KINDS: frozenset[EventKind] = frozenset(
+    {"message.delta", "reasoning.delta", "command.output", "tool.updated"}
+)
+
+SessionState = Literal[
+    "starting", "idle", "running", "awaiting-approval", "closed", "failed"
+]
+Preset = Literal["read-only", "ask", "project", "full"]
+Network = Literal["off", "allowlist", "on"]
+
+ResolvedBy = Literal["person", "session-approval", "policy", "void", "runtime"]
+"""ADR 0002, section 9: who or what resolved a request."""
+
+EndReason = Literal[
+    "answered",  # the person answered it
+    "covered",  # an earlier answer for the session covered it
+    "withdrawn",  # the runtime took it back
+    "turn-ended",  # its turn ended before an answer
+    "stopped",  # the person stopped the turn
+    "session-closed",
+    "service-restarted",
+]
+"""Why a request ended, which ``ResolvedBy`` alone does not say."""
+
+RequestState = Literal["waiting", "sending", "ended"]
+"""``sending``: the person has answered, and the runtime has not taken the answer yet."""
+
+
+class Held(BridgeModel):
+    """What an item's event says when it holds less than the whole item (ADR 0007)."""
+
+    partial: bool = False  # the item did not complete: this is as far as it got
+    left_out: int | None = None  # characters the core did not keep
+    left_out_at: int | None = None  # where they were, in what is kept
+
+
+# ---- the session and its turns ------------------------------------------------------
+
+
+class SessionStateData(BridgeModel):
+    state: SessionState
+
+
+class SessionConfiguredData(BridgeModel):
+    """A change of model, effort or policy: requested, then in force from a turn on."""
+
+    status: Literal["pending", "applied"]
+    model: str | None = None
+    reasoning_effort: str | None = None
+    preset: Preset | None = None
+    network: Network | None = None
+
+
+class TurnStartedData(BridgeModel):
+    """What the turn runs with."""
+
+    model: str | None = None
+    reasoning_effort: str | None = None
+    preset: Preset | None = None
+    network: Network | None = None
+
+
+class TurnEndedData(BridgeModel):
+    status: Literal["completed", "interrupted", "failed"]
+    error: str | None = None  # the runtime's words
+    error_info: Any = None  # the runtime's own code for it, where it has one
+    # the core's: the person pressed Stop on this turn, whatever the status says
+    stopped_by: Literal["person"] | None = None
+
+
+class InputSentData(BridgeModel):
+    """The person's message, as the runtime got it."""
+
+    message_id: str
+    how: Literal["new-turn", "steer", "queue"]
+    text: str
+    attachments: list[Attachment] = Field(default_factory=list)
+
+
+class InputHeldData(BridgeModel):
+    message_id: str
+    text: str
+    attachments: list[Attachment] = Field(default_factory=list)
+
+
+class InputWithdrawnData(BridgeModel):
+    """A held message that was not sent: it goes back to the composer (ADR 0007)."""
+
+    message_id: str
+    reason: Literal[
+        "person",
+        "turn-interrupted",
+        "turn-failed",
+        "session-closed",
+        "service-restarted",
+    ]
+    text: str
+    attachments: list[Attachment] = Field(default_factory=list)
+
+
+# ---- what the agent writes, runs and changes ----------------------------------------
+
+
+class MessageDeltaData(BridgeModel):
+    text: str
+
+
+class MessageCompletedData(Held):
+    text: str
+    phase: str | None = None  # Codex: commentary or final_answer
+
+
+class ReasoningDeltaData(BridgeModel):
+    text: str
+    part: Literal["summary", "content"] | None = None
+    index: int | None = None
+
+
+class ReasoningCompletedData(Held):
+    summary: list[str] = Field(default_factory=list)
+    content: list[str] = Field(default_factory=list)
+
+
+class PlanStep(BridgeModel):
+    step: str
+    status: Literal["pending", "in-progress", "completed"]
+
+
+class PlanUpdatedData(BridgeModel):
+    steps: list[PlanStep] | None = None
+    explanation: str | None = None
+    text: str | None = None  # a plan written as text
+
+
+class ToolStartedData(BridgeModel):
+    tool: str
+    item_type: str | None = None  # the runtime's kind of item
+    server: str | None = None  # an MCP server's name
+    arguments: Any = None
+    query: str | None = None
+
+
+class ToolUpdatedData(BridgeModel):
+    """What a tool says while it runs: progress, which the end of the call replaces."""
+
+    text: str | None = None
+
+
+class ToolEndedData(Held):
+    tool: str | None = None
+    item_type: str | None = None
+    server: str | None = None
+    status: str | None = None
+    result: Any = None
+    error: Any = None
+    duration_ms: int | None = None
+    success: bool | None = None
+    output: str | None = None  # what arrived in pieces, of a call that did not end
+
+
+class CommandStartedData(BridgeModel):
+    command: str | None = None
+    cwd: str | None = None
+    source: str | None = None
+    actions: list[Any] | None = None
+    codex_process_id: str | None = None  # Codex's own handle, not a process's ID
+
+
+class CommandOutputData(BridgeModel):
+    text: str
+    terminal: bool = False  # what was typed into the command, not what it printed
+
+
+class CommandEndedData(Held):
+    status: str  # completed, failed, declined or stopped
+    exit_code: int | None = None
+    duration_ms: int | None = None
+    output: str | None = None
+    ended_by: Literal["studio"] | None = None  # Studio ended the process
+    codex_process_id: str | None = None
+
+
+class FileChange(BridgeModel):
+    path: str | None = None
+    kind: str | None = None  # add, delete or update
+    diff: str | None = None
+
+
+class FileChangedData(BridgeModel):
+    changes: list[FileChange] | None = None
+    status: str | None = None
+    diff: str | None = None  # the whole turn's changes as one text
+
+
+# ---- requests -----------------------------------------------------------------------
+
+
+class ApprovalResolvedData(BridgeModel):
+    approval_id: str
+    source: ResolvedBy
+    reason: EndReason
+    option: str | None = None
+    session_approval_id: str | None = None  # the earlier answer that covered it
+
+
+class RequestRecord(BridgeModel):
+    """A request and where it stands: what an answer to it gets back."""
+
+    request: ApprovalRequest
+    state: RequestState
+    reason: EndReason | None = None
+    option: str | None = None
+    ended_at: datetime | None = None
+
+
+class CommandDetail(BridgeModel):
+    command: str | None = None
+    cwd: str | None = None
+    reason: str | None = None  # the agent's
+    actions: list[Any] | None = None
+    network: Any = None  # the host it wants to reach
+
+
+class FileChangeDetail(BridgeModel):
+    reason: str | None = None
+    grant_root: str | None = None
+
+
+class PermissionsDetail(BridgeModel):
+    permissions: Any = None
+    reason: str | None = None
+    cwd: str | None = None
+
+
+class ToolDetail(BridgeModel):
+    tool: str | None = None
+    server: str | None = None
+    arguments: Any = None
+
+
+class McpElicitationDetail(BridgeModel):
+    server: str | None = None
+    mode: str | None = None
+    message: str | None = None
+    requested_schema: Any = None
+    url: str | None = None
+    meta: Any = None
+
+
+class UserInputDetail(BridgeModel):
+    questions: list[Any] | None = None
+    blocking: bool = True  # false: the turn goes on without an answer
+
+
+class WorkspaceDetail(BridgeModel):
+    """What the workspace service asks about (ADR 0003's ``authorize``)."""
+
+    command: Any = None
+    targets: list[Any] = Field(default_factory=list)
+    reason: str | None = None
+
+
+# ---- usage and the rest -------------------------------------------------------------
+
+
+class TokenCounts(BridgeModel):
+    total: int | None = None
+    input: int | None = None
+    cached_input: int | None = None
+    cache_write_input: int | None = None
+    output: int | None = None
+    reasoning: int | None = None
+
+
+class TokenUsage(BridgeModel):
+    total: TokenCounts | None = None  # the session so far
+    last: TokenCounts | None = None  # the last model call
+    context_window: int | None = None
+
+
+class RateLimit(BridgeModel):
+    window: str  # which of the runtime's limits
+    used_percent: float | None = None
+    window_minutes: int | None = None
+    resets_at: datetime | None = None
+
+
+class UsageData(BridgeModel):
+    tokens: TokenUsage | None = None
+    rate_limits: list[RateLimit] | None = None
+    cost_usd: float | None = None  # where the runtime reports one (Claude)
+
+
+class NoticeData(Held):
+    """``code`` says which notice, and which of the other fields it has."""
+
+    code: str
+    message: str | None = None
+    # commands-left
+    commands: list[int] | None = None
+    helpers: list[int] | None = None
+    not_ended: list[int] | None = None
+    unconfirmed: list[str] | None = None  # items of the commands not told ended
+    count: int | None = None  # commands of an earlier turn, which have no group here
+    earlier_turn: bool | None = None
+    # command-output (ADR 0007), with the fields of ``Held``
+    output: str | None = None
+    # the start and the status of an MCP server
+    server: str | None = None
+    status: str | None = None
+    # thread-started-again
+    native_id: str | None = None
+    previous_native_id: str | None = None
+    nothing_lost: bool | None = None
+    # runtime-config
+    studio_config_only: str | None = None
+    layers: list[Any] | None = None
+    mcp_servers: Any = None
+    mcp_loaded: Any = None
+    withheld: Any = None
+    model: str | None = None
+
+
+class ErrorData(BridgeModel):
+    message: str | None = None
+    code: str | None = None
+    will_retry: bool | None = None
+    info: Any = None
+    returncode: int | None = None
+
+
+class ProviderData(BridgeModel):
+    method: str | None = None
+    item_type: str | None = None
+
+
+# ---- which goes with which ----------------------------------------------------------
+
+EVENT_DATA: dict[EventKind, type[BridgeModel]] = {
+    "session.state": SessionStateData,
+    "session.configured": SessionConfiguredData,
+    "turn.started": TurnStartedData,
+    "turn.ended": TurnEndedData,
+    "input.held": InputHeldData,
+    "input.withdrawn": InputWithdrawnData,
+    "input.sent": InputSentData,
+    "message.delta": MessageDeltaData,
+    "message.completed": MessageCompletedData,
+    "reasoning.delta": ReasoningDeltaData,
+    "reasoning.completed": ReasoningCompletedData,
+    "plan.updated": PlanUpdatedData,
+    "tool.started": ToolStartedData,
+    "tool.updated": ToolUpdatedData,
+    "tool.ended": ToolEndedData,
+    "command.started": CommandStartedData,
+    "command.output": CommandOutputData,
+    "command.ended": CommandEndedData,
+    "file.changed": FileChangedData,
+    "approval.requested": ApprovalRequest,
+    "approval.resolved": ApprovalResolvedData,
+    "usage": UsageData,
+    "notice": NoticeData,
+    "error": ErrorData,
+    "provider": ProviderData,
+}
+
+REQUEST_DETAIL: dict[ApprovalKind, type[BridgeModel]] = {
+    "command": CommandDetail,
+    "file-change": FileChangeDetail,
+    "permissions": PermissionsDetail,
+    "tool": ToolDetail,
+    "mcp-elicitation": McpElicitationDetail,
+    "user-input": UserInputDetail,
+    "workspace": WorkspaceDetail,
+}
+
+
+def check_event(event: BridgeEvent) -> None:
+    """Raise a ``ValueError`` where ``event`` carries what its kind's model does not name."""
+    EVENT_DATA[event.kind].model_validate(event.data)
+    if event.kind == "approval.requested":
+        request = ApprovalRequest.model_validate(event.data)
+        REQUEST_DETAIL[request.kind].model_validate(request.detail)

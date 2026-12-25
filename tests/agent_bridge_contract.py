@@ -132,6 +132,15 @@ class Stream:
         return self.seen[before:]
 
 
+def resolutions(stream: Stream) -> list[tuple[str, str, str]]:
+    """How each request ended: an adapter says it, once, with why."""
+    return [
+        (e.data["approval_id"], e.data["source"], e.data["reason"])
+        for e in stream.seen
+        if e.kind == "approval.resolved"
+    ]
+
+
 def spec(tmp_path: Path) -> SessionSpec:
     return SessionSpec(
         project=ResourceRef(uri=PROJECT),
@@ -362,6 +371,7 @@ class AdapterContract:
         )
         ended = await stream.kind("turn.ended")
         assert ended.data["status"] == "completed"
+        assert resolutions(stream) == [(request.approval_id, "person", "answered")]
 
     @contract
     async def test_deny_and_stop_answers_the_request_and_stops_the_turn(
@@ -428,6 +438,7 @@ class AdapterContract:
             await adapter.reply(
                 ApprovalReply(approval_id=request.approval_id, option="allow-once")
             )
+        assert resolutions(stream) == [(request.approval_id, "void", "stopped")]
 
     @contract
     async def test_interrupting_a_session_with_no_turn_is_harmless(
@@ -540,6 +551,8 @@ class AdapterContract:
             await adapter.reply(
                 ApprovalReply(approval_id=request.approval_id, option="allow-once")
             )
+        await stream.until(lambda event: event.kind == "approval.resolved")
+        assert resolutions(stream) == [(request.approval_id, "void", "session-closed")]
 
     # ---- what only the adapter can tell (ADR 0005, point 7) -----------------------
 

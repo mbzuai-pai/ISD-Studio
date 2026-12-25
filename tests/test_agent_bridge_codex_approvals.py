@@ -324,6 +324,7 @@ async def test_an_interrupt_voids_the_request_in_the_form_the_runtime_accepts(
         assert resolved.data == {
             "approval_id": request.approval_id,
             "source": "void",
+            "reason": "stopped",
             "option": None,
         }
         assert (await stream.kind("turn.ended")).data["status"] == "interrupted"

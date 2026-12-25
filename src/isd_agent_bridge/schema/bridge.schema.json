@@ -208,6 +208,65 @@
       "title": "ApprovalRequest",
       "type": "object"
     },
+    "ApprovalResolvedData": {
+      "additionalProperties": false,
+      "properties": {
+        "approval_id": {
+          "type": "string"
+        },
+        "option": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "reason": {
+          "enum": [
+            "answered",
+            "covered",
+            "withdrawn",
+            "turn-ended",
+            "stopped",
+            "session-closed",
+            "service-restarted"
+          ],
+          "type": "string"
+        },
+        "session_approval_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "source": {
+          "enum": [
+            "person",
+            "session-approval",
+            "policy",
+            "void",
+            "runtime"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "approval_id",
+        "source",
+        "reason"
+      ],
+      "title": "ApprovalResolvedData",
+      "type": "object"
+    },
     "AuthStatus": {
       "additionalProperties": false,
       "properties": {
@@ -491,6 +550,290 @@
       "title": "Capabilities",
       "type": "object"
     },
+    "CommandDetail": {
+      "additionalProperties": false,
+      "properties": {
+        "actions": {
+          "anyOf": [
+            {
+              "items": {},
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "command": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "cwd": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "network": {
+          "default": null
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "CommandDetail",
+      "type": "object"
+    },
+    "CommandEndedData": {
+      "additionalProperties": false,
+      "properties": {
+        "codex_process_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "duration_ms": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "ended_by": {
+          "anyOf": [
+            {
+              "const": "studio",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "exit_code": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "left_out": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "left_out_at": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "output": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "partial": {
+          "default": false,
+          "type": "boolean"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "title": "CommandEndedData",
+      "type": "object"
+    },
+    "CommandOutputData": {
+      "additionalProperties": false,
+      "properties": {
+        "terminal": {
+          "default": false,
+          "type": "boolean"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "title": "CommandOutputData",
+      "type": "object"
+    },
+    "CommandStartedData": {
+      "additionalProperties": false,
+      "properties": {
+        "actions": {
+          "anyOf": [
+            {
+              "items": {},
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "codex_process_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "command": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "cwd": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "CommandStartedData",
+      "type": "object"
+    },
+    "ErrorData": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "info": {
+          "default": null
+        },
+        "message": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "returncode": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "will_retry": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "ErrorData",
+      "type": "object"
+    },
     "ExecutionPolicy": {
       "additionalProperties": false,
       "description": "Studio's permission setting for a session; F02 to F04 own the UI; `project` is the default (section 7).",
@@ -533,6 +876,308 @@
         "network"
       ],
       "title": "ExecutionPolicy",
+      "type": "object"
+    },
+    "FileChange": {
+      "additionalProperties": false,
+      "properties": {
+        "diff": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "FileChange",
+      "type": "object"
+    },
+    "FileChangeDetail": {
+      "additionalProperties": false,
+      "properties": {
+        "grant_root": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "FileChangeDetail",
+      "type": "object"
+    },
+    "FileChangedData": {
+      "additionalProperties": false,
+      "properties": {
+        "changes": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/FileChange"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "diff": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "status": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "FileChangedData",
+      "type": "object"
+    },
+    "InputHeldData": {
+      "additionalProperties": false,
+      "properties": {
+        "attachments": {
+          "items": {
+            "discriminator": {
+              "mapping": {
+                "reference": "#/$defs/ReferenceAttachment",
+                "workspace-view": "#/$defs/WorkspaceViewAttachment"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/ReferenceAttachment"
+              },
+              {
+                "$ref": "#/$defs/WorkspaceViewAttachment"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "message_id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "message_id",
+        "text"
+      ],
+      "title": "InputHeldData",
+      "type": "object"
+    },
+    "InputSentData": {
+      "additionalProperties": false,
+      "description": "The person's message, as the runtime got it.",
+      "properties": {
+        "attachments": {
+          "items": {
+            "discriminator": {
+              "mapping": {
+                "reference": "#/$defs/ReferenceAttachment",
+                "workspace-view": "#/$defs/WorkspaceViewAttachment"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/ReferenceAttachment"
+              },
+              {
+                "$ref": "#/$defs/WorkspaceViewAttachment"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "how": {
+          "enum": [
+            "new-turn",
+            "steer",
+            "queue"
+          ],
+          "type": "string"
+        },
+        "message_id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "message_id",
+        "how",
+        "text"
+      ],
+      "title": "InputSentData",
+      "type": "object"
+    },
+    "InputWithdrawnData": {
+      "additionalProperties": false,
+      "description": "A held message that was not sent: it goes back to the composer (ADR 0007).",
+      "properties": {
+        "attachments": {
+          "items": {
+            "discriminator": {
+              "mapping": {
+                "reference": "#/$defs/ReferenceAttachment",
+                "workspace-view": "#/$defs/WorkspaceViewAttachment"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/ReferenceAttachment"
+              },
+              {
+                "$ref": "#/$defs/WorkspaceViewAttachment"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "message_id": {
+          "type": "string"
+        },
+        "reason": {
+          "enum": [
+            "person",
+            "turn-interrupted",
+            "turn-failed",
+            "session-closed",
+            "service-restarted"
+          ],
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "message_id",
+        "reason",
+        "text"
+      ],
+      "title": "InputWithdrawnData",
+      "type": "object"
+    },
+    "McpElicitationDetail": {
+      "additionalProperties": false,
+      "properties": {
+        "message": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "meta": {
+          "default": null
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "requested_schema": {
+          "default": null
+        },
+        "server": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "McpElicitationDetail",
       "type": "object"
     },
     "McpServer": {
@@ -611,6 +1256,69 @@
       "title": "McpServer",
       "type": "object"
     },
+    "MessageCompletedData": {
+      "additionalProperties": false,
+      "properties": {
+        "left_out": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "left_out_at": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "partial": {
+          "default": false,
+          "type": "boolean"
+        },
+        "phase": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "title": "MessageCompletedData",
+      "type": "object"
+    },
+    "MessageDeltaData": {
+      "additionalProperties": false,
+      "properties": {
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "title": "MessageDeltaData",
+      "type": "object"
+    },
     "ModelOption": {
       "additionalProperties": false,
       "properties": {
@@ -642,6 +1350,244 @@
         "raw"
       ],
       "title": "ModelOption",
+      "type": "object"
+    },
+    "NoticeData": {
+      "additionalProperties": false,
+      "description": "``code`` says which notice, and which of the other fields it has.",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "commands": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "count": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "earlier_turn": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "helpers": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "layers": {
+          "anyOf": [
+            {
+              "items": {},
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "left_out": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "left_out_at": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "mcp_loaded": {
+          "default": null
+        },
+        "mcp_servers": {
+          "default": null
+        },
+        "message": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "native_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "not_ended": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "nothing_lost": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "output": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "partial": {
+          "default": false,
+          "type": "boolean"
+        },
+        "previous_native_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "server": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "status": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "studio_config_only": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "unconfirmed": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "withheld": {
+          "default": null
+        }
+      },
+      "required": [
+        "code"
+      ],
+      "title": "NoticeData",
       "type": "object"
     },
     "OpenTab": {
@@ -686,6 +1632,263 @@
       "title": "OpenTab",
       "type": "object"
     },
+    "PermissionsDetail": {
+      "additionalProperties": false,
+      "properties": {
+        "cwd": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "permissions": {
+          "default": null
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "PermissionsDetail",
+      "type": "object"
+    },
+    "PlanStep": {
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "enum": [
+            "pending",
+            "in-progress",
+            "completed"
+          ],
+          "type": "string"
+        },
+        "step": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "step",
+        "status"
+      ],
+      "title": "PlanStep",
+      "type": "object"
+    },
+    "PlanUpdatedData": {
+      "additionalProperties": false,
+      "properties": {
+        "explanation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "steps": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/PlanStep"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "PlanUpdatedData",
+      "type": "object"
+    },
+    "ProviderData": {
+      "additionalProperties": false,
+      "properties": {
+        "item_type": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "method": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "ProviderData",
+      "type": "object"
+    },
+    "RateLimit": {
+      "additionalProperties": false,
+      "properties": {
+        "resets_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "used_percent": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "window": {
+          "type": "string"
+        },
+        "window_minutes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "window"
+      ],
+      "title": "RateLimit",
+      "type": "object"
+    },
+    "ReasoningCompletedData": {
+      "additionalProperties": false,
+      "properties": {
+        "content": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "left_out": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "left_out_at": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "partial": {
+          "default": false,
+          "type": "boolean"
+        },
+        "summary": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "title": "ReasoningCompletedData",
+      "type": "object"
+    },
+    "ReasoningDeltaData": {
+      "additionalProperties": false,
+      "properties": {
+        "index": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "part": {
+          "anyOf": [
+            {
+              "enum": [
+                "summary",
+                "content"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "title": "ReasoningDeltaData",
+      "type": "object"
+    },
     "ReferenceAttachment": {
       "additionalProperties": false,
       "properties": {
@@ -723,6 +1926,72 @@
         "ref"
       ],
       "title": "ReferenceAttachment",
+      "type": "object"
+    },
+    "RequestRecord": {
+      "additionalProperties": false,
+      "description": "A request and where it stands: what an answer to it gets back.",
+      "properties": {
+        "ended_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "option": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "enum": [
+                "answered",
+                "covered",
+                "withdrawn",
+                "turn-ended",
+                "stopped",
+                "session-closed",
+                "service-restarted"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "request": {
+          "$ref": "#/$defs/ApprovalRequest"
+        },
+        "state": {
+          "enum": [
+            "waiting",
+            "sending",
+            "ended"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "request",
+        "state"
+      ],
+      "title": "RequestRecord",
       "type": "object"
     },
     "ResourceRef": {
@@ -841,6 +2110,79 @@
         "given_at"
       ],
       "title": "SessionApproval",
+      "type": "object"
+    },
+    "SessionConfiguredData": {
+      "additionalProperties": false,
+      "description": "A change of model, effort or policy: requested, then in force from a turn on.",
+      "properties": {
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "network": {
+          "anyOf": [
+            {
+              "enum": [
+                "off",
+                "allowlist",
+                "on"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "preset": {
+          "anyOf": [
+            {
+              "enum": [
+                "read-only",
+                "ask",
+                "project",
+                "full"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "reasoning_effort": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "status": {
+          "enum": [
+            "pending",
+            "applied"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "title": "SessionConfiguredData",
       "type": "object"
     },
     "SessionInfo": {
@@ -980,6 +2322,529 @@
       "title": "SessionSpec",
       "type": "object"
     },
+    "SessionStateData": {
+      "additionalProperties": false,
+      "properties": {
+        "state": {
+          "enum": [
+            "starting",
+            "idle",
+            "running",
+            "awaiting-approval",
+            "closed",
+            "failed"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "title": "SessionStateData",
+      "type": "object"
+    },
+    "TokenCounts": {
+      "additionalProperties": false,
+      "properties": {
+        "cache_write_input": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "cached_input": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "input": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "output": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "reasoning": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "total": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "TokenCounts",
+      "type": "object"
+    },
+    "TokenUsage": {
+      "additionalProperties": false,
+      "properties": {
+        "context_window": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "last": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TokenCounts"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "total": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TokenCounts"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "TokenUsage",
+      "type": "object"
+    },
+    "ToolDetail": {
+      "additionalProperties": false,
+      "properties": {
+        "arguments": {
+          "default": null
+        },
+        "server": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "tool": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "ToolDetail",
+      "type": "object"
+    },
+    "ToolEndedData": {
+      "additionalProperties": false,
+      "properties": {
+        "duration_ms": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "error": {
+          "default": null
+        },
+        "item_type": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "left_out": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "left_out_at": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "output": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "partial": {
+          "default": false,
+          "type": "boolean"
+        },
+        "result": {
+          "default": null
+        },
+        "server": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "status": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "success": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "tool": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "ToolEndedData",
+      "type": "object"
+    },
+    "ToolStartedData": {
+      "additionalProperties": false,
+      "properties": {
+        "arguments": {
+          "default": null
+        },
+        "item_type": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "query": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "server": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "tool": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tool"
+      ],
+      "title": "ToolStartedData",
+      "type": "object"
+    },
+    "ToolUpdatedData": {
+      "additionalProperties": false,
+      "description": "What a tool says while it runs: progress, which the end of the call replaces.",
+      "properties": {
+        "text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "ToolUpdatedData",
+      "type": "object"
+    },
+    "TurnEndedData": {
+      "additionalProperties": false,
+      "properties": {
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "error_info": {
+          "default": null
+        },
+        "status": {
+          "enum": [
+            "completed",
+            "interrupted",
+            "failed"
+          ],
+          "type": "string"
+        },
+        "stopped_by": {
+          "anyOf": [
+            {
+              "const": "person",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "title": "TurnEndedData",
+      "type": "object"
+    },
+    "TurnStartedData": {
+      "additionalProperties": false,
+      "description": "What the turn runs with.",
+      "properties": {
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "network": {
+          "anyOf": [
+            {
+              "enum": [
+                "off",
+                "allowlist",
+                "on"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "preset": {
+          "anyOf": [
+            {
+              "enum": [
+                "read-only",
+                "ask",
+                "project",
+                "full"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "reasoning_effort": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "TurnStartedData",
+      "type": "object"
+    },
+    "UsageData": {
+      "additionalProperties": false,
+      "properties": {
+        "cost_usd": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "rate_limits": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/RateLimit"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "tokens": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TokenUsage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "UsageData",
+      "type": "object"
+    },
+    "UserInputDetail": {
+      "additionalProperties": false,
+      "properties": {
+        "blocking": {
+          "default": true,
+          "type": "boolean"
+        },
+        "questions": {
+          "anyOf": [
+            {
+              "items": {},
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "UserInputDetail",
+      "type": "object"
+    },
     "UserTurn": {
       "additionalProperties": false,
       "properties": {
@@ -1016,6 +2881,32 @@
         "text"
       ],
       "title": "UserTurn",
+      "type": "object"
+    },
+    "WorkspaceDetail": {
+      "additionalProperties": false,
+      "description": "What the workspace service asks about (ADR 0003's ``authorize``).",
+      "properties": {
+        "command": {
+          "default": null
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "targets": {
+          "items": {},
+          "type": "array"
+        }
+      },
+      "title": "WorkspaceDetail",
       "type": "object"
     },
     "WorkspaceView": {
@@ -1076,5 +2967,41 @@
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "ISD Studio agent bridge"
+  "title": "ISD Studio agent bridge",
+  "x-eventData": {
+    "approval.requested": "#/$defs/ApprovalRequest",
+    "approval.resolved": "#/$defs/ApprovalResolvedData",
+    "command.ended": "#/$defs/CommandEndedData",
+    "command.output": "#/$defs/CommandOutputData",
+    "command.started": "#/$defs/CommandStartedData",
+    "error": "#/$defs/ErrorData",
+    "file.changed": "#/$defs/FileChangedData",
+    "input.held": "#/$defs/InputHeldData",
+    "input.sent": "#/$defs/InputSentData",
+    "input.withdrawn": "#/$defs/InputWithdrawnData",
+    "message.completed": "#/$defs/MessageCompletedData",
+    "message.delta": "#/$defs/MessageDeltaData",
+    "notice": "#/$defs/NoticeData",
+    "plan.updated": "#/$defs/PlanUpdatedData",
+    "provider": "#/$defs/ProviderData",
+    "reasoning.completed": "#/$defs/ReasoningCompletedData",
+    "reasoning.delta": "#/$defs/ReasoningDeltaData",
+    "session.configured": "#/$defs/SessionConfiguredData",
+    "session.state": "#/$defs/SessionStateData",
+    "tool.ended": "#/$defs/ToolEndedData",
+    "tool.started": "#/$defs/ToolStartedData",
+    "tool.updated": "#/$defs/ToolUpdatedData",
+    "turn.ended": "#/$defs/TurnEndedData",
+    "turn.started": "#/$defs/TurnStartedData",
+    "usage": "#/$defs/UsageData"
+  },
+  "x-requestDetail": {
+    "command": "#/$defs/CommandDetail",
+    "file-change": "#/$defs/FileChangeDetail",
+    "mcp-elicitation": "#/$defs/McpElicitationDetail",
+    "permissions": "#/$defs/PermissionsDetail",
+    "tool": "#/$defs/ToolDetail",
+    "user-input": "#/$defs/UserInputDetail",
+    "workspace": "#/$defs/WorkspaceDetail"
+  }
 }
