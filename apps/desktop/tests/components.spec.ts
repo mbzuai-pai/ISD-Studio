@@ -793,6 +793,40 @@ for (const { name } of themes) {
 			}
 		});
 
+		test("a strip with no tab, and one that failed, start their words where a tab's words start", async ({
+			page,
+		}) => {
+			await openGallery(page);
+			const starts = await page
+				.locator("[data-slot=tab-strip]:visible")
+				.evaluateAll((strips) =>
+					strips.flatMap((strip) => {
+						const words = strip.querySelector(
+							'[data-slot="tab-strip-empty-message"], [role="alert"], [role="tab"]',
+						);
+						if (!words || strip.querySelector("[data-more-left]")) return [];
+						const seen = words.matches("[role=tab]")
+							? (words.firstElementChild ?? words)
+							: words;
+						return [
+							[
+								words.getAttribute("role") ?? "empty",
+								Math.round(
+									seen.getBoundingClientRect().left -
+										strip.getBoundingClientRect().left,
+								),
+							],
+						];
+					}),
+				);
+			for (const what of ["empty", "tab"])
+				expect(
+					starts.some(([kind]) => kind === what),
+					what,
+				).toBe(true);
+			expect(starts.filter(([, at]) => at !== 16)).toEqual([]);
+		});
+
 		test('a row that says it changed is past its first version: "changed" beside "v1" was read as edits not yet saved', async ({
 			page,
 		}) => {

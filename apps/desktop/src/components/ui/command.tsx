@@ -32,17 +32,21 @@ export function CommandDialog({
 	children,
 	className,
 	commandProps,
+	onCloseAutoFocus,
 	...props
 }: React.ComponentProps<typeof Dialog> & {
 	title: string;
 	description?: string;
 	className?: string;
 	commandProps?: React.ComponentProps<typeof CommandPrimitive>;
+	/** Where focus goes when it closes, for whoever opens it without a trigger. */
+	onCloseAutoFocus?: (event: Event) => void;
 }) {
 	return (
 		<Dialog {...props}>
 			<DialogContent
 				showClose={false}
+				onCloseAutoFocus={onCloseAutoFocus}
 				className={cn(
 					"top-[14vh] w-[min(600px,calc(100vw-32px))] gap-0 overflow-hidden p-0",
 					className,
@@ -157,9 +161,9 @@ export function CommandItem({
 		<CommandPrimitive.Item
 			data-slot="command-item"
 			className={cn(
-				"relative flex min-h-8 cursor-pointer select-none items-center gap-2.5 rounded-md px-2 py-1 text-base text-chalk outline-none",
+				"relative flex min-h-8 cursor-pointer select-none items-center gap-2.5 rounded-md px-2 py-1 text-base text-chalk",
 				"data-[selected=true]:bg-select-wash forced-colors:data-[selected=true]:outline data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50",
-				"[&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 [&_svg:not([class*='text-'])]:text-quiet",
+				"[&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 [&_svg:not([class*='text-'])]:text-quiet forced-colors:[&_svg:not([class*='text-'])]:text-inherit",
 				className,
 			)}
 			{...props}

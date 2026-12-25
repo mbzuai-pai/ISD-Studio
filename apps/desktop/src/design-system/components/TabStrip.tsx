@@ -341,7 +341,7 @@ export function TabStrip({
 						: {})}
 				className={cn(
 					// The room at the ends is wider than the fade, so that a tab brought into view stands clear of it, ring and all.
-					"flex min-w-0 items-center gap-0.5 overflow-x-auto px-(--row-inset) [scroll-padding-inline:28px] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+					"focus-inside flex min-w-0 items-center gap-0.5 overflow-x-auto pr-(--row-inset) pl-[var(--strip-inset,var(--row-inset))] [scroll-padding-inline:28px] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
 					tabs.length > 0 ? "flex-1" : "flex-none",
 				)}
 				data-more-left={more.left || undefined}
@@ -523,8 +523,9 @@ export function TabStrip({
 					<LoadingWord className="self-center px-2 text-sm" />
 				)}
 			</div>
+			{/* The empty list before it is as wide as its two insets: the words start on the region's 16 px. */}
 			{status === "empty" && (
-				<div className="flex items-center gap-3 pr-3 pl-[calc(var(--region-inset)-var(--row-inset))] text-base text-quiet">
+				<div className="flex items-center gap-3 pr-3 text-base text-quiet">
 					<p data-slot="tab-strip-empty-message" tabIndex={-1}>
 						{emptyText}
 					</p>
@@ -532,7 +533,7 @@ export function TabStrip({
 				</div>
 			)}
 			{status === "error" && (
-				<div className="flex items-center gap-3 pr-3 pl-[calc(var(--region-inset)-var(--row-inset))] text-base">
+				<div className="flex items-center gap-3 pr-3 text-base">
 					<ErrorLine>{error ?? "Could not restore the tabs."}</ErrorLine>
 					{onRetry && (
 						<button
