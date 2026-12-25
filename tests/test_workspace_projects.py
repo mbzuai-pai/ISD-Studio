@@ -243,6 +243,52 @@ def test_a_folder_that_is_not_there_is_refused(projects: Projects, work: Path) -
     assert projects.entries() == [] and not (work / "missing").exists()
 
 
+@pytest.mark.parametrize("restarted", [False, True], ids=["running", "restarted"])
+def test_a_new_project_does_not_take_the_name_of_one_whose_folder_is_gone(
+    projects: Projects, data_dir: Path, work: Path, tmp_path: Path, restarted: bool
+) -> None:
+    """The list still has a project whose folder was moved or deleted. A new folder of its
+    name would be taken for that project's: the person was handed the old project, empty."""
+    first = projects.create("Alpha", work)
+    number, folder = first.project_id, first.folder
+    if restarted:
+        projects.close()
+    moved = tmp_path / "elsewhere"
+    folder.rename(moved)
+    later = Projects(data_dir, port=4100, detector=no_hazard) if restarted else projects
+    again = later.create("Alpha", work)
+    assert again.project_id != number and again.folder.name == "Alpha 2"
+    assert not folder.exists(), "no .isd is left behind under the old name"
+    with pytest.raises(ProjectMissing):
+        later.get(number)
+    assert later.open(moved).project_id == number
+    if later is not projects:
+        later.close()
+
+
+def test_a_name_the_list_has_is_not_free_however_it_is_written(
+    data_dir: Path, work: Path, tmp_path: Path
+) -> None:
+    """``alpha`` beside a listed ``Alpha`` is the same folder on macOS and Windows, and so
+    is a name in the other Unicode form, and a path through a link. None of the listed
+    folders is on the disk, so the disk says each name is free."""
+    registry = Registry(data_dir)
+    for number, name in enumerate(("Alpha", "Caf\u00e9")):
+        registry.new_project(name, f"uuid-{number}", work / name, "lineage")
+    spelled = ["alpha", "ALPHA", "Cafe\u0301", "CAF\u00c9", "Beta"]
+    assert next(registry.free_folders(work, spelled)) == work / "Beta"
+    link = tmp_path / "link"
+    try:
+        link.symlink_to(work, target_is_directory=True)
+        (tmp_path / "pointer").parent.mkdir(exist_ok=True)
+        registry.new_project("Delta", "uuid-2", tmp_path / "pointer", "lineage")
+        (tmp_path / "pointer").symlink_to(work / "Delta", target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("this account may not make links")
+    assert next(registry.free_folders(link, ["alpha", "Beta"])) == link / "Beta"
+    assert next(registry.free_folders(work, ["Delta", "Beta"])) == work / "Beta"
+
+
 def test_a_new_project_needs_a_parent_that_is_there(
     projects: Projects, work: Path
 ) -> None:
@@ -303,18 +349,23 @@ def test_an_isd_that_is_a_link_is_refused_and_nothing_is_written_through_it(
     assert list(elsewhere.iterdir()) == []
 
 
-def test_project_names_become_safe_folder_names(work: Path) -> None:
+def test_project_names_become_safe_folder_names(work: Path, data_dir: Path) -> None:
     assert folder_name("Whale songs") == "Whale songs"
     assert folder_name("a/b\\c:d*e?") == "a-b-c-d-e-"
     assert folder_name("  .hidden. ") == "hidden"
     assert folder_name("CON") == "Project" and folder_name("lpt1.txt") == "Project"
     assert folder_name("///") == "-" and folder_name("") == "Project"
     assert folder_name("é" * 200) == "é" * 80
-    first, second = unique_folder(work, "x"), unique_folder(work, "x")
+    first, second = (
+        unique_folder(work, "x", Registry(data_dir)),
+        unique_folder(work, "x", Registry(data_dir)),
+    )
     assert (first.name, second.name) == ("x", "x 2") and second.is_dir()
 
 
-def test_a_folder_name_fits_in_the_bytes_a_linux_file_system_allows(work: Path) -> None:
+def test_a_folder_name_fits_in_the_bytes_a_linux_file_system_allows(
+    work: Path, data_dir: Path
+) -> None:
     """ext4, XFS and Btrfs take 255 bytes in a name; 80 four-byte characters are 320."""
     four_bytes = "\U0001f9ec" * 80  # a DNA emoji
     assert len(four_bytes.encode()) == 320
@@ -327,19 +378,26 @@ def test_a_folder_name_fits_in_the_bytes_a_linux_file_system_allows(work: Path) 
     assert (
         folder_name("\u00e9" * 200) == "\u00e9" * 80
     )  # 160 bytes: the 80 characters rule
-    first, second = unique_folder(work, four_bytes), unique_folder(work, four_bytes)
+    first, second = (
+        unique_folder(work, four_bytes, Registry(data_dir)),
+        unique_folder(work, four_bytes, Registry(data_dir)),
+    )
     assert second.name == name + " 2" and len(second.name.encode()) <= 255
     assert first.is_dir() and second.is_dir()
 
 
-def test_a_name_with_nothing_to_see_is_blank(work: Path) -> None:
+def test_a_name_with_nothing_to_see_is_blank(work: Path, data_dir: Path) -> None:
     for invisible in ("\u200b", "\u200b\u200d\ufeff", " \t\u00a0", "\u2028", "\x7f"):
         assert folder_name(invisible) == "Project"
-        assert unique_folder(work, invisible).name.startswith("Project")
+        assert unique_folder(work, invisible, Registry(data_dir)).name.startswith(
+            "Project"
+        )
     assert folder_name("\u200bA") == "\u200bA"  # a name with something to see is kept
 
 
-def test_a_name_that_is_nothing_to_see_once_it_is_cut_is_blank(work: Path) -> None:
+def test_a_name_that_is_nothing_to_see_once_it_is_cut_is_blank(
+    work: Path, data_dir: Path
+) -> None:
     """``_visible`` is asked of the text that is left: a dot, or dots and a space, in front
     of a character that cannot be seen leave a folder that cannot be seen."""
     for name in (
@@ -351,7 +409,7 @@ def test_a_name_that_is_nothing_to_see_once_it_is_cut_is_blank(work: Path) -> No
         "..\u200b.. ",
     ):
         assert folder_name(name) == "Project", repr(name)
-        assert unique_folder(work, name).name.startswith("Project")
+        assert unique_folder(work, name, Registry(data_dir)).name.startswith("Project")
     assert folder_name(".\u200bA") == "\u200bA"  # something to see after the dot stays
     woman_scientist = "\U0001f469\u200d\U0001f52c"
     cut = folder_name(

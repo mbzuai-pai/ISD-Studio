@@ -34,8 +34,10 @@ and step 1 makes it what it should be.
 The data directory is an argument. Nothing here asks ``paths.data_directory()``.
 """
 
+import os
 import sqlite3
-from collections.abc import Iterator
+import unicodedata
+from collections.abc import Iterable, Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -193,6 +195,24 @@ def same_folder(a: Path, b: Path) -> bool:
         return a.samefile(b)
     except OSError:
         return a == b
+
+
+def _folded(text: str) -> str:
+    """``text`` with neither letter case nor Unicode form left to differ, which is how the
+    volumes of macOS and Windows compare names unless they were made otherwise."""
+    return unicodedata.normalize("NFD", unicodedata.normalize("NFD", text).casefold())
+
+
+def _at_one_path(listed: Path, folder: Path) -> bool:
+    """Whether the list's folder ``listed``, there or not, is at the path ``folder``, links
+    followed. On a volume that tells ``A`` from ``a`` this says yes to more than is one
+    path, which costs a new folder a number after its name and nothing else."""
+    listed, folder = Path(os.path.realpath(listed)), Path(os.path.realpath(folder))
+    if _folded(listed.name) != _folded(folder.name):
+        return False
+    return same_folder(listed.parent, folder.parent) or _folded(
+        str(listed.parent)
+    ) == _folded(str(folder.parent))
 
 
 class Registry:
@@ -362,6 +382,21 @@ class Registry:
             if same_folder(entry.folder, folder):
                 return entry
         return None
+
+    def free_folders(self, parent: Path, names: Iterable[str]) -> Iterator[Path]:
+        """Of ``names`` in ``parent``, in their order, those that are free: nothing is on
+        the disk there, and the list has no project there.
+
+        Whatever puts a project in a new folder takes its name from here. The disk alone
+        does not say: a project whose folder was moved or deleted is still on the list, and
+        a new folder of its name would be taken for that project's."""
+        listed = [entry.folder for entry in self.entries()]
+        for name in names:
+            folder = parent / name
+            if not os.path.lexists(folder) and not any(
+                _at_one_path(other, folder) for other in listed
+            ):
+                yield folder
 
     def entries(self, *, forgotten: bool = False) -> list[Entry]:
         """Every registered project by integer; the forgotten ones only if asked."""

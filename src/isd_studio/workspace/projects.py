@@ -217,15 +217,16 @@ def folder_name(name: str) -> str:
     return text
 
 
-def unique_folder(parent: Path, name: str) -> Path:
-    """Make a new empty folder named after ``name`` in ``parent``; ``Name 2`` if taken.
+def unique_folder(parent: Path, name: str, registry: Registry) -> Path:
+    """Make a new empty folder named after ``name`` in ``parent``; ``Name 2`` if the disk
+    or the list of ``registry`` has that name (see :meth:`Registry.free_folders`).
 
     The folder is made, not just named, so that two processes cannot get the same one.
     """
     parent.mkdir(parents=True, exist_ok=True)
     base = folder_name(name)
-    for number in range(1, 10_000):
-        path = parent / (base if number == 1 else f"{base} {number}")
+    names = (base if n == 1 else f"{base} {n}" for n in range(1, 10_000))
+    for path in registry.free_folders(parent, names):
         try:
             path.mkdir()
         except FileExistsError:
@@ -651,7 +652,7 @@ class Projects:
                 )
             hazards = self.hazards_of(parent)  # before anything is made
             try:
-                folder = unique_folder(parent, name)
+                folder = unique_folder(parent, name, self.registry)
             except PermissionError as exc:
                 raise ProjectError(
                     "parent_not_writable", folder=parent, detail=str(exc)
