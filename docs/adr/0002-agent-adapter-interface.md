@@ -1,6 +1,6 @@
 # ADR 0002: AgentAdapter interface and Agent Bridge architecture
 
-- **Status:** Accepted
+- **Status:** Accepted; partly superseded by 0005 (2026-12-25)
 - **Provisional:** section 10 as a whole, and every other statement about Claude Code, in this ADR and in [Agent runtimes](../development/agent-runtimes.md), except those marked (A03), which A03's signed-out half confirmed. A05 does not start from these parts; A04 and the core start from everything else. ADR 0004 will record what A03's signed-in half changes.
 - **Date:** 2026-12-11
 - **Issue:** A01 (M0)
