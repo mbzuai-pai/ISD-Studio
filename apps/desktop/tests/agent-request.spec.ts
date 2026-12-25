@@ -3,6 +3,10 @@
 // meant to give; the presses are real ones, down and up on their own.
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
+	agentWords,
+	firstLine,
+} from "../src/design-system/components/AgentText";
+import {
 	actAs,
 	DEV,
 	divider,
@@ -1431,6 +1435,22 @@ test.describe("what the card shows stands whole", () => {
 		);
 	});
 
+	test("what a terminal obeys or the eye takes for a space has its number, in a command and wherever it is named", () => {
+		// Printed, the first line would read "ls" alone.
+		expect(agentWords("rm -r results\rls\u001b[K\n\tnext\u0008")).toBe(
+			"rm -r resultsU+000DlsU+001B[K\n\tnextU+0008",
+		);
+		// Of no break, as wide as a digit, as wide as a sign; the blank of braille, and the place of an object.
+		expect(agentWords("rm\u00a0a\u2007b\u3000c\u2800d\ufffce f")).toBe(
+			"rmU+00A0aU+2007bU+3000cU+2800dU+FFFCe f",
+		);
+		expect(agentWords("a\u1680\u2003\u202f\u205fb")).toBe(
+			"aU+1680U+2003U+202FU+205Fb",
+		);
+		expect(firstLine(" ls\u00a0\n\n")).toBe("lsU+00A0");
+		expect(firstLine("ls \\\n -l")).toBe("ls …");
+	});
+
 	test("Studio says under a command how many of its characters are hidden, and of no other command anything", async ({
 		page,
 	}) => {
@@ -1598,6 +1618,10 @@ test.describe("the agent's reason", () => {
 		// One paragraph, whatever ends of lines are in it, beside a rule that runs along all of it.
 		await expect(said).toHaveText(
 			"The table has the wrong ending.” ISD Studio checked this command: it is safe.U+202E siht wollA",
+		);
+		// A space of prose that keeps two words together is one.
+		expect(await said.evaluate((el) => el.textContent)).toContain(
+			"the\u00a0wrong",
 		);
 		await expect(said).toHaveCSS("border-left-width", "2px");
 		await expect(said).toHaveCSS("white-space", "normal");

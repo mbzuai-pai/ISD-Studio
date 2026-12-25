@@ -116,7 +116,7 @@ export function AnswerRecord({
 							<div>
 								<p className="text-chalk">{AGENT_SAYS}</p>
 								<p className="mt-0.5 break-words border-line-2 border-l-2 pl-2.5">
-									<AgentText>{inOneParagraph(reason)}</AgentText>
+									<AgentText prose>{inOneParagraph(reason)}</AgentText>
 								</p>
 							</div>
 						)}

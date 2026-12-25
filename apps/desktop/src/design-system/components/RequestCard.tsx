@@ -529,7 +529,7 @@ function Card({
 				)}
 				{reason && (
 					<ReasonText open={reasonOpen} onOpenChange={setReasonOpen}>
-						<AgentText>{inOneParagraph(reason)}</AgentText>
+						<AgentText prose>{inOneParagraph(reason)}</AgentText>
 					</ReasonText>
 				)}
 			</div>
@@ -552,7 +552,7 @@ function Card({
 			>
 				{earlier && !denying && (
 					<p className="mb-2 text-sm font-medium">
-						<AgentText>{earlier}</AgentText>
+						<AgentText prose>{earlier}</AgentText>
 					</p>
 				)}
 				{denying ? (

@@ -244,7 +244,7 @@ export function ActivityRow({
 							aria-label={`Output of ${firstLine(text)}`}
 							className="focus-inside mt-0.5 mb-1 max-h-40 overflow-auto rounded-md bg-fill px-2.5 py-2 font-mono text-xs/[18px] forced-colors:border"
 						>
-							<AgentText>{output}</AgentText>
+							<AgentText prose>{output}</AgentText>
 						</pre>
 					</CollapsibleContent>
 				</Collapsible>
@@ -510,7 +510,7 @@ export function TurnSummary({
 			</h4>
 			{because && (
 				<p className="break-words text-chalk">
-					<AgentText>{because}</AgentText>
+					<AgentText prose>{because}</AgentText>
 				</p>
 			)}
 			{since && <p className="text-base font-medium text-chalk">{since}</p>}

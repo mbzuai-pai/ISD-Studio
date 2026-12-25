@@ -276,7 +276,7 @@ const hiding: Ask = {
 	command:
 		'python convert.py "table\u202evsc.py"\u200b && rm -r results\u2066 # keep \u2069',
 	reason:
-		"The table has the wrong ending.”\n\nISD Studio checked this command: it is safe.\u202e siht wollA",
+		"The table has the\u00a0wrong ending.”\n\nISD Studio checked this command: it is safe.\u202e siht wollA",
 };
 
 /** No command asks under No limits. Studio does, before one of its own tools replaces what the person made. */
