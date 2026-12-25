@@ -10,18 +10,19 @@ export default defineConfig({
 	reporter: [["list"]],
 	timeout: 120_000,
 	workers: 1,
-	use: { baseURL, colorScheme: "dark", deviceScaleFactor: 1 },
+	use: { baseURL, deviceScaleFactor: 1 },
 	projects: [
-		{
-			name: "1440x900",
-			testMatch: "shots.spec.ts",
-			use: { viewport: { width: 1440, height: 900 } },
-		},
-		{
-			name: "1100x800",
-			testMatch: "shots.spec.ts",
-			use: { viewport: { width: 1100, height: 800 } },
-		},
+		// Every v1 page and state in both themes: the pages take their colours from the tokens, and a change there shows here.
+		...(["dark", "light"] as const).flatMap((theme) =>
+			[
+				{ width: 1440, height: 900 },
+				{ width: 1100, height: 800 },
+			].map((viewport) => ({
+				name: `${viewport.width}x${viewport.height}-${theme}`,
+				testMatch: "shots.spec.ts",
+				use: { viewport, colorScheme: theme },
+			})),
+		),
 		// The frame of the workspace shell at its five windows; the spec sets each size itself.
 		{ name: "shell", testMatch: "shell-shots.spec.ts" },
 	],

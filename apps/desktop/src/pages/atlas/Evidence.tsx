@@ -192,7 +192,7 @@ function EvidenceCard({
 					{unit && <Metric label="Evaluated per" value={unit} />}
 				</MetricGroup>
 				<p
-					className="truncate font-mono text-2xs text-quiet"
+					className="truncate font-mono text-xs text-quiet"
 					title={evidence.source}
 				>
 					{evidence.metric} · {evidence.source}

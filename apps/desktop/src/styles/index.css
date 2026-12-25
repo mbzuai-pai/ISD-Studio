@@ -19,15 +19,13 @@
 	--font-sans: var(--font);
 	--font-mono: var(--font-code);
 
-	/* Type scale. Base 13px/1.45; captions 12px; eyebrows 11px; page titles 20px. */
-	--text-2xs: 11px;
-	--text-2xs--line-height: 16px;
+	/* Type scale: the interface is 14 on 20, secondary rows and controls 13, captions 12, and nothing is smaller. */
 	--text-xs: 12px;
 	--text-xs--line-height: 16px;
 	--text-sm: 13px;
-	--text-sm--line-height: 1.45;
+	--text-sm--line-height: 20px;
 	--text-base: 14px;
-	--text-base--line-height: 1.5;
+	--text-base--line-height: 20px;
 	--text-lg: 16px;
 	--text-lg--line-height: 1.4;
 	--text-xl: 20px;
@@ -35,16 +33,14 @@
 	--text-2xl: 24px;
 	--text-2xl--line-height: 32px;
 
-	/* Shape: chips 6px, controls 8px, menus 10px, panels 14px. */
+	/* Shape: small marks 6 px, rows, controls and chips 8, menus 12, cards 14, panes and dialogs 16, the composer 20. */
 	--radius-xs: 4px;
 	--radius-sm: 6px;
 	--radius-md: 8px;
-	--radius-lg: 10px;
+	--radius-lg: 12px;
 	--radius-xl: 14px;
-	--radius-2xl: 18px;
-
-	--shadow-popover:
-		0 0 0 1px rgb(0 0 0 / 0.2), 0 12px 32px -8px rgb(0 0 0 / 0.6);
+	--radius-2xl: 16px;
+	--radius-3xl: 20px;
 
 	--animate-indeterminate: indeterminate 1.4s ease-in-out infinite;
 	--animate-pulse-dot: pulse-dot 1.6s ease-in-out infinite;
@@ -94,13 +90,18 @@
 	--color-ink-2: var(--ink-2);
 	--color-ink-3: var(--ink-3);
 	--color-ink-4: var(--ink-4);
+	--color-comp: var(--comp);
+	--color-chip: var(--chip);
+	--color-bubble: var(--bubble);
 	--color-chalk: var(--chalk);
 	--color-paper: var(--paper);
+	--color-word-2: var(--word-2);
 	--color-quiet: var(--quiet);
 	--color-line: var(--line);
 	--color-line-2: var(--line-2);
+	--color-edge: var(--edge);
 	--color-outline: var(--outline);
-	--color-on-accent: var(--on-accent);
+	--color-on-action: var(--on-action);
 	--color-select: var(--select);
 	--color-select-wash: var(--select-wash);
 	--color-agent: var(--agent);
@@ -117,8 +118,12 @@
 	--color-brand: var(--accent);
 	--color-brand-2: var(--accent-2);
 	/* The primary action's hovered and pressed fills (`bg-primary-hover`, `bg-primary-press`). */
-	--color-primary-hover: var(--accent-hover);
-	--color-primary-press: var(--accent-press);
+	--color-primary-hover: var(--action-hover);
+	--color-primary-press: var(--action-press);
+
+	/* Elevation, by theme (`shadow-card`, `shadow-pop`). */
+	--shadow-card: var(--shadow-card);
+	--shadow-pop: var(--shadow-pop);
 
 	--color-chart-1: var(--chart-1);
 	--color-chart-2: var(--chart-2);
@@ -157,9 +162,10 @@
 		background: var(--background);
 		color: var(--foreground);
 		font-family: var(--font);
-		font-size: 13px;
-		line-height: 1.45;
+		font-size: var(--font-size-ui);
+		line-height: var(--leading-ui);
 		font-weight: 400;
+		letter-spacing: -0.003em;
 		/* Inter's tabular figures also widen the hyphen (0.46 em to 0.65 em in this font) and the digits, so a name such as
 		   "RNA-001" or "rfam-pilot.csv" read as if spaced. Names and prose keep the natural figures; a column of numbers, a
 		   count or a timer says `tabular-nums` itself. */
@@ -210,30 +216,29 @@
 	/* biome-ignore-end lint/complexity/noImportantStyles: reduced motion must win over every component transition */
 }
 
-/* Eyebrow label: 11px, uppercase, +0.08em, quiet. */
+/* The small heading over a group: 13 px in quieter words, in sentence case. There are no small capitals and no spaced-out
+   letters (section 5.4). */
 @utility eyebrow {
-	font-size: 11px;
-	line-height: 16px;
-	font-weight: 500;
-	letter-spacing: 0.08em;
-	text-transform: uppercase;
+	font-size: 13px;
+	line-height: 20px;
+	font-weight: 400;
 	color: var(--quiet);
 }
 
-/* Page title: 20px, weight 500, -0.02em. */
+/* Page title: 20px, weight 600, -0.02em. */
 @utility title-page {
 	font-size: 20px;
 	line-height: 28px;
-	font-weight: 500;
+	font-weight: 600;
 	letter-spacing: -0.02em;
 	color: var(--chalk);
 }
 
-/* Section title: 13px, weight 500. */
+/* Section title: the size of the text around it, weight 600. */
 @utility title-section {
-	font-size: 13px;
+	font-size: 14px;
 	line-height: 20px;
-	font-weight: 500;
+	font-weight: 600;
 	color: var(--chalk);
 }
 
@@ -255,16 +260,16 @@
 
 /* Sonner toasts in ISD colours. */
 [data-sonner-toaster][data-sonner-theme] {
-	--normal-bg: var(--ink-3);
-	--normal-bg-hover: var(--ink-4);
-	--normal-border: var(--line-2);
-	--normal-border-hover: var(--line-2);
+	--normal-bg: var(--comp);
+	--normal-bg-hover: var(--chip);
+	--normal-border: transparent;
+	--normal-border-hover: transparent;
 	--normal-text: var(--chalk);
-	--border-radius: 10px;
+	--border-radius: 12px;
 	font-family: var(--font);
 }
 [data-sonner-toaster] [data-sonner-toast][data-styled="true"] {
-	box-shadow: var(--shadow-popover);
+	box-shadow: var(--shadow-pop);
 	padding: 12px 14px;
 	gap: 10px;
 }

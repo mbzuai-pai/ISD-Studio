@@ -489,7 +489,7 @@ export function RefChipTray({
 			<h3
 				ref={headingRef}
 				tabIndex={-1}
-				className="text-2xs font-medium uppercase tracking-[0.04em] text-quiet"
+				className="text-xs font-medium uppercase tracking-[0.04em] text-quiet"
 			>
 				{heading}
 			</h3>

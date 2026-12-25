@@ -128,7 +128,7 @@ export function CommandGroup({
 			className={cn(
 				"overflow-hidden p-1 text-chalk",
 				"[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:pt-1.5",
-				"[&_[cmdk-group-heading]]:text-2xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:uppercase",
+				"[&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:uppercase",
 				"[&_[cmdk-group-heading]]:tracking-[0.08em] [&_[cmdk-group-heading]]:text-quiet",
 				className,
 			)}
@@ -176,7 +176,7 @@ export function CommandShortcut({
 		<span
 			data-slot="command-shortcut"
 			className={cn(
-				"ml-auto flex items-center gap-1 text-2xs text-quiet",
+				"ml-auto flex items-center gap-1 text-xs text-quiet",
 				className,
 			)}
 			{...props}

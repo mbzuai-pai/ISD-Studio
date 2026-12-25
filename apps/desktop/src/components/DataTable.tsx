@@ -98,7 +98,7 @@ export function DataTable<T>({
 									style={{ width: c.width }}
 									className={cn(
 										"sticky top-0 z-10 h-8 whitespace-nowrap border-b border-line px-3 align-middle",
-										"text-2xs font-medium uppercase tracking-[0.06em] text-quiet first:pl-4 last:pr-4",
+										"text-xs font-medium uppercase tracking-[0.06em] text-quiet first:pl-4 last:pr-4",
 										headerBg,
 										align(c),
 										c.headerClassName,

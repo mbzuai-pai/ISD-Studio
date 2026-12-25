@@ -46,7 +46,7 @@ export function DialogContent({
 				data-slot="dialog-content"
 				className={cn(
 					"fixed left-1/2 top-[16vh] z-50 grid w-[min(440px,calc(100vw-32px))] -translate-x-1/2 gap-4",
-					"rounded-xl border border-line-2 bg-popover p-5 text-popover-foreground shadow-popover outline-none",
+					"rounded-xl border border-line-2 bg-popover p-5 text-popover-foreground shadow-pop outline-none",
 					"data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-98 data-[state=open]:slide-in-from-top-1",
 					"data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-98",
 					"duration-150",

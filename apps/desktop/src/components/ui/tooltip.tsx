@@ -35,7 +35,7 @@ export function TooltipContent({
 				sticky="always"
 				className={cn(
 					// It goes at once: while it faded it would still take the Escape that is meant for a sheet.
-					"z-50 flex max-w-72 items-center gap-2 rounded-md border border-line-2 bg-ink-3 px-2 py-1 text-xs text-chalk shadow-popover",
+					"z-50 flex max-w-72 items-center gap-2 rounded-md border border-line-2 bg-ink-3 px-2 py-1 text-xs text-chalk shadow-pop",
 					"duration-100 data-[state=delayed-open]:animate-in data-[state=delayed-open]:fade-in-0",
 					className,
 				)}

@@ -16,9 +16,9 @@
    1. Values that do not depend on the theme or the project (shape, type, space, motion, the letters on painted data).
    2. Literal colours of one theme, on `:root` and `[data-theme="dark"]` for dark, on `[data-theme="light"]` for light, and
       the two that name `--chalk` (`--select` and `--ring`), which a nested theme must resolve against its own chalk.
-   3. Colours that name a step of the project's ramp (the hover and pressed fills of the primary action, the heat and
-      chart stops …). A custom property that holds `var(--ramp-5)` is resolved where it is declared, so a `[data-project]` block, which brings its
-      own ramp, must declare them again. The light ones are declared for `[data-theme="light"]` and for
+   3. Colours that name a step of the project's ramp (the heat and chart stops …). A custom property that holds
+      `var(--ramp-5)` is resolved where it is declared, so a `[data-project]` block, which brings its own ramp, must declare
+      them again. The light ones are declared for `[data-theme="light"]` and for
       `[data-theme="light"] [data-project]`, the dark ones for `[data-project]`. The light block comes last, so that it
       wins on an element that carries both attributes. (A dark subtree with a project block inside a light one is not
       supported: both descendant selectors match it and the later one, light, wins.)
@@ -34,16 +34,15 @@
 	--paper: #ffffff;
 
 	/* The colour line: one ramp, from pale to deep. The built-in project is RiboLoop's crimson; every project sets its
-	   own (see [data-project] below). Reserved for data and for the single primary action of a view (section 5.2); the
-	   person's selection and focus on the interface are neutral. The ramp is the same in both themes. */
+	   own (see [data-project] below). Reserved for data and for the ISD mark (section 5.2): no button, link, selection or
+	   focus on the interface takes it. The ramp is the same in both themes. */
 	--ramp-1: #fed0d3;
 	--ramp-2: #f79097;
 	--ramp-3: #e26976;
 	--ramp-4: #ca4a5d;
 	--ramp-5: #ad3448;
 	--ramp-6: #8c2b3b;
-	--accent: #d8606c; /* the ramp's middle: a filled chip or the primary action; the same in both themes */
-	--on-accent: #111013; /* words on the primary action; v1 wrote them in --ink, which is light in the light theme */
+	--accent: #d8606c; /* the ramp's middle: data, the ISD mark and text selection; the same in both themes */
 
 	/* Type, shape, space, motion and focus (section 5.4, section 8): the values are the document's, the names marked
 	   "named here" are not. Inter with the system monospace. A name is medium; the word after a name, and running text,
@@ -55,34 +54,42 @@
 		"Liberation Mono", monospace;
 	--weight-name: 500;
 	--weight-word: 400;
-	--font-size-ui: 13px; /* named here: the interface, on --leading-ui */
-	--leading-ui: 1.45;
-	--font-size-caption: 12px;
-	--font-size-eyebrow: 11px;
+	--font-size-ui: 14px; /* named here: the interface, on --leading-ui */
+	--leading-ui: 20px;
+	--font-size-secondary: 13px; /* named here: secondary rows, small controls, a list's heading */
+	--font-size-caption: 12px; /* nothing is smaller, outside a figure */
 	--font-size-prose: 14px; /* agent and document prose, on --leading-prose, at most --measure-prose wide */
-	--leading-prose: 1.55;
+	--leading-prose: 1.62;
 	--measure-prose: 72ch;
 	--font-size-code: 12px; /* code, terminal output and sequences: monospace with tabular figures */
 
-	/* Shape: panels 14, menus 10, controls 8, chips 6. */
-	--radius: 14px;
-	--radius-menu: 10px; /* named here */
-	--radius-control: 8px;
-	--radius-chip: 6px;
+	/* Shape (section 5.4). What lies inside a rounded thing has a smaller corner than the thing. */
+	--radius: 14px; /* a summary card, and version 1's panels */
+	--radius-sheet: 12px; /* named here, with those below: the two left corners of the sheet */
+	--radius-pane: 16px; /* a structure's pane, a request, a large card, a dialog */
+	--radius-composer: 20px;
+	--radius-bubble: 18px; /* the person's message */
+	--radius-menu: 12px; /* menus and popovers */
+	--radius-control: 8px; /* rows, buttons, tabs, fields */
+	--radius-chip: 8px;
 
 	/* Space is on an 8 px grid. The sizes below are minimums (use them as min-height, never as height), so that a row grows
 	   when a person's text-spacing settings need it (WCAG 1.4.12). */
 	--space-unit: 8px; /* named here, with the minimums below */
 	--control-min-height: 32px;
 	--control-min-height-sm: 28px;
-	--row-min-height: 28px; /* Explorer and History */
-	--tab-min-height: 36px; /* tab strips, and with them the first row of every region, its rule included */
+	--row-min-height: 32px; /* a list's rows */
+	--tab-min-height: 32px; /* a tab */
+	--title-row-height: 44px; /* the first row of the sidebar, the canvas and the agent panel, and every region's header */
 	--target-min: 24px; /* pointer targets, a close or remove button around a smaller glyph included */
 
 	/* The shell's grid (section 4): text and the outermost controls of a region start and end this far from its sides, in every
-	   row. It is on the row that draws the rule or the background, so that those still run to the region's edges. It is also
-	   the distance a control keeps from the centre of a divider at a region's side. */
-	--region-inset: 12px; /* named here */
+	   row and card. A row of a list is a rounded control --row-inset inside the region's edges with as much of its own, so that
+	   its text stands on the same line; a card that floats stands --card-inset from them. The inset is on the row that draws the
+	   background, so that this still runs to the region's edges. */
+	--region-inset: 16px; /* named here, with the two below */
+	--row-inset: 8px;
+	--card-inset: 12px;
 
 	/* Motion: 150 ms ease-out for state changes. prefers-reduced-motion turns every animation and transition off. */
 	--motion-duration: 150ms; /* named here */
@@ -92,16 +99,15 @@
 	--focus-width: 2px; /* named here */
 	--focus-offset: 2px;
 
-	/* The shell's sizes. Version 1's values: the design system changes them to 40, 48 and 248 with the shell (B03),
-	   which moves every v1 page by a few pixels. */
-	--sidebar-width: 232px;
+	/* The shell's sizes. The sidebar's is version 2.0's default; the other two are version 1's bars, which go with its frame. */
+	--sidebar-width: 264px;
 	--sidebar-rail: 56px;
 	--topbar-height: 48px;
 }
 
-/* A project's own colour line: the ramp, the primary action, and for each theme the small coloured words and the heat
-   stops that the ramp cannot give (the light theme's `--heat-2` is the midpoint of ramp-2 and ramp-3 in OKLab). The
-   person's selection and the focus ring are not part of it: they are neutral (`--chalk`, below). A provider adds a
+/* A project's own colour line: the ramp, its middle, and for each theme the coloured words of data and the heat stops that
+   the ramp cannot give (the light theme's `--heat-2` is the midpoint of ramp-2 and ramp-3 in OKLab). The primary action,
+   the person's selection and the focus ring are not part of it: they are neutral. A provider adds a
    block like these for its own data-project value; it must pass the same checks. */
 [data-project="riboloop"] {
 	--ramp-1: #fed0d3;
@@ -119,35 +125,53 @@
 [data-theme="dark"] {
 	color-scheme: dark;
 
-	--ink: #111013; /* the ground: behind the top bar, the rail, the sidebar and the status bar */
-	--ink-2: #18161b; /* the surface: a card, the canvas, a menu, a dialog */
-	--ink-3: #201e24; /* a well: a control, a hovered row, the recessed fill inside a card */
-	--ink-4: #29262e; /* hover and pressed on a well */
-	--chalk: #f3f1ee; /* words */
-	--quiet: #aba6b0; /* quieter words and placeholders */
-	--line: #34313a; /* a hairline */
-	--line-2: #4a4651; /* a popover's edge, which a shadow also marks */
-	--outline: #77737e; /* the boundary of a control whose edge is its only boundary: 3:1 on the grounds */
+	--ink: #131416; /* the floor: the sidebar's tone, which fills the window */
+	--ink-2: #1b1c1f; /* the sheet: the canvas and the agent panel */
+	--ink-3: #27292d; /* a well: an ordinary button, a field, a hovered row */
+	--ink-4: #33363b; /* hover on a well, and pressed */
+	--comp: #232528; /* a card that floats: the composer, a request, a menu, a dialog */
+	--chip: #34373c; /* a chip, and a button on a floating card */
+	--bubble: #2a2c30; /* the person's message */
+	--chalk: #ececee; /* words */
+	--word-2: #c5c8ce; /* secondary words */
+	--quiet: #a4a8b1; /* quieter words and placeholders */
+	--line: #2a2c30; /* a hairline */
+	--line-2: #3a3d43; /* a stronger one */
+	--edge: rgb(
+		255 255 255 / 0.1
+	); /* the faint edge of the sheet, of cards and of popovers */
+	--outline: #7d828d; /* the boundary of a control whose edge is its only boundary: 3:1 on the grounds */
 
-	--accent-2: #f8858d; /* small coloured words and links */
+	/* The one primary action of a view: the words' colour as a fill, and the words on it. */
+	--action: #f2f2f3;
+	--action-hover: #d9dadd;
+	--action-press: #c5c7cb;
+	--on-action: #131416;
+
+	--accent-2: #f8858d; /* coloured words of data and of the ISD mark; a link is in the words' colour, underlined */
 	/* The person's selection and active state on the interface, and the focus ring, are neutral: a rose that marks a
 	   selected row or a ring also reads as an error, as the first readers did (docs/design/design-system.md, section
-	   5.3). The rose stays for the primary action, links, the ramp and text selection. */
+	   5.3). */
 	--select: var(--chalk);
 	--ring: var(--chalk);
-	--select-wash: #322f39; /* a neutral lift behind a selected row; never meaning alone */
+	--select-wash: #303338; /* a neutral lift behind a selected row; never the only sign */
 
-	/* Status. At least 4.5:1 on ground, surface, well and pressed well; always shown with an icon or a word, and never
-	   a series colour. */
+	/* Status. At least 4.5:1 on floor, sheet, well and pressed well, except danger, which is never on a pressed well or a
+	   chip (4.4 and 4.3); always shown with an icon or a word, and never a series colour. */
 	--success: #6fbf8f;
 	--warning: #e8c547; /* v1's #e2ad5a stood 12 ΔE from --danger, and a reader took the two for one colour */
 	--danger: #f07a4f;
 
 	/* The agent tone: what an agent did or is doing. Always with the Sparkles glyph or the word "Agent". */
 	--agent: #9aa9ff;
-	--agent-wash: #1f2030;
+	--agent-wash: #23253a;
 
-	--shadow-pop: 0 8px 24px rgb(0 0 0 / 0.5); /* a popover; a dialog or a sheet lies over --scrim */
+	/* Elevation: a card that floats on the sheet; and a popover, a sheet or a dialog, the last two over --scrim. */
+	--shadow-card:
+		0 0 0 1px rgb(255 255 255 / 0.09), 0 6px 20px rgb(0 0 0 / 0.25);
+	--shadow-pop:
+		0 0 0 1px var(--edge), 0 12px 32px rgb(0 0 0 / 0.45),
+		0 2px 6px rgb(0 0 0 / 0.3);
 	--scrim: rgb(0 0 0 / 0.55);
 
 	/* Chart colour, slots 2 to 6 (section 7; the names --chart-1 to --chart-6 are named here). Slot 1 is the project's
@@ -169,30 +193,44 @@
 [data-theme="light"] {
 	color-scheme: light;
 
-	--ink: #f5f3f0;
+	--ink: #f5f6f8;
 	--ink-2: #ffffff;
-	--ink-3: #eceae6;
-	--ink-4: #e1ded9;
-	--chalk: #18161b;
-	--quiet: #5f5a66;
-	--line: #dcd9d5;
-	--line-2: #c9c5c0;
-	--outline: #7d7984;
+	--ink-3: #eef0f2;
+	--ink-4: #e2e5e9;
+	--comp: #ffffff;
+	--chip: #eef0f2;
+	--bubble: #f1f2f4;
+	--chalk: #17191d;
+	--word-2: #3f444d;
+	--quiet: #5d636f;
+	--line: #e8eaed;
+	--line-2: #d6d9de;
+	--edge: rgb(15 20 30 / 0.1);
+	--outline: #7a808b;
+
+	--action: #17191d;
+	--action-hover: #33373f;
+	--action-press: #454a54;
+	--on-action: #ffffff;
 
 	--accent-2: #ad3448;
 	--select: var(--chalk);
 	--ring: var(--chalk);
-	--select-wash: #e1ded9;
+	--select-wash: #e4e7eb;
 
 	--success: #1b6f44;
 	--warning: #855600;
 	--danger: #b0360f;
 
 	--agent: #3d4bb8;
-	--agent-wash: #eceefb;
+	--agent-wash: #eef0fc;
 
-	--shadow-pop: 0 8px 24px rgb(24 22 27 / 0.16);
-	--scrim: rgb(24 22 27 / 0.32);
+	--shadow-card:
+		0 0 0 1px rgb(15 20 30 / 0.09), 0 6px 20px rgb(15 20 30 / 0.06);
+	--shadow-pop:
+		0 0 0 1px rgb(15 20 30 / 0.08), 0 12px 32px rgb(15 20 30 / 0.14),
+		0 2px 6px rgb(15 20 30 / 0.06);
+	--scrim: rgb(15 20 30 / 0.32);
 
 	--chart-2: #257de0;
 	--chart-3: #f2a600;
@@ -226,27 +264,24 @@
 	--foreground: var(--chalk);
 	--card: var(--ink-2);
 	--card-foreground: var(--chalk);
-	--popover: var(--ink-2);
+	--popover: var(--comp);
 	--popover-foreground: var(--chalk);
-	--primary: var(--accent);
-	--primary-foreground: var(--on-accent);
+	--primary: var(--action);
+	--primary-foreground: var(--on-action);
 	--secondary: var(--ink-3);
 	--secondary-foreground: var(--chalk);
 	--muted: var(--ink-3);
 	--muted-foreground: var(--quiet);
 	--destructive: var(--danger);
 	--border: var(--line);
-	/* Version 1's input outline. Controls whose edge is their only boundary take --outline (B03 moves them). */
-	--input: var(--line-2);
+	/* A field's edge is its only boundary, which --line-2 is too faint for (1.6:1 on the sheet; it needs 3). */
+	--input: var(--outline);
 }
 
 /* 3. Colours that name a step of the project's ramp: dark. */
 :root,
 [data-theme="dark"],
 [data-project] {
-	--accent-hover: var(--ramp-2); /* the primary action, hovered */
-	--accent-press: var(--ramp-3); /* the primary action, pressed */
-
 	--chart-1: var(--accent);
 
 	/* Magnitude: the project ramp with low values nearest the surface. */
@@ -268,8 +303,6 @@
 /* 3. The same, light. The light theme leaves --ramp-1 out of the heat scale: it is 1.4:1 on white. */
 [data-theme="light"],
 [data-theme="light"] [data-project] {
-	--accent-hover: var(--ramp-3);
-	--accent-press: #d25766; /* RiboLoop's value; a project with its own ramp gives its own, as for --heat-2 */
 	--chart-1: var(--ramp-4);
 
 	--heat-0: var(--ink-3);

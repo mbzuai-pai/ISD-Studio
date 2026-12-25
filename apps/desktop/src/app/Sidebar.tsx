@@ -68,7 +68,7 @@ function ProjectAvatar({
 		<span
 			aria-hidden
 			className={cn(
-				"grid size-7 shrink-0 place-items-center rounded-md border border-line-2 bg-ink-3 text-2xs font-semibold tracking-wide text-chalk",
+				"grid size-7 shrink-0 place-items-center rounded-md border border-line-2 bg-ink-3 text-xs font-semibold tracking-wide text-chalk",
 				className,
 			)}
 		>
@@ -112,7 +112,7 @@ function ProjectSwitcher({
 				{!collapsed && (
 					<>
 						<span className="min-w-0 flex-1">
-							<span className="block text-2xs leading-4 text-quiet">
+							<span className="block text-xs leading-4 text-quiet">
 								Project
 							</span>
 							<span className="block truncate text-sm font-medium leading-5 text-chalk">
@@ -382,7 +382,7 @@ export function Sidebar(props: SidebarProps) {
 												) : (
 													<span
 														aria-hidden
-														className="inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-primary/15 px-1 text-2xs font-medium tabular-nums text-brand-2"
+														className="inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-primary/15 px-1 text-xs font-medium tabular-nums text-brand-2"
 													>
 														{badge}
 													</span>
@@ -452,7 +452,7 @@ export function Sidebar(props: SidebarProps) {
 								</span>
 							</Tooltip>
 							<span
-								className="whitespace-nowrap font-mono text-2xs text-quiet"
+								className="whitespace-nowrap font-mono text-xs text-quiet"
 								title="ISD Studio version"
 							>
 								v{__APP_VERSION__}
@@ -463,7 +463,7 @@ export function Sidebar(props: SidebarProps) {
 						<button
 							type="button"
 							onClick={props.onNotices}
-							className="justify-self-start rounded-xs text-left text-2xs text-quiet underline decoration-transparent underline-offset-[3px] outline-none transition-colors duration-150 hover:text-chalk hover:decoration-line-2 focus-visible:ring-2 focus-visible:ring-ring/60"
+							className="justify-self-start rounded-xs text-left text-xs text-quiet underline decoration-transparent underline-offset-[3px] outline-none transition-colors duration-150 hover:text-chalk hover:decoration-line-2 focus-visible:ring-2 focus-visible:ring-ring/60"
 						>
 							{noticesLabel}
 						</button>

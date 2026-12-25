@@ -177,7 +177,7 @@ export function ListRow({
 				<HighlightBadge decorative actor={pointed} className="order-4" />
 			)}
 			{meta && (
-				<span className="order-5 ml-auto shrink-0 pl-2 text-2xs font-normal tabular-nums text-quiet">
+				<span className="order-5 ml-auto shrink-0 pl-2 text-xs font-normal tabular-nums text-quiet">
 					{meta}
 				</span>
 			)}

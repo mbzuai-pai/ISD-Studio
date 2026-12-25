@@ -108,7 +108,7 @@ function Entry({ entry, P }: { entry: MenuEntry; P: Primitive }) {
 		return <P.Separator className="my-1 h-px bg-line" />;
 	if (entry.type === "heading")
 		return (
-			<P.Label className="px-2.5 pb-0.5 pt-1.5 text-2xs font-medium text-quiet">
+			<P.Label className="px-2.5 pb-0.5 pt-1.5 text-xs font-medium text-quiet">
 				{entry.label}
 			</P.Label>
 		);

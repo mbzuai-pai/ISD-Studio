@@ -144,7 +144,7 @@ function LoadsAgain({ children }: { children: ReactNode }) {
 function Row({ label, children }: { label: string; children: ReactNode }) {
 	return (
 		<div className="grid gap-1.5">
-			<div className="text-2xs text-quiet">{label}</div>
+			<div className="text-xs text-quiet">{label}</div>
 			<div className="flex flex-wrap items-center gap-2">{children}</div>
 		</div>
 	);
@@ -202,7 +202,7 @@ function Marks() {
 	return (
 		<Section title="Marks">
 			<div className="grid gap-1.5">
-				<div className="text-2xs text-quiet">
+				<div className="text-xs text-quiet">
 					Unseen mark before a name: an agent's session is the filled sparkle
 					(12 px), a change its runtime reported the outlined sparkle. A change
 					by anyone else has no mark: a row says it by its word ("changed",
@@ -222,7 +222,7 @@ function Marks() {
 								<span aria-hidden className="size-3 shrink-0" />
 							)}
 							<span className="min-w-0 truncate">{item}</span>
-							<span className="ml-auto shrink-0 text-2xs text-quiet">
+							<span className="ml-auto shrink-0 text-xs text-quiet">
 								{who}
 								{hasUnseenMark(actor) ? "" : " · no mark"}
 							</span>
@@ -653,7 +653,7 @@ function Peeks() {
 					],
 				].map(([label, content]) => (
 					<div key={label as string} className="grid min-w-0 gap-1">
-						<div className="text-2xs text-quiet">{label as string}</div>
+						<div className="text-xs text-quiet">{label as string}</div>
 						<div className="rounded-lg border border-line-2 bg-ink-2 px-2.5 py-2 shadow-[var(--shadow-pop)]">
 							<PeekCardBody content={content as PeekContent} />
 						</div>
@@ -1318,7 +1318,7 @@ function Dialogs() {
 					],
 				].map(([label, c]) => (
 					<div key={label as string} className="grid min-w-0 gap-1">
-						<div className="text-2xs text-quiet">{label as string}</div>
+						<div className="text-xs text-quiet">{label as string}</div>
 						<ConfirmPanel content={c as ConfirmContent} />
 					</div>
 				))}
@@ -1436,7 +1436,7 @@ function Rows() {
 		<Section title="List row">
 			<div className="grid gap-3 sm:grid-cols-2">
 				<div className="grid gap-1">
-					<div className="text-2xs text-quiet">
+					<div className="text-xs text-quiet">
 						The four cases: neither, selected (the wash and the full-height
 						bar), in view (the words "in view", nothing else), and both.
 					</div>
@@ -1470,7 +1470,7 @@ function Rows() {
 							/>
 						</ListRows>
 					</div>
-					<div className="text-2xs text-quiet">
+					<div className="text-xs text-quiet">
 						A change nobody has looked at has the mark before the name and one
 						word after it ("changed", "new", "opened"); the row in view has
 						neither, because it is being looked at. A badge says "Agent 1 points
@@ -1519,7 +1519,7 @@ function Rows() {
 					</div>
 					<Said text={said} ref={explorerSaid} />
 					<div className="grid gap-1">
-						<div className="text-2xs text-quiet">
+						<div className="text-xs text-quiet">
 							A count after the name: a count of 0 is a count, drawn and named
 						</div>
 						<div className="rounded-md border border-line bg-ink-2 py-1">
@@ -1540,7 +1540,7 @@ function Rows() {
 						</div>
 					</div>
 					<div className="grid gap-1">
-						<div className="text-2xs text-quiet">
+						<div className="text-xs text-quiet">
 							The same resources in a second list (History): each row has its
 							own id on the page
 						</div>
@@ -1603,16 +1603,16 @@ function Rows() {
 				</div>
 				<div className="grid content-start gap-3">
 					<div className="grid gap-1">
-						<div className="text-2xs text-quiet">Loading</div>
+						<div className="text-xs text-quiet">Loading</div>
 						<LoadsAgain>
 							<ListRows label="Loading list" status="loading" />
-							<p data-slot="after" className="pt-1 text-2xs text-quiet">
+							<p data-slot="after" className="pt-1 text-xs text-quiet">
 								Under the list
 							</p>
 						</LoadsAgain>
 					</div>
 					<div className="grid gap-1">
-						<div className="text-2xs text-quiet">Empty</div>
+						<div className="text-xs text-quiet">Empty</div>
 						<ListRows
 							label="Empty list"
 							status="empty"
@@ -1620,7 +1620,7 @@ function Rows() {
 						/>
 					</div>
 					<div className="grid gap-1">
-						<div className="text-2xs text-quiet">Error</div>
+						<div className="text-xs text-quiet">Error</div>
 						<ListRows
 							label="List that failed"
 							status="error"

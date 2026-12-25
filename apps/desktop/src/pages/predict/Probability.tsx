@@ -45,7 +45,7 @@ export function ProbabilityValue({ value }: { value: number }) {
 }
 
 const head =
-	"h-8 border-b border-line px-2 align-middle text-2xs font-medium uppercase tracking-[0.06em] text-quiet first:pl-0 last:pr-0";
+	"h-8 border-b border-line px-2 align-middle text-xs font-medium uppercase tracking-[0.06em] text-quiet first:pl-0 last:pr-0";
 const cell =
 	"h-8 border-b border-line/70 px-2 align-middle first:pl-0 last:pr-0 group-last/row:border-b-0";
 

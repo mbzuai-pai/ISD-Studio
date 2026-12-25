@@ -190,7 +190,7 @@ export function PeekCardBody({
 							<div
 								// biome-ignore lint/suspicious/noArrayIndexKey: lines of a text preview have no identity
 								key={index}
-								className="truncate font-mono text-2xs leading-4 text-chalk"
+								className="truncate font-mono text-xs leading-4 text-chalk"
 							>
 								{line}
 							</div>
@@ -218,7 +218,7 @@ export function PeekCardBody({
 					{content.path && (
 						<>
 							<dt className="text-quiet">Path</dt>
-							<dd className="break-all font-mono text-2xs text-quiet">
+							<dd className="break-all font-mono text-xs text-quiet">
 								{content.path}
 							</dd>
 						</>

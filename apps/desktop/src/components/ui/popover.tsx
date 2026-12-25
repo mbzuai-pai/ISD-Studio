@@ -21,7 +21,7 @@ export function PopoverContent({
 				align={align}
 				sideOffset={sideOffset}
 				className={cn(
-					"z-50 min-w-48 rounded-lg border border-line-2 bg-popover p-1 text-popover-foreground shadow-popover outline-none",
+					"z-50 min-w-48 rounded-lg border border-line-2 bg-popover p-1 text-popover-foreground shadow-pop outline-none",
 					"origin-(--radix-popover-content-transform-origin) duration-150",
 					"data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-97",
 					"data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-97",

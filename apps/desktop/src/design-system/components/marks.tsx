@@ -204,7 +204,7 @@ export function HighlightBadge({
 			data-slot="highlight-badge"
 			className={cn(
 				// Under forced colours the wash is dropped, so the badge keeps its outline.
-				"inline-flex h-4 shrink-0 items-center gap-0.5 whitespace-nowrap rounded-xs bg-agent-wash px-1 text-2xs font-medium leading-none text-agent forced-colors:border",
+				"inline-flex h-4 shrink-0 items-center gap-0.5 whitespace-nowrap rounded-xs bg-agent-wash px-1 text-xs font-medium leading-none text-agent forced-colors:border",
 				className,
 			)}
 		>

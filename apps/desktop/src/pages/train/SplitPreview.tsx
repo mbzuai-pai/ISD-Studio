@@ -118,7 +118,7 @@ export function SplitPreview({ split }: { split: Split }) {
 				{split.protocol != null && split.protocol !== "" && (
 					<div className="grid gap-0.5">
 						<dt className="text-quiet">Protocol</dt>
-						<dd className="font-mono text-2xs leading-4 text-chalk">
+						<dd className="font-mono text-xs leading-4 text-chalk">
 							{typeof split.protocol === "string"
 								? split.protocol
 								: JSON.stringify(split.protocol)}
@@ -127,7 +127,7 @@ export function SplitPreview({ split }: { split: Split }) {
 				)}
 				<div className="grid gap-0.5">
 					<dt className="text-quiet">Dataset fingerprint</dt>
-					<dd className="break-all font-mono text-2xs leading-4 text-chalk">
+					<dd className="break-all font-mono text-xs leading-4 text-chalk">
 						{split.dataset_fingerprint}
 					</dd>
 				</div>

@@ -66,8 +66,8 @@ const outline = (page: Page, selector: string) =>
 
 test.describe("focus styles", () => {
 	for (const [theme, ring] of [
-		["dark", "rgb(243, 241, 238)"], // --chalk
-		["light", "rgb(24, 22, 27)"], // --chalk
+		["dark", "rgb(236, 236, 238)"], // --chalk
+		["light", "rgb(23, 25, 29)"], // --chalk
 	] as const) {
 		test(`keyboard focus is a solid 2 px outline in --ring with a 2 px gap (${theme})`, async ({
 			page,
@@ -89,7 +89,7 @@ test.describe("focus styles", () => {
 		await page.evaluate(() =>
 			document.documentElement.setAttribute("data-theme", "light"),
 		);
-		expect((await outline(page, "#b")).colour).toBe("rgb(24, 22, 27)");
+		expect((await outline(page, "#b")).colour).toBe("rgb(23, 25, 29)");
 	});
 
 	test("the ring is an outline, so that it survives forced colours", async ({
