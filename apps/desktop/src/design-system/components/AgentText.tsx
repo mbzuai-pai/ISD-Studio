@@ -2,7 +2,7 @@
 // "The agent's words"). Some characters are not seen and change what is: they turn the order of the letters round, end a line where
 // none ends, or are not there for the eye at all. In what a person decides on such a character is drawn as a mark with its number,
 // and the browser never gets to obey it.
-import { Fragment } from "react";
+import { type CSSProperties, Fragment } from "react";
 
 /**
  * Control characters, and everything Unicode says has no look of its own: the marks that set the direction, spaces of no width,
@@ -65,6 +65,26 @@ export function AgentLine({ children }: { children: string }) {
 	) : (
 		<AgentText>{first}</AgentText>
 	);
+}
+
+/** How far in a line of code goes on where it has to break, in characters: two more than it begins with, and never most of a line. */
+export const hang = (line: string) => {
+	const [spaces] = /^\s*/.exec(line) ?? [""];
+	return { "--in": `${Math.min(12, spaces.length) + 2}ch` } as CSSProperties;
+};
+/** The look of such a line. */
+export const HANGS = "block pl-(--in) -indent-(--in)";
+
+/** A command, line by line. The rest of a line that breaks stands further in: it cannot pass for the next one. */
+export function AgentCommand({ children }: { children: string }) {
+	const all = children.replace(/\r\n/g, "\n").split("\n");
+	return all.map((line, at) => (
+		// biome-ignore lint/suspicious/noArrayIndexKey: the lines of a command never change
+		<span key={at} className={HANGS} style={hang(line)}>
+			{/* The end of a line stays in the text, for whoever copies it. */}
+			<AgentText>{at < all.length - 1 ? `${line}\n` : line}</AgentText>
+		</span>
+	));
 }
 
 /** The text with a mark for every character that is not seen. */

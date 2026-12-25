@@ -8,8 +8,14 @@ import {
 	CollapsibleContent,
 	CollapsibleTrigger,
 } from "@/components/ui/collapsible";
-import { AgentLine, AgentText, firstLine, inOneParagraph } from "./AgentText";
-import { AGENT_SAYS } from "./LongText";
+import {
+	AgentCommand,
+	AgentLine,
+	AgentText,
+	firstLine,
+	inOneParagraph,
+} from "./AgentText";
+import { AGENT_SAYS, CommandAgain } from "./LongText";
 import { Difference, type RequestCardProps } from "./RequestCard";
 
 export type AnswerRecordProps = {
@@ -71,19 +77,13 @@ export function AnswerRecord({
 				</CollapsibleTrigger>
 				<CollapsibleContent>
 					<div className="mt-0.5 mb-2 ml-2.5 grid gap-1.5 border-line-2 border-l pl-3.5">
-						{/* biome-ignore lint/a11y/useSemanticElements: it is the text of the command, not a set of fields */}
-						<div
-							role="group"
-							aria-label={name}
-							dir="ltr"
-							className="whitespace-pre-wrap break-words rounded-md bg-fill px-2.5 py-2 font-mono text-xs/[18px] text-chalk forced-colors:border"
-						>
+						<CommandAgain name={name} lines={12}>
 							{change ? (
 								<Difference {...change} />
 							) : (
-								<AgentText>{what}</AgentText>
+								<AgentCommand>{what}</AgentCommand>
 							)}
-						</div>
+						</CommandAgain>
 						<dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2.5 gap-y-0.5">
 							{facts.map(({ name, value, full }) => (
 								<About key={name} name={name}>

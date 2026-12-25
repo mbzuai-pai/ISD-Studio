@@ -307,6 +307,12 @@ export async function settle(page: Page) {
 	);
 }
 
+/** What a scroll or a press has changed is on the screen: the frame it was asked for in, and the one after it. */
+export const drawn = (page: Page) =>
+	page.evaluate(async () => {
+		for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
+	});
+
 /** Resize the window and wait for the frame to have drawn the layout for it (a resize event is delivered on the next frame). */
 export async function resizeTo(page: Page, width: number, height: number) {
 	await page.setViewportSize({ width, height });

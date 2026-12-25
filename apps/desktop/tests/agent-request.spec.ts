@@ -4,6 +4,7 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
 	DEV,
+	drawn,
 	goAndPress,
 	layoutKey,
 	MOD,
@@ -14,6 +15,7 @@ import {
 	resizeTo,
 	settle,
 	THEMES,
+	toggle,
 } from "./shell-page";
 
 test.use({ baseURL: DEV });
@@ -88,10 +90,6 @@ const boxOf = async (at: Locator) => {
 	if (!b) throw new Error("it is not drawn");
 	return b;
 };
-const drawn = (page: Page) =>
-	page.evaluate(async () => {
-		for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
-	});
 /** From now: resolves when so many ms have gone by, however long what is between took. */
 const clock = () => {
 	const start = Date.now();
@@ -620,6 +618,10 @@ test.describe("the command is shown", () => {
 		card(page).getByRole("button", {
 			name: /^\d+ more lines? of the command$/,
 		});
+	const above = (page: Page) =>
+		card(page).getByRole("button", {
+			name: /^\d+ lines? above in the command$/,
+		});
 	const whole = (at: Locator) =>
 		at.evaluate((el) => el.scrollHeight - el.clientHeight <= 1);
 
@@ -639,22 +641,72 @@ test.describe("the command is shown", () => {
 	test("its lines begin where they were asked to begin", async ({ page }) => {
 		await openShell(page, { width: 1440, height: 1100, requests: "long" });
 		const from = await command(page).evaluate((el) => {
-			const range = document.createRange();
-			const words = el.querySelector("[data-text]")?.firstChild as Text;
-			const left = (at: number) => {
-				range.setStart(words, at);
-				range.setEnd(words, at + 1);
+			const lines = [...(el.querySelector("[data-text]")?.children ?? [])];
+			const left = (line: Element | undefined, at: number) => {
+				const range = document.createRange();
+				range.setStart(line?.firstChild as Text, at);
+				range.setEnd(line?.firstChild as Text, at + 1);
 				return range.getBoundingClientRect().left;
 			};
-			const text = words.data;
-			return ["families[row", "with open", "writer = csv"].map(
-				(line) => (left(text.indexOf(line)) - left(0)) / (left(1) - left(0)),
-			);
+			const [edge, second] = [left(lines[0], 0), left(lines[0], 1)];
+			return ["families[row", "with open", "writer = csv"].map((words) => {
+				const line = lines.find((one) => one.textContent?.includes(words));
+				const at = line?.textContent?.indexOf(words) ?? -1;
+				return (left(line, at) - edge) / (second - edge);
+			});
 		});
 		// As many letters in as the agent wrote.
 		expect(from.map((letters) => Math.round(letters * 10) / 10)).toEqual([
 			4, 4, 8,
 		]);
+	});
+
+	test("a line that has to break goes on two characters further in than it begins, and is copied as it was", async ({
+		page,
+	}) => {
+		await openShell(page, WIDE);
+		await live(page);
+		await answer(page, "Allow once").click();
+		await expect(card(page)).toContainText("embed.py");
+		const broken = (at: Locator) =>
+			at.evaluate((el) => {
+				const text = el.querySelector("[data-text]") as HTMLElement;
+				const edge = text.firstElementChild?.getClientRects()[0].left ?? 0;
+				const probe = document.createElement("span");
+				probe.textContent = "0".repeat(10);
+				text.append(probe);
+				const letter = probe.getBoundingClientRect().width / 10;
+				probe.remove();
+				return [...text.children].map((line) => {
+					const range = document.createRange();
+					range.selectNodeContents(line);
+					// The first character that is no space, and where each further row of it begins.
+					const rows = [...range.getClientRects()].filter((r) => r.width > 1);
+					const spaces = /^ */.exec(line.textContent ?? "")?.[0].length ?? 0;
+					return {
+						spaces,
+						goesOn: rows
+							.filter((r, i) => i > 0 && r.top > rows[0].top + 4)
+							.map((r) => Math.round((r.left - edge) / letter)),
+					};
+				});
+			});
+		const check = async (at: Locator) => {
+			const lines = (await broken(at)).filter(({ goesOn }) => goesOn.length);
+			expect(lines.length).toBeGreaterThan(0);
+			for (const { spaces, goesOn } of lines)
+				for (const from of goesOn) expect(from).toBe(spaces + 2);
+		};
+		await check(command(page));
+		const words = () =>
+			command(page).evaluate((el) => {
+				const text = el.querySelector("[data-text]") as HTMLElement;
+				getSelection()?.selectAllChildren(text);
+				return getSelection()?.toString().trimEnd();
+			});
+		expect(await words()).toBe(
+			'python analysis/embed.py \\\n  --input "data/riboswitch-set.csv" \\\n  --metric cosine --neighbors 15 --min-dist 0.1 \\\n  --seed 20 --output figures/Figure-2.svg',
+		);
 	});
 
 	test("where there is no room the button says how many lines are missing, and goes on to them", async ({
@@ -668,15 +720,23 @@ test.describe("the command is shown", () => {
 		const first = count - clear.length;
 		expect(first).toBeGreaterThan(2);
 		await expect(more(page)).toHaveText(`${first} more lines`);
-		// Each press goes on by the lines that stand clear, so that none is jumped over. The last one brings one line more: the
-		// button is gone, and with it what lay on that line.
-		for (let left = first; left > 1; left -= clear.length) {
-			await expect(more(page)).toHaveText(
-				`${left} more ${left === 1 ? "line" : "lines"}`,
-			);
+		await expect(above(page)).toHaveCount(0);
+		// Each press goes on by the lines that stand clear of both buttons, so that none is jumped over, and what is above is
+		// said as well as what is below.
+		let next = clear.length;
+		for (let press = 0; press < 8 && (await more(page).count()) > 0; press++) {
 			await more(page).click();
 			await drawn(page);
+			const { clear: now } = await linesOf(command(page));
+			expect(now[0]).toBeLessThanOrEqual(next);
+			next = (now.at(-1) ?? 0) + 1;
+			await expect(above(page)).toHaveText(`${now[0]} lines above`);
+			if (next < count)
+				await expect(more(page)).toHaveText(
+					`${count - next} more ${count - next === 1 ? "line" : "lines"}`,
+				);
 		}
+		expect(next).toBe(count);
 		await expect(more(page)).toHaveCount(0);
 		// The button went with the last line, and focus stays with the text.
 		await expect(command(page)).toBeFocused();
@@ -685,13 +745,69 @@ test.describe("the command is shown", () => {
 				(el) => el.scrollHeight - el.clientHeight - el.scrollTop,
 			),
 		).toBeLessThanOrEqual(2);
+		// And back in the same way, up to the first line.
+		let from = (await linesOf(command(page))).clear[0];
+		for (let press = 0; press < 8 && (await above(page).count()) > 0; press++) {
+			await above(page).click();
+			await drawn(page);
+			const { clear: now } = await linesOf(command(page));
+			expect(now.at(-1)).toBeGreaterThanOrEqual(from - 1);
+			from = now[0];
+		}
+		expect(from).toBe(0);
+		await expect(more(page)).toHaveText(`${first} more lines`);
+		await expect(command(page)).toBeFocused();
+	});
+
+	test("a card that comes back into view stands at the first line, and what was shown stays shown", async ({
+		page,
+	}) => {
+		test.setTimeout(60_000);
+		const top = () => command(page).evaluate((el) => el.scrollTop);
+		const toTheEnd = async () => {
+			for (
+				let press = 0;
+				press < 8 && (await more(page).count()) > 0;
+				press++
+			) {
+				await more(page).click();
+				await page.waitForTimeout(350);
+			}
+			expect(await top()).toBeGreaterThan(0);
+		};
+		await openShell(page, { width: 960, height: 640, requests: "long" });
+		await live(page);
+		await toTheEnd();
+		// The panel is hidden and shown.
+		await toggle(page, "agent").click();
+		await expect(card(page)).toBeHidden();
+		await toggle(page, "agent").click();
+		await expect(card(page)).toBeVisible();
+		await expect.poll(top).toBe(0);
+		await expect(above(page)).toHaveCount(0);
+		await expect(more(page)).toHaveCount(1);
+		// The key of the request leads to its beginning also where the panel was there.
+		await toTheEnd();
+		await messageField(page).focus();
+		await page.keyboard.press(`${MOD}+Shift+R`);
+		await expect(heading(page)).toBeFocused();
+		expect(await top()).toBe(0);
+		// A press on the heading is no way to it.
+		await toTheEnd();
+		await messageField(page).click();
+		await heading(page).click();
+		expect(await top()).toBeGreaterThan(0);
+		// And nothing of it is missing.
+		await live(page);
+		await goAndPress(answer(page, "Allow once"));
+		await expect(records(page)).toHaveCount(1);
 	});
 
 	test("nothing is allowed while a line of it has never been in view; that press shows the rest, and denying works", async ({
 		page,
 	}) => {
 		for (const name of ["Allow once", "Allow for this session"] as const) {
-			await openShell(page, { width: 960, height: 700, requests: "long" });
+			await openShell(page, { width: 960, height: 760, requests: "long" });
 			await live(page);
 			const missing = Number.parseInt(
 				(await more(page).textContent()) ?? "",
@@ -732,28 +848,18 @@ test.describe("the command is shown", () => {
 		).click();
 		const seen = new Set<string>();
 		const look = async () => {
-			const text = await command(page).textContent();
-			for (const line of await command(page).evaluate(
-				(el, lines) => {
-					const text = el.querySelector("[data-text]")?.firstChild as Text;
-					let at = 0;
-					return lines.filter((line) => {
-						const range = document.createRange();
-						range.setStart(text, at);
-						range.setEnd(text, at + line.length);
-						at += line.length + 1;
-						const b = range.getBoundingClientRect();
-						// Nothing lies on it: neither the box's edges nor the row with the button.
+			const lines = await command(page).evaluate((el) =>
+				[...(el.querySelector("[data-text]")?.children ?? [])]
+					.filter((line) => {
+						const b = line.getBoundingClientRect();
+						// Nothing lies on it: neither the box's edges nor the rows with the buttons.
 						return [b.top + 2, b.bottom - 2].every((y) =>
-							text.parentElement?.contains(
-								document.elementFromPoint(b.left + 2, y),
-							),
+							line.contains(document.elementFromPoint(b.left + 2, y)),
 						);
-					});
-				},
-				(text ?? "").split("\n"),
-			))
-				seen.add(line);
+					})
+					.map((line) => line.textContent ?? ""),
+			);
+			for (const line of lines) seen.add(line);
 		};
 		let presses = 0;
 		for (; presses < 8; presses++) {

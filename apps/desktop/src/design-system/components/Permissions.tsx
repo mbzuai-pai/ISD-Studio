@@ -9,7 +9,8 @@ import { type ReactNode, type RefObject, useId, useRef } from "react";
 import { growingButton } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { focusAfterRemoval } from "../focus";
-import { AgentText, firstLine } from "./AgentText";
+import { AgentCommand, firstLine } from "./AgentText";
+import { CommandAgain } from "./LongText";
 import { usePortalContainer } from "./portal";
 import { Switch } from "./Switch";
 
@@ -88,9 +89,9 @@ export function PermissionList({
 					<ul ref={list} className="mt-1.5 grid gap-3">
 						{approved.map((one, at) => (
 							<li key={one.id}>
-								<pre className="max-h-32 overflow-y-auto whitespace-pre-wrap break-words rounded-md bg-fill px-2.5 py-1.5 font-mono text-xs/[18px] forced-colors:border">
-									<AgentText>{one.command}</AgentText>
-								</pre>
+								<CommandAgain lines={6}>
+									<AgentCommand>{one.command}</AgentCommand>
+								</CommandAgain>
 								<div className="mt-1 flex items-start gap-2">
 									<div className="min-w-0 flex-1">
 										{one.mark && (

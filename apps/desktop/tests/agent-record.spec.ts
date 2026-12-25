@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
 	DEV,
+	drawn,
 	goAndPress,
 	MOD,
 	messageField,
@@ -236,6 +237,57 @@ test.describe("the record of a turn", () => {
 		await expect(slot(page, "live-line")).toContainText(
 			`${asked[0].replace(/\s*\\$/, "")} …`,
 		);
+	});
+
+	test("a command that is cut says so here and in Permissions, above and below what is in sight", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, requests: "long" });
+		await settled(page);
+		await allow(page, "Allow for this session");
+		const record = slot(page, "answer-record").first();
+		await expect(record).toContainText("You allowed this for the session");
+		await goAndPress(button(page, "Deny and stop"));
+		await record.getByRole("button").first().click();
+		const inRecord = slot(page, "command-again").first();
+		/** From the first line to the last by the buttons: every line has stood there, and each end says what is beyond it. */
+		const goThrough = async (box: Locator) => {
+			const text = box.getByRole("group", { name: "Command" });
+			const more = box.getByRole("button", { name: /more lines? of the/ });
+			const above = box.getByRole("button", { name: /above in the command/ });
+			const look = () =>
+				text.evaluate((el) => {
+					const lines = el.querySelector("[data-text]") as HTMLElement;
+					const count = Math.round(lines.offsetHeight / 18);
+					const first = Math.round(el.scrollTop / 18);
+					const stand = Math.floor((el.clientHeight - 18 + 1) / 18);
+					return { count, first, stand };
+				});
+			const { count, stand } = await look();
+			expect(stand).toBeLessThan(count);
+			await expect(above).toHaveCount(0);
+			await expect(more).toHaveText(`${count - stand + 1} more lines`);
+			for (let i = 0; i < 9 && (await more.count()) > 0; i++) {
+				await more.click();
+				await drawn(page);
+				const { first } = await look();
+				await expect(above).toHaveText(`${first + 1} lines above`);
+			}
+			expect((await look()).first).toBe(count - stand);
+			await expect(text).toBeFocused();
+			for (let i = 0; i < 9 && (await above.count()) > 0; i++) {
+				await above.click();
+				await drawn(page);
+			}
+			expect((await look()).first).toBe(0);
+		};
+		await inRecord.scrollIntoViewIfNeeded();
+		await goThrough(inRecord);
+		await limits(page).click();
+		await page
+			.getByRole("menuitem", { name: "Permissions of this session…" })
+			.click();
+		await goThrough(page.locator("[data-slot=permission-popover] li").first());
 	});
 
 	test("while a request is in its card its group has no line; the line comes with the answer", async ({

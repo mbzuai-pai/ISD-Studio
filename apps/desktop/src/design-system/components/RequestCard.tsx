@@ -15,7 +15,9 @@
 import { ChevronLeft, ChevronRight, TriangleAlert } from "lucide-react";
 import {
 	type RefObject,
+	useCallback,
 	useContext,
+	useEffect,
 	useId,
 	useLayoutEffect,
 	useRef,
@@ -25,7 +27,15 @@ import { flushSync } from "react-dom";
 import { growingButton } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { AgentText, hiddenIn, inOneParagraph } from "./AgentText";
+import { byPointer } from "../navigation-key";
+import {
+	AgentCommand,
+	AgentText,
+	HANGS,
+	hang,
+	hiddenIn,
+	inOneParagraph,
+} from "./AgentText";
 import {
 	comesAfterAnAnswer,
 	type NoAnswer,
@@ -196,6 +206,12 @@ function Card({
 				setRefused(null);
 		},
 	});
+	/** From its beginning again, where the person has not just been. What has been shown of the command stays shown. */
+	const toStart = useCallback(() => {
+		command.current?.toStart();
+		if (body.current) body.current.scrollTop = 0;
+	}, []);
+	useComesBack(body, toStart);
 	const refit = useContext(PanelFit);
 	const { previous, next } = ways;
 	useLayoutEffect(() => {
@@ -350,6 +366,16 @@ function Card({
 						// Every way to the card leads to its heading, and never to an answer.
 						data-agent-spot="request"
 						data-card-heading
+						onFocus={(event) => {
+							// A key has led here from elsewhere. A press on the heading is no way to it.
+							if (
+								!byPointer() &&
+								!event.currentTarget
+									.closest("[data-card]")
+									?.contains(event.relatedTarget)
+							)
+								toStart();
+						}}
 						className="text-base/[19px] font-semibold"
 					>
 						{after && (
@@ -364,7 +390,7 @@ function Card({
 				</div>
 				{subject !== undefined && (
 					<CommandText name={subjectName} ref={command}>
-						<AgentText>{subject}</AgentText>
+						<AgentCommand>{subject}</AgentCommand>
 					</CommandText>
 				)}
 				{change && (
@@ -523,6 +549,22 @@ function Card({
 	);
 }
 
+/** Runs when a part is drawn again that was not: the panel has come back. */
+function useComesBack(part: RefObject<HTMLElement | null>, then: () => void) {
+	useEffect(() => {
+		const el = part.current;
+		if (!el) return;
+		let away = false;
+		const observer = new ResizeObserver(() => {
+			const is = el.getClientRects().length === 0;
+			if (away && !is) then();
+			away = is;
+		});
+		observer.observe(el);
+		return () => observer.disconnect();
+	}, [part, then]);
+}
+
 /** Whether there is more below than what is in sight of a part that scrolls. */
 function useGoesOn(part: RefObject<HTMLElement | null>) {
 	const [is, setIs] = useState(false);
@@ -667,7 +709,8 @@ export function Difference({
 					// biome-ignore lint/suspicious/noArrayIndexKey: the lines of a difference never change
 					key={at}
 					data-sign={/^[+-]/.exec(line)?.[0]}
-					className="block min-h-[1lh] pl-[2ch] -indent-[2ch] data-[sign=-]:text-quiet"
+					style={hang(line.replace(/^[+-]/, " "))}
+					className={cn(HANGS, "min-h-[1lh] data-[sign=-]:text-quiet")}
 				>
 					<AgentText>{line}</AgentText>
 				</span>
