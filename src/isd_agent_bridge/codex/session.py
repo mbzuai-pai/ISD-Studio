@@ -146,7 +146,7 @@ class _Item:
     type: str
     turn_id: str | None
     completed: bool = False
-    approvals: set[str] = field(default_factory=set)  # pending request IDs
+    approvals: set[str] = field(default_factory=set)  # pending requests to run it
     refused: bool = False  # the bridge answered decline or cancel: it will not run
 
     @property
@@ -982,7 +982,7 @@ class CodexSession:
                 self._drop_pending(approval_id)
                 if entry.request.kind in ("command", "file-change"):
                     item = self.items.get(entry.request.item_id or "")
-                    if item is not None:
+                    if item is not None and _asks_to_start(entry.request):
                         item.refused = True
                 self._resolved_event(entry.request, "runtime", "turn-ended", [message])
         self._end_turn(turn_id, status, turn.get("error"), [message])
@@ -1230,7 +1230,7 @@ class CodexSession:
             request, rpc_id, method, params, link
         )
         item = self.items.get(item_id or "")
-        if item is not None:
+        if item is not None and _asks_to_start(request):
             item.approvals.add(request.approval_id)
         self._emit(
             "approval.requested",
@@ -1310,9 +1310,13 @@ class CodexSession:
         result = _result(request.kind, entry.params, reply)
         self._drop_pending(reply.approval_id)
         self._answered.add(str(entry.rpc_id))
-        refused = reply.option in ("deny", "deny-and-stop")
+        refused = (
+            reply.option in ("deny", "deny-and-stop")
+            and request.kind in ("command", "file-change")
+            and _asks_to_start(request)
+        )
         item = self.items.get(request.item_id or "")
-        if item is not None and refused and request.kind in ("command", "file-change"):
+        if item is not None and refused:
             item.refused = True
         server = entry.link.server
         if server is not None and not entry.link.ended:
@@ -1447,7 +1451,7 @@ class CodexSession:
             if entry.request.kind in ("command", "file-change"):
                 cancelled = True
                 item = self.items.get(entry.request.item_id or "")
-                if item is not None:
+                if item is not None and _asks_to_start(entry.request):
                     item.refused = True
             server = entry.link.server
             if server is not None and not entry.link.ended:
@@ -1663,7 +1667,7 @@ class CodexSession:
         marker = self._marker("output-ended", returncode=rc, planned=link.planned)
         for approval_id, entry in list(self.pending.items()):
             item = self.items.get(entry.request.item_id or "")
-            if item is not None:
+            if item is not None and _asks_to_start(entry.request):
                 item.refused = True  # it waited for the person: it never ran
             self._drop_pending(approval_id)
             self._resolved_event(entry.request, "runtime", "turn-ended", marker)
@@ -1901,6 +1905,16 @@ def _title(kind: ApprovalKind, params: Json) -> str:
     if kind == "mcp-elicitation":
         return str(params.get("message") or "An MCP server asks for input")
     return "Codex asks a question"
+
+
+def _asks_to_start(request: ApprovalRequest) -> bool:
+    """Whether its item starts only if the request is allowed.
+
+    A request with ``networkApprovalContext`` is about a host that a command tried to
+    reach, so the command has started: neither leaving the request open nor refusing it
+    means that the command never ran.
+    """
+    return request.detail.get("network") is None
 
 
 def _detail(kind: ApprovalKind, params: Json, item: "_Item | None") -> Json:
