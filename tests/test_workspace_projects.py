@@ -2538,13 +2538,46 @@ def test_a_damaged_copy_is_refused_and_nothing_is_registered(
     database = (copy / ".isd" / "studio.sqlite3").read_bytes()
     with pytest.raises(ProjectError) as refused:
         projects.open(copy)
-    assert refused.value.code == "copy_damaged" and refused.value.folder == copy
-    assert refused.value.name == ("lab" if identity else "lab copy")
+    error = refused.value
+    # With no project.json and no entry, Studio does not know that it is a copy.
+    assert error.code == ("copy_damaged" if identity else "database_damaged")
+    assert error.name == ("lab" if identity else "lab copy") and error.folder == copy
     assert (copy / ".isd" / "studio.sqlite3").read_bytes() == database
     assert project_json(copy).exists() is identity
     assert [entry.folder for entry in projects.entries()] == [original]
     assert read_owner(copy) is None
     assert projects.open(original).owner  # as the message says
+
+
+@pytest.mark.parametrize("where", ["the_original_is_gone", "on_another_computer"])
+def test_a_damaged_database_that_is_new_at_its_path_is_refused(
+    projects: Projects, work: Path, tmp_path: Path, where: str
+) -> None:
+    """Round 2, F3 and N2. The check ran only beside the original, or with no project.json:
+    a torn copy that had been moved, or brought to another computer, opened for writing
+    with no warning and failed at its first read."""
+    original = a_project_with_pages(projects, work)
+    copy = work / "lab copy"
+    shutil.copytree(original, copy)
+    damage(copy)
+    info = read_info(copy)
+    assert info is not None
+    service = projects
+    if where == "the_original_is_gone":
+        shutil.rmtree(original)
+    else:
+        service = Projects(tmp_path / "another-computer", detector=no_hazard)
+    database = (copy / ".isd" / "studio.sqlite3").read_bytes()
+    listed = service.entries()
+    with pytest.raises(ProjectError) as refused:
+        service.open(copy)
+    assert refused.value.code == "database_damaged" and refused.value.folder == copy
+    assert (copy / ".isd" / "studio.sqlite3").read_bytes() == database
+    assert service.entries() == listed and read_owner(copy) is None
+    again = IdentityLock(service.data_dir, info.uuid, copy)
+    again.acquire(port=1)  # the refusal let go of the project's lock
+    again.release()
+    service.close()
 
 
 def set_a_log_aside(

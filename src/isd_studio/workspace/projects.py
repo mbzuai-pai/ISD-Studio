@@ -997,14 +997,21 @@ class Projects:
                     original = (known, info.name if entry is None else entry.name)
                 except OSError as exc:
                     return _Refusal("no_lock_data", str(exc))
-        # A copy, or a database that came here without its project.json. Checked before
+        # A database that is new at this path, to this installation: a copy, one that was
+        # moved or brought from another computer, or one without its project.json. Such a
+        # database may have been copied while it was written, so it is checked before
         # anything is written or registered.
-        if (original is not None or known is None) and damaged(folder):
-            raise ProjectError(
-                "copy_damaged",
-                name=folder.name if original is None else original[1],
-                folder=folder,
-            )
+        try:
+            entry = None if known is None else self.registry.by_uuid(known)
+            arrived = entry is None or not same_folder(entry.folder, folder)
+            if (original is not None or arrived) and damaged(folder):
+                if original is None:  # nothing says that it is a copy of anything
+                    raise ProjectError("database_damaged", folder=folder)
+                raise ProjectError("copy_damaged", name=original[1], folder=folder)
+        except BaseException:
+            if identity is not None:
+                identity.release()
+            raise
         if identity is None:
             try:
                 identity = self._claim(str(uuidlib.uuid4()), folder)

@@ -134,6 +134,9 @@ SENTENCES: Final[dict[str, str]] = {
     "copy_damaged": "{folder} is a copy of '{name}', and its database is damaged, as a copy "
     "made while the project was open can be. Close the original and copy it again. The "
     "original is not affected.",
+    "database_damaged": "The database in {folder} is damaged, so Studio has not added the "
+    "folder. Nothing was changed. If this is a copy, close the original and make the copy "
+    "again. If it is your only one, keep it and restore .isd/studio.sqlite3 from a backup.",
     "store_damaged": "The database in {folder} (.isd/studio.sqlite3) is damaged or is not a "
     "Studio database, so Studio has not opened the project. Nothing was changed. Restore that "
     "file from a backup.",
