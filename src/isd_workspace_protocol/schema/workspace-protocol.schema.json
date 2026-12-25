@@ -39,6 +39,27 @@
       "title": "Actor",
       "type": "object"
     },
+    "ApplyRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "artifact_id": {
+          "type": "integer"
+        },
+        "records": {
+          "items": {
+            "$ref": "#/$defs/SequenceInput"
+          },
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "artifact_id",
+        "records"
+      ],
+      "title": "ApplyRequest",
+      "type": "object"
+    },
     "Artifact": {
       "properties": {
         "id": {
@@ -164,6 +185,81 @@
       "title": "CommandError",
       "type": "object"
     },
+    "CompareRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "job_ids": {
+          "items": {
+            "type": "integer"
+          },
+          "minItems": 2,
+          "type": "array"
+        },
+        "name": {
+          "default": "Held-out comparison",
+          "minLength": 1,
+          "type": "string"
+        },
+        "unit": {
+          "anyOf": [
+            {
+              "enum": [
+                "split",
+                "record",
+                "group"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "seed": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "bootstrap_unit": {
+          "anyOf": [
+            {
+              "enum": [
+                "record",
+                "group"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "bootstrap_seed": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "job_ids"
+      ],
+      "title": "CompareRequest",
+      "type": "object"
+    },
     "Dataset": {
       "properties": {
         "id": {
@@ -240,6 +336,47 @@
       "title": "DatasetRecord",
       "type": "object"
     },
+    "EmbeddingRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "model": {
+          "type": "string"
+        },
+        "records": {
+          "items": {
+            "$ref": "#/$defs/SequenceRecord"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "level": {
+          "default": "both",
+          "enum": [
+            "sequence",
+            "nucleotide",
+            "both"
+          ],
+          "type": "string"
+        },
+        "depth": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "model",
+        "records"
+      ],
+      "title": "EmbeddingRequest",
+      "type": "object"
+    },
     "Experiment": {
       "properties": {
         "id": {
@@ -265,6 +402,64 @@
         "artifacts"
       ],
       "title": "Experiment",
+      "type": "object"
+    },
+    "InspectInput": {
+      "additionalProperties": false,
+      "properties": {
+        "sae": {
+          "type": "string"
+        },
+        "feature": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sequence": {
+          "maxLength": 16384,
+          "type": "string"
+        },
+        "stages": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "attention_layer": {
+          "default": 0,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "attention_head": {
+          "default": 0,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "structure": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "sae",
+        "feature",
+        "sequence"
+      ],
+      "title": "InspectInput",
       "type": "object"
     },
     "Job": {
@@ -418,6 +613,101 @@
         "viewer"
       ],
       "title": "OpenTab",
+      "type": "object"
+    },
+    "PredictionRecord": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sequence": {
+          "maxLength": 16384,
+          "type": "string"
+        },
+        "variants": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Substitution"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "id",
+        "sequence"
+      ],
+      "title": "PredictionRecord",
+      "type": "object"
+    },
+    "PredictionRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "model": {
+          "type": "string"
+        },
+        "workflow": {
+          "type": "string"
+        },
+        "records": {
+          "items": {
+            "$ref": "#/$defs/PredictionRecord"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "seed": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "depth": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "precision": {
+          "anyOf": [
+            {
+              "enum": [
+                "float32",
+                "bfloat16"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "model",
+        "workflow",
+        "records"
+      ],
+      "title": "PredictionRequest",
       "type": "object"
     },
     "Project": {
@@ -715,6 +1005,130 @@
       "title": "SelectionShape",
       "type": "object"
     },
+    "SequenceInput": {
+      "properties": {
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sequence": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "sequence"
+      ],
+      "title": "SequenceInput",
+      "type": "object"
+    },
+    "SequenceRecord": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sequence": {
+          "maxLength": 16384,
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "sequence"
+      ],
+      "title": "SequenceRecord",
+      "type": "object"
+    },
+    "SplitOptions": {
+      "additionalProperties": false,
+      "properties": {
+        "strategy": {
+          "default": "random",
+          "enum": [
+            "random",
+            "group",
+            "similarity",
+            "predefined"
+          ],
+          "type": "string"
+        },
+        "seed": {
+          "default": 42,
+          "type": "integer"
+        },
+        "train_fraction": {
+          "default": 0.7,
+          "type": "number"
+        },
+        "validation_fraction": {
+          "default": 0.15,
+          "type": "number"
+        },
+        "similarity_threshold": {
+          "default": 0.8,
+          "description": "Similarity split: link records whose aligned identity over the shorter sequence is at least this value.",
+          "type": "number"
+        },
+        "kmer_size": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "deprecated": true,
+          "description": "Ignored. Accepted for requests written for Studio 0.5, whose similarity split compared k-mer sets; a similarity split that receives it says so in its warnings."
+        },
+        "similarity_work_limit": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Similarity split in a training job: the most alignment work to accept, in dynamic-programming cells (default 300000000000, about a minute on one fast core). A split whose work is larger is refused before it starts. Raising it accepts a proportionally longer job, which reports its progress and can be cancelled. The split preview always uses the default."
+        }
+      },
+      "title": "SplitOptions",
+      "type": "object"
+    },
+    "Substitution": {
+      "additionalProperties": false,
+      "properties": {
+        "position": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "ref": {
+          "maxLength": 1,
+          "minLength": 1,
+          "type": "string"
+        },
+        "alt": {
+          "maxLength": 1,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "position",
+        "ref",
+        "alt"
+      ],
+      "title": "Substitution",
+      "type": "object"
+    },
     "Target": {
       "additionalProperties": false,
       "description": "A reference in a command: it is being created, so it is checked in full.\n\nA kind, a nesting or a version form that protocol 1 does not have is ``invalid``\nhere, and so is an unknown field, as in the command. Every other reference in the\nprotocol is read, and is checked for spelling only.",
@@ -740,6 +1154,72 @@
         "uri"
       ],
       "title": "Target",
+      "type": "object"
+    },
+    "TrainRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "dataset_id": {
+          "type": "integer"
+        },
+        "model": {
+          "default": "10M-Alpha",
+          "type": "string"
+        },
+        "depth": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "task": {
+          "enum": [
+            "classification",
+            "regression"
+          ],
+          "type": "string"
+        },
+        "architecture": {
+          "default": "linear",
+          "enum": [
+            "linear",
+            "mlp"
+          ],
+          "type": "string"
+        },
+        "split": {
+          "$ref": "#/$defs/SplitOptions"
+        },
+        "epochs": {
+          "default": 50,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "learning_rate": {
+          "default": 0.01,
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "hidden_size": {
+          "default": 32,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "name": {
+          "default": "Custom probe",
+          "type": "string"
+        }
+      },
+      "required": [
+        "dataset_id",
+        "task"
+      ],
+      "title": "TrainRequest",
       "type": "object"
     },
     "WorkspaceSelection": {
