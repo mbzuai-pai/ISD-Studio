@@ -12,6 +12,7 @@ import {
 	CommandList,
 	CommandShortcut,
 } from "@/components/ui/command";
+import { hasGoneOn } from "@/design-system/focus";
 import { formatShortcut } from "@/design-system/shortcuts";
 
 export type PaletteEntry = {
@@ -36,8 +37,11 @@ export function Palette({
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
 	entries: readonly PaletteEntry[];
-	/** It has gone: focus goes back to where the person was, and then what they chose is done. */
-	onClosed: (chosen: PaletteEntry | null) => void;
+	/**
+	 * It has gone: focus goes back to where the person was, unless they have gone on somewhere while it faded, and then what they
+	 * chose is done.
+	 */
+	onClosed: (chosen: PaletteEntry | null, goneOn: boolean) => void;
 }) {
 	const chosen = useRef<PaletteEntry | null>(null);
 	const groups = [...new Set(entries.map((entry) => entry.group))];
@@ -53,7 +57,7 @@ export function Palette({
 				event.preventDefault();
 				const entry = chosen.current;
 				chosen.current = null;
-				onClosed(entry);
+				onClosed(entry, hasGoneOn(event.target));
 			}}
 		>
 			<CommandInput

@@ -38,6 +38,8 @@ export type ShellApi = {
 	toggles: Record<ToggleRegion, ToggleState>;
 	/** Below 868 px, show Canvas or Agent. */
 	setMain: (main: Main) => void;
+	/** Open the agent panel, or show Agent, with focus on what a word told of: `data-agent-spot` in the panel's view. */
+	openAgentAt: (spot: string) => void;
 	/** `Reset layout`: forget what the person set for this project. The palette has it. */
 	resetLayout: () => void;
 	/** Whether the system draws the window's own buttons over the title row. */

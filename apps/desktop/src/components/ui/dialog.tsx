@@ -1,6 +1,7 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import type * as React from "react";
+import { hasGoneOn } from "@/design-system/focus";
 import { cn } from "@/lib/utils";
 
 export const Dialog = DialogPrimitive.Root;
@@ -37,6 +38,7 @@ export function DialogContent({
 	className,
 	children,
 	showClose = true,
+	onCloseAutoFocus,
 	...props
 }: DialogContentProps) {
 	return (
@@ -45,6 +47,10 @@ export function DialogContent({
 			<DialogPrimitive.Content
 				data-slot="dialog-content"
 				aria-modal
+				onCloseAutoFocus={(event) => {
+					onCloseAutoFocus?.(event);
+					if (hasGoneOn(event.target)) event.preventDefault();
+				}}
 				className={cn(
 					"fixed left-1/2 top-[16vh] z-50 grid w-[min(440px,calc(100vw-32px))] -translate-x-1/2 gap-4",
 					"floating rounded-2xl p-5 shadow-pop outline-none",

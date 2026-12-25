@@ -55,6 +55,19 @@ export function focusWithRing(
 }
 
 /**
+ * Whether focus has gone on to something else while a dialog faded: a key or a press took the person there, and the dialog does
+ * not take them back. While it fades its own button still has focus, and once it has gone the page has it.
+ */
+export function hasGoneOn(dialog: EventTarget | null): boolean {
+	const at = document.activeElement;
+	return (
+		at !== null &&
+		at !== document.body &&
+		!(dialog instanceof Node && dialog.contains(at))
+	);
+}
+
+/**
  * Move focus after the person pressed Enter or Space on something (an answer given, a chip removed, a dialog
  * confirmed). It lands on what the document names, a heading or a line of text that does nothing on Enter, never in the
  * message field and never on a button, so that a second press does no harm. Anything else is refused, and so is

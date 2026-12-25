@@ -18,6 +18,7 @@ import {
 test.use({ baseURL: DEV });
 
 const composer = messageField;
+const terminal = (page: Page) => page.getByLabel("Stand-in terminal");
 const palette = (page: Page) =>
 	page.getByLabel("Search commands and resources");
 const tool = (page: Page) =>
@@ -134,6 +135,47 @@ test.describe("the frame's keys and a dialog", () => {
 		await expect(region(page, "dock")).toBeVisible();
 	});
 
+	for (const [what, open] of [
+		[
+			"a dialog",
+			async (page: Page) => {
+				await question(page, "sidebar").click();
+				await expect(safe(page)).toBeFocused();
+			},
+		],
+		[
+			"the palette",
+			async (page: Page) => {
+				await page.keyboard.press(`${MOD}+K`);
+				await expect(palette(page)).toBeFocused();
+			},
+		],
+	] as const)
+		for (const [key, field] of [
+			["L", composer],
+			["J", terminal],
+		] as const)
+			test(`${what} that has closed and still fades takes nobody back from where Mod+${key} leads`, async ({
+				page,
+			}) => {
+				const errors = errorsOf(page);
+				await openShell(page, {
+					width: 1360,
+					height: 860,
+					stored: stored({ dockView: "terminal" }),
+				});
+				await tool(page).focus();
+				await open(page);
+				await page.keyboard.press("Escape");
+				await page.keyboard.press(`${MOD}+${key}`);
+				await expect(field(page)).toBeFocused();
+				await page.keyboard.type("hello there", { delay: 30 });
+				await afterTheLook(page);
+				await expect(field(page)).toBeFocused();
+				await expect(field(page)).toHaveValue("hello there");
+				expect(errors).toEqual([]);
+			});
+
 	test("a popover that is not modal lets them through", async ({ page }) => {
 		await openShell(page, { width: 1360, height: 860 });
 		await page.evaluate(() => {
@@ -145,6 +187,62 @@ test.describe("the frame's keys and a dialog", () => {
 		});
 		await page.keyboard.press(`${MOD}+J`);
 		await expect(region(page, "dock")).toBeVisible();
+	});
+});
+
+test.describe("a key that leads to a place to type closes the sheet that would hold focus back", () => {
+	for (const [width, key, field, closed] of [
+		[960, "J", terminal, {}],
+		[960, "Shift+A", composer, { agentOpen: false }],
+		[735, "Shift+A", composer, {}],
+		[735, "J", terminal, {}],
+		[960, "L", composer, {}],
+	] as const)
+		test(`at ${width}, Mod+${key} from the search in the sidebar's sheet`, async ({
+			page,
+		}) => {
+			const errors = errorsOf(page);
+			await openShell(page, {
+				width,
+				height: 860,
+				stored: stored({ dockView: "terminal", ...closed }),
+			});
+			await page.keyboard.press(`${MOD}+B`);
+			await settle(page);
+			await region(page, "sidebar")
+				.getByRole("button", { name: "Stand-in session, needs you" })
+				.focus();
+			await page.keyboard.press(`${MOD}+${key}`);
+			await expect(field(page)).toBeFocused();
+			await page.keyboard.type("hello there");
+			await afterTheLook(page);
+			await expect(field(page)).toBeFocused();
+			await expect(field(page)).toHaveValue("hello there");
+			await expect(region(page, "sidebar")).toBeHidden();
+			expect(errors).toEqual([]);
+		});
+
+	test("a key that only hides a region leaves the sheet and the person in it", async ({
+		page,
+	}) => {
+		await openShell(page, {
+			width: 960,
+			height: 860,
+			stored: stored({ dockOpen: true }),
+		});
+		await page.keyboard.press(`${MOD}+B`);
+		await settle(page);
+		const row = region(page, "sidebar").getByRole("button", {
+			name: "Stand-in session, needs you",
+		});
+		await row.focus();
+		await page.keyboard.press(`${MOD}+J`);
+		await expect(region(page, "dock")).toBeHidden();
+		await page.keyboard.press(`${MOD}+Shift+A`);
+		await expect(region(page, "agent")).toBeHidden();
+		await afterTheLook(page);
+		await expect(region(page, "sidebar")).toBeVisible();
+		await expect(row).toBeFocused();
 	});
 });
 
@@ -190,9 +288,11 @@ test.describe("a key that goes somewhere while a menu is open closes the menu an
 				await settle(page);
 				await openMenu(page, "sidebar");
 				await page.keyboard.press(`${MOD}+L`);
+				// The menu does not fade: every letter of a fast typist arrives, the first one too.
+				await page.waitForTimeout(25);
+				await page.keyboard.type("here");
 				await expect(page.getByRole("menu")).toHaveCount(0);
 				await expect(composer(page)).toBeFocused();
-				await page.keyboard.type("here");
 				await expect(composer(page)).toHaveValue("here");
 				expect(errors).toEqual([]);
 			});

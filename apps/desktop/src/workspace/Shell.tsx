@@ -153,9 +153,14 @@ const menuWithFocus = () =>
 /** An Escape that the frame sends: it is not a key of the person's. */
 const sent = new WeakSet<Event>();
 
-/** Close a menu as Escape closes it, if it is not closing already. */
+/**
+ * Close a menu as Escape closes it, if it is not closing already. It goes at once and does not fade: it holds focus until it has
+ * gone, and what is typed in the meantime would be lost.
+ */
 function closeMenu(menu: HTMLElement) {
 	if (menu.dataset.state !== "open") return;
+	for (const open of document.querySelectorAll<HTMLElement>('[role="menu"]'))
+		open.style.animation = "none";
 	const event = new KeyboardEvent("keydown", {
 		key: "Escape",
 		bubbles: true,
@@ -474,10 +479,16 @@ export function Shell({
 	const lookSoon = useCallback(() => {
 		const l = look.current;
 		if (l.timer !== 0) return;
-		l.timer = window.setTimeout(() => {
+		const give = () => {
 			l.timer = 0;
 			l.give();
-		}, HAND_BACK);
+		};
+		// A menu that the frame has closed goes at once, and its button has focus a task later or not at all.
+		l.timer = owed.current
+			? window.setTimeout(() => {
+					l.timer = window.setTimeout(give);
+				})
+			: window.setTimeout(give, HAND_BACK);
 	}, []);
 	useEffect(() => {
 		const onIn = (event: FocusEvent) => {
@@ -532,6 +543,8 @@ export function Shell({
 		if (shown.main !== main) {
 			// The dock's and the inspector's sheets are drawn in the canvas and go with it.
 			const inCanvas = sheet === "dock" || sheet === "inspector";
+			// The sidebar's slide-over would hold focus back from the place to type.
+			if (by === "key" && main === "agent") setSheet(null);
 			hiding(inCanvas ? sheet : shown.main);
 			places.main = main;
 			update({ main });
@@ -557,6 +570,8 @@ export function Shell({
 			return openSheet(isSheet, by);
 		}
 		const open = stored[`${region}Open`];
+		// The key leads to a place to type, and a sheet would hold focus back from it: it closes, as it does for Mod+L.
+		if (!open && by === "key" && TYPED_IN.includes(region)) setSheet(null);
 		update({ [`${region}Open`]: !open });
 		if (open) hiding(region);
 		else showing(region, by);
@@ -576,7 +591,7 @@ export function Shell({
 		});
 		if (shown.band === "narrow") openSheet("dock", by);
 	};
-	/** A word in the title row about a session: the agent panel opens at what it told of. */
+	/** A word in the title row or in the composer strip about a session: the agent panel opens at what it told of. */
 	const openAgentAt = (spot: string) => {
 		setSheet(null);
 		if (shown.band === "narrow") showMain("agent", "press");
@@ -603,12 +618,15 @@ export function Shell({
 		if (menuWithFocus() && behind) go(behind, "back", open);
 		else open();
 	};
-	const paletteClosed = (chosen: PaletteEntry | null) => {
+	const paletteClosed = (chosen: PaletteEntry | null, goneOn: boolean) => {
 		const from = beforePalette.current;
 		beforePalette.current = null;
-		// Whoever opened it from the page, or from what is gone, has the canvas.
-		if (drawn(from)) places.goTo(from, { preventScroll: true }, "back");
-		else focusCanvas();
+		// Whoever has gone on while it faded is where they are. Whoever opened it from the page, or from what is gone, has the
+		// canvas.
+		if (!goneOn) {
+			if (drawn(from)) places.goTo(from, { preventScroll: true }, "back");
+			else focusCanvas();
+		}
 		chosen?.onSelect();
 	};
 	/** To the message field, from anywhere. */
@@ -806,6 +824,7 @@ export function Shell({
 		toggle: (region, by = "key") => toggle(region, by),
 		toggles,
 		setMain: (main) => showMain(main, "key"),
+		openAgentAt,
 		resetLayout: reset,
 		windowButtons,
 		inspector: null,
