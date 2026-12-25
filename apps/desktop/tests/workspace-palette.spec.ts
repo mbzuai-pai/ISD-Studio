@@ -68,6 +68,25 @@ test("a command runs after focus is back, so that the region it opens has it", a
 	await entry(page, /^Hide inspector/i).click();
 	await expect(region(page, "inspector")).toBeHidden();
 	await expect(tool(page)).toBeFocused();
+	// The two regions that are opened to type in have the person in them, as with their keys.
+	for (const [words, name] of [
+		["show terminal", "dock"],
+		["hide agent panel", null],
+		["show agent panel", "agent"],
+	] as const) {
+		await openPalette(page);
+		await page.keyboard.type(words);
+		await page.keyboard.press("Enter");
+		await expect(field(page)).toHaveCount(0);
+		if (name)
+			await expect
+				.poll(() =>
+					region(page, name).evaluate((el) =>
+						el.contains(document.activeElement),
+					),
+				)
+				.toBe(true);
+	}
 });
 
 test("a resource opens from it, and the arrows choose", async ({ page }) => {

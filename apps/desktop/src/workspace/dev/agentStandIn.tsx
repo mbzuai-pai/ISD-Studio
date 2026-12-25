@@ -1236,7 +1236,10 @@ export function AgentPanelStandIn({
 	const { turns, requests, at, last, held } = session;
 	const request = requests[at];
 	const count =
-		turns.reduce((n, turn) => n + 1 + turn.parts.length, 0) + (held ? 1 : 0);
+		turns.reduce(
+			(n, turn) => n + 1 + turn.parts.length + (turn.ended ? 1 : 0),
+			0,
+		) + (held ? 1 : 0);
 	const records = last?.parts.filter((part) => part.kind === "record") ?? [];
 	const lastRecord =
 		last?.state === "running" || last?.state === "waiting"

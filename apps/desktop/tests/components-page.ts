@@ -33,6 +33,7 @@ export const sections = [
 	"Turns",
 	"Request card",
 	"Conversation",
+	"Permissions of a session",
 ] as const;
 
 /** Load the gallery and wait until both panels have drawn. The first load of a fresh server can reload once. */
@@ -69,6 +70,8 @@ export type Probe = {
 	fg: string;
 	/** Background colours from the element up to the root, nearest first. */
 	layers: string[];
+	/** How much of it is there: the opacity of the element and of all that it stands in. */
+	shown?: number;
 	size?: number;
 };
 
@@ -79,7 +82,17 @@ export type Probes = { text: Probe[]; graphics: Probe[] };
  * meaning (a glyph, a dot, a selection, an outline). Runs in the page.
  */
 export function probe(root: Locator): Promise<Probes> {
-	return root.evaluate((rootElement) => {
+	return root.evaluate(async (rootElement) => {
+		// What fades in is measured once it is there; a dot that pulses goes on for ever, and counts as it is at its fullest.
+		const forEver = (animation: Animation) =>
+			animation.effect?.getComputedTiming().endTime ===
+			Number.POSITIVE_INFINITY;
+		await Promise.allSettled(
+			document
+				.getAnimations()
+				.filter((animation) => !forEver(animation))
+				.map((animation) => animation.finished),
+		);
 		const clear = (c: string) =>
 			c === "rgba(0, 0, 0, 0)" || c === "transparent";
 		const layersOf = (el: Element | null) => {
@@ -90,12 +103,19 @@ export function probe(root: Locator): Promise<Probes> {
 			}
 			return out;
 		};
+		const shownOf = (el: Element | null) => {
+			let all = 1;
+			for (let e = el; e; e = e.parentElement)
+				if (!e.getAnimations().some(forEver))
+					all *= Number(getComputedStyle(e).opacity);
+			return all;
+		};
 		const visible = (el: Element) => {
 			const s = getComputedStyle(el);
 			return (
 				s.visibility !== "hidden" &&
 				s.display !== "none" &&
-				Number(s.opacity) !== 0 &&
+				shownOf(el) !== 0 &&
 				el.getClientRects().length > 0
 			);
 		};
@@ -106,6 +126,7 @@ export function probe(root: Locator): Promise<Probes> {
 			what: string;
 			fg: string;
 			layers: string[];
+			shown: number;
 			size: number;
 		}[] = [];
 		for (const el of rootElement.querySelectorAll("*")) {
@@ -119,11 +140,17 @@ export function probe(root: Locator): Promise<Probes> {
 				what: name(el),
 				fg: s.color,
 				layers: layersOf(el),
+				shown: shownOf(el),
 				size: Number.parseFloat(s.fontSize),
 			});
 		}
 
-		const graphics: { what: string; fg: string; layers: string[] }[] = [];
+		const graphics: {
+			what: string;
+			fg: string;
+			layers: string[];
+			shown?: number;
+		}[] = [];
 		// Glyphs: Lucide draws them with `currentColor`.
 		for (const el of rootElement.querySelectorAll("svg")) {
 			if (!visible(el)) continue;
@@ -131,6 +158,7 @@ export function probe(root: Locator): Promise<Probes> {
 				what: `glyph in ${name(el.closest("[data-slot], button, [role]") ?? el)}`,
 				fg: getComputedStyle(el).color,
 				layers: layersOf(el.parentElement),
+				shown: shownOf(el),
 			});
 		}
 		// Dots and bars are drawn with their own background.
@@ -183,23 +211,24 @@ export function probe(root: Locator): Promise<Probes> {
 	});
 }
 
-/** The contrast of a colour over the stack of backgrounds a browser reported, nearest first. */
-export function ratio(fg: string, layers: string[]): number {
+/** The contrast of a colour over the stack of backgrounds a browser reported, nearest first. `shown`: how much of it is there. */
+export function ratio(fg: string, layers: string[], shown = 1): number {
 	let ground: Rgb = [255, 255, 255];
 	for (const layer of [...layers].reverse())
 		ground = over(parseColour(layer), ground);
-	return contrast(over(parseColour(fg), ground), ground);
+	const { rgb, alpha } = parseColour(fg);
+	return contrast(over({ rgb, alpha: alpha * shown }, ground), ground);
 }
 
 /** What fails: each probe under its minimum, with the figure, so that a failure names the thing. */
 export function failures(probes: Probes, words = 4.5, marks = 3): string[] {
 	const out: string[] = [];
 	for (const p of probes.text) {
-		const r = ratio(p.fg, p.layers);
+		const r = ratio(p.fg, p.layers, p.shown);
 		if (r < words) out.push(`${p.what}: ${r.toFixed(2)}:1, needs ${words}`);
 	}
 	for (const p of probes.graphics) {
-		const r = ratio(p.fg, p.layers);
+		const r = ratio(p.fg, p.layers, p.shown);
 		if (r < marks) out.push(`${p.what}: ${r.toFixed(2)}:1, needs ${marks}`);
 	}
 	return out;

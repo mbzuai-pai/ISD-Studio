@@ -332,6 +332,7 @@ function SessionHead() {
 	return (
 		<button
 			type="button"
+			onClick={leadsOut("Sessions", "the list of sessions opens here")}
 			className="focus-inside flex min-h-8 min-w-0 items-center rounded-md px-2 text-base font-medium hover:bg-fill"
 		>
 			<span className="truncate">Stand-in session</span>

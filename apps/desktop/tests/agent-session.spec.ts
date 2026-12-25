@@ -458,8 +458,9 @@ test.describe("nothing that can be pressed does nothing", () => {
 					Math.round(el.scrollTop),
 				),
 				document.body.dataset.standInAction,
-				// Where the press leads, if that is all it does.
-				document.activeElement?.closest("button, [role=menuitem]")
+				// Where the press leads, if that is all it does. A button that keeps the focus of its press leads nowhere.
+				document.activeElement?.closest("body, button, [role=menuitem]")
+					?.tagName === "BUTTON" || document.activeElement === document.body
 					? ""
 					: document.activeElement?.outerHTML.slice(0, 80),
 			]);
@@ -646,9 +647,15 @@ test.describe("Latest", () => {
 		await settle(page);
 		expect(await top()).toBe(at);
 		// The person scrolls to the end with it in focus: it is not taken from under them.
-		await turns(page).evaluate((el) => {
-			el.scrollTop = el.scrollHeight;
-		});
+		await turns(page).hover();
+		await page.mouse.wheel(0, 2000);
+		await expect
+			.poll(() =>
+				turns(page).evaluate(
+					(el) => el.scrollHeight - el.clientHeight - el.scrollTop,
+				),
+			)
+			.toBeLessThanOrEqual(1);
 		await settle(page);
 		await expect(latest(page)).toBeFocused();
 		await messageField(page).focus();
@@ -772,7 +779,7 @@ test.describe("what is told without going there", () => {
 			.toEqual([
 				"Codex asks to run pip install umap-learn==0.5.7. Press F6 to go to it.",
 				"Message held",
-				expect.stringMatching(/^Codex asks to run python .*embed\.py/),
+				"Codex asks to run python analysis/embed.py …",
 				"Done",
 			]);
 		// There is one such region, and it is not in the panel, which can be closed.

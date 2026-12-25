@@ -83,6 +83,44 @@ test.describe("the composer", () => {
 		await expect(field).toBeFocused();
 	});
 
+	test("where Mod+Enter is the key that sends, Enter does not, and Mod+Enter does", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, agent: "finished" });
+		// The setting comes with B04: until then the rule itself is asked, as the development server serves it.
+		const sent = await page.evaluate(async () => {
+			const at = "/src/design-system/components/Composer.tsx";
+			const { sends } = await import(/* @vite-ignore */ at);
+			const press = (init: KeyboardEventInit, sendKey: string) => {
+				const nativeEvent = new KeyboardEvent("keydown", {
+					key: "Enter",
+					...init,
+				});
+				return sends(
+					{
+						key: "Enter",
+						shiftKey: nativeEvent.shiftKey,
+						altKey: nativeEvent.altKey,
+						metaKey: nativeEvent.metaKey,
+						ctrlKey: nativeEvent.ctrlKey,
+						keyCode: 13,
+						defaultPrevented: false,
+						nativeEvent,
+					},
+					sendKey,
+				);
+			};
+			return [
+				press({}, "Mod+Enter"),
+				press({ metaKey: true }, "Mod+Enter"),
+				press({ ctrlKey: true }, "Mod+Enter"),
+				press({}, "Enter"),
+				press({ shiftKey: true }, "Enter"),
+			];
+		});
+		expect(sent).toEqual([false, true, true, true, false]);
+	});
+
 	test("Mod+Enter sends too", async ({ page }) => {
 		await openShell(page, { ...WIDE, agent: "finished" });
 		await messageField(page).fill("three");
@@ -460,6 +498,7 @@ test.describe("a request", () => {
 					s.color,
 					s.fontWeight,
 					s.boxShadow,
+					s.textDecorationLine,
 				].join(" ");
 			}),
 		);
@@ -922,6 +961,65 @@ test.describe("the turns", () => {
 		await ended();
 		await expect(latest(page)).toBeVisible();
 		expect(Math.abs((await boxOf(line)).y - at)).toBeLessThanOrEqual(1);
+	});
+
+	test("a press on a line of the turns stops it too: what comes then is counted, and the line keeps its place", async ({
+		page,
+	}) => {
+		await openShell(page, { width: 1360, height: 700, agent: "working" });
+		expect(await fromEnd(page)).toBeLessThanOrEqual(1);
+		const pressed = line(page, 1);
+		await pressed.click();
+		await expect(pressed).toHaveAttribute("aria-expanded", "true");
+		const at = (await boxOf(pressed)).y;
+		// The group has opened downwards, and the end is out of sight: that is said before anything has come.
+		await expect(latest(page)).toHaveText("Latest");
+		await page.evaluate(() => window.shellDev?.end("failed"));
+		await expect(latest(page)).toHaveText("Latest · 1 new");
+		await settle(page);
+		expect(Math.abs((await boxOf(pressed)).y - at)).toBeLessThanOrEqual(1);
+	});
+
+	test("Latest counts what has come since the person went up, and nothing else", async ({
+		page,
+	}) => {
+		await openShell(page, WIDE);
+		await turns(page).hover();
+		await page.mouse.wheel(0, -200);
+		await expect(latest(page)).toHaveText("Latest");
+		await messageField(page).fill("Then label the families");
+		await messageField(page).evaluate((el) =>
+			el.dispatchEvent(
+				new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+			),
+		);
+		await expect(latest(page)).toHaveText("Latest · 1 new");
+	});
+
+	test("when the line that is being read goes, because its group folds, the group's line is in view", async ({
+		page,
+	}) => {
+		await openShell(page, { width: 1360, height: 700, agent: "finished" });
+		const group = slot(page, "activity-group").nth(1);
+		const head = group.getByRole("button").first();
+		await head.click();
+		await expect(head).toHaveAttribute("aria-expanded", "true");
+		await settle(page);
+		// Its last row at the top of what is in sight, and its own line above that.
+		await turns(page).evaluate((el) => {
+			const rows = el
+				.querySelectorAll("[data-slot=activity-group]")[1]
+				.querySelectorAll("[data-slot=activity-row]");
+			el.scrollTop +=
+				rows[rows.length - 1].getBoundingClientRect().top -
+				el.getBoundingClientRect().top -
+				4;
+		});
+		await settle(page);
+		await expect(head).not.toBeInViewport();
+		await head.evaluate((el: HTMLElement) => el.click());
+		await expect(head).toHaveAttribute("aria-expanded", "false");
+		await expect(head).toBeInViewport({ ratio: 1 });
 	});
 
 	test("what is being read keeps its place when a line above it opens or folds", async ({

@@ -161,14 +161,22 @@ export function Conversation({
 		const { el: row, top, group } = kept.current;
 		const at = (what: Element) =>
 			what.getBoundingClientRect().top - el.getBoundingClientRect().top;
-		if (row.isConnected && row.getClientRects().length > 0) {
+		// A group that folds takes its time over it, and its rows are there until the end: they are gone from the moment it folds.
+		const isThere =
+			row.isConnected &&
+			row.getClientRects().length > 0 &&
+			row.closest('[data-state="closed"]') === null;
+		if (isThere) {
 			const moved = at(row) - top;
 			if (Math.abs(moved) < 0.5) return;
 			el.scrollTop += moved;
-		} else if (group?.isConnected)
+		} else if (group?.isConnected) {
 			el.scrollTop += Math.min(0, at(group) - AT_END);
+			// From here on that is what is read.
+			keep();
+		}
 		own.current = el.scrollTop;
-	}, [scroller, follow]);
+	}, [scroller, follow, keep]);
 
 	/** Try each way in its order, and stay with the first that fits. */
 	const fit = useCallback(() => {
@@ -288,7 +296,10 @@ export function Conversation({
 				changed ||= sizes.current.get(target) !== size;
 				sizes.current.set(target, size);
 			}
-			if (changed) fit();
+			if (!changed) return;
+			fit();
+			// What opens or comes below what is read takes the end out of sight, and what folds brings it back.
+			offerLatest();
 		});
 		for (const el of watched) if (el) observer.observe(el);
 		return () => observer.disconnect();
@@ -349,11 +360,13 @@ export function Conversation({
 		setBehind(null);
 	};
 	const added = behind ? count - behind.since : 0;
+	/** The button is there while the end is out of sight. It is not taken from under the person: it goes when focus has left it. */
+	const offerLatest = () => {
+		if (latestButton.current?.matches(":focus")) return;
+		setAway(!following.current && !atEnd());
+	};
 	// biome-ignore lint/correctness/useExhaustiveDependencies: whether the end is in view changes with what there is to read
-	useLayoutEffect(() => {
-		if (latestButton.current?.matches(":focus") && behind !== null) return;
-		setAway(behind !== null && !atEnd());
-	}, [behind, count, atEnd]);
+	useLayoutEffect(offerLatest, [behind, count, atEnd]);
 
 	return (
 		<div

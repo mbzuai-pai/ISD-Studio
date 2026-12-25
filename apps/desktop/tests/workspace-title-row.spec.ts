@@ -306,6 +306,12 @@ test("No limits is in sight at every width, with the agent panel open and closed
 			await expect(words, `${width}`).toBeInViewport({ ratio: 1 });
 			await expect(words).toContainText("No limits");
 			await expect(words.locator("svg")).toBeVisible();
+			// In words, and not for a screen reader alone, wherever the row has room for them.
+			if (width >= 640)
+				expect(
+					(await words.getByText("No limits").first().boundingBox())?.width,
+					`${width}`,
+				).toBeGreaterThan(40);
 		}
 	}
 });

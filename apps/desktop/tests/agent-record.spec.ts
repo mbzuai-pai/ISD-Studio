@@ -168,15 +168,24 @@ test.describe("the record of a turn", () => {
 		await ran.getByRole("button").first().click();
 		const text = ran.locator('[data-slot="activity-text"]').last();
 		expect(await text.evaluate((el) => el.textContent)).toBe(asked);
-		// The breaks are drawn, and nothing of it is cut.
+		// The breaks are drawn: after each of them the text goes on at the left. And nothing of it is cut.
 		const drawn = await text.evaluate((el) => {
-			const line = Number.parseFloat(getComputedStyle(el).lineHeight);
-			return {
-				lines: Math.round(el.getBoundingClientRect().height / line),
-				cut: el.scrollHeight > el.clientHeight + 1,
-			};
+			const left = el.getBoundingClientRect().left;
+			const starts: number[] = [];
+			const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+			for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+				const words = node.textContent ?? "";
+				for (const { index } of words.matchAll(/\n(?=\S)/g)) {
+					const range = document.createRange();
+					range.setStart(node, index + 1);
+					range.setEnd(node, index + 2);
+					starts.push(Math.round(range.getBoundingClientRect().left - left));
+				}
+			}
+			return { starts, cut: el.scrollHeight > el.clientHeight + 1 };
 		});
-		expect(drawn.lines).toBeGreaterThanOrEqual(asked.split("\n").length);
+		expect(drawn.starts.length).toBeGreaterThan(5);
+		expect(new Set(drawn.starts)).toEqual(new Set([0]));
 		expect(drawn.cut).toBe(false);
 	});
 
@@ -268,6 +277,9 @@ test.describe("the record of a turn", () => {
 		await expect(summary(page)).toContainText(
 			"1 min 52 s: worked 1 min 12 s, waited for you 40 s",
 		);
+		expect(await summary(page).locator("li").count()).toBeGreaterThan(3);
+		for (const line of await summary(page).locator("li").all())
+			await expect(line).toBeVisible();
 		await expect(
 			summary(page).getByRole("button", { name: /^Undo/ }),
 		).toHaveText("Undo…");

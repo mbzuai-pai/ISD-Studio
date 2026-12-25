@@ -80,6 +80,12 @@ test.describe("a dialog opened from a sheet has the keyboard", () => {
 				await afterTheLook(page);
 				await expect(safe(page)).toBeFocused();
 				expect(await hasRing(page)).toBe(true);
+				// The frame's keys wait: Settings does not open behind the question.
+				await page.keyboard.press(`${MOD}+,`);
+				await expect(page.locator("body")).not.toHaveAttribute(
+					"data-stand-in-action",
+				);
+				await expect(safe(page)).toBeFocused();
 				// Tab goes round in the dialog and not in the sheet behind it.
 				for (const button of ["Go on", "Keep it", "Go on"]) {
 					await page.keyboard.press("Tab");

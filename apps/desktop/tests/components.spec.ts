@@ -339,6 +339,21 @@ for (const { theme, name } of themes) {
 	});
 }
 
+test("an answer that a request does not take is not offered: a line says why in its place", async ({
+	page,
+}) => {
+	await openGallery(page);
+	const card = section(page, "Dark theme", "Request card")
+		.locator('[data-slot="request-card"]')
+		.filter({ hasText: "asks to install a package" });
+	await expect(
+		card.getByRole("group", { name: "Answers" }).getByRole("button"),
+	).toHaveText(["Allow once", "Deny…", "Deny and stop"]);
+	await expect(card).toContainText(
+		"Codex does not let this command be allowed for longer.",
+	);
+});
+
 test.describe("names and sizes", () => {
 	for (const { name } of themes) {
 		test(`every control and mark has a name that says who and what (${name})`, async ({
