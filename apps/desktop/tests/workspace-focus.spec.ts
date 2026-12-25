@@ -715,7 +715,8 @@ test.describe("where focus stays and where it lands", () => {
 		await page.keyboard.press("F6");
 		await page.keyboard.press("Escape");
 		await expect(region(page, "dock")).toBeHidden();
-		await expectFocusOnItself(page, "canvas");
+		// Whoever pressed its button and was nowhere in particular goes back to the button.
+		await expect(toggle(page, "dock").first()).toBeFocused();
 	});
 
 	test("a sheet that closes gives focus back to what opened it, without scrolling the viewer that holds it", async ({

@@ -487,19 +487,24 @@ export type Region =
 	| "titlerow"
 	| "sidebar"
 	| "canvas"
+	/** The composer in one row at the canvas's foot, below 868 px. */
+	| "strip"
 	| "inspector"
 	| "dock"
 	| "agent";
 
 /**
  * The regions F6 visits, in reading order: title row, sidebar, canvas, inspector, lower panel, agent panel. A region that is
- * closed, or a sheet that is shut, is no stop.
+ * closed, or a sheet that is shut, is no stop. Below 868 px the canvas has the agent's strip at its foot, which is one.
  */
 export function f6Order(shown: ShownLayout): Region[] {
 	const there = (placement: Placement) => placement === "docked";
 	const order: Region[] = ["titlerow"];
 	if (there(shown.sidebar.placement)) order.push("sidebar");
-	if (!shown.canvas.hidden) order.push("canvas");
+	if (!shown.canvas.hidden) {
+		order.push("canvas");
+		if (shown.band === "narrow") order.push("strip");
+	}
 	if (there(shown.inspector.placement)) order.push("inspector");
 	if (there(shown.dock.placement)) order.push("dock");
 	if (there(shown.agent.placement)) order.push("agent");

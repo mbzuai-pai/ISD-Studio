@@ -182,6 +182,8 @@ type Landing = {
 	 */
 	how: "back" | "last" | "start" | "opened" | "spot";
 	region: string;
+	/** The region was a sheet, and has been closed. */
+	sheet?: true;
 	spot?: string;
 };
 
@@ -190,7 +192,20 @@ const AGENT_SPOT: Record<AgentStatus, string> = {
 	"needs-you": "request",
 	working: "live",
 	finished: "answer",
+	failed: "answer",
+	stopped: "answer",
 };
+
+const isRegion = (el: Focusable) =>
+	el instanceof HTMLElement && el.dataset.region !== undefined;
+
+/** What `F6` stops at in the strip: "Show" of the request that waits, then the message field. */
+const stripStops = (strip: HTMLElement) =>
+	[
+		...strip.querySelectorAll<HTMLElement>(
+			"[data-shows-request], [data-initial-focus]",
+		),
+	].filter(drawn);
 
 /** The regions that are opened to type in: their key takes the person there. */
 const TYPED_IN: readonly string[] = ["dock", "agent"];
@@ -414,8 +429,13 @@ export function Shell({
 		else if (by === "key" && TYPED_IN.includes(region))
 			setLand({ how: "start", region });
 	};
+	/** The sheet was opened by a press on its toggle or on a word of the title row, and that had focus, if it had. */
+	const sheetOpener = useRef<{ focused: Focusable | null } | null>(null);
 	/** A sheet holds focus, whoever opened it. */
 	const openSheet = (name: SheetName, by: By) => {
+		const at = activeControl();
+		sheetOpener.current =
+			by === "press" ? { focused: at && isToggle(at) ? at : null } : null;
 		setSheet(name);
 		setLand({ how: "last", region: name });
 		showing(name, by);
@@ -424,7 +444,7 @@ export function Shell({
 		if (!sheet) return;
 		places.leave(sheet);
 		setSheet(null);
-		setLand({ how: "back", region: sheet });
+		setLand({ how: "back", region: sheet, sheet: true });
 	};
 	const focusCanvas = () => {
 		const main = [element("canvas"), element("agent")].find(drawn);
@@ -436,8 +456,19 @@ export function Shell({
 		if (land === null) return;
 		setLand(null);
 		if (land.how === "back") {
+			const opener = land.sheet ? sheetOpener.current : null;
+			sheetOpener.current = null;
 			const from = comingBackTo(places.before(land.region));
-			if (from) go(from, "back");
+			// Whoever opened a sheet from its button with the keyboard was on that button. Whoever pressed it with the pointer goes
+			// back to what they were at; and if that was nothing in particular, to the button, rather than to a whole region.
+			const button =
+				opener && (!from || isRegion(from))
+					? root.current?.querySelector<HTMLElement>(
+							`[data-toggle="${land.region}"]`,
+						)
+					: null;
+			const to = [opener?.focused, button, from].find(drawn);
+			if (to) go(to, "back");
 			else focusCanvas();
 			return;
 		}
@@ -649,8 +680,13 @@ export function Shell({
 	};
 
 	// F6 and Shift+F6 go through the visible regions; the toggles' keys reach Studio from anywhere.
-	const focusRegion = (region: Region) => {
+	const focusRegion = (region: Region, backwards: boolean) => {
 		const el = element(region);
+		// The strip has two places: "Show" of the request that waits, then the message field.
+		if (el && region === "strip") {
+			const [first, ...rest] = stripStops(el);
+			if (first) return go(backwards ? (rest.at(-1) ?? first) : first);
+		}
 		// A request that waits is what the person comes for: its heading, never an answer (workspace interaction, section 4).
 		const asks = el?.querySelector<HTMLElement>(
 			`[data-agent-spot~="${AGENT_SPOT["needs-you"]}"]`,
@@ -699,7 +735,17 @@ export function Shell({
 			// The order is what can take focus, not what is stored: a region with no element (the inspector, with no viewer
 			// open to draw it in) is not a stop, or F6 would stay where it is.
 			const order = f6Order(shown).filter((region) => element(region));
-			focusRegion(nextRegion(order, from, key.id === "region.previous"));
+			const backwards = key.id === "region.previous";
+			const strip = from === "strip" ? element(from) : null;
+			if (strip && at) {
+				const stops = stripStops(strip);
+				const here = at instanceof HTMLElement ? stops.indexOf(at) : -1;
+				const next = backwards
+					? stops[(here === -1 ? stops.length : here) - 1]
+					: stops[here + 1];
+				if (next && (here !== -1 || backwards)) return go(next);
+			}
+			focusRegion(nextRegion(order, from, backwards), backwards);
 			return;
 		}
 		// A region that nothing has registered a view for has no key.
@@ -1209,16 +1255,19 @@ export function Shell({
 										dockDocked && DIVIDER_ROOM,
 									)}
 								>
+									<h2 className="sr-only">Canvas</h2>
 									<div className="flex min-h-0 min-w-0 flex-1 flex-col">
 										{canvas}
 									</div>
 									{narrow && composerStrip && (
-										<div
+										<section
+											data-region="strip"
 											data-slot="composer-strip"
-											className="shrink-0 px-3 pb-3"
+											aria-label="Message to the agent"
+											className="focus-inside shrink-0 px-3 pb-3"
 										>
 											{composerStrip}
-										</div>
+										</section>
 									)}
 								</main>
 								{dockEl}

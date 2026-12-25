@@ -27,7 +27,7 @@ export type OpenOptions = {
 	/** The regions that have a view; all of them when left out. */
 	hosted?: Hosted[];
 	/** What the agent is doing; it waits for the person when left out. */
-	agent?: "needs-you" | "working" | "finished" | "failed" | "idle";
+	agent?: "needs-you" | "working" | "finished" | "failed" | "stopped" | "idle";
 	/** What waits while the agent waits for the person: two requests at once, a long one, or one that hides what it does. */
 	requests?: 2 | "long" | "hiding";
 	/** How many jobs run; two when left out. */
@@ -181,7 +181,9 @@ export type RegionName =
 	| "canvas"
 	| "inspector"
 	| "dock"
-	| "agent";
+	| "agent"
+	/** The message to the agent at the canvas's foot, below 868 px. */
+	| "strip";
 
 export const region = (page: Page, name: RegionName): Locator =>
 	page.locator(`[data-region="${name}"]`);

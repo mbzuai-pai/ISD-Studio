@@ -497,7 +497,8 @@ test.describe("F6", () => {
 			"canvas",
 		]);
 		// Below 868 the one main region that shows.
-		expect(f6Order(at(720, 800))).toEqual(["titlerow", "canvas"]);
+		// There the agent's strip at the canvas's foot is a stop of its own.
+		expect(f6Order(at(720, 800))).toEqual(["titlerow", "canvas", "strip"]);
 		expect(f6Order(at(700, 800, { main: "agent" }))).toEqual([
 			"titlerow",
 			"agent",

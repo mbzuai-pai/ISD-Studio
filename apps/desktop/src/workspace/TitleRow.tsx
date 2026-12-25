@@ -2,7 +2,7 @@
 // sidebar, the canvas and the agent panel, and what stands at its two ends lies over theirs. The sidebar's toggle follows the
 // window's own buttons, and the controls at the right end stand still, whatever is open: both places never change, and what is
 // beside them leaves exactly the room they take. Below 868 px it is a row on the floor, with the Canvas | Agent switch in it.
-import { ListChecks, TriangleAlert } from "lucide-react";
+import { CircleX, ListChecks, Square, TriangleAlert } from "lucide-react";
 import { type ReactNode, useId, useLayoutEffect, useRef } from "react";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
@@ -15,8 +15,16 @@ import {
 } from "./layout";
 import { keepFocus, ToggleButton, type ToggleState } from "./ToggleButton";
 
-/** What an agent is doing while its panel is closed: it asks for something, it is at work, or its answer has not been seen. */
-export type AgentStatus = "needs-you" | "working" | "finished";
+/**
+ * What an agent is doing while its panel is closed: it asks for something, it is at work, or its turn has ended and has not been
+ * seen. A turn that failed or was stopped has not finished, and says so.
+ */
+export type AgentStatus =
+	| "needs-you"
+	| "working"
+	| "finished"
+	| "failed"
+	| "stopped";
 
 export type TitleRowProps = {
 	shown: ShownLayout;
@@ -136,6 +144,8 @@ const agentWords: Record<AgentStatus, string> = {
 	"needs-you": "Agent needs you",
 	working: "Agent working",
 	finished: "Agent finished",
+	failed: "Agent failed",
+	stopped: "Agent stopped",
 };
 
 /** The agent's state, while its panel is closed. Pressing it opens the panel and goes to the request, the live line or the answer. */
@@ -151,13 +161,26 @@ export function AgentState({
 			data-slot="agent-state"
 			opens="agent"
 			onPress={onPress}
-			className="font-medium text-agent"
+			className={cn(
+				"font-medium",
+				status === "failed"
+					? "text-danger"
+					: status === "stopped"
+						? "text-word-2"
+						: "text-agent",
+			)}
 		>
-			<Dot
-				className={
-					status === "working" ? "motion-safe:animate-pulse-dot" : undefined
-				}
-			/>
+			{status === "failed" ? (
+				<CircleX aria-hidden className="size-3.5 shrink-0" />
+			) : status === "stopped" ? (
+				<Square aria-hidden className="size-3 shrink-0 fill-current" />
+			) : (
+				<Dot
+					className={
+						status === "working" ? "motion-safe:animate-pulse-dot" : undefined
+					}
+				/>
+			)}
 			{agentWords[status]}
 		</TitleWord>
 	);

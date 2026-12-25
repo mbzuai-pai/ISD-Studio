@@ -374,7 +374,7 @@ test.describe("F6 and Shift+F6", () => {
 			expect(await visit(page, 3)).toEqual(
 				width === 1000
 					? ["titlerow", "canvas", "agent"]
-					: ["titlerow", "canvas", "titlerow"],
+					: ["titlerow", "canvas", "strip"],
 			);
 		});
 	}
@@ -777,13 +777,12 @@ test.describe("below 868: one main region at a time", () => {
 		["inspector", "Inspector"],
 		["dock", "Lower panel"],
 	] as const) {
-		test(`${name}: a sheet that takes focus, closes on Escape and returns focus to where the person was, which is never its toggle`, async ({
+		test(`${name}: a sheet that takes focus, closes on Escape and gives focus back: to its toggle for a person who had focus there, else to where the person was`, async ({
 			page,
 		}) => {
 			await openShell(page, sizes);
 			const opener = toggle(page, name);
 			const tool = page.getByRole("button", { name: "Stand-in tool" });
-			await tool.focus();
 			await opener.focus();
 			await page.keyboard.press("Enter");
 			await expect(sheet(page, label)).toBeVisible();
@@ -799,8 +798,10 @@ test.describe("below 868: one main region at a time", () => {
 			expect(await widthOf(page, "canvas")).toBe(780);
 			await page.keyboard.press("Escape");
 			await expect(sheet(page, label)).toBeHidden();
-			await expect(tool).toBeFocused();
+			await expect(opener).toBeFocused();
 			await expect(opener).toHaveAttribute("aria-pressed", "false");
+			// A press with the mouse takes nobody from where they are: there the focus goes back.
+			await tool.focus();
 			// The sheet's own close button does the same; the sidebar's has none, and the toggle that stays over it does.
 			await opener.click();
 			await expect(sheet(page, label)).toBeVisible();

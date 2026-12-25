@@ -168,7 +168,11 @@ export function RegionHeader({
 							{head}
 						</h2>
 					) : (
-						head
+						<>
+							{/* The control that stands here names what the view shows, and not the region. The sidebar has none: its sections are its headings. */}
+							{head !== undefined && <h2 className="sr-only">{name}</h2>}
+							{head}
+						</>
 					)}
 				</div>
 			)}

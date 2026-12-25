@@ -105,7 +105,7 @@ export function createPlaces() {
 			onPage = false;
 			hadIn = region;
 			if (region === "agent") main = "agent";
-			else if (["canvas", "inspector", "dock"].includes(region))
+			else if (["canvas", "strip", "inspector", "dock"].includes(region))
 				main = "canvas";
 			const home = homeOf(target);
 			if (!isToggle(home)) {
