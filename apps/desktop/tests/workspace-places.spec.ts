@@ -3,6 +3,7 @@
 // whole text has to be there.
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
+	actAs,
 	DEV,
 	layoutKey,
 	MOD,
@@ -78,12 +79,14 @@ test.describe("hiding a region and showing it again", () => {
 			test(`${name}, by ${how}: the person types on where they were, in the middle of a word`, async ({
 				page,
 			}) => {
+				// The dock's place to type is a terminal, where only Command is Studio's.
+				const mod = name === "dock" ? await actAs(page, "mac") : MOD;
 				await openShell(page, { ...WIDE, stored: allOpen });
 				const { key, field } = FIELDS[name];
 				const at = await field(page);
 				const press = () =>
 					how === "its key"
-						? page.keyboard.press(`${MOD}+${key}`)
+						? page.keyboard.press(`${mod}+${key}`)
 						: toggle(page, name).click();
 				await tool(page).focus();
 				await at.focus();
@@ -228,6 +231,7 @@ test.describe("hiding a region and showing it again", () => {
 	test("at 735, from one sheet to the other and back, the last one that closes leads back to the control the person came from", async ({
 		page,
 	}) => {
+		const mod = await actAs(page, "mac");
 		await openShell(page, {
 			width: 735,
 			height: 860,
@@ -236,14 +240,14 @@ test.describe("hiding a region and showing it again", () => {
 			},
 		});
 		await tool(page).focus();
-		await page.keyboard.press(`${MOD}+J`);
+		await page.keyboard.press(`${mod}+J`);
 		await expect(terminal(page)).toBeFocused();
-		await page.keyboard.press(`${MOD}+B`);
+		await page.keyboard.press(`${mod}+B`);
 		await expect(region(page, "sidebar")).toBeVisible();
 		await expect(region(page, "dock")).toBeHidden();
-		await page.keyboard.press(`${MOD}+J`);
+		await page.keyboard.press(`${mod}+J`);
 		await expect(terminal(page)).toBeFocused();
-		await page.keyboard.press(`${MOD}+J`);
+		await page.keyboard.press(`${mod}+J`);
 		await expect(region(page, "dock")).toBeHidden();
 		await expect(tool(page)).toBeFocused();
 	});
@@ -400,6 +404,7 @@ test.describe("showing a region the person was not in", () => {
 		test(`at ${width}, Mod+J goes into the dock's open tab and Mod+Shift+A into the message field`, async ({
 			page,
 		}) => {
+			const mod = await actAs(page, "mac");
 			await openShell(page, {
 				width,
 				height,
@@ -412,13 +417,13 @@ test.describe("showing a region the person was not in", () => {
 				},
 			});
 			await tool(page).focus();
-			await page.keyboard.press(`${MOD}+J`);
+			await page.keyboard.press(`${mod}+J`);
 			await expect(terminal(page)).toBeFocused();
-			await page.keyboard.press(`${MOD}+J`);
+			await page.keyboard.press(`${mod}+J`);
 			await expect(tool(page)).toBeFocused();
-			await page.keyboard.press(`${MOD}+Shift+A`);
+			await page.keyboard.press(`${mod}+Shift+A`);
 			await expect(composer(page)).toBeFocused();
-			await page.keyboard.press(`${MOD}+Shift+A`);
+			await page.keyboard.press(`${mod}+Shift+A`);
 			await expect(tool(page)).toBeFocused();
 		});
 
@@ -668,13 +673,19 @@ test.describe("the keys that go to a place", () => {
 		await editor.focus();
 		await page.keyboard.press(`${MOD}+L`);
 		await expect(composer(page)).toBeFocused();
-		// A terminal clears itself with Ctrl+L; Command+L is Studio's.
-		await terminal(page).focus();
-		await page.keyboard.press(`${MOD}+L`);
-		if (await page.evaluate(() => /Mac/.test(navigator.platform)))
-			await expect(composer(page)).toBeFocused();
-		else await expect(terminal(page)).toBeFocused();
 	});
+
+	for (const system of ["mac", "other"] as const)
+		test(`Mod+L in a terminal, ${system === "mac" ? "on macOS: Command+L is Studio's" : "on Windows and Linux: Ctrl+L is the terminal's, which clears itself with it"}`, async ({
+			page,
+		}) => {
+			const mod = await actAs(page, system);
+			await openShell(page, { ...WIDE, stored: allOpen });
+			await terminal(page).focus();
+			await page.keyboard.press(`${mod}+L`);
+			const goes = system === "mac" ? composer(page) : terminal(page);
+			await expect(goes).toBeFocused();
+		});
 
 	test("Mod+L below 868 px: from Canvas, and out of a sheet", async ({
 		page,
