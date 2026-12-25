@@ -41,6 +41,8 @@ declare global {
 			show: (region: ViewRegion) => void;
 			/** Another request comes while one waits. */
 			ask: () => void;
+			/** The request that waits asks for another command under the same id, or for the same one in another folder. */
+			askInstead: (where?: string) => void;
 			/** The turn that runs ends, and not as Done. */
 			end: (how: "failed" | "interrupted") => void;
 			/** The runtime takes back the request that is shown, and another one waits. */
@@ -119,7 +121,10 @@ export function ShellPage() {
 			: (asked.split(",").filter(Boolean) as ViewRegion[]);
 	});
 	const [announcer, say] = useAnnouncer();
-	const dev = useRef<Pick<Session, "askMore" | "end" | "withdrawFirst">>(null);
+	const dev =
+		useRef<Pick<Session, "askMore" | "askInstead" | "end" | "withdrawFirst">>(
+			null,
+		);
 	useEffect(() => {
 		const undo = new Map<ViewRegion, () => void>();
 		const show = (region: ViewRegion) => {
@@ -135,6 +140,7 @@ export function ShellPage() {
 			hide,
 			show,
 			ask: () => dev.current?.askMore(),
+			askInstead: (where) => dev.current?.askInstead(where),
 			end: (how) => dev.current?.end(how),
 			withdraw: () => dev.current?.withdrawFirst(),
 		};

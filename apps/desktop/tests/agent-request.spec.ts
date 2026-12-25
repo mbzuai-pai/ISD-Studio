@@ -218,6 +218,52 @@ test.describe("after an answer the pointer still rests where it pressed, and the
 		await isAnother(page);
 	});
 
+	test("so is something else that is asked under the same id, and it waits for a second like every other", async ({
+		page,
+	}) => {
+		for (const [where, about] of [
+			[undefined, "python analysis/embed.py"],
+			["/data/shared", "/data/shared"],
+		] as const) {
+			await openShell(page, WIDE);
+			await live(page);
+			const at = await middle(answer(page, "Allow once"));
+			await page.mouse.move(...at);
+			await page.evaluate((where) => window.shellDev?.askInstead(where), where);
+			await expect(card(page)).toContainText(about);
+			await waits(page);
+			await live(page);
+			await page.mouse.move(...(await middle(answer(page, "Allow once"))));
+			await page.mouse.down();
+			await page.mouse.up();
+			await isAnother(page, 0);
+		}
+	});
+
+	test("whoever is in the card when something else is asked there is at its heading then, and what they wrote is kept", async ({
+		page,
+	}) => {
+		await openShell(page, WIDE);
+		await live(page);
+		await answer(page, "Deny…").click();
+		await page.keyboard.type("no network today");
+		await page.evaluate(() => window.shellDev?.askInstead());
+		await expect(command(page)).toContainText("embed.py");
+		await expect(heading(page)).toBeFocused();
+		await live(page);
+		await answer(page, "Deny…").focus();
+		await page.keyboard.press("Enter");
+		await expect(card(page).getByLabel("Why (optional)")).toHaveValue(
+			"no network today",
+		);
+		// Whoever writes elsewhere goes on there.
+		await openShell(page, WIDE);
+		await messageField(page).fill("And");
+		await page.evaluate(() => window.shellDev?.askInstead());
+		await expect(command(page)).toContainText("embed.py");
+		await expect(messageField(page)).toBeFocused();
+	});
+
 	test("the first request of all, and one that the person has brought, are not", async ({
 		page,
 	}) => {
@@ -2463,6 +2509,40 @@ test.describe("what is recorded is what was pressed", () => {
 		// The press that came too early does not shorten the second.
 		expect(await waited).toBeGreaterThan(950);
 		expect(await waited).toBeLessThan(1600);
+	});
+
+	test("what is hidden in the reason of an earlier refusal is drawn there too", async ({
+		page,
+	}) => {
+		await openShell(page, WIDE);
+		await live(page);
+		await answer(page, "Deny…").click();
+		await card(page).getByLabel("Why (optional)").fill("not\u00a0now\u202e");
+		await page.keyboard.press("Enter");
+		await expect(card(page)).toContainText(
+			/You denied this at .*: not.nowU\+202E/,
+		);
+	});
+
+	test("a denial that Enter sends three times is one", async ({ page }) => {
+		await openShell(page, WIDE);
+		await live(page);
+		await answer(page, "Deny…").click();
+		await page.keyboard.type("no");
+		// Three presses in one moment of the page: no render lies between them.
+		await card(page)
+			.getByLabel("Why (optional)")
+			.evaluate((el) => {
+				for (const type of Array(3).fill(["keydown", "keyup"]).flat())
+					el.dispatchEvent(
+						new KeyboardEvent(type, {
+							key: "Enter",
+							bubbles: true,
+							cancelable: true,
+						}),
+					);
+			});
+		await expect(records(page)).toHaveText([/^You denied this/]);
 	});
 
 	test("one request has one answer, also while the host has not taken the card away yet", async ({

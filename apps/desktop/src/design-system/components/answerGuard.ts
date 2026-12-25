@@ -129,7 +129,7 @@ const presses = (event: KeyboardEvent) =>
 /**
  * The guard of the answers in `group`. `live` is whether they can be given now; `refuses()` is asked by the handler of a click and
  * says why the press that made it does not count, or null if it does; `again()` begins the second anew; `gave()` is told when an
- * answer is given; `held()` says whether the Enter or Space that is being dealt with was down before. `another` is whether this
+ * answer is given; `ready()` looks now whether one can be; `held()` says whether the Enter or Space that is being dealt with was down before. `another` is whether this
  * request came after another one was answered. `onView` runs while the answers are in view: what else the person has in front of
  * them then.
  */
@@ -316,5 +316,5 @@ export function useAnswerGuard(
 		again();
 	}, [again]);
 	const held = useCallback(() => wasHeld.current, []);
-	return { live, refuses, again, gave, held };
+	return { live, ready: look, refuses, again, gave, held };
 }

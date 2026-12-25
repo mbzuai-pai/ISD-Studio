@@ -118,7 +118,13 @@ export const leadsOut =
 type Chip = RefChipProps & { id: string };
 type Words = { text: string; chips: Chip[] };
 /** What a request is about: a command that the runtime asks for, or a change that Studio asks about before its own tool makes it. */
-type Ask = { command: string; reason: string; change?: true };
+type Ask = {
+	command: string;
+	reason: string;
+	change?: true;
+	/** A folder that is not the project's. */
+	where?: string;
+};
 type Request = Ask & {
 	id: string;
 	/** The limits that the session had when it was asked: the card and its record name them. */
@@ -281,7 +287,11 @@ const replace: Ask = {
 };
 
 /** What the card says of a request, and what its record keeps. */
-const factsOf = ({ change, under }: Pick<Request, "change" | "under">) =>
+const factsOf = ({
+	change,
+	under,
+	where,
+}: Pick<Request, "change" | "under" | "where">) =>
 	change
 		? [
 				{ name: "Target", value: "Figure-2, now v1, made by you" },
@@ -296,11 +306,13 @@ const factsOf = ({ change, under }: Pick<Request, "change" | "under">) =>
 					name: "Needs",
 					value: `to run without the limits of “${limitsOf(under).label}”. This one command can then change any file and use the network.`,
 				},
-				{
-					name: "Runs in",
-					value: "the project folder",
-					full: "/data/riboswitch-study",
-				},
+				where
+					? { name: "Runs in", value: where }
+					: {
+							name: "Runs in",
+							value: "the project folder",
+							full: "/data/riboswitch-study",
+						},
 			];
 
 /** The first thing that a turn does, under the limits that it has. */
@@ -1114,6 +1126,18 @@ export function useAgentStandIn({
 		asked(embed);
 	};
 
+	/**
+	 * The runtime asks for something else under the id of the request that waits: for another command, or for the same one in another
+	 * folder. Nothing the person did.
+	 */
+	const askInstead = (where?: string) =>
+		setSession((before) => ({
+			...before,
+			requests: before.requests.map((request, i) =>
+				i > 0 ? request : { ...request, ...(where ? { where } : embed) },
+			),
+		}));
+
 	/** The runtime needs no answer to the first of several any more: nothing the person did. */
 	const withdrawFirst = () => {
 		const [gone, ...left] = requests;
@@ -1338,6 +1362,7 @@ export function useAgentStandIn({
 			reasons.current.set(request.id, why),
 		reasonComesBack,
 		askMore,
+		askInstead,
 		withdrawFirst,
 		retry,
 		end,

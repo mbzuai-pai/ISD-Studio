@@ -88,7 +88,7 @@ const ANSWERS: readonly {
 const COMES_BACK = "Your reason comes back to the message box.";
 
 export type RequestCardProps = {
-	/** The request's own id: with a new one the card starts anew. */
+	/** The request's own id. With a new one the card starts anew, and with the same one too where something else is asked. */
 	id: string;
 	/** Who asks for what: "Agent (Codex) asks to run a command". */
 	title: string;
@@ -134,20 +134,41 @@ export function RequestCard(props: RequestCardProps) {
 	const way = useRef<Way | null>(null);
 	/** What was written as the reason for a denial, by request: Back and the way to another request leave it there. */
 	const written = useRef(new Map<string, string>());
+	const { id, subject, change, facts } = props;
+	// What has been in view, and since when the answers count, is known of this and of nothing else.
+	const asked = JSON.stringify([
+		id,
+		subject,
+		change?.path,
+		change?.difference,
+		facts.map(({ value, full }) => [value, full]),
+	]);
 	/** The request that stood here last. */
-	const before = useRef<string | null>(null);
+	const before = useRef<{ id: string; asked: string } | null>(null);
+	/** Focus is in the card. React does not tell when what has it is taken away. */
+	const within = useRef(false);
+	const whole = useRef<HTMLElement>(null);
 	useLayoutEffect(() => {
-		before.current = props.id;
-	}, [props.id]);
+		// Another request is something that the host knows of, and it leads focus on. This one only the card can tell.
+		if (before.current?.id === id && before.current.asked !== asked) {
+			if (within.current)
+				whole.current
+					?.querySelector<HTMLElement>("[data-card-heading]")
+					?.focus({ preventScroll: true });
+		}
+		before.current = { id, asked };
+	}, [id, asked]);
 	return (
 		<Card
-			key={props.id}
+			key={asked}
 			way={way}
 			written={written}
+			within={within}
+			whole={whole}
 			// Not where the person has brought it themselves.
 			replaces={
 				before.current !== null &&
-				before.current !== props.id &&
+				before.current.asked !== asked &&
 				way.current === null
 			}
 			{...props}
@@ -182,11 +203,15 @@ function Card({
 	reasonComesBack = false,
 	way,
 	written,
+	within,
+	whole,
 	replaces,
 	className,
 }: RequestCardProps & {
 	way: RefObject<Way | null>;
 	written: RefObject<Map<string, string>>;
+	within: RefObject<boolean>;
+	whole: RefObject<HTMLElement | null>;
 	/** It took the place of another request. */
 	replaces: boolean;
 }) {
@@ -217,7 +242,7 @@ function Card({
 	const command = useRef<CommandHandle>(null);
 	/** The hand can still be on the request before: as it was when this one came. */
 	const [another] = useState(() => replaces || comesAfterAnAnswer());
-	const { live, refuses, again, gave, held } = useAnswerGuard(group, {
+	const { live, ready, refuses, again, gave, held } = useAnswerGuard(group, {
 		another,
 		onView: () => {
 			command.current?.view();
@@ -346,6 +371,13 @@ function Card({
 	);
 	return (
 		<section
+			ref={whole}
+			onFocus={() => {
+				within.current = true;
+			}}
+			onBlur={({ currentTarget, relatedTarget }) => {
+				within.current = currentTarget.contains(relatedTarget);
+			}}
 			aria-labelledby={`${id}-title`}
 			data-slot="request-card"
 			data-card
@@ -539,9 +571,10 @@ function Card({
 									onReason?.(why);
 								}}
 								onEnter={() => {
-									// The key that opened the field, still down; and a second press at once with nothing written yet.
+									// The key that opened the field, still down.
 									if (held()) return;
-									if (!why.trim() && !live) none("early");
+									// A second press at once, with nothing written yet or with the denial on its way.
+									if ((given.current || !why.trim()) && !ready()) none("early");
 									else deny();
 								}}
 								onEscape={() => setDenying(false)}
