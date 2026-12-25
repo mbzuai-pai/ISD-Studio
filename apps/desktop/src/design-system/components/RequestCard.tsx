@@ -12,7 +12,12 @@
 //
 // Under the answers there is one place for words, two rows high in every window. What "for this session" covers, what the answer
 // under the pointer does, and why a press did not count all stand there and nowhere else, so that none of them moves an answer.
-import { ChevronLeft, ChevronRight, TriangleAlert } from "lucide-react";
+import {
+	ArrowDown,
+	ChevronLeft,
+	ChevronRight,
+	TriangleAlert,
+} from "lucide-react";
 import {
 	type RefObject,
 	useCallback,
@@ -25,9 +30,11 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { growingButton } from "@/components/ui/button";
+import { Kbd } from "@/components/ui/kbd";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { byPointer } from "../navigation-key";
+import { formatShortcut, REQUEST_KEY } from "../shortcuts";
 import {
 	AgentCommand,
 	AgentText,
@@ -41,9 +48,16 @@ import {
 	type NoAnswer,
 	useAnswerGuard,
 } from "./answerGuard";
-import { type CommandHandle, CommandText, ReasonText } from "./LongText";
+import { type CommandHandle, CommandText, ReasonText, small } from "./LongText";
 import { closeOpenPeek } from "./PeekCard";
-import { PanelFit } from "./panelFit";
+import {
+	AIR,
+	FOOT_ROW,
+	footOf,
+	goesOnBelow,
+	inCommandsRow,
+	PanelFit,
+} from "./panelFit";
 
 export type RequestAnswer = "once" | "session" | "deny" | "stop";
 
@@ -199,7 +213,7 @@ function Card({
 	const returning = useRef(false);
 	const group = useRef<HTMLDivElement>(null);
 	const body = useRef<HTMLDivElement>(null);
-	const goesOn = useGoesOn(body);
+	const { goesOn, below, inRow, toBelow } = useBelow(body);
 	const command = useRef<CommandHandle>(null);
 	/** The hand can still be on the request before: as it was when this one came. */
 	const [another] = useState(() => replaces || comesAfterAnAnswer());
@@ -318,6 +332,18 @@ function Card({
 		subject ?? (change ? `${change.path}\n${change.difference}` : ""),
 	);
 
+	const further = below && (
+		<button
+			type="button"
+			data-parts-below
+			aria-label={`Further down: ${below}`}
+			onClick={toBelow}
+			className={cn(small, "min-w-0 shrink")}
+		>
+			<span className="truncate">{below}</span>
+			<ArrowDown aria-hidden className="size-3 shrink-0" />
+		</button>
+	);
 	return (
 		<section
 			aria-labelledby={`${id}-title`}
@@ -333,7 +359,11 @@ function Card({
 			<div
 				ref={body}
 				data-card-body
-				className="focus-inside flex min-h-0 flex-col overflow-y-auto overscroll-contain rounded-t-2xl"
+				className={cn(
+					"focus-inside flex min-h-0 flex-col overflow-y-auto overscroll-contain rounded-t-2xl",
+					// What focus goes to stands clear of the row over its foot.
+					further && !inRow && "scroll-pb-7",
+				)}
 			>
 				<div className="shrink-0 px-4 pt-3.5 pb-3 low:pt-2 low:pb-2">
 					{place && place.of > 1 && (
@@ -377,41 +407,52 @@ function Card({
 							</span>
 						</div>
 					)}
-					<h3
-						id={`${id}-title`}
-						tabIndex={-1}
-						// Every way to the card leads to its heading, and never to an answer.
-						data-agent-spot="request"
-						data-card-heading
-						onFocus={(event) => {
-							// A key has led here from elsewhere. A press on the heading is no way to it.
-							if (
-								!byPointer() &&
-								!event.currentTarget
-									.closest("[data-card]")
-									?.contains(event.relatedTarget)
-							)
-								toStart();
-						}}
-						className="text-base/[19px] font-semibold"
-					>
-						{after && (
-							// Its own quiet line: beside the title it would push that onto a second one. The name keeps both.
-							<span className="block text-xs/4 font-normal text-quiet">
-								{after === "again" ? "Asked again" : "Next request"}
-								<span className="sr-only">: </span>
-							</span>
-						)}
-						{title}
-					</h3>
+					<div className="relative">
+						<h3
+							id={`${id}-title`}
+							tabIndex={-1}
+							// Every way to the card leads to its heading, and never to an answer.
+							data-agent-spot="request"
+							data-card-heading
+							onFocus={(event) => {
+								// A key has led here from elsewhere. A press on the heading is no way to it.
+								if (
+									!byPointer() &&
+									!event.currentTarget
+										.closest("[data-card]")
+										?.contains(event.relatedTarget)
+								)
+									toStart();
+							}}
+							className="text-base/[19px] font-semibold"
+						>
+							{after && (
+								// Its own quiet line: beside the title it would push that onto a second one. The name keeps both.
+								<span className="block text-xs/4 font-normal text-quiet">
+									{after === "again" ? "Asked again" : "Next request"}
+									<span className="sr-only">: </span>
+								</span>
+							)}
+							<span data-title>{title}</span>
+						</h3>
+						<KeyToHere />
+					</div>
 				</div>
 				{subject !== undefined && (
-					<CommandText name={subjectName} ref={command}>
+					<CommandText
+						name={subjectName}
+						ref={command}
+						beside={inRow && further}
+					>
 						<AgentCommand>{subject}</AgentCommand>
 					</CommandText>
 				)}
 				{change && (
-					<CommandText name={subjectName} ref={command}>
+					<CommandText
+						name={subjectName}
+						ref={command}
+						beside={inRow && further}
+					>
 						<Difference {...change} />
 					</CommandText>
 				)}
@@ -419,6 +460,7 @@ function Card({
 					// Studio's own words, right under what they are about.
 					<p
 						data-slot="hidden-characters"
+						data-part="Hidden characters"
 						className="mx-4 mt-2 flex shrink-0 gap-1.5 text-sm"
 					>
 						<TriangleAlert
@@ -450,6 +492,17 @@ function Card({
 					</ReasonText>
 				)}
 			</div>
+			{further && !inRow && (
+				<div className="relative z-1 h-0 shrink-0">
+					<div
+						data-slot="parts-below"
+						className="absolute inset-x-0 bottom-0 flex items-center justify-end bg-comp px-4"
+						style={{ height: FOOT_ROW }}
+					>
+						{further}
+					</div>
+				</div>
+			)}
 			<div
 				data-slot="request-answers"
 				data-goes-on={goesOn || undefined}
@@ -567,6 +620,39 @@ function Card({
 	);
 }
 
+/** The key that leads here, while focus is elsewhere. It has only what the heading leaves of its line, and goes when that is too little. */
+function KeyToHere() {
+	const key = useRef<HTMLElement>(null);
+	useLayoutEffect(() => {
+		const el = key.current;
+		const row = el?.parentElement;
+		if (!el || !row) return;
+		const look = () => {
+			const lines = row.querySelector("[data-title]")?.getClientRects() ?? [];
+			el.toggleAttribute(
+				"data-crowded",
+				lines.length !== 1 ||
+					lines[0].right + 8 > el.getBoundingClientRect().left,
+			);
+		};
+		look();
+		const observer = new ResizeObserver(look);
+		observer.observe(row);
+		return () => observer.disconnect();
+	});
+	return (
+		<Kbd
+			ref={key}
+			aria-hidden
+			data-slot="request-key"
+			// It takes no room of its own: the heading never moves for it.
+			className="absolute right-0 bottom-0 h-[19px] data-crowded:invisible group-focus-within/card:invisible"
+		>
+			{formatShortcut(REQUEST_KEY)}
+		</Kbd>
+	);
+}
+
 /** Runs when a part is drawn again that was not: the panel has come back. */
 function useComesBack(part: RefObject<HTMLElement | null>, then: () => void) {
 	useEffect(() => {
@@ -583,14 +669,47 @@ function useComesBack(part: RefObject<HTMLElement | null>, then: () => void) {
 	}, [part, then]);
 }
 
-/** Whether there is more below than what is in sight of a part that scrolls. */
-function useGoesOn(part: RefObject<HTMLElement | null>) {
-	const [is, setIs] = useState(false);
+/** The parts of the card that do not stand whole above the row over its foot. */
+const partsBelow = (body: HTMLElement) => {
+	const fold = body.getBoundingClientRect().bottom - footOf(body);
+	return goesOnBelow(body)
+		? [...body.querySelectorAll<HTMLElement>("[data-part]")].filter(
+				(part) => part.getBoundingClientRect().bottom > fold + AIR + 1,
+			)
+		: [];
+};
+
+/** Whether the card goes on below what is in sight of it, with what, and the way there. */
+function useBelow(part: RefObject<HTMLElement | null>) {
+	const [goesOn, setGoesOn] = useState(false);
+	const [below, setBelow] = useState("");
+	const [inRow, setInRow] = useState(false);
+	/** The button had focus. It keeps that in its other place, and where it goes the text of the card has it. */
+	const had = useRef(false);
+	useLayoutEffect(() => {
+		const now = document.activeElement;
+		if (!had.current || (now && now !== document.body)) return;
+		had.current = false;
+		const button = part.current
+			?.closest("[data-card]")
+			?.querySelector<HTMLElement>("[data-parts-below]");
+		if (button) button.focus({ preventScroll: true });
+		else if (part.current) focusOnce(part.current);
+	});
 	useLayoutEffect(() => {
 		const el = part.current;
 		if (!el) return;
-		const look = () =>
-			setIs(el.scrollHeight - el.clientHeight - el.scrollTop > 2);
+		const look = () => {
+			had.current =
+				document.activeElement?.hasAttribute("data-parts-below") ?? false;
+			setGoesOn(goesOnBelow(el));
+			setInRow(inCommandsRow(el));
+			setBelow(
+				partsBelow(el)
+					.map(({ dataset }) => dataset.part)
+					.join(", "),
+			);
+		};
 		look();
 		el.addEventListener("scroll", look, { passive: true });
 		const observer = new ResizeObserver(look);
@@ -600,7 +719,36 @@ function useGoesOn(part: RefObject<HTMLElement | null>) {
 			observer.disconnect();
 		};
 	});
-	return is;
+	return {
+		goesOn,
+		/** Their names, or nothing. */
+		below,
+		/** They are named in the row of the command's own button. */
+		inRow,
+		/** The first of them comes to the upper edge, with the line that begins it. */
+		toBelow: () => {
+			const body = part.current;
+			const [first] = body ? partsBelow(body) : [];
+			if (!body || !first) return;
+			const before = first.previousElementSibling;
+			const begins = before?.hasAttribute("data-part-begins") ? before : first;
+			const way =
+				begins.getBoundingClientRect().top - body.getBoundingClientRect().top;
+			// One that begins there already goes on by what is in sight of it.
+			body.scrollBy({
+				top: way > 8 ? way - 4 : Math.max(18, body.clientHeight - 2 * FOOT_ROW),
+			});
+		},
+	};
+}
+
+/** Focus on something that is no stop of its own, until it goes on from there. */
+function focusOnce(el: HTMLElement) {
+	el.tabIndex = -1;
+	el.focus({ preventScroll: true });
+	el.addEventListener("blur", () => el.removeAttribute("tabindex"), {
+		once: true,
+	});
 }
 
 /** The first of the forms that two rows are enough for. */
@@ -646,7 +794,8 @@ function bringIn(scroller: HTMLElement | null, part?: Element | null) {
 	if (!scroller || !part) return;
 	const [all, one] = [scroller, part].map((el) => el.getBoundingClientRect());
 	const above = one.top - all.top;
-	const below = one.bottom - all.bottom;
+	// Clear of the row over its foot, which is there until its end.
+	const below = one.bottom - all.bottom + FOOT_ROW;
 	if (above < 0) scroller.scrollTop += above;
 	else if (below > 0) scroller.scrollTop += Math.min(above, below);
 }
@@ -682,7 +831,7 @@ function Fact({
 	return (
 		<>
 			<dt className="text-quiet">{name}</dt>
-			<dd className="min-w-0 break-words">
+			<dd data-part={name} className="min-w-0 break-words">
 				{full ? (
 					<Tooltip
 						content={

@@ -27,7 +27,7 @@ const lines = (n: number) => `${n} more ${n === 1 ? "line" : "lines"}`;
 const linesAbove = (n: number) => `${n} ${n === 1 ? "line" : "lines"} above`;
 
 /** A small quiet button beside the words that it is about. */
-const small =
+export const small =
 	"inline-flex min-h-(--target-min) shrink-0 items-center gap-1 rounded-sm bg-fill-hover px-2 font-sans text-xs text-chalk hover:bg-line-2 forced-colors:border";
 
 /**
@@ -182,6 +182,7 @@ export type CommandHandle = {
 function CommandBox({
 	name,
 	box,
+	beside,
 	className,
 	style,
 	children,
@@ -190,6 +191,8 @@ function CommandBox({
 	/** What it is, for assistive technology: "Command". */
 	name: string;
 	box: RefObject<HTMLDivElement | null>;
+	/** What else is told in the row of the lower button, at its left. */
+	beside?: ReactNode;
 	children: ReactNode;
 } & Omit<React.ComponentProps<"div">, "ref">) {
 	const id = useId();
@@ -256,9 +259,10 @@ function CommandBox({
 			{cut.below > 0 && (
 				<div
 					data-slot="more-lines"
-					className={cn(row, "bottom-0 rounded-b-[10px]")}
+					className={cn(row, "bottom-0 gap-2 rounded-b-[10px]")}
 					style={{ height: `calc(var(--line) + ${FOOT})` }}
 				>
+					{beside && <span className="mr-auto flex min-w-0">{beside}</span>}
 					<button
 						ref={down}
 						type="button"
@@ -309,10 +313,12 @@ export function CommandAgain({
 export function CommandText({
 	name,
 	ref,
+	beside,
 	children,
 }: {
 	name: string;
 	ref: Ref<CommandHandle>;
+	beside?: ReactNode;
 	children: ReactNode;
 }) {
 	const box = useRef<HTMLDivElement>(null);
@@ -398,6 +404,8 @@ export function CommandText({
 			name={name}
 			box={box}
 			data-slot="request-command"
+			data-part={name}
+			beside={beside}
 			className={cn(
 				"low:[--above:6px] low:[--under:6px] mx-4 shrink",
 				// `--more` is what the panel gives it so that nothing under it is cut (`Conversation`).
@@ -466,7 +474,10 @@ export function ReasonText({
 	}, [open, setOpen]);
 	return (
 		<>
-			<div className="mx-4 mt-2 flex shrink-0 flex-wrap items-center gap-x-1.5 text-sm low:mt-1.5">
+			<div
+				data-part-begins
+				className="mx-4 mt-2 flex shrink-0 flex-wrap items-center gap-x-1.5 text-sm low:mt-1.5"
+			>
 				<span id={`${id}-name`} className="mr-auto leading-6">
 					{AGENT_SAYS}
 				</span>
@@ -492,6 +503,7 @@ export function ReasonText({
 			<div
 				ref={wrap}
 				data-slot="request-reason"
+				data-part="The agent says"
 				data-open={open || undefined}
 				data-lines={REASON.least}
 				style={

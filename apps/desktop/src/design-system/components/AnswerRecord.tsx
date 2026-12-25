@@ -2,12 +2,14 @@
 // for. The card has gone by then, and what was denied, cancelled or withdrawn stands nowhere else: the line names it, and opens
 // to all that the card had said of it.
 import { ChevronRight } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useRef } from "react";
+import { growingButton } from "@/components/ui/button";
 import {
 	Collapsible,
 	CollapsibleContent,
 	CollapsibleTrigger,
 } from "@/components/ui/collapsible";
+import { cn } from "@/lib/utils";
 import {
 	AgentCommand,
 	AgentLine,
@@ -32,6 +34,8 @@ export type AnswerRecordProps = {
 	why?: string;
 	/** A reason that they had written and that went to nobody: the turn ended first, or they allowed it after all. */
 	whyNotSent?: string;
+	/** Takes back an approval for the session, for as long as it is one. */
+	onRevoke?: () => void;
 	/** The newest one is where focus goes. */
 	last?: boolean;
 };
@@ -46,8 +50,10 @@ export function AnswerRecord({
 	asked: { subject, subjectName, change, facts, reason },
 	why,
 	whyNotSent,
+	onRevoke,
 	last = false,
 }: AnswerRecordProps) {
+	const opener = useRef<HTMLButtonElement>(null);
 	const what = subject ?? change?.path ?? "";
 	const name = subjectName ?? (subject === undefined ? "Change" : "Command");
 	return (
@@ -65,7 +71,10 @@ export function AnswerRecord({
 			className="my-1 -ml-2 rounded-md text-sm text-quiet"
 		>
 			<Collapsible>
-				<CollapsibleTrigger className="group flex min-h-(--target-min) w-full flex-wrap items-baseline gap-x-2 rounded-md px-2 py-0.5 text-left hover:bg-fill hover:text-chalk">
+				<CollapsibleTrigger
+					ref={opener}
+					className="group flex min-h-(--target-min) w-full flex-wrap items-baseline gap-x-2 rounded-md px-2 py-0.5 text-left hover:bg-fill hover:text-chalk"
+				>
 					<span>{said}</span>
 					<span className="flex min-w-[min(100%,144px)] flex-1 items-center gap-1.5">
 						<span className="min-w-0 truncate font-mono text-xs">
@@ -110,6 +119,23 @@ export function AnswerRecord({
 									<AgentText>{inOneParagraph(reason)}</AgentText>
 								</p>
 							</div>
+						)}
+						{onRevoke && (
+							<button
+								type="button"
+								aria-label={`Revoke: ${firstLine(what)}`}
+								onClick={() => {
+									// The button goes with the approval: focus stays with the record.
+									opener.current?.focus({ preventScroll: true });
+									onRevoke();
+								}}
+								className={cn(
+									growingButton({ size: "sm" }),
+									"mt-0.5 justify-self-start",
+								)}
+							>
+								Revoke
+							</button>
 						)}
 					</div>
 				</CollapsibleContent>

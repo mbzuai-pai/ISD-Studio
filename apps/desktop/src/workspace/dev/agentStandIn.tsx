@@ -155,6 +155,8 @@ type Part =
 			why?: string;
 			/** A reason that was written and went to nobody. */
 			whyNotSent?: string;
+			/** The approval for the session that it gave. */
+			approval?: string;
 	  }
 	| { id: string; kind: "artifact"; from: string; version: string };
 type Turn = {
@@ -284,7 +286,10 @@ const factsOf = ({ change, under }: Pick<Request, "change" | "under">) =>
 		? [
 				{ name: "Target", value: "Figure-2, now v1, made by you" },
 				{ name: "Needs", value: "to replace a version that you made" },
-				{ name: "Change", value: "a new version, coloured by Stem 3" },
+				{
+					name: "Change",
+					value: "a new version, v2, coloured by Stem 3. v1 is kept.",
+				},
 			]
 		: [
 				{
@@ -1017,6 +1022,15 @@ export function useAgentStandIn({
 			stop: "You denied this and stopped the turn",
 		}[what];
 		const denied = what === "deny" || what === "stop";
+		const approval =
+			what === "session"
+				? {
+						id: id(),
+						command: request.command,
+						under: request.under,
+						when: time(),
+					}
+				: undefined;
 		const record: Part = {
 			id: id(),
 			kind: "record",
@@ -1031,15 +1045,10 @@ export function useAgentStandIn({
 					: what === "stop"
 						? notSentWith(request)
 						: reasonFor(request),
+			approval: approval?.id,
 		};
 		goTo.current = true;
-		if (what === "session") {
-			const approval = {
-				id: id(),
-				command: request.command,
-				under: request.under,
-				when: time(),
-			};
+		if (approval) {
 			now.current.approvals = [...now.current.approvals, approval];
 			setApprovals(now.current.approvals);
 		}
@@ -1377,6 +1386,7 @@ export function useAgentStandIn({
 				of: one,
 				became: "revoked",
 			};
+			say(`You took back your approval of ${sentence(firstLine(one.command))}`);
 			change((t) =>
 				busy
 					? { ...t, parts: [...t.parts, record] }
@@ -1673,6 +1683,11 @@ export function AgentPanelStandIn({
 						}}
 						why={part.why}
 						whyNotSent={part.whyNotSent}
+						onRevoke={
+							session.approvals.some(({ id }) => id === part.approval)
+								? () => session.revoke(part.approval as string)
+								: undefined
+						}
 						last={turn === last && part.id === lastRecord}
 					/>
 				);

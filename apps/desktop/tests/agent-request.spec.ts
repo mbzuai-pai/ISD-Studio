@@ -4,6 +4,7 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
 	DEV,
+	divider,
 	drawn,
 	goAndPress,
 	layoutKey,
@@ -1224,6 +1225,10 @@ test.describe("under No limits no command asks, and Studio does before it replac
 			"Needs",
 			"Change",
 		]);
+		// Which version comes, and what becomes of the one that is there.
+		await expect(card(page).locator("dd").last()).toHaveText(
+			"a new version, v2, coloured by Stem 3. v1 is kept.",
+		);
 		await expect(answer(page, "Allow for this session")).toHaveCount(0);
 		await expect(card(page)).toContainText(
 			"Not offered for replacing a version",
@@ -1430,6 +1435,169 @@ test.describe("the four answers", () => {
 				.poll(async () => Math.min(...(await edge())))
 				.toBeGreaterThanOrEqual(3);
 		});
+});
+
+test.describe("a card that scrolls names what lies below", () => {
+	const further = (page: Page) =>
+		card(page).getByRole("button", { name: /^Further down: / });
+	/** Which parts of the card stand whole in sight, measured by what a press on their two ends would hit. */
+	const whole = (page: Page) =>
+		card(page).evaluate((card) => {
+			const body = card.querySelector("[data-card-body]") as HTMLElement;
+			const parts: [string, Element[]][] = [
+				["Command", [card.querySelector("[role=group][aria-label=Command]")]],
+				["Hidden characters", [body.querySelector("p")]],
+				...[...body.querySelectorAll("dt")].map(
+					(dt): [string, (Element | null)[]] => [
+						dt.textContent ?? "",
+						[dt.nextElementSibling],
+					],
+				),
+				[
+					"The agent says",
+					[card.querySelector("[data-slot=request-reason] [role=group]")],
+				],
+			].map(([name, all]) => [
+				name as string,
+				(all as (Element | null)[]).filter((el) => el !== null),
+			]);
+			const row = card.querySelector("[data-slot=parts-below]");
+			const fold =
+				row?.getBoundingClientRect().top ?? body.getBoundingClientRect().bottom;
+			return parts.flatMap(([name, [el]]) =>
+				el === undefined
+					? []
+					: [
+							{
+								name,
+								above: el.getBoundingClientRect().top,
+								isWhole: el.getBoundingClientRect().bottom <= fold + 3,
+							},
+						],
+			);
+		});
+
+	for (const [width, height, requests] of [
+		[640, 480, "long"],
+		[720, 450, "long"],
+		[640, 440, "long"],
+		[700, 520, "long"],
+		[640, 480, "hiding"],
+		[640, 440, "hiding"],
+	] as const)
+		test(`by the parts that are not whole in sight, and leads to them, at ${width} × ${height}, ${requests}`, async ({
+			page,
+		}) => {
+			await (await openLow(page, { width, height, requests })).click();
+			await live(page);
+			await drawn(page);
+			const { clear } = await linesOf(command(page));
+			expect(clear.length).toBeGreaterThanOrEqual(requests === "long" ? 4 : 1);
+			const answersAt = await boxOf(answer(page, "Allow once"));
+			let presses = 0;
+			for (; presses < 6; presses++) {
+				const missing = (await whole(page))
+					.filter(({ isWhole }) => !isWhole)
+					.map(({ name }) => name);
+				if (missing.length === 0) break;
+				await expect(further(page)).toHaveText(missing.join(", "));
+				// All of it is in sight and nothing lies on it.
+				const at = await boxOf(further(page));
+				expect(at.height).toBeGreaterThanOrEqual(24);
+				await expect(further(page)).toBeInViewport({ ratio: 1 });
+				await further(page).focus();
+				await page.keyboard.press("Enter");
+				await drawn(page);
+				await drawn(page);
+				// Focus is on it still, or on the text that it has led to.
+				expect(
+					await card(page).evaluate(
+						(card) =>
+							card !== document.activeElement &&
+							card.contains(document.activeElement),
+					),
+				).toBe(true);
+			}
+			expect(presses).toBeGreaterThan(0);
+			expect(presses).toBeLessThan(4);
+			await expect(further(page)).toHaveCount(0);
+			// Nothing of this moved an answer.
+			expect(await boxOf(answer(page, "Allow once"))).toEqual(answersAt);
+			await expect(records(page)).toHaveCount(0);
+		});
+
+	test("and one that stands whole says nothing of the kind", async ({
+		page,
+	}) => {
+		for (const [width, height] of [
+			[1360, 860],
+			[960, 640],
+			[960, 560],
+		] as const) {
+			await openShell(page, { width, height, requests: "long" });
+			await live(page);
+			await expect(further(page)).toHaveCount(0);
+		}
+	});
+
+	test("the key that leads to the card stands at its heading while focus is elsewhere, and goes before the heading breaks for it", async ({
+		page,
+	}) => {
+		const key = slot(page, "request-key");
+		/** How many rows the heading has, and where the last letter of it ends. */
+		const words = () =>
+			heading(page).evaluate((el) => {
+				const range = document.createRange();
+				range.selectNodeContents(el);
+				const all = [...range.getClientRects()].filter((r) => r.width > 0);
+				return {
+					rows: new Set(all.map((r) => Math.round(r.top))).size,
+					end: Math.max(...all.map((r) => r.right)),
+				};
+			});
+		await openShell(page, WIDE);
+		await expect(key).toBeVisible();
+		await expect(key).toHaveText(/^(⇧⌘R|Ctrl\+Shift\+R)$/);
+		const [at, on, name] = [
+			await boxOf(key),
+			await boxOf(card(page)),
+			await boxOf(heading(page)),
+		];
+		// At the right end, on the heading's own line.
+		expect(on.x + on.width - (at.x + at.width)).toBe(16);
+		expect(at.y + at.height).toBe(name.y + name.height);
+		// The heading's name has no key in it.
+		await expect(heading(page)).toHaveAccessibleName(
+			"Agent 1 (Codex) asks to run a command",
+		);
+		await page.keyboard.press(`${MOD}+Shift+R`);
+		await expect(heading(page)).toBeFocused();
+		await expect(key).toBeHidden();
+		expect(await boxOf(heading(page))).toEqual(name);
+		await messageField(page).focus();
+		await expect(key).toBeVisible();
+		// A longer heading: the key is there for as long as it has room beside all of it, and no longer.
+		await openShell(page, { width: 1600, height: 860, limits: "none" });
+		const seen = new Set<boolean>();
+		const edge = await boxOf(divider(page, "agent"));
+		await page.mouse.move(edge.x + edge.width / 2, 400);
+		await page.mouse.down();
+		for (let by = -120; by <= 90; by += 6) {
+			await page.mouse.move(edge.x + by, 400);
+			await drawn(page);
+			await drawn(page);
+			const { width } = await boxOf(card(page));
+			const has = await key.isVisible();
+			seen.add(has);
+			const { rows, end } = await words();
+			const room = (await boxOf(key)).x - end;
+			expect(has, `${width} px: ${rows} rows, ${room} px`).toBe(
+				rows === 1 && room >= 8,
+			);
+		}
+		await page.mouse.up();
+		expect([...seen]).toEqual([true, false]);
+	});
 });
 
 test.describe("a reason that was written is never lost", () => {

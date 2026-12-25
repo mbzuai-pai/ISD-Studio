@@ -290,6 +290,39 @@ test.describe("the record of a turn", () => {
 		await goThrough(page.locator("[data-slot=permission-popover] li").first());
 	});
 
+	test("the record of an approval for the session takes it back, for as long as it is one", async ({
+		page,
+	}) => {
+		await openShell(page, WIDE);
+		await settled(page);
+		await allow(page, "Allow for this session");
+		await allow(page, "Allow once");
+		const [forSession, once] = [0, 1].map((n) =>
+			slot(page, "answer-record").nth(n),
+		);
+		await expect(forSession).toContainText("You allowed this for the session");
+		for (const record of [forSession, once])
+			await record.getByRole("button").first().click();
+		const revoke = forSession.getByRole("button", { name: /^Revoke: / });
+		await expect(revoke).toHaveAccessibleName(
+			"Revoke: pip install umap-learn==0.5.7",
+		);
+		await expect(once.getByRole("button", { name: /^Revoke/ })).toHaveCount(0);
+		await expect(limits(page)).toHaveAccessibleName(/1 exception$/);
+		await revoke.focus();
+		await page.keyboard.press("Enter");
+		await expect(revoke).toHaveCount(0);
+		await expect(limits(page)).not.toHaveAccessibleName(/exception/);
+		// Focus stays with the record, the turn has a line, and it is told.
+		await expect(forSession.getByRole("button").first()).toBeFocused();
+		await expect(slot(page, "answer-record").last()).toHaveText(
+			/^You took back your approval of/,
+		);
+		await expect(page.locator("[data-slot=announcer]")).toContainText(
+			"You took back your approval of pip install umap-learn==0.5.7.",
+		);
+	});
+
 	test("while a request is in its card its group has no line; the line comes with the answer", async ({
 		page,
 	}) => {

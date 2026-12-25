@@ -120,7 +120,7 @@ function Entry({ entry, P }: { entry: MenuEntry; P: Primitive }) {
 			<p
 				id={noteId(entry)}
 				data-slot="menu-note"
-				className="px-2.5 py-1.5 text-sm text-quiet"
+				className="text-xs/4 text-quiet"
 			>
 				{entry.label}
 			</p>
@@ -283,11 +283,25 @@ function RadioRun({
 	);
 }
 
-/** The entries, with each run of radio entries in a group of its own. */
+/** The entries, with each run of radio entries in a group of its own, and lines that only tell in one block. */
 function Entries({ entries, P }: { entries: MenuEntry[]; P: Primitive }) {
 	const out: React.ReactNode[] = [];
 	for (let at = 0; at < entries.length; ) {
 		const entry = entries[at];
+		if (entry.type === "note") {
+			const end = entries.findIndex((one, i) => i > at && one.type !== "note");
+			const run = entries.slice(at, end === -1 ? undefined : end);
+			out.push(
+				// Not in the rhythm of the entries: nothing here can be pressed.
+				<div key={`notes-${entry.id}`} className="grid gap-1 px-2.5 py-2">
+					{run.map((note) => (
+						<Entry key={note.id} entry={note} P={P} />
+					))}
+				</div>,
+			);
+			at += run.length;
+			continue;
+		}
 		if (entry.type !== "radio") {
 			out.push(<Entry key={entry.id} entry={entry} P={P} />);
 			at++;

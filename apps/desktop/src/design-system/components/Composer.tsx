@@ -32,7 +32,7 @@ import {
 import { Kbd } from "@/components/ui/kbd";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { formatShortcut } from "../shortcuts";
+import { formatShortcut, REQUEST_KEY } from "../shortcuts";
 import type { BeyondLimits } from "./limitsInForce";
 import { DropdownMenu, type MenuEntry, platformKeys } from "./Menu";
 import { type PermissionListProps, PermissionPopover } from "./Permissions";
@@ -41,8 +41,6 @@ import { type PermissionListProps, PermissionPopover } from "./Permissions";
 const keepCaret = (event: MouseEvent) => event.preventDefault();
 
 const STOP_KEY = "Mod+.";
-/** The shell's key for the request that waits. */
-const REQUEST_KEY = "Mod+Shift+R";
 
 /** A round control of the card's last row, 32 px. */
 const round =

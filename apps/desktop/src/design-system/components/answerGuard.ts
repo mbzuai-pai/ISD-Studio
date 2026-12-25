@@ -19,6 +19,7 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { footOf } from "./panelFit";
 
 /** How long the answers stand in view before one of them can be given, in ms. */
 export const SETTLES = 1000;
@@ -49,7 +50,12 @@ export function visiblePart(el: Element): Rect {
 		part.left = Math.max(part.left, clip.left);
 		part.top = Math.max(part.top, clip.top);
 		part.right = Math.min(part.right, clip.right);
-		part.bottom = Math.min(part.bottom, clip.bottom);
+		// A card's own row lies over its foot.
+		const row =
+			up instanceof HTMLElement && up.hasAttribute("data-card-body")
+				? footOf(up)
+				: 0;
+		part.bottom = Math.min(part.bottom, clip.bottom - row);
 	}
 	return part;
 }

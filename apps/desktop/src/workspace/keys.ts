@@ -10,6 +10,7 @@ import {
 	matchesShortcut,
 	type Platform,
 	parseShortcut,
+	REQUEST_KEY,
 } from "@/design-system/shortcuts";
 
 /**
@@ -49,7 +50,7 @@ export const SHELL_KEYS: readonly ShellKey[] = [
 	{ id: "inspector", keys: "Mod+I", scope: "studio" },
 	{ id: "agent", keys: "Mod+Shift+A", scope: "always" },
 	{ id: "composer", keys: "Mod+L", scope: "not-terminal" },
-	{ id: "request", keys: "Mod+Shift+R", scope: "always" },
+	{ id: "request", keys: REQUEST_KEY, scope: "always" },
 	{ id: "list", keys: "Mod+Shift+E", scope: "always" },
 	{ id: "palette", keys: "Mod+K", scope: "studio" },
 	{ id: "palette", keys: "Mod+Shift+P", scope: "always" },
@@ -57,8 +58,7 @@ export const SHELL_KEYS: readonly ShellKey[] = [
 	{ id: "settings", keys: "Mod+,", scope: "studio" },
 ];
 
-/** Leads to the request that waits, from anywhere: what shows one names the key. */
-export const REQUEST_KEY = "Mod+Shift+R";
+export { REQUEST_KEY };
 
 /** The toggles' keys, by region. */
 export const TOGGLE_KEYS = {

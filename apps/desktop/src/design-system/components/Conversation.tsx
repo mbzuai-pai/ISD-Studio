@@ -30,7 +30,7 @@ import {
 import { growingButton } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { movedByKey } from "../navigation-key";
-import { PanelFit, tellHeights } from "./panelFit";
+import { AIR, FOOT_ROW, PanelFit, tellHeights } from "./panelFit";
 
 /** The least height of the turns, alone and beside a request that waits; and what shows less than a line of them. */
 const TURNS = { alone: 120, withRequest: 72, none: 52 };
@@ -67,36 +67,57 @@ const READ = [
 ].join(",");
 
 /**
- * Where a card scrolls above its answers, what is in sight at first ends on something whole: the command, a fact, a line of the
- * reason. What is left of the room goes to the command, and what a whole command does not need the card does not take.
+ * Where a card scrolls above its answers, what is in sight at first ends on something whole, the command or a fact, with the row
+ * under it that names the rest. What is left of the room goes to the command, and what a whole command does not need the card does
+ * not take. Where nothing but the command has room it is cut, and the names stand in the row of its own button: it loses no line.
  */
 function endOnALine(card: HTMLElement) {
 	const body = card.querySelector<HTMLElement>("[data-card-body]");
 	if (!body) return;
 	body.style.removeProperty("--more");
-	/** What stands between the last part that is whole and the fold; nothing where all of it is in sight. */
+	if (body.scrollHeight <= body.clientHeight + 1) return;
+	const give = (px: number) => body.style.setProperty("--more", `${px}px`);
+	/** Less of the room than there is, but for a little air. */
+	const leave = (px: number) => {
+		if (px > AIR)
+			card.style.maxHeight = `${Number.parseFloat(card.style.maxHeight) - px + AIR}px`;
+	};
+	const command = body.querySelector<HTMLElement>(
+		"[data-slot=request-command]",
+	);
+	const below = (part: Element) =>
+		part.getBoundingClientRect().bottom -
+		body.getBoundingClientRect().top +
+		body.scrollTop;
+	const fold = Math.max(0, body.clientHeight - FOOT_ROW);
+	if (command) {
+		const [whole, least, line] = ["--whole", "--least", "--line"].map((name) =>
+			Number.parseFloat(command.style.getPropertyValue(name)),
+		);
+		const room = body.clientHeight - below(command) + command.offsetHeight;
+		const after = body.querySelector("[data-slot=hidden-characters], dd");
+		if (whole > room - FOOT_ROW && (!after || below(after) > fold + 1)) {
+			const has = Math.min(room, whole - line);
+			give(has - least);
+			leave(room - has);
+			return;
+		}
+	}
+	/** What stands between the last part that is whole and the row that names the others; nothing where all of it is in sight. */
 	const left = () => {
 		if (body.scrollHeight <= body.clientHeight + 1) return 0;
-		const top = body.getBoundingClientRect().top - body.scrollTop;
 		const ends = [
 			...body.querySelectorAll(
 				"[data-card-heading], [data-lines], [data-slot=hidden-characters], dd",
 			),
 		]
-			.map((part) => part.getBoundingClientRect().bottom - top)
-			.filter((end) => end <= body.clientHeight + 1);
-		return ends.length > 0
-			? Math.max(0, body.clientHeight - Math.max(...ends))
-			: body.clientHeight;
+			.map(below)
+			.filter((end) => end <= fold + 1);
+		return ends.length > 0 ? Math.max(0, fold - Math.max(...ends)) : fold;
 	};
-	body.style.setProperty("--more", `${left()}px`);
-	// A little air, where there is some.
-	const over = left() - AIR;
-	if (over > 0)
-		card.style.maxHeight = `${Number.parseFloat(card.style.maxHeight) - over}px`;
+	give(left());
+	leave(left());
 }
-/** Between the last line in sight and the line above the answers, in px. */
-const AIR = 2;
 
 export type ConversationProps = {
 	/** The turns, oldest first, or an empty state. */

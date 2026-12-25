@@ -2,6 +2,26 @@
 // a text that may be cut tells the layout how high it is (`LongText.tsx`).
 import { createContext } from "react";
 
+/** While a card scrolls, a row over its foot names what lies below: so high, in px. */
+export const FOOT_ROW = 24;
+export const goesOnBelow = (body: HTMLElement) =>
+	body.scrollHeight - body.clientHeight - body.scrollTop > 2;
+/** Where a command that is cut ends the part in sight, the names stand in the row of its own button and take nothing. */
+export const inCommandsRow = (body: HTMLElement) => {
+	const row = body.querySelector(
+		"[data-slot=request-command] > [data-slot=more-lines]",
+	);
+	const [end, fold] = [row, body].map(
+		(el) => el?.getBoundingClientRect().bottom ?? Number.NaN,
+	);
+	return Math.abs(end - fold) <= AIR + 1;
+};
+/** What the row takes of the part that scrolls, where it stands now. */
+export const footOf = (body: HTMLElement) =>
+	goesOnBelow(body) && !inCommandsRow(body) ? FOOT_ROW : 0;
+/** Between the last line in sight and the line above the answers, in px. */
+export const AIR = 2;
+
 export const PanelFit = createContext<() => void>(() => {});
 
 /**

@@ -217,6 +217,41 @@ test.describe("the limits and the model", () => {
 			/A change applies from the next turn\. The command that waits is yours to decide either way\. Network: off, except 1 command/,
 		);
 	});
+
+	test("its four facts are one block, and no four rows in the rhythm of the entries", async ({
+		page,
+	}) => {
+		await openShell(page, WIDE);
+		await limits(page).click();
+		const facts = page.getByRole("menu").locator("[data-slot=menu-note]");
+		await expect(facts).toHaveText([
+			"Commands can read files outside the project.",
+			"Your own Codex settings can let the agent do more without asking.",
+			"A change applies from the next turn.",
+			"The command that waits is yours to decide either way.",
+			/^Network: off/,
+		]);
+		await settle(page);
+		const at = await facts.evaluateAll((all) =>
+			all.map((el) => {
+				const { top, bottom } = el.getBoundingClientRect();
+				const { fontSize, lineHeight } = getComputedStyle(el);
+				const block = el.parentElement?.getBoundingClientRect();
+				return {
+					top,
+					bottom,
+					type: `${fontSize}/${lineHeight}`,
+					block: [block?.top ?? 0, block?.bottom ?? 0],
+				};
+			}),
+		);
+		for (const { type } of at) expect(type).toBe("12px/16px");
+		for (const i of [1, 2, 3])
+			expect(at[i].top - at[i - 1].bottom).toBeCloseTo(4, 1);
+		expect(at[0].top - at[0].block[0]).toBeCloseTo(8, 1);
+		expect(at[3].block[1] - at[3].bottom).toBeCloseTo(8, 1);
+		expect(at[3].block).toEqual(at[0].block);
+	});
 });
 
 test.describe("Permissions of this session", () => {
