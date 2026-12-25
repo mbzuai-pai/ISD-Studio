@@ -15,7 +15,8 @@ version 1 that is meant, and read the difference.
 A long list of numbers is recorded as its size, its first values and its sums, one of
 them weighted by place so that a change of order shows. Numbers are compared to nine
 digits, since the stand-ins' arithmetic may differ in the last bits from one system to
-another. Times, temporary paths and versions are blanked.
+another. A report and a figure are compared line by line. Times, dates, temporary paths
+and versions are blanked.
 """
 
 import csv
@@ -23,6 +24,7 @@ import importlib
 import json
 import math
 import re
+import shlex
 import sys
 import tempfile
 from pathlib import Path
@@ -155,9 +157,12 @@ class Recorder:
         if method == "POST" and path == "/jobs" and status == 202:
             # The job may have started by now: how far it got is a matter of timing.
             moving = ("status", "progress", "message", "result", "error")
-            kept = {k: v for k, v in answer.items() if k not in moving}
-        elif kind in ("text/markdown", "image/svg+xml"):
-            kept = f"{kind}, not empty: {bool(answer)}"  # holds times and versions
+            kept = {k: "<moving>" if k in moving else v for k, v in answer.items()}
+        elif kind in ("text/markdown", "image/svg+xml"):  # a report, a figure
+            kept = [
+                re.sub(r"\d{4}-\d\d-\d\d UTC", "<date> UTC", line)
+                for line in answer.splitlines()
+            ]
         elif kind == "text/csv":  # its numbers are compared as numbers
             kept = [[cell(c) for c in row] for row in csv.reader(answer.splitlines())]
         entry = {
@@ -193,6 +198,7 @@ def run_examples(data_dir: Path, work: Path) -> list[dict[str, Any]]:
     places = {
         str(data_dir.resolve()): "<data>",
         str(data_dir): "<data>",
+        shlex.quote(sys.executable): "<python>",  # as commands in answers write it
         sys.executable: "<python>",
     }
     with runner.private_service(data_dir, work / "service.log") as service:
@@ -238,9 +244,15 @@ def more(studio: Any, project: int, first_probe: int) -> None:
     studio.call("POST", "/bench/metrics", scored)
     studio.call("GET", f"/workspace/projects/{project}")
     listed = studio.call("GET", f"/jobs?project_id={project}")
-    studio.exchanges[-1]["answer"] = [  # each is answered in full by GET /jobs/{id}
-        {key: job[key] for key in ("id", "operation", "status")} for job in listed
+    studio.exchanges[-1]["answer"] = [  # a result is answered in full by GET /jobs/{id}
+        recordable(
+            {k: sorted(v) if k == "result" and v else v for k, v in job.items()},
+            studio.places,
+        )
+        for job in listed
     ]
+    head = studio.call("GET", f"/jobs/{first_probe}")["result"]["artifact_id"]
+    studio.call("GET", f"/bench/projects/{project}/probes/{head}")
     studio.call("POST", f"/jobs/{first_probe}/cancel")  # finished: nothing to stop
 
     refused = {"operation": "models.nothing", "parameters": {}, "device": "cpu"}

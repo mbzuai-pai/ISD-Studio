@@ -33,15 +33,22 @@ def fit(data: dict[str, Any]) -> dict[str, Any]:
         for name in ("train", "validation", "test")
     }
     mean = statistics.fmean(targets[i] for i in part["train"])
-    scale = 0.01 if data["architecture"] == "linear" else 0.02
+    columns = list(zip(*(data["vectors"][i] for i in part["train"]), strict=True))
+    width = len(columns)
     head = {
         "task": "regression",
         "architecture": data["architecture"],
         "classes": [],
-        "input_width": len(data["vectors"][0]),
+        "input_width": width,
         "hidden_size": data["hidden_size"],
+        "x_mean": [statistics.fmean(column) for column in columns],
+        "x_scale": [
+            spread if (spread := statistics.pstdev(column)) > 1e-6 else 1.0
+            for column in columns
+        ],
         "y_mean": mean,
-        "weights": {"scale": [scale]},
+        "y_scale": statistics.pstdev([targets[i] for i in part["train"]]) or 1.0,
+        "weights": weights(data["architecture"], width, data["hidden_size"]),
     }
     scores = {}
     for name in ("validation", "test"):
@@ -58,7 +65,10 @@ def fit(data: dict[str, Any]) -> dict[str, Any]:
         "head": head,
         "best_epoch": data["epochs"],
         "selection_metric": SELECTION["regression"],
-        "history": [],
+        "history": [
+            {"epoch": epoch, "train_loss": 1 / epoch, "validation_loss": 1.25 / epoch}
+            for epoch in range(1, data["epochs"] + 1)
+        ],
         "metrics": test,
         "validation_metrics": scores["validation"][2],
         "calibration_slope": calibration_slope(truth, predicted),
@@ -83,9 +93,32 @@ def fit(data: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def weights(architecture: str, width: int, hidden: int) -> dict[str, Any]:
+    """The real network's tensors by name and shape, filled with made-up numbers: only
+    the first input has a say, through the last layer's first number."""
+    last = hidden if architecture == "mlp" else width
+    out = [[0.01 if i == 0 else 0.0 for i in range(last)]]
+    if architecture == "linear":
+        return {"weight": out, "bias": [0.0]}
+    first = [[1.0 if i == j else 0.0 for j in range(width)] for i in range(hidden)]
+    return {
+        "0.weight": first,
+        "0.bias": [0.0] * hidden,
+        "2.weight": out,
+        "2.bias": [0.0],
+    }
+
+
 def apply(head: dict[str, Any], vectors: list[list[float]]) -> list[float]:
-    scale = head["weights"]["scale"][0]
-    return [head["y_mean"] + scale * math.tanh(vector[0]) for vector in vectors]
+    linear = head["architecture"] == "linear"
+    weight = head["weights"]["weight" if linear else "2.weight"][0][0]
+    return [
+        head["y_mean"]
+        + head["y_scale"]
+        * weight
+        * math.tanh((vector[0] - head["x_mean"][0]) / head["x_scale"][0])
+        for vector in vectors
+    ]
 
 
 def main() -> None:
