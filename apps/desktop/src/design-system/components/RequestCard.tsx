@@ -457,8 +457,9 @@ function Card({
 									data-answer={what}
 									aria-describedby={does(what) ? `${id}-${what}` : undefined}
 									onClick={() => (counts() ? answer(what) : early())}
-									onPointerEnter={() => goes("pointer", what)}
-									onPointerLeave={() => goes("pointer", null)}
+									// Not "enter": React does not tell that of an answer that comes under a pointer that rests.
+									onPointerOver={() => goes("pointer", what)}
+									onPointerOut={() => goes("pointer", null)}
 									onFocus={() => goes("focus", what)}
 									onBlur={() => goes("focus", null)}
 									{...press}

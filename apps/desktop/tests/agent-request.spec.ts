@@ -1347,6 +1347,28 @@ test.describe("under the answers there is one place for words, always there", ()
 		await expect(page.locator("[data-slot=tooltip-content]")).toHaveCount(0);
 	});
 
+	test("an answer that comes under a pointer that rests says what it does too", async ({
+		page,
+	}) => {
+		await openShell(page, WIDE);
+		await live(page);
+		await answer(page, "Deny…").hover();
+		await answer(page, "Deny…").click();
+		await page.keyboard.type("no network today");
+		await page.keyboard.press("Enter");
+		await expect(heading(page)).toContainText("Asked again");
+		await expect(under(page)).toHaveText(
+			"The agent goes on without it. You can say why.",
+		);
+		// And one that Back brings again, where Back was.
+		await live(page);
+		await answer(page, "Deny…").click();
+		await card(page).getByRole("button", { name: "Back" }).click();
+		await expect(under(page)).toHaveText(
+			"Stops the agent. What it did so far stays.",
+		);
+	});
+
 	test("a press in the second is answered there, and the next one counts half a second later", async ({
 		page,
 	}) => {
