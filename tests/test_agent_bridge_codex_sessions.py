@@ -546,7 +546,7 @@ async def test_what_comes_before_anyone_listens_is_kept_but_for_the_text_when_it
         deltas = kinds_seen.count("message.delta")
         assert 0 < deltas < 300
         notice = next(e for e in stream.seen if e.data.get("code") == "events-left-out")
-        assert notice.data["left_out"] == 300 - deltas
+        assert notice.data["left_out_events"] == 300 - deltas
         assert [e.seq for e in stream.seen if e.kind != "notice"] == sorted(
             e.seq for e in stream.seen if e.kind != "notice"
         )

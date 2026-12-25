@@ -110,6 +110,19 @@ def emit(
     fake._emit(fake._sessions[native(core, info)], kind, **event)
 
 
+def holding(message_id: str) -> tuple[Any, asyncio.Event, asyncio.Event]:
+    """A rendering that holds the message ``message_id`` until it is let go."""
+    reached, release = asyncio.Event(), asyncio.Event()
+
+    async def render(turn: UserTurn) -> PreparedTurn:
+        if turn.message_id == message_id:
+            reached.set()
+            await release.wait()
+        return await plain_turn(turn)
+
+    return render, reached, release
+
+
 async def settle() -> None:
     for _ in range(50):
         await asyncio.sleep(0)
@@ -423,14 +436,7 @@ async def test_a_stop_while_a_message_is_on_its_way_stops_its_turn(
 async def test_a_stop_does_not_wait_for_a_message_to_be_rendered(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    reached, release = asyncio.Event(), asyncio.Event()
-
-    async def render(turn: UserTurn) -> PreparedTurn:
-        if turn.message_id == "m2":
-            reached.set()
-            await release.wait()
-        return await plain_turn(turn)
-
+    render, reached, release = holding("m2")
     core, fake, info, stream = await opened(tmp_path, render=render)
     fake.script(Hang())
     fake.script(Hang())
@@ -445,6 +451,141 @@ async def test_a_stop_does_not_wait_for_a_message_to_be_rendered(
     await sending
     ended = await stream.until("turn.ended", 2)
     assert ended.data["stopped_by"] == "person"  # and so is the turn that it started
+    await core.close(info.session_id)
+
+
+@scenario
+async def test_a_stop_takes_a_message_that_waits_behind_another(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    render, reached, release = holding("m1")
+    core, fake, info, stream = await opened(tmp_path, render=render)
+    fake.script(Hang())
+    fake.script(Hang())
+    first = asyncio.create_task(core.send(info.session_id, message("go")))
+    await reached.wait()
+    second = asyncio.create_task(core.send(info.session_id, message("and", "m2")))
+    await settle()  # it is sent, and waits for the first
+    await core.interrupt(info.session_id)
+    release.set()
+    await asyncio.gather(first, second)
+    for turn in (1, 2):
+        assert (await stream.until("turn.ended", turn)).data["stopped_by"] == "person"
+    await core.close(info.session_id)
+
+
+@scenario
+async def test_deny_and_stop_takes_a_message_that_is_on_its_way(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    render, reached, release = holding("m2")
+    core, fake, info, stream = await opened(tmp_path, render=render)
+    fake.script(Ask("command", "Run it?"))
+    fake.script(Hang())
+    await core.send(info.session_id, message("go"))
+    request = (await stream.until("approval.requested")).data
+    sending = asyncio.create_task(core.send(info.session_id, message("and", "m2")))
+    await reached.wait()
+    await core.reply(
+        info.session_id,
+        ApprovalReply(approval_id=request["approval_id"], option="deny-and-stop"),
+    )
+    await stream.until("turn.ended")
+    release.set()
+    await sending
+    assert (await stream.until("turn.ended", 2)).data["stopped_by"] == "person"
+    await core.close(info.session_id)
+
+
+@scenario
+async def test_a_deny_and_stop_that_is_refused_stops_no_message_on_its_way(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    render, reached, release = holding("m2")
+    core, fake, info, stream = await opened(tmp_path, render=render)
+    fake.script(Ask("command", "Run it?"))
+    fake.script(Hang())
+    await core.send(info.session_id, message("go"))
+    request = (await stream.until("approval.requested")).data
+    sending = asyncio.create_task(core.send(info.session_id, message("and", "m2")))
+    await reached.wait()
+    reply = fake.reply
+
+    async def refuse(answer: ApprovalReply) -> None:
+        raise AdapterError("not now")
+
+    monkeypatch.setattr(fake, "reply", refuse)
+    answer = ApprovalReply(approval_id=request["approval_id"], option="deny-and-stop")
+    with pytest.raises(AdapterError):
+        await core.reply(info.session_id, answer)
+    await reply(answer.model_copy(update={"option": "allow-once"}))
+    await stream.until("turn.ended")
+    release.set()
+    await sending
+    await settle()
+    assert len(of(stream.seen, "turn.ended")) == 1  # the second turn runs on
+    await core.close(info.session_id)
+
+
+@scenario
+async def test_a_refused_deny_and_stop_does_not_take_back_a_stop_pressed_since(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    render, reached, release = holding("m2")
+    core, fake, info, stream = await opened(tmp_path, render=render)
+    fake.script(Ask("command", "Run it?"))
+    fake.script(Hang())
+    await core.send(info.session_id, message("go"))
+    request = (await stream.until("approval.requested")).data
+    asked, refused = asyncio.Event(), asyncio.Event()
+
+    async def refuse(answer: ApprovalReply) -> None:
+        asked.set()
+        await refused.wait()
+        raise AdapterError("not now")
+
+    monkeypatch.setattr(fake, "reply", refuse)
+    answer = ApprovalReply(approval_id=request["approval_id"], option="deny-and-stop")
+    replying = asyncio.create_task(core.reply(info.session_id, answer))
+    await asked.wait()
+    sending = asyncio.create_task(core.send(info.session_id, message("and", "m2")))
+    await reached.wait()
+    await core.interrupt(info.session_id)  # while the answer is still on its way
+    refused.set()
+    with pytest.raises(AdapterError):
+        await replying
+    release.set()
+    await sending
+    assert (await stream.until("turn.ended", 2)).data["stopped_by"] == "person"
+    await core.close(info.session_id)
+
+
+@scenario
+async def test_a_stop_that_cannot_reach_a_new_turn_is_told_and_the_message_stands(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    render, reached, release = holding("m1")
+    core, fake, info, stream = await opened(tmp_path, render=render)
+    fake.script(Hang())
+    sending = asyncio.create_task(core.send(info.session_id, message("go")))
+    await reached.wait()
+    await core.interrupt(info.session_id)
+
+    async def refuse(session_id: str) -> None:
+        raise AdapterError("the stop failed")
+
+    interrupt = fake.interrupt
+    monkeypatch.setattr(fake, "interrupt", refuse)
+    release.set()
+    turn_id = await sending  # no error: the message went
+    await settle()
+    (notice,) = noticed(stream.seen, "stop-failed")
+    assert notice.turn_id == turn_id
+    assert [e.kind for e in stream.seen].index("input.sent") < stream.seen.index(notice)
+    assert of(stream.seen, "turn.ended") == []  # it runs on
+    monkeypatch.setattr(fake, "interrupt", interrupt)
+    await core.interrupt(info.session_id)
+    assert (await stream.until("turn.ended")).data["stopped_by"] == "person"
     await core.close(info.session_id)
 
 
@@ -907,6 +1048,30 @@ async def test_the_cap_keeps_the_start_and_the_end_and_counts_the_rest(
         "text": "short",
         "partial": True,
     }
+
+    # reasoning has two texts, half the cap each, and says for each where it lost some
+    for turn, summary, content in ((4, 30, 50), (5, 8, 50)):
+        fake.script(Hang())
+        await core.send(info.session_id, message("think", f"m{turn}"))
+        turn_id = (await stream.until("turn.started", turn)).turn_id
+        for part, size in (("summary", summary), ("content", content)):
+            data = {"text": "a" * size, "part": part, "index": 0}
+            emit(
+                core,
+                fake,
+                info,
+                "reasoning.delta",
+                turn_id=turn_id,
+                item_id=f"r{turn}",
+                data=data,
+            )
+        await core.interrupt(info.session_id)
+        await stream.until("turn.ended", turn)
+    both, one = (e.data for e in of(stream.seen, "reasoning.completed"))
+    assert (both["left_out"], both.get("left_out_at")) == (40, None)
+    assert (both["summary_left_out_at"], both["content_left_out_at"]) == (5, 5)
+    assert (one["left_out"], one["content_left_out_at"]) == (30, 5)
+    assert "summary_left_out_at" not in one and one["summary"] == ["a" * 8]
 
 
 # -- coming back (Last-Event-ID)

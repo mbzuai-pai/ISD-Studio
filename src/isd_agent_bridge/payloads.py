@@ -148,6 +148,10 @@ class ReasoningDeltaData(BridgeModel):
 class ReasoningCompletedData(Held):
     summary: list[str] = Field(default_factory=list)
     content: list[str] = Field(default_factory=list)
+    # Where text was left out, in each of the two that lost some. ``left_out`` counts
+    # both, and ``left_out_at``, which could mean either, is not said.
+    summary_left_out_at: int | None = None
+    content_left_out_at: int | None = None
 
 
 class PlanStep(BridgeModel):
@@ -250,12 +254,20 @@ class NetworkHost(BridgeModel):
 
 
 class CommandDetail(BridgeModel):
+    # What the request is about. Only ``start`` asks whether the command may start; the
+    # others are about one that has started (ADR 0007, point 6).
+    about: Literal[
+        "start",  # may the command start
+        "rerun",  # it ran and was blocked: may it run again
+        "input",  # may this be typed into it: ``command`` reads ``write_stdin ...``
+        "sub-command",  # may it run this, which is ``command``
+        "connection",  # may a running command reach a host; it names no item
+    ] = "start"
     command: str | None = None
     cwd: str | None = None
     reason: str | None = None  # the agent's
     actions: list[Any] | None = None
     network: NetworkHost | None = None  # the host it tries to reach
-    retry: bool = False  # it ran and was blocked: the request asks to run it again
 
 
 class FileChangeDetail(BridgeModel):
@@ -340,6 +352,8 @@ class NoticeData(Held):
     unconfirmed: list[str] | None = None  # items of the commands not told ended
     count: int | None = None  # commands of an earlier turn, which have no group here
     earlier_turn: bool | None = None
+    # events-left-out: how many events, where ``Held.left_out`` counts characters
+    left_out_events: int | None = None
     # command-output (ADR 0007), with the fields of ``Held``
     output: str | None = None
     # the start and the status of an MCP server
