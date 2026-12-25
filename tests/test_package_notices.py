@@ -243,3 +243,46 @@ def test_the_packages_the_project_store_imports_from_this_repository_are_listed(
         "isd_workspace_protocol" in ours
     )  # the service imports it once it opens projects
     assert ours <= set(notices.STUDIO_PACKAGES)
+
+
+def test_the_notices_account_for_every_package_of_ours_that_the_service_imports(
+    notices: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The desktop build runs the real function over what PyInstaller found. Run here over
+    the packages of this repository that the service's code imports, inside functions too,
+    a new one that is not counted as Studio's own fails in the suite and not in the build.
+    """
+    source = Path(notices.ROOT) / "src"
+    found: set[str] = set()
+    waiting = ["isd_studio"]
+    while waiting:
+        package = waiting.pop()
+        if package in found:
+            continue
+        found.add(package)
+        for path in (source / package).rglob("*.py"):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Import):
+                    names = [alias.name for alias in node.names]
+                elif isinstance(node, ast.ImportFrom) and not node.level:
+                    names = [str(node.module)]
+                else:
+                    continue
+                tops = [name.split(".")[0] for name in names]
+                waiting += [top for top in tops if top.startswith("isd_")]
+    assert (
+        "isd_workspace_protocol" in found
+    )  # the queue's record of who submitted a job
+
+    # The build's bootloader, which the function always lists, is not installed for tests.
+    installed = metadata.distribution
+    monkeypatch.setattr(
+        notices.metadata,
+        "distribution",
+        lambda name: installed("pytest" if name == "pyinstaller" else name),
+    )
+    modules = [
+        [name, str(path)] for name in found for path in (source / name).rglob("*.py")
+    ]
+    components, native = notices.frozen_python(manifest(modules), {})
+    assert [c.name for c in components] == ["pytest"] and not native
