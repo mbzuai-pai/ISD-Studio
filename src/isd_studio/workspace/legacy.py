@@ -51,6 +51,7 @@ WORKSPACE: Final = "workspace.sqlite3"
 JOBS: Final = "jobs.sqlite3"
 ARTIFACTS: Final = "artifacts"
 _SQLITE_FULL: Final = 13  # the primary result code: the disk or the database is full
+_BUSY_SECONDS: Final = 10  # how long a read waits for a program that writes the file
 _COPY_PREFIX: Final = "read-"
 _COPY_FILE: Final = "project.sqlite3"
 
@@ -116,7 +117,7 @@ class LegacyProject:
 
 
 def _connect(path: Path) -> sqlite3.Connection:
-    db = sqlite3.connect(read_only_uri(path, "ro"), uri=True, timeout=10)
+    db = sqlite3.connect(read_only_uri(path, "ro"), uri=True, timeout=_BUSY_SECONDS)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA query_only = ON")
     return db
@@ -215,7 +216,11 @@ class LegacyReader:
         """Copy the project's rows into ``copy`` in one read transaction on version 1.0's
         file, which is released when this returns."""
         try:
-            with closing(sqlite3.connect(copy, uri=True, isolation_level=None)) as db:
+            with closing(
+                sqlite3.connect(
+                    copy, uri=True, timeout=_BUSY_SECONDS, isolation_level=None
+                )
+            ) as db:
                 db.row_factory = sqlite3.Row
                 db.execute("PRAGMA journal_mode = OFF")  # the copy is thrown away
                 db.execute("PRAGMA synchronous = OFF")

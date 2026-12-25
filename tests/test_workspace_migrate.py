@@ -36,6 +36,7 @@ from legacy_data import (
 
 from isd_studio import service_secret
 from isd_studio.bench import dataset_fingerprint
+from isd_studio.workspace import legacy as legacy_module
 from isd_studio.workspace import migrate as migrate_module
 from isd_studio.workspace.installation import installation_id
 from isd_studio.workspace.legacy import LegacyError, LegacyReader
@@ -1346,6 +1347,42 @@ def nothing_was_made(v1: V1Data, parent: Path) -> None:
     assert folders(parent) == []  # no final folder, no temporary one
     assert Registry(v1.data_dir).entry(v1.ids["alpha"]) is None
     assert [p.name for p in (v1.data_dir / "migration").glob("read-*")] == []
+
+
+@pytest.mark.parametrize(
+    "database, step",
+    [
+        ("workspace.sqlite3", "cleaned"),
+        ("workspace.sqlite3", "identified"),
+        ("jobs.sqlite3", "cleaned"),
+    ],
+    ids=["the_first_look", "the_copy", "the_jobs"],
+)
+def test_a_database_of_version_1_that_is_in_use_is_not_said_to_need_a_backup(
+    v1: V1Data,
+    parent: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    database: str,
+    step: str,
+) -> None:
+    """A program that writes version 1.0's data keeps a read out. That was told as data
+    that cannot be read, with "restore it from a backup"."""
+    monkeypatch.setattr(legacy_module, "_BUSY_SECONDS", 0.1)
+    with closing(
+        sqlite3.connect(v1.data_dir / database, isolation_level=None)
+    ) as other:
+
+        def hook(name: str) -> None:
+            if name == step:
+                other.execute("BEGIN EXCLUSIVE")
+
+        with pytest.raises(MigrationError) as refused:
+            migrate(v1, parent, hook=hook)
+    assert refused.value.code == "migration_v1_busy"
+    assert "Nothing was changed" in str(refused.value)
+    assert "backup" not in str(refused.value)
+    nothing_was_made(v1, parent)
+    assert migrate(v1, parent).created  # and it is moved once the database is free
 
 
 @pytest.mark.parametrize(

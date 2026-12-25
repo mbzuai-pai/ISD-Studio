@@ -154,6 +154,8 @@ MARKER: Final = "migrating.json"
 FOLDER_VALUE: Final = "folder.json"  # in ``LOCK_FOLDER``
 _FOLDER_LOCK: Final = "folder.lock"
 _SQLITE_FULL: Final = 13
+_SQLITE_BUSY: Final = 5
+_SQLITE_LOCKED: Final = 6
 _TEMPORARY = re.compile(r"\.isd-migrating-([0-9a-z]{8})-(\d+)-[0-9a-f]{12}")
 _BEFORE_THE_MARKER = frozenset({".isd/.gitignore", ".isd/migrating.json"})
 """The files a ``T`` may hold when it has no readable marker: what migration writes before
@@ -1064,6 +1066,15 @@ def _database_full(exc: BaseException) -> bool:
     return isinstance(exc, sqlite3.Error) and code & 0xFF == _SQLITE_FULL
 
 
+def _database_busy(exc: BaseException | None) -> bool:
+    """Whether SQLite says that someone else is using the database."""
+    code = getattr(exc, "sqlite_errorcode", None) or 0
+    return isinstance(exc, sqlite3.Error) and code & 0xFF in (
+        _SQLITE_BUSY,
+        _SQLITE_LOCKED,
+    )
+
+
 def _refusal(
     exc: BaseException, name: str, parent: Path, data_dir: Path
 ) -> MigrationError:
@@ -1089,7 +1100,14 @@ def _refusal(
             "migration_data_full", name=name, detail=detail, data=data_dir
         )
     if isinstance(exc, LegacyError):
-        return MigrationError("migration_v1_unreadable", name=name, detail=detail)
+        # A database that someone else is in is not one that needs a backup.
+        return MigrationError(
+            "migration_v1_busy"
+            if _database_busy(exc.__cause__)
+            else "migration_v1_unreadable",
+            name=name,
+            detail=detail,
+        )
     if isinstance(exc, OSError):
         where = Path(exc.filename or parent)
         ours = where.is_relative_to(data_dir)

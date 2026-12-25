@@ -183,6 +183,9 @@ SENTENCES: Final[dict[str, str]] = {
     "migration_v1_unreadable": "'{name}' was not moved from version 1.0: Studio could not "
     "read version 1.0's data, which is left as it is. Close other programs that use it, or "
     "restore it from a backup, then use the project again.",
+    "migration_v1_busy": "'{name}' was not moved from version 1.0: another program is "
+    "using version 1.0's data. Nothing was changed. Close that program, then use the "
+    "project again.",
     "migration_dataset_missing": "'{name}' was not moved from version 1.0: its experiment "
     "{experiment} uses dataset {dataset}, which is not in the project. Nothing was changed. "
     "Restore version 1.0's data from a backup, then use the project again.",
