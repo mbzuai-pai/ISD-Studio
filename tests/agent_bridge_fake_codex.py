@@ -84,6 +84,8 @@ review of pull request 174 measured them with a real Codex):
 ``holds_output``
     The command keeps the app-server's standard output, so the output does not end while the
     command lives.
+``reports_on_stop``
+    Asked to exit, the process reports the command's end (``failed``) before it does.
 ``process_id``
     What the item says its ``processId`` is: a string, or false for none. Codex's
     ``processId`` is not an operating-system process ID, and with two commands at once the
@@ -158,7 +160,8 @@ def next_script() -> list[Json] | None:
 class Server:
     def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
         self.loop = loop
-        self.out_lock = threading.Lock()
+        self.out_lock = threading.RLock()  # a signal may come while a line is written
+        self.at_stop: list[tuple[str, Json]] = []  # ends to report when asked to exit
         self.pending: dict[Any, asyncio.Future[Json]] = {}
         self.turn_task: asyncio.Task[None] | None = None
         self.turn_id: str | None = None
@@ -205,6 +208,8 @@ class Server:
         self.stopping = True
         log({"event": "stopping", "code": code})
         self.end_children()
+        for turn_id, item in self.at_stop:
+            self.item(turn_id, {**item, "status": "failed", "exitCode": -9}, False)
         os._exit(code)
 
     # ---- requests ---------------------------------------------------------------
@@ -908,6 +913,8 @@ class Server:
             "durationMs": None,
         }
         self.item(turn_id, item, True)
+        if step.get("reports_on_stop"):
+            self.at_stop.append((turn_id, item))
         if "die_after" in step:
             # the app-server dies with its command running, and the command lives on
             await asyncio.sleep(float(step["die_after"]))

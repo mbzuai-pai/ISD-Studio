@@ -363,6 +363,13 @@ class FakeCodex:
     def next_turn_does_not_end(self) -> None:
         self.play({"hang": True})
 
+    def next_turn_runs_a_command(self) -> None:
+        # the fake stops it with its own process, and reports neither end
+        self.play({"command": True, "seconds": 60})
+
+    def next_turn_leaves_a_command_running(self) -> None:
+        self.play({"command": True, "seconds": 60, "outlives_turn": True})
+
     # ---- what the fake did ---------------------------------------------------------
 
     def log(self) -> list[dict[str, Any]]:

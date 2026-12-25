@@ -21,7 +21,8 @@ kind                   data
 ``tool.ended``         ``tool``, ``status``, ``result``, ``error``, ``duration_ms``
 ``command.started``    ``command``, ``cwd``, ``codex_process_id``, ``source``, ``actions``
 ``command.output``     ``text``
-``command.ended``      ``exit_code``, ``status``, ``duration_ms``, ``output``, ``codex_process_id``
+``command.ended``      ``exit_code``, ``status``, ``duration_ms``, ``output``, ``codex_process_id``; or, for
+                       one that Studio ended, ``status`` (``stopped``, ``declined``), ``ended_by``
 ``file.changed``       ``changes`` (``path``, ``kind``, ``diff``), ``status``; or ``diff``
 ``usage``              ``tokens`` (``total``, ``last``, ``context_window``); or ``rate_limits``
 ``notice``             ``code``, ``message``; and by ``code``: ``commands-left`` has

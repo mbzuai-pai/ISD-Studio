@@ -166,6 +166,14 @@ class _Item:
 
 
 @dataclass
+class _OpenCommand:
+    """A command whose ``command.started`` went out and whose end has not."""
+
+    item: _Item
+    generation: int  # of the process that runs it
+
+
+@dataclass
 class _Pending:
     request: ApprovalRequest
     rpc_id: Any
@@ -182,6 +190,9 @@ class _Link:
         self.server: AppServer | None = None
         self.planned = False
         self.ended = False
+        self.settled = False  # what the end of the output means has been told
+        # (group, leader) of what was recorded before it started: an earlier process's
+        self.earlier: frozenset[tuple[int, str | None]] = frozenset()
         self.report: StopReport | None = None
         self.stopping: asyncio.Future[StopReport | None] | None = None
         self.wake = asyncio.Event()  # the scan of this process looks now
@@ -237,6 +248,9 @@ class CodexSession:
         self.state: str = "starting"
         self.items: dict[str, _Item] = {}
         self.pending: dict[str, _Pending] = {}
+        # by item ID, across turns and processes; and the IDs whose end Studio told
+        self._open_commands: dict[str, _OpenCommand] = {}
+        self._ended_by_studio: set[str] = set()
         # the groups recorded for this session and what each is (a command or a helper),
         # as the registry holds them: a group stays here until a scan shows no member alive
         self._groups: dict[int, CommandGroup] = {}
@@ -399,6 +413,7 @@ class CodexSession:
         # a command group that outlived an earlier process of this session is still owed
         # its end: the registry keeps it, with the token and time it was recorded with
         self.ctx.registry.runtime_started(self.session_id, server.process)
+        link.earlier = frozenset((g.pgid, g.leader) for g in self._recorded_groups())
         try:
             # a close that came while the process started ends it: nothing is started once
             # the session is closing, so each step looks again
@@ -820,8 +835,8 @@ class CodexSession:
         if not self._restart_needed():
             return
         link = self._link
-        if link is not None and not link.ended:
-            await self._stop_process(link)  # a change of preset or network
+        if link is not None:
+            await self._end_process(link)  # a change of preset or network
         await self._launch("resume", self.native_id)
 
     def _server(self, link: _Link) -> AppServer:
@@ -989,8 +1004,16 @@ class CodexSession:
         # an item that completes after its turn ended is filed under its own turn
         turn_id = _turn_of(params) or (tracked.turn_id if tracked else None)
         turn_id = turn_id or self.turn_id
+        if type_ == "commandExecution" and method == "item/completed":
+            if item_id in self._ended_by_studio:
+                # its end has been told: one command never ends twice
+                self._provider(method, message, params)
+                return
+            self._open_commands.pop(item_id, None)
         if method == "item/started" and item_id and tracked is None:
             tracked = self.items[item_id] = _Item(item_id, type_, turn_id)
+            if type_ == "commandExecution":
+                self._open_commands[item_id] = _OpenCommand(tracked, link.generation)
         if method == "item/completed" and tracked is not None:
             tracked.completed = True
         if (
@@ -1431,7 +1454,7 @@ class CodexSession:
         restarts the process) waits for the stop that is running and gets its report.
         """
         server = link.server
-        if server is None or link.ended:
+        if server is None or (link.ended and link.stopping is None):
             return None
         if link.stopping is None:
             link.planned = True
@@ -1441,6 +1464,22 @@ class CodexSession:
             link.stopping.add_done_callback(_log_failure)
         return await asyncio.shield(link.stopping)
 
+    async def _end_process(self, link: _Link) -> None:
+        """Stop the process of ``link``, or wait for the stop that is under way.
+
+        The output of a process can end while its stop is still working out what it ended,
+        so a process whose output has ended is not yet done with.
+        """
+        running = link.stopping
+        if running is not None and not running.done():
+            try:
+                await asyncio.shield(running)
+            except Exception:
+                if not link.ended:
+                    raise  # it may be alive: nothing takes its place
+        elif not link.ended:
+            await self._stop_process(link)
+
     async def _do_stop(
         self, link: _Link, server: AppServer, grace: float
     ) -> StopReport | None:
@@ -1449,9 +1488,13 @@ class CodexSession:
                 self._scan(link, server.process.pid), SCAN_BEFORE_STOP
             )
         recorded = self._recorded_groups()
-        report = await server.process.stop(grace=grace, command_groups=recorded)
-        link.report = report
-        await self._after_stop(link, report, recorded)
+        try:
+            report = await server.process.stop(grace=grace, command_groups=recorded)
+            link.report = report
+            await self._after_stop(link, report, recorded)
+        finally:
+            if link.ended:  # a stop that failed says of no command that it ended
+                self._settle_end(link)
         return report
 
     async def _after_stop(
@@ -1469,6 +1512,7 @@ class CodexSession:
                 self.session_id, commands_left=report.commands_left
             )
         self._resync_groups()
+        self._settle_end(link, report, recorded)
         self._say_what_was_left(
             [g for g in recorded if g.pgid in report.commands_left],
             [
@@ -1543,8 +1587,28 @@ class CodexSession:
                 # Windows: the job object holds what the app-server started, and nothing
                 # closes it but a stop; a stop of a process that has exited only closes it
                 self._spawn(self._close_job(link.server))
+        if link.stopping is not None and not link.stopping.done():
+            return  # the stop settles it, once it knows which commands it ended
+        self._settle_end(link)
+
+    def _settle_end(
+        self,
+        link: _Link,
+        report: StopReport | None = None,
+        recorded: tuple[CommandGroup, ...] = (),
+    ) -> None:
+        """Tell what the end of a process's output ended: requests, commands, the turn.
+
+        ``report`` and ``recorded`` are the stop's, when a stop closed the process.
+        """
+        if link.settled:
+            return
+        link.settled = True
+        if link is not self._link or self.closed:
+            return
         rc = link.server.process.returncode if link.server else None
         marker = self._marker("output-ended", returncode=rc, planned=link.planned)
+        waiting = {entry.request.item_id for entry in self.pending.values()}
         for approval_id, entry in list(self.pending.items()):
             self._drop_pending(approval_id)
             self._resolved_event(entry.request, "runtime", None, marker)
@@ -1552,6 +1616,16 @@ class CodexSession:
         if link.planned:
             # a stop closed the process and the output ended before Codex reported the
             # turn's end: the adapter reports it, which only it can (ADR 0005, point 7)
+            its_own = [g for g in recorded if (g.pgid, g.leader) not in link.earlier]
+            if report is not None and _ended_every_command(report, its_own):
+                self._tell_commands_ended(
+                    [
+                        item_id
+                        for item_id, command in self._open_commands.items()
+                        if command.generation == link.generation
+                    ],
+                    waiting,
+                )
             if self.turn_id is not None:
                 self._end_turn(self.turn_id, "interrupted", None, marker)
             self._turn_over.set()
@@ -1612,8 +1686,8 @@ class CodexSession:
         await self._settled()
         link = self._link
         await self._void_pending()
-        if link is not None and not link.ended:
-            await self._stop_process(link)
+        if link is not None:
+            await self._end_process(link)
         # a message that was starting a process looks at ``closing`` before each step and
         # stops what it started; wait for it, so that nothing is left starting
         with contextlib.suppress(TimeoutError):
@@ -1621,8 +1695,8 @@ class CodexSession:
                 async with self._send_lock:
                     pass
         late = self._link
-        if late is not None and late is not link and not late.ended:
-            await self._stop_process(late)
+        if late is not None and late is not link:
+            await self._end_process(late)
         for task in list(self._background):
             task.cancel()
         await self._end_what_was_left()
@@ -1654,14 +1728,54 @@ class CodexSession:
                 + [g.pgid for g, why in ended.skipped if why == UNREADABLE],
             )
         self._resync_groups()
+        survived = ended.left + [g for g, why in ended.skipped if why == UNREADABLE]
+        if not any(g.kind == COMMAND for g in survived):
+            # what is still open ran in a process that had ended, or that left it: the
+            # close has ended it, and no command's group is alive
+            self._tell_commands_ended(list(self._open_commands), set())
         self._say_what_was_left(
-            ended.left + [g for g, why in ended.skipped if why == UNREADABLE],
+            survived,
             [(g, why) for g, why in ended.skipped if why != UNREADABLE],
             "the close of the session",
         )
 
+    def _tell_commands_ended(
+        self, item_ids: list[str], waiting: set[str | None]
+    ) -> None:
+        """``command.ended`` for commands that Studio ended by ending their process.
+
+        One that was refused, or waited for the person, never ran: it is ``declined``.
+        """
+        for item_id in item_ids:
+            command = self._open_commands.pop(item_id)
+            self._ended_by_studio.add(item_id)
+            never_ran = command.item.refused or item_id in waiting
+            self._emit(
+                "command.ended",
+                raw=self._marker("command-ended-by-studio"),
+                turn_id=command.item.turn_id,
+                item_id=item_id,
+                data={
+                    "status": "declined" if never_ran else "stopped",
+                    "ended_by": "studio",
+                },
+            )
+
 
 # ---- helpers ------------------------------------------------------------------------
+
+
+def _ended_every_command(report: StopReport, its_own: list[CommandGroup]) -> bool:
+    """True if no command's group outlived the stop, as far as the stop could see.
+
+    A command whose group is alive or could not be checked is not reported ended
+    (ADR 0005, point 6). Which item a group belongs to is not known, so one such group
+    keeps every command of the process from being reported.
+    """
+    survived = set(report.commands_left) | {
+        pgid for pgid, why in report.commands_skipped if why == UNREADABLE
+    }
+    return not any(g.kind == COMMAND and g.pgid in survived for g in its_own)
 
 
 def _turn_of(params: Json) -> str | None:

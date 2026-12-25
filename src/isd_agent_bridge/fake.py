@@ -15,6 +15,12 @@ Each turn plays the script queued for it, or echoes the person's text when none 
 queued. The ``data`` of the events it emits is the fake's own: the ADR leaves the
 normalised fields of most kinds open, so nothing should be built on them except by the
 adapter that defines them.
+
+It keeps what every adapter owes beside them: the notice of the runtime configuration
+at a session's start (ADR 0005, point 7), and, where Studio itself ends a runtime
+process, the end of each command that the process ran and of the turn, both marked as
+Studio's. It has no process: a command of ``StartCommand`` stands for one that only the
+end of the runtime's process ends.
 """
 
 import asyncio
@@ -69,6 +75,16 @@ class RunCommand:
 
 
 @dataclass(frozen=True)
+class StartCommand:
+    """The agent starts a command that goes on: only the runtime's process ending ends it.
+
+    The turn does not wait for it. Follow it with ``Hang`` for a turn that does.
+    """
+
+    command: str
+
+
+@dataclass(frozen=True)
 class Ask:
     """The agent asks the person, and the turn waits for ``reply`` or a stop."""
 
@@ -89,7 +105,7 @@ class Fail:
     message: str
 
 
-Step = Say | RunCommand | Ask | Hang | Fail
+Step = Say | RunCommand | StartCommand | Ask | Hang | Fail
 
 
 class _Stopped(Exception):
@@ -144,6 +160,10 @@ class _Session:
     pending: "dict[str, tuple[ApprovalRequest, asyncio.Future[ApprovalReply]]]" = field(
         default_factory=dict
     )
+    running: dict[str, str] = field(default_factory=dict)  # command item -> its turn
+    process_ends: bool = False  # Studio is ending the runtime's process
+    # the start's own notice, which waits for the first who listens
+    at_start: list[BridgeEvent] = field(default_factory=list)
 
 
 class FakeAdapter:
@@ -284,7 +304,9 @@ class FakeAdapter:
 
     async def close(self, session_id: str) -> None:
         s = self._session(session_id)
+        s.process_ends = True
         await self._stop(s)
+        self._end_commands(s)
         del self._sessions[session_id]
         s.info = s.info.model_copy(update={"state": "closed"})
         self._emit(s, "session.state", data={"state": "closed"})
@@ -304,6 +326,11 @@ class FakeAdapter:
         s.turns += 1
         turn_id = f"turn-{s.turns}"
         s.turn_id = turn_id
+        s.process_ends = False
+        # a change of preset or network takes a new process, as it does for Codex
+        policy = s.queued.get("policy")
+        if policy is not None and policy != s.policy:
+            self._end_commands(s)
         # a change made between turns applies from this one
         for name, value in s.queued.items():
             setattr(s, name, value)
@@ -313,7 +340,13 @@ class FakeAdapter:
         return turn_id
 
     async def interrupt(self, session_id: str) -> None:
-        await self._stop(self._session(session_id))
+        s = self._session(session_id)
+        # a command of the running turn is stopped by ending the process, which ends
+        # the commands of earlier turns with it; a turn without one is only interrupted
+        s.process_ends = (
+            s.task is not None and not s.task.done() and s.turn_id in s.running.values()
+        )
+        await self._stop(s)
 
     async def reply(self, reply: ApprovalReply) -> None:
         for s in self._sessions.values():
@@ -361,6 +394,8 @@ class FakeAdapter:
     def events(self, session_id: str) -> AsyncIterator[BridgeEvent]:
         s = self._session(session_id)
         queue: asyncio.Queue[BridgeEvent | None] = asyncio.Queue()
+        while s.at_start:
+            queue.put_nowait(s.at_start.pop(0))
         s.subscribers.append(queue)  # at the call, not at the first iteration
         return self._stream(s, queue)
 
@@ -405,14 +440,42 @@ class FakeAdapter:
             state="idle",
             resumable=True,
         )
-        self._sessions[info.session_id] = _Session(
+        s = self._sessions[info.session_id] = _Session(
             info=info,
             spec=spec,
             model=spec.model,
             reasoning_effort=spec.reasoning_effort,
             policy=spec.policy,
         )
+        s.at_start.append(
+            self._emit(
+                s,
+                "notice",
+                data={
+                    "code": "runtime-config",
+                    "message": "The fake adapter loads no configuration of anyone's.",
+                },
+                raw=self._marker("runtime-config"),
+            )
+        )
         return info
+
+    def _marker(self, what: str) -> Json:
+        """``raw`` of an event the adapter makes by itself (ADR 0005, point 7)."""
+        return {"adapter": self.provider, "event": what}
+
+    def _end_commands(self, s: _Session) -> None:
+        """The runtime's process ends by Studio's doing, and its commands with it."""
+        for item_id, turn_id in s.running.items():
+            self._emit(
+                s,
+                "command.ended",
+                turn_id=turn_id,
+                item_id=item_id,
+                data={"status": "stopped", "ended_by": "studio"},
+                raw=self._marker("command-ended-by-studio"),
+            )
+        s.running.clear()
 
     def _emit(
         self,
@@ -422,7 +485,8 @@ class FakeAdapter:
         turn_id: str | None = None,
         item_id: str | None = None,
         data: Json | None = None,
-    ) -> None:
+        raw: Json | None = None,
+    ) -> BridgeEvent:
         s.seq += 1
         event = BridgeEvent(
             seq=s.seq,
@@ -433,10 +497,11 @@ class FakeAdapter:
             kind=kind,
             data=data or {},
             provider=self.provider,
-            raw=[{"fake": kind}],
+            raw=[raw or {"fake": kind}],
         )
         for queue in s.subscribers:
             queue.put_nowait(event)
+        return event
 
     async def _stream(
         self, s: _Session, queue: "asyncio.Queue[BridgeEvent | None]"
@@ -474,8 +539,11 @@ class FakeAdapter:
         try:
             for step in steps:
                 await self._play(s, turn_id, step)
-        except (asyncio.CancelledError, _Stopped):
+        except asyncio.CancelledError:
             status = "interrupted"
+        except _Stopped:
+            status = "interrupted"
+            s.process_ends = turn_id in s.running.values()
         except _Failed as failure:
             status, error = "failed", str(failure)
             self._emit(s, "error", turn_id=turn_id, data={"message": error})
@@ -483,7 +551,16 @@ class FakeAdapter:
             future.cancel()
             self.refused.append(approval_id)
         s.pending.clear()
-        self._emit(s, "turn.ended", turn_id=turn_id, data={"status": status})
+        ended_by_studio = s.process_ends and status == "interrupted"
+        if ended_by_studio:
+            self._end_commands(s)
+        self._emit(
+            s,
+            "turn.ended",
+            turn_id=turn_id,
+            data={"status": status},
+            raw=self._marker("turn-ended-by-studio") if ended_by_studio else None,
+        )
         self._state(s, "idle")
 
     def _state(
@@ -538,6 +615,15 @@ class FakeAdapter:
                     turn_id=turn_id,
                     item_id=item_id,
                     data={"exit_code": exit_code},
+                )
+            case StartCommand(command):
+                s.running[item_id] = turn_id
+                self._emit(
+                    s,
+                    "command.started",
+                    turn_id=turn_id,
+                    item_id=item_id,
+                    data={"command": command, "cwd": str(s.spec.working_directory)},
                 )
             case Ask(kind, title, detail):
                 await self._ask(s, turn_id, item_id, kind, title, detail)
