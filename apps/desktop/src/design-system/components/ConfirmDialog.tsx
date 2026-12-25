@@ -299,6 +299,7 @@ export function ConfirmDialog({
 				/>
 				<DialogPrimitive.Content
 					role="alertdialog"
+					aria-modal
 					onPointerDownOutside={(event) => {
 						if (content.busy) event.preventDefault();
 					}}

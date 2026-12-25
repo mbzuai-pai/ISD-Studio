@@ -193,6 +193,148 @@ test.describe("hiding a region and showing it again", () => {
 		}
 	});
 
+	test("a region that is hidden with its close button does not come back on that button", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, stored: allOpen });
+		await tool(page).focus();
+		const field = await addField(page);
+		await field.focus();
+		await page.getByRole("button", { name: "Close inspector" }).focus();
+		await page.keyboard.press("Enter");
+		await expect(region(page, "inspector")).toBeHidden();
+		await expect(tool(page)).toBeFocused();
+		await page.keyboard.press(`${MOD}+I`);
+		await expect(field).toBeFocused();
+		// The space bar types, and closes nothing.
+		await page.keyboard.press("Space");
+		await expect(region(page, "inspector")).toBeVisible();
+	});
+
+	test("the sidebar's sheet, closed with its close button, comes back to the row used last", async ({
+		page,
+	}) => {
+		await openShell(page, { width: 960, height: 1080 });
+		await page.keyboard.press(`${MOD}+B`);
+		await settle(page);
+		await resource(page, 2).focus();
+		await page.getByRole("button", { name: "Close sidebar" }).focus();
+		await page.keyboard.press("Enter");
+		await expect(region(page, "sidebar")).toBeHidden();
+		await page.keyboard.press(`${MOD}+B`);
+		await expect(resource(page, 2)).toBeFocused();
+	});
+
+	test("at 735, from one sheet to the other and back, the last one that closes leads back to the control the person came from", async ({
+		page,
+	}) => {
+		await openShell(page, {
+			width: 735,
+			height: 860,
+			stored: {
+				[layoutKey("alpha")]: { version: 1, dockView: "output" },
+			},
+		});
+		await tool(page).focus();
+		await page.keyboard.press(`${MOD}+J`);
+		await expect(terminal(page)).toBeFocused();
+		await page.keyboard.press(`${MOD}+B`);
+		await expect(region(page, "sidebar")).toBeVisible();
+		await expect(region(page, "dock")).toBeHidden();
+		await page.keyboard.press(`${MOD}+J`);
+		await expect(terminal(page)).toBeFocused();
+		await page.keyboard.press(`${MOD}+J`);
+		await expect(region(page, "dock")).toBeHidden();
+		await expect(tool(page)).toBeFocused();
+	});
+
+	test("the way back is to where the person came from, and not to a place they left before that", async ({
+		page,
+	}) => {
+		await openShell(page, WIDE);
+		await resource(page, 2).focus();
+		await tool(page).focus();
+		await resource(page, 3).focus();
+		await page.keyboard.press(`${MOD}+J`);
+		await expect.poll(() => focusOn(page)).toBe("in dock");
+		await page.keyboard.press(`${MOD}+J`);
+		await expect(resource(page, 3)).toBeFocused();
+	});
+
+	test("whoever came from the page, where they had clicked on nothing, goes back to no control", async ({
+		page,
+	}) => {
+		await openShell(page, WIDE);
+		await tool(page).focus();
+		await region(page, "sidebar").getByText("Stand-in: Explorer").click();
+		await expect.poll(() => focusOn(page)).toBe("the page");
+		await page.keyboard.press(`${MOD}+J`);
+		await expect.poll(() => focusOn(page)).toBe("in dock");
+		await page.keyboard.press(`${MOD}+J`);
+		await expect.poll(() => focusOn(page)).toBe("canvas");
+	});
+
+	test("a click on nothing in a sheet does not make it the place they came from", async ({
+		page,
+	}) => {
+		await openShell(page, { width: 960, height: 1080 });
+		await tool(page).focus();
+		await page.keyboard.press(`${MOD}+B`);
+		await settle(page);
+		await region(page, "sidebar").getByText("Stand-in: Explorer").click();
+		await expect.poll(() => focusOn(page)).toBe("the page");
+		await page.getByRole("button", { name: "A folder" }).click();
+		await page.keyboard.press("Escape");
+		await expect(tool(page)).toBeFocused();
+	});
+
+	test("where the person was put on the region itself, they go back to the control they used last in it, if it still stands", async ({
+		page,
+	}) => {
+		await openShell(page, WIDE);
+		await tool(page).focus();
+		// The control that has focus goes, and the frame puts the person on the region.
+		await region(page, "canvas").evaluate((el) => {
+			const passing = document.createElement("button");
+			passing.dataset.slot = "divider";
+			el.append(passing);
+			passing.focus();
+			passing.remove();
+		});
+		await expect.poll(() => focusOn(page)).toBe("canvas");
+		await page.keyboard.press(`${MOD}+J`);
+		await expect.poll(() => focusOn(page)).toBe("in dock");
+		await page.keyboard.press(`${MOD}+J`);
+		await expect(tool(page)).toBeFocused();
+	});
+
+	for (const [again, lands] of [
+		["at once, the tab they were on", "tab"],
+		["after something else was used, the place to type", "terminal"],
+	] as const)
+		test(`at 735, the dock's sheet left from a tab and opened again: ${again}`, async ({
+			page,
+		}) => {
+			await openShell(page, {
+				width: 735,
+				height: 860,
+				stored: {
+					[layoutKey("alpha")]: { version: 1, dockView: "output" },
+				},
+			});
+			await tool(page).focus();
+			await page.keyboard.press(`${MOD}+J`);
+			await expect(terminal(page)).toBeFocused();
+			const tab = page.getByRole("tab", { name: "Jobs" });
+			await tab.focus();
+			await page.keyboard.press(`${MOD}+J`);
+			await expect(tool(page)).toBeFocused();
+			if (lands === "terminal")
+				await page.getByRole("button", { name: "Reset layout" }).focus();
+			await page.keyboard.press(`${MOD}+J`);
+			await expect(lands === "tab" ? tab : terminal(page)).toBeFocused();
+		});
+
 	test("a document has its selection back", async ({ page }) => {
 		await openShell(page, WIDE);
 		await region(page, "agent").evaluate((el) => {
@@ -406,6 +548,25 @@ test.describe("a window that changes its layout keeps the region the person is i
 			await expect(tool(page)).toBeFocused();
 		});
 
+	test("typing in a document in the sidebar at 1360, then 1000: a document is typed in as a field is, and the sheet has the person in it", async ({
+		page,
+	}) => {
+		await openShell(page, WIDE);
+		await region(page, "sidebar").evaluate((el) => {
+			const part = document.createElement("div");
+			part.contentEditable = "true";
+			part.setAttribute("aria-label", "A document");
+			el.querySelector("[data-region-body]")?.prepend(part);
+		});
+		const text = page.getByLabel("A document");
+		await text.focus();
+		await page.keyboard.type("one ");
+		await resizeTo(page, 1000, 860);
+		await expect(region(page, "sidebar")).toHaveAttribute("role", "dialog");
+		await page.keyboard.type("two");
+		await expect(text).toHaveText("one two");
+	});
+
 	test("a row of the sidebar is not typed in: no sheet comes over the window", async ({
 		page,
 	}) => {
@@ -414,6 +575,18 @@ test.describe("a window that changes its layout keeps the region the person is i
 		await resizeTo(page, 1000, 860);
 		await expect(region(page, "sidebar")).toBeHidden();
 		await expect(page.locator("[data-slot=scrim]")).toHaveCount(0);
+	});
+
+	test("the message field and then a tool of the canvas: narrowed to 735, the canvas shows, with focus where it was", async ({
+		page,
+	}) => {
+		await openShell(page, WIDE);
+		await composer(page).focus();
+		await tool(page).focus();
+		await resizeTo(page, 735, 860);
+		await expect(region(page, "canvas")).toBeVisible();
+		await expect(region(page, "agent")).toBeHidden();
+		await expect(tool(page)).toBeFocused();
 	});
 
 	for (const [last, shown] of [
@@ -554,6 +727,17 @@ test.describe("the keys that go to a place", () => {
 			await page.keyboard.press(`${MOD}+Shift+E`);
 			await expect(resource(page, 2)).toBeFocused();
 		});
+
+	test("a divider is not the row used last: Mod+Shift+E goes to the row", async ({
+		page,
+	}) => {
+		await openShell(page, WIDE);
+		await resource(page, 2).focus();
+		await page.getByRole("separator", { name: "Sidebar width" }).focus();
+		await tool(page).focus();
+		await page.keyboard.press(`${MOD}+Shift+E`);
+		await expect(resource(page, 2)).toBeFocused();
+	});
 
 	test("a view that nothing has registered has no key", async ({ page }) => {
 		await openShell(page, { ...WIDE, hosted: ["dock"] });

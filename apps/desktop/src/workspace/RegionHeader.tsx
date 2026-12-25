@@ -157,6 +157,7 @@ export function RegionHeader({
 				<Tooltip content={`Close ${name.toLowerCase()}`} side="bottom">
 					<button
 						type="button"
+						data-closes-region
 						aria-label={`Close ${name.toLowerCase()}`}
 						// As the toggle does: it takes no focus from whoever is typing somewhere else.
 						onMouseDown={keepFocus}

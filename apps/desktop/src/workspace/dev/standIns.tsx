@@ -14,6 +14,7 @@ import {
 	Wrench,
 } from "lucide-react";
 import { useState } from "react";
+import { ConfirmDialog } from "@/design-system/components/ConfirmDialog";
 import { cn } from "@/lib/utils";
 import { useShell, ViewerBody } from "../context";
 import { InspectorToggle } from "../InspectorToggle";
@@ -44,6 +45,33 @@ function Lines({ name, count = 40 }: { name: string; count?: number }) {
 					</li>
 				))}
 			</ul>
+		</div>
+	);
+}
+
+/** A control that asks first, as Remove does: its dialog lies over the region it is in, which may be a sheet. */
+function QuestionStandIn() {
+	const [open, setOpen] = useState(false);
+	const close = () => setOpen(false);
+	return (
+		<div className="px-(--region-inset) py-1">
+			<button type="button" onClick={() => setOpen(true)} className={CONTROL}>
+				Stand-in question
+			</button>
+			<ConfirmDialog
+				open={open}
+				onCancel={close}
+				onConfirm={close}
+				content={{
+					title: "Stand-in: go on?",
+					consequence: "Nothing happens. It is here to open a dialog.",
+					safeConsequence: "Nothing changes.",
+					undo: "There is nothing to undo.",
+					undoable: true,
+					confirmLabel: "Go on",
+					cancelLabel: "Keep it",
+				}}
+			/>
 		</div>
 	);
 }
@@ -111,6 +139,7 @@ function ExplorerStandIn() {
 			>
 				{opened ? `Opened: ${opened}` : "Nothing opened"}
 			</p>
+			<QuestionStandIn />
 		</div>
 	);
 }
@@ -193,6 +222,7 @@ function InspectorStandIn() {
 					Stand-in inspector control
 				</button>
 			</div>
+			<QuestionStandIn />
 			<ul>
 				{rows(40).map((i) => (
 					<li key={i} className="px-(--region-inset) py-1 text-sm">
@@ -339,6 +369,7 @@ const standIns: View[] = [
 		order: 1,
 		render: () => (
 			<div>
+				<QuestionStandIn />
 				<div className="px-(--region-inset) py-1.5">
 					<input
 						data-key-scope="terminal"
