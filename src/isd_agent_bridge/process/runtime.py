@@ -186,7 +186,9 @@ class RuntimeProcess:
         self.pid = popen.pid
         self.started = started  # the start token, read as soon as it started
         suffix = next(_names)
-        self._threads = [
+        # not kept: since Python 3.13 a thread that ended holds its stack for as long as its
+        # object lives, and on Linux enough of them make the next fork fail
+        threads = [
             threading.Thread(
                 target=self._read_output, name=f"isd-out-{suffix}", daemon=True
             ),
@@ -200,7 +202,7 @@ class RuntimeProcess:
                 target=self._wait_for_exit, name=f"isd-wait-{suffix}", daemon=True
             ),
         ]
-        for thread in self._threads:
+        for thread in threads:
             thread.start()
 
     @classmethod

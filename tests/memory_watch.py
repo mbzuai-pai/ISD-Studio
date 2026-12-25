@@ -4,6 +4,8 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -59,10 +61,37 @@ def note(name: str, text: str) -> None:
         handle.write(text + "\n")
 
 
+def size() -> int:
+    return int(Path("/proc/self/statm").read_text().split()[0]) * 4 // 1024
+
+
+def what_an_ended_thread_holds() -> None:
+    for way in ("kept", "joined", "forgotten"):
+        before = size()
+        threads = [threading.Thread(target=time.sleep, args=(0.2,)) for _ in range(50)]
+        for thread in threads:
+            thread.start()
+        running = size()
+        time.sleep(1)
+        alive = sum(thread.is_alive() for thread in threads)
+        if way == "joined":
+            for thread in threads:
+                thread.join()
+        if way == "forgotten":
+            del thread
+            threads.clear()
+        note(
+            "start",
+            f"50 threads {way}: before {before} running {running} ended {size()} MiB, "
+            f"alive {alive}",
+        )
+
+
 def begin() -> None:
     if not ON:
         return
     FOLDER.mkdir(exist_ok=True)
+    what_an_ended_thread_holds()
     for path in ("overcommit_memory", "overcommit_ratio", "max_map_count"):
         note("start", f"vm.{path}={Path('/proc/sys/vm', path).read_text().strip()}")
     note("start", Path("/proc/self/cgroup").read_text().strip())
