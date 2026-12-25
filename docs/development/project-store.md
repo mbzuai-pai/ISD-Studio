@@ -107,7 +107,7 @@ The lock is an operating-system advisory lock that the system releases when the 
 
 While a `studio.sqlite3-wal.replaced-*` file that holds something is there, every open of the project warns (`log_kept`), because it is the only sign a person gets of changes that are not in the project. The kept log belongs to the database file as it was when the log was set aside: after more work, the copy that the steps below give can be refused, or can open and be damaged.
 
-**Text for the Troubleshooting page.** Its steps need two things that no window or command offers yet: opening a folder, and removing a project from the list. The change that offers them moves what follows, to the end of this section, to the [Troubleshooting page](../user/troubleshooting.md), under `## A project folder`. A test follows the steps.
+**Text for the Troubleshooting page.** Its steps need two things that no window or command offers yet: opening a folder, and removing a project from the list. The change that offers them moves what follows, to the end of this section, to the [Troubleshooting page](../user/troubleshooting.md), under `## A project folder`, and lets the warning name the section again. Until then the warning says what can be done without the steps: keep a copy of the whole folder, and leave the file as it is. A test follows the steps.
 
 | Message | What it means and what to do |
 | --- | --- |

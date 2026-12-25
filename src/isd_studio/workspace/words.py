@@ -273,10 +273,10 @@ SENTENCES: Final[dict[str, str]] = {
     "folder, and open it again.",
     # Said when a project is opened
     "log_kept": "When Studio closed this project earlier, its database had been replaced or "
-    "could not be read, so Studio set the latest changes aside in .isd/{file}. If something is "
-    "missing, close the project before you change anything and follow 'Getting back what a "
-    "close set aside' on the Troubleshooting page of ISD Studio's documentation. If nothing "
-    "is missing, you can delete that file.",
+    "could not be read, so Studio set the latest changes aside in .isd/{file}. If nothing is "
+    "missing, you can delete that file. If something is, close the project and copy its "
+    "whole folder somewhere safe before you change anything, so that the file is kept. Do "
+    "not rename it or put it in the database's place by hand: that can damage the project.",
     "synced": "This folder is synced by {sync}, which can copy the project's database while "
     "Studio is writing it and leave damaged or 'conflicted' copies. To be safe: close the "
     "project, move the folder somewhere {sync} does not sync, and open it "
