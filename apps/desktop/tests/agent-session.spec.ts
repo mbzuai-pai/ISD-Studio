@@ -51,6 +51,23 @@ const openPermissions = async (page: Page) => {
 		.click();
 	await expect(popover(page)).toBeVisible();
 };
+/** What the limits' button says, in the form that is drawn, and whether a word of it is cut. */
+const drawnForm = (page: Page) =>
+	limits(page).evaluate((el) => {
+		const shown = [...el.querySelectorAll<HTMLElement>("[data-form]")].filter(
+			(form) => form.getClientRects().length > 0,
+		);
+		const box = el.getBoundingClientRect();
+		return {
+			words: shown.map((form) => form.textContent).join(""),
+			cut: shown.some((form) => {
+				const b = form.getBoundingClientRect();
+				return (
+					form.scrollWidth > form.clientWidth + 1 || b.right > box.right + 0.5
+				);
+			}),
+		};
+	});
 /** A message that is held, with the chip that was selected. */
 async function holdOne(page: Page, text = "Then label the families") {
 	await messageField(page).fill(text);
@@ -301,7 +318,7 @@ test.describe("the limits, an approval and a change for the next turn", () => {
 
 					// The button, and the title row for what has to be in sight always.
 					await expect(limits(page)).toHaveAccessibleName(
-						`Limits: ${label}${n ? " · 1 command without limits" : ""}`,
+						`Limits: ${label}${n ? " · 1 exception" : ""}`,
 					);
 					await expect(page.locator("[data-slot=no-limits]")).toHaveCount(
 						label === "No limits" ? 1 : 0,
@@ -397,7 +414,7 @@ test.describe("the limits, an approval and a change for the next turn", () => {
 
 		await choose(page, "Work in this project");
 		await expect(limits(page)).toHaveAccessibleName(
-			"Limits: Work in this project · 1 command without limits",
+			"Limits: Work in this project · 1 exception",
 		);
 		await goOn();
 		// It is not asked about; the next one is.
@@ -448,27 +465,10 @@ test.describe("the limits, an approval and a change for the next turn", () => {
 });
 
 test.describe("the button of the limits", () => {
-	/** The form that shows, and whether a word of it is cut. */
-	const drawnForm = (page: Page) =>
-		limits(page).evaluate((el) => {
-			const shown = [...el.querySelectorAll<HTMLElement>("[data-form]")].filter(
-				(form) => !form.hasAttribute("data-out"),
-			);
-			const box = el.getBoundingClientRect();
-			return {
-				words: shown.map((form) => form.textContent).join(""),
-				cut: shown.some((form) => {
-					const b = form.getBoundingClientRect();
-					return (
-						form.scrollWidth > form.clientWidth + 1 || b.right > box.right + 0.5
-					);
-				}),
-			};
-		});
-
-	test("what goes beyond the limits stays, their name gives way first, and no word is ever cut", async ({
+	test("the limits are always named, with how many exceptions there are: the word gives way, and then the model's name", async ({
 		page,
 	}) => {
+		test.setTimeout(60_000);
 		const forms = new Set<string>();
 		for (const agentWidth of [340, 380, 400, 440, 480, 560]) {
 			await openShell(page, {
@@ -477,24 +477,53 @@ test.describe("the button of the limits", () => {
 			});
 			await answer(page, "Allow for this session");
 			await expect(limits(page)).toHaveAccessibleName(
-				"Limits: Work in this project · 1 command without limits",
+				"Limits: Work in this project · 1 exception",
 			);
 			await settle(page);
 			const { words, cut } = await drawnForm(page);
 			expect(cut, `${agentWidth} px: ${words}`).toBe(false);
-			expect(words, `${agentWidth} px`).toMatch(
-				/^(Work in this project · 1 command without limits|1 command without limits|1 without limits)$/,
+			const model = await button(page, "Model: gpt-5.5, Codex").count();
+			forms.add(`${words}${model ? ", gpt-5.5" : ""}`);
+			// Where the model has left the row the menu of "+" has it.
+			await expect(
+				button(page, model ? "Attach" : "Attach, model and limits"),
+			).toBeVisible();
+			await expect(limits(page)).toHaveAccessibleDescription(
+				"Work in this project. 1 command may run without these limits.",
 			);
-			forms.add(words);
 			await limits(page).hover();
-			const tip = page.locator("[data-slot=tooltip-content]");
-			if (words.startsWith("Work")) continue;
-			await expect(tip).toContainText(
-				"Work in this project · 1 command without limits",
+			await expect(page.locator("[data-slot=tooltip-content]")).toHaveText(
+				/^Work in this project\. 1 command may run without these limits\./,
 			);
 			await page.mouse.move(600, 400);
 		}
-		expect(forms.size).toBeGreaterThan(1);
+		// From the narrowest panel to the widest, and in this order.
+		expect([...forms]).toEqual([
+			"Work in this project +1",
+			"Work in this project +1, gpt-5.5",
+			"Work in this project · 1 exception, gpt-5.5",
+		]);
+	});
+
+	test("the name stands there without an exception too, at the narrowest panel, and needs no tooltip", async ({
+		page,
+	}) => {
+		await openShell(page, {
+			...WIDE,
+			agent: "working",
+			stored: { [layoutKey("alpha")]: { version: 1, agentWidth: 340 } },
+		});
+		expect(await drawnForm(page)).toEqual({
+			words: "Work in this project",
+			cut: false,
+		});
+		await limits(page).hover();
+		await page.waitForTimeout(900);
+		await expect(page.locator("[data-slot=tooltip-content]")).toHaveCount(0);
+		await button(page, "Attach, model and limits").click();
+		await expect(
+			page.getByRole("menuitemradio", { name: "gpt-5.5", exact: true }),
+		).toBeChecked();
 	});
 
 	test("the name shows whole at the width the panel opens with, also while a turn runs", async ({
@@ -936,7 +965,41 @@ test.describe("the composer in one row", () => {
 		await expect(count).toBeHidden();
 	});
 
-	test("the shield stands in the row only while something goes beyond the limits", async ({
+	/** What the limits' button says in the row, and whether the field stands on the same height. */
+	const inTheRow = async (page: Page) => {
+		const [field, of] = [
+			await messageField(page).boundingBox(),
+			await limits(page).boundingBox(),
+		];
+		if (!field || !of) throw new Error("they are not drawn");
+		return {
+			...(await drawnForm(page)),
+			below: of.y >= field.y + field.height - 1,
+			field: field.width,
+		};
+	};
+
+	test("the limits are named in it: shield, name and +1", async ({ page }) => {
+		await openShell(page, { width: 720, height: 450 });
+		await page.getByRole("button", { name: "Show", exact: true }).click();
+		expect(await inTheRow(page)).toMatchObject({
+			words: "Work in this project",
+			cut: false,
+			below: false,
+		});
+		await answer(page, "Allow for this session");
+		await expect(limits(page)).toHaveText(/\+1$/);
+		const { words, below, field } = await inTheRow(page);
+		expect(words).toBe("Work in this project +1");
+		expect(below).toBe(false);
+		expect(field).toBeGreaterThanOrEqual(150);
+		await limits(page).hover();
+		await expect(page.locator("[data-slot=tooltip-content]")).toHaveText(
+			/^Work in this project\. 1 command may run without these limits\./,
+		);
+	});
+
+	test("where it is narrow they stand there only while something goes beyond them, and then on a second row", async ({
 		page,
 	}) => {
 		// A short command: all of it is in view, and it can be allowed at once.
@@ -944,10 +1007,25 @@ test.describe("the composer in one row", () => {
 		await expect(limits(page)).toBeHidden();
 		await answer(page, "Allow for this session");
 		await expect(limits(page)).toBeVisible();
-		await limits(page).hover();
-		await expect(page.locator("[data-slot=tooltip-content]")).toContainText(
-			"Work in this project · 1 command without limits",
-		);
+		const { words, below, field } = await inTheRow(page);
+		expect(words).toBe("Work in this project +1");
+		expect(below).toBe(true);
+		// The person goes on writing in as much room as before.
+		expect(field).toBeGreaterThanOrEqual(150);
+		await messageField(page).click();
+		expect((await inTheRow(page)).field).toBeGreaterThanOrEqual(300);
+	});
+
+	test("No limits stands there in every width", async ({ page }) => {
+		for (const [width, height] of [
+			[960, 500],
+			[720, 450],
+		]) {
+			await openShell(page, { width, height, limits: "none" });
+			if (width < 868)
+				await page.getByRole("button", { name: "Show", exact: true }).click();
+			expect((await inTheRow(page)).words).toBe("No limits");
+		}
 	});
 });
 

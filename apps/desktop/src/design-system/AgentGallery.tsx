@@ -205,7 +205,7 @@ function Composers() {
 						}
 						preset={{
 							...project,
-							beyond: ["1 command without limits", "1 without limits"],
+							beyond: limitsInForce("project", 1).beyond,
 						}}
 					/>
 				</AtPanelWidth>

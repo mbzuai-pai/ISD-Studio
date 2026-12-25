@@ -33,6 +33,7 @@ import { Kbd } from "@/components/ui/kbd";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { formatShortcut } from "../shortcuts";
+import type { BeyondLimits } from "./limitsInForce";
 import { DropdownMenu, type MenuEntry, platformKeys } from "./Menu";
 import { type PermissionListProps, PermissionPopover } from "./Permissions";
 
@@ -267,33 +268,37 @@ function Lines({ lines }: { lines?: readonly ComposerLine[] }) {
 	);
 }
 
+/** What gives way beside the limits' name: the word after their number, the row's chevrons, and then the model's name. */
+const NARROWER = [
+	{ short: false, tight: false, alone: false },
+	{ short: true, tight: false, alone: false },
+	{ short: true, tight: true, alone: false },
+	{ short: true, tight: false, alone: true },
+	{ short: true, tight: true, alone: true },
+] as const;
+
 /**
- * The words in a control that has less room than they need: the longest of `forms` that fits, whole, and where none does none of
- * them. A word that is cut in the middle tells less than a shorter sentence. Where the words may not go (`data-keep`), the row's
- * chevrons go before them: it has `data-tight` then. It is measured before the frame is drawn, and again when the row changes.
+ * How much the limits' button says: their name always, whole, and how many exceptions there are. It takes the first of `NARROWER`
+ * in which nothing is cut, with `data-tight` and `data-alone` on the row; and says whether the model has left it, for the menu of
+ * "+" holds that then. It is measured before the frame is drawn, and again when the row changes.
  */
 function useFitting(control: RefObject<HTMLElement | null>) {
+	const [alone, setAlone] = useState(false);
 	const fit = useRef(() => {});
 	fit.current = () => {
 		const el = control.current;
-		if (!el) return;
+		const row = el?.parentElement;
+		if (!el || !row) return;
 		const forms = [...el.querySelectorAll<HTMLElement>("[data-form]")];
-		const show = (at: number) => {
-			for (const [i, form] of forms.entries())
-				form.toggleAttribute("data-out", i !== at);
-		};
-		const row = el.parentElement;
-		for (const tight of el.hasAttribute("data-keep")
-			? [false, true]
-			: [false]) {
-			row?.toggleAttribute("data-tight", tight);
-			for (const [at, form] of forms.entries()) {
-				show(at);
-				if (form.scrollWidth <= form.clientWidth) return;
-			}
+		for (const way of NARROWER) {
+			row.toggleAttribute("data-tight", way.tight);
+			row.toggleAttribute("data-alone", way.alone);
+			const shown = forms[way.short ? forms.length - 1 : 0];
+			for (const form of forms)
+				form.toggleAttribute("data-out", form !== shown);
+			if (shown.scrollWidth <= shown.clientWidth) break;
 		}
-		row?.toggleAttribute("data-tight", false);
-		show(-1);
+		setAlone(row.hasAttribute("data-alone"));
 	};
 	useLayoutEffect(() => fit.current());
 	useEffect(() => {
@@ -303,6 +308,7 @@ function useFitting(control: RefObject<HTMLElement | null>) {
 		observer.observe(row);
 		return () => observer.disconnect();
 	}, [control]);
+	return alone;
 }
 
 /** Whether the panel has made the composer one row: how it looks is CSS, and what its menu holds and is called has to be told. */
@@ -323,8 +329,8 @@ function useLow(card: RefObject<HTMLElement | null>, own: boolean) {
 export type ComposerPreset = {
 	/** "Work in this project". */
 	label: string;
-	/** What goes beyond it, and a shorter form of the same: "1 command without limits", "1 without limits". */
-	beyond?: readonly string[];
+	/** What goes beyond it: "1 exception", "+1", and the sentence that says it (`limitsInForce`). */
+	beyond?: BeyondLimits;
 	/** The session runs with no limits: the button has the warning glyph, as the title row has. */
 	noLimits?: boolean;
 	entries: MenuEntry[];
@@ -350,8 +356,9 @@ export type ComposerProps = Sending & {
 	/** A turn runs, and this stops it. */
 	onStop?: () => void;
 	/**
-	 * One row, in a low panel: the field, how much goes with the message, "+", Stop and Send. The chips show while the card has
-	 * focus, the menu of "+" has the model and the limits as well, and what goes beyond the limits keeps its shield.
+	 * One row, in a low panel: the field, how much goes with the message, "+", the limits, Stop and Send. The chips show while the
+	 * card has focus, and the menu of "+" has the model and the limits as well. Where the card is narrow the limits' name has no
+	 * room in it: there the button stands only while something goes beyond them, and then the controls have a second row.
 	 */
 	low?: boolean;
 	className?: string;
@@ -374,13 +381,16 @@ export function Composer({
 	const reasonId = useId();
 	const card = useRef<HTMLDivElement>(null);
 	const { send, told, onKeyDown } = useSending(sending);
-	const [whole, ...shorter] = preset.beyond ?? [];
-	const presetWords = [preset.label, whole].filter(Boolean).join(" · ");
+	const { beyond } = preset;
+	/** It has to be in sight: some commands, or all of them, run without limits. */
+	const mustShow = beyond !== undefined || preset.noLimits === true;
 	const PresetGlyph = preset.noLimits ? TriangleAlert : Shield;
 	const presetButton = useRef<HTMLButtonElement>(null);
 	const plus = useRef<HTMLButtonElement>(null);
-	useFitting(presetButton);
+	const alone = useFitting(presetButton);
 	const oneRow = useLow(card, low);
+	/** The menu of "+" has what the row has no place for. */
+	const holdsAll = oneRow || alone;
 	const [permissionsOpen, setPermissionsOpen] = useState(false);
 	/** The list opens when the menu that leads to it has gone, and has the focus that the menu would give its button. */
 	const goingOn = useRef(false);
@@ -443,7 +453,7 @@ export function Composer({
 			}}
 			data-low={low || undefined}
 			className={cn(
-				"group/composer floating rounded-3xl shadow-card outline-none",
+				"group/composer @container/composer floating rounded-3xl shadow-card outline-none",
 				// The caret says where the person writes; the card's edge says so from further away.
 				"focus-within:shadow-[0_0_0_1.5px_var(--outline),0_6px_20px_rgb(15_20_30/0.06)] forced-colors:focus-within:outline-2 forced-colors:focus-within:outline-solid",
 				"low:flex low:flex-wrap low:items-end low:pr-1.5 low:pb-1.5",
@@ -489,18 +499,25 @@ export function Composer({
 						className="hidden low:mx-1 low:inline-flex low:group-focus-within/composer:not-focus:hidden"
 					/>
 				)}
+				{mustShow && (
+					// From here on it is the second row of a card that is low and narrow.
+					<span
+						aria-hidden
+						className="hidden basis-full low:@max-[560px]/composer:block"
+					/>
+				)}
 				<DropdownMenu
-					entries={oneRow ? all : attach}
-					label={oneRow ? ALL : "Attach"}
+					entries={holdsAll ? all : attach}
+					label={holdsAll ? ALL : "Attach"}
 					side="top"
 					onCloseAutoFocus={onCloseAutoFocus}
 				>
-					<Tooltip content={oneRow ? ALL : "Attach"} side="top">
+					<Tooltip content={holdsAll ? ALL : "Attach"} side="top">
 						<button
 							ref={plus}
 							type="button"
 							data-slot="attach"
-							aria-label={oneRow ? ALL : "Attach"}
+							aria-label={holdsAll ? ALL : "Attach"}
 							className={cn(
 								round,
 								"text-quiet hover:bg-fill hover:text-chalk aria-expanded:bg-fill",
@@ -517,14 +534,10 @@ export function Composer({
 					onCloseAutoFocus={onCloseAutoFocus}
 				>
 					<Tooltip
-						content={`Limits: ${presetWords}`}
+						content={beyond && `${preset.label}. ${beyond.says}`}
 						side="top"
-						// While not all of it is drawn.
-						when={(trigger) =>
-							trigger.closest("[data-low]") !== null ||
-							trigger.querySelector("[data-form]")?.hasAttribute("data-out") ===
-								true
-						}
+						// Their name alone is whole on the button.
+						when={() => beyond !== undefined}
 					>
 						<button
 							ref={presetButton}
@@ -532,28 +545,31 @@ export function Composer({
 							// "No limits" in the title row leads here.
 							data-agent-spot="preset"
 							data-slot="preset"
-							aria-label={`Limits: ${presetWords}`}
-							data-keep={whole ? "" : undefined}
+							aria-label={`Limits: ${[preset.label, beyond?.words].filter(Boolean).join(" · ")}`}
+							aria-describedby={beyond && `${reasonId}-limits`}
 							className={cn(
 								pill,
 								preset.noLimits && "font-medium text-warning",
-								"low:w-8 low:shrink-0 low:justify-center low:px-0",
-								// In one row the menu of "+" has the limits; what goes beyond them is told there too.
-								!preset.noLimits && !whole && "low:hidden",
+								"low:shrink-0",
+								// The menu of "+" has them.
+								!mustShow && "low:@max-[560px]/composer:hidden",
 							)}
 						>
 							<PresetGlyph aria-hidden className="size-4 shrink-0" />
-							{[presetWords, whole, ...shorter]
-								.filter((form, at, forms) => form && forms.indexOf(form) === at)
-								.map((form) => (
-									<span
-										key={form}
-										data-form
-										className="min-w-0 overflow-hidden whitespace-nowrap data-out:hidden low:hidden"
-									>
-										{form}
+							{beyond ? (
+								<>
+									<span data-form className={cn(form, "low:hidden!")}>
+										{preset.label} · {beyond.words}
 									</span>
-								))}
+									<span data-form className={cn(form, "low:inline!")}>
+										{preset.label} {beyond.short}
+									</span>
+								</>
+							) : (
+								<span data-form className={form}>
+									{preset.label}
+								</span>
+							)}
 							<ChevronDown
 								aria-hidden
 								className="size-3 shrink-0 low:hidden in-data-tight:hidden"
@@ -573,13 +589,23 @@ export function Composer({
 						}
 					/>
 				)}
-				<span className="flex-1 low:hidden" />
+				{beyond && (
+					<span id={`${reasonId}-limits`} hidden>
+						{preset.label}. {beyond.says}
+					</span>
+				)}
+				<span
+					className={cn(
+						"flex-1 low:hidden",
+						mustShow && "low:@max-[560px]/composer:block",
+					)}
+				/>
 				<DropdownMenu entries={models} label="Model" side="top" align="end">
 					<button
 						type="button"
 						data-slot="model"
 						aria-label={`Model: ${model.label}, ${model.runtime}`}
-						className={cn(pill, "shrink-0 low:hidden")}
+						className={cn(pill, "shrink-0 low:hidden in-data-alone:hidden")}
 					>
 						{model.label}
 						<ChevronDown aria-hidden className="size-3 in-data-tight:hidden" />
@@ -598,7 +624,10 @@ export function Composer({
 	);
 }
 
-/** The menu of "+" in one row, by what it holds. */
+/** One of the forms of the limits' name, of which one shows. */
+const form = "min-w-0 overflow-hidden whitespace-nowrap data-out:hidden";
+
+/** The menu of "+" where it holds all, by what that is. */
 const ALL = "Attach, model and limits";
 
 /** How much goes with the message, where its chips are not to be seen; the names are for assistive technology. */

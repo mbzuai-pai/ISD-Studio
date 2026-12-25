@@ -5,6 +5,7 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import { failures, probe } from "./components-page";
 import {
 	DEV,
+	goAndPress,
 	layoutKey,
 	MOD,
 	messageField,
@@ -641,7 +642,7 @@ test.describe("a request", () => {
 			"aria-disabled",
 			{ timeout: 3000 },
 		);
-		await button(page, "Allow once").click();
+		await goAndPress(button(page, "Allow once"));
 		const record = slot(page, "answer-record").last();
 		await expect(record).toBeFocused();
 		await page.keyboard.press("Enter");
@@ -659,7 +660,7 @@ test.describe("a request", () => {
 			"aria-disabled",
 			{ timeout: 3000 },
 		);
-		await button(page, "Allow once").click();
+		await goAndPress(button(page, "Allow once"));
 		await messageField(page).focus();
 		await expect(slot(page, "turn-summary").last()).toContainText("Done · ", {
 			timeout: 10_000,
@@ -723,7 +724,7 @@ test.describe("a request", () => {
 		await openShell(page, WIDE);
 		await button(page, "Allow for this session").click();
 		await expect(
-			button(page, "Limits: Work in this project · 1 command without limits"),
+			button(page, "Limits: Work in this project · 1 exception"),
 		).toBeVisible();
 	});
 });

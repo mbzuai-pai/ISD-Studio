@@ -7,9 +7,11 @@ export type LimitsId = "read-only" | "ask" | "project" | "full";
 
 const commands = (n: number) => `${n} ${n === 1 ? "command" : "commands"}`;
 
+/** What goes beyond the limits: after their label on the button, shorter where that is narrow, and the sentence that says it whole. */
+export type BeyondLimits = { words: string; short: string; says: string };
+
 export type LimitsInForce = {
-	/** On the button, after the limits' label, and a shorter form of the same. */
-	beyond?: readonly [string, string];
+	beyond?: BeyondLimits;
 	/** The line on the network in the menu. */
 	network: string;
 	/** The sentence on the network that follows the limits' own string. With no limits that string covers it. */
@@ -31,7 +33,11 @@ export function limitsInForce(
 	return {
 		beyond:
 			n > 0
-				? [`${commands(n)} without limits`, `${n} without limits`]
+				? {
+						words: `${n} ${n === 1 ? "exception" : "exceptions"}`,
+						short: `+${n}`,
+						says: `${commands(n)} may run without these limits.`,
+					}
 				: undefined,
 		network: `Network: off${n > 0 ? `, except ${commands(n)}` : ""}`,
 		says: `Its commands cannot use the network${n === 0 ? "" : n === 1 ? ", except the one below" : `, except the ${n} below`}.`,

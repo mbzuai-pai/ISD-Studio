@@ -79,7 +79,7 @@ export function PermissionList({
 				))}
 			</div>
 			<div className={part}>
-				<h3 className={head}>Approved for this session</h3>
+				<h3 className={head}>Exceptions of this session</h3>
 				{approved.length === 0 ? (
 					<p className="mt-1 text-quiet">
 						Nothing. What you allow for this session is listed here.
