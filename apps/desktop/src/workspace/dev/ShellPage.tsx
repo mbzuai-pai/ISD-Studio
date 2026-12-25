@@ -3,20 +3,19 @@
 // Query: `project` (the project key; default alpha), `hosted` (the regions that have a view, comma separated, from sidebar,
 // inspector, dock and agent; default all), `canvas=start` (a canvas with no viewer, as Start has), `buttons=none` (a window whose
 // title bar the system draws above the page, as on Windows and Linux), `agent` (needs-you, working, finished or idle: what the
-// agent is doing; default needs-you), `jobs` (how many run; default 2), `limits=none` (a session uses No limits),
-// `notice=service` (the service has stopped), `theme=light|dark`. The project's menu changes the same things while the page
-// runs. `window.shellDev` lets a test register and take away the views of a region.
+// agent is doing; default needs-you), `requests=2` (two requests wait at once), `jobs` (how many run; default 2), `limits=none`
+// (a session uses No limits), `notice=service` (the service has stopped), `theme=light|dark`. The project's menu changes the
+// same things while the page runs. `window.shellDev` lets a test register and take away the views of a region.
 import { useEffect, useMemo, useState } from "react";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { MenuEntry } from "@/design-system/components";
 import { setThemePreference } from "@/design-system/theme";
 import { CanvasTitleRow } from "../context";
 import { Shell } from "../Shell";
-import type { AgentStatus } from "../TitleRow";
 import { createViewRegistry, type ViewRegion } from "../views";
+import { type AgentState, StripStandIn, useAgentStandIn } from "./agentStandIn";
 import {
 	CanvasStandIn,
-	ComposerCard,
 	RESOURCES,
 	registerStandIns,
 	StandInState,
@@ -44,12 +43,13 @@ const OPTIONS: Record<string, readonly string[] | null> = {
 	canvas: ["start"],
 	buttons: ["none"],
 	agent: ["needs-you", "working", "finished", "idle"],
+	requests: ["1", "2"],
 	limits: ["none"],
 	notice: ["service"],
 	theme: ["light", "dark"],
 };
 
-const AGENT_WORDS: Record<AgentStatus | "idle", string> = {
+const AGENT_WORDS: Record<AgentState, string> = {
 	"needs-you": "Agent needs you",
 	working: "Agent working",
 	finished: "Agent finished",
@@ -77,9 +77,11 @@ export function ShellPage() {
 		if (theme === "light" || theme === "dark") setThemePreference(theme);
 	}, [theme]);
 	const [project, setProject] = useState(query.get("project") ?? "alpha");
-	const [agent, setAgent] = useState<AgentStatus | "idle">(
-		(query.get("agent") as AgentStatus | "idle" | null) ?? "needs-you",
-	);
+	const [agent, setAgent] = useState<AgentState>(() => {
+		const asked = query.get("agent") as AgentState | null;
+		return asked && asked in AGENT_WORDS ? asked : "needs-you";
+	});
+	const [twoRequests, setTwoRequests] = useState(query.get("requests") === "2");
 	const [jobs, setJobs] = useState(Number(query.get("jobs") ?? 2));
 	const [noLimits, setNoLimits] = useState(query.get("limits") === "none");
 	const [stopped, setStopped] = useState(query.get("notice") === "service");
@@ -109,6 +111,14 @@ export function ShellPage() {
 	}, [registry, hosted]);
 
 	const tabs = useCanvasTabs();
+	const names = tabs.tabs.map((tab) => tab.name);
+	const session = useAgentStandIn({
+		state: agent,
+		onState: setAgent,
+		noLimits,
+		twoRequests,
+		tabs: names,
+	});
 	const projectMenu: MenuEntry[] = [
 		{ type: "heading", id: "h-project", label: "Stand-in projects" },
 		...["alpha", "beta"].map(
@@ -122,7 +132,7 @@ export function ShellPage() {
 		),
 		{ type: "separator", id: "sep-1" },
 		{ type: "heading", id: "h-window", label: "What the window tells" },
-		...(Object.keys(AGENT_WORDS) as (AgentStatus | "idle")[]).map(
+		...(Object.keys(AGENT_WORDS) as AgentState[]).map(
 			(key): MenuEntry => ({
 				type: "radio",
 				id: key,
@@ -132,6 +142,13 @@ export function ShellPage() {
 			}),
 		),
 		{ type: "separator", id: "sep-2" },
+		{
+			type: "check",
+			id: "requests",
+			label: "Two requests at once",
+			checked: twoRequests,
+			onCheckedChange: setTwoRequests,
+		},
 		{
 			type: "check",
 			id: "jobs",
@@ -158,7 +175,7 @@ export function ShellPage() {
 	const buttons = query.get("buttons") !== "none";
 	return (
 		<TooltipProvider delayDuration={300}>
-			<StandInState value={{ agent, tabs }}>
+			<StandInState value={{ agent, tabs, session }}>
 				<Shell
 					projectKey={project}
 					registry={registry}
@@ -185,16 +202,7 @@ export function ShellPage() {
 							<CanvasStandIn />
 						)
 					}
-					composerStrip={
-						<ComposerCard>
-							<button
-								type="button"
-								className="focus-inside min-h-11 w-full rounded-3xl px-4 text-left text-base text-quiet"
-							>
-								Stand-in composer strip
-							</button>
-						</ComposerCard>
-					}
+					composerStrip={<StripStandIn session={session} />}
 					agentStatus={agent === "idle" ? null : agent}
 					noLimits={
 						noLimits ? { session: "Agent 1", onOpen: trace("no limits") } : null

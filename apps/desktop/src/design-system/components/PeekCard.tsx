@@ -15,6 +15,7 @@
 // - What assistive technology hears is one short sentence (`peekDescription`), always on the anchor; the card is for the eye,
 //   and its preview is hidden from assistive technology.
 import { Slot } from "@radix-ui/react-slot";
+import type { LucideIcon } from "lucide-react";
 import {
 	type ReactNode,
 	useCallback,
@@ -36,6 +37,8 @@ import { useDelayedFlag } from "./useDelayedFlag";
 
 export type PeekContent = {
 	kind: ShownKind;
+	/** Its own glyph in place of the kind's, for what is no resource: the person's view. */
+	icon?: LucideIcon;
 	/** The title: the resource's name. */
 	name: string;
 	/** "v3". */
@@ -206,7 +209,11 @@ export function PeekCardBody({
 				data-slot="peek-title"
 				className="flex items-center gap-1.5 text-base font-semibold"
 			>
-				<KindIcon kind={content.kind} className="text-quiet" />
+				{content.icon ? (
+					<content.icon aria-hidden className="size-4 shrink-0 text-quiet" />
+				) : (
+					<KindIcon kind={content.kind} className="text-quiet" />
+				)}
 				<span className="min-w-0 break-words">{content.name}</span>
 			</div>
 			{!content.unmatched && (

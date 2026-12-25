@@ -30,6 +30,8 @@ type EntryBase = {
 	 * changes"). Without it the name is the text of the entry.
 	 */
 	name?: string;
+	/** One quieter line under the label that says what choosing it means: "Asks before it changes a file." */
+	description?: string;
 	/** In the document's notation (`Mod+W`); shown as `⌘W` or `Ctrl+W`, and announced as the item's key shortcut. */
 	shortcut?: string;
 	/** Why the entry cannot be used now. The entry stays in the menu and can be reached, and the reason stands under its label in quieter words. */
@@ -146,6 +148,14 @@ function Entry({ entry, P }: { entry: MenuEntry; P: Primitive }) {
 			{entry.leading}
 			<span className="min-w-0 flex-1">
 				<span className="block truncate">{entry.label}</span>
+				{entry.description && !unavailable && (
+					<span
+						data-slot="menu-description"
+						className="block text-xs font-normal text-quiet"
+					>
+						{entry.description}
+					</span>
+				)}
 				{unavailable && (
 					<span
 						data-slot="menu-reason"

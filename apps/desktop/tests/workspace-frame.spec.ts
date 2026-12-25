@@ -457,7 +457,7 @@ test.describe("what the frame exposes to what it hosts", () => {
 		test(`the agent panel is ${short ? "" : "not "}short at a window ${height} high`, async ({
 			page,
 		}) => {
-			await openShell(page, { width: 1360, height });
+			await openShell(page, { width: 1360, height, agent: "working" });
 			expect(await heightOf(page, "agent")).toBe(height);
 			if (short)
 				await expect(region(page, "agent")).toHaveAttribute(
@@ -473,9 +473,10 @@ test.describe("what the frame exposes to what it hosts", () => {
 				"--shell-agent-height",
 				`${height}px`,
 			);
-			await expect(page.locator('[data-stand-in="Agent panel"]')).toContainText(
-				short ? "short" : "tall",
-			);
+			// The panel's view is told: a short one scrolls as one.
+			await expect(
+				page.locator("[data-slot=conversation][data-one]"),
+			).toHaveCount(short ? 1 : 0);
 		});
 	}
 	for (const [height, short] of [

@@ -156,9 +156,9 @@ test.describe("the agent's state, while its panel is closed", () => {
 	const state = (page: Page) => slot(page, "agent-state");
 
 	for (const [agent, words, spot] of [
-		["needs-you", "Agent needs you", "Stand-in answer button"],
-		["working", "Agent working", "Stand-in live line"],
-		["finished", "Agent finished", "Stand-in answer"],
+		["needs-you", "Agent needs you", "Agent (Codex) asks to run a command"],
+		["working", "Agent working", "Running: python analysis/embed.py· 0:12"],
+		["finished", "Agent finished", "Done · 07:12"],
 	] as const)
 		test(`"${words}" opens the panel at what it tells of`, async ({ page }) => {
 			await openShell(page, { width: 1360, height: 860, agent });
@@ -270,7 +270,7 @@ test("No limits is a button: it says in a sentence whose commands, and opens the
 	// The narrow one first: the wide one leaves the agent panel in front, and the layout is kept.
 	for (const width of [640, 1360]) {
 		await openShell(page, { width, height: 860, limits: "none" });
-		const words = page.getByRole("button", { name: "No limits" });
+		const words = page.getByRole("button", { name: "No limits", exact: true });
 		await expect(words).toHaveAccessibleDescription(
 			"Commands in Agent 1 run without limits",
 		);
@@ -285,6 +285,10 @@ test("No limits is a button: it says in a sentence whose commands, and opens the
 		await expect
 			.poll(() => page.evaluate(() => document.body.dataset.standInAction))
 			.toBe("no limits");
+		// It leads to the button that says it in the panel, and changes it.
+		await expect(
+			region(page, "agent").getByRole("button", { name: "Preset: No limits" }),
+		).toBeFocused();
 	}
 });
 

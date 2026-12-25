@@ -675,7 +675,10 @@ for (const pointer of ["fine", "coarse"] as const)
 								),
 							].filter(
 								(el) =>
-									el.getClientRects().length > 0 && !el.closest("[hidden]"),
+									el.getClientRects().length > 0 &&
+									!el.closest("[hidden]") &&
+									// The turns can have focus because they scroll. They are no control: nothing in them is under the divider.
+									!el.matches("[role=log]"),
 							);
 							const out: string[] = [];
 							let rows = 0;
@@ -708,13 +711,13 @@ for (const pointer of ["fine", "coarse"] as const)
 										region?.getAttribute("data-region") === "sidebar" &&
 										(r.width >= region.getBoundingClientRect().width - 18 ||
 											el.closest("[data-slot=sidebar-row], [data-section]"));
-									// A tab and the name in a header begin as a row does, 8 px from the line, so that their words stand on the region's
+									// A tab, the line of an activity group and the name in a header begin as a row does, 8 px from the line, so that their words stand on the region's
 									// 16 px. They are held to what a row is held to, and nothing may begin nearer.
 									const begins =
 										vertical &&
 										r.left - line >= 8 &&
 										el.matches(
-											"[role=tab], [data-slot=region-header] > :first-child button",
+											"[role=tab], [data-slot=region-header] > :first-child button, [data-slot=activity-group] > button",
 										);
 									if (rowOfAList || begins) {
 										if (line < r.left - 12 || line > r.right + 12) continue;

@@ -5,6 +5,7 @@ import {
 	DEV,
 	layoutKey,
 	MOD,
+	messageField,
 	openShell,
 	region,
 	settle,
@@ -14,7 +15,7 @@ import {
 
 test.use({ baseURL: DEV });
 
-const composer = (page: Page) => page.getByLabel("Stand-in composer");
+const composer = messageField;
 const tool = (page: Page) =>
 	page.getByRole("button", { name: "Stand-in tool" });
 

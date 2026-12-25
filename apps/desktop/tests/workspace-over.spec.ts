@@ -6,6 +6,7 @@ import {
 	DEV,
 	layoutKey,
 	MOD,
+	messageField,
 	openShell,
 	region,
 	resizeTo,
@@ -16,7 +17,7 @@ import {
 
 test.use({ baseURL: DEV });
 
-const composer = (page: Page) => page.getByLabel("Stand-in composer");
+const composer = messageField;
 const palette = (page: Page) =>
 	page.getByLabel("Search commands and resources");
 const tool = (page: Page) =>

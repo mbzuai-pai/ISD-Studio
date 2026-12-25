@@ -6,6 +6,7 @@ import { Download, FolderOpen, Pencil, Trash2 } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { SegmentedControl } from "@/components";
 import { growingButton } from "@/components/ui/button";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import {
 	type ChangeVerb,
 	type ConfirmContent,
@@ -1694,34 +1695,36 @@ export function ComponentGallery() {
 		readThemePreference(),
 	);
 	return (
-		<div className="mx-auto grid max-w-[1400px] gap-6 px-4 py-8">
-			<header className="flex flex-wrap items-end justify-between gap-4">
-				<div className="grid gap-1">
-					<span className="eyebrow">Development</span>
-					<h1 className="title-page">Components</h1>
-					<p className="text-sm text-quiet">
-						docs/design/design-system.md, section 6. Each panel sets its own
-						theme; the page's theme follows this switch.
-					</p>
+		<TooltipProvider delayDuration={300}>
+			<div className="mx-auto grid max-w-[1400px] gap-6 px-4 py-8">
+				<header className="flex flex-wrap items-end justify-between gap-4">
+					<div className="grid gap-1">
+						<span className="eyebrow">Development</span>
+						<h1 className="title-page">Components</h1>
+						<p className="text-sm text-quiet">
+							docs/design/design-system.md, section 6. Each panel sets its own
+							theme; the page's theme follows this switch.
+						</p>
+					</div>
+					<SegmentedControl
+						aria-label="Page theme"
+						value={preference}
+						onValueChange={(v) => {
+							setPreference(v);
+							setThemePreference(v);
+						}}
+						items={[
+							{ value: "system", label: "System" },
+							{ value: "dark", label: "Dark" },
+							{ value: "light", label: "Light" },
+						]}
+					/>
+				</header>
+				<div className="grid gap-6 lg:grid-cols-2">
+					<Panel theme="dark" />
+					<Panel theme="light" />
 				</div>
-				<SegmentedControl
-					aria-label="Page theme"
-					value={preference}
-					onValueChange={(v) => {
-						setPreference(v);
-						setThemePreference(v);
-					}}
-					items={[
-						{ value: "system", label: "System" },
-						{ value: "dark", label: "Dark" },
-						{ value: "light", label: "Light" },
-					]}
-				/>
-			</header>
-			<div className="grid gap-6 lg:grid-cols-2">
-				<Panel theme="dark" />
-				<Panel theme="light" />
 			</div>
-		</div>
+		</TooltipProvider>
 	);
 }

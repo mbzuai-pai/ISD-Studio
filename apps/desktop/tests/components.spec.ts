@@ -453,7 +453,7 @@ test.describe("names and sizes", () => {
 			).toHaveAttribute("aria-pressed", "false");
 			await expect(
 				chips.getByRole("button", { name: "Look for notes.md again" }),
-			).toHaveAttribute("title", "Look for notes.md again");
+			).toBeVisible();
 		});
 
 		test(`no name in the gallery has a space before a comma or says one fact twice (${name})`, async ({

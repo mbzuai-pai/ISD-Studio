@@ -11,6 +11,7 @@ import {
 	focusedIn,
 	layoutKey,
 	MOD,
+	messageField,
 	openShell,
 	region,
 	resizeTo,
@@ -168,9 +169,9 @@ test.describe("toggles for the sidebar, the lower panel, the inspector and the a
 
 	test("the key does not type into a field", async ({ page }) => {
 		await openShell(page, { width: 1360, height: 860 });
-		await page.getByLabel("Stand-in composer").focus();
+		await messageField(page).focus();
 		await page.keyboard.press(`${MOD}+B`);
-		await expect(page.getByLabel("Stand-in composer")).toHaveValue("");
+		await expect(messageField(page)).toHaveValue("");
 	});
 });
 
@@ -435,9 +436,43 @@ test.describe("F6 and Shift+F6", () => {
 			inspector: "Stand-in inspector control",
 			// The open tab of the lower panel.
 			dock: "History",
-			// Where a person writes.
-			agent: "Stand-in composer",
+			// What the agent waits for: the request's heading, and never one of its answers.
+			agent: "Agent (Codex) asks to run a command",
 		});
+	});
+
+	test("land in the message field of an agent panel where nothing waits, and go back to where the person was", async ({
+		page,
+	}) => {
+		await openShell(page, { width: 1360, height: 860, agent: "working" });
+		await page.evaluate(() =>
+			(document.activeElement as HTMLElement | null)?.blur(),
+		);
+		await page.keyboard.press("Shift+F6");
+		await expect(messageField(page)).toBeFocused();
+		await region(page, "agent").getByRole("button", { name: "Stop" }).focus();
+		await page.keyboard.press("F6");
+		await page.keyboard.press("Shift+F6");
+		expect(await focusAt(page)).toEqual({ region: "agent", name: "Stop" });
+	});
+
+	test("land on a request that waits, also for a person who was writing", async ({
+		page,
+	}) => {
+		await openShell(page, { width: 1360, height: 860 });
+		await messageField(page).focus();
+		await page.keyboard.press("F6");
+		await page.keyboard.press("Shift+F6");
+		expect(await focusAt(page)).toEqual({
+			region: "agent",
+			name: "Agent (Codex) asks to run a command",
+		});
+		// Enter there answers nothing.
+		await page.keyboard.press("Enter");
+		await page.keyboard.press("Space");
+		await expect(
+			region(page, "agent").getByRole("button", { name: "Allow once" }),
+		).toBeVisible();
 	});
 
 	test("return to where focus was in a region, not to its start", async ({
@@ -456,7 +491,7 @@ test.describe("F6 and Shift+F6", () => {
 
 	test("work from inside a text field", async ({ page }) => {
 		await openShell(page, { width: 1360, height: 860 });
-		await page.getByLabel("Stand-in composer").focus();
+		await messageField(page).focus();
 		await page.keyboard.press("F6");
 		expect((await focusAt(page))?.region).toBe("titlerow");
 		await page.keyboard.press("Shift+F6");
@@ -676,16 +711,14 @@ test.describe("below 868: one main region at a time", () => {
 		await expect(agentPart(page)).toHaveAttribute("aria-pressed", "true");
 		expect(await box(page, "canvas")).toBeNull();
 		expect(await widthOf(page, "agent")).toBe(780);
-		await page.getByLabel("Stand-in composer").fill("half a message");
+		await messageField(page).fill("half a message");
 		await page.getByRole("button", { name: "Canvas", exact: true }).click();
 		expect(await box(page, "agent")).toBeNull();
 		expect(
 			await page.locator("[data-viewer-scroll]").evaluate((el) => el.scrollTop),
 		).toBe(300);
 		await agentPart(page).click();
-		await expect(page.getByLabel("Stand-in composer")).toHaveValue(
-			"half a message",
-		);
+		await expect(messageField(page)).toHaveValue("half a message");
 	});
 
 	test("a dot on Agent says why in the name of the switch's part", async ({

@@ -622,7 +622,11 @@ export function Shell({
 	// F6 and Shift+F6 go through the visible regions; the toggles' keys reach Studio from anywhere.
 	const focusRegion = (region: Region) => {
 		const el = element(region);
-		if (el) go(places.lastIn(region) ?? landing(el));
+		// A request that waits is what the person comes for: its heading, never an answer (workspace interaction, section 4).
+		const asks = el?.querySelector<HTMLElement>(
+			`[data-agent-spot~="${AGENT_SPOT["needs-you"]}"]`,
+		);
+		if (el) go(drawn(asks) ? asks : (places.lastIn(region) ?? landing(el)));
 	};
 
 	const onKey = useEffectEvent((event: KeyboardEvent) => {

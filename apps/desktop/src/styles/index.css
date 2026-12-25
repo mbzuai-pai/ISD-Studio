@@ -10,6 +10,9 @@
 /* The dark variant follows the theme attribute (design system, section 5.1). */
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
+/* A part of the agent panel in the form it takes where there is little height (design system, section 4). */
+@custom-variant low (&:where([data-low], [data-low] *));
+
 /* Only ISD colours exist: Tailwind's default palette is removed, so `bg-red-500` and friends do not compile. */
 @theme {
 	--color-*: initial;

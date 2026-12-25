@@ -6,6 +6,7 @@ import {
 	DEV,
 	layoutKey,
 	MOD,
+	messageField,
 	openShell,
 	region,
 	resizeTo,
@@ -188,7 +189,7 @@ test.describe("focus is never left on the page, nor on a control that is no long
 		expect((await where(page)).region).toBe("canvas");
 		await page.keyboard.press(`${MOD}+Shift+A`);
 		await expect(region(page, "agent")).toBeVisible();
-		await expect(page.getByLabel("Stand-in composer")).toBeFocused();
+		await expect(messageField(page)).toBeFocused();
 		// And back again: the canvas, the way it was.
 		await page.keyboard.press(`${MOD}+Shift+A`);
 		await expect(region(page, "canvas")).toBeVisible();
@@ -591,9 +592,9 @@ test.describe("showing Agent below 868 px with a sheet of the canvas open", () =
 		await expect(page.locator("[data-slot=scrim]")).toHaveCount(0);
 		await expectFocusIn(page, "agent");
 		// The panel is usable: the composer takes a click and text.
-		await page.getByLabel("Stand-in composer").click();
+		await messageField(page).click();
 		await page.keyboard.type("hello");
-		await expect(page.getByLabel("Stand-in composer")).toHaveValue("hello");
+		await expect(messageField(page)).toHaveValue("hello");
 	});
 
 	test("by the Agent half of the switch from the terminal in the lower panel's sheet: focus goes to the agent panel at once, and the terminal has it again when the lower panel is shown", async ({
@@ -639,9 +640,9 @@ test.describe("showing Agent below 868 px with a sheet of the canvas open", () =
 		await expect(region(page, "agent")).toBeVisible();
 		await expect(page.locator("[data-slot=scrim]")).toHaveCount(0);
 		await expectFocusIn(page, "agent");
-		await page.getByLabel("Stand-in composer").click();
+		await messageField(page).click();
 		await page.keyboard.type("hello");
-		await expect(page.getByLabel("Stand-in composer")).toHaveValue("hello");
+		await expect(messageField(page)).toHaveValue("hello");
 		// Back to the canvas: the inspector is shut, as it was left.
 		await page
 			.getByRole("group", { name: "Canvas or agent" })
@@ -782,7 +783,7 @@ test.describe("focus is looked for again where nothing tells the frame that it w
 		page,
 	}) => {
 		await openShell(page, { width: 1360, height: 860 });
-		const composer = page.getByLabel("Stand-in composer");
+		const composer = messageField(page);
 		await composer.focus();
 		expect((await where(page)).region).toBe("agent");
 		await composer.evaluate((el) => {

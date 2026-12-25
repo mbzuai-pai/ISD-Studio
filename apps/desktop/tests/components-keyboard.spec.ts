@@ -173,7 +173,7 @@ test.describe("reference chips and peeks", () => {
 		await expect(tooltip(page)).toHaveCount(1);
 	});
 
-	test('a kept selection looks and reads kept: the glyph and "Current selection ·" go, the pin is filled, and it keeps one name', async ({
+	test("a kept selection looks and reads kept: the glyph goes, the pin is filled, and it keeps one name", async ({
 		page,
 	}) => {
 		await openGallery(page);
@@ -191,7 +191,8 @@ test.describe("reference chips and peeks", () => {
 		const filled = () =>
 			pin.locator("svg").evaluate((el) => getComputedStyle(el).fill);
 
-		await expect(following).toContainText("Current selection ·");
+		// The glyph says that it follows; the words are in its name.
+		await expect(following).toHaveText("RNA-001:35–52");
 		await expect(shell(following)).toHaveAttribute("data-following", "true");
 		const follows = await glyph(following);
 		expect(follows).toMatch(/lucide-/);

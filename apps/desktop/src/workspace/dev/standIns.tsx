@@ -12,13 +12,7 @@ import {
 	Table2,
 	Wrench,
 } from "lucide-react";
-import {
-	createContext,
-	type ReactNode,
-	useContext,
-	useMemo,
-	useState,
-} from "react";
+import { createContext, useContext, useMemo, useState } from "react";
 import { growingButton } from "@/components/ui/button";
 import { TabStrip } from "@/design-system/components";
 import { ConfirmDialog } from "@/design-system/components/ConfirmDialog";
@@ -26,8 +20,12 @@ import { cn } from "@/lib/utils";
 import { CanvasTitleRow, useShell, ViewerBody } from "../context";
 import { InspectorToggle } from "../InspectorToggle";
 import { type SidebarItem, SidebarList } from "../SidebarList";
-import type { AgentStatus } from "../TitleRow";
 import type { View, ViewRegion, ViewRegistry } from "../views";
+import {
+	AgentPanelStandIn,
+	type AgentStandInSession,
+	type AgentState,
+} from "./agentStandIn";
 
 /** A small control, 28 px high: the size a viewer's bar and a selection bar hold. */
 const CONTROL = growingButton({ size: "sm" });
@@ -82,7 +80,11 @@ export function useCanvasTabs(): CanvasTabs {
 	);
 }
 
-type State = { agent: AgentStatus | "idle"; tabs: CanvasTabs };
+type State = {
+	agent: AgentState;
+	tabs: CanvasTabs;
+	session: AgentStandInSession;
+};
 const StandIns = createContext<State | null>(null);
 export const StandInState = StandIns.Provider;
 function useStandIns(): State {
@@ -105,13 +107,6 @@ export const WindowButtons = () => (
 				style={{ backgroundColor: colour }}
 			/>
 		))}
-	</div>
-);
-
-/** A card that floats at a region's foot, as the composer's does. */
-export const ComposerCard = ({ children }: { children: ReactNode }) => (
-	<div data-stand-in-card className="floating rounded-3xl shadow-card">
-		{children}
 	</div>
 );
 
@@ -344,57 +339,14 @@ function SessionHead() {
 
 function AgentStandIn() {
 	const { shown } = useShell();
-	const { agent } = useStandIns();
+	const { agent, session } = useStandIns();
 	return (
 		<div
-			data-stand-in="Agent panel"
 			data-agent={agent}
 			data-short={shown.agent.short || undefined}
-			className="flex h-full min-h-0 flex-col"
+			className="h-full"
 		>
-			<div className="focus-room min-h-0 flex-1 overflow-y-auto px-0">
-				<p className="px-(--region-inset) py-1 text-sm text-quiet">
-					Stand-in: Agent panel, {shown.agent.short ? "short" : "tall"} (
-					{Math.round(shown.agent.height)} px high).
-				</p>
-				<ul>
-					{rows(40).map((i) => (
-						<li key={i} className="px-(--region-inset) py-1 text-base">
-							Message {i}
-						</li>
-					))}
-				</ul>
-				<p
-					tabIndex={-1}
-					data-agent-spot={agent === "working" ? "live" : "answer"}
-					className="focus-inside mx-(--row-inset) rounded-md px-2 py-1 text-base"
-				>
-					{agent === "working" ? "Stand-in live line" : "Stand-in answer"}
-				</p>
-			</div>
-			{agent === "needs-you" && (
-				<div
-					data-agent-spot="request"
-					data-stand-in-card
-					className="floating mx-3 mb-2.5 flex shrink-0 items-center gap-2 rounded-2xl p-3 pl-4 text-base shadow-pop"
-				>
-					<span className="min-w-0 flex-1">Stand-in request</span>
-					<button type="button" className={CONTROL}>
-						Stand-in answer button
-					</button>
-				</div>
-			)}
-			<div className="shrink-0 px-3 pb-3">
-				<ComposerCard>
-					<textarea
-						aria-label="Stand-in composer"
-						data-initial-focus
-						placeholder="Stand-in message field"
-						rows={shown.agent.short ? 1 : 3}
-						className="focus-inside block w-full resize-none rounded-3xl bg-transparent px-4 py-3 text-base placeholder:text-quiet"
-					/>
-				</ComposerCard>
-			</div>
+			<AgentPanelStandIn session={session} />
 		</div>
 	);
 }
@@ -454,6 +406,7 @@ export function CanvasStandIn() {
 /** One stand-in viewer: a bar, a body that holds the inspector, and a selection bar. */
 function ViewerStandIn({ name }: { name: string }) {
 	const { shown, resetLayout } = useShell();
+	const { session } = useStandIns();
 	return (
 		<div
 			data-stand-in="Viewer"
@@ -515,7 +468,8 @@ function ViewerStandIn({ name }: { name: string }) {
 			</ViewerBody>
 			<div className="frame-text flex min-h-(--title-row-height) shrink-0 items-center justify-between gap-2 px-(--region-inset) py-(--divider-room) text-sm text-quiet">
 				<span>Stand-in selection bar</span>
-				<button type="button" className={CONTROL}>
+				{/* It selects the next thing: the composer takes it, or offers it. */}
+				<button type="button" onClick={session.select} className={CONTROL}>
 					Stand-in selection control
 				</button>
 			</div>

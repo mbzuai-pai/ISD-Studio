@@ -11,11 +11,32 @@ export {
 	type ShownActor,
 } from "./actors";
 export {
+	Composer,
+	type ComposerPreset,
+	type ComposerProps,
+	ComposerStrip,
+	type ComposerStripProps,
+	FirstMessageNotice,
+	type FirstMessageNoticeProps,
+	MessageField,
+	type MessageFieldProps,
+	type SendKey,
+	sends,
+} from "./Composer";
+export {
 	type ConfirmContent,
 	ConfirmDialog,
 	type ConfirmDialogProps,
 	ConfirmPanel,
 } from "./ConfirmDialog";
+export {
+	ContextTray,
+	type ContextTrayProps,
+	type Offer,
+	ViewChip,
+	type ViewChipProps,
+} from "./ContextTray";
+export { Conversation, type ConversationProps } from "./Conversation";
 export {
 	KindIcon,
 	kindInfo,
@@ -75,6 +96,11 @@ export {
 	refUnreadable,
 } from "./RefChip";
 export {
+	type RequestAnswer,
+	RequestCard,
+	type RequestCardProps,
+} from "./RequestCard";
+export {
 	type TabCloseRequest,
 	type TabItem,
 	TabStrip,
@@ -82,4 +108,24 @@ export {
 	tabFocusAfterClose,
 	tabStripOwner,
 } from "./TabStrip";
+export {
+	ActivityGroup,
+	type ActivityGroupProps,
+	ActivityRow,
+	type ActivityRowProps,
+	type ActivityState,
+	AgentTurn,
+	type AgentTurnProps,
+	AnswerRecord,
+	ArtifactCard,
+	type ArtifactCardProps,
+	EmptyConversation,
+	LiveLine,
+	type LiveLineProps,
+	PersonMessage,
+	type PersonMessageProps,
+	Prose,
+	TurnSummary,
+	type TurnSummaryProps,
+} from "./Turns";
 export { useDelayedFlag } from "./useDelayedFlag";

@@ -1,0 +1,508 @@
+// How a turn looks (docs/design/workspace-interaction.md, sections 3, 5 and 6; docs/design/design-system.md, sections 4 to 6).
+// The person's message is a bubble at the right; what the agent says stands on the sheet without a box; what it does is a quiet
+// line that opens. These components draw what they are given: which turn there is and what is true of it now is the host's.
+import { ChevronRight, Ellipsis, TriangleAlert } from "lucide-react";
+import type { ReactNode } from "react";
+import { growingButton } from "@/components/ui/button";
+import {
+	Collapsible,
+	CollapsibleContent,
+	CollapsibleTrigger,
+} from "@/components/ui/collapsible";
+import { Tooltip } from "@/components/ui/tooltip";
+import { cn } from "@/lib/utils";
+import { DropdownMenu, type MenuEntry } from "./Menu";
+
+const smallButton = growingButton({ size: "sm" });
+
+export type PersonMessageProps = {
+	/** When it was sent: "07:11". It heads the message for assistive technology. */
+	time: string;
+	/** The words, with the chips where the person put them. */
+	children: ReactNode;
+	/** On its way, or held until the running turn ends. */
+	state?: "sent" | "sending" | "held";
+	/** A held message goes back to the composer, or away. */
+	onEdit?: () => void;
+	onWithdraw?: () => void;
+};
+
+export function PersonMessage({
+	time,
+	children,
+	state = "sent",
+	onEdit,
+	onWithdraw,
+}: PersonMessageProps) {
+	const held = state === "held";
+	return (
+		<article
+			data-slot="person-message"
+			data-state={state}
+			className={cn(
+				"mb-4.5 ml-auto w-fit max-w-[86%] rounded-[18px] bg-bubble px-[15px] py-[9px] text-base/[1.6] forced-colors:border",
+				held && "outline-1 outline-outline outline-dashed",
+			)}
+		>
+			<h3 className="sr-only">
+				{held ? "Your held message" : `You · ${time}`}
+			</h3>
+			{held && (
+				<p className="text-xs text-quiet">
+					Held · it is sent when this turn ends as Done
+				</p>
+			)}
+			<div className="whitespace-pre-wrap break-words [&_[data-slot=ref-chip]]:mx-px">
+				{children}
+			</div>
+			{state === "sending" && <p className="text-xs text-quiet">Sending…</p>}
+			{held && (
+				<div className="mt-1.5 flex gap-1.5">
+					<button type="button" onClick={onEdit} className={smallButton}>
+						Edit
+					</button>
+					<button type="button" onClick={onWithdraw} className={smallButton}>
+						Withdraw
+					</button>
+				</div>
+			)}
+		</article>
+	);
+}
+
+export type AgentTurnProps = {
+	/** Which session speaks: "Agent". */
+	name: string;
+	/** The number of the turn in its session. */
+	turn: number;
+	/** The name is drawn where a second session's words could be meant; otherwise it is there for assistive technology. */
+	named?: boolean;
+	children: ReactNode;
+};
+
+export function AgentTurn({ name, turn, named, children }: AgentTurnProps) {
+	return (
+		<article data-slot="agent-turn" className="mb-4.5">
+			<h3 className={named ? "text-sm font-medium text-agent" : "sr-only"}>
+				{name}
+				<span className="font-normal"> · turn {turn}</span>
+			</h3>
+			{children}
+		</article>
+	);
+}
+
+/** What the agent says. */
+export function Prose({ children }: { children: ReactNode }) {
+	return (
+		<div
+			data-slot="prose"
+			className={cn(
+				"break-words text-base/[1.62] [&_p]:my-2",
+				"[&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-5",
+				"[&_code]:rounded-xs [&_code]:bg-fill [&_code]:px-1 [&_code]:font-mono [&_code]:text-[0.9em]",
+			)}
+		>
+			{children}
+		</div>
+	);
+}
+
+/** What became of one of the agent's actions, in its own word. */
+export type ActivityState =
+	| "waiting"
+	| "running"
+	| "done"
+	| "failed"
+	| "stopped"
+	| "denied"
+	| "cancelled";
+
+const activityWord: Record<ActivityState, string> = {
+	waiting: "waiting for your answer",
+	running: "running",
+	done: "done",
+	failed: "failed",
+	stopped: "stopped",
+	denied: "denied",
+	cancelled: "cancelled",
+};
+const wentWrong = (state: ActivityState) =>
+	state === "failed" || state === "denied";
+
+export type ActivityRowProps = {
+	/** The command, the path or what was read. */
+	text: string;
+	/** A command or a path is in monospace. */
+	mono?: boolean;
+	state: ActivityState;
+	/** How long it took: "0.6 s". */
+	time?: string;
+	/** What came of it, in one line. */
+	note?: ReactNode;
+	/** How it came to run: "You allowed this once", "Not asked: within the preset's limits (preset Work in this project)". */
+	how?: string;
+	/** Its output; the row opens to it. */
+	output?: string;
+};
+
+export function ActivityRow({
+	text,
+	mono,
+	state,
+	time,
+	note,
+	how,
+	output,
+}: ActivityRowProps) {
+	const bad = wentWrong(state);
+	return (
+		<li
+			data-slot="activity-row"
+			data-state={state}
+			className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-2 py-0.5 text-sm"
+		>
+			<span
+				className={cn(
+					"break-words",
+					mono && "font-mono text-xs/[18px]",
+					bad && "text-danger",
+				)}
+			>
+				{bad && (
+					<TriangleAlert
+						aria-hidden
+						className="mr-1 inline size-3 align-[-1px]"
+					/>
+				)}
+				{text}
+			</span>
+			<span className={bad ? "text-danger" : "text-quiet"}>
+				{activityWord[state]}
+				{time && ` · ${time}`}
+			</span>
+			{note && <span className="col-span-2 text-xs text-quiet">{note}</span>}
+			{how && <span className="col-span-2 text-xs text-quiet">{how}</span>}
+			{output !== undefined && (
+				<Collapsible className="col-span-2">
+					<CollapsibleTrigger className="group -ml-1 inline-flex min-h-(--target-min) items-center gap-1 rounded-sm px-1 text-xs text-quiet hover:text-chalk">
+						<ChevronRight
+							aria-hidden
+							className="size-3 transition-transform group-data-[state=open]:rotate-90"
+						/>
+						Output
+					</CollapsibleTrigger>
+					<CollapsibleContent>
+						{/* biome-ignore lint/a11y/useSemanticElements: it is text that scrolls, not a set of fields */}
+						<pre
+							// biome-ignore lint/a11y/noNoninteractiveTabindex: it scrolls, so the keyboard has to reach it
+							tabIndex={0}
+							role="group"
+							aria-label={`Output of ${text}`}
+							className="focus-inside mt-0.5 mb-1 max-h-40 overflow-auto rounded-md bg-fill px-2.5 py-2 font-mono text-xs/[18px] forced-colors:border"
+						>
+							{output}
+						</pre>
+					</CollapsibleContent>
+				</Collapsible>
+			)}
+		</li>
+	);
+}
+
+export type ActivityGroupProps = {
+	/** What is true of the group now: "Read 3 files, ran 1 command · 22 s". The host writes it. */
+	label: string;
+	rows: readonly (ActivityRowProps & { id: string })[];
+	/** Whether it is open: a group with a row that failed or was denied starts open, any other closed. */
+	open?: boolean;
+	onOpenChange?: (open: boolean) => void;
+};
+
+/** The agent's actions between two pieces of its prose: one line that opens to them. */
+export function ActivityGroup({
+	label,
+	rows,
+	open,
+	onOpenChange,
+}: ActivityGroupProps) {
+	const bad = rows.some((row) => wentWrong(row.state));
+	return (
+		<Collapsible
+			data-slot="activity-group"
+			defaultOpen={bad}
+			open={open}
+			onOpenChange={onOpenChange}
+		>
+			<CollapsibleTrigger
+				className={cn(
+					"group -ml-2 inline-flex min-h-[30px] max-w-full items-center gap-1.5 rounded-md px-2 text-left text-base/5 hover:bg-fill",
+					bad ? "text-danger" : "text-quiet hover:text-chalk",
+				)}
+			>
+				{bad && <TriangleAlert aria-hidden className="size-4 shrink-0" />}
+				{label}
+				<ChevronRight
+					aria-hidden
+					className="size-3 shrink-0 transition-transform group-data-[state=open]:rotate-90"
+				/>
+			</CollapsibleTrigger>
+			<CollapsibleContent>
+				<ul className="mt-0.5 mb-2 ml-0.5 border-line-2 border-l pl-3.5">
+					{rows.map(({ id, ...row }) => (
+						<ActivityRow key={id} {...row} />
+					))}
+				</ul>
+			</CollapsibleContent>
+		</Collapsible>
+	);
+}
+
+export type LiveLineProps = {
+	state: "running" | "waiting" | "stopping";
+	/** What it does now: "pip install umap-learn==0.5.7". */
+	action?: string;
+	/** The last line of its output. */
+	output?: string;
+	/** The time in this state: "0:02". */
+	time?: string;
+	/** A request of this turn still waits while the agent works on. */
+	requestWaiting?: boolean;
+	/** Its place in a turn, where the title row's "Working" leads. In the composer's strip it is a plain line. */
+	inTurn?: boolean;
+};
+
+/** What a turn that has not ended is doing. Its clock is not announced. */
+export function LiveLine({
+	state,
+	action,
+	output,
+	time,
+	requestWaiting,
+	inTurn = true,
+}: LiveLineProps) {
+	const words = {
+		running: action ? `Running: ${action}` : "Running",
+		waiting: "Waiting for your decision",
+		stopping: "Stopping…",
+	}[state];
+	return (
+		<p
+			data-slot="live-line"
+			data-state={state}
+			data-agent-spot={inTurn ? "live" : undefined}
+			tabIndex={inTurn ? -1 : undefined}
+			className={cn(
+				"flex min-w-0 items-center gap-2 text-sm text-agent",
+				inTurn && "-ml-2 rounded-sm px-2 py-px",
+			)}
+		>
+			<span
+				aria-hidden
+				className={cn(
+					"size-2 shrink-0 rounded-full bg-current forced-colors:bg-[CanvasText]",
+					state === "running" && "motion-safe:animate-pulse",
+				)}
+			/>
+			<span className="min-w-0 truncate">{words}</span>
+			{output && state === "running" && (
+				<span className="min-w-0 flex-1 truncate font-mono text-xs text-quiet">
+					{output}
+				</span>
+			)}
+			{time && state !== "stopping" && (
+				<span className="shrink-0 tabular-nums">· {time}</span>
+			)}
+			{requestWaiting && state === "running" && (
+				<span className="shrink-0 text-quiet">Request waiting</span>
+			)}
+		</p>
+	);
+}
+
+/** What became of a request: "You allowed this once · 07:11". Focus stays here after the last answer, and Enter does nothing. */
+export function AnswerRecord({
+	children,
+	last = false,
+}: {
+	children: ReactNode;
+	/** The newest one is where focus goes. */
+	last?: boolean;
+}) {
+	return (
+		<p
+			data-slot="answer-record"
+			data-agent-spot={last ? "answer" : undefined}
+			tabIndex={-1}
+			className="my-1 -ml-2 w-fit rounded-sm px-2 py-px text-sm text-quiet"
+		>
+			{children}
+		</p>
+	);
+}
+
+export type ArtifactCardProps = {
+	name: string;
+	/** "v1". */
+	version: string;
+	/** "Created by Agent", "Changed by Agent", "Changed · reported by Agent". */
+	made: string;
+	/** A rendering of it, 72 × 50 px. */
+	thumbnail?: ReactNode;
+	/** What became of it since: "Removed by Undo", "Restored to v2". */
+	state?: string;
+	onOpen: () => void;
+	/** "Open", or "Open v1" once there is a newer version. */
+	openLabel?: string;
+};
+
+export function ArtifactCard({
+	name,
+	version,
+	made,
+	thumbnail,
+	state,
+	onOpen,
+	openLabel = "Open",
+}: ArtifactCardProps) {
+	return (
+		// biome-ignore lint/a11y/useSemanticElements: a fieldset would head the group with a legend that nobody should see
+		<div
+			role="group"
+			aria-label={`${name}, ${made}, ${version}`}
+			data-slot="artifact-card"
+			className="my-2 flex gap-3 rounded-[14px] p-2.5 shadow-[0_0_0_1px_var(--edge)] forced-colors:border"
+		>
+			{thumbnail && (
+				<span
+					aria-hidden
+					className="h-[50px] w-[72px] shrink-0 overflow-hidden rounded-md bg-sheet shadow-[0_0_0_1px_var(--edge)] forced-colors:border"
+				>
+					{thumbnail}
+				</span>
+			)}
+			<div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+				<div className="min-w-32 flex-1">
+					<p className="flex min-w-0 items-baseline gap-1.5">
+						<span className="truncate text-base font-medium">{name}</span>
+						<span className="shrink-0 text-xs text-quiet">{version}</span>
+					</p>
+					<p className="text-sm text-agent">{made}</p>
+					{state && <p className="text-sm font-medium">{state}</p>}
+				</div>
+				<button type="button" onClick={onOpen} className={smallButton}>
+					{openLabel}
+					<span className="sr-only"> {name}</span>
+				</button>
+			</div>
+		</div>
+	);
+}
+
+export type TurnSummaryProps = {
+	/** How it ended: "Done · 07:12", "Stopped by you · 07:12", "Interrupted: the runtime stopped". */
+	ended: string;
+	/** What is true of it since: "Undone by you · 14:20 · 2 of 2 steps". */
+	since?: string;
+	/** What changed, what ran, what was read and where that went, and how long it took. One line each. */
+	lines: readonly { id: string; text: ReactNode }[];
+	onReview?: () => void;
+	/** Opens the undo list; nothing is undone yet. A turn that changed nothing has none. */
+	onUndo?: () => void;
+	onRedo?: () => void;
+	menu?: MenuEntry[];
+	/** The newest turn's: where focus goes when the turn ends. */
+	last?: boolean;
+};
+
+export function TurnSummary({
+	ended,
+	since,
+	lines,
+	onReview,
+	onUndo,
+	onRedo,
+	menu,
+	last = false,
+}: TurnSummaryProps) {
+	return (
+		<section
+			aria-label={`Summary: ${ended}`}
+			data-slot="turn-summary"
+			className="mt-3 rounded-[14px] px-3.5 py-3 text-sm text-quiet shadow-[0_0_0_1px_var(--edge)] forced-colors:border"
+		>
+			<h4
+				tabIndex={-1}
+				data-agent-spot={last ? "answer" : undefined}
+				className="w-fit rounded-xs text-base font-medium text-chalk"
+			>
+				{ended}
+			</h4>
+			{since && <p className="text-base font-medium text-chalk">{since}</p>}
+			<ul className="mt-1 mb-2 grid gap-[3px]">
+				{lines.map(({ id, text }) => (
+					<li key={id} className="break-words">
+						{text}
+					</li>
+				))}
+			</ul>
+			<div className="flex flex-wrap items-center gap-1.5">
+				{onReview && (
+					<button type="button" onClick={onReview} className={smallButton}>
+						Review
+					</button>
+				)}
+				{onUndo && (
+					<button type="button" onClick={onUndo} className={smallButton}>
+						Undo
+					</button>
+				)}
+				{onRedo && (
+					<button type="button" onClick={onRedo} className={smallButton}>
+						Redo
+					</button>
+				)}
+				{menu && (
+					<DropdownMenu entries={menu} label="Turn">
+						<Tooltip content="Turn menu">
+							<button
+								type="button"
+								aria-label="Turn menu"
+								className={growingButton({ variant: "ghost", size: "icon-sm" })}
+							>
+								<Ellipsis aria-hidden />
+							</button>
+						</Tooltip>
+					</DropdownMenu>
+				)}
+			</div>
+		</section>
+	);
+}
+
+/** A session with no message yet. */
+export function EmptyConversation({
+	onExample,
+}: {
+	/** Puts an example question in the message field. */
+	onExample?: () => void;
+}) {
+	return (
+		<div className="flex flex-1 flex-col items-center justify-center gap-1.5 px-6 text-center">
+			<h3 className="text-lg font-semibold">Ask about your data</h3>
+			<p className="max-w-[30ch] text-balance text-base text-quiet">
+				Type <strong className="font-semibold text-chalk">@</strong> to refer to
+				a record, a stem or a figure.
+			</p>
+			{onExample && (
+				<button
+					type="button"
+					onClick={onExample}
+					className={cn(smallButton, "mt-3")}
+				>
+					Use an example question
+				</button>
+			)}
+		</div>
+	);
+}

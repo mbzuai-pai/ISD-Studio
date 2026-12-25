@@ -139,11 +139,19 @@ async function wrong(page: Page): Promise<string[]> {
 			if (!near(card.right, CARD))
 				say(r.name, "a card ends at", card.right, CARD);
 		}
+		lines += r.boxes.length + r.cards.length;
+		for (const { what, left, right } of r.boxes) {
+			// A message of the person's is as wide as its words, and stands at the right.
+			if (what !== "person-message" && !near(left, INSET))
+				say(r.name, `${what} starts at`, left, INSET);
+			if (!near(right, INSET)) say(r.name, `${what} ends at`, right, INSET);
+		}
 		const lowest = Math.min(...r.cards.map((card) => card.under));
 		if (r.cards.length > 0 && !near(lowest, CARD))
 			say(r.name, "under its last card is", lowest, CARD);
 	}
-	return lines > 8 ? out : [`looked at ${lines} lines only`];
+	// The agent panel on its own is a few lines, one box and two cards.
+	return lines > 6 ? out : [`looked at ${lines} lines, boxes and cards only`];
 }
 
 for (const { width, height, band } of FIVE_WINDOWS)
@@ -182,6 +190,16 @@ async function cutRings(page: Page) {
 			const s = getComputedStyle(el);
 			const width = Number.parseFloat(s.outlineWidth);
 			const name = el.getAttribute("aria-label") ?? el.textContent;
+			// The message's field has no ring of its own: the card it is in shows that the person is in it.
+			if (el.matches("[data-slot=message-field]")) {
+				const card = el.closest(
+					"[data-slot=composer], [data-slot=composer-one-row] > [data-low]",
+				);
+				const line = card && getComputedStyle(card).boxShadow;
+				if (!line?.includes("0px 0px 0px 1.5px"))
+					out.push(`${name}: no line around its card`);
+				continue;
+			}
 			if (s.outlineStyle === "none" || width < 2) {
 				out.push(`${name}: no ring`);
 				continue;
@@ -405,7 +423,8 @@ for (const theme of THEMES)
 				const ring = `${colour("var(--outline)")} 0px 0px 0px 1px inset`;
 				const out = [
 					...document.querySelectorAll<HTMLElement>(
-						"[data-shell] [aria-pressed]",
+						// The pin of a chip is not one of the frame's: it keeps its wash and its ring.
+						"[data-shell] [aria-pressed]:not([data-slot=ref-chip] *)",
 					),
 				]
 					.filter((el) => el.getClientRects().length > 0)
@@ -492,7 +511,14 @@ for (const [width, height] of [
 				const y = (b.top + b.bottom) / 2;
 				if (b.width === 0 || x <= edge || y >= s.bottom) continue;
 				looked++;
-				if (document.elementFromPoint(x, y) !== scrim)
+				// Scrolled out of sight in the part that holds it.
+				let gone = false;
+				for (let up = el.parentElement; up && !gone; up = up.parentElement) {
+					if (getComputedStyle(up).overflowY === "visible") continue;
+					const c = up.getBoundingClientRect();
+					gone = y < c.top || y > c.bottom;
+				}
+				if (!gone && document.elementFromPoint(x, y) !== scrim)
 					out.push(el.outerHTML.slice(0, 80));
 			}
 			return looked > 20 ? out : [`looked at ${looked} only`];

@@ -6,6 +6,7 @@ import {
 	DEV,
 	layoutKey,
 	MOD,
+	messageField,
 	openShell,
 	region,
 	resizeTo,
@@ -17,7 +18,7 @@ import {
 test.use({ baseURL: DEV });
 
 const WIDE = { width: 1360, height: 860 };
-const composer = (page: Page) => page.getByLabel("Stand-in composer");
+const composer = messageField;
 const terminal = (page: Page) => page.getByLabel("Stand-in terminal");
 const field = (page: Page) => page.getByLabel("Stand-in sidebar field");
 const palette = (page: Page) =>

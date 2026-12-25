@@ -28,6 +28,8 @@ export type OpenOptions = {
 	hosted?: Hosted[];
 	/** What the agent is doing; it waits for the person when left out. */
 	agent?: "needs-you" | "working" | "finished" | "idle";
+	/** How many requests wait at once, while the agent waits for the person; one when left out. */
+	requests?: 2;
 	/** How many jobs run; two when left out. */
 	jobs?: number;
 	/** A session uses No limits. */
@@ -54,6 +56,7 @@ export async function openShell(page: Page, options: OpenOptions) {
 		hosted,
 		stored,
 		agent,
+		requests,
 		jobs,
 		limits,
 		notice,
@@ -74,6 +77,7 @@ export async function openShell(page: Page, options: OpenOptions) {
 	if (project) query.set("project", project);
 	if (hosted) query.set("hosted", hosted.join(","));
 	if (agent) query.set("agent", agent);
+	if (requests) query.set("requests", String(requests));
 	if (jobs !== undefined) query.set("jobs", String(jobs));
 	if (limits) query.set("limits", limits);
 	if (notice) query.set("notice", notice);
@@ -98,7 +102,7 @@ export async function openShell(page: Page, options: OpenOptions) {
  */
 async function expectOptionsTookEffect(page: Page, options: OpenOptions) {
 	const { theme = "dark", project, hosted, holds, stored } = options;
-	const { limits, notice, buttons, agent, jobs } = options;
+	const { limits, notice, buttons, agent, requests, jobs } = options;
 	await expect(page.locator("html"), "the theme option").toHaveAttribute(
 		"data-theme",
 		theme,
@@ -124,6 +128,11 @@ async function expectOptionsTookEffect(page: Page, options: OpenOptions) {
 			page.locator("[data-agent]"),
 			"the agent option",
 		).toHaveAttribute("data-agent", agent);
+	if (requests)
+		await expect(
+			page.getByText(`Request 1 of ${requests}`),
+			"the requests option",
+		).toHaveCount(1);
 	if (jobs !== undefined)
 		await expect(
 			page.locator('[data-slot="running-jobs"]'),
@@ -166,6 +175,10 @@ export type RegionName =
 
 export const region = (page: Page, name: RegionName): Locator =>
 	page.locator(`[data-region="${name}"]`);
+
+/** The message to the session, in the agent panel; the strip at the canvas's foot has a field of its own for it. */
+export const messageField = (page: Page): Locator =>
+	region(page, "agent").getByLabel("Message to Agent 1");
 
 export type Box = { x: number; y: number; width: number; height: number };
 
@@ -242,7 +255,11 @@ export const MOD = "ControlOrMeta";
 export async function settle(page: Page) {
 	await page.evaluate(() =>
 		Promise.all(
-			document.getAnimations().map((a) => a.finished.catch(() => null)),
+			document
+				.getAnimations()
+				// The dot of a turn that runs never stops.
+				.filter((a) => a.effect?.getComputedTiming().endTime !== Infinity)
+				.map((a) => a.finished.catch(() => null)),
 		),
 	);
 }
@@ -288,6 +305,8 @@ export type RegionGrid = {
 	held: Held[];
 	/** The cards that float in it: how far each stands from the region's left, right and bottom edges. */
 	cards: { left: number; right: number; under: number }[];
+	/** The boxes in its text: a message's bubble, an artifact's card, a turn's summary. */
+	boxes: { what: string; left: number; right: number }[];
 };
 
 /**
@@ -299,7 +318,12 @@ export async function gridOf(page: Page): Promise<RegionGrid[]> {
 	return page.evaluate(() => {
 		const CONTROL =
 			'button, input, textarea, select, a[href], [role="tab"], [role="option"]';
-		const CARD = "[data-stand-in-card]";
+		const CARD =
+			"[data-slot=composer], [data-slot=composer-one-row] > [data-low], [data-slot=request-card], [data-slot=first-message-notice]";
+		const BOX =
+			"[data-slot=person-message], [data-slot=artifact-card], [data-slot=turn-summary]";
+		// The steps of a group stand under its line, and a live line has its dot in front of its words.
+		const NESTED = "[data-slot=activity-row], [data-slot=live-line]";
 		const px = (v: string) => Number.parseFloat(v) || 0;
 		const seen = (el: Element) => {
 			const b = el.getBoundingClientRect();
@@ -380,7 +404,7 @@ export async function gridOf(page: Page): Promise<RegionGrid[]> {
 			const held: (Held & { y: [number, number] })[] = [];
 			for (const el of all) {
 				const control = el.matches(CONTROL);
-				if (el.closest(CARD)) continue;
+				if (el.closest(`${CARD}, ${BOX}, ${NESTED}`)) continue;
 				if (!control) {
 					if (el.closest(CONTROL)) continue;
 					const words = [...el.childNodes].some(
@@ -445,6 +469,17 @@ export async function gridOf(page: Page): Promise<RegionGrid[]> {
 						left: c.left - box.left,
 						right: box.right - c.right,
 						under: box.bottom - c.bottom,
+					})),
+				boxes: all
+					.filter((el) => el.matches(BOX))
+					.map((el) => ({
+						what: el.dataset.slot ?? "",
+						c: el.getBoundingClientRect(),
+					}))
+					.map(({ what, c }) => ({
+						what,
+						left: c.left - box.left,
+						right: box.right - c.right,
 					})),
 			});
 		}
