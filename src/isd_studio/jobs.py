@@ -11,10 +11,12 @@ from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from pathlib import Path
+from typing import get_args
 
 from isd_studio.core.provider import JsonValue
 from isd_studio.external import external_dll_search, external_env
 from isd_studio.messages import bounded
+from isd_workspace_protocol import Actor, ActorKind
 
 
 class JobContext:
@@ -138,6 +140,16 @@ class Jobs:
                 device TEXT NOT NULL, parameters TEXT NOT NULL, owner INTEGER NOT NULL,
                 status TEXT NOT NULL, progress REAL NOT NULL DEFAULT 0,
                 message TEXT NOT NULL DEFAULT '', result TEXT, error TEXT)""")
+            # Who submitted a job (ADR 0006, section 10). A table of its own, so that a
+            # job's record, which version 1's routes return whole, keeps its fields, in
+            # this version and in version 1.0 run over the same queue. A version 1 job
+            # has no row: who submitted it is not known.
+            db.execute("""CREATE TABLE IF NOT EXISTS job_submitters (
+                job_id INTEGER PRIMARY KEY, kind TEXT NOT NULL, session TEXT)""")
+            # A number is given again once its job is gone, and must not bring a name.
+            db.execute("""CREATE TRIGGER IF NOT EXISTS job_submitter_goes_with_its_job
+                AFTER DELETE ON jobs
+                BEGIN DELETE FROM job_submitters WHERE job_id = OLD.id; END""")
             owners = db.execute(
                 "SELECT DISTINCT owner FROM jobs WHERE status IN ('running','queued')"
             )
@@ -180,6 +192,14 @@ class Jobs:
     def get(self, job_id: int) -> dict[str, JsonValue]:
         return self.read(self.path, job_id)
 
+    def submitter(self, job_id: int) -> Actor | None:
+        """Who submitted a job, or ``None`` where that was not recorded."""
+        with self._db() as db:
+            row = db.execute(
+                "SELECT kind, session FROM job_submitters WHERE job_id=?", (job_id,)
+            ).fetchone()
+        return None if row is None else Actor(**dict(row))
+
     def list(self, project_id: int | None = None) -> list[dict[str, JsonValue]]:
         query = "SELECT * FROM jobs"
         args = () if project_id is None else (project_id,)
@@ -197,9 +217,15 @@ class Jobs:
         parameters: dict[str, JsonValue],
         device: str,
         project_id: int | None = None,
+        *,
+        submitter: Actor | None = None,
     ) -> dict[str, JsonValue]:
+        """Queue a job. ``submitter`` is who asked, as the caller's credential says;
+        leave it out where the credential does not say."""
         if operation not in self.handlers:
             raise ValueError(f"Unknown job operation: {operation}")
+        if submitter is not None and submitter.kind not in get_args(ActorKind):
+            raise ValueError(f"Unknown actor kind: {submitter.kind}")
         check = self.checks.get(operation)
         if check is not None:
             # A request that cannot run is refused now, not queued to fail later.
@@ -236,6 +262,11 @@ class Jobs:
                 )
                 assert cursor.lastrowid is not None
                 job_id = cursor.lastrowid
+                if submitter is not None:  # in the same transaction as the job
+                    db.execute(
+                        "INSERT INTO job_submitters(job_id, kind, session) VALUES (?,?,?)",
+                        (job_id, submitter.kind, submitter.session),
+                    )
 
             def report(fraction: float, message: str) -> None:
                 with self._db() as db:
