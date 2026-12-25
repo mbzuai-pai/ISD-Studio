@@ -43,8 +43,9 @@ SENTENCES: Final[dict[str, str]] = {
     "changed.",
     "still_at_its_folder": "'{name}' is still at {old}. To use {folder} instead, rename or "
     "move the old folder first, then choose the new one again. Nothing was changed.",
-    "folder_taken": "{folder} is already the folder of '{name}'. Choose a different folder. "
-    "Nothing was changed.",
+    "folder_taken": "Studio's list still has '{name}' at {folder}. If '{name}' is no longer "
+    "there, remove it from the project list, then choose this folder again. Nothing was "
+    "changed.",
     "other_project_here": "{folder} now holds a different project from '{name}', which used to "
     "be here. Nothing was changed. If you moved '{name}', open it where it is now. If you "
     "deleted or replaced it, remove '{name}' from the project list, then open this folder "
@@ -64,9 +65,13 @@ SENTENCES: Final[dict[str, str]] = {
     # Why a project cannot be changed
     "no_lock": "'{name}' can be read but not changed: the disk it is on cannot tell Studio "
     "whether someone else is using it. Move the folder to a local disk to work on it.",
-    "no_lock_data": "'{name}' can be read but not changed: Studio cannot make sure that no one "
-    "else has it open, because the folder that holds Studio's own data does not let it. Give "
-    "your account access to that folder, or move it to a local disk.",
+    "no_lock_data": "'{name}' can be read but not changed: Studio cannot lock a file in its "
+    "own data folder ({data_folder}), so it cannot tell whether someone else has the project "
+    "open. Check that your account may write there. If it is on a network drive, move it to "
+    "a local disk and set ISD_STUDIO_DATA_DIR to the new place.",
+    "no_lock_data_linked": "'{name}' can be read but not changed: a copy or backup tool has "
+    "linked Studio's lock file {file} to another. Close every Studio, delete that file and "
+    "open the project again. Your work is not in it.",
     "read_only_folder": "Your account may not write in this folder. Ask for write access, or "
     "open it with the account that owns it.",
     "read_only_here": "'{name}' can be read here but not changed.",
@@ -100,6 +105,8 @@ SENTENCES: Final[dict[str, str]] = {
     "`cp -al` and some backup tools make). Changing one would change both, so Studio has "
     "changed nothing. Rename this folder (for example add ' linked'), copy it back under its "
     "old name, and open that. Keep the renamed one until you have checked your work.",
+    "cannot_write_disk": "Studio could not write in {folder}: the disk may be full or "
+    "read-only. Your files were not changed.",
     # The lock file
     "lock_shared": "Another copy of this folder shares its .isd/lock file. Your work is not in "
     "that file. Delete .isd/lock in this folder, and open it again.",
@@ -119,8 +126,11 @@ SENTENCES: Final[dict[str, str]] = {
     "identity_damaged": "The file that identifies this project (.isd/project.json) is damaged.",
     "identity_damaged_keep": "The small file that identifies this project (.isd/project.json) "
     "is damaged. Your work is still there. Restore that one file from a backup. Do not delete "
-    "it: Studio would treat the folder as a new copy, and links to the project would stop "
+    "it: Studio would treat the folder as a new project, and links to the project would stop "
     "working.",
+    "identity_damaged_listed": "The small file that identifies '{name}' (.isd/project.json) "
+    "is damaged. Your work is still there. Restore that file from a backup. If you have "
+    "none, delete that one file and open the folder again: Studio writes it anew.",
     "setup_unfinished": "Setting up this project did not finish. Your files are not affected. "
     "Delete the hidden .isd folder inside {folder}, then open the folder again.",
     "identity_gone": "The file that identifies this project (.isd/project.json) is gone. Your "
@@ -129,7 +139,7 @@ SENTENCES: Final[dict[str, str]] = {
     "whether this is a project. Give your account access to the folder, or open it with the "
     "account that made it. Nothing was changed.",
     "identity_unread": "Studio could not read .isd/project.json in {folder}. Nothing was "
-    "changed.",
+    "changed. Check that the disk is connected, then open the folder again.",
     "identity_exists": "{folder} already has a .isd/project.json. Choose another name or "
     "place. Nothing was changed.",
     # The database
@@ -143,19 +153,20 @@ SENTENCES: Final[dict[str, str]] = {
     "Studio database, so Studio has not opened the project. Nothing was changed. Restore that "
     "file from a backup.",
     "store_interrupted": "A change to '{name}' was interrupted, and only the Studio that owns "
-    "the project can finish undoing it. Close it in any other Studio, then open it again. "
-    "Nothing was changed.",
+    "the project can finish undoing it. Close it in any other Studio, or get write access to "
+    "its folder, then open it again. Nothing was changed.",
     "store_unusable": "Studio could not read the database in {folder} (.isd/studio.sqlite3), "
     "so it has not opened the project. Nothing was changed. Close other programs that use the "
     "folder, and open it again.",
     # Said when a project is opened
     "log_kept": "When Studio closed this project earlier, its database had been replaced or "
     "could not be read, so Studio set the latest changes aside in .isd/{file}. If something is "
-    "missing, close the project before you change anything and follow the recovery steps. If "
-    "nothing is missing, you can delete that file.",
+    "missing, close the project before you change anything and follow 'Getting back what a "
+    "close set aside' in docs/development/project-store.md of ISD Studio. If nothing is "
+    "missing, you can delete that file.",
     "synced": "This folder is synced by {sync}, which can copy the project's database while "
-    "Studio is writing it and leave damaged or 'conflicted' copies. Your work is fine now. To "
-    "be safe: close the project, move the folder somewhere {sync} does not sync, and open it "
+    "Studio is writing it and leave damaged or 'conflicted' copies. To be safe: close the "
+    "project, move the folder somewhere {sync} does not sync, and open it "
     "there. Studio will not move it for you.",
     "network": "This folder is on a network drive. Open this project on one computer at a "
     "time: two at once can lose work.",
@@ -164,8 +175,10 @@ SENTENCES: Final[dict[str, str]] = {
 WHY_NOT_ADDED: Final[dict[str, str]] = {
     "no_lock": "The disk it is on cannot tell Studio whether someone else is using it; choose "
     "a folder on a local disk.",
-    "no_lock_data": "The folder that holds Studio's own data does not let Studio make sure no "
-    "one else has it open.",
+    "no_lock_data": "Studio cannot lock a file in its own data folder ({data_folder}), so it "
+    "cannot tell whether someone else has it open; check that your account may write there.",
+    "no_lock_data_linked": "A copy or backup tool has linked Studio's lock file {file} to "
+    "another; close every Studio, delete that file and try again.",
     "read_only_folder": "Your account may not write in it; choose a folder you own.",
     "registry_newer": "A newer version of Studio has been used on this computer; update "
     "Studio.",
@@ -207,6 +220,7 @@ class Notice(str):
     name: str
     folder: Path | None
     detail: str | None
+    fields: dict[str, object]
 
     def __new__(
         cls,
@@ -221,6 +235,7 @@ class Notice(str):
         notice.code, notice.folder = code, folder
         notice.name = name or (folder.name if folder is not None else "")
         notice.detail = detail
+        notice.fields = fields
         return notice
 
     def __reduce__(self) -> tuple[type[str], tuple[str]]:

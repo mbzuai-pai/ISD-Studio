@@ -883,10 +883,18 @@ def _roll_back(path: Path) -> None:
     log.warning("Rolled back a write that an owner of %s did not finish", path)
 
 
+def _holds_something(path: Path) -> bool:
+    try:
+        return path.stat().st_size > 0
+    except OSError:
+        return True  # it cannot be told, so it is counted
+
+
 def kept_logs(folder: Path) -> list[Path]:
     """The logs that a close set aside in ``folder``, the oldest first
     (:meth:`ProjectStore.close`)."""
-    return sorted((folder / ISD_FOLDER).glob(STORE_FILE + "-wal.replaced-*"))
+    found = (folder / ISD_FOLDER).glob(STORE_FILE + "-wal.replaced-*")
+    return sorted(path for path in found if _holds_something(path))
 
 
 def damaged(folder: Path) -> bool:
@@ -1750,7 +1758,8 @@ class ProjectStore:
                 and reason != _LOG_REPLACED
             )
             wal = self._the_owners_log() if replaced else None
-            kept = self._copy_the_log(wal) if wal is not None else None
+            empty = wal is not None and not _holds_something(wal)
+            kept = self._copy_the_log(wal) if wal is not None and not empty else None
             holder = self._hold_a_snapshot() if replaced else None
             emptied = wal is not None and holder is None and self._empty_the_wal(wal)
             try:
@@ -1769,7 +1778,10 @@ class ProjectStore:
                         self._let_go_of_the_file()  # after the last connection
             if replaced:
                 self._set_the_wal_aside(
-                    kept, lost=emptied and kept is None, reason=reason
+                    kept,
+                    lost=emptied and kept is None and not empty,
+                    empty=empty,
+                    reason=reason,
                 )
 
     def _the_file_at_close(self) -> str | None:
@@ -1870,13 +1882,14 @@ class ProjectStore:
         return wal.with_name(f"{wal.name}.replaced-{stamp}")
 
     def _set_the_wal_aside(
-        self, kept: Path | None, *, lost: bool, reason: str | None
+        self, kept: Path | None, *, lost: bool, empty: bool, reason: str | None
     ) -> None:
         """Take the owner's log away from the restored file. ``kept`` is the copy that was
         made first, and the log is then only removed. With no copy the log is moved aside
         whole, unless it was emptied (``lost``): the copy could not be made, and the
-        commits are in no file at all. ``reason`` is what the close found, and the warning
-        says that: a file that was replaced, or one that could not be read, twice."""
+        commits are in no file at all. An ``empty`` log held nothing: it is removed, and
+        nothing is kept or said. ``reason`` is what the close found, and the warning says
+        that: a file that was replaced, or one that could not be read, twice."""
         wal = self.path.with_name(STORE_FILE + "-wal")
         try:
             info = os.stat(wal)
@@ -1886,7 +1899,7 @@ class ProjectStore:
             return  # not the owner's own: the person restored the log with the file
         aside: Path | None = kept
         try:
-            if kept is None and not lost:
+            if kept is None and not lost and not empty:
                 aside = self._aside_name(wal)
                 os.replace(wal, aside)
             else:
@@ -1897,6 +1910,8 @@ class ProjectStore:
             sync_folder(wal.parent)
         except OSError:
             log.exception("Could not move %s aside", wal)
+            return
+        if empty:
             return
         if reason == _UNREADABLE:
             # Nothing was found to be replaced: the file could not be read, twice.

@@ -20,6 +20,7 @@ FIELDS = {
     "project_id": 3,
     "file": "studio.sqlite3-wal.replaced-X",
     "sync": "Dropbox",
+    "data_folder": "/home/me/data",
 }
 
 
@@ -33,7 +34,8 @@ def test_every_sentence_is_whole_and_has_no_machine_words(code: str) -> None:
     assert named <= set(FIELDS), code
     text = SENTENCES[code].format(**FIELDS)
     assert text.endswith(".") and "  " not in text
-    assert "Errno" not in text and "_" not in text.replace("sqlite3-wal", "")
+    plain = text.replace("sqlite3-wal", "").replace("ISD_STUDIO_DATA_DIR", "")
+    assert "Errno" not in text and "_" not in plain
 
 
 def codes_in(source: Path) -> set[str]:
@@ -85,7 +87,7 @@ def test_every_code_the_workspace_raises_has_a_sentence() -> None:
 
 def test_why_a_folder_was_not_added_is_a_sentence_for_every_reason() -> None:
     for why in WHY_NOT_ADDED.values():
-        assert why.endswith(".")
+        assert why.format(**FIELDS).endswith(".")
 
 
 def test_a_process_number_is_told_only_for_this_computer() -> None:
@@ -113,3 +115,11 @@ def test_a_warning_is_its_sentence_and_still_has_its_code(tmp_path: Path) -> Non
     assert notice.code == "synced" and notice.name == tmp_path.name
     assert isinstance(notice, str) and "Dropbox" in notice
     assert pickle.loads(pickle.dumps(notice)) == str(notice)
+
+
+def test_the_warning_of_a_kept_log_names_the_steps_where_they_are() -> None:
+    document = "docs/development/project-store.md"
+    heading = "Getting back what a close set aside"
+    assert document in SENTENCES["log_kept"] and heading in SENTENCES["log_kept"]
+    text = (Path(__file__).parents[1] / document).read_text(encoding="utf-8")
+    assert f"### {heading}\n" in text

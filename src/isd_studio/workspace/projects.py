@@ -47,11 +47,13 @@ import errno
 import logging
 import os
 import re
+import sqlite3
 import stat
 import threading
 import unicodedata
 import uuid as uuidlib
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Final, Literal
 
@@ -322,6 +324,24 @@ def _shared_files(folder: Path, *, project_json_too: bool) -> list[str]:
     return shared
 
 
+@contextmanager
+def _writing_in(folder: Path) -> Iterator[None]:
+    """Say in a sentence that the disk of ``folder`` is full or read-only, at whichever
+    write in that folder met it. Only writes in the folder go inside: the list is in
+    Studio's data folder, which may be on another disk."""
+    try:
+        yield
+    except OSError as exc:
+        if exc.errno not in (errno.ENOSPC, errno.EDQUOT, errno.EROFS):
+            raise
+        raise ProjectError("cannot_write_disk", folder=folder, detail=str(exc)) from exc
+    except sqlite3.OperationalError as exc:  # the same, as SQLite says it
+        name = getattr(exc, "sqlite_errorname", "")
+        if name != "SQLITE_FULL" and not name.startswith("SQLITE_READONLY"):
+            raise
+        raise ProjectError("cannot_write_disk", folder=folder, detail=str(exc)) from exc
+
+
 def _shares_its_files(folder: Path, names: list[str]) -> ProjectError:
     """The refusal of a folder that shares its files with another copy: the cause, and the
     way out, which is a copy that shares nothing and keeps the folder's name, so that a
@@ -374,8 +394,13 @@ class _Refusal:
         detail: str | None,
         *,
         owned: NotOwner | None = None,
+        code: str | None = None,
+        fields: dict[str, object] | None = None,
     ) -> None:
         self.reason = reason
+        self.code = code or reason
+        """The sentence's code, where one reason has more than one."""
+        self.fields = fields or {}
         self.detail = detail
         """What was found, for the log."""
         self._owned = owned
@@ -391,6 +416,20 @@ class _Refusal:
             f"This account cannot write {folder / ISD_FOLDER} ({exc.strerror or exc})",
         )
 
+    @classmethod
+    def data_folder(cls, lock_file: Path, exc: OSError) -> "_Refusal":
+        """The project's own lock, ``lock_file`` in Studio's data folder, cannot be had."""
+        if isinstance(exc, LockFileRefused) and exc.shared:
+            return cls(
+                "no_lock_data",
+                str(exc),
+                code="no_lock_data_linked",
+                fields={"file": lock_file},
+            )
+        return cls(
+            "no_lock_data", str(exc), fields={"data_folder": lock_file.parent.parent}
+        )
+
     @property
     def owner(self) -> Owner | None:
         return None if self._owned is None else self._owned.owner
@@ -399,7 +438,9 @@ class _Refusal:
         """What to tell the person when nobody owns the project, at every open."""
         if self._owned is not None:
             return None
-        return Notice(self.reason, name=name, folder=folder, detail=self.detail)
+        return Notice(
+            self.code, name=name, folder=folder, detail=self.detail, **self.fields
+        )
 
     def error(self, folder: Path, name: str) -> Exception:
         """What to raise for a folder that is not registered here as it is: it cannot be
@@ -412,7 +453,7 @@ class _Refusal:
             "cannot_add",
             folder=folder,
             detail=self.detail,
-            why=WHY_NOT_ADDED[self.reason],
+            why=WHY_NOT_ADDED[self.code].format(**self.fields),
         )
 
 
@@ -432,7 +473,10 @@ class Project:
         warnings: list[Notice],
         reason: str = "not_owner",
         identity: IdentityLock | None = None,
+        why: Notice | None = None,
     ) -> None:
+        self._why = why
+        """What a reader that nobody shut out was told at its open."""
         self.entry = entry
         self.info = info
         self.store = store
@@ -486,6 +530,8 @@ class Project:
         reason = self.read_only_reason
         if reason is None:
             return None
+        if self._why is not None and reason == self._reason:
+            return self._why
         if reason == "not_owner":
             holder = self.owner_info
             if holder is not None:
@@ -691,7 +737,7 @@ class Projects:
             try:
                 info = _read_identity(folder)
             except ProjectFileError as exc:
-                raise ProjectError.of(exc) from exc
+                raise self._identity_error(folder, exc) from exc
             if info is None or info.uuid != entry.uuid:
                 raise ProjectError("wrong_folder", name=entry.name, folder=folder)
             if not same_folder(entry.folder, folder) and self._holds(
@@ -745,7 +791,11 @@ class Projects:
             refused = None if project.owner else project.why_read_only()
             if refused is not None:
                 raise ProjectError(
-                    refused.code, name=refused.name, folder=refused.folder
+                    refused.code,
+                    name=refused.name,
+                    folder=refused.folder,
+                    detail=refused.detail,
+                    **refused.fields,
                 )
             project.info = update_info(project.folder, name=name)
             project.entry = self.registry.rename(project_id, name)
@@ -792,6 +842,20 @@ class Projects:
         self._close_live(live.project_id)
         return False
 
+    def _identity_error(self, folder: Path, error: ProjectFileError) -> ProjectError:
+        """What to say of a ``project.json`` that cannot be read. For a damaged one of a
+        folder that the list has, deleting it is safe: Studio writes it again from the list."""
+        if error.code == "identity_damaged_keep":
+            entry = self.registry.by_folder(folder)
+            if entry is not None:
+                return ProjectError(
+                    "identity_damaged_listed",
+                    name=entry.name,
+                    folder=folder,
+                    detail=error.detail,
+                )
+        return ProjectError.of(error)
+
     def _claim(self, uuid: str, folder: Path) -> IdentityLock:
         """Take the lock of the project ``uuid``, for the folder that is it here. Raises
         :class:`NotOwner` when another service holds it, and ``OSError`` when it cannot be
@@ -819,7 +883,7 @@ class Projects:
             return self._open_folder(folder, name, hazards)
         except ProjectFileError as exc:
             log.warning("%s: %s", folder, exc.detail or exc)
-            raise ProjectError.of(exc) from exc
+            raise self._identity_error(folder, exc) from exc
         except StoreHasOtherNames as exc:  # a reader's or an owner's, whichever met it
             raise _shares_its_files(
                 folder,
@@ -867,6 +931,10 @@ class Projects:
             except PermissionError as exc:
                 raise ProjectError(
                     "cannot_write_folder", folder=folder, detail=str(exc)
+                ) from exc
+            except OSError as exc:
+                raise ProjectError(
+                    "cannot_write_disk", folder=folder, detail=str(exc)
                 ) from exc
         isd = folder / ISD_FOLDER
         if not os.access(isd, os.W_OK | os.X_OK):
@@ -991,6 +1059,7 @@ class Projects:
             events=[],
             warnings=warnings,
             reason=refusal.reason,
+            why=notice,
         )
 
     def _open_owner(
@@ -1042,7 +1111,8 @@ class Projects:
                         return _Refusal.owned(refused)
                     original = (known, info.name if entry is None else entry.name)
                 except OSError as exc:
-                    return _Refusal("no_lock_data", str(exc))
+                    lock_file = IdentityLock(self.data_dir, known, folder).path
+                    return _Refusal.data_folder(lock_file, exc)
         # A database that is new at this path, to this installation: a copy, one that was
         # moved or brought from another computer, or one without its project.json. Such a
         # database may have been copied while it was written, so it is checked before
@@ -1059,10 +1129,12 @@ class Projects:
                 identity.release()
             raise
         if identity is None:
+            new = str(uuidlib.uuid4())
             try:
-                identity = self._claim(str(uuidlib.uuid4()), folder)
+                identity = self._claim(new, folder)
             except OSError as exc:
-                return _Refusal("no_lock_data", str(exc))
+                lock_file = IdentityLock(self.data_dir, new, folder).path
+                return _Refusal.data_folder(lock_file, exc)
         try:
             return self._own(
                 folder, lock, name, hazards, info, here, identity, original
@@ -1086,32 +1158,34 @@ class Projects:
         events: list[Event] = []
         made_store = peek(folder) is None  # no store yet, or an empty file a crash left
         if info is None:
-            if here is not None:  # registered, and the person deleted project.json
-                info = write_info(
-                    folder,
-                    uuid=here.uuid,
-                    name=here.name,
-                    installation=self.installation,
-                )
-            else:
-                if not made_store:
-                    self._separate_store(folder, lock, hazards)
-                info = write_info(
-                    folder,
-                    uuid=identity.uuid,
-                    name=name or folder.name,
-                    installation=self.installation,
-                )
-                events.append("created")
+            with _writing_in(folder):
+                if here is not None:  # registered, and the person deleted project.json
+                    info = write_info(
+                        folder,
+                        uuid=here.uuid,
+                        name=here.name,
+                        installation=self.installation,
+                    )
+                else:
+                    if not made_store:
+                        self._separate_store(folder, lock, hazards)
+                    info = write_info(
+                        folder,
+                        uuid=identity.uuid,
+                        name=name or folder.name,
+                        installation=self.installation,
+                    )
+                    events.append("created")
         follower = _Follower(
             self.registry, info.uuid if original is None else identity.uuid, folder
         )
-        store = ProjectStore.open_owner(
-            folder,
-            lock,
-            network=uses_network_journal(hazards),
-            on_commit=follower,
-        )
+        with _writing_in(folder):
+            store = ProjectStore.open_owner(
+                folder,
+                lock,
+                network=uses_network_journal(hazards),
+                on_commit=follower,
+            )
         try:
             if original is None:
                 entry = self._settle(folder, info, store, events, made_store)

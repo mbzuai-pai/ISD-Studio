@@ -1110,8 +1110,9 @@ def test_a_project_json_that_cannot_be_read_says_what_to_do_by_what_is_beside_it
         with pytest.raises(ProjectError) as refused:
             ask()
         message = str(refused.value)
-        assert refused.value.code == "identity_damaged_keep"
-        assert "Restore that one file" in message and "Do not delete it" in message
+        assert refused.value.code == "identity_damaged_listed"
+        assert "Restore that file from a backup" in message
+        assert "delete that one file and open the folder again" in message
         assert "Delete the hidden" not in message
     assert tree_digest(made.folder) == before
     project_json(made.folder).write_text(good, encoding="utf-8")  # the backup
@@ -2663,6 +2664,149 @@ def test_a_failure_after_a_project_was_registered_keeps_its_folder(
         projects.create("Thesis", work)
     (entry,) = projects.entries()
     assert read_info(entry.folder) is not None and peek(entry.folder) is not None
+
+
+@pytest.mark.parametrize(
+    ("at", "error"),
+    [
+        ("create_layout", errno.EROFS),
+        ("create_layout", errno.ENOSPC),
+        ("write_info", errno.ENOSPC),
+        ("open_owner", "database or disk is full"),
+    ],
+)
+def test_a_disk_that_cannot_be_written_is_said_in_a_sentence(
+    projects: Projects,
+    work: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    at: str,
+    error: int | str,
+) -> None:
+    """Round 2, N4: a read-only or full disk left ``open`` as a bare ``OSError``."""
+    folder = person_files(work / "stranger")
+
+    def fail(*args: object, **kwargs: object) -> None:
+        if isinstance(error, int):
+            raise OSError(error, os.strerror(error))
+        full = sqlite3.OperationalError(error)
+        full.sqlite_errorname = "SQLITE_FULL"
+        raise full
+
+    if at == "open_owner":
+        monkeypatch.setattr(ProjectStore, at, fail)
+    else:
+        monkeypatch.setattr(project_module, at, fail)
+
+    def the_persons() -> dict[str, str]:
+        return {
+            k: v for k, v in tree_digest(folder).items() if k.split("/")[0] != ".isd"
+        }
+
+    before = the_persons()
+    with pytest.raises(ProjectError) as refused:
+        projects.open(folder)
+    assert refused.value.code == "cannot_write_disk"
+    assert refused.value.folder == folder
+    assert the_persons() == before
+    assert projects.entries() == []
+
+
+@pytest.mark.parametrize("listed", [True, False])
+def test_a_damaged_project_json_is_advised_by_what_the_list_knows(
+    projects: Projects, work: Path, listed: bool
+) -> None:
+    """Round 2, N3: for a project in the list, deleting the file is safe, and it is the only
+    way out without a backup."""
+    made = projects.create("lab", work)
+    commit(made)
+    number, uuid, folder = made.project_id, made.uuid, made.folder
+    projects.close()
+    if not listed:
+        projects.forget(number)
+    project_json(folder).write_text("{ damaged")
+    with pytest.raises(ProjectError) as refused:
+        projects.open(folder)
+    code = "identity_damaged_listed" if listed else "identity_damaged_keep"
+    assert refused.value.code == code
+    if listed:
+        assert refused.value.name == "lab"
+        project_json(folder).unlink()  # what the sentence says
+        again = projects.open(folder)
+        assert (again.project_id, again.uuid) == (number, uuid)
+
+
+def test_a_folder_that_the_list_still_has_says_how_to_free_it(
+    projects: Projects, work: Path
+) -> None:
+    """Round 2, N5: "choose a different folder" was said of the only folder that holds the
+    project."""
+    first = projects.create("A", work)
+    second = projects.create("B", work)
+    number, old, taken = first.project_id, first.folder, second.folder
+    other_number = second.project_id
+    projects.close()
+    shutil.rmtree(taken)
+    old.rename(taken)
+    with pytest.raises(FolderTaken) as refused:
+        projects.locate(number, taken)
+    assert (refused.value.code, refused.value.name) == ("folder_taken", "B")
+    assert "remove it from the project list" in str(refused.value)
+    projects.forget(other_number)  # what the sentence says
+    assert projects.locate(number, taken).folder == taken
+
+
+@pytest.mark.parametrize("cause", ["no_write_access", "a_linked_lock_file"])
+def test_a_data_folder_that_cannot_lock_is_named(
+    projects: Projects,
+    work: Path,
+    data_dir: Path,
+    tmp_path: Path,
+    cause: str,
+) -> None:
+    """Round 2, N6."""
+    made = projects.create("lab", work)
+    number, uuid = made.project_id, made.uuid
+    projects.close()
+    lock_file = data_dir / "locks" / f"{uuid}.lock"
+    if cause == "no_write_access":
+        shutil.rmtree(data_dir / "locks")
+        (data_dir / "locks").write_text("not a folder")
+        code, named = "no_lock_data", str(data_dir)
+    else:
+        os.link(lock_file, tmp_path / "linked")
+        code, named = "no_lock_data_linked", str(lock_file)
+    seen = projects.get(number)
+    assert seen.read_only_reason == "no_lock_data"
+    (warning,) = seen.warnings
+    assert warning.code == code and named in warning
+    why = seen.why_read_only()
+    assert why is not None and (why.code, str(why)) == (code, str(warning))
+    with pytest.raises(ProjectError) as refused:
+        projects.rename(number, "other")
+    assert (refused.value.code, str(refused.value)) == (code, str(warning))
+    if cause == "no_write_access":
+        with pytest.raises(ProjectError) as refused:
+            projects.open(person_files(work / "new"))
+        assert refused.value.code == "cannot_add" and named in str(refused.value)
+
+
+def test_a_file_replaced_before_anything_was_written_keeps_no_log(
+    projects: Projects, work: Path
+) -> None:
+    """Round 2: an empty log was kept, and every later open warned of changes that did not
+    exist."""
+    folder = a_project_with_pages(projects, work)
+    database = folder / ".isd" / "studio.sqlite3"
+    backup = database.read_bytes()
+    opened = projects.open(folder)
+    database.write_bytes(backup)  # a backup copied over, nothing written since the open
+    again = projects.get(opened.project_id)
+    assert again is not opened and again.warnings == []
+    assert list((folder / ".isd").glob("*replaced*")) == []
+    projects.close()
+    # One that an earlier Studio kept is not counted either.
+    (folder / ".isd" / "studio.sqlite3-wal.replaced-20260101T000000000000Z").touch()
+    assert projects.open(folder).warnings == []
 
 
 def set_a_log_aside(
