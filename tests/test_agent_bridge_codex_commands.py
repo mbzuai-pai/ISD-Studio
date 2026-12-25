@@ -7,6 +7,7 @@ that comes after it, a command the stop could not end, and one that never ran.
 
 import asyncio
 from pathlib import Path
+from typing import Any
 
 import pytest
 from agent_bridge_codex_support import FakeCodex, cleanup, only, opened
@@ -245,5 +246,61 @@ async def test_a_command_that_never_ran_is_declined_not_stopped(
         await closed(fake, info.session_id, stream)
         (told,) = ends(stream)
         assert told.data == {"status": "declined", "ended_by": "studio"}
+    finally:
+        cleanup(fake)
+
+
+@scenario
+async def test_a_turn_that_has_ended_is_not_announced_or_ended_again(
+    tmp_path: Path,
+) -> None:
+    fake, adapter, info, stream = await opened(tmp_path)
+    try:
+        await running_command(fake, stream, info.session_id)
+        await adapter.interrupt(info.session_id)
+        ended = await stream.kind("turn.ended")
+        session = adapter._sessions[info.session_id]
+        link = session._link
+        assert link is not None
+        # output that a command still held can bring the runtime's reports this late
+        params = {"turn": {"id": ended.turn_id, "status": "completed"}}
+        for method in ("turn/started", "turn/completed"):
+            session._on_notification(link, {"method": method, "params": params})
+        await closed(fake, info.session_id, stream)
+        assert len(only(stream.seen, "turn.started")) == 1
+        assert len(only(stream.seen, "turn.ended")) == 1
+        late = [e for e in only(stream.seen, "provider") if e.turn_id == ended.turn_id]
+        assert [e.data["method"] for e in late] == ["turn/completed"]
+    finally:
+        cleanup(fake)
+
+
+@scenario
+async def test_an_answer_taken_up_after_its_turn_ended_does_not_reopen_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake, adapter, info, stream = await opened(tmp_path)
+    try:
+        session = adapter._sessions[info.session_id]
+        link = session._link
+        assert link is not None and link.server is not None
+        request = link.server.request
+
+        async def answered_late(method: str, params: Any = None) -> Any:
+            # the reader takes lines that are already there without pausing, so a quick
+            # turn can be over before the one who asked for it runs again
+            answer = await request(method, params)
+            if method == "turn/start":
+                done = {"turn": {"id": answer["turn"]["id"], "status": "completed"}}
+                for name in ("turn/started", "turn/completed"):
+                    session._on_notification(link, {"method": name, "params": done})
+            return answer
+
+        monkeypatch.setattr(link.server, "request", answered_late)
+        await adapter.send(info.session_id, turn("quick"))
+        assert session.turn_id is None
+        await closed(fake, info.session_id, stream)
+        assert len(only(stream.seen, "turn.started")) == 1
+        assert len(only(stream.seen, "turn.ended")) == 1
     finally:
         cleanup(fake)

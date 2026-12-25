@@ -243,6 +243,7 @@ class CodexSession:
         # the turn
         self.turn_id: str | None = None
         self._announced: set[str] = set()  # turns whose turn.started was emitted
+        self._ended_turns: set[str] = set()  # turns whose turn.ended was emitted
         self._turn_over = asyncio.Event()
         self._turn_over.set()
         self.state: str = "starting"
@@ -934,14 +935,18 @@ class CodexSession:
     # -- turns
 
     def _note_turn(self, turn_id: str) -> None:
-        """The answer of ``turn/start`` names the turn; ``turn/started`` announces it."""
-        if turn_id and self.turn_id is None and turn_id not in self._announced:
+        """The answer of ``turn/start`` names the turn; ``turn/started`` announces it.
+
+        The reader can have handled the turn's end before the answer is taken up.
+        """
+        over = turn_id in self._announced or turn_id in self._ended_turns
+        if turn_id and self.turn_id is None and not over:
             self.turn_id = turn_id
             self._turn_over.clear()
 
     def _turn_begins(self, turn_id: str, raw: list[Json]) -> None:
         """``turn/started``: the turn is open."""
-        if not turn_id or turn_id in self._announced:
+        if not turn_id or turn_id in self._announced or turn_id in self._ended_turns:
             return
         self._announced.add(turn_id)
         self._turn_confirmed = self._turn_asked = True
@@ -959,6 +964,11 @@ class CodexSession:
         turn = params.get("turn") or {}
         turn_id = str(turn.get("id") or self.turn_id or "")
         status = str(turn.get("status") or "completed")
+        if turn_id in self._ended_turns:
+            # its end has been told, after a stop that did not wait for this report
+            # perhaps: a turn neither starts nor ends twice
+            self._provider("turn/completed", message, params)
+            return
         self._turn_begins(turn_id, [message])  # a turn nobody announced still pairs
         for approval_id, entry in list(self.pending.items()):
             if entry.request.turn_id in (turn_id, None):
@@ -991,6 +1001,7 @@ class CodexSession:
         if self.turn_id == turn_id:
             self.turn_id = None
         self._announced.discard(turn_id)
+        self._ended_turns.add(turn_id)
         self._turn_over.set()
         self._settle_state(raw)
 
@@ -1507,19 +1518,20 @@ class CodexSession:
             await asyncio.wait_for(server.closed(), OUTPUT_WAIT + 1.0)
         if not link.ended:
             self._on_end(link)
+        # a group that could not be read may be running: it is left, and stays recorded
+        unread = [p for p, why in report.commands_skipped if why == UNREADABLE]
+        left = [*report.commands_left, *unread]
         with contextlib.suppress(Exception):
-            self.ctx.registry.runtime_ended(
-                self.session_id, commands_left=report.commands_left
-            )
+            self.ctx.registry.runtime_ended(self.session_id, commands_left=left)
         self._resync_groups()
         self._settle_end(link, report, recorded)
         self._say_what_was_left(
-            [g for g in recorded if g.pgid in report.commands_left],
+            [g for g in recorded if g.pgid in left],
             [
                 (g, why)
                 for g in recorded
                 for p, why in report.commands_skipped
-                if g.pgid == p
+                if g.pgid == p and why != UNREADABLE
             ],
             "a stop of the Codex process",
         )

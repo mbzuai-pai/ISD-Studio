@@ -42,6 +42,7 @@ from isd_agent_bridge.codex import session as session_module
 from isd_agent_bridge.process import COMMAND, HELPER, RuntimeProcess
 from isd_agent_bridge.process import groups as groups_module
 from isd_agent_bridge.process import records as records_module
+from isd_agent_bridge.process import runtime as runtime_module
 from isd_agent_bridge.process.commands import UNREADABLE
 
 pytestmark = pytest.mark.skipif(ON_WINDOWS, reason="process groups are POSIX")
@@ -635,6 +636,37 @@ async def test_a_close_that_could_not_check_a_group_names_it_and_keeps_its_recor
         )
         assert notice.data["commands"] == [child]
         assert recorded_groups(adapter, info.session_id) == [child]
+        assert process_is_alive(child)
+    finally:
+        kill_group(child)
+        cleanup(fake)
+
+
+@scenario
+async def test_a_group_that_a_stop_could_not_read_stays_recorded_and_is_left(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake, adapter, info, stream = await opened(tmp_path, environment=LEAVES)
+    try:
+        fake.play({"command": True, "seconds": 60})
+        await adapter.send(info.session_id, turn("run it"))
+        await wait_until(lambda: bool(fake.events("command")), what="the command")
+        (child,) = children(fake)
+        await wait_until(
+            lambda: child in recorded_groups(adapter, info.session_id),
+            what="the record of the command's group",
+        )
+        # the table cannot be read when the stop looks at the group
+        monkeypatch.setattr(runtime_module, "why_not", lambda group, **_: UNREADABLE)
+        await adapter.interrupt(info.session_id)
+        notice = await stream.until(
+            lambda e: e.kind == "notice" and e.data.get("code") == "commands-left"
+        )
+        assert notice.data["commands"] == [child]
+        assert notice.data["not_ended"] == []
+        assert "another process" not in notice.data["message"]
+        assert recorded_groups(adapter, info.session_id) == [child]
+        assert not only(stream.seen, "command.ended")
         assert process_is_alive(child)
     finally:
         kill_group(child)
