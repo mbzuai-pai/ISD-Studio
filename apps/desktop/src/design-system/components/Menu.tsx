@@ -38,6 +38,8 @@ type EntryBase = {
 	unavailable?: string;
 	/** After the label: a dot, a count. */
 	trailing?: React.ReactNode;
+	/** A few quiet words beside the label, over the description: "New sessions start here". */
+	mark?: string;
 };
 
 export type MenuEntry =
@@ -161,7 +163,14 @@ function Entry({ entry, P }: { entry: MenuEntry; P: Primitive }) {
 			{Icon && <Icon aria-hidden className="size-4 shrink-0 text-quiet" />}
 			{entry.leading}
 			<span className="min-w-0 flex-1">
-				<span className="block truncate">{entry.label}</span>
+				<span className="flex items-baseline gap-2">
+					<span className="min-w-0 truncate">{entry.label}</span>
+					{entry.mark && (
+						<span className="ml-auto shrink-0 text-xs font-normal text-quiet">
+							{entry.mark}
+						</span>
+					)}
+				</span>
 				{entry.description && !unavailable && (
 					<span
 						data-slot="menu-description"

@@ -72,6 +72,8 @@ test.describe("the words for the limits", () => {
 		const whole = table(
 			"| Label | Codex | Runs Claude Code | Runs Claude Code, on Windows |",
 		);
+		const inCommon =
+			/what the first three have in common: "([^"]+)"/.exec(DESIGN)?.[1] ?? "?";
 		expect([...short.keys()]).toEqual([
 			"Read only",
 			"Ask first",
@@ -85,7 +87,11 @@ test.describe("the words for the limits", () => {
 				name: new RegExp(`^${label}`),
 			});
 			const says = label === "No limits" ? whole : short;
-			await expect(entry).toHaveText(`${label}${says.get(label)}`);
+			// One of them is what a new session of the project starts with.
+			const mark =
+				label === "Work in this project" ? "New sessions start here" : "";
+			await expect(entry).toHaveText(`${label}${mark}${says.get(label)}`);
+			await expect(page.getByRole("menu")).toContainText(inCommon);
 			await entry.click();
 			await limits(page).click();
 			await page

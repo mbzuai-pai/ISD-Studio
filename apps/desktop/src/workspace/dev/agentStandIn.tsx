@@ -94,6 +94,11 @@ export const LIMITS: readonly {
 const limitsOf = (id: LimitsId) =>
 	LIMITS.find((one) => one.id === id) as (typeof LIMITS)[number];
 const strictness = (id: LimitsId) => LIMITS.findIndex((one) => one.id === id);
+/** What the first three have in common, for Codex and with the project's network off. It stands under the list. */
+const IN_COMMON =
+	"In the first three, its commands can read files outside the project and cannot use the network. A command that needs more asks first, or is refused under Read only. Your own Codex settings can let it do more without asking.";
+/** What new sessions of this project start with. */
+const START: LimitsId = "project";
 const NETWORK_OFF = "Its commands cannot use the network.";
 const PROJECT = limitsOf("project").label;
 /** What an approval for the session covers, where the card is not there to say the folder. */
@@ -1126,11 +1131,13 @@ const limitsMenu = (session: AgentStandInSession): MenuEntry[] => [
 			id,
 			label,
 			description: line,
+			mark: id === START ? "New sessions start here" : undefined,
 			checked: session.next.limits === id,
 			unavailable: none ? "Not yet tested with Codex" : undefined,
 			onSelect: () => session.choose({ limits: id }),
 		};
 	}),
+	{ type: "note", id: "limits-in-common", label: IN_COMMON },
 	...(session.busy
 		? ([
 				{
