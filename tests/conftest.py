@@ -135,3 +135,29 @@ def pytest_runtest_protocol(
 
     with running_a_codex_test():
         yield
+
+
+def pytest_sessionstart(session: pytest.Session) -> None:
+    import memory_watch
+
+    memory_watch.begin()
+
+
+def pytest_runtest_logfinish(nodeid: str, location: object) -> None:
+    import memory_watch
+
+    memory_watch.test_ended(nodeid)
+
+
+def pytest_exception_interact(
+    node: pytest.Item, call: object, report: pytest.TestReport
+) -> None:
+    import memory_watch
+
+    memory_watch.failed(node.nodeid)
+
+
+def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
+    import memory_watch
+
+    memory_watch.summary(terminalreporter)
