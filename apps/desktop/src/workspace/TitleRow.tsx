@@ -6,7 +6,7 @@ import { ListChecks, TriangleAlert } from "lucide-react";
 import { type ReactNode, useId, useLayoutEffect, useRef } from "react";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import type { ToggleRegion } from "./context";
+import { movesWindow, type ToggleRegion } from "./context";
 import {
 	EDGE_COLUMN,
 	type Main,
@@ -201,11 +201,13 @@ export function TitleRow({
 		observer.observe(el);
 		return () => observer.disconnect();
 	}, []);
-	// One press per control, and the controls lie over the rows under them: nothing between them takes the pointer.
+	// One press per control, and the controls lie over the rows under them: nothing between them takes the pointer, and a press
+	// there is the row's, which moves the window.
 	return (
 		<section
 			data-region="titlerow"
 			aria-label="Window"
+			{...(own ? movesWindow(windowButtons) : undefined)}
 			className={cn(
 				"focus-inside frame-text flex h-(--title-row-height) items-center",
 				own

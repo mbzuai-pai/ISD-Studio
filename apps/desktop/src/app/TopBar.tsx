@@ -41,7 +41,7 @@ export function TopBar({
 	return (
 		<header
 			data-tauri-drag-region
-			className="sticky top-0 z-30 flex h-(--topbar-height) shrink-0 items-center gap-3 border-b border-line bg-ink/90 px-4 backdrop-blur-md supports-[backdrop-filter]:bg-ink/75"
+			className="sticky top-0 z-30 flex h-(--topbar-height) shrink-0 items-center gap-3 border-b pt-(--window-bar) border-line bg-ink/90 px-4 backdrop-blur-md supports-[backdrop-filter]:bg-ink/75"
 		>
 			<Tooltip
 				content={collapsed ? "Expand sidebar" : "Collapse sidebar"}

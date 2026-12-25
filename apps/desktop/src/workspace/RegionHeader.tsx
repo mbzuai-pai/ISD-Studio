@@ -8,6 +8,7 @@ import type { ReactNode } from "react";
 import { Tooltip } from "@/components/ui/tooltip";
 import { DropdownMenu, type MenuEntry } from "@/design-system/components";
 import { cn } from "@/lib/utils";
+import { movesWindow } from "./context";
 import { TOGGLE_KEYS } from "./keys";
 import { type Sizable, sizeOf } from "./layout";
 import { keepFocus } from "./ToggleButton";
@@ -42,6 +43,8 @@ export type RegionHeaderProps = {
 	onClose?: () => void;
 	/** The menu's button waits until the pointer is on the region, or focus in it. */
 	quietMenu?: boolean;
+	/** The row is at the window's top edge, where the window has no title bar of its own. */
+	movesWindow?: boolean;
 	className?: string;
 };
 
@@ -61,6 +64,7 @@ export function RegionHeader({
 	onHide,
 	onClose,
 	quietMenu = false,
+	movesWindow: moves = false,
 	className,
 }: RegionHeaderProps) {
 	// The minimum and the default are the region's own; the maximum is what this window lets it reach.
@@ -106,6 +110,7 @@ export function RegionHeader({
 	return (
 		<div
 			data-slot="region-header"
+			{...movesWindow(moves)}
 			className={cn(
 				// The first row of every region is as high as the title row, and no row has a rule under it. Its last button ends 12 px from
 				// the edge, so that it is clear of a divider there.

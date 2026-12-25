@@ -294,7 +294,7 @@ export function Sidebar(props: SidebarProps) {
 				<div
 					data-tauri-drag-region
 					className={cn(
-						"flex h-(--topbar-height) shrink-0 items-center",
+						"flex h-(--topbar-height) shrink-0 items-center pt-(--window-bar)",
 						collapsed ? "justify-center" : "px-4",
 					)}
 				>

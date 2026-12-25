@@ -54,6 +54,14 @@ export function useShell(): ShellApi {
 	return api;
 }
 
+/**
+ * For a row at the window's top edge. On macOS the window has no title bar of its own: the empty parts of these rows move it,
+ * and a double click on them zooms it. "deep" is Tauri's word for a row whose controls stay controls: a press on a button, a
+ * tab, a field or anything else that takes focus is theirs. Elsewhere the system draws a title bar above, which does it.
+ */
+export const movesWindow = (windowButtons: boolean) =>
+	windowButtons ? { "data-tauri-drag-region": "deep" } : undefined;
+
 /** `--row-inset`, in CSS px. */
 const ROW_INSET = 8;
 /** Between the sidebar's toggle and the first tab. A strip that is scrolled ends at the toggle and not under it. */
@@ -84,6 +92,7 @@ export function CanvasTitleRow({
 		<>
 			<div
 				data-slot="canvas-title-row"
+				{...(own ? undefined : movesWindow(windowButtons))}
 				className="frame-text flex min-h-(--title-row-height) shrink-0 items-center"
 				style={{
 					// The strip has an inset of its own before its first tab.

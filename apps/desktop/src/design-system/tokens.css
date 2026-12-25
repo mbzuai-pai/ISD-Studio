@@ -102,7 +102,13 @@
 	/* The shell's sizes. The sidebar's is version 2.0's default; the other two are version 1's bars, which go with its frame. */
 	--sidebar-width: 264px;
 	--sidebar-rail: 56px;
-	--topbar-height: 48px;
+	--topbar-height: calc(48px + var(--window-bar));
+	/* Version 1's pages in the app on macOS: the room of the window's own buttons over their first row. It goes with them. */
+	--window-bar: 0px;
+}
+
+:root[data-window-bar] {
+	--window-bar: 44px;
 }
 
 /* A project's own colour line: the ramp, its middle, and for each theme the coloured words of data and the heat stops that

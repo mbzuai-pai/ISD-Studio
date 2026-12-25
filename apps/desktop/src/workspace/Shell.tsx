@@ -839,6 +839,7 @@ export function Shell({
 			style={{ width: sidebar.width }}
 		>
 			<RegionHeader
+				movesWindow={windowButtons}
 				name="Sidebar"
 				region="sidebar"
 				shown={sidebar.width}
@@ -917,6 +918,7 @@ export function Shell({
 				<RegionHeader
 					name="Agent panel"
 					region="agent"
+					movesWindow={windowButtons && !shown.titleRow.own}
 					className={narrow ? undefined : "pr-0"}
 					head={agentView.head?.() ?? agentView.title}
 					shown={agent.width}
