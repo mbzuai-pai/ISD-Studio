@@ -1,4 +1,4 @@
-# ADR 0007: Event numbers, unfinished items, held messages and network requests
+# ADR 0007: Event numbers, unfinished items, held messages and requests about a started command
 
 - **Status:** Proposed
 - **Date:** 2026-12-25
@@ -22,7 +22,7 @@
 
 An adapter drives one runtime process, and numbers its events from 1 each time a session starts or resumes, so it cannot keep what ADR 0002 says of `BridgeEvent.seq`: "per session, gap-free on the live stream". What a runtime streams reaches the log only in the event that completes the item. A turn that is stopped, or that fails, can leave half a message, or a command's output, that no event completes, and a window that reloads would not have it. And ADR 0002 sends a held message when the turn ends, however it ended: after a Stop, that would start work again with a message written for a turn that never finished.
 
-ADR 0005 calls a command running only while no approval is pending for it. Codex also asks about a host that a command tried to reach, in a request with `networkApprovalContext`, which does not ask whether the command may start. In the source of 0.160.1, read and not run, the request that carries a command's item asks to run a blocked command again, and the prompt that the network proxy raises while a command runs carries an ID of its own (`network#…`), which is no item's. A02 received neither, and Studio does not set `network_proxy`; a person's own runtime configuration may.
+ADR 0005 calls a command running only while no approval is pending for it. Codex also asks about commands that have started. What follows is from the source of 0.160.1, read and not run. A request with `networkApprovalContext` is about a host that a command tried to reach: the one that carries a command's item asks to run a blocked command again, and the prompt that the network proxy raises while a command runs carries an ID of its own (`network#…`), which is no item's. A request with an `approvalId` carries the item of a command that runs: it is about input typed into it (`write_stdin`), or about a sub-command of it (zsh fork). A02 received none of these. Studio does not set `network_proxy`, which a person's own runtime configuration may; the check of typed input (`write_stdin_approval`) is on by default, and asks about commands that run with wider permissions than their turn has.
 
 ## Decision
 
@@ -36,7 +36,7 @@ ADR 0005 calls a command running only while no approval is pending for it. Codex
 
 5. **A held message is sent only after a turn that ends as `completed` and that the person did not stop,** and then the core emits `input.sent`. After any other ending, when the session closes, and, after a restart of the service, when the session is next opened, a message that is still held is not sent: the core emits `input.withdrawn` with why, and with the message and its attachments, which go back to the composer as a draft. Until the message is sent the person may withdraw it, and gets it back in the same way. By then the person may have begun another message: the core gives the held one back whole and never merges it into text. How a panel shows both is the panel's.
 
-6. **Only a request to start holds a command back.** A pending request counts against a command item only if it asks whether the command may start. One with `networkApprovalContext` does not: it is about a host that the command tried to reach, so the command has started, and neither leaving the request open nor refusing it says that the command never ran. A refusal of it refuses the host, and is not the bridge refusing the command. The two sentences of ADR 0005 then read:
+6. **Only a request to start holds a command back.** A pending request counts against a command item only if it asks whether the command may start. One with `networkApprovalContext` does not: it is about a host that the command tried to reach, so the command has started. Nor does one with an `approvalId`: it is about input typed into a running command, or about a sub-command of it. Neither leaving such a request open nor refusing it says that the command never ran. A refusal of it refuses the host, the input or the sub-command, and is not the bridge refusing the command. The two sentences of ADR 0005 then read:
     - A group first seen while a command item is running (started, not completed, no request pending for it that asks whether it may start, and not refused by the bridge) is recorded as a **command**; one first seen while none is running is recorded as a **helper** (an MCP server that Codex started, say).
     - A stop that finds a command of the turn running (its item started, not completed, no request pending at the stop that asks whether it may start, and not refused by the bridge, whether or not its `processId` is known) closes the app-server as ADR 0002 says: it closes the input, signals the app-server's group, and after the grace period sends `SIGKILL` and ends the recorded groups that pass the process layer's checks.
 
@@ -46,7 +46,8 @@ ADR 0005 calls a command running only while no approval is pending for it. Codex
 - The core keeps in memory what has arrived of each open item. A service that crashes loses what it had not recorded: the log then has the item's start, where the item has one, and for a command that went on past its turn its output as of that turn's end.
 - Numbers that are never given twice need the core to know, after a crash, how far it got, although deltas are not stored.
 - A held message needs no runtime that queues: the core holds it for every runtime.
-- A command that was blocked and waits to be run again counts as running, so a stop closes the app-server. That is more than it needs when nothing of the command is alive, and leaves nothing behind when something is.
+- A command that was blocked from a host and waits to be run again counts as running, so a stop closes the app-server. That is more than it needs when nothing of the command is alive, and leaves nothing behind when something is.
+- A request to run a command again after a block at the file system carries nothing that tells it from a request to start, so it would not count. Under the presets of ADR 0002, Codex does not make one.
 - Of the interface in ADR 0002, section 2, only the meaning of `seq` changes.
 
 ## Alternatives
