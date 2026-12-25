@@ -166,13 +166,14 @@ test.describe("reference chips and peeks", () => {
 		await page.keyboard.press("Enter");
 		await expect(tooltip(page)).toBeVisible();
 		await page.keyboard.press("Shift+Tab");
-		await expect(tooltip(page)).toHaveCount(0);
+		// The chip it goes to opens its own peek a moment later, so it is this chip that is asked.
+		await expect(missing).toHaveAttribute("aria-expanded", "false");
 		await gone.focus();
 		await page.keyboard.press("Enter");
 		await expect(tooltip(page)).toHaveCount(1);
 	});
 
-	test('a kept selection looks and reads kept: the bar and "Selection ·" go, the pin is filled, and it keeps one name', async ({
+	test('a kept selection looks and reads kept: the glyph and "Current selection ·" go, the pin is filled, and it keeps one name', async ({
 		page,
 	}) => {
 		await openGallery(page);
@@ -184,14 +185,16 @@ test.describe("reference chips and peeks", () => {
 		const shell = (button: Locator) =>
 			button.locator('xpath=ancestor::*[@data-slot="ref-chip"]');
 		const pin = chips.getByRole("button", { name: "Keep this range" });
-		const bar = (button: Locator) =>
-			shell(button).evaluate((el) => getComputedStyle(el, "::before").content);
+		// The glyph that says it follows: another one than the kind's, which the kept chip has.
+		const glyph = (button: Locator) =>
+			button.locator("svg").first().getAttribute("class");
 		const filled = () =>
 			pin.locator("svg").evaluate((el) => getComputedStyle(el).fill);
 
 		await expect(following).toContainText("Current selection ·");
 		await expect(shell(following)).toHaveAttribute("data-following", "true");
-		expect(await bar(following)).not.toBe("none");
+		const follows = await glyph(following);
+		expect(follows).toMatch(/lucide-/);
 		await expect(pin).toHaveAttribute("aria-pressed", "false");
 		expect(await filled()).toBe("none");
 
@@ -203,7 +206,7 @@ test.describe("reference chips and peeks", () => {
 		await expect(kept).toBeVisible();
 		await expect(kept).not.toContainText("Selection");
 		await expect(shell(kept)).not.toHaveAttribute("data-following");
-		expect(await bar(kept)).toBe("none");
+		expect(await glyph(kept)).not.toBe(follows);
 		// One name for the pin, in both states, and its state in aria-pressed; the glyph is filled while it keeps.
 		await expect(pin).toHaveAttribute("aria-pressed", "true");
 		await expect(
@@ -450,12 +453,13 @@ test.describe("reference chips and peeks", () => {
 		// The card did not keep the focus, and nothing went to the page: the chip has it, and the peek is still open.
 		await expect(gone).toBeFocused();
 		await expect(tooltip(page)).toBeVisible();
-		// Tab goes on from the chip (to the next chip), not from the end of the page; focus leaving closes the peek.
+		// Tab goes on from the chip (to the next chip), not from the end of the page; focus leaving closes the peek. (The next chip
+		// opens its own a moment later.)
 		await page.keyboard.press("Tab");
 		await expect(
 			chips.getByRole("button", { name: "notes.md, file not found" }),
 		).toBeFocused();
-		await expect(tooltip(page)).toHaveCount(0);
+		await expect(gone).toHaveAttribute("aria-expanded", "false");
 
 		// The same for a peek the pointer opened: a press in it hands focus to its chip.
 		const hover = chips.getByRole("button", { name: "RNA-007:35–52" });
@@ -2431,7 +2435,7 @@ test.describe("confirm dialog", () => {
 			.toMatchObject({ text: "Stop a job…" });
 	});
 
-	test("the acting button of a dialog that is open is an ordinary button, whether what it does can be undone or not, and is never the filled accent", async ({
+	test("the acting button of a dialog that is open is an ordinary button when what it does can be undone, has no fill when it cannot, and is never the filled accent", async ({
 		page,
 	}) => {
 		await openGallery(page);
@@ -2442,20 +2446,21 @@ test.describe("confirm dialog", () => {
 				return {
 					background: getComputedStyle(el).backgroundColor,
 					accent: getComputedStyle(dialog).getPropertyValue("--accent").trim(),
-					ink: getComputedStyle(dialog).getPropertyValue("--ink-3").trim(),
+					fill: getComputedStyle(el).getPropertyValue("--fill").trim(),
 				};
 			});
 		const rgb = (colour: string) => parseColour(colour).rgb.join();
-		// Remove can be undone from History; Stop cannot be undone, and its button is the danger outline on the same ground.
-		for (const [opener, title, acting, safe] of [
+		// Remove can be undone from History; Stop cannot be undone, and its button is a ring and words in the danger tone, unfilled.
+		for (const [opener, title, acting, safe, filled] of [
 			[
 				"Remove an artifact…",
 				"Remove notes.md from this project?",
 				"Remove",
 				"Keep it",
+				true,
 			],
-			["Stop a job…", "Stop job 14?", "Stop job", "Keep running"],
-		]) {
+			["Stop a job…", "Stop job 14?", "Stop job", "Keep running", false],
+		] as const) {
 			await dialogs.getByRole("button", { name: opener }).click();
 			const dialog = page.getByRole("alertdialog", { name: title });
 			await expect(dialog).toBeVisible();
@@ -2466,16 +2471,19 @@ test.describe("confirm dialog", () => {
 				dialog.getByRole("button", { name: safe, exact: true }),
 			);
 			expect(act.accent, title).not.toBe("");
-			// Not the accent; the same ground as the safe choice's, which is the ordinary button's.
+			// Not the accent. The safe choice has the ordinary button's ground, and so has an action that can be undone.
 			expect(rgb(act.background), `${title}: the acting button`).not.toBe(
 				rgb(act.accent),
 			);
-			expect(rgb(act.background), `${title}: against the safe choice`).toBe(
-				rgb(keep.background),
+			expect(rgb(keep.background), `${title}: the ordinary ground`).toBe(
+				rgb(keep.fill),
 			);
-			expect(rgb(act.background), `${title}: the ordinary ground`).toBe(
-				rgb(act.ink),
-			);
+			if (filled)
+				expect(rgb(act.background), `${title}: against the safe choice`).toBe(
+					rgb(keep.background),
+				);
+			else
+				expect(parseColour(act.background).alpha, `${title}: no fill`).toBe(0);
 			await page.keyboard.press("Escape");
 			await expect(dialog).toHaveCount(0);
 		}

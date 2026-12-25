@@ -25,6 +25,7 @@ import {
 	useState,
 } from "react";
 import { createPortal } from "react-dom";
+import { growingButton } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { movedByKey, watchNavigationKeys } from "../navigation-key";
 import { ActorLabel, actorInLine, actorLabel, type ShownActor } from "./actors";
@@ -132,26 +133,26 @@ export function PeekCardBody({
 		<div
 			data-slot="peek-card-body"
 			aria-busy={status === "loading" || undefined}
-			className={cn("grid min-w-0 gap-1.5 text-xs text-chalk", className)}
+			className={cn("grid min-w-0 gap-2 text-sm text-chalk", className)}
 		>
 			{status === "loading" && (
 				<div
 					role="status"
-					className="grid h-[52px] content-start gap-1 rounded-sm border border-line bg-ink p-1.5"
+					className="grid h-[52px] content-start gap-1 rounded-md bg-fill p-2"
 				>
 					{skeleton && (
 						<>
 							<div
 								aria-hidden
-								className="h-2.5 w-4/5 animate-pulse rounded-xs bg-line forced-colors:hidden"
+								className="h-2.5 w-4/5 animate-pulse rounded-xs bg-line-2 forced-colors:hidden"
 							/>
 							<div
 								aria-hidden
-								className="h-2.5 w-3/5 animate-pulse rounded-xs bg-line forced-colors:hidden"
+								className="h-2.5 w-3/5 animate-pulse rounded-xs bg-line-2 forced-colors:hidden"
 							/>
 							<div
 								aria-hidden
-								className="h-2.5 w-2/3 animate-pulse rounded-xs bg-line forced-colors:hidden"
+								className="h-2.5 w-2/3 animate-pulse rounded-xs bg-line-2 forced-colors:hidden"
 							/>
 							<LoadingWord />
 						</>
@@ -159,12 +160,12 @@ export function PeekCardBody({
 				</div>
 			)}
 			{status === "empty" && (
-				<p className="rounded-sm border border-line bg-ink p-1.5 text-quiet">
+				<p className="rounded-md bg-fill p-2 text-quiet">
 					No preview for this kind of file. Open it to see it.
 				</p>
 			)}
 			{status === "error" && (
-				<div className="grid gap-1.5 rounded-sm border border-line bg-ink p-1.5">
+				<div className="grid gap-1.5 rounded-md bg-fill p-2">
 					<ErrorLine>
 						{content.error ?? "Studio could not load the preview in time."}
 					</ErrorLine>
@@ -172,7 +173,10 @@ export function PeekCardBody({
 						<button
 							type="button"
 							onClick={onRetry}
-							className="inline-flex min-h-(--control-min-height-sm) w-fit items-center rounded-md border border-line-2 bg-ink-3 px-2.5 text-xs font-medium text-chalk hover:bg-ink-4"
+							className={cn(
+								growingButton({ variant: "ghost", size: "sm" }),
+								"w-fit text-chalk",
+							)}
 						>
 							Retry
 						</button>
@@ -183,7 +187,7 @@ export function PeekCardBody({
 				<div
 					aria-hidden
 					data-slot="peek-preview"
-					className="max-h-[120px] overflow-hidden rounded-sm border border-line bg-ink p-1.5"
+					className="max-h-[120px] overflow-hidden rounded-md bg-fill p-2"
 				>
 					{content.preview ??
 						content.firstLines?.map((line, index) => (
@@ -200,7 +204,7 @@ export function PeekCardBody({
 			{/* Not a heading: a peek is a tooltip, and a heading inside it would take a place in the page's outline. */}
 			<div
 				data-slot="peek-title"
-				className="flex items-center gap-1.5 text-sm font-medium"
+				className="flex items-center gap-1.5 text-base font-semibold"
 			>
 				<KindIcon kind={content.kind} className="text-quiet" />
 				<span className="min-w-0 break-words">{content.name}</span>
@@ -648,7 +652,7 @@ export function PeekCard({
 									);
 							}}
 							className={cn(
-								"fixed z-[60] w-[min(340px,calc(100vw-16px))] cursor-auto select-text rounded-lg border border-line-2 bg-ink-2 px-2.5 py-2 shadow-[var(--shadow-pop)] outline-none",
+								"fixed z-[60] w-[min(340px,calc(100vw-16px))] cursor-auto select-text floating rounded-xl px-3.5 py-3 shadow-pop outline-none",
 								className,
 							)}
 						>

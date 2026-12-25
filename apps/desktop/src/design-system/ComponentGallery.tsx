@@ -5,6 +5,7 @@
 import { Download, FolderOpen, Pencil, Trash2 } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { SegmentedControl } from "@/components";
+import { growingButton } from "@/components/ui/button";
 import {
 	type ChangeVerb,
 	type ConfirmContent,
@@ -43,6 +44,9 @@ import {
 	type Theme,
 	type ThemePreference,
 } from "./theme";
+
+/** The gallery's own buttons: the kit's ordinary button, small. */
+const SMALL = growingButton({ size: "sm" });
 
 const agent = { kind: "agent", number: 1 } as const;
 const you = { kind: "user" } as const;
@@ -132,7 +136,7 @@ function LoadsAgain({ children }: { children: ReactNode }) {
 			<button
 				type="button"
 				onClick={() => setRun((n) => n + 1)}
-				className="inline-flex min-h-(--control-min-height-sm) w-fit items-center rounded-md border border-line-2 bg-ink-3 px-2.5 text-xs font-medium text-chalk hover:bg-ink-4"
+				className={`${SMALL} w-fit`}
 			>
 				Load again
 			</button>
@@ -471,7 +475,7 @@ function Chips() {
 						emptyAction={
 							<button
 								type="button"
-								className="inline-flex min-h-(--control-min-height-sm) w-fit items-center rounded-md border border-line-2 bg-ink-3 px-2.5 text-xs font-medium text-chalk hover:bg-ink-4"
+								className={`${SMALL} w-fit`}
 								onClick={() =>
 									setTrayChips([
 										{
@@ -524,7 +528,7 @@ function Chips() {
 					onClick={() =>
 						setTrayChips((chips) => chips.filter((chip) => chip.id !== "b"))
 					}
-					className="inline-flex min-h-(--control-min-height-sm) w-fit items-center rounded-md border border-line-2 bg-ink-3 px-2.5 text-xs font-medium text-chalk hover:bg-ink-4 aria-disabled:cursor-not-allowed aria-disabled:text-quiet"
+					className={`${SMALL} w-fit`}
 				>
 					Remove Figure-2 from outside the tray
 				</button>
@@ -539,11 +543,7 @@ function Chips() {
 function PeekMenuButton(props: React.ComponentProps<"button">) {
 	return (
 		<PeekCard content={peekRecord}>
-			<button
-				type="button"
-				{...props}
-				className="inline-flex min-h-(--control-min-height-sm) items-center rounded-md border border-line-2 bg-ink-3 px-2.5 text-xs font-medium text-chalk hover:bg-ink-4"
-			/>
+			<button type="button" {...props} className={SMALL} />
 		</PeekCard>
 	);
 }
@@ -571,7 +571,7 @@ function LoadingPeekButton() {
 				type="button"
 				onPointerEnter={load}
 				onFocus={load}
-				className="inline-flex min-h-(--control-min-height-sm) items-center rounded-md border border-line-2 bg-ink-3 px-2.5 text-xs font-medium text-chalk hover:bg-ink-4"
+				className={SMALL}
 			>
 				A peek that loads
 			</button>
@@ -662,10 +662,7 @@ function Peeks() {
 			</div>
 			<Row label="A peek on a button">
 				<PeekCard content={peekRecord}>
-					<button
-						type="button"
-						className="inline-flex min-h-(--control-min-height-sm) items-center rounded-md border border-line-2 bg-ink-3 px-2.5 text-xs font-medium text-chalk hover:bg-ink-4"
-					>
+					<button type="button" className={SMALL}>
 						RNA-008 peek
 					</button>
 				</PeekCard>
@@ -810,7 +807,7 @@ function Strip({
 				emptyAction={
 					<button
 						type="button"
-						className="inline-flex min-h-(--control-min-height-sm) items-center rounded-md border border-line-2 bg-ink-3 px-2.5 text-xs font-medium text-chalk hover:bg-ink-4"
+						className={SMALL}
 						onClick={() => {
 							setTabs(initial);
 							setSelected(initial[0]?.id ?? null);
@@ -975,11 +972,7 @@ function Menus() {
 	];
 	const entries = entriesFor(dropdownTrigger);
 	const trigger = (name: string, ref?: React.Ref<HTMLButtonElement>) => (
-		<button
-			ref={ref}
-			type="button"
-			className="inline-flex min-h-(--control-min-height) items-center rounded-md border border-line-2 bg-ink-3 px-3 text-sm font-medium text-chalk hover:bg-ink-4"
-		>
+		<button ref={ref} type="button" className={growingButton()}>
 			{name}
 		</button>
 	);
@@ -1282,7 +1275,7 @@ function Dialogs() {
 				setAttempts(0);
 				setOpen(kind);
 			}}
-			className="inline-flex min-h-(--control-min-height) items-center rounded-md border border-line-2 bg-ink-3 px-3 text-sm font-medium text-chalk hover:bg-ink-4"
+			className={growingButton()}
 		>
 			{label}
 		</button>
@@ -1437,8 +1430,8 @@ function Rows() {
 			<div className="grid gap-3 sm:grid-cols-2">
 				<div className="grid gap-1">
 					<div className="text-xs text-quiet">
-						The four cases: neither, selected (the wash and the full-height
-						bar), in view (the words "in view", nothing else), and both.
+						The four cases: neither, selected (the wash and heavier words), in
+						view (the same with the words "in view" after the name), and both.
 					</div>
 					<div className="grid gap-1 rounded-md border border-line bg-ink-2 py-1">
 						<ListRows label="Neither selected nor in view">
@@ -1470,6 +1463,29 @@ function Rows() {
 							/>
 						</ListRows>
 					</div>
+					<div className="grid gap-1">
+						<div className="text-xs text-quiet">
+							Where several can be selected, each selected one has a check
+						</div>
+						<div className="rounded-md border border-line bg-ink-2 py-1">
+							<ListRows label="Several at once" multiselectable>
+								<ListRow
+									id="many-a"
+									name="alpha.csv"
+									kind="dataset"
+									meta="v1"
+									selected
+								/>
+								<ListRow id="many-b" name="beta.csv" kind="dataset" selected />
+								<ListRow
+									id="many-c"
+									name="gamma.csv"
+									kind="dataset"
+									meta="v3"
+								/>
+							</ListRows>
+						</div>
+					</div>
 					<div className="text-xs text-quiet">
 						A change nobody has looked at has the mark before the name and one
 						word after it ("changed", "new", "opened"); the row in view has
@@ -1495,7 +1511,7 @@ function Rows() {
 							emptyAction={
 								<button
 									type="button"
-									className="inline-flex min-h-(--control-min-height-sm) w-fit items-center rounded-md border border-line-2 bg-ink-3 px-2.5 text-xs font-medium text-chalk hover:bg-ink-4"
+									className={`${SMALL} w-fit`}
 									onClick={() => setRows(rowSpecs)}
 								>
 									Show the files
@@ -1563,7 +1579,7 @@ function Rows() {
 					</div>
 					<button
 						type="button"
-						className="inline-flex min-h-(--control-min-height-sm) w-fit items-center rounded-md border border-line-2 bg-ink-3 px-2.5 text-xs font-medium text-chalk hover:bg-ink-4"
+						className={`${SMALL} w-fit`}
 						onClick={() =>
 							// The host removes a row without anybody having asked here, as when a file is deleted outside Studio.
 							window.setTimeout(() => {

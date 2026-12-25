@@ -235,7 +235,7 @@ export function refLabel(
 }
 
 const small =
-	"inline-flex size-(--target-min) shrink-0 items-center justify-center rounded-sm text-quiet hover:bg-ink-4 hover:text-chalk";
+	"inline-flex size-(--target-min) shrink-0 items-center justify-center rounded-sm text-quiet hover:bg-fill-hover hover:text-chalk";
 
 export function RefChip({
 	kind,
@@ -331,10 +331,8 @@ export function RefChip({
 			title={follows && !peek ? followsWords : undefined}
 			data-slot="ref-chip-main"
 			className={cn(
-				"inline-flex min-h-(--target-min) min-w-0 items-center gap-1 rounded-[5px] pl-1.5 text-chalk hover:bg-ink-4",
-				onRemove || onPinnedChange || (onRetry && retryable)
-					? "pr-1"
-					: "pr-1.5",
+				"inline-flex min-h-(--target-min) min-w-0 items-center gap-1.5 rounded-md pl-2 text-chalk hover:bg-fill-hover",
+				onRemove || onPinnedChange || (onRetry && retryable) ? "pr-1" : "pr-2",
 				agent && "text-agent hover:bg-agent-wash",
 			)}
 		>
@@ -368,16 +366,14 @@ export function RefChip({
 			data-kept={(following && pinned) || undefined}
 			data-agent={agent || undefined}
 			className={cn(
-				"inline-flex max-w-full items-center rounded-sm border bg-ink-3 align-middle text-xs font-medium forced-colors:[&_svg]:text-[color:CanvasText]",
+				// A fill and no edge. The edge is for what needs a second look: dashed for a version that is not the newest, in the
+				// warning tone for what the agent cannot read. It is an outline inside the chip, so that it changes no size.
+				"inline-flex max-w-full items-center rounded-md bg-fill align-middle text-sm forced-colors:border forced-colors:[&_svg]:text-[color:CanvasText]",
 				inline ? "min-h-(--target-min)" : "min-h-[26px]",
-				state === "stale"
-					? "border-dashed border-outline"
-					: bad
-						? "border-warning"
-						: "border-line-2",
-				follows &&
-					"relative border-outline bg-select-wash before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-select before:content-[''] forced-colors:before:bg-[color:Highlight]",
-				agent && "border-agent bg-agent-wash",
+				state === "stale" &&
+					"outline outline-dashed -outline-offset-1 outline-outline",
+				bad && "outline -outline-offset-1 outline-warning",
+				agent && "bg-agent-wash",
 				className,
 			)}
 		>
@@ -406,7 +402,7 @@ export function RefChip({
 					aria-label="Keep this range"
 					title="Keep this range"
 					onClick={() => onPinnedChange(!pinned)}
-					className={cn(small, pinned && "text-chalk")}
+					className={cn(small, pinned && "toggle-on")}
 				>
 					<Pin aria-hidden className={cn("size-3", pinned && "fill-current")} />
 				</button>
@@ -486,22 +482,18 @@ export function RefChipTray({
 
 	return (
 		<section ref={sectionRef} className={cn("grid gap-1.5", className)}>
-			<h3
-				ref={headingRef}
-				tabIndex={-1}
-				className="text-xs font-medium uppercase tracking-[0.04em] text-quiet"
-			>
+			<h3 ref={headingRef} tabIndex={-1} className="text-sm text-quiet">
 				{heading}
 			</h3>
 			{chips.length === 0 ? (
-				<div ref={emptyRef} className="grid gap-1.5 text-xs">
+				<div ref={emptyRef} className="grid gap-1.5 text-sm">
 					<p className="text-quiet">{emptyText}</p>
 					<div data-slot="ref-chip-tray-action" className="contents">
 						{emptyAction}
 					</div>
 				</div>
 			) : (
-				<ul ref={listRef} className="m-0 flex list-none flex-wrap gap-1.5 p-0">
+				<ul ref={listRef} className="m-0 flex list-none flex-wrap gap-1 p-0">
 					{chips.map(({ id, onRemove: _own, ...chip }, index) => (
 						<li
 							key={id}

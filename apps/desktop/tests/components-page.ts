@@ -69,7 +69,7 @@ export type Probes = { text: Probe[]; graphics: Probe[] };
 
 /**
  * Reads the colours of everything a person sees inside `root`: every piece of visible text, and every graphic that carries
- * meaning (a glyph, a dot, a bar, a selection bar or outline). Runs in the page.
+ * meaning (a glyph, a dot, a selection, an outline). Runs in the page.
  */
 export function probe(root: Locator): Promise<Probes> {
 	return root.evaluate((rootElement) => {
@@ -137,30 +137,39 @@ export function probe(root: Locator): Promise<Probes> {
 				layers: layersOf(el.parentElement),
 			});
 		}
-		// Selection and state bars (a selected row, the selected tab, a chip that follows) are a pseudo-element drawn over the part's own ground, never a shadow, so that forced colours keeps them.
+		// What is selected or in front (a row, the front tab): the selection wash and weight 500. Forced colours take the wash away,
+		// and an outline inside the part's own edge stands for it.
+		const forced = matchMedia("(forced-colors: active)").matches;
 		for (const el of rootElement.querySelectorAll(
-			'[role="option"][aria-selected="true"], [data-selected], [data-slot="ref-chip"][data-following]',
+			'[role="option"][aria-selected="true"], [data-selected]',
 		)) {
 			if (!visible(el)) continue;
-			const bar = (["::before", "::after"] as const)
-				.map((p) => getComputedStyle(el, p))
-				.find((s) => s.content !== "none");
+			const s = getComputedStyle(el);
+			const swatch = document.createElement("i");
+			swatch.style.backgroundColor = "var(--select-wash)";
+			el.append(swatch);
+			const wash = getComputedStyle(swatch).backgroundColor;
+			swatch.remove();
+			const drawn = forced
+				? s.outlineStyle === "solid" && Number.parseFloat(s.outlineWidth) >= 2
+				: s.backgroundColor === wash && Number(s.fontWeight) >= 500;
 			graphics.push({
-				what: `bar of ${name(el)}${bar ? "" : " (none drawn)"}`,
-				fg: bar ? bar.backgroundColor : "rgba(0, 0, 0, 0)",
+				what: `selection of ${name(el)}${drawn ? "" : " (not drawn)"}`,
+				fg: !drawn ? "rgba(0, 0, 0, 0)" : forced ? s.outlineColor : s.color,
 				layers: layersOf(el),
 			});
 		}
-		// Outlines that carry a state: a chip that follows, an older one (dashed), one that cannot be found, an agent's mark, an error box.
+		// Edges that carry a state: a chip whose version is older (dashed), one the agent cannot read, an error box. They are drawn
+		// inside the part's own edge, on its fill.
 		for (const el of rootElement.querySelectorAll(
-			'[data-slot="ref-chip"][data-following], [data-slot="ref-chip"][data-state="stale"], [data-slot="ref-chip"][data-state="missing"], [data-slot="ref-chip"][data-state="unresolved"], [data-slot="ref-chip"][data-agent], [role="alert"]',
+			'[data-slot="ref-chip"]:is([data-state="stale"], [data-state="gone"], [data-state="missing"], [data-state="unresolved"]), [role="alert"]',
 		)) {
 			const s = getComputedStyle(el);
-			if (!visible(el) || s.borderTopWidth === "0px") continue;
+			if (!visible(el) || s.outlineStyle === "none") continue;
 			graphics.push({
 				what: `outline of ${name(el)}`,
-				fg: s.borderTopColor,
-				layers: layersOf(el.parentElement),
+				fg: s.outlineColor,
+				layers: layersOf(el),
 			});
 		}
 		return { text, graphics };

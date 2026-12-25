@@ -96,8 +96,9 @@ export const platformKeys = (shortcut: string) => {
 };
 
 const itemClass = cn(
-	"relative flex min-h-[30px] cursor-default select-none items-center gap-2 rounded-sm px-2.5 py-0.5 text-sm text-chalk",
-	"data-[highlighted]:bg-ink-3",
+	"relative flex min-h-(--row-min-height) cursor-default select-none items-center gap-2.5 rounded-md px-2.5 py-1 text-base text-chalk",
+	// The wash and not the well, which is 1.05:1 on a floating card in dark.
+	"data-[highlighted]:bg-select-wash forced-colors:data-[highlighted]:outline",
 	// An unavailable item is quieter, and under forced colours it takes the system's disabled colour: quieter words are not drawn
 	// there, and the item would read as an available one.
 	"aria-disabled:cursor-not-allowed aria-disabled:text-quiet forced-colors:aria-disabled:text-[color:GrayText]",
@@ -105,10 +106,10 @@ const itemClass = cn(
 
 function Entry({ entry, P }: { entry: MenuEntry; P: Primitive }) {
 	if (entry.type === "separator")
-		return <P.Separator className="my-1 h-px bg-line" />;
+		return <P.Separator className="mx-2.5 my-1.5 h-px bg-line-2" />;
 	if (entry.type === "heading")
 		return (
-			<P.Label className="px-2.5 pb-0.5 pt-1.5 text-xs font-medium text-quiet">
+			<P.Label className="px-2.5 pb-0.5 pt-1.5 text-sm font-normal text-quiet">
 				{entry.label}
 			</P.Label>
 		);
@@ -158,7 +159,7 @@ function Entry({ entry, P }: { entry: MenuEntry; P: Primitive }) {
 			{entry.shortcut && (
 				<kbd
 					aria-hidden
-					className="ml-2 shrink-0 rounded-xs border border-line-2 px-1 font-mono text-xs font-normal text-quiet"
+					className="ml-3 shrink-0 font-sans text-xs font-normal text-quiet"
 				>
 					{formatShortcut(entry.shortcut)}
 				</kbd>
@@ -299,7 +300,7 @@ function MenuBody({
 						[0, 1].map((n) => (
 							<div
 								key={n}
-								className="h-[22px] animate-pulse rounded-sm bg-line forced-colors:hidden"
+								className="h-[22px] animate-pulse rounded-sm bg-line-2 forced-colors:hidden"
 							/>
 						))}
 				</div>
@@ -308,7 +309,7 @@ function MenuBody({
 	if (status === "empty")
 		return (
 			<>
-				<p id={messageId} className="px-2.5 py-1.5 text-xs text-quiet">
+				<p id={messageId} className="px-2.5 py-1.5 text-sm text-quiet">
 					{emptyText}
 				</p>
 				{emptyAction && <Entry entry={emptyAction} P={P} />}
@@ -319,7 +320,7 @@ function MenuBody({
 			<>
 				<ErrorLine
 					id={messageId}
-					className="px-2.5 py-1.5 text-xs"
+					className="px-2.5 py-1.5 text-sm"
 					glyphClassName="mt-px size-3.5"
 				>
 					{error ?? "Could not load this menu."}
@@ -343,7 +344,7 @@ function MenuBody({
 // scrolling inside that: a menu that grows with its entries (the list of all tabs) never leaves the screen. Both strings are
 // written out so that the stylesheet scanner finds them.
 const contentClass = cn(
-	"z-50 min-w-[200px] max-w-[min(360px,calc(100vw-16px))] overflow-y-auto overscroll-contain rounded-lg border border-line-2 bg-ink-2 p-1 text-chalk shadow-[var(--shadow-pop)] outline-none",
+	"z-50 floating min-w-[200px] max-w-[min(360px,calc(100vw-16px))] overflow-y-auto overscroll-contain rounded-lg p-1.5 shadow-pop outline-none",
 	"forced-colors:[&_svg]:text-[color:CanvasText]",
 	"data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 duration-(--motion-duration)",
 );
