@@ -7,7 +7,9 @@ import typer
 from isd_studio.client import DEFAULT_URL, StudioClient
 
 app = typer.Typer(
-    no_args_is_help=True, help="Run local ISD Studio scientific workflows."
+    no_args_is_help=True,
+    help="Run local ISD Studio scientific workflows.",
+    pretty_exceptions_show_locals=False,  # a local may hold a secret (ADR 0006)
 )
 ProjectOption = Annotated[int | None, typer.Option("--project", min=1)]
 DeviceOption = Annotated[str, typer.Option("--device")]
@@ -43,7 +45,7 @@ def configure(
 def serve(port: Annotated[int, typer.Option(min=1, max=65535)] = 8765) -> None:
     """Start the shared FastAPI service on the local loopback interface."""
     try:
-        from isd_studio import runtime, service_secret
+        from isd_studio import runtime, safeguards, service_secret
         from isd_studio.providers import riboloop
     except ModuleNotFoundError as exc:
         raise typer.BadParameter(
@@ -58,6 +60,7 @@ def serve(port: Annotated[int, typer.Option(min=1, max=65535)] = 8765) -> None:
             err=True,
         )
 
+    safeguards.harden_process()
     try:
         runtime.serve(
             runtime.server(timeout_graceful_shutdown=4),

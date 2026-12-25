@@ -13,12 +13,13 @@ from typing import Any, NoReturn
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from isd_studio import bench_api, job_inputs, jobs_api, service_secret
+from isd_studio import bench_api, job_inputs, jobs_api, safeguards, service_secret
 from isd_studio.atlas import api as atlas_api
 from isd_studio.atlas.acquire import resource_cli as atlas_cli
 from isd_studio.core.provider import JsonValue, dispatch
@@ -113,6 +114,25 @@ app.include_router(models_api.router)
 app.include_router(workspace_router)
 app.add_middleware(RequireSecret)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
+
+
+@app.exception_handler(RequestValidationError)
+async def refuse_invalid_request(
+    request: Request, exc: RequestValidationError
+) -> JSONResponse:
+    """422 without the value that was rejected, which FastAPI's own answer repeats: a
+    body that holds a key must not come back, nor be printed by a client that shows the
+    answer."""
+    text = safeguards.SECRETS.text
+    detail = [
+        {
+            "type": error["type"],
+            "loc": [text(p) if isinstance(p, str) else p for p in error["loc"]],
+            "msg": text(error["msg"]),
+        }
+        for error in exc.errors()
+    ]
+    return JSONResponse(status_code=422, content={"detail": detail})
 
 
 @app.middleware("http")
@@ -239,6 +259,7 @@ def serve(
     if not service_secret.is_secret(secret):
         raise ValueError("A service secret has 64 lowercase hexadecimal characters.")
     app.state.service_secret = secret
+    safeguards.protect_logs(secret)  # after the server's configuration set up logging
     with socket.socket() as listener:
         if sys.platform == "win32":
             # No other socket, of any account, may bind this port beside the service.
@@ -269,6 +290,7 @@ def refuse_to_start(reason: str) -> NoReturn:
 
 def main() -> None:
     """The desktop's service: the secret arrives on stdin, and EOF stops it."""
+    safeguards.harden_process()  # before the secret is in this process
     try:
         secret = service_secret.read_launch_secret(sys.stdin.buffer)
     except ValueError as exc:
