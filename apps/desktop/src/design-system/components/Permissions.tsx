@@ -21,6 +21,8 @@ export type SessionApproval = {
 	covers: string;
 	/** When it was given: "14:02". */
 	when: string;
+	/** Why it does not count now: "Not in force under Read only". */
+	mark?: string;
 	/** Takes effect at once. */
 	onRevoke: () => void;
 };
@@ -90,9 +92,16 @@ export function PermissionList({
 									<AgentText>{one.command}</AgentText>
 								</pre>
 								<div className="mt-1 flex items-start gap-2">
-									<p className="min-w-0 flex-1 text-quiet">
-										{one.covers} Allowed at {one.when}.
-									</p>
+									<div className="min-w-0 flex-1">
+										{one.mark && (
+											<p data-slot="approval-mark" className="font-medium">
+												{one.mark}
+											</p>
+										)}
+										<p className="text-quiet">
+											{one.covers} Allowed at {one.when}.
+										</p>
+									</div>
 									<button
 										type="button"
 										data-revoke
@@ -136,7 +145,8 @@ export function PermissionList({
 				))}
 			</div>
 			<p className={cn(part, "text-quiet")}>
-				An allowed command could still do more than it says.
+				An allowed command can do more than it says. Read it before you allow
+				it.
 			</p>
 		</section>
 	);

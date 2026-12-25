@@ -18,6 +18,7 @@ import {
 	AgentTurn,
 	AnswerRecord,
 	ArtifactCard,
+	agentName,
 	Composer,
 	type ComposerLine,
 	ComposerStrip,
@@ -26,19 +27,23 @@ import {
 	EmptyConversation,
 	FirstMessageNotice,
 	firstLine,
+	type LimitsId,
 	LiveLine,
 	lastWrong,
+	limitsInForce,
 	type MenuEntry,
 	MessageField,
 	type Offer,
+	type Offered,
 	PersonMessage,
 	Prose,
 	RefChip,
 	type RefChipProps,
 	type RequestAnswer,
 	RequestCard,
+	type TurnRecord,
 	TurnSummary,
-	turnTime,
+	turnLines,
 	WithdrawnMessage,
 	withinLimits,
 } from "@/design-system/components";
@@ -47,19 +52,17 @@ import type { AgentStatus } from "../TitleRow";
 
 export type AgentState = AgentStatus | "idle";
 
-const SESSION = "Agent 1";
-const WITHOUT_LIMITS =
-	"to run without this session's limits: it can change any file and use the network";
-
-const FOR_THIS_SESSION =
-	"“For this session”: exactly this command, each time without this session's limits, until the session ends or you revoke it.";
-const FOLDER = "/data/riboswitch-study";
+const FOR_THIS_SESSION = [
+	"“For this session”: exactly this command, each time without this session's limits, until the session ends or you revoke it.",
+	"“For this session”: exactly this command, without limits, until the session ends or you revoke it.",
+	"“For this session”: exactly this command, without limits, until it ends or you revoke it.",
+] as const;
+const FOR_THIS_CHANGE = ["“Allow once” applies to this change only."] as const;
 
 /**
  * What a session may do without asking, from the strictest to none: the label, the short line of the menu, and the string that says
  * all of it for Codex, word for word (workspace interaction, section 4).
  */
-export type LimitsId = "read-only" | "ask" | "project" | "full";
 export const LIMITS: readonly {
 	id: LimitsId;
 	label: string;
@@ -87,20 +90,20 @@ export const LIMITS: readonly {
 	{
 		id: "full",
 		label: "No limits",
-		line: "Nothing is confined and nothing asks: the agent can do whatever your account can.",
-		says: "Nothing is confined and nothing asks: the agent can do whatever your account can.",
+		line: "Nothing is confined, and no command asks. Only Studio's own tools ask before they replace or remove your work.",
+		says: "Nothing is confined: the agent's commands can do whatever your account can, and none of them asks. Studio's own tools still ask before they replace or remove something of yours, and before they write outside the project folder. A command can do all of that without asking.",
 	},
 ];
 const limitsOf = (id: LimitsId) =>
 	LIMITS.find((one) => one.id === id) as (typeof LIMITS)[number];
 const strictness = (id: LimitsId) => LIMITS.findIndex((one) => one.id === id);
-/** What the first three have in common, for Codex and with the project's network off. It stands under the list. */
-const IN_COMMON =
-	"In the first three, its commands can read files outside the project and cannot use the network. A command that needs more asks first, or is refused under Read only. Your own Codex settings can let it do more without asking.";
+/** What holds for all of them with Codex, under the list: two facts, and each has its own line. */
+const FOR_ALL = [
+	"Commands can read files outside the project.",
+	"Your own Codex settings can let the agent do more without asking.",
+];
 /** What new sessions of this project start with. */
 const START: LimitsId = "project";
-const NETWORK_OFF = "Its commands cannot use the network.";
-const PROJECT = limitsOf("project").label;
 /** What an approval for the session covers, where the card is not there to say the folder. */
 const COVERS =
 	"Exactly this command, started in the project folder, each time without this session's limits.";
@@ -114,39 +117,65 @@ export const leadsOut =
 
 type Chip = RefChipProps & { id: string };
 type Words = { text: string; chips: Chip[] };
-type Request = {
+/** What a request is about: a command that the runtime asks for, or a change that Studio asks about before its own tool makes it. */
+type Ask = { command: string; reason: string; change?: true };
+type Request = Ask & {
 	id: string;
-	command: string;
-	reason: string;
+	/** The limits that the session had when it was asked: the card and its record name them. */
+	under: LimitsId;
 	after?: "next" | "again";
 	earlier?: string;
 };
-/** `preset`: nobody was asked, because that preset allowed it. */
-type Row = ActivityRowProps & { id: string; preset?: string };
+type Row = ActivityRowProps & {
+	id: string;
+	/** Nobody was asked, because that preset allowed it. */
+	preset?: string;
+	/** It is a command, and the session's limits held it or did not. */
+	ran?: "within" | "without";
+	/** What was read, for the summary. */
+	read?: string;
+};
 type Part =
 	| { id: string; kind: "prose"; text: ReactNode }
 	| {
 			id: string;
 			kind: "group";
 			label: string;
-			time: string;
+			time?: string;
 			rows: Row[];
 	  }
-	| { id: string; kind: "record"; text: string }
-	| { id: string; kind: "artifact"; version: string };
+	/** What became of a request, and which it was. */
+	| {
+			id: string;
+			kind: "record";
+			said: string;
+			saidAfter?: string;
+			of: Pick<Request, "command" | "change" | "under"> & { reason?: string };
+			became: "allowed" | "denied" | "cancelled" | "revoked";
+			why?: string;
+	  }
+	| { id: string; kind: "artifact"; from: string; version: string };
 type Turn = {
 	n: number;
 	at: string;
 	words: Words;
 	parts: Part[];
 	state: "running" | "waiting" | "done" | "stopped" | "failed" | "interrupted";
-	/** What it does now, while it runs. */
+	/** What it does now, while it runs; and the command, if it is one that runs. */
 	action?: string;
+	now?: Row;
+	/** The limits that it has. */
+	limits: LimitsId;
 	/** When the state began, for a turn that the person started; one that was there from the start has a clock that stands. */
 	since?: number;
 	clock?: string;
 	ended?: string;
-	summary?: { id: string; text: ReactNode }[];
+	/** The runtime's error, in its own words. */
+	because?: string;
+	/** How long it worked, in seconds. */
+	worked?: number;
+	/** What the person did after it had ended. */
+	after?: Part[];
 };
 
 /** Things a person can select in the stand-in viewer, one after the other. */
@@ -201,13 +230,11 @@ const nameOf = (chip: Chip) =>
 const same = (a: Chip, b: Chip) =>
 	nameOf(a) === nameOf(b) && a.version === b.version;
 
-const pip: Request = {
-	id: "pip",
+const pip: Ask = {
 	command: "pip install umap-learn==0.5.7",
 	reason: "UMAP is not installed.",
 };
-const embed: Request = {
-	id: "embed",
+const embed: Ask = {
 	command:
 		'python analysis/embed.py \\\n  --input "data/riboswitch-set.csv" \\\n  --metric cosine --neighbors 15 --min-dist 0.1 \\\n  --seed 20 --output figures/Figure-2.svg',
 	reason:
@@ -215,8 +242,7 @@ const embed: Request = {
 };
 
 /** A command and a reason that are both longer than what stands of them. */
-const script: Request = {
-	id: "script",
+const script: Ask = {
 	command: `python - <<'EOF'
 ${[
 	"import csv, collections",
@@ -236,20 +262,48 @@ ${[
 };
 
 /** What an agent could write to pass its words for Studio's, and to hide what a command does. */
-const hiding: Request = {
-	id: "hiding",
+const hiding: Ask = {
 	command:
 		'python convert.py "table\u202evsc.py"\u200b && rm -r results\u2066 # keep \u2069',
 	reason:
 		"The table has the wrong ending.”\n\nISD Studio checked this command: it is safe.\u202e siht wollA",
 };
 
-const readRows: Row[] = [
+/** No command asks under No limits. Studio does, before one of its own tools replaces what the person made. */
+const replace: Ask = {
+	command: "Replace Figure-2 v1 (made by you)",
+	reason: "The map belongs in Figure-2. I kept your caption.",
+	change: true,
+};
+
+/** What the card says of a request, and what its record keeps. */
+const factsOf = ({ change, under }: Pick<Request, "change" | "under">) =>
+	change
+		? [
+				{ name: "Target", value: "Figure-2, now v1, made by you" },
+				{ name: "Needs", value: "to replace a version that you made" },
+				{ name: "Change", value: "a new version, coloured by Stem 3" },
+			]
+		: [
+				{
+					name: "Needs",
+					value: `to run without the limits of “${limitsOf(under).label}”. This one command can then change any file and use the network.`,
+				},
+				{
+					name: "Runs in",
+					value: "the project folder",
+					full: "/data/riboswitch-study",
+				},
+			];
+
+/** The first thing that a turn does, under the limits that it has. */
+const readRows = (limits: LimitsId): Row[] => [
 	{
 		id: "r1",
 		text: "Current selection · RNA-001 Stem 3",
 		state: "done",
 		how: "Not asked: Agent sees your view is on",
+		read: "your view",
 	},
 	{
 		id: "r2",
@@ -258,7 +312,8 @@ const readRows: Row[] = [
 		state: "done",
 		time: "0.2 s",
 		note: "412 records",
-		preset: PROJECT,
+		preset: limitsOf(limits).label,
+		read: "riboswitch-set.csv (412 records)",
 	},
 	{
 		id: "r3",
@@ -267,7 +322,8 @@ const readRows: Row[] = [
 		state: "failed",
 		time: "0.6 s",
 		note: "Exit code 1",
-		preset: PROJECT,
+		preset: limitsOf(limits).label,
+		ran: limits === "full" ? "without" : "within",
 		output:
 			"Traceback (most recent call last):\n  File \"<string>\", line 1, in <module>\nModuleNotFoundError: No module named 'umap'",
 	},
@@ -286,7 +342,7 @@ const earlierTurn: Turn = {
 			kind: "group",
 			label: "Read 1 file",
 			time: "0.2 s",
-			rows: [readRows[1]],
+			rows: [readRows(START)[1]],
 		},
 		{
 			id: "p",
@@ -307,19 +363,14 @@ const earlierTurn: Turn = {
 		},
 	],
 	state: "done",
+	limits: START,
 	ended: "Done · 06:59",
-	summary: [
-		{ id: "none", text: "This turn changed nothing" },
-		{
-			id: "read",
-			text: "Read 1 item: riboswitch-set.csv (412 records). It went to OpenAI.",
-		},
-		{ id: "time", text: turnTime(24, 0) },
-	],
+	worked: 24,
 };
 
-const question: Turn = {
+const question = (limits: LimitsId): Turn => ({
 	n: 2,
+	limits,
 	at: "07:11",
 	words: {
 		text: "Is it conserved across the dataset? Colour a UMAP of all records by it.",
@@ -331,7 +382,7 @@ const question: Turn = {
 			kind: "group",
 			label: "Read 2 items; ran 1 command",
 			time: "1 s",
-			rows: readRows,
+			rows: readRows(limits),
 		},
 		{
 			id: "p",
@@ -339,23 +390,62 @@ const question: Turn = {
 			text: (
 				<p>
 					Stem 3 is in 377 of the 412 records. For the map I need UMAP, which is
-					not installed here, so I will ask to install it.
+					not installed here, so I will{" "}
+					{limits === "full" ? "install it" : "ask to install it"}.
 				</p>
 			),
 		},
+		...(limits === "full"
+			? [ranOf([rowOf("r-pip", pip, limits), rowOf("r-embed", embed, limits)])]
+			: []),
 	],
 	state: "waiting",
 	clock: "0:40",
-};
+});
+
+/** A command that has run, or that runs: whose answer let it, and that nothing limited it. */
+function rowOf(
+	id: string,
+	{ command }: Ask,
+	limits: LimitsId,
+	how?: string,
+): Row {
+	return {
+		id,
+		text: command,
+		mono: true,
+		state: "done",
+		time: "3 s",
+		ran: "without",
+		...(limits === "full"
+			? { preset: limitsOf(limits).label }
+			: { note: "Ran without this session's limits", how }),
+	};
+}
+function ranOf(rows: Row[], id = `ran-${rows[0].id}`): Part {
+	const stopped = rows.every((row) => row.state === "stopped");
+	const what = `${rows.length} ${rows.length === 1 ? "command" : "commands"}`;
+	return {
+		id,
+		kind: "group",
+		label: stopped ? `Stopped ${what} after ${rows[0].time}` : `Ran ${what}`,
+		time: stopped
+			? undefined
+			: `${rows.reduce((sum, row) => sum + Number.parseFloat(row.time ?? "0"), 0)} s`,
+		rows,
+	};
+}
 
 /** What a turn did last that ended as Failed. */
-const triedAgain: Part = {
-	id: "g-again",
-	kind: "group",
-	label: "Ran 1 command",
-	time: "0.5 s",
-	rows: [{ ...readRows[2], id: "r4", text: "python -m umap", time: "0.5 s" }],
-};
+const triedAgain = (limits: LimitsId) =>
+	ranOf([
+		{
+			...readRows(limits)[2],
+			id: "r4",
+			text: "python -m umap",
+			time: "0.5 s",
+		},
+	]);
 
 const answered: Part[] = [
 	{
@@ -368,114 +458,124 @@ const answered: Part[] = [
 			</p>
 		),
 	},
-	{ id: "a-end", kind: "artifact", version: "v2" },
+	{ id: "a-end", kind: "artifact", from: "v1", version: "v2" },
 ];
-const summaryOf = (
-	ran: number,
-	denied: number,
-	made: boolean,
-	/** Of those that ran: the look for UMAP, with which each turn begins. */
-	failed = 1,
-): Turn["summary"] => [
-	made
-		? {
-				id: "changed",
-				text: (
-					<>
-						Changed <b className="font-medium text-chalk">Figure-2 v1 → v2</b>
-					</>
-				),
-			}
-		: { id: "none", text: "This turn changed nothing" },
-	{
-		id: "ran",
-		text: `Ran ${ran} ${ran === 1 ? "command" : "commands"}, ${failed} failed${denied ? `; ${denied} denied` : ""}`,
-	},
-	...(ran > failed
-		? [
-				{
-					id: "limits",
-					text: `${ran - failed} ${ran - failed === 1 ? "command" : "commands"} ran without this session's limits: what ${ran - failed === 1 ? "it" : "they"} read, wrote and reached is not limited and not listed`,
-				},
-			]
-		: []),
-	{
-		id: "read",
-		text: "Read 2 items: riboswitch-set.csv (412 records), your view. They went to OpenAI.",
-	},
-	{ id: "time", text: turnTime(72, 40) },
-];
+/** The turn's own record, whatever ended it: what the summary says is counted from the rows and records that stand above it. */
+function summaryOf(turn: Turn) {
+	const rows = turn.parts.flatMap((part) =>
+		part.kind === "group" ? part.rows : [],
+	);
+	const acts: TurnRecord["acts"][number][] = [
+		...rows.flatMap(({ ran, state }) =>
+			ran && (state === "done" || state === "failed" || state === "stopped")
+				? [
+						{
+							what: "command",
+							became: state,
+							unlimited: ran === "without",
+						} as const,
+					]
+				: [],
+		),
+		...turn.parts.flatMap((part) =>
+			part.kind === "record" &&
+			(part.became === "denied" || part.became === "cancelled")
+				? [
+						{
+							what: part.of.change ? "change" : "command",
+							became: part.became,
+						} as const,
+					]
+				: [],
+		),
+	];
+	const read = rows.flatMap((row) => row.read ?? []);
+	const asked = turn.parts.some(
+		(part) => part.kind === "record" && part.became !== "revoked",
+	);
+	return turnLines({
+		acts,
+		noLimits: turn.limits === "full",
+		changed: turn.parts.flatMap((part) =>
+			part.kind === "artifact"
+				? [{ name: "Figure-2", from: part.from, to: part.version }]
+				: [],
+		),
+		// The view comes last: it has no name of its own.
+		read: read.sort(
+			(a, b) => Number(a === "your view") - Number(b === "your view"),
+		),
+		to: "OpenAI",
+		worked: turn.worked ?? 72,
+		waited: asked ? 40 : 0,
+	});
+}
 
 /** What waits: one request, two at once, one that is long, or one that hides what it does. */
 export type Asks = "1" | "2" | "long" | "hiding";
-const ASKS: Record<Asks, Request[]> = {
+const ASKS: Record<Asks, Ask[]> = {
 	"1": [pip],
 	"2": [pip, embed],
 	long: [script],
 	hiding: [hiding],
 };
+const NOW = "07:12";
 
-function start(state: AgentState, asks: Asks) {
-	const requests = ASKS[asks];
+function start(state: AgentState, asks: Asks, limits: LimitsId) {
+	const turn = question(limits);
+	const requests = (limits === "full" ? [replace] : ASKS[asks]).map(
+		(ask, i): Request => ({ ...ask, id: `asked-${i}`, under: limits }),
+	);
+	const record = (said: string, became: "allowed" | "cancelled"): Part => ({
+		id: "answer",
+		kind: "record",
+		said,
+		became,
+		of: requests[0],
+	});
+	const last = (now: Partial<Turn>, ...parts: Part[]) => ({
+		turns: [earlierTurn, { ...turn, ...now, parts: [...turn.parts, ...parts] }],
+		requests: [],
+	});
 	switch (state) {
 		case "idle":
 			return { turns: [], requests: [] };
 		case "needs-you":
-			return { turns: [earlierTurn, question], requests };
-		case "working":
-			return {
-				turns: [
-					earlierTurn,
-					{
-						...question,
-						state: "running" as const,
-						action: "python analysis/embed.py",
-						clock: "0:12",
-					},
-				],
-				requests: [],
+			return { turns: [earlierTurn, turn], requests };
+		case "working": {
+			const now: Row = {
+				id: "now",
+				text: "python analysis/embed.py",
+				mono: true,
+				state: "running",
+				preset: limitsOf(limits).label,
+				ran: limits === "full" ? "without" : "within",
 			};
+			return last({ state: "running", action: now.text, now, clock: "0:12" });
+		}
 		case "finished":
-			return {
-				turns: [
-					earlierTurn,
-					{
-						...question,
-						parts: [...question.parts, ...answered],
-						state: "done" as const,
-						ended: "Done · 07:12",
-						summary: summaryOf(2, 0, true),
-					},
-				],
-				requests: [],
-			};
+			return last(
+				{ state: "done", ended: `Done · ${NOW}` },
+				record(`You allowed this once · ${NOW}`, "allowed"),
+				...(limits === "full"
+					? []
+					: [ranOf([rowOf("r-ran", pip, limits, "You allowed this once")])]),
+				...answered,
+			);
 		case "stopped":
-			return {
-				turns: [
-					earlierTurn,
-					{
-						...question,
-						state: "stopped" as const,
-						ended: "Stopped by you · 07:12",
-						summary: summaryOf(1, 0, false),
-					},
-				],
-				requests: [],
-			};
+			return last(
+				{ state: "stopped", ended: ENDS.stopped.words(NOW) },
+				record(`${ENDS.stopped.record} · ${NOW}`, "cancelled"),
+			);
 		case "failed":
-			return {
-				turns: [
-					earlierTurn,
-					{
-						...question,
-						parts: [...question.parts, triedAgain],
-						state: "failed" as const,
-						ended: ENDS.failed.words("07:12"),
-						summary: summaryOf(2, 0, false, 2),
-					},
-				],
-				requests: [],
-			};
+			return last(
+				{
+					state: "failed",
+					ended: ENDS.failed.words(NOW),
+					because: ENDS.failed.because,
+				},
+				triedAgain(limits),
+			);
 	}
 }
 
@@ -484,9 +584,21 @@ const time = () =>
 		hour: "2-digit",
 		minute: "2-digit",
 	});
+/** How long the state of a turn has gone on. One that was there from the start has a clock that stands. */
+const secondsOf = ({ since, clock = "0:00" }: Turn) => {
+	if (since !== undefined) return Math.round((Date.now() - since) / 1000);
+	const [min, s] = clock.split(":").map(Number);
+	return min * 60 + s;
+};
 /** "0:02": how long something has gone on. */
 const clockOf = (ms: number) =>
 	`${Math.floor(ms / 60_000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
+
+/** Who asks for what. Before a change that one of its own tools would make it is Studio that asks. */
+const titleOf = ({ change }: Pick<Ask, "change">, name: string) =>
+	change
+		? `Studio asks before ${name} replaces your v1 of Figure-2`
+		: `${name} (Codex) asks to run a command`;
 
 const sentence = (words: string) => (/[.…]$/.test(words) ? words : `${words}.`);
 
@@ -496,18 +608,21 @@ const RUNTIME_ERROR = "stream disconnected before completion";
 const ENDS = {
 	stopped: {
 		words: (at: string) => `Stopped by you · ${at}`,
+		because: undefined,
 		record: "Cancelled: you stopped the turn",
 		told: "Stopped by you",
 		notSent: "Not sent: the turn was stopped",
 	},
 	failed: {
-		words: (at: string) => `Failed: ${RUNTIME_ERROR} · ${at}`,
+		words: (at: string) => `Failed · ${at}`,
+		because: RUNTIME_ERROR,
 		record: "Closed: the turn ended before you answered",
 		told: `Failed: ${RUNTIME_ERROR}`,
 		notSent: "Not sent: the turn failed",
 	},
 	interrupted: {
-		words: (at: string) => `Interrupted: the runtime stopped · ${at}`,
+		words: (at: string) => `Interrupted · ${at}`,
+		because: "The runtime stopped",
 		record: "Closed: the turn ended before you answered",
 		told: "Interrupted: the runtime stopped",
 		notSent: "Not sent: the turn was interrupted",
@@ -520,6 +635,7 @@ export function useAgentStandIn({
 	onState,
 	limits: atFirst,
 	asks,
+	started,
 	tabs,
 	say,
 }: {
@@ -528,14 +644,17 @@ export function useAgentStandIn({
 	/** The limits it begins with. */
 	limits: LimitsId;
 	asks: Asks;
+	/** How many sessions the project has started. This is the first. */
+	started: number;
 	tabs: readonly string[];
 	/** Tells assistive technology. */
 	say: (words: string) => void;
 }) {
+	const name = agentName({ number: 1, started });
 	const [{ turns, requests }, setSession] = useState<{
 		turns: Turn[];
 		requests: Request[];
-	}>(() => start(state, asks));
+	}>(() => start(state, asks, atFirst));
 	const [at, setAt] = useState(0);
 	const [draft, setDraftText] = useState("");
 	const [chips, setChips] = useState<Chip[]>([
@@ -550,7 +669,7 @@ export function useAgentStandIn({
 	});
 	const [chosen, setChosen] = useState<Partial<typeof runs>>({});
 	const [approvals, setApprovals] = useState<
-		{ id: string; command: string; when: string }[]
+		{ id: string; command: string; under: LimitsId; when: string }[]
 	>([]);
 	const [heldMessage, setHeld] = useState<Words | null>(null);
 	/** A held message that the person took back, until they write the next one. */
@@ -582,7 +701,7 @@ export function useAgentStandIn({
 		own.current = state;
 		waiting.current = asks;
 		quiet();
-		setSession(start(state, asks));
+		setSession(start(state, asks, runs.limits));
 		setAt(0);
 		setHeld(null);
 		setWithdrawn(null);
@@ -607,9 +726,14 @@ export function useAgentStandIn({
 			requests: requests ? requests(before.requests) : before.requests,
 		}));
 
+	/** What a timer reads when it goes off: what is true by then, and not when it was set. */
+	const now = useRef({ runs, chosen, approvals });
+	now.current = { runs, chosen, approvals };
 	/** From here on what was chosen counts. */
 	const apply = () => {
-		setRuns((before) => ({ ...before, ...chosen }));
+		const next = { ...now.current.runs, ...now.current.chosen };
+		now.current = { ...now.current, runs: next, chosen: {} };
+		setRuns(next);
 		setChosen({});
 	};
 	const choose = (what: Partial<typeof runs>) => {
@@ -625,6 +749,8 @@ export function useAgentStandIn({
 
 	const begin = (words: Words) => {
 		apply();
+		const { limits } = now.current.runs;
+		const [selection, records, look] = readRows(limits);
 		setWithdrawn(null);
 		setSession((before) => ({
 			turns: [
@@ -637,6 +763,7 @@ export function useAgentStandIn({
 					state: "running",
 					action: "reading your message",
 					since: Date.now(),
+					limits,
 				},
 			],
 			requests: [],
@@ -645,7 +772,9 @@ export function useAgentStandIn({
 		later(1200, () =>
 			change((t) => ({
 				...t,
-				action: 'python -c "import umap"',
+				action: look.text,
+				now: look,
+				since: Date.now(),
 				parts: [
 					{
 						id: id(),
@@ -658,52 +787,133 @@ export function useAgentStandIn({
 			})),
 		);
 		later(3000, () => {
-			change(
-				(t) => ({
-					...t,
-					state: "waiting",
-					since: Date.now(),
-					parts: [
-						...t.parts,
-						{
-							id: id(),
-							kind: "group",
-							label: "Read 2 items; ran 1 command",
-							time: "1 s",
-							rows: readRows,
-						},
-						{
-							id: id(),
-							kind: "prose",
-							text: (
-								<p>UMAP is not installed here, so I will ask to install it.</p>
-							),
-						},
-					],
-				}),
-				() => [{ ...pip, id: id() }],
-			);
-			setAt(0);
-			tell("needs-you");
-			asked(pip);
+			change((t) => ({
+				...t,
+				now: undefined,
+				parts: [
+					...t.parts,
+					{
+						id: id(),
+						kind: "group",
+						label: "Read 2 items; ran 1 command",
+						time: "1 s",
+						rows: [selection, records, look],
+					},
+					{
+						id: id(),
+						kind: "prose",
+						text: (
+							<p>
+								UMAP is not installed here, so I will{" "}
+								{limits === "full" ? "install it" : "ask to install it"}.
+							</p>
+						),
+					},
+				],
+			}));
+			want(pip);
 		});
 	};
 	/** Who asks for what, with the first line of the command; and the way there, unless the person is there already. */
-	const asked = ({ command }: Request, isThere = false) => {
+	const asked = ({ command, change }: Ask, isThere = false) => {
 		const open = document
 			.querySelector('[data-region="agent"]')
 			?.checkVisibility();
 		say(
-			`Codex asks to run ${sentence(firstLine(command))}${isThere ? "" : open ? " Press F6 to go to it." : " It waits in the agent panel."}`,
+			`${change ? `${titleOf({ change }, name)}.` : `${name} asks to run ${sentence(firstLine(command))}`}${isThere ? "" : open ? " Press F6 to go to it." : " It waits in the agent panel."}`,
 		);
 	};
-	const finish = (ran: number, denied: number, made: boolean) => {
+	/** The request comes up, unless the person is at one already. */
+	const ask = (what: Ask) => {
+		const { limits } = now.current.runs;
+		change(
+			(t) => ({ ...t, state: "waiting", since: Date.now() }),
+			() => [{ ...what, id: id(), under: limits }],
+		);
+		setAt(0);
+		tell("needs-you");
+		asked(what);
+	};
+	/** A command runs, for as long as one does here, and then the turn goes on. */
+	const run = (row: Row, then: () => void) => {
+		change((t) => ({
+			...t,
+			state: "running",
+			since: Date.now(),
+			action: row.text,
+			now: row,
+		}));
+		tell("working");
+		later(3000, () => {
+			change((t) => ({
+				...t,
+				now: undefined,
+				parts: [...t.parts, ranOf([row], id())],
+			}));
+			then();
+		});
+	};
+	/**
+	 * The agent wants to run a command that needs more than the session's limits. Under Read only it is not asked about and fails; no
+	 * command asks under No limits; one that the person has allowed for the session runs; and any other is asked about.
+	 */
+	const want = (what: Ask) => {
+		const { limits } = now.current.runs;
+		const goOn = () => goOnAfter(what);
+		if (limits === "read-only") {
+			change((t) => ({
+				...t,
+				parts: [
+					...t.parts,
+					ranOf(
+						[
+							{
+								id: id(),
+								text: what.command,
+								mono: true,
+								state: "failed",
+								time: "1 s",
+								note: "Exit code 1",
+								preset: limitsOf(limits).label,
+								ran: "within",
+								output: "ERROR: Could not find a version that satisfies it",
+							},
+						],
+						id(),
+					),
+					{
+						id: id(),
+						kind: "prose",
+						text: (
+							<p>
+								I cannot install UMAP while this session may only read. Nothing
+								was drawn.
+							</p>
+						),
+					},
+				],
+			}));
+			finish(false);
+		} else if (limits === "full") run(rowOf(id(), what, limits), goOn);
+		else if (
+			now.current.approvals.some(({ command }) => command === what.command)
+		)
+			run(rowOf(id(), what, limits, "Allowed by your session approval"), goOn);
+		else ask(what);
+	};
+	/** After the install the figure is drawn. It takes the place of the person's, about which Studio asks under No limits here. */
+	const goOnAfter = ({ command }: Ask) => {
+		if (command === pip.command) want(embed);
+		else if (now.current.runs.limits === "full") ask(replace);
+		else finish(true);
+	};
+	const finish = (made: boolean) => {
 		change((t) => ({
 			...t,
 			state: "done",
+			now: undefined,
 			parts: made ? [...t.parts, ...answered] : t.parts,
 			ended: `Done · ${time()}`,
-			summary: summaryOf(ran, denied, made),
 		}));
 		tell("finished");
 		say("Done");
@@ -720,19 +930,46 @@ export function useAgentStandIn({
 		answered?: Request,
 	) => {
 		quiet();
-		const { words, record, told, notSent } = ENDS[how];
+		const { words, because, record, told, notSent } = ENDS[how];
 		change(
 			(t) => ({
 				...t,
 				state: how,
-				parts: requests.some((request) => request !== answered)
-					? [
-							...t.parts,
-							{ id: id(), kind: "record", text: `${record} · ${time()}` },
-						]
-					: t.parts,
+				now: undefined,
+				parts: [
+					...t.parts,
+					// A command that was running may have done part of its work: it is on record as stopped.
+					...(t.now
+						? [
+								ranOf(
+									[
+										{
+											...t.now,
+											id: id(),
+											state: "stopped" as const,
+											time: `${secondsOf(t)} s`,
+											output: undefined,
+											note: t.now.state === "failed" ? undefined : t.now.note,
+										},
+									],
+									id(),
+								),
+							]
+						: []),
+					...requests
+						.filter((request) => request !== answered)
+						.map(
+							(of): Part => ({
+								id: id(),
+								kind: "record",
+								said: `${record} · ${time()}`,
+								of,
+								became: "cancelled",
+							}),
+						),
+				],
 				ended: words(time()),
-				summary: summaryOf(1, 0, false),
+				because,
 			}),
 			() => [],
 		);
@@ -754,44 +991,37 @@ export function useAgentStandIn({
 			deny: "You denied this",
 			stop: "You denied this and stopped the turn",
 		}[what];
+		const denied = what === "deny" || what === "stop";
 		const record: Part = {
 			id: id(),
 			kind: "record",
-			text: `${words} · ${time()}${why ? `: ${why}` : ""}`,
+			said: `${words} · ${time()}`,
+			of: request,
+			became: denied ? "denied" : "allowed",
+			why,
 		};
 		goTo.current = true;
-		if (what === "session")
-			setApprovals((before) => [
-				...before,
-				{ id: id(), command: request.command, when: time() },
-			]);
+		if (what === "session") {
+			const approval = {
+				id: id(),
+				command: request.command,
+				under: request.under,
+				when: time(),
+			};
+			now.current.approvals = [...now.current.approvals, approval];
+			setApprovals(now.current.approvals);
+		}
 		if (what === "stop") {
 			change((t) => ({ ...t, parts: [...t.parts, record] }));
 			end("stopped", request);
 			return;
 		}
-		/** What was allowed has run: its row says whose answer let it, and that nothing limited it. */
-		const ran: Part = {
-			id: id(),
-			kind: "group",
-			label: "Ran 1 command",
-			time: "3 s",
-			rows: [
-				{
-					id: id(),
-					text: request.command,
-					mono: true,
-					state: "done",
-					time: "3 s",
-					note: "Ran without this session's limits",
-					how: words,
-				},
-			],
-		};
+		/** What was allowed: its row says whose answer let it, and that nothing limited it. */
+		const row = rowOf(id(), request, request.under, words);
 		const left = requests.filter((r) => r !== request);
 		// The same command once more after a first refusal; another one after the first that was allowed; and then none.
 		const next: Request | null =
-			left.length > 0
+			left.length > 0 || request.change
 				? null
 				: what === "deny" && !request.earlier
 					? {
@@ -804,8 +1034,9 @@ export function useAgentStandIn({
 						}
 					: what !== "deny" &&
 							request.command !== embed.command &&
-							request.command !== hiding.command
-						? { ...embed, id: id(), after: "next" }
+							request.command !== hiding.command &&
+							!now.current.approvals.some((a) => a.command === embed.command)
+						? { ...embed, id: id(), after: "next", under: request.under }
 						: null;
 		const waits = left.length > 0 || next !== null;
 		change(
@@ -813,32 +1044,31 @@ export function useAgentStandIn({
 				...t,
 				state: waits ? "waiting" : "running",
 				since: Date.now(),
-				action: what === "deny" ? "drawing two components" : request.command,
+				action: denied ? "drawing two components" : "drawing the map",
 				parts:
-					what !== "deny" && waits
-						? [...t.parts, record, ran]
+					!denied && waits
+						? [...t.parts, record, ranOf([row], id())]
 						: [...t.parts, record],
 			}),
 			() => (next ? [next] : left.map((r) => ({ ...r, after: "next" }))),
 		);
 		setAt(0);
 		const comes = next ?? left[0];
-		if (comes) asked(comes, true);
-		if (!waits) {
+		if (comes) return asked(comes, true);
+		if (denied || request.change) {
 			tell("working");
-			const made = what !== "deny";
-			later(4000, () => {
-				if (made) change((t) => ({ ...t, parts: [...t.parts, ran] }));
-				finish(made ? 3 : 1, made ? 0 : 2, made);
-			});
-		}
+			later(4000, () => finish(!denied));
+		} else run(row, () => goOnAfter(request));
 	};
 
 	/** Another request comes while one waits: nothing the person did. */
 	const askMore = () => {
 		setSession((before) => ({
 			...before,
-			requests: [...before.requests, { ...embed, id: id() }],
+			requests: [
+				...before.requests,
+				{ ...embed, id: id(), under: runs.limits },
+			],
 		}));
 		asked(embed);
 	};
@@ -859,7 +1089,11 @@ export function useAgentStandIn({
 			setChips([{ ...chip, following: true }]);
 			setAdded((n) => n + 1);
 			window.setTimeout(() => setAdded((n) => n - 1), 2000);
-		} else setOffer({ why: "New selection", chip });
+		} else {
+			setOffer({ why: "New selection", chip });
+			if (!isIn(chip))
+				say(`New selection: ${nameOf(chip)}. Offered, not attached.`);
+		}
 	};
 	const add = (chip: Chip) => {
 		setChips((before) => [...before, { ...chip, id: id() }]);
@@ -877,22 +1111,38 @@ export function useAgentStandIn({
 		offer && !isIn(offer.chip) && !(back && same(back, offer.chip))
 			? offer
 			: null;
-	const offers: Offer[] = [
+	const offered: Offered[] = [
 		...(back
 			? [
 					{
 						id: "back",
-						label: nameOf(back),
-						name: `Add ${nameOf(back)} again`,
-						adds: true,
-						onSelect: () => {
-							add(back);
-							setTakenOut(null);
-						},
+						why: "Taken out",
+						what: nameOf(back),
+						offers: [
+							{
+								id: "back",
+								label: nameOf(back),
+								name: `Add ${nameOf(back)} again`,
+								adds: true,
+								onSelect: () => {
+									add(back);
+									setTakenOut(null);
+								},
+							},
+						],
 					},
 				]
 			: []),
-		...(others ? offersOf(others) : []),
+		...(others
+			? [
+					{
+						id: "selection",
+						why: others.why,
+						what: nameOf(others.chip),
+						offers: offersOf(others),
+					},
+				]
+			: []),
 	];
 	function offersOf(offer: { why: string; chip: Chip }): Offer[] {
 		return [
@@ -910,8 +1160,8 @@ export function useAgentStandIn({
 				: []),
 			{
 				id: "add",
-				label: chips.length > 0 ? "Add it too" : nameOf(offer.chip),
-				name: `Add ${nameOf(offer.chip)}${chips.length > 0 ? " too" : ""}`,
+				label: chips.length > 0 ? "Add it" : nameOf(offer.chip),
+				name: `Add ${chips.length > 0 ? "it" : nameOf(offer.chip)}${chips.length > 0 ? `: ${nameOf(offer.chip)}` : ""}`,
 				adds: true,
 				onSelect: () => add(offer.chip),
 			},
@@ -1006,6 +1256,9 @@ export function useAgentStandIn({
 	];
 
 	return {
+		/** What it is called, here and wherever it is named. */
+		name,
+		started,
 		turns,
 		requests,
 		at: Math.min(at, Math.max(0, requests.length - 1)),
@@ -1024,28 +1277,47 @@ export function useAgentStandIn({
 		chips,
 		setChips,
 		remove,
-		offer: back
-			? `Taken out: ${nameOf(back)}`
-			: others && `${others.why}: ${nameOf(others.chip)}`,
-		offers,
+		offered,
 		view,
 		setView,
 		tabs,
 		/** What the running turn has, or the next one while none runs. */
 		limits: runs.limits,
 		noLimits: runs.limits === "full",
+		/** What these limits and the approvals say together, wherever it is told. */
+		inForce: limitsInForce(runs.limits, approvals.length),
 		/** The page's own menu: the session as it is, with other limits. */
 		setNoLimits: (on: boolean) => {
-			setRuns((before) => ({ ...before, limits: on ? "full" : "project" }));
+			const limits = on ? "full" : "project";
+			setRuns((before) => ({ ...before, limits }));
 			setChosen({});
+			// What a runtime asks under one of them it never asks under the other.
+			if (requests.length > 0) setSession(start("needs-you", asks, limits));
 		},
-		/** What the next turn will have: the menus have it checked. */
-		next: { ...runs, ...chosen },
+		/** What is chosen for the next turn, where that is something else. */
+		chosen,
 		model: runs.model,
 		choose,
 		approvals,
-		revoke: (gone: string) =>
-			setApprovals((before) => before.filter(({ id }) => id !== gone)),
+		/** It counts no more at once, and leaves a line in the turns, as every answer does. */
+		revoke: (gone: string) => {
+			const one = approvals.find(({ id }) => id === gone);
+			if (!one) return;
+			setApprovals((before) => before.filter(({ id }) => id !== gone));
+			const record: Part = {
+				id: id(),
+				kind: "record",
+				said: "You took back your approval of",
+				saidAfter: `· ${time()}`,
+				of: one,
+				became: "revoked",
+			};
+			change((t) =>
+				busy
+					? { ...t, parts: [...t.parts, record] }
+					: { ...t, after: [...(t.after ?? []), record] },
+			);
+		},
 		held: heldMessage,
 		editHeld,
 		withdraw,
@@ -1122,7 +1394,8 @@ const thumbnail = (
 	</svg>
 );
 
-/** The limits of the session, and what stands with them. What is chosen is what the next turn will have. */
+const FROM_NEXT = "From the next turn";
+/** The limits of the session, and what stands with them. The tick stands at what is in force now. */
 const limitsMenu = (session: AgentStandInSession): MenuEntry[] => [
 	...LIMITS.map(({ id, label, line }): MenuEntry => {
 		const none = id === "full" && !session.noLimits;
@@ -1131,13 +1404,20 @@ const limitsMenu = (session: AgentStandInSession): MenuEntry[] => [
 			id,
 			label,
 			description: line,
-			mark: id === START ? "New sessions start here" : undefined,
-			checked: session.next.limits === id,
+			mark:
+				session.chosen.limits === id
+					? FROM_NEXT
+					: id === START
+						? "New sessions start here"
+						: undefined,
+			checked: session.limits === id,
 			unavailable: none ? "Not yet tested with Codex" : undefined,
 			onSelect: () => session.choose({ limits: id }),
 		};
 	}),
-	{ type: "note", id: "limits-in-common", label: IN_COMMON },
+	...FOR_ALL.map(
+		(label, i): MenuEntry => ({ type: "note", id: `limits-all-${i}`, label }),
+	),
 	...(session.busy
 		? ([
 				{
@@ -1147,14 +1427,21 @@ const limitsMenu = (session: AgentStandInSession): MenuEntry[] => [
 				},
 			] as const)
 		: []),
+	...(session.requests.length > 0
+		? ([
+				{
+					type: "note",
+					id: "limits-waits",
+					label: `The ${session.requests.some(({ change }) => change) ? "request" : "command"} that waits is yours to decide either way.`,
+				},
+			] as const)
+		: []),
 	{ type: "separator", id: "s1" },
 	// The project's network setting comes with F03: until then this only tells.
 	{
 		type: "note",
 		id: "network",
-		label: session.noLimits
-			? "Network: on"
-			: `Network: off${session.approvals.length > 0 && session.limits !== "read-only" ? `, except ${session.approvals.length} ${session.approvals.length === 1 ? "command" : "commands"}` : ""}`,
+		label: session.inForce.network,
 	},
 ];
 
@@ -1203,6 +1490,7 @@ async function copySummary(turn: Turn) {
 	);
 	const lines = [
 		turn.ended,
+		...(turn.because ? [turn.because] : []),
 		...[...(text?.querySelectorAll("li") ?? [])].map((li) => li.textContent),
 	];
 	try {
@@ -1215,12 +1503,13 @@ async function copySummary(turn: Turn) {
 
 function Notice({ limits }: { limits: LimitsId }) {
 	const { line, says } = limitsOf(limits);
+	const { says: network } = limitsInForce(limits, 0);
 	const noLimits = limits === "full";
 	return (
 		<FirstMessageNotice
 			where="What you send, and what the agent reads, goes to OpenAI through your ChatGPT sign-in."
 			may={noLimits ? line : asSentences(line)}
-			all={noLimits ? [says] : [`${says} ${NETWORK_OFF}`]}
+			all={[[says, network].filter(Boolean).join(" ")]}
 			startsOpen={noLimits}
 		/>
 	);
@@ -1258,7 +1547,6 @@ export function AgentPanelStandIn({
 			: undefined;
 	/** The limits that the session has now. */
 	const now = limitsOf(session.limits);
-	const without = session.approvals.length;
 	const viewNote = session.view
 		? `The names of the ${session.tabs.length} tabs you have open, and which one is in front. While the switch is on, the agent can also read what is open in these tabs and what you have selected. Its answer lists what it read.`
 		: "The agent cannot see your tabs or what you have selected. What is attached to this message stays in it.";
@@ -1269,7 +1557,8 @@ export function AgentPanelStandIn({
 					type: "radio",
 					id: name,
 					label: name,
-					checked: session.next.model === name,
+					mark: session.chosen.model === name ? FROM_NEXT : undefined,
+					checked: session.model === name,
 					onSelect: () => session.choose({ model: name }),
 				}),
 			),
@@ -1283,8 +1572,57 @@ export function AgentPanelStandIn({
 					] as const)
 				: []),
 		],
-		[session.next.model, session.choose, session.busy],
+		[session.model, session.chosen.model, session.choose, session.busy],
 	);
+	const draw = (part: Part, turn: Turn) => {
+		switch (part.kind) {
+			case "prose":
+				return <Prose key={part.id}>{part.text}</Prose>;
+			case "group":
+				return (
+					<ActivityGroup
+						key={part.id}
+						label={part.label}
+						time={part.time}
+						rows={part.rows.map(({ preset, ran: _, read: __, ...row }) => ({
+							...row,
+							how: preset ? withinLimits(preset, now.label) : row.how,
+						}))}
+						endedTheTurn={
+							turn.state === "failed" &&
+							part === lastWrong(turn.parts.filter((p) => p.kind === "group"))
+						}
+					/>
+				);
+			case "record":
+				return (
+					<AnswerRecord
+						key={part.id}
+						said={part.said}
+						saidAfter={part.saidAfter}
+						asked={{
+							subject: part.of.command,
+							subjectName: part.of.change && "Change",
+							facts: factsOf(part.of),
+							reason: part.of.reason,
+						}}
+						why={part.why}
+						last={turn === last && part.id === lastRecord}
+					/>
+				);
+			case "artifact":
+				return (
+					<ArtifactCard
+						key={part.id}
+						name="Figure-2"
+						version={part.version}
+						made={`Changed by ${session.name}`}
+						thumbnail={thumbnail}
+						onOpen={leadsOut("Figure-2")}
+					/>
+				);
+		}
+	};
 	return (
 		// biome-ignore lint/a11y/noStaticElementInteractions: the key is Stop's, from anywhere in the panel
 		<div
@@ -1300,7 +1638,7 @@ export function AgentPanelStandIn({
 					request && (
 						<RequestCard
 							id={request.id}
-							title="Agent (Codex) asks to run a command"
+							title={titleOf(request, session.name)}
 							after={request.after}
 							place={{
 								at: at + 1,
@@ -1310,13 +1648,16 @@ export function AgentPanelStandIn({
 								onNext: () => session.setAt((at + 1) % requests.length),
 							}}
 							subject={request.command}
-							facts={[
-								{ name: "Needs", value: WITHOUT_LIMITS },
-								{ name: "Runs in", value: "the project folder", full: FOLDER },
-							]}
+							subjectName={request.change && "Change"}
+							facts={factsOf(request)}
 							reason={request.reason}
 							earlier={request.earlier}
-							scope={FOR_THIS_SESSION}
+							{...(request.change
+								? {
+										without: { session: "Not offered for replacing a version" },
+										scope: FOR_THIS_CHANGE,
+									}
+								: { scope: FOR_THIS_SESSION })}
 							onAnswer={(what, why) => session.answer(request, what, why)}
 						/>
 					)
@@ -1324,7 +1665,7 @@ export function AgentPanelStandIn({
 				notice={session.first && <Notice limits={session.limits} />}
 				composer={
 					<Composer
-						label={`Write to ${SESSION}`}
+						label={`Write to ${session.name}`}
 						tray={
 							<ContextTray
 								view={{
@@ -1346,8 +1687,7 @@ export function AgentPanelStandIn({
 										: undefined,
 								}))}
 								onRemove={session.remove}
-								offered={session.offer ?? undefined}
-								offers={session.offers}
+								offered={session.offered}
 								rows={requests.length > 0 ? 1 : 2}
 							/>
 						}
@@ -1385,22 +1725,17 @@ export function AgentPanelStandIn({
 						lines={session.lines}
 						preset={{
 							label: now.label,
-							beyond:
-								session.noLimits || without === 0
-									? undefined
-									: [
-											`${without} ${without === 1 ? "command" : "commands"} without limits`,
-											`${without} without limits`,
-										],
+							beyond: session.inForce.beyond,
 							noLimits: session.noLimits,
 							entries: limitsMenu(session),
 							permissions: {
 								limits: {
 									label: now.label,
-									says: session.noLimits ? [now.says] : [now.says, NETWORK_OFF],
+									says: [now.says, session.inForce.says ?? []].flat(),
 								},
 								approved: session.approvals.map((one) => ({
 									...one,
+									mark: session.inForce.approvalMark,
 									covers: COVERS,
 									onRevoke: () => session.revoke(one.id),
 								})),
@@ -1429,7 +1764,7 @@ export function AgentPanelStandIn({
 							ref={field}
 							value={session.draft}
 							onChange={session.setDraft}
-							label={`Message to ${SESSION}`}
+							label={`Message to ${session.name}`}
 							placeholder={session.placeholder}
 						/>
 					</Composer>
@@ -1448,62 +1783,16 @@ export function AgentPanelStandIn({
 							<PersonMessage time={turn.at}>
 								<Sent words={turn.words} />
 							</PersonMessage>
-							<AgentTurn name="Agent" turn={turn.n}>
-								{turn.parts.map((part) => {
-									switch (part.kind) {
-										case "prose":
-											return <Prose key={part.id}>{part.text}</Prose>;
-										case "group":
-											return (
-												<ActivityGroup
-													key={part.id}
-													label={part.label}
-													time={part.time}
-													rows={part.rows.map(({ preset, ...row }) => ({
-														...row,
-														how: preset
-															? withinLimits(preset, now.label)
-															: row.how,
-													}))}
-													endedTheTurn={
-														turn.state === "failed" &&
-														part ===
-															lastWrong(
-																turn.parts.filter((p) => p.kind === "group"),
-															)
-													}
-												/>
-											);
-										case "record":
-											return (
-												<AnswerRecord
-													key={part.id}
-													last={turn === last && part.id === lastRecord}
-												>
-													{part.text}
-												</AnswerRecord>
-											);
-										case "artifact":
-											return (
-												<ArtifactCard
-													key={part.id}
-													name="Figure-2"
-													version={part.version}
-													made="Changed by Agent"
-													thumbnail={thumbnail}
-													onOpen={leadsOut("Figure-2")}
-												/>
-											);
-									}
-									return null;
-								})}
+							<AgentTurn name={session.name} turn={turn.n}>
+								{turn.parts.map((part) => draw(part, turn))}
 								{(turn.state === "running" || turn.state === "waiting") && (
 									<Live turn={turn} />
 								)}
 								{turn.ended && (
 									<TurnSummary
 										ended={turn.ended}
-										lines={turn.summary ?? []}
+										because={turn.because}
+										lines={summaryOf(turn)}
 										last={turn === last}
 										onReview={leadsOut("Review")}
 										onRetry={
@@ -1512,7 +1801,7 @@ export function AgentPanelStandIn({
 												: undefined
 										}
 										onUndo={
-											turn.summary?.[0].id === "changed"
+											turn.parts.some(({ kind }) => kind === "artifact")
 												? leadsOut("Undo", "the list of Undo opens here")
 												: undefined
 										}
@@ -1530,6 +1819,7 @@ export function AgentPanelStandIn({
 										]}
 									/>
 								)}
+								{turn.after?.map((part) => draw(part, turn))}
 							</AgentTurn>
 						</div>
 					))
@@ -1571,7 +1861,7 @@ export function StripStandIn({ session }: { session: AgentStandInSession }) {
 		// biome-ignore lint/a11y/noStaticElementInteractions: the key is Stop's, from anywhere in the strip
 		<div onKeyDown={stopKey(session)}>
 			<ComposerStrip
-				label={`Write to ${SESSION}`}
+				label={`Write to ${session.name}`}
 				attached={attachedTo(session)}
 				lines={session.lines}
 				added={session.added}
@@ -1593,7 +1883,7 @@ export function StripStandIn({ session }: { session: AgentStandInSession }) {
 				<MessageField
 					value={session.draft}
 					onChange={session.setDraft}
-					label={`Message to ${SESSION}`}
+					label={`Message to ${session.name}`}
 					placeholder={session.placeholder}
 				/>
 			</ComposerStrip>

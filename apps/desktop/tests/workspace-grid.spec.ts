@@ -304,7 +304,7 @@ test("the names, headers and bars of the frame are not selectable text; what the
 		region(page, "sidebar").getByText("New session"),
 		region(page, "sidebar").getByRole("heading", { name: "Data" }),
 		region(page, "inspector").getByRole("heading", { name: "Inspector" }),
-		region(page, "agent").getByText("Stand-in session"),
+		region(page, "agent").getByText("Agent 1 · Stand-in session"),
 		region(page, "dock").getByRole("tab", { name: "Jobs" }),
 		bar.getByText("Stand-in selection bar"),
 		bar.getByText("Stand-in viewer", { exact: true }).last(),

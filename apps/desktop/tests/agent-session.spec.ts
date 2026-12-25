@@ -81,13 +81,15 @@ test.describe("the limits and the model", () => {
 		);
 		// More than the turn has: nothing is gained by stopping it.
 		await expect(lines(page).getByRole("button")).toHaveCount(0);
+		// The tick stands at what is in force now, and the other one says from when it counts.
 		await limits(page).click();
-		await expect(
-			page.getByRole("menuitemradio", { name: /^Work in this project/ }),
-		).toBeChecked();
-		await expect(
-			page.getByRole("menuitemradio", { name: /^Read only/ }),
-		).not.toBeChecked();
+		const entry = (name: RegExp) => page.getByRole("menuitemradio", { name });
+		await expect(entry(/^Read only/)).toBeChecked();
+		await expect(entry(/^Work in this project/)).not.toBeChecked();
+		await expect(entry(/^Work in this project/)).toContainText(
+			"From the next turn",
+		);
+		await expect(entry(/^Read only/)).not.toContainText("From the next turn");
 		await page.keyboard.press("Escape");
 		await button(page, "Model: gpt-5.5, Codex").click();
 		await page.getByRole("menuitemradio", { name: "gpt-5.5-mini" }).click();
@@ -151,7 +153,7 @@ test.describe("the limits and the model", () => {
 		]);
 		// What only tells is not lost for a screen reader, which goes from entry to entry.
 		await expect(menu).toHaveAccessibleDescription(
-			/A change applies from the next turn\. Network: off, except 1 command/,
+			/A change applies from the next turn\. The command that waits is yours to decide either way\. Network: off, except 1 command/,
 		);
 	});
 });
@@ -205,7 +207,7 @@ test.describe("Permissions of this session", () => {
 		);
 		await expect(popover(page)).toContainText(/\d\d:\d\d/);
 		await expect(popover(page)).toContainText(
-			"An allowed command could still do more than it says.",
+			"An allowed command can do more than it says. Read it before you allow it.",
 		);
 		await revoke.first().focus();
 		await page.keyboard.press("Enter");
@@ -235,6 +237,212 @@ test.describe("Permissions of this session", () => {
 		await view.click();
 		await expect(view).not.toBeChecked();
 		await expect(slot(page, "view-chip")).toHaveText("Your view · off");
+	});
+});
+
+test.describe("the limits, an approval and a change for the next turn", () => {
+	/** What each says of a session by itself, and what the network line of the menu says with an approval. */
+	const SESSIONS = {
+		"Read only": { counts: false, network: "Network: off" },
+		"Ask first": { counts: true, network: "Network: off" },
+		"Work in this project": { counts: true, network: "Network: off" },
+		"No limits": { counts: false, network: "Network: on" },
+	} as const;
+	/** The page's own menu, for what a session comes to only by itself. */
+	const pageMenu = async (
+		page: Page,
+		role: "menuitemradio" | "menuitemcheckbox",
+		name: string,
+	) => {
+		await page.getByRole("button", { name: /^Project Stand-in/ }).click();
+		await page.getByRole(role, { name, exact: true }).click();
+		await expect(page.getByRole("menu")).toHaveCount(0);
+	};
+	const card = (page: Page) => slot(page, "request-card");
+	/** A session under these limits, in a turn that stands still. Where the limits let one ask, a request waits. */
+	const under = async (
+		page: Page,
+		label: keyof typeof SESSIONS,
+		approved: boolean,
+	) => {
+		await openShell(page, WIDE);
+		if (approved) {
+			await answer(page, "Allow for this session");
+			await expect(slot(page, "answer-record")).toHaveCount(1);
+		}
+		await button(page, "Stop").click();
+		if (label === "No limits")
+			await pageMenu(page, "menuitemcheckbox", "No limits");
+		else if (label !== "Work in this project") await choose(page, label);
+		await pageMenu(
+			page,
+			"menuitemradio",
+			label === "Read only" ? "Agent working" : "Agent needs you",
+		);
+		await expect(button(page, "Stop")).toBeVisible();
+	};
+
+	for (const label of Object.keys(SESSIONS) as (keyof typeof SESSIONS)[])
+		for (const approved of [false, true])
+			for (const next of [
+				null,
+				label === "Ask first" || label === "No limits"
+					? "Work in this project"
+					: "Ask first",
+			])
+				test(`${label}, ${approved ? "one" : "no"} approval, ${next ? `${next} from the next turn` : "no change"}: the button, the menu, Permissions and the card say the same`, async ({
+					page,
+				}) => {
+					await under(page, label, approved);
+					if (next) await choose(page, next);
+					const { counts, network } = SESSIONS[label];
+					const n = approved && counts;
+
+					// The button, and the title row for what has to be in sight always.
+					await expect(limits(page)).toHaveAccessibleName(
+						`Limits: ${label}${n ? " · 1 command without limits" : ""}`,
+					);
+					await expect(page.locator("[data-slot=no-limits]")).toHaveCount(
+						label === "No limits" ? 1 : 0,
+					);
+					await expect(lines(page)).toHaveCount(next ? 1 : 0);
+					if (next)
+						await expect(lines(page)).toContainText(
+							`From the next turn: ${next}`,
+						);
+
+					// The menu: one tick, at what is in force, and what is chosen for later says so at its own row.
+					await limits(page).click();
+					const menu = page.getByRole("menu");
+					const entries = menu.getByRole("menuitemradio");
+					const chosen = entries.filter({ hasText: "From the next turn" });
+					await expect(
+						entries.and(page.locator("[aria-checked=true]")),
+					).toHaveText(new RegExp(`^${label}`));
+					await expect(chosen).toHaveCount(next ? 1 : 0);
+					if (next) await expect(chosen).toHaveText(new RegExp(`^${next}`));
+					await expect(
+						menu.getByText(`${network}${n ? ", except 1 command" : ""}`, {
+							exact: true,
+						}),
+					).toBeVisible();
+					await expect(
+						menu.getByText("that waits is yours to decide either way."),
+					).toHaveCount(label === "Read only" ? 0 : 1);
+
+					// Permissions.
+					await menu
+						.getByRole("menuitem", { name: "Permissions of this session…" })
+						.click();
+					const list = popover(page);
+					await expect(
+						list.getByRole("heading", { name: /^Without asking: / }),
+					).toHaveText(`Without asking: ${label}`);
+					const says = {
+						on: list.getByText("cannot use the network, except the one below"),
+						off: list.getByText("Its commands cannot use the network."),
+					};
+					await expect(says.on).toHaveCount(n ? 1 : 0);
+					await expect(says.off).toHaveCount(
+						n || label === "No limits" ? 0 : 1,
+					);
+					await expect(
+						list.getByRole("button", { name: /^Revoke/ }),
+					).toHaveCount(approved ? 1 : 0);
+					await expect(list.locator("[data-slot=approval-mark]")).toHaveText(
+						approved && label === "Read only"
+							? ["Not in force under Read only"]
+							: [],
+					);
+					await page.keyboard.press("Escape");
+
+					// The card, where these limits let one ask.
+					await expect(card(page)).toHaveCount(label === "Read only" ? 0 : 1);
+					if (label === "No limits") {
+						await expect(card(page).getByRole("heading")).toHaveText(
+							"Studio asks before Agent 1 replaces your v1 of Figure-2",
+						);
+						await expect(card(page)).not.toContainText("without the limits");
+						await expect(card(page)).not.toContainText("use the network");
+					} else if (label !== "Read only")
+						await expect(card(page)).toContainText(
+							`to run without the limits of “${label}”. This one command can then change any file and use the network.`,
+						);
+				});
+
+	test("an approval sleeps under Read only and counts again when the limits are wider; the command runs by it, and is refused before", async ({
+		page,
+	}) => {
+		test.setTimeout(60_000);
+		await openShell(page, WIDE);
+		await answer(page, "Allow for this session");
+		await button(page, "Stop").click();
+		await choose(page, "Read only");
+		await expect(limits(page)).toHaveAccessibleName("Limits: Read only");
+		const goOn = async () => {
+			await messageField(page).fill("Try again");
+			await messageField(page).press("Enter");
+		};
+		await goOn();
+		await expect(slot(page, "turn-summary").last()).toContainText("Done", {
+			timeout: 10_000,
+		});
+		// Nothing asked, and what was approved did not run.
+		await expect(slot(page, "request-card")).toHaveCount(0);
+		await expect(slot(page, "activity-group").last()).toContainText("1 failed");
+		await expect(slot(page, "turn-summary").last()).toContainText(
+			"This turn changed nothing",
+		);
+
+		await choose(page, "Work in this project");
+		await expect(limits(page)).toHaveAccessibleName(
+			"Limits: Work in this project · 1 command without limits",
+		);
+		await goOn();
+		// It is not asked about; the next one is.
+		await expect(slot(page, "request-card")).toContainText("embed.py", {
+			timeout: 12_000,
+		});
+		const ran = slot(page, "activity-group").last();
+		await ran.getByRole("button").first().click();
+		await expect(ran).toContainText("pip install umap-learn==0.5.7");
+		await expect(ran).toContainText("Allowed by your session approval");
+		await expect(ran).toContainText("Ran without this session's limits");
+	});
+
+	test("Revoke leaves a line in the turns that names the command", async ({
+		page,
+	}) => {
+		await openShell(page, WIDE);
+		await answer(page, "Allow for this session");
+		await openPermissions(page);
+		await popover(page)
+			.getByRole("button", { name: /^Revoke/ })
+			.click();
+		await expect(slot(page, "answer-record").last()).toHaveText(
+			/^You took back your approval ofpip install umap-learn==0\.5\.7· \d\d:\d\d$/,
+		);
+		await expect(slot(page, "answer-record").last()).toHaveAccessibleName(
+			/^You took back your approval of pip install umap-learn==0\.5\.7 · \d\d:\d\d$/,
+		);
+		await expect(
+			popover(page).getByRole("heading", { level: 2 }),
+		).toBeFocused();
+	});
+
+	test("a change that is made while the last answer runs still counts for the next turn", async ({
+		page,
+	}) => {
+		await openShell(page, WIDE);
+		await answer(page, "Allow once");
+		await expect(slot(page, "request-card")).toContainText("embed.py");
+		await answer(page, "Allow once");
+		await choose(page, "Ask first");
+		await expect(slot(page, "turn-summary").last()).toContainText("Done", {
+			timeout: 10_000,
+		});
+		await expect(limits(page)).toHaveAccessibleName("Limits: Ask first");
+		await expect(lines(page)).toHaveCount(0);
 	});
 });
 
@@ -597,6 +805,8 @@ test.describe("nothing that can be pressed does nothing", () => {
 					if (!entry || left.size === 0) toPress.delete(name);
 					else if ((await menu.count()) > 0)
 						await page.keyboard.press("Escape");
+					// A menu that still fades out is no menu that the next press opened.
+					await expect(menu).toHaveCount(0);
 				}
 			}
 			expect(inMenus.size).toBeGreaterThan(1);
@@ -740,6 +950,64 @@ test.describe("the composer in one row", () => {
 	});
 });
 
+test.describe("what a session is called", () => {
+	/** Every place in the window that names an agent's session, seen or only told, by the name that it uses. */
+	const named = (page: Page) =>
+		page.evaluate(() => {
+			const names = new Set<string>();
+			const read = (words: string | null) => {
+				for (const [, name] of (words ?? "").matchAll(
+					/(?:^|[^\w-])(Agent(?: \d+)?)(?= \(Codex\)| asks| replaces| run| ·|$|, )/g,
+				))
+					names.add(name);
+			};
+			for (const el of document.querySelectorAll("[data-shell] *")) {
+				for (const node of el.childNodes)
+					if (node instanceof Text) read(node.textContent);
+				for (const name of ["aria-label", "title", "placeholder"])
+					read(el.getAttribute(name));
+			}
+			return [...names];
+		});
+	const pageMenu = async (page: Page, name: string) => {
+		await page.getByRole("button", { name: /^Project Stand-in/ }).click();
+		await page.getByRole("menuitemcheckbox", { name }).click();
+		await expect(page.getByRole("menu")).toHaveCount(0);
+	};
+
+	test("Agent while the project has started one, and from the second on its number everywhere, which stays", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, sessions: 1 });
+		const sidebar = region(page, "sidebar");
+		await expect(slot(page, "request-card").getByRole("heading")).toHaveText(
+			"Agent (Codex) asks to run a command",
+		);
+		await expect(
+			page.getByLabel("Write to Agent", { exact: true }),
+		).toBeVisible();
+		await expect(sidebar).not.toContainText(/Agent \d/);
+		expect(await named(page)).toEqual(["Agent"]);
+
+		await pageMenu(page, "Two sessions");
+		await expect(slot(page, "request-card").getByRole("heading")).toHaveText(
+			"Agent 1 (Codex) asks to run a command",
+		);
+		await expect(
+			page.getByLabel("Write to Agent 1", { exact: true }),
+		).toBeVisible();
+		await expect(sidebar).toContainText("Agent 1 · Stand-in session");
+		await expect(sidebar).toContainText("Agent 2 · Another");
+		expect((await named(page)).sort()).toEqual(["Agent 1", "Agent 2"]);
+
+		// The page cannot take the second one's start back: what was shown stays.
+		await page.getByRole("button", { name: /^Project Stand-in/ }).click();
+		await expect(
+			page.getByRole("menuitemcheckbox", { name: /^Two sessions/ }),
+		).toHaveAttribute("aria-disabled", "true");
+	});
+});
+
 test.describe("what is told without going there", () => {
 	/** Everything the polite regions of the page are given, from the first moment. */
 	const listen = (page: Page) =>
@@ -777,9 +1045,9 @@ test.describe("what is told without going there", () => {
 		await expect
 			.poll(async () => (await told(page)).slice(0, 4))
 			.toEqual([
-				"Codex asks to run pip install umap-learn==0.5.7. Press F6 to go to it.",
+				"Agent 1 asks to run pip install umap-learn==0.5.7. Press F6 to go to it.",
 				"Message held",
-				"Codex asks to run python analysis/embed.py …",
+				"Agent 1 asks to run python analysis/embed.py …",
 				"Done",
 			]);
 		// There is one such region, and it is not in the panel, which can be closed.
@@ -800,9 +1068,23 @@ test.describe("what is told without going there", () => {
 		await expect
 			.poll(() => told(page), { timeout: 8000 })
 			.toEqual([
-				"Codex asks to run pip install umap-learn==0.5.7. It waits in the agent panel.",
+				"Agent 1 asks to run pip install umap-learn==0.5.7. It waits in the agent panel.",
 			]);
 		for (const line of await told(page)) expect(line).not.toContain("\n");
+	});
+
+	test("a new selection that is offered, and that it is not attached", async ({
+		page,
+	}) => {
+		await listen(page);
+		await openShell(page, { ...WIDE, agent: "finished" });
+		await messageField(page).fill("Is it paired?");
+		await page
+			.getByRole("button", { name: "Stand-in selection control" })
+			.click();
+		await expect
+			.poll(() => told(page))
+			.toEqual(["New selection: RNA-001:12. Offered, not attached."]);
 	});
 
 	test("the other ends of a turn", async ({ page }) => {

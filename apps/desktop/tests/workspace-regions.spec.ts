@@ -439,13 +439,13 @@ test.describe("F6 and Shift+F6", () => {
 			// The first control of the row.
 			titlerow: "Sidebar",
 			// The first row of its first list: not the region's menu, the project's name or a section's heading.
-			sidebar: "Stand-in session, needs you",
+			sidebar: "Agent 1 · Stand-in session, needs you",
 			canvas: "Stand-in tool",
 			inspector: "Stand-in inspector control",
 			// The open tab of the lower panel.
 			dock: "History",
 			// What the agent waits for: the request's heading, and never one of its answers.
-			agent: "Agent (Codex) asks to run a command",
+			agent: "Agent 1 (Codex) asks to run a command",
 		});
 	});
 
@@ -473,7 +473,7 @@ test.describe("F6 and Shift+F6", () => {
 		await page.keyboard.press("Shift+F6");
 		expect(await focusAt(page)).toEqual({
 			region: "agent",
-			name: "Agent (Codex) asks to run a command",
+			name: "Agent 1 (Codex) asks to run a command",
 		});
 		// Enter there answers nothing.
 		await page.keyboard.press("Enter");
@@ -531,7 +531,7 @@ test.describe("868 to 1179: the sidebar lies over the window", () => {
 		await expect.poll(() => focusedIn(page, "sidebar")).toBe(true);
 		expect(await focusAt(page)).toEqual({
 			region: "sidebar",
-			name: "Stand-in session, needs you",
+			name: "Agent 1 · Stand-in session, needs you",
 		});
 		await settle(page);
 		// 288 px from the left edge, as high as the window.
@@ -566,7 +566,7 @@ test.describe("868 to 1179: the sidebar lies over the window", () => {
 			.getByRole("button", { name: "Sessions", exact: true })
 			.click();
 		await expect(
-			sheet(page).getByText("Stand-in session", { exact: true }),
+			sheet(page).getByText("Agent 1 · Stand-in session", { exact: true }),
 		).toBeHidden();
 		await expect(sheet(page)).toBeVisible();
 		// Opening a resource closes it.

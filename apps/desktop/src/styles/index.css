@@ -16,8 +16,6 @@
    and with "least" the command has its least lines too. */
 @custom-variant measured (&:where([data-measure] *));
 @custom-variant least (&:where([data-measure="least"] *));
-/* A request with no room for the line under its answers. */
-@custom-variant terse (&:where([data-terse] *));
 
 /* Only ISD colours exist: Tailwind's default palette is removed, so `bg-red-500` and friends do not compile. */
 @theme {

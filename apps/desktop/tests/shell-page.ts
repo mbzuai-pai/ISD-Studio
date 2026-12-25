@@ -30,6 +30,8 @@ export type OpenOptions = {
 	agent?: "needs-you" | "working" | "finished" | "failed" | "stopped" | "idle";
 	/** What waits while the agent waits for the person: two requests at once, a long one, or one that hides what it does. */
 	requests?: 2 | "long" | "hiding";
+	/** How many sessions the project has started; two when left out. */
+	sessions?: 1;
 	/** How many jobs run; two when left out. */
 	jobs?: number;
 	/** A session uses No limits. */
@@ -57,6 +59,7 @@ export async function openShell(page: Page, options: OpenOptions) {
 		stored,
 		agent,
 		requests,
+		sessions,
 		jobs,
 		limits,
 		notice,
@@ -78,6 +81,7 @@ export async function openShell(page: Page, options: OpenOptions) {
 	if (hosted) query.set("hosted", hosted.join(","));
 	if (agent) query.set("agent", agent);
 	if (requests) query.set("requests", String(requests));
+	if (sessions) query.set("sessions", String(sessions));
 	if (jobs !== undefined) query.set("jobs", String(jobs));
 	if (limits) query.set("limits", limits);
 	if (notice) query.set("notice", notice);
@@ -108,7 +112,7 @@ export async function openShell(page: Page, options: OpenOptions) {
  */
 async function expectOptionsTookEffect(page: Page, options: OpenOptions) {
 	const { theme = "dark", project, hosted, holds, stored } = options;
-	const { limits, notice, buttons, agent, requests, jobs } = options;
+	const { limits, notice, buttons, agent, requests, sessions, jobs } = options;
 	await expect(page.locator("html"), "the theme option").toHaveAttribute(
 		"data-theme",
 		theme,
@@ -143,6 +147,11 @@ async function expectOptionsTookEffect(page: Page, options: OpenOptions) {
 			),
 			"the requests option",
 		).toHaveCount(1);
+	if (sessions)
+		await expect(
+			page.locator("[data-shell]").getByText("Agent 1"),
+			"the sessions option",
+		).toHaveCount(0);
 	if (jobs !== undefined)
 		await expect(
 			page.locator('[data-slot="running-jobs"]'),

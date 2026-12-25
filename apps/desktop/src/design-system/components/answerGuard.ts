@@ -3,9 +3,11 @@
 // the place of one that was answered, or is brought by "Show", by a toggle, by previous and next.
 //
 // So the answers wait for a second whenever they come into view, however they came there. The second begins when all of them are
-// really in view: drawn, inside every part that clips them, and with nothing over them. It begins anew when they have moved, when
-// something covered them, when the window comes back to the front, and with every press that comes too early. And a press counts
-// by when it began: one that began while they waited answers nothing, also when it is let go after that.
+// really in view: drawn, inside every part that clips them, and with nothing over them. It begins anew when something else has come
+// under the pointer: they have moved, a dialog was over them, the panel was away, the window comes back to the front. After a menu
+// or a popover they stand where the person had left them, and half a second is enough. So it is after a press that came too early:
+// the second click of a double one is not a new press. And a press counts by when it began: one that began while they waited
+// answers nothing, also when it is let go after that.
 import {
 	type RefObject,
 	useCallback,
@@ -16,6 +18,8 @@ import {
 
 /** How long the answers stand in view before one of them can be given, in ms. */
 export const SETTLES = 1000;
+/** And how long where they had been before: after a menu, and after a press that came too early. */
+const BRIEF = 500;
 /** So far, in px, is no move. */
 const MOVED = 4;
 /** How often it is looked where they are. A press looks too, so that nothing can happen between two looks. */
@@ -45,9 +49,9 @@ export function visiblePart(el: Element): Rect {
 }
 
 /** Where the answers are, if every one of them is in view, whole, with nothing over it; otherwise null. */
-function placeOf(group: HTMLElement | null): Rect | null {
-	const all = group?.querySelectorAll("button");
-	if (!group || !all?.length) return null;
+function placeOf(group: HTMLElement | null): Rect[] | null {
+	const all = [...(group?.querySelectorAll("button") ?? [])];
+	if (!all.length) return null;
 	for (const button of all) {
 		const box = button.getBoundingClientRect();
 		if (box.width === 0 || box.height === 0) return null;
@@ -65,13 +69,23 @@ function placeOf(group: HTMLElement | null): Rect | null {
 		);
 		if (!button.contains(on)) return null;
 	}
-	return group.getBoundingClientRect();
+	return all.map((button) => button.getBoundingClientRect());
 }
 
-const moved = (a: Rect, b: Rect) =>
-	(["left", "top", "right", "bottom"] as const).some(
-		(side) => Math.abs(a[side] - b[side]) > MOVED,
+/** The answers themselves: a field over them that grows moves none of them. */
+const moved = (before: readonly Rect[], now: readonly Rect[]) =>
+	before.length !== now.length ||
+	before.some((a, at) =>
+		(["left", "top", "right", "bottom"] as const).some(
+			(side) => Math.abs(a[side] - now[at][side]) > MOVED,
+		),
 	);
+
+/** What can lie over the answers: a menu or a popover, or something that takes the whole window. */
+const over = () => ({
+	menu: document.querySelector("[data-radix-popper-content-wrapper]") !== null,
+	window: document.querySelector('[aria-modal="true"]') !== null,
+});
 
 /** The keys that press a button. */
 const presses = (event: KeyboardEvent) =>
@@ -87,8 +101,14 @@ export function useAnswerGuard(
 	onView?: () => void,
 ) {
 	const [live, setLive] = useState(false);
-	/** Where they stood when the second began, and when that was. */
-	const from = useRef<{ at: Rect; since: number } | null>(null);
+	/** Where they stood when their time began, when that was, and when it is over. */
+	const from = useRef<{ at: Rect[]; since: number; until: number } | null>(
+		null,
+	);
+	/** Where they could be given last, while they are out of view, and what has lain over them since. */
+	const lost = useRef<{ at: Rect[]; menu: boolean; window: boolean } | null>(
+		null,
+	);
 	/** The press that is going on. Assistive technology clicks without one. */
 	const press = useRef<"counts" | "refused" | null>(null);
 	/** Whether the last Enter or Space was one that had been down already. */
@@ -99,19 +119,46 @@ export function useAnswerGuard(
 	const look = useCallback(() => {
 		const at = placeOf(group.current);
 		const now = performance.now();
-		if (!at) from.current = null;
-		else {
-			if (!from.current || moved(from.current.at, at))
-				from.current = { at, since: now };
+		if (!at) {
+			const was = from.current;
+			if (was && now >= was.until)
+				lost.current = { at: was.at, menu: false, window: false };
+			from.current = null;
+			if (lost.current) {
+				const { menu, window } = over();
+				lost.current.menu ||= menu;
+				lost.current.window ||= window;
+			}
+		} else {
+			if (!from.current || moved(from.current.at, at)) {
+				const had = lost.current;
+				const brief = had?.menu && !had.window && !moved(had.at, at);
+				from.current = {
+					at,
+					since: now,
+					until: now + (brief ? BRIEF : SETTLES),
+				};
+			}
 			// What stood there for a moment, while the panel was still finding its form, nobody has seen.
 			else if (now - from.current.since >= 2 * EVERY) inView.current?.();
+			lost.current = null;
 		}
-		const is = from.current !== null && now - from.current.since >= SETTLES;
+		const is = from.current !== null && now >= from.current.until;
 		setLive(is);
 		return is;
 	}, [group]);
 	const again = useCallback(() => {
 		from.current = null;
+		lost.current = null;
+		look();
+	}, [look]);
+	/** A press came too early: what was under it stays, and the next one is a press of its own. */
+	const wait = useCallback(() => {
+		if (from.current)
+			from.current.until = Math.max(
+				from.current.until,
+				performance.now() + BRIEF,
+			);
 		look();
 	}, [look]);
 
@@ -129,7 +176,7 @@ export function useAnswerGuard(
 			if (!group.current?.contains(on?.closest("button") ?? null)) return;
 			press.current = look() && !held ? "counts" : "refused";
 			// Not for a key that is held: it is the same press as before.
-			if (press.current === "refused" && !held) again();
+			if (press.current === "refused" && !held) wait();
 		};
 		const onPointerDown = (event: PointerEvent) => begins(event);
 		const onKeyDown = (event: KeyboardEvent) => {
@@ -166,6 +213,10 @@ export function useAnswerGuard(
 		};
 		look();
 		start();
+		// A panel that is hidden and shown again between two looks has been away all the same.
+		const observer = new ResizeObserver(() => look());
+		const around = group.current?.parentElement;
+		if (around) observer.observe(around);
 		window.addEventListener("pointerdown", onPointerDown, true);
 		window.addEventListener("pointerup", ends, true);
 		window.addEventListener("pointercancel", ends, true);
@@ -175,6 +226,7 @@ export function useAnswerGuard(
 		window.addEventListener("focus", onFocus);
 		return () => {
 			window.clearInterval(timer);
+			observer.disconnect();
 			window.removeEventListener("pointerdown", onPointerDown, true);
 			window.removeEventListener("pointerup", ends, true);
 			window.removeEventListener("pointercancel", ends, true);
@@ -183,16 +235,16 @@ export function useAnswerGuard(
 			window.removeEventListener("blur", onBlur);
 			window.removeEventListener("focus", onFocus);
 		};
-	}, [group, look, again]);
+	}, [group, look, again, wait]);
 
 	const counts = useCallback(() => {
 		const was = press.current;
 		press.current = null;
 		if (was === "refused") return false;
 		const is = look();
-		if (!is) again();
+		if (!is) wait();
 		return is;
-	}, [look, again]);
+	}, [look, wait]);
 	const held = useCallback(() => wasHeld.current, []);
 	return { live, counts, again, held };
 }

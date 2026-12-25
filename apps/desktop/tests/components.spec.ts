@@ -1195,7 +1195,7 @@ for (const { name } of themes) {
 				.locator('[data-slot="confirm-dialog"]')
 				.nth(3);
 			await expect(face.getByRole("heading")).toHaveText(
-				"Close RNA-001 without saving?",
+				"Close RNA-001 with unsaved changes?",
 			);
 			await expect(face).toContainText(
 				"RNA-001 has edits you have not saved. Closing without saving loses them.",

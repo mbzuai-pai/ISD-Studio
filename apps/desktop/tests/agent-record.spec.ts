@@ -72,8 +72,10 @@ test.describe("the words for the limits", () => {
 		const whole = table(
 			"| Label | Codex | Runs Claude Code | Runs Claude Code, on Windows |",
 		);
-		const inCommon =
-			/what the first three have in common: "([^"]+)"/.exec(DESIGN)?.[1] ?? "?";
+		const forAll =
+			/two facts that hold with Codex whatever is chosen, each on a line of its own: "([^"]+)" and "([^"]+)"/
+				.exec(DESIGN)
+				?.slice(1) ?? ["?"];
 		expect([...short.keys()]).toEqual([
 			"Read only",
 			"Ask first",
@@ -86,12 +88,14 @@ test.describe("the words for the limits", () => {
 			const entry = page.getByRole("menuitemradio", {
 				name: new RegExp(`^${label}`),
 			});
-			const says = label === "No limits" ? whole : short;
 			// One of them is what a new session of the project starts with.
 			const mark =
 				label === "Work in this project" ? "New sessions start here" : "";
-			await expect(entry).toHaveText(`${label}${mark}${says.get(label)}`);
-			await expect(page.getByRole("menu")).toContainText(inCommon);
+			await expect(entry).toHaveText(`${label}${mark}${short.get(label)}`);
+			for (const fact of forAll)
+				await expect(
+					page.getByRole("menu").getByText(fact, { exact: true }),
+				).toBeVisible();
 			await entry.click();
 			await limits(page).click();
 			await page
@@ -239,21 +243,27 @@ test.describe("the record of a turn", () => {
 		await openShell(page, WIDE);
 		await settled(page);
 		const before = await groups(page).count();
-		await expect(slot(page, "live-line")).toContainText(
-			"Waiting for your decision",
+		await expect(slot(page, "live-line")).toHaveText(
+			"Waiting 0:40 for your decision",
 		);
 		await allow(page);
 		await expect(groups(page)).toHaveCount(before + 1);
 		await expect(groups(page).last()).toContainText("Ran 1 command");
 	});
 
-	test("a turn that failed has the runtime's error in its title, and Retry first", async ({
+	test("a turn that failed has the runtime's error on a line of its own under its title, and Retry first", async ({
 		page,
 	}) => {
 		await openShell(page, { ...WIDE, agent: "failed" });
-		await expect(summary(page).getByRole("heading")).toHaveText(
-			/^Failed: stream disconnected before completion · \d\d:\d\d$/,
+		const title = summary(page).getByRole("heading");
+		await expect(title).toHaveText("Failed · 07:12");
+		const because = summary(page).getByText(
+			"stream disconnected before completion",
+			{ exact: true },
 		);
+		await expect(because).toBeVisible();
+		const [a, b] = [await title.boundingBox(), await because.boundingBox()];
+		expect(b?.y).toBeGreaterThanOrEqual((a?.y ?? 0) + (a?.height ?? 0));
 		await expect(summary(page).getByRole("button").first()).toHaveText("Retry");
 		await messageField(page).fill("and the loops");
 		const sent = slot(page, "person-message");
@@ -298,6 +308,257 @@ test.describe("the record of a turn", () => {
 		await expect(summary(page)).toContainText(
 			"without this session's limits: what it read, wrote and reached is not limited and not listed",
 		);
+	});
+});
+
+test.describe("the summary says what the turn did, however it ended", () => {
+	const items = (page: Page) => summary(page).locator("li");
+	const unlimited = (n: number) =>
+		n === 1
+			? "1 command ran without this session's limits: what it read, wrote and reached is not limited and not listed"
+			: `${n} commands ran without this session's limits: what they read, wrote and reached is not limited and not listed`;
+	const deny = async (page: Page) => {
+		await settled(page);
+		await button(page, "Deny…").click();
+		await page.keyboard.type("no");
+		await page.keyboard.press("Enter");
+	};
+	const allowed = async (page: Page) => {
+		const before = await slot(page, "answer-record").count();
+		await settled(page);
+		await button(page, "Allow once").click();
+		await expect(slot(page, "answer-record")).toHaveCount(before + 1);
+	};
+	const paths: [
+		string,
+		(page: Page) => Promise<void>,
+		RegExp,
+		[string, string, string?],
+	][] = [
+		[
+			"one allowed and one denied twice, the second time with the turn",
+			async (page) => {
+				await allowed(page);
+				await deny(page);
+				await settled(page);
+				await button(page, "Deny and stop").click();
+			},
+			/^Stopped by you · /,
+			[
+				"No change seen in the project folder",
+				"Ran 2 commands, 1 failed; 2 denied",
+				unlimited(1),
+			],
+		],
+		[
+			"stopped while a command ran",
+			async (page) => {
+				await allowed(page);
+				await allowed(page);
+				await expect(slot(page, "live-line")).toContainText("Running:");
+				await messageField(page).press(`${MOD}+.`);
+			},
+			/^Stopped by you · /,
+			[
+				"No change seen in the project folder",
+				"Ran 2 commands, 1 failed; 1 stopped",
+				unlimited(2),
+			],
+		],
+		[
+			"stopped while the first request waited",
+			async (page) => button(page, "Stop").click(),
+			/^Stopped by you · /,
+			["This turn changed nothing", "Ran 1 command, 1 failed; 1 cancelled"],
+		],
+		[
+			"failed after one that was allowed",
+			async (page) => {
+				await allowed(page);
+				await page.evaluate(() => window.shellDev?.end("failed"));
+			},
+			/^Failed · /,
+			[
+				"No change seen in the project folder",
+				"Ran 2 commands, 1 failed; 1 cancelled",
+				unlimited(1),
+			],
+		],
+		[
+			"interrupted after one that was allowed",
+			async (page) => {
+				await allowed(page);
+				await page.evaluate(() => window.shellDev?.end("interrupted"));
+			},
+			/^Interrupted · /,
+			[
+				"No change seen in the project folder",
+				"Ran 2 commands, 1 failed; 1 cancelled",
+				unlimited(1),
+			],
+		],
+		[
+			"done, with nothing allowed",
+			async (page) => {
+				await deny(page);
+				await deny(page);
+			},
+			/^Done · /,
+			["This turn changed nothing", "Ran 1 command, 1 failed; 2 denied"],
+		],
+		[
+			"done, with both allowed",
+			async (page) => {
+				await allowed(page);
+				await allowed(page);
+			},
+			/^Done · /,
+			["Changed Figure-2 v1 → v2", "Ran 3 commands, 1 failed", unlimited(2)],
+		],
+	];
+	for (const [name, go, title, [changed, ran, free]] of paths)
+		test(name, async ({ page }) => {
+			await openShell(page, WIDE);
+			await go(page);
+			await expect(summary(page).getByRole("heading")).toHaveText(title, {
+				timeout: 12_000,
+			});
+			await expect(items(page).nth(0)).toHaveText(changed);
+			await expect(items(page).nth(1)).toHaveText(ran);
+			await expect(items(page).filter({ hasText: "without this" })).toHaveText(
+				free ? [free] : [],
+			);
+			// Nothing that ran without the limits lets the turn say that it changed nothing.
+			if (free)
+				await expect(summary(page)).not.toContainText("changed nothing");
+		});
+
+	test("under No limits there are none to run without", async ({ page }) => {
+		await openShell(page, { ...WIDE, limits: "none" });
+		await button(page, "Stop").click();
+		await expect(items(page).nth(0)).toHaveText(
+			"No change seen in the project folder",
+		);
+		await expect(summary(page)).toContainText(
+			"3 commands ran without limits: what they read, wrote and reached is not limited and not listed",
+		);
+		await expect(summary(page)).not.toContainText("this session's limits");
+	});
+});
+
+test.describe("the record of a request", () => {
+	const record = (page: Page) => slot(page, "answer-record").last();
+	const ways: [string, (page: Page) => Promise<void>, RegExp][] = [
+		["Allow once", (page) => allow(page), /^You allowed this once · \d/],
+		[
+			"Allow for this session",
+			(page) => allow(page, "Allow for this session"),
+			/^You allowed this for the session · \d/,
+		],
+		[
+			"Deny…",
+			async (page) => {
+				await button(page, "Deny…").click();
+				await page.keyboard.type("not in the shared folder");
+				await page.keyboard.press("Enter");
+			},
+			/^You denied this · \d/,
+		],
+		[
+			"Deny and stop",
+			(page) => button(page, "Deny and stop").click(),
+			/^You denied this and stopped the turn · \d/,
+		],
+		[
+			"Stop",
+			(page) => button(page, "Stop").click(),
+			/^Cancelled: you stopped the turn · \d/,
+		],
+		[
+			"a failure",
+			(page) => page.evaluate(() => window.shellDev?.end("failed")),
+			/^Closed: the turn ended before you answered · \d/,
+		],
+	];
+	for (const [how, go, said] of ways)
+		test(`${how}: it names the command on one line, and opens to all that was asked`, async ({
+			page,
+		}) => {
+			await openShell(page, { ...WIDE, requests: "long" });
+			await settled(page);
+			const command = await slot(page, "request-card")
+				.getByRole("group", { name: "Command" })
+				.textContent();
+			const reason = await slot(page, "request-card")
+				.getByRole("group", { name: "The agent says (not checked by Studio)" })
+				.textContent();
+			await go(page);
+			await expect(record(page)).toContainText(said);
+			const line = record(page).getByRole("button");
+			await expect(line).toHaveAttribute("aria-expanded", "false");
+			// The first line of it, and that it goes on: cut, and not broken.
+			await expect(line).toContainText("python - <<'EOF' …");
+			expect((await line.boundingBox())?.height).toBeLessThanOrEqual(48);
+			// An Enter that comes late is on the record, and opens nothing.
+			await record(page).focus();
+			await page.keyboard.press("Enter");
+			await page.keyboard.press("Space");
+			await expect(line).toHaveAttribute("aria-expanded", "false");
+			await line.click();
+			expect(
+				await record(page)
+					.getByRole("group", { name: "Command" })
+					.textContent(),
+			).toBe(command);
+			await expect(record(page).locator("dt")).toHaveText([
+				"Needs",
+				"Runs in",
+				...(how === "Deny…" ? ["Your reason"] : []),
+			]);
+			await expect(record(page).locator("dl")).toContainText(
+				"to run without the limits of “Work in this project”.",
+			);
+			await expect(record(page).locator("dl")).toContainText(
+				"/data/riboswitch-study",
+			);
+			if (how === "Deny…")
+				await expect(record(page).locator("dl")).toContainText(
+					"not in the shared folder",
+				);
+			await expect(record(page)).toContainText(
+				"The agent says (not checked by Studio)",
+			);
+			await expect(record(page)).toContainText(reason ?? "?");
+		});
+
+	test("one that is no command has its own subject, and what is hidden in a command is drawn in it too", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, limits: "none" });
+		await settled(page);
+		await button(page, "Deny and stop").click();
+		await expect(record(page)).toContainText("Replace Figure-2 v1");
+		await record(page).getByRole("button").click();
+		await expect(
+			record(page).getByRole("group", { name: "Change" }),
+		).toBeVisible();
+		await expect(record(page).locator("dt")).toHaveText([
+			"Target",
+			"Needs",
+			"Change",
+		]);
+
+		await openShell(page, { ...WIDE, requests: "hiding" });
+		await settled(page);
+		await button(page, "Deny and stop").click();
+		await expect(record(page).getByRole("button")).toContainText("U+202E");
+		await record(page).getByRole("button").click();
+		expect(await record(page).textContent()).not.toMatch(
+			/[\u200b-\u200f\u202a-\u202e\u2066-\u2069]/,
+		);
+		await expect(
+			record(page).getByRole("group", { name: "Command" }),
+		).toContainText("U+2066");
 	});
 });
 
@@ -457,7 +718,7 @@ test.describe("the look", () => {
 			region(page, "canvas").getByRole("heading", { level: 2 }).first(),
 		).toHaveText("Canvas");
 		await expect(
-			region(page, "agent").getByRole("article", { name: "Agent · turn 2" }),
+			region(page, "agent").getByRole("article", { name: "Agent 1 · turn 2" }),
 		).toHaveCount(1);
 		for (const article of await region(page, "agent")
 			.getByRole("article")

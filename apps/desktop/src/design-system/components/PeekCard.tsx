@@ -34,7 +34,7 @@ import { createPortal } from "react-dom";
 import { growingButton } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { movedByKey, watchNavigationKeys } from "../navigation-key";
-import { ActorLabel, actorInLine, actorLabel, type ShownActor } from "./actors";
+import { ActorLabel, actorInLine, agentName, type ShownActor } from "./actors";
 import { KindIcon, kindWord, type ShownKind } from "./kinds";
 import { ErrorLine, LoadingWord } from "./marks";
 import { usePortalContainer } from "./portal";
@@ -93,7 +93,7 @@ function changedBy(actor: ShownActor): string {
 	switch (actor.kind) {
 		case "outside":
 			return actor.reportedBy
-				? `outside Studio, as reported by ${actorLabel({ kind: "agent", number: actor.reportedBy })}`
+				? `outside Studio, as reported by ${agentName(actor.reportedBy)}`
 				: "outside Studio";
 		default:
 			return `by ${actorInLine(actor)}`;

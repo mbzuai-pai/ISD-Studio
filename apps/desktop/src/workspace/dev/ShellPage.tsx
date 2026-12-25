@@ -4,7 +4,7 @@
 // inspector, dock and agent; default all), `canvas=start` (a canvas with no viewer, as Start has), `buttons=none` (a window whose
 // title bar the system draws above the page, as on Windows and Linux), `agent` (needs-you, working, finished, failed, stopped or
 // idle: what the agent is doing; default needs-you), `requests` (2: two wait at once; long: a long one; hiding: one that hides what it does),
-// `jobs` (how many run; default 2), `limits=none` (a session uses No limits), `notice=service` (the service has stopped),
+// `sessions=1` (the project has started one session; two when left out), `jobs` (how many run; default 2), `limits=none` (a session uses No limits), `notice=service` (the service has stopped),
 // `theme=light|dark`. The project's menu changes the
 // same things while the page runs. `window.shellDev` lets a test register and take away the views of a region.
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -57,6 +57,7 @@ const OPTIONS: Record<string, readonly string[] | null> = {
 	buttons: ["none"],
 	agent: ["needs-you", "working", "finished", "failed", "stopped", "idle"],
 	requests: ["1", "2", "long", "hiding"],
+	sessions: ["1", "2"],
 	limits: ["none"],
 	notice: ["service"],
 	theme: ["light", "dark"],
@@ -105,6 +106,7 @@ export function ShellPage() {
 	const [asks, setAsks] = useState<Asks>(
 		(query.get("requests") as Asks | null) ?? "1",
 	);
+	const [started, setStarted] = useState(Number(query.get("sessions") ?? 2));
 	const [jobs, setJobs] = useState(Number(query.get("jobs") ?? 2));
 	const [stopped, setStopped] = useState(query.get("notice") === "service");
 	const registry = useMemo(() => createViewRegistry(), []);
@@ -146,6 +148,7 @@ export function ShellPage() {
 		onState: setAgent,
 		limits: query.get("limits") === "none" ? "full" : "project",
 		asks,
+		started,
 		tabs: names,
 		say,
 	});
@@ -187,6 +190,15 @@ export function ShellPage() {
 			label: "A long request",
 			checked: asks === "long",
 			onCheckedChange: (on) => setAsks(on ? "long" : "1"),
+		},
+		{
+			type: "check",
+			id: "sessions",
+			label: "Two sessions",
+			checked: started > 1,
+			// What the project has started it has started: a number once shown stays.
+			unavailable: started > 1 ? "The first keeps its number" : undefined,
+			onCheckedChange: () => setStarted(2),
 		},
 		{
 			type: "check",
@@ -244,7 +256,9 @@ export function ShellPage() {
 					composerStrip={<StripStandIn session={session} />}
 					agentStatus={agent === "idle" ? null : agent}
 					noLimits={
-						noLimits ? { session: "Agent 1", onOpen: trace("no limits") } : null
+						noLimits
+							? { session: session.name, onOpen: trace("no limits") }
+							: null
 					}
 					runningJobs={jobs}
 					notice={

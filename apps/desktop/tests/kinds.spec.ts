@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import {
 	actorInLine,
 	actorLabel,
+	agentName,
 	isAgentTone,
 } from "../src/design-system/components/actors";
 import {
@@ -63,10 +64,26 @@ test("an actor the protocol does not know is shown as unknown, in quieter words,
 test("an actor in the middle of a line is written in lower case where a name is not, and the rest do not change", () => {
 	expect(actorLabel({ kind: "user" })).toBe("You");
 	expect(actorInLine({ kind: "user" })).toBe("you");
-	expect(actorInLine({ kind: "agent", number: 1 })).toBe("Agent 1");
-	expect(actorInLine({ kind: "agent", number: 2, external: true })).toBe(
-		"Agent 2 (external)",
+	// The only session that its project has started has no number, in any form of its name.
+	const only = { number: 1, started: 1 };
+	expect(agentName(only)).toBe("Agent");
+	expect(actorInLine({ kind: "agent", ...only })).toBe("Agent");
+	expect(actorLabel({ kind: "agent", ...only, external: true })).toBe(
+		"Agent (external)",
 	);
+	expect(actorLabel({ kind: "outside", reportedBy: only })).toBe(
+		"Reported by Agent",
+	);
+	// From the second on each has its own, the first included; it counts what was started, and not what is still there.
+	expect(agentName({ number: 1, started: 2 })).toBe("Agent 1");
+	expect(agentName({ number: 3, started: 3 })).toBe("Agent 3");
+	expect(
+		actorLabel({ kind: "outside", reportedBy: { number: 2, started: 5 } }),
+	).toBe("Reported by Agent 2");
+	expect(actorInLine({ kind: "agent", number: 1, started: 2 })).toBe("Agent 1");
+	expect(
+		actorInLine({ kind: "agent", number: 2, started: 2, external: true }),
+	).toBe("Agent 2 (external)");
 	expect(actorInLine({ kind: "tool", name: "isd CLI" })).toBe(
 		"Local tool · isd CLI",
 	);

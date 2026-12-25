@@ -47,9 +47,25 @@ export function firstLine(command: string) {
 	return rest.length > 0 ? `${first.replace(/\s*\\?$/, "")} …` : first;
 }
 
+/** How many characters of it are not seen, each of which `AgentText` draws in a frame. */
+export const hiddenIn = (text: string) =>
+	pieces(text).filter((piece) => piece.hidden).length;
+
 /** In one paragraph: whoever writes the text does not decide where a line of the card begins. */
 export const inOneParagraph = (text: string) =>
 	text.replace(/\s*[\r\n\v\f\u0085\u2028\u2029]\s*/g, " ").trim();
+
+/** `firstLine` where it can be drawn: the same words, with the marks. */
+export function AgentLine({ children }: { children: string }) {
+	const [first, ...rest] = children.trim().replace(/\r\n/g, "\n").split("\n");
+	return rest.length > 0 ? (
+		<>
+			<AgentText>{first.replace(/\s*\\?$/, "")}</AgentText> …
+		</>
+	) : (
+		<AgentText>{first}</AgentText>
+	);
+}
 
 /** The text with a mark for every character that is not seen. */
 export function AgentText({ children }: { children: string }) {
@@ -61,7 +77,8 @@ export function AgentText({ children }: { children: string }) {
 						key={at}
 						data-slot="hidden-character"
 						title={`A character that is not seen, ${nameOf(text)}`}
-						className="mx-px rounded-xs px-0.5 font-mono text-[0.9em] shadow-[inset_0_0_0_1px_var(--outline)] forced-colors:border"
+						// Its smaller letters do not make the line that it stands in any higher: the lines of a command are counted.
+						className="mx-px rounded-xs px-0.5 font-mono text-[0.9em] leading-none shadow-[inset_0_0_0_1px_var(--outline)] forced-colors:border"
 					>
 						{nameOf(text)}
 					</span>

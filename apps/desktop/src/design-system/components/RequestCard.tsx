@@ -7,9 +7,12 @@
 // heading takes focus and does nothing on Enter; an answer counts only from a second after the answers came into view, and by
 // when its press began (`answerGuard.ts`); nothing is allowed while a line of the command has never been shown (`LongText.tsx`);
 // a reason for a denial is asked for in the place of the answers; and characters that hide or turn round what is written are
-// drawn and not obeyed (`AgentText.tsx`). What gives way in a low panel is decided by the panel (`Conversation.tsx`): the answers
-// never do.
-import { ChevronLeft, ChevronRight } from "lucide-react";
+// drawn and not obeyed (`AgentText.tsx`), and a line of Studio's says so. What gives way in a low panel is decided by the panel
+// (`Conversation.tsx`): the answers never do.
+//
+// Under the answers there is one place for words, two rows high in every window. What "for this session" covers, what the answer
+// under the pointer does, and why a press did not count all stand there and nowhere else, so that none of them moves an answer.
+import { ChevronLeft, ChevronRight, TriangleAlert } from "lucide-react";
 import {
 	type RefObject,
 	useContext,
@@ -22,7 +25,7 @@ import { flushSync } from "react-dom";
 import { growingButton } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { AgentText, inOneParagraph } from "./AgentText";
+import { AgentText, hiddenIn, inOneParagraph } from "./AgentText";
 import { useAnswerGuard } from "./answerGuard";
 import { type CommandHandle, CommandText, ReasonText } from "./LongText";
 import { closeOpenPeek } from "./PeekCard";
@@ -46,7 +49,7 @@ const ANSWERS: readonly {
 	{
 		answer: "deny",
 		label: "Deny…",
-		does: "The agent goes on without it.",
+		does: "The agent goes on without it. You can say why.",
 	},
 	{
 		answer: "stop",
@@ -81,8 +84,8 @@ export type RequestCardProps = {
 	reason?: string;
 	/** What the person said to the same command before: "You denied this at 22:58: no network today". */
 	earlier?: string;
-	/** What "Allow for this session" covers, and until when. */
-	scope?: string;
+	/** What "Allow for this session" covers, and until when; and shorter forms of the same, for a panel in which it has over two rows. */
+	scope?: readonly [string, ...string[]];
 	/** An answer that this request does not take, with the line that stands in its place. */
 	without?: Partial<Record<RequestAnswer, string>>;
 	/** `why` is the reason for a denial, if the person gave one. */
@@ -93,12 +96,22 @@ export type RequestCardProps = {
 export function RequestCard(props: RequestCardProps) {
 	/** The way to another request that was just pressed: the card that comes gives focus back to it. */
 	const way = useRef<Way | null>(null);
-	return <Card key={props.id} way={way} {...props} />;
+	/** What was written as the reason for a denial, by request: Back and the way to another request leave it there. */
+	const written = useRef(new Map<string, string>());
+	return <Card key={props.id} way={way} written={written} {...props} />;
 }
 
 type Way = "previous" | "next";
 
+/** Why a press on an answer gave none. `n` tells one from the next with the same words. */
+type Refused = { n: number } & (
+	| { why: "early" }
+	/** Of so many lines that had never been shown so many still are not. */
+	| { why: "unseen"; lines: number; left: number }
+);
+
 function Card({
+	id: request,
 	title,
 	after,
 	place,
@@ -112,16 +125,26 @@ function Card({
 	without = {},
 	onAnswer,
 	way,
+	written,
 	className,
-}: RequestCardProps & { way: RefObject<Way | null> }) {
+}: RequestCardProps & {
+	way: RefObject<Way | null>;
+	written: RefObject<Map<string, string>>;
+}) {
 	const id = useId();
 	const [denying, setDenying] = useState(false);
-	const [why, setWhy] = useState("");
+	const [why, setWhy] = useState(() => written.current.get(request) ?? "");
 	const [reasonOpen, setReasonOpen] = useState(false);
-	/** An Allow that came before every line of the command had been shown: how many there were, and how many still are not. */
-	const [notYet, setNotYet] = useState<{ lines: number; left: number } | null>(
-		null,
-	);
+	/** The last press on an answer gave none. */
+	const [refused, setRefused] = useState<Refused | null>(null);
+	/** The answer that the pointer or focus went to last. When one of them goes, the other may still be on one. */
+	const [on, setOn] = useState<RequestAnswer | null>(null);
+	const by = useRef<{
+		pointer: RequestAnswer | null;
+		focus: RequestAnswer | null;
+	}>({ pointer: null, focus: null });
+	/** An answer was given: until the host takes the card away there is nothing to say of another press. */
+	const given = useRef(false);
 	const field = useRef<HTMLTextAreaElement>(null);
 	const denyButton = useRef<HTMLButtonElement>(null);
 	const ways = {
@@ -136,7 +159,12 @@ function Card({
 	const { live, counts, again, held } = useAnswerGuard(group, () => {
 		command.current?.view();
 		// The person has scrolled to the end of it since.
-		if (notYet?.left && command.current?.unseen() === 0) setNotYet(null);
+		if (
+			refused?.why === "unseen" &&
+			refused.left &&
+			command.current?.unseen() === 0
+		)
+			setRefused(null);
 	});
 	const refit = useContext(PanelFit);
 	const { previous, next } = ways;
@@ -153,28 +181,41 @@ function Card({
 		returning.current = denying;
 	}, [denying, again]);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: each of these changes how much room the card needs
-	useLayoutEffect(refit, [denying, notYet, why, refit]);
+	useLayoutEffect(refit, [denying, why, refit]);
 
 	/** One press gives one answer: until the host has taken the card away, the others wait again. */
 	const give = (what: RequestAnswer, reason?: string) => {
+		given.current = true;
+		setRefused(null);
 		again();
+		written.current.delete(request);
 		onAnswer(what, reason);
 	};
 	const answer = (what: RequestAnswer) => {
-		if (what === "deny") return setDenying(true);
+		setRefused(null);
+		if (what === "deny") {
+			// The answers go, and with them what was on one.
+			by.current = { pointer: null, focus: null };
+			setOn(null);
+			return setDenying(true);
+		}
 		const lines = what === "stop" ? 0 : (command.current?.unseen() ?? 0);
 		if (lines === 0) return give(what);
-		// What was never shown is shown now, and nothing is allowed by this press. The line that says so takes its room first, so
-		// that it does not push out what it speaks of.
-		flushSync(() => {
-			setReasonOpen(false);
-			setNotYet({ lines, left: lines });
-		});
-		setNotYet({ lines, left: command.current?.showRest() ?? 0 });
+		// What was never shown is shown now, and nothing is allowed by this press. An open reason gives its room back first.
+		flushSync(() => setReasonOpen(false));
+		bringIn(
+			body.current,
+			body.current?.querySelector("[data-slot=request-command]"),
+		);
+		const left = command.current?.showRest() ?? 0;
+		setRefused({ n: numbered(refused), why: "unseen", lines, left });
 		again();
 	};
+	const early = () => {
+		if (!given.current)
+			setRefused((was) => ({ n: numbered(was), why: "early" }));
+	};
 	const deny = () => give("deny", why.trim() || undefined);
-	const lead = after === "again" ? "Asked again: " : "Next request: ";
 	const button = cn(
 		growingButton(),
 		"min-h-[34px] whitespace-normal px-2 py-[3px] text-center",
@@ -189,11 +230,25 @@ function Card({
 		onMouseDown: (event: React.MouseEvent) => event.preventDefault(),
 		className: button,
 	};
-	const under = denying
-		? "Deny tells the agent no. What you write here goes with it."
-		: notYet
-			? notYetWords(notYet, subjectName)
+	const goes = (which: "pointer" | "focus", to: RequestAnswer | null) => {
+		by.current[which] = to;
+		setOn(to ?? by.current.pointer ?? by.current.focus);
+		if (to) setRefused(null);
+	};
+	const does = (what: RequestAnswer) =>
+		ANSWERS.find(({ answer }) => answer === what)?.does ?? scope?.[0];
+	/** What stands in the one place for words now, and shorter forms of it. */
+	const words = denying
+		? [
+				"The agent goes on without it. What you write here goes with your answer.",
+			]
+		: on && on !== "session"
+			? [does(on)]
 			: scope;
+	const refusal = refused && refusedWords(refused, subjectName);
+	const hidden = hiddenIn(
+		subject ?? (change ? `${change.path}\n${change.difference}` : ""),
+	);
 
 	return (
 		<section
@@ -202,16 +257,17 @@ function Card({
 			data-card
 			data-settling={waits}
 			className={cn(
-				"group/card floating flex min-h-0 flex-col rounded-2xl shadow-card",
+				"group/card floating relative flex min-h-0 flex-col rounded-2xl shadow-card",
 				className,
 			)}
 		>
 			{/* All but the answers. In a panel with no room left at all it scrolls, and the answers stay. */}
 			<div
 				ref={body}
+				data-card-body
 				className="focus-inside flex min-h-0 flex-col overflow-y-auto overscroll-contain rounded-t-2xl"
 			>
-				<div className="shrink-0 px-4 pt-3.5 pb-0.5 low:pt-2.5">
+				<div className="shrink-0 px-4 pt-3.5 pb-3 low:pt-2 low:pb-2">
 					{place && place.of > 1 && (
 						<div className="flex min-h-7 items-center justify-between text-sm text-quiet">
 							Request {place.at} of {place.of}
@@ -261,7 +317,13 @@ function Card({
 						data-card-heading
 						className="text-base/[19px] font-semibold"
 					>
-						{after && lead}
+						{after && (
+							// Its own quiet line: beside the title it would push that onto a second one. The name keeps both.
+							<span className="block text-xs/4 font-normal text-quiet">
+								{after === "again" ? "Asked again" : "Next request"}
+								<span className="sr-only">: </span>
+							</span>
+						)}
 						{title}
 					</h3>
 				</div>
@@ -275,10 +337,32 @@ function Card({
 						<Difference {...change} />
 					</CommandText>
 				)}
+				{hidden > 0 && (
+					// Studio's own words, right under what they are about.
+					<p
+						data-slot="hidden-characters"
+						className="mx-4 mt-2 flex shrink-0 gap-1.5 text-sm"
+					>
+						<TriangleAlert
+							aria-hidden
+							className="mt-0.5 size-4 shrink-0 text-warning forced-colors:text-[color:CanvasText]"
+						/>
+						{hidden === 1
+							? "Contains 1 hidden character, shown in a frame. It can make a command look like another one."
+							: `Contains ${hidden} hidden characters, shown in frames. They can make a command look like another one.`}
+					</p>
+				)}
 				{facts.length > 0 && (
-					<dl className="mx-4 mt-1 grid shrink-0 grid-cols-[56px_minmax(0,1fr)] gap-x-2.5 gap-y-0.5 text-sm">
+					<dl className="mx-4 mt-2.5 low:mt-2 grid shrink-0 grid-cols-[56px_minmax(0,1fr)] gap-x-2.5 gap-y-0.5 text-sm">
 						{facts.map(({ name, value, full }) => (
-							<Fact key={name} name={name} value={value} full={full} />
+							<Fact
+								key={name}
+								name={name}
+								value={value}
+								full={full}
+								// Never on what stands above it; without a reason under it, not on an answer either.
+								side={reason ? "bottom" : "left"}
+							/>
 						))}
 					</dl>
 				)}
@@ -289,9 +373,10 @@ function Card({
 				)}
 			</div>
 			<div
-				// A line says that what stands above it goes on underneath.
+				data-slot="request-answers"
 				data-goes-on={goesOn || undefined}
-				className="shrink-0 px-4 pt-3.5 pb-3.5 data-goes-on:shadow-[0_-1px_0_var(--outline)] forced-colors:data-goes-on:border-t low:pt-2 low:pb-2.5"
+				// A line that says that what stands above it goes on underneath.
+				className="shrink-0 px-4 pt-3.5 pb-3 data-goes-on:shadow-[0_-1px_0_var(--outline)] low:pt-2 low:pb-2 forced-colors:data-goes-on:border-t in-data-tiny:py-1.5"
 			>
 				{earlier && !denying && (
 					<p className="mb-2 text-sm font-medium">
@@ -317,11 +402,14 @@ function Card({
 								id={`${id}-why`}
 								ref={field}
 								value={why}
-								onChange={setWhy}
+								onChange={(why) => {
+									setWhy(why);
+									written.current.set(request, why);
+								}}
 								onEnter={() => {
 									// The key that opened the field, still down; and a second press at once with nothing written yet.
 									if (held()) return;
-									if (!why.trim() && !live) again();
+									if (!why.trim() && !live) early();
 									else deny();
 								}}
 								onEscape={() => setDenying(false)}
@@ -329,9 +417,7 @@ function Card({
 						</div>
 						<button
 							type="button"
-							onClick={() => {
-								if (counts()) deny();
-							}}
+							onClick={() => (counts() ? deny() : early())}
 							{...press}
 						>
 							Deny
@@ -351,9 +437,9 @@ function Card({
 						role="group"
 						aria-label="Answers"
 						// More room between allowing and denying than between two that allow.
-						className="grid grid-cols-2 gap-x-2 gap-y-3.5 low:gap-y-2.5"
+						className="grid grid-cols-2 gap-x-2 gap-y-3.5 low:gap-y-2.5 in-data-tiny:gap-y-2"
 					>
-						{ANSWERS.map(({ answer: what, label, does = scope }) => {
+						{ANSWERS.map(({ answer: what, label }) => {
 							if (without[what])
 								return (
 									<p
@@ -364,52 +450,41 @@ function Card({
 									</p>
 								);
 							return (
-								<Tooltip
+								<button
 									key={what}
-									content={does}
-									disabled={!does}
-									// Neither of them ever lies on an answer.
-									side={
-										what === "once" || what === "session" ? "top" : "bottom"
-									}
+									ref={what === "deny" ? denyButton : undefined}
+									type="button"
+									data-answer={what}
+									aria-describedby={does(what) ? `${id}-${what}` : undefined}
+									onClick={() => (counts() ? answer(what) : early())}
+									onPointerEnter={() => goes("pointer", what)}
+									onPointerLeave={() => goes("pointer", null)}
+									onFocus={() => goes("focus", what)}
+									onBlur={() => goes("focus", null)}
+									{...press}
 								>
-									<button
-										ref={what === "deny" ? denyButton : undefined}
-										type="button"
-										data-answer={what}
-										aria-describedby={does ? `${id}-${what}` : undefined}
-										onClick={() => {
-											if (counts()) answer(what);
-										}}
-										{...press}
-									>
-										{label}
-									</button>
-								</Tooltip>
+									{label}
+								</button>
 							);
 						})}
-						{ANSWERS.map(({ answer: what, does = scope }) => (
+						{ANSWERS.map(({ answer: what }) => (
 							<span key={what} id={`${id}-${what}`} hidden>
-								{does}
+								{does(what)}
 							</span>
 						))}
 					</div>
 				)}
-				{under && (
-					<p
-						data-slot="under-the-answers"
-						className={cn(
-							"mt-1.5 text-xs/4 text-quiet",
-							// Two lines have their room from the start: what it says next moves no answer.
-							!denying && "min-h-[2lh]",
-							notYet && !denying ? "font-medium text-chalk" : "terse:hidden",
-						)}
-					>
-						{under}
-					</p>
-				)}
+				<p
+					data-slot="under-the-answers"
+					className={cn(
+						"mt-1.5 h-8 overflow-hidden text-xs/4 in-data-tiny:mt-1",
+						refusal ? "font-medium" : "text-quiet",
+					)}
+				>
+					{refusal ?? (words && <InTwoRows forms={words} />)}
+				</p>
 				<p role="status" className="sr-only">
-					{notYet && !denying && notYetWords(notYet, subjectName)}
+					{refusal && <span key={refused?.n}>{refusal}</span>}
 				</p>
 			</div>
 		</section>
@@ -436,11 +511,61 @@ function useGoesOn(part: RefObject<HTMLElement | null>) {
 	return is;
 }
 
+/** The first of the forms that two rows are enough for. */
+function InTwoRows({ forms }: { forms: readonly (string | undefined)[] }) {
+	const el = useRef<HTMLSpanElement>(null);
+	const [at, setAt] = useState(0);
+	useLayoutEffect(() => {
+		const all = el.current;
+		if (!all || forms.length < 2) return;
+		const look = () => {
+			const row = Number.parseFloat(getComputedStyle(all).lineHeight);
+			const fits = [
+				...all.querySelectorAll<HTMLElement>("[data-form]"),
+			].findIndex((form) => form.offsetHeight <= 2 * row + 1);
+			setAt(fits === -1 ? forms.length - 1 : fits);
+		};
+		look();
+		const observer = new ResizeObserver(look);
+		observer.observe(all);
+		return () => observer.disconnect();
+	}, [forms]);
+	return (
+		<span ref={el} className="relative block h-full overflow-clip">
+			{forms[Math.min(at, forms.length - 1)]}
+			{forms.length > 1 &&
+				forms.map((form) => (
+					<span
+						key={form}
+						aria-hidden
+						// To be measured, and drawn by the style alone: there is one form in the text.
+						data-form={form}
+						className="invisible absolute inset-x-0 top-0 before:content-[attr(data-form)]"
+					/>
+				))}
+		</span>
+	);
+}
+
+const numbered = (was: Refused | null) => (was?.n ?? 0) + 1;
+
+/** Scrolls so far that a part is in sight, from its beginning where there is not room for all of it. */
+function bringIn(scroller: HTMLElement | null, part?: Element | null) {
+	if (!scroller || !part) return;
+	const [all, one] = [scroller, part].map((el) => el.getBoundingClientRect());
+	const above = one.top - all.top;
+	const below = one.bottom - all.bottom;
+	if (above < 0) scroller.scrollTop += above;
+	else if (below > 0) scroller.scrollTop += Math.min(above, below);
+}
+
 /** "Not allowed yet: 14 more lines of the command. They are shown now." Where they do not all fit it says how many are. */
-function notYetWords(
-	{ lines, left }: { lines: number; left: number },
-	name: string,
-) {
+function refusedWords(refused: Refused, name: string) {
+	if (refused.why === "early")
+		return "Too early: nothing was answered. Press again.";
+	const { lines, left } = refused;
+	if (left === lines)
+		return `Not allowed yet: there is no room to show the ${name.toLowerCase()} here. Make the window larger.`;
 	const what = `Not allowed yet: ${lines} more ${lines === 1 ? "line" : "lines"} of the ${name.toLowerCase()}.`;
 	if (left === 0)
 		return `${what} ${lines === 1 ? "It is" : "They are"} shown now.`;
@@ -453,10 +578,12 @@ function Fact({
 	name,
 	value,
 	full,
+	side,
 }: {
 	name: string;
 	value: string;
 	full?: string;
+	side: "bottom" | "left";
 }) {
 	return (
 		<>
@@ -469,6 +596,7 @@ function Fact({
 								<AgentText>{full}</AgentText>
 							</span>
 						}
+						side={side}
 						align="start"
 					>
 						{/* biome-ignore lint/a11y/noNoninteractiveTabindex: its tooltip has to be reached with the keyboard */}
@@ -488,7 +616,7 @@ function Fact({
 }
 
 /** A change to a file: its path, and then line by line what goes and what comes. The sign says it, never the tone alone. */
-function Difference({
+export function Difference({
 	path,
 	difference,
 }: {

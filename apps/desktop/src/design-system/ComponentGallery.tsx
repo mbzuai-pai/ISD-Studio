@@ -51,12 +51,15 @@ import {
 /** The gallery's own buttons: the kit's ordinary button, small. */
 const SMALL = growingButton({ size: "sm" });
 
-const agent = { kind: "agent", number: 1 } as const;
+const agent = { kind: "agent", number: 1, started: 2 } as const;
 const you = { kind: "user" } as const;
 const tool = { kind: "tool", name: "isd CLI" } as const;
 const job = { kind: "studio", detail: "job 14" } as const;
 const outside = { kind: "outside" } as const;
-const reported = { kind: "outside", reportedBy: 1 } as const;
+const reported = {
+	kind: "outside",
+	reportedBy: { number: 1, started: 2 },
+} as const;
 const unknownActor = { kind: "unknown" } as const;
 
 const peekRecord: PeekContent = {
@@ -238,7 +241,7 @@ function Marks() {
 				<span className="inline-flex items-center gap-1.5 text-sm">
 					rfam-pilot.csv{" "}
 					<HighlightBadge
-						actor={{ kind: "agent", number: 2, external: true }}
+						actor={{ kind: "agent", number: 2, started: 2, external: true }}
 						target="rfam-pilot.csv"
 					/>
 				</span>
@@ -420,7 +423,7 @@ function Chips() {
 					kind="mark"
 					label="RNA-004"
 					range="40–58"
-					actor={{ kind: "agent", number: 2, external: true }}
+					actor={{ kind: "agent", number: 2, started: 2, external: true }}
 					onActivate={opened("RNA-004:40–58")}
 					onRemove={() => undefined}
 				/>
@@ -1135,7 +1138,7 @@ const stopContent: ConfirmContent = {
 // A tab with unsaved edits is the one case with a third action: the choice has three outcomes and "Save and close" is neither
 // of the other two.
 const unsavedContentFor = (name: string, kind: ShownKind): ConfirmContent => ({
-	title: `Close ${name} without saving?`,
+	title: `Close ${name} with unsaved changes?`,
 	subject: { kind, name },
 	consequence: `${name} has edits you have not saved. Closing without saving loses them.`,
 	safeConsequence: "The tab stays open with your edits.",

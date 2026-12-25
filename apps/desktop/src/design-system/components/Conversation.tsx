@@ -4,10 +4,10 @@
 //
 // Who gives way in a short panel. The turns first, down to 120 px; then the composer, which becomes one row; and in the end
 // everything above the composer scrolls as one, as it does in a panel under 480 px. While a request waits its four answers are in
-// view whatever happens, and its command stands whole for as long as there is room: the turns give way down to 72 px, then the
-// agent's reason, the line under the answers, the composer, then the command, which scrolls, and in the end the turns altogether.
-// How things look in each case is CSS under `data-low`, `data-terse`, `data-one` and `data-away`, so that it can be tried and
-// measured before it is drawn, and nothing jumps.
+// view whatever happens, with the words under them, and its command stands whole for as long as there is room: the turns give way
+// down to 72 px, then the agent's reason, the composer, then the command, which scrolls, and in the end the turns altogether. How
+// things look in each case is CSS under `data-low`, `data-one` and `data-away`, so that it can be tried and measured before it is
+// drawn, and nothing jumps.
 //
 // What a request stands on does not move under the hand. How the panel gave way for a request stays as it is once its answers can
 // be given, until the person changes the size of the panel or answers.
@@ -30,7 +30,7 @@ import {
 import { growingButton } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { movedByKey } from "../navigation-key";
-import { PanelFit } from "./panelFit";
+import { PanelFit, tellHeights } from "./panelFit";
 
 /** The least height of the turns, alone and beside a request that waits; and what shows less than a line of them. */
 const TURNS = { alone: 120, withRequest: 72, none: 52 };
@@ -41,18 +41,18 @@ const FIELD_LOW = { fewest: 1, around: 12 };
 /** How a panel gives way to a request, in this order. */
 const WAYS = [
 	// The turns, and the agent's reason.
-	{ terse: false, low: false, tight: false, away: false },
-	// The line under the answers.
-	{ terse: true, low: false, tight: false, away: false },
+	{ low: false, tight: false, away: false },
 	// The composer.
-	{ terse: true, low: true, tight: false, away: false },
+	{ low: true, tight: false, away: false },
 	// The command.
-	{ terse: true, low: true, tight: true, away: false },
+	{ low: true, tight: true, away: false },
 	// What is left of the turns.
-	{ terse: true, low: true, tight: true, away: true },
+	{ low: true, tight: true, away: true },
 ] as const;
 /** So near to the end counts as the end. */
 const AT_END = 24;
+/** Three lines of what the agent says, with the room above and below them. */
+const FEW_LINES = 100;
 /** A group of the agent's actions, and what a person can be reading: the first of these in view keeps its place. */
 const GROUP = "[data-slot=activity-group]";
 const READ = [
@@ -65,6 +65,38 @@ const READ = [
 	"[data-slot=artifact-card]",
 	"[data-slot=turn-summary]",
 ].join(",");
+
+/**
+ * Where a card scrolls above its answers, what is in sight at first ends on something whole: the command, a fact, a line of the
+ * reason. What is left of the room goes to the command, and what a whole command does not need the card does not take.
+ */
+function endOnALine(card: HTMLElement) {
+	const body = card.querySelector<HTMLElement>("[data-card-body]");
+	if (!body) return;
+	body.style.removeProperty("--more");
+	/** What stands between the last part that is whole and the fold; nothing where all of it is in sight. */
+	const left = () => {
+		if (body.scrollHeight <= body.clientHeight + 1) return 0;
+		const top = body.getBoundingClientRect().top - body.scrollTop;
+		const ends = [
+			...body.querySelectorAll(
+				"[data-card-heading], [data-lines], [data-slot=hidden-characters], dd",
+			),
+		]
+			.map((part) => part.getBoundingClientRect().bottom - top)
+			.filter((end) => end <= body.clientHeight + 1);
+		return ends.length > 0
+			? Math.max(0, body.clientHeight - Math.max(...ends))
+			: body.clientHeight;
+	};
+	body.style.setProperty("--more", `${left()}px`);
+	// A little air, where there is some.
+	const over = left() - AIR;
+	if (over > 0)
+		card.style.maxHeight = `${Number.parseFloat(card.style.maxHeight) - over}px`;
+}
+/** Between the last line in sight and the line above the answers, in px. */
+const AIR = 2;
 
 export type ConversationProps = {
 	/** The turns, oldest first, or an empty state. */
@@ -162,10 +194,12 @@ export function Conversation({
 		const at = (what: Element) =>
 			what.getBoundingClientRect().top - el.getBoundingClientRect().top;
 		// A group that folds takes its time over it, and its rows are there until the end: they are gone from the moment it folds.
+		// The group's own line stays.
+		const folded =
+			group?.getAttribute("data-state") === "closed" &&
+			row.parentElement !== group;
 		const isThere =
-			row.isConnected &&
-			row.getClientRects().length > 0 &&
-			row.closest('[data-state="closed"]') === null;
+			row.isConnected && row.getClientRects().length > 0 && !folded;
 		if (isThere) {
 			const moved = at(row) - top;
 			if (Math.abs(moved) < 0.5) return;
@@ -205,9 +239,10 @@ export function Conversation({
 		/** The panel in one of its ways, and what is left for a request then. */
 		const take = (way: (typeof WAYS)[number]) => {
 			write.toggleAttribute("data-low", way.low);
-			card?.toggleAttribute("data-terse", way.terse);
 			card?.toggleAttribute("data-low", way.tight);
 			panel.toggleAttribute("data-away", way.away);
+			// How high its texts are, for this width and this form.
+			if (card) tellHeights(card);
 			return (
 				panel.clientHeight -
 				height(says.current) -
@@ -216,14 +251,13 @@ export function Conversation({
 		};
 		if (card) {
 			panel.toggleAttribute("data-one", false);
+			panel.toggleAttribute("data-tiny", false);
 			const shown = card.firstElementChild;
 			const size = `${panel.clientWidth} ${panel.clientHeight}`;
 			const was = given.current;
-			// Its answers can be given: what they stand on stays as it is.
-			const stands =
-				was?.card === shown &&
-				was?.size === size &&
-				!shown?.hasAttribute("data-settling");
+			// From when a request is there until it is answered, what its answers stand on stays as it is: only another size of the
+			// panel moves them. What comes and goes in the card takes its room from the command and the reason.
+			const stands = was?.card === shown && was?.size === size;
 			let way = stands && was ? was.way : 0;
 			// Measured without a limit nothing in it scrolls, and what was scrolled would be at its beginning again.
 			const scrolled = [...card.querySelectorAll("[role=group]")].map(
@@ -244,7 +278,13 @@ export function Conversation({
 				write.toggleAttribute("data-bare", true);
 				room = take(WAYS[way]);
 			}
+			// And in the lowest of all the panel's own header gives way, for the frame around this.
+			if (WAYS[way].away && room < height(shown?.lastElementChild)) {
+				panel.toggleAttribute("data-tiny", true);
+				room = take(WAYS[way]);
+			}
 			card.style.maxHeight = `${Math.max(0, room)}px`;
+			endOnALine(card);
 			for (const [el, top] of scrolled) el.scrollTop = top;
 			// A line of them that still has room is better than none.
 			if (WAYS[way].away)
@@ -252,6 +292,7 @@ export function Conversation({
 		} else {
 			given.current = null;
 			write.toggleAttribute("data-bare", false);
+			panel.toggleAttribute("data-tiny", false);
 			for (const way of short ? [2] : [0, 1, 2]) {
 				write.toggleAttribute("data-low", way > 0);
 				panel.toggleAttribute("data-one", way > 1);
@@ -310,6 +351,11 @@ export function Conversation({
 		const el = scroller();
 		return !el || newest() - el.scrollTop <= AT_END;
 	}, [scroller, newest]);
+	/** On three lines or fewer the button would lie on what there is to read. */
+	const isLow = useCallback(
+		() => (scroller()?.clientHeight ?? 0) < FEW_LINES,
+		[scroller],
+	);
 	const onScroll = () => {
 		const el = scroller();
 		if (!el) return;
@@ -342,7 +388,7 @@ export function Conversation({
 			return;
 		held.current = false;
 		onScroll();
-		setAway(!atEnd());
+		setAway(!atEnd() && !isLow());
 	};
 	const toLatest = () => {
 		held.current = false;
@@ -363,10 +409,10 @@ export function Conversation({
 	/** The button is there while the end is out of sight. It is not taken from under the person: it goes when focus has left it. */
 	const offerLatest = () => {
 		if (latestButton.current?.matches(":focus")) return;
-		setAway(!following.current && !atEnd());
+		setAway(!following.current && !atEnd() && !isLow());
 	};
 	// biome-ignore lint/correctness/useExhaustiveDependencies: whether the end is in view changes with what there is to read
-	useLayoutEffect(offerLatest, [behind, count, atEnd]);
+	useLayoutEffect(offerLatest, [behind, count, atEnd, isLow]);
 
 	return (
 		<div
@@ -439,7 +485,11 @@ export function Conversation({
 				)}
 				{request && (
 					<PanelFit.Provider value={fit}>
-						<div ref={asks} className="flex shrink-0 flex-col px-3 pb-2.5">
+						<div
+							ref={asks}
+							// Without the turns above it, room for the card's own edge.
+							className="flex shrink-0 flex-col px-3 pb-2.5 group-data-away/panel:pt-1"
+						>
 							{request}
 						</div>
 					</PanelFit.Provider>

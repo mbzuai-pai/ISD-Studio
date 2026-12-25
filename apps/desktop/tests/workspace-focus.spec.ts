@@ -530,7 +530,9 @@ test.describe("a control that goes leaves focus on its own region", () => {
 		});
 		await page.keyboard.press("Enter");
 		await afterTheLook(page);
-		expect(await seenFocus(page)).toEqual(["Stand-in session, needs you"]);
+		expect(await seenFocus(page)).toEqual([
+			"Agent 1 · Stand-in session, needs you",
+		]);
 	});
 
 	test("the window losing focus does not take it from the region", async ({

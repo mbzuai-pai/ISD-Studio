@@ -11,7 +11,7 @@ import {
 } from "@/components/ui/collapsible";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { AgentText, firstLine } from "./AgentText";
+import { AgentLine, AgentText, firstLine } from "./AgentText";
 import { DropdownMenu, type MenuEntry } from "./Menu";
 
 const smallButton = growingButton({ size: "sm" });
@@ -53,7 +53,13 @@ export function PersonMessage({
 			{held && (
 				<p className="text-xs text-quiet">Held · sent when this turn is done</p>
 			)}
-			<div className="whitespace-pre-wrap break-words [&_[data-slot=ref-chip]]:mx-px">
+			<div
+				className={cn(
+					"whitespace-pre-wrap break-words [&_[data-slot=ref-chip]]:mx-px",
+					// The bubble has nearly the ground of a chip: here a chip has the next one, or its room reads as an indent.
+					"[&_[data-slot=ref-chip]:not([data-agent])]:bg-fill-hover [&_[data-slot=ref-chip]:not([data-agent])_[data-slot=ref-chip-main]]:hover:bg-line-2",
+				)}
+			>
 				{children}
 			</div>
 			{state === "sending" && <p className="text-xs text-quiet">Sending…</p>}
@@ -163,21 +169,6 @@ export const withinLimits = (then: string, now: string) =>
 	then === now
 		? "Not asked: within this session's limits"
 		: `Not asked: within the limits this session had then (${then})`;
-
-const span = (seconds: number) => {
-	const min = Math.floor(seconds / 60);
-	return [
-		min > 0 && `${min} min`,
-		(seconds % 60 > 0 || min === 0) && `${seconds % 60} s`,
-	]
-		.filter(Boolean)
-		.join(" ");
-};
-/** How long a turn took: all of it first, and what of that was waiting for the person, if any was. */
-export const turnTime = (worked: number, waited: number) =>
-	waited > 0
-		? `${span(worked + waited)}: worked ${span(worked)}, waited for you ${span(waited)}`
-		: `Worked ${span(worked)}`;
 
 export type ActivityRowProps = {
 	/** The command as it was asked, whole and with its line breaks; or the path, or what was read. */
@@ -367,8 +358,15 @@ export function LiveLine({
 	inTurn = true,
 }: LiveLineProps) {
 	const words = {
-		running: action ? `Running: ${firstLine(action)}` : "Running",
-		waiting: "Waiting for your decision",
+		running: action ? (
+			<>
+				Running: <AgentLine>{action}</AgentLine>
+			</>
+		) : (
+			"Running"
+		),
+		// The time within the sentence: after it, it could be what is left.
+		waiting: `Waiting ${time ? `${time} ` : ""}for your decision`,
 		stopping: "Stopping…",
 	}[state];
 	return (
@@ -389,39 +387,18 @@ export function LiveLine({
 					state === "running" && "motion-safe:animate-pulse",
 				)}
 			/>
-			<span className="min-w-0 truncate">{words}</span>
+			<span className="min-w-0 truncate tabular-nums">{words}</span>
 			{output && state === "running" && (
 				<span className="min-w-0 flex-1 truncate font-mono text-xs text-quiet">
 					{firstLine(output)}
 				</span>
 			)}
-			{time && state !== "stopping" && (
+			{time && state === "running" && (
 				<span className="shrink-0 tabular-nums">· {time}</span>
 			)}
 			{requestWaiting && state === "running" && (
 				<span className="shrink-0 text-quiet">Request waiting</span>
 			)}
-		</p>
-	);
-}
-
-/** What became of a request: "You allowed this once · 07:11". Focus stays here after the last answer, and Enter does nothing. */
-export function AnswerRecord({
-	children,
-	last = false,
-}: {
-	children: ReactNode;
-	/** The newest one is where focus goes. */
-	last?: boolean;
-}) {
-	return (
-		<p
-			data-slot="answer-record"
-			data-agent-spot={last ? "answer" : undefined}
-			tabIndex={-1}
-			className="my-1 -ml-2 w-fit rounded-sm px-2 py-px text-sm text-quiet"
-		>
-			{children}
 		</p>
 	);
 }
@@ -485,8 +462,10 @@ export function ArtifactCard({
 }
 
 export type TurnSummaryProps = {
-	/** How it ended: "Done · 07:12", "Stopped by you · 07:12", "Failed: " and the runtime's error in its own words. */
+	/** How it ended, and when: "Done · 07:12", "Stopped by you · 07:12", "Failed · 07:12". */
 	ended: string;
+	/** Why, on a line of its own: a runtime's error in the runtime's words, however long they are. */
+	because?: string;
 	/** What is true of it since: "Undone by you · 14:20 · 2 of 2 steps". */
 	since?: string;
 	/** What changed, what ran, what was read and where that went, and how long it took. One line each. */
@@ -504,6 +483,7 @@ export type TurnSummaryProps = {
 
 export function TurnSummary({
 	ended,
+	because,
 	since,
 	lines,
 	onReview,
@@ -524,10 +504,15 @@ export function TurnSummary({
 				tabIndex={-1}
 				data-agent-spot={last ? "answer" : undefined}
 				data-card-heading
-				className="break-words text-base font-medium text-chalk"
+				className="text-base font-medium text-chalk"
 			>
-				<AgentText>{ended}</AgentText>
+				{ended}
 			</h4>
+			{because && (
+				<p className="break-words text-chalk">
+					<AgentText>{because}</AgentText>
+				</p>
+			)}
 			{since && <p className="text-base font-medium text-chalk">{since}</p>}
 			<ul className="mt-1 mb-2 grid gap-[3px]">
 				{lines.map(({ id, text }) => (

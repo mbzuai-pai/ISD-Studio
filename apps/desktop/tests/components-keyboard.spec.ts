@@ -1116,7 +1116,7 @@ test.describe("tab strip", () => {
 			.toMatchObject({ text: expect.stringContaining("RNA-001") });
 		await page.keyboard.press("Delete");
 		const dialog = page.getByRole("alertdialog", {
-			name: "Close RNA-001 without saving?",
+			name: "Close RNA-001 with unsaved changes?",
 		});
 		await expect(dialog).toBeVisible();
 		await page.keyboard.press("Tab");
@@ -1168,7 +1168,7 @@ test.describe("tab strip", () => {
 		await openGallery(page);
 		const tabs = strip(page);
 		const dialog = page.getByRole("alertdialog", {
-			name: "Close RNA-001 without saving?",
+			name: "Close RNA-001 with unsaved changes?",
 		});
 
 		// Delete: the question, with the safe choice focused; the tab is still there.

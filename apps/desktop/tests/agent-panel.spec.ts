@@ -210,11 +210,14 @@ test.describe("the tray", () => {
 		const offer = slot(page, "composer").getByRole("group", {
 			name: "New selection: RNA-004 Loop 2",
 		});
+		await expect(
+			offer.getByText("New selection:", { exact: true }),
+		).toBeVisible();
 		await expect(offer.getByRole("button")).toHaveText([
 			"Use RNA-004 Loop 2 instead",
-			"Add it too",
+			"Add it",
 		]);
-		await offer.getByRole("button", { name: "Add RNA-004 Loop 2 too" }).click();
+		await offer.getByRole("button", { name: "Add it: RNA-004 Loop 2" }).click();
 		await expect(chips(page)).toHaveText(["RNA-001:12", "RNA-004 Loop 2"]);
 		await expect(offer).toHaveCount(0);
 	});
@@ -261,8 +264,11 @@ test.describe("the tray", () => {
 		]);
 		await expect(chips(page)).toHaveCount(0);
 		await expect(slot(page, "offer")).toHaveText(["RNA-001 Stem 3"]);
-		await expect(slot(page, "offer")).toHaveAttribute(
-			"title",
+		// Why it is offered stands before it, for everybody.
+		await expect(slot(page, "offered")).toHaveText(
+			"Still selected:RNA-001 Stem 3",
+		);
+		await expect(slot(page, "offered")).toHaveAccessibleName(
 			"Still selected: RNA-001 Stem 3",
 		);
 		await slot(page, "offer").click();
@@ -551,7 +557,7 @@ test.describe("a request", () => {
 		const at = [once.x + once.width / 2, once.y + once.height / 2] as const;
 		await page.mouse.click(...at);
 		await expect(heading(page)).toHaveText(
-			"Next request: Agent (Codex) asks to run a command",
+			"Next request: Agent 1 (Codex) asks to run a command",
 		);
 		await expect(heading(page)).toBeFocused();
 		const all = answers(page).getByRole("button");
@@ -608,16 +614,21 @@ test.describe("a request", () => {
 		await button(page, "Deny…").click();
 		await page.keyboard.type("no network today");
 		await page.keyboard.press("Enter");
-		await expect(slot(page, "answer-record")).toHaveText(
-			/^You denied this · \d\d:\d\d: no network today$/,
+		const record = slot(page, "answer-record");
+		await expect(record).toHaveText(
+			/^You denied this · \d\d:\d\dpip install umap-learn==0\.5\.7$/,
 		);
 		// The same command once more: it says so, with what was said to it before.
 		await expect(heading(page)).toHaveText(
-			"Asked again: Agent (Codex) asks to run a command",
+			"Asked again: Agent 1 (Codex) asks to run a command",
 		);
 		await expect(heading(page)).toBeFocused();
 		await expect(slot(page, "request-card")).toContainText(
 			/You denied this at \d\d:\d\d: no network today/,
+		);
+		await record.getByRole("button").click();
+		await expect(record.locator("dl")).toContainText(
+			"Your reasonno network today",
 		);
 	});
 
@@ -733,8 +744,7 @@ test.describe("the panel's height", () => {
 				turns: one ? null : Math.round(q("[role=log]")?.clientHeight ?? 0),
 				noTurns: panel?.hasAttribute("data-away") ?? false,
 				composerLow: composer?.parentElement?.hasAttribute("data-low") ?? false,
-				underTheAnswers:
-					q("[data-slot=under-the-answers]")?.checkVisibility() ?? false,
+				underTheAnswers: q("[data-slot=under-the-answers]")?.clientHeight,
 				reason: Math.round((reason?.clientHeight ?? 0) / 20),
 				command: command
 					? command.scrollHeight - command.clientHeight <= 1
@@ -748,7 +758,7 @@ test.describe("the panel's height", () => {
 			};
 		});
 
-	test("what gives way to a request is in one order: the turns, its reason, the line under its answers, the composer, its command, and what is left of the turns", async ({
+	test("what gives way to a request is in one order: the turns, its reason, the composer, its command, and what is left of the turns; the place for words under its answers never does", async ({
 		page,
 	}) => {
 		await openShell(page, { width: 1360, height: 1300, requests: "long" });
@@ -771,23 +781,19 @@ test.describe("the panel's height", () => {
 					? "the command"
 					: is.composerLow
 						? "the composer"
-						: !is.underTheAnswers
-							? "the line under the answers"
-							: is.reason < 5
-								? "the reason"
-								: "the turns";
+						: is.reason < 5
+							? "the reason"
+							: "the turns";
 			if (steps.at(-1) !== step) steps.push(step);
 			// Each step has the ones before it, and until the last one the turns keep their least height.
 			if (step !== "the turns") expect(is.reason, at).toBeLessThan(8);
-			if (!["the turns", "the reason"].includes(step))
-				expect(is.underTheAnswers, at).toBe(false);
+			expect(is.underTheAnswers, at).toBe(32);
 			if (["the command", "no turns"].includes(step))
 				expect(is.composerLow, at).toBe(true);
 		}
 		expect(steps).toEqual([
 			"the turns",
 			"the reason",
-			"the line under the answers",
 			"the composer",
 			"the command",
 			"no turns",
@@ -963,6 +969,62 @@ test.describe("the turns", () => {
 		expect(Math.abs((await boxOf(line)).y - at)).toBeLessThanOrEqual(1);
 	});
 
+	test("Latest is not there while three lines or fewer of the turns are in view: it would lie on them", async ({
+		page,
+	}) => {
+		await openShell(page, { width: 1360, height: 900, requests: "long" });
+		const up = async () => {
+			const at = await boxOf(turns(page));
+			await page.mouse.move(at.x + 100, at.y + 30);
+			await page.mouse.wheel(0, -200);
+			await page.waitForTimeout(150);
+			return (await boxOf(turns(page))).height;
+		};
+		const seen = { some: 0, few: 0 };
+		for (const height of [1200, 1000, 900, 760]) {
+			await page.setViewportSize({ width: 1360, height });
+			await drawn(page);
+			const high = await up();
+			// Three lines of 20 px, with the room above and below them.
+			await expect(latest(page), `${high} px of turns`).toHaveCount(
+				high < 100 ? 0 : 1,
+			);
+			seen[high < 100 ? "few" : "some"]++;
+		}
+		expect(seen.some).toBeGreaterThan(0);
+		expect(seen.few).toBeGreaterThan(0);
+	});
+
+	for (const theme of THEMES)
+		test(`a chip in a message that was sent differs from the bubble it lies in, ${theme}`, async ({
+			page,
+		}) => {
+			await openShell(page, { ...WIDE, agent: "finished", theme });
+			const bubble = slot(page, "person-message").last();
+			const tone = (at: Locator) =>
+				at.evaluate((el) => {
+					// The colour as it is drawn, whatever lies under one that lets it through.
+					const canvas = document.createElement("canvas");
+					canvas.width = canvas.height = 1;
+					const on = canvas.getContext("2d") as CanvasRenderingContext2D;
+					const under: string[] = [];
+					for (let up: Element | null = el; up; up = up.parentElement)
+						under.unshift(getComputedStyle(up).backgroundColor);
+					for (const colour of under) {
+						on.fillStyle = colour;
+						on.fillRect(0, 0, 1, 1);
+					}
+					return [...on.getImageData(0, 0, 1, 1).data].slice(0, 3);
+				});
+			const chip = bubble.locator("[data-slot=ref-chip]").first();
+			const words = chip.locator("xpath=..");
+			const [a, b] = [await tone(chip), await tone(words)];
+			expect(
+				Math.max(...a.map((n, i) => Math.abs(n - b[i]))),
+				`${a} on ${b}`,
+			).toBeGreaterThanOrEqual(6);
+		});
+
 	test("a press on a line of the turns stops it too: what comes then is counted, and the line keeps its place", async ({
 		page,
 	}) => {
@@ -975,7 +1037,8 @@ test.describe("the turns", () => {
 		// The group has opened downwards, and the end is out of sight: that is said before anything has come.
 		await expect(latest(page)).toHaveText("Latest");
 		await page.evaluate(() => window.shellDev?.end("failed"));
-		await expect(latest(page)).toHaveText("Latest · 1 new");
+		// The command that ran then, and the end of the turn.
+		await expect(latest(page)).toHaveText("Latest · 2 new");
 		await settle(page);
 		expect(Math.abs((await boxOf(pressed)).y - at)).toBeLessThanOrEqual(1);
 	});
@@ -1097,9 +1160,9 @@ test.describe("the turns", () => {
 		page,
 	}) => {
 		await openShell(page, { ...WIDE, agent: "failed" });
-		await expect(slot(page, "turn-summary").last()).toContainText(
-			"Failed: stream disconnected before completion · ",
-		);
+		await expect(
+			slot(page, "turn-summary").last().getByRole("heading"),
+		).toHaveText("Failed · 07:12");
 		// The turn before; one with a failure after which it went on; and the last thing that it did.
 		await expect(line(page, 0)).toHaveAttribute("aria-expanded", "false");
 		await expect(line(page, 1)).toContainText("1 failed");
@@ -1183,15 +1246,20 @@ test.describe("the first message", () => {
 		await expect(notice).toHaveCount(0);
 	});
 
-	test("with No limits it says once what the agent may do, and there is nothing more to open", async ({
+	test("with No limits all that the agent may do stands open", async ({
 		page,
 	}) => {
 		await openShell(page, { ...WIDE, agent: "idle", limits: "none" });
 		const notice = slot(page, "first-message-notice");
-		await expect(notice).toHaveText(
-			"What you send, and what the agent reads, goes to OpenAI through your ChatGPT sign-in. Nothing is confined and nothing asks: the agent can do whatever your account can.",
+		await expect(notice).toContainText(
+			"goes to OpenAI through your ChatGPT sign-in. Nothing is confined, and no command asks. Only Studio's own tools ask before they replace or remove your work.",
 		);
-		await expect(notice.getByRole("button")).toHaveCount(0);
+		await expect(
+			notice.getByRole("button", { name: "All it can do without asking" }),
+		).toHaveAttribute("aria-expanded", "true");
+		await expect(
+			notice.getByText("Nothing is confined: the agent's commands can do"),
+		).toBeVisible();
 	});
 });
 

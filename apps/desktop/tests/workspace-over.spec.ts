@@ -216,7 +216,7 @@ test.describe("a key that leads to a place to type closes the sheet that would h
 			await page.keyboard.press(`${MOD}+B`);
 			await settle(page);
 			await region(page, "sidebar")
-				.getByRole("button", { name: "Stand-in session, needs you" })
+				.getByRole("button", { name: "Agent 1 · Stand-in session, needs you" })
 				.focus();
 			await page.keyboard.press(`${MOD}+${key}`);
 			await expect(field(page)).toBeFocused();
@@ -239,7 +239,7 @@ test.describe("a key that leads to a place to type closes the sheet that would h
 		await page.keyboard.press(`${MOD}+B`);
 		await settle(page);
 		const row = region(page, "sidebar").getByRole("button", {
-			name: "Stand-in session, needs you",
+			name: "Agent 1 · Stand-in session, needs you",
 		});
 		await row.focus();
 		await page.keyboard.press(`${MOD}+J`);

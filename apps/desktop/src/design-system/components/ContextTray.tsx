@@ -86,7 +86,7 @@ export function ViewChip({ on, onChange, tabs, note }: ViewChipProps) {
 
 export type Offer = {
 	id: string;
-	/** What the button does, with what is offered: "RNA-001 Stem 3", "Use RNA-001:12 instead", "Add it too". */
+	/** What the button does, with what is offered: "RNA-001 Stem 3", "Use RNA-001:12 instead", "Add it". */
 	label: string;
 	/** Its name for assistive technology where the label says too little: "Add RNA-001:12 too". */
 	name?: string;
@@ -95,13 +95,21 @@ export type Offer = {
 	onSelect: () => void;
 };
 
+/** Something that is not in the message: why it is offered, in sight, and what can be done with it. */
+export type Offered = {
+	id: string;
+	/** "New selection", "Still selected", "Taken out". */
+	why: string;
+	/** What it is: "RNA-001:12". */
+	what: string;
+	offers: readonly Offer[];
+};
+
 export type ContextTrayProps = {
 	view?: ViewChipProps;
 	chips: (RefChipProps & { id: string })[];
 	onRemove: (id: string) => void;
-	/** Why something is offered: "New selection", "Still selected". */
-	offered?: string;
-	offers?: readonly Offer[];
+	offered?: readonly Offered[];
 	/** How many rows of chips show before "+3 more": two, and one while a request waits or the panel is low. */
 	rows?: number;
 	className?: string;
@@ -111,8 +119,7 @@ export function ContextTray({
 	view,
 	chips,
 	onRemove,
-	offered = "Offered",
-	offers = [],
+	offered = [],
 	rows = 2,
 	className,
 }: ContextTrayProps) {
@@ -125,26 +132,32 @@ export function ContextTray({
 			rows={rows}
 			before={view && <ViewChip {...view} />}
 			after={
-				offers.length > 0 && (
-					// biome-ignore lint/a11y/useSemanticElements: a fieldset would head the group with a legend that nobody should see
-					<span
-						role="group"
-						aria-label={offered}
-						className="inline-flex max-w-full flex-wrap gap-1"
-					>
-						{offers.map(({ id, label, name, adds, onSelect }) => (
-							<button
+				offered.length > 0 && (
+					<span className="inline-flex max-w-full flex-wrap gap-x-2.5 gap-y-1">
+						{offered.map(({ id, why, what, offers }) => (
+							// biome-ignore lint/a11y/useSemanticElements: a fieldset would head the group with a legend that nobody should see
+							<span
 								key={id}
-								type="button"
-								data-slot="offer"
-								aria-label={name}
-								title={offered}
-								onClick={onSelect}
-								className="inline-flex min-h-[26px] min-w-0 items-center gap-1 rounded-md pr-2.25 pl-1.75 text-sm text-word-2 shadow-[inset_0_0_0_1px_var(--line-2)] hover:bg-fill hover:text-chalk forced-colors:border"
+								role="group"
+								aria-label={`${why}: ${what}`}
+								data-slot="offered"
+								className="inline-flex max-w-full flex-wrap items-center gap-1"
 							>
-								{adds && <Plus aria-hidden className="size-3 shrink-0" />}
-								<span className="truncate">{label}</span>
-							</button>
+								<span className="text-sm text-quiet">{why}:</span>
+								{offers.map(({ id, label, name, adds, onSelect }) => (
+									<button
+										key={id}
+										type="button"
+										data-slot="offer"
+										aria-label={name}
+										onClick={onSelect}
+										className="inline-flex min-h-[26px] min-w-0 items-center gap-1 rounded-md pr-2.25 pl-1.75 text-sm text-word-2 shadow-[inset_0_0_0_1px_var(--line-2)] hover:bg-fill hover:text-chalk forced-colors:border"
+									>
+										{adds && <Plus aria-hidden className="size-3 shrink-0" />}
+										<span className="truncate">{label}</span>
+									</button>
+								))}
+							</span>
 						))}
 					</span>
 				)

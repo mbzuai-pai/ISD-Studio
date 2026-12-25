@@ -14,7 +14,11 @@ import {
 } from "lucide-react";
 import { createContext, useContext, useMemo, useState } from "react";
 import { growingButton } from "@/components/ui/button";
-import { TabStrip } from "@/design-system/components";
+import {
+	agentName,
+	type ShownSession,
+	TabStrip,
+} from "@/design-system/components";
 import { ConfirmDialog } from "@/design-system/components/ConfirmDialog";
 import { cn } from "@/lib/utils";
 import { CanvasTitleRow, useShell, ViewerBody } from "../context";
@@ -194,16 +198,21 @@ function useOpening() {
 	});
 }
 
+/** A session's own name, with what it is called before it where the project has more than one. */
+const sessionTitle = (session: ShownSession, name: string) =>
+	session.started > 1 ? `${agentName(session)} · ${name}` : name;
+
 function SessionsStandIn() {
-	const { agent } = useStandIns();
+	const { agent, session } = useStandIns();
 	const { openAgentAt } = useShell();
+	const { started } = session;
 	return (
 		<SidebarList
 			label="Sessions"
 			items={[
 				{
 					id: "session-1",
-					name: "Stand-in session",
+					name: sessionTitle({ number: 1, started }, "Stand-in session"),
 					icon: Sparkles,
 					current: "in the panel",
 					state:
@@ -218,15 +227,22 @@ function SessionsStandIn() {
 						openAgentAt("composer");
 					},
 				},
-				{
-					id: "session-2",
-					name: "Another stand-in session with a long name",
-					icon: Sparkles,
-					value: "1 d",
-					description: "Last used on 24 December 2026",
-					menu: rowMenu("session"),
-					onSelect: leadsOut("Session", "the other session opens here"),
-				},
+				...(started > 1
+					? [
+							{
+								id: "session-2",
+								name: sessionTitle(
+									{ number: 2, started },
+									"Another session with a long name",
+								),
+								icon: Sparkles,
+								value: "1 d",
+								description: "Last used on 24 December 2026",
+								menu: rowMenu("session"),
+								onSelect: leadsOut("Session", "the other session opens here"),
+							},
+						]
+					: []),
 			]}
 		/>
 	);
@@ -329,13 +345,16 @@ function ToolsStandIn() {
 
 /** The session's name, which opens the list of sessions. */
 function SessionHead() {
+	const { started } = useStandIns().session;
 	return (
 		<button
 			type="button"
 			onClick={leadsOut("Sessions", "the list of sessions opens here")}
 			className="focus-inside flex min-h-8 min-w-0 items-center rounded-md px-2 text-base font-medium hover:bg-fill"
 		>
-			<span className="truncate">Stand-in session</span>
+			<span className="truncate">
+				{sessionTitle({ number: 1, started }, "Stand-in session")}
+			</span>
 		</button>
 	);
 }

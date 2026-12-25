@@ -4,13 +4,16 @@
 
 export { AgentText, agentWords, firstLine } from "./AgentText";
 export { useAnnouncer } from "./Announcer";
+export { AnswerRecord, type AnswerRecordProps } from "./AnswerRecord";
 export {
 	ActorGlyph,
 	ActorLabel,
 	actorLabel,
 	actorTextClass,
+	agentName,
 	isAgentTone,
 	type ShownActor,
+	type ShownSession,
 } from "./actors";
 export {
 	Composer,
@@ -36,6 +39,7 @@ export {
 	ContextTray,
 	type ContextTrayProps,
 	type Offer,
+	type Offered,
 	ViewChip,
 	type ViewChipProps,
 } from "./ContextTray";
@@ -55,6 +59,11 @@ export {
 	ListRows,
 	type ListRowsProps,
 } from "./ListRow";
+export {
+	type LimitsId,
+	type LimitsInForce,
+	limitsInForce,
+} from "./limitsInForce";
 export {
 	ContextMenu,
 	type ContextMenuProps,
@@ -126,7 +135,6 @@ export {
 	type ActivityState,
 	AgentTurn,
 	type AgentTurnProps,
-	AnswerRecord,
 	ArtifactCard,
 	type ArtifactCardProps,
 	EmptyConversation,
@@ -138,8 +146,8 @@ export {
 	Prose,
 	TurnSummary,
 	type TurnSummaryProps,
-	turnTime,
 	WithdrawnMessage,
 	withinLimits,
 } from "./Turns";
+export { type TurnRecord, turnLines, turnTime } from "./turnLines";
 export { useDelayedFlag } from "./useDelayedFlag";

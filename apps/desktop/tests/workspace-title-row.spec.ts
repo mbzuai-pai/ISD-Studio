@@ -159,7 +159,7 @@ test.describe("the agent's state, while its panel is closed", () => {
 	const state = (page: Page) => slot(page, "agent-state");
 
 	for (const [agent, words, spot] of [
-		["needs-you", "Agent needs you", "Agent (Codex) asks to run a command"],
+		["needs-you", "Agent needs you", "Agent 1 (Codex) asks to run a command"],
 		["working", "Agent working", "Running: python analysis/embed.py· 0:12"],
 		["finished", "Agent finished", "Done · 07:12"],
 	] as const)

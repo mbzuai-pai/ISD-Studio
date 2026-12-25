@@ -64,10 +64,14 @@ test.describe("sections", () => {
 			"aria-expanded",
 			"false",
 		);
-		await expect(row(page, "Stand-in session, needs you")).toBeHidden();
+		await expect(
+			row(page, "Agent 1 · Stand-in session, needs you"),
+		).toBeHidden();
 		expect((await box(data)).y).toBe(before - 64);
 		await page.keyboard.press("Enter");
-		await expect(row(page, "Stand-in session, needs you")).toBeVisible();
+		await expect(
+			row(page, "Agent 1 · Stand-in session, needs you"),
+		).toBeVisible();
 		expect((await box(data)).y).toBe(before);
 	});
 
@@ -121,14 +125,14 @@ test.describe("rows", () => {
 	test("the arrows go through the rows of every open section, Home and End to the first and the last", async ({
 		page,
 	}) => {
-		await row(page, "Stand-in session, needs you").focus();
+		await row(page, "Agent 1 · Stand-in session, needs you").focus();
 		await page.keyboard.press("ArrowDown");
 		await page.keyboard.press("ArrowDown");
 		// Over the heading of Data to its first row.
 		await expect(row(page, "A folder")).toBeFocused();
 		await page.keyboard.press("ArrowUp");
 		await expect(
-			row(page, "Another stand-in session with a long name, 1 d"),
+			row(page, "Agent 2 · Another session with a long name, 1 d"),
 		).toBeFocused();
 		await page.keyboard.press("End");
 		const last = section(page, "Files").getByRole("listitem").last();
@@ -136,10 +140,12 @@ test.describe("rows", () => {
 		await page.keyboard.press("ArrowDown");
 		await expect(last.getByRole("button").first()).toBeFocused();
 		await page.keyboard.press("Home");
-		await expect(row(page, "Stand-in session, needs you")).toBeFocused();
+		await expect(
+			row(page, "Agent 1 · Stand-in session, needs you"),
+		).toBeFocused();
 		// A section that is folded is passed by.
 		await heading(page, "Data").click();
-		await row(page, "Stand-in session, needs you").focus();
+		await row(page, "Agent 1 · Stand-in session, needs you").focus();
 		await page.keyboard.press("ArrowDown");
 		await page.keyboard.press("ArrowDown");
 		await expect(
@@ -240,7 +246,7 @@ test.describe("rows", () => {
 					}),
 				);
 		expect(await washed()).toEqual([
-			"Stand-in session, needs you: wash",
+			"Agent 1 · Stand-in session, needs you: wash",
 			"Stand-in viewer, 72 nt, in view: wash",
 		]);
 		await expect(
@@ -250,7 +256,7 @@ test.describe("rows", () => {
 		).toHaveText("in view");
 		await row(page, "Resource 2, 26 nt").click();
 		expect(await washed()).toEqual([
-			"Stand-in session, needs you: wash",
+			"Agent 1 · Stand-in session, needs you: wash",
 			"Resource 2, 26 nt, in view: wash",
 		]);
 	});
@@ -258,7 +264,7 @@ test.describe("rows", () => {
 	test("the value gives way to the name; a name that is still cut is whole in a tooltip, by the pointer and by a key, and one that is whole has none", async ({
 		page,
 	}) => {
-		const long = row(page, "Another stand-in session with a long name, 1 d");
+		const long = row(page, "Agent 2 · Another session with a long name, 1 d");
 		const tip = page.locator('[data-slot="tooltip-content"]');
 		const seen = (at: typeof long) =>
 			at.locator("[data-slot=row-value]").evaluate((el) => {
@@ -275,15 +281,15 @@ test.describe("rows", () => {
 			"Last used on 24 December 2026",
 		);
 		await long.hover();
-		await expect(tip).toHaveText("Another stand-in session with a long name");
+		await expect(tip).toHaveText("Agent 2 · Another session with a long name");
 		await page.mouse.move(700, 400, { steps: 8 });
 		await expect(tip).toHaveCount(0);
 		await row(page, "Resource 2, 26 nt").hover();
 		await page.waitForTimeout(700);
 		await expect(tip).toHaveCount(0);
-		await row(page, "Stand-in session, needs you").focus();
+		await row(page, "Agent 1 · Stand-in session, needs you").focus();
 		await page.keyboard.press("ArrowDown");
-		await expect(tip).toHaveText("Another stand-in session with a long name");
+		await expect(tip).toHaveText("Agent 2 · Another session with a long name");
 		await page.keyboard.press("ArrowDown");
 		await expect(tip).toHaveCount(0);
 		// Where there is room for both, both are there.
@@ -322,12 +328,16 @@ test.describe("rows", () => {
 		page,
 	}) => {
 		await expect(
-			row(page, "Stand-in session, needs you").locator("[data-slot=row-state]"),
+			row(page, "Agent 1 · Stand-in session, needs you").locator(
+				"[data-slot=row-state]",
+			),
 		).toHaveText("Needs you");
 		await openShell(page, { width: 1360, height: 860, agent: "working" });
-		await expect(row(page, "Stand-in session, working")).toBeVisible();
+		await expect(
+			row(page, "Agent 1 · Stand-in session, working"),
+		).toBeVisible();
 		await openShell(page, { width: 1360, height: 860, agent: "idle" });
-		await expect(row(page, "Stand-in session")).toBeVisible();
+		await expect(row(page, "Agent 1 · Stand-in session")).toBeVisible();
 	});
 });
 

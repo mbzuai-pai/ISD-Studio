@@ -40,6 +40,8 @@ import { type PermissionListProps, PermissionPopover } from "./Permissions";
 const keepCaret = (event: MouseEvent) => event.preventDefault();
 
 const STOP_KEY = "Mod+.";
+/** The shell's key for the request that waits. */
+const REQUEST_KEY = "Mod+Shift+R";
 
 /** A round control of the card's last row, 32 px. */
 const round =
@@ -690,16 +692,22 @@ export function ComposerStrip({
 						{waiting ? <span className="text-agent">{waiting}</span> : live}
 					</div>
 					{waiting && onShow && (
-						<button
-							type="button"
-							// `F6` stops here before it stops at the field.
-							data-shows-request
-							onClick={onShow}
-							// Its word ends on the inset that the line starts on.
-							className={cn(growingButton({ size: "sm" }), "-mr-1.5")}
+						<Tooltip
+							content="Go to the request"
+							shortcut={<Kbd>{formatShortcut(REQUEST_KEY)}</Kbd>}
 						>
-							Show
-						</button>
+							<button
+								type="button"
+								// `F6` stops here before it stops at the field.
+								data-shows-request
+								aria-keyshortcuts={platformKeys(REQUEST_KEY)}
+								onClick={onShow}
+								// Its word ends on the inset that the line starts on.
+								className={cn(growingButton({ size: "sm" }), "-mr-1.5")}
+							>
+								Show
+							</button>
+						</Tooltip>
 					)}
 				</div>
 			)}

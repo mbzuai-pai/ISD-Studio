@@ -1,11 +1,13 @@
 // The agent panel's parts in the gallery (`/?components`): the message, its context, the turns and a request. Each stands in its
 // states at the panel's own width; the words are those of the workspace's interaction document. In `/?shell` they work together.
 import { type ReactNode, useState } from "react";
+import { growingButton } from "@/components/ui/button";
 import {
 	ActivityGroup,
 	type ActivityRowProps,
 	AgentTurn,
 	AnswerRecord,
+	type AnswerRecordProps,
 	ArtifactCard,
 	Composer,
 	type ComposerPreset,
@@ -16,6 +18,7 @@ import {
 	EmptyConversation,
 	FirstMessageNotice,
 	LiveLine,
+	limitsInForce,
 	type MenuEntry,
 	MessageField,
 	PermissionList,
@@ -24,7 +27,7 @@ import {
 	RefChip,
 	RequestCard,
 	TurnSummary,
-	turnTime,
+	turnLines,
 	WithdrawnMessage,
 	withinLimits,
 } from "./components";
@@ -32,7 +35,9 @@ import { Row, Section } from "./GalleryParts";
 
 const PROJECT = "Work in this project";
 const NO_LIMITS =
-	"Nothing is confined and nothing asks: the agent can do whatever your account can.";
+	"Nothing is confined, and no command asks. Only Studio's own tools ask before they replace or remove your work.";
+const NO_LIMITS_AT_ALL =
+	"Nothing is confined: the agent's commands can do whatever your account can, and none of them asks. Studio's own tools still ask before they replace or remove something of yours, and before they write outside the project folder. A command can do all of that without asking.";
 const nothing = () => {};
 
 /** The agent panel's own width, or the gallery's where that is less. */
@@ -85,13 +90,31 @@ const model = {
 	] satisfies MenuEntry[],
 };
 
+/** A request as its card had it. */
+const install: AnswerRecordProps["asked"] = {
+	subject: "pip install umap-learn==0.5.7",
+	facts: [
+		{
+			name: "Needs",
+			value:
+				"to run without the limits of “Work in this project”. This one command can then change any file and use the network.",
+		},
+		{
+			name: "Runs in",
+			value: "the project folder",
+			full: "/data/riboswitch-study",
+		},
+	],
+	reason: "UMAP is not installed.",
+};
+
 const TABS = ["RNA-001", "riboswitch-set.csv", "analysis.py"];
 
 /** The tray with a view chip that can be switched, and chips that can be taken away. */
 function Tray({
 	chips: first,
 	...rest
-}: Pick<ContextTrayProps, "chips" | "offered" | "offers" | "rows">) {
+}: Pick<ContextTrayProps, "chips" | "offered" | "rows">) {
 	const [on, setOn] = useState(true);
 	const [chips, setChips] = useState(first);
 	return (
@@ -226,19 +249,39 @@ function Trays() {
 				<AtPanelWidth>
 					<Tray
 						chips={[{ id: "stem", kind: "region", label: "RNA-001 Stem 3" }]}
-						offered="New selection: RNA-001:12"
-						offers={[
+						offered={[
 							{
-								id: "use",
-								label: "Use RNA-001:12 instead",
-								onSelect: nothing,
+								id: "back",
+								why: "Taken out",
+								what: "Figure-2",
+								offers: [
+									{
+										id: "back",
+										label: "Figure-2",
+										name: "Add Figure-2 again",
+										adds: true,
+										onSelect: nothing,
+									},
+								],
 							},
 							{
-								id: "add",
-								label: "Add it too",
-								name: "Add RNA-001:12 too",
-								adds: true,
-								onSelect: nothing,
+								id: "selection",
+								why: "New selection",
+								what: "RNA-001:12",
+								offers: [
+									{
+										id: "use",
+										label: "Use RNA-001:12 instead",
+										onSelect: nothing,
+									},
+									{
+										id: "add",
+										label: "Add it",
+										name: "Add RNA-001:12 too",
+										adds: true,
+										onSelect: nothing,
+									},
+								],
 							},
 						]}
 					/>
@@ -286,7 +329,7 @@ function Notices() {
 					<FirstMessageNotice
 						where="What you send, and what the agent reads, goes to OpenAI through your OpenAI API key."
 						may={NO_LIMITS}
-						all={[NO_LIMITS]}
+						all={[NO_LIMITS_AT_ALL]}
 						startsOpen
 					/>
 				</AtPanelWidth>
@@ -452,30 +495,72 @@ function Turns() {
 								column <code>stem_3</code> says so.
 							</p>
 						</Prose>
-						<AnswerRecord>You allowed this once · 07:12</AnswerRecord>
+						<AnswerRecord
+							said="You allowed this once · 07:12"
+							asked={install}
+						/>
 						<ArtifactCard
 							name="Figure-2"
 							version="v2"
-							made="Changed by Agent"
+							made="Changed by Agent 1"
 							thumbnail={thumbnail}
 							onOpen={nothing}
 						/>
 						<TurnSummary
 							ended="Done · 07:12"
 							since="Undone by you · 14:20 · 2 of 2 steps"
-							lines={[
-								{ id: "changed", text: "Changed Figure-2 v1 → v2" },
-								{ id: "ran", text: "Ran 2 commands, 1 failed" },
-								{
-									id: "read",
-									text: "Read 2 items: riboswitch-set.csv (412 records), your view. They went to OpenAI.",
-								},
-								{ id: "time", text: turnTime(72, 40) },
-							]}
+							lines={turnLines({
+								acts: [
+									{ what: "command", became: "failed" },
+									{ what: "command", became: "done", unlimited: true },
+								],
+								changed: [{ name: "Figure-2", from: "v1", to: "v2" }],
+								read: ["riboswitch-set.csv (412 records)", "your view"],
+								to: "OpenAI",
+								worked: 72,
+								waited: 40,
+							})}
 							onReview={nothing}
 							onRedo={nothing}
 						/>
 					</AgentTurn>
+				</AtPanelWidth>
+			</Row>
+			<Row label="What became of a request: the line names it and opens to it">
+				<AtPanelWidth>
+					<AnswerRecord
+						said="You denied this · 07:12"
+						asked={install}
+						why="Keep everything inside the project"
+					/>
+					<AnswerRecord
+						said="You allowed this for the session · 07:13"
+						asked={install}
+					/>
+					<AnswerRecord
+						said="You allowed this once · 07:13"
+						asked={{
+							change: {
+								path: "analysis/embed.py",
+								difference:
+									'-reducer = PCA(n_components=2)\n+reducer = UMAP(n_neighbors=15, metric="jaccard")',
+							},
+							facts: [{ name: "Runs in", value: "the project folder" }],
+						}}
+					/>
+					<AnswerRecord
+						said="Withdrawn: the agent no longer needs an answer · 07:14"
+						asked={install}
+					/>
+					<AnswerRecord
+						said="Closed: the turn ended before you answered · 07:15"
+						asked={install}
+					/>
+					<AnswerRecord
+						said="You took back your approval of"
+						saidAfter="· 21:52"
+						asked={install}
+					/>
 				</AtPanelWidth>
 			</Row>
 			<Row label="A turn that ended as Failed: its last group with a failure stands open">
@@ -487,11 +572,19 @@ function Turns() {
 							endedTheTurn
 						/>
 						<TurnSummary
-							ended="Failed: stream disconnected before completion · 07:15"
-							lines={[
-								{ id: "none", text: "This turn changed nothing" },
-								{ id: "time", text: turnTime(24, 0) },
-							]}
+							ended="Failed · 07:15"
+							because="stream disconnected before completion"
+							lines={turnLines({
+								acts: [
+									{ what: "command", became: "failed" },
+									{ what: "command", became: "denied" },
+								],
+								changed: [],
+								read: ["riboswitch-set.csv (412 records)", "your view"],
+								to: "OpenAI",
+								worked: 24,
+								waited: 0,
+							})}
 							onRetry={nothing}
 							onReview={nothing}
 						/>
@@ -522,7 +615,7 @@ function Turns() {
 // --- A request, and all of it together ---------------------------------------------------------------------------------
 
 const WITHOUT_LIMITS =
-	"to run without this session's limits: it can change any file and use the network";
+	"to run without the limits of “Work in this project”. This one command can then change any file and use the network.";
 const FOLDER = "/data/riboswitch-study";
 const REASON =
 	"The first run stopped after 200 of 412 records, because the temporary folder of this session was full. I will write the intermediate distances to a folder outside the project this time and remove them when the figure is done. The figure itself goes where you asked for it. If you would rather keep everything inside the project, deny this and I will work on half of the records at a time, which takes about three times as long.";
@@ -535,7 +628,7 @@ function Requests() {
 				<AtPanelWidth>
 					<RequestCard
 						id="long"
-						title="Agent (Codex) asks to run a command"
+						title="Agent 1 (Codex) asks to run a command"
 						place={{ at: 1, of: 2, onPrevious: nothing, onNext: nothing }}
 						subject="python analysis/embed.py --metric cosine --seed 20"
 						facts={[
@@ -543,7 +636,11 @@ function Requests() {
 							{ name: "Runs in", value: "the project folder", full: FOLDER },
 						]}
 						reason={REASON}
-						scope="“For this session”: exactly this command, each time without this session's limits, until the session ends or you revoke it."
+						scope={[
+							"“For this session”: exactly this command, each time without this session's limits, until the session ends or you revoke it.",
+							"“For this session”: exactly this command, without limits, until the session ends or you revoke it.",
+							"“For this session”: exactly this command, without limits, until it ends or you revoke it.",
+						]}
 						onAnswer={(answer) => setSaid(answer)}
 					/>
 				</AtPanelWidth>
@@ -552,7 +649,7 @@ function Requests() {
 				<AtPanelWidth>
 					<RequestCard
 						id="again"
-						title="Agent (Codex) asks to install a package"
+						title="Agent 1 (Codex) asks to install a package"
 						after="again"
 						subject="pip install umap-learn==0.5.7"
 						facts={[{ name: "Needs", value: WITHOUT_LIMITS }]}
@@ -568,7 +665,7 @@ function Requests() {
 				<AtPanelWidth>
 					<RequestCard
 						id="change"
-						title="Agent (Codex) asks to change a file"
+						title="Agent 1 (Codex) asks to change a file"
 						change={{
 							path: "/data/shared/families.csv",
 							difference:
@@ -614,7 +711,7 @@ function Conversations() {
 						request={
 							<RequestCard
 								id="pip"
-								title="Agent (Codex) asks to install a package"
+								title="Agent 1 (Codex) asks to install a package"
 								subject="pip install umap-learn==0.5.7"
 								facts={[
 									{ name: "Needs", value: WITHOUT_LIMITS },
@@ -669,20 +766,25 @@ function Permissions() {
 			when: "07:14",
 		},
 	]);
+	const [limits, setLimits] = useState<"project" | "read-only">("project");
+	const { says = "", approvalMark } = limitsInForce(limits, approved.length);
 	return (
 		<Section title="Permissions of a session">
 			<Row label="What it may do without asking, each approval with Revoke, and what the agent can reach">
 				<div className="floating w-full max-w-[380px] rounded-xl px-4 py-3.5 shadow-pop">
 					<PermissionList
 						limits={{
-							label: PROJECT,
+							label: limits === "project" ? PROJECT : "Read only",
 							says: [
-								"The agent reads, writes and runs commands inside the project folder without asking. It asks before writing anywhere else.",
-								"Its commands cannot use the network.",
+								limits === "project"
+									? "The agent reads, writes and runs commands inside the project folder without asking. It asks before writing anywhere else."
+									: "The agent reads files and runs commands, which cannot change files. It asks nothing: what it may not do is refused.",
+								says,
 							],
 						}}
 						approved={approved.map((one) => ({
 							...one,
+							mark: approvalMark,
 							id: one.command,
 							covers:
 								"Exactly this command, started in the project folder, each time without this session's limits.",
@@ -702,6 +804,15 @@ function Permissions() {
 						]}
 					/>
 				</div>
+				<button
+					type="button"
+					className={growingButton({ size: "sm" })}
+					onClick={() =>
+						setLimits(limits === "project" ? "read-only" : "project")
+					}
+				>
+					{limits === "project" ? "Read only" : PROJECT}
+				</button>
 			</Row>
 		</Section>
 	);

@@ -166,7 +166,7 @@ export function UnseenMark({
 
 /** What the badge says: "Agent 1 points here". With the sparkle alone the three readers took "Agent 1" for "the agent is working on this now". */
 const pointsHereWords = (actor: Extract<ShownActor, { kind: "agent" }>) =>
-	`${agentName(actor.number)} points here`;
+	`${agentName(actor)} points here`;
 
 /** The badge's words as a name begins with them: "Agent 1 points here", "Agent 2 points here (external)". */
 export const pointsHere = (actor: Extract<ShownActor, { kind: "agent" }>) =>
@@ -209,7 +209,9 @@ export function HighlightBadge({
 			)}
 		>
 			<ActorGlyph actor={actor} className="size-3" />
-			<span aria-hidden>{short ? actor.number : pointsHereWords(actor)}</span>
+			<span aria-hidden>
+				{short ? actor.started > 1 && actor.number : pointsHereWords(actor)}
+			</span>
 		</span>
 	);
 }

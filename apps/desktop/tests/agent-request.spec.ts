@@ -26,6 +26,7 @@ const ANSWERS = [
 	"Deny…",
 	"Deny and stop",
 ] as const;
+const AGENT_SAYS = "The agent says (not checked by Studio)";
 const slot = (page: Page, name: string): Locator =>
 	region(page, "agent").locator(`[data-slot="${name}"]`);
 const card = (page: Page) => slot(page, "request-card");
@@ -36,8 +37,32 @@ const records = (page: Page) => slot(page, "answer-record");
 const command = (page: Page) =>
 	card(page).getByRole("group", { name: "Command" });
 const reason = (page: Page) =>
-	card(page).getByRole("group", { name: "In the agent's words" });
+	card(page).getByRole("group", { name: AGENT_SAYS });
 const under = (page: Page) => slot(page, "under-the-answers");
+const TOO_EARLY = "Too early: nothing was answered. Press again.";
+/** A record names the command on its line, and opens to all that the card had said. */
+const opened = async (record: Locator) => {
+	await record.getByRole("button").click();
+	return record.locator("dl");
+};
+/** Whole lines of a text, by what a press on their two ends would hit: which stand clear of every edge and cover, and how many it has. */
+const linesOf = (at: Locator) =>
+	at.evaluate((el) => {
+		const text = el.querySelector("[data-text]") as HTMLElement;
+		const box = text.getBoundingClientRect();
+		const line = Number.parseFloat(getComputedStyle(text).lineHeight);
+		const count = Math.round(box.height / line);
+		const clear = Array.from({ length: count }, (_, i) => i).filter((i) =>
+			[2, line - 2].every((y) =>
+				[4, box.width - 4].every((x) =>
+					text.contains(
+						document.elementFromPoint(box.left + x, box.top + i * line + y),
+					),
+				),
+			),
+		);
+		return { clear, count };
+	});
 /** The answers can be given. */
 const live = (page: Page) =>
 	expect(card(page)).not.toHaveAttribute("data-settling", { timeout: 5000 });
@@ -94,7 +119,7 @@ test.describe("an answer counts from a second after the answers came into view, 
 					await page.waitForTimeout(apart);
 				}
 				await expect(records(page), `${apart} ms apart`).toHaveCount(0);
-				await expect(under(page)).toBeHidden();
+				await expect(under(page)).toHaveText(TOO_EARLY);
 				await expect(
 					card(page).getByRole("group", { name: "Deny" }),
 				).toHaveCount(0);
@@ -442,7 +467,7 @@ test.describe("the command is shown", () => {
 		await openShell(page, { width: 1440, height: 1100, requests: "long" });
 		const from = await command(page).evaluate((el) => {
 			const range = document.createRange();
-			const words = el.firstChild as Text;
+			const words = el.querySelector("[data-text]")?.firstChild as Text;
 			const left = (at: number) => {
 				range.setStart(words, at);
 				range.setEnd(words, at + 1);
@@ -466,18 +491,20 @@ test.describe("the command is shown", () => {
 		expect(await whole(command(page))).toBe(false);
 		await expect(command(page)).toHaveAttribute("tabindex", "0");
 		/** What is below the edge, by the lines themselves. */
-		const missing = () =>
-			command(page).evaluate((el) =>
-				Math.ceil(
-					(el.scrollHeight - 3 - el.scrollTop - el.clientHeight - 2) / 18,
-				),
-			);
-		const first = await missing();
+		const { clear, count } = await linesOf(command(page));
+		const first = count - clear.length;
 		expect(first).toBeGreaterThan(2);
 		await expect(more(page)).toHaveText(`${first} more lines`);
-		await more(page).click();
-		await drawn(page);
-		await expect(more(page)).toHaveCount(first > 10 ? 1 : 0);
+		// Each press goes on by the lines that stand clear, so that none is jumped over. The last one brings one line more: the
+		// button is gone, and with it what lay on that line.
+		for (let left = first; left > 1; left -= clear.length) {
+			await expect(more(page)).toHaveText(
+				`${left} more ${left === 1 ? "line" : "lines"}`,
+			);
+			await more(page).click();
+			await drawn(page);
+		}
+		await expect(more(page)).toHaveCount(0);
 		// The button went with the last line, and focus stays with the text.
 		await expect(command(page)).toBeFocused();
 		expect(
@@ -491,7 +518,7 @@ test.describe("the command is shown", () => {
 		page,
 	}) => {
 		for (const name of ["Allow once", "Allow for this session"] as const) {
-			await openShell(page, { width: 960, height: 680, requests: "long" });
+			await openShell(page, { width: 960, height: 700, requests: "long" });
 			await live(page);
 			const missing = Number.parseInt(
 				(await more(page).textContent()) ?? "",
@@ -532,22 +559,27 @@ test.describe("the command is shown", () => {
 		).click();
 		const seen = new Set<string>();
 		const look = async () => {
-			for (const line of await command(page).evaluate((el) => {
-				const box = el.getBoundingClientRect();
-				const text = el.firstChild as Text;
-				const lines: string[] = [];
-				let at = 0;
-				for (const line of text.data.split("\n")) {
-					const range = document.createRange();
-					range.setStart(text, at);
-					range.setEnd(text, at + line.length);
-					const b = range.getBoundingClientRect();
-					if (b.top >= box.top - 2 && b.bottom <= box.bottom + 2)
-						lines.push(line);
-					at += line.length + 1;
-				}
-				return lines;
-			}))
+			const text = await command(page).textContent();
+			for (const line of await command(page).evaluate(
+				(el, lines) => {
+					const text = el.querySelector("[data-text]")?.firstChild as Text;
+					let at = 0;
+					return lines.filter((line) => {
+						const range = document.createRange();
+						range.setStart(text, at);
+						range.setEnd(text, at + line.length);
+						at += line.length + 1;
+						const b = range.getBoundingClientRect();
+						// Nothing lies on it: neither the box's edges nor the row with the button.
+						return [b.top + 2, b.bottom - 2].every((y) =>
+							text.parentElement?.contains(
+								document.elementFromPoint(b.left + 2, y),
+							),
+						);
+					});
+				},
+				(text ?? "").split("\n"),
+			))
 				seen.add(line);
 		};
 		let presses = 0;
@@ -583,33 +615,13 @@ test.describe("the command is shown", () => {
 					await openLow(page, { width, height, requests: "long" })
 				).click();
 			else await openShell(page, { width, height, requests: "long" });
-			/** Measured here and not asked of the card: which lines stand whole in what is not cut off, and how many there are. */
-			const look = () =>
-				command(page).evaluate((el) => {
-					const s = getComputedStyle(el);
-					const line = Number.parseFloat(s.lineHeight);
-					const [above, under] = [s.paddingTop, s.paddingBottom].map(
-						Number.parseFloat,
-					);
-					const box = el.getBoundingClientRect();
-					const around = el
-						.closest("[data-slot=request-command]")
-						?.parentElement?.getBoundingClientRect();
-					const bottom = Math.min(box.bottom, around?.bottom ?? 0);
-					const lines = [];
-					const count = Math.round((el.scrollHeight - above - under) / line);
-					for (let i = 0; i < count; i++) {
-						const top = box.top - el.scrollTop + above + i * line;
-						if (top >= box.top - 3 && top + line <= bottom + 3) lines.push(i);
-					}
-					return { lines, count };
-				});
 			const seen = new Set<number>();
 			for (let press = 0; press < 12; press++) {
 				await live(page);
-				const { lines, count } = await look();
+				// Measured here and not asked of the card.
+				const { clear, count } = await linesOf(command(page));
 				const before = seen.size;
-				for (const i of lines) seen.add(i);
+				for (const i of clear) seen.add(i);
 				const said = (await under(page).textContent()) ?? "";
 				if (press > 0) expect(seen.size, said).toBeGreaterThan(before);
 				if (said.endsWith("shown now.") && !said.includes("The next"))
@@ -634,16 +646,8 @@ test.describe("the command is shown", () => {
 			await (await openLow(page, { width, height, requests: "long" })).click();
 			await live(page);
 			const where = `${width} × ${height}`;
-			const lines = await command(page).evaluate((el) => {
-				const s = getComputedStyle(el);
-				return (
-					(el.clientHeight -
-						Number.parseFloat(s.paddingTop) -
-						Number.parseFloat(s.paddingBottom)) /
-					Number.parseFloat(s.lineHeight)
-				);
-			});
-			expect(lines, where).toBeCloseTo(4, 1);
+			const { clear } = await linesOf(command(page));
+			expect(clear.length, where).toBeGreaterThanOrEqual(4);
 			// The agent's reason is under the edge.
 			const edge = card(page).locator("[data-goes-on]");
 			await expect(edge, where).toHaveCSS("box-shadow", /0px -1px 0px 0px/);
@@ -725,11 +729,248 @@ test.describe("the command is shown", () => {
 			await boxOf(command(page)),
 			await boxOf(card(page).locator("dt").first()),
 		];
-		expect(needs.y - (is.y + is.height)).toBeLessThan(8);
+		expect(needs.y - (is.y + is.height)).toBe(10);
 		await card(page).getByText("the project folder").hover();
 		await expect(page.locator("[data-slot=tooltip-content]")).toHaveText(
 			"/data/riboswitch-study",
 		);
+	});
+});
+
+test.describe("what the card shows stands whole", () => {
+	/** The lines of its text that are cut through their letters: one end of a line is in view and the other is not. */
+	const cut = (page: Page) =>
+		card(page).evaluate((card) => {
+			const body = card.querySelector("[data-card-body]") as HTMLElement;
+			const all: string[] = [];
+			const walk = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+			for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+				const on = node.parentElement as HTMLElement;
+				if (on.closest(".sr-only, [aria-hidden], button")) continue;
+				const range = document.createRange();
+				range.selectNodeContents(node);
+				for (const r of range.getClientRects()) {
+					if (r.width < 2) continue;
+					const seen = [r.top + 2, r.bottom - 2].map((y) => {
+						const hit = document.elementFromPoint(r.left + 1, y);
+						return on.contains(hit);
+					});
+					if (seen[0] !== seen[1])
+						all.push(`${node.textContent?.slice(0, 30)} at ${r.top}`);
+				}
+			}
+			return all;
+		});
+
+	for (const requests of ["long", "hiding", 2] as const)
+		for (const width of [1360, 640])
+			test(`at every height, ${requests === 2 ? "a short one" : requests}, ${width} px wide`, async ({
+				page,
+			}) => {
+				test.setTimeout(120_000);
+				await openShell(page, {
+					width,
+					height: 980,
+					requests,
+					stored: { [layoutKey("alpha")]: { version: 1 } },
+				});
+				if (width < 868)
+					await page.getByRole("button", { name: "Show", exact: true }).click();
+				await expect(card(page)).toBeVisible();
+				for (
+					let height = 980;
+					height >= (width < 868 ? 400 : 460);
+					height -= 11
+				) {
+					await page.setViewportSize({ width, height });
+					await drawn(page);
+					await drawn(page);
+					const at = `${width} × ${height}`;
+					expect(await cut(page), at).toEqual([]);
+					// Its upper edge is in view, or as near to that as four answers and a message leave it.
+					const top = (await boxOf(card(page))).y;
+					expect(top, at).toBeGreaterThanOrEqual(
+						(await boxOf(slot(page, "conversation"))).y,
+					);
+					const { clear, count } = await linesOf(command(page));
+					// Where no button says that there is more, all of it stands.
+					const more = card(page).getByRole("button", {
+						name: /more lines? of the (command|agent's reason)$/,
+					});
+					if (
+						(await more.count()) === 0 &&
+						(await card(page).locator("[data-goes-on]").count()) === 0
+					)
+						expect(clear, at).toHaveLength(count);
+				}
+			});
+
+	test("under the last line of a long command there are no empty lines, and its box keeps its height", async ({
+		page,
+	}) => {
+		for (const [width, height] of [
+			[960, 640],
+			[640, 480],
+			[720, 450],
+		] as const) {
+			if (width < 868)
+				await (
+					await openLow(page, { width, height, requests: "long" })
+				).click();
+			else await openShell(page, { width, height, requests: "long" });
+			const { height: before } = await boxOf(command(page));
+			await command(page).evaluate((el) => {
+				el.scrollTop = el.scrollHeight;
+			});
+			await drawn(page);
+			const { clear, count } = await linesOf(command(page));
+			const at = `${width} × ${height}`;
+			expect(clear.at(-1), at).toBe(count - 1);
+			// Whole lines up to the last one: what is left over is less than one.
+			const left = await command(page).evaluate((el) => {
+				const text = el.querySelector("[data-text]") as HTMLElement;
+				return (
+					el.getBoundingClientRect().bottom -
+					text.getBoundingClientRect().bottom
+				);
+			});
+			expect(left, at).toBeGreaterThanOrEqual(5);
+			expect(left, at).toBeLessThan(9 + 18);
+			expect((await boxOf(command(page))).height, at).toBe(before);
+		}
+	});
+
+	test("12 px between the heading and the command, and the way to answer keeps more than any gap above it", async ({
+		page,
+	}) => {
+		await openShell(page, WIDE);
+		const head = await boxOf(heading(page));
+		const is = await boxOf(command(page));
+		expect(is.y - (head.y + head.height)).toBe(12);
+		const [once, deny] = [
+			await boxOf(answer(page, "Allow once")),
+			await boxOf(answer(page, "Deny…")),
+		];
+		expect(deny.y - (once.y + once.height)).toBe(14);
+	});
+
+	test("the folder's whole path lies on no other fact and on no answer", async ({
+		page,
+	}) => {
+		await openShell(page, WIDE);
+		await card(page).getByText("the project folder").hover();
+		const tip = page.locator("[data-slot=tooltip-content]");
+		await expect(tip).toHaveText("/data/riboswitch-study");
+		await settle(page);
+		const t = await boxOf(tip);
+		for (const other of [
+			command(page),
+			card(page).locator("dt").first(),
+			card(page).locator("dd").first(),
+			...ANSWERS.map((name) => answer(page, name)),
+		]) {
+			const b = await boxOf(other);
+			expect(
+				t.x < b.x + b.width &&
+					t.x + t.width > b.x &&
+					t.y < b.y + b.height &&
+					t.y + t.height > b.y,
+			).toBe(false);
+		}
+	});
+
+	test("what it comes after is a small quiet line above its heading, and its name has both", async ({
+		page,
+	}) => {
+		await openShell(page, WIDE);
+		await live(page);
+		await answer(page, "Allow once").click();
+		const after = heading(page).getByText("Next request", { exact: false });
+		await expect(after).toHaveCSS("font-size", "12px");
+		await expect(after).toHaveCSS("font-weight", "400");
+		const [line, all] = [await boxOf(after), await boxOf(heading(page))];
+		expect(line.y).toBe(all.y);
+		// The title has a row of its own under it.
+		expect(all.height - line.height).toBeGreaterThanOrEqual(19);
+		await expect(card(page)).toHaveAccessibleName(
+			/^Next request ?: Agent 1 \(Codex\) asks to run a command$/,
+		);
+	});
+
+	test("Studio says under a command how many of its characters are hidden, and of no other command anything", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, requests: "hiding" });
+		const line = slot(page, "hidden-characters");
+		await expect(line).toHaveText(
+			"Contains 4 hidden characters, shown in frames. They can make a command look like another one.",
+		);
+		await expect(line.locator("svg")).toHaveCount(1);
+		const [is, says, needs] = [
+			await boxOf(command(page)),
+			await boxOf(line),
+			await boxOf(card(page).locator("dt").first()),
+		];
+		expect(says.y).toBeGreaterThanOrEqual(is.y + is.height);
+		expect(needs.y).toBeGreaterThanOrEqual(says.y + says.height);
+		// What is drawn in the place of one makes no line of the command higher than the others.
+		const text = command(page).locator("[data-text]");
+		expect((await boxOf(text)).height % 18).toBe(0);
+		// In Studio's own ink, as what it says beside the agent's words.
+		const ink = (at: Locator) =>
+			at.evaluate((el) => getComputedStyle(el).color);
+		expect(await ink(line)).toBe(await ink(heading(page)));
+		expect(await ink(card(page).getByText(AGENT_SAYS))).toBe(
+			await ink(heading(page)),
+		);
+		expect(await ink(reason(page))).not.toBe(await ink(heading(page)));
+		await openShell(page, { ...WIDE, requests: "long" });
+		await expect(line).toHaveCount(0);
+	});
+});
+
+test.describe("under No limits no command asks, and Studio does before it replaces what is yours", () => {
+	test("the request names what is replaced, whose it is and by what; it cannot be allowed for the session", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, limits: "none" });
+		await expect(heading(page)).toHaveText(
+			"Studio asks before Agent 1 replaces your v1 of Figure-2",
+		);
+		await expect(card(page).getByRole("group", { name: "Change" })).toHaveText(
+			"Replace Figure-2 v1 (made by you)",
+		);
+		await expect(card(page).locator("dt")).toHaveText([
+			"Target",
+			"Needs",
+			"Change",
+		]);
+		await expect(answer(page, "Allow for this session")).toHaveCount(0);
+		await expect(card(page)).toContainText(
+			"Not offered for replacing a version",
+		);
+		await expect(under(page)).toHaveText(
+			"“Allow once” applies to this change only.",
+		);
+		await live(page);
+		await answer(page, "Allow once").click();
+		await expect(records(page)).toHaveText(
+			/^You allowed this once · \d\d:\d\dReplace Figure-2 v1 \(made by you\)$/,
+		);
+	});
+
+	test("a turn that begins there runs its commands and asks for none", async ({
+		page,
+	}) => {
+		test.setTimeout(60_000);
+		await openShell(page, { ...WIDE, limits: "none", agent: "finished" });
+		await messageField(page).fill("Once more");
+		await page.keyboard.press("Enter");
+		await expect(card(page)).toBeVisible({ timeout: 20_000 });
+		await expect(heading(page)).toContainText("Studio asks before");
+		const ran = slot(page, "activity-group");
+		await expect(ran.nth(-1)).toContainText("Ran 1 command");
+		await expect(ran.nth(-2)).toContainText("Ran 1 command");
 	});
 });
 
@@ -784,12 +1025,14 @@ test.describe("the agent's reason", () => {
 		await reason(page).focus();
 		await page.keyboard.press("End");
 		await expect(more(page)).toHaveCount(0);
-		await page.keyboard.press("Home");
+		const top = () => reason(page).evaluate((el) => el.scrollTop);
+		// Chromium drops a key that comes in the 30 ms in which it ends the scrolling of the one before: it is pressed until it counts.
+		await expect(async () => {
+			await page.keyboard.press("Home");
+			await expect.poll(top, { timeout: 700 }).toBe(0);
+		}).toPass();
 		await more(page).click();
-		await drawn(page);
-		expect(await reason(page).evaluate((el) => el.scrollTop)).toBeGreaterThan(
-			20,
-		);
+		await expect.poll(top).toBeGreaterThan(20);
 		await resizeTo(page, 960, 540);
 		await expect(less(page)).toHaveCount(0);
 		await expect(more(page)).toBeVisible();
@@ -822,7 +1065,7 @@ test.describe("the agent's reason", () => {
 		await expect(said).toHaveCSS("white-space", "normal");
 		// Nor for whoever hears it or copies it.
 		expect(await said.evaluate((el) => el.textContent)).not.toMatch(/[\r\n]/);
-		const label = card(page).getByText("In the agent's words");
+		const label = card(page).getByText(AGENT_SAYS);
 		expect((await boxOf(label)).y).toBeLessThan((await boxOf(said)).y);
 		await expect(card(page)).not.toContainText("(the agent's words)");
 		await expect(command(page)).toHaveText(
@@ -851,39 +1094,6 @@ test.describe("the agent's reason", () => {
 });
 
 test.describe("the four answers", () => {
-	test("each says what it does to the turn, as its description and in a tooltip that lies on none of them", async ({
-		page,
-	}) => {
-		await openShell(page, WIDE);
-		await live(page);
-		const says = {
-			"Allow once": "The agent does this once and goes on.",
-			"Allow for this session":
-				"“For this session”: exactly this command, each time without this session's limits, until the session ends or you revoke it.",
-			"Deny…": "The agent goes on without it.",
-			"Deny and stop": "Stops the agent. What it did so far stays.",
-		};
-		const tip = page.locator("[data-slot=tooltip-content]");
-		for (const name of ANSWERS) {
-			await expect(answer(page, name)).toHaveAccessibleDescription(says[name]);
-			await page.mouse.move(600, 400, { steps: 4 });
-			await expect(tip).toHaveCount(0);
-			await answer(page, name).hover();
-			await expect(tip).toContainText(says[name]);
-			const t = await boxOf(tip);
-			for (const other of ANSWERS) {
-				const b = await boxOf(answer(page, other));
-				expect(
-					t.x < b.x + b.width &&
-						t.x + t.width > b.x &&
-						t.y < b.y + b.height &&
-						t.y + t.height > b.y,
-					`the tooltip of ${name} lies on ${other}`,
-				).toBe(false);
-			}
-		}
-	});
-
 	test("there is more room between allowing and denying than between two that allow", async ({
 		page,
 	}) => {
@@ -941,20 +1151,370 @@ test.describe("the four answers", () => {
 				.poll(async () => Math.min(...(await edge())))
 				.toBeGreaterThanOrEqual(3);
 		});
+});
 
-	test("the line under them has two lines at most, and stays the description where it has no room", async ({
+test.describe("under the answers there is one place for words, always there", () => {
+	const AT_REST = /^“For this session”: exactly this command, /;
+	const says = {
+		"Allow once": "The agent does this once and goes on.",
+		"Allow for this session":
+			"“For this session”: exactly this command, each time without this session's limits, until the session ends or you revoke it.",
+		"Deny…": "The agent goes on without it. You can say why.",
+		"Deny and stop": "Stops the agent. What it did so far stays.",
+	};
+	const why = (page: Page) => card(page).getByLabel("Why (optional)");
+	const FIVE = [
+		[1360, 700],
+		[960, 640],
+		[960, 560],
+		[640, 480],
+		[720, 450],
+	] as const;
+	/** From here on: every place at which the four answers stand, and the one for words, frame by frame. */
+	const follow = (page: Page) =>
+		page.evaluate(() => {
+			const places = { answers: new Set<string>(), words: new Set<string>() };
+			Object.assign(window, { places });
+			const at = (el: Element) => {
+				const b = el.getBoundingClientRect();
+				return [b.x, b.y, b.width, b.height]
+					.map((n) => Math.round(n * 10) / 10)
+					.join();
+			};
+			const look = () => {
+				const all = [...document.querySelectorAll("[data-answer]")];
+				if (all.length === 4) places.answers.add(all.map(at).join(" "));
+				const words = document.querySelector("[data-slot=under-the-answers]");
+				if (words) places.words.add(at(words));
+				requestAnimationFrame(look);
+			};
+			look();
+		});
+	const places = (page: Page) =>
+		page.evaluate(() => {
+			const { answers, words } = (
+				window as unknown as {
+					places: { answers: Set<string>; words: Set<string> };
+				}
+			).places;
+			return { answers: [...answers], words: [...words] };
+		});
+	/** Its rows of words, and whether all of them stand in it. */
+	const rows = (page: Page) =>
+		under(page).evaluate((el) => {
+			const range = document.createRange();
+			range.selectNodeContents(el);
+			const box = el.getBoundingClientRect();
+			const drawn = [...range.getClientRects()].filter((r) => r.width > 0);
+			return {
+				height: box.height,
+				rows: new Set(drawn.map((r) => Math.round(r.top))).size,
+				inIt: drawn.every(
+					(r) => r.top >= box.top - 1 && r.bottom <= box.bottom + 1,
+				),
+			};
+		});
+	const show = async (page: Page, options: OpenOptions) => {
+		if ((options.width ?? 1440) < 868)
+			await (await openLow(page, options)).click();
+		else await openShell(page, options);
+		await expect(card(page)).toBeVisible();
+	};
+
+	for (const [width, height] of FIVE)
+		test(`nothing that the card does by itself moves an answer, at ${width} × ${height}`, async ({
+			page,
+		}) => {
+			test.setTimeout(90_000);
+			await show(page, { width, height, requests: "long" });
+			await drawn(page);
+			await follow(page);
+			const pressed = () => page.mouse.down().then(() => page.mouse.up());
+			// What each does, by the pointer and by focus.
+			for (const name of ANSWERS) {
+				await answer(page, name).hover();
+				await expect(under(page)).not.toHaveText("");
+				await answer(page, name).focus();
+				await page.waitForTimeout(60);
+			}
+			// A press that came too early.
+			await live(page);
+			await answer(page, "Deny…").click();
+			await page.keyboard.press("Escape");
+			await answer(page, "Allow once").hover();
+			await pressed();
+			await expect(under(page)).toHaveText(TOO_EARLY);
+			// Lines that were never in view: it comes, it says the next ones, and it goes with the last of them and with the pointer.
+			for (let press = 0; press < 9; press++) {
+				await live(page);
+				await answer(page, "Allow once").hover();
+				await pressed();
+				await expect(under(page)).toContainText("Not allowed yet: ");
+				if (!(await under(page).textContent())?.includes("The next")) break;
+			}
+			await answer(page, "Deny and stop").hover();
+			await expect(under(page)).toHaveText(says["Deny and stop"]);
+			await page.mouse.move(10, 10);
+			// The reason opens, or scrolls where there is no room for it; and the card scrolls.
+			const more = card(page).getByRole("button", {
+				name: /more lines? of the agent's reason$/,
+			});
+			await more.focus();
+			await page.keyboard.press("Enter");
+			await page.waitForTimeout(100);
+			await page.mouse.move(...(await middle(command(page))));
+			await page.mouse.wheel(0, 300);
+			// Another request comes.
+			await page.evaluate(() => window.shellDev?.ask());
+			await expect(card(page)).toContainText("Request 1 of 2");
+			// The form in their place, with a reason of three lines, and back.
+			await live(page);
+			await answer(page, "Deny…").click();
+			await why(page).fill("no network\ntoday, and\nnot on Monday");
+			await card(page).getByRole("button", { name: "Back" }).click();
+			await live(page);
+			const { answers, words } = await places(page);
+			expect(answers).toHaveLength(1);
+			expect(words).toHaveLength(1);
+			await expect(records(page)).toHaveCount(0);
+		});
+
+	for (const options of [
+		...FIVE.map(([width, height]) => ({ width, height })),
+		{ width: 320, height: 256 },
+		// The least width that the panel can be dragged to.
+		{
+			width: 1360,
+			height: 900,
+			stored: { [layoutKey("alpha")]: { version: 1, agentWidth: 340 } },
+		},
+	])
+		test(`it is two rows high, and nothing that it says is longer, at ${options.width} × ${options.height}`, async ({
+			page,
+		}) => {
+			const fits = async () => {
+				const is = await rows(page);
+				const said = (await under(page).textContent()) ?? "";
+				expect(is.height, said).toBe(32);
+				expect(is.inIt, said).toBe(true);
+				expect(is.rows, said).toBeLessThanOrEqual(2);
+				expect(is.rows, said).toBeGreaterThan(0);
+			};
+			await show(page, { ...options, requests: "long" });
+			await drawn(page);
+			await expect(under(page)).toHaveText(AT_REST);
+			await fits();
+			for (const name of ANSWERS) {
+				await answer(page, name).focus();
+				await drawn(page);
+				await fits();
+			}
+			await live(page);
+			await answer(page, "Allow for this session").click();
+			await expect(under(page)).toHaveText(/^Not allowed yet: |^“For/);
+			await fits();
+			await answer(page, "Allow once").click();
+			await fits();
+			await live(page);
+			await answer(page, "Deny…").click();
+			await expect(under(page)).toHaveText(
+				"The agent goes on without it. What you write here goes with your answer.",
+			);
+			await fits();
+		});
+
+	test("what an answer does stands there at once, for the pointer and for focus, and no tooltip says it again", async ({
 		page,
 	}) => {
 		await openShell(page, WIDE);
-		expect((await boxOf(under(page))).height).toBeLessThanOrEqual(2 * 16);
+		await live(page);
+		for (const name of ANSWERS) {
+			await expect(answer(page, name)).toHaveAccessibleDescription(says[name]);
+			for (const by of ["pointer", "focus"]) {
+				await page.mouse.move(600, 400);
+				await heading(page).focus();
+				await expect(under(page)).toHaveText(AT_REST);
+				if (by === "pointer")
+					await page.mouse.move(...(await middle(answer(page, name))));
+				else await answer(page, name).focus();
+				await drawn(page);
+				expect(await under(page).textContent(), by).toBe(says[name]);
+			}
+		}
+		// Longer than any tooltip waits.
+		await answer(page, "Allow once").hover();
+		await page.waitForTimeout(900);
+		await expect(page.locator("[data-slot=tooltip-content]")).toHaveCount(0);
+	});
+
+	test("a press in the second is answered there, and the next one counts half a second later", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, requests: 2 });
+		await live(page);
+		await card(page).getByRole("button", { name: "Next request" }).click();
+		const until = clock();
+		await answer(page, "Allow once").hover();
+		await until(page, 700);
+		/** How long they wait after the press, by the page's own clock. */
+		const wait = page.evaluate(
+			() =>
+				new Promise<number>((resolve) => {
+					let from = 0;
+					window.addEventListener(
+						"pointerdown",
+						() => {
+							from = performance.now();
+						},
+						{ once: true },
+					);
+					const look = () => {
+						if (from && !document.querySelector("[data-settling]"))
+							resolve(performance.now() - from);
+						else requestAnimationFrame(look);
+					};
+					look();
+				}),
+		);
+		await page.mouse.down();
+		await page.mouse.up();
+		await expect(under(page)).toHaveText(TOO_EARLY);
+		await expect(card(page).getByRole("status")).toHaveText(TOO_EARLY);
+		// At the end of the second itself a second click could still be the double one.
+		await until(page, 1080);
+		await waits(page);
+		await live(page);
+		expect(await wait).toBeGreaterThan(400);
+		expect(await wait).toBeLessThan(900);
+		// It stays until something else has to be said, and says what the answer does once the pointer has been away.
+		await expect(under(page)).toHaveText(TOO_EARLY);
+		await page.mouse.down();
+		await page.mouse.up();
+		await expect(records(page)).toHaveCount(1);
+	});
+
+	/** How long the answers wait from the moment at which they are in view again, by the page's own clock. */
+	const waited = (page: Page, over: string) =>
+		page.evaluate(
+			(over) =>
+				new Promise<number>((resolve) => {
+					let from = 0;
+					const look = () => {
+						const settling = document.querySelector("[data-settling]");
+						if (!from && !document.querySelector(over))
+							from = performance.now();
+						if (from && !settling) resolve(performance.now() - from);
+						else requestAnimationFrame(look);
+					};
+					look();
+				}),
+			over,
+		);
+
+	test("after a menu half a second is enough, and after something that took the whole window it is not", async ({
+		page,
+	}) => {
+		await openShell(page, WIDE);
+		await live(page);
+		await region(page, "agent")
+			.getByRole("button", { name: /^Limits: / })
+			.click();
+		await expect(page.getByRole("menu")).toBeVisible();
+		await waits(page);
+		const menu = waited(page, "[role=menu]");
+		await page.keyboard.press("Escape");
+		expect(await menu).toBeGreaterThan(400);
+		expect(await menu).toBeLessThan(900);
+
+		await page.keyboard.press(`${MOD}+K`);
+		await waits(page);
+		const palette = waited(page, "[role=dialog]");
+		await page.keyboard.press("Escape");
+		expect(await palette).toBeGreaterThan(900);
+	});
+
+	test("a reason that breaks onto a second line does not begin the second anew", async ({
+		page,
+	}) => {
+		await openShell(page, WIDE);
+		await live(page);
+		await answer(page, "Deny…").click();
+		await live(page);
+		const deny = card(page).getByRole("button", { name: "Deny", exact: true });
+		const at = await boxOf(deny);
+		await card(page).evaluate((el) => {
+			const seen = { settled: 0 };
+			Object.assign(window, { seen });
+			new MutationObserver(() => {
+				if (el.hasAttribute("data-settling")) seen.settled++;
+			}).observe(el, { attributeFilter: ["data-settling"] });
+		});
+		const line = (await boxOf(why(page))).height;
+		await page.keyboard.type(
+			"we have no network on this machine, and what it installs has to be the same for all of us",
+		);
+		await page.waitForTimeout(250);
+		expect((await boxOf(why(page))).height).toBeGreaterThan(line);
+		expect(await boxOf(deny)).toEqual(at);
 		expect(
-			await under(page).evaluate((el) => el.scrollHeight - el.clientHeight),
-		).toBeLessThanOrEqual(1);
-		await openShell(page, { width: 900, height: 640, requests: "long" });
-		await expect(under(page)).toBeHidden();
-		await expect(
-			answer(page, "Allow for this session"),
-		).toHaveAccessibleDescription(/^“For this session”: exactly this command/);
+			await page.evaluate(
+				() => (window as unknown as { seen: { settled: number } }).seen.settled,
+			),
+		).toBe(0);
+		await deny.click();
+		await expect(records(page)).toHaveCount(1);
+	});
+
+	// In these the card has just the room that it needs: with a line more the composer would give way, and the answers stand on it.
+	for (const [height, requests] of [
+		[680, undefined],
+		[580, undefined],
+		[900, "long"],
+	] as const)
+		test(`writing a reason moves no answer, also where the card has no room to spare: ${height} px${requests ? ", a long command" : ""}`, async ({
+			page,
+		}) => {
+			await openShell(page, { width: 1360, height, requests });
+			await live(page);
+			await answer(page, "Deny…").click();
+			const deny = card(page).getByRole("button", {
+				name: "Deny",
+				exact: true,
+			});
+			const at = await boxOf(deny);
+			const line = (await boxOf(why(page))).height;
+			await page.keyboard.type(
+				"we have no network on this machine, and what it installs has to be the same for all of us who work with this folder and with these records of ours",
+			);
+			await drawn(page);
+			await drawn(page);
+			expect((await boxOf(why(page))).height).toBeGreaterThan(line);
+			expect(await boxOf(deny)).toEqual(at);
+		});
+
+	test("Back keeps what was written, and so does the way to another request, until the request is answered", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, requests: 2 });
+		await answer(page, "Deny…").click();
+		await page.keyboard.type("no network today");
+		await card(page).getByRole("button", { name: "Back" }).click();
+		await answer(page, "Deny…").click();
+		await expect(why(page)).toHaveValue("no network today");
+		await page.keyboard.press("Escape");
+		await card(page).getByRole("button", { name: "Next request" }).click();
+		await answer(page, "Deny…").click();
+		// It was written about the other one.
+		await expect(why(page)).toHaveValue("");
+		await page.keyboard.press("Escape");
+		await card(page).getByRole("button", { name: "Previous request" }).click();
+		await answer(page, "Deny…").click();
+		await expect(why(page)).toHaveValue("no network today");
+		await page.keyboard.press("Enter");
+		await expect(records(page)).toHaveCount(1);
+		await expect(await opened(records(page))).toContainText(
+			"Your reasonno network today",
+		);
 	});
 });
 
@@ -980,7 +1540,10 @@ test.describe("why it is denied", () => {
 		expect((await boxOf(why(page))).height).toBe(line + 2 * 20);
 		await expect(records(page)).toHaveCount(0);
 		await page.keyboard.press("Enter");
-		await expect(records(page)).toContainText("no network today");
+		await expect(records(page)).toHaveCount(1);
+		await expect(await opened(records(page))).toContainText(
+			"no network today\ninstall it\nwith me\non Monday",
+		);
 	});
 
 	test("the Enter that opened the field does not deny, neither while it is held nor pressed twice", async ({
@@ -1038,19 +1601,42 @@ test.describe("why it is denied", () => {
 		await page.waitForTimeout(120);
 		await page.mouse.click(...back);
 		await expect(answer(page, "Deny and stop")).toBeVisible();
+		// They are drawn as waiting from the first frame on, and not only once it has been looked where they are.
+		await live(page);
+		const drawnAs = (name: string) =>
+			page.evaluate(async (name) => {
+				const buttons = () => [
+					...document.querySelectorAll<HTMLElement>(
+						"[data-slot=request-answers] button",
+					),
+				];
+				buttons()
+					.find((one) => one.textContent === name)
+					?.click();
+				await new Promise((done) => requestAnimationFrame(done));
+				return buttons().map(
+					(one) => `${one.textContent}: ${one.ariaDisabled ?? "live"}`,
+				);
+			}, name);
+		expect(await drawnAs("Deny…")).toEqual(["Deny: true", "Back: live"]);
+		await live(page);
+		expect(await drawnAs("Back")).toEqual(
+			ANSWERS.map((name) => `${name}: true`),
+		);
 		await expect(slot(page, "turn-summary")).toHaveCount(1);
 	});
 });
 
 test.describe("what is recorded is what was pressed", () => {
+	const WAITING = /^Waiting \d+:\d\d for your decision$/;
 	const summary = (page: Page) => slot(page, "turn-summary").last();
 	for (const [name, words] of [
-		["Allow once", /^You allowed this once · \d\d:\d\d$/],
+		["Allow once", /^You allowed this once · \d\d:\d\d(.*)$/],
 		[
 			"Allow for this session",
-			/^You allowed this for the session · \d\d:\d\d$/,
+			/^You allowed this for the session · \d\d:\d\d(.*)$/,
 		],
-		["Deny and stop", /^You denied this and stopped the turn · \d\d:\d\d$/],
+		["Deny and stop", /^You denied this and stopped the turn · \d\d:\d\d(.*)$/],
 	] as const)
 		for (const by of ["a press", "Enter", "Space"])
 			test(`${name}, by ${by}`, async ({ page }) => {
@@ -1062,8 +1648,11 @@ test.describe("what is recorded is what was pressed", () => {
 					await answer(page, name).focus();
 					await page.keyboard.press(by);
 				}
-				// One answer, one record.
+				// One answer, one record, and it names what was asked for.
 				await expect(records(page)).toHaveText([words]);
+				expect(words.exec((await records(page).textContent()) ?? "")?.[1]).toBe(
+					"pip install umap-learn==0.5.7",
+				);
 			});
 
 	test("Deny gives the reason that was typed, by the button as by Enter", async ({
@@ -1081,8 +1670,9 @@ test.describe("what is recorded is what was pressed", () => {
 					.getByRole("button", { name: "Deny", exact: true })
 					.click();
 			}
-			await expect(records(page)).toHaveText(
-				/^You denied this · \d\d:\d\d: no network today$/,
+			await expect(records(page)).toHaveText(/^You denied this · \d\d:\d\d/);
+			await expect(await opened(records(page))).toContainText(
+				"Your reasonno network today",
 			);
 		}
 	});
@@ -1125,7 +1715,7 @@ test.describe("what is recorded is what was pressed", () => {
 		await page.waitForTimeout(100);
 		await expect(records(page)).toHaveCount(0);
 		await expect(answer(page, "Deny…")).toBeVisible();
-		await expect(slot(page, "live-line")).toContainText("Waiting for your");
+		await expect(slot(page, "live-line")).toHaveText(WAITING);
 	});
 
 	test("a command that is asked again waits like every other", async ({
@@ -1135,6 +1725,22 @@ test.describe("what is recorded is what was pressed", () => {
 		await live(page);
 		await answer(page, "Deny…").click();
 		await page.keyboard.type("no");
+		/** How long it waits from when it came, by the page's own clock. */
+		const waited = page.evaluate(
+			() =>
+				new Promise<number>((resolve) => {
+					let came = 0;
+					const look = () => {
+						const card = document.querySelector("[data-slot=request-card]");
+						if (!came && card?.textContent?.includes("Asked again"))
+							came = performance.now();
+						if (came && card && !card.hasAttribute("data-settling"))
+							resolve(performance.now() - came);
+						else requestAnimationFrame(look);
+					};
+					look();
+				}),
+		);
 		await page.keyboard.press("Enter");
 		await expect(heading(page)).toContainText("Asked again: ");
 		// The command has been in view by then: only the second holds the answer back.
@@ -1144,20 +1750,9 @@ test.describe("what is recorded is what was pressed", () => {
 		await expect(records(page)).toHaveCount(1);
 		await expect(under(page)).not.toContainText("Not allowed yet");
 		await waits(page);
-		// The whole second, by the page's own clock.
-		const waited = await card(page).evaluate(
-			(el) =>
-				new Promise<number>((resolve) => {
-					const from = performance.now();
-					const look = () =>
-						el.hasAttribute("data-settling")
-							? requestAnimationFrame(look)
-							: resolve(performance.now() - from);
-					look();
-				}),
-		);
-		expect(waited).toBeGreaterThan(800);
-		expect(waited).toBeLessThan(1600);
+		// The press that came too early does not shorten the second.
+		expect(await waited).toBeGreaterThan(950);
+		expect(await waited).toBeLessThan(1600);
 	});
 
 	test("one request has one answer, also while the host has not taken the card away yet", async ({
@@ -1171,19 +1766,19 @@ test.describe("what is recorded is what was pressed", () => {
 				el.querySelector<HTMLElement>(`[data-answer=${name}]`)?.click();
 		});
 		await expect(records(page)).toHaveText([/^You allowed this once/]);
-		await expect(slot(page, "live-line")).toContainText("Waiting for your");
+		await expect(slot(page, "live-line")).toHaveText(WAITING);
 	});
 
 	test("what the card says is there to be seen", async ({ page }) => {
 		await openShell(page, WIDE);
 		for (const text of [
-			"Agent (Codex) asks to run a command",
+			"Agent 1 (Codex) asks to run a command",
 			"pip install umap-learn==0.5.7",
 			"Needs",
 			"to run without",
 			"Runs in",
 			"the project folder",
-			"In the agent's words",
+			AGENT_SAYS,
 			"UMAP is not installed.",
 			"exactly this command, each time without",
 		]) {
